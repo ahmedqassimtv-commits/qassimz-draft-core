@@ -461,6 +461,20 @@ public:
     float n = 2;
 };
 
+// Runs engine/shaders/stylize.comp. Output is src-sized, or ow x oh for the mosaic block pass.
+gpu::TexturePtr stylizeKernel(gpu::Device& dev, gpu::Texture& src, int mode, std::initializer_list<float> p,
+                              gpu::Texture* second = nullptr, int ow = 0, int oh = 0) {
+    struct { int w, h, mode, ow, oh, pad0, pad1, pad2; float p[8]; } pc{src.width(), src.height(), mode, ow, oh, 0, 0, 0, {}};
+    std::copy(p.begin(), p.end(), pc.p);
+    const bool blocks = mode == 6;
+    auto out = blocks ? dev.create(ow, oh) : dev.create(src.width(), src.height());
+    std::vector<gpu::Texture*> tex{out.get(), &src};
+    if (second) tex.push_back(second);
+    const int gw = blocks ? ow : src.width(), gh = blocks ? oh : src.height();
+    dev.dispatch({"stylize", tex, &pc, sizeof(pc), {}, (gw + 15) / 16, (gh + 15) / 16});
+    return out;
+}
+
 class CropFx final : public Node {
 public:
     CropFx() : Node("fx.transform.crop", 1) {
@@ -485,6 +499,15 @@ public:
             }
         }
         return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        const float w = float(in[0]->width()), h = float(in[0]->height());
+        return stylizeKernel(dev, *in[0], 0,
+                             {getFloat("left", ctx.time) / 100 * w, w - getFloat("right", ctx.time) / 100 * w,
+                              getFloat("top", ctx.time) / 100 * h, h - getFloat("bottom", ctx.time) / 100 * h,
+                              std::max(px("feather", ctx), 0.5f)});
     }
 };
 
@@ -517,6 +540,13 @@ public:
             }
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        float len = getFloat("length", ctx.time) * ctx.quality, a = degToRad(getFloat("direction", ctx.time));
+        if (len < 0.5f) return dev.copy(*in[0]);
+        return stylizeKernel(dev, *in[0], 1, {std::sin(a), -std::cos(a), len, float(std::max(2, static_cast<int>(len)))});
+    }
 };
 class ZoomBlurFx final : public Node {
 public:
@@ -545,6 +575,12 @@ public:
             }
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        Vec2 c = getVec2("center", ctx.time) * ctx.quality;
+        return stylizeKernel(dev, *in[0], 2, {c.x, c.y, getFloat("amount", ctx.time) / 100.0f});
+    }
 };
 class UnsharpMaskFx final : public Node {
 public:
@@ -567,6 +603,12 @@ public:
         }
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        auto blur = dev.gaussianBlur(*in[0], getFloat("radius", ctx.time) * 3 * ctx.quality);
+        return stylizeKernel(dev, *in[0], 8, {getFloat("amount", ctx.time) / 100, getFloat("threshold", ctx.time)}, blur.get());
+    }
 };
 class SharpenFx final : public Node {
 public:
@@ -588,6 +630,11 @@ public:
                 out->setPixel(x, y, r);
             }
         return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        return stylizeKernel(dev, *in[0], 3, {getFloat("amount", ctx.time) / 100});
     }
 };
 class EmbossFx final : public Node {
@@ -616,6 +663,12 @@ public:
             }
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        float a = degToRad(getFloat("direction", ctx.time)), rel = getFloat("relief", ctx.time);
+        return stylizeKernel(dev, *in[0], 4, {std::cos(a) * rel, -std::sin(a) * rel, getFloat("blend", ctx.time)});
+    }
 };
 class FindEdgesFx final : public Node {
 public:
@@ -641,6 +694,11 @@ public:
             }
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        return stylizeKernel(dev, *in[0], 5, {getFloat("invert", ctx.time) > 0.5f ? 1.f : 0.f, getFloat("blend", ctx.time)});
+    }
 };
 class MosaicFx final : public Node {
 public:
@@ -661,6 +719,15 @@ public:
                 for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) out->setPixel(x, y, acc);
             }
         return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        int hb = std::max(1, int(getFloat("hblocks", ctx.time))), vb = std::max(1, int(getFloat("vblocks", ctx.time)));
+        hb = std::min(hb, in[0]->width());   // more blocks than pixels: the CPU leaves empty blocks out
+        vb = std::min(vb, in[0]->height());
+        auto blocks = stylizeKernel(dev, *in[0], 6, {}, nullptr, hb, vb);
+        return stylizeKernel(dev, *in[0], 7, {}, blocks.get(), hb, vb);
     }
 };
 

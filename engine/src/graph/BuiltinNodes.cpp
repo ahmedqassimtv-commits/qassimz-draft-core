@@ -324,6 +324,15 @@ public:
         }
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0] || !in[1] || in[0]->width() != in[1]->width() || in[0]->height() != in[1]->height()) return nullptr;
+        struct { int w, h, mode, pad; float p[8]; } pc{in[0]->width(), in[0]->height(), 4, 0,
+                                                         {clamp01(getFloat("progress", ctx.time)), std::max(1e-4f, getFloat("softness", ctx.time))}};
+        auto out = dev.create(in[0]->width(), in[0]->height());
+        dev.dispatch({"transition", {out.get(), in[0], in[1]}, &pc, sizeof(pc), {}, (pc.w + 15) / 16, (pc.h + 15) / 16});
+        return out;
+    }
 };
 
 template <typename T>
