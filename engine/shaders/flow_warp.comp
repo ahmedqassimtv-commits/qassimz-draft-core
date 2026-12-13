@@ -1,0 +1,45 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Optical-flow in-between: warp A and B along the bidirectional flow to time t and mix.
+// GPU mirror of interp::warpInBetween (engine/src/image/FrameInterp.cpp).
+// Bindings: 0 out, 1 A, 2 B (w x h), 3 flow (fw x fh; rgba = u01, v01, u10, v10 in flow pixels).
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P {
+    int w, h, fw, fh;
+    float scale, t, c00, c01;
+    float c10, c11, pad0, pad1;
+} pc;
+
+vec4 flowPx(int x, int y) { return load3(y * pc.fw + x); }
+// flowAt: bilinear in the flow grid (clamped), scaled to full-size pixels.
+vec4 flowAt(float x, float y) {
+    float fx = x / pc.scale, fy = y / pc.scale;
+    int x0 = clamp(int(floor(fx)), 0, pc.fw - 1), y0 = clamp(int(floor(fy)), 0, pc.fh - 1);
+    int x1 = min(x0 + 1, pc.fw - 1), y1 = min(y0 + 1, pc.fh - 1);
+    float ax = clamp(fx - float(x0), 0.0, 1.0), ay = clamp(fy - float(y0), 0.0, 1.0);
+    vec4 r = (flowPx(x0, y0) * (1.0 - ax) + flowPx(x1, y0) * ax) * (1.0 - ay) + (flowPx(x0, y1) * (1.0 - ax) + flowPx(x1, y1) * ax) * ay;
+    return r * pc.scale;
+}
+vec4 pxA(int x, int y) { return load1(clamp(y, 0, pc.h - 1) * pc.w + clamp(x, 0, pc.w - 1)); }
+vec4 pxB(int x, int y) { return load2(clamp(y, 0, pc.h - 1) * pc.w + clamp(x, 0, pc.w - 1)); }
+vec4 sampleA(float x, float y) {
+    int x0 = int(floor(x)), y0 = int(floor(y));
+    float fx = x - float(x0), fy = y - float(y0);
+    return (pxA(x0, y0) * (1.0 - fx) + pxA(x0 + 1, y0) * fx) * (1.0 - fy) + (pxA(x0, y0 + 1) * (1.0 - fx) + pxA(x0 + 1, y0 + 1) * fx) * fy;
+}
+vec4 sampleB(float x, float y) {
+    int x0 = int(floor(x)), y0 = int(floor(y));
+    float fx = x - float(x0), fy = y - float(y0);
+    return (pxB(x0, y0) * (1.0 - fx) + pxB(x0 + 1, y0) * fx) * (1.0 - fy) + (pxB(x0, y0 + 1) * (1.0 - fx) + pxB(x0 + 1, y0 + 1) * fx) * fy;
+}
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    float x = float(pos.x), y = float(pos.y);
+    vec4 f = flowAt(x, y);  // u01, v01, u10, v10
+    vec4 a = sampleA(x + pc.c00 * f.x + pc.c01 * f.z, y + pc.c00 * f.y + pc.c01 * f.w);
+    vec4 b = sampleB(x + pc.c10 * f.x + pc.c11 * f.z, y + pc.c10 * f.y + pc.c11 * f.w);
+    store0(pos.y * pc.w + pos.x, (1.0 - pc.t) * a + pc.t * b);
+}

@@ -258,3 +258,24 @@ RTEST(optical_flow_moves_instead_of_blending) {
         if (img->pixel(x, 90).r > peak) { peak = img->pixel(x, 90).r; at = x; }
     RCHECK(peak > 0.6f && at >= 41 && at <= 46);
 }
+
+// The GPU warp of an optical-flow in-between matches the CPU warp (same flows).
+static void flowWarpGpuMatchesCpu() {
+    auto dev = gpu::defaultDevice();
+    if (!dev) return;
+    Image a = ops::checkerboard(96, 64, 8, Color(0.2f, 0.3f, 0.4f, 1), Color(0.8f, 0.7f, 0.6f, 1));
+    Image b = ops::solid(96, 64, Color(0.2f, 0.3f, 0.4f, 1));
+    ops::composite(b, a, Mat3::translate({3, 2}));
+    const auto flow = interp::computeFlowPair(a, b);
+    for (float t : {0.25f, 0.5f, 0.8f}) {
+        const Image cpu = interp::warpInBetween(a, b, flow, t);
+        const Image gpu = interp::warpInBetweenGpu(*dev, a, b, flow, t);
+        const float d = ops::meanAbsDiff(cpu, gpu);
+        if (d > 2e-3f) std::printf("  flow warp t=%.2f GPU/CPU diff %g\n", t, d);
+        qdTestCheck(d <= 2e-3f, "flow warp GPU == CPU", __FILE__, __LINE__);
+    }
+    // The cached-flow path equals the one-shot function.
+    qdTestCheck(ops::meanAbsDiff(interp::opticalFlow(a, b, 0.5f), interp::warpInBetween(a, b, flow, 0.5f)) == 0.0f,
+                "opticalFlow == warpInBetween(computeFlowPair)", __FILE__, __LINE__);
+}
+static int reg_flowWarpGpuMatchesCpu = (qdTestRegister("time_remap_flow_warp_gpu_matches_cpu", flowWarpGpuMatchesCpu), 0);
