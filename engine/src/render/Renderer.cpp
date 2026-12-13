@@ -834,7 +834,7 @@ uint64_t Renderer::clipHash(const Clip& clip, uint64_t revision) {
     // Everything that changes the picture; not where the clip sits, its name or ids, or its audio.
     Json j = clip.toJson();
     auto& o = j.asObject();
-    for (const char* k : {"id", "name", "start", "volumeDb", "pan", "audioEffects", "useAudio", "maintainPitch", "link"}) o.erase(k);
+    for (const char* k : {"id", "name", "start", "volumeDb", "pan", "audioEffects", "useAudio", "maintainPitch", "link", "markers"}) o.erase(k);
     if (o.count("effects"))
         for (auto& e : o["effects"].asArray())
             if (e.isObject()) e.asObject().erase("id");

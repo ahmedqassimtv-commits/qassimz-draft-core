@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <atomic>
 #include <functional>
 #include <shared_mutex>
@@ -92,6 +93,28 @@ Result<void> attachProxy(MediaPool& pool, const std::string& original, const std
 class Project;
 class Renderer;
 class RenderCache;
+class Sequence;
+
+// ---- snapping and match frame (queries; they change nothing)
+struct SnapOptions {
+    std::optional<Time> playhead;  // snap to the playhead too
+    ObjectId exclude = 0;          // the clip being dragged (its own edges do not count)
+    bool clipEdges = true;
+    bool markers = true;           // sequence markers (start and end of ranged ones)
+};
+// Every snap point of the sequence, sorted, without repeats.
+std::vector<Time> snapPoints(const Sequence& seq, const SnapOptions& opts = {});
+// The snap point nearest to t within tolerance, if any.
+std::optional<Time> snapTime(const Sequence& seq, Time t, Time tolerance, const SnapOptions& opts = {});
+// Match Frame: the topmost visible media clip at t and the source frame it shows.
+struct MatchedFrame {
+    ObjectId track = 0, clip = 0;
+    std::string path;
+    Time sourceTime;
+};
+std::optional<MatchedFrame> matchFrame(const Sequence& seq, Time t);
+// Reverse Match Frame: where the sequence shows this source frame (clip id and timeline time), earliest first.
+std::vector<std::pair<ObjectId, Time>> reverseMatchFrame(const Sequence& seq, const std::string& path, Time sourceTime);
 
 // Opens other Draft documents on demand for linked clips. Reloads a document automatically
 // when its file changes on disk (the other app saved), so links are always live.
@@ -251,6 +274,31 @@ public:
     // Lift: empty [in, out) on these tracks (a gap stays). Extract: the same, and the gap closes (ripple).
     Result<void> liftRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds);
     Result<void> extractRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds);
+
+    // ---- markers: sequence markers when clipId is 0, else that clip's markers (in its source time)
+    Result<ObjectId> addMarker(Sequence& seq, ObjectId clipId, Marker marker);
+    Result<void> updateMarker(Sequence& seq, ObjectId clipId, const Marker& marker);  // matched by marker.id
+    Result<void> removeMarker(Sequence& seq, ObjectId clipId, ObjectId markerId);
+
+    // ---- Paste Attributes / Remove Attributes (Premiere's dialogs)
+    enum Attr : unsigned {
+        AttrMotion = 1,        // position, scale, rotation, anchor
+        AttrOpacity = 2,       // opacity and blend mode
+        AttrEffects = 4,       // video effects
+        AttrTimeRemap = 8,
+        AttrVolume = 16,       // volume and pan
+        AttrAudioEffects = 32,
+        AttrAll = 63,
+    };
+    Result<void> pasteAttributes(Sequence& seq, ObjectId fromClip, const std::vector<ObjectId>& toClips, unsigned what);
+    Result<void> removeAttributes(Sequence& seq, const std::vector<ObjectId>& clips, unsigned what);
+
+    // ---- Replace
+    // Replace With Clip: same place, length, effects and keyframes; another source from sourceIn.
+    Result<void> replaceClipSource(Sequence& seq, ObjectId clipId, const std::string& path, Time sourceIn);
+    // Replace Footage / relink: every clip of every sequence using oldPath now reads newPath (one undo step per
+    // sequence). Returns how many clips changed.
+    Result<size_t> relinkMedia(const std::string& oldPath, const std::string& newPath);
 
     bool undo() { return m_history.undo(); }
     bool redo() { return m_history.redo(); }

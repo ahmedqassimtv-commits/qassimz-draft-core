@@ -70,6 +70,23 @@ struct Transition {
     Time duration{1, 2};
 };
 
+// Markers (Premiere): on the sequence, or on a clip (then `time` is in source media time, so they stay on
+// their frame through trims and slips). duration 0 = a point marker.
+struct Marker {
+    enum class Type { Comment, Chapter, Segmentation, WebLink };
+    ObjectId id = generateId();
+    Time time;
+    Time duration;
+    std::string name, comment;
+    std::string color = "green";  // Premiere's: green red purple orange yellow white blue cyan
+    Type type = Type::Comment;
+    std::string url;              // web link markers
+    Json toJson() const;
+    static Result<Marker> fromJson(const Json& j);
+};
+const char* markerTypeName(Marker::Type t);  // "comment" | "chapter" | "segmentation" | "weblink"
+bool validMarkerColor(const std::string& c);
+
 class Clip {
 public:
     enum class Kind { Media, Generator, Linked, Nested };
@@ -119,6 +136,7 @@ public:
     // Clips with the same non-zero group are linked (Premiere's video + audio of one file): with linked
     // selection on, they move, trim, split and delete together.
     ObjectId linkGroup = 0;
+    std::vector<Marker> markers;  // clip markers, in source time
 
     // Audio
     AnimatedProperty<float> volumeDb{0.0f};
@@ -194,6 +212,8 @@ public:
     Color background{0, 0, 0, 1};
     std::vector<TrackPtr> videoTracks; // index 0 = bottom (V1)
     std::vector<TrackPtr> audioTracks; // A1, A2...
+
+    std::vector<Marker> markers;  // sequence markers, sorted by time
 
     // Incremented on every change; render caches key on it.
     uint64_t revision = 1;
