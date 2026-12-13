@@ -58,7 +58,7 @@ Image testFrame(int w, int h, int i) {
 }
 
 // H.264 test clip; reused across runs when it already exists.
-std::string makeMedia(const Options& o, const std::string& name, int w, int h, int frames) {
+std::string makeMedia(const Options& o, const std::string& name, int w, int h, int frames, const char* codec = "h264") {
     fs::create_directories(o.mediaDir);
     const fs::path p = o.mediaDir / name;
     if (fs::exists(p) && fs::file_size(p) > 0) return p.string();
@@ -66,7 +66,7 @@ std::string makeMedia(const Options& o, const std::string& name, int w, int h, i
     es.width = w;
     es.height = h;
     es.frameRate = FrameRate{Rational(25)};
-    es.videoCodec = "h264";
+    es.videoCodec = codec;
     es.crf = 20;
     es.withAudio = true;
     es.audioFormat = AudioFormat{48000, 2};
@@ -87,6 +87,12 @@ std::string makeMedia(const Options& o, const std::string& name, int w, int h, i
         (void)wr.value()->writeAudio(a);
     }
     if (!wr.value()->finish()) return {};
+    // No encoder for that codec here (the writer fell back to another one): skip this clip.
+    auto probe = openMediaReader(p.string());
+    if (!probe || probe.value()->info().videoCodec != codec) {
+        std::printf("  no %s encoder on this machine: skipping %s\n", codec, name.c_str());
+        return {};
+    }
     return p.string();
 }
 
@@ -274,6 +280,7 @@ int main(int argc, char** argv) {
     std::printf("\nPreparing test media in %s\n", o.mediaDir.string().c_str());
     const std::string hd = makeMedia(o, "bench_1080p.mp4", 1920, 1080, 250);
     const std::string uhd = makeMedia(o, "bench_2160p.mp4", 3840, 2160, 125);
+    const std::string uhdHevc = makeMedia(o, "bench_2160p_hevc.mp4", 3840, 2160, 125, "hevc");
     if (hd.empty()) return 1;
 
     Json report = Json::object();
@@ -288,10 +295,11 @@ int main(int argc, char** argv) {
     };
 
     Json dec = Json::array();
-    for (const auto& [path, label] : {std::pair{hd, std::string("1080p")}, std::pair{uhd, std::string("2160p")}}) {
+    for (const auto& [path, label] : {std::pair{hd, std::string("1080p")}, std::pair{uhd, std::string("2160p")},
+                                      std::pair{uhdHevc, std::string("2160p HEVC")}}) {
         if (path.empty()) continue;
         for (HardwareMode m : {HardwareMode::Off, HardwareMode::On, HardwareMode::Auto}) {
-            Json j = decodeBench(path, label, m, std::min(decodeFrames, label == "2160p" ? 120 : 245));
+            Json j = decodeBench(path, label, m, std::min(decodeFrames, label == "1080p" ? 245 : 120));
             row("decode " + label + (m == HardwareMode::Off ? " (CPU)" : m == HardwareMode::On ? " (GPU)" : " (Auto)"),
                 j.at("error").isString() ? "error" : num(j, "fps") + " fps", str(j, "error").empty() ? str(j, "decoder") : str(j, "error"));
             dec.push(std::move(j));

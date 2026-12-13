@@ -49,9 +49,9 @@ struct DecodeCase {
     int bitDepth = 8;
     bool chromaFull = false; // 4:2:2 or 4:4:4 (most GPU decoders only do 4:2:0)
 };
-// Auto decode policy. Copying a GPU frame back to memory costs about as much as decoding light H.264 on a
-// few CPU cores, so the GPU only pays off for heavy streams: HEVC / AV1 / VP9 from 720p up, 10-bit, H.264
-// above 1440p, or any GPU-decodable stream when the CPU has fewer than 4 cores. Pure function (tested).
+// Auto decode policy. Copying a GPU frame back to memory costs more than decoding H.264 on 4+ CPU cores at
+// any size, so the GPU only pays off for heavy codecs: HEVC / AV1 / VP9 from 720p up (or 10-bit), or any
+// GPU-decodable stream when the CPU has fewer than 4 cores. Pure function (tested).
 bool autoPrefersGpuDecode(const DecodeCase& c, unsigned physicalCores);
 struct HardwareCapabilities {
     std::vector<std::string> decodeDevices; // device types that opened on this machine ("d3d11va", "cuda"...)
