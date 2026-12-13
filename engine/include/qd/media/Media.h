@@ -81,6 +81,25 @@ struct HardwareCapabilities {
 };
 HardwareCapabilities hardwareCapabilities(); // probed once, then cached
 
+// ---- smart rendering (export copies untouched frames from the source, no decode / encode)
+// Copying is only done for codecs whose frames stand alone (ProRes, DNxHR), between streams that a decoder
+// cannot tell apart: same codec, profile, size, alpha, scan and colour tags.
+struct CompressedFormat {
+    std::string codec;        // FFmpeg codec id name: "prores", "dnxhd", ...
+    uint32_t tag = 0;         // container fourcc (for ProRes it is the profile: apco apcs apcn apch ap4h ap4x)
+    int width = 0, height = 0;
+    bool alpha = false;
+    bool progressive = true;
+    std::string color;        // "primaries/transfer/matrix/range"
+    int dnxCid = 0;           // DNxHD/HR compression id (its profile)
+    bool intraOnly = false;
+    bool matches(const CompressedFormat& o) const;
+};
+struct CompressedFrame {
+    std::vector<uint8_t> data;
+    bool keyframe = true;
+};
+
 class MediaReader {
 public:
     virtual ~MediaReader() = default;
@@ -90,6 +109,10 @@ public:
     // Reads `frames` audio frames starting at media time `start`, converted to `fmt`.
     // Missing samples (before start / after end) are zero-filled.
     virtual Result<AudioBuffer> audio(Time start, size_t frames, AudioFormat fmt) = 0;
+    // Smart rendering: the video stream's coding, and the compressed frame shown at media time t (which must
+    // fall exactly on a frame). Readers that cannot do it say so.
+    virtual Result<CompressedFormat> compressedFormat() { return makeError("not supported"); }
+    virtual Result<CompressedFrame> compressedVideo(Time) { return makeError("not supported"); }
 };
 
 struct EncodeSettings {
@@ -107,6 +130,9 @@ struct EncodeSettings {
     AudioFormat audioFormat;
     int64_t audioBitrate = 192'000;
     int gop = 0;  // keyframe interval in frames; 0 = 2 seconds. Proxies use short GOPs for fast seeking.
+    // Codec profile. ProRes ("prores_ks"): proxy | lt | standard | hq (default) | 4444 | 4444xq.
+    // DNxHR ("dnxhd"): dnxhr_lb | dnxhr_sq | dnxhr_hq (default) | dnxhr_hqx | dnxhr_444.
+    std::string profile;
 };
 
 class MediaWriter {
@@ -116,6 +142,10 @@ public:
     virtual Result<void> writeAudio(const AudioBuffer& samples) = 0;
     virtual Result<void> finish() = 0;
     virtual std::string encoderName() const { return {}; } // the FFmpeg encoder actually used
+    // Smart rendering: what the video stream is coded as, and writing a compressed frame (from a source of a
+    // matching format) in place of an encoded one.
+    virtual CompressedFormat videoFormat() const { return {}; }
+    virtual Result<void> writeVideoPacket(const CompressedFrame&) { return makeError("not supported"); }
     virtual bool encoderIsHardware() const { return false; } // true when it encodes on the GPU
 };
 

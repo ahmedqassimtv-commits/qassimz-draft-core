@@ -207,6 +207,15 @@ HardwareMode hardwareDecoding() { return HardwareMode::Off; }
 HardwareCapabilities hardwareCapabilities() { return {}; }
 #endif
 
+bool CompressedFormat::matches(const CompressedFormat& o) const {
+    if (codec.empty() || codec != o.codec || !intraOnly || !o.intraOnly) return false;
+    if (width != o.width || height != o.height || alpha != o.alpha || !progressive || !o.progressive) return false;
+    if (color != o.color) return false;
+    if (codec == "prores") return tag == o.tag;
+    if (codec == "dnxhd") return dnxCid != 0 && dnxCid == o.dnxCid;
+    return false;  // other intra codecs: not proven safe to mix yet
+}
+
 bool mediaBackendAvailable() {
 #ifdef QD_HAS_FFMPEG
     return true;

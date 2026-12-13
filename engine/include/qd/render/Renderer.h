@@ -69,7 +69,16 @@ public:
         // Premiere's "Use Previews": green frames come from the render cache instead of being rendered again.
         // Faster; the stored frames are ProRes, so off by default (an export renders everything at full quality).
         bool usePreviews = false;
+        // Smart rendering (on by default, like Premiere): frames that show one untouched clip whose coding
+        // matches the export's are copied from the source, not decoded and encoded again. Only for codecs
+        // whose frames stand alone (ProRes, DNxHR) with the same profile, size, alpha, scan and colour tags.
+        bool smartRender = true;
     };
+    struct ExportStats {
+        int64_t frames = 0;
+        int64_t copied = 0;  // smart-rendered (copied from sources)
+    };
+    const ExportStats& lastExportStats() const { return m_exportStats; }
     Result<void> exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts);
 
     FrameCache& cache() { return m_cache; }
@@ -131,6 +140,10 @@ private:
     std::vector<FlowEntry> m_flowCache;   // the flows of the last source pairs (slow motion reuses them)
     bool m_interpOnGpu = false;            // this frame renders on the GPU: in-betweens warp there too
     bool m_useDiskCache = true;
+    ExportStats m_exportStats;
+    // Smart rendering: the source file and media time when frame `frame` shows exactly one untouched media
+    // clip (no effects, motion, opacity, blend, transition or speed change; source size and rate = sequence's).
+    bool passThroughSource(const Sequence& seq, int64_t frame, std::string* path, Time* sourceTime);
     // Signature parts: per-clip content hash (per sequence revision), source file identity, measured times.
     uint64_t clipHash(const Clip& clip, uint64_t revision);
     uint64_t fileIdentity(const std::string& path);

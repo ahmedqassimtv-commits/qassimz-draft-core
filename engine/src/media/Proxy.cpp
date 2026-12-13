@@ -129,10 +129,12 @@ Result<std::string> createProxyFile(const std::string& source, const std::string
     es.crf = 26;
     es.preset = "veryfast";
     if (format.codec == "prores") {
-        es.videoCodec = "prores_ks";  // profile "proxy" (FFmpeg's own encoder, LGPL)
+        es.videoCodec = "prores_ks";  // FFmpeg's own encoder (LGPL)
+        es.profile = "proxy";
         es.videoBitrate = 0;
     } else if (format.codec == "dnxhr") {
-        es.videoCodec = "dnxhd";      // profile "dnxhr_lb"
+        es.videoCodec = "dnxhd";
+        es.profile = "dnxhr_lb";
         es.videoBitrate = 0;
     }
     es.gop = 1 + int(std::lround(info.frameRate.fps.toDouble() / 2));  // keyframe every half second
