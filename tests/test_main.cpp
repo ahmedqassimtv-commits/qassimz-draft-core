@@ -10,6 +10,7 @@
 #include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
 #include "qd/graph/NodeGraph.h"
+#include "qd/media/Media.h"
 #include "qd/project/Package.h"
 #include "qd/render/Renderer.h"
 #include "qd/render/TimelineView.h"
@@ -208,6 +209,7 @@ void qdTestCheck(bool ok, const char* expr, const char* file, int line) {
 
 int main(int argc, char** argv) {
     Log::setLevel(LogLevel::Warn);
+    setDecodeCalibrationFile("");  // tests measure decoders in memory only, never touching the user's choices
     const std::string filter = argc > 1 ? argv[1] : "";  // qd-tests playback  -> only tests whose name contains it
     for (auto& [name, fn] : registry()) {
         if (!filter.empty() && name.find(filter) == std::string::npos) continue;

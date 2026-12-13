@@ -27,6 +27,16 @@ protected:
     float progress(Time t) const { return clamp01(getFloat("progress", t)); }
 };
 
+// Runs engine/shaders/transition.comp (per-pixel transitions) on A and B.
+gpu::TexturePtr transitionKernel(gpu::Device& dev, gpu::Texture& a, gpu::Texture& b, int mode, std::initializer_list<float> p) {
+    struct { int w, h, mode, pad; float p[8]; } pc{a.width(), a.height(), mode, 0, {}};
+    std::copy(p.begin(), p.end(), pc.p);
+    auto out = dev.create(a.width(), a.height());
+    dev.dispatch({"transition", {out.get(), &a, &b}, &pc, sizeof(pc), {}, (a.width() + 15) / 16, (a.height() + 15) / 16});
+    return out;
+}
+bool sameSize(gpu::Texture* a, gpu::Texture* b) { return a && b && a->width() == b->width() && a->height() == b->height(); }
+
 // Dip to color: A fades to the color, then the color fades to B.
 class DipNode final : public TransitionNode {
 public:
@@ -61,6 +71,12 @@ public:
         for (size_t i = 0; i < out->pixelCount() * 4; ++i) out->data()[i] = std::min(1.0f, a.data()[i] * ka + b.data()[i] * kb);
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!sameSize(in[0], in[1])) return nullptr;
+        float t = progress(ctx.time);
+        return transitionKernel(dev, *in[0], *in[1], 0, {std::min(1.0f, 2 * (1 - t)), std::min(1.0f, 2 * t)});
+    }
 };
 
 class GammaDissolveNode final : public TransitionNode {
@@ -81,6 +97,11 @@ public:
             po[3] = alpha;
         }
         return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!sameSize(in[0], in[1])) return nullptr;
+        return transitionKernel(dev, *in[0], *in[1], 1, {progress(ctx.time)});
     }
 };
 
@@ -104,6 +125,21 @@ public:
         ops::composite(*out, b, Mat3::translate({std::round(offB.x), std::round(offB.y)}));
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!sameSize(in[0], in[1])) return nullptr;
+        float t = progress(ctx.time);
+        t = t * t * (3 - 2 * t);
+        int d = int(std::lround(getFloat("direction", ctx.time)));
+        Vec2 dir = d == 0 ? Vec2{1, 0} : d == 1 ? Vec2{-1, 0} : d == 2 ? Vec2{0, 1} : Vec2{0, -1};
+        Vec2 size{float(in[0]->width()), float(in[0]->height())};
+        Vec2 offB{dir.x * size.x * (1 - t), dir.y * size.y * (1 - t)};
+        Vec2 offA = m_push ? Vec2{-dir.x * size.x * t, -dir.y * size.y * t} : Vec2{0, 0};
+        auto out = dev.create(in[0]->width(), in[0]->height());
+        dev.composite(*out, *in[0], Mat3::translate({std::round(offA.x), std::round(offA.y)}), 1.0f, BlendMode::Normal);
+        dev.composite(*out, *in[1], Mat3::translate({std::round(offB.x), std::round(offB.y)}), 1.0f, BlendMode::Normal);
+        return out;
+    }
 private:
     bool m_push;
 };
@@ -125,6 +161,13 @@ public:
             }
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!sameSize(in[0], in[1])) return nullptr;
+        float t = progress(ctx.time), f = std::max(1.0f, px("feather", ctx));
+        float cx = in[0]->width() * 0.5f, cy = in[0]->height() * 0.5f, maxR = std::sqrt(cx * cx + cy * cy) + f;
+        return transitionKernel(dev, *in[0], *in[1], 2, {cx, cy, maxR * t, f});
+    }
 };
 
 class BarnDoorsNode final : public TransitionNode {
@@ -143,6 +186,11 @@ public:
             }
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!sameSize(in[0], in[1])) return nullptr;
+        return transitionKernel(dev, *in[0], *in[1], 3, {progress(ctx.time), getFloat("vertical", ctx.time) > 0.5f ? 1.f : 0.f});
+    }
 };
 
 class CrossZoomNode final : public TransitionNode {
@@ -159,6 +207,17 @@ public:
         ops::composite(lb, b, Mat3::translate(c) * Mat3::scale({zb, zb}) * Mat3::translate(c * -1.0f));
         float k = clamp01((t - 0.35f) / 0.3f);
         return std::make_shared<Image>(ops::mix(la, lb, k));
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!sameSize(in[0], in[1])) return nullptr;
+        float t = progress(ctx.time), s = getFloat("strength", ctx.time);
+        float za = 1 + (s - 1) * t, zb = s - (s - 1) * t;
+        Vec2 c{in[0]->width() * 0.5f, in[0]->height() * 0.5f};
+        auto la = dev.create(in[0]->width(), in[0]->height()), lb = dev.create(in[0]->width(), in[0]->height());
+        dev.composite(*la, *in[0], Mat3::translate(c) * Mat3::scale({za, za}) * Mat3::translate(c * -1.0f), 1.0f, BlendMode::Normal);
+        dev.composite(*lb, *in[1], Mat3::translate(c) * Mat3::scale({zb, zb}) * Mat3::translate(c * -1.0f), 1.0f, BlendMode::Normal);
+        return dev.mix(*la, *lb, clamp01((t - 0.35f) / 0.3f));
     }
 };
 

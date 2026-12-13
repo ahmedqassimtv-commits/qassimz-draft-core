@@ -37,6 +37,7 @@ double since(Clock::time_point t) { return std::chrono::duration<double>(Clock::
 
 struct Options {
     bool quick = false;
+    bool recalibrate = false;  // forget this machine's decode choices and measure again
     std::string out;
     fs::path mediaDir = fs::temp_directory_path() / "qd_bench";
 };
@@ -253,10 +254,11 @@ int main(int argc, char** argv) {
     Options o;
     for (int i = 1; i < argc; ++i) {
         if (!std::strcmp(argv[i], "--quick")) o.quick = true;
+        else if (!std::strcmp(argv[i], "--recalibrate")) o.recalibrate = true;
         else if (!std::strcmp(argv[i], "--out") && i + 1 < argc) o.out = argv[++i];
         else if (!std::strcmp(argv[i], "--media-dir") && i + 1 < argc) o.mediaDir = argv[++i];
         else {
-            std::printf("usage: qd-bench [--quick] [--out report.json] [--media-dir DIR]\n");
+            std::printf("usage: qd-bench [--quick] [--recalibrate] [--out report.json] [--media-dir DIR]\n");
             return 2;
         }
     }
@@ -289,12 +291,13 @@ int main(int argc, char** argv) {
     report["profile"] = prof.toJson();
     report["quick"] = o.quick;
 
-    std::printf("\n%-34s %10s   %s\n", "test", "result", "details");
+    std::printf("\n%-46s %10s   %s\n", "test", "result", "details");
     auto row = [](const std::string& name, const std::string& value, const std::string& details) {
-        std::printf("%-34s %10s   %s\n", name.c_str(), value.c_str(), details.c_str());
+        std::printf("%-46s %10s   %s\n", name.c_str(), value.c_str(), details.c_str());
         std::fflush(stdout);
     };
 
+    if (o.recalibrate) resetDecodeCalibration();
     Json dec = Json::array();
     for (const auto& [path, label] : {std::pair{hd, std::string("1080p")}, std::pair{uhd, std::string("2160p")},
                                       std::pair{uhdHevc, std::string("2160p HEVC")}}) {
@@ -307,6 +310,19 @@ int main(int argc, char** argv) {
         }
     }
     report["decode"] = std::move(dec);
+    Json cal = Json::array();
+    for (const auto& c : decodeChoices()) {
+        row("auto decode: " + c.key, c.gpu ? "GPU" : "CPU",
+            "CPU " + std::to_string(int(c.cpuFps)) + " fps, GPU " + std::to_string(int(c.gpuFps)) + " fps (measured once, decode only)");
+        Json j = Json::object();
+        j["key"] = c.key;
+        j["gpu"] = c.gpu;
+        j["cpuFps"] = c.cpuFps;
+        j["gpuFps"] = c.gpuFps;
+        cal.push(std::move(j));
+    }
+    report["decodeCalibration"] = std::move(cal);
+    report["decodeCalibrationFile"] = decodeCalibrationFile();
 
     Bench b(hd);
     if (!b.ok) {

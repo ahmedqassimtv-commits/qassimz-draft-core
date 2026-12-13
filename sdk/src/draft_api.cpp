@@ -609,6 +609,23 @@ const char* qd_proxies_status_json(qd_project* p) {
     return out.c_str();
 }
 
+const char* qd_decode_calibration_json(void) {
+    static thread_local std::string out;
+    Json arr = Json::array();
+    for (const auto& d : decodeChoices()) {
+        Json j = Json::object();
+        j["key"] = d.key;
+        j["gpu"] = d.gpu;
+        j["cpuFps"] = d.cpuFps;
+        j["gpuFps"] = d.gpuFps;
+        arr.push(std::move(j));
+    }
+    out = arr.dump();
+    return out.c_str();
+}
+
+void qd_decode_calibration_reset(void) { resetDecodeCalibration(); }
+
 const char* qd_performance_profile_json(void) {
     static std::string out;
     Json j = Json::object();

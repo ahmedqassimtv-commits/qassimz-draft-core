@@ -14,6 +14,18 @@ ImagePtr copyOf(const ConstImagePtr& in) { return in ? std::make_shared<Image>(*
 
 ImagePtr blank(const RenderContext& ctx) { return std::make_shared<Image>(ctx.outWidth(), ctx.outHeight()); }
 
+// engine/shaders/generate.comp (shapes, glow passes) on `src`; `extra` is binding 2.
+gpu::TexturePtr generateKernel(gpu::Device& dev, gpu::Texture& src, int mode, std::initializer_list<float> p,
+                               gpu::Texture* extra = nullptr) {
+    struct { int w, h, mode, ia; float p[28]; } pc{src.width(), src.height(), mode, 0, {}};
+    std::copy(p.begin(), p.end(), pc.p);
+    auto out = dev.create(src.width(), src.height());
+    std::vector<gpu::Texture*> tex{out.get(), &src};
+    if (extra) tex.push_back(extra);
+    dev.dispatch({"generate", tex, &pc, sizeof(pc), {}, (src.width() + 15) / 16, (src.height() + 15) / 16});
+    return out;
+}
+
 // ---------------------------------------------------------------- sources
 class SolidNode final : public Node {
 public:
@@ -67,6 +79,13 @@ public:
         ops::drawCircle(*out, pxv("center", ctx), px("radius", ctx), getColor("color", ctx.time));
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        Vec2 c = pxv("center", ctx);
+        Color col = getColor("color", ctx.time);
+        return generateKernel(dev, *in[0], 6, {c.x, c.y, px("radius", ctx), col.r, col.g, col.b, col.a});
+    }
 };
 
 class RectNode final : public Node {
@@ -80,6 +99,13 @@ public:
         ImagePtr out = in[0] ? copyOf(in[0]) : blank(ctx);
         ops::drawRect(*out, pxv("position", ctx), pxv("size", ctx), getColor("color", ctx.time));
         return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        Vec2 p = pxv("position", ctx), s = pxv("size", ctx);
+        Color col = getColor("color", ctx.time);
+        return generateKernel(dev, *in[0], 7, {p.x, p.y, s.x, s.y, col.r, col.g, col.b, col.a});
     }
 };
 
@@ -218,6 +244,13 @@ public:
         }
         return out;
     }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        auto hi = generateKernel(dev, *in[0], 9, {getFloat("threshold", ctx.time)});
+        auto glow = dev.gaussianBlur(*hi, getFloat("radius", ctx.time) * ctx.quality);
+        return generateKernel(dev, *in[0], 10, {getFloat("intensity", ctx.time)}, glow.get());
+    }
 };
 
 class VignetteNode final : public Node {
@@ -322,6 +355,15 @@ public:
                 for (int c = 0; c < 4; ++c) po[x * 4 + c] = pa[x * 4 + c] + (pb[x * 4 + c] - pa[x * 4 + c]) * k;
             }
         }
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0] || !in[1] || in[0]->width() != in[1]->width() || in[0]->height() != in[1]->height()) return nullptr;
+        struct { int w, h, mode, pad; float p[8]; } pc{in[0]->width(), in[0]->height(), 4, 0,
+                                                         {clamp01(getFloat("progress", ctx.time)), std::max(1e-4f, getFloat("softness", ctx.time))}};
+        auto out = dev.create(in[0]->width(), in[0]->height());
+        dev.dispatch({"transition", {out.get(), in[0], in[1]}, &pc, sizeof(pc), {}, (pc.w + 15) / 16, (pc.h + 15) / 16});
         return out;
     }
 };

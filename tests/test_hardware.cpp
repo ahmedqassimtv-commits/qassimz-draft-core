@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -189,4 +190,75 @@ HTEST(auto_decode_policy) {
     // A weak CPU takes the GPU for anything it can decode.
     HCHECK(gpu("h264", 1280, 720, 8, false, 2));
     HCHECK(!gpu("prores", 1280, 720, 8, false, 2));
+}
+
+HTEST(decode_calibration_table_persists_per_machine) {
+    const std::string file = tmp("calibration/decode.json");
+    fs::remove_all(fs::path(file).parent_path());
+    setDecodeCalibrationFile(file);
+    DecodeCase c;
+    c.codec = "hevc";
+    c.width = 3840;
+    c.height = 2160;
+    c.bitDepth = 10;
+    const std::string key = decodeCalibrationKey(c, "d3d11va");
+    HCHECK(key == "hevc 2160p 10-bit 4:2:0 d3d11va");
+    c.height = 1088;
+    HCHECK(decodeCalibrationKey(c, "cuda") == "hevc 1080p 10-bit 4:2:0 cuda");  // 1088 decodes like 1080
+    HCHECK(!findDecodeChoice(key));
+    recordDecodeChoice({key, true, 20, 60});
+    recordDecodeChoice({"h264 1080p 8-bit 4:2:0 d3d11va", false, 130, 40});
+    recordDecodeChoice({key, false, 50, 40});  // replaces, doesn't duplicate
+    HCHECK(decodeChoices().size() == 2);
+    HCHECK(fs::exists(file));
+    // A new session (same machine) reads the choices back.
+    setDecodeCalibrationFile(file);
+    auto again = findDecodeChoice(key);
+    HCHECK(again && !again->gpu && again->cpuFps == 50 && again->gpuFps == 40);
+    HCHECK(decodeChoices().size() == 2);
+    // Choices measured on another machine are ignored (and overwritten on the next measurement).
+    {
+        std::ofstream f(file, std::ios::trunc);
+        f << R"({"machine": "some other CPU | some other GPU | 2 cores", "choices": [{"key": "x", "gpu": true, "cpuFps": 1, "gpuFps": 2}]})";
+    }
+    setDecodeCalibrationFile(file);
+    HCHECK(decodeChoices().empty());
+    resetDecodeCalibration();
+    HCHECK(!fs::exists(file));
+    setDecodeCalibrationFile("");  // memory only for the rest of the tests
+    recordDecodeChoice({key, true, 1, 2});
+    HCHECK(findDecodeChoice(key).has_value());
+    resetDecodeCalibration();
+}
+
+HTEST(auto_decode_calibrates_once_per_kind_of_stream) {
+    if (!mediaBackendAvailable()) return;
+    setDecodeCalibrationFile("");
+    resetDecodeCalibration();
+    const std::string path = tmp("calibrate.mp4");
+    HCHECK(!writeClip(path, settings(), 40).empty());
+    setHardwareDecoding(HardwareMode::Auto);
+    auto r = openMediaReader(path);
+    HCHECK(r.ok());
+    if (!r.ok()) return;
+    const auto choices = decodeChoices();
+    if (hardwareCapabilities().decodeDevices.empty()) {
+        HCHECK(choices.empty());  // nothing to compare against: no measurement
+        HCHECK(r.value()->info().videoDecoder.find('(') == std::string::npos);
+        return;
+    }
+    // A GPU decoder exists: the first open measured both and the reader follows the winner.
+    HCHECK(choices.size() == 1);
+    if (choices.size() != 1) return;
+    std::printf("  %s: CPU %.0f fps, GPU %.0f fps -> %s\n", choices[0].key.c_str(), choices[0].cpuFps, choices[0].gpuFps,
+                choices[0].gpu ? "GPU" : "CPU");
+    const bool onGpu = r.value()->info().videoDecoder.find('(') != std::string::npos;
+    HCHECK(onGpu == choices[0].gpu);
+    // Same kind of stream again: no new measurement, same decision.
+    auto r2 = openMediaReader(path);
+    HCHECK(r2.ok() && decodeChoices().size() == 1);
+    HCHECK(r2.ok() && (r2.value()->info().videoDecoder.find('(') != std::string::npos) == choices[0].gpu);
+    auto f = r.value()->videoFrame(Rational(5, 25));
+    HCHECK(f.ok());
+    resetDecodeCalibration();
 }

@@ -2,6 +2,7 @@
 // Draft Core engine (Qassimz Draft) - media I/O interfaces. Backends: FFmpeg (default). Other backends
 // (e.g. platform hardware decoders, RAW camera SDKs) implement the same interfaces.
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,8 +36,8 @@ struct MediaInfo {
 // ---- hardware video decode / encode
 // Decode: D3D11VA / DXVA2 (any GPU on Windows), NVDEC (cuda), VAAPI (Linux), VideoToolbox (macOS).
 // Encode: NVENC, AMD AMF, Intel QuickSync, Media Foundation (Windows), VideoToolbox.
-// Decode, per file: Auto uses the GPU only where it beats the CPU (autoPrefersGpuDecode), On always tries
-// the GPU, Off never does. Encode: Auto and On try GPU encoders first. Any GPU failure falls back to the
+// Decode, per file: Auto uses the GPU only where it beats the CPU on this machine (measured once per kind of
+// stream, see "Decode calibration" below), On always tries the GPU, Off never does. Encode: Auto and On try GPU encoders first. Any GPU failure falls back to the
 // CPU, so every mode is always safe.
 enum class HardwareMode { Auto, Off, On };
 void setHardwareDecoding(HardwareMode mode); // affects readers opened afterwards
@@ -49,10 +50,31 @@ struct DecodeCase {
     int bitDepth = 8;
     bool chromaFull = false; // 4:2:2 or 4:4:4 (most GPU decoders only do 4:2:0)
 };
-// Auto decode policy. Copying each decoded frame from the GPU back to memory costs more than decoding on
-// 4+ CPU cores (measured for H.264 and HEVC up to UHD), so Auto uses the GPU decoder only on CPUs with
-// fewer than 4 cores. Pure function (tested).
+// Fallback when a stream can't be measured (too short, a still): GPU decoders only on CPUs with fewer than 4
+// cores. Pure function (tested).
 bool autoPrefersGpuDecode(const DecodeCase& c, unsigned physicalCores);
+
+// ---- Decode calibration
+// GPUs differ too much for one rule: on an RX 580 the copy of each frame back to memory makes d3d11va 3x
+// slower than 4 CPU cores, while NVDEC, QuickSync or VideoToolbox may win easily - and HEVC 10-bit or AV1 can
+// overwhelm a CPU. So the first time Auto meets a kind of stream (codec, height class, bit depth, chroma,
+// GPU decoder) it decodes a few frames both ways and keeps the faster. Choices are kept for this machine
+// in a small JSON file and reused; they reset when the CPU or GPU changes.
+struct DecodeChoice {
+    std::string key;     // "hevc 2160p 10-bit 4:2:0 d3d11va"
+    bool gpu = false;    // the GPU decoder won
+    double cpuFps = 0, gpuFps = 0;
+};
+std::string decodeCalibrationKey(const DecodeCase& c, const std::string& gpuDecoder);
+std::optional<DecodeChoice> findDecodeChoice(const std::string& key);
+void recordDecodeChoice(const DecodeChoice& choice);
+std::vector<DecodeChoice> decodeChoices();
+void resetDecodeCalibration();
+// Where choices are kept. Default: %LOCALAPPDATA%\QassimzDraft (Windows), ~/Library/Caches/QassimzDraft
+// (macOS), $XDG_CACHE_HOME or ~/.cache/qassimz-draft (Linux), file decode-calibration.json. "" keeps them in
+// memory only (tests).
+void setDecodeCalibrationFile(const std::string& path);
+std::string decodeCalibrationFile();
 struct HardwareCapabilities {
     std::vector<std::string> decodeDevices; // device types that opened on this machine ("d3d11va", "cuda"...)
     std::vector<std::string> encoders;      // hardware encoders that opened here ("h264_amf", "hevc_nvenc"...)

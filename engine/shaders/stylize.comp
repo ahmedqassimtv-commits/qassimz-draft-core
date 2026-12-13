@@ -1,0 +1,114 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Neighbourhood effects: crop, directional / zoom blur, sharpen, emboss, find edges, mosaic, unsharp mask.
+// GPU mirror of the CPU nodes in engine/src/effects/VideoEffects.cpp. Source: binding 1 (w x h).
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P {
+    int w, h, mode, ow;     // output is w x h except mosaic averages (ow x oh blocks)
+    int oh, pad0, pad1, pad2;
+    float p0, p1, p2, p3, p4, p5, p6, p7;
+} pc;
+
+vec4 px(int x, int y) { return load1(clamp(y, 0, pc.h - 1) * pc.w + clamp(x, 0, pc.w - 1)); }
+vec4 fetch(int x, int y) {
+    if (x < 0 || y < 0 || x >= pc.w || y >= pc.h) return vec4(0.0);
+    return load1(y * pc.w + x);
+}
+vec4 sampleBilinear(vec2 q) {
+    vec2 f = q - 0.5;
+    ivec2 i0 = ivec2(floor(f));
+    vec2 t = f - vec2(i0);
+    return mix(mix(fetch(i0.x, i0.y), fetch(i0.x + 1, i0.y), t.x), mix(fetch(i0.x, i0.y + 1), fetch(i0.x + 1, i0.y + 1), t.x), t.y);
+}
+vec4 sampleClamped(vec2 q) {
+    return sampleBilinear(vec2(clamp(q.x, 0.5, float(pc.w) - 0.5), clamp(q.y, 0.5, float(pc.h) - 0.5)));
+}
+float srgbEncode(float v) {
+    if (v <= 0.0) return 0.0;
+    return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+}
+float srgbDecode(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+float lumOf(vec4 c) { return c.a > 0.0 ? luma709(c.rgb) / c.a : 0.0; }
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pc.mode == 6) {         // mosaic pass 1: one thread per block, average into the small output
+        if (pos.x >= pc.ow || pos.y >= pc.oh) return;
+        int x0 = pos.x * pc.w / pc.ow, x1 = (pos.x + 1) * pc.w / pc.ow;
+        int y0 = pos.y * pc.h / pc.oh, y1 = (pos.y + 1) * pc.h / pc.oh;
+        vec4 acc = vec4(0.0);
+        int n = 0;
+        for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) { acc += load1(y * pc.w + x); ++n; }
+        store0(pos.y * pc.ow + pos.x, n > 0 ? acc * (1.0 / float(n)) : acc);
+        return;
+    }
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    const int i = pos.y * pc.w + pos.x;
+    const vec2 c = vec2(pos) + 0.5;
+    vec4 o;
+    if (pc.mode == 0) {         // crop: p0 left, p1 right, p2 top, p3 bottom, p4 feather (pixels)
+        o = load1(i);
+        float d = min(min(c.x - pc.p0, pc.p1 - c.x), min(c.y - pc.p2, pc.p3 - c.y));
+        float k = clamp(d / pc.p4 + 0.5, 0.0, 1.0);
+        if (k < 1.0) o *= k;
+    } else if (pc.mode == 1) {  // directional blur: p0,p1 direction, p2 length, p3 samples
+        int n = int(pc.p3);
+        o = vec4(0.0);
+        for (int s = 0; s < n; ++s) {
+            float t = (float(s) / float(n - 1) - 0.5) * pc.p2;
+            o += sampleClamped(c + vec2(pc.p0, pc.p1) * t);
+        }
+        o *= 1.0 / float(n);
+    } else if (pc.mode == 2) {  // zoom blur: p0,p1 centre, p2 amount
+        const int n = 24;
+        vec2 ctr = vec2(pc.p0, pc.p1);
+        o = vec4(0.0);
+        for (int s = 0; s < n; ++s) {
+            float k = 1.0 - pc.p2 * (float(s) / float(n - 1)) * 0.5;
+            o += sampleClamped(ctr + (c - ctr) * k);
+        }
+        o *= 1.0 / float(n);
+    } else if (pc.mode == 3) {  // sharpen: p0 k
+        vec4 cc = px(pos.x, pos.y);
+        vec4 nb = px(pos.x - 1, pos.y) + px(pos.x + 1, pos.y) + px(pos.x, pos.y - 1) + px(pos.x, pos.y + 1);
+        o = cc * (1.0 + 4.0 * pc.p0) + nb * (-pc.p0);
+        o = vec4(max(o.rgb, vec3(0.0)), cc.a);
+    } else if (pc.mode == 4) {  // emboss: p0,p1 offset, p2 blend
+        vec2 d = vec2(pc.p0, pc.p1);
+        float v = srgbDecode(clamp(0.5 + (srgbEncode(lumOf(sampleClamped(c + d))) - srgbEncode(lumOf(sampleClamped(c - d)))), 0.0, 1.0));
+        vec4 org = load1(i);
+        o = mix(vec4(v * org.a, v * org.a, v * org.a, org.a), org, pc.p2);
+    } else if (pc.mode == 5) {  // find edges: p0 invert, p1 blend
+        float L[9];
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx) {
+                vec4 q = px(pos.x + dx, pos.y + dy);
+                L[(dy + 1) * 3 + dx + 1] = q.a > 0.0 ? srgbEncode(luma709(q.rgb) / q.a) : 0.0;
+            }
+        float gx = -L[0] - 2.0 * L[3] - L[6] + L[2] + 2.0 * L[5] + L[8];
+        float gy = -L[0] - 2.0 * L[1] - L[2] + L[6] + 2.0 * L[7] + L[8];
+        float m = clamp(sqrt(gx * gx + gy * gy), 0.0, 1.0);
+        float v = srgbDecode(pc.p0 > 0.5 ? m : 1.0 - m);
+        vec4 org = load1(i);
+        o = mix(vec4(v * org.a, v * org.a, v * org.a, org.a), org, pc.p1);
+    } else if (pc.mode == 7) {  // mosaic pass 2: block colour from binding 2 (ow x oh)
+        int bx = 0, by = 0;
+        // the block whose [x0, x1) holds this pixel (integer division bounds, as on the CPU)
+        bx = (pos.x * pc.ow) / pc.w;
+        while (bx > 0 && bx * pc.w / pc.ow > pos.x) --bx;
+        while (bx + 1 < pc.ow && (bx + 1) * pc.w / pc.ow <= pos.x) ++bx;
+        by = (pos.y * pc.oh) / pc.h;
+        while (by > 0 && by * pc.h / pc.oh > pos.y) --by;
+        while (by + 1 < pc.oh && (by + 1) * pc.h / pc.oh <= pos.y) ++by;
+        o = load2(by * pc.ow + bx);
+    } else {                    // unsharp mask combine: binding 2 = blurred; p0 amount, p1 threshold
+        vec4 org = load1(i), b = load2(i);
+        o = org;
+        for (int ch = 0; ch < 3; ++ch) {
+            float d = org[ch] - b[ch];
+            if (abs(d) >= pc.p1 * org.a) o[ch] = max(0.0, org[ch] + d * pc.p0);
+        }
+    }
+    store0(i, o);
+}

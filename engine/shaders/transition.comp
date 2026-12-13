@@ -1,0 +1,47 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Per-pixel transitions between A (outgoing, binding 1) and B (incoming, binding 2).
+// GPU mirror of the CPU nodes in engine/src/effects/Transitions.cpp and WipeNode (BuiltinNodes.cpp).
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P {
+    int w, h, mode, pad;
+    float p0, p1, p2, p3, p4, p5, p6, p7;
+} pc;
+
+float srgbEncode(float v) {
+    if (v <= 0.0) return 0.0;
+    return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+}
+float srgbDecode(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    const int i = pos.y * pc.w + pos.x;
+    vec4 a = load1(i), b = load2(i), o;
+    if (pc.mode == 0) {                 // additive dissolve: p0 ka, p1 kb
+        o = min(vec4(1.0), a * pc.p0 + b * pc.p1);
+    } else if (pc.mode == 1) {          // cross dissolve on display-encoded values: p0 t
+        float t = pc.p0;
+        float alpha = a.a + (b.a - a.a) * t;
+        for (int c = 0; c < 3; ++c) {
+            float ea = a.a > 0.0 ? srgbEncode(a[c] / a.a) : 0.0, eb = b.a > 0.0 ? srgbEncode(b[c] / b.a) : 0.0;
+            o[c] = srgbDecode(ea + (eb - ea) * t) * alpha;
+        }
+        o.a = alpha;
+    } else if (pc.mode == 2) {          // iris round: p0,p1 centre, p2 radius, p3 feather
+        float d = length(vec2(float(pos.x) + 0.5 - pc.p0, float(pos.y) + 0.5 - pc.p1));
+        float k = clamp((pc.p2 - d) / pc.p3 + 0.5, 0.0, 1.0);
+        o = mix(a, b, k);
+    } else if (pc.mode == 3) {          // barn doors: p0 t, p1 vertical
+        float u = pc.p1 > 0.5 ? (float(pos.y) + 0.5) / float(pc.h) : (float(pos.x) + 0.5) / float(pc.w);
+        o = abs(u - 0.5) * 2.0 < pc.p0 ? b : a;
+    } else {                            // wipe: p0 t, p1 softness
+        float u = (float(pos.x) + 0.5) / float(pc.w);
+        float edge = pc.p0 * (1.0 + pc.p1) - pc.p1;
+        float k = clamp((edge + pc.p1 - u) / pc.p1, 0.0, 1.0);
+        o = a + (b - a) * k;
+    }
+    store0(i, o);
+}
