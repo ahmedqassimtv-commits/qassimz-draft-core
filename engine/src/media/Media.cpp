@@ -36,6 +36,19 @@ Result<void> writeImage(const Image& image, const std::string& path, const Image
 #endif
 }
 
+bool autoPrefersGpuDecode(const DecodeCase& c, unsigned physicalCores) {
+    static const char* gpuCodecs[] = {"h264", "hevc", "av1", "vp9", "vp8", "mpeg2video", "vc1"};
+    bool known = false;
+    for (const char* n : gpuCodecs) known = known || c.codec == n;
+    if (!known || c.chromaFull) return false;  // ProRes, DNx, MJPEG...: CPU decoders only; 4:2:2: rarely on GPUs
+    if (physicalCores < 4) return true;         // a weak CPU loses to any hardware decoder
+    const int64_t px = int64_t(c.width) * int64_t(c.height);
+    if (c.codec == "hevc" || c.codec == "av1" || c.codec == "vp9")
+        return px >= int64_t(1280) * 720 || c.bitDepth > 8;
+    if (c.bitDepth > 8) return true;            // 10-bit H.264 etc.
+    return px > int64_t(2560) * 1440;           // H.264 / MPEG-2: only above 1440p
+}
+
 #ifndef QD_HAS_FFMPEG
 void setHardwareDecoding(HardwareMode) {}
 HardwareMode hardwareDecoding() { return HardwareMode::Off; }

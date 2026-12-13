@@ -112,7 +112,7 @@ AVPixelFormat attachDecoder(AVCodecContext* dec, const AVCodec* codec, std::stri
 }
 
 std::vector<EncoderChoice> encoderCandidates(const EncodeSettings& s) {
-    const bool hw = s.hardware == HardwareMode::Auto;
+    const bool hw = s.hardware != HardwareMode::Off;
     std::vector<EncoderChoice> out;
     auto add = [&](const char* name, bool isHw) {
         if (isHw && !hw) return;

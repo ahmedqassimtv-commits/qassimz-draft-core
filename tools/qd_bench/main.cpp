@@ -93,7 +93,7 @@ std::string makeMedia(const Options& o, const std::string& name, int w, int h, i
 Json decodeBench(const std::string& path, const std::string& label, HardwareMode mode, int frames) {
     Json j = Json::object();
     j["media"] = label;
-    j["mode"] = mode == HardwareMode::Off ? "cpu" : "auto";
+    j["mode"] = mode == HardwareMode::Off ? "cpu" : mode == HardwareMode::On ? "gpu" : "auto";
     setHardwareDecoding(mode);
     auto r = openMediaReader(path);
     setHardwareDecoding(HardwareMode::Auto);
@@ -290,9 +290,9 @@ int main(int argc, char** argv) {
     Json dec = Json::array();
     for (const auto& [path, label] : {std::pair{hd, std::string("1080p")}, std::pair{uhd, std::string("2160p")}}) {
         if (path.empty()) continue;
-        for (HardwareMode m : {HardwareMode::Off, HardwareMode::Auto}) {
+        for (HardwareMode m : {HardwareMode::Off, HardwareMode::On, HardwareMode::Auto}) {
             Json j = decodeBench(path, label, m, std::min(decodeFrames, label == "2160p" ? 120 : 245));
-            row("decode " + label + (m == HardwareMode::Off ? " (CPU)" : " (Auto)"),
+            row("decode " + label + (m == HardwareMode::Off ? " (CPU)" : m == HardwareMode::On ? " (GPU)" : " (Auto)"),
                 j.at("error").isString() ? "error" : num(j, "fps") + " fps", str(j, "error").empty() ? str(j, "decoder") : str(j, "error"));
             dec.push(std::move(j));
         }

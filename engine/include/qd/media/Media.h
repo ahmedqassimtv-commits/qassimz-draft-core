@@ -35,10 +35,24 @@ struct MediaInfo {
 // ---- hardware video decode / encode
 // Decode: D3D11VA / DXVA2 (any GPU on Windows), NVDEC (cuda), VAAPI (Linux), VideoToolbox (macOS).
 // Encode: NVENC, AMD AMF, Intel QuickSync, Media Foundation (Windows), VideoToolbox.
-// Auto tries the GPU and falls back to the CPU per file / per export, so it is always safe to leave on.
-enum class HardwareMode { Auto, Off };
+// Decode, per file: Auto uses the GPU only where it beats the CPU (autoPrefersGpuDecode), On always tries
+// the GPU, Off never does. Encode: Auto and On try GPU encoders first. Any GPU failure falls back to the
+// CPU, so every mode is always safe.
+enum class HardwareMode { Auto, Off, On };
 void setHardwareDecoding(HardwareMode mode); // affects readers opened afterwards
 HardwareMode hardwareDecoding();
+
+// What a file needs to decode, for the Auto decode policy.
+struct DecodeCase {
+    std::string codec;      // FFmpeg decoder name: "h264", "hevc", "av1", "vp9", "prores"...
+    int width = 0, height = 0;
+    int bitDepth = 8;
+    bool chromaFull = false; // 4:2:2 or 4:4:4 (most GPU decoders only do 4:2:0)
+};
+// Auto decode policy. Copying a GPU frame back to memory costs about as much as decoding light H.264 on a
+// few CPU cores, so the GPU only pays off for heavy streams: HEVC / AV1 / VP9 from 720p up, 10-bit, H.264
+// above 1440p, or any GPU-decodable stream when the CPU has fewer than 4 cores. Pure function (tested).
+bool autoPrefersGpuDecode(const DecodeCase& c, unsigned physicalCores);
 struct HardwareCapabilities {
     std::vector<std::string> decodeDevices; // device types that opened on this machine ("d3d11va", "cuda"...)
     std::vector<std::string> encoders;      // hardware encoders that opened here ("h264_amf", "hevc_nvenc"...)

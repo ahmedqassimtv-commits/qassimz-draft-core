@@ -18,6 +18,7 @@ extern "C" {
 #include "FFmpegCommon.h"
 #include "FFmpegHw.h"
 #include "qd/core/Log.h"
+#include "qd/core/SystemInfo.h"
 #include "qd/media/Media.h"
 #include "qd/color/ColorManagement.h"
 extern "C" {
@@ -62,7 +63,7 @@ struct Demux {
         dec = avcodec_alloc_context3(codec);
         avcodec_parameters_to_context(dec, stream->codecpar);
         dec->thread_count = 0; // auto: frame/slice threading
-        if (allowHardware && type == AVMEDIA_TYPE_VIDEO) {
+        if (allowHardware && type == AVMEDIA_TYPE_VIDEO && wantGpu(codec, stream->codecpar)) {
             hwFormat = ffhw::attachDecoder(dec, codec, &hwDevice);
             if (hwFormat != AV_PIX_FMT_NONE) {
                 dec->thread_count = 1; // the GPU does the work; frame threads only add latency
@@ -71,6 +72,23 @@ struct Demux {
         }
         if (int e = avcodec_open2(dec, codec, nullptr); e < 0) return makeError("codec open: " + ffErr(e));
         return {};
+    }
+
+    // Decode policy: On always tries the GPU, Auto only where it beats the CPU.
+    static bool wantGpu(const AVCodec* codec, const AVCodecParameters* par) {
+        const HardwareMode mode = hardwareDecoding();
+        if (mode == HardwareMode::Off) return false;
+        if (mode == HardwareMode::On) return true;
+        DecodeCase c;
+        c.codec = codec->name;
+        c.width = par->width;
+        c.height = par->height;
+        if (const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(par->format))) {
+            c.bitDepth = d->comp[0].depth;
+            c.chromaFull = d->nb_components >= 3 && d->log2_chroma_h == 0;
+        }
+        static const unsigned cores = sys::systemInfo().physicalCores;
+        return autoPrefersGpuDecode(c, cores);
     }
 
     double startSeconds() const {
