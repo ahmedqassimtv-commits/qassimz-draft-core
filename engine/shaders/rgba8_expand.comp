@@ -1,0 +1,20 @@
+#version 450
+// 8-bit straight sRGB RGBA -> float linear premultiplied, with the CPU's own tables (Image::fromRGBA8):
+// tbl[0..255] sRGB code -> linear, tbl[256..511] alpha code -> 0..1. Same products as the CPU: identical.
+// Bindings: 0 out (w x h float RGBA), 1 packed RGBA8 (one uint per pixel, rows `stride` uints apart).
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(std430, binding = 0) buffer B0 { float d0[]; };
+layout(std430, binding = 1) readonly buffer B1 { uint px[]; };
+layout(std430, binding = 4) readonly buffer B4 { float tbl[]; };
+layout(push_constant) uniform P { int w, h, stride, pad; } pc;
+void main() {
+    int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
+    if (x >= pc.w || y >= pc.h) return;
+    uint v = px[y * pc.stride + x];
+    float a = tbl[256 + int(v >> 24)];
+    int i = (y * pc.w + x) * 4;
+    d0[i] = tbl[int(v & 255u)] * a;
+    d0[i + 1] = tbl[int((v >> 8) & 255u)] * a;
+    d0[i + 2] = tbl[int((v >> 16) & 255u)] * a;
+    d0[i + 3] = a;
+}

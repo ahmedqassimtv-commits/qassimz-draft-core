@@ -2,9 +2,12 @@
 // Every function mirrors the CPU reference in ImageOps.cpp.
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 
 #include "qd/gpu/Gpu.h"
+#include "qd/core/JobSystem.h"
+#include "qd/perf/Stages.h"
 
 namespace qd::gpu {
 
@@ -107,4 +110,126 @@ void setDefaultDevice(DevicePtr d) {
     g_tried = true;
 }
 
+
+// ---------------------------------------------------------------- compact transfers
+namespace {
+// Exact half -> float for every bit pattern.
+const std::vector<float>& halfTable() {
+    static const std::vector<float> t = [] {
+        std::vector<float> v(65536);
+        for (uint32_t h = 0; h < 65536; ++h) {
+            const uint32_t sign = (h & 0x8000u) << 16, exp = (h >> 10) & 0x1Fu, man = h & 0x3FFu;
+            uint32_t bits;
+            if (exp == 0) {
+                if (man == 0) bits = sign;
+                else {  // subnormal: normalise
+                    int e = -1;
+                    uint32_t m = man;
+                    do { ++e; m <<= 1; } while (!(m & 0x400u));
+                    bits = sign | uint32_t(127 - 15 - e) << 23 | (m & 0x3FFu) << 13;
+                }
+            } else if (exp == 31) {
+                bits = sign | 0x7F800000u | man << 13;
+            } else {
+                bits = sign | (exp + 127 - 15) << 23 | man << 13;
+            }
+            std::memcpy(&v[h], &bits, 4);
+        }
+        return v;
+    }();
+    return t;
+}
+// Half -> float in bulk: F16C (8 values per instruction) where the CPU has it, else the exact table.
+#if defined(__x86_64__) || defined(_M_X64)
+#define QD_X64 1
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+bool hasF16C() {
+    int r[4];
+    __cpuid(r, 1);
+    return (r[2] & (1 << 29)) && (r[2] & (1 << 28));  // F16C and AVX
+}
+#define QD_F16C_TARGET
+#else
+#include <cpuid.h>
+bool hasF16C() {
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d)) return false;
+    return (c & (1u << 29)) && (c & (1u << 28));
+}
+#define QD_F16C_TARGET __attribute__((target("avx,f16c")))
+#endif
+#include <immintrin.h>
+QD_F16C_TARGET void halfToFloatF16C(const uint16_t* src, float* dst, size_t n) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8)
+        _mm256_storeu_ps(dst + i, _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i))));
+    const auto& t = halfTable();  // the last few (MSVC has no scalar _cvtsh_ss)
+    for (; i < n; ++i) dst[i] = t[src[i]];
+}
+#endif
+void halfToFloat(const uint16_t* src, float* dst, size_t n) {
+#ifdef QD_X64
+    static const bool f16c = hasF16C();
+    if (f16c) {
+        halfToFloatF16C(src, dst, n);
+        return;
+    }
+#endif
+    const auto& t = halfTable();
+    for (size_t i = 0; i < n; ++i) dst[i] = t[src[i]];
+}
+
+struct ExpandParams { int w, h, stride, pad; };
+struct PackParams { int w, h, pad0, pad1; };
+} // namespace
+
+TexturePtr Device::uploadImage(const Image& img) {
+    const auto& src = img.srgb8Source();
+    if (!src || src->stride % 4 != 0 || src->bytes.size() < size_t(src->stride) * size_t(img.height())) return upload(img);
+    auto packed = uploadBytes(src->bytes.data(), size_t(src->stride) * size_t(img.height()));
+    auto out = create(img.width(), img.height());
+    const auto& table = rgba8ToFloatTable();
+    ExpandParams p{img.width(), img.height(), src->stride / 4, 0};
+    Dispatch d;
+    d.kernel = "rgba8_expand";
+    d.textures = {out.get(), packed.get()};
+    d.params = &p;
+    d.paramsSize = sizeof p;
+    d.table = std::span<const float>(table.data(), table.size());
+    d.groupsX = (img.width() + 15) / 16;
+    d.groupsY = (img.height() + 15) / 16;
+    dispatch(d);
+    return out;
+}
+
+Image Device::downloadHalf(Texture& tex) {
+    const int w = tex.width(), h = tex.height();
+    const size_t bytes = size_t(w) * size_t(h) * 8;
+    auto packed = createBytes(bytes);
+    PackParams p{w, h, 0, 0};
+    Dispatch d;
+    d.kernel = "pack_half";
+    d.textures = {packed.get(), &tex};
+    d.params = &p;
+    d.paramsSize = sizeof p;
+    d.groupsX = (w + 15) / 16;
+    d.groupsY = (h + 15) / 16;
+    dispatch(d);
+    if (perf::stageTimingEnabled()) {
+        perf::ScopedStage stage(perf::Stage::GpuWait);
+        finish();
+    }
+    perf::ScopedStage stage(perf::Stage::Download);
+    Image out = Image::uninitialized(w, h);
+    downloadBytes(*packed, bytes, [&](const uint8_t* data) {
+        const auto* src = reinterpret_cast<const uint16_t*>(data);
+        float* dst = out.data();
+        JobSystem::instance().parallelFor(0, size_t(h), 16, [&](size_t y0, size_t y1) {
+            const size_t a = y0 * size_t(w) * 4, e = y1 * size_t(w) * 4;
+            halfToFloat(src + a, dst + a, e - a);
+        });
+    });
+    return out;
+}
 } // namespace qd::gpu

@@ -13,6 +13,7 @@
 #include "qd/image/FrameInterp.h"
 #include "qd/core/Log.h"
 #include "qd/perf/Profile.h"
+#include "qd/perf/Stages.h"
 
 namespace qd {
 
@@ -301,7 +302,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     auto srcR = clipSource(seq, clip, t, quality, &aw, &ah);
     if (!srcR) return srcR.error();
     if (!srcR.value()) return gpu::TexturePtr{};
-    gpu::TexturePtr cur = dev.upload(*srcR.value());
+    gpu::TexturePtr cur = dev.uploadImage(*srcR.value());  // 8-bit sources go up as 8-bit
 
     if (!clip.effects.empty()) {
         RenderContext ctx;
@@ -391,7 +392,9 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         const Time lt = clip->localTime(ft);
         dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)), clip->motion.blend);
     }
-    return ConstImagePtr(std::make_shared<Image>(dev.download(*canvas)));
+    // Back as half floats: half the traffic, unpacked straight from transfer memory (rounding ~5e-4 relative,
+    // far below what a 10-bit export or the display keeps).
+    return ConstImagePtr(std::make_shared<Image>(dev.downloadHalf(*canvas)));
 }
 
 Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const RenderSettings& rs) {

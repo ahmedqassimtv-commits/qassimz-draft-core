@@ -11,6 +11,7 @@
 #include <mutex>
 #include <vector>
 
+#include "qd/perf/Stages.h"
 #include "qd/core/Log.h"
 #include "qd/gpu/Gpu.h"
 #include "qd_shaders.h" // generated: SPIR-V blobs for engine/shaders/*.comp
@@ -275,6 +276,7 @@ public:
     }
 
     TexturePtr upload(const Image& img) override {
+        perf::ScopedStage stage(perf::Stage::Upload);
         const VkDeviceSize size = static_cast<VkDeviceSize>(img.pixelCount()) * 16;
         auto b = makeBuffer(size, false);
         if (b->mapped) {
@@ -293,9 +295,57 @@ public:
         return std::make_shared<VkTexture>(img.width(), img.height(), std::move(b));
     }
 
-    Image download(Texture& tex) override {
+    TexturePtr createBytes(size_t bytes) override {
+        auto b = makeBuffer(VkDeviceSize((bytes + 15) / 16 * 16), false);
+        return std::make_shared<VkTexture>(int((bytes + 15) / 16), 1, std::move(b));
+    }
+
+    TexturePtr uploadBytes(const void* data, size_t bytes) override {
+        perf::ScopedStage stage(perf::Stage::Upload);
+        const VkDeviceSize size = VkDeviceSize((bytes + 15) / 16 * 16);
+        auto b = makeBuffer(size, false);
+        if (b->mapped) {
+            std::memcpy(b->mapped, data, bytes);
+        } else {
+            auto staging = makeBuffer(size, true);
+            std::memcpy(staging->mapped, data, bytes);
+            std::lock_guard lock(m_mutex);
+            beginLocked();
+            VkBufferCopy region{0, 0, size};
+            vkCmdCopyBuffer(m_cmd, staging->buf, b->buf, 1, &region);
+            barrierLocked();
+            m_inFlight.push_back(std::move(staging));
+            m_inFlight.push_back(b);
+        }
+        return std::make_shared<VkTexture>(int(size / 16), 1, std::move(b));
+    }
+
+    void downloadBytes(Texture& tex, size_t bytes, const std::function<void(const uint8_t*)>& consume) override {
         auto& vt = static_cast<VkTexture&>(tex);
-        Image out(tex.width(), tex.height());
+        if (vt.buffer->mapped) {
+            finish();
+            consume(static_cast<const uint8_t*>(vt.buffer->mapped));
+            return;
+        }
+        const VkDeviceSize size = VkDeviceSize((bytes + 15) / 16 * 16);
+        auto staging = makeBuffer(size, true);
+        {
+            std::lock_guard lock(m_mutex);
+            beginLocked();
+            VkBufferCopy region{0, 0, size};
+            vkCmdCopyBuffer(m_cmd, vt.buffer->buf, staging->buf, 1, &region);
+            barrierLocked();
+            m_inFlight.push_back(vt.buffer);
+            m_inFlight.push_back(staging);
+            flushLocked();
+        }
+        consume(static_cast<const uint8_t*>(staging->mapped));
+    }
+
+    Image download(Texture& tex) override {
+        perf::ScopedStage stage(perf::Stage::Download);
+        auto& vt = static_cast<VkTexture&>(tex);
+        Image out = Image::uninitialized(tex.width(), tex.height());  // every pixel is copied in
         const VkDeviceSize size = static_cast<VkDeviceSize>(out.pixelCount()) * 16;
         if (vt.buffer->mapped) {
             finish();

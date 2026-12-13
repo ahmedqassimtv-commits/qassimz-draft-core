@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 // Draft Core engine (Qassimz Draft) - image buffer.
 // Internal working format: 32-bit float RGBA, linear light, premultiplied alpha.
 // This is the same convention used by professional compositors (Nuke, After Effects 32bpc):
@@ -52,9 +53,10 @@ public:
     bool empty() const { return m_width <= 0 || m_height <= 0; }
     size_t pixelCount() const { return static_cast<size_t>(m_width) * static_cast<size_t>(m_height); }
 
-    float* data() { return m_pixels.data(); }
+    // Writable access drops the 8-bit source below (the pixels may change).
+    float* data() { m_srgb8.reset(); return m_pixels.data(); }
     const float* data() const { return m_pixels.data(); }
-    float* row(int y) { return m_pixels.data() + static_cast<size_t>(y) * m_width * 4; }
+    float* row(int y) { m_srgb8.reset(); return m_pixels.data() + static_cast<size_t>(y) * m_width * 4; }
     const float* row(int y) const { return m_pixels.data() + static_cast<size_t>(y) * m_width * 4; }
 
     Color pixel(int x, int y) const;
@@ -66,6 +68,15 @@ public:
 
     // Conversions to/from 8-bit sRGB, straight (non-premultiplied) alpha.
     static Image fromRGBA8(const uint8_t* src, int width, int height, int strideBytes);
+    // The same, keeping the 8-bit pixels (decoded 8-bit video): GPU uploads send those 4 bytes per pixel
+    // and expand them on the card with the same table, instead of 16 bytes of float.
+    static Image fromRGBA8(std::vector<uint8_t>&& src, int width, int height, int strideBytes);
+    struct Srgb8 {
+        std::vector<uint8_t> bytes;  // straight sRGB RGBA, rows `stride` bytes apart
+        int stride = 0;
+    };
+    // The 8-bit pixels this image was made from, while nothing has written to it since (else null).
+    const std::shared_ptr<const Srgb8>& srgb8Source() const { return m_srgb8; }
     void toRGBA8(uint8_t* dst, int strideBytes) const;
 
     // Debug I/O: binary PPM/PAM (no external dependencies).
@@ -75,6 +86,7 @@ private:
     int m_width = 0;
     int m_height = 0;
     std::vector<float, DefaultInitAllocator<float>> m_pixels;
+    std::shared_ptr<const Srgb8> m_srgb8;
 };
 
 using ImagePtr = std::shared_ptr<Image>;
@@ -83,5 +95,7 @@ using ConstImagePtr = std::shared_ptr<const Image>;
 // Color space helpers.
 float srgbToLinear(float v);
 float linearToSrgb(float v);
+// The exact tables fromRGBA8 uses: [0..255] 8-bit sRGB code -> linear, [256..511] 8-bit alpha -> 0..1.
+const std::array<float, 512>& rgba8ToFloatTable();
 
 } // namespace qd
