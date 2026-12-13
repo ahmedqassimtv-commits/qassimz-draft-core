@@ -21,6 +21,7 @@ constexpr double kDeviceTimeout = 0.25;  // no pull for this long -> back to the
 PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options options)
     : m_project(std::move(project)), m_seq(std::move(sequence)), m_opt(options),
       m_videoRenderer(*m_project), m_audioRenderer(*m_project) {
+    m_meter = audio::LoudnessMeter(m_opt.audio.sampleRate, m_opt.audio.channels);
     {
         std::shared_lock pl(m_project->lock);
         m_fps = m_seq->frameRate.fps;
@@ -228,12 +229,46 @@ ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
 }
 
 size_t PlaybackEngine::pullAudio(float* out, size_t frames) {
+    size_t heard = 0;
+    {
+        std::lock_guard lk(m_mutex);
+        heard = pullAudioLocked(out, frames);
+    }
+    if (heard > 0) { // meter what is actually played, outside the transport lock
+        const int ch = m_opt.audio.channels;
+        AudioBuffer b(heard, ch);
+        std::memcpy(b.data(), out, heard * size_t(ch) * sizeof(float));
+        std::lock_guard ml(m_meterMutex);
+        m_meter.add(b);
+    }
+    return frames;
+}
+
+LoudnessLevels PlaybackEngine::loudness() const {
+    std::lock_guard ml(m_meterMutex);
+    LoudnessLevels l;
+    l.momentary = m_meter.momentary();
+    l.shortTerm = m_meter.shortTerm();
+    l.integrated = m_meter.integrated();
+    l.range = m_meter.loudnessRange();
+    l.truePeak = m_meter.truePeakDb();
+    l.samplePeak = m_meter.samplePeakDb();
+    l.seconds = m_meter.seconds();
+    return l;
+}
+
+void PlaybackEngine::resetLoudness() {
+    std::lock_guard ml(m_meterMutex);
+    m_meter.reset();
+}
+
+// Returns how many frames of real (non-silent-fill) audio were handed out.
+size_t PlaybackEngine::pullAudioLocked(float* out, size_t frames) {
     const int ch = m_opt.audio.channels;
-    std::lock_guard lk(m_mutex);
     clockSecondsLocked();  // handles end-of-range before we decide
     if (m_state != PlayState::Playing || m_rate != 1.0) {
         std::memset(out, 0, frames * size_t(ch) * sizeof(float));
-        return frames;
+        return 0;
     }
     if (!m_audioDriven) {
         // Hand the clock to the device. The ring starts at the anchor, so the clock restarts there.
@@ -260,7 +295,7 @@ size_t PlaybackEngine::pullAudio(float* out, size_t frames) {
     m_anchorWall = Clock::now();  // last pull time (device watchdog)
     m_wakeAudio.notify_all();
     m_wakeVideo.notify_all();
-    return frames;
+    return got;
 }
 
 bool PlaybackEngine::waitForFrame(int64_t idx, int timeoutMs) {

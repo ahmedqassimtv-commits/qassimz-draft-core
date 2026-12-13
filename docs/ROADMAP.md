@@ -30,7 +30,7 @@
 - [x] التسلسلات المتداخلة (Nest بخطوة تراجع واحدة، ومنع الدوائر) + السرعة والعكس (Speed/Duration، Rate Stretch، Ripple)، والصوت بيتغيّر بتغيير الطبقة (varispeed) أو بيحتفظ بيها (WSOLA)
 - [ ] Time remapping بكيفريمات (سرعة متغيّرة جوه الكليب)، ودمج الفريمات / Optical flow في الحركة البطيئة
 - [ ] قارئ الصوت: فك ثابت لأول فريمات AAC بعد الـ seek (دلوقتي أول ~20 مللي ثانية من الملف ممكن تختلف بحاجة صغيرة حسب الـ seek اللي قبلها)
-- [ ] Scopes (Waveform / Vectorscope / Histogram) + عداد LUFS
+- [x] Scopes (Waveform / RGB Parade / Vectorscope / Histogram) بأرقام وصور جاهزة + عداد LUFS حسب BS.1770-4 / EBU R128 (Momentary، Short-term، Integrated، LRA، True peak)، مباشر أثناء التشغيل وتحليل كامل قبل التسليم
 - [ ] فك وترميز بالعتاد (NVDEC/NVENC، QuickSync، AMF، VideoToolbox)
 
 ## الدفعة 2: الصلابة

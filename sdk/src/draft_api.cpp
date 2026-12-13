@@ -17,6 +17,7 @@
 #include "qd/text/Text.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
+#include "qd/render/Analysis.h"
 #include "qd/render/Renderer.h"
 #include "qd/render/TimelineView.h"
 
@@ -687,6 +688,36 @@ int qd_clip_set_speed(qd_project* p, qd_id seq, qd_id clip, double percent, int 
     if (speed.num <= 0) return fail("speed too small");
     auto r = p->editor->setClipSpeed(*s, clip, speed, reverse != 0, maintain_pitch != 0, ripple != 0);
     return r ? 1 : fail(r);
+}
+
+int qd_render_scope(qd_project* p, qd_id seq, double time, const char* kind, int width, int height, uint8_t* rgba, int stride) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    ScopeKind k;
+    if (!scopeKindFromName(kind ? kind : "", k)) return fail(std::string("unknown scope '") + (kind ? kind : "") + "'");
+    if (!rgba) return fail("null buffer");
+    auto img = renderScope(*p->renderer, *s, secs(time), k, width, height);
+    if (!img) return fail(img);
+    copyImage(img.value(), rgba, stride);
+    return 1;
+}
+
+int qd_sequence_measure_loudness(qd_project* p, qd_id seq, double start, double end, qd_loudness* out) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!out) return fail("null output");
+    std::optional<Time> stop;
+    if (end > start) stop = secs(end);
+    auto r = measureLoudness(*p->renderer, *s, secs(start), stop);
+    if (!r) return fail(r);
+    out->integrated = r.value().integrated;
+    out->range = r.value().range;
+    out->true_peak = r.value().truePeak;
+    out->sample_peak = r.value().samplePeak;
+    out->max_momentary = r.value().maxMomentary;
+    out->max_short_term = r.value().maxShortTerm;
+    out->seconds = r.value().seconds;
+    return 1;
 }
 
 // ---------------------------------------------------------------- JSON bridge
