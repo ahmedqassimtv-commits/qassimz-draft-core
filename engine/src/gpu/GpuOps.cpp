@@ -139,6 +139,46 @@ const std::vector<float>& halfTable() {
     }();
     return t;
 }
+// Half -> float in bulk: F16C (8 values per instruction) where the CPU has it, else the exact table.
+#if defined(__x86_64__) || defined(_M_X64)
+#define QD_X64 1
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+bool hasF16C() {
+    int r[4];
+    __cpuid(r, 1);
+    return (r[2] & (1 << 29)) && (r[2] & (1 << 28));  // F16C and AVX
+}
+#define QD_F16C_TARGET
+#else
+#include <cpuid.h>
+bool hasF16C() {
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d)) return false;
+    return (c & (1u << 29)) && (c & (1u << 28));
+}
+#define QD_F16C_TARGET __attribute__((target("avx,f16c")))
+#endif
+#include <immintrin.h>
+QD_F16C_TARGET void halfToFloatF16C(const uint16_t* src, float* dst, size_t n) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8)
+        _mm256_storeu_ps(dst + i, _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i))));
+    for (; i < n; ++i) dst[i] = _cvtsh_ss(src[i]);
+}
+#endif
+void halfToFloat(const uint16_t* src, float* dst, size_t n) {
+#ifdef QD_X64
+    static const bool f16c = hasF16C();
+    if (f16c) {
+        halfToFloatF16C(src, dst, n);
+        return;
+    }
+#endif
+    const auto& t = halfTable();
+    for (size_t i = 0; i < n; ++i) dst[i] = t[src[i]];
+}
+
 struct ExpandParams { int w, h, stride, pad; };
 struct PackParams { int w, h, pad0, pad1; };
 } // namespace
@@ -181,12 +221,12 @@ Image Device::downloadHalf(Texture& tex) {
     }
     perf::ScopedStage stage(perf::Stage::Download);
     Image out = Image::uninitialized(w, h);
-    const auto& table = halfTable();
     downloadBytes(*packed, bytes, [&](const uint8_t* data) {
         const auto* src = reinterpret_cast<const uint16_t*>(data);
         float* dst = out.data();
         JobSystem::instance().parallelFor(0, size_t(h), 16, [&](size_t y0, size_t y1) {
-            for (size_t i = y0 * size_t(w) * 4, e = y1 * size_t(w) * 4; i < e; ++i) dst[i] = table[src[i]];
+            const size_t a = y0 * size_t(w) * 4, e = y1 * size_t(w) * 4;
+            halfToFloat(src + a, dst + a, e - a);
         });
     });
     return out;
