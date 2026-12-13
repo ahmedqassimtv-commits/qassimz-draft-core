@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.21)
+project(FilmDraftPro VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Qt 6.4 or later. On Qt 6.6+ icons use the Shape curve renderer; older versions fall back to a multisampled layer.
+set(FILMDRAFT_QT_MIN 6.4 CACHE STRING "Lowest Qt version accepted")
+find_package(Qt6 ${FILMDRAFT_QT_MIN} REQUIRED COMPONENTS Gui Qml Quick QuickControls2)
+qt_standard_project_setup()
+
+# ── UI module: import FilmDraft ──────────────────────────────
+add_subdirectory(qml/FilmDraft)
+
+# ── Application ─────────────────────────────────────────────
+qt_add_executable(FilmDraftPro src/main.cpp)
+
+set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
+qt_add_qml_module(FilmDraftPro
+    URI FilmDraftApp
+    VERSION 1.0
+    RESOURCE_PREFIX /qt/qml
+    QML_FILES qml/Main.qml
+)
+
+file(GLOB FILMDRAFT_FONTS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} fonts/*.ttf)
+file(GLOB FILMDRAFT_ICONS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/icons/*.svg)
+qt_add_resources(FilmDraftPro "filmdraft_assets"
+    PREFIX "/"
+    FILES ${FILMDRAFT_FONTS} ${FILMDRAFT_ICONS}
+          assets/brand/effectdraft-symbol.svg
+          assets/brand/filmdraftpro-appicon-256.png
+)
+
+target_link_libraries(FilmDraftPro PRIVATE
+    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    filmdraft_uiplugin
+)
+
+set_target_properties(FilmDraftPro PROPERTIES
+    WIN32_EXECUTABLE TRUE
+    MACOSX_BUNDLE TRUE
+)

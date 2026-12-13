@@ -28,6 +28,7 @@ endif()
 option(QD_WITH_FFMPEG "Build FFmpeg media backend (decode/encode video & audio)" ON)
 option(QD_BUILD_TESTS "Build unit tests" ON)
 option(QD_BUILD_APPS  "Build command-line tools" ON)
+option(QD_BUILD_FILMDRAFT "Build the FilmDraft Pro interface when Qt 6.4+ is found" ON)
 option(QD_WITH_GPU    "Build the Vulkan GPU backend (all vendors; MoltenVK on macOS)" ON)
 
 find_package(Threads REQUIRED)
@@ -167,6 +168,19 @@ if(QD_BUILD_APPS)
   if(MSVC)
     target_compile_options(qd-bench PRIVATE /utf-8)
     target_sources(qd-bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/utf8.manifest)
+  endif()
+endif()
+
+# ---------------------------------------------------------------- FilmDraft Pro interface (Qt 6 / QML)
+# Built only where Qt 6 is installed; the engine, tests and CLI never need it. Qt is LGPL: it is linked as
+# shared libraries (DLLs next to the app), which keeps the app closed-source.
+if(QD_BUILD_APPS AND QD_BUILD_FILMDRAFT)
+  find_package(Qt6 6.4 QUIET COMPONENTS Gui Qml Quick QuickControls2)
+  if(Qt6_FOUND)
+    message(STATUS "Effect Draft: building the FilmDraft Pro interface (Qt ${Qt6_VERSION})")
+    add_subdirectory(apps/filmdraft-pro)
+  else()
+    message(STATUS "Effect Draft: Qt 6 not found - FilmDraft Pro interface not built")
   endif()
 endif()
 

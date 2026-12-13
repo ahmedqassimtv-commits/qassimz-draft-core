@@ -1,0 +1,23 @@
+module FilmDraft
+singleton Theme 1.0 Theme.qml
+Icon 1.0 Icon.qml
+BrandSymbol 1.0 BrandSymbol.qml
+EdButton 1.0 EdButton.qml
+EdIconButton 1.0 EdIconButton.qml
+EdSegmented 1.0 EdSegmented.qml
+EdTabs 1.0 EdTabs.qml
+EdSlider 1.0 EdSlider.qml
+EdSwitch 1.0 EdSwitch.qml
+EdSearchField 1.0 EdSearchField.qml
+EdPanel 1.0 EdPanel.qml
+AppHeader 1.0 AppHeader.qml
+ToolRail 1.0 ToolRail.qml
+MediaTile 1.0 MediaTile.qml
+MediaPanel 1.0 MediaPanel.qml
+ViewerPanel 1.0 ViewerPanel.qml
+PropertyRow 1.0 PropertyRow.qml
+InspectorPanel 1.0 InspectorPanel.qml
+ClipItem 1.0 ClipItem.qml
+TrackHeader 1.0 TrackHeader.qml
+TimelinePanel 1.0 TimelinePanel.qml
+EditWorkspace 1.0 EditWorkspace.qml
