@@ -91,6 +91,7 @@ Result<void> attachProxy(MediaPool& pool, const std::string& original, const std
 
 class Project;
 class Renderer;
+class RenderCache;
 
 // Opens other Draft documents on demand for linked clips. Reloads a document automatically
 // when its file changes on disk (the other app saved), so links are always live.
@@ -114,6 +115,9 @@ public:
     mutable std::shared_mutex lock;
     LinkedDocuments linked;
     int linkDepth = 0; // guards against A links B links A
+    // Disk render cache (preview files): renderers read green frames from it. Not saved with the project;
+    // null = off. Usually one RenderCache shared by every open project.
+    std::shared_ptr<RenderCache> renderCache;
 
     SequencePtr addSequence(const std::string& name, int width, int height, FrameRate rate);
     SequencePtr findSequence(ObjectId id) const;

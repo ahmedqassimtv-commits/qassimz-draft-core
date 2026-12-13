@@ -227,6 +227,7 @@ void usage() {
         "  nodes | gpu | fonts\n"
         "  bridge '<json>' [project] [permissions]\n"
         "  backend <cpu|gpu> <project> <seconds>\n"
+        "  render <project.qdmovie> [from] [to] [yellow|red|all]   Render In to Out (disk render cache)\n"
         "  proxy presets\n"
         "  proxy create <preset|auto> <outdir> <media>...      make proxies (Create Proxies)\n"
         "  proxy attach <media> <proxy>                          check and attach a proxy made elsewhere\n", qd_version());
@@ -325,6 +326,22 @@ int main(int argc, char** argv) {
         std::printf("%s\n", qd_bridge_call(p, argv[2], argc >= 5 ? argv[4] : "project.read"));
         if (p) qd_project_free(p);
         return 0;
+    }
+    if (cmd == "render" && argc >= 3) {
+        qd_project* p = qd_project_open(argv[2]);
+        if (!p) { std::fprintf(stderr, "error: %s\n", qd_last_error()); return 1; }
+        const qd_id seq = qd_sequence_at(p, 0);
+        const double from = argc >= 4 ? std::atof(argv[3]) : 0, to = argc >= 5 ? std::atof(argv[4]) : -1;
+        const std::string m = argc >= 6 ? argv[5] : "yellow";
+        std::printf("bar before: %s\n", qd_render_bar_json(p, seq, from, to));
+        const auto t0 = std::chrono::steady_clock::now();
+        const int n = qd_render_previews(p, seq, from, to, m == "red" ? 1 : m == "all" ? 2 : 0, nullptr, nullptr);
+        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        if (n < 0) std::fprintf(stderr, "error: %s\n", qd_last_error());
+        else std::printf("rendered %d frames in %.1f s\nbar after: %s\ncache: %s\n", n, s, qd_render_bar_json(p, seq, from, to),
+                         qd_render_cache_stats_json());
+        qd_project_free(p);
+        return n < 0 ? 1 : 0;
     }
     if (cmd == "proxy" && argc >= 3) {
         const std::string sub = argv[2];

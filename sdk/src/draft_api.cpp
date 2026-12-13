@@ -4,7 +4,10 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <atomic>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 
 #include "qd/core/Log.h"
@@ -20,10 +23,28 @@
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
 #include "qd/render/Analysis.h"
+#include "qd/render/RenderCache.h"
 #include "qd/render/Renderer.h"
 #include "qd/render/TimelineView.h"
 
 using namespace qd;
+
+struct qd_project;
+namespace {
+// One disk render cache for every open project (frames are stored by content, so projects can share them).
+std::mutex g_cacheMutex;
+std::shared_ptr<RenderCache> g_renderCache;
+bool g_renderCacheOn = true;
+bool g_renderCacheMade = false;
+std::set<qd_project*> g_projects;
+std::shared_ptr<RenderCache> sharedRenderCache() {  // call with g_cacheMutex held
+    if (!g_renderCacheMade && g_renderCacheOn) {
+        g_renderCache = std::make_shared<RenderCache>(RenderCache::defaultDirectory());
+        g_renderCacheMade = true;
+    }
+    return g_renderCacheOn ? g_renderCache : nullptr;
+}
+} // namespace
 
 struct qd_project {
     ProjectPtr project;
@@ -35,9 +56,20 @@ struct qd_project {
     std::string proxyPreset = "auto";       // qd_proxies_configure
     std::unique_ptr<ProxyService> proxies;  // automatic proxies (qd_proxies_auto); stops first on close
 
+    bool usePreviews = false;               // qd_export_use_previews
+    std::atomic<bool> cancelPreviews{false};
+
     explicit qd_project(ProjectPtr p)
         : project(std::move(p)), editor(std::make_unique<Editor>(project)),
-          renderer(std::make_unique<Renderer>(*project)), timeline(std::make_unique<TimelineView>(*renderer)) {}
+          renderer(std::make_unique<Renderer>(*project)), timeline(std::make_unique<TimelineView>(*renderer)) {
+        std::lock_guard lk(g_cacheMutex);
+        project->renderCache = sharedRenderCache();
+        g_projects.insert(this);
+    }
+    ~qd_project() {
+        std::lock_guard lk(g_cacheMutex);
+        g_projects.erase(this);
+    }
 };
 
 namespace {
@@ -541,6 +573,7 @@ int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_f
     if (!s) return 0;
     Renderer::ExportOptions o;
     o.encode.crf = crf > 0 ? crf : 20;
+    o.usePreviews = p->usePreviews;
     if (progress) o.onProgress = [=](double v) { progress(v, user); };
     auto r = p->renderer->exportSequence(*s, path ? path : "out.mp4", o);
     return r ? 1 : fail(r);
@@ -555,6 +588,7 @@ int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* codec, 
     if (codec && *codec) o.encode.videoCodec = codec;
     o.encode.hardware = hardware ? HardwareMode::Auto : HardwareMode::Off;
     o.encode.allowGpl = allowGpl != 0;
+    o.usePreviews = p->usePreviews;
     std::string used;
     o.onEncoder = [&](const std::string& name) { used = name; };
     if (progress) o.onProgress = [=](double v) { progress(v, user); };
@@ -1155,3 +1189,105 @@ int qd_sha256_file(const char* path, char out[65]) {
 }
 
 } // extern "C"
+
+// ---------------------------------------------------------------- disk render cache
+int qd_render_cache_configure(const char* dir, double limit_gb, int enabled) {
+    std::lock_guard lk(g_cacheMutex);
+    const std::string d = dir && *dir ? std::string(dir) : RenderCache::defaultDirectory();
+    const uint64_t limit = limit_gb > 0 ? uint64_t(limit_gb * double(1ull << 30)) : RenderCache::defaultLimit();
+    g_renderCacheOn = enabled != 0;
+    if (!g_renderCache || g_renderCache->directory() != d) g_renderCache = std::make_shared<RenderCache>(d, limit);
+    else g_renderCache->setLimit(limit);
+    g_renderCacheMade = true;
+    for (qd_project* p : g_projects) {
+        std::unique_lock guard(p->project->lock);
+        p->project->renderCache = g_renderCacheOn ? g_renderCache : nullptr;
+        p->renderer->cache().clear();
+    }
+    return 1;
+}
+
+const char* qd_render_cache_stats_json(void) {
+    static thread_local std::string out;
+    Json o = Json::object();
+    std::lock_guard lk(g_cacheMutex);
+    auto c = sharedRenderCache();
+    o["enabled"] = g_renderCacheOn;
+    if (g_renderCache) {
+        const auto st = g_renderCache->stats();
+        o["directory"] = g_renderCache->directory();
+        o["frames"] = double(st.frames);
+        o["bytes"] = double(st.bytes);
+        o["limit"] = double(st.limit);
+        o["hits"] = double(st.hits);
+        o["misses"] = double(st.misses);
+        o["writes"] = double(st.writes);
+    }
+    (void)c;
+    out = o.dump();
+    return out.c_str();
+}
+
+void qd_render_cache_clear(void) {
+    std::lock_guard lk(g_cacheMutex);
+    if (g_renderCache) g_renderCache->clear();
+}
+
+const char* qd_render_bar_json(qd_project* p, qd_id seq, double from, double to) {
+    static thread_local std::string out;
+    Json arr = Json::array();
+    if (auto s = seqOf(p, seq)) {
+        const Time a = secs(std::max(0.0, from));
+        const Time b = to > from ? secs(to) : s->duration();
+        std::shared_lock pl(p->project->lock);
+        for (const auto& seg : p->renderer->renderBar(*s, a, b)) {
+            Json o = Json::object();
+            o["start"] = seg.start.toDouble();
+            o["end"] = seg.end.toDouble();
+            o["state"] = renderStateName(seg.state);
+            arr.push(std::move(o));
+        }
+    }
+    out = arr.dump(0);
+    return out.c_str();
+}
+
+int qd_render_previews(qd_project* p, qd_id seq, double from, double to, int mode, qd_progress_fn progress, void* user) {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    if (!p->project->renderCache) { fail("the render cache is off (qd_render_cache_configure)"); return -1; }
+    PreviewOptions po;
+    po.includeYellow = mode != 1;
+    po.everything = mode == 2;
+    p->cancelPreviews = false;
+    po.cancel = &p->cancelPreviews;
+    if (progress) po.onProgress = [=](double v) { progress(v, user); };
+    const Time a = secs(std::max(0.0, from));
+    const Time b = to > from ? secs(to) : s->duration();
+    auto r = renderPreviews(*p->project, *s, a, b, po);
+    if (!r) { fail(r); return -1; }
+    return int(r.value().rendered);
+}
+
+void qd_render_previews_cancel(qd_project* p) {
+    if (p) p->cancelPreviews = true;
+}
+
+int qd_render_cache_delete(qd_project* p, qd_id seq, double from, double to) {
+    auto s = seqOf(p, seq);
+    if (!s || !p->project->renderCache) return 0;
+    const Time a = secs(std::max(0.0, from));
+    const Time b = to > from ? secs(to) : s->duration();
+    std::vector<uint64_t> sigs;
+    {
+        std::shared_lock pl(p->project->lock);
+        sigs = p->renderer->frameSignatures(*s, a, b);
+    }
+    p->renderer->cache().clear();
+    return int(p->project->renderCache->erase(sigs));
+}
+
+void qd_export_use_previews(qd_project* p, int on) {
+    if (p) p->usePreviews = on != 0;
+}
+

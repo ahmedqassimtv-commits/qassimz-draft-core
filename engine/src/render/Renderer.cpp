@@ -1,8 +1,11 @@
 #include "qd/render/Renderer.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstring>
 #include <cmath>
 #include <condition_variable>
+#include <filesystem>
 #include <map>
 #include <thread>
 
@@ -401,6 +404,30 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
     const bool hasLink = showsLink(seq, seq.frameRate.timeOfFrame(frame));
     if (!hasLink)
         if (auto cached = m_cache.get(key)) return cached;
+    // Disk render cache (green frames), for the outermost sequence only.
+    uint64_t diskSig = 0;
+    if (t_nestDepth == 0 && !hasLink && m_project.renderCache) {
+        diskSig = frameSignature(seq, frame);
+        if (m_useDiskCache && diskSig && m_project.renderCache->contains(diskSig)) {
+            if (auto stored = m_project.renderCache->load(diskSig)) {
+                const int w = std::max(1, static_cast<int>(seq.width * rs.quality));
+                const int h = std::max(1, static_cast<int>(seq.height * rs.quality));
+                Image& img = stored.value();
+                auto out = std::make_shared<Image>(img.width() == w && img.height() == h ? std::move(img) : ops::resize(img, w, h));
+                m_lastBackend = "render cache";
+                m_cache.put(key, out);
+                return ConstImagePtr(out);
+            }
+        }
+    }
+    const auto renderStart = std::chrono::steady_clock::now();
+    auto remember = [&] {  // how long a full-size frame really takes here (render bar: red or yellow)
+        if (!diskSig || rs.quality < 1.0f) return;
+        const float ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - renderStart).count();
+        std::lock_guard lk(m_sigMutex);
+        if (m_renderMs.size() > 50000) m_renderMs.clear();
+        m_renderMs[diskSig] = ms;
+    };
     struct BackendScope {
         RenderBackend saved = t_backend;
         explicit BackendScope(RenderBackend b) { if (t_nestDepth == 0) t_backend = b; }
@@ -413,6 +440,7 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
             if (r) {
                 m_lastBackend = "GPU: " + dev->info().name;
                 m_cache.put(key, r.value());
+                remember();
                 return r;
             }
             QD_WARN("GPU render failed ({}), falling back to CPU", r.error().message);
@@ -442,6 +470,7 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
                        clip->motion.blend);
     }
     m_cache.put(key, canvas);
+    remember();
     return ConstImagePtr(canvas);
 }
 
@@ -595,9 +624,11 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     struct Originals {
         Renderer& r;
         bool was;
-        ~Originals() { r.m_useProxies = was; }
-    } originals{*this, m_useProxies};
+        bool disk;
+        ~Originals() { r.m_useProxies = was; r.m_useDiskCache = disk; }
+    } originals{*this, m_useProxies, m_useDiskCache};
     m_useProxies = false;
+    m_useDiskCache = opts.usePreviews;
     {
         std::lock_guard lk(m_interpMutex);
         m_interpCache.clear();  // in-between source frames may come from proxies
@@ -630,6 +661,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         for (int i = 0; i < workers; ++i) {
             renderers.push_back(std::make_unique<Renderer>(m_project));
             renderers.back()->setUseProxies(false);
+            renderers.back()->setUseDiskCache(opts.usePreviews);
         }
         for (int i = 0; i < workers; ++i) {
             pool.emplace_back([&, i] {
@@ -693,6 +725,169 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         if (opts.onProgress) opts.onProgress(static_cast<double>(f - f0 + 1) / total);
     }
     return writer.finish();
+}
+
+// ---------------------------------------------------------------- disk render cache: signatures and render bar
+namespace {
+uint64_t fnv64(const std::string& s) {
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char c : s) { h ^= c; h *= 1099511628211ull; }
+    return h;
+}
+uint64_t timeKey(Time t) { return hashKey(uint64_t(t.num), uint64_t(t.den), 0x7469, 0); }
+uint64_t floatBits(float f) { uint32_t u; std::memcpy(&u, &f, 4); return u; }
+// Effects that cost a lot per pixel weigh more in the render-bar guess.
+int effectWeight(const std::string& type) {
+    for (const char* heavy : {"blur", "glow", "lumetri", "noise", "sharpen", "lens", "warp", "flare", "denoise", "stabil"})
+        if (type.find(heavy) != std::string::npos) return 2;
+    return 1;
+}
+} // namespace
+
+uint64_t Renderer::clipHash(const Clip& clip, uint64_t revision) {
+    {
+        std::lock_guard lk(m_sigMutex);
+        auto it = m_clipHashes.find(&clip);
+        if (it != m_clipHashes.end() && it->second.revision == revision) return it->second.hash;
+    }
+    // Everything that changes the picture; not where the clip sits, its name or ids, or its audio.
+    Json j = clip.toJson();
+    auto& o = j.asObject();
+    for (const char* k : {"id", "name", "start", "volumeDb", "pan", "audioEffects", "useAudio", "maintainPitch"}) o.erase(k);
+    if (o.count("effects"))
+        for (auto& e : o["effects"].asArray())
+            if (e.isObject()) e.asObject().erase("id");
+    // The length only changes the picture of a reversed clip (it plays from its end); trimming the out point
+    // of any other clip keeps its renders.
+    if (!clip.reverse) o.erase("duration");
+    const uint64_t h = fnv64(j.dump(0));
+    std::lock_guard lk(m_sigMutex);
+    if (m_clipHashes.size() > 20000) m_clipHashes.clear();
+    m_clipHashes[&clip] = ClipHash{revision, h};
+    return h;
+}
+
+uint64_t Renderer::fileIdentity(const std::string& path) {
+    namespace fs = std::filesystem;
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    {
+        std::lock_guard lk(m_sigMutex);
+        auto it = m_fileIds.find(path);
+        if (it != m_fileIds.end() && now - it->second.checkedMs < 2000) return it->second.id;
+    }
+    // Path, size and modification time: a replaced or re-exported source file sends its frames back to red.
+    std::error_code ec;
+    const uint64_t size = fs::file_size(path, ec);
+    const auto mt = fs::last_write_time(path, ec).time_since_epoch().count();
+    const uint64_t id = hashKey(fnv64(path), ec ? 0 : size, uint64_t(mt), 0x66696c65);
+    std::lock_guard lk(m_sigMutex);
+    if (m_fileIds.size() > 4096) m_fileIds.clear();
+    m_fileIds[path] = FileId{now, id};
+    return id;
+}
+
+uint64_t Renderer::signatureAt(const Sequence& seq, Time t, int depth, int* weight, bool* cacheable) {
+    uint64_t h = hashKey(kSignatureVersion, uint64_t(seq.width) << 32 | uint32_t(seq.height),
+                         hashKey(floatBits(seq.background.r), floatBits(seq.background.g), floatBits(seq.background.b),
+                                 floatBits(seq.background.a)),
+                         timeKey(seq.frameRate.fps));
+    if (depth > kMaxNestDepth) { *cacheable = false; return h; }
+    auto clipPart = [&](const Clip& c, Time at) -> uint64_t {
+        uint64_t ch = hashKey(clipHash(c, seq.revision), timeKey(at - c.start), 0x636c6970, 0);
+        switch (c.kind) {
+        case Clip::Kind::Media:
+            ch = hashKey(ch, fileIdentity(c.mediaPath), 0, 0);
+            break;
+        case Clip::Kind::Linked:
+            *cacheable = false;  // another document: may change at any time
+            break;
+        case Clip::Kind::Nested:
+            if (SequencePtr ns = m_project.findSequence(c.nestedSequence)) {
+                const Time nt = ns->frameRate.timeOfFrame(ns->frameRate.frameAt(c.sourceFrameTime(at, seq.frameRate.frameDuration())));
+                int inner = 0;
+                ch = hashKey(ch, signatureAt(*ns, nt, depth + 1, &inner, cacheable), 0, 0);
+                *weight += std::max(1, inner);
+            } else {
+                *cacheable = false;
+            }
+            break;
+        case Clip::Kind::Generator:
+            *weight += 1;
+            break;
+        }
+        for (const auto& e : c.effects) *weight += effectWeight(e->typeName());
+        if (c.frameInterpolation == FrameInterpolation::OpticalFlow) *weight += 4;
+        else if (c.frameInterpolation == FrameInterpolation::Blending) *weight += 1;
+        return ch;
+    };
+    int layers = 0;
+    for (const auto& track : seq.videoTracks) {
+        if (track->muted) continue;
+        ClipPtr clip = track->clipAt(t);
+        if (!clip || !clip->enabled || !clip->useVideo) continue;
+        ++layers;
+        uint64_t lh = clipPart(*clip, t);
+        const Time lt = clip->localTime(t);
+        if (clip->transitionIn && lt < clip->transitionIn->duration) {
+            *weight += 1;
+            if (ClipPtr prev = track->clipBefore(*clip)) {
+                const Time pt = std::min(t, prev->end() - seq.frameRate.frameDuration());
+                lh = hashKey(lh, clipPart(*prev, pt), 0x7472616e, 0);
+            }
+        }
+        h = hashKey(h, lh, uint64_t(layers), 0);
+    }
+    *weight += std::max(0, layers - 1);
+    return h;
+}
+
+uint64_t Renderer::frameSignature(const Sequence& seq, int64_t frame) {
+    int weight = 0;
+    bool cacheable = true;
+    const uint64_t h = signatureAt(seq, seq.frameRate.timeOfFrame(frame), 0, &weight, &cacheable);
+    return cacheable ? (h ? h : 1) : 0;
+}
+
+RenderState Renderer::frameState(const Sequence& seq, int64_t frame) {
+    int weight = 0;
+    bool cacheable = true;
+    uint64_t sig = signatureAt(seq, seq.frameRate.timeOfFrame(frame), 0, &weight, &cacheable);
+    if (cacheable && !sig) sig = 1;
+    if (cacheable && m_project.renderCache && m_project.renderCache->contains(sig)) return RenderState::Green;
+    if (weight == 0) return RenderState::None;
+    // Measured on this machine (a full-size render of exactly this frame) wins over the guess: with N render
+    // workers in parallel, real time needs each frame in under N frame durations.
+    const auto& prof = perf::currentProfile();
+    const double budgetMs = 1000.0 * seq.frameRate.frameDuration().toDouble() * std::max(1, prof.renderWorkers);
+    if (cacheable) {
+        std::lock_guard lk(m_sigMutex);
+        auto it = m_renderMs.find(sig);
+        if (it != m_renderMs.end()) return it->second > budgetMs ? RenderState::Red : RenderState::Yellow;
+    }
+    // The guess: how much work the frame is, against what this class of machine plays live.
+    const int redAt = prof.tier == perf::Tier::Low ? 3 : prof.tier == perf::Tier::Mid ? 5 : prof.tier == perf::Tier::High ? 7 : 9;
+    return weight >= redAt ? RenderState::Red : RenderState::Yellow;
+}
+
+std::vector<RenderBarSegment> Renderer::renderBar(const Sequence& seq, Time from, Time to) {
+    std::vector<RenderBarSegment> out;
+    const int64_t f0 = std::max<int64_t>(0, seq.frameRate.frameAt(from));
+    const int64_t f1 = seq.frameRate.frameAt(to) + (seq.frameRate.timeOfFrame(seq.frameRate.frameAt(to)) < to ? 1 : 0);
+    for (int64_t f = f0; f < f1; ++f) {
+        const RenderState st = frameState(seq, f);
+        const Time a = seq.frameRate.timeOfFrame(f), b = seq.frameRate.timeOfFrame(f + 1);
+        if (!out.empty() && out.back().state == st && out.back().end == a) out.back().end = b;
+        else out.push_back({a, b, st});
+    }
+    return out;
+}
+
+std::vector<uint64_t> Renderer::frameSignatures(const Sequence& seq, Time from, Time to) {
+    std::vector<uint64_t> out;
+    const int64_t f0 = std::max<int64_t>(0, seq.frameRate.frameAt(from)), f1 = seq.frameRate.frameAt(to);
+    for (int64_t f = f0; f < f1; ++f)
+        if (uint64_t s = frameSignature(seq, f)) out.push_back(s);
+    return out;
 }
 
 } // namespace qd
