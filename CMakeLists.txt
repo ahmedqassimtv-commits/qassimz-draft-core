@@ -1,0 +1,144 @@
+cmake_minimum_required(VERSION 3.20)
+project(QassimzDraft VERSION 0.4.0 LANGUAGES C CXX)
+
+# =====================================================================
+#  Qassimz Draft - Draft Core engine
+#
+#  qd_core      static, internal (C++ API)  -> never shipped
+#  QassimzDraftCore  SHARED, closed binary  -> shipped in the app folder
+#                 exports ONLY the C API in sdk/include/qassimz/draft.h
+#  apps         link the shared library through the C API (like Adobe's
+#                 apps link their shared engine libraries)
+# =====================================================================
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+# Hide every symbol by default: internals are not visible in the shipped binary.
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+option(QD_WITH_FFMPEG "Build FFmpeg media backend (decode/encode video & audio)" ON)
+option(QD_BUILD_TESTS "Build unit tests" ON)
+option(QD_BUILD_APPS  "Build command-line tools" ON)
+option(QD_WITH_GPU    "Build the Vulkan GPU backend (all vendors; MoltenVK on macOS)" ON)
+
+find_package(Threads REQUIRED)
+find_package(ZLIB REQUIRED)
+
+# ---------------------------------------------------------------- internal engine (static)
+file(GLOB_RECURSE QD_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/engine/src/*.cpp)
+list(FILTER QD_SOURCES EXCLUDE REGEX ".*/media/ffmpeg/.*")
+list(FILTER QD_SOURCES EXCLUDE REGEX ".*/gpu/(VulkanDevice|GpuStub)\\.cpp")
+
+add_library(qd_core STATIC ${QD_SOURCES})
+target_include_directories(qd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/engine/include)
+target_link_libraries(qd_core PUBLIC Threads::Threads ZLIB::ZLIB)
+
+# Text (Arabic shaping + bidi) and colour management.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(QD_TEXT REQUIRED IMPORTED_TARGET freetype2 harfbuzz fribidi fontconfig)
+pkg_check_modules(QD_LCMS REQUIRED IMPORTED_TARGET lcms2)
+target_link_libraries(qd_core PUBLIC PkgConfig::QD_TEXT PkgConfig::QD_LCMS)
+
+if(MSVC)
+  target_compile_options(qd_core PRIVATE /W4 /permissive- /utf-8)
+else()
+  target_compile_options(qd_core PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
+
+if(QD_WITH_FFMPEG)
+  find_package(PkgConfig)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(FFMPEG IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
+  endif()
+  if(FFMPEG_FOUND)
+    file(GLOB QD_FFMPEG_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/engine/src/media/ffmpeg/*.cpp)
+    target_sources(qd_core PRIVATE ${QD_FFMPEG_SOURCES})
+    target_link_libraries(qd_core PUBLIC PkgConfig::FFMPEG)
+    target_compile_definitions(qd_core PUBLIC QD_HAS_FFMPEG=1)
+    message(STATUS "Qassimz Draft: FFmpeg backend enabled (libavcodec ${FFMPEG_libavcodec_VERSION})")
+  else()
+    message(WARNING "Qassimz Draft: FFmpeg not found - building without video decode/encode")
+  endif()
+endif()
+
+# ---------------------------------------------------------------- GPU (Vulkan compute)
+set(QD_GPU_ENABLED OFF)
+if(QD_WITH_GPU)
+  find_package(Vulkan QUIET)
+  find_program(GLSLANG_VALIDATOR glslangValidator HINTS $ENV{VULKAN_SDK}/bin)
+  if(Vulkan_FOUND AND GLSLANG_VALIDATOR)
+    set(QD_GPU_ENABLED ON)
+  else()
+    message(WARNING "Qassimz Draft: Vulkan SDK/glslangValidator not found - GPU backend disabled")
+  endif()
+endif()
+
+if(QD_GPU_ENABLED)
+  # Compile every compute shader to SPIR-V and embed it in the engine binary
+  # (no loose shader files are shipped -> nothing to tamper with).
+  file(GLOB QD_SHADERS ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders/*.comp)
+  set(QD_SHADER_HEADERS "")
+  set(QD_SHADER_INCLUDES "")
+  set(QD_SHADER_TABLE "")
+  set(SHADER_OUT ${CMAKE_CURRENT_BINARY_DIR}/shaders)
+  file(MAKE_DIRECTORY ${SHADER_OUT})
+  foreach(SH ${QD_SHADERS})
+    get_filename_component(NAME ${SH} NAME_WE)
+    set(OUT ${SHADER_OUT}/spv_${NAME}.h)
+    add_custom_command(OUTPUT ${OUT}
+      COMMAND ${GLSLANG_VALIDATOR} -V --target-env vulkan1.1 -I${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders
+              --vn spv_${NAME} ${SH} -o ${OUT}
+      DEPENDS ${SH} ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders/common.glsl
+      COMMENT "SPIR-V: ${NAME}.comp")
+    list(APPEND QD_SHADER_HEADERS ${OUT})
+    string(APPEND QD_SHADER_INCLUDES "#include \"spv_${NAME}.h\"\n")
+    string(APPEND QD_SHADER_TABLE "    {\"${NAME}\", spv_${NAME}, sizeof(spv_${NAME}) / 4},\n")
+  endforeach()
+  file(WRITE ${SHADER_OUT}/qd_shaders.h.in
+"#pragma once\n#include <cstdint>\n#include <cstring>\n${QD_SHADER_INCLUDES}\nnamespace qd::gpu {\nstruct ShaderBlob { const char* name; const uint32_t* code; size_t size; };\ninline const ShaderBlob kShaders[] = {\n${QD_SHADER_TABLE}};\ninline const ShaderBlob* findShader(const std::string& n) {\n    for (const auto& s : kShaders) if (n == s.name) return &s;\n    return nullptr;\n}\n}\n")
+  configure_file(${SHADER_OUT}/qd_shaders.h.in ${SHADER_OUT}/qd_shaders.h COPYONLY)
+  add_custom_target(qd_shaders DEPENDS ${QD_SHADER_HEADERS})
+  target_sources(qd_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/src/gpu/VulkanDevice.cpp)
+  target_include_directories(qd_core PRIVATE ${SHADER_OUT})
+  add_dependencies(qd_core qd_shaders)
+  target_link_libraries(qd_core PUBLIC Vulkan::Vulkan)
+  target_compile_definitions(qd_core PUBLIC QD_HAS_GPU=1)
+  message(STATUS "Qassimz Draft: Vulkan GPU backend enabled")
+else()
+  target_sources(qd_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/src/gpu/GpuStub.cpp)
+endif()
+
+# ---------------------------------------------------------------- shipped closed binary (C ABI)
+add_library(QassimzDraftCore SHARED sdk/src/draft_api.cpp)
+target_include_directories(QassimzDraftCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
+target_link_libraries(QassimzDraftCore PRIVATE qd_core)
+target_compile_definitions(QassimzDraftCore PRIVATE QD_BUILDING_DLL=1)
+set_target_properties(QassimzDraftCore PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT APPLE)
+  # Strip symbol tables and keep the static C++ internals private.
+  target_link_options(QassimzDraftCore PRIVATE -s -Wl,--exclude-libs,ALL)
+endif()
+
+# ---------------------------------------------------------------- apps
+if(QD_BUILD_APPS)
+  add_executable(qdraft-cli apps/qdraft_cli/main.cpp)
+  target_link_libraries(qdraft-cli PRIVATE QassimzDraftCore)
+endif()
+
+# ---------------------------------------------------------------- tests (link internals)
+if(QD_BUILD_TESTS)
+  enable_testing()
+  file(GLOB QD_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
+  add_executable(qd-tests ${QD_TEST_SOURCES})
+  target_link_libraries(qd-tests PRIVATE qd_core)
+  add_test(NAME qd-tests COMMAND qd-tests)
+endif()

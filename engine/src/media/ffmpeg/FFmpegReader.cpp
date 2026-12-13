@@ -1,0 +1,341 @@
+// Draft Core engine (Qassimz Draft) - FFmpeg decoding backend.
+// Each stream (video / audio) owns its own demuxer so they can seek independently,
+// which is how professional NLEs keep scrubbing and audio playback decoupled.
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/imgutils.h>
+#include <libavutil/opt.h>
+#include <libswresample/swresample.h>
+#include <libswscale/swscale.h>
+}
+
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <mutex>
+
+#include "FFmpegCommon.h"
+#include "qd/core/Log.h"
+#include "qd/media/Media.h"
+#include "qd/color/ColorManagement.h"
+extern "C" {
+#include <libavutil/pixdesc.h>
+}
+
+namespace qd {
+
+namespace {
+
+struct Demux {
+    AVFormatContext* fmt = nullptr;
+    AVCodecContext* dec = nullptr;
+    AVStream* stream = nullptr;
+    int index = -1;
+    AVPacket* pkt = av_packet_alloc();
+    AVFrame* frame = av_frame_alloc();
+    bool eof = false;
+
+    ~Demux() {
+        av_packet_free(&pkt);
+        av_frame_free(&frame);
+        avcodec_free_context(&dec);
+        if (fmt) avformat_close_input(&fmt);
+    }
+
+    Result<void> open(const std::string& path, AVMediaType type) {
+        if (int e = avformat_open_input(&fmt, path.c_str(), nullptr, nullptr); e < 0)
+            return makeError("open '" + path + "': " + ffErr(e));
+        if (int e = avformat_find_stream_info(fmt, nullptr); e < 0) return makeError("stream info: " + ffErr(e));
+        const AVCodec* codec = nullptr;
+        index = av_find_best_stream(fmt, type, -1, -1, &codec, 0);
+        if (index < 0 || !codec) return makeError("no stream of requested type");
+        stream = fmt->streams[index];
+        // Discard other streams so the demuxer doesn't waste time on them.
+        for (unsigned i = 0; i < fmt->nb_streams; ++i)
+            if (static_cast<int>(i) != index) fmt->streams[i]->discard = AVDISCARD_ALL;
+        dec = avcodec_alloc_context3(codec);
+        avcodec_parameters_to_context(dec, stream->codecpar);
+        dec->thread_count = 0; // auto: frame/slice threading
+        if (int e = avcodec_open2(dec, codec, nullptr); e < 0) return makeError("codec open: " + ffErr(e));
+        return {};
+    }
+
+    double startSeconds() const {
+        return stream->start_time != AV_NOPTS_VALUE ? stream->start_time * av_q2d(stream->time_base) : 0.0;
+    }
+
+    // Seconds (relative to stream start) of the current decoded frame.
+    double framePts() const {
+        int64_t ts = frame->best_effort_timestamp;
+        if (ts == AV_NOPTS_VALUE) ts = frame->pts;
+        if (ts == AV_NOPTS_VALUE) return 0.0;
+        return ts * av_q2d(stream->time_base) - startSeconds();
+    }
+
+    void seek(double seconds) {
+        int64_t ts = static_cast<int64_t>((seconds + startSeconds()) / av_q2d(stream->time_base));
+        av_seek_frame(fmt, index, ts, AVSEEK_FLAG_BACKWARD);
+        avcodec_flush_buffers(dec);
+        eof = false;
+    }
+
+    // Decode next frame into `frame`. Returns false at end of stream.
+    bool next() {
+        for (;;) {
+            int r = avcodec_receive_frame(dec, frame);
+            if (r == 0) return true;
+            if (r == AVERROR_EOF) return false;
+            if (r != AVERROR(EAGAIN)) return false;
+            if (eof) return false;
+            r = av_read_frame(fmt, pkt);
+            if (r < 0) {
+                eof = true;
+                avcodec_send_packet(dec, nullptr); // drain
+                continue;
+            }
+            if (pkt->stream_index == index) avcodec_send_packet(dec, pkt);
+            av_packet_unref(pkt);
+        }
+    }
+};
+
+class FFmpegReader final : public MediaReader {
+public:
+    Result<void> open(const std::string& path) {
+        static const bool quiet = [] { av_log_set_level(AV_LOG_ERROR); return true; }();
+        (void)quiet;
+        m_info.path = path;
+        // Probe container-level info.
+        AVFormatContext* probe = nullptr;
+        if (int e = avformat_open_input(&probe, path.c_str(), nullptr, nullptr); e < 0)
+            return makeError("cannot open '" + path + "': " + ffErr(e));
+        avformat_find_stream_info(probe, nullptr);
+        if (probe->duration != AV_NOPTS_VALUE) m_info.duration = Rational(probe->duration, AV_TIME_BASE);
+        avformat_close_input(&probe);
+
+        auto v = std::make_unique<Demux>();
+        if (v->open(path, AVMEDIA_TYPE_VIDEO)) {
+            m_info.hasVideo = true;
+            m_info.width = v->dec->width;
+            m_info.height = v->dec->height;
+            AVRational fr = v->stream->avg_frame_rate.num ? v->stream->avg_frame_rate : v->stream->r_frame_rate;
+            if (fr.num > 0 && fr.den > 0) m_info.frameRate = FrameRate{Rational(fr.num, fr.den)};
+            m_info.videoCodec = v->dec->codec->name;
+            const std::string fmtName = v->fmt->iformat->name;
+            const bool pipe = fmtName.size() > 5 && fmtName.compare(fmtName.size() - 5, 5, "_pipe") == 0;
+            m_info.isStill = pipe || fmtName == "image2" || fmtName == "png" || v->stream->nb_frames == 1 ||
+                             (v->stream->disposition & AV_DISPOSITION_ATTACHED_PIC);
+            if (m_info.isStill) m_info.duration = Time{};
+            if (const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(v->dec->pix_fmt)) {
+                m_info.bitDepth = d->comp[0].depth;
+                m_info.sceneLinear = (d->flags & AV_PIX_FMT_FLAG_FLOAT) != 0;
+            }
+            if (const char* n = av_color_primaries_name(v->dec->color_primaries)) m_info.colorPrimaries = n;
+            if (const char* n = av_color_transfer_name(v->dec->color_trc)) m_info.colorTransfer = n;
+            m_video = std::move(v);
+        }
+        auto a = std::make_unique<Demux>();
+        if (a->open(path, AVMEDIA_TYPE_AUDIO)) {
+            m_info.hasAudio = true;
+            m_info.sampleRate = a->dec->sample_rate;
+            m_info.channels = a->dec->ch_layout.nb_channels;
+            m_info.audioCodec = a->dec->codec->name;
+            m_audio = std::move(a);
+        }
+        if (!m_info.hasVideo && !m_info.hasAudio) return makeError("no audio or video streams in " + path);
+        QD_INFO("opened {} ({}x{} {:.3f}fps {}, audio {}Hz x{}) duration {:.2f}s", path, m_info.width,
+                m_info.height, m_info.frameRate.fps.toDouble(), m_info.videoCodec, m_info.sampleRate,
+                m_info.channels, m_info.duration.toDouble());
+        return {};
+    }
+
+    ~FFmpegReader() override {
+        if (m_sws) sws_freeContext(m_sws);
+        if (m_swr) swr_free(&m_swr);
+    }
+
+    const MediaInfo& info() const override { return m_info; }
+
+    Result<ConstImagePtr> videoFrame(Time t) override {
+        std::lock_guard lock(m_videoMutex);
+        if (!m_video) return makeError("no video stream");
+        if (m_info.isStill) {
+            if (m_lastImage) return m_lastImage;
+            m_video->seek(0);
+            if (!m_video->next()) return makeError("could not decode image " + m_info.path);
+            m_lastPts = 0;
+            m_lastImage = convert(m_video->frame);
+            return m_lastImage;
+        }
+        const double target = t.toDouble();
+        const double frameDur = m_info.frameRate.frameDuration().toDouble();
+
+        // Cached: the frame we already have covers t.
+        if (m_lastImage && target >= m_lastPts - 1e-6 && target < m_lastPts + frameDur - 1e-6) return m_lastImage;
+
+        // Seek when going backwards or jumping far ahead; otherwise decode forward (fast playback).
+        if (!m_lastImage || target < m_lastPts || target > m_lastPts + 2.0) {
+            m_video->seek(target);
+            m_lastImage.reset();
+        }
+        bool have = false;
+        double pts = 0;
+        while (m_video->next()) {
+            pts = m_video->framePts();
+            have = true;
+            if (pts + frameDur > target + 1e-6) break; // this frame covers target
+        }
+        if (!have) {
+            if (m_lastImage) return m_lastImage; // past the end: hold last frame
+            return makeError("could not decode frame");
+        }
+        m_lastPts = pts;
+        m_lastImage = convert(m_video->frame);
+        return m_lastImage;
+    }
+
+    Result<AudioBuffer> audio(Time start, size_t frames, AudioFormat fmt) override {
+        std::lock_guard lock(m_audioMutex);
+        AudioBuffer out(frames, fmt.channels);
+        if (!m_audio) return out;
+        if (!m_swr || fmt.sampleRate != m_outFmt.sampleRate || fmt.channels != m_outFmt.channels) {
+            if (auto r = setupResampler(fmt); !r) return r.error();
+        }
+        const int64_t startSample = static_cast<int64_t>(std::llround(start.toDouble() * fmt.sampleRate));
+        // Reposition if the request isn't contiguous with what we buffered.
+        const int64_t fifoFrames = static_cast<int64_t>(m_fifo.size() / fmt.channels);
+        const bool covered = m_fifoStart >= 0 && startSample >= m_fifoStart && startSample <= m_fifoStart + fifoFrames;
+        if (!covered) {
+            double seekTo = std::max(0.0, start.toDouble() - 0.1);
+            m_audio->seek(seekTo);
+            swr_init(m_swr);
+            m_fifo.clear();
+            m_fifoStart = -1; // unknown until first decoded frame
+        }
+        const int ch = fmt.channels;
+        // Fill FIFO until it covers [startSample, startSample + frames).
+        while (m_fifoStart < 0 || m_fifoStart + static_cast<int64_t>(m_fifo.size() / ch) < startSample + static_cast<int64_t>(frames)) {
+            if (!m_audio->next()) break;
+            AVFrame* f = m_audio->frame;
+            if (m_fifoStart < 0) m_fifoStart = static_cast<int64_t>(std::llround(m_audio->framePts() * fmt.sampleRate));
+            int outCount = swr_get_out_samples(m_swr, f->nb_samples);
+            std::vector<float> tmp(static_cast<size_t>(std::max(outCount, 0)) * ch + 64);
+            uint8_t* outPtr = reinterpret_cast<uint8_t*>(tmp.data());
+            int got = swr_convert(m_swr, &outPtr, outCount, const_cast<const uint8_t**>(f->extended_data), f->nb_samples);
+            if (got > 0) m_fifo.insert(m_fifo.end(), tmp.begin(), tmp.begin() + static_cast<size_t>(got) * ch);
+        }
+        if (m_fifoStart < 0) return out;
+        // Copy the overlapping region into the output.
+        for (size_t i = 0; i < frames; ++i) {
+            int64_t s = startSample + static_cast<int64_t>(i) - m_fifoStart;
+            if (s < 0 || s >= static_cast<int64_t>(m_fifo.size() / ch)) continue;
+            for (int c = 0; c < ch; ++c) out.data()[i * ch + c] = m_fifo[static_cast<size_t>(s) * ch + c];
+        }
+        // Drop consumed samples (keep a little history for small backward reads).
+        int64_t consumedUntil = startSample + static_cast<int64_t>(frames) - fmt.sampleRate / 10;
+        if (consumedUntil > m_fifoStart) {
+            size_t drop = static_cast<size_t>(std::min<int64_t>(consumedUntil - m_fifoStart, m_fifo.size() / ch));
+            m_fifo.erase(m_fifo.begin(), m_fifo.begin() + static_cast<ptrdiff_t>(drop * ch));
+            m_fifoStart += static_cast<int64_t>(drop);
+        }
+        return out;
+    }
+
+private:
+    Result<void> setupResampler(AudioFormat fmt) {
+        if (m_swr) swr_free(&m_swr);
+        AVChannelLayout outLayout;
+        av_channel_layout_default(&outLayout, fmt.channels);
+        int e = swr_alloc_set_opts2(&m_swr, &outLayout, AV_SAMPLE_FMT_FLT, fmt.sampleRate, &m_audio->dec->ch_layout,
+                                    m_audio->dec->sample_fmt, m_audio->dec->sample_rate, 0, nullptr);
+        av_channel_layout_uninit(&outLayout);
+        if (e < 0 || swr_init(m_swr) < 0) return makeError("resampler init failed");
+        m_outFmt = fmt;
+        m_fifo.clear();
+        m_fifoStart = -1;
+        return {};
+    }
+
+    ConstImagePtr convert(AVFrame* f) {
+        const auto fmt = static_cast<AVPixelFormat>(f->format);
+        const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(fmt);
+        std::shared_ptr<Image> img;
+        if (fmt == AV_PIX_FMT_GBRPF32LE || fmt == AV_PIX_FMT_GBRAPF32LE) {
+            // Scene-linear float (OpenEXR): planar G, B, R, (A). EXR stores premultiplied colour.
+            img = std::make_shared<Image>(f->width, f->height);
+            const bool alpha = fmt == AV_PIX_FMT_GBRAPF32LE;
+            for (int y = 0; y < f->height; ++y) {
+                const float* g = reinterpret_cast<const float*>(f->data[0] + y * f->linesize[0]);
+                const float* b = reinterpret_cast<const float*>(f->data[1] + y * f->linesize[1]);
+                const float* r = reinterpret_cast<const float*>(f->data[2] + y * f->linesize[2]);
+                const float* a = alpha ? reinterpret_cast<const float*>(f->data[3] + y * f->linesize[3]) : nullptr;
+                float* d = img->row(y);
+                for (int x = 0; x < f->width; ++x, d += 4) { d[0] = r[x]; d[1] = g[x]; d[2] = b[x]; d[3] = a ? a[x] : 1.0f; }
+            }
+        } else if (desc && desc->comp[0].depth > 8) {
+            // High bit depth (16-bit PNG/TIFF, 10-bit video): keep the precision.
+            m_sws = sws_getCachedContext(m_sws, f->width, f->height, fmt, f->width, f->height, AV_PIX_FMT_RGBA64LE,
+                                         SWS_BICUBIC, nullptr, nullptr, nullptr);
+            std::vector<uint16_t> px(static_cast<size_t>(f->width) * f->height * 4);
+            uint8_t* dst[4] = {reinterpret_cast<uint8_t*>(px.data()), nullptr, nullptr, nullptr};
+            int dstStride[4] = {f->width * 8, 0, 0, 0};
+            sws_scale(m_sws, f->data, f->linesize, 0, f->height, dst, dstStride);
+            static const std::vector<float> lut = [] {
+                std::vector<float> t(65536);
+                for (int i = 0; i < 65536; ++i) t[i] = srgbToLinear(i / 65535.0f);
+                return t;
+            }();
+            img = std::make_shared<Image>(f->width, f->height);
+            float* d = img->data();
+            for (size_t i = 0; i < img->pixelCount(); ++i, d += 4) {
+                const uint16_t* s = px.data() + i * 4;
+                float a = s[3] / 65535.0f;
+                d[0] = lut[s[0]] * a; d[1] = lut[s[1]] * a; d[2] = lut[s[2]] * a; d[3] = a;
+            }
+        } else {
+            m_sws = sws_getCachedContext(m_sws, f->width, f->height, fmt, f->width, f->height, AV_PIX_FMT_RGBA,
+                                         SWS_BICUBIC, nullptr, nullptr, nullptr);
+            std::vector<uint8_t> rgba(static_cast<size_t>(f->width) * f->height * 4);
+            uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
+            int dstStride[4] = {f->width * 4, 0, 0, 0};
+            sws_scale(m_sws, f->data, f->linesize, 0, f->height, dst, dstStride);
+            img = std::make_shared<Image>(Image::fromRGBA8(rgba.data(), f->width, f->height, f->width * 4));
+        }
+        // Embedded ICC profile (photos from cameras/phones: Display P3, Adobe RGB...) -> working space.
+        if (AVFrameSideData* sd = av_frame_get_side_data(f, AV_FRAME_DATA_ICC_PROFILE)) {
+            if (m_info.iccProfile.empty()) m_info.iccProfile.assign(sd->data, sd->data + sd->size);
+            if (auto r = color::applyIccProfile(*img, sd->data, sd->size); !r)
+                QD_WARN("ICC profile ignored: {}", r.error().message);
+        }
+        // HDR video (PQ / HLG) -> linear scene light in the working space.
+        if (m_info.colorTransfer == "smpte2084" || m_info.colorTransfer == "arib-std-b67" || m_info.colorPrimaries == "bt2020")
+            color::decodeVideoColor(*img, m_info.colorPrimaries, m_info.colorTransfer);
+        return img;
+    }
+
+    MediaInfo m_info;
+    std::unique_ptr<Demux> m_video, m_audio;
+    std::mutex m_videoMutex, m_audioMutex;
+    SwsContext* m_sws = nullptr;
+    ConstImagePtr m_lastImage;
+    double m_lastPts = -1;
+
+    SwrContext* m_swr = nullptr;
+    AudioFormat m_outFmt{0, 0};
+    std::vector<float> m_fifo; // interleaved resampled samples
+    int64_t m_fifoStart = -1;  // sample index of m_fifo[0]
+};
+
+} // namespace
+
+std::unique_ptr<MediaReader> createFFmpegReader(const std::string& path, Error& err) {
+    auto r = std::make_unique<FFmpegReader>();
+    if (auto res = r->open(path); !res) {
+        err = res.error();
+        return nullptr;
+    }
+    return r;
+}
+
+} // namespace qd

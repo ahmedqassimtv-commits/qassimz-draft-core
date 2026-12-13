@@ -1,0 +1,159 @@
+// Effects library tests: every registered node runs, produces finite pixels, and every
+// GPU-capable node matches its CPU reference.
+#include <cmath>
+#include <cstdio>
+#include <functional>
+#include <string>
+
+#include "qd/gpu/Gpu.h"
+#include "qd/graph/Node.h"
+#include "qd/render/Renderer.h"
+#include "qd/project/Package.h"
+#include <chrono>
+#include <filesystem>
+#include <thread>
+
+using namespace qd;
+
+void qdTestRegister(const char* name, std::function<void()> fn);
+void qdTestCheck(bool ok, const char* expr, const char* file, int line);
+#define ETEST(name) static void name(); static int reg_##name = (qdTestRegister(#name, name), 0); static void name()
+#define ECHECK(c) qdTestCheck((c), #c, __FILE__, __LINE__)
+
+namespace {
+Image sample(int w, int h) {
+    Image img = ops::linearGradient(w, h, Color(0.8f, 0.2f, 0.1f, 1), Color(0.05f, 0.5f, 0.9f, 1));
+    ops::drawCircle(img, Vec2(w * 0.5f, h * 0.5f), h * 0.3f, Color(0.1f, 0.9f, 0.2f, 0.8f));
+    return img;
+}
+bool finite(const Image& img) {
+    for (size_t i = 0; i < img.pixelCount() * 4; ++i)
+        if (!std::isfinite(img.data()[i])) return false;
+    return true;
+}
+} // namespace
+
+ETEST(every_effect_runs_and_gpu_matches_cpu) {
+    auto dev = gpu::defaultDevice();
+    const Image src = sample(64, 40);
+    RenderContext ctx;
+    ctx.width = 64;
+    ctx.height = 40;
+    ctx.time = Rational(1, 2);
+    int total = 0, gpuCount = 0;
+    for (const auto& e : NodeRegistry::instance().entries()) {
+        NodePtr n = e.factory();
+        if (n->inputCount() == 0) continue;
+        ++total;
+        // Move a few params off their defaults so the effect actually does something.
+        for (const auto& [key, p] : n->params())
+            if (p.type == Param::Type::Float && p.maxValue > p.minValue && key != "progress")
+                n->setFloat(key, p.f.staticValue() + (p.maxValue - p.minValue) * 0.1f);
+        std::vector<ConstImagePtr> in(static_cast<size_t>(n->inputCount()), std::make_shared<Image>(src));
+        if (n->inputCount() == 2) in[1] = std::make_shared<Image>(ops::solid(64, 40, Color(0.9f, 0.9f, 0.1f, 1)));
+        ImagePtr out = n->process(ctx, in);
+        ECHECK(out != nullptr);
+        if (!out) { std::printf("  %s returned null\n", e.type.c_str()); continue; }
+        ECHECK(out->width() == 64 && out->height() == 40);
+        if (!finite(*out)) std::printf("  %s produced NaN/Inf\n", e.type.c_str());
+        ECHECK(finite(*out));
+
+        if (dev && n->supportsGpu()) {
+            ++gpuCount;
+            std::vector<gpu::TexturePtr> texs;
+            std::vector<gpu::Texture*> raw;
+            for (auto& i : in) { texs.push_back(dev->upload(*i)); raw.push_back(texs.back().get()); }
+            auto g = n->processGpu(*dev, ctx, raw);
+            ECHECK(g != nullptr);
+            if (!g) continue;
+            float diff = ops::meanAbsDiff(*out, dev->download(*g));
+            if (diff > 2e-3f) std::printf("  %s GPU/CPU diff %g\n", e.type.c_str(), diff);
+            ECHECK(diff <= 2e-3f);
+        }
+    }
+    std::printf("  %d effects/transitions tested, %d with GPU kernels\n", total, gpuCount);
+}
+
+ETEST(sequence_renders_identically_on_cpu_and_gpu) {
+    auto dev = gpu::defaultDevice();
+    if (!dev) { std::printf("  (no GPU - skipped)\n"); return; }
+    auto project = std::make_shared<Project>();
+    Editor ed(project);
+    auto seq = project->addSequence("S", 160, 90, FrameRate{Rational(25)});
+    auto v1 = ed.addTrack(*seq, TrackType::Video).value();
+    auto v2 = ed.addTrack(*seq, TrackType::Video).value();
+    auto mk = [](Color c) {
+        NodeGraph g;
+        auto s = NodeRegistry::instance().create("source.gradient");
+        s->setColor("from", c);
+        g.setOutput(g.add(s));
+        return std::make_shared<NodeGraph>(g);
+    };
+    auto a = ed.addGeneratorClip(*seq, v1->id, mk(Color(1, 0, 0, 1)), Rational(0), Rational(2)).value();
+    auto b = ed.addGeneratorClip(*seq, v1->id, mk(Color(0, 0, 1, 1)), Rational(2), Rational(2)).value();
+    auto top = ed.addGeneratorClip(*seq, v2->id, mk(Color(0, 1, 0, 1)), Rational(0), Rational(4)).value();
+    ed.addEffect(*seq, a->id, "fx.color.lumetri_basic");
+    ed.addEffect(*seq, a->id, "fx.stylize.mosaic");           // CPU-only effect inside a GPU chain
+    ed.addEffect(*seq, a->id, "filter.blur");
+    ed.modifyClip(*seq, b->id, "t", [](Clip& c) { c.transitionIn = Transition{"transition.dissolve", Rational(1)}; });
+    ed.modifyClip(*seq, top->id, "m", [](Clip& c) {
+        c.motion.blend = BlendMode::Screen;
+        c.motion.opacity.set(0.6f);
+        c.motion.scale.set({0.5f, 0.5f});
+        c.motion.rotation.set(12);
+    });
+    Renderer r(*project);
+    for (Time t : {Rational(1, 2), Rational(5, 2)}) {
+        auto cpu = r.renderFrame(*seq, t, {1.0f, RenderBackend::Cpu});
+        auto gpu = r.renderFrame(*seq, t, {1.0f, RenderBackend::Gpu});
+        ECHECK(cpu.ok() && gpu.ok());
+        if (cpu && gpu) {
+            float d = ops::meanAbsDiff(*cpu.value(), *gpu.value());
+            if (d > 1e-3f) std::printf("  t=%.2f diff %g\n", t.toDouble(), d);
+            ECHECK(d <= 1e-3f);
+        }
+    }
+    ECHECK(r.lastBackend().rfind("GPU", 0) == 0);
+}
+
+ETEST(draft_link_is_live_across_documents) {
+    namespace fs = std::filesystem;
+    const std::string motionPath = (fs::temp_directory_path() / "qd_link_test.qdmotion").string();
+    // "Motion Draft Pro" document: one composition with a solid.
+    auto motion = std::make_shared<Project>();
+    Editor me(motion);
+    auto comp = motion->addSequence("Title Comp", 64, 36, FrameRate{Rational(25)});
+    auto mv = me.addTrack(*comp, TrackType::Video).value();
+    NodeGraph g;
+    auto solid = NodeRegistry::instance().create("source.solid");
+    solid->setColor("color", Color(1, 0, 0, 1));
+    g.setOutput(g.add(solid));
+    auto mclip = me.addGeneratorClip(*comp, mv->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(3)).value();
+    ECHECK(savePackage(*motion, motionPath, {DocumentKind::Motion}).ok());
+
+    // "Effect Draft Pro" project links to it.
+    auto edit = std::make_shared<Project>();
+    Editor ee(edit);
+    auto seq = edit->addSequence("Edit", 64, 36, FrameRate{Rational(25)});
+    auto v1 = ee.addTrack(*seq, TrackType::Video).value();
+    auto link = ee.addLinkedClip(*seq, v1->id, motionPath, comp->id, Rational(1));
+    ECHECK(link.ok());
+    ECHECK(link && link.value()->duration == Rational(3));
+    Renderer r(*edit);
+    auto f1 = r.renderFrame(*seq, Rational(2), {1.0f, RenderBackend::Cpu});
+    ECHECK(f1.ok() && f1.value()->pixel(10, 10).r > 0.99f);
+
+    // The motion designer changes the colour and saves -> the edit updates without re-linking.
+    me.modifyClip(*comp, mclip->id, "recolor", [](Clip& c) {
+        c.generator->nodes().begin()->second->setColor("color", Color(0, 0, 1, 1));
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    ECHECK(savePackage(*motion, motionPath, {DocumentKind::Motion}).ok());
+    auto f2 = r.renderFrame(*seq, Rational(2), {1.0f, RenderBackend::Cpu});
+    ECHECK(f2.ok() && f2.value()->pixel(10, 10).b > 0.99f && f2.value()->pixel(10, 10).r < 0.01f);
+
+    // Linked clips survive save/load of the editing project.
+    auto j = Clip::fromJson(link.value()->toJson());
+    ECHECK(j.ok() && j.value()->kind == Clip::Kind::Linked && j.value()->linkedPath == motionPath);
+    fs::remove(motionPath);
+}

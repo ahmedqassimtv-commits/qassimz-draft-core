@@ -1,0 +1,26 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P {
+    int w, h, gammaOn, pad;
+    float expMul, brightness, contrast, saturation;
+    float invGamma, tr, tg, tb;
+} pc;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.w || p.y >= pc.h) return;
+    int i = p.y * pc.w + p.x;
+    vec4 px = load0(i);
+    if (px.a <= 1e-6) return;
+    vec3 c = px.rgb / px.a;
+    vec3 tint = vec3(pc.tr, pc.tg, pc.tb);
+    c = c * pc.expMul * tint;
+    c = (c - 0.18) * pc.contrast + 0.18;
+    c += pc.brightness;
+    c = max(c, vec3(0.0));
+    if (pc.gammaOn != 0) c = pow(c, vec3(pc.invGamma));
+    float l = luma709(c);
+    c = max(vec3(0.0), vec3(l) + (c - vec3(l)) * pc.saturation);
+    store0(i, vec4(c * px.a, px.a));
+}

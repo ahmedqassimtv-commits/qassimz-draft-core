@@ -1,0 +1,858 @@
+// Qassimz Draft - C ABI implementation. The only translation unit whose symbols are exported.
+#include "qassimz/draft.h"
+
+#include <cmath>
+#include <cstring>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+#include "qd/core/Log.h"
+#include "qd/hub/Hub.h"
+#include "qd/workspace/Workspace.h"
+#include "qd/interop/Psd.h"
+#include "qd/interop/Interchange.h"
+#include "qd/color/ColorManagement.h"
+#include "qd/media/Media.h"
+#include "qd/text/Text.h"
+#include "qd/playback/Playback.h"
+#include "qd/project/Package.h"
+#include "qd/render/Renderer.h"
+#include "qd/render/TimelineView.h"
+
+using namespace qd;
+
+struct qd_project {
+    ProjectPtr project;
+    RenderBackend backend = RenderBackend::Auto;
+    std::unique_ptr<Editor> editor;
+    std::unique_ptr<Renderer> renderer;
+    std::unique_ptr<TimelineView> timeline;
+    std::string scratch;
+
+    explicit qd_project(ProjectPtr p)
+        : project(std::move(p)), editor(std::make_unique<Editor>(project)),
+          renderer(std::make_unique<Renderer>(*project)), timeline(std::make_unique<TimelineView>(*renderer)) {}
+};
+
+namespace {
+thread_local std::string g_error;
+thread_local std::string g_scratch;
+
+int fail(const std::string& msg) { g_error = msg; return 0; }
+template <typename T> int fail(const Result<T>& r) { return fail(r.error().message); }
+
+Time secs(double s) { return Rational(static_cast<int64_t>(std::llround(s * 1'000'000.0)), 1'000'000); }
+
+SequencePtr seqOf(qd_project* p, qd_id id) {
+    if (!p) { g_error = "null project"; return nullptr; }
+    auto s = p->project->findSequence(id);
+    if (!s) g_error = "sequence not found";
+    return s;
+}
+
+Clip* clipOf(qd_project* p, Sequence& s, qd_id id) {
+    auto [t, c] = s.findClip(id);
+    if (!c) g_error = "clip not found";
+    return c.get();
+}
+
+void copyImage(const Image& img, uint8_t* rgba, int stride) {
+    img.toRGBA8(rgba, stride > 0 ? stride : img.width() * 4);
+}
+
+TimelineViewState toState(const qd_timeline_view* v) {
+    TimelineViewState st;
+    st.width = v->width;
+    st.height = v->height;
+    st.viewStart = secs(v->view_start);
+    st.pixelsPerSecond = v->pixels_per_second > 0 ? v->pixels_per_second : 80.0;
+    st.playhead = secs(v->playhead);
+    st.selectedClip = v->selected_clip;
+    return st;
+}
+} // namespace
+
+extern "C" {
+
+const char* qd_version(void) { return "Qassimz Draft / Draft Core 0.4.0"; }
+const char* qd_last_error(void) { return g_error.c_str(); }
+
+const char* qd_node_types_json(void) {
+    Json arr = Json::array();
+    for (const auto& e : NodeRegistry::instance().entries()) {
+        NodePtr n = e.factory();
+        Json j = Json::object();
+        j["type"] = e.type;
+        j["name"] = e.displayName;
+        j["category"] = e.category;
+        j["inputs"] = n->inputCount();
+        Json params = Json::array();
+        for (const auto& [key, prm] : n->params()) {
+            Json pj = Json::object();
+            pj["key"] = key;
+            pj["label"] = prm.label;
+            pj["type"] = prm.type == Param::Type::Vec2 ? "vec2" : prm.type == Param::Type::Color ? "color"
+                       : prm.type == Param::Type::Choice ? "choice" : prm.type == Param::Type::Bool ? "bool"
+                       : prm.type == Param::Type::String ? "string" : "float";
+            pj["min"] = prm.minValue;
+            pj["max"] = prm.maxValue;
+            params.push(std::move(pj));
+        }
+        j["params"] = std::move(params);
+        arr.push(std::move(j));
+    }
+    g_scratch = arr.dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_media_probe(const char* path, qd_media_info* out) {
+    auto r = openMediaReader(path ? path : "");
+    if (!r) return fail(r);
+    const MediaInfo& i = r.value()->info();
+    std::memset(out, 0, sizeof(*out));
+    out->duration = i.duration.toDouble();
+    out->has_video = i.hasVideo;
+    out->width = i.width;
+    out->height = i.height;
+    out->fps = i.frameRate.fps.toDouble();
+    out->has_audio = i.hasAudio;
+    out->sample_rate = i.sampleRate;
+    out->channels = i.channels;
+    std::snprintf(out->video_codec, sizeof(out->video_codec), "%s", i.videoCodec.c_str());
+    std::snprintf(out->audio_codec, sizeof(out->audio_codec), "%s", i.audioCodec.c_str());
+    return 1;
+}
+
+qd_project* qd_project_new(const char* name) {
+    auto p = std::make_shared<Project>();
+    p->name = name ? name : "Untitled";
+    return new qd_project(p);
+}
+
+qd_project* qd_project_open(const char* path) {
+    std::string ext = std::filesystem::path(path ? path : "").extension().string();
+    Result<ProjectPtr> r = (ext == ".json") ? Project::load(path) : loadPackage(path);
+    if (!r) { g_error = r.error().message; return nullptr; }
+    return new qd_project(r.value());
+}
+
+int qd_project_save(qd_project* p, const char* path, int kind, int collect) {
+    if (!p) return fail("null project");
+    PackageOptions o;
+    o.kind = static_cast<DocumentKind>(kind);
+    o.collectMedia = collect != 0;
+    Image thumb;
+    if (!p->project->sequences.empty()) {
+        auto& s = *p->project->sequences.front();
+        auto f = p->renderer->renderFrame(s, s.duration() * Rational(1, 3), {0.25f});
+        if (f && f.value()) { thumb = *f.value(); o.thumbnail = &thumb; }
+    }
+    auto r = savePackage(*p->project, path, o);
+    return r ? 1 : fail(r);
+}
+
+void qd_project_free(qd_project* p) { delete p; }
+
+qd_id qd_sequence_add(qd_project* p, const char* name, int w, int h, int num, int den) {
+    if (!p) return fail("null project");
+    if (w <= 0 || h <= 0 || num <= 0 || den <= 0) return fail("invalid sequence settings");
+    return p->project->addSequence(name ? name : "Sequence", w, h, FrameRate{Rational(num, den)})->id;
+}
+
+qd_id qd_sequence_at(qd_project* p, int index) {
+    if (!p || index < 0 || index >= static_cast<int>(p->project->sequences.size())) return fail("no such sequence");
+    return p->project->sequences[static_cast<size_t>(index)]->id;
+}
+
+double qd_sequence_duration(qd_project* p, qd_id seq) {
+    auto s = seqOf(p, seq);
+    return s ? s->duration().toDouble() : 0.0;
+}
+
+qd_id qd_track_add(qd_project* p, qd_id seq, int type) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->addTrack(*s, type == QD_TRACK_AUDIO ? TrackType::Audio : TrackType::Video);
+    return r ? r.value()->id : fail(r);
+}
+
+qd_id qd_clip_add_media(qd_project* p, qd_id seq, qd_id track, const char* path, double start, double in, double dur) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    std::optional<Time> d;
+    if (dur > 0) d = secs(dur);
+    auto r = p->editor->addMediaClip(*s, track, path ? path : "", secs(start), secs(in), d);
+    return r ? r.value()->id : fail(r);
+}
+
+qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const char* graph_json, double start,
+                            double duration, const char* name) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto j = Json::parse(graph_json ? graph_json : "");
+    if (!j) return fail(j);
+    auto g = NodeGraph::fromJson(j.value());
+    if (!g) return fail(g);
+    auto r = p->editor->addGeneratorClip(*s, track, std::make_shared<NodeGraph>(std::move(g.value())), secs(start),
+                                         secs(duration), name ? name : "Generator");
+    return r ? r.value()->id : fail(r);
+}
+
+int qd_clip_remove(qd_project* p, qd_id seq, qd_id clip) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->removeClip(*s, clip);
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double start, qd_id track) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->moveClip(*s, clip, secs(start), track);
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double start, double dur) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->trimClip(*s, clip, secs(start), secs(dur));
+    return r ? 1 : fail(r);
+}
+
+qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->splitClip(*s, clip, secs(at));
+    return r ? r.value()->id : fail(r);
+}
+
+int qd_clip_set_motion(qd_project* p, qd_id seq, qd_id clip, const char* prop, double x, double y, double time, int ease) {
+    auto s = seqOf(p, seq);
+    if (!s || !clipOf(p, *s, clip)) return 0;
+    std::string key = prop ? prop : "";
+    if (key != "position" && key != "scale" && key != "anchor" && key != "rotation" && key != "opacity")
+        return fail("unknown motion property '" + key + "'");
+    const Interpolation interp = ease == 2 ? Interpolation::Hold : ease == 1 ? Interpolation::Bezier : Interpolation::Linear;
+    const Easing easing = Easing::easeInOut();
+    auto r = p->editor->modifyClip(*s, clip, "Change " + key, [=](Clip& c) {
+        auto setV = [&](AnimatedProperty<Vec2>& a) {
+            Vec2 v{float(x), float(y)};
+            if (time < 0) a.set(v); else a.setKeyframe(secs(time), v, interp, easing);
+        };
+        auto setF = [&](AnimatedProperty<float>& a) {
+            if (time < 0) a.set(float(x)); else a.setKeyframe(secs(time), float(x), interp, easing);
+        };
+        if (key == "position") setV(c.motion.position);
+        else if (key == "scale") setV(c.motion.scale);
+        else if (key == "anchor") setV(c.motion.anchor);
+        else if (key == "rotation") setF(c.motion.rotation);
+        else setF(c.motion.opacity);
+    });
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_set_blend(qd_project* p, qd_id seq, qd_id clip, const char* mode) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    BlendMode m = blendModeFromName(mode ? mode : "normal");
+    auto r = p->editor->modifyClip(*s, clip, "Blend Mode", [=](Clip& c) { c.motion.blend = m; });
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, double time) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->modifyClip(*s, clip, "Volume", [=](Clip& c) {
+        if (time < 0) c.volumeDb.set(float(db)); else c.volumeDb.setKeyframe(secs(time), float(db));
+    });
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    std::string t = type ? type : "";
+    if (!t.empty()) {
+        NodePtr n = NodeRegistry::instance().create(t);
+        if (!n || n->inputCount() != 2) return fail("not a transition type: " + t);
+    }
+    auto r = p->editor->modifyClip(*s, clip, "Transition", [=](Clip& c) {
+        if (t.empty() || duration <= 0) c.transitionIn.reset();
+        else c.transitionIn = Transition{t, secs(duration)};
+    });
+    return r ? 1 : fail(r);
+}
+
+qd_id qd_effect_add(qd_project* p, qd_id seq, qd_id clip, const char* type) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->addEffect(*s, clip, type ? type : "");
+    return r ? r.value()->id() : fail(r);
+}
+
+int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->removeEffect(*s, clip, effect);
+    return r ? 1 : fail(r);
+}
+
+int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const std::string key = param ? param : "", val = value ? value : "";
+    Clip* c = clipOf(p, *s, clip);
+    if (!c) return 0;
+    const Node* fx = nullptr;
+    for (auto& e : c->effects) if (e->id() == effect) fx = e.get();
+    if (!fx) return fail("effect not found");
+    const Param* prm = fx->findParam(key);
+    if (!prm || prm->type != Param::Type::String) return fail("effect has no text parameter '" + key + "'");
+    auto r = p->editor->modifyClip(*s, clip, "Effect: " + key, [=](Clip& cl) {
+        for (auto& e : cl.effects) if (e->id() == effect) e->setString(key, val);
+    });
+    return r ? 1 : fail(r);
+}
+
+struct qd_playback {
+    std::unique_ptr<PlaybackEngine> engine;
+    std::string scratch;
+};
+
+qd_playback* qd_playback_create(qd_project* p, qd_id seq, float quality) {
+    auto s = seqOf(p, seq);
+    if (!s) return nullptr;
+    PlaybackEngine::Options o;
+    o.quality = quality <= 0 ? 0.5f : std::min(quality, 1.0f);
+    o.backend = p->backend;
+    auto pb = new qd_playback;
+    pb->engine = std::make_unique<PlaybackEngine>(p->project, s, o);
+    return pb;
+}
+void qd_playback_free(qd_playback* pb) { delete pb; }
+void qd_playback_play(qd_playback* pb, double rate) { if (pb) pb->engine->play(rate); }
+void qd_playback_pause(qd_playback* pb) { if (pb) pb->engine->pause(); }
+void qd_playback_seek(qd_playback* pb, double t) { if (pb) pb->engine->seek(secs(t)); }
+void qd_playback_step(qd_playback* pb, int n) { if (pb) pb->engine->step(n); }
+void qd_playback_set_range(qd_playback* pb, double in, double out) {
+    if (pb) pb->engine->setRange(in < 0 ? std::nullopt : std::optional<Time>(secs(in)), out < 0 ? std::nullopt : std::optional<Time>(secs(out)));
+}
+void qd_playback_set_loop(qd_playback* pb, int loop) { if (pb) pb->engine->setLoop(loop != 0); }
+void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->setQuality(q); }
+void qd_playback_set_latency(qd_playback* pb, double s) { if (pb) pb->engine->setOutputLatency(s); }
+int qd_playback_is_playing(qd_playback* pb) { return pb && pb->engine->state() == PlayState::Playing; }
+double qd_playback_position(qd_playback* pb) { return pb ? pb->engine->position().toDouble() : 0; }
+long long qd_playback_frame(qd_playback* pb, uint8_t* rgba, int stride, int* w, int* h) {
+    if (!pb) return -1;
+    int64_t idx = -1;
+    ConstImagePtr img = pb->engine->frame(&idx);
+    if (!img) return -1;
+    if (w) *w = img->width();
+    if (h) *h = img->height();
+    if (rgba) copyImage(*img, rgba, stride);
+    return idx;
+}
+size_t qd_playback_pull_audio(qd_playback* pb, float* out, size_t frames) { return pb && out ? pb->engine->pullAudio(out, frames) : 0; }
+const char* qd_playback_stats_json(qd_playback* pb) {
+    if (!pb) return "{}";
+    const PlaybackStats st = pb->engine->stats();
+    Json j = Json::object();
+    j["frames_rendered"] = double(st.framesRendered);
+    j["frames_shown"] = double(st.framesShown);
+    j["frames_dropped"] = double(st.framesDropped);
+    j["audio_underruns"] = double(st.audioUnderruns);
+    j["avg_render_ms"] = st.avgRenderMs;
+    j["buffered_frames"] = double(st.bufferedFrames);
+    j["buffered_audio_sec"] = st.bufferedAudioSec;
+    j["audio_clock"] = st.audioClock;
+    j["backend"] = st.backend;
+    j["position"] = pb->engine->position().toDouble();
+    pb->scratch = j.dump(0);
+    return pb->scratch.c_str();
+}
+
+int qd_proxy_create(qd_project* p, const char* media, const char* outDir, int height, qd_progress_fn progress, void* user) {
+    if (!p || !media || !outDir) return fail("invalid arguments");
+    auto r = createProxy(media, outDir, height > 0 ? height : 540, [&](double v) { if (progress) progress(v, user); });
+    if (!r) return fail(r);
+    p->project->media.setProxy(media, r.value());
+    return 1;
+}
+void qd_proxy_enable(qd_project* p, int on) {
+    if (!p) return;
+    std::unique_lock guard(p->project->lock);
+    p->project->media.setUseProxies(on != 0);
+    p->renderer->cache().clear();
+    for (auto& s : p->project->sequences) s->touch();  // re-render everything with the new media
+}
+
+namespace { thread_local std::string g_report; }
+
+qd_project* qd_project_import(const char* path) {
+    interchange::ImportReport rep;
+    auto r = interchange::importFile(path ? path : "", &rep);
+    Json j = Json::object();
+    j["sequences"] = rep.sequences;
+    j["clips"] = rep.clips;
+    j["transitions"] = rep.transitions;
+    j["effects_mapped"] = rep.effectsMapped;
+    j["effects_unmapped"] = rep.effectsUnmapped;
+    Json w = Json::array();
+    for (auto& s : rep.warnings) w.push(s);
+    j["warnings"] = w;
+    Json m = Json::array();
+    for (auto& s : rep.missingMedia) m.push(s);
+    j["missing_media"] = m;
+    g_report = j.dump(2);
+    if (!r) { g_error = r.error().message; return nullptr; }
+    return new qd_project(r.value());
+}
+
+const char* qd_import_report_json(void) { return g_report.c_str(); }
+
+int qd_sequence_export_interchange(qd_project* p, qd_id seq, const char* path) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = interchange::exportSequence(*p->project, *s, path ? path : "");
+    return r ? 1 : fail(r);
+}
+
+int qd_frame_export_image(qd_project* p, qd_id seq, double time, const char* path, int bitDepth) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    RenderSettings rs;
+    rs.backend = p->backend;
+    auto f = p->renderer->renderFrame(*s, secs(time), rs);
+    if (!f) return fail(f);
+    ImageWriteOptions o;
+    o.bitDepth = bitDepth > 8 ? 16 : 8;
+    auto r = writeImage(*f.value(), path ? path : "", o);
+    return r ? 1 : fail(r);
+}
+
+const char* qd_fonts_json(void) {
+    Json a = Json::array();
+    for (auto& f : text::fontFamilies()) a.push(f);
+    g_scratch = a.dump(0);
+    return g_scratch.c_str();
+}
+
+const char* qd_color_spaces_json(void) {
+    Json a = Json::array();
+    for (auto& c : color::colorSpaces()) {
+        Json o = Json::object();
+        o["id"] = c.id;
+        o["name"] = c.name;
+        a.push(std::move(o));
+    }
+    g_scratch = a.dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const double* v, int count,
+                  double time) {
+    auto s = seqOf(p, seq);
+    if (!s || !v || count <= 0) return s ? fail("no values") : 0;
+    std::string key = param ? param : "";
+    Clip* c = clipOf(p, *s, clip);
+    if (!c) return 0;
+    Node* fx = nullptr;
+    for (auto& e : c->effects) if (e->id() == effect) fx = e.get();
+    if (!fx) return fail("effect not found");
+    const Param* prm = fx->findParam(key);
+    if (!prm) return fail("effect has no parameter '" + key + "'");
+    const int need = prm->type == Param::Type::Vec2 ? 2 : prm->type == Param::Type::Color ? 4 : 1;
+    if (count < need) return fail("parameter '" + key + "' needs " + std::to_string(need) + " values");
+    std::vector<double> vals(v, v + count);
+    auto r = p->editor->modifyClip(*s, clip, "Effect: " + key, [=](Clip& cl) {
+        for (auto& e : cl.effects) {
+            if (e->id() != effect) continue;
+            Param& pr = e->param(key);
+            bool kf = time >= 0;
+            switch (pr.type) {
+                case Param::Type::Vec2: {
+                    Vec2 val{float(vals[0]), float(vals[1])};
+                    if (kf) pr.v2.setKeyframe(secs(time), val); else pr.v2.set(val);
+                    break;
+                }
+                case Param::Type::Color: {
+                    Color val{float(vals[0]), float(vals[1]), float(vals[2]), float(vals[3])};
+                    if (kf) pr.c.setKeyframe(secs(time), val); else pr.c.set(val);
+                    break;
+                }
+                default:
+                    if (kf) pr.f.setKeyframe(secs(time), float(vals[0])); else pr.f.set(float(vals[0]));
+            }
+        }
+    });
+    return r ? 1 : fail(r);
+}
+
+int qd_undo(qd_project* p) { return p && p->editor->undo() ? 1 : fail("nothing to undo"); }
+int qd_redo(qd_project* p) { return p && p->editor->redo() ? 1 : fail("nothing to redo"); }
+const char* qd_undo_name(qd_project* p) {
+    if (!p) return "";
+    p->scratch = p->editor->history().undoName();
+    return p->scratch.c_str();
+}
+
+int qd_render_frame(qd_project* p, qd_id seq, double time, float quality, uint8_t* rgba, int stride, int* w, int* h) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    quality = quality <= 0 ? 1.0f : std::min(quality, 1.0f);
+    const int ow = std::max(1, static_cast<int>(s->width * quality)), oh = std::max(1, static_cast<int>(s->height * quality));
+    if (w) *w = ow;
+    if (h) *h = oh;
+    if (!rgba) return 1;
+    auto r = p->renderer->renderFrame(*s, secs(time), {quality, p->backend});
+    if (!r) return fail(r);
+    copyImage(*r.value(), rgba, stride);
+    return 1;
+}
+
+int qd_render_timeline(qd_project* p, qd_id seq, const qd_timeline_view* view, uint8_t* rgba, int stride) {
+    auto s = seqOf(p, seq);
+    if (!s || !view || !rgba) return s ? fail("invalid arguments") : 0;
+    auto r = p->timeline->render(*s, toState(view));
+    if (!r) return fail(r);
+    copyImage(r.value(), rgba, stride);
+    return 1;
+}
+
+int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view* view, int x, int y, qd_timeline_hit* out) {
+    auto s = seqOf(p, seq);
+    if (!s || !view || !out) return s ? fail("invalid arguments") : 0;
+    TimelineHit hit = p->timeline->hitTest(*s, toState(view), x, y);
+    out->part = static_cast<int>(hit.part);
+    out->track = hit.trackId;
+    out->clip = hit.clipId;
+    out->time = hit.time.toDouble();
+    return 1;
+}
+
+int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_fn progress, void* user) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    Renderer::ExportOptions o;
+    o.encode.crf = crf > 0 ? crf : 20;
+    if (progress) o.onProgress = [=](double v) { progress(v, user); };
+    auto r = p->renderer->exportSequence(*s, path ? path : "out.mp4", o);
+    return r ? 1 : fail(r);
+}
+
+int qd_psd_render(const char* path, uint8_t* rgba, int stride, int* w, int* h, int* layers) {
+    auto r = psd::load(path ? path : "");
+    if (!r) return fail(r);
+    const auto& d = r.value();
+    if (w) *w = d.width;
+    if (h) *h = d.height;
+    if (layers) *layers = static_cast<int>(d.layers.size());
+    if (!rgba) return 1;
+    Image img = d.layers.empty() ? d.composite : d.flatten();
+    if (img.empty()) return fail("PSD has no pixel data");
+    copyImage(img, rgba, stride);
+    return 1;
+}
+
+const char* qd_psd_layers_json(const char* path) {
+    auto r = psd::load(path ? path : "");
+    if (!r) { g_error = r.error().message; return nullptr; }
+    Json arr = Json::array();
+    for (const auto& l : r.value().layers) {
+        Json j = Json::object();
+        j["name"] = l.name;
+        j["left"] = l.left;
+        j["top"] = l.top;
+        j["width"] = l.pixels.width();
+        j["height"] = l.pixels.height();
+        j["opacity"] = l.opacity;
+        j["blend"] = l.blendKey;
+        j["visible"] = l.visible;
+        j["group"] = l.isGroupMarker;
+        arr.push(std::move(j));
+    }
+    g_scratch = arr.dump(0);
+    return g_scratch.c_str();
+}
+
+// ---------------------------------------------------------------- GPU
+const char* qd_gpu_list_json(void) {
+    Json arr = Json::array();
+    for (const auto& a : gpu::enumerateAdapters()) {
+        Json j = Json::object();
+        j["index"] = a.index; j["name"] = a.name; j["vendor"] = a.vendor; j["api"] = a.api;
+        j["discrete"] = a.discrete; j["software"] = a.software; j["memoryMB"] = static_cast<int64_t>(a.memoryBytes >> 20);
+        arr.push(std::move(j));
+    }
+    g_scratch = arr.dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_gpu_select(int index) {
+    auto d = gpu::createDevice(index);
+    if (!d) return fail("no GPU device at index " + std::to_string(index));
+    gpu::setDefaultDevice(d);
+    return 1;
+}
+
+int qd_render_set_backend(qd_project* p, int backend) {
+    if (!p) return fail("null project");
+    p->backend = backend == 1 ? RenderBackend::Cpu : backend == 2 ? RenderBackend::Gpu : RenderBackend::Auto;
+    if (p->backend != RenderBackend::Cpu) p->renderer->setGpuDevice(gpu::defaultDevice());
+    p->renderer->cache().clear();
+    return 1;
+}
+
+const char* qd_render_backend_name(qd_project* p) {
+    if (!p) return "";
+    p->scratch = p->renderer->lastBackend();
+    return p->scratch.c_str();
+}
+
+// ---------------------------------------------------------------- audio effects
+qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id clip, const char* type) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto fx = AudioEffectRegistry::instance().create(type ? type : "");
+    if (!fx) return fail(std::string("unknown audio effect ") + (type ? type : ""));
+    qd_id id = fx->id();
+    if (clip) {
+        Json fj = fx->toJson();
+        auto r = p->editor->modifyClip(*s, clip, "Add Audio Effect", [fj](Clip& c) { c.audioEffects.push_back(audioEffectFromJson(fj)); });
+        return r ? id : fail(r);
+    }
+    std::unique_lock guard(p->project->lock);  // track inserts aren't undoable yet: lock like an edit
+    TrackPtr t = s->findTrack(track);
+    if (!t) return fail("track not found");
+    t->audioEffects.push_back(fx);
+    s->touch();
+    return id;
+}
+
+int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect, const char* param, double v, double time) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    std::string key = param ? param : "";
+    auto apply = [&](std::vector<AudioEffectPtr>& chain) -> bool {
+        for (auto& fx : chain)
+            if (fx->id() == effect) {
+                if (!fx->params().count(key)) return false;
+                if (time < 0) fx->param(key).value.set(float(v)); else fx->param(key).value.setKeyframe(secs(time), float(v));
+                return true;
+            }
+        return false;
+    };
+    if (clip) {
+        bool ok = false;
+        auto r = p->editor->modifyClip(*s, clip, "Audio Effect: " + key, [&](Clip& c) { ok = apply(c.audioEffects); });
+        if (!r) return fail(r);
+        return ok ? 1 : fail("audio effect/parameter not found");
+    }
+    std::unique_lock guard(p->project->lock);
+    TrackPtr t = s->findTrack(track);
+    if (!t || !apply(t->audioEffects)) return fail("audio effect/parameter not found");
+    s->touch();
+    return 1;
+}
+
+qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const char* path, qd_id linked, double start) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->addLinkedClip(*s, track, path ? path : "", linked, secs(start));
+    return r ? r.value()->id : fail(r);
+}
+
+// ---------------------------------------------------------------- JSON bridge
+namespace {
+Json effectsCatalog() {
+    Json out = Json::object();
+    Json video = Json::array();
+    for (const auto& e : NodeRegistry::instance().entries()) {
+        Json j = Json::object();
+        j["type"] = e.type; j["name"] = e.displayName; j["category"] = e.category; j["kind"] = e.kind;
+        j["replaces"] = e.adobeMatch;
+        j["gpu"] = e.factory()->supportsGpu();
+        video.push(std::move(j));
+    }
+    Json audio = Json::array();
+    for (const auto& e : AudioEffectRegistry::instance().entries()) {
+        Json j = Json::object();
+        j["type"] = e.type; j["name"] = e.displayName; j["category"] = e.category; j["replaces"] = e.adobeMatch;
+        audio.push(std::move(j));
+    }
+    out["video"] = std::move(video);
+    out["audio"] = std::move(audio);
+    return out;
+}
+
+Json layoutJson(const ws::Workspace& w, int width, int height) {
+    Json out = w.toJson();
+    Json rects = Json::array();
+    for (const auto& pr : w.layout(width, height)) {
+        Json r = Json::object();
+        r["panel"] = pr.panel; r["x"] = pr.rect.x; r["y"] = pr.rect.y; r["w"] = pr.rect.w; r["h"] = pr.rect.h;
+        r["visible"] = pr.visible; r["stack"] = pr.stackPath;
+        rects.push(std::move(r));
+    }
+    out["rects"] = std::move(rects);
+    return out;
+}
+
+Json timelineJson(const Sequence& s) {
+    Json j = Json::object();
+    j["id"] = Json(s.id); j["name"] = s.name; j["width"] = s.width; j["height"] = s.height;
+    j["fps"] = s.frameRate.fps.toDouble(); j["duration"] = s.duration().toDouble();
+    auto tracks = [](const std::vector<TrackPtr>& list) {
+        Json arr = Json::array();
+        for (const auto& t : list) {
+            Json tj = Json::object();
+            tj["id"] = Json(t->id); tj["name"] = t->name; tj["muted"] = t->muted; tj["locked"] = t->locked;
+            Json cs = Json::array();
+            for (const auto& c : t->clips) {
+                Json cj = Json::object();
+                cj["id"] = Json(c->id); cj["name"] = c->name; cj["start"] = c->start.toDouble(); cj["duration"] = c->duration.toDouble();
+                cj["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked" : "generator";
+                Json fx = Json::array();
+                for (const auto& e : c->effects) fx.push(e->typeName());
+                cj["effects"] = std::move(fx);
+                cs.push(std::move(cj));
+            }
+            tj["clips"] = std::move(cs);
+            arr.push(std::move(tj));
+        }
+        return arr;
+    };
+    j["videoTracks"] = tracks(s.videoTracks);
+    j["audioTracks"] = tracks(s.audioTracks);
+    return j;
+}
+
+bool granted(const std::string& perms, const std::string& p) {
+    return (',' + perms + ',').find(',' + p + ',') != std::string::npos;
+}
+} // namespace
+
+const char* qd_bridge_call(qd_project* p, const char* request, const char* permissions) {
+    Json resp = Json::object();
+    auto req = Json::parse(request ? request : "");
+    if (!req) {
+        resp["error"] = "invalid request: " + req.error().message;
+        g_scratch = resp.dump(0);
+        return g_scratch.c_str();
+    }
+    const Json& rq = req.value();
+    resp["id"] = rq.at("id");
+    const std::string m = rq.at("method").asString();
+    const Json& a = rq.at("params");
+    const std::string perms = permissions ? permissions : "";
+    auto error = [&](const std::string& e) { resp["error"] = e; g_scratch = resp.dump(0); return g_scratch.c_str(); };
+    auto result = [&](Json r) { resp["result"] = std::move(r); g_scratch = resp.dump(0); return g_scratch.c_str(); };
+    auto needProject = [&](bool write) -> bool {
+        return p && granted(perms, write ? "project.write" : "project.read");
+    };
+
+    if (m == "engine.info") {
+        Json j = Json::object();
+        j["version"] = qd_version();
+        j["gpu"] = Json::parse(qd_gpu_list_json()).value();
+        if (p) j["backend"] = p->renderer->lastBackend();
+        return result(j);
+    }
+    if (m == "effects.list") return result(effectsCatalog());
+    if (m == "workspace.presets") {
+        Json arr = Json::array();
+        for (const auto& n : ws::presetNames(a.at("app").asString())) arr.push(n);
+        return result(arr);
+    }
+    if (m == "workspace.layout") {
+        auto w = a.contains("workspace") ? ws::Workspace::fromJson(a.at("workspace"))
+                                         : ws::preset(a.at("app").asString(), a.at("name").asString());
+        if (!w) return error(w.error().message);
+        return result(layoutJson(w.value(), int(a.at("width").asInt(1920)), int(a.at("height").asInt(1080))));
+    }
+    if (m == "workspace.dock") {
+        auto w = ws::Workspace::fromJson(a.at("workspace"));
+        if (!w) return error(w.error().message);
+        const std::string z = a.at("zone").asString();
+        ws::DockZone zone = z == "left" ? ws::DockZone::Left : z == "right" ? ws::DockZone::Right : z == "top" ? ws::DockZone::Top
+                          : z == "bottom" ? ws::DockZone::Bottom : ws::DockZone::Center;
+        if (!w.value().dock(a.at("panel").asString(), a.at("stack").asString(), zone)) return error("cannot dock there");
+        return result(layoutJson(w.value(), int(a.at("width").asInt(1920)), int(a.at("height").asInt(1080))));
+    }
+    if (m == "hub.apps") {
+        Json arr = Json::array();
+        for (const auto& ap : hub::apps()) {
+            Json j = Json::object();
+            j["id"] = ap.id; j["name"] = ap.name; j["role"] = ap.role; j["accent"] = ap.accent;
+            Json ex = Json::array();
+            for (const auto& e : ap.extensions) ex.push(e);
+            j["extensions"] = std::move(ex);
+            arr.push(std::move(j));
+        }
+        return result(arr);
+    }
+    if (m == "project.sequences") {
+        if (!needProject(false)) return error("permission denied: project.read");
+        Json arr = Json::array();
+        for (const auto& s : p->project->sequences) { Json j = Json::object(); j["id"] = Json(s->id); j["name"] = s->name; arr.push(std::move(j)); }
+        return result(arr);
+    }
+    if (m == "timeline.get") {
+        if (!needProject(false)) return error("permission denied: project.read");
+        auto s = p->project->findSequence(a.at("sequence").asU64());
+        if (!s) return error("sequence not found");
+        return result(timelineJson(*s));
+    }
+    if (m == "clip.addEffect") {
+        if (!needProject(true)) return error("permission denied: project.write");
+        qd_id id = qd_effect_add(p, a.at("sequence").asU64(), a.at("clip").asU64(), a.at("type").asString().c_str());
+        if (!id) return error(qd_last_error());
+        Json j = Json::object();
+        j["effect"] = Json(id);
+        return result(j);
+    }
+    if (m == "history.undo" || m == "history.redo") {
+        if (!needProject(true)) return error("permission denied: project.write");
+        int ok = m == "history.undo" ? qd_undo(p) : qd_redo(p);
+        Json j = Json::object();
+        j["ok"] = ok == 1;
+        j["next"] = qd_undo_name(p);
+        return result(j);
+    }
+    return error("unknown method '" + m + "'");
+}
+
+// ---------------------------------------------------------------- hub
+const char* qd_hub_plan(const char* installed_json, const char* feed_json, const char* channel, const char* wanted_csv) {
+    auto inst = Json::parse(installed_json ? installed_json : "[]");
+    auto feed = Json::parse(feed_json ? feed_json : "");
+    if (!inst || !feed) { g_error = "invalid JSON"; return nullptr; }
+    auto rel = hub::parseFeed(feed.value());
+    if (!rel) { g_error = rel.error().message; return nullptr; }
+    std::vector<hub::Installed> installed;
+    for (const auto& i : inst.value().asArray()) {
+        auto v = hub::Version::parse(i.at("version").asString());
+        if (v) installed.push_back({i.at("app").asString(), v.value()});
+    }
+    std::vector<std::string> wanted;
+    std::string w = wanted_csv ? wanted_csv : "";
+    for (size_t pos = 0; pos < w.size();) {
+        size_t c = w.find(',', pos);
+        if (c == std::string::npos) c = w.size();
+        if (c > pos) wanted.push_back(w.substr(pos, c - pos));
+        pos = c + 1;
+    }
+    auto plan = hub::planUpdates(installed, rel.value(), channel ? channel : "stable", hub::Version{0, 2, 0, ""}, wanted);
+    g_scratch = hub::planToJson(plan).dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_sha256_file(const char* path, char out[65]) {
+    auto r = hub::sha256File(path ? path : "");
+    if (!r) return fail(r);
+    std::memcpy(out, r.value().c_str(), 65);
+    return 1;
+}
+
+} // extern "C"

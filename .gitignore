@@ -1,0 +1,23 @@
+# build output
+build/
+build-*/
+website/dist/
+*.tmp
+
+# media and generated files
+*.ppm
+*.mp4
+*.mov
+*.m4a
+*.wav
+*.qdmovie
+*.qdmotion
+*.qdphoto
+*.qdsound
+*.qdraft
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

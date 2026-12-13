@@ -1,0 +1,143 @@
+#pragma once
+#include <algorithm>
+// Draft Core engine (Qassimz Draft) - processing nodes.
+// A Node is the universal unit of image processing: effects on a clip, layers in a
+// composition, and filters in the photo editor are all Nodes. Clip effect stacks are
+// simply chains of single-input nodes; compositions are full graphs (NodeGraph).
+#include <functional>
+#include <map>
+#include <memory>
+#include <span>
+#include <string>
+#include <variant>
+#include <vector>
+
+#include "qd/anim/Keyframes.h"
+#include "qd/core/Id.h"
+#include "qd/image/Image.h"
+
+namespace qd {
+
+namespace gpu { class Device; class Texture; using TexturePtr = std::shared_ptr<Texture>; }
+
+// Everything a node needs to know to produce one frame.
+struct RenderContext {
+    Time time;                       // local time (seconds)
+    FrameRate rate;
+    int width = 1920;
+    int height = 1080;
+    // width/height are the authoring size: the pixel space parameters are written in (sequence size for
+    // generators, source size for clip effects). Images are produced at outWidth() x outHeight(), and
+    // every pixel-unit parameter is multiplied by `quality` (use Node::px / pxv).
+    float quality = 1.0f;            // 1 = full res; preview can render at 0.5, 0.25...
+    int outWidth() const { return std::max(1, static_cast<int>(width * quality + 0.5f)); }
+    int outHeight() const { return std::max(1, static_cast<int>(height * quality + 0.5f)); }
+    // Named external images (e.g. "source" = the decoded clip frame).
+    std::map<std::string, ConstImagePtr> externals;
+};
+
+// A parameter: animatable float / vec2 / color, with UI metadata.
+struct Param {
+    enum class Type { Float, Vec2, Color, Choice, Bool, String };
+    Type type = Type::Float;
+    std::string label;
+    float minValue = 0, maxValue = 1; // UI slider range (soft)
+    std::vector<std::string> choices; // for Choice
+    AnimatedProperty<float> f;        // Float / Choice(index) / Bool(0/1)
+    AnimatedProperty<Vec2> v2;
+    AnimatedProperty<Color> c;
+    std::string s;                    // String (text, font family, file path): not animated
+};
+
+class Node {
+public:
+    explicit Node(std::string typeName, int inputCount);
+    virtual ~Node() = default;
+
+    ObjectId id() const { return m_id; }
+    void setId(ObjectId id) { m_id = id; }
+    const std::string& typeName() const { return m_type; }
+    const std::string& name() const { return m_name; }
+    void setName(std::string n) { m_name = std::move(n); }
+    int inputCount() const { return m_inputCount; }
+    bool enabled() const { return m_enabled; }
+    void setEnabled(bool e) { m_enabled = e; }
+
+    // Produce the output image. `inputs` has inputCount() entries (may be null if unconnected).
+    virtual ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> inputs) = 0;
+
+    // Optional GPU implementation. Nodes without one run on the CPU and the renderer
+    // moves the image between GPU and CPU automatically (results are identical).
+    virtual bool supportsGpu() const { return false; }
+    virtual gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> inputs) {
+        return nullptr;
+    }
+
+    // Parameters
+    Param& param(const std::string& key);
+    const Param* findParam(const std::string& key) const;
+    const std::map<std::string, Param>& params() const { return m_params; }
+    float getFloat(const std::string& key, Time t) const;
+    Vec2 getVec2(const std::string& key, Time t) const;
+    Color getColor(const std::string& key, Time t) const;
+    void setFloat(const std::string& key, float v) { param(key).f.set(v); }
+    void setVec2(const std::string& key, Vec2 v) { param(key).v2.set(v); }
+    void setColor(const std::string& key, Color v) { param(key).c.set(v); }
+    std::string getString(const std::string& key) const;
+    // Pixel-unit parameters scaled to the render resolution.
+    float px(const std::string& key, const RenderContext& ctx) const { return getFloat(key, ctx.time) * ctx.quality; }
+    Vec2 pxv(const std::string& key, const RenderContext& ctx) const { return getVec2(key, ctx.time) * ctx.quality; }
+    void setString(const std::string& key, std::string v) { param(key).s = std::move(v); }
+
+    Json toJson() const;
+    void paramsFromJson(const Json& j);
+
+protected:
+    Param& addFloat(const std::string& key, std::string label, float def, float mn, float mx);
+    Param& addVec2(const std::string& key, std::string label, Vec2 def);
+    Param& addColor(const std::string& key, std::string label, Color def);
+    Param& addChoice(const std::string& key, std::string label, std::vector<std::string> choices, int def);
+    Param& addBool(const std::string& key, std::string label, bool def);
+    Param& addString(const std::string& key, std::string label, std::string def);
+
+private:
+    ObjectId m_id = generateId();
+    std::string m_type;
+    std::string m_name;
+    int m_inputCount = 0;
+    bool m_enabled = true;
+    std::map<std::string, Param> m_params;
+};
+
+using NodePtr = std::shared_ptr<Node>;
+
+// Factory registry: lets project files and third-party plugins create nodes by type name.
+class NodeRegistry {
+public:
+    using Factory = std::function<NodePtr()>;
+    struct Entry {
+        std::string type;        // "fx.blur.gaussian"
+        std::string displayName; // shown in the Effects panel
+        std::string category;    // Effects panel folder ("Blur & Sharpen", "Keying", ...)
+        Factory factory;
+        std::string adobeMatch;  // name of the Adobe effect this replaces (for import mapping), may be empty
+        std::string kind = "video"; // video | transition | generator
+    };
+
+    static NodeRegistry& instance();
+    void add(std::string type, std::string displayName, std::string category, Factory f,
+             std::string adobeMatch = {}, std::string kind = "video");
+    // Finds our node type for an Adobe effect name (used by .prproj/.aep importers).
+    std::string typeForAdobe(const std::string& adobeName) const;
+    NodePtr create(const std::string& type) const;
+    const std::vector<Entry>& entries() const { return m_entries; }
+
+private:
+    NodeRegistry();
+    std::vector<Entry> m_entries;
+};
+
+// Helper: create a node and load params from JSON.
+NodePtr nodeFromJson(const Json& j);
+
+} // namespace qd

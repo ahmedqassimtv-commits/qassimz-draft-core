@@ -1,0 +1,132 @@
+#include "qd/graph/NodeGraph.h"
+
+#include <set>
+
+namespace qd {
+
+ObjectId NodeGraph::add(NodePtr node) {
+    ObjectId id = node->id();
+    m_nodes[id] = std::move(node);
+    return id;
+}
+
+bool NodeGraph::remove(ObjectId id) {
+    if (!m_nodes.erase(id)) return false;
+    std::erase_if(m_connections, [id](const Connection& c) { return c.from == id || c.to == id; });
+    if (m_output == id) m_output = 0;
+    return true;
+}
+
+NodePtr NodeGraph::find(ObjectId id) const {
+    auto it = m_nodes.find(id);
+    return it == m_nodes.end() ? nullptr : it->second;
+}
+
+ObjectId NodeGraph::inputOf(ObjectId to, int input) const {
+    for (const auto& c : m_connections)
+        if (c.to == to && c.input == input) return c.from;
+    return 0;
+}
+
+bool NodeGraph::reachable(ObjectId from, ObjectId target) const {
+    // Is `target` upstream of (an input of, recursively) `from`?
+    std::vector<ObjectId> stack{from};
+    std::set<ObjectId> seen;
+    while (!stack.empty()) {
+        ObjectId cur = stack.back();
+        stack.pop_back();
+        if (cur == target) return true;
+        if (!seen.insert(cur).second) continue;
+        for (const auto& c : m_connections)
+            if (c.to == cur) stack.push_back(c.from);
+    }
+    return false;
+}
+
+Result<void> NodeGraph::connect(ObjectId from, ObjectId to, int input) {
+    auto src = find(from), dst = find(to);
+    if (!src || !dst) return makeError("connect: unknown node");
+    if (input < 0 || input >= dst->inputCount()) return makeError("connect: input index out of range");
+    if (from == to || reachable(from, to)) return makeError("connect: would create a cycle");
+    disconnect(to, input);
+    m_connections.push_back({from, to, input});
+    return {};
+}
+
+void NodeGraph::disconnect(ObjectId to, int input) {
+    std::erase_if(m_connections, [&](const Connection& c) { return c.to == to && c.input == input; });
+}
+
+ConstImagePtr NodeGraph::eval(ObjectId id, const RenderContext& ctx, std::map<ObjectId, ConstImagePtr>& memo) const {
+    if (auto it = memo.find(id); it != memo.end()) return it->second;
+    NodePtr node = find(id);
+    if (!node) return nullptr;
+    std::vector<ConstImagePtr> inputs(static_cast<size_t>(node->inputCount()));
+    for (int i = 0; i < node->inputCount(); ++i) {
+        ObjectId src = inputOf(id, i);
+        if (src) inputs[static_cast<size_t>(i)] = eval(src, ctx, memo);
+    }
+    ConstImagePtr result;
+    if (node->enabled()) result = node->process(ctx, inputs);
+    else result = node->inputCount() > 0 ? inputs[0] : nullptr; // bypass
+    memo[id] = result;
+    return result;
+}
+
+ConstImagePtr NodeGraph::evaluate(const RenderContext& ctx) const { return evaluateNode(m_output, ctx); }
+
+ConstImagePtr NodeGraph::evaluateNode(ObjectId id, const RenderContext& ctx) const {
+    std::map<ObjectId, ConstImagePtr> memo;
+    return eval(id, ctx, memo);
+}
+
+std::vector<ObjectId> NodeGraph::topologicalOrder() const {
+    std::map<ObjectId, int> indeg;
+    for (const auto& [id, n] : m_nodes) indeg[id] = 0;
+    for (const auto& c : m_connections) indeg[c.to]++;
+    std::vector<ObjectId> ready, order;
+    for (const auto& [id, d] : indeg) if (d == 0) ready.push_back(id);
+    while (!ready.empty()) {
+        ObjectId cur = ready.back();
+        ready.pop_back();
+        order.push_back(cur);
+        for (const auto& c : m_connections)
+            if (c.from == cur && --indeg[c.to] == 0) ready.push_back(c.to);
+    }
+    return order;
+}
+
+Json NodeGraph::toJson() const {
+    Json j = Json::object();
+    Json nodes = Json::array();
+    for (ObjectId id : topologicalOrder()) nodes.push(m_nodes.at(id)->toJson());
+    j["nodes"] = std::move(nodes);
+    Json conns = Json::array();
+    for (const auto& c : m_connections) {
+        Json cj = Json::object();
+        cj["from"] = Json(c.from);
+        cj["to"] = Json(c.to);
+        cj["input"] = c.input;
+        conns.push(std::move(cj));
+    }
+    j["connections"] = std::move(conns);
+    j["output"] = Json(m_output);
+    return j;
+}
+
+Result<NodeGraph> NodeGraph::fromJson(const Json& j) {
+    NodeGraph g;
+    for (const auto& nj : j.at("nodes").asArray()) {
+        NodePtr n = nodeFromJson(nj);
+        if (!n) return makeError("graph: cannot create node of type '" + nj.at("type").asString() + "'");
+        g.add(std::move(n));
+    }
+    for (const auto& cj : j.at("connections").asArray()) {
+        auto r = g.connect(cj.at("from").asU64(), cj.at("to").asU64(), static_cast<int>(cj.at("input").asInt()));
+        if (!r) return r.error();
+    }
+    g.setOutput(j.at("output").asU64());
+    return g;
+}
+
+} // namespace qd

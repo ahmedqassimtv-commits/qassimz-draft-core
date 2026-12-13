@@ -1,0 +1,57 @@
+#pragma once
+// Draft Core engine (Qassimz Draft) - timeline interchange with other editors.
+//
+//   Format                         Import  Export  Used by
+//   Final Cut Pro 7 XML (xmeml)     yes     yes    Premiere Pro (File > Export > Final Cut Pro XML), Resolve, Avid
+//   FCPXML 1.8 - 1.11               yes     yes    Final Cut Pro, Resolve
+//   CMX 3600 EDL                    yes     yes    every NLE, online/finishing houses
+//   OpenTimelineIO (.otio JSON)     yes     yes    Resolve, Hiero/Nuke Studio, Avid, pipelines
+//   Premiere project (.prproj)      best    no     Premiere Pro (gzip XML; undocumented format, read best-effort)
+//
+// What carries over: sequences, frame size and rate, video/audio tracks, clips with source in/out and
+// media paths, enable state, motion (position/scale/rotation), opacity, audio level, dissolves and other
+// transitions mapped to ours, effects mapped by Adobe name (with keyframed parameters in XML).
+// Anything without an equivalent is reported in ImportReport::warnings, never silently dropped.
+#include <string>
+#include <vector>
+
+#include "qd/project/Project.h"
+
+namespace qd::interchange {
+
+enum class Format { Auto, FCP7Xml, FCPXML, EDL, OTIO, PremiereProject };
+
+struct ImportReport {
+    std::vector<std::string> warnings;
+    int sequences = 0, clips = 0, transitions = 0;
+    int effectsMapped = 0, effectsUnmapped = 0;
+    std::vector<std::string> missingMedia;  // referenced files that don't exist on this machine
+};
+
+Format formatFromPath(const std::string& path);
+const char* formatName(Format f);
+
+Result<ProjectPtr> importFile(const std::string& path, ImportReport* report = nullptr, Format format = Format::Auto);
+Result<void> exportSequence(const Project& project, const Sequence& seq, const std::string& path, Format format = Format::Auto);
+
+// Parsers on in-memory text (used by the file functions; handy for tests and the UXP bridge).
+Result<ProjectPtr> importFcp7Xml(const std::string& xml, const std::string& baseDir, ImportReport& rep);
+Result<ProjectPtr> importFcpxml(const std::string& xml, const std::string& baseDir, ImportReport& rep);
+Result<ProjectPtr> importEdl(const std::string& text, FrameRate rate, ImportReport& rep);
+Result<ProjectPtr> importOtio(const std::string& json, ImportReport& rep);
+Result<ProjectPtr> importPremiereProject(const std::string& xml, ImportReport& rep);
+
+std::string exportFcp7Xml(const Sequence& seq);
+std::string exportFcpxml(const Sequence& seq);
+std::string exportEdl(const Sequence& seq);
+std::string exportOtio(const Sequence& seq);
+
+// Our node / audio-effect type for an Adobe effect name or match name ("Gaussian Blur", "AE.ADBE Gaussian Blur 2").
+std::string videoEffectForAdobe(const std::string& name);
+std::string audioEffectForAdobe(const std::string& name);
+std::string transitionForAdobe(const std::string& name);
+
+std::string pathToFileUrl(const std::string& path, bool localhost = false);
+std::string fileUrlToPath(const std::string& url);
+
+} // namespace qd::interchange

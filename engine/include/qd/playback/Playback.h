@@ -1,0 +1,144 @@
+#pragma once
+// Draft Core engine (Qassimz Draft) - real-time playback.
+//
+//   ┌────────────┐  frames ahead of the playhead   ┌──────────────┐
+//   │ video thread├────────────────────────────────►│ frame buffer │──► frame()  (UI / program monitor)
+//   └────────────┘                                  └──────────────┘
+//   ┌────────────┐  0.5 s of mixed audio ahead      ┌──────────────┐
+//   │ audio thread├────────────────────────────────►│  ring buffer │──► pullAudio()  (audio device callback)
+//   └────────────┘                                  └──────────────┘
+//                         master clock = audio samples played (wall clock when no device pulls)
+//
+// The video picture follows the audio clock, like an NLE: if a frame isn't ready in time, the newest
+// earlier frame stays on screen and the frame is counted as dropped - audio never stutters for video.
+// Renders take Project::lock shared, edits take it exclusive; any edit (sequence revision change)
+// drops buffered frames/audio so what you see and hear is always the current timeline.
+#include <atomic>
+#include <condition_variable>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#include "qd/render/Renderer.h"
+
+namespace qd {
+
+enum class PlayState { Paused, Playing };
+
+struct PlaybackStats {
+    uint64_t framesRendered = 0;  // by the video thread
+    uint64_t framesShown = 0;     // distinct frames handed to the display on time
+    uint64_t framesDropped = 0;   // playhead frames that weren't ready when displayed
+    uint64_t audioUnderruns = 0;  // device asked for audio the audio thread hadn't mixed yet
+    double avgRenderMs = 0;       // per video frame
+    size_t bufferedFrames = 0;
+    double bufferedAudioSec = 0;
+    bool audioClock = false;      // true while an audio device drives the clock
+    std::string backend;          // "CPU" or "GPU: ..."
+};
+
+class PlaybackEngine {
+public:
+    struct Options {
+        float quality = 0.5f;            // playback resolution (1, 0.5, 0.25) like Premiere's Full/Half/Quarter
+        RenderBackend backend = RenderBackend::Auto;
+        int framesAhead = 24;            // video prefetch while playing
+        int framesBehind = 6;            // kept for stepping back
+        AudioFormat audio{48000, 2};     // device format for pullAudio
+        double audioAheadSec = 0.5;
+        bool loop = false;
+    };
+
+    PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options options);
+    ~PlaybackEngine();
+    PlaybackEngine(const PlaybackEngine&) = delete;
+    PlaybackEngine& operator=(const PlaybackEngine&) = delete;
+
+    // Transport ---------------------------------------------------------------------------
+    void play(double rate = 1.0);   // 1 = normal; 2, 4 = fast forward; -1, -2 = reverse (J/K/L). Audio plays at 1x only.
+    void pause();
+    void seek(Time t);              // also used for scrubbing: that frame is rendered first
+    void step(int frames);          // frame-by-frame (pauses)
+    void setRange(std::optional<Time> in, std::optional<Time> out);  // in/out points
+    void setLoop(bool loop);
+    void setQuality(float quality); // drops buffered frames
+    void setOutputLatency(double seconds);  // audio device latency (keeps picture in sync with what is heard)
+
+    PlayState state() const;
+    double rate() const;
+    Time position();                // current playhead
+    int64_t positionFrame();
+
+    // Consumers ---------------------------------------------------------------------------
+    // Frame for the current playhead: never blocks. `frameIndex` receives the frame actually shown.
+    ConstImagePtr frame(int64_t* frameIndex = nullptr);
+    // Audio device callback: fills `frames` interleaved float frames (silence when paused/underrun).
+    size_t pullAudio(float* interleaved, size_t frames);
+    // Blocks until the frame at the playhead is rendered (for tests, exports of a still, thumbnails).
+    bool waitForFrame(int64_t frameIndex, int timeoutMs);
+
+    PlaybackStats stats() const;
+    const Options& options() const { return m_opt; }
+
+private:
+    void videoLoop();
+    void audioLoop();
+    double clockSecondsLocked();       // m_mutex held
+    void reanchorLocked(double seconds);
+    void flushAudioLocked(double seconds);
+    void updateTimelineInfoLocked();   // duration / revision / fps, under the project lock
+    int64_t frameOf(double seconds) const;
+    double rangeIn() const;
+    double rangeOut() const;
+
+    ProjectPtr m_project;
+    SequencePtr m_seq;
+    Options m_opt;
+    Renderer m_videoRenderer, m_audioRenderer;
+
+    mutable std::mutex m_mutex;
+    std::condition_variable m_wakeVideo, m_wakeAudio, m_frameReady;
+    std::atomic<bool> m_quit{false};
+
+    // transport (m_mutex)
+    PlayState m_state = PlayState::Paused;
+    double m_rate = 1.0;
+    double m_anchorSec = 0;                              // sequence time at the anchor
+    std::chrono::steady_clock::time_point m_anchorWall;  // wall time at the anchor
+    uint64_t m_samplesSinceAnchor = 0;                   // pulled by the device since the anchor
+    bool m_audioDriven = false;
+    double m_latency = 0;
+    std::optional<double> m_in, m_out;
+    std::optional<int64_t> m_seekRequest;
+
+    // timeline snapshot (m_mutex)
+    Rational m_fps{25};
+    double m_duration = 0;
+    uint64_t m_revision = 0;
+
+    // video buffer (m_mutex)
+    std::map<int64_t, ConstImagePtr> m_frames;
+    uint64_t m_framesRevision = 0;
+    float m_framesQuality = 0;
+    ConstImagePtr m_lastShown;
+    int64_t m_lastShownIndex = -1;
+    int64_t m_lastCountedIndex = -1;
+
+    // audio ring (m_mutex)
+    std::vector<float> m_ring;
+    size_t m_ringRead = 0, m_ringFill = 0;
+    int64_t m_audioCursor = 0;   // next sample (sequence time) the audio thread will mix
+    uint64_t m_audioRevision = 0;
+    uint64_t m_audioGeneration = 0;  // bumped on flush so in-flight renders are discarded
+
+    // stats (m_mutex)
+    PlaybackStats m_stats;
+    double m_renderMsTotal = 0;
+
+    std::thread m_videoThread, m_audioThread;
+};
+
+} // namespace qd

@@ -1,0 +1,189 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Draft Core - per-pixel effects "uber kernel". Must stay in sync with
+// engine/src/effects/PixelOps.cpp (the CPU reference implementation).
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P { int w, h, op, pad; float p[16]; } pc;
+
+float toEnc1(float v) { return v <= 0.0 ? 0.0 : (v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055); }
+float toLin1(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+vec3 toEnc(vec3 c) { return vec3(toEnc1(c.r), toEnc1(c.g), toEnc1(c.b)); }
+vec3 toLin(vec3 c) { return vec3(toLin1(c.r), toLin1(c.g), toLin1(c.b)); }
+
+vec3 rgb2hsl(vec3 c) {
+    float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+    float l = (mx + mn) * 0.5, h = 0.0, s = 0.0, d = mx - mn;
+    if (d > 1e-6) {
+        s = l > 0.5 ? d / (2.0 - mx - mn) : d / (mx + mn);
+        if (mx == c.r) h = (c.g - c.b) / d + (c.g < c.b ? 6.0 : 0.0);
+        else if (mx == c.g) h = (c.b - c.r) / d + 2.0;
+        else h = (c.r - c.g) / d + 4.0;
+        h /= 6.0;
+    }
+    return vec3(h, s, l);
+}
+float hue2rgb(float p, float q, float t) {
+    if (t < 0.0) t += 1.0;
+    if (t > 1.0) t -= 1.0;
+    if (t < 1.0 / 6.0) return p + (q - p) * 6.0 * t;
+    if (t < 0.5) return q;
+    if (t < 2.0 / 3.0) return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+    return p;
+}
+vec3 hsl2rgb(vec3 hsl) {
+    if (hsl.y <= 1e-6) return vec3(hsl.z);
+    float q = hsl.z < 0.5 ? hsl.z * (1.0 + hsl.y) : hsl.z + hsl.y - hsl.z * hsl.y;
+    float p = 2.0 * hsl.z - q;
+    return vec3(hue2rgb(p, q, hsl.x + 1.0 / 3.0), hue2rgb(p, q, hsl.x), hue2rgb(p, q, hsl.x - 1.0 / 3.0));
+}
+float lutAt(int channel, float v) {
+    float x = clamp(v, 0.0, 1.0) * 255.0;
+    int i = int(floor(x));
+    int j = min(i + 1, 255);
+    return mix(tbl[channel * 256 + i], tbl[channel * 256 + j], x - float(i));
+}
+float smooth01(float e0, float e1, float x) { float t = clamp((x - e0) / max(e1 - e0, 1e-6), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    int i = pos.y * pc.w + pos.x;
+    vec4 px = load0(i);
+    int op = pc.op;
+
+    if (op == 12) { store0(i, px * pc.p[0]); return; }                  // opacity
+    if (op == 13) {                                                     // vignette (linear)
+        float cx = float(pc.w) * 0.5, cy = float(pc.h) * 0.5;
+        float dd = length(vec2(float(pos.x) + 0.5 - cx, float(pos.y) + 0.5 - cy)) / sqrt(cx * cx + cy * cy);
+        float soft = max(pc.p[1], 0.01);
+        float t = clamp((dd - (1.0 - soft)) / soft, 0.0, 1.0);
+        float k = 1.0 - pc.p[0] * t * t * (3.0 - 2.0 * t);
+        store0(i, vec4(px.rgb * k, px.a));
+        return;
+    }
+    if (op == 14) {                                                     // extract highlights (glow)
+        float l = luma709(px.rgb);
+        float th = pc.p[0];
+        float k = l > th ? min((l - th) / max(1e-4, 1.0 - th), 1.0) : 0.0;
+        store0(i, px * k);
+        return;
+    }
+    if (px.a <= 1e-6) return;
+    vec3 lin = px.rgb / px.a;
+    float a = px.a;
+
+    if (op == 16) {                                                     // channel mixer (linear)
+        vec3 o;
+        o.r = dot(lin, vec3(pc.p[0], pc.p[1], pc.p[2])) + pc.p[9];
+        o.g = dot(lin, vec3(pc.p[3], pc.p[4], pc.p[5])) + pc.p[10];
+        o.b = dot(lin, vec3(pc.p[6], pc.p[7], pc.p[8])) + pc.p[11];
+        store0(i, vec4(max(o, vec3(0.0)) * a, a));
+        return;
+    }
+    if (op == 10) {                                                     // chroma key
+        vec3 e = toEnc(lin);
+        vec3 k = vec3(pc.p[0], pc.p[1], pc.p[2]);
+        vec2 cc = vec2(-0.1687 * e.r - 0.3313 * e.g + 0.5 * e.b, 0.5 * e.r - 0.4187 * e.g - 0.0813 * e.b);
+        vec2 kc = vec2(-0.1687 * k.r - 0.3313 * k.g + 0.5 * k.b, 0.5 * k.r - 0.4187 * k.g - 0.0813 * k.b);
+        float dist = length(cc - kc);
+        float alpha = smooth01(pc.p[3], pc.p[3] + max(pc.p[4], 1e-4), dist);
+        // spill suppression: limit the key's dominant channel to the average of the others
+        float spill = pc.p[5];
+        if (spill > 0.0) {
+            if (k.g >= k.r && k.g >= k.b) e.g = mix(e.g, min(e.g, (e.r + e.b) * 0.5), spill);
+            else if (k.b >= k.r) e.b = mix(e.b, min(e.b, (e.r + e.g) * 0.5), spill);
+            else e.r = mix(e.r, min(e.r, (e.g + e.b) * 0.5), spill);
+        }
+        float na = a * alpha;
+        store0(i, vec4(toLin(e) * na, na));
+        return;
+    }
+    if (op == 11) {                                                     // luma key
+        float l = luma709(toEnc(lin));
+        float alpha = smooth01(pc.p[0] - pc.p[1], pc.p[0] + pc.p[1], l);
+        if (pc.p[2] > 0.5) alpha = 1.0 - alpha;
+        float na = a * alpha;
+        store0(i, vec4(lin * na, na));
+        return;
+    }
+
+    vec3 orig = lin;
+    vec3 e = toEnc(lin);                 // perceptual ops work on display-encoded values (Adobe-style)
+    if (op == 1) { e = vec3(1.0) - clamp(e, 0.0, 1.0); }
+    else if (op == 2) { float l = luma709(e); e = vec3(l >= pc.p[0] ? 1.0 : 0.0); }
+    else if (op == 3) { float n = max(pc.p[0], 2.0); e = floor(clamp(e, 0.0, 1.0) * (n - 1.0) + 0.5) / (n - 1.0); }
+    else if (op == 4) {
+        vec3 hsl = rgb2hsl(clamp(e, 0.0, 1.0));
+        hsl.x = fract(hsl.x + pc.p[0] / 360.0);
+        hsl.y = clamp(hsl.y * (1.0 + pc.p[1] / 100.0), 0.0, 1.0);
+        float L = pc.p[2] / 100.0;
+        hsl.z = L >= 0.0 ? hsl.z + (1.0 - hsl.z) * L : hsl.z * (1.0 + L);
+        e = hsl2rgb(hsl);
+    }
+    else if (op == 5) {
+        float l = luma709(e);
+        vec3 t = mix(vec3(pc.p[0], pc.p[1], pc.p[2]), vec3(pc.p[3], pc.p[4], pc.p[5]), l);
+        e = mix(e, t, pc.p[6]);
+    }
+    else if (op == 6) { e = vec3(luma709(e)); }
+    else if (op == 7) { e = (e - 0.5) * (1.0 + pc.p[1] / 100.0) + 0.5 + pc.p[0] / 100.0; }
+    else if (op == 8) {
+        vec3 v = clamp((e - pc.p[0]) / max(pc.p[1] - pc.p[0], 1e-4), 0.0, 1.0);
+        v = pow(v, vec3(1.0 / max(pc.p[2], 0.01)));
+        e = pc.p[3] + v * (pc.p[4] - pc.p[3]);
+    }
+    else if (op == 9) {
+        e = vec3(lutAt(1, lutAt(0, e.r)), lutAt(2, lutAt(0, e.g)), lutAt(3, lutAt(0, e.b)));
+    }
+    else if (op == 20) {                                                // 3D LUT (.cube), trilinear
+        int n = int(pc.p[0]);
+        vec3 x = clamp(e, 0.0, 1.0) * float(n - 1);
+        ivec3 i0 = ivec3(floor(x));
+        ivec3 i1 = min(i0 + 1, ivec3(n - 1));
+        vec3 f = x - vec3(i0);
+        vec3 c000 = vec3(tbl[((i0.b*n+i0.g)*n+i0.r)*3], tbl[((i0.b*n+i0.g)*n+i0.r)*3+1], tbl[((i0.b*n+i0.g)*n+i0.r)*3+2]);
+        vec3 c100 = vec3(tbl[((i0.b*n+i0.g)*n+i1.r)*3], tbl[((i0.b*n+i0.g)*n+i1.r)*3+1], tbl[((i0.b*n+i0.g)*n+i1.r)*3+2]);
+        vec3 c010 = vec3(tbl[((i0.b*n+i1.g)*n+i0.r)*3], tbl[((i0.b*n+i1.g)*n+i0.r)*3+1], tbl[((i0.b*n+i1.g)*n+i0.r)*3+2]);
+        vec3 c110 = vec3(tbl[((i0.b*n+i1.g)*n+i1.r)*3], tbl[((i0.b*n+i1.g)*n+i1.r)*3+1], tbl[((i0.b*n+i1.g)*n+i1.r)*3+2]);
+        vec3 c001 = vec3(tbl[((i1.b*n+i0.g)*n+i0.r)*3], tbl[((i1.b*n+i0.g)*n+i0.r)*3+1], tbl[((i1.b*n+i0.g)*n+i0.r)*3+2]);
+        vec3 c101 = vec3(tbl[((i1.b*n+i0.g)*n+i1.r)*3], tbl[((i1.b*n+i0.g)*n+i1.r)*3+1], tbl[((i1.b*n+i0.g)*n+i1.r)*3+2]);
+        vec3 c011 = vec3(tbl[((i1.b*n+i1.g)*n+i0.r)*3], tbl[((i1.b*n+i1.g)*n+i0.r)*3+1], tbl[((i1.b*n+i1.g)*n+i0.r)*3+2]);
+        vec3 c111 = vec3(tbl[((i1.b*n+i1.g)*n+i1.r)*3], tbl[((i1.b*n+i1.g)*n+i1.r)*3+1], tbl[((i1.b*n+i1.g)*n+i1.r)*3+2]);
+        vec3 lut = mix(mix(mix(c000, c100, f.r), mix(c010, c110, f.r), f.g), mix(mix(c001, c101, f.r), mix(c011, c111, f.r), f.g), f.b);
+        e = mix(e, lut, pc.p[1]);
+    }
+    else if (op == 15) {
+        float th = pc.p[0];
+        e = vec3(e.r > th ? 1.0 - e.r : e.r, e.g > th ? 1.0 - e.g : e.g, e.b > th ? 1.0 - e.b : e.b);
+    }
+    else if (op == 17) {                                                // Lumetri-style basic correction
+        float tmp = pc.p[0] / 100.0, tnt = pc.p[1] / 100.0;
+        vec3 c = orig * vec3(1.0 + 0.25 * tmp, 1.0 - 0.2 * tnt, 1.0 - 0.25 * tmp) * exp2(pc.p[2]);
+        e = toEnc(max(c, vec3(0.0)));
+        e = (e - 0.5) * (1.0 + pc.p[3] / 100.0) + 0.5;
+        float l = luma709(clamp(e, 0.0, 1.0));
+        e += pc.p[4] / 100.0 * 0.25 * smooth01(0.5, 1.0, l);
+        e += pc.p[5] / 100.0 * 0.25 * (1.0 - smooth01(0.0, 0.5, l));
+        e = e * (1.0 + pc.p[6] / 500.0);
+        e = e + pc.p[7] / 100.0 * 0.1 * (vec3(1.0) - e);
+        l = luma709(e);
+        float sat = max(e.r, max(e.g, e.b)) - min(e.r, min(e.g, e.b));
+        float f = (pc.p[8] / 100.0) * (1.0 + pc.p[9] / 100.0 * (1.0 - clamp(sat, 0.0, 1.0)));
+        e = vec3(l) + (e - vec3(l)) * f;
+    }
+    else if (op == 18) {
+        float l = luma709(clamp(e, 0.0, 1.0));
+        float ws = 1.0 - smooth01(0.0, 0.5, l), wh = smooth01(0.5, 1.0, l), wm = 1.0 - ws - wh;
+        e += 0.2 / 100.0 * (vec3(pc.p[0], pc.p[1], pc.p[2]) * ws + vec3(pc.p[3], pc.p[4], pc.p[5]) * wm + vec3(pc.p[6], pc.p[7], pc.p[8]) * wh);
+    }
+    else if (op == 19) {
+        float l = luma709(e);
+        float sat = max(e.r, max(e.g, e.b)) - min(e.r, min(e.g, e.b));
+        float f = (1.0 + pc.p[1] / 100.0) * (1.0 + pc.p[0] / 100.0 * (1.0 - clamp(sat, 0.0, 1.0)));
+        e = vec3(l) + (e - vec3(l)) * f;
+    }
+    vec3 outLin = toLin(max(e, vec3(0.0)));
+    if (op == 1 && pc.p[0] > 0.0) outLin = mix(outLin, orig, pc.p[0]);   // invert: blend with original
+    store0(i, vec4(outLin * a, a));
+}

@@ -1,0 +1,65 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P {
+    int dw, dh, sw, sh;
+    int x0, y0, x1, y1;      // destination bounding box
+    float a, b, tx, c;       // inverse transform (dst -> src)
+    float d, ty, opacity; int mode;
+} pc;
+
+vec4 fetch(int x, int y) {
+    if (x < 0 || y < 0 || x >= pc.sw || y >= pc.sh) return vec4(0.0);
+    return load1(y * pc.sw + x);
+}
+vec4 sampleBilinear(vec2 q) {
+    vec2 f = q - 0.5;
+    ivec2 i0 = ivec2(floor(f));
+    vec2 t = f - vec2(i0);
+    vec4 a = fetch(i0.x, i0.y), b = fetch(i0.x + 1, i0.y), c = fetch(i0.x, i0.y + 1), d = fetch(i0.x + 1, i0.y + 1);
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+float hardLight(float cb, float cs) { return cs <= 0.5 ? cb * 2.0 * cs : 1.0 - (1.0 - cb) * (1.0 - (2.0 * cs - 1.0)); }
+float softLight(float cb, float cs) {
+    if (cs <= 0.5) return cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb);
+    float dd = cb <= 0.25 ? ((16.0 * cb - 12.0) * cb + 4.0) * cb : sqrt(max(cb, 0.0));
+    return cb + (2.0 * cs - 1.0) * (dd - cb);
+}
+float blendCh(int m, float cb, float cs) {
+    if (m == 2) return cb * cs;
+    if (m == 3) return cb + cs - cb * cs;
+    if (m == 4) return hardLight(cs, cb);
+    if (m == 5) return min(cb, cs);
+    if (m == 6) return max(cb, cs);
+    if (m == 7) return abs(cb - cs);
+    if (m == 8) return softLight(cb, cs);
+    if (m == 9) return hardLight(cb, cs);
+    return cs;
+}
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy) + ivec2(pc.x0, pc.y0);
+    if (p.x >= pc.x1 || p.y >= pc.y1) return;
+    vec2 q = vec2(p) + 0.5;
+    vec2 s = vec2(pc.a * q.x + pc.b * q.y + pc.tx, pc.c * q.x + pc.d * q.y + pc.ty);
+    if (s.x < -1.0 || s.y < -1.0 || s.x > float(pc.sw) + 1.0 || s.y > float(pc.sh) + 1.0) return;
+    vec4 src = sampleBilinear(s) * pc.opacity;
+    if (src.a <= 0.0 && pc.mode != 1) return;
+    int idx = p.y * pc.dw + p.x;
+    vec4 dst = load0(idx);
+    float sa = src.a, da = dst.a;
+    vec4 o;
+    if (pc.mode == 0) {
+        o = src + dst * (1.0 - sa);
+    } else if (pc.mode == 1) {
+        o = vec4(dst.rgb + src.rgb, sa + da * (1.0 - sa));
+    } else {
+        float isa = sa > 1e-6 ? 1.0 / sa : 0.0, ida = da > 1e-6 ? 1.0 / da : 0.0;
+        for (int ch = 0; ch < 3; ++ch) {
+            float B = blendCh(pc.mode, dst[ch] * ida, src[ch] * isa);
+            o[ch] = src[ch] * (1.0 - da) + dst[ch] * (1.0 - sa) + sa * da * B;
+        }
+        o.a = sa + da - sa * da;
+    }
+    store0(idx, o);
+}

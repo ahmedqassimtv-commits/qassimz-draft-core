@@ -1,0 +1,7 @@
+race:libavcodec.so
+race:libavutil.so
+race:libavformat.so
+race:libswscale.so
+race:libswresample.so
+race:av_buffer_unref
+race:av_frame_unref

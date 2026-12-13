@@ -1,0 +1,440 @@
+// Draft Core engine (Qassimz Draft) - real-time playback implementation.
+#include "qd/playback/Playback.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <shared_mutex>
+
+#include "qd/core/Log.h"
+
+namespace qd {
+
+using Clock = std::chrono::steady_clock;
+
+namespace {
+double secondsSince(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
+constexpr size_t kAudioBlock = 1024;
+constexpr double kDeviceTimeout = 0.25;  // no pull for this long -> back to the wall clock
+} // namespace
+
+PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options options)
+    : m_project(std::move(project)), m_seq(std::move(sequence)), m_opt(options),
+      m_videoRenderer(*m_project), m_audioRenderer(*m_project) {
+    {
+        std::shared_lock pl(m_project->lock);
+        m_fps = m_seq->frameRate.fps;
+        m_duration = m_seq->duration().toDouble();
+        m_revision = m_seq->revision;
+        m_opt.audio = m_seq->audioFormat;  // pullAudio delivers the sequence's format
+    }
+    if (m_opt.audio.sampleRate <= 0) m_opt.audio.sampleRate = 48000;
+    if (m_opt.audio.channels <= 0) m_opt.audio.channels = 2;
+    const size_t capFrames = size_t(std::ceil(m_opt.audio.sampleRate * (m_opt.audioAheadSec * 2 + 0.25)));
+    m_ring.assign(capFrames * size_t(m_opt.audio.channels), 0.0f);
+    m_anchorWall = Clock::now();
+    m_videoThread = std::thread([this] { videoLoop(); });
+    m_audioThread = std::thread([this] { audioLoop(); });
+}
+
+PlaybackEngine::~PlaybackEngine() {
+    m_quit = true;
+    m_wakeVideo.notify_all();
+    m_wakeAudio.notify_all();
+    if (m_videoThread.joinable()) m_videoThread.join();
+    if (m_audioThread.joinable()) m_audioThread.join();
+}
+
+// ---------------------------------------------------------------- clock & transport
+
+int64_t PlaybackEngine::frameOf(double s) const { return int64_t(std::floor(s * m_fps.toDouble() + 1e-6)); }
+double PlaybackEngine::rangeIn() const { return std::clamp(m_in.value_or(0.0), 0.0, std::max(0.0, m_duration)); }
+double PlaybackEngine::rangeOut() const {
+    const double out = m_out.value_or(m_duration);
+    return std::clamp(out, rangeIn(), std::max(0.0, m_duration));
+}
+
+void PlaybackEngine::reanchorLocked(double s) {
+    m_anchorSec = s;
+    m_anchorWall = Clock::now();
+    m_samplesSinceAnchor = 0;
+}
+
+void PlaybackEngine::flushAudioLocked(double s) {
+    m_ringRead = m_ringFill = 0;
+    m_audioCursor = int64_t(std::llround(s * m_opt.audio.sampleRate));
+    ++m_audioGeneration;
+    m_wakeAudio.notify_all();
+}
+
+double PlaybackEngine::clockSecondsLocked() {
+    if (m_state != PlayState::Playing) return m_anchorSec;
+    double t;
+    if (m_audioDriven && m_rate == 1.0) {
+        t = m_anchorSec + std::max(0.0, double(m_samplesSinceAnchor) / m_opt.audio.sampleRate - m_latency);
+    } else {
+        t = m_anchorSec + secondsSince(m_anchorWall) * m_rate;
+    }
+    const double in = rangeIn(), out = rangeOut();
+    const double lastFrame = std::max(in, out - m_fps.inverse().toDouble());
+    if (m_rate > 0 && t >= out) {
+        if (m_opt.loop && out > in) {
+            reanchorLocked(in);
+            flushAudioLocked(in);
+            m_audioDriven = false;
+            t = in;
+        } else {
+            m_state = PlayState::Paused;
+            m_anchorSec = t = lastFrame;
+        }
+    } else if (m_rate < 0 && t <= in) {
+        m_state = PlayState::Paused;
+        m_anchorSec = t = in;
+    }
+    return t;
+}
+
+void PlaybackEngine::play(double rate) {
+    if (rate == 0) { pause(); return; }
+    std::lock_guard lk(m_mutex);
+    double pos = clockSecondsLocked();
+    const double lastFrame = std::max(rangeIn(), rangeOut() - m_fps.inverse().toDouble());
+    if (rate > 0 && pos >= lastFrame - 1e-9) pos = rangeIn();  // play from the start when parked at the end
+    if (rate < 0 && pos <= rangeIn() + 1e-9) pos = lastFrame;
+    m_rate = rate;
+    m_state = PlayState::Playing;
+    m_audioDriven = false;
+    reanchorLocked(pos);
+    // Pre-roll: while paused the audio thread already mixed from the playhead; keep it if it still starts here.
+    const int64_t want = int64_t(std::llround(pos * m_opt.audio.sampleRate));
+    if (rate != 1.0 || m_audioCursor - int64_t(m_ringFill) != want) flushAudioLocked(pos);
+    m_wakeVideo.notify_all();
+    m_wakeAudio.notify_all();
+}
+
+void PlaybackEngine::pause() {
+    std::lock_guard lk(m_mutex);
+    const double pos = clockSecondsLocked();
+    m_state = PlayState::Paused;
+    m_rate = 1.0;
+    reanchorLocked(pos);
+    flushAudioLocked(pos);  // pre-roll restarts at the new playhead
+    m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::seek(Time t) {
+    std::lock_guard lk(m_mutex);
+    const double s = std::clamp(t.toDouble(), 0.0, std::max(0.0, m_duration));
+    reanchorLocked(s);
+    m_audioDriven = false;
+    flushAudioLocked(s);
+    m_seekRequest = frameOf(s);
+    m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::step(int frames) {
+    Time target;
+    {
+        std::lock_guard lk(m_mutex);
+        const double pos = clockSecondsLocked();
+        m_state = PlayState::Paused;
+        const int64_t f = std::max<int64_t>(0, frameOf(pos) + frames);
+        target = Rational(f) * m_fps.inverse();
+    }
+    seek(target);
+}
+
+void PlaybackEngine::setRange(std::optional<Time> in, std::optional<Time> out) {
+    std::lock_guard lk(m_mutex);
+    m_in = in ? std::optional<double>(in->toDouble()) : std::nullopt;
+    m_out = out ? std::optional<double>(out->toDouble()) : std::nullopt;
+    m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::setLoop(bool loop) {
+    std::lock_guard lk(m_mutex);
+    m_opt.loop = loop;
+}
+
+void PlaybackEngine::setQuality(float q) {
+    std::lock_guard lk(m_mutex);
+    m_opt.quality = std::clamp(q, 0.1f, 1.0f);
+    m_frames.clear();
+    m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::setOutputLatency(double s) {
+    std::lock_guard lk(m_mutex);
+    m_latency = std::max(0.0, s);
+}
+
+PlayState PlaybackEngine::state() const {
+    std::lock_guard lk(m_mutex);
+    return m_state;
+}
+double PlaybackEngine::rate() const {
+    std::lock_guard lk(m_mutex);
+    return m_rate;
+}
+Time PlaybackEngine::position() {
+    std::lock_guard lk(m_mutex);
+    return Rational(int64_t(std::llround(clockSecondsLocked() * 1e6)), 1000000);
+}
+int64_t PlaybackEngine::positionFrame() {
+    std::lock_guard lk(m_mutex);
+    return frameOf(clockSecondsLocked());
+}
+
+// ---------------------------------------------------------------- consumers
+
+ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
+    std::lock_guard lk(m_mutex);
+    const double pos = clockSecondsLocked();
+    const int64_t last = std::max<int64_t>(0, frameOf(std::max(0.0, rangeOut() - 1e-9)));
+    const int64_t cur = std::clamp<int64_t>(frameOf(pos), 0, last);
+    const bool playing = m_state == PlayState::Playing;
+    auto it = m_frames.find(cur);
+    if (it != m_frames.end()) {
+        if (cur != m_lastShownIndex && playing) ++m_stats.framesShown;
+        m_lastShown = it->second;
+        m_lastShownIndex = cur;
+    } else {
+        if (playing && cur != m_lastCountedIndex && cur != m_lastShownIndex) {
+            ++m_stats.framesDropped;
+            m_lastCountedIndex = cur;
+        }
+        // Newest frame before the playhead (in play direction) that we have.
+        const bool reverse = playing && m_rate < 0;
+        if (!reverse) {
+            auto ub = m_frames.lower_bound(cur);
+            if (ub != m_frames.begin()) {
+                --ub;
+                if (m_lastShownIndex < 0 || ub->first > m_lastShownIndex || !m_lastShown || !playing) {
+                    m_lastShown = ub->second;
+                    m_lastShownIndex = ub->first;
+                }
+            }
+        } else {
+            auto ub = m_frames.upper_bound(cur);
+            if (ub != m_frames.end() && (m_lastShownIndex < 0 || ub->first < m_lastShownIndex)) {
+                m_lastShown = ub->second;
+                m_lastShownIndex = ub->first;
+            }
+        }
+    }
+    m_wakeVideo.notify_all();
+    if (frameIndex) *frameIndex = m_lastShown ? m_lastShownIndex : -1;
+    return m_lastShown;
+}
+
+size_t PlaybackEngine::pullAudio(float* out, size_t frames) {
+    const int ch = m_opt.audio.channels;
+    std::lock_guard lk(m_mutex);
+    clockSecondsLocked();  // handles end-of-range before we decide
+    if (m_state != PlayState::Playing || m_rate != 1.0) {
+        std::memset(out, 0, frames * size_t(ch) * sizeof(float));
+        return frames;
+    }
+    if (!m_audioDriven) {
+        // Hand the clock to the device. The ring starts at the anchor, so the clock restarts there.
+        m_audioDriven = true;
+        m_samplesSinceAnchor = 0;
+        m_anchorWall = Clock::now();
+    }
+    const size_t capFrames = m_ring.size() / size_t(ch);
+    const size_t got = std::min(frames, m_ringFill);
+    for (size_t i = 0; i < got; ++i) {
+        const size_t src = ((m_ringRead + i) % capFrames) * size_t(ch);
+        std::memcpy(out + i * size_t(ch), m_ring.data() + src, size_t(ch) * sizeof(float));
+    }
+    m_ringRead = (m_ringRead + got) % capFrames;
+    m_ringFill -= got;
+    if (got < frames) {
+        std::memset(out + got * size_t(ch), 0, (frames - got) * size_t(ch) * sizeof(float));
+        ++m_stats.audioUnderruns;
+        // Skip the samples we couldn't play so the mix stays aligned with the clock.
+        m_audioCursor += int64_t(frames - got);
+        ++m_audioGeneration;
+    }
+    m_samplesSinceAnchor += frames;
+    m_anchorWall = Clock::now();  // last pull time (device watchdog)
+    m_wakeAudio.notify_all();
+    m_wakeVideo.notify_all();
+    return frames;
+}
+
+bool PlaybackEngine::waitForFrame(int64_t idx, int timeoutMs) {
+    std::unique_lock lk(m_mutex);
+    m_seekRequest = m_frames.count(idx) ? m_seekRequest : std::optional<int64_t>(idx);
+    m_wakeVideo.notify_all();
+    return m_frameReady.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] { return m_frames.count(idx) > 0; });
+}
+
+PlaybackStats PlaybackEngine::stats() const {
+    std::lock_guard lk(m_mutex);
+    PlaybackStats s = m_stats;
+    s.bufferedFrames = m_frames.size();
+    s.bufferedAudioSec = double(m_ringFill) / m_opt.audio.sampleRate;
+    s.audioClock = m_audioDriven;
+    s.avgRenderMs = m_stats.framesRendered ? m_renderMsTotal / double(m_stats.framesRendered) : 0;
+    return s;
+}
+
+// ---------------------------------------------------------------- video thread
+
+void PlaybackEngine::videoLoop() {
+    while (!m_quit) {
+        // Timeline snapshot first (project lock only, never together with an edit).
+        uint64_t rev;
+        double dur;
+        Rational fps;
+        {
+            std::shared_lock pl(m_project->lock);
+            rev = m_seq->revision;
+            dur = m_seq->duration().toDouble();
+            fps = m_seq->frameRate.fps;
+        }
+        int64_t target = -1;
+        float quality;
+        {
+            std::unique_lock lk(m_mutex);
+            m_revision = rev;
+            m_duration = dur;
+            m_fps = fps;
+            if (rev != m_framesRevision || m_opt.quality != m_framesQuality) {
+                m_frames.clear();  // an edit or a quality change: everything buffered is stale
+                m_framesRevision = rev;
+                m_framesQuality = m_opt.quality;
+            }
+            auto pick = [&]() -> int64_t {
+                if (m_duration <= 0) return -1;
+                const double pos = clockSecondsLocked();
+                const int64_t first = frameOf(rangeIn());
+                const int64_t last = std::max(first, frameOf(std::max(0.0, rangeOut() - 1e-9)));
+                const int64_t cur = std::clamp(frameOf(pos), first, last);
+                if (m_seekRequest) {
+                    const int64_t s = std::clamp(*m_seekRequest, int64_t(0), last);
+                    if (!m_frames.count(s)) return s;
+                    m_seekRequest.reset();
+                }
+                const bool playing = m_state == PlayState::Playing;
+                const int dir = playing && m_rate < 0 ? -1 : 1;
+                const int stride = playing ? std::max(1, int(std::floor(std::abs(m_rate)))) : 1;
+                const int ahead = playing ? m_opt.framesAhead : std::max(2, m_opt.framesAhead / 4);
+                // Evict frames that fell out of the window (the frame on screen is kept separately).
+                for (auto it = m_frames.begin(); it != m_frames.end();) {
+                    const int64_t d = (it->first - cur) * dir;
+                    if (d < -m_opt.framesBehind || d > int64_t(ahead) * stride) it = m_frames.erase(it);
+                    else ++it;
+                }
+                for (int k = 0; k <= ahead; ++k) {
+                    int64_t idx = cur + int64_t(dir) * k * stride;
+                    if (idx > last || idx < first) {
+                        if (!(playing && m_opt.loop && dir > 0)) break;
+                        idx = first + (idx - last - 1);  // wrap around for looping
+                        if (idx > last) break;
+                    }
+                    if (!m_frames.count(idx)) return idx;
+                }
+                return -1;
+            };
+            const bool playing = m_state == PlayState::Playing;
+            m_wakeVideo.wait_for(lk, std::chrono::milliseconds(playing ? 4 : 50), [&] { return m_quit || (target = pick()) >= 0; });
+            if (m_quit) break;
+            if (target < 0) continue;
+            quality = m_opt.quality;
+        }
+
+        const auto t0 = Clock::now();
+        Result<ConstImagePtr> r = makeError("not rendered");
+        uint64_t renderedRev;
+        {
+            std::shared_lock pl(m_project->lock);
+            renderedRev = m_seq->revision;
+            RenderSettings rs;
+            rs.quality = quality;
+            rs.backend = m_opt.backend;
+            r = m_videoRenderer.renderFrame(*m_seq, Rational(target) * m_fps.inverse(), rs);
+        }
+        const double ms = secondsSince(t0) * 1000.0;
+        std::lock_guard lk(m_mutex);
+        if (!r) {
+            QD_WARN("playback: frame {} failed: {}", target, r.error().message);
+            if (m_seekRequest == target) m_seekRequest.reset();
+            continue;
+        }
+        if (renderedRev != m_framesRevision || quality != m_opt.quality) continue;  // stale by now
+        m_frames[target] = r.value();
+        ++m_stats.framesRendered;
+        m_renderMsTotal += ms;
+        m_stats.backend = m_videoRenderer.lastBackend();
+        if (m_seekRequest == target) m_seekRequest.reset();
+        m_frameReady.notify_all();
+    }
+}
+
+// ---------------------------------------------------------------- audio thread
+
+void PlaybackEngine::audioLoop() {
+    const int sr = m_opt.audio.sampleRate, ch = m_opt.audio.channels;
+    const size_t capFrames = m_ring.size() / size_t(ch);
+    const size_t aheadFrames = std::min(capFrames, size_t(m_opt.audioAheadSec * sr));
+    while (!m_quit) {
+        int64_t start;
+        size_t block;
+        uint64_t gen;
+        {
+            std::unique_lock lk(m_mutex);
+            auto needWork = [&] {
+                if (m_rate != 1.0 && m_state == PlayState::Playing) return false;  // shuttle: no audio
+                // Device watchdog: if nobody has pulled audio for a while, the wall clock takes over again.
+                if (m_state == PlayState::Playing && m_audioDriven && secondsSince(m_anchorWall) > kDeviceTimeout) {
+                    const double pos = m_anchorSec + double(m_samplesSinceAnchor) / sr;
+                    m_audioDriven = false;
+                    reanchorLocked(pos);
+                }
+                return m_ringFill < aheadFrames;
+            };
+            m_wakeAudio.wait_for(lk, std::chrono::milliseconds(20), [&] { return m_quit || needWork(); });
+            if (m_quit) break;
+            if (!needWork()) continue;
+            start = m_audioCursor;
+            block = std::min(kAudioBlock, capFrames - m_ringFill);
+            gen = m_audioGeneration;
+        }
+        Result<AudioBuffer> buf = makeError("not rendered");
+        uint64_t rev;
+        {
+            std::shared_lock pl(m_project->lock);
+            rev = m_seq->revision;
+            buf = m_audioRenderer.renderAudio(*m_seq, Rational(start, sr), block);
+        }
+        std::lock_guard lk(m_mutex);
+        if (gen != m_audioGeneration) continue;  // flushed (seek/underrun) while we were mixing
+        if (rev != m_audioRevision) {
+            if (m_audioRevision != 0 && m_ringFill > 0) {
+                // Edited while playing: re-mix from the read head so the change is heard right away.
+                m_audioCursor = start - int64_t(m_ringFill);
+                m_ringRead = m_ringFill = 0;
+                m_audioRevision = rev;
+                ++m_audioGeneration;
+                continue;
+            }
+            m_audioRevision = rev;
+        }
+        if (!buf) {
+            QD_WARN("playback: audio failed: {}", buf.error().message);
+            continue;
+        }
+        const AudioBuffer& b = buf.value();
+        const size_t n = std::min(block, b.frames());
+        for (size_t i = 0; i < n; ++i) {
+            const size_t dst = ((m_ringRead + m_ringFill + i) % capFrames) * size_t(ch);
+            for (int c = 0; c < ch; ++c) m_ring[dst + size_t(c)] = c < b.channels() ? b.data()[i * size_t(b.channels()) + size_t(c)] : 0.0f;
+        }
+        m_ringFill += n;
+        m_audioCursor = start + int64_t(n);
+    }
+}
+
+} // namespace qd

@@ -1,0 +1,904 @@
+// Draft Core engine (Qassimz Draft) - video effects library.
+// Categories mirror a professional NLE Effects panel. Every effect has a CPU reference
+// implementation; effects built on PixelOpNode also run on the GPU with identical results.
+#include <algorithm>
+#include <cmath>
+
+#include "qd/effects/PixelOps.h"
+#include "qd/gpu/Gpu.h"
+#include "qd/graph/Node.h"
+#include "qd/image/ImageOps.h"
+
+namespace qd {
+
+namespace {
+
+ImagePtr copyOf(const ConstImagePtr& in) { return in ? std::make_shared<Image>(*in) : nullptr; }
+
+
+// ================================================================ per-pixel (CPU + GPU)
+class PixelOpNode : public Node {
+public:
+    PixelOpNode(std::string type, int op) : Node(std::move(type), 1), m_op(op) {}
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        float p[16] = {0};
+        std::vector<float> table;
+        pack(ctx.time, p, table);
+        ImagePtr out = copyOf(in[0]);
+        fx::applyPixelOp(*out, m_op, p, table);
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        float p[16] = {0};
+        std::vector<float> table;
+        pack(ctx.time, p, table);
+        auto out = dev.copy(*in[0]);
+        dev.pixelOp(*out, m_op, p, table);
+        return out;
+    }
+
+protected:
+    virtual void pack(Time t, float p[16], std::vector<float>& table) = 0;
+    void rgb(Time t, const char* key, float* dst) {
+        Color c = getColor(key, t);
+        dst[0] = c.r; dst[1] = c.g; dst[2] = c.b;
+    }
+    int m_op;
+};
+
+class InvertFx final : public PixelOpNode {
+public:
+    InvertFx() : PixelOpNode("fx.channel.invert", gpu::OpInvert) { addFloat("blend", "Blend With Original", 0, 0, 1); }
+    void pack(Time t, float p[16], std::vector<float>&) override { p[0] = getFloat("blend", t); }
+};
+class ThresholdFx final : public PixelOpNode {
+public:
+    ThresholdFx() : PixelOpNode("fx.stylize.threshold", gpu::OpThreshold) { addFloat("level", "Level", 0.5f, 0, 1); }
+    void pack(Time t, float p[16], std::vector<float>&) override { p[0] = getFloat("level", t); }
+};
+class PosterizeFx final : public PixelOpNode {
+public:
+    PosterizeFx() : PixelOpNode("fx.stylize.posterize", gpu::OpPosterize) { addFloat("levels", "Level", 6, 2, 64); }
+    void pack(Time t, float p[16], std::vector<float>&) override { p[0] = std::round(getFloat("levels", t)); }
+};
+class HueSatFx final : public PixelOpNode {
+public:
+    HueSatFx() : PixelOpNode("fx.color.hue_saturation", gpu::OpHueSatLight) {
+        addFloat("hue", "Hue", 0, -180, 180);
+        addFloat("saturation", "Saturation", 0, -100, 100);
+        addFloat("lightness", "Lightness", 0, -100, 100);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        p[0] = getFloat("hue", t); p[1] = getFloat("saturation", t); p[2] = getFloat("lightness", t);
+    }
+};
+class TintFx final : public PixelOpNode {
+public:
+    TintFx() : PixelOpNode("fx.color.tint", gpu::OpTint) {
+        addColor("black", "Map Black To", {0, 0, 0, 1});
+        addColor("white", "Map White To", {1, 1, 1, 1});
+        addFloat("amount", "Amount to Tint", 1, 0, 1);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        rgb(t, "black", p); rgb(t, "white", p + 3); p[6] = getFloat("amount", t);
+    }
+};
+class BlackWhiteFx final : public PixelOpNode {
+public:
+    BlackWhiteFx() : PixelOpNode("fx.image.black_white", gpu::OpBlackWhite) {}
+    void pack(Time, float[16], std::vector<float>&) override {}
+};
+class BrightContrastFx final : public PixelOpNode {
+public:
+    BrightContrastFx() : PixelOpNode("fx.color.brightness_contrast", gpu::OpBrightContrast) {
+        addFloat("brightness", "Brightness", 0, -100, 100);
+        addFloat("contrast", "Contrast", 0, -100, 100);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override { p[0] = getFloat("brightness", t); p[1] = getFloat("contrast", t); }
+};
+class LevelsFx final : public PixelOpNode {
+public:
+    LevelsFx() : PixelOpNode("fx.adjust.levels", gpu::OpLevels) {
+        addFloat("inBlack", "Input Black", 0, 0, 1);
+        addFloat("inWhite", "Input White", 1, 0, 1);
+        addFloat("gamma", "Gamma", 1, 0.1f, 10);
+        addFloat("outBlack", "Output Black", 0, 0, 1);
+        addFloat("outWhite", "Output White", 1, 0, 1);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        p[0] = getFloat("inBlack", t); p[1] = getFloat("inWhite", t); p[2] = getFloat("gamma", t);
+        p[3] = getFloat("outBlack", t); p[4] = getFloat("outWhite", t);
+    }
+};
+class CurvesFx final : public PixelOpNode {
+public:
+    CurvesFx() : PixelOpNode("fx.color.rgb_curves", gpu::OpCurvesLut) {
+        static const char* ch[4] = {"master", "red", "green", "blue"};
+        static const char* pts[5] = {"0", "25", "50", "75", "100"};
+        for (auto c : ch)
+            for (int i = 0; i < 5; ++i)
+                addFloat(std::string(c) + "_" + pts[i], std::string(c) + " " + pts[i] + "%", i * 0.25f, 0, 1);
+    }
+    void pack(Time t, float[16], std::vector<float>& table) override {
+        static const char* ch[4] = {"master", "red", "green", "blue"};
+        static const char* pts[5] = {"0", "25", "50", "75", "100"};
+        table.clear();
+        for (auto c : ch) {
+            float y[5];
+            for (int i = 0; i < 5; ++i) y[i] = getFloat(std::string(c) + "_" + pts[i], t);
+            auto tb = fx::curveTable(y);
+            table.insert(table.end(), tb.begin(), tb.end());
+        }
+    }
+};
+class ChromaKeyFx final : public PixelOpNode {
+public:
+    ChromaKeyFx() : PixelOpNode("fx.keying.chroma_key", gpu::OpChromaKey) {
+        addColor("key", "Key Color", {0.0f, 0.69f, 0.25f, 1}); // sRGB-encoded green screen
+        addFloat("tolerance", "Tolerance", 0.08f, 0, 0.5f);
+        addFloat("softness", "Edge Softness", 0.06f, 0, 0.5f);
+        addFloat("spill", "Spill Suppression", 0.6f, 0, 1);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        rgb(t, "key", p); p[3] = getFloat("tolerance", t); p[4] = getFloat("softness", t); p[5] = getFloat("spill", t);
+    }
+};
+class LumaKeyFx final : public PixelOpNode {
+public:
+    LumaKeyFx() : PixelOpNode("fx.keying.luma_key", gpu::OpLumaKey) {
+        addFloat("threshold", "Threshold", 0.2f, 0, 1);
+        addFloat("softness", "Cutoff", 0.05f, 0, 0.5f);
+        addBool("invert", "Invert", false);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        p[0] = getFloat("threshold", t); p[1] = getFloat("softness", t); p[2] = getFloat("invert", t);
+    }
+};
+class SolarizeFx final : public PixelOpNode {
+public:
+    SolarizeFx() : PixelOpNode("fx.stylize.solarize", gpu::OpSolarize) { addFloat("threshold", "Threshold", 0.5f, 0, 1); }
+    void pack(Time t, float p[16], std::vector<float>&) override { p[0] = getFloat("threshold", t); }
+};
+class ChannelMixerFx final : public PixelOpNode {
+public:
+    ChannelMixerFx() : PixelOpNode("fx.channel.channel_mixer", gpu::OpChannelMixer) {
+        const char* n[9] = {"rr", "rg", "rb", "gr", "gg", "gb", "br", "bg", "bb"};
+        const char* l[9] = {"Red-Red", "Red-Green", "Red-Blue", "Green-Red", "Green-Green", "Green-Blue", "Blue-Red", "Blue-Green", "Blue-Blue"};
+        for (int i = 0; i < 9; ++i) addFloat(n[i], l[i], (i % 4 == 0) ? 1.0f : 0.0f, -2, 2);
+        addFloat("rc", "Red-Const", 0, -1, 1); addFloat("gc", "Green-Const", 0, -1, 1); addFloat("bc", "Blue-Const", 0, -1, 1);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        const char* n[12] = {"rr", "rg", "rb", "gr", "gg", "gb", "br", "bg", "bb", "rc", "gc", "bc"};
+        for (int i = 0; i < 12; ++i) p[i] = getFloat(n[i], t);
+    }
+};
+class LumetriFx final : public PixelOpNode {
+public:
+    LumetriFx() : PixelOpNode("fx.color.lumetri_basic", gpu::OpLumetriBasic) {
+        addFloat("temperature", "Temperature", 0, -100, 100);
+        addFloat("tint", "Tint", 0, -100, 100);
+        addFloat("exposure", "Exposure", 0, -4, 4);
+        addFloat("contrast", "Contrast", 0, -100, 100);
+        addFloat("highlights", "Highlights", 0, -100, 100);
+        addFloat("shadows", "Shadows", 0, -100, 100);
+        addFloat("whites", "Whites", 0, -100, 100);
+        addFloat("blacks", "Blacks", 0, -100, 100);
+        addFloat("saturation", "Saturation", 100, 0, 200);
+        addFloat("vibrance", "Vibrance", 0, -100, 100);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        const char* n[10] = {"temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation", "vibrance"};
+        for (int i = 0; i < 10; ++i) p[i] = getFloat(n[i], t);
+    }
+};
+class ColorBalanceFx final : public PixelOpNode {
+public:
+    ColorBalanceFx() : PixelOpNode("fx.color.color_balance", gpu::OpColorBalance) {
+        const char* r[3] = {"shadow", "midtone", "highlight"};
+        const char* c[3] = {"Red", "Green", "Blue"};
+        for (auto rr : r) for (auto cc : c) addFloat(std::string(rr) + cc, std::string(rr) + " " + cc + " Balance", 0, -100, 100);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        const char* r[3] = {"shadow", "midtone", "highlight"};
+        const char* c[3] = {"Red", "Green", "Blue"};
+        int k = 0;
+        for (auto rr : r) for (auto cc : c) p[k++] = getFloat(std::string(rr) + cc, t);
+    }
+};
+class VibranceFx final : public PixelOpNode {
+public:
+    VibranceFx() : PixelOpNode("fx.color.vibrance", gpu::OpVibrance) {
+        addFloat("vibrance", "Vibrance", 30, -100, 100);
+        addFloat("saturation", "Saturation", 0, -100, 100);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override { p[0] = getFloat("vibrance", t); p[1] = getFloat("saturation", t); }
+};
+// LUT path is a string, which the param system doesn't hold: the node name stores it.
+class LutFx final : public PixelOpNode {
+public:
+    LutFx() : PixelOpNode("fx.color.lut", gpu::OpLut3D) { addFloat("intensity", "Intensity", 1, 0, 1); setName(""); }
+    void pack(Time t, float p[16], std::vector<float>& table) override {
+        if (name() != m_loadedPath) {
+            m_loadedPath = name();
+            auto r = fx::loadCubeLut(name());
+            m_lut = r ? r.value() : fx::Lut3D{};
+        }
+        if (m_lut.size < 2) { p[1] = 0; p[0] = 2; table.assign(24, 0.0f); return; }
+        p[0] = static_cast<float>(m_lut.size);
+        p[1] = getFloat("intensity", t);
+        table = m_lut.table;
+    }
+private:
+    std::string m_loadedPath = "\x01";
+    fx::Lut3D m_lut;
+};
+
+// ================================================================ geometric (CPU)
+// Inverse mapping: for each output pixel, where in the source do we sample?
+class WarpNode : public Node {
+public:
+    enum class Edge { Transparent, Clamp, Wrap, Mirror };
+    explicit WarpNode(std::string type) : Node(std::move(type), 1) {}
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& src = *in[0];
+        q = ctx.quality;  // pixel-unit parameters are scaled by this in prepare()
+        prepare(ctx.time, src.width(), src.height());
+        auto out = std::make_shared<Image>(src.width(), src.height());
+        const int w = src.width(), h = src.height();
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                Vec2 s = map(Vec2(x + 0.5f, y + 0.5f), w, h);
+                out->setPixel(x, y, fetch(src, s));
+            }
+        return out;
+    }
+
+protected:
+    virtual void prepare(Time t, int w, int h) {}
+    virtual Vec2 map(Vec2 dst, int w, int h) = 0;
+    Edge edge = Edge::Transparent;
+    float q = 1.0f;
+
+private:
+    Color fetch(const Image& src, Vec2 p) const {
+        const float w = float(src.width()), h = float(src.height());
+        auto wrap = [](float v, float n) { v = std::fmod(v, n); return v < 0 ? v + n : v; };
+        auto mirror = [](float v, float n) { float m = std::fmod(std::fabs(v), 2 * n); return m > n ? 2 * n - m : m; };
+        switch (edge) {
+            case Edge::Clamp: p = {std::clamp(p.x, 0.5f, w - 0.5f), std::clamp(p.y, 0.5f, h - 0.5f)}; break;
+            case Edge::Wrap: p = {wrap(p.x, w), wrap(p.y, h)}; break;
+            case Edge::Mirror: p = {mirror(p.x, w), mirror(p.y, h)}; break;
+            default: break;
+        }
+        return src.sample(p.x, p.y);
+    }
+};
+
+class MirrorFx final : public WarpNode {
+public:
+    MirrorFx() : WarpNode("fx.distort.mirror") {
+        addVec2("center", "Reflection Center", {960, 540});
+        addFloat("angle", "Reflection Angle", 0, -360, 360);
+    }
+    void prepare(Time t, int, int) override { c = getVec2("center", t) * q; a = degToRad(getFloat("angle", t)); }
+    Vec2 map(Vec2 p, int, int) override {
+        Vec2 n{std::cos(a), std::sin(a)};
+        float d = (p.x - c.x) * n.x + (p.y - c.y) * n.y;
+        return d > 0 ? Vec2{p.x - 2 * d * n.x, p.y - 2 * d * n.y} : p;
+    }
+    Vec2 c; float a = 0;
+};
+class OffsetFx final : public WarpNode {
+public:
+    OffsetFx() : WarpNode("fx.distort.offset") { addVec2("shift", "Shift Center To", {0, 0}); edge = Edge::Wrap; }
+    void prepare(Time t, int, int) override { s = getVec2("shift", t) * q; }
+    Vec2 map(Vec2 p, int, int) override { return p - s; }
+    Vec2 s;
+};
+class FlipFx final : public WarpNode {
+public:
+    FlipFx() : WarpNode("fx.transform.flip") { addBool("horizontal", "Horizontal", true); addBool("vertical", "Vertical", false); }
+    void prepare(Time t, int, int) override { hz = getFloat("horizontal", t) > 0.5f; vt = getFloat("vertical", t) > 0.5f; }
+    Vec2 map(Vec2 p, int w, int h) override { return {hz ? w - p.x : p.x, vt ? h - p.y : p.y}; }
+    bool hz = true, vt = false;
+};
+class LensDistortionFx final : public WarpNode {
+public:
+    LensDistortionFx() : WarpNode("fx.distort.lens_distortion") { addFloat("curvature", "Curvature", -20, -100, 100); }
+    void prepare(Time t, int, int) override { k = getFloat("curvature", t) / 100.0f; }
+    Vec2 map(Vec2 p, int w, int h) override {
+        Vec2 c{w * 0.5f, h * 0.5f};
+        float r = std::sqrt(c.x * c.x + c.y * c.y);
+        Vec2 d = (p - c) * (1.0f / r);
+        float r2 = d.x * d.x + d.y * d.y;
+        return c + d * (r * (1 + k * r2));
+    }
+    float k = 0;
+};
+class TwirlFx final : public WarpNode {
+public:
+    TwirlFx() : WarpNode("fx.distort.twirl") {
+        addFloat("angle", "Angle", 90, -1080, 1080);
+        addFloat("radius", "Twirl Radius", 300, 1, 4000);
+        addVec2("center", "Twirl Center", {960, 540});
+    }
+    void prepare(Time t, int, int) override { a = degToRad(getFloat("angle", t)); r = getFloat("radius", t) * q; c = getVec2("center", t) * q; }
+    Vec2 map(Vec2 p, int, int) override {
+        Vec2 d = p - c;
+        float dist = d.length();
+        if (dist >= r) return p;
+        float t = 1 - dist / r, th = a * t * t;
+        float cs = std::cos(th), sn = std::sin(th);
+        return c + Vec2{d.x * cs - d.y * sn, d.x * sn + d.y * cs};
+    }
+    float a = 0, r = 1; Vec2 c;
+};
+class WaveWarpFx final : public WarpNode {
+public:
+    WaveWarpFx() : WarpNode("fx.distort.wave_warp") {
+        addFloat("height", "Wave Height", 10, 0, 500);
+        addFloat("width", "Wave Width", 40, 1, 2000);
+        addFloat("direction", "Direction", 90, -360, 360);
+        addFloat("speed", "Wave Speed", 1, -20, 20);
+        edge = Edge::Clamp;
+    }
+    void prepare(Time t, int, int) override {
+        ht = getFloat("height", t) * q; wd = getFloat("width", t) * q; dir = degToRad(getFloat("direction", t));
+        phase = static_cast<float>(t.toDouble()) * getFloat("speed", t) * 2 * kPi;
+    }
+    Vec2 map(Vec2 p, int, int) override {
+        Vec2 axis{std::cos(dir), std::sin(dir)};          // propagation direction
+        float along = p.x * axis.x + p.y * axis.y;
+        float off = ht * std::sin(along / wd * 2 * kPi - phase);
+        return p + Vec2{-axis.y, axis.x} * off;
+    }
+    float ht = 0, wd = 1, dir = 0, phase = 0;
+};
+class SpherizeFx final : public WarpNode {
+public:
+    SpherizeFx() : WarpNode("fx.distort.spherize") {
+        addFloat("radius", "Radius", 300, 1, 4000);
+        addVec2("center", "Center of Sphere", {960, 540});
+        addFloat("amount", "Amount", 1, -1, 1);
+    }
+    void prepare(Time t, int, int) override { r = getFloat("radius", t) * q; c = getVec2("center", t) * q; amt = getFloat("amount", t); }
+    Vec2 map(Vec2 p, int, int) override {
+        Vec2 d = p - c;
+        float dist = d.length() / r;
+        if (dist >= 1 || dist <= 0) return p;
+        float f = std::pow(dist, 1 + amt) / dist; // >1 amt bulges, <0 pinches
+        return c + d * f;
+    }
+    float r = 1, amt = 1; Vec2 c;
+};
+class CornerPinFx final : public WarpNode {
+public:
+    CornerPinFx() : WarpNode("fx.perspective.corner_pin") {
+        addVec2("ul", "Upper Left", {0, 0}); addVec2("ur", "Upper Right", {1920, 0});
+        addVec2("ll", "Lower Left", {0, 1080}); addVec2("lr", "Lower Right", {1920, 1080});
+    }
+    void prepare(Time t, int w, int h) override {
+        // Homography from output quad -> source rectangle (inverse mapping).
+        Vec2 q[4] = {getVec2("ul", t) * this->q, getVec2("ur", t) * this->q, getVec2("lr", t) * this->q, getVec2("ll", t) * this->q};
+        Vec2 s[4] = {{0, 0}, {float(w), 0}, {float(w), float(h)}, {0, float(h)}};
+        solve(q, s);
+    }
+    Vec2 map(Vec2 p, int, int) override {
+        float d = H[6] * p.x + H[7] * p.y + 1;
+        if (std::fabs(d) < 1e-9f) return {-1e9f, -1e9f};
+        return {(H[0] * p.x + H[1] * p.y + H[2]) / d, (H[3] * p.x + H[4] * p.y + H[5]) / d};
+    }
+private:
+    void solve(const Vec2 a[4], const Vec2 b[4]) {
+        double M[8][9];
+        for (int i = 0; i < 4; ++i) {
+            double x = a[i].x, y = a[i].y, u = b[i].x, v = b[i].y;
+            double r1[9] = {x, y, 1, 0, 0, 0, -u * x, -u * y, u};
+            double r2[9] = {0, 0, 0, x, y, 1, -v * x, -v * y, v};
+            std::copy(r1, r1 + 9, M[i * 2]);
+            std::copy(r2, r2 + 9, M[i * 2 + 1]);
+        }
+        for (int c = 0; c < 8; ++c) { // Gauss-Jordan with partial pivoting
+            int piv = c;
+            for (int r = c + 1; r < 8; ++r) if (std::fabs(M[r][c]) > std::fabs(M[piv][c])) piv = r;
+            std::swap(M[c], M[piv]);
+            if (std::fabs(M[c][c]) < 1e-12) { for (int k = 0; k < 8; ++k) H[k] = (k == 0 || k == 4) ? 1.f : 0.f; return; }
+            for (int r = 0; r < 8; ++r) {
+                if (r == c) continue;
+                double f = M[r][c] / M[c][c];
+                for (int k = c; k < 9; ++k) M[r][k] -= f * M[c][k];
+            }
+        }
+        for (int k = 0; k < 8; ++k) H[k] = static_cast<float>(M[k][8] / M[k][k]);
+    }
+    float H[8] = {1, 0, 0, 0, 1, 0, 0, 0};
+};
+class ReplicateFx final : public WarpNode {
+public:
+    ReplicateFx() : WarpNode("fx.stylize.replicate") { addFloat("count", "Count", 2, 1, 16); edge = Edge::Wrap; }
+    void prepare(Time t, int, int) override { n = std::max(1.0f, std::round(getFloat("count", t))); }
+    Vec2 map(Vec2 p, int, int) override { return p * n; }
+    float n = 2;
+};
+
+class CropFx final : public Node {
+public:
+    CropFx() : Node("fx.transform.crop", 1) {
+        addFloat("left", "Left", 0, 0, 100); addFloat("top", "Top", 0, 0, 100);
+        addFloat("right", "Right", 0, 0, 100); addFloat("bottom", "Bottom", 0, 0, 100);
+        addFloat("feather", "Edge Feather", 0, 0, 200);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        ImagePtr out = copyOf(in[0]);
+        const float w = float(out->width()), h = float(out->height());
+        const float l = getFloat("left", ctx.time) / 100 * w, r = w - getFloat("right", ctx.time) / 100 * w;
+        const float t = getFloat("top", ctx.time) / 100 * h, b = h - getFloat("bottom", ctx.time) / 100 * h;
+        const float f = std::max(px("feather", ctx), 0.5f);
+        for (int y = 0; y < out->height(); ++y) {
+            float* p = out->row(y);
+            for (int x = 0; x < out->width(); ++x, p += 4) {
+                float px = x + 0.5f, py = y + 0.5f;
+                float d = std::min({px - l, r - px, py - t, b - py});
+                float k = clamp01(d / f + 0.5f);
+                if (k < 1) for (int c = 0; c < 4; ++c) p[c] *= k;
+            }
+        }
+        return out;
+    }
+};
+
+// ================================================================ convolution / sampling (CPU)
+class DirectionalBlurFx final : public Node {
+public:
+    DirectionalBlurFx() : Node("fx.blur.directional", 1) {
+        addFloat("direction", "Direction", 0, -360, 360);
+        addFloat("length", "Blur Length", 20, 0, 500);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& s = *in[0];
+        float len = getFloat("length", ctx.time) * ctx.quality, a = degToRad(getFloat("direction", ctx.time));
+        if (len < 0.5f) return copyOf(in[0]);
+        Vec2 dir{std::sin(a), -std::cos(a)}; // 0 deg = vertical, like the NLE convention
+        int n = std::max(2, static_cast<int>(len));
+        auto out = std::make_shared<Image>(s.width(), s.height());
+        for (int y = 0; y < s.height(); ++y)
+            for (int x = 0; x < s.width(); ++x) {
+                Color acc;
+                acc.a = 0;
+                for (int i = 0; i < n; ++i) {
+                    float t = (i / float(n - 1) - 0.5f) * len;
+                    float sx = std::clamp(x + 0.5f + dir.x * t, 0.5f, s.width() - 0.5f);
+                    float sy = std::clamp(y + 0.5f + dir.y * t, 0.5f, s.height() - 0.5f);
+                    acc = acc + s.sample(sx, sy);
+                }
+                out->setPixel(x, y, acc * (1.0f / n));
+            }
+        return out;
+    }
+};
+class ZoomBlurFx final : public Node {
+public:
+    ZoomBlurFx() : Node("fx.blur.radial_zoom", 1) {
+        addVec2("center", "Center", {960, 540});
+        addFloat("amount", "Amount", 20, 0, 100);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& s = *in[0];
+        Vec2 c = getVec2("center", ctx.time) * ctx.quality;
+        float amt = getFloat("amount", ctx.time) / 100.0f;
+        const int n = 24;
+        auto out = std::make_shared<Image>(s.width(), s.height());
+        for (int y = 0; y < s.height(); ++y)
+            for (int x = 0; x < s.width(); ++x) {
+                Color acc;
+                acc.a = 0;
+                Vec2 p{x + 0.5f, y + 0.5f};
+                for (int i = 0; i < n; ++i) {
+                    float k = 1 - amt * (i / float(n - 1)) * 0.5f;
+                    Vec2 q = c + (p - c) * k;
+                    acc = acc + s.sample(std::clamp(q.x, 0.5f, s.width() - 0.5f), std::clamp(q.y, 0.5f, s.height() - 0.5f));
+                }
+                out->setPixel(x, y, acc * (1.0f / n));
+            }
+        return out;
+    }
+};
+class UnsharpMaskFx final : public Node {
+public:
+    UnsharpMaskFx() : Node("fx.blur.unsharp_mask", 1) {
+        addFloat("amount", "Amount", 50, 0, 500);
+        addFloat("radius", "Radius", 2, 0.5f, 100);
+        addFloat("threshold", "Threshold", 0, 0, 1);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        Image blur = ops::gaussianBlur(*in[0], getFloat("radius", ctx.time) * 3 * ctx.quality);
+        ImagePtr out = copyOf(in[0]);
+        const float amt = getFloat("amount", ctx.time) / 100, th = getFloat("threshold", ctx.time);
+        float* o = out->data();
+        const float* b = blur.data();
+        for (size_t i = 0; i < out->pixelCount() * 4; ++i) {
+            if (i % 4 == 3) continue;
+            float d = o[i] - b[i];
+            if (std::fabs(d) >= th * o[i - i % 4 + 3]) o[i] = std::max(0.0f, o[i] + d * amt);
+        }
+        return out;
+    }
+};
+class SharpenFx final : public Node {
+public:
+    SharpenFx() : Node("fx.blur.sharpen", 1) { addFloat("amount", "Sharpen Amount", 25, 0, 500); }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& s = *in[0];
+        const float k = getFloat("amount", ctx.time) / 100;
+        auto out = std::make_shared<Image>(s.width(), s.height());
+        for (int y = 0; y < s.height(); ++y)
+            for (int x = 0; x < s.width(); ++x) {
+                auto px = [&](int dx, int dy) {
+                    return s.pixel(std::clamp(x + dx, 0, s.width() - 1), std::clamp(y + dy, 0, s.height() - 1));
+                };
+                Color c = px(0, 0), n = px(-1, 0) + px(1, 0) + px(0, -1) + px(0, 1);
+                Color r = c * (1 + 4 * k) + n * (-k);
+                r.a = c.a;
+                r.r = std::max(r.r, 0.f); r.g = std::max(r.g, 0.f); r.b = std::max(r.b, 0.f);
+                out->setPixel(x, y, r);
+            }
+        return out;
+    }
+};
+class EmbossFx final : public Node {
+public:
+    EmbossFx() : Node("fx.stylize.emboss", 1) {
+        addFloat("direction", "Direction", 45, -360, 360);
+        addFloat("relief", "Relief", 2, 0.5f, 10);
+        addFloat("blend", "Blend With Original", 0, 0, 1);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& s = *in[0];
+        float a = degToRad(getFloat("direction", ctx.time)), rel = getFloat("relief", ctx.time), bl = getFloat("blend", ctx.time);
+        Vec2 d{std::cos(a) * rel, -std::sin(a) * rel};
+        auto out = std::make_shared<Image>(s.width(), s.height());
+        for (int y = 0; y < s.height(); ++y)
+            for (int x = 0; x < s.width(); ++x) {
+                auto lum = [&](Vec2 o) {
+                    Color c = s.sample(std::clamp(x + 0.5f + o.x, 0.5f, s.width() - 0.5f), std::clamp(y + 0.5f + o.y, 0.5f, s.height() - 0.5f));
+                    return c.a > 0 ? (0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b) / c.a : 0.f;
+                };
+                float v = srgbToLinear(clamp01(0.5f + (linearToSrgb(lum(d)) - linearToSrgb(lum(d * -1.0f)))));
+                Color o = s.pixel(x, y);
+                Color e{v * o.a, v * o.a, v * o.a, o.a};
+                out->setPixel(x, y, lerp(e, o, bl));
+            }
+        return out;
+    }
+};
+class FindEdgesFx final : public Node {
+public:
+    FindEdgesFx() : Node("fx.stylize.find_edges", 1) { addBool("invert", "Invert", false); addFloat("blend", "Blend With Original", 0, 0, 1); }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& s = *in[0];
+        bool inv = getFloat("invert", ctx.time) > 0.5f;
+        float bl = getFloat("blend", ctx.time);
+        auto out = std::make_shared<Image>(s.width(), s.height());
+        auto L = [&](int x, int y) {
+            Color c = s.pixel(std::clamp(x, 0, s.width() - 1), std::clamp(y, 0, s.height() - 1));
+            return c.a > 0 ? linearToSrgb((0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b) / c.a) : 0.f;
+        };
+        for (int y = 0; y < s.height(); ++y)
+            for (int x = 0; x < s.width(); ++x) {
+                float gx = -L(x - 1, y - 1) - 2 * L(x - 1, y) - L(x - 1, y + 1) + L(x + 1, y - 1) + 2 * L(x + 1, y) + L(x + 1, y + 1);
+                float gy = -L(x - 1, y - 1) - 2 * L(x, y - 1) - L(x + 1, y - 1) + L(x - 1, y + 1) + 2 * L(x, y + 1) + L(x + 1, y + 1);
+                float m = clamp01(std::sqrt(gx * gx + gy * gy));
+                float v = srgbToLinear(inv ? m : 1 - m); // like the NLE: dark edges on white
+                Color o = s.pixel(x, y);
+                out->setPixel(x, y, lerp(Color{v * o.a, v * o.a, v * o.a, o.a}, o, bl));
+            }
+        return out;
+    }
+};
+class MosaicFx final : public Node {
+public:
+    MosaicFx() : Node("fx.stylize.mosaic", 1) { addFloat("hblocks", "Horizontal Blocks", 40, 1, 400); addFloat("vblocks", "Vertical Blocks", 24, 1, 400); }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& s = *in[0];
+        int hb = std::max(1, int(getFloat("hblocks", ctx.time))), vb = std::max(1, int(getFloat("vblocks", ctx.time)));
+        auto out = std::make_shared<Image>(s.width(), s.height());
+        for (int by = 0; by < vb; ++by)
+            for (int bx = 0; bx < hb; ++bx) {
+                int x0 = bx * s.width() / hb, x1 = (bx + 1) * s.width() / hb;
+                int y0 = by * s.height() / vb, y1 = (by + 1) * s.height() / vb;
+                Color acc; acc.a = 0;
+                int n = 0;
+                for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) { acc = acc + s.pixel(x, y); ++n; }
+                if (n) acc = acc * (1.0f / n);
+                for (int y = y0; y < y1; ++y) for (int x = x0; x < x1; ++x) out->setPixel(x, y, acc);
+            }
+        return out;
+    }
+};
+
+inline uint32_t hash32(uint32_t x) {
+    x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;
+    return x;
+}
+class NoiseFx final : public Node {
+public:
+    NoiseFx() : Node("fx.noise.noise", 1) {
+        addFloat("amount", "Amount of Noise", 10, 0, 100);
+        addBool("color", "Use Color Noise", false);
+        addBool("animated", "Animated", true);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        ImagePtr out = copyOf(in[0]);
+        float amt = getFloat("amount", ctx.time) / 100 * 0.5f;
+        bool col = getFloat("color", ctx.time) > 0.5f;
+        uint32_t seed = getFloat("animated", ctx.time) > 0.5f ? static_cast<uint32_t>(ctx.rate.frameAt(ctx.time)) * 7919u : 0u;
+        for (int y = 0; y < out->height(); ++y) {
+            float* p = out->row(y);
+            for (int x = 0; x < out->width(); ++x, p += 4) {
+                if (p[3] <= 0) continue;
+                uint32_t h = hash32(static_cast<uint32_t>(y * 73856093) ^ static_cast<uint32_t>(x * 19349663) ^ seed);
+                for (int c = 0; c < 3; ++c) {
+                    uint32_t hc = col ? hash32(h + c) : h;
+                    float n = ((hc & 0xFFFF) / 65535.0f - 0.5f) * 2 * amt;
+                    float e = linearToSrgb(p[c] / p[3]) + n;
+                    p[c] = srgbToLinear(clamp01(e)) * p[3];
+                }
+            }
+        }
+        return out;
+    }
+};
+
+// ================================================================ generators
+class FourColorGradientFx final : public Node {
+public:
+    FourColorGradientFx() : Node("fx.generate.four_color_gradient", 1) {
+        addColor("c1", "Color 1", {1, 0.9f, 0, 1}); addVec2("p1", "Point 1", {192, 108});
+        addColor("c2", "Color 2", {0, 0.8f, 0.1f, 1}); addVec2("p2", "Point 2", {1728, 108});
+        addColor("c3", "Color 3", {0.9f, 0, 0.9f, 1}); addVec2("p3", "Point 3", {192, 972});
+        addColor("c4", "Color 4", {0, 0.2f, 1, 1}); addVec2("p4", "Point 4", {1728, 972});
+        addFloat("blend", "Blend", 100, 1, 500);
+        addFloat("opacity", "Opacity", 1, 0, 1);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        const int w = in[0] ? in[0]->width() : ctx.outWidth(), h = in[0] ? in[0]->height() : ctx.outHeight();
+        Image g(w, h);
+        Color c[4]; Vec2 p[4];
+        const char* ck[4] = {"c1", "c2", "c3", "c4"};
+        const char* pk[4] = {"p1", "p2", "p3", "p4"};
+        for (int i = 0; i < 4; ++i) { c[i] = getColor(ck[i], ctx.time); p[i] = getVec2(pk[i], ctx.time) * (float(w) / ctx.width); }
+        const float pw = 2.0f + getFloat("blend", ctx.time) / 50.0f;
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                float ws = 0; Color acc{0, 0, 0, 0};
+                for (int i = 0; i < 4; ++i) {
+                    float d = std::max(1.0f, Vec2(x + 0.5f - p[i].x, y + 0.5f - p[i].y).length());
+                    float wt = 1.0f / std::pow(d, pw);
+                    acc = acc + c[i] * wt; ws += wt;
+                }
+                acc = acc * (1.0f / ws);
+                g.setPixel(x, y, {acc.r * acc.a, acc.g * acc.a, acc.b * acc.a, acc.a});
+            }
+        ImagePtr out = in[0] ? copyOf(in[0]) : std::make_shared<Image>(w, h);
+        ops::composite(*out, g, Mat3::identity(), getFloat("opacity", ctx.time));
+        return out;
+    }
+};
+class GridFx final : public Node {
+public:
+    GridFx() : Node("fx.generate.grid", 1) {
+        addFloat("size", "Size", 100, 2, 2000);
+        addFloat("border", "Border", 2, 0.5f, 100);
+        addColor("color", "Color", {1, 1, 1, 1});
+        addVec2("anchor", "Anchor", {0, 0});
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        const int w = in[0] ? in[0]->width() : ctx.outWidth(), h = in[0] ? in[0]->height() : ctx.outHeight();
+        ImagePtr out = in[0] ? copyOf(in[0]) : std::make_shared<Image>(w, h);
+        float sz = px("size", ctx), bw = px("border", ctx);
+        Vec2 an = pxv("anchor", ctx);
+        Color c = getColor("color", ctx.time);
+        for (float x = std::fmod(an.x, sz); x < w; x += sz) ops::drawRect(*out, {x - bw / 2, 0}, {bw, float(h)}, c);
+        for (float y = std::fmod(an.y, sz); y < h; y += sz) ops::drawRect(*out, {0, y - bw / 2}, {float(w), bw}, c);
+        return out;
+    }
+};
+class RampFx final : public Node {
+public:
+    RampFx() : Node("fx.generate.ramp", 1) {
+        addVec2("start", "Start of Ramp", {960, 0}); addColor("startColor", "Start Color", {0, 0, 0, 1});
+        addVec2("end", "End of Ramp", {960, 1080}); addColor("endColor", "End Color", {1, 1, 1, 1});
+        addChoice("shape", "Ramp Shape", {"Linear Ramp", "Radial Ramp"}, 0);
+        addFloat("blend", "Blend With Original", 0, 0, 1);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        const int w = in[0] ? in[0]->width() : ctx.outWidth(), h = in[0] ? in[0]->height() : ctx.outHeight();
+        float sc = float(w) / ctx.width;
+        Vec2 a = getVec2("start", ctx.time) * sc, b = getVec2("end", ctx.time) * sc;
+        Color ca = getColor("startColor", ctx.time), cb = getColor("endColor", ctx.time);
+        bool radial = getFloat("shape", ctx.time) > 0.5f;
+        float bl = getFloat("blend", ctx.time);
+        auto out = std::make_shared<Image>(w, h);
+        Vec2 ab = b - a;
+        float len2 = std::max(1e-6f, ab.x * ab.x + ab.y * ab.y);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                Vec2 p{x + 0.5f, y + 0.5f};
+                float t = radial ? (p - a).length() / std::sqrt(len2) : ((p.x - a.x) * ab.x + (p.y - a.y) * ab.y) / len2;
+                Color c = lerp(ca, cb, clamp01(t));
+                Color g{c.r * c.a, c.g * c.a, c.b * c.a, c.a};
+                out->setPixel(x, y, in[0] ? lerp(g, in[0]->pixel(x, y), bl) : g);
+            }
+        return out;
+    }
+};
+// Animated fractal (value) noise, the basis of smoke/clouds/organic textures.
+class FractalNoiseFx final : public Node {
+public:
+    FractalNoiseFx() : Node("fx.noise.fractal_noise", 1) {
+        addFloat("contrast", "Contrast", 100, 0, 400);
+        addFloat("brightness", "Brightness", 0, -100, 100);
+        addFloat("scale", "Scale", 100, 10, 1000);
+        addFloat("complexity", "Complexity", 6, 1, 10);
+        addFloat("evolution", "Evolution", 0, -3600, 3600);
+        addFloat("opacity", "Opacity", 1, 0, 1);
+        addChoice("blend", "Blending Mode", {"normal", "add", "multiply", "screen", "overlay"}, 0);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        const int w = in[0] ? in[0]->width() : ctx.outWidth(), h = in[0] ? in[0]->height() : ctx.outHeight();
+        const float scale = getFloat("scale", ctx.time) * (float(w) / ctx.width);
+        const int oct = int(getFloat("complexity", ctx.time));
+        const float evo = getFloat("evolution", ctx.time) / 360.0f;
+        const float con = getFloat("contrast", ctx.time) / 100, bri = getFloat("brightness", ctx.time) / 100;
+        Image n(w, h);
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                float v = 0, amp = 0.5f, f = 1.0f / scale, norm = 0;
+                for (int o = 0; o < oct; ++o) {
+                    v += amp * valueNoise((x + 0.5f) * f, (y + 0.5f) * f, evo + o * 17.0f);
+                    norm += amp; amp *= 0.5f; f *= 2.0f;
+                }
+                v = clamp01((v / norm - 0.5f) * con + 0.5f + bri);
+                float l = srgbToLinear(v);
+                n.setPixel(x, y, {l, l, l, 1});
+            }
+        ImagePtr out = in[0] ? copyOf(in[0]) : std::make_shared<Image>(w, h);
+        static const BlendMode modes[5] = {BlendMode::Normal, BlendMode::Add, BlendMode::Multiply, BlendMode::Screen, BlendMode::Overlay};
+        int m = std::clamp(int(std::lround(getFloat("blend", ctx.time))), 0, 4);
+        ops::composite(*out, n, Mat3::identity(), getFloat("opacity", ctx.time), modes[m]);
+        return out;
+    }
+private:
+    static float lattice(int x, int y, int z) {
+        return (hash32(static_cast<uint32_t>(x) * 73856093u ^ static_cast<uint32_t>(y) * 19349663u ^ static_cast<uint32_t>(z) * 83492791u) & 0xFFFF) / 65535.0f;
+    }
+    static float valueNoise(float x, float y, float z) {
+        int xi = int(std::floor(x)), yi = int(std::floor(y)), zi = int(std::floor(z));
+        float xf = x - xi, yf = y - yi, zf = z - zi;
+        auto s = [](float t) { return t * t * (3 - 2 * t); };
+        float u = s(xf), v = s(yf), wv = s(zf);
+        auto layer = [&](int zz) {
+            float a = lattice(xi, yi, zz), b = lattice(xi + 1, yi, zz), c = lattice(xi, yi + 1, zz), d = lattice(xi + 1, yi + 1, zz);
+            return lerp(lerp(a, b, u), lerp(c, d, u), v);
+        };
+        return lerp(layer(zi), layer(zi + 1), wv);
+    }
+};
+class LensFlareFx final : public Node {
+public:
+    LensFlareFx() : Node("fx.generate.lens_flare", 1) {
+        addVec2("center", "Flare Center", {1500, 250});
+        addFloat("brightness", "Flare Brightness", 100, 0, 300);
+        addFloat("blend", "Blend With Original", 0, 0, 1);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        const int w = in[0] ? in[0]->width() : ctx.outWidth(), h = in[0] ? in[0]->height() : ctx.outHeight();
+        float sc = float(w) / ctx.width;
+        Vec2 c = getVec2("center", ctx.time) * sc, mid{w * 0.5f, h * 0.5f};
+        float br = getFloat("brightness", ctx.time) / 100;
+        Image fl(w, h);
+        struct Ghost { float t, r; Color col; };
+        const Ghost ghosts[] = {{0, 0.10f, {1, 0.95f, 0.85f, 1}}, {0.5f, 0.03f, {0.4f, 0.6f, 1, 0.5f}},
+                                {1.2f, 0.05f, {0.3f, 1, 0.5f, 0.4f}}, {1.6f, 0.02f, {1, 0.5f, 0.2f, 0.5f}}, {2.0f, 0.08f, {0.6f, 0.4f, 1, 0.25f}}};
+        for (const auto& g : ghosts) {
+            Vec2 pos = c + (mid - c) * g.t;
+            float r = g.r * w;
+            for (int y = std::max(0, int(pos.y - r * 2)); y < std::min(h, int(pos.y + r * 2)); ++y)
+                for (int x = std::max(0, int(pos.x - r * 2)); x < std::min(w, int(pos.x + r * 2)); ++x) {
+                    float d = Vec2(x + 0.5f - pos.x, y + 0.5f - pos.y).length() / r;
+                    float k = std::exp(-d * d * 2.5f) * g.col.a * br;
+                    float* p = fl.row(y) + x * 4;
+                    p[0] += g.col.r * k; p[1] += g.col.g * k; p[2] += g.col.b * k; p[3] = std::min(1.0f, p[3] + k);
+                }
+        }
+        ImagePtr out = in[0] ? copyOf(in[0]) : std::make_shared<Image>(w, h);
+        float bl = getFloat("blend", ctx.time);
+        ops::composite(*out, fl, Mat3::identity(), 1.0f - bl, BlendMode::Add);
+        return out;
+    }
+};
+class StrobeFx final : public Node {
+public:
+    StrobeFx() : Node("fx.stylize.strobe_light", 1) {
+        addColor("color", "Strobe Color", {1, 1, 1, 1});
+        addFloat("duration", "Strobe Duration (secs)", 0.05f, 0.01f, 10);
+        addFloat("period", "Strobe Period (secs)", 0.5f, 0.02f, 10);
+        addFloat("blend", "Blend With Original", 0, 0, 1);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        double t = ctx.time.toDouble(), per = getFloat("period", ctx.time);
+        if (std::fmod(t, per) >= getFloat("duration", ctx.time)) return copyOf(in[0]);
+        Image flash = ops::solid(in[0]->width(), in[0]->height(), getColor("color", ctx.time));
+        return std::make_shared<Image>(ops::mix(flash, *in[0], getFloat("blend", ctx.time)));
+    }
+};
+
+template <typename T> NodeRegistry::Factory make() { return [] { return std::make_shared<T>(); }; }
+
+} // namespace
+
+void registerVideoEffects(NodeRegistry& r) {
+    // Color Correction / Adjust / Image Control / Channel
+    r.add("fx.color.lumetri_basic", "Lumetri Basic Correction", "Color Correction", make<LumetriFx>(), "Lumetri Color");
+    r.add("fx.color.rgb_curves", "RGB Curves", "Color Correction", make<CurvesFx>(), "RGB Curves");
+    r.add("fx.color.lut", "Apply LUT (.cube)", "Color Correction", make<LutFx>(), "Lumetri Color (Input LUT)");
+    r.add("fx.color.brightness_contrast", "Brightness & Contrast", "Color Correction", make<BrightContrastFx>(), "Brightness & Contrast");
+    r.add("fx.color.color_balance", "Color Balance", "Color Correction", make<ColorBalanceFx>(), "Color Balance");
+    r.add("fx.color.hue_saturation", "Hue / Saturation", "Color Correction", make<HueSatFx>(), "Color Balance (HLS)");
+    r.add("fx.color.tint", "Tint", "Color Correction", make<TintFx>(), "Tint");
+    r.add("fx.color.vibrance", "Vibrance", "Color Correction", make<VibranceFx>());
+    r.add("fx.adjust.levels", "Levels", "Adjust", make<LevelsFx>(), "Levels");
+    r.add("fx.image.black_white", "Black & White", "Image Control", make<BlackWhiteFx>(), "Black & White");
+    r.add("fx.channel.invert", "Invert", "Channel", make<InvertFx>(), "Invert");
+    r.add("fx.channel.channel_mixer", "Channel Mixer", "Adjust", make<ChannelMixerFx>(), "Channel Mixer");
+    // Blur & Sharpen
+    r.add("fx.blur.directional", "Directional Blur", "Blur & Sharpen", make<DirectionalBlurFx>(), "Directional Blur");
+    r.add("fx.blur.radial_zoom", "Zoom Blur", "Blur & Sharpen", make<ZoomBlurFx>());
+    r.add("fx.blur.sharpen", "Sharpen", "Blur & Sharpen", make<SharpenFx>(), "Sharpen");
+    r.add("fx.blur.unsharp_mask", "Unsharp Mask", "Blur & Sharpen", make<UnsharpMaskFx>(), "Unsharp Mask");
+    // Distort / Perspective / Transform
+    r.add("fx.distort.mirror", "Mirror", "Distort", make<MirrorFx>(), "Mirror");
+    r.add("fx.distort.offset", "Offset", "Distort", make<OffsetFx>(), "Offset");
+    r.add("fx.distort.lens_distortion", "Lens Distortion", "Distort", make<LensDistortionFx>(), "Lens Distortion");
+    r.add("fx.distort.twirl", "Twirl", "Distort", make<TwirlFx>(), "Twirl");
+    r.add("fx.distort.wave_warp", "Wave Warp", "Distort", make<WaveWarpFx>(), "Wave Warp");
+    r.add("fx.distort.spherize", "Spherize", "Distort", make<SpherizeFx>(), "Spherize");
+    r.add("fx.perspective.corner_pin", "Corner Pin", "Perspective", make<CornerPinFx>(), "Corner Pin");
+    r.add("fx.transform.crop", "Crop", "Transform", make<CropFx>(), "Crop");
+    r.add("fx.transform.flip", "Flip", "Transform", make<FlipFx>(), "Horizontal Flip");
+    // Keying
+    r.add("fx.keying.chroma_key", "Chroma Key", "Keying", make<ChromaKeyFx>(), "Ultra Key");
+    r.add("fx.keying.luma_key", "Luma Key", "Keying", make<LumaKeyFx>(), "Luma Key");
+    // Noise & Grain / Stylize
+    r.add("fx.noise.noise", "Noise", "Noise & Grain", make<NoiseFx>(), "Noise");
+    r.add("fx.noise.fractal_noise", "Fractal Noise", "Noise & Grain", make<FractalNoiseFx>(), "Fractal Noise");
+    r.add("fx.stylize.posterize", "Posterize", "Stylize", make<PosterizeFx>(), "Posterize");
+    r.add("fx.stylize.threshold", "Threshold", "Stylize", make<ThresholdFx>(), "Threshold");
+    r.add("fx.stylize.solarize", "Solarize", "Stylize", make<SolarizeFx>(), "Solarize");
+    r.add("fx.stylize.mosaic", "Mosaic", "Stylize", make<MosaicFx>(), "Mosaic");
+    r.add("fx.stylize.emboss", "Emboss", "Stylize", make<EmbossFx>(), "Emboss");
+    r.add("fx.stylize.find_edges", "Find Edges", "Stylize", make<FindEdgesFx>(), "Find Edges");
+    r.add("fx.stylize.replicate", "Replicate", "Stylize", make<ReplicateFx>(), "Replicate");
+    r.add("fx.stylize.strobe_light", "Strobe Light", "Stylize", make<StrobeFx>(), "Strobe Light");
+    // Generate
+    r.add("fx.generate.four_color_gradient", "4-Color Gradient", "Generate", make<FourColorGradientFx>(), "4-Color Gradient");
+    r.add("fx.generate.grid", "Grid", "Generate", make<GridFx>(), "Grid");
+    r.add("fx.generate.ramp", "Ramp", "Generate", make<RampFx>(), "Ramp");
+    r.add("fx.generate.lens_flare", "Lens Flare", "Generate", make<LensFlareFx>(), "Lens Flare");
+}
+
+} // namespace qd

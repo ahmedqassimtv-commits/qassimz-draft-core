@@ -1,0 +1,265 @@
+// Playback engine tests: clock, seek, audio sync, ranges, reverse, live edits, proxies.
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+#include <thread>
+
+#include "qd/image/ImageOps.h"
+#include "qd/playback/Playback.h"
+
+using namespace qd;
+namespace fs = std::filesystem;
+using namespace std::chrono_literals;
+
+void qdTestRegister(const char* name, std::function<void()> fn);
+void qdTestCheck(bool ok, const char* expr, const char* file, int line);
+#define PTEST(name) static void name(); static int reg_##name = (qdTestRegister(#name, name), 0); static void name()
+#define PCHECK(c) qdTestCheck((c), #c, __FILE__, __LINE__)
+
+namespace {
+
+// 3 s, 320x180, 25 fps, a moving bar + 440 Hz tone, so every frame and every sample is distinct.
+std::string testMedia() {
+    static std::string path;
+    if (!path.empty()) return path;
+    auto dir = fs::temp_directory_path() / "qd_playback";
+    fs::create_directories(dir);
+    path = (dir / "bars.mp4").string();
+    EncodeSettings es;
+    es.width = 320;
+    es.height = 180;
+    es.frameRate = FrameRate{Rational(25)};
+    es.audioFormat = AudioFormat{48000, 2};
+    es.crf = 18;
+    auto w = createMediaWriter(path, es);
+    if (!w) return path = "";
+    for (int i = 0; i < 75; ++i) {
+        Image img = ops::solid(320, 180, Color(0.05f, 0.05f, 0.08f, 1));
+        ops::drawRect(img, {float(i * 4), 40}, {20, 100}, Color(1, 0.6f, 0.1f, 1));
+        w.value()->writeVideo(img);
+        AudioBuffer a(1920, 2);
+        for (size_t s = 0; s < 1920; ++s) {
+            const float v = 0.4f * std::sin(2 * 3.14159265f * 440 * float(i * 1920 + s) / 48000);
+            a.data()[s * 2] = a.data()[s * 2 + 1] = v;
+        }
+        w.value()->writeAudio(a);
+    }
+    w.value()->finish();
+    return path;
+}
+
+struct Fixture {
+    ProjectPtr project = std::make_shared<Project>();
+    std::unique_ptr<Editor> editor = std::make_unique<Editor>(project);
+    SequencePtr seq;
+    ClipPtr clip;
+    bool ok = false;
+    Fixture() {
+        const std::string m = testMedia();
+        if (m.empty()) return;
+        seq = project->addSequence("P", 320, 180, FrameRate{Rational(25)});
+        auto v = editor->addTrack(*seq, TrackType::Video);
+        auto c = editor->addMediaClip(*seq, v.value()->id, m, Rational(0));
+        if (!c) return;
+        clip = c.value();
+        ok = true;
+    }
+};
+
+PlaybackEngine::Options opts() {
+    PlaybackEngine::Options o;
+    o.quality = 1.0f;
+    o.backend = RenderBackend::Cpu;
+    return o;
+}
+
+template <typename F>
+bool waitUntil(F&& f, int ms) {
+    for (int i = 0; i < ms / 5; ++i) {
+        if (f()) return true;
+        std::this_thread::sleep_for(5ms);
+    }
+    return f();
+}
+
+} // namespace
+
+PTEST(playback_clock_seek_and_exact_frames) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    PCHECK(fx.ok);
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    PCHECK(pe.state() == PlayState::Paused);
+    // Seek: the exact frame is rendered and matches a direct render bit for bit.
+    pe.seek(Rational(1));
+    PCHECK(pe.waitForFrame(25, 5000));
+    int64_t shown = -1;
+    auto img = pe.frame(&shown);
+    PCHECK(img && shown == 25);
+    Renderer direct(*fx.project);
+    auto ref = direct.renderFrame(*fx.seq, Rational(1), {1.0f, RenderBackend::Cpu});
+    PCHECK(ref.ok() && img && ops::meanAbsDiff(*img, *ref.value()) < 1e-6f);
+    // Wall clock while no audio device pulls.
+    pe.seek(Rational(0));
+    pe.play();
+    std::this_thread::sleep_for(600ms);
+    const double pos = pe.position().toDouble();
+    PCHECK(pos > 0.45 && pos < 0.8);
+    PCHECK(pe.frame() != nullptr);
+    pe.pause();
+    const double held = pe.position().toDouble();
+    std::this_thread::sleep_for(150ms);
+    PCHECK(std::abs(pe.position().toDouble() - held) < 1e-9);
+    // Frame stepping.
+    pe.seek(Rational(10, 25));
+    pe.step(3);
+    PCHECK(pe.positionFrame() == 13);
+    pe.step(-5);
+    PCHECK(pe.positionFrame() == 8);
+    auto st = pe.stats();
+    PCHECK(st.framesRendered > 5 && st.avgRenderMs > 0);
+    std::printf("  playback: %.1f ms/frame at 320x180 (CPU)\n", st.avgRenderMs);
+}
+
+PTEST(playback_audio_is_sample_exact_and_drives_the_clock) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    pe.seek(Rational(1, 2));
+    pe.play();
+    PCHECK(waitUntil([&] { return pe.stats().bufferedAudioSec >= 0.3; }, 5000));
+    // Simulated audio device: 10 ms callbacks, roughly real time.
+    std::vector<float> got;
+    float buf[480 * 2];
+    for (int i = 0; i < 40; ++i) {
+        pe.pullAudio(buf, 480);
+        got.insert(got.end(), buf, buf + 960);
+        std::this_thread::sleep_for(8ms);
+    }
+    auto st = pe.stats();
+    PCHECK(st.audioClock);
+    PCHECK(st.audioUnderruns == 0);
+    // Clock = start + samples played.
+    PCHECK(std::abs(pe.position().toDouble() - (0.5 + 40 * 480 / 48000.0)) < 1e-3);
+    // The device received exactly the mix of the timeline from 0.5 s.
+    Renderer direct(*fx.project);
+    auto ref = direct.renderAudio(*fx.seq, Rational(1, 2), 40 * 480);
+    PCHECK(ref.ok() && ref.value().samples().size() == got.size());
+    double maxDiff = 0;
+    for (size_t i = 0; ref && i < got.size(); ++i) maxDiff = std::max(maxDiff, double(std::abs(got[i] - ref.value().samples()[i])));
+    PCHECK(maxDiff < 1e-5);
+    PCHECK(ref.ok() && ref.value().peak() > 0.3f);
+    // Fast-forward: audio is muted (like an NLE at 2x without scrubbing audio), clock runs at 2x.
+    pe.play(2.0);
+    pe.pullAudio(buf, 480);
+    float peak = 0;
+    for (float v : buf) peak = std::max(peak, std::abs(v));
+    PCHECK(peak == 0.0f);
+}
+
+PTEST(playback_ranges_loop_and_reverse) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    // Out point: stops on the last frame before it.
+    pe.setRange(Rational(2, 5), Rational(4, 5));
+    pe.seek(Rational(2, 5));
+    pe.play();
+    PCHECK(waitUntil([&] { return pe.state() == PlayState::Paused; }, 2000));
+    PCHECK(pe.positionFrame() == 19);
+    // Play again from the end restarts at the in point.
+    pe.play();
+    PCHECK(pe.position().toDouble() < 0.45);
+    pe.pause();
+    // Loop.
+    pe.setLoop(true);
+    pe.setRange(Rational(0), Rational(2, 5));
+    pe.seek(Rational(0));
+    pe.play();
+    std::this_thread::sleep_for(900ms);
+    PCHECK(pe.state() == PlayState::Playing && pe.position().toDouble() < 0.41);
+    pe.pause();
+    pe.setLoop(false);
+    pe.setRange(std::nullopt, std::nullopt);
+    // Reverse.
+    pe.seek(Rational(3, 2));
+    pe.play(-1.0);
+    std::this_thread::sleep_for(400ms);
+    const double p = pe.position().toDouble();
+    PCHECK(p > 0.95 && p < 1.25);
+    pe.pause();
+}
+
+PTEST(playback_shows_edits_and_survives_concurrent_editing) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    pe.seek(Rational(10, 25));
+    PCHECK(pe.waitForFrame(10, 5000));
+    auto before = pe.frame();
+    // Edit while paused: the program monitor updates by itself.
+    PCHECK(fx.editor->modifyClip(*fx.seq, fx.clip->id, "Opacity", [](Clip& c) { c.motion.opacity.set(0.25f); }).ok());
+    PCHECK(waitUntil([&] { auto f = pe.frame(); return f && before && ops::meanAbsDiff(*f, *before) > 0.01f; }, 3000));
+
+    // Stress: edits, undo/redo on one thread, playback + display + audio device on others.
+    pe.play();
+    std::atomic<bool> stop{false};
+    std::thread editor([&] {
+        for (int i = 0; i < 60 && !stop; ++i) {
+            fx.editor->modifyClip(*fx.seq, fx.clip->id, "Move", [i](Clip& c) { c.motion.position.set({float(i % 7), 0}); });
+            if (i % 5 == 0) fx.editor->addEffect(*fx.seq, fx.clip->id, "filter.blur");
+            if (i % 3 == 0) fx.editor->history().undo();
+            if (i % 4 == 0) fx.editor->history().redo();
+            std::this_thread::sleep_for(3ms);
+        }
+    });
+    std::thread device([&] {
+        float buf[256 * 2];
+        while (!stop) { pe.pullAudio(buf, 256); std::this_thread::sleep_for(5ms); }
+    });
+    for (int i = 0; i < 80; ++i) {
+        pe.frame();
+        pe.stats();
+        if (i == 40) pe.seek(Rational(1));
+        std::this_thread::sleep_for(4ms);
+    }
+    stop = true;
+    editor.join();
+    device.join();
+    pe.pause();
+    PCHECK(pe.frame() != nullptr);
+}
+
+PTEST(proxies_switch_and_persist) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    if (!fx.ok) return;
+    const auto dir = (fs::temp_directory_path() / "qd_playback" / "proxies").string();
+    double lastProgress = 0;
+    auto p = createProxy(testMedia(), dir, 90, [&](double v) { lastProgress = v; });
+    PCHECK(p.ok());
+    if (!p) { std::printf("  %s\n", p.error().message.c_str()); return; }
+    PCHECK(lastProgress == 1.0);
+    auto probe = openMediaReader(p.value());
+    PCHECK(probe.ok() && probe.value()->info().height == 90 && probe.value()->info().width == 160);
+    PCHECK(probe.ok() && std::abs(probe.value()->info().duration.toDouble() - 3.0) < 0.1 && probe.value()->info().hasAudio);
+    fx.project->media.setProxy(testMedia(), p.value());
+    fx.project->media.setUseProxies(true);
+    PCHECK(fx.project->media.reader(testMedia()).value()->info().height == 90);
+    PCHECK(fx.project->media.originalReader(testMedia()).value()->info().height == 180);
+    // Same picture position, same frame size in the sequence.
+    Renderer r(*fx.project);
+    auto f = r.renderFrame(*fx.seq, Rational(1), {1.0f, RenderBackend::Cpu});
+    PCHECK(f.ok() && f.value()->width() == 320);
+    // Saved with the project.
+    auto j = fx.project->toJson();
+    auto back = Project::fromJson(j);
+    PCHECK(back.ok() && back.value()->media.useProxies() && back.value()->media.proxyFor(testMedia()) == p.value());
+}

@@ -1,0 +1,10 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 256) in;
+#include "common.glsl"
+layout(push_constant) uniform P { int n, pad0, pad1, pad2; float t; } pc;
+void main() {
+    int i = int(gl_GlobalInvocationID.x);
+    if (i >= pc.n) return;
+    d0[i] = d1[i] + (d2[i] - d1[i]) * pc.t;
+}

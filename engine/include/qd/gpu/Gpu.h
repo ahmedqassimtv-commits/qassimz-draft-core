@@ -1,0 +1,92 @@
+#pragma once
+// Draft Core engine (Qassimz Draft) - GPU compute abstraction.
+//
+// One code path for every GPU vendor:
+//   NVIDIA / AMD / Intel / Qualcomm  -> Vulkan 1.1+ (Windows, Linux, Android)
+//   Apple Silicon / Intel Macs       -> Vulkan via MoltenVK (translates to Metal)
+// The CPU implementation in ImageOps stays the reference: every GPU kernel is
+// tested against it pixel by pixel (see tests/test_gpu.cpp).
+//
+// Images live on the GPU as float RGBA, linear, premultiplied - the exact same
+// memory layout as qd::Image - so a node can move between CPU and GPU freely.
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "qd/image/ImageOps.h"
+
+namespace qd::gpu {
+
+struct AdapterInfo {
+    int index = 0;
+    std::string name;      // "NVIDIA GeForce RTX 4080", "Apple M3 Max", "AMD Radeon RX 7900"...
+    std::string vendor;    // NVIDIA, AMD, Intel, Apple, Qualcomm, Software
+    std::string api;       // "Vulkan 1.3"
+    std::string driver;
+    bool discrete = false;
+    bool software = false; // CPU emulation (llvmpipe/lavapipe/SwiftShader)
+    uint64_t memoryBytes = 0;
+};
+
+class Texture {
+public:
+    virtual ~Texture() = default;
+    int width() const { return m_w; }
+    int height() const { return m_h; }
+
+protected:
+    int m_w = 0, m_h = 0;
+};
+using TexturePtr = std::shared_ptr<Texture>;
+
+// Generic kernel launch: up to 4 textures (binding 0..3) + up to 128 bytes of push constants
+// + an optional float table (binding 4: LUTs, curve tables, blur weights).
+struct Dispatch {
+    std::string kernel;
+    std::vector<Texture*> textures;
+    const void* params = nullptr;
+    size_t paramsSize = 0;
+    std::span<const float> table{};
+    int groupsX = 1, groupsY = 1;
+};
+
+class Device {
+public:
+    virtual ~Device() = default;
+    virtual const AdapterInfo& info() const = 0;
+
+    virtual TexturePtr create(int w, int h) = 0;
+    virtual TexturePtr upload(const Image& img) = 0;
+    virtual Image download(Texture& tex) = 0; // waits for queued work
+    virtual void dispatch(const Dispatch& d) = 0;
+    virtual void finish() = 0;                // submit queued work and wait
+
+    // ---- built-in operations (mirror ImageOps 1:1)
+    void fill(Texture& dst, Color premultiplied);
+    void composite(Texture& dst, Texture& src, const Mat3& transform, float opacity, BlendMode mode);
+    TexturePtr gaussianBlur(Texture& src, float radius);
+    void colorAdjust(Texture& img, const ColorAdjust& adj);
+    TexturePtr mix(Texture& a, Texture& b, float t);
+    // Per-pixel effect kernel ("pixel_ops" uber shader). op = PixelOp code, p = up to 16 floats.
+    void pixelOp(Texture& img, int op, std::span<const float> p, std::span<const float> table = {});
+    TexturePtr copy(Texture& src);
+};
+using DevicePtr = std::shared_ptr<Device>;
+
+// Codes understood by the pixel_ops kernel (shared with shaders/pixel_ops.comp).
+enum PixelOp : int {
+    OpInvert = 1, OpThreshold = 2, OpPosterize = 3, OpHueSatLight = 4, OpTint = 5,
+    OpBlackWhite = 6, OpBrightContrast = 7, OpLevels = 8, OpCurvesLut = 9, OpChromaKey = 10,
+    OpLumaKey = 11, OpOpacity = 12, OpVignette = 13, OpExtractHighlights = 14, OpSolarize = 15,
+    OpChannelMixer = 16, OpLumetriBasic = 17, OpColorBalance = 18, OpVibrance = 19, OpLut3D = 20,
+};
+
+std::vector<AdapterInfo> enumerateAdapters();
+// index < 0: pick best (discrete > integrated > software). Returns null if no GPU/driver.
+DevicePtr createDevice(int index = -1);
+// Shared engine-wide device (lazily created; null when unavailable).
+DevicePtr defaultDevice();
+void setDefaultDevice(DevicePtr d);
+
+} // namespace qd::gpu

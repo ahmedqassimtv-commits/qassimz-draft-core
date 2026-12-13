@@ -1,0 +1,218 @@
+// Draft Core engine (Qassimz Draft) - FFmpeg encoding backend (export).
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/opt.h>
+#include <libswresample/swresample.h>
+#include <libswscale/swscale.h>
+}
+
+#include <vector>
+
+#include "FFmpegCommon.h"
+#include "qd/core/Log.h"
+#include "qd/media/Media.h"
+
+namespace qd {
+
+namespace {
+
+class FFmpegWriter final : public MediaWriter {
+public:
+    ~FFmpegWriter() override {
+        if (!m_finished && m_fmt) (void)finish();
+        if (m_sws) sws_freeContext(m_sws);
+        if (m_swr) swr_free(&m_swr);
+        av_frame_free(&m_vframe);
+        av_frame_free(&m_aframe);
+        av_packet_free(&m_pkt);
+        avcodec_free_context(&m_venc);
+        avcodec_free_context(&m_aenc);
+        if (m_fmt) {
+            if (!(m_fmt->oformat->flags & AVFMT_NOFILE)) avio_closep(&m_fmt->pb);
+            avformat_free_context(m_fmt);
+        }
+    }
+
+    Result<void> open(const std::string& path, const EncodeSettings& s) {
+        m_settings = s;
+        av_log_set_level(AV_LOG_ERROR);
+        if (int e = avformat_alloc_output_context2(&m_fmt, nullptr, nullptr, path.c_str()); e < 0 || !m_fmt)
+            return makeError("output format: " + ffErr(e));
+        m_pkt = av_packet_alloc();
+
+        // ---- video
+        const AVCodec* vc = avcodec_find_encoder_by_name(s.videoCodec.c_str());
+        if (!vc) {
+            QD_WARN("encoder '{}' not available, falling back to mpeg4", s.videoCodec);
+            vc = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
+        }
+        if (!vc) return makeError("no video encoder available");
+        m_vst = avformat_new_stream(m_fmt, nullptr);
+        m_venc = avcodec_alloc_context3(vc);
+        m_venc->width = s.width;
+        m_venc->height = s.height;
+        AVRational fps{static_cast<int>(s.frameRate.fps.num), static_cast<int>(s.frameRate.fps.den)};
+        m_venc->time_base = av_inv_q(fps);
+        m_venc->framerate = fps;
+        m_venc->pix_fmt = AV_PIX_FMT_YUV420P;
+        m_venc->gop_size = s.gop > 0 ? s.gop : 2 * static_cast<int>(s.frameRate.fps.toDouble() + 0.5);
+        m_venc->color_primaries = AVCOL_PRI_BT709;
+        m_venc->color_trc = AVCOL_TRC_BT709;
+        m_venc->colorspace = AVCOL_SPC_BT709;
+        m_venc->color_range = AVCOL_RANGE_MPEG;
+        if (std::string(vc->name) == "libx264") {
+            av_opt_set(m_venc->priv_data, "preset", s.preset.c_str(), 0);
+            av_opt_set_int(m_venc->priv_data, "crf", s.crf, 0);
+        } else {
+            m_venc->bit_rate = s.videoBitrate;
+        }
+        if (m_fmt->oformat->flags & AVFMT_GLOBALHEADER) m_venc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        if (int e = avcodec_open2(m_venc, vc, nullptr); e < 0) return makeError("open video encoder: " + ffErr(e));
+        avcodec_parameters_from_context(m_vst->codecpar, m_venc);
+        m_vst->time_base = m_venc->time_base;
+        m_vframe = av_frame_alloc();
+        m_vframe->format = m_venc->pix_fmt;
+        m_vframe->width = s.width;
+        m_vframe->height = s.height;
+        av_frame_get_buffer(m_vframe, 0);
+        m_sws = sws_getContext(s.width, s.height, AV_PIX_FMT_RGBA, s.width, s.height, AV_PIX_FMT_YUV420P,
+                               SWS_BICUBIC, nullptr, nullptr, nullptr);
+        // RGB -> YUV with BT.709 limited range (HD video standard).
+        const int* coeffs = sws_getCoefficients(SWS_CS_ITU709);
+        sws_setColorspaceDetails(m_sws, coeffs, 1, coeffs, 0, 0, 1 << 16, 1 << 16);
+
+        // ---- audio
+        if (s.withAudio) {
+            const AVCodec* ac = avcodec_find_encoder(AV_CODEC_ID_AAC);
+            if (!ac) return makeError("no AAC encoder");
+            m_ast = avformat_new_stream(m_fmt, nullptr);
+            m_aenc = avcodec_alloc_context3(ac);
+            m_aenc->sample_rate = s.audioFormat.sampleRate;
+            av_channel_layout_default(&m_aenc->ch_layout, s.audioFormat.channels);
+            m_aenc->sample_fmt = AV_SAMPLE_FMT_FLTP;
+            m_aenc->bit_rate = s.audioBitrate;
+            m_aenc->time_base = AVRational{1, s.audioFormat.sampleRate};
+            if (m_fmt->oformat->flags & AVFMT_GLOBALHEADER) m_aenc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+            if (int e = avcodec_open2(m_aenc, ac, nullptr); e < 0) return makeError("open audio encoder: " + ffErr(e));
+            avcodec_parameters_from_context(m_ast->codecpar, m_aenc);
+            m_ast->time_base = m_aenc->time_base;
+            m_aframe = av_frame_alloc();
+            m_aframe->format = m_aenc->sample_fmt;
+            av_channel_layout_copy(&m_aframe->ch_layout, &m_aenc->ch_layout);
+            m_aframe->sample_rate = m_aenc->sample_rate;
+            m_aframe->nb_samples = m_aenc->frame_size > 0 ? m_aenc->frame_size : 1024;
+            av_frame_get_buffer(m_aframe, 0);
+            AVChannelLayout inLayout;
+            av_channel_layout_default(&inLayout, s.audioFormat.channels);
+            swr_alloc_set_opts2(&m_swr, &m_aenc->ch_layout, AV_SAMPLE_FMT_FLTP, m_aenc->sample_rate, &inLayout,
+                                AV_SAMPLE_FMT_FLT, s.audioFormat.sampleRate, 0, nullptr);
+            av_channel_layout_uninit(&inLayout);
+            if (swr_init(m_swr) < 0) return makeError("audio resampler init failed");
+        }
+
+        if (!(m_fmt->oformat->flags & AVFMT_NOFILE)) {
+            if (int e = avio_open(&m_fmt->pb, path.c_str(), AVIO_FLAG_WRITE); e < 0)
+                return makeError("cannot write '" + path + "': " + ffErr(e));
+        }
+        if (int e = avformat_write_header(m_fmt, nullptr); e < 0) return makeError("write header: " + ffErr(e));
+        QD_INFO("exporting {} [{} {}x{}{}]", path, vc->name, s.width, s.height, s.withAudio ? " + aac" : "");
+        return {};
+    }
+
+    Result<void> writeVideo(const Image& frame) override {
+        if (frame.width() != m_settings.width || frame.height() != m_settings.height)
+            return makeError("frame size does not match export settings");
+        // Flatten onto black (video has no alpha) then convert to 8-bit sRGB.
+        std::vector<uint8_t> rgba(frame.pixelCount() * 4);
+        frame.toRGBA8(rgba.data(), frame.width() * 4);
+        for (size_t i = 0; i < frame.pixelCount(); ++i) {
+            // toRGBA8 un-premultiplies; re-apply alpha over black.
+            float a = rgba[i * 4 + 3] / 255.0f;
+            if (a < 1.0f) for (int c = 0; c < 3; ++c) rgba[i * 4 + c] = static_cast<uint8_t>(rgba[i * 4 + c] * a);
+        }
+        av_frame_make_writable(m_vframe);
+        const uint8_t* src[4] = {rgba.data(), nullptr, nullptr, nullptr};
+        int srcStride[4] = {frame.width() * 4, 0, 0, 0};
+        sws_scale(m_sws, src, srcStride, 0, frame.height(), m_vframe->data, m_vframe->linesize);
+        m_vframe->pts = m_videoPts++;
+        return encode(m_venc, m_vst, m_vframe);
+    }
+
+    Result<void> writeAudio(const AudioBuffer& samples) override {
+        if (!m_aenc) return {};
+        m_audioFifo.insert(m_audioFifo.end(), samples.samples().begin(), samples.samples().end());
+        return flushAudio(false);
+    }
+
+    Result<void> finish() override {
+        if (m_finished) return {};
+        m_finished = true;
+        if (m_aenc) {
+            if (auto r = flushAudio(true); !r) return r;
+            if (auto r = encode(m_aenc, m_ast, nullptr); !r) return r;
+        }
+        if (auto r = encode(m_venc, m_vst, nullptr); !r) return r;
+        av_write_trailer(m_fmt);
+        QD_INFO("export finished: {} video frames, {} audio samples", m_videoPts, m_audioPts);
+        return {};
+    }
+
+private:
+    Result<void> flushAudio(bool final) {
+        const int ch = m_settings.audioFormat.channels;
+        const int n = m_aframe->nb_samples;
+        while (m_audioFifo.size() >= static_cast<size_t>(n * ch) || (final && !m_audioFifo.empty())) {
+            int count = std::min<int>(n, static_cast<int>(m_audioFifo.size() / ch));
+            av_frame_make_writable(m_aframe);
+            const uint8_t* in = reinterpret_cast<const uint8_t*>(m_audioFifo.data());
+            int got = swr_convert(m_swr, m_aframe->data, n, &in, count);
+            m_audioFifo.erase(m_audioFifo.begin(), m_audioFifo.begin() + static_cast<ptrdiff_t>(count) * ch);
+            if (got <= 0) continue;
+            m_aframe->nb_samples = got;
+            m_aframe->pts = m_audioPts;
+            m_audioPts += got;
+            auto r = encode(m_aenc, m_ast, m_aframe);
+            m_aframe->nb_samples = n;
+            if (!r) return r;
+        }
+        return {};
+    }
+
+    Result<void> encode(AVCodecContext* enc, AVStream* st, AVFrame* frame) {
+        if (int e = avcodec_send_frame(enc, frame); e < 0 && e != AVERROR_EOF) return makeError("encode: " + ffErr(e));
+        for (;;) {
+            int r = avcodec_receive_packet(enc, m_pkt);
+            if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return {};
+            if (r < 0) return makeError("encode: " + ffErr(r));
+            av_packet_rescale_ts(m_pkt, enc->time_base, st->time_base);
+            m_pkt->stream_index = st->index;
+            if (int e = av_interleaved_write_frame(m_fmt, m_pkt); e < 0) return makeError("mux: " + ffErr(e));
+        }
+    }
+
+    EncodeSettings m_settings;
+    AVFormatContext* m_fmt = nullptr;
+    AVCodecContext *m_venc = nullptr, *m_aenc = nullptr;
+    AVStream *m_vst = nullptr, *m_ast = nullptr;
+    AVFrame *m_vframe = nullptr, *m_aframe = nullptr;
+    AVPacket* m_pkt = nullptr;
+    SwsContext* m_sws = nullptr;
+    SwrContext* m_swr = nullptr;
+    std::vector<float> m_audioFifo;
+    int64_t m_videoPts = 0, m_audioPts = 0;
+    bool m_finished = false;
+};
+
+} // namespace
+
+std::unique_ptr<MediaWriter> createFFmpegWriter(const std::string& path, const EncodeSettings& s, Error& err) {
+    auto w = std::make_unique<FFmpegWriter>();
+    if (auto r = w->open(path, s); !r) {
+        err = r.error();
+        return nullptr;
+    }
+    return w;
+}
+
+} // namespace qd

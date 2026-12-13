@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P { int w, h, half_, pad; } pc;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= pc.w || p.y >= pc.h) return;
+    vec4 acc = vec4(0.0);
+    for (int i = -pc.half_; i <= pc.half_; ++i) {
+        int sx = clamp(p.x + i, 0, pc.w - 1);
+        acc += load1(p.y * pc.w + sx) * tbl[i + pc.half_];
+    }
+    store0(p.y * pc.w + p.x, acc);
+}

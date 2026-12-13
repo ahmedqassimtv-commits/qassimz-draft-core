@@ -1,0 +1,68 @@
+#pragma once
+// Draft Core engine (Qassimz Draft) - text engine.
+// Proper Arabic (and any script): FriBidi for the Unicode bidirectional algorithm (RTL/LTR mixing,
+// numbers inside Arabic), HarfBuzz for shaping (letter joining, ligatures like لا, marks/tashkeel,
+// kerning), FreeType for outlines with sub-pixel positioning, fontconfig to find fonts by family.
+#include <string>
+#include <vector>
+
+#include "qd/core/Math.h"
+#include "qd/core/Result.h"
+#include "qd/image/Image.h"
+
+namespace qd::text {
+
+enum class Align { Start, Center, End, Left, Right };  // Start/End follow the paragraph direction
+enum class Direction { Auto, LTR, RTL };
+
+struct TextStyle {
+    std::string text;                  // UTF-8; '\n' starts a new paragraph
+    std::string family = "Noto Sans Arabic";
+    int weight = 400;                  // 100..900 (700 = bold)
+    bool italic = false;
+    float size = 72;                   // pixels (em size)
+    float lineSpacing = 1.25f;         // multiple of the font's line height
+    float tracking = 0;                // extra pixels between clusters (not applied inside Arabic words)
+    float maxWidth = 0;                // > 0: wrap paragraphs at word boundaries
+    Align align = Align::Center;
+    Direction direction = Direction::Auto;
+    Color fill = Color(1, 1, 1, 1);
+    Color stroke = Color(0, 0, 0, 1);
+    float strokeWidth = 0;             // pixels, drawn outside the fill
+    Color shadow = Color(0, 0, 0, 0.6f);
+    Vec2 shadowOffset = {0, 0};        // zero offset and zero blur = no shadow
+    float shadowBlur = 0;
+    float reveal = 1;                  // typewriter: fraction of characters shown, in reading order
+};
+
+struct PlacedGlyph {
+    unsigned glyph = 0;
+    float x = 0, y = 0;    // pen position (baseline) relative to the text block's top-left
+    unsigned cluster = 0;  // index of the first code point it came from, in the paragraph's logical order
+    int paragraph = 0;
+    int order = 0;         // reading-order index of its cluster across the whole text (for reveal)
+    bool rtl = false;
+    int font = 0;          // index into Layout::fonts (0 = the chosen font, others = automatic fallbacks)
+};
+
+struct Layout {
+    std::vector<PlacedGlyph> glyphs;
+    float width = 0, height = 0;  // block size
+    int lines = 0;
+    int clusters = 0;             // total characters (reading order), for reveal
+    bool rtlBase = false;         // direction of the first paragraph
+    std::string fontPath;         // resolved font file
+    std::vector<std::string> fonts;  // [0] = fontPath, then fallback fonts for characters it lacks (e.g. Latin in an Arabic font)
+};
+
+// Fonts --------------------------------------------------------------------------------------
+std::string resolveFont(const std::string& family, int weight = 400, bool italic = false);
+std::vector<std::string> fontFamilies();  // installed families (for the Font menu)
+
+// Layout and rendering ------------------------------------------------------------------------
+Result<Layout> layout(const TextStyle& style);
+// Renders the text block (premultiplied linear RGBA). `origin` (optional) receives the position of the
+// layout's top-left inside the returned image (it is padded for stroke and shadow).
+Result<Image> render(const TextStyle& style, Vec2* origin = nullptr);
+
+} // namespace qd::text

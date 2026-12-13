@@ -1,0 +1,177 @@
+#include "qd/image/Image.h"
+
+#include <array>
+#include <cmath>
+#include <cstdio>
+
+#include "qd/core/JobSystem.h"
+
+namespace qd {
+
+namespace {
+const std::array<float, 256>& srgbLut() {
+    static const std::array<float, 256> lut = [] {
+        std::array<float, 256> t{};
+        for (int i = 0; i < 256; ++i) t[i] = srgbToLinear(i / 255.0f);
+        return t;
+    }();
+    return lut;
+}
+
+// 4096-entry table for linear -> sRGB 8-bit encoding (fast + accurate enough for 8-bit output).
+const std::array<uint8_t, 4097>& encodeLut() {
+    static const std::array<uint8_t, 4097> lut = [] {
+        std::array<uint8_t, 4097> t{};
+        for (int i = 0; i <= 4096; ++i) {
+            float v = linearToSrgb(i / 4096.0f);
+            t[i] = static_cast<uint8_t>(std::lround(clamp01(v) * 255.0f));
+        }
+        return t;
+    }();
+    return lut;
+}
+
+inline uint8_t encode8(float linear) {
+    float c = clamp01(linear);
+    return encodeLut()[static_cast<int>(c * 4096.0f + 0.5f)];
+}
+} // namespace
+
+namespace {
+// Exact sRGB curves, and 16385-entry tables with linear interpolation for the hot path.
+// Max table error is ~1e-6 (far below one 16-bit code value), outside [0,1] the exact formula is used.
+float srgbDecodeExact(float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); }
+float srgbEncodeExact(float v) {
+    if (v <= 0.0f) return 0.0f;
+    return v <= 0.0031308f ? v * 12.92f : 1.055f * std::pow(v, 1.0f / 2.4f) - 0.055f;
+}
+constexpr int kCurveSize = 16384;
+constexpr float kHdrMax = 64.0f;  // HDR / glow values above 1.0 get their own table up to 64
+struct CurveTables {
+    float dec[kCurveSize + 1], enc[kCurveSize + 1], encHdr[kCurveSize + 1];
+    CurveTables() {
+        for (int i = 0; i <= kCurveSize; ++i) {
+            const double x = double(i) / kCurveSize;
+            dec[i] = float(x <= 0.04045 ? x / 12.92 : std::pow((x + 0.055) / 1.055, 2.4));
+            enc[i] = float(x <= 0.0031308 ? x * 12.92 : 1.055 * std::pow(x, 1.0 / 2.4) - 0.055);
+            const double hx = 1.0 + x * (kHdrMax - 1.0);
+            encHdr[i] = float(1.055 * std::pow(hx, 1.0 / 2.4) - 0.055);
+        }
+    }
+};
+const CurveTables& curves() {
+    static const CurveTables t;
+    return t;
+}
+inline float lookup(const float* table, float v) {
+    const float f = v * kCurveSize;
+    const int i = static_cast<int>(f);
+    const float t = f - static_cast<float>(i);
+    return table[i] + (table[i + 1] - table[i]) * t;
+}
+} // namespace
+
+float srgbToLinear(float v) {
+    if (v >= 0.0f && v < 1.0f) return lookup(curves().dec, v);
+    if (v == 1.0f) return 1.0f;
+    return srgbDecodeExact(v);
+}
+
+float linearToSrgb(float v) {
+    if (v <= 0.0f) return 0.0f;
+    // The linear toe is exact and the table's steepest region; compute it directly.
+    if (v <= 0.0031308f) return v * 12.92f;
+    if (v < 1.0f) return lookup(curves().enc, v);
+    if (v == 1.0f) return 1.0f;
+    if (v < kHdrMax) return lookup(curves().encHdr, (v - 1.0f) / (kHdrMax - 1.0f));
+    return srgbEncodeExact(v);
+}
+
+Image::Image(int width, int height, Color fill)
+    : m_width(width), m_height(height), m_pixels(static_cast<size_t>(width) * height * 4) {
+    this->fill(fill);
+}
+
+Color Image::pixel(int x, int y) const {
+    const float* p = m_pixels.data() + (static_cast<size_t>(y) * m_width + x) * 4;
+    return {p[0], p[1], p[2], p[3]};
+}
+
+void Image::setPixel(int x, int y, Color c) {
+    float* p = m_pixels.data() + (static_cast<size_t>(y) * m_width + x) * 4;
+    p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = c.a;
+}
+
+void Image::fill(Color c) {
+    for (size_t i = 0; i < m_pixels.size(); i += 4) {
+        m_pixels[i] = c.r; m_pixels[i + 1] = c.g; m_pixels[i + 2] = c.b; m_pixels[i + 3] = c.a;
+    }
+}
+
+Color Image::sample(float x, float y) const {
+    float fx = x - 0.5f, fy = y - 0.5f;
+    int x0 = static_cast<int>(std::floor(fx));
+    int y0 = static_cast<int>(std::floor(fy));
+    float tx = fx - x0, ty = fy - y0;
+    auto fetch = [&](int px, int py) -> Color {
+        if (px < 0 || py < 0 || px >= m_width || py >= m_height) return {0, 0, 0, 0};
+        return pixel(px, py);
+    };
+    Color a = fetch(x0, y0), b = fetch(x0 + 1, y0), c = fetch(x0, y0 + 1), d = fetch(x0 + 1, y0 + 1);
+    return lerp(lerp(a, b, tx), lerp(c, d, tx), ty);
+}
+
+Image Image::fromRGBA8(const uint8_t* src, int width, int height, int strideBytes) {
+    Image img(width, height);
+    const auto& lut = srgbLut();
+    JobSystem::instance().parallelFor(0, static_cast<size_t>(height), 16, [&](size_t y0, size_t y1) {
+        for (size_t y = y0; y < y1; ++y) {
+            const uint8_t* s = src + y * static_cast<size_t>(strideBytes);
+            float* d = img.row(static_cast<int>(y));
+            for (int x = 0; x < width; ++x, s += 4, d += 4) {
+                float a = s[3] / 255.0f;
+                d[0] = lut[s[0]] * a;
+                d[1] = lut[s[1]] * a;
+                d[2] = lut[s[2]] * a;
+                d[3] = a;
+            }
+        }
+    });
+    return img;
+}
+
+void Image::toRGBA8(uint8_t* dst, int strideBytes) const {
+    JobSystem::instance().parallelFor(0, static_cast<size_t>(m_height), 16, [&](size_t y0, size_t y1) {
+        for (size_t y = y0; y < y1; ++y) {
+            const float* s = row(static_cast<int>(y));
+            uint8_t* d = dst + y * static_cast<size_t>(strideBytes);
+            for (int x = 0; x < m_width; ++x, s += 4, d += 4) {
+                float a = s[3];
+                float inv = a > 1e-6f ? 1.0f / a : 0.0f;
+                d[0] = encode8(s[0] * inv);
+                d[1] = encode8(s[1] * inv);
+                d[2] = encode8(s[2] * inv);
+                d[3] = static_cast<uint8_t>(std::lround(clamp01(a) * 255.0f));
+            }
+        }
+    });
+}
+
+Result<void> Image::writePPM(const std::string& path) const {
+    FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return makeError("cannot open " + path);
+    std::fprintf(f, "P6\n%d %d\n255\n", m_width, m_height);
+    std::vector<uint8_t> rgba(pixelCount() * 4);
+    toRGBA8(rgba.data(), m_width * 4);
+    std::vector<uint8_t> rgb(pixelCount() * 3);
+    for (size_t i = 0; i < pixelCount(); ++i) {
+        rgb[i * 3] = rgba[i * 4];
+        rgb[i * 3 + 1] = rgba[i * 4 + 1];
+        rgb[i * 3 + 2] = rgba[i * 4 + 2];
+    }
+    std::fwrite(rgb.data(), 1, rgb.size(), f);
+    std::fclose(f);
+    return {};
+}
+
+} // namespace qd
