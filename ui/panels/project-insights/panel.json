@@ -1,0 +1,9 @@
+{
+  "id": "com.qassimz.project-insights",
+  "name": "Project Insights",
+  "version": "1.0.0",
+  "main": "index.html",
+  "hosts": ["effect", "motion"],
+  "permissions": ["project.read"],
+  "minSize": { "width": 280, "height": 220 }
+}

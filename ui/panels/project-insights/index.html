@@ -1,0 +1,44 @@
+<!doctype html>
+<!--
+  Example web panel (UXP-style). The shell loads it in a WebView, injects `qd.call()` and
+  forwards every call to the engine's JSON bridge: qd_bridge_call(project, request, permissions).
+  Permissions come from panel.json - this panel can read the project but not change it.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --bg:#141414; --layer:#1B1B1B; --border:#292929; --text:#E8E8E8; --text2:#A8A8A8; --accent:#4069FD; }
+  body { margin:0; padding:12px; background:var(--bg); color:var(--text); font:12px/1.5 "IBM Plex Sans Arabic","Segoe UI",sans-serif; }
+  h1 { font-size:12px; font-weight:600; margin:0 0 10px; color:var(--text2); text-transform:uppercase; letter-spacing:.08em; }
+  .card { background:var(--layer); border:1px solid var(--border); border-radius:4px; padding:10px; margin-bottom:8px; }
+  .big { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .row { display:flex; justify-content:space-between; color:var(--text2); }
+  button { background:var(--accent); color:#fff; border:0; border-radius:4px; padding:6px 10px; font:inherit; cursor:pointer; }
+</style>
+</head>
+<body>
+<h1>Project Insights</h1>
+<div class="card"><div class="row"><span>Sequence</span><span id="seq">—</span></div><div class="big" id="dur">00:00</div></div>
+<div class="card"><div class="row"><span>Clips</span><span id="clips">0</span></div><div class="row"><span>Effects</span><span id="fx">0</span></div></div>
+<button id="refresh">Refresh</button>
+<script>
+  // In the shell, window.qd is provided. In a plain browser we fall back to sample data.
+  const qd = window.qd || { call: async (m) => m === "project.sequences" ? [{ id: "1", name: "Main Edit" }]
+      : { name: "Main Edit", duration: 8, videoTracks: [{ clips: [{ effects: ["fx.color.lumetri_basic"] }, { effects: [] }] }], audioTracks: [{ clips: [{ effects: [] }] }] } };
+  const fmt = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  async function refresh() {
+    const seqs = await qd.call("project.sequences");
+    if (!seqs.length) return;
+    const t = await qd.call("timeline.get", { sequence: seqs[0].id });
+    const all = [...t.videoTracks, ...t.audioTracks].flatMap(tr => tr.clips);
+    document.getElementById("seq").textContent = t.name;
+    document.getElementById("dur").textContent = fmt(t.duration);
+    document.getElementById("clips").textContent = all.length;
+    document.getElementById("fx").textContent = all.reduce((n, c) => n + c.effects.length, 0);
+  }
+  document.getElementById("refresh").onclick = refresh;
+  refresh();
+</script>
+</body>
+</html>
