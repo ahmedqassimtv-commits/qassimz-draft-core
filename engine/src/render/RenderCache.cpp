@@ -2,6 +2,8 @@
 #include "qd/render/RenderCache.h"
 
 #include <algorithm>
+#include <condition_variable>
+#include <deque>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -241,20 +243,42 @@ Result<PreviewResult> renderPreviews(Project& project, const Sequence& seq, Time
         return result;
     }
 
-    int workers = opts.workers > 0 ? opts.workers : perf::currentProfile().renderWorkers;
+    // Two stages, like export: render workers (GPU) hand frames to encoder threads (ProRes on every CPU core),
+    // so the GPU never waits for an encode. At most a few rendered frames wait in between (memory bound).
+    const auto& prof = perf::currentProfile();
+    int workers = opts.workers > 0 ? opts.workers : prof.renderWorkers;
     workers = int(std::clamp<int64_t>(workers, 1, std::min<int64_t>(8, int64_t(todo.size()))));
+    const int encoders = int(std::clamp<unsigned>(perf::currentMachine().physicalCores, 1u, 16u));
+    struct Pending { uint64_t sig; ConstImagePtr image; };
+    std::mutex qm;
+    std::condition_variable qcv;
+    std::deque<Pending> queue;
+    const size_t maxQueued = size_t(encoders) + 2;
+    int renderersLeft = workers;
     std::atomic<size_t> next{0}, done{0};
     std::atomic<int64_t> rendered{0}, failed{0};
     std::mutex progressMutex;
     std::string firstError;
-    auto work = [&] {
+    auto noteError = [&](const std::string& e) {
+        ++failed;
+        std::lock_guard lk(progressMutex);
+        if (firstError.empty()) firstError = e;
+    };
+    auto step = [&] {
+        const size_t d = ++done;
+        if (opts.onProgress) {
+            std::lock_guard lk(progressMutex);
+            opts.onProgress(double(d) / double(todo.size()));
+        }
+    };
+    auto renderWork = [&] {
         Renderer r(project);
         r.setUseProxies(false);   // previews are full quality, from the original media
         r.setUseDiskCache(false); // these frames are not stored yet
         for (;;) {
-            if (opts.cancel && opts.cancel->load()) return;
+            if (opts.cancel && opts.cancel->load()) break;
             const size_t i = next++;
-            if (i >= todo.size()) return;
+            if (i >= todo.size()) break;
             const int64_t f = todo[i];
             uint64_t sig = 0;
             Result<ConstImagePtr> img = makeError("not rendered");
@@ -263,29 +287,46 @@ Result<PreviewResult> renderPreviews(Project& project, const Sequence& seq, Time
                 sig = r.frameSignature(seq, f);
                 if (sig && !cache.contains(sig)) img = r.renderFrame(seq, seq.frameRate.timeOfFrame(f), {1.0f, RenderBackend::Auto});
             }
-            if (!sig || cache.contains(sig)) {
-                // edited meanwhile, or another sequence stored the same frame
-            } else if (!img) {
-                ++failed;
-                std::lock_guard lk(progressMutex);
-                if (firstError.empty()) firstError = img.error().message;
-            } else if (auto s = cache.store(sig, *img.value()); !s) {
-                ++failed;
-                std::lock_guard lk(progressMutex);
-                if (firstError.empty()) firstError = s.error().message;
-            } else {
-                ++rendered;
+            if (!sig || cache.contains(sig)) {  // edited meanwhile, or another sequence stored the same frame
+                step();
+                continue;
             }
-            const size_t d = ++done;
-            if (opts.onProgress) {
-                std::lock_guard lk(progressMutex);
-                opts.onProgress(double(d) / double(todo.size()));
+            if (!img) {
+                noteError(img.error().message);
+                step();
+                continue;
             }
+            std::unique_lock lk(qm);
+            qcv.wait(lk, [&] { return queue.size() < maxQueued || (opts.cancel && opts.cancel->load()); });
+            queue.push_back({sig, img.value()});
+            qcv.notify_all();
+        }
+        std::lock_guard lk(qm);
+        --renderersLeft;
+        qcv.notify_all();
+    };
+    auto encodeWork = [&] {
+        for (;;) {
+            Pending p;
+            {
+                std::unique_lock lk(qm);
+                qcv.wait(lk, [&] { return !queue.empty() || renderersLeft == 0; });
+                if (queue.empty()) return;
+                p = std::move(queue.front());
+                queue.pop_front();
+                qcv.notify_all();
+            }
+            if (!(opts.cancel && opts.cancel->load())) {
+                if (auto s = cache.store(p.sig, *p.image); !s) noteError(s.error().message);
+                else ++rendered;
+            }
+            step();
         }
     };
     std::vector<std::thread> pool;
-    for (int i = 1; i < workers; ++i) pool.emplace_back(work);
-    work();
+    for (int i = 0; i < encoders; ++i) pool.emplace_back(encodeWork);
+    for (int i = 1; i < workers; ++i) pool.emplace_back(renderWork);
+    renderWork();
     for (auto& t : pool) t.join();
     result.rendered = rendered;
     result.failed = failed;

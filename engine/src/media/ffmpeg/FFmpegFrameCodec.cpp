@@ -35,7 +35,22 @@ const std::array<float, 65536>& decodeLut() {  // 16-bit sRGB code -> linear
     return lut;
 }
 
-uint16_t enc16(float v) { return static_cast<uint16_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 65535.0f)); }
+// Linear -> sRGB-encoded, through a table over the linear value in 1/65535 steps (error far below the
+// 10-bit step of the stored frame; a pow() per channel cost more than the ProRes encode itself).
+const std::array<float, 65537>& encodeLut() {
+    static const auto lut = [] {
+        std::array<float, 65537> t{};
+        for (int i = 0; i <= 65536; ++i) t[i] = linearToSrgb(std::min(1.0f, float(i) / 65535.0f));
+        return t;
+    }();
+    return lut;
+}
+float toSrgb(float v) {
+    const float x = std::clamp(v, 0.0f, 1.0f) * 65535.0f;
+    const int i = int(x);
+    const auto& t = encodeLut();
+    return t[i] + (t[i + 1] - t[i]) * (x - float(i));
+}
 
 bool hasAlpha(const Image& img) {
     const float* p = img.data();
@@ -74,6 +89,9 @@ Result<std::vector<uint8_t>> encode(const Image& image) {
     ctx->color_range = AVCOL_RANGE_JPEG;
     ctx->colorspace = AVCOL_SPC_BT709;
     ctx->thread_count = 1;  // callers render several frames at once
+    // Fixed fine quantiser: no per-slice rate search (4x faster), quality set by the quantiser, not a bitrate.
+    ctx->flags |= AV_CODEC_FLAG_QSCALE;
+    ctx->global_quality = FF_QP2LAMBDA * 4;
     av_opt_set(ctx->priv_data, "profile", "4444", 0);
     if (alpha) av_opt_set_int(ctx->priv_data, "alpha_bits", 16, 0);
     if (int e = avcodec_open2(ctx.get(), codec, nullptr); e < 0) return makeError("prores encoder: " + ffErr(e));
@@ -96,9 +114,9 @@ Result<std::vector<uint8_t>> encode(const Image& image) {
             for (int x = 0; x < w; ++x, s += 4) {
                 const float a = s[3];
                 const float inv = a > 1e-6f ? 1.0f / a : 0.0f;
-                const float r = linearToSrgb(std::clamp(s[0] * inv, 0.0f, 1.0f));
-                const float g = linearToSrgb(std::clamp(s[1] * inv, 0.0f, 1.0f));
-                const float b = linearToSrgb(std::clamp(s[2] * inv, 0.0f, 1.0f));
+                const float r = toSrgb(s[0] * inv);
+                const float g = toSrgb(s[1] * inv);
+                const float b = toSrgb(s[2] * inv);
                 const float yy = kr * r + kg * g + kb * b;
                 Y[x] = q10(yy);
                 U[x] = q10((b - yy) / (2.0f * (1.0f - kb)) + 0.5f);
