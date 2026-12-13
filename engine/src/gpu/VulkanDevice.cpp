@@ -295,6 +295,53 @@ public:
         return std::make_shared<VkTexture>(img.width(), img.height(), std::move(b));
     }
 
+    TexturePtr createBytes(size_t bytes) override {
+        auto b = makeBuffer(VkDeviceSize((bytes + 15) / 16 * 16), false);
+        return std::make_shared<VkTexture>(int((bytes + 15) / 16), 1, std::move(b));
+    }
+
+    TexturePtr uploadBytes(const void* data, size_t bytes) override {
+        perf::ScopedStage stage(perf::Stage::Upload);
+        const VkDeviceSize size = VkDeviceSize((bytes + 15) / 16 * 16);
+        auto b = makeBuffer(size, false);
+        if (b->mapped) {
+            std::memcpy(b->mapped, data, bytes);
+        } else {
+            auto staging = makeBuffer(size, true);
+            std::memcpy(staging->mapped, data, bytes);
+            std::lock_guard lock(m_mutex);
+            beginLocked();
+            VkBufferCopy region{0, 0, size};
+            vkCmdCopyBuffer(m_cmd, staging->buf, b->buf, 1, &region);
+            barrierLocked();
+            m_inFlight.push_back(std::move(staging));
+            m_inFlight.push_back(b);
+        }
+        return std::make_shared<VkTexture>(int(size / 16), 1, std::move(b));
+    }
+
+    void downloadBytes(Texture& tex, size_t bytes, const std::function<void(const uint8_t*)>& consume) override {
+        auto& vt = static_cast<VkTexture&>(tex);
+        if (vt.buffer->mapped) {
+            finish();
+            consume(static_cast<const uint8_t*>(vt.buffer->mapped));
+            return;
+        }
+        const VkDeviceSize size = VkDeviceSize((bytes + 15) / 16 * 16);
+        auto staging = makeBuffer(size, true);
+        {
+            std::lock_guard lock(m_mutex);
+            beginLocked();
+            VkBufferCopy region{0, 0, size};
+            vkCmdCopyBuffer(m_cmd, vt.buffer->buf, staging->buf, 1, &region);
+            barrierLocked();
+            m_inFlight.push_back(vt.buffer);
+            m_inFlight.push_back(staging);
+            flushLocked();
+        }
+        consume(static_cast<const uint8_t*>(staging->mapped));
+    }
+
     Image download(Texture& tex) override {
         perf::ScopedStage stage(perf::Stage::Download);
         auto& vt = static_cast<VkTexture&>(tex);

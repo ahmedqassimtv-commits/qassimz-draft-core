@@ -9,6 +9,7 @@
 //
 // Images live on the GPU as float RGBA, linear, premultiplied - the exact same
 // memory layout as qd::Image - so a node can move between CPU and GPU freely.
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -61,6 +62,18 @@ public:
     virtual Image download(Texture& tex) = 0; // waits for queued work
     virtual void dispatch(const Dispatch& d) = 0;
     virtual void finish() = 0;                // submit queued work and wait
+    // Raw bytes on the device, for compact transfers (the texture's size is nominal: bytes / 16 x 1).
+    virtual TexturePtr uploadBytes(const void* data, size_t bytes) = 0;
+    virtual TexturePtr createBytes(size_t bytes) = 0;
+    // Waits for queued work, then hands the first `bytes` of tex to `consume` straight from transfer memory.
+    virtual void downloadBytes(Texture& tex, size_t bytes, const std::function<void(const uint8_t*)>& consume) = 0;
+
+    // ---- compact transfers (a quarter / half of the float traffic; results within float rounding)
+    // An image: its 8-bit source when it still has one (expanded on the card with rgba8ToFloatTable,
+    // identical to the CPU), else its float pixels.
+    TexturePtr uploadImage(const Image& img);
+    // A frame back as half floats (8 bytes per pixel), unpacked on the CPU from transfer memory.
+    Image downloadHalf(Texture& tex);
 
     // ---- built-in operations (mirror ImageOps 1:1)
     void fill(Texture& dst, Color premultiplied);

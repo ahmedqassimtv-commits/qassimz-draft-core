@@ -486,7 +486,7 @@ private:
             uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
             int dstStride[4] = {stride8, 0, 0, 0};
             sws_scale(m_sws, f->data, f->linesize, 0, f->height, dst, dstStride);
-            img = std::make_shared<Image>(Image::fromRGBA8(rgba.data(), f->width, f->height, stride8));
+            img = std::make_shared<Image>(Image::fromRGBA8(std::move(rgba), f->width, f->height, stride8));
         }
         // Embedded ICC profile (photos from cameras/phones: Display P3, Adobe RGB...) -> working space.
         if (AVFrameSideData* sd = av_frame_get_side_data(f, AV_FRAME_DATA_ICC_PROFILE)) {

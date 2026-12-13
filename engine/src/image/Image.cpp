@@ -186,11 +186,13 @@ Color Image::pixel(int x, int y) const {
 }
 
 void Image::setPixel(int x, int y, Color c) {
+    m_srgb8.reset();
     float* p = m_pixels.data() + (static_cast<size_t>(y) * m_width + x) * 4;
     p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = c.a;
 }
 
 void Image::fill(Color c) {
+    m_srgb8.reset();
     auto rows = [&](size_t y0, size_t y1) {
         float* p = m_pixels.data() + y0 * static_cast<size_t>(m_width) * 4;
         float* e = m_pixels.data() + y1 * static_cast<size_t>(m_width) * 4;
@@ -214,6 +216,25 @@ Color Image::sample(float x, float y) const {
     return lerp(lerp(a, b, tx), lerp(c, d, tx), ty);
 }
 
+const std::array<float, 512>& rgba8ToFloatTable() {
+    static const std::array<float, 512> t = [] {
+        std::array<float, 512> v{};
+        for (int i = 0; i < 256; ++i) v[i] = srgbLut()[i];
+        for (int i = 0; i < 256; ++i) v[256 + i] = i / 255.0f;
+        return v;
+    }();
+    return t;
+}
+
+Image Image::fromRGBA8(std::vector<uint8_t>&& src, int width, int height, int strideBytes) {
+    Image img = fromRGBA8(src.data(), width, height, strideBytes);
+    auto s = std::make_shared<Srgb8>();
+    s->bytes = std::move(src);
+    s->stride = strideBytes;
+    img.m_srgb8 = std::move(s);
+    return img;
+}
+
 Image Image::fromRGBA8(const uint8_t* src, int width, int height, int strideBytes) {
     Image img = Image::uninitialized(width, height);
     const auto& lut = srgbLut();
@@ -222,7 +243,7 @@ Image Image::fromRGBA8(const uint8_t* src, int width, int height, int strideByte
             const uint8_t* s = src + y * static_cast<size_t>(strideBytes);
             float* d = img.row(static_cast<int>(y));
             for (int x = 0; x < width; ++x, s += 4, d += 4) {
-                float a = s[3] / 255.0f;
+                float a = rgba8ToFloatTable()[256 + s[3]];  // = s[3] / 255 (the GPU expands with this table)
                 d[0] = lut[s[0]] * a;
                 d[1] = lut[s[1]] * a;
                 d[2] = lut[s[2]] * a;
