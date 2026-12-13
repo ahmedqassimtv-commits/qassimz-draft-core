@@ -257,6 +257,44 @@ public:
     ~FFmpegReader() override {
         if (m_sws) sws_freeContext(m_sws);
         if (m_swr) swr_free(&m_swr);
+        av_packet_free(&m_rawPkt);
+        if (m_raw) avformat_close_input(&m_raw);
+    }
+
+    // ---- smart rendering: compressed frames, from a demuxer of their own (decoding is not disturbed)
+    Result<CompressedFormat> compressedFormat() override {
+        std::lock_guard lk(m_rawMutex);
+        if (auto r = openRaw(); !r) return r.error();
+        return m_rawFormat;
+    }
+
+    Result<CompressedFrame> compressedVideo(Time t) override {
+        std::lock_guard lk(m_rawMutex);
+        if (auto r = openRaw(); !r) return r.error();
+        const double fps = m_info.frameRate.fps.toDouble();
+        const double x = t.toDouble() * fps;
+        const int64_t idx = std::llround(x);
+        if (std::abs(x - double(idx)) > 1e-6 || idx < 0) return makeError("time is not on a frame of the source");
+        if (idx != m_rawNext) {
+            AVStream* st = m_raw->streams[m_rawIndex];
+            const int64_t ts = rawStart() + int64_t(std::llround(double(idx) / fps / av_q2d(st->time_base)));
+            if (av_seek_frame(m_raw, m_rawIndex, ts, AVSEEK_FLAG_BACKWARD) < 0) return makeError("seek failed");
+            m_rawNext = -1;
+        }
+        for (int guard = 0; guard < 100000; ++guard) {
+            av_packet_unref(m_rawPkt);
+            if (av_read_frame(m_raw, m_rawPkt) < 0) return makeError("end of stream");
+            if (m_rawPkt->stream_index != m_rawIndex) continue;
+            const int64_t i = packetIndex(*m_rawPkt);
+            if (i < idx) continue;
+            m_rawNext = i + 1;
+            if (i > idx) return makeError("frame not found in the source");
+            CompressedFrame f;
+            f.data.assign(m_rawPkt->data, m_rawPkt->data + m_rawPkt->size);
+            f.keyframe = (m_rawPkt->flags & AV_PKT_FLAG_KEY) != 0;
+            return f;
+        }
+        return makeError("frame not found in the source");
     }
 
     const MediaInfo& info() const override { return m_info; }
@@ -456,6 +494,61 @@ private:
             color::decodeVideoColor(*img, m_info.colorPrimaries, m_info.colorTransfer);
         return img;
     }
+
+    int64_t rawStart() const {
+        const AVStream* st = m_raw->streams[m_rawIndex];
+        return st->start_time != AV_NOPTS_VALUE ? st->start_time : 0;
+    }
+    int64_t packetIndex(const AVPacket& pk) const {
+        const AVStream* st = m_raw->streams[m_rawIndex];
+        const int64_t pts = pk.pts != AV_NOPTS_VALUE ? pk.pts : pk.dts;
+        return std::llround(double(pts - rawStart()) * av_q2d(st->time_base) * m_info.frameRate.fps.toDouble());
+    }
+    Result<void> openRaw() {
+        if (m_raw) return {};
+        if (!m_info.hasVideo || m_info.isStill) return makeError("no video stream");
+        if (int e = avformat_open_input(&m_raw, m_info.path.c_str(), nullptr, nullptr); e < 0) return makeError("open: " + ffErr(e));
+        if (int e = avformat_find_stream_info(m_raw, nullptr); e < 0) return makeError("stream info: " + ffErr(e));
+        m_rawIndex = av_find_best_stream(m_raw, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+        if (m_rawIndex < 0) return makeError("no video stream");
+        for (unsigned i = 0; i < m_raw->nb_streams; ++i)
+            if (int(i) != m_rawIndex) m_raw->streams[i]->discard = AVDISCARD_ALL;
+        m_rawPkt = av_packet_alloc();
+        const AVCodecParameters* cp = m_raw->streams[m_rawIndex]->codecpar;
+        const AVCodecDescriptor* d = avcodec_descriptor_get(cp->codec_id);
+        CompressedFormat f;
+        f.codec = avcodec_get_name(cp->codec_id);
+        f.tag = cp->codec_tag;
+        f.width = cp->width;
+        f.height = cp->height;
+        f.intraOnly = d && (d->props & AV_CODEC_PROP_INTRA_ONLY);
+        f.progressive = cp->field_order == AV_FIELD_PROGRESSIVE || cp->field_order == AV_FIELD_UNKNOWN;
+        f.color = colorKey(cp->color_primaries, cp->color_trc, cp->color_space, cp->color_range);
+        // Alpha: what the decoder produces (ProRes 4444 carries it only when the frames have it).
+        AVPixelFormat pf = AVPixelFormat(cp->format);
+        if (m_video && m_video->dec) pf = m_video->hwFormat != AV_PIX_FMT_NONE ? m_video->dec->sw_pix_fmt : m_video->dec->pix_fmt;
+        const AVPixFmtDescriptor* pd = av_pix_fmt_desc_get(pf);
+        f.alpha = pd && (pd->flags & AV_PIX_FMT_FLAG_ALPHA);
+        if (f.codec == "dnxhd") {  // the profile id is in each frame
+            while (av_read_frame(m_raw, m_rawPkt) >= 0) {
+                const bool mine = m_rawPkt->stream_index == m_rawIndex;
+                if (mine) f.dnxCid = dnxCid(m_rawPkt->data, m_rawPkt->size);
+                av_packet_unref(m_rawPkt);
+                if (mine) break;
+            }
+            av_seek_frame(m_raw, m_rawIndex, rawStart(), AVSEEK_FLAG_BACKWARD);
+        }
+        m_rawFormat = f;
+        m_rawNext = -1;
+        return {};
+    }
+
+    std::mutex m_rawMutex;
+    AVFormatContext* m_raw = nullptr;
+    int m_rawIndex = -1;
+    AVPacket* m_rawPkt = nullptr;
+    int64_t m_rawNext = -1;  // frame index of the next packet when reading on
+    CompressedFormat m_rawFormat;
 
     MediaInfo m_info;
     std::unique_ptr<Demux> m_video, m_audio;

@@ -25,6 +25,8 @@ struct EncoderChoice { std::string name; bool hardware; };
 std::vector<EncoderChoice> encoderCandidates(const EncodeSettings& s);
 // Pixel format to feed this encoder from RGBA (yuv420p where accepted, else nv12).
 AVPixelFormat encoderInputFormat(const AVCodec* codec);
+// The same, for the profile asked for (ProRes 4444 and DNxHR 444/HQX need 4:4:4 or 10-bit input).
+AVPixelFormat encoderInputFormat(const AVCodec* codec, const EncodeSettings& s);
 // Quality / rate-control options for this encoder from the x264-style crf.
 void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSettings& s, bool hardware);
 

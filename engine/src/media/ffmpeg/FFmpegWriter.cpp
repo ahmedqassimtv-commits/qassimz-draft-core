@@ -3,10 +3,12 @@ extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/opt.h>
+#include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 }
 
+#include <cstring>
 #include <vector>
 
 #include "FFmpegCommon.h"
@@ -55,7 +57,7 @@ public:
             AVRational fps{static_cast<int>(s.frameRate.fps.num), static_cast<int>(s.frameRate.fps.den)};
             ctx->time_base = av_inv_q(fps);
             ctx->framerate = fps;
-            ctx->pix_fmt = ffhw::encoderInputFormat(codec);
+            ctx->pix_fmt = ffhw::encoderInputFormat(codec, s);
             ctx->gop_size = s.gop > 0 ? s.gop : 2 * static_cast<int>(s.frameRate.fps.toDouble() + 0.5);
             ctx->color_primaries = AVCOL_PRI_BT709;
             ctx->color_trc = AVCOL_TRC_BT709;
@@ -125,6 +127,7 @@ public:
                 return makeError("cannot write '" + path + "': " + ffErr(e));
         }
         if (int e = avformat_write_header(m_fmt, nullptr); e < 0) return makeError("write header: " + ffErr(e));
+        describeVideo(s);
         QD_INFO("exporting {} [{} {}x{}{}]", path, vc->name, s.width, s.height, s.withAudio ? " + aac" : "");
         return {};
     }
@@ -154,6 +157,31 @@ public:
         return encode(m_venc, m_vst, m_vframe);
     }
 
+    CompressedFormat videoFormat() const override { return m_format; }
+
+    Result<void> writeVideoPacket(const CompressedFrame& frame) override {
+        if (!m_format.intraOnly) return makeError("this export cannot take copied frames");
+        // Every frame given to the encoder must be out already, or the copy would land before it.
+        if (m_videoOut != m_videoPts) return makeError("encoder still holds frames");
+        AVPacket* pkt = av_packet_alloc();
+        if (av_new_packet(pkt, int(frame.data.size())) < 0) {
+            av_packet_free(&pkt);
+            return makeError("out of memory");
+        }
+        std::memcpy(pkt->data, frame.data.data(), frame.data.size());
+        pkt->pts = pkt->dts = m_videoPts++;
+        pkt->duration = 1;
+        if (frame.keyframe) pkt->flags |= AV_PKT_FLAG_KEY;
+        av_packet_rescale_ts(pkt, m_venc->time_base, m_vst->time_base);
+        pkt->stream_index = m_vst->index;
+        const int e = av_interleaved_write_frame(m_fmt, pkt);
+        av_packet_free(&pkt);
+        if (e < 0) return makeError("mux: " + ffErr(e));
+        ++m_videoOut;
+        ++m_copied;
+        return {};
+    }
+
     Result<void> writeAudio(const AudioBuffer& samples) override {
         if (!m_aenc) return {};
         m_audioFifo.insert(m_audioFifo.end(), samples.samples().begin(), samples.samples().end());
@@ -169,7 +197,7 @@ public:
         }
         if (auto r = encode(m_venc, m_vst, nullptr); !r) return r;
         av_write_trailer(m_fmt);
-        QD_INFO("export finished: {} video frames, {} audio samples", m_videoPts, m_audioPts);
+        QD_INFO("export finished: {} video frames ({} copied), {} audio samples", m_videoPts, m_copied, m_audioPts);
         return {};
     }
 
@@ -203,6 +231,7 @@ private:
             // Encoders like libx264 leave the duration at 0; the MP4 muxer then guesses the last frame's
             // length as zero and marks that frame as discarded in the edit list (players drop it).
             if (m_pkt->duration <= 0 && enc == m_venc) m_pkt->duration = 1; // one frame (time_base = 1/fps)
+            if (enc == m_venc) ++m_videoOut;
             av_packet_rescale_ts(m_pkt, enc->time_base, st->time_base);
             m_pkt->stream_index = st->index;
             if (int e = av_interleaved_write_frame(m_fmt, m_pkt); e < 0) return makeError("mux: " + ffErr(e));
@@ -224,6 +253,50 @@ private:
     SwrContext* m_swr = nullptr;
     std::vector<float> m_audioFifo;
     int64_t m_videoPts = 0, m_audioPts = 0;
+    int64_t m_videoOut = 0, m_copied = 0;  // video packets written; of those, copied from sources
+    CompressedFormat m_format;
+
+    // What the video stream is coded as (for smart rendering). DNxHR's profile id is only in the bitstream:
+    // a throwaway encoder with the same settings codes one black frame to read it.
+    void describeVideo(const EncodeSettings& s) {
+        const AVCodecDescriptor* d = avcodec_descriptor_get(m_venc->codec_id);
+        m_format.codec = avcodec_get_name(m_venc->codec_id);
+        m_format.intraOnly = d && (d->props & AV_CODEC_PROP_INTRA_ONLY) && (m_venc->thread_type & FF_THREAD_FRAME) == 0;
+        m_format.tag = m_vst->codecpar->codec_tag ? m_vst->codecpar->codec_tag : m_venc->codec_tag;
+        m_format.width = m_venc->width;
+        m_format.height = m_venc->height;
+        const AVPixFmtDescriptor* pd = av_pix_fmt_desc_get(m_venc->pix_fmt);
+        m_format.alpha = pd && (pd->flags & AV_PIX_FMT_FLAG_ALPHA);
+        m_format.progressive = true;
+        m_format.color = colorKey(m_venc->color_primaries, m_venc->color_trc, m_venc->colorspace, m_venc->color_range);
+        if (m_format.codec == "dnxhd") {
+            const AVCodec* c = avcodec_find_encoder_by_name(m_encoderName.c_str());
+            AVCodecContext* ctx = avcodec_alloc_context3(c);
+            ctx->width = m_venc->width;
+            ctx->height = m_venc->height;
+            ctx->time_base = m_venc->time_base;
+            ctx->pix_fmt = m_venc->pix_fmt;
+            ffhw::configureEncoder(ctx, c, s, false);
+            AVFrame* f = av_frame_alloc();
+            AVPacket* pk = av_packet_alloc();
+            if (avcodec_open2(ctx, c, nullptr) >= 0) {
+                f->format = ctx->pix_fmt;
+                f->width = ctx->width;
+                f->height = ctx->height;
+                if (av_frame_get_buffer(f, 0) >= 0) {
+                    av_frame_make_writable(f);
+                    for (int i = 0; i < 4 && f->data[i]; ++i)
+                        std::memset(f->data[i], 0, size_t(f->linesize[i]) * size_t(i == 0 ? ctx->height : AV_CEIL_RSHIFT(ctx->height, pd ? pd->log2_chroma_h : 0)));
+                    f->pts = 0;
+                    if (avcodec_send_frame(ctx, f) >= 0 && avcodec_send_frame(ctx, nullptr) >= 0 && avcodec_receive_packet(ctx, pk) >= 0)
+                        m_format.dnxCid = dnxCid(pk->data, pk->size);
+                }
+            }
+            av_packet_free(&pk);
+            av_frame_free(&f);
+            avcodec_free_context(&ctx);
+        }
+    }
     bool m_finished = false;
 };
 

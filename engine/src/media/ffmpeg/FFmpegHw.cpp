@@ -152,6 +152,18 @@ std::vector<EncoderChoice> encoderCandidates(const EncodeSettings& s) {
     return out;
 }
 
+AVPixelFormat encoderInputFormat(const AVCodec* codec, const EncodeSettings& s) {
+    const std::string name = codec->name;
+    if (name == "prores_ks" || name == "prores_aw")
+        return s.profile == "4444" || s.profile == "4444xq" ? AV_PIX_FMT_YUV444P10LE : AV_PIX_FMT_YUV422P10LE;
+    if (name == "dnxhd") {
+        if (s.profile == "dnxhr_444") return AV_PIX_FMT_YUV444P10LE;
+        if (s.profile == "dnxhr_hqx") return AV_PIX_FMT_YUV422P10LE;
+        return AV_PIX_FMT_YUV422P;
+    }
+    return encoderInputFormat(codec);
+}
+
 AVPixelFormat encoderInputFormat(const AVCodec* codec) {
     const auto fmts = supportedPixFmts(codec);
     if (fmts.empty() || std::find(fmts.begin(), fmts.end(), AV_PIX_FMT_YUV420P) != fmts.end()) return AV_PIX_FMT_YUV420P;
@@ -190,9 +202,11 @@ void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSet
         av_opt_set_int(p, "quality", std::clamp(100 - (q - 10) * 2, 1, 100), 0);
         enc->bit_rate = s.videoBitrate;
     } else if (name == "prores_ks") {
-        av_opt_set(p, "profile", "proxy", 0);
+        av_opt_set(p, "profile", s.profile.empty() ? "hq" : s.profile.c_str(), 0);
+        enc->thread_type = FF_THREAD_SLICE;  // no frame delay: smart rendering mixes copied frames in order
     } else if (name == "dnxhd") {
-        av_opt_set(p, "profile", "dnxhr_lb", 0);  // any frame size; 4:2:2 8-bit
+        av_opt_set(p, "profile", s.profile.empty() ? "dnxhr_hq" : s.profile.c_str(), 0);  // DNxHR: any frame size
+        enc->thread_type = FF_THREAD_SLICE;
     } else {
         enc->bit_rate = s.videoBitrate;
     }

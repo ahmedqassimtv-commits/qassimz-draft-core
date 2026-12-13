@@ -641,6 +641,38 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     const int64_t total = std::max<int64_t>(1, f1 - f0);
     int64_t samplesWritten = 0;
 
+    // Smart rendering plan: which frames are copied from which source (decided before any rendering).
+    m_exportStats = ExportStats{};
+    struct Copy { MediaReader* reader = nullptr; Time time; };
+    std::vector<Copy> plan;
+    std::map<std::string, std::unique_ptr<MediaReader>> copyReaders;  // own readers: used by this thread only
+    const CompressedFormat outFormat = writer.videoFormat();
+    if (opts.smartRender && outFormat.intraOnly) {
+        plan.resize(size_t(std::max<int64_t>(0, f1 - f0)));
+        std::map<std::string, bool> usable;
+        for (int64_t f = f0; f < f1; ++f) {
+            std::string path;
+            Time ts;
+            if (!passThroughSource(seq, f, &path, &ts)) continue;
+            auto u = usable.find(path);
+            if (u == usable.end()) {
+                bool ok = false;
+                if (auto rr = openMediaReader(path)) {
+                    auto fmt = rr.value()->compressedFormat();
+                    ok = fmt && fmt.value().matches(outFormat);
+                    if (ok) copyReaders[path] = std::move(rr.value());
+                }
+                u = usable.emplace(path, ok).first;
+            }
+            if (u->second) plan[size_t(f - f0)] = Copy{copyReaders[path].get(), ts};
+        }
+    }
+    auto copyFrame = [&](int64_t f) -> const Copy* {
+        if (plan.empty()) return nullptr;
+        const Copy& c = plan[size_t(f - f0)];
+        return c.reader ? &c : nullptr;
+    };
+
     // Render ahead on worker threads (each with its own Renderer) while this thread encodes in order.
     int workers = opts.renderWorkers > 0 ? opts.renderWorkers : perf::currentProfile().renderWorkers;
     workers = int(std::clamp<int64_t>(workers, 1, std::min<int64_t>(8, total)));
@@ -673,7 +705,8 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
                         if (ahead.stop || ahead.next >= f1) return;
                         f = ahead.next++;
                     }
-                    auto img = renderers[size_t(i)]->renderFrame(seq, seq.frameRate.timeOfFrame(f), {});
+                    Result<ConstImagePtr> img = ConstImagePtr{};  // copied by the encoder thread: nothing to render
+                    if (!copyFrame(f)) img = renderers[size_t(i)]->renderFrame(seq, seq.frameRate.timeOfFrame(f), {});
                     std::lock_guard lk(ahead.m);
                     ahead.done.emplace(f, std::move(img));
                     ahead.cv.notify_all();
@@ -703,10 +736,25 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
             ahead.consumed = f + 1;
             ahead.cv.notify_all();
         } else {
-            img = renderFrame(seq, t, {});
+            img = copyFrame(f) ? Result<ConstImagePtr>(ConstImagePtr{}) : renderFrame(seq, t, {});
         }
         if (!img) return img.error();
-        if (auto r = writer.writeVideo(*img.value()); !r) return r;
+        bool copied = false;
+        if (const Copy* c = copyFrame(f)) {
+            if (auto packet = c->reader->compressedVideo(c->time)) {
+                if (auto r = writer.writeVideoPacket(packet.value()); !r) return r;
+                copied = true;
+                ++m_exportStats.copied;
+            } else {
+                QD_WARN("smart render: frame {} not copied ({}), rendering it", f, packet.error().message);
+            }
+        }
+        if (!copied) {
+            if (!img.value()) img = renderFrame(seq, t, {});  // planned as a copy but the copy failed
+            if (!img) return img.error();
+            if (auto r = writer.writeVideo(*img.value()); !r) return r;
+        }
+        ++m_exportStats.frames;
 
         if (es.withAudio) {
             // Audio samples up to the end of this frame (exact, no drift).
@@ -724,7 +772,37 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         }
         if (opts.onProgress) opts.onProgress(static_cast<double>(f - f0 + 1) / total);
     }
+    if (m_exportStats.copied) QD_INFO("smart render: {} of {} frames copied from sources", m_exportStats.copied, m_exportStats.frames);
     return writer.finish();
+}
+
+bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string* path, Time* sourceTime) {
+    const Time t = seq.frameRate.timeOfFrame(frame);
+    const Clip* only = nullptr;
+    for (const auto& track : seq.videoTracks) {
+        if (track->muted) continue;
+        ClipPtr clip = track->clipAt(t);
+        if (!clip || !clip->enabled || !clip->useVideo) continue;
+        if (only) return false;  // two layers: composited
+        only = clip.get();
+    }
+    if (!only || only->kind != Clip::Kind::Media) return false;
+    const Clip& c = *only;
+    for (const auto& fx : c.effects)
+        if (fx->enabled()) return false;
+    if (c.speed != Rational(1) || c.reverse || !c.timeRemap.empty()) return false;
+    const Time lt = c.localTime(t);
+    if (c.transitionIn && lt < c.transitionIn->duration) return false;
+    const Vec2 pos = c.motion.position.valueAt(lt), scale = c.motion.scale.valueAt(lt), anchor = c.motion.anchor.valueAt(lt);
+    if (pos.x != 0 || pos.y != 0 || scale.x != 1 || scale.y != 1 || anchor.x != 0 || anchor.y != 0) return false;
+    if (c.motion.rotation.valueAt(lt) != 0 || c.motion.opacity.valueAt(lt) < 1.0f || c.motion.blend != BlendMode::Normal) return false;
+    auto info = m_project.media.probe(c.mediaPath);
+    if (!info || !info.value().hasVideo || info.value().isStill) return false;
+    const MediaInfo& mi = info.value();
+    if (mi.width != seq.width || mi.height != seq.height || !(mi.frameRate.fps == seq.frameRate.fps)) return false;
+    *path = c.mediaPath;
+    *sourceTime = c.sourceFrameTime(t, seq.frameRate.frameDuration());
+    return true;
 }
 
 // ---------------------------------------------------------------- disk render cache: signatures and render bar

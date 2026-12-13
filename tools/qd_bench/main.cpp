@@ -392,6 +392,59 @@ int main(int argc, char** argv) {
         fs::remove_all(dir);
     }
 
+    // Smart rendering: a 1080p ProRes HQ clip exported to ProRes HQ, untouched (copied) and fully re-encoded.
+    {
+        Json sr = Json::object();
+        const int n = o.quick ? 50 : 100;
+        const std::string src = (o.mediaDir / "smart_src.mov").string();
+        EncodeSettings es;
+        es.width = 1920;
+        es.height = 1080;
+        es.frameRate = FrameRate{Rational(25)};
+        es.videoCodec = "prores_ks";
+        es.profile = "hq";
+        es.hardware = HardwareMode::Off;
+        es.withAudio = false;
+        bool made = false;
+        if (auto wr = createMediaWriter(src, es)) {
+            made = true;
+            for (int i = 0; i < n && made; ++i) {
+                Image img = ops::solid(1920, 1080, Color(0.2f, 0.25f, 0.3f, 1));
+                ops::drawRect(img, {float(i * 37 % 1800), 300}, {120, 400}, Color(0.9f, 0.6f, 0.2f, 1));
+                made = static_cast<bool>(wr.value()->writeVideo(img));
+            }
+            made = made && static_cast<bool>(wr.value()->finish());
+        }
+        if (made) {
+            auto project = std::make_shared<Project>();
+            Editor ed(project);
+            auto seq = project->addSequence("Smart", 1920, 1080, FrameRate{Rational(25)});
+            auto v = ed.addTrack(*seq, TrackType::Video);
+            (void)ed.addMediaClip(*seq, v.value()->id, src, Rational(0));
+            for (bool smart : {true, false}) {
+                Renderer r(*project);
+                Renderer::ExportOptions eo;
+                eo.encode = es;
+                eo.encode.withAudio = false;
+                eo.smartRender = smart;
+                const fs::path out = o.mediaDir / (smart ? "smart_on.mov" : "smart_off.mov");
+                const auto t0 = Clock::now();
+                auto res = r.exportSequence(*seq, out.string(), eo);
+                const double secs = since(t0);
+                Json j = Json::object();
+                j["fps"] = res && secs > 0 ? double(n) / secs : 0.0;
+                j["copied"] = r.lastExportStats().copied;
+                row(std::string("export 1080p ProRes HQ ") + (smart ? "(smart render)" : "(re-encode)"),
+                    res ? num(j, "fps") + " fps" : "error",
+                    res ? std::to_string(r.lastExportStats().copied) + "/" + std::to_string(n) + " frames copied" : res.error().message);
+                sr[smart ? "smart" : "reencode"] = std::move(j);
+                fs::remove(out);
+            }
+        }
+        fs::remove(src);
+        report["smartRender"] = std::move(sr);
+    }
+
     Json ex = Json::array();
     for (HardwareMode m : {HardwareMode::Auto, HardwareMode::Off}) {
         Json j = exportBench(b, o, m, exportFrames);
