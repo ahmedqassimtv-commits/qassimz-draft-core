@@ -1,0 +1,86 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Geometric effects (inverse mapping): for each output pixel, where in the source do we sample?
+// GPU mirror of WarpNode::map in engine/src/effects/VideoEffects.cpp. Keep both in sync.
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P {
+    int w, h, mode, edge;   // edge: 0 transparent, 1 clamp, 2 wrap, 3 mirror
+    float p[16];
+} pc;
+
+const float PI = 3.14159265358979323846;
+
+vec4 fetch(int x, int y) {
+    if (x < 0 || y < 0 || x >= pc.w || y >= pc.h) return vec4(0.0);
+    return load1(y * pc.w + x);
+}
+// Image::sample: bilinear, pixel centres at +0.5, transparent outside.
+vec4 sampleBilinear(vec2 q) {
+    vec2 f = q - 0.5;
+    ivec2 i0 = ivec2(floor(f));
+    vec2 t = f - vec2(i0);
+    vec4 a = fetch(i0.x, i0.y), b = fetch(i0.x + 1, i0.y), c = fetch(i0.x, i0.y + 1), d = fetch(i0.x + 1, i0.y + 1);
+    return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
+}
+float wrapf(float v, float n) { v = v - n * trunc(v / n); return v < 0.0 ? v + n : v; }
+float mirrorf(float v, float n) { float a = abs(v); float m = a - 2.0 * n * trunc(a / (2.0 * n)); return m > n ? 2.0 * n - m : m; }
+
+vec2 warp(vec2 q) {
+    const float W = float(pc.w), H = float(pc.h);
+    if (pc.mode == 0) {         // mirror: p0,p1 centre, p2 angle (radians)
+        vec2 n = vec2(cos(pc.p[2]), sin(pc.p[2]));
+        float d = (q.x - pc.p[0]) * n.x + (q.y - pc.p[1]) * n.y;
+        return d > 0.0 ? q - 2.0 * d * n : q;
+    }
+    if (pc.mode == 1) return q - vec2(pc.p[0], pc.p[1]);                                   // offset
+    if (pc.mode == 2) return vec2(pc.p[0] > 0.5 ? W - q.x : q.x, pc.p[1] > 0.5 ? H - q.y : q.y); // flip
+    if (pc.mode == 3) {         // lens distortion: p0 k
+        vec2 c = vec2(W * 0.5, H * 0.5);
+        float r = sqrt(c.x * c.x + c.y * c.y);
+        vec2 d = (q - c) * (1.0 / r);
+        float r2 = d.x * d.x + d.y * d.y;
+        return c + d * (r * (1.0 + pc.p[0] * r2));
+    }
+    if (pc.mode == 4) {         // twirl: p0 angle (radians), p1 radius, p2,p3 centre
+        vec2 c = vec2(pc.p[2], pc.p[3]);
+        vec2 d = q - c;
+        float dist = length(d);
+        if (dist >= pc.p[1]) return q;
+        float t = 1.0 - dist / pc.p[1], th = pc.p[0] * t * t;
+        float cs = cos(th), sn = sin(th);
+        return c + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
+    }
+    if (pc.mode == 5) {         // wave warp: p0 height, p1 width, p2 direction (radians), p3 phase
+        vec2 axis = vec2(cos(pc.p[2]), sin(pc.p[2]));
+        float along = q.x * axis.x + q.y * axis.y;
+        float off = pc.p[0] * sin(along / pc.p[1] * 2.0 * PI - pc.p[3]);
+        return q + vec2(-axis.y, axis.x) * off;
+    }
+    if (pc.mode == 6) {         // spherize: p0 radius, p1,p2 centre, p3 amount
+        vec2 c = vec2(pc.p[1], pc.p[2]);
+        vec2 d = q - c;
+        float dist = length(d) / pc.p[0];
+        if (dist >= 1.0 || dist <= 0.0) return q;
+        float f = pow(dist, 1.0 + pc.p[3]) / dist;
+        return c + d * f;
+    }
+    if (pc.mode == 7) {         // corner pin: homography p0..p7 (output -> source)
+        float d = pc.p[6] * q.x + pc.p[7] * q.y + 1.0;
+        if (abs(d) < 1e-9) return vec2(-1e9);
+        return vec2((pc.p[0] * q.x + pc.p[1] * q.y + pc.p[2]) / d, (pc.p[3] * q.x + pc.p[4] * q.y + pc.p[5]) / d);
+    }
+    if (pc.mode == 8) return q * pc.p[0];                                                   // replicate
+    return q;
+}
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    vec2 s = warp(vec2(pos) + 0.5);
+    const float W = float(pc.w), H = float(pc.h);
+    if (pc.edge == 1) s = vec2(clamp(s.x, 0.5, W - 0.5), clamp(s.y, 0.5, H - 0.5));
+    else if (pc.edge == 2) s = vec2(wrapf(s.x, W), wrapf(s.y, H));
+    else if (pc.edge == 3) s = vec2(mirrorf(s.x, W), mirrorf(s.y, H));
+    store0(pos.y * pc.w + pos.x, sampleBilinear(s));
+}
