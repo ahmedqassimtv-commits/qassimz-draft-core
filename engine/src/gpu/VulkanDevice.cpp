@@ -3,9 +3,13 @@
 // on macOS/iOS through MoltenVK, and on machines without a GPU through lavapipe/SwiftShader.
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <vector>
 
 #include "qd/core/Log.h"
 #include "qd/gpu/Gpu.h"
@@ -87,10 +91,18 @@ AdapterInfo describe(VkPhysicalDevice pd, int index) {
 
 constexpr int kBindings = 5; // 4 textures + table
 
+// Memory: textures live in device-local VRAM (fast for the kernels, and the big heap: a discrete card's
+// host-visible device memory is often only a 256 MB BAR window). Uploads and downloads go through
+// host-visible staging buffers and copy commands. With ReBAR / unified memory (a host-visible device-local
+// heap as big as VRAM) textures are mapped directly instead: zero copy.
 struct Core {
     VkPhysicalDevice phys = VK_NULL_HANDLE;
     VkDevice dev = VK_NULL_HANDLE;
-    uint32_t memType = 0;
+    VkPhysicalDeviceMemoryProperties mem{};
+    uint32_t deviceTypes = 0;   // bit mask of device-local memory types, best first in `devicePref`
+    uint32_t hostTypes = 0;
+    std::vector<uint32_t> devicePref, hostPref;
+    bool zeroCopy = false;      // textures are host-visible device memory
     ~Core() { if (dev) vkDestroyDevice(dev, nullptr); }
 };
 
@@ -98,8 +110,9 @@ struct Buffer {
     std::shared_ptr<Core> core;
     VkBuffer buf = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;
-    void* mapped = nullptr;
+    void* mapped = nullptr;     // null for device-local (non zero-copy) buffers
     VkDeviceSize size = 0;
+    bool host = false;          // staging / table buffer (host-visible)
     ~Buffer() {
         if (mapped) vkUnmapMemory(core->dev, mem);
         if (buf) vkDestroyBuffer(core->dev, buf, nullptr);
@@ -107,6 +120,37 @@ struct Buffer {
     }
 };
 using BufferPtr = std::shared_ptr<Buffer>;
+
+// Recycles buffers: allocating GPU memory costs milliseconds and every frame needs the same sizes again.
+// A buffer comes back here when its last reference drops - after the GPU finished with it, since the
+// in-flight list holds a reference until the fence - so reuse never races the queue.
+struct BufferPool {
+    std::mutex mutex;
+    std::multimap<VkDeviceSize, Buffer*> free[2];  // [0] device, [1] host
+    VkDeviceSize bytes[2] = {0, 0}, cap[2] = {0, 0};
+    ~BufferPool() {
+        for (auto& f : free)
+            for (auto& [sz, b] : f) delete b;
+    }
+    Buffer* take(VkDeviceSize size, bool host) {
+        std::lock_guard lk(mutex);
+        auto& f = free[host ? 1 : 0];
+        auto it = f.lower_bound(size);
+        if (it == f.end() || it->first > size + size / 4) return nullptr;  // close fit only
+        Buffer* b = it->second;
+        bytes[host ? 1 : 0] -= it->first;
+        f.erase(it);
+        return b;
+    }
+    bool give(Buffer* b) {
+        std::lock_guard lk(mutex);
+        const int k = b->host ? 1 : 0;
+        if (bytes[k] + b->size > cap[k]) return false;
+        free[k].emplace(b->size, b);
+        bytes[k] += b->size;
+        return true;
+    }
+};
 
 class VkTexture final : public Texture {
 public:
@@ -151,18 +195,7 @@ public:
         if (vkCreateDevice(pd, &dci, nullptr, &m_core->dev) != VK_SUCCESS) return false;
         vkGetDeviceQueue(m_core->dev, m_family, 0, &m_queue);
 
-        // Memory: host-visible + coherent; prefer device-local too (ReBAR / unified memory = zero-copy).
-        VkPhysicalDeviceMemoryProperties mp;
-        vkGetPhysicalDeviceMemoryProperties(pd, &mp);
-        int best = -1, bestScore = -1;
-        for (uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
-            auto f = mp.memoryTypes[i].propertyFlags;
-            if (!(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) || !(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) continue;
-            int score = (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) ? 2 : 1;
-            if (score > bestScore) { best = static_cast<int>(i); bestScore = score; }
-        }
-        if (best < 0) return false;
-        m_core->memType = static_cast<uint32_t>(best);
+        if (!chooseMemory()) return false;
 
         VkCommandPoolCreateInfo cpi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -197,8 +230,13 @@ public:
         dpi.pPoolSizes = &ps;
         vkCreateDescriptorPool(m_core->dev, &dpi, nullptr, &m_descPool);
 
-        m_dummy = makeBuffer(64);
-        QD_INFO("GPU: {} ({}, {}, {} MB)", m_info.name, m_info.vendor, m_info.api, m_info.memoryBytes >> 20);
+        m_pool = std::make_shared<BufferPool>();
+        // Keep up to a quarter of VRAM (at most 1.5 GB) of free textures for reuse, and 256 MB of staging.
+        m_pool->cap[0] = std::min<VkDeviceSize>(std::max<uint64_t>(m_info.memoryBytes / 4, 256ull << 20), 1536ull << 20);
+        m_pool->cap[1] = 256ull << 20;
+        m_dummy = makeBuffer(64, true);
+        QD_INFO("GPU: {} ({}, {}, {} MB, {})", m_info.name, m_info.vendor, m_info.api, m_info.memoryBytes >> 20,
+                m_core->zeroCopy ? "zero-copy memory" : "VRAM + staging");
         return true;
     }
 
@@ -207,6 +245,7 @@ public:
         vkDeviceWaitIdle(m_core->dev);
         m_inFlight.clear();
         m_dummy.reset();
+        m_pool.reset();  // frees the recycled buffers (textures still alive delete themselves)
         for (auto& [name, p] : m_pipelines) {
             vkDestroyPipeline(m_core->dev, p.pipeline, nullptr);
             vkDestroyShaderModule(m_core->dev, p.module, nullptr);
@@ -221,21 +260,60 @@ public:
     const AdapterInfo& info() const override { return m_info; }
 
     TexturePtr create(int w, int h) override {
-        auto b = makeBuffer(static_cast<VkDeviceSize>(w) * h * 16);
-        std::memset(b->mapped, 0, b->size);
+        const VkDeviceSize size = static_cast<VkDeviceSize>(w) * h * 16;
+        auto b = makeBuffer(size, false);
+        if (b->mapped) {
+            std::memset(b->mapped, 0, size);
+        } else {
+            std::lock_guard lock(m_mutex);
+            beginLocked();
+            vkCmdFillBuffer(m_cmd, b->buf, 0, VK_WHOLE_SIZE, 0);
+            barrierLocked();
+            m_inFlight.push_back(b);
+        }
         return std::make_shared<VkTexture>(w, h, std::move(b));
     }
 
     TexturePtr upload(const Image& img) override {
-        auto b = makeBuffer(static_cast<VkDeviceSize>(img.pixelCount()) * 16);
-        std::memcpy(b->mapped, img.data(), img.pixelCount() * 16);
+        const VkDeviceSize size = static_cast<VkDeviceSize>(img.pixelCount()) * 16;
+        auto b = makeBuffer(size, false);
+        if (b->mapped) {
+            std::memcpy(b->mapped, img.data(), size);
+        } else {
+            auto staging = makeBuffer(size, true);
+            std::memcpy(staging->mapped, img.data(), size);
+            std::lock_guard lock(m_mutex);
+            beginLocked();
+            VkBufferCopy region{0, 0, size};
+            vkCmdCopyBuffer(m_cmd, staging->buf, b->buf, 1, &region);
+            barrierLocked();
+            m_inFlight.push_back(std::move(staging));
+            m_inFlight.push_back(b);
+        }
         return std::make_shared<VkTexture>(img.width(), img.height(), std::move(b));
     }
 
     Image download(Texture& tex) override {
-        finish();
+        auto& vt = static_cast<VkTexture&>(tex);
         Image out(tex.width(), tex.height());
-        std::memcpy(out.data(), static_cast<VkTexture&>(tex).buffer->mapped, out.pixelCount() * 16);
+        const VkDeviceSize size = static_cast<VkDeviceSize>(out.pixelCount()) * 16;
+        if (vt.buffer->mapped) {
+            finish();
+            std::memcpy(out.data(), vt.buffer->mapped, size);
+            return out;
+        }
+        auto staging = makeBuffer(size, true);
+        {
+            std::lock_guard lock(m_mutex);
+            beginLocked();
+            VkBufferCopy region{0, 0, size};
+            vkCmdCopyBuffer(m_cmd, vt.buffer->buf, staging->buf, 1, &region);
+            barrierLocked();
+            m_inFlight.push_back(vt.buffer);
+            m_inFlight.push_back(staging);
+            flushLocked();
+        }
+        std::memcpy(out.data(), staging->mapped, size);
         return out;
     }
 
@@ -244,12 +322,7 @@ public:
         Pipeline* p = pipeline(d.kernel);
         if (!p) return;
         if (m_setsUsed >= kMaxSets) flushLocked();
-        if (!m_recording) {
-            VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-            bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-            vkBeginCommandBuffer(m_cmd, &bi);
-            m_recording = true;
-        }
+        beginLocked();
         VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         ai.descriptorPool = m_descPool;
         ai.descriptorSetCount = 1;
@@ -260,7 +333,7 @@ public:
 
         BufferPtr table = m_dummy;
         if (!d.table.empty()) {
-            table = makeBuffer(d.table.size_bytes());
+            table = makeBuffer(d.table.size_bytes(), true);
             std::memcpy(table->mapped, d.table.data(), d.table.size_bytes());
         }
         VkDescriptorBufferInfo infos[kBindings];
@@ -286,12 +359,7 @@ public:
         std::memcpy(pcData, d.params, std::min<size_t>(d.paramsSize, 128));
         vkCmdPushConstants(m_cmd, m_pipeLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 128, pcData);
         vkCmdDispatch(m_cmd, static_cast<uint32_t>(std::max(1, d.groupsX)), static_cast<uint32_t>(std::max(1, d.groupsY)), 1);
-        // Each kernel sees the results of the previous one.
-        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-        mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
-        vkCmdPipelineBarrier(m_cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+        barrierLocked();  // each kernel (and copy) sees the results of the previous one
     }
 
     void finish() override {
@@ -301,6 +369,68 @@ public:
 
 private:
     static constexpr uint32_t kMaxSets = 1024;
+
+    void beginLocked() {
+        if (m_recording) return;
+        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(m_cmd, &bi);
+        m_recording = true;
+    }
+
+    // Kernels and copies run in order: everything written so far is visible to what comes next.
+    void barrierLocked() {
+        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
+                           VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
+        const VkPipelineStageFlags src = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT;
+        const VkPipelineStageFlags dst = src | VK_PIPELINE_STAGE_HOST_BIT;
+        vkCmdPipelineBarrier(m_cmd, src, dst, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    }
+
+    // Picks the texture memory (device-local, or host-visible device-local when that heap is as big as VRAM)
+    // and the staging memory (host-visible + coherent, cached when possible: downloads read it).
+    bool chooseMemory() {
+        auto& mp = m_core->mem;
+        vkGetPhysicalDeviceMemoryProperties(m_core->phys, &mp);
+        VkDeviceSize biggestDeviceHeap = 0;
+        for (uint32_t h = 0; h < mp.memoryHeapCount; ++h)
+            if (mp.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+                biggestDeviceHeap = std::max(biggestDeviceHeap, mp.memoryHeaps[h].size);
+        struct Cand { uint32_t type; int score; };
+        std::vector<Cand> dev, host;
+        bool zeroCopy = false;
+        for (uint32_t i = 0; i < mp.memoryTypeCount; ++i) {
+            const auto f = mp.memoryTypes[i].propertyFlags;
+            const VkDeviceSize heap = mp.memoryHeaps[mp.memoryTypes[i].heapIndex].size;
+            const bool local = f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+            const bool visible = (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            if (local) {
+                // ReBAR / unified memory: the host sees (nearly) all of VRAM.
+                const bool bigWindow = visible && heap >= biggestDeviceHeap * 3 / 4 && heap >= (1ull << 30);
+                dev.push_back({i, bigWindow ? 3 : visible ? 1 : 2});
+                zeroCopy = zeroCopy || bigWindow;
+            }
+            if (visible) host.push_back({i, (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT ? 2 : 1) + (local ? 0 : 4)});
+        }
+        auto order = [](std::vector<Cand>& v, std::vector<uint32_t>& out, uint32_t& mask) {
+            std::stable_sort(v.begin(), v.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+            for (const auto& c : v) { out.push_back(c.type); mask |= 1u << c.type; }
+        };
+        order(dev, m_core->devicePref, m_core->deviceTypes);
+        order(host, m_core->hostPref, m_core->hostTypes);
+        if (m_core->hostPref.empty()) return false;  // staging is mandatory
+        if (m_core->devicePref.empty()) {             // software rasterisers: one host heap for everything
+            m_core->devicePref = m_core->hostPref;
+            m_core->deviceTypes = m_core->hostTypes;
+            zeroCopy = true;
+        }
+        // QD_GPU_STAGING=1 forces the VRAM + staging path (tests it on drivers that would map everything).
+        if (const char* e = std::getenv("QD_GPU_STAGING"); e && e[0] == '1') zeroCopy = false;
+        m_core->zeroCopy = zeroCopy;
+        return true;
+    }
 
     void flushLocked() {
         if (m_recording) {
@@ -319,27 +449,61 @@ private:
         m_inFlight.clear();
     }
 
-    BufferPtr makeBuffer(VkDeviceSize size) {
-        auto b = std::make_shared<Buffer>();
+    // host = staging/table buffer (always mapped); otherwise a texture (mapped only with zero-copy memory).
+    BufferPtr makeBuffer(VkDeviceSize size, bool host) {
+        size = std::max<VkDeviceSize>(size, 16);
+        std::weak_ptr<BufferPool> pool = m_pool;
+        auto recycle = [pool](Buffer* b) {
+            if (auto p = pool.lock(); p && p->give(b)) return;
+            delete b;
+        };
+        if (m_pool) {
+            if (Buffer* b = m_pool->take(size, host)) return BufferPtr(b, recycle);
+        }
+        const bool mapped = host || m_core->zeroCopy;
+        auto b = std::unique_ptr<Buffer>(new Buffer);
         b->core = m_core;
-        b->size = std::max<VkDeviceSize>(size, 16);
+        b->size = size;
+        b->host = host;
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bci.size = b->size;
-        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        bci.size = size;
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        vkCreateBuffer(m_core->dev, &bci, nullptr, &b->buf);
+        if (vkCreateBuffer(m_core->dev, &bci, nullptr, &b->buf) != VK_SUCCESS) throw std::bad_alloc();
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(m_core->dev, b->buf, &req);
-        VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        mai.allocationSize = req.size;
-        mai.memoryTypeIndex = m_core->memType;
-        if (vkAllocateMemory(m_core->dev, &mai, nullptr, &b->mem) != VK_SUCCESS) {
+        const auto& pref = host ? m_core->hostPref : m_core->devicePref;
+        VkResult r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        for (uint32_t type : pref) {
+            if (!(req.memoryTypeBits & (1u << type))) continue;
+            const auto f = m_core->mem.memoryTypes[type].propertyFlags;
+            if (mapped && !(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
+            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            mai.allocationSize = req.size;
+            mai.memoryTypeIndex = type;
+            r = vkAllocateMemory(m_core->dev, &mai, nullptr, &b->mem);
+            if (r == VK_SUCCESS) break;
+            // That heap is full: drop the recycled buffers and try once more before the next type.
+            if (m_pool) trimPool();
+            r = vkAllocateMemory(m_core->dev, &mai, nullptr, &b->mem);
+            if (r == VK_SUCCESS) break;
+        }
+        if (r != VK_SUCCESS) {
             QD_ERROR("GPU out of memory allocating {} MB", size >> 20);
             throw std::bad_alloc();
         }
         vkBindBufferMemory(m_core->dev, b->buf, b->mem, 0);
-        vkMapMemory(m_core->dev, b->mem, 0, VK_WHOLE_SIZE, 0, &b->mapped);
-        return b;
+        if (mapped) vkMapMemory(m_core->dev, b->mem, 0, VK_WHOLE_SIZE, 0, &b->mapped);
+        return BufferPtr(b.release(), recycle);
+    }
+
+    void trimPool() {
+        std::lock_guard lk(m_pool->mutex);
+        for (int k = 0; k < 2; ++k) {
+            for (auto& [sz, b] : m_pool->free[k]) delete b;
+            m_pool->free[k].clear();
+            m_pool->bytes[k] = 0;
+        }
     }
 
     Pipeline* pipeline(const std::string& name) {
@@ -377,6 +541,7 @@ private:
     VkDescriptorPool m_descPool = VK_NULL_HANDLE;
     std::map<std::string, Pipeline> m_pipelines;
     std::vector<BufferPtr> m_inFlight;
+    std::shared_ptr<BufferPool> m_pool;
     BufferPtr m_dummy;
     uint32_t m_setsUsed = 0;
     bool m_recording = false;
