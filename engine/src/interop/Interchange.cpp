@@ -52,11 +52,20 @@ std::string readText(const std::string& path) {
     return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
+// UTF-8 std::string <-> fs::path without going through the Windows ANSI code page.
+fs::path utf8Path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+std::string utf8String(const fs::path& p) {
+    const std::u8string u = p.generic_u8string();
+    return std::string(u.begin(), u.end());
+}
+
 std::string resolveMediaPath(const std::string& p, const std::string& baseDir) {
     if (p.empty()) return p;
-    fs::path fp(p);
-    if (fp.is_relative() && !baseDir.empty()) fp = fs::path(baseDir) / fp;
-    return fp.lexically_normal().string();
+    // Absolute paths are kept exactly as written: they may come from another OS (a Mac's /Volumes/...
+    // inside a Premiere XML opened on Windows) and must still match when the media is relinked.
+    const bool rooted = p[0] == '/' || p[0] == '\\' || (p.size() > 1 && p[1] == ':');
+    if (rooted || baseDir.empty()) return p;
+    return utf8String((utf8Path(baseDir) / utf8Path(p)).lexically_normal());
 }
 
 void noteMedia(ImportReport& rep, const std::string& path) {
