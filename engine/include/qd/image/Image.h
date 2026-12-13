@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "qd/core/Math.h"
@@ -13,10 +14,38 @@
 
 namespace qd {
 
+namespace detail {
+// Frame-sized blocks are recycled: a fresh 33-133 MB block comes from the OS as untouched pages, and
+// faulting them in on every frame cost more than decoding it. Blocks under 4 MB use the normal heap.
+void* frameAlloc(size_t bytes);
+void frameFree(void* p, size_t bytes) noexcept;
+// Most bytes kept for reuse (default 1 GB; the performance profile may change it). 0 disables reuse.
+void setFramePoolLimit(size_t bytes);
+size_t framePoolBytes();
+} // namespace detail
+
+// Allocator for pixels: leaves new elements uninitialised (a UHD float frame is 133 MB, and zeroing it
+// on one thread before the real, parallel write cost more than decoding the frame) and recycles
+// frame-sized blocks.
+template <typename T>
+struct DefaultInitAllocator : std::allocator<T> {
+    using value_type = T;
+    template <typename U> struct rebind { using other = DefaultInitAllocator<U>; };
+    DefaultInitAllocator() = default;
+    template <typename U> DefaultInitAllocator(const DefaultInitAllocator<U>&) noexcept {}
+    T* allocate(size_t n) { return static_cast<T*>(detail::frameAlloc(n * sizeof(T))); }
+    void deallocate(T* p, size_t n) noexcept { detail::frameFree(p, n * sizeof(T)); }
+    template <typename U> bool operator==(const DefaultInitAllocator<U>&) const noexcept { return true; }
+    template <typename U> void construct(U* p) noexcept { ::new (static_cast<void*>(p)) U; }
+    template <typename U, typename... A> void construct(U* p, A&&... a) { ::new (static_cast<void*>(p)) U(std::forward<A>(a)...); }
+};
+
 class Image {
 public:
     Image() = default;
     Image(int width, int height, Color fill = Color(0, 0, 0, 0));
+    // Pixels left uninitialised: only for code that writes every pixel right away.
+    static Image uninitialized(int width, int height);
 
     int width() const { return m_width; }
     int height() const { return m_height; }
@@ -45,7 +74,7 @@ public:
 private:
     int m_width = 0;
     int m_height = 0;
-    std::vector<float> m_pixels;
+    std::vector<float, DefaultInitAllocator<float>> m_pixels;
 };
 
 using ImagePtr = std::shared_ptr<Image>;

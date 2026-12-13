@@ -1,6 +1,9 @@
 #include "qd/image/Image.h"
 
+#include <algorithm>
 #include <array>
+#include <map>
+#include <mutex>
 #include <cmath>
 #include <cstdio>
 
@@ -87,9 +90,94 @@ float linearToSrgb(float v) {
     return srgbEncodeExact(v);
 }
 
+namespace detail {
+namespace {
+constexpr size_t kPooledMin = size_t(4) << 20;
+struct FramePool {
+    std::mutex mutex;
+    std::multimap<size_t, void*> free;
+    size_t bytes = 0, limit = size_t(1) << 30;
+    ~FramePool() {
+        for (auto& [n, p] : free) ::operator delete(p);
+    }
+};
+FramePool& framePool() {
+    static FramePool* p = new FramePool;  // never destroyed: images may outlive static destruction
+    return *p;
+}
+} // namespace
+
+void* frameAlloc(size_t bytes) {
+    if (bytes >= kPooledMin) {
+        auto& fp = framePool();
+        std::lock_guard lk(fp.mutex);
+        if (auto it = fp.free.find(bytes); it != fp.free.end()) {
+            void* p = it->second;
+            fp.free.erase(it);
+            fp.bytes -= bytes;
+            return p;
+        }
+    }
+    return ::operator new(bytes);
+}
+
+void frameFree(void* p, size_t bytes) noexcept {
+    if (!p) return;
+    if (bytes >= kPooledMin) {
+        auto& fp = framePool();
+        std::lock_guard lk(fp.mutex);
+        if (fp.bytes + bytes <= fp.limit) {
+            fp.free.emplace(bytes, p);
+            fp.bytes += bytes;
+            return;
+        }
+        // Full: drop the oldest-sized blocks of other sizes first so the current size keeps recycling.
+        while (!fp.free.empty() && fp.bytes + bytes > fp.limit) {
+            auto it = fp.free.begin();
+            if (it->first == bytes) it = std::prev(fp.free.end());
+            fp.bytes -= it->first;
+            ::operator delete(it->second);
+            fp.free.erase(it);
+        }
+        if (fp.bytes + bytes <= fp.limit) {
+            fp.free.emplace(bytes, p);
+            fp.bytes += bytes;
+            return;
+        }
+    }
+    ::operator delete(p);
+}
+
+void setFramePoolLimit(size_t bytes) {
+    auto& fp = framePool();
+    std::lock_guard lk(fp.mutex);
+    fp.limit = bytes;
+    while (fp.bytes > fp.limit && !fp.free.empty()) {
+        auto it = fp.free.begin();
+        fp.bytes -= it->first;
+        ::operator delete(it->second);
+        fp.free.erase(it);
+    }
+}
+
+size_t framePoolBytes() {
+    auto& fp = framePool();
+    std::lock_guard lk(fp.mutex);
+    return fp.bytes;
+}
+} // namespace detail
+
 Image::Image(int width, int height, Color fill)
-    : m_width(width), m_height(height), m_pixels(static_cast<size_t>(width) * height * 4) {
+    : m_width(width), m_height(height), m_pixels(static_cast<size_t>(std::max(0, width)) * std::max(0, height) * 4) {
     this->fill(fill);
+}
+
+Image Image::uninitialized(int width, int height) {
+    Image img;
+    img.m_width = width;
+    img.m_height = height;
+    img.m_pixels.resize(static_cast<size_t>(std::max(0, width)) * std::max(0, height) * 4);
+    return img;
 }
 
 Color Image::pixel(int x, int y) const {
@@ -103,9 +191,14 @@ void Image::setPixel(int x, int y, Color c) {
 }
 
 void Image::fill(Color c) {
-    for (size_t i = 0; i < m_pixels.size(); i += 4) {
-        m_pixels[i] = c.r; m_pixels[i + 1] = c.g; m_pixels[i + 2] = c.b; m_pixels[i + 3] = c.a;
-    }
+    auto rows = [&](size_t y0, size_t y1) {
+        float* p = m_pixels.data() + y0 * static_cast<size_t>(m_width) * 4;
+        float* e = m_pixels.data() + y1 * static_cast<size_t>(m_width) * 4;
+        for (; p < e; p += 4) { p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = c.a; }
+    };
+    // Large frames: fill (and fault the fresh pages in) on all cores.
+    if (pixelCount() >= (size_t(1) << 18)) JobSystem::instance().parallelFor(0, size_t(m_height), 16, rows);
+    else rows(0, size_t(std::max(0, m_height)));
 }
 
 Color Image::sample(float x, float y) const {
@@ -122,7 +215,7 @@ Color Image::sample(float x, float y) const {
 }
 
 Image Image::fromRGBA8(const uint8_t* src, int width, int height, int strideBytes) {
-    Image img(width, height);
+    Image img = Image::uninitialized(width, height);
     const auto& lut = srgbLut();
     JobSystem::instance().parallelFor(0, static_cast<size_t>(height), 16, [&](size_t y0, size_t y1) {
         for (size_t y = y0; y < y1; ++y) {
