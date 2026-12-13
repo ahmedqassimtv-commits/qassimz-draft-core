@@ -181,17 +181,24 @@ public:
         }
         bool have = false;
         double pts = 0;
+        // Keep a reference to the last decoded frame: when the decoder runs dry (target at or past the
+        // last frame) avcodec_receive_frame has already emptied m_video->frame.
+        AVFrame* held = av_frame_alloc();
         while (m_video->next()) {
             pts = m_video->framePts();
             have = true;
+            av_frame_unref(held);
+            av_frame_ref(held, m_video->frame);
             if (pts + frameDur > target + 1e-6) break; // this frame covers target
         }
         if (!have) {
+            av_frame_free(&held);
             if (m_lastImage) return m_lastImage; // past the end: hold last frame
             return makeError("could not decode frame");
         }
         m_lastPts = pts;
-        m_lastImage = convert(m_video->frame);
+        m_lastImage = convert(held);
+        av_frame_free(&held);
         return m_lastImage;
     }
 

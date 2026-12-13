@@ -185,6 +185,9 @@ private:
             int r = avcodec_receive_packet(enc, m_pkt);
             if (r == AVERROR(EAGAIN) || r == AVERROR_EOF) return {};
             if (r < 0) return makeError("encode: " + ffErr(r));
+            // Encoders like libx264 leave the duration at 0; the MP4 muxer then guesses the last frame's
+            // length as zero and marks that frame as discarded in the edit list (players drop it).
+            if (m_pkt->duration <= 0 && enc == m_venc) m_pkt->duration = 1; // one frame (time_base = 1/fps)
             av_packet_rescale_ts(m_pkt, enc->time_base, st->time_base);
             m_pkt->stream_index = st->index;
             if (int e = av_interleaved_write_frame(m_fmt, m_pkt); e < 0) return makeError("mux: " + ffErr(e));

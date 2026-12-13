@@ -189,6 +189,17 @@ QD_API int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip
 QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const char* document_path,
                                 qd_id linked_sequence /* 0 = first */, double start);
 
+/* ---- Nested sequences and speed */
+/* Place another sequence of the same project as one clip. Refuses a sequence that would contain itself. */
+QD_API qd_id qd_clip_add_nested(qd_project* p, qd_id seq, qd_id track, qd_id nested_sequence, double start);
+/* Premiere's "Nest": moves the clips into a new sequence and puts one nested clip in their place.
+ * Returns the nested clip id; its sequence is listed by qd_sequence_at like any other. */
+QD_API qd_id qd_clips_nest(qd_project* p, qd_id seq, const qd_id* clips, int count, const char* name /* NULL = auto */);
+/* Speed/Duration. percent: 100 = normal, 50 = half speed (twice as long), 200 = double speed (0.01% steps).
+ * The source range is kept, so the clip's duration changes. ripple: shift later clips on the track. */
+QD_API int qd_clip_set_speed(qd_project* p, qd_id seq, qd_id clip, double percent, int reverse, int maintain_pitch,
+                             int ripple);
+
 /* ---- JSON bridge for HTML interfaces (home screen, splash, web panels, the hub)
  * request:  {"id": 7, "method": "timeline.get", "params": {...}}
  * response: {"id": 7, "result": {...}}  or  {"id": 7, "error": "..."}

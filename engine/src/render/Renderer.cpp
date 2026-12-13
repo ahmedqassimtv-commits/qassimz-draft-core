@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "qd/audio/TimeRemap.h"
 #include "qd/core/Log.h"
 
 namespace qd {
@@ -44,12 +45,48 @@ void FrameCache::clear() {
 
 // ---------------------------------------------------------------- Renderer
 namespace {
+// Nested sequences render through the same Renderer, recursively. Per-thread state: depth guards
+// against a sequence nested inside itself (the Editor refuses that, a hand-edited file might not),
+// and the backend of the outermost frame is kept so a CPU-only render stays CPU all the way down.
+constexpr int kMaxNestDepth = 16;
+thread_local int t_nestDepth = 0;
+thread_local RenderBackend t_backend = RenderBackend::Auto;
+struct NestScope {
+    NestScope() { ++t_nestDepth; }
+    ~NestScope() { --t_nestDepth; }
+};
+
 uint64_t hashKey(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     uint64_t h = 1469598103934665603ull;
     for (uint64_t v : {a, b, c, d}) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); }
     return h;
 }
 } // namespace
+
+uint64_t Renderer::deepRevision(const Sequence& seq, int depth) const {
+    uint64_t h = seq.revision;
+    if (depth > kMaxNestDepth) return h;
+    for (const auto* list : {&seq.videoTracks, &seq.audioTracks})
+        for (const auto& tr : *list)
+            for (const auto& c : tr->clips)
+                if (c->kind == Clip::Kind::Nested)
+                    if (SequencePtr ns = m_project.findSequence(c->nestedSequence))
+                        h = hashKey(h, ns->id, deepRevision(*ns, depth + 1), 0);
+    return h;
+}
+
+bool Renderer::showsLink(const Sequence& seq, Time t, int depth) const {
+    if (depth > kMaxNestDepth) return false;
+    for (const auto& tr : seq.videoTracks) {
+        ClipPtr c = tr->clipAt(t);
+        if (!c) continue;
+        if (c->kind == Clip::Kind::Linked) return true;
+        if (c->kind == Clip::Kind::Nested)
+            if (SequencePtr ns = m_project.findSequence(c->nestedSequence))
+                if (showsLink(*ns, c->sourceFrameTime(t, seq.frameRate.frameDuration()), depth + 1)) return true;
+    }
+    return false;
+}
 
 Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip, Time t, float quality, int* authorW,
                                            int* authorH) {
@@ -80,14 +117,25 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         if (!ls) return makeError("linked sequence missing in " + clip.linkedPath);
         setAuthor(ls->width, ls->height);
         doc.value()->project->linkDepth = m_project.linkDepth + 1;
-        auto r = doc.value()->renderer->renderFrame(*ls, clip.sourceTime(t), {quality});
+        auto r = doc.value()->renderer->renderFrame(*ls, clip.sourceFrameTime(t, seq.frameRate.frameDuration()), {quality});
         doc.value()->project->linkDepth = 0;
         return r;
+    }
+    if (clip.kind == Clip::Kind::Nested) {
+        SequencePtr ns = m_project.findSequence(clip.nestedSequence);
+        if (!ns) return makeError("nested sequence missing");
+        if (ns.get() == &seq || t_nestDepth >= kMaxNestDepth) return makeError("sequence nested inside itself");
+        setAuthor(ns->width, ns->height);
+        NestScope scope;
+        RenderSettings nrs;
+        nrs.quality = quality;
+        nrs.backend = t_backend;
+        return renderFrame(*ns, clip.sourceFrameTime(t, seq.frameRate.frameDuration()), nrs);
     }
     auto reader = m_project.media.reader(clip.mediaPath);
     if (!reader) return reader.error();
     if (!reader.value()->info().hasVideo) return ConstImagePtr{};
-    auto frame = reader.value()->videoFrame(clip.sourceTime(t));
+    auto frame = reader.value()->videoFrame(clip.sourceFrameTime(t, seq.frameRate.frameDuration()));
     if (!frame || !frame.value()) return frame;
     ConstImagePtr img = frame.value();
     // Authoring space is the original media size, even when a smaller proxy is playing.
@@ -275,14 +323,17 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
 
 Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const RenderSettings& rs) {
     const int64_t frame = seq.frameRate.frameAt(t);
-    const uint64_t key = hashKey(seq.id, seq.revision, static_cast<uint64_t>(frame),
+    const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
                                  static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u));
     // Frames that show a Draft Link depend on another document: never serve them from cache.
-    bool hasLink = false;
-    for (const auto& tr : seq.videoTracks)
-        if (auto c = tr->clipAt(seq.frameRate.timeOfFrame(frame)); c && c->kind == Clip::Kind::Linked) hasLink = true;
+    const bool hasLink = showsLink(seq, seq.frameRate.timeOfFrame(frame));
     if (!hasLink)
         if (auto cached = m_cache.get(key)) return cached;
+    struct BackendScope {
+        RenderBackend saved = t_backend;
+        explicit BackendScope(RenderBackend b) { if (t_nestDepth == 0) t_backend = b; }
+        ~BackendScope() { t_backend = saved; }
+    } backendScope(rs.backend);
 
     if (rs.backend != RenderBackend::Cpu) {
         if (auto dev = gpuDevice()) {
@@ -322,8 +373,71 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
     return ConstImagePtr(canvas);
 }
 
+Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t frames, const AudioFormat& fmt) {
+    // Source reader in the output format, for any clip kind. Times before 0 read as silence.
+    std::function<Result<AudioBuffer>(Time, size_t)> read;
+    if (clip.kind == Clip::Kind::Media) {
+        auto reader = m_project.media.reader(clip.mediaPath);
+        if (!reader) return reader.error();
+        if (!reader.value()->info().hasAudio) return AudioBuffer(frames, fmt.channels);
+        MediaReader* r = reader.value();
+        read = [r, fmt](Time at, size_t n) { return r->audio(at, n, fmt); };
+    } else if (clip.kind == Clip::Kind::Linked) {
+        if (m_project.linkDepth > 4) return AudioBuffer(frames, fmt.channels);
+        auto doc = m_project.linked.open(clip.linkedPath);
+        if (!doc) return doc.error();
+        SequencePtr ls = doc.value()->project->findSequence(clip.linkedSequence);
+        if (!ls) return AudioBuffer(frames, fmt.channels);
+        auto* d = doc.value();
+        const int depth = m_project.linkDepth + 1;
+        read = [d, ls, fmt, depth](Time at, size_t n) {
+            d->project->linkDepth = depth;
+            auto r = d->renderer->renderAudio(*ls, at, n, fmt, false);
+            d->project->linkDepth = 0;
+            return r;
+        };
+    } else if (clip.kind == Clip::Kind::Nested) {
+        SequencePtr ns = m_project.findSequence(clip.nestedSequence);
+        if (!ns || t_nestDepth >= kMaxNestDepth) return AudioBuffer(frames, fmt.channels);
+        read = [this, ns, fmt](Time at, size_t n) {
+            NestScope scope;
+            return renderAudio(*ns, at, n, fmt, false);
+        };
+    } else {
+        return AudioBuffer(frames, fmt.channels);
+    }
+    auto readPadded = [&](Time at, size_t n) -> Result<AudioBuffer> {
+        if (at >= Time{}) return read(at, n);
+        // Leading silence before the start of the source.
+        const int64_t lead = std::min<int64_t>(static_cast<int64_t>(n),
+            static_cast<int64_t>(std::llround(((Time{} - at) * Rational(fmt.sampleRate)).toDouble())));
+        AudioBuffer out(n, fmt.channels);
+        if (static_cast<size_t>(lead) < n) {
+            auto tail = read(Time{}, n - static_cast<size_t>(lead));
+            if (!tail) return tail;
+            std::copy(tail.value().samples().begin(), tail.value().samples().end(), out.data() + lead * fmt.channels);
+        }
+        return out;
+    };
+
+    if (!clip.hasTimeRemap()) return readPadded(clip.sourceTime(from), frames);
+
+    audio::TimeRemap map;
+    map.speed = clip.speed;
+    map.reverse = clip.reverse;
+    map.maintainPitch = clip.maintainPitch;
+    map.spanSamples = static_cast<int64_t>(std::llround((clip.sourceSpan() * Rational(fmt.sampleRate)).toDouble()));
+    const int64_t outFirst = static_cast<int64_t>(std::llround((clip.localTime(from) * Rational(fmt.sampleRate)).toDouble()));
+    return audio::remapAudio(map, outFirst, frames, fmt.channels, [&](int64_t first, size_t n) {
+        return readPadded(clip.sourceIn + Rational(first, fmt.sampleRate), n);
+    });
+}
+
 Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_t frames) {
-    const AudioFormat fmt = seq.audioFormat;
+    return renderAudio(seq, start, frames, seq.audioFormat, true);
+}
+
+Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_t frames, const AudioFormat& fmt, bool master) {
     AudioBuffer mix(frames, fmt.channels);
     const Time end = start + Rational(static_cast<int64_t>(frames), fmt.sampleRate);
     const int64_t seqStartSample = static_cast<int64_t>(std::llround(start.toDouble() * fmt.sampleRate));
@@ -332,7 +446,8 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
         for (const auto& t : *list) anySolo |= t->solo;
 
     // Signal flow (like a hardware console):
-    //   clip media -> clip audio FX -> clip volume/pan -> track bus -> track FX -> track volume/pan -> master
+    //   clip source (speed/reverse) -> clip audio FX -> clip volume/pan -> track bus -> track FX
+    //   -> track volume/pan -> master
     auto mixTrack = [&](const Track& track) -> Result<void> {
         if (track.muted || (anySolo && !track.solo)) return {};
         AudioBuffer bus(frames, fmt.channels);
@@ -340,39 +455,17 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
         for (const auto& clip : track.clips) {
             if (!clip->enabled || !clip->useAudio || clip->kind == Clip::Kind::Generator) continue;
             if (clip->end() <= start || clip->start >= end) continue;
-            if (clip->kind == Clip::Kind::Linked) {
-                auto doc = m_project.linked.open(clip->linkedPath);
-                if (!doc) return doc.error();
-                SequencePtr ls = doc.value()->project->findSequence(clip->linkedSequence);
-                if (!ls || m_project.linkDepth > 4) continue;
-                Time os = std::max(start, clip->start), oe = std::min(end, clip->end());
-                int64_t i0 = static_cast<int64_t>(std::llround(((os - start) * Rational(fmt.sampleRate)).toDouble()));
-                int64_t i1 = std::min<int64_t>(static_cast<int64_t>(frames),
-                    static_cast<int64_t>(std::llround(((oe - start) * Rational(fmt.sampleRate)).toDouble())));
-                if (i1 <= i0) continue;
-                Sequence tmpFmt = *ls; // render the linked mix in our format
-                tmpFmt.audioFormat = fmt;
-                doc.value()->project->linkDepth = m_project.linkDepth + 1;
-                auto ab = doc.value()->renderer->renderAudio(tmpFmt, clip->sourceTime(os), static_cast<size_t>(i1 - i0));
-                doc.value()->project->linkDepth = 0;
-                if (!ab) return ab.error();
-                float g = audio::dbToGain(clip->volumeDb.valueAt(clip->localTime(os)));
-                AudioBuffer slice(static_cast<size_t>(i1 - i0), fmt.channels);
-                audio::mixInto(slice, ab.value(), g, g, clip->pan);
-                float* d = bus.data() + i0 * fmt.channels;
-                for (size_t k = 0; k < slice.samples().size(); ++k) d[k] += slice.samples()[k];
-                hasSignal = true;
-                continue;
-            }
-            auto reader = m_project.media.reader(clip->mediaPath);
-            if (!reader) return reader.error();
-            if (!reader.value()->info().hasAudio) continue;
             Time os = std::max(start, clip->start), oe = std::min(end, clip->end());
             int64_t i0 = static_cast<int64_t>(std::llround(((os - start) * Rational(fmt.sampleRate)).toDouble()));
             int64_t i1 = static_cast<int64_t>(std::llround(((oe - start) * Rational(fmt.sampleRate)).toDouble()));
             i1 = std::min<int64_t>(i1, static_cast<int64_t>(frames));
             if (i1 <= i0) continue;
-            auto buf = reader.value()->audio(clip->sourceTime(os), static_cast<size_t>(i1 - i0), fmt);
+            if (clip->kind == Clip::Kind::Media) {
+                auto reader = m_project.media.reader(clip->mediaPath);
+                if (!reader) return reader.error();
+                if (!reader.value()->info().hasAudio) continue;
+            }
+            auto buf = clipAudio(*clip, os, static_cast<size_t>(i1 - i0), fmt);
             if (!buf) return buf.error();
             if (!clip->audioEffects.empty()) {
                 int64_t localSample = static_cast<int64_t>(std::llround(clip->localTime(os).toDouble() * fmt.sampleRate));
@@ -400,7 +493,7 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
     // Video tracks carry linked audio of their media clips; audio tracks carry audio-only clips.
     for (const auto& t : seq.videoTracks) if (auto r = mixTrack(*t); !r) return r.error();
     for (const auto& t : seq.audioTracks) if (auto r = mixTrack(*t); !r) return r.error();
-    audio::softClip(mix);
+    if (master) audio::softClip(mix);
     return mix;
 }
 

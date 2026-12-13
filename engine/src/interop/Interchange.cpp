@@ -1316,7 +1316,9 @@ std::string exportOtio(const Sequence& seq) {
                 ref["target_url"] = pathToFileUrl(fs::absolute(c->mediaPath).string());
             } else {
                 ref["OTIO_SCHEMA"] = "GeneratorReference.1";
-                ref["generator_kind"] = c->kind == Clip::Kind::Generator ? "qassimz_generator" : "qassimz_draft_link";
+                ref["generator_kind"] = c->kind == Clip::Kind::Generator ? "qassimz_generator"
+                                      : c->kind == Clip::Kind::Nested  ? "qassimz_nested_sequence"
+                                                                       : "qassimz_draft_link";
                 Json p = Json::object();
                 if (c->generator) {
                     Json nodes = Json::array();
@@ -1324,6 +1326,7 @@ std::string exportOtio(const Sequence& seq) {
                     p["nodes"] = nodes;
                 }
                 if (c->kind == Clip::Kind::Linked) p["linked_path"] = c->linkedPath;
+                if (c->kind == Clip::Kind::Nested) p["nested_sequence"] = Json(c->nestedSequence);
                 ref["parameters"] = p;
             }
             refs["DEFAULT_MEDIA"] = ref;

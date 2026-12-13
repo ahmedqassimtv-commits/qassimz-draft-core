@@ -18,7 +18,7 @@ Json Clip::toJson() const {
     Json j = Json::object();
     j["id"] = Json(id);
     j["name"] = name;
-    j["kind"] = kind == Kind::Media ? "media" : kind == Kind::Linked ? "linked" : "generator";
+    j["kind"] = kind == Kind::Media ? "media" : kind == Kind::Linked ? "linked" : kind == Kind::Nested ? "nested" : "generator";
     j["start"] = timeToJson(start);
     j["duration"] = timeToJson(duration);
     j["sourceIn"] = timeToJson(sourceIn);
@@ -32,9 +32,16 @@ Json Clip::toJson() const {
         j["linkedSequence"] = Json(linkedSequence);
         j["useVideo"] = useVideo;
         j["useAudio"] = useAudio;
+    } else if (kind == Kind::Nested) {
+        j["nestedSequence"] = Json(nestedSequence);
+        j["useVideo"] = useVideo;
+        j["useAudio"] = useAudio;
     } else if (generator) {
         j["generator"] = generator->toJson();
     }
+    if (speed != Rational(1)) j["speed"] = timeToJson(speed);
+    if (reverse) j["reverse"] = true;
+    if (!maintainPitch) j["maintainPitch"] = false;
     Json m = Json::object();
     m["position"] = motion.position.toJson();
     m["scale"] = motion.scale.toJson();
@@ -67,7 +74,17 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->id = j.at("id").asU64(c->id);
     c->name = j.at("name").asString();
     const std::string kindStr = j.at("kind").asString();
-    c->kind = kindStr == "generator" ? Kind::Generator : kindStr == "linked" ? Kind::Linked : Kind::Media;
+    c->kind = kindStr == "generator" ? Kind::Generator
+              : kindStr == "linked"  ? Kind::Linked
+              : kindStr == "nested"  ? Kind::Nested
+                                     : Kind::Media;
+    c->nestedSequence = j.at("nestedSequence").asU64();
+    if (j.contains("speed")) {
+        c->speed = timeFromJson(j.at("speed"));
+        if (c->speed <= Rational(0)) return makeError("clip speed must be positive");
+    }
+    c->reverse = j.at("reverse").asBool(false);
+    c->maintainPitch = j.at("maintainPitch").asBool(true);
     c->linkedPath = j.at("linkedPath").asString();
     c->linkedSequence = j.at("linkedSequence").asU64();
     c->start = timeFromJson(j.at("start"));

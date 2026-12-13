@@ -4,7 +4,8 @@
 //   Project
 //     └─ Sequence (resolution, frame rate, audio format)
 //          ├─ Video tracks (bottom -> top composited)
-//          │     └─ Clips: media | generator graph,  effects chain, motion, opacity, blend
+//          │     └─ Clips: media | generator graph | Draft Link | nested sequence,
+//          │               speed/reverse, effects chain, motion, opacity, blend
 //          └─ Audio tracks
 //                └─ Clips: media audio, volume (dB, animated), pan
 #include <memory>
@@ -39,7 +40,7 @@ struct Transition {
 
 class Clip {
 public:
-    enum class Kind { Media, Generator, Linked };
+    enum class Kind { Media, Generator, Linked, Nested };
 
     ObjectId id = generateId();
     std::string name;
@@ -64,6 +65,16 @@ public:
     std::string linkedPath;      // document path
     ObjectId linkedSequence = 0; // sequence/composition id inside that document (0 = first)
 
+    // Nested clips (Premiere's "Nest"): another sequence of the same project, rendered as one clip.
+    ObjectId nestedSequence = 0;
+
+    // Speed / direction (Premiere's Speed/Duration) for media, linked and nested clips.
+    // The source advances `speed` seconds per timeline second; the clip uses
+    // [sourceIn, sourceIn + duration * speed) of its source. Reverse plays that range backwards.
+    Rational speed{1};
+    bool reverse = false;
+    bool maintainPitch = true; // speed != 1: time-stretch audio (WSOLA) instead of varispeed
+
     // Video
     ClipMotion motion;
     std::vector<NodePtr> effects; // chain of single-input nodes, applied in clip-local time
@@ -78,7 +89,23 @@ public:
     Time end() const { return start + duration; }
     bool contains(Time t) const { return t >= start && t < end(); }
     Time localTime(Time t) const { return t - start; }
-    Time sourceTime(Time t) const { return sourceIn + (t - start); }
+    bool hasTimeRemap() const { return reverse || speed != Rational(1); }
+    Time sourceSpan() const { return duration * speed; }
+    // Source time at timeline time t (continuous mapping; reverse maps start -> end of the range).
+    Time sourceTime(Time t) const {
+        return reverse ? sourceIn + (duration - (t - start)) * speed : sourceIn + (t - start) * speed;
+    }
+    // Source time of the picture shown for the timeline frame [t, t + frameDuration).
+    // Reverse shows the first moment of the source interval that frame covers.
+    Time sourceFrameTime(Time t, Time frameDuration) const {
+        if (!reverse) return sourceTime(t);
+        const Time s = sourceIn + (duration - (t - start) - frameDuration) * speed;
+        return s < sourceIn ? sourceIn : s;
+    }
+    // sourceIn of the part of this clip that covers timeline-local [l0, l1) (trim / razor).
+    Time sourceInFor(Time l0, Time l1) const {
+        return reverse ? sourceIn + (duration - l1) * speed : sourceIn + l0 * speed;
+    }
 
     std::shared_ptr<Clip> clone() const; // deep copy with a new id (effects/generator via JSON)
     Json toJson() const;

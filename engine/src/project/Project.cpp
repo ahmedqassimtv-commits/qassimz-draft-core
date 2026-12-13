@@ -1,5 +1,6 @@
 #include "qd/project/Project.h"
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 
@@ -110,6 +111,24 @@ SequencePtr Project::addSequence(const std::string& seqName, int width, int heig
 SequencePtr Project::findSequence(ObjectId id) const {
     for (const auto& s : sequences) if (s->id == id) return s;
     return nullptr;
+}
+
+bool Project::sequenceUses(const Sequence& outer, ObjectId target) const {
+    std::vector<const Sequence*> stack{&outer};
+    std::vector<ObjectId> seen;
+    while (!stack.empty()) {
+        const Sequence* s = stack.back();
+        stack.pop_back();
+        if (s->id == target) return true;
+        if (std::find(seen.begin(), seen.end(), s->id) != seen.end()) continue;
+        seen.push_back(s->id);
+        for (const auto* list : {&s->videoTracks, &s->audioTracks})
+            for (const auto& t : *list)
+                for (const auto& c : t->clips)
+                    if (c->kind == Clip::Kind::Nested)
+                        if (SequencePtr ns = findSequence(c->nestedSequence)) stack.push_back(ns.get());
+    }
+    return false;
 }
 
 Json Project::toJson() const {
@@ -278,6 +297,31 @@ private:
     TrackPtr m_track;
 };
 
+// A track edit that also adds a sequence to the project (Nest). Undo removes both.
+class AddSequenceCommand final : public Command {
+public:
+    AddSequenceCommand(Project& p, SequencePtr s, std::unique_ptr<Command> edit)
+        : m_project(p), m_seq(std::move(s)), m_edit(std::move(edit)) {}
+    std::string name() const override { return m_edit->name(); }
+    Result<void> redo() override {
+        m_project.sequences.push_back(m_seq);
+        if (auto r = m_edit->redo(); !r) {
+            std::erase(m_project.sequences, m_seq);
+            return r;
+        }
+        return {};
+    }
+    void undo() override {
+        m_edit->undo();
+        std::erase(m_project.sequences, m_seq);
+    }
+
+private:
+    Project& m_project;
+    SequencePtr m_seq;
+    std::unique_ptr<Command> m_edit;
+};
+
 } // namespace
 
 Editor::Editor(ProjectPtr project) : m_project(std::move(project)) { m_history.setLock(&m_project->lock); }
@@ -376,6 +420,155 @@ Result<ClipPtr> Editor::addLinkedClip(Sequence& seq, ObjectId trackId, const std
     return track->findClip(clip->id);
 }
 
+Result<ClipPtr> Editor::addNestedClip(Sequence& seq, ObjectId trackId, ObjectId nestedSeq, Time start,
+                                      std::optional<Time> duration) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track) return makeError("track not found");
+    if (track->locked) return makeError("track is locked");
+    SequencePtr ns = m_project->findSequence(nestedSeq);
+    if (!ns) return makeError("sequence not found");
+    if (ns.get() == &seq || m_project->sequenceUses(*ns, seq.id)) return makeError("a sequence cannot contain itself");
+    auto clip = std::make_shared<Clip>();
+    clip->kind = Clip::Kind::Nested;
+    clip->nestedSequence = ns->id;
+    clip->name = ns->name;
+    clip->start = start;
+    clip->duration = duration.value_or(ns->duration());
+    if (track->type == TrackType::Audio) clip->useVideo = false;
+    if (clip->duration <= Time{}) return makeError("nested sequence is empty");
+    if (track->overlaps(clip->start, clip->end())) return makeError("clip overlaps an existing clip");
+    auto r = m_history.push(std::make_unique<TrackSnapshotCommand>("Add Nested Sequence", seq, std::vector<TrackPtr>{track},
+        [=, &seq]() -> Result<void> {
+            track->clips.push_back(Clip::fromJson(clip->toJson()).value());
+            track->sortClips();
+            seq.touch();
+            return {};
+        }));
+    if (!r) return r.error();
+    return track->findClip(clip->id);
+}
+
+Result<ClipPtr> Editor::nestClips(Sequence& seq, const std::vector<ObjectId>& clipIds, const std::string& nestName) {
+    if (clipIds.empty()) return makeError("no clips to nest");
+    // Which clips, on which tracks (by index, so the nested sequence keeps their vertical order).
+    struct Pick { TrackPtr track; ClipPtr clip; size_t index; };
+    std::vector<Pick> picks;
+    Time t0, t1;
+    for (ObjectId id : clipIds) {
+        auto [track, clip] = seq.findClip(id);
+        if (!clip) return makeError("clip not found");
+        if (track->locked) return makeError("track is locked");
+        const auto& list = track->type == TrackType::Video ? seq.videoTracks : seq.audioTracks;
+        const size_t index = static_cast<size_t>(std::find(list.begin(), list.end(), track) - list.begin());
+        if (picks.empty() || clip->start < t0) t0 = clip->start;
+        if (picks.empty() || clip->end() > t1) t1 = clip->end();
+        picks.push_back({track, clip, index});
+    }
+    std::vector<size_t> vIdx, aIdx;
+    for (const auto& p : picks) {
+        auto& idx = p.track->type == TrackType::Video ? vIdx : aIdx;
+        if (std::find(idx.begin(), idx.end(), p.index) == idx.end()) idx.push_back(p.index);
+    }
+    std::sort(vIdx.begin(), vIdx.end());
+    std::sort(aIdx.begin(), aIdx.end());
+
+    // Where the nested clip goes: lowest video track of the selection, else lowest audio track.
+    TrackPtr target = !vIdx.empty() ? seq.videoTracks[vIdx.front()] : seq.audioTracks[aIdx.front()];
+    for (const auto& c : target->clips) {
+        const bool picked = std::any_of(picks.begin(), picks.end(), [&](const Pick& p) { return p.clip == c; });
+        if (!picked && c->start < t1 && t0 < c->end()) return makeError("another clip on the target track is in the nest range");
+    }
+
+    // The new sequence: same format, transparent where nothing is drawn (lower tracks show through).
+    auto ns = std::make_shared<Sequence>();
+    ns->name = nestName.empty() ? "Nested Sequence " + std::to_string(m_project->sequences.size()) : nestName;
+    ns->width = seq.width;
+    ns->height = seq.height;
+    ns->frameRate = seq.frameRate;
+    ns->audioFormat = seq.audioFormat;
+    ns->background = Color(0, 0, 0, 0);
+    auto addTracks = [&](const std::vector<size_t>& idx, const std::vector<TrackPtr>& from, std::vector<TrackPtr>& to) {
+        for (size_t k = 0; k < idx.size(); ++k) {
+            auto t = std::make_shared<Track>();
+            const Track& src = *from[idx[k]];
+            t->type = src.type;
+            t->name = (src.type == TrackType::Video ? "V" : "A") + std::to_string(k + 1);
+            to.push_back(t);
+        }
+    };
+    addTracks(vIdx, seq.videoTracks, ns->videoTracks);
+    addTracks(aIdx, seq.audioTracks, ns->audioTracks);
+    for (const auto& p : picks) {
+        const bool video = p.track->type == TrackType::Video;
+        const auto& idx = video ? vIdx : aIdx;
+        const size_t k = static_cast<size_t>(std::find(idx.begin(), idx.end(), p.index) - idx.begin());
+        auto copy = Clip::fromJson(p.clip->toJson());
+        if (!copy) return copy.error();
+        copy.value()->start = p.clip->start - t0;
+        (video ? ns->videoTracks : ns->audioTracks)[k]->clips.push_back(copy.value());
+    }
+    for (auto* list : {&ns->videoTracks, &ns->audioTracks})
+        for (auto& t : *list) t->sortClips();
+
+    auto nested = std::make_shared<Clip>();
+    nested->kind = Clip::Kind::Nested;
+    nested->nestedSequence = ns->id;
+    nested->name = ns->name;
+    nested->start = t0;
+    nested->duration = t1 - t0;
+    if (target->type == TrackType::Audio) nested->useVideo = false;
+
+    std::vector<TrackPtr> affected;
+    for (const auto& p : picks)
+        if (std::find(affected.begin(), affected.end(), p.track) == affected.end()) affected.push_back(p.track);
+    std::vector<ObjectId> ids = clipIds;
+    const Json nestedJson = nested->toJson();
+    auto edit = std::make_unique<TrackSnapshotCommand>("Nest", seq, affected, [affected, ids, target, nestedJson, &seq]() -> Result<void> {
+        for (const auto& t : affected)
+            std::erase_if(t->clips, [&](const ClipPtr& c) { return std::find(ids.begin(), ids.end(), c->id) != ids.end(); });
+        target->clips.push_back(Clip::fromJson(nestedJson).value());
+        target->sortClips();
+        seq.touch();
+        return {};
+    });
+    if (auto r = m_history.push(std::make_unique<AddSequenceCommand>(*m_project, ns, std::move(edit))); !r) return r.error();
+    return target->findClip(nested->id);
+}
+
+Result<void> Editor::setClipSpeed(Sequence& seq, ObjectId clipId, Rational speed, bool reverse, bool maintainPitch, bool ripple) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    if (track->locked) return makeError("track is locked");
+    if (clip->kind == Clip::Kind::Generator) return makeError("speed applies to media, linked and nested clips");
+    if (speed < Rational(1, 100) || speed > Rational(100)) return makeError("speed must be between 1% and 10000%");
+    const Time newDuration = clip->sourceSpan() / speed;
+    const Time delta = newDuration - clip->duration;
+    const Time oldEnd = clip->end();
+    if (!ripple && delta > Time{} && track->overlaps(clip->start, clip->start + newDuration, clipId))
+        return makeError("the new duration overlaps the next clip (use ripple)");
+    return m_history.push(std::make_unique<TrackSnapshotCommand>("Speed/Duration", seq, std::vector<TrackPtr>{track},
+        [track = track, clipId, speed, reverse, maintainPitch, ripple, newDuration, delta, oldEnd, &seq]() -> Result<void> {
+            if (ripple)
+                for (auto& c : track->clips)
+                    if (c->id != clipId && c->start >= oldEnd) c->start += delta;
+            ClipPtr c = track->findClip(clipId);
+            c->speed = speed;
+            c->reverse = reverse;
+            c->maintainPitch = maintainPitch;
+            c->duration = newDuration;
+            track->sortClips();
+            seq.touch();
+            return {};
+        }));
+}
+
+Result<void> Editor::rateStretchClip(Sequence& seq, ObjectId clipId, Time newDuration) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    if (newDuration <= Time{}) return makeError("duration must be positive");
+    return setClipSpeed(seq, clipId, clip->sourceSpan() / newDuration, clip->reverse, clip->maintainPitch, false);
+}
+
 Result<void> Editor::removeClip(Sequence& seq, ObjectId clipId) {
     auto [track, clip] = seq.findClip(clipId);
     if (!clip) return makeError("clip not found");
@@ -417,11 +610,13 @@ Result<void> Editor::trimClip(Sequence& seq, ObjectId clipId, Time newStart, Tim
     auto [track, clip] = seq.findClip(clipId);
     if (!clip) return makeError("clip not found");
     if (newDuration <= Time{}) return makeError("duration must be positive");
-    const Time newSourceIn = clip->sourceIn + (newStart - clip->start);
+    // Source range of the trimmed clip (speed and reverse aware).
+    const Time l0 = newStart - clip->start;
+    const Time newSourceIn = clip->sourceInFor(l0, l0 + newDuration);
     if (clip->kind == Clip::Kind::Media && newSourceIn < Time{}) return makeError("not enough media before in-point");
     if (clip->kind == Clip::Kind::Media) {
         auto info = m_project->media.probe(clip->mediaPath);
-        if (info && !info.value().isStill && newSourceIn + newDuration > info.value().duration + Rational(1, 1000))
+        if (info && !info.value().isStill && newSourceIn + newDuration * clip->speed > info.value().duration + Rational(1, 1000))
             return makeError("not enough media after out-point");
     }
     if (track->overlaps(newStart, newStart + newDuration, clipId)) return makeError("trim overlaps a clip");
@@ -449,9 +644,11 @@ Result<ClipPtr> Editor::splitClip(Sequence& seq, ObjectId clipId, Time t) {
             right->id = rightId;
             right->start = t;
             right->duration = left->end() - t;
-            right->sourceIn = left->sourceIn + (t - left->start);
+            const Time cut = t - left->start;
+            right->sourceIn = left->sourceInFor(cut, left->duration);
             right->transitionIn.reset();
-            left->duration = t - left->start;
+            left->sourceIn = left->sourceInFor(Time{}, cut);
+            left->duration = cut;
             track->clips.push_back(right);
             track->sortClips();
             seq.touch();
