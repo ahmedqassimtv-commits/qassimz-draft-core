@@ -161,6 +161,13 @@ if(QD_BUILD_APPS)
     # UTF-8 as the process code page, so Arabic file names work through narrow (char) paths.
     target_sources(qdraft-cli PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/utf8.manifest)
   endif()
+  # Internal benchmark (links the engine directly, never shipped).
+  add_executable(qd-bench tools/qd_bench/main.cpp)
+  target_link_libraries(qd-bench PRIVATE qd_core)
+  if(MSVC)
+    target_compile_options(qd-bench PRIVATE /utf-8)
+    target_sources(qd-bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/utf8.manifest)
+  endif()
 endif()
 
 # ---------------------------------------------------------------- tests (link internals)

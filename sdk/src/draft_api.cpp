@@ -14,6 +14,7 @@
 #include "qd/interop/Interchange.h"
 #include "qd/color/ColorManagement.h"
 #include "qd/media/Media.h"
+#include "qd/perf/Profile.h"
 #include "qd/text/Text.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
@@ -572,6 +573,15 @@ const char* qd_hardware_info_json(void) {
     for (const auto& x : caps.encoders) e.push(x);
     j["decode"] = std::move(d);
     j["encode"] = std::move(e);
+    out = j.dump();
+    return out.c_str();
+}
+
+const char* qd_performance_profile_json(void) {
+    static std::string out;
+    Json j = Json::object();
+    j["machine"] = perf::toJson(perf::currentMachine());
+    j["profile"] = perf::currentProfile().toJson();
     out = j.dump();
     return out.c_str();
 }
