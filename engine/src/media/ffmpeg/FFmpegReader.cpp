@@ -25,6 +25,7 @@ extern "C" {
 extern "C" {
 #include <libavutil/pixdesc.h>
 }
+#include "qd/perf/Stages.h"
 
 namespace qd {
 
@@ -41,6 +42,7 @@ struct Demux {
     AVPixelFormat hwFormat = AV_PIX_FMT_NONE; // GPU surface format when decoding on the GPU
     std::string hwDevice;                     // "d3d11va", "cuda"... (empty = CPU)
     bool eof = false;
+    bool timed = false;  // count decode time in the stage timing (the video stream)
 
     ~Demux() {
         av_packet_free(&pkt);
@@ -97,6 +99,7 @@ struct Demux {
 
     // Decode next frame into `frame`. Returns false at end of stream.
     bool next() {
+        perf::ScopedStage stage(timed ? perf::Stage::Decode : perf::Stage::Count);
         for (;;) {
             int r = avcodec_receive_frame(dec, hwFrame ? hwFrame : frame);
             if (r == 0) {
@@ -236,6 +239,7 @@ public:
             }
             if (const char* n = av_color_primaries_name(v->dec->color_primaries)) m_info.colorPrimaries = n;
             if (const char* n = av_color_transfer_name(v->dec->color_trc)) m_info.colorTransfer = n;
+            v->timed = true;
             m_video = std::move(v);
         }
         auto a = std::make_unique<Demux>();
@@ -433,6 +437,7 @@ private:
     }
 
     ConstImagePtr convert(AVFrame* f) {
+        perf::ScopedStage stage(perf::Stage::Convert);
         const auto fmt = static_cast<AVPixelFormat>(f->format);
         const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(fmt);
         std::shared_ptr<Image> img;

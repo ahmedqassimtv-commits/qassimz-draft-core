@@ -11,6 +11,7 @@
 #include <mutex>
 #include <vector>
 
+#include "qd/perf/Stages.h"
 #include "qd/core/Log.h"
 #include "qd/gpu/Gpu.h"
 #include "qd_shaders.h" // generated: SPIR-V blobs for engine/shaders/*.comp
@@ -275,6 +276,7 @@ public:
     }
 
     TexturePtr upload(const Image& img) override {
+        perf::ScopedStage stage(perf::Stage::Upload);
         const VkDeviceSize size = static_cast<VkDeviceSize>(img.pixelCount()) * 16;
         auto b = makeBuffer(size, false);
         if (b->mapped) {
@@ -294,8 +296,9 @@ public:
     }
 
     Image download(Texture& tex) override {
+        perf::ScopedStage stage(perf::Stage::Download);
         auto& vt = static_cast<VkTexture&>(tex);
-        Image out(tex.width(), tex.height());
+        Image out = Image::uninitialized(tex.width(), tex.height());  // every pixel is copied in
         const VkDeviceSize size = static_cast<VkDeviceSize>(out.pixelCount()) * 16;
         if (vt.buffer->mapped) {
             finish();

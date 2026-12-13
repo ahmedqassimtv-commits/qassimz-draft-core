@@ -13,6 +13,7 @@
 #include "qd/image/FrameInterp.h"
 #include "qd/core/Log.h"
 #include "qd/perf/Profile.h"
+#include "qd/perf/Stages.h"
 
 namespace qd {
 
@@ -390,6 +391,10 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         if (!layer.value()) continue;
         const Time lt = clip->localTime(ft);
         dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)), clip->motion.blend);
+    }
+    if (perf::stageTimingEnabled()) {  // split the GPU's own work from the copy back
+        perf::ScopedStage stage(perf::Stage::GpuWait);
+        dev.finish();
     }
     return ConstImagePtr(std::make_shared<Image>(dev.download(*canvas)));
 }

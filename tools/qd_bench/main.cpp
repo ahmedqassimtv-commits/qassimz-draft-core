@@ -23,6 +23,7 @@
 #include "qd/image/ImageOps.h"
 #include "qd/media/Media.h"
 #include "qd/perf/Profile.h"
+#include "qd/perf/Stages.h"
 #include "qd/playback/Playback.h"
 #include "qd/render/RenderCache.h"
 #include "qd/project/Project.h"
@@ -168,12 +169,19 @@ Json renderBench(Bench& b, RenderBackend backend, float quality, int frames) {
         j["error"] = "render failed";
         return j;
     }
+    perf::resetStageTimes();
+    perf::enableStageTiming(true);
     const auto t0 = Clock::now();
     int n = 0;
     for (int i = 1; i <= frames; ++i, ++n) {
         if (!r.renderFrame(*b.seq, Rational(i) * fd, rs)) break;
     }
     const double s = since(t0);
+    perf::enableStageTiming(false);
+    Json stages = Json::object();
+    const auto ms = perf::stageMillis();
+    for (size_t k = 0; k < ms.size(); ++k) stages[perf::stageName(perf::Stage(k))] = n > 0 ? ms[k] / n : 0.0;
+    j["stagesMsPerFrame"] = std::move(stages);
     j["frames"] = n;
     j["fps"] = s > 0 ? double(n) / s : 0.0;
     j["msPerFrame"] = n > 0 ? s * 1000.0 / n : 0.0;
@@ -338,6 +346,15 @@ int main(int argc, char** argv) {
             Json j = renderBench(b, be, q, renderFrames);
             row(std::string("render 1080p ") + (be == RenderBackend::Gpu ? "GPU" : "CPU") + (q == 1.0f ? " Full" : " Half"),
                 j.at("error").isString() ? "error" : num(j, "fps") + " fps", num(j, "msPerFrame") + " ms/frame");
+            if (j.at("stagesMsPerFrame").isObject()) {  // where the time went (ms per frame, all threads)
+                std::string parts;
+                for (const auto& [k, v] : j.at("stagesMsPerFrame").asObject()) {
+                    char buf[48];
+                    std::snprintf(buf, sizeof buf, "%s %.1f  ", k.c_str(), v.asNumber());
+                    parts += buf;
+                }
+                row("    stages", "", parts);
+            }
             ren.push(std::move(j));
         }
     }
