@@ -176,6 +176,9 @@ QD_API int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* 
 QD_API void qd_set_hardware_decoding(int enabled);
 /* {"decode": ["d3d11va", ...], "encode": ["h264_amf", ...]} - what works on this machine. */
 QD_API const char* qd_hardware_info_json(void);
+/* {"machine": {...cores, RAM, GPU, codecs}, "profile": {...}} - the adaptive settings Draft Core picked for
+ * this computer: tier, playback resolution budget, parallel frames, frame cache, automatic proxies. */
+QD_API const char* qd_performance_profile_json(void);
 
 /* ---- interop: Adobe Photoshop */
 /* Opens a .psd/.psb and composites its layers. rgba = NULL to query size. */
