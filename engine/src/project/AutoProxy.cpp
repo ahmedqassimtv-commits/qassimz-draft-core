@@ -27,6 +27,37 @@ bool needsProxy(const MediaInfo& info, const ProxyPolicy& policy) {
            info.height > policy.proxyHeight;
 }
 
+ProxyPolicy ProxyService::policy() const {
+    std::lock_guard lk(m_mutex);
+    return m_policy;
+}
+
+ProxyFormat ProxyService::format() const {
+    std::lock_guard lk(m_mutex);
+    return ProxyFormat{m_policy.proxyHeight, m_policy.codec};
+}
+
+void ProxyService::setFormat(const ProxyFormat& format) {
+    std::lock_guard lk(m_mutex);
+    m_policy.proxyHeight = format.height;
+    m_policy.codec = validProxyCodec(format.codec) ? format.codec : "h264";
+}
+
+void ProxyService::setAutomatic(bool on) {
+    std::lock_guard lk(m_mutex);
+    m_policy.enabled = on;
+}
+
+void ProxyService::cancelAll() {
+    std::lock_guard lk(m_mutex);
+    for (size_t i : m_queue) {
+        m_jobs[i].state = Job::State::Failed;
+        m_jobs[i].error = "proxy cancelled";
+    }
+    m_queue.clear();
+    if (m_busy) m_cancelJob = true;
+}
+
 ProxyService::ProxyService(ProjectPtr project, ProxyPolicy policy) : m_project(std::move(project)), m_policy(std::move(policy)) {
     m_thread = std::thread([this] { run(); });
 }
@@ -41,22 +72,31 @@ ProxyService::~ProxyService() {
     if (m_thread.joinable()) m_thread.join();
 }
 
-bool ProxyService::request(const std::string& path) {
-    if (!m_policy.enabled || path.empty()) return false;
+bool ProxyService::request(const std::string& path, bool force) {
+    if (path.empty()) return false;
+    // Automatic: each file once. Manual: again only when no job for it is waiting or running.
+    auto known = [&] {
+        for (const auto& j : m_jobs)
+            if (j.source == path && (!force || j.state == Job::State::Queued || j.state == Job::State::Working)) return true;
+        return false;
+    };
+    ProxyPolicy pol;
     {
         std::lock_guard lk(m_mutex);
-        for (const auto& j : m_jobs)
-            if (j.source == path) return false;
+        if (!m_policy.enabled && !force) return false;
+        if (known()) return false;
+        pol = m_policy;
     }
-    if (!m_project->media.proxyFor(path).empty()) return false;
+    if (!force && !m_project->media.proxyFor(path).empty()) return false;
     auto info = m_project->media.probe(path);
-    if (!info || !needsProxy(info.value(), m_policy)) return false;
+    if (!info) return false;
+    if (force ? (!info.value().hasVideo || info.value().isStill) : !needsProxy(info.value(), pol)) return false;
     {
         std::lock_guard lk(m_mutex);
-        for (const auto& j : m_jobs)
-            if (j.source == path) return false;  // queued meanwhile by another caller
+        if (known()) return false;  // queued meanwhile by another caller
         Job j;
         j.source = path;
+        j.forced = force;
         m_jobs.push_back(std::move(j));
         m_queue.push_back(m_jobs.size() - 1);
     }
@@ -93,6 +133,10 @@ void ProxyService::run() {
     for (;;) {
         size_t index;
         std::string source;
+        ProxyFormat fmt;
+        std::string directory;
+        bool forced = false;
+        bool switchOn = true;
         {
             std::unique_lock lk(m_mutex);
             m_cv.wait(lk, [&] { return m_cancel || !m_queue.empty(); });
@@ -106,31 +150,42 @@ void ProxyService::run() {
             m_busy = true;
             m_jobs[index].state = Job::State::Working;
             source = m_jobs[index].source;
+            forced = m_jobs[index].forced;
+            fmt = ProxyFormat{m_policy.proxyHeight, m_policy.codec};
+            directory = m_policy.directory;
+            switchOn = m_policy.switchOn;
+            m_cancelJob = false;
         }
 
         Result<std::string> made = makeError("not made");
         // A proxy already on disk and newer than its source (an earlier session) is reused as it is.
-        const std::string existing = proxyPathFor(source, m_policy.directory);
+        // A manual request always makes a fresh one (the user asked for it).
+        const std::string existing = proxyPathFor(source, directory, fmt);
         std::error_code ec;
-        if (fs::exists(existing, ec) && fs::last_write_time(existing, ec) >= fs::last_write_time(source, ec) && !ec) {
+        if (!forced && fs::exists(existing, ec) && fs::last_write_time(existing, ec) >= fs::last_write_time(source, ec) && !ec) {
             made = existing;
             QD_INFO("proxy reused: {}", existing);
         } else {
-            QD_INFO("making proxy ({}p) for {}", m_policy.proxyHeight, source);
-            made = createProxy(
-                source, m_policy.directory, m_policy.proxyHeight,
+            QD_INFO("making proxy ({} {}p) for {}", fmt.codec, fmt.height, source);
+            // Either flag stops the job: a small watcher folds them into one for createProxy.
+            std::atomic<bool> stop{false};
+            // A manual request writes beside an existing file instead of over it (it may be open).
+            const std::string target = forced ? freshProxyPathFor(source, directory, fmt) : proxyPathFor(source, directory, fmt);
+            made = createProxyFile(
+                source, target, fmt,
                 [&](double p) {
                     std::lock_guard lk(m_mutex);
                     m_jobs[index].progress = p;
+                    if (m_cancel || m_cancelJob) stop = true;
                 },
-                &m_cancel);
+                &stop);
         }
 
         std::lock_guard lk(m_mutex);
         Job& job = m_jobs[index];
         if (made) {
             m_project->media.setProxy(source, made.value());
-            if (m_policy.switchOn) m_project->media.setUseProxies(true);
+            if (switchOn) m_project->media.setUseProxies(true);
             job.proxy = made.value();
             job.progress = 1;
             job.state = Job::State::Done;
@@ -138,7 +193,7 @@ void ProxyService::run() {
         } else {
             job.state = Job::State::Failed;
             job.error = made.error().message;
-            if (!m_cancel) QD_WARN("proxy for {} failed: {}", source, job.error);
+            if (!m_cancel && !m_cancelJob) QD_WARN("proxy for {} failed: {}", source, job.error);
         }
         m_busy = false;
         if (m_queue.empty()) m_idle.notify_all();

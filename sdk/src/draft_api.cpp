@@ -32,6 +32,7 @@ struct qd_project {
     std::unique_ptr<Renderer> renderer;
     std::unique_ptr<TimelineView> timeline;
     std::string scratch;
+    std::string proxyPreset = "auto";       // qd_proxies_configure
     std::unique_ptr<ProxyService> proxies;  // automatic proxies (qd_proxies_auto); stops first on close
 
     explicit qd_project(ProjectPtr p)
@@ -581,11 +582,124 @@ const char* qd_hardware_info_json(void) {
     return out.c_str();
 }
 
+namespace {
+// The project's proxy service in `dir` (a new directory restarts it with the same format and switches).
+ProxyService& proxyService(qd_project* p, const std::string& dir) {
+    if (!p->proxies || p->proxies->policy().directory != dir) {
+        ProxyPolicy pol = proxyPolicyFrom(perf::currentProfile(), dir);
+        if (p->proxies) {
+            const ProxyPolicy old = p->proxies->policy();
+            pol.enabled = old.enabled;
+            pol.proxyHeight = old.proxyHeight;
+            pol.codec = old.codec;
+            pol.switchOn = old.switchOn;
+        } else {
+            pol.enabled = false;  // the user turns automatic proxies on (qd_proxies_auto / configure)
+        }
+        p->proxies = std::make_unique<ProxyService>(p->project, pol);
+    }
+    return *p->proxies;
+}
+void refreshAfterProxyChange(qd_project* p) {
+    std::unique_lock guard(p->project->lock);
+    p->renderer->cache().clear();
+    for (auto& s : p->project->sequences) s->touch();
+}
+} // namespace
+
 int qd_proxies_auto(qd_project* p, const char* out_dir) {
     if (!p || !out_dir || !*out_dir) return -1;
-    if (!p->proxies || p->proxies->policy().directory != out_dir)
-        p->proxies = std::make_unique<ProxyService>(p->project, proxyPolicyFrom(perf::currentProfile(), out_dir));
-    return static_cast<int>(p->proxies->scan());
+    ProxyService& svc = proxyService(p, out_dir);
+    svc.setAutomatic(proxyPolicyFrom(perf::currentProfile(), out_dir).enabled);
+    return static_cast<int>(svc.scan());
+}
+
+const char* qd_proxy_presets_json(void) {
+    static const std::string out = [] {
+        Json arr = Json::array();
+        for (const auto& pr : proxyPresets()) {
+            Json o = Json::object();
+            o["id"] = pr.id;
+            o["name"] = pr.name;
+            o["codec"] = pr.format.codec;
+            o["height"] = double(pr.format.height);
+            arr.push(std::move(o));
+        }
+        return arr.dump();
+    }();
+    return out.c_str();
+}
+
+int qd_proxies_configure(qd_project* p, const char* out_dir, const char* preset_id, int automatic) {
+    if (!p || !out_dir || !*out_dir) return fail("invalid arguments");
+    const std::string id = preset_id ? preset_id : "auto";
+    ProxyFormat fmt;
+    if (id == "auto" || id.empty()) {
+        fmt = ProxyFormat{perf::currentProfile().proxyHeight, "h264"};
+    } else if (const ProxyPreset* pr = findProxyPreset(id)) {
+        fmt = pr->format;
+    } else {
+        return fail("unknown proxy preset: " + id);
+    }
+    ProxyService& svc = proxyService(p, out_dir);
+    svc.setFormat(fmt);
+    p->proxyPreset = id.empty() ? "auto" : id;
+    // On, chosen by the user: like Premiere's "create proxies on ingest", every video bigger than the preset
+    // (above the profile's threshold where the profile has one) gets a proxy.
+    svc.setAutomatic(automatic != 0);
+    if (automatic) svc.scan();
+    return 1;
+}
+
+const char* qd_proxies_settings_json(qd_project* p) {
+    static thread_local std::string out;
+    Json o = Json::object();
+    if (p) {
+        const ProxyPolicy pol = p->proxies ? p->proxies->policy() : ProxyPolicy{};
+        o["directory"] = pol.directory;
+        o["preset"] = p->proxyPreset;
+        o["codec"] = p->proxies ? pol.codec : std::string("h264");
+        o["height"] = double(p->proxies ? pol.proxyHeight : perf::currentProfile().proxyHeight);
+        o["automatic"] = p->proxies ? pol.enabled : false;
+        o["enabled"] = p->project->media.useProxies();
+    }
+    out = o.dump();
+    return out.c_str();
+}
+
+int qd_proxies_create(qd_project* p, const char* const* media_paths, int count) {
+    if (!p || !media_paths || count <= 0) return 0;
+    if (!p->proxies) {
+        fail("call qd_proxies_configure first (where to write proxies)");
+        return 0;
+    }
+    int n = 0;
+    for (int i = 0; i < count; ++i)
+        if (media_paths[i] && p->proxies->request(media_paths[i], true)) ++n;
+    return n;
+}
+
+void qd_proxies_cancel(qd_project* p) {
+    if (p && p->proxies) p->proxies->cancelAll();
+}
+
+int qd_proxy_attach(qd_project* p, const char* media, const char* proxy) {
+    if (!p || !media || !proxy) return fail("invalid arguments");
+    if (auto r = attachProxy(p->project->media, media, proxy); !r) return fail(r);
+    refreshAfterProxyChange(p);
+    return 1;
+}
+
+void qd_proxy_detach(qd_project* p, const char* media) {
+    if (!p || !media) return;
+    p->project->media.removeProxy(media);
+    refreshAfterProxyChange(p);
+}
+
+const char* qd_proxy_for(qd_project* p, const char* media) {
+    static thread_local std::string out;
+    out = (p && media) ? p->project->media.proxyFor(media) : std::string();
+    return out.c_str();
 }
 
 const char* qd_proxies_status_json(qd_project* p) {
@@ -602,6 +716,7 @@ const char* qd_proxies_status_json(qd_project* p) {
                          : j.state == ProxyService::Job::State::Done    ? "done"
                                                                         : "failed";
             o["error"] = j.error;
+            o["manual"] = j.forced;
             arr.push(std::move(o));
         }
     }

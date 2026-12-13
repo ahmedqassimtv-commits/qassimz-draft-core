@@ -142,8 +142,33 @@ QD_API void qd_proxy_enable(qd_project* p, int on);
  * disk. Call again after imports. Returns how many files were queued, or -1 on error. Export always reads
  * the original media. */
 QD_API int qd_proxies_auto(qd_project* p, const char* out_dir);
-/* [{"source": "...", "proxy": "...", "progress": 0.4, "state": "queued|working|done|failed", "error": ""}] */
+/* [{"source": "...", "proxy": "...", "progress": 0.4, "state": "queued|working|done|failed", "error": "",
+ *   "manual": false}] */
 QD_API const char* qd_proxies_status_json(qd_project* p);
+/* Proxy presets (Premiere's ingest presets): [{"id": "h264-720", "name": "H.264 720p", "codec": "h264",
+ * "height": 720}, ...]. Codecs: "h264" (.mp4, smallest, GPU encoder when there is one), "prores" (ProRes Proxy
+ * .mov) and "dnxhr" (DNxHR LB .mov): all-intra, bigger, the lightest to scrub. */
+QD_API const char* qd_proxy_presets_json(void);
+/* Settings of the project's proxy service. preset_id: one of qd_proxy_presets_json, or "auto" (H.264 at the
+ * size the performance profile picks). automatic: 1 = make proxies for heavy media by themselves (as
+ * qd_proxies_auto), 0 = only when asked with qd_proxies_create. Applies to jobs that have not started.
+ * Returns 1, or 0 for an unknown preset. */
+QD_API int qd_proxies_configure(qd_project* p, const char* out_dir, const char* preset_id, int automatic);
+/* {"directory": "...", "preset": "h264-720", "codec": "h264", "height": 720, "automatic": true,
+ *  "enabled": true} - enabled = proxies are being used for playback (qd_proxy_enable). */
+QD_API const char* qd_proxies_settings_json(qd_project* p);
+/* Premiere's "Create Proxies" for selected media: queues each video file in the background with the current
+ * preset, whatever its size; a file that has a proxy gets a new one. Returns how many were queued. */
+QD_API int qd_proxies_create(qd_project* p, const char* const* media_paths, int count);
+/* Stops the running proxy job (its partial file is removed) and drops the queued ones. */
+QD_API void qd_proxies_cancel(qd_project* p);
+/* Premiere's "Attach Proxies": use a file made elsewhere as the proxy of `media`. Checked first: the same
+ * frame rate, the same length (within a frame), the same picture shape, audio if the original has it.
+ * Returns 1, or 0 with the reason in qd_last_error(). */
+QD_API int qd_proxy_attach(qd_project* p, const char* media_path, const char* proxy_path);
+QD_API void qd_proxy_detach(qd_project* p, const char* media_path);
+/* The proxy attached to `media`, or "" when none. */
+QD_API const char* qd_proxy_for(qd_project* p, const char* media_path);
 
 /* ---- interchange: Premiere XML (.xml), FCPXML (.fcpxml), EDL (.edl), OpenTimelineIO (.otio), .prproj (import) */
 QD_API qd_project* qd_project_import(const char* path);

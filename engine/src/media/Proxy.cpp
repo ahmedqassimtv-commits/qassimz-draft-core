@@ -1,6 +1,7 @@
 // Draft Core engine (Qassimz Draft) - proxy generation.
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 
 #include "qd/image/ImageOps.h"
@@ -8,31 +9,132 @@
 
 namespace qd {
 
-std::string proxyPathFor(const std::string& source, const std::string& outDir) {
+namespace {
+
+const char* codecLabel(const std::string& c) { return c == "prores" ? "ProRes Proxy" : c == "dnxhr" ? "DNxHR LB" : "H.264"; }
+
+// FNV-1a of the absolute source path: tells apart files with the same name in different folders.
+std::string pathHash(const std::string& source) {
     namespace fs = std::filesystem;
-    return (fs::path(outDir) / (fs::path(source).stem().string() + "_proxy.mp4")).string();
+    std::error_code ec;
+    fs::path abs = fs::absolute(source, ec);
+    const std::string key = (ec ? fs::path(source) : abs).lexically_normal().generic_string();
+    uint32_t h = 2166136261u;
+    for (unsigned char c : key) { h ^= c; h *= 16777619u; }
+    char buf[9];
+    std::snprintf(buf, sizeof buf, "%08x", h);
+    return buf;
 }
 
-Result<std::string> createProxy(const std::string& source, const std::string& outDir, int height,
-                                std::function<void(double)> onProgress, const std::atomic<bool>* cancel) {
+std::string partPathFor(const std::string& out) {
     namespace fs = std::filesystem;
+    const fs::path p(out);
+    return (p.parent_path() / (p.stem().string() + ".part" + p.extension().string())).string();
+}
+
+} // namespace
+
+bool validProxyCodec(const std::string& codec) { return codec == "h264" || codec == "prores" || codec == "dnxhr"; }
+
+const std::vector<ProxyPreset>& proxyPresets() {
+    static const std::vector<ProxyPreset> presets = [] {
+        std::vector<ProxyPreset> v;
+        for (const char* codec : {"h264", "prores", "dnxhr"})
+            for (int h : {540, 720, 1080})
+                v.push_back({std::string(codec) + "-" + std::to_string(h),
+                             std::string(codecLabel(codec)) + " " + std::to_string(h) + "p", ProxyFormat{h, codec}});
+        return v;
+    }();
+    return presets;
+}
+
+const ProxyPreset* findProxyPreset(const std::string& id) {
+    for (const auto& p : proxyPresets())
+        if (p.id == id) return &p;
+    return nullptr;
+}
+
+std::string proxyPathFor(const std::string& source, const std::string& outDir, const ProxyFormat& format) {
+    namespace fs = std::filesystem;
+    const char* ext = format.codec == "h264" ? ".mp4" : ".mov";
+    const std::string codec = format.codec == "h264" ? "" : "_" + format.codec;
+    return (fs::path(outDir) / (fs::path(source).stem().string() + "_" + pathHash(source) + "_proxy_" +
+                                std::to_string(format.height) + "p" + codec + ext))
+        .string();
+}
+
+std::string freshProxyPathFor(const std::string& source, const std::string& outDir, const ProxyFormat& format) {
+    namespace fs = std::filesystem;
+    const fs::path base = proxyPathFor(source, outDir, format);
+    std::error_code ec;
+    if (!fs::exists(base, ec)) return base.string();
+    for (int n = 2;; ++n) {
+        const fs::path p = base.parent_path() / (base.stem().string() + "_" + std::to_string(n) + base.extension().string());
+        if (!fs::exists(p, ec)) return p.string();
+    }
+}
+
+Result<void> checkProxyMatches(const MediaInfo& original, const MediaInfo& proxy) {
+    if (!original.hasVideo || original.isStill) return makeError("proxies are only for video files");
+    if (!proxy.hasVideo || proxy.isStill) return makeError("the proxy has no video");
+    // Containers store rates differently (30000/1001 vs 2997/100): compare to 0.1%.
+    const double f0 = original.frameRate.fps.toDouble(), f1 = proxy.frameRate.fps.toDouble();
+    if (std::abs(f0 - f1) > 0.001 * f0)
+        return makeError("frame rate differs: " + std::to_string(original.frameRate.fps.toDouble()) + " vs " +
+                         std::to_string(proxy.frameRate.fps.toDouble()));
+    const double frame = original.frameRate.frameDuration().toDouble();
+    const double dd = std::abs((original.duration - proxy.duration).toDouble());
+    if (dd > frame + 1e-9) return makeError("length differs by " + std::to_string(dd) + " s");
+    const double ar0 = double(original.width) / std::max(1, original.height);
+    const double ar1 = double(proxy.width) / std::max(1, proxy.height);
+    if (std::abs(ar0 - ar1) > 0.01 * ar0) return makeError("picture shape differs");
+    if (original.hasAudio && !proxy.hasAudio) return makeError("the original has audio and the proxy has none");
+    return {};
+}
+
+Result<void> attachProxy(MediaPool& pool, const std::string& original, const std::string& proxy) {
+    auto a = pool.probe(original);
+    if (!a) return a.error();
+    auto b = pool.probe(proxy);
+    if (!b) return b.error();
+    if (auto r = checkProxyMatches(a.value(), b.value()); !r) return makeError("cannot attach proxy: " + r.error().message);
+    pool.setProxy(original, proxy);
+    return {};
+}
+
+Result<std::string> createProxy(const std::string& source, const std::string& outDir, const ProxyFormat& format,
+                                std::function<void(double)> onProgress, const std::atomic<bool>* cancel) {
+    return createProxyFile(source, proxyPathFor(source, outDir, format), format, std::move(onProgress), cancel);
+}
+
+Result<std::string> createProxyFile(const std::string& source, const std::string& outPath, const ProxyFormat& format,
+                                    std::function<void(double)> onProgress, const std::atomic<bool>* cancel) {
+    namespace fs = std::filesystem;
+    if (!validProxyCodec(format.codec)) return makeError("unknown proxy codec: " + format.codec);
     auto rr = openMediaReader(source);
     if (!rr) return rr.error();
     MediaReader& in = *rr.value();
     const MediaInfo info = in.info();
     if (!info.hasVideo || info.isStill) return makeError("proxies are only for video files: " + source);
     std::error_code ec;
-    fs::create_directories(outDir, ec);
-    const fs::path out = proxyPathFor(source, outDir);
-    const fs::path part = fs::path(outDir) / (fs::path(source).stem().string() + "_proxy.part.mp4");
+    const fs::path out = outPath;
+    fs::create_directories(out.parent_path(), ec);
+    const fs::path part = partPathFor(out.string());
 
     EncodeSettings es;
-    height = std::max(2, std::min(height, info.height)) & ~1;
+    const int height = std::max(2, std::min(format.height, info.height)) & ~1;
     es.height = height;
     es.width = std::max(2, int(std::lround(double(info.width) * height / std::max(1, info.height)))) & ~1;
     es.frameRate = info.frameRate;
     es.crf = 26;
     es.preset = "veryfast";
+    if (format.codec == "prores") {
+        es.videoCodec = "prores_ks";  // profile "proxy" (FFmpeg's own encoder, LGPL)
+        es.videoBitrate = 0;
+    } else if (format.codec == "dnxhr") {
+        es.videoCodec = "dnxhd";      // profile "dnxhr_lb"
+        es.videoBitrate = 0;
+    }
     es.gop = 1 + int(std::lround(info.frameRate.fps.toDouble() / 2));  // keyframe every half second
     es.withAudio = info.hasAudio;
     if (info.hasAudio) es.audioFormat = AudioFormat{info.sampleRate > 0 ? info.sampleRate : 48000, std::max(1, std::min(info.channels, 2))};
