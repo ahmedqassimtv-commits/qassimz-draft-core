@@ -209,12 +209,66 @@ public:
     Result<void> modifyClip(Sequence& seq, ObjectId clipId, const std::string& label,
                             const std::function<void(Clip&)>& change);
 
+    // ---- Premiere-style editing (EditOps.cpp)
+    // Every edit below is one undo step; it is applied and then checked (no overlaps, no clip past its media,
+    // nothing before 0) and refused whole if anything breaks. Ripple edits also shift sync-locked tracks.
+    // Linked selection (Premiere's toggle, on by default): linked clips move, trim, split and delete together.
+    void setLinkedSelection(bool on) { m_linkedSelection = on; }
+    bool linkedSelection() const { return m_linkedSelection; }
+    // A file as Premiere places it: video on `videoTrack`, audio on `audioTrack`, linked. Either track may be
+    // 0 to leave that part out; a file without video or audio gives one clip.
+    Result<std::vector<ClipPtr>> addMediaClipLinked(Sequence& seq, ObjectId videoTrack, ObjectId audioTrack,
+                                                    const std::string& path, Time start, Time sourceIn = {},
+                                                    std::optional<Time> duration = std::nullopt);
+    Result<void> linkClips(Sequence& seq, const std::vector<ObjectId>& clipIds);
+    Result<void> unlinkClips(Sequence& seq, const std::vector<ObjectId>& clipIds);
+
+    enum class Edge { In, Out };
+    // Ripple Edit tool: move one edge by delta; the clip keeps its start and everything after follows.
+    Result<void> rippleTrim(Sequence& seq, ObjectId clipId, Edge edge, Time delta);
+    // Rolling Edit tool: move the cut between this clip and its neighbour on that edge (total length unchanged).
+    Result<void> rollEdit(Sequence& seq, ObjectId clipId, Edge edge, Time delta);
+    // Slip tool: same place and length, the source window moves by delta (timeline time).
+    Result<void> slipClip(Sequence& seq, ObjectId clipId, Time delta);
+    // Slide tool: the clip moves by delta; its neighbours' cuts follow so nothing else moves.
+    Result<void> slideClip(Sequence& seq, ObjectId clipId, Time delta);
+    // Ripple Delete: remove the clips and close their gaps.
+    Result<void> rippleDelete(Sequence& seq, const std::vector<ObjectId>& clipIds);
+    // Ripple Delete on a gap: the gap on `track` at time `at` closes.
+    Result<void> closeGap(Sequence& seq, ObjectId trackId, Time at);
+
+    // ---- three-point editing: a source range [in, out) placed at `at`
+    struct EditSource {
+        std::string path;
+        Time in, out;
+    };
+    // Insert: everything at `at` on sync-locked tracks moves right (clips there are cut); the source goes in.
+    Result<std::vector<ClipPtr>> insertEdit(Sequence& seq, const EditSource& src, Time at, ObjectId videoTrack,
+                                            ObjectId audioTrack);
+    // Overwrite: the source replaces whatever is on the target tracks in its range.
+    Result<std::vector<ClipPtr>> overwriteEdit(Sequence& seq, const EditSource& src, Time at, ObjectId videoTrack,
+                                               ObjectId audioTrack);
+    // Lift: empty [in, out) on these tracks (a gap stays). Extract: the same, and the gap closes (ripple).
+    Result<void> liftRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds);
+    Result<void> extractRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds);
+
     bool undo() { return m_history.undo(); }
     bool redo() { return m_history.redo(); }
 
 private:
+    // One undo step over every track of seq: apply, then check the whole timeline; refused whole on error.
+    Result<void> edit(Sequence& seq, const std::string& label, std::function<Result<void>()> apply);
+    // Linked versions of move / trim / delete / razor (used while linked selection is on).
+    Result<void> moveLinked(Sequence& seq, ObjectId clipId, Time newStart, ObjectId newTrack);
+    Result<void> trimLinked(Sequence& seq, ObjectId clipId, Time newStart, Time newDuration);
+    Result<void> removeLinked(Sequence& seq, ObjectId clipId);
+    Result<ClipPtr> splitLinked(Sequence& seq, ObjectId clipId, Time t);
+    Result<std::vector<ClipPtr>> placeSource(Sequence& seq, const EditSource& src, Time at, ObjectId videoTrack,
+                                             ObjectId audioTrack, bool insert);
+
     ProjectPtr m_project;
     UndoStack m_history;
+    bool m_linkedSelection = true;
 };
 
 } // namespace qd

@@ -1291,3 +1291,135 @@ void qd_export_use_previews(qd_project* p, int on) {
     if (p) p->usePreviews = on != 0;
 }
 
+// ---------------------------------------------------------------- tracks and Premiere-style editing
+int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int value) {
+    auto s = seqOf(p, seq);
+    if (!s || !prop) return 0;
+    std::unique_lock guard(p->project->lock);
+    TrackPtr t = s->findTrack(track);
+    if (!t) return fail("track not found");
+    const std::string k = prop;
+    if (k == "muted") t->muted = value != 0;
+    else if (k == "solo") t->solo = value != 0;
+    else if (k == "locked") t->locked = value != 0;
+    else if (k == "syncLocked") t->syncLocked = value != 0;
+    else return fail("unknown track property: " + k);
+    s->touch();
+    return 1;
+}
+
+void qd_set_linked_selection(qd_project* p, int on) {
+    if (p) p->editor->setLinkedSelection(on != 0);
+}
+
+namespace {
+std::vector<ObjectId> idList(const qd_id* ids, int n) {
+    std::vector<ObjectId> v;
+    for (int i = 0; ids && i < n; ++i) v.push_back(ids[i]);
+    return v;
+}
+int writeIds(const Result<std::vector<ClipPtr>>& r, qd_id* out, int max) {
+    if (!r) { fail(r); return -1; }
+    int n = 0;
+    for (const auto& c : r.value()) {
+        if (out && n < max) out[n] = c->id;
+        ++n;
+    }
+    return n;
+}
+Editor::Edge edgeOf(int e) { return e == 0 ? Editor::Edge::In : Editor::Edge::Out; }
+} // namespace
+
+int qd_clip_add_media_linked(qd_project* p, qd_id seq, qd_id vt, qd_id at, const char* path, double start, double in,
+                             double dur, qd_id* out, int max) {
+    auto s = seqOf(p, seq);
+    if (!s || !path) return -1;
+    std::optional<Time> d;
+    if (dur > 0) d = secs(dur);
+    return writeIds(p->editor->addMediaClipLinked(*s, vt, at, path, secs(start), secs(in), d), out, max);
+}
+
+int qd_clips_link(qd_project* p, qd_id seq, const qd_id* clips, int n) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->linkClips(*s, idList(clips, n));
+    return r ? 1 : fail(r);
+}
+
+int qd_clips_unlink(qd_project* p, qd_id seq, const qd_id* clips, int n) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->unlinkClips(*s, idList(clips, n));
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_ripple_trim(qd_project* p, qd_id seq, qd_id clip, int edge, double delta) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->rippleTrim(*s, clip, edgeOf(edge), secs(delta));
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_roll(qd_project* p, qd_id seq, qd_id clip, int edge, double delta) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->rollEdit(*s, clip, edgeOf(edge), secs(delta));
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_slip(qd_project* p, qd_id seq, qd_id clip, double delta) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->slipClip(*s, clip, secs(delta));
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_slide(qd_project* p, qd_id seq, qd_id clip, double delta) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->slideClip(*s, clip, secs(delta));
+    return r ? 1 : fail(r);
+}
+
+int qd_clips_ripple_delete(qd_project* p, qd_id seq, const qd_id* clips, int n) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->rippleDelete(*s, idList(clips, n));
+    return r ? 1 : fail(r);
+}
+
+int qd_track_close_gap(qd_project* p, qd_id seq, qd_id track, double at) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->closeGap(*s, track, secs(at));
+    return r ? 1 : fail(r);
+}
+
+int qd_edit_insert(qd_project* p, qd_id seq, const char* path, double in, double out, double at, qd_id vt, qd_id atr,
+                   qd_id* ids, int max) {
+    auto s = seqOf(p, seq);
+    if (!s || !path) return -1;
+    return writeIds(p->editor->insertEdit(*s, {path, secs(in), secs(out)}, secs(at), vt, atr), ids, max);
+}
+
+int qd_edit_overwrite(qd_project* p, qd_id seq, const char* path, double in, double out, double at, qd_id vt, qd_id atr,
+                      qd_id* ids, int max) {
+    auto s = seqOf(p, seq);
+    if (!s || !path) return -1;
+    return writeIds(p->editor->overwriteEdit(*s, {path, secs(in), secs(out)}, secs(at), vt, atr), ids, max);
+}
+
+int qd_edit_lift(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int n) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->liftRange(*s, secs(in), secs(out), idList(tracks, n));
+    return r ? 1 : fail(r);
+}
+
+int qd_edit_extract(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int n) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->extractRange(*s, secs(in), secs(out), idList(tracks, n));
+    return r ? 1 : fail(r);
+}
+
