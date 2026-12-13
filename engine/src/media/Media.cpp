@@ -45,8 +45,10 @@ bool autoPrefersGpuDecode(const DecodeCase& c, unsigned physicalCores) {
     const int64_t px = int64_t(c.width) * int64_t(c.height);
     if (c.codec == "hevc" || c.codec == "av1" || c.codec == "vp9")
         return px >= int64_t(1280) * 720 || c.bitDepth > 8;
-    if (c.bitDepth > 8) return true;            // 10-bit H.264 etc.
-    return px > int64_t(2560) * 1440;           // H.264 / MPEG-2: only above 1440p
+    // H.264 / MPEG-2 / VC-1: the CPU wins at every size on 4+ cores. RX 580 + i5-6500 (qd-bench):
+    // 1080p 135 fps CPU vs 43 fps d3d11va, UHD 31 vs 12 fps - the copy back to memory is the bottleneck.
+    (void)px;
+    return false;
 }
 
 #ifndef QD_HAS_FFMPEG

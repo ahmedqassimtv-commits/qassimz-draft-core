@@ -172,8 +172,8 @@ QD_API int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* 
                         int allow_gpl, char* encoder_out, int encoder_out_size, qd_progress_fn progress, void* user);
 
 /* ---- hardware acceleration */
-/* 1 = Auto (default): the GPU decodes heavy streams (HEVC/AV1/VP9, 10-bit, H.264 above 1440p), the CPU the
- * rest; 2 = always try the GPU; 0 = always the CPU. Applies to files opened afterwards. */
+/* 1 = Auto (default): the GPU decodes heavy codecs (HEVC/AV1/VP9 from 720p or 10-bit), the CPU the rest
+ * (H.264 decodes faster on 4+ CPU cores than through the GPU and back); 2 = always try the GPU; 0 = always the CPU. Applies to files opened afterwards. */
 QD_API void qd_set_hardware_decoding(int mode);
 /* {"decode": ["d3d11va", ...], "encode": ["h264_amf", ...]} - what works on this machine. */
 QD_API const char* qd_hardware_info_json(void);
