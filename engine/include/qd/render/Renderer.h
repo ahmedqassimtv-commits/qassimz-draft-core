@@ -18,6 +18,7 @@
 #include "qd/gpu/Gpu.h"
 #include "qd/image/FrameInterp.h"
 #include "qd/project/Project.h"
+#include "qd/render/RenderCache.h"
 
 namespace qd {
 
@@ -65,6 +66,9 @@ public:
         const std::atomic<bool>* cancel = nullptr;
         // Frames rendered at the same time while the encoder writes (0 = the performance profile's choice).
         int renderWorkers = 0;
+        // Premiere's "Use Previews": green frames come from the render cache instead of being rendered again.
+        // Faster; the stored frames are ProRes, so off by default (an export renders everything at full quality).
+        bool usePreviews = false;
     };
     Result<void> exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts);
 
@@ -77,7 +81,21 @@ public:
     void setUseProxies(bool on) { m_useProxies = on; }
     bool usesProxies() const { return m_useProxies && m_project.media.useProxies(); }
 
-    // Which backend the last renderFrame() used ("GPU: <name>" or "CPU").
+    // ---- disk render cache (RenderCache.h)
+    // Content signature of what frame `frame` of `seq` shows (0 = not cacheable: a Draft Link is visible).
+    // Independent of where clips sit on the timeline and of the proxy toggle. Call with the project lock held.
+    uint64_t frameSignature(const Sequence& seq, int64_t frame);
+    // Render bar colour of one frame, and the bar over [from, to) as runs of one colour.
+    RenderState frameState(const Sequence& seq, int64_t frame);
+    std::vector<RenderBarSegment> renderBar(const Sequence& seq, Time from, Time to);
+    // Signatures of the frames in [from, to) (for deleting their render files).
+    std::vector<uint64_t> frameSignatures(const Sequence& seq, Time from, Time to);
+    // Read green frames from the project's render cache (on by default; export turns it off).
+    void setUseDiskCache(bool on) { m_useDiskCache = on; }
+    // Bump when the render math changes: frames stored by older engines then no longer match (back to red).
+    static constexpr uint64_t kSignatureVersion = 1;
+
+    // Which backend the last renderFrame() used ("GPU: <name>", "CPU" or "render cache").
     const std::string& lastBackend() const { return m_lastBackend; }
     void setGpuDevice(gpu::DevicePtr dev) { m_gpu = std::move(dev); m_gpuChosen = true; }
     gpu::DevicePtr gpuDevice();
@@ -112,6 +130,17 @@ private:
     struct FlowEntry { std::string key; int64_t index; std::shared_ptr<const interp::FlowPair> flow; };
     std::vector<FlowEntry> m_flowCache;   // the flows of the last source pairs (slow motion reuses them)
     bool m_interpOnGpu = false;            // this frame renders on the GPU: in-betweens warp there too
+    bool m_useDiskCache = true;
+    // Signature parts: per-clip content hash (per sequence revision), source file identity, measured times.
+    uint64_t clipHash(const Clip& clip, uint64_t revision);
+    uint64_t fileIdentity(const std::string& path);
+    uint64_t signatureAt(const Sequence& seq, Time t, int depth, int* weight, bool* cacheable);
+    struct ClipHash { uint64_t revision; uint64_t hash; };
+    struct FileId { int64_t checkedMs; uint64_t id; };
+    std::mutex m_sigMutex;
+    std::unordered_map<const Clip*, ClipHash> m_clipHashes;
+    std::unordered_map<std::string, FileId> m_fileIds;
+    std::unordered_map<uint64_t, float> m_renderMs;  // signature -> how long it took here (full size)
     gpu::DevicePtr m_gpu;
     bool m_gpuChosen = false;
     std::string m_lastBackend = "CPU";

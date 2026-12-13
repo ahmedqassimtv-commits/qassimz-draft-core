@@ -24,6 +24,7 @@
 #include "qd/media/Media.h"
 #include "qd/perf/Profile.h"
 #include "qd/playback/Playback.h"
+#include "qd/render/RenderCache.h"
 #include "qd/project/Project.h"
 #include "qd/render/Renderer.h"
 
@@ -347,6 +348,49 @@ int main(int argc, char** argv) {
         "on time, quality " + num(pb, "quality", 2) + ", " + num(pb, "avgRenderMs") + " ms/frame, " +
         std::to_string(pb.at("renderWorkers").asInt()) + " workers, " + str(pb, "backend"));
     report["playback"] = pb;
+
+    // Disk render cache: Render In to Out, then reading green frames back, then playback from them.
+    {
+        Json rc = Json::object();
+        const fs::path dir = o.mediaDir / "render-cache";
+        fs::remove_all(dir);
+        b.project->renderCache = std::make_shared<RenderCache>(dir.string());
+        const int n = o.quick ? 50 : 100;
+        const Rational fd = b.seq->frameRate.fps.inverse();
+        auto t0 = Clock::now();
+        auto pr = renderPreviews(*b.project, *b.seq, Rational(0), Rational(n) * fd);
+        const double renderS = since(t0);
+        if (!pr) {
+            rc["error"] = pr.error().message;
+            row("render previews 1080p", "error", pr.error().message);
+        } else {
+            const auto st = b.project->renderCache->stats();
+            rc["rendered"] = pr.value().rendered;
+            rc["skipped"] = pr.value().skipped;
+            rc["failed"] = pr.value().failed;
+            rc["renderFps"] = renderS > 0 ? double(pr.value().rendered) / renderS : 0.0;
+            rc["mbPerFrame"] = st.frames ? double(st.bytes) / double(st.frames) / double(1 << 20) : 0.0;
+            Renderer r(*b.project);
+            t0 = Clock::now();
+            int read = 0;
+            for (int i = 0; i < n; ++i)
+                if (r.renderFrame(*b.seq, Rational(i) * fd) && r.lastBackend() == "render cache") ++read;
+            const double readS = since(t0);
+            rc["readFps"] = readS > 0 ? double(read) / readS : 0.0;
+            rc["readFrames"] = read;
+            row("render previews 1080p (In to Out)", num(rc, "renderFps") + " fps",
+                std::to_string(pr.value().rendered) + " frames stored, " + num(rc, "mbPerFrame", 2) + " MB/frame");
+            row("play from render cache 1080p", num(rc, "readFps") + " fps",
+                "green frames read back (" + std::to_string(read) + "/" + std::to_string(n) + ")");
+            Json pbc = playbackBench(b, prof, std::min(playSeconds, double(n) / 25.0));
+            row("playback 1080p, rendered (green)", num(pbc, "onTimePercent", 0) + " %",
+                "on time, quality " + num(pbc, "quality", 2) + ", " + num(pbc, "avgRenderMs") + " ms/frame");
+            rc["playback"] = pbc;
+        }
+        report["renderCache"] = std::move(rc);
+        b.project->renderCache.reset();
+        fs::remove_all(dir);
+    }
 
     Json ex = Json::array();
     for (HardwareMode m : {HardwareMode::Auto, HardwareMode::Off}) {

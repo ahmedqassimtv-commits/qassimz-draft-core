@@ -170,6 +170,31 @@ QD_API void qd_proxy_detach(qd_project* p, const char* media_path);
 /* The proxy attached to `media`, or "" when none. */
 QD_API const char* qd_proxy_for(qd_project* p, const char* media_path);
 
+/* ---- disk render cache (Premiere's preview files and render bar)
+ * Rendered frames are stored by what they show (ProRes 4444 files), shared by every open project and kept
+ * between sessions. Moving a clip keeps its renders; an edit sends back only what it changes. On by default:
+ * <user cache folder>/QassimzDraft/render-cache, 20 GB, and never past 2 GB of free disk space. */
+/* dir NULL/"" = default; limit_gb <= 0 = default (20); enabled 0 = off (nothing read or written). */
+QD_API int qd_render_cache_configure(const char* dir, double limit_gb, int enabled);
+/* {"enabled": true, "directory": "...", "frames": 1200, "bytes": ..., "limit": ..., "hits": 0, "misses": 0, "writes": 0} */
+QD_API const char* qd_render_cache_stats_json(void);
+QD_API void qd_render_cache_clear(void); /* Delete Render Files (all) */
+/* The render bar over [from, to) seconds (to <= from: to the sequence end), as runs of one colour:
+ * [{"start": 0, "end": 2.5, "state": "none|yellow|red|green"}]. green = rendered; red = probably will not play
+ * in real time here (measured on this machine once a frame has been rendered, guessed before); yellow = has
+ * effects or layers, should play; none = plays as it is. */
+QD_API const char* qd_render_bar_json(qd_project* p, qd_id seq, double from, double to);
+/* Render In to Out: renders and stores the frames of [from, to) that need it, from the original media at full
+ * size, on several workers. mode 0 = yellow and red, 1 = red only, 2 = everything. Blocks; returns the number of
+ * frames rendered, or -1 (qd_last_error). qd_render_previews_cancel stops it from another thread. */
+QD_API int qd_render_previews(qd_project* p, qd_id seq, double from, double to, int mode, qd_progress_fn progress, void* user);
+QD_API void qd_render_previews_cancel(qd_project* p);
+/* Delete Render Files In to Out: returns how many stored frames were removed. */
+QD_API int qd_render_cache_delete(qd_project* p, qd_id seq, double from, double to);
+/* Premiere's "Use Previews" for qd_export / qd_export_ex: green frames come from the render cache (faster;
+ * stored frames are ProRes). Off by default. */
+QD_API void qd_export_use_previews(qd_project* p, int on);
+
 /* ---- interchange: Premiere XML (.xml), FCPXML (.fcpxml), EDL (.edl), OpenTimelineIO (.otio), .prproj (import) */
 QD_API qd_project* qd_project_import(const char* path);
 QD_API const char* qd_import_report_json(void); /* report of the last qd_project_import: counts + warnings */
