@@ -563,7 +563,9 @@ int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* codec, 
     return r ? 1 : fail(r);
 }
 
-void qd_set_hardware_decoding(int enabled) { setHardwareDecoding(enabled ? HardwareMode::Auto : HardwareMode::Off); }
+void qd_set_hardware_decoding(int mode) {
+    setHardwareDecoding(mode == 0 ? HardwareMode::Off : mode >= 2 ? HardwareMode::On : HardwareMode::Auto);
+}
 
 const char* qd_hardware_info_json(void) {
     static std::string out;

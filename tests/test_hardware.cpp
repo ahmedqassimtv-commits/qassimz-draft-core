@@ -84,8 +84,9 @@ HTEST(gpu_decode_matches_cpu_decode) {
 
     setHardwareDecoding(HardwareMode::Off);
     auto cpu = openMediaReader(path);
-    setHardwareDecoding(HardwareMode::Auto);
+    setHardwareDecoding(HardwareMode::On);  // force the GPU: Auto keeps small H.264 on the CPU
     auto gpu = openMediaReader(path);
+    setHardwareDecoding(HardwareMode::Auto);
     HCHECK(cpu.ok() && gpu.ok());
     if (!cpu.ok() || !gpu.ok()) return;
     std::printf("  encoded with %s, decoded by %s\n", used.c_str(), gpu.value()->info().videoDecoder.c_str());
@@ -102,7 +103,7 @@ HTEST(gpu_decode_matches_cpu_decode) {
     // Decode speed (informational): 720p, CPU vs GPU.
     const std::string big = tmp("speed.mp4");
     if (writeClip(big, settings(1280, 720), 60).empty()) return;
-    for (HardwareMode m : {HardwareMode::Off, HardwareMode::Auto}) {
+    for (HardwareMode m : {HardwareMode::Off, HardwareMode::On, HardwareMode::Auto}) {
         setHardwareDecoding(m);
         auto r = openMediaReader(big);
         if (!r) continue;
@@ -164,4 +165,33 @@ HTEST(every_gpu_encoder_here_writes_a_good_file) {
         std::printf("  %-18s mean error %.4f\n", name.c_str(), worst);
         HCHECK(got == 3 && worst < 0.03f);
     }
+}
+
+HTEST(auto_decode_policy) {
+    auto gpu = [](const char* codec, int w, int h, int depth = 8, bool full = false, unsigned cores = 8) {
+        DecodeCase c;
+        c.codec = codec;
+        c.width = w;
+        c.height = h;
+        c.bitDepth = depth;
+        c.chromaFull = full;
+        return autoPrefersGpuDecode(c, cores);
+    };
+    // Light H.264 stays on the CPU (the copy back costs more than it saves); heavy streams go to the GPU.
+    HCHECK(!gpu("h264", 1920, 1080));
+    HCHECK(!gpu("h264", 2560, 1440));
+    HCHECK(gpu("h264", 3840, 2160));
+    HCHECK(gpu("h264", 1920, 1080, 10));
+    HCHECK(gpu("hevc", 1920, 1080));
+    HCHECK(gpu("hevc", 3840, 2160, 10));
+    HCHECK(!gpu("hevc", 640, 360));
+    HCHECK(gpu("hevc", 640, 360, 10));
+    HCHECK(gpu("av1", 1280, 720) && gpu("vp9", 1920, 1080));
+    // No hardware decoder for these, or 4:2:2 / 4:4:4 that most GPUs refuse.
+    HCHECK(!gpu("prores", 3840, 2160, 10));
+    HCHECK(!gpu("dnxhd", 1920, 1080));
+    HCHECK(!gpu("hevc", 3840, 2160, 10, true));
+    // A weak CPU takes the GPU for anything it can decode.
+    HCHECK(gpu("h264", 1280, 720, 8, false, 2));
+    HCHECK(!gpu("prores", 1280, 720, 8, false, 2));
 }

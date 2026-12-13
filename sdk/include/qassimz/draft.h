@@ -172,8 +172,9 @@ QD_API int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* 
                         int allow_gpl, char* encoder_out, int encoder_out_size, qd_progress_fn progress, void* user);
 
 /* ---- hardware acceleration */
-/* 1 = decode on the GPU when possible (default), 0 = always the CPU. Applies to files opened afterwards. */
-QD_API void qd_set_hardware_decoding(int enabled);
+/* 1 = Auto (default): the GPU decodes heavy streams (HEVC/AV1/VP9, 10-bit, H.264 above 1440p), the CPU the
+ * rest; 2 = always try the GPU; 0 = always the CPU. Applies to files opened afterwards. */
+QD_API void qd_set_hardware_decoding(int mode);
 /* {"decode": ["d3d11va", ...], "encode": ["h264_amf", ...]} - what works on this machine. */
 QD_API const char* qd_hardware_info_json(void);
 /* {"machine": {...cores, RAM, GPU, codecs}, "profile": {...}} - the adaptive settings Draft Core picked for
