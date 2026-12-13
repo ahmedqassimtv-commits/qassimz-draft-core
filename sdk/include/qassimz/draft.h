@@ -137,6 +137,13 @@ QD_API const char* qd_playback_stats_json(qd_playback* pb);
 /* ---- proxies */
 QD_API int qd_proxy_create(qd_project* p, const char* media_path, const char* out_dir, int height, qd_progress_fn progress, void* user);
 QD_API void qd_proxy_enable(qd_project* p, int on);
+/* Automatic proxies (the performance profile decides which media need one): makes them in the background,
+ * one at a time, in `out_dir`, and switches proxies on when the first is ready. Reuses proxies already on
+ * disk. Call again after imports. Returns how many files were queued, or -1 on error. Export always reads
+ * the original media. */
+QD_API int qd_proxies_auto(qd_project* p, const char* out_dir);
+/* [{"source": "...", "proxy": "...", "progress": 0.4, "state": "queued|working|done|failed", "error": ""}] */
+QD_API const char* qd_proxies_status_json(qd_project* p);
 
 /* ---- interchange: Premiere XML (.xml), FCPXML (.fcpxml), EDL (.edl), OpenTimelineIO (.otio), .prproj (import) */
 QD_API qd_project* qd_project_import(const char* path);

@@ -133,16 +133,22 @@ public:
         if (frame.width() != m_settings.width || frame.height() != m_settings.height)
             return makeError("frame size does not match export settings");
         // Flatten onto black (video has no alpha) then convert to 8-bit sRGB.
-        std::vector<uint8_t> rgba(frame.pixelCount() * 4);
-        frame.toRGBA8(rgba.data(), frame.width() * 4);
-        for (size_t i = 0; i < frame.pixelCount(); ++i) {
-            // toRGBA8 un-premultiplies; re-apply alpha over black.
-            float a = rgba[i * 4 + 3] / 255.0f;
-            if (a < 1.0f) for (int c = 0; c < 3; ++c) rgba[i * 4 + c] = static_cast<uint8_t>(rgba[i * 4 + c] * a);
+        // Rows padded to 64 bytes plus slack: swscale's SIMD reads whole vectors past a row's last pixel.
+        const int stride = ((frame.width() * 4 + 63) / 64) * 64;
+        std::vector<uint8_t> rgba(static_cast<size_t>(stride) * frame.height() + 128);
+        frame.toRGBA8(rgba.data(), stride);
+        for (int y = 0; y < frame.height(); ++y) {
+            uint8_t* row = rgba.data() + static_cast<size_t>(y) * stride;
+            for (int x = 0; x < frame.width(); ++x) {
+                // toRGBA8 un-premultiplies; re-apply alpha over black.
+                uint8_t* px = row + x * 4;
+                const float a = px[3] / 255.0f;
+                if (a < 1.0f) for (int c = 0; c < 3; ++c) px[c] = static_cast<uint8_t>(px[c] * a);
+            }
         }
         av_frame_make_writable(m_vframe);
         const uint8_t* src[4] = {rgba.data(), nullptr, nullptr, nullptr};
-        int srcStride[4] = {frame.width() * 4, 0, 0, 0};
+        int srcStride[4] = {stride, 0, 0, 0};
         sws_scale(m_sws, src, srcStride, 0, frame.height(), m_vframe->data, m_vframe->linesize);
         m_vframe->pts = m_videoPts++;
         return encode(m_venc, m_vst, m_vframe);

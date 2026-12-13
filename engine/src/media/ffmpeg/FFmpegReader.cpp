@@ -367,30 +367,36 @@ private:
             // High bit depth (16-bit PNG/TIFF, 10-bit video): keep the precision.
             m_sws = sws_getCachedContext(m_sws, f->width, f->height, fmt, f->width, f->height, AV_PIX_FMT_RGBA64LE,
                                          SWS_BICUBIC, nullptr, nullptr, nullptr);
-            std::vector<uint16_t> px(static_cast<size_t>(f->width) * f->height * 4);
+            // swscale's SIMD writes whole vectors: rows are padded to 64 bytes plus slack after the last one,
+            // or widths that aren't a multiple of 8 write past the end of the buffer.
+            const int stride16 = ((f->width * 8 + 63) / 64) * 64;
+            std::vector<uint16_t> px((static_cast<size_t>(stride16) * f->height + 128) / 2);
             uint8_t* dst[4] = {reinterpret_cast<uint8_t*>(px.data()), nullptr, nullptr, nullptr};
-            int dstStride[4] = {f->width * 8, 0, 0, 0};
+            int dstStride[4] = {stride16, 0, 0, 0};
             sws_scale(m_sws, f->data, f->linesize, 0, f->height, dst, dstStride);
             static const std::vector<float> lut = [] {
                 std::vector<float> t(65536);
                 for (int i = 0; i < 65536; ++i) t[i] = srgbToLinear(i / 65535.0f);
                 return t;
             }();
-            img = std::make_shared<Image>(f->width, f->height);
-            float* d = img->data();
-            for (size_t i = 0; i < img->pixelCount(); ++i, d += 4) {
-                const uint16_t* s = px.data() + i * 4;
-                float a = s[3] / 65535.0f;
-                d[0] = lut[s[0]] * a; d[1] = lut[s[1]] * a; d[2] = lut[s[2]] * a; d[3] = a;
+            img = std::make_shared<Image>(Image::uninitialized(f->width, f->height));
+            for (int y = 0; y < f->height; ++y) {
+                const uint16_t* s = px.data() + static_cast<size_t>(y) * (stride16 / 2);
+                float* d = img->row(y);
+                for (int x = 0; x < f->width; ++x, s += 4, d += 4) {
+                    float a = s[3] / 65535.0f;
+                    d[0] = lut[s[0]] * a; d[1] = lut[s[1]] * a; d[2] = lut[s[2]] * a; d[3] = a;
+                }
             }
         } else {
             m_sws = sws_getCachedContext(m_sws, f->width, f->height, fmt, f->width, f->height, AV_PIX_FMT_RGBA,
                                          SWS_BICUBIC, nullptr, nullptr, nullptr);
-            std::vector<uint8_t> rgba(static_cast<size_t>(f->width) * f->height * 4);
+            const int stride8 = ((f->width * 4 + 63) / 64) * 64;  // padded rows (see above)
+            std::vector<uint8_t> rgba(static_cast<size_t>(stride8) * f->height + 128);
             uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
-            int dstStride[4] = {f->width * 4, 0, 0, 0};
+            int dstStride[4] = {stride8, 0, 0, 0};
             sws_scale(m_sws, f->data, f->linesize, 0, f->height, dst, dstStride);
-            img = std::make_shared<Image>(Image::fromRGBA8(rgba.data(), f->width, f->height, f->width * 4));
+            img = std::make_shared<Image>(Image::fromRGBA8(rgba.data(), f->width, f->height, stride8));
         }
         // Embedded ICC profile (photos from cameras/phones: Display P3, Adobe RGB...) -> working space.
         if (AVFrameSideData* sd = av_frame_get_side_data(f, AV_FRAME_DATA_ICC_PROFILE)) {

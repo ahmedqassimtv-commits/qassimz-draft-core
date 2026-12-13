@@ -8,8 +8,13 @@
 
 namespace qd {
 
+std::string proxyPathFor(const std::string& source, const std::string& outDir) {
+    namespace fs = std::filesystem;
+    return (fs::path(outDir) / (fs::path(source).stem().string() + "_proxy.mp4")).string();
+}
+
 Result<std::string> createProxy(const std::string& source, const std::string& outDir, int height,
-                                std::function<void(double)> onProgress) {
+                                std::function<void(double)> onProgress, const std::atomic<bool>* cancel) {
     namespace fs = std::filesystem;
     auto rr = openMediaReader(source);
     if (!rr) return rr.error();
@@ -18,7 +23,8 @@ Result<std::string> createProxy(const std::string& source, const std::string& ou
     if (!info.hasVideo || info.isStill) return makeError("proxies are only for video files: " + source);
     std::error_code ec;
     fs::create_directories(outDir, ec);
-    const fs::path out = fs::path(outDir) / (fs::path(source).stem().string() + "_proxy.mp4");
+    const fs::path out = proxyPathFor(source, outDir);
+    const fs::path part = fs::path(outDir) / (fs::path(source).stem().string() + "_proxy.part.mp4");
 
     EncodeSettings es;
     height = std::max(2, std::min(height, info.height)) & ~1;
@@ -31,7 +37,7 @@ Result<std::string> createProxy(const std::string& source, const std::string& ou
     es.withAudio = info.hasAudio;
     if (info.hasAudio) es.audioFormat = AudioFormat{info.sampleRate > 0 ? info.sampleRate : 48000, std::max(1, std::min(info.channels, 2))};
     es.audioBitrate = 128'000;
-    auto wr = createMediaWriter(out.string(), es);
+    auto wr = createMediaWriter(part.string(), es);
     if (!wr) return wr.error();
     MediaWriter& w = *wr.value();
 
@@ -40,6 +46,11 @@ Result<std::string> createProxy(const std::string& source, const std::string& ou
     const size_t spf = es.withAudio ? size_t(std::llround(es.audioFormat.sampleRate * fd.toDouble())) : 0;
     int64_t audioDone = 0;
     for (int64_t i = 0; i < frames; ++i) {
+        if (cancel && cancel->load()) {
+            wr.value().reset();  // close the file before removing it
+            fs::remove(part, ec);
+            return makeError("proxy cancelled");
+        }
         const Time t = Rational(i) * fd;
         auto f = in.videoFrame(t);
         if (!f) return f.error();
@@ -57,6 +68,10 @@ Result<std::string> createProxy(const std::string& source, const std::string& ou
     }
     (void)spf;
     if (auto r = w.finish(); !r) return r.error();
+    wr.value().reset();
+    fs::remove(out, ec);
+    fs::rename(part, out, ec);
+    if (ec) return makeError("proxy rename: " + ec.message());
     return out.string();
 }
 
