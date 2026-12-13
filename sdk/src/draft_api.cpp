@@ -724,6 +724,36 @@ int qd_clip_set_speed(qd_project* p, qd_id seq, qd_id clip, double percent, int 
     return r ? 1 : fail(r);
 }
 
+int qd_clip_set_time_remap(qd_project* p, qd_id seq, qd_id clip, const double* times, const double* speed, const int* ramp, int n) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (n < 0 || (n > 0 && (!times || !speed))) return fail("bad time remap keys");
+    TimeRemapCurve c;
+    for (int i = 0; i < n; ++i)
+        c.keys.push_back(SpeedKey{secs(times[i]), Rational(static_cast<int64_t>(std::llround(speed[i] * 100.0)), 10000),
+                                  ramp ? ramp[i] != 0 : false});
+    auto r = p->editor->setTimeRemap(*s, clip, c);
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_insert_frame_hold(qd_project* p, qd_id seq, qd_id clip, double at, double length, int ripple) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->insertFrameHold(*s, clip, secs(at), secs(length), ripple != 0);
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_set_frame_interpolation(qd_project* p, qd_id seq, qd_id clip, int mode) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (mode < 0 || mode > 2) return fail("frame interpolation: 0, 1 or 2");
+    auto r = p->editor->modifyClip(*s, clip, "Frame Interpolation", [mode](Clip& c) {
+        c.frameInterpolation = mode == 1 ? FrameInterpolation::Blending : mode == 2 ? FrameInterpolation::OpticalFlow
+                                                                                 : FrameInterpolation::Sampling;
+    });
+    return r ? 1 : fail(r);
+}
+
 int qd_render_scope(qd_project* p, qd_id seq, double time, const char* kind, int width, int height, uint8_t* rgba, int stride) {
     auto s = seqOf(p, seq);
     if (!s) return 0;

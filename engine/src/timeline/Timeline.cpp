@@ -1,6 +1,7 @@
 #include "qd/timeline/Timeline.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace qd {
 
@@ -11,6 +12,172 @@ std::shared_ptr<Clip> Clip::clone() const {
     auto c = r.value();
     c->id = generateId();
     for (auto& e : c->effects) e->setId(generateId());
+    return c;
+}
+
+// ---------------------------------------------------------------- time remapping
+namespace {
+// Ramp integrals are quadratic: evaluate in double and keep 1/2^20 s resolution (well below a sample).
+Time timeFromSeconds(double s) {
+    constexpr int64_t kDen = int64_t(1) << 20;
+    return Rational(static_cast<int64_t>(std::llround(s * double(kDen))), kDen);
+}
+} // namespace
+
+void TimeRemapCurve::normalize() {
+    if (keys.empty()) return;
+    std::stable_sort(keys.begin(), keys.end(), [](const SpeedKey& a, const SpeedKey& b) { return a.at < b.at; });
+    std::vector<SpeedKey> out;
+    for (const auto& k : keys) {
+        if (!out.empty() && out.back().at == k.at) out.back() = k; // later key at the same time wins
+        else out.push_back(k);
+    }
+    if (out.front().at > Time{}) out.insert(out.begin(), SpeedKey{Time{}, out.front().speed, false});
+    while (out.size() > 1 && out[1].at <= Time{}) out.erase(out.begin()); // keys before 0: keep the last
+    out.front().at = Time{};
+    out.back().ramp = false; // nothing to ramp to
+    keys = std::move(out);
+}
+
+Rational TimeRemapCurve::speedAt(Time l) const {
+    if (keys.empty()) return Rational(1);
+    size_t i = 0;
+    while (i + 1 < keys.size() && keys[i + 1].at <= l) ++i;
+    const SpeedKey& k = keys[i];
+    if (!k.ramp || i + 1 >= keys.size() || l <= k.at) return k.speed;
+    const SpeedKey& n = keys[i + 1];
+    const double u = ((l - k.at) / (n.at - k.at)).toDouble();
+    const double v = k.speed.toDouble() + (n.speed.toDouble() - k.speed.toDouble()) * u;
+    return Rational(static_cast<int64_t>(std::llround(v * 1e6)), 1000000);
+}
+
+Time TimeRemapCurve::offsetAt(Time l) const {
+    if (keys.empty()) return l;
+    if (l < Time{}) return l * keys.front().speed; // before the clip start (head trim): first speed continues
+    Time acc{};
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const SpeedKey& k = keys[i];
+        if (l <= k.at) break;
+        const bool last = i + 1 >= keys.size();
+        const Time segEnd = last ? l : std::min(l, keys[i + 1].at);
+        const Time len = segEnd - k.at;
+        if (!k.ramp || last) {
+            acc += len * k.speed; // exact
+        } else {
+            const Time full = keys[i + 1].at - k.at;
+            const double x = len.toDouble(), f = full.toDouble();
+            const double s0 = k.speed.toDouble(), s1 = keys[i + 1].speed.toDouble();
+            acc += timeFromSeconds(x * s0 + (s1 - s0) * x * x / (2.0 * f));
+        }
+        if (segEnd == l) break;
+    }
+    return acc;
+}
+
+double TimeRemapCurve::speedSeconds(double l) const {
+    if (keys.empty()) return 1.0;
+    size_t i = 0;
+    while (i + 1 < keys.size() && keys[i + 1].at.toDouble() <= l) ++i;
+    const SpeedKey& k = keys[i];
+    if (!k.ramp || i + 1 >= keys.size() || l <= k.at.toDouble()) return k.speed.toDouble();
+    const double a = k.at.toDouble(), b = keys[i + 1].at.toDouble();
+    return k.speed.toDouble() + (keys[i + 1].speed.toDouble() - k.speed.toDouble()) * (l - a) / (b - a);
+}
+
+double TimeRemapCurve::offsetSeconds(double l) const {
+    if (keys.empty()) return l;
+    if (l < 0) return l * keys.front().speed.toDouble();
+    double acc = 0;
+    for (size_t i = 0; i < keys.size(); ++i) {
+        const double a = keys[i].at.toDouble();
+        if (l <= a) break;
+        const bool last = i + 1 >= keys.size();
+        const double b = last ? l : std::min(l, keys[i + 1].at.toDouble());
+        const double x = b - a, s0 = keys[i].speed.toDouble();
+        if (!keys[i].ramp || last) acc += x * s0;
+        else {
+            const double f = keys[i + 1].at.toDouble() - a, s1 = keys[i + 1].speed.toDouble();
+            acc += x * s0 + (s1 - s0) * x * x / (2.0 * f);
+        }
+        if (b == l) break;
+    }
+    return acc;
+}
+
+std::pair<Time, Time> TimeRemapCurve::extent(Time duration) const {
+    Time lo = offsetAt(Time{}), hi = lo;
+    auto see = [&](Time l) {
+        const Time o = offsetAt(l);
+        lo = std::min(lo, o);
+        hi = std::max(hi, o);
+    };
+    for (size_t i = 0; i < keys.size(); ++i) {
+        if (keys[i].at > duration) break;
+        see(keys[i].at);
+        // A ramp through speed 0 turns around inside the segment.
+        if (keys[i].ramp && i + 1 < keys.size()) {
+            const double s0 = keys[i].speed.toDouble(), s1 = keys[i + 1].speed.toDouble();
+            if ((s0 < 0) != (s1 < 0)) {
+                const Time z = keys[i].at + timeFromSeconds((keys[i + 1].at - keys[i].at).toDouble() * s0 / (s0 - s1));
+                if (z < duration) see(z);
+            }
+        }
+    }
+    see(duration);
+    return {lo, hi};
+}
+
+TimeRemapCurve TimeRemapCurve::slice(Time l0, Time l1) const {
+    TimeRemapCurve out;
+    if (keys.empty()) return out;
+    // Start key: the speed in effect at l0, still ramping toward the next key if it was.
+    size_t i = 0;
+    while (i + 1 < keys.size() && keys[i + 1].at <= l0) ++i;
+    SpeedKey first{Time{}, speedAt(l0), keys[i].ramp && i + 1 < keys.size() && keys[i + 1].at > l0};
+    out.keys.push_back(first);
+    for (size_t j = i + 1; j < keys.size(); ++j) {
+        if (keys[j].at >= l1) {
+            // Ramping into a key beyond the cut: end on the speed reached at l1.
+            if (out.keys.back().ramp) out.keys.push_back(SpeedKey{l1 - l0, speedAt(l1), false});
+            break;
+        }
+        SpeedKey k = keys[j];
+        k.at = k.at - l0;
+        out.keys.push_back(k);
+    }
+    out.normalize();
+    return out;
+}
+
+TimeRemapCurve TimeRemapCurve::fromSourceKeys(const std::vector<std::pair<Time, Time>>& p) {
+    TimeRemapCurve c;
+    for (size_t i = 0; i + 1 < p.size(); ++i) {
+        const Time dt = p[i + 1].first - p[i].first;
+        if (dt <= Time{}) continue;
+        c.keys.push_back(SpeedKey{p[i].first - p.front().first, (p[i + 1].second - p[i].second) / dt, false});
+    }
+    if (!c.keys.empty()) c.keys.push_back(SpeedKey{p.back().first - p.front().first, c.keys.back().speed, false});
+    c.normalize();
+    return c;
+}
+
+Json TimeRemapCurve::toJson() const {
+    Json a = Json::array();
+    for (const auto& k : keys) {
+        Json o = Json::object();
+        o["at"] = timeToJson(k.at);
+        o["speed"] = timeToJson(k.speed);
+        if (k.ramp) o["ramp"] = true;
+        a.push(std::move(o));
+    }
+    return a;
+}
+
+TimeRemapCurve TimeRemapCurve::fromJson(const Json& j) {
+    TimeRemapCurve c;
+    if (!j.isArray()) return c;
+    for (const auto& o : j.asArray()) c.keys.push_back(SpeedKey{timeFromJson(o.at("at")), timeFromJson(o.at("speed")), o.at("ramp").asBool(false)});
+    c.normalize();
     return c;
 }
 
@@ -42,6 +209,9 @@ Json Clip::toJson() const {
     if (speed != Rational(1)) j["speed"] = timeToJson(speed);
     if (reverse) j["reverse"] = true;
     if (!maintainPitch) j["maintainPitch"] = false;
+    if (!timeRemap.empty()) j["timeRemap"] = timeRemap.toJson();
+    if (frameInterpolation != FrameInterpolation::Sampling)
+        j["frameInterpolation"] = frameInterpolation == FrameInterpolation::Blending ? "blend" : "flow";
     Json m = Json::object();
     m["position"] = motion.position.toJson();
     m["scale"] = motion.scale.toJson();
@@ -85,6 +255,11 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     }
     c->reverse = j.at("reverse").asBool(false);
     c->maintainPitch = j.at("maintainPitch").asBool(true);
+    c->timeRemap = TimeRemapCurve::fromJson(j.at("timeRemap"));
+    const std::string fi = j.at("frameInterpolation").asString();
+    c->frameInterpolation = fi == "blend" ? FrameInterpolation::Blending
+                            : fi == "flow" ? FrameInterpolation::OpticalFlow
+                                           : FrameInterpolation::Sampling;
     c->linkedPath = j.at("linkedPath").asString();
     c->linkedSequence = j.at("linkedSequence").asU64();
     c->start = timeFromJson(j.at("start"));

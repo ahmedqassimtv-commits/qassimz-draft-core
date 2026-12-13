@@ -29,6 +29,13 @@ struct TimeRemap {
     int64_t spanSamples = 0; // source samples the clip uses (duration * speed * rate), for reverse
 };
 
+// Keyframed speed (time remapping): output sample j plays source position position(j) (in source
+// samples from sourceIn, may move backwards or stand still); speed(j) its local speed. Varispeed with a
+// band-limited kernel that follows the local speed; silence while frozen (|speed| < 0.001).
+Result<AudioBuffer> remapAudioCurve(const std::function<double(int64_t)>& position,
+                                    const std::function<double(int64_t)>& speed, int64_t outFirst, size_t count,
+                                    int channels, const SourceSamples& source);
+
 // Audio for clip-local output samples [outFirst, outFirst + count).
 Result<AudioBuffer> remapAudio(const TimeRemap& map, int64_t outFirst, size_t count, int channels,
                                const SourceSamples& source);

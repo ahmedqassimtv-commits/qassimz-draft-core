@@ -211,6 +211,15 @@ QD_API qd_id qd_clips_nest(qd_project* p, qd_id seq, const qd_id* clips, int cou
 QD_API int qd_clip_set_speed(qd_project* p, qd_id seq, qd_id clip, double percent, int reverse, int maintain_pitch,
                              int ripple);
 
+/* Time remapping: n speed keys at clip-local times (seconds), speed in percent (100 = normal, 0 = freeze,
+ * negative = backwards); ramp[i] != 0 ramps linearly to key i+1. n = 0 removes time remapping. */
+QD_API int qd_clip_set_time_remap(qd_project* p, qd_id seq, qd_id clip, const double* times, const double* speed_percent,
+                                  const int* ramp, int n);
+/* Freeze the frame at timeline time `at` for `length` seconds (the clip gets longer). */
+QD_API int qd_clip_insert_frame_hold(qd_project* p, qd_id seq, qd_id clip, double at, double length, int ripple);
+/* 0 = frame sampling, 1 = frame blending, 2 = optical flow (in-betweens for slow motion / frame-rate changes). */
+QD_API int qd_clip_set_frame_interpolation(qd_project* p, qd_id seq, qd_id clip, int mode);
+
 /* ---- Scopes and loudness */
 /* Engine-drawn scope of the frame at `time`: kind = "waveform", "parade", "rgb", "vectorscope" or "histogram".
  * rgba: width x height (the vectorscope is square: min(width, height)), straight alpha. */

@@ -33,6 +33,38 @@ struct ClipMotion {
     BlendMode blend = BlendMode::Normal;
 };
 
+// Time remapping (Premiere's Time Remapping, After Effects' Time Remap): speed keyframes along a clip.
+// Each key's speed holds until the next key, or ramps linearly to it when `ramp` is set. Speed 0 is a
+// freeze frame, negative speed plays backwards. Source position = integral of speed: exact Rational on
+// hold segments; ramps (a quadratic) are evaluated in double and rounded to 1/2^20 s.
+struct SpeedKey {
+    Time at;           // clip-local timeline time
+    Rational speed{1};
+    bool ramp = false; // linear ramp to the next key's speed
+};
+struct TimeRemapCurve {
+    std::vector<SpeedKey> keys; // sorted by `at`; keys[0].at == 0 (normalize() enforces it)
+
+    bool empty() const { return keys.empty(); }
+    void normalize();                 // sort, merge duplicates, make the first key start at 0
+    Rational speedAt(Time local) const;
+    Time offsetAt(Time local) const;  // source advance from the clip start: integral of speed over [0, local]
+    // Same in double seconds, for per-sample audio (no Rational per sample).
+    double offsetSeconds(double local) const;
+    double speedSeconds(double local) const;
+    // Source range touched over [0, duration] (min/max of offsetAt): for media bounds checks.
+    std::pair<Time, Time> extent(Time duration) const;
+    // The part covering [l0, l1), re-based so l0 becomes 0 (trim / razor).
+    TimeRemapCurve slice(Time l0, Time l1) const;
+    // After Effects style: (timeline time, source offset) pairs, linear in between -> hold segments.
+    static TimeRemapCurve fromSourceKeys(const std::vector<std::pair<Time, Time>>& timelineToSource);
+    Json toJson() const;
+    static TimeRemapCurve fromJson(const Json& j);
+};
+
+// How a clip shows source times that fall between source frames (slow motion, odd frame rates).
+enum class FrameInterpolation { Sampling, Blending, OpticalFlow };
+
 struct Transition {
     std::string type = "transition.dissolve"; // node type with 2 inputs + "progress"
     Time duration{1, 2};
@@ -74,6 +106,10 @@ public:
     Rational speed{1};
     bool reverse = false;
     bool maintainPitch = true; // speed != 1: time-stretch audio (WSOLA) instead of varispeed
+    // Keyframed speed. When set it replaces speed/reverse; audio follows the curve as varispeed
+    // (pitch moves with speed, silence while frozen).
+    TimeRemapCurve timeRemap;
+    FrameInterpolation frameInterpolation = FrameInterpolation::Sampling;
 
     // Video
     ClipMotion motion;
@@ -89,21 +125,23 @@ public:
     Time end() const { return start + duration; }
     bool contains(Time t) const { return t >= start && t < end(); }
     Time localTime(Time t) const { return t - start; }
-    bool hasTimeRemap() const { return reverse || speed != Rational(1); }
-    Time sourceSpan() const { return duration * speed; }
+    bool hasTimeRemap() const { return reverse || speed != Rational(1) || !timeRemap.empty(); }
+    Time sourceSpan() const { return timeRemap.empty() ? duration * speed : timeRemap.offsetAt(duration); }
     // Source time at timeline time t (continuous mapping; reverse maps start -> end of the range).
     Time sourceTime(Time t) const {
+        if (!timeRemap.empty()) return sourceIn + timeRemap.offsetAt(t - start);
         return reverse ? sourceIn + (duration - (t - start)) * speed : sourceIn + (t - start) * speed;
     }
     // Source time of the picture shown for the timeline frame [t, t + frameDuration).
     // Reverse shows the first moment of the source interval that frame covers.
     Time sourceFrameTime(Time t, Time frameDuration) const {
-        if (!reverse) return sourceTime(t);
+        if (!timeRemap.empty() || !reverse) return sourceTime(t);
         const Time s = sourceIn + (duration - (t - start) - frameDuration) * speed;
         return s < sourceIn ? sourceIn : s;
     }
     // sourceIn of the part of this clip that covers timeline-local [l0, l1) (trim / razor).
     Time sourceInFor(Time l0, Time l1) const {
+        if (!timeRemap.empty()) return sourceIn + timeRemap.offsetAt(l0);
         return reverse ? sourceIn + (duration - l1) * speed : sourceIn + l0 * speed;
     }
 

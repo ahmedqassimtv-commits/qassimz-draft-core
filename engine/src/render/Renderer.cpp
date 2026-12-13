@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "qd/audio/TimeRemap.h"
+#include "qd/image/FrameInterp.h"
 #include "qd/core/Log.h"
 
 namespace qd {
@@ -88,6 +89,38 @@ bool Renderer::showsLink(const Sequence& seq, Time t, int depth) const {
     return false;
 }
 
+Result<ConstImagePtr> Renderer::interpolatedSource(const Clip& clip, Time ts, const FrameRate& srcRate,
+                                                   const std::string& cacheKey,
+                                                   const std::function<Result<ConstImagePtr>(Time)>& fetch) {
+    if (clip.frameInterpolation == FrameInterpolation::Sampling || srcRate.fps <= Rational(0)) return fetch(ts);
+    const int64_t idx = srcRate.frameAt(ts);
+    const Time t0 = srcRate.timeOfFrame(idx);
+    const double alpha = ((ts - t0) / srcRate.frameDuration()).toDouble();
+    if (alpha < 1e-3) return fetch(t0);
+    // The two neighbours, through a small cache so slow motion walks forward through the source.
+    auto cached = [&](int64_t i) -> Result<ConstImagePtr> {
+        {
+            std::lock_guard lock(m_interpMutex);
+            for (const auto& e : m_interpCache)
+                if (e.key == cacheKey && e.index == i) return e.image;
+        }
+        auto r = fetch(srcRate.timeOfFrame(i));
+        if (!r || !r.value()) return r;
+        std::lock_guard lock(m_interpMutex);
+        m_interpCache.push_back({cacheKey, i, r.value()});
+        if (m_interpCache.size() > 8) m_interpCache.erase(m_interpCache.begin());
+        return r;
+    };
+    auto a = cached(idx);
+    if (!a || !a.value()) return a;
+    auto b = cached(idx + 1);
+    if (!b || !b.value() || b.value()->width() != a.value()->width() || b.value()->height() != a.value()->height()) return a;
+    const float t = static_cast<float>(alpha);
+    return ConstImagePtr(std::make_shared<Image>(clip.frameInterpolation == FrameInterpolation::Blending
+                                                     ? interp::blend(*a.value(), *b.value(), t)
+                                                     : interp::opticalFlow(*a.value(), *b.value(), t)));
+}
+
 Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip, Time t, float quality, int* authorW,
                                            int* authorH) {
     const int w = std::max(1, static_cast<int>(seq.width * quality));
@@ -116,10 +149,16 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         SequencePtr ls = doc.value()->project->findSequence(clip.linkedSequence);
         if (!ls) return makeError("linked sequence missing in " + clip.linkedPath);
         setAuthor(ls->width, ls->height);
-        doc.value()->project->linkDepth = m_project.linkDepth + 1;
-        auto r = doc.value()->renderer->renderFrame(*ls, clip.sourceFrameTime(t, seq.frameRate.frameDuration()), {quality});
-        doc.value()->project->linkDepth = 0;
-        return r;
+        auto* d = doc.value();
+        const int depth = m_project.linkDepth + 1;
+        return interpolatedSource(clip, clip.sourceFrameTime(t, seq.frameRate.frameDuration()), ls->frameRate,
+                                  "link:" + clip.linkedPath + ":" + std::to_string(ls->id) + ":" + std::to_string(quality),
+                                  [&](Time at) {
+                                      d->project->linkDepth = depth;
+                                      auto r = d->renderer->renderFrame(*ls, at, {quality});
+                                      d->project->linkDepth = 0;
+                                      return r;
+                                  });
     }
     if (clip.kind == Clip::Kind::Nested) {
         SequencePtr ns = m_project.findSequence(clip.nestedSequence);
@@ -130,25 +169,36 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         RenderSettings nrs;
         nrs.quality = quality;
         nrs.backend = t_backend;
-        return renderFrame(*ns, clip.sourceFrameTime(t, seq.frameRate.frameDuration()), nrs);
+        return interpolatedSource(clip, clip.sourceFrameTime(t, seq.frameRate.frameDuration()), ns->frameRate,
+                                  "nest:" + std::to_string(ns->id) + ":" + std::to_string(deepRevision(*ns)) + ":" +
+                                      std::to_string(quality) + ":" + std::to_string(int(nrs.backend)),
+                                  [&](Time at) { return renderFrame(*ns, at, nrs); });
     }
     auto reader = m_project.media.reader(clip.mediaPath);
     if (!reader) return reader.error();
     if (!reader.value()->info().hasVideo) return ConstImagePtr{};
-    auto frame = reader.value()->videoFrame(clip.sourceFrameTime(t, seq.frameRate.frameDuration()));
-    if (!frame || !frame.value()) return frame;
-    ConstImagePtr img = frame.value();
+    MediaReader* rd = reader.value();
+    const MediaInfo& info = rd->info();
     // Authoring space is the original media size, even when a smaller proxy is playing.
-    const MediaInfo& info = reader.value()->info();
-    int aw = img->width(), ah = img->height();
-    if (m_project.media.useProxies() && !m_project.media.proxyFor(clip.mediaPath).empty()) {
+    const bool proxy = m_project.media.useProxies() && !m_project.media.proxyFor(clip.mediaPath).empty();
+    int aw = info.width, ah = info.height;
+    if (proxy)
         if (auto orig = m_project.media.probe(clip.mediaPath)) { aw = orig.value().width; ah = orig.value().height; }
-    }
-    (void)info;
+    // Preview resolution: shrink *before* effects (and in-betweens), so they run on fewer pixels.
+    auto fetch = [&](Time at) -> Result<ConstImagePtr> {
+        auto frame = rd->videoFrame(at);
+        if (!frame || !frame.value()) return frame;
+        ConstImagePtr img = frame.value();
+        if (aw <= 0 || ah <= 0) { aw = img->width(); ah = img->height(); }
+        const int pw = std::max(1, static_cast<int>(aw * quality + 0.5f)), ph = std::max(1, static_cast<int>(ah * quality + 0.5f));
+        if (img->width() != pw || img->height() != ph) img = std::make_shared<Image>(ops::resize(*img, pw, ph));
+        return img;
+    };
+    const Time ts = clip.sourceFrameTime(t, seq.frameRate.frameDuration());
+    auto img = info.isStill ? fetch(ts)
+                            : interpolatedSource(clip, ts, info.frameRate,
+                                                 "media:" + clip.mediaPath + (proxy ? ":proxy:" : ":") + std::to_string(quality), fetch);
     setAuthor(aw, ah);
-    // Preview resolution: shrink *before* effects, so they run on fewer pixels and look like the final render.
-    const int pw = std::max(1, static_cast<int>(aw * quality + 0.5f)), ph = std::max(1, static_cast<int>(ah * quality + 0.5f));
-    if (img->width() != pw || img->height() != ph) img = std::make_shared<Image>(ops::resize(*img, pw, ph));
     return img;
 }
 
@@ -421,6 +471,17 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
     };
 
     if (!clip.hasTimeRemap()) return readPadded(clip.sourceTime(from), frames);
+
+    if (!clip.timeRemap.empty()) {
+        const double sr = fmt.sampleRate;
+        const TimeRemapCurve& curve = clip.timeRemap;
+        const int64_t outFirst = static_cast<int64_t>(std::llround((clip.localTime(from) * Rational(fmt.sampleRate)).toDouble()));
+        return audio::remapAudioCurve([&](int64_t j) { return curve.offsetSeconds(double(j) / sr) * sr; },
+                                      [&](int64_t j) { return curve.speedSeconds(double(j) / sr); }, outFirst, frames,
+                                      fmt.channels, [&](int64_t first, size_t n) {
+                                          return readPadded(clip.sourceIn + Rational(first, fmt.sampleRate), n);
+                                      });
+    }
 
     audio::TimeRemap map;
     map.speed = clip.speed;
