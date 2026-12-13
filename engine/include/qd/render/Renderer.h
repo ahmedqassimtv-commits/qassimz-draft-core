@@ -72,6 +72,10 @@ public:
     // One clip's layer (effects + motion + transition), without other tracks. Used for thumbnails.
     Result<ConstImagePtr> clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality);
 
+    // Proxies follow the project's toggle (MediaPool::useProxies) unless this is off: export reads originals.
+    void setUseProxies(bool on) { m_useProxies = on; }
+    bool usesProxies() const { return m_useProxies && m_project.media.useProxies(); }
+
     // Which backend the last renderFrame() used ("GPU: <name>" or "CPU").
     const std::string& lastBackend() const { return m_lastBackend; }
     void setGpuDevice(gpu::DevicePtr dev) { m_gpu = std::move(dev); m_gpuChosen = true; }
@@ -93,7 +97,12 @@ private:
     // True if the frame at t shows a Draft Link anywhere (directly or inside a nested sequence).
     bool showsLink(const Sequence& seq, Time t, int depth = 0) const;
 
+    Result<MediaReader*> mediaReader(const std::string& path) {
+        return m_useProxies ? m_project.media.reader(path) : m_project.media.originalReader(path);
+    }
+
     Project& m_project;
+    bool m_useProxies = true;
     FrameCache m_cache{size_t(512) << 20};
     // Source frames around an in-between (Frame Blending / Optical Flow): last few, any clip.
     struct InterpEntry { std::string key; int64_t index; ConstImagePtr image; };

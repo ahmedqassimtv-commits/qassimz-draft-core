@@ -45,8 +45,12 @@ private:
 
 // Transcodes `source` to a small H.264 proxy (short GOP, for fast scrubbing) in `outDir`.
 // height: proxy frame height (540 = quarter of 4K). Returns the proxy path.
+// Written as <name>_proxy.part.mp4 and renamed when complete, so a cancelled or crashed job never leaves a
+// file that looks finished. `cancel` (optional) stops it between frames.
 Result<std::string> createProxy(const std::string& source, const std::string& outDir, int height = 540,
-                                std::function<void(double)> onProgress = {});
+                                std::function<void(double)> onProgress = {}, const std::atomic<bool>* cancel = nullptr);
+// Where createProxy puts the proxy of `source` in `outDir`.
+std::string proxyPathFor(const std::string& source, const std::string& outDir);
 
 class Project;
 class Renderer;

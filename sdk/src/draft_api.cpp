@@ -15,6 +15,7 @@
 #include "qd/color/ColorManagement.h"
 #include "qd/media/Media.h"
 #include "qd/perf/Profile.h"
+#include "qd/project/AutoProxy.h"
 #include "qd/text/Text.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
@@ -31,6 +32,7 @@ struct qd_project {
     std::unique_ptr<Renderer> renderer;
     std::unique_ptr<TimelineView> timeline;
     std::string scratch;
+    std::unique_ptr<ProxyService> proxies;  // automatic proxies (qd_proxies_auto); stops first on close
 
     explicit qd_project(ProjectPtr p)
         : project(std::move(p)), editor(std::make_unique<Editor>(project)),
@@ -576,6 +578,34 @@ const char* qd_hardware_info_json(void) {
     j["decode"] = std::move(d);
     j["encode"] = std::move(e);
     out = j.dump();
+    return out.c_str();
+}
+
+int qd_proxies_auto(qd_project* p, const char* out_dir) {
+    if (!p || !out_dir || !*out_dir) return -1;
+    if (!p->proxies || p->proxies->policy().directory != out_dir)
+        p->proxies = std::make_unique<ProxyService>(p->project, proxyPolicyFrom(perf::currentProfile(), out_dir));
+    return static_cast<int>(p->proxies->scan());
+}
+
+const char* qd_proxies_status_json(qd_project* p) {
+    static thread_local std::string out;
+    Json arr = Json::array();
+    if (p && p->proxies) {
+        for (const auto& j : p->proxies->jobs()) {
+            Json o = Json::object();
+            o["source"] = j.source;
+            o["proxy"] = j.proxy;
+            o["progress"] = j.progress;
+            o["state"] = j.state == ProxyService::Job::State::Queued    ? "queued"
+                         : j.state == ProxyService::Job::State::Working ? "working"
+                         : j.state == ProxyService::Job::State::Done    ? "done"
+                                                                        : "failed";
+            o["error"] = j.error;
+            arr.push(std::move(o));
+        }
+    }
+    out = arr.dump();
     return out.c_str();
 }
 

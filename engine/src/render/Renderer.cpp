@@ -178,13 +178,13 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
                                       std::to_string(quality) + ":" + std::to_string(int(nrs.backend)),
                                   [&](Time at) { return renderFrame(*ns, at, nrs); });
     }
-    auto reader = m_project.media.reader(clip.mediaPath);
+    auto reader = mediaReader(clip.mediaPath);
     if (!reader) return reader.error();
     if (!reader.value()->info().hasVideo) return ConstImagePtr{};
     MediaReader* rd = reader.value();
     const MediaInfo& info = rd->info();
     // Authoring space is the original media size, even when a smaller proxy is playing.
-    const bool proxy = m_project.media.useProxies() && !m_project.media.proxyFor(clip.mediaPath).empty();
+    const bool proxy = usesProxies() && !m_project.media.proxyFor(clip.mediaPath).empty();
     int aw = info.width, ah = info.height;
     if (proxy)
         if (auto orig = m_project.media.probe(clip.mediaPath)) { aw = orig.value().width; ah = orig.value().height; }
@@ -378,7 +378,8 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
 Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const RenderSettings& rs) {
     const int64_t frame = seq.frameRate.frameAt(t);
     const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
-                                 static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u));
+                                 static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u) +
+                                     (usesProxies() ? 1u << 21 : 0u));  // proxy frames never stand in for originals
     // Frames that show a Draft Link depend on another document: never serve them from cache.
     const bool hasLink = showsLink(seq, seq.frameRate.timeOfFrame(frame));
     if (!hasLink)
@@ -431,7 +432,7 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
     // Source reader in the output format, for any clip kind. Times before 0 read as silence.
     std::function<Result<AudioBuffer>(Time, size_t)> read;
     if (clip.kind == Clip::Kind::Media) {
-        auto reader = m_project.media.reader(clip.mediaPath);
+        auto reader = mediaReader(clip.mediaPath);
         if (!reader) return reader.error();
         if (!reader.value()->info().hasAudio) return AudioBuffer(frames, fmt.channels);
         MediaReader* r = reader.value();
@@ -526,7 +527,7 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             i1 = std::min<int64_t>(i1, static_cast<int64_t>(frames));
             if (i1 <= i0) continue;
             if (clip->kind == Clip::Kind::Media) {
-                auto reader = m_project.media.reader(clip->mediaPath);
+                auto reader = mediaReader(clip->mediaPath);
                 if (!reader) return reader.error();
                 if (!reader.value()->info().hasAudio) continue;
             }
@@ -573,6 +574,18 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     auto& writer = *writerR.value();
     if (opts.onEncoder) opts.onEncoder(writer.encoderName());
 
+    // Export always reads the original media, whatever the proxy toggle says (like Premiere's default).
+    struct Originals {
+        Renderer& r;
+        bool was;
+        ~Originals() { r.m_useProxies = was; }
+    } originals{*this, m_useProxies};
+    m_useProxies = false;
+    {
+        std::lock_guard lk(m_interpMutex);
+        m_interpCache.clear();  // in-between source frames may come from proxies
+    }
+
     const Time endT = opts.rangeEnd.value_or(seq.duration());
     const int64_t f0 = seq.frameRate.frameAt(opts.rangeStart);
     const int64_t f1 = seq.frameRate.frameAt(endT);
@@ -596,7 +609,10 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     std::vector<std::thread> pool;
     std::vector<std::unique_ptr<Renderer>> renderers;
     if (workers > 1) {
-        for (int i = 0; i < workers; ++i) renderers.push_back(std::make_unique<Renderer>(m_project));
+        for (int i = 0; i < workers; ++i) {
+            renderers.push_back(std::make_unique<Renderer>(m_project));
+            renderers.back()->setUseProxies(false);
+        }
         for (int i = 0; i < workers; ++i) {
             pool.emplace_back([&, i] {
                 for (;;) {
