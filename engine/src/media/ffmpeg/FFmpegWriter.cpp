@@ -72,6 +72,7 @@ public:
             inFmt = ctx->pix_fmt;
             m_venc = ctx;
             m_encoderName = cand.name;
+            m_encoderHw = cand.hardware;
             break;
         }
         if (!vc) return makeError("no video encoder could be opened: " + tried);
@@ -203,9 +204,11 @@ private:
     }
 
     std::string encoderName() const override { return m_encoderName; }
+    bool encoderIsHardware() const override { return m_encoderHw; }
 
     EncodeSettings m_settings;
     std::string m_encoderName;
+    bool m_encoderHw = false;
     AVFormatContext* m_fmt = nullptr;
     AVCodecContext *m_venc = nullptr, *m_aenc = nullptr;
     AVStream *m_vst = nullptr, *m_ast = nullptr;

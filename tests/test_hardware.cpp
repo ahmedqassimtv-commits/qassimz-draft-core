@@ -35,6 +35,7 @@ Image card(int i, int w, int h) {
 }
 
 // Writes `frames` frames with the given settings; returns the encoder used ("" on failure).
+bool g_lastHw = false;
 std::string writeClip(const std::string& path, EncodeSettings es, int frames) {
     es.withAudio = false;
     auto w = createMediaWriter(path, es);
@@ -42,6 +43,7 @@ std::string writeClip(const std::string& path, EncodeSettings es, int frames) {
     for (int i = 0; i < frames; ++i)
         if (!w.value()->writeVideo(card(i, es.width, es.height))) return "";
     if (!w.value()->finish()) return "";
+    g_lastHw = w.value()->encoderIsHardware();
     return w.value()->encoderName();
 }
 
@@ -124,11 +126,12 @@ HTEST(encoder_choice_follows_settings_and_falls_back) {
     EncodeSettings off = settings();
     off.hardware = HardwareMode::Off;
     e = writeClip(tmp("cpu.mp4"), off, 10);
-    HCHECK(!e.empty() && !isHwName(e));
+    HCHECK(!e.empty() && !g_lastHw); // (h264_mf may appear here as Windows' software encoder)
     // GPL not allowed (closed commercial build): never x264.
     off.allowGpl = false;
     e = writeClip(tmp("nogpl.mp4"), off, 10);
-    HCHECK(!e.empty() && e != "libx264");
+    HCHECK(!e.empty() && e != "libx264" && !g_lastHw);
+    std::printf("  no GPU, no GPL: %s\n", e.c_str());
     // Exact names are honoured; unknown names fall back to something that works.
     EncodeSettings exact = settings();
     exact.videoCodec = "mpeg4";

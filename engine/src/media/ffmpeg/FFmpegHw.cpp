@@ -127,6 +127,10 @@ std::vector<EncoderChoice> encoderCandidates(const EncodeSettings& s) {
 #endif
         add("libx264", false);
         add("libopenh264", false);
+#if defined(_WIN32)
+        // Windows' own software H.264 encoder (Media Foundation): no GPU and no x264 still gives H.264.
+        if (avcodec_find_encoder_by_name("h264_mf")) out.push_back({"h264_mf", false});
+#endif
     } else if (c == "hevc" || c == "h265") {
         for (const char* n : {"hevc_nvenc", "hevc_amf", "hevc_qsv", "hevc_videotoolbox"}) add(n, true);
 #if defined(_WIN32)

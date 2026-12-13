@@ -80,6 +80,7 @@ public:
     virtual Result<void> writeAudio(const AudioBuffer& samples) = 0;
     virtual Result<void> finish() = 0;
     virtual std::string encoderName() const { return {}; } // the FFmpeg encoder actually used
+    virtual bool encoderIsHardware() const { return false; } // true when it encodes on the GPU
 };
 
 // Still-image export: format from the extension.
