@@ -226,7 +226,10 @@ void usage() {
         "  play    <project.qdmovie> [quality 1|0.5|0.25] [seconds] [cpu|gpu]   real-time playback benchmark\n"
         "  nodes | gpu | fonts\n"
         "  bridge '<json>' [project] [permissions]\n"
-        "  backend <cpu|gpu> <project> <seconds>\n", qd_version());
+        "  backend <cpu|gpu> <project> <seconds>\n"
+        "  proxy presets\n"
+        "  proxy create <preset|auto> <outdir> <media>...      make proxies (Create Proxies)\n"
+        "  proxy attach <media> <proxy>                          check and attach a proxy made elsewhere\n", qd_version());
 }
 
 } // namespace
@@ -322,6 +325,41 @@ int main(int argc, char** argv) {
         std::printf("%s\n", qd_bridge_call(p, argv[2], argc >= 5 ? argv[4] : "project.read"));
         if (p) qd_project_free(p);
         return 0;
+    }
+    if (cmd == "proxy" && argc >= 3) {
+        const std::string sub = argv[2];
+        if (sub == "presets") { std::printf("%s\n", qd_proxy_presets_json()); return 0; }
+        qd_project* p = qd_project_new("proxies");
+        int rc = 1;
+        if (sub == "create" && argc >= 6) {
+            if (!qd_proxies_configure(p, argv[4], argv[3], 0)) {
+                std::fprintf(stderr, "error: %s\n", qd_last_error());
+            } else {
+                std::vector<const char*> media(argv + 5, argv + argc);
+                const int n = qd_proxies_create(p, media.data(), int(media.size()));
+                std::printf("queued %d (%s)\n", n, qd_proxies_settings_json(p));
+                for (;;) {  // wait for the background jobs
+                    const std::string st = qd_proxies_status_json(p);
+                    if (st.find("\"queued\"") == std::string::npos && st.find("\"working\"") == std::string::npos) {
+                        std::printf("%s\n", st.c_str());
+                        rc = st.find("\"failed\"") == std::string::npos ? 0 : 1;
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                }
+            }
+        } else if (sub == "attach" && argc >= 5) {
+            if (qd_proxy_attach(p, argv[3], argv[4])) {
+                std::printf("attached: %s\n", qd_proxy_for(p, argv[3]));
+                rc = 0;
+            } else {
+                std::fprintf(stderr, "error: %s\n", qd_last_error());
+            }
+        } else {
+            usage();
+        }
+        qd_project_free(p);
+        return rc;
     }
     if (cmd == "backend" && argc >= 5) {
         // qdraft-cli backend <cpu|gpu> <project> <seconds> -> renders a frame and reports timing

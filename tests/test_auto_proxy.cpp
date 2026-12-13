@@ -219,6 +219,130 @@ XTEST(auto_proxy_cancel_leaves_no_file) {
         }
     }  // destroyed mid-job
     XCHECK(!fs::exists(proxyPathFor(src, pol.directory)));
-    XCHECK(!fs::exists(fs::path(pol.directory) / "long_proxy.part.mp4"));
+    for (const auto& e : fs::directory_iterator(pol.directory))
+        XCHECK(e.path().filename().string().rfind("long_", 0) != 0);  // no partial file left
     XCHECK(project->media.proxyFor(src).empty() && !project->media.useProxies());
+}
+
+XTEST(proxy_presets_and_paths) {
+    const auto& ps = proxyPresets();
+    XCHECK(ps.size() == 9);
+    const ProxyPreset* p = findProxyPreset("prores-720");
+    XCHECK(p && p->format.codec == "prores" && p->format.height == 720 && p->name == "ProRes Proxy 720p");
+    XCHECK(!findProxyPreset("nope"));
+    XCHECK(validProxyCodec("dnxhr") && !validProxyCodec("libx264"));
+    // Same file name in two folders: two proxies. Each format: its own file and container.
+    const std::string a = proxyPathFor("/media/day1/A001.mov", "/px", {720, "h264"});
+    const std::string b = proxyPathFor("/media/day2/A001.mov", "/px", {720, "h264"});
+    XCHECK(a != b);
+    XCHECK(fs::path(a).extension() == ".mp4" && fs::path(proxyPathFor("/m/A.mov", "/px", {540, "dnxhr"})).extension() == ".mov");
+    XCHECK(proxyPathFor("/m/A.mov", "/px", {540, "h264"}) != proxyPathFor("/m/A.mov", "/px", {720, "h264"}));
+    XCHECK(a.find("A001_") != std::string::npos && a.find("_proxy_720p") != std::string::npos);
+}
+
+XTEST(proxy_intra_codecs_encode_and_match) {
+    if (!mediaBackendAvailable()) return;
+    const std::string src = clip("intra.avi", 854, 480, 12);
+    XCHECK(!src.empty());
+    if (src.empty()) return;
+    const std::string out = (dir() / "intra_out").string();
+    fs::remove_all(out);
+    MediaPool pool;
+    for (const char* codec : {"prores", "dnxhr", "h264"}) {
+        auto r = createProxy(src, out, ProxyFormat{240, codec});
+        XCHECK(r.ok());
+        if (!r) { std::printf("  %s proxy: %s\n", codec, r.error().message.c_str()); continue; }
+        auto rd = openMediaReader(r.value());
+        XCHECK(rd.ok() && rd.value()->info().height == 240);
+        if (rd && std::string(codec) != "h264")
+            XCHECK(rd.value()->info().videoCodec == (std::string(codec) == "prores" ? "prores" : "dnxhd"));
+        // A proxy made by Draft always passes the attach check.
+        XCHECK(attachProxy(pool, src, r.value()).ok());
+        XCHECK(pool.proxyFor(src) == r.value());
+    }
+}
+
+XTEST(proxy_attach_rejects_files_that_do_not_match) {
+    MediaInfo o;
+    o.hasVideo = true;
+    o.width = 3840;
+    o.height = 2160;
+    o.frameRate = FrameRate{Rational(25)};
+    o.duration = Rational(10);
+    o.hasAudio = true;
+    MediaInfo px = o;
+    px.width = 1280;
+    px.height = 720;
+    XCHECK(checkProxyMatches(o, px).ok());
+    MediaInfo ntsc = o, ntsc2 = px;
+    ntsc.frameRate = FrameRate{Rational(30000, 1001)};
+    ntsc2.frameRate = FrameRate{Rational(2997, 100)};
+    XCHECK(checkProxyMatches(ntsc, ntsc2).ok());           // same rate written two ways
+    MediaInfo bad = px;
+    bad.frameRate = FrameRate{Rational(30)};
+    XCHECK(!checkProxyMatches(o, bad).ok());               // other frame rate
+    bad = px;
+    bad.duration = Rational(10) + Rational(2, 25);
+    XCHECK(!checkProxyMatches(o, bad).ok());               // two frames longer
+    bad.duration = Rational(10) + Rational(1, 50);
+    XCHECK(checkProxyMatches(o, bad).ok());                // within a frame
+    bad = px;
+    bad.width = 960;
+    XCHECK(!checkProxyMatches(o, bad).ok());               // 4:3 for a 16:9 original
+    bad = px;
+    bad.hasAudio = false;
+    XCHECK(!checkProxyMatches(o, bad).ok());               // lost the audio
+    MediaPool pool;
+    XCHECK(!attachProxy(pool, "/nope/a.mov", "/nope/b.mov").ok());
+    XCHECK(pool.proxyFor("/nope/a.mov").empty());
+}
+
+XTEST(proxy_manual_requests_format_and_cancel) {
+    if (!mediaBackendAvailable()) return;
+    const std::string small = clip("small.avi", 320, 240, 10);  // below every threshold
+    const std::string longer = clip("long.avi", 854, 544, 250);
+    XCHECK(!small.empty() && !longer.empty());
+    if (small.empty() || longer.empty()) return;
+    auto project = std::make_shared<Project>();
+    ProxyPolicy pol = policy("manual");
+    pol.enabled = false;  // automatic off: only what the user asks for
+    ProxyService svc(project, pol);
+    XCHECK(!svc.request(small));                // automatic request: off
+    svc.setFormat({120, "dnxhr"});
+    XCHECK(svc.request(small, true));           // "Create Proxies" on a small clip still works
+    XCHECK(!svc.request(small, true) || svc.jobs().size() == 1);
+    XCHECK(svc.waitIdle(60000));
+    auto jobs = svc.jobs();
+    XCHECK(!jobs.empty() && jobs[0].state == ProxyService::Job::State::Done && jobs[0].forced);
+    const std::string first = jobs.empty() ? "" : jobs[0].proxy;
+    XCHECK(fs::path(first).extension() == ".mov" && project->media.proxyFor(small) == first);
+    // Another preset, asked again: a new proxy in the new format replaces the attached one.
+    svc.setFormat({180, "h264"});
+    XCHECK(svc.request(small, true));
+    XCHECK(svc.waitIdle(60000));
+    const std::string second = project->media.proxyFor(small);
+    XCHECK(second != first && fs::path(second).extension() == ".mp4");
+    auto rd = openMediaReader(second);
+    XCHECK(rd.ok() && rd.value()->info().height == 180);
+
+    // Cancel: the running job stops, the queued one is dropped, the service keeps working.
+    XCHECK(svc.request(longer, true));
+    const std::string other = clip("other.avi", 320, 240, 8);
+    XCHECK(svc.request(other, true));
+    for (int i = 0; i < 400; ++i) {
+        auto js = svc.jobs();
+        bool working = false;
+        for (const auto& j : js) working = working || (j.source == longer && j.state == ProxyService::Job::State::Working && j.progress > 0);
+        if (working) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    svc.cancelAll();
+    XCHECK(svc.waitIdle(30000));
+    for (const auto& j : svc.jobs())
+        if (j.source == longer || j.source == other) XCHECK(j.state == ProxyService::Job::State::Failed && j.error == "proxy cancelled");
+    XCHECK(project->media.proxyFor(longer).empty());
+    for (const auto& e : fs::directory_iterator(pol.directory))
+        XCHECK(e.path().filename().string().find(".part") == std::string::npos);
+    XCHECK(svc.request(other, true));           // still alive
+    XCHECK(svc.waitIdle(60000) && !project->media.proxyFor(other).empty());
 }

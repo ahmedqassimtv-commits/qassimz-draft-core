@@ -43,14 +43,45 @@ private:
     std::atomic<bool> m_useProxies{false};
 };
 
-// Transcodes `source` to a small H.264 proxy (short GOP, for fast scrubbing) in `outDir`.
-// height: proxy frame height (540 = quarter of 4K). Returns the proxy path.
-// Written as <name>_proxy.part.mp4 and renamed when complete, so a cancelled or crashed job never leaves a
+// ---- proxies (small edit-friendly copies of heavy media; export always reads the originals)
+// What a proxy is encoded as:
+//   "h264"   H.264 .mp4, short GOP (keyframe every half second); on the GPU encoder when there is one. Smallest.
+//   "prores" ProRes 422 Proxy .mov (all intra frames): bigger files, the lightest to decode and scrub.
+//   "dnxhr"  DNxHR LB .mov (all intra frames): like ProRes Proxy, common in Avid/Resolve workflows.
+struct ProxyFormat {
+    int height = 540;            // frame height; the width keeps the source's aspect ratio
+    std::string codec = "h264";
+    bool operator==(const ProxyFormat&) const = default;
+};
+// The choices offered to the user (Premiere's ingest presets): every codec at 540p, 720p and 1080p.
+struct ProxyPreset {
+    std::string id;     // "h264-720", "prores-540", ...
+    std::string name;   // "H.264 720p"
+    ProxyFormat format;
+};
+const std::vector<ProxyPreset>& proxyPresets();
+const ProxyPreset* findProxyPreset(const std::string& id);
+bool validProxyCodec(const std::string& codec);
+
+// Transcodes `source` to a proxy in `outDir`. Returns the proxy path.
+// Written as <name>.part.<ext> and renamed when complete, so a cancelled or crashed job never leaves a
 // file that looks finished. `cancel` (optional) stops it between frames.
-Result<std::string> createProxy(const std::string& source, const std::string& outDir, int height = 540,
+Result<std::string> createProxy(const std::string& source, const std::string& outDir, const ProxyFormat& format,
                                 std::function<void(double)> onProgress = {}, const std::atomic<bool>* cancel = nullptr);
-// Where createProxy puts the proxy of `source` in `outDir`.
-std::string proxyPathFor(const std::string& source, const std::string& outDir);
+inline Result<std::string> createProxy(const std::string& source, const std::string& outDir, int height = 540,
+                                       std::function<void(double)> onProgress = {}, const std::atomic<bool>* cancel = nullptr) {
+    return createProxy(source, outDir, ProxyFormat{height, "h264"}, std::move(onProgress), cancel);
+}
+// Where createProxy puts the proxy of `source` in `outDir`: <stem>_<hash of the full path>_proxy_<h>p.<ext>,
+// so files with the same name in different folders never share a proxy, and each format has its own file.
+std::string proxyPathFor(const std::string& source, const std::string& outDir, const ProxyFormat& format = {});
+
+// Can `proxy` stand in for `original` (a proxy made outside Draft, Premiere's "Attach Proxies")? Like Premiere:
+// the same frame rate, the same length (within one frame), the same picture shape (within 1%), and audio when
+// the original has audio. Size and codec may differ.
+Result<void> checkProxyMatches(const MediaInfo& original, const MediaInfo& proxy);
+// Checks the pair, then attaches it in the pool. Use MediaPool::removeProxy to detach.
+Result<void> attachProxy(MediaPool& pool, const std::string& original, const std::string& proxy);
 
 class Project;
 class Renderer;

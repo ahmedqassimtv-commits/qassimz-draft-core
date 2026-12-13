@@ -189,6 +189,10 @@ void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSet
         av_opt_set(p, "rate_control", "quality", 0);
         av_opt_set_int(p, "quality", std::clamp(100 - (q - 10) * 2, 1, 100), 0);
         enc->bit_rate = s.videoBitrate;
+    } else if (name == "prores_ks") {
+        av_opt_set(p, "profile", "proxy", 0);
+    } else if (name == "dnxhd") {
+        av_opt_set(p, "profile", "dnxhr_lb", 0);  // any frame size; 4:2:2 8-bit
     } else {
         enc->bit_rate = s.videoBitrate;
     }
