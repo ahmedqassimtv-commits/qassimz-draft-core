@@ -313,7 +313,7 @@ int main(int argc, char** argv) {
     Json cal = Json::array();
     for (const auto& c : decodeChoices()) {
         row("auto decode: " + c.key, c.gpu ? "GPU" : "CPU",
-            "CPU " + std::to_string(int(c.cpuFps)) + " fps, GPU " + std::to_string(int(c.gpuFps)) + " fps (measured once)");
+            "CPU " + std::to_string(int(c.cpuFps)) + " fps, GPU " + std::to_string(int(c.gpuFps)) + " fps (measured once, decode only)");
         Json j = Json::object();
         j["key"] = c.key;
         j["gpu"] = c.gpu;
