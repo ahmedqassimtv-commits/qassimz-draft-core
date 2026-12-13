@@ -62,6 +62,8 @@ public:
         std::function<void(double progress)> onProgress;
         std::function<void(const std::string& encoder)> onEncoder; // which encoder was picked (GPU or CPU)
         const std::atomic<bool>* cancel = nullptr;
+        // Frames rendered at the same time while the encoder writes (0 = the performance profile's choice).
+        int renderWorkers = 0;
     };
     Result<void> exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts);
 

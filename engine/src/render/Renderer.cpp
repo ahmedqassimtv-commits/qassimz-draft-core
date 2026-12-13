@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <condition_variable>
+#include <map>
+#include <thread>
 
 #include "qd/audio/TimeRemap.h"
 #include "qd/image/FrameInterp.h"
 #include "qd/core/Log.h"
+#include "qd/perf/Profile.h"
 
 namespace qd {
 
@@ -575,10 +579,66 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     const int64_t total = std::max<int64_t>(1, f1 - f0);
     int64_t samplesWritten = 0;
 
+    // Render ahead on worker threads (each with its own Renderer) while this thread encodes in order.
+    int workers = opts.renderWorkers > 0 ? opts.renderWorkers : perf::currentProfile().renderWorkers;
+    workers = int(std::clamp<int64_t>(workers, 1, std::min<int64_t>(8, total)));
+    struct Ahead {
+        std::mutex m;
+        std::condition_variable cv;
+        std::map<int64_t, Result<ConstImagePtr>> done;
+        int64_t next = 0;      // next frame a worker takes
+        int64_t consumed = 0;  // frames the encoder has taken
+        bool stop = false;
+    } ahead;
+    ahead.next = f0;
+    ahead.consumed = f0;
+    const int64_t window = int64_t(workers) * 2;  // frames rendered but not yet encoded, at most
+    std::vector<std::thread> pool;
+    std::vector<std::unique_ptr<Renderer>> renderers;
+    if (workers > 1) {
+        for (int i = 0; i < workers; ++i) renderers.push_back(std::make_unique<Renderer>(m_project));
+        for (int i = 0; i < workers; ++i) {
+            pool.emplace_back([&, i] {
+                for (;;) {
+                    int64_t f;
+                    {
+                        std::unique_lock lk(ahead.m);
+                        ahead.cv.wait(lk, [&] { return ahead.stop || ahead.next >= f1 || ahead.next < ahead.consumed + window; });
+                        if (ahead.stop || ahead.next >= f1) return;
+                        f = ahead.next++;
+                    }
+                    auto img = renderers[size_t(i)]->renderFrame(seq, seq.frameRate.timeOfFrame(f), {});
+                    std::lock_guard lk(ahead.m);
+                    ahead.done.emplace(f, std::move(img));
+                    ahead.cv.notify_all();
+                }
+            });
+        }
+    }
+    struct Joiner {
+        Ahead& a;
+        std::vector<std::thread>& p;
+        ~Joiner() {
+            { std::lock_guard lk(a.m); a.stop = true; }
+            a.cv.notify_all();
+            for (auto& t : p) t.join();
+        }
+    } joiner{ahead, pool};
+
     for (int64_t f = f0; f < f1; ++f) {
         if (opts.cancel && opts.cancel->load()) return makeError("export cancelled");
         Time t = seq.frameRate.timeOfFrame(f);
-        auto img = renderFrame(seq, t, {});
+        Result<ConstImagePtr> img = makeError("not rendered");
+        if (workers > 1) {
+            std::unique_lock lk(ahead.m);
+            ahead.cv.wait(lk, [&] { return ahead.done.count(f) > 0; });
+            img = std::move(ahead.done.at(f));
+            ahead.done.erase(f);
+            ahead.consumed = f + 1;
+            ahead.cv.notify_all();
+        } else {
+            img = renderFrame(seq, t, {});
+        }
         if (!img) return img.error();
         if (auto r = writer.writeVideo(*img.value()); !r) return r;
 
