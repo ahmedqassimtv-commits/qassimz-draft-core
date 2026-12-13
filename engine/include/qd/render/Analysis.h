@@ -1,0 +1,38 @@
+#pragma once
+// Draft Core engine (Qassimz Draft) - analysis of a sequence: scopes of a frame, loudness of a range.
+#include <atomic>
+#include <functional>
+#include <optional>
+
+#include "qd/audio/Loudness.h"
+#include "qd/render/Renderer.h"
+#include "qd/scopes/Scopes.h"
+
+namespace qd {
+
+enum class ScopeKind { Waveform, RgbParade, RgbWaveform, Vectorscope, Histogram };
+// "waveform", "parade", "rgb", "vectorscope", "histogram"; false if unknown.
+bool scopeKindFromName(const std::string& name, ScopeKind& out);
+
+// Engine-drawn scope of the sequence frame at t. The frame is rendered at `quality` (0.5 is plenty and
+// shares the preview cache).
+Result<Image> renderScope(Renderer& renderer, const Sequence& seq, Time t, ScopeKind kind, int width, int height,
+                          float quality = 0.5f);
+
+struct LoudnessReport {
+    double integrated = 0;    // LUFS
+    double range = 0;         // LU
+    double truePeak = 0;      // dBTP
+    double samplePeak = 0;    // dBFS
+    double maxMomentary = 0;  // LUFS
+    double maxShortTerm = 0;  // LUFS
+    double seconds = 0;
+};
+// Offline loudness of [start, end) of the mix (end defaults to the sequence end), like a final check
+// before delivery (EBU R128: -23 LUFS, ATSC A/85: -24 LKFS, streaming platforms around -14 LUFS).
+Result<LoudnessReport> measureLoudness(Renderer& renderer, const Sequence& seq, Time start = {},
+                                       std::optional<Time> end = std::nullopt,
+                                       const std::function<void(double)>& onProgress = {},
+                                       const std::atomic<bool>* cancel = nullptr);
+
+} // namespace qd

@@ -200,6 +200,23 @@ QD_API qd_id qd_clips_nest(qd_project* p, qd_id seq, const qd_id* clips, int cou
 QD_API int qd_clip_set_speed(qd_project* p, qd_id seq, qd_id clip, double percent, int reverse, int maintain_pitch,
                              int ripple);
 
+/* ---- Scopes and loudness */
+/* Engine-drawn scope of the frame at `time`: kind = "waveform", "parade", "rgb", "vectorscope" or "histogram".
+ * rgba: width x height (the vectorscope is square: min(width, height)), straight alpha. */
+QD_API int qd_render_scope(qd_project* p, qd_id seq, double time, const char* kind, int width, int height,
+                           uint8_t* rgba, int stride);
+typedef struct qd_loudness {
+    double integrated;      /* LUFS (BS.1770-4 gated) */
+    double range;           /* LU (EBU Tech 3342) */
+    double true_peak;       /* dBTP */
+    double sample_peak;     /* dBFS */
+    double max_momentary;   /* LUFS */
+    double max_short_term;  /* LUFS */
+    double seconds;
+} qd_loudness;
+/* Loudness of the mix over [start, end); end <= start measures to the end of the sequence. */
+QD_API int qd_sequence_measure_loudness(qd_project* p, qd_id seq, double start, double end, qd_loudness* out);
+
 /* ---- JSON bridge for HTML interfaces (home screen, splash, web panels, the hub)
  * request:  {"id": 7, "method": "timeline.get", "params": {...}}
  * response: {"id": 7, "result": {...}}  or  {"id": 7, "error": "..."}

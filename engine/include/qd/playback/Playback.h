@@ -22,11 +22,20 @@
 #include <thread>
 #include <vector>
 
+#include "qd/audio/Loudness.h"
 #include "qd/render/Renderer.h"
 
 namespace qd {
 
 enum class PlayState { Paused, Playing };
+
+// Live loudness of what the audio device has played (EBU R128 meter), like Premiere's Loudness Meter.
+struct LoudnessLevels {
+    double momentary = 0, shortTerm = 0, integrated = 0; // LUFS (-inf when not enough audio yet)
+    double range = 0;                                    // LU
+    double truePeak = 0, samplePeak = 0;                 // dBTP / dBFS since the last reset
+    double seconds = 0;                                  // audio measured since the last reset
+};
 
 struct PlaybackStats {
     uint64_t framesRendered = 0;  // by the video thread
@@ -81,11 +90,14 @@ public:
     bool waitForFrame(int64_t frameIndex, int timeoutMs);
 
     PlaybackStats stats() const;
+    LoudnessLevels loudness() const;
+    void resetLoudness();
     const Options& options() const { return m_opt; }
 
 private:
     void videoLoop();
     void audioLoop();
+    size_t pullAudioLocked(float* interleaved, size_t frames); // m_mutex held
     double clockSecondsLocked();       // m_mutex held
     void reanchorLocked(double seconds);
     void flushAudioLocked(double seconds);
@@ -129,6 +141,9 @@ private:
 
     // audio ring (m_mutex)
     std::vector<float> m_ring;
+    // live loudness of the audio handed to the device (own lock: metering runs outside m_mutex)
+    mutable std::mutex m_meterMutex;
+    audio::LoudnessMeter m_meter{48000, 2};
     size_t m_ringRead = 0, m_ringFill = 0;
     int64_t m_audioCursor = 0;   // next sample (sequence time) the audio thread will mix
     uint64_t m_audioRevision = 0;
