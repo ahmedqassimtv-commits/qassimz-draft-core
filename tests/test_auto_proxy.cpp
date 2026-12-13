@@ -238,6 +238,8 @@ XTEST(proxy_presets_and_paths) {
     XCHECK(fs::path(a).extension() == ".mp4" && fs::path(proxyPathFor("/m/A.mov", "/px", {540, "dnxhr"})).extension() == ".mov");
     XCHECK(proxyPathFor("/m/A.mov", "/px", {540, "h264"}) != proxyPathFor("/m/A.mov", "/px", {720, "h264"}));
     XCHECK(a.find("A001_") != std::string::npos && a.find("_proxy_720p") != std::string::npos);
+    // ProRes and DNxHR at the same size are both .mov: the codec keeps them apart.
+    XCHECK(proxyPathFor("/m/A.mov", "/px", {540, "prores"}) != proxyPathFor("/m/A.mov", "/px", {540, "dnxhr"}));
 }
 
 XTEST(proxy_intra_codecs_encode_and_match) {
@@ -316,6 +318,12 @@ XTEST(proxy_manual_requests_format_and_cancel) {
     XCHECK(!jobs.empty() && jobs[0].state == ProxyService::Job::State::Done && jobs[0].forced);
     const std::string first = jobs.empty() ? "" : jobs[0].proxy;
     XCHECK(fs::path(first).extension() == ".mov" && project->media.proxyFor(small) == first);
+    // The same preset again while that proxy is attached (and its file open): written beside it, not over it.
+    XCHECK(svc.request(small, true));
+    XCHECK(svc.waitIdle(60000));
+    const std::string again = project->media.proxyFor(small);
+    XCHECK(!again.empty() && again != first && fs::exists(first));
+    XCHECK(fs::path(again).stem().string().size() > fs::path(first).stem().string().size());  // ..._2
     // Another preset, asked again: a new proxy in the new format replaces the attached one.
     svc.setFormat({180, "h264"});
     XCHECK(svc.request(small, true));

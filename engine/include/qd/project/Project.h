@@ -72,9 +72,15 @@ inline Result<std::string> createProxy(const std::string& source, const std::str
                                        std::function<void(double)> onProgress = {}, const std::atomic<bool>* cancel = nullptr) {
     return createProxy(source, outDir, ProxyFormat{height, "h264"}, std::move(onProgress), cancel);
 }
-// Where createProxy puts the proxy of `source` in `outDir`: <stem>_<hash of the full path>_proxy_<h>p.<ext>,
+// The same, written to exactly `outPath` (its extension must suit the codec: .mp4 for H.264, .mov otherwise).
+Result<std::string> createProxyFile(const std::string& source, const std::string& outPath, const ProxyFormat& format,
+                                    std::function<void(double)> onProgress = {}, const std::atomic<bool>* cancel = nullptr);
+// Where createProxy puts the proxy of `source` in `outDir`: <stem>_<hash of the full path>_proxy_<h>p[_codec].<ext>,
 // so files with the same name in different folders never share a proxy, and each format has its own file.
 std::string proxyPathFor(const std::string& source, const std::string& outDir, const ProxyFormat& format = {});
+// proxyPathFor, or the first free numbered name beside it (_2, _3...) when that file exists: a new proxy never
+// replaces a file that may be open (Windows cannot replace an open file; playback may be reading it).
+std::string freshProxyPathFor(const std::string& source, const std::string& outDir, const ProxyFormat& format);
 
 // Can `proxy` stand in for `original` (a proxy made outside Draft, Premiere's "Attach Proxies")? Like Premiere:
 // the same frame rate, the same length (within one frame), the same picture shape (within 1%), and audio when
