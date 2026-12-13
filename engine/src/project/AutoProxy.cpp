@@ -169,8 +169,10 @@ void ProxyService::run() {
             QD_INFO("making proxy ({} {}p) for {}", fmt.codec, fmt.height, source);
             // Either flag stops the job: a small watcher folds them into one for createProxy.
             std::atomic<bool> stop{false};
-            made = createProxy(
-                source, directory, fmt,
+            // A manual request writes beside an existing file instead of over it (it may be open).
+            const std::string target = forced ? freshProxyPathFor(source, directory, fmt) : proxyPathFor(source, directory, fmt);
+            made = createProxyFile(
+                source, target, fmt,
                 [&](double p) {
                     std::lock_guard lk(m_mutex);
                     m_jobs[index].progress = p;

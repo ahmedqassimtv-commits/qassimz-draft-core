@@ -57,9 +57,21 @@ const ProxyPreset* findProxyPreset(const std::string& id) {
 std::string proxyPathFor(const std::string& source, const std::string& outDir, const ProxyFormat& format) {
     namespace fs = std::filesystem;
     const char* ext = format.codec == "h264" ? ".mp4" : ".mov";
+    const std::string codec = format.codec == "h264" ? "" : "_" + format.codec;
     return (fs::path(outDir) / (fs::path(source).stem().string() + "_" + pathHash(source) + "_proxy_" +
-                                std::to_string(format.height) + "p" + ext))
+                                std::to_string(format.height) + "p" + codec + ext))
         .string();
+}
+
+std::string freshProxyPathFor(const std::string& source, const std::string& outDir, const ProxyFormat& format) {
+    namespace fs = std::filesystem;
+    const fs::path base = proxyPathFor(source, outDir, format);
+    std::error_code ec;
+    if (!fs::exists(base, ec)) return base.string();
+    for (int n = 2;; ++n) {
+        const fs::path p = base.parent_path() / (base.stem().string() + "_" + std::to_string(n) + base.extension().string());
+        if (!fs::exists(p, ec)) return p.string();
+    }
 }
 
 Result<void> checkProxyMatches(const MediaInfo& original, const MediaInfo& proxy) {
@@ -92,6 +104,11 @@ Result<void> attachProxy(MediaPool& pool, const std::string& original, const std
 
 Result<std::string> createProxy(const std::string& source, const std::string& outDir, const ProxyFormat& format,
                                 std::function<void(double)> onProgress, const std::atomic<bool>* cancel) {
+    return createProxyFile(source, proxyPathFor(source, outDir, format), format, std::move(onProgress), cancel);
+}
+
+Result<std::string> createProxyFile(const std::string& source, const std::string& outPath, const ProxyFormat& format,
+                                    std::function<void(double)> onProgress, const std::atomic<bool>* cancel) {
     namespace fs = std::filesystem;
     if (!validProxyCodec(format.codec)) return makeError("unknown proxy codec: " + format.codec);
     auto rr = openMediaReader(source);
@@ -100,8 +117,8 @@ Result<std::string> createProxy(const std::string& source, const std::string& ou
     const MediaInfo info = in.info();
     if (!info.hasVideo || info.isStill) return makeError("proxies are only for video files: " + source);
     std::error_code ec;
-    fs::create_directories(outDir, ec);
-    const fs::path out = proxyPathFor(source, outDir, format);
+    const fs::path out = outPath;
+    fs::create_directories(out.parent_path(), ec);
     const fs::path part = partPathFor(out.string());
 
     EncodeSettings es;
