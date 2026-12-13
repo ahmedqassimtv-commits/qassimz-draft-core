@@ -192,7 +192,13 @@ cmake --build build
 ./build/qd-tests
 ```
 
-- **Windows:** Visual Studio 2022 + [Vulkan SDK](https://vulkan.lunarg.com) + vcpkg (`ffmpeg zlib freetype harfbuzz fribidi fontconfig lcms`).
+- **Windows:** Visual Studio 2022 (أو Build Tools) + [Vulkan SDK](https://vulkan.lunarg.com) + vcpkg، والمكتبات في `vcpkg.json` بتتثبت تلقائياً (FFmpeg كـ DLL). الخطوط بتتلاقى عن طريق DirectWrite بدل fontconfig.
+  من "x64 Native Tools Command Prompt" ومعاك `VCPKG_ROOT` و `VULKAN_SDK`:
+  ```bat
+  cmake --preset windows-release
+  cmake --build --preset windows-release
+  build\windows-release\qd-tests.exe
+  ```
 - **macOS:** `brew install cmake ninja ffmpeg pkg-config molten-vk vulkan-headers glslang freetype harfbuzz fribidi fontconfig little-cms2`
 - بدون Vulkan SDK: `-DQD_WITH_GPU=OFF`، فيعمل المحرك على المعالج فقط.
 

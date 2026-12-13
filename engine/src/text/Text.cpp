@@ -8,7 +8,6 @@
 #include <mutex>
 #include <tuple>
 
-#include <fontconfig/fontconfig.h>
 #include <fribidi.h>
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -17,6 +16,7 @@
 #include <hb.h>
 
 #include "qd/core/Log.h"
+#include "FontLocator.h"
 
 namespace qd::text {
 namespace {
@@ -34,7 +34,7 @@ struct Library {
     std::map<std::string, Font> fonts;
     Library() {
         FT_Init_FreeType(&ft);
-        FcInit();
+        fonts_os::init();
     }
     // Intentionally never destroyed (process-lifetime cache; avoids static destruction order issues).
     Result<Font*> font(const std::string& path) {
@@ -131,37 +131,13 @@ void visualOrder(std::vector<Run>& runs) {
 std::string resolveFont(const std::string& family, int weight, bool italic) {
     std::lock_guard lock(g_mutex);
     lib();
-    FcPattern* pat = FcPatternCreate();
-    FcPatternAddString(pat, FC_FAMILY, reinterpret_cast<const FcChar8*>(family.c_str()));
-    FcPatternAddInteger(pat, FC_WEIGHT, FcWeightFromOpenType(std::clamp(weight, 100, 900)));
-    FcPatternAddInteger(pat, FC_SLANT, italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
-    FcPatternAddBool(pat, FC_SCALABLE, FcTrue);
-    FcConfigSubstitute(nullptr, pat, FcMatchPattern);
-    FcDefaultSubstitute(pat);
-    FcResult res;
-    FcPattern* match = FcFontMatch(nullptr, pat, &res);
-    std::string path;
-    FcChar8* file = nullptr;
-    if (match && FcPatternGetString(match, FC_FILE, 0, &file) == FcResultMatch) path = reinterpret_cast<char*>(file);
-    if (match) FcPatternDestroy(match);
-    FcPatternDestroy(pat);
-    return path;
+    return fonts_os::match(family, std::clamp(weight, 100, 900), italic);
 }
 
 std::vector<std::string> fontFamilies() {
     std::lock_guard lock(g_mutex);
     lib();
-    std::vector<std::string> out;
-    FcPattern* pat = FcPatternCreate();
-    FcObjectSet* os = FcObjectSetBuild(FC_FAMILY, nullptr);
-    FcFontSet* fs = FcFontList(nullptr, pat, os);
-    for (int i = 0; fs && i < fs->nfont; ++i) {
-        FcChar8* fam = nullptr;
-        if (FcPatternGetString(fs->fonts[i], FC_FAMILY, 0, &fam) == FcResultMatch) out.emplace_back(reinterpret_cast<char*>(fam));
-    }
-    if (fs) FcFontSetDestroy(fs);
-    FcObjectSetDestroy(os);
-    FcPatternDestroy(pat);
+    std::vector<std::string> out = fonts_os::families();
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
@@ -169,36 +145,12 @@ std::vector<std::string> fontFamilies() {
 
 namespace {
 
-// Font that has `c`, close to the requested style (fontconfig's per-character fallback).
+// Font that has `c`, close to the requested style (per-character fallback from the OS font service).
 std::string fallbackFor(char32_t c, int weight, bool italic) {
     static std::map<std::tuple<char32_t, int, bool>, std::string> cache;
     auto key = std::make_tuple(c, weight, italic);
     if (auto it = cache.find(key); it != cache.end()) return it->second;
-    FcPattern* pat = FcPatternCreate();
-    FcCharSet* cs = FcCharSetCreate();
-    FcCharSetAddChar(cs, FcChar32(c));
-    FcPatternAddCharSet(pat, FC_CHARSET, cs);
-    FcPatternAddString(pat, FC_FAMILY, reinterpret_cast<const FcChar8*>("Noto Sans"));
-    FcPatternAddInteger(pat, FC_WEIGHT, FcWeightFromOpenType(std::clamp(weight, 100, 900)));
-    FcPatternAddInteger(pat, FC_SLANT, italic ? FC_SLANT_ITALIC : FC_SLANT_ROMAN);
-    FcPatternAddBool(pat, FC_SCALABLE, FcTrue);
-    FcConfigSubstitute(nullptr, pat, FcMatchPattern);
-    FcDefaultSubstitute(pat);
-    FcResult res;
-    std::string path;
-    if (FcFontSet* set = FcFontSort(nullptr, pat, FcTrue, nullptr, &res)) {
-        for (int i = 0; i < set->nfont && path.empty(); ++i) {
-            FcCharSet* fcs = nullptr;
-            FcChar8* file = nullptr;
-            if (FcPatternGetCharSet(set->fonts[i], FC_CHARSET, 0, &fcs) == FcResultMatch && FcCharSetHasChar(fcs, FcChar32(c)) &&
-                FcPatternGetString(set->fonts[i], FC_FILE, 0, &file) == FcResultMatch)
-                path = reinterpret_cast<char*>(file);
-        }
-        FcFontSetDestroy(set);
-    }
-    FcCharSetDestroy(cs);
-    FcPatternDestroy(pat);
-    return cache[key] = path;
+    return cache[key] = fonts_os::fallback(c, std::clamp(weight, 100, 900), italic);
 }
 
 Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {

@@ -1,0 +1,29 @@
+{
+  "$comment": "Windows dependencies (x64-windows = DLLs). Linux CI uses system packages and ignores this file. FFmpeg and FriBidi are LGPL: dynamic linking only; no GPL features (x264/x265) here.",
+  "name": "qassimz-draft-core",
+  "version": "0.4.0",
+  "dependencies": [
+    "zlib",
+    "freetype",
+    "harfbuzz",
+    "fribidi",
+    "lcms",
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "avcodec",
+        "avformat",
+        "swresample",
+        "swscale",
+        "zlib",
+        "webp"
+      ]
+    },
+    {
+      "name": "pkgconf",
+      "host": true
+    }
+  ],
+  "builtin-baseline": "d07e37a8b507a250a09696253b41e1a82df0240e"
+}
