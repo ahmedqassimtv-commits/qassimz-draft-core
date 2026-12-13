@@ -76,6 +76,8 @@ public:
 
     SequencePtr addSequence(const std::string& name, int width, int height, FrameRate rate);
     SequencePtr findSequence(ObjectId id) const;
+    // True if `outer` shows `target` through nested clips (directly or deeper). Used to refuse cycles.
+    bool sequenceUses(const Sequence& outer, ObjectId target) const;
 
     Json toJson() const;
     Result<void> save(const std::string& path) const;
@@ -133,6 +135,18 @@ public:
     // Draft Link: place a live sequence/composition from another document on a track.
     Result<ClipPtr> addLinkedClip(Sequence& seq, ObjectId trackId, const std::string& documentPath,
                                   ObjectId linkedSequence, Time start, std::optional<Time> duration = std::nullopt);
+    // Nested sequence: place another sequence of this project on a track (refuses cycles).
+    Result<ClipPtr> addNestedClip(Sequence& seq, ObjectId trackId, ObjectId nestedSequence, Time start,
+                                  std::optional<Time> duration = std::nullopt);
+    // Premiere's "Nest": move the clips into a new sequence (same format, transparent background)
+    // and put one nested clip in their place, on the lowest of their tracks. One undo step.
+    Result<ClipPtr> nestClips(Sequence& seq, const std::vector<ObjectId>& clipIds, const std::string& name = {});
+    // Speed/Duration: keeps the source range, so the duration becomes sourceSpan / speed.
+    // ripple: shift the later clips on the same track by the change instead of refusing an overlap.
+    Result<void> setClipSpeed(Sequence& seq, ObjectId clipId, Rational speed, bool reverse = false,
+                              bool maintainPitch = true, bool ripple = false);
+    // Rate Stretch tool: new duration for the same source range (speed follows).
+    Result<void> rateStretchClip(Sequence& seq, ObjectId clipId, Time newDuration);
     Result<void> removeClip(Sequence& seq, ObjectId clipId);
     Result<void> moveClip(Sequence& seq, ObjectId clipId, Time newStart, ObjectId newTrack = 0);
     // Trim: change in/out by moving edges (ripple not applied).

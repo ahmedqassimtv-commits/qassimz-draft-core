@@ -4,7 +4,8 @@
 // Render pipeline per frame:
 //   for each video track (V1 bottom -> Vn top):
 //     clip = track.clipAt(t)
-//     src  = decode(media, clip.sourceTime(t))  | evaluate(generator graph)
+//     src  = decode(media, clip.sourceFrameTime(t))  | evaluate(generator graph)
+//            | render(nested sequence) | render(Draft Link)
 //     src  = effects chain (clip-local time)
 //     src  = transition-in mix with previous clip (if inside transition)
 //     canvas = composite(canvas, src, motion transform, opacity, blend mode)
@@ -49,6 +50,10 @@ public:
     Result<ConstImagePtr> renderFrame(const Sequence& seq, Time t, const RenderSettings& rs = {});
     // Mix all audible audio at [start, start + frames).
     Result<AudioBuffer> renderAudio(const Sequence& seq, Time start, size_t frames);
+    // Same, in a given format (nested and linked sequences mix in the parent's format). master = false
+    // skips the master-bus soft clipper (a nested mix is clipped once, by its parent).
+    Result<AudioBuffer> renderAudio(const Sequence& seq, Time start, size_t frames, const AudioFormat& fmt,
+                                    bool master = true);
 
     struct ExportOptions {
         EncodeSettings encode;
@@ -75,6 +80,12 @@ private:
     // Source picture at preview scale (quality), plus its authoring size (what effect parameters are written for).
     Result<ConstImagePtr> clipSource(const Sequence& seq, const Clip& clip, Time t, float quality, int* authorW = nullptr,
                                      int* authorH = nullptr);
+    // One clip's audio for timeline [from, from + frames), speed/reverse applied, before effects and gain.
+    Result<AudioBuffer> clipAudio(const Clip& clip, Time from, size_t frames, const AudioFormat& fmt);
+    // Revision of seq combined with every sequence nested in it (render caches key on this).
+    uint64_t deepRevision(const Sequence& seq, int depth = 0) const;
+    // True if the frame at t shows a Draft Link anywhere (directly or inside a nested sequence).
+    bool showsLink(const Sequence& seq, Time t, int depth = 0) const;
 
     Project& m_project;
     FrameCache m_cache{size_t(512) << 20};

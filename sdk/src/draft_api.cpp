@@ -663,6 +663,32 @@ qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const char* path
     return r ? r.value()->id : fail(r);
 }
 
+qd_id qd_clip_add_nested(qd_project* p, qd_id seq, qd_id track, qd_id nested, double start) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->addNestedClip(*s, track, nested, secs(start));
+    return r ? r.value()->id : fail(r);
+}
+
+qd_id qd_clips_nest(qd_project* p, qd_id seq, const qd_id* clips, int count, const char* name) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!clips || count <= 0) return fail("no clips to nest");
+    std::vector<ObjectId> ids(clips, clips + count);
+    auto r = p->editor->nestClips(*s, ids, name ? name : "");
+    return r ? r.value()->id : fail(r);
+}
+
+int qd_clip_set_speed(qd_project* p, qd_id seq, qd_id clip, double percent, int reverse, int maintain_pitch, int ripple) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!(percent > 0)) return fail("speed must be positive");
+    const Rational speed(static_cast<int64_t>(std::llround(percent * 100.0)), 10000);
+    if (speed.num <= 0) return fail("speed too small");
+    auto r = p->editor->setClipSpeed(*s, clip, speed, reverse != 0, maintain_pitch != 0, ripple != 0);
+    return r ? 1 : fail(r);
+}
+
 // ---------------------------------------------------------------- JSON bridge
 namespace {
 Json effectsCatalog() {
@@ -712,7 +738,11 @@ Json timelineJson(const Sequence& s) {
             for (const auto& c : t->clips) {
                 Json cj = Json::object();
                 cj["id"] = Json(c->id); cj["name"] = c->name; cj["start"] = c->start.toDouble(); cj["duration"] = c->duration.toDouble();
-                cj["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked" : "generator";
+                cj["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked"
+                           : c->kind == Clip::Kind::Nested ? "nested" : "generator";
+                if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
+                cj["speed"] = c->speed.toDouble();
+                cj["reverse"] = c->reverse;
                 Json fx = Json::array();
                 for (const auto& e : c->effects) fx.push(e->typeName());
                 cj["effects"] = std::move(fx);
