@@ -1,0 +1,136 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Generators and shapes: noise, fractal noise, 4-colour gradient, ramp, lens flare, circle, rectangle, grid,
+// glow highlights/add. GPU mirror of the CPU nodes in VideoEffects.cpp and BuiltinNodes.cpp.
+// Output binding 0 (w x h), input binding 1 (same size, may be a blank texture), extra binding 2.
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P {
+    int w, h, mode, ia;     // ia: integer parameter (seed, octaves, colour noise...)
+    float p[28];
+} pc;
+
+uint hash32(uint x) {
+    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+    return x;
+}
+float srgbEncode(float v) {
+    if (v <= 0.0) return 0.0;
+    return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055;
+}
+float srgbDecode(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+vec4 over(vec4 src, vec4 dst) { return src + dst * (1.0 - src.a); }  // blendPixel Normal (premultiplied)
+
+float lattice(int x, int y, int z) {
+    return float(hash32(uint(x) * 73856093u ^ uint(y) * 19349663u ^ uint(z) * 83492791u) & 0xFFFFu) / 65535.0;
+}
+float smoothT(float t) { return t * t * (3.0 - 2.0 * t); }
+float valueNoise(float x, float y, float z) {
+    int xi = int(floor(x)), yi = int(floor(y)), zi = int(floor(z));
+    float u = smoothT(x - float(xi)), v = smoothT(y - float(yi)), wv = smoothT(z - float(zi));
+    float l0 = mix(mix(lattice(xi, yi, zi), lattice(xi + 1, yi, zi), u), mix(lattice(xi, yi + 1, zi), lattice(xi + 1, yi + 1, zi), u), v);
+    float l1 = mix(mix(lattice(xi, yi, zi + 1), lattice(xi + 1, yi, zi + 1), u), mix(lattice(xi, yi + 1, zi + 1), lattice(xi + 1, yi + 1, zi + 1), u), v);
+    return mix(l0, l1, wv);
+}
+// drawRect coverage of pixel (x, y) by the rectangle tl..tl+size (pixel-square overlap).
+float rectCover(int x, int y, vec2 tl, vec2 size) {
+    int x0 = max(0, int(floor(tl.x))), x1 = min(pc.w, int(ceil(tl.x + size.x)));
+    int y0 = max(0, int(floor(tl.y))), y1 = min(pc.h, int(ceil(tl.y + size.y)));
+    if (x < x0 || x >= x1 || y < y0 || y >= y1) return 0.0;
+    float cx = max(0.0, min(float(x) + 1.0, tl.x + size.x) - max(float(x), tl.x));
+    float cy = max(0.0, min(float(y) + 1.0, tl.y + size.y) - max(float(y), tl.y));
+    return cx * cy;
+}
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    const int i = pos.y * pc.w + pos.x;
+    const vec2 c = vec2(pos) + 0.5;
+    vec4 src = load1(i), o = src;
+    if (pc.mode == 0) {             // noise: ia seed, p0 amount, p1 colour
+        if (src.a > 0.0) {
+            uint hh = hash32(uint(pos.y * 73856093) ^ uint(pos.x * 19349663) ^ uint(pc.ia));
+            for (int ch = 0; ch < 3; ++ch) {
+                uint hc = pc.p[1] > 0.5 ? hash32(hh + uint(ch)) : hh;
+                float n = (float(hc & 0xFFFFu) / 65535.0 - 0.5) * 2.0 * pc.p[0];
+                o[ch] = srgbDecode(clamp(srgbEncode(src[ch] / src.a) + n, 0.0, 1.0)) * src.a;
+            }
+        }
+    } else if (pc.mode == 1) {      // four-colour gradient layer: p0..15 colours, p16..23 points, p24 power
+        float ws = 0.0;
+        vec4 acc = vec4(0.0);
+        for (int k = 0; k < 4; ++k) {
+            float d = max(1.0, length(c - vec2(pc.p[16 + k * 2], pc.p[17 + k * 2])));
+            float wt = 1.0 / pow(d, pc.p[24]);
+            acc += vec4(pc.p[k * 4], pc.p[k * 4 + 1], pc.p[k * 4 + 2], pc.p[k * 4 + 3]) * wt;
+            ws += wt;
+        }
+        acc *= 1.0 / ws;
+        o = vec4(acc.rgb * acc.a, acc.a);
+    } else if (pc.mode == 2) {      // ramp: p0,p1 start, p2,p3 end, p4..7 start colour, p8..11 end colour, p12 radial, p13 blend, ia has input
+        vec2 a = vec2(pc.p[0], pc.p[1]), ab = vec2(pc.p[2], pc.p[3]) - a;
+        float len2 = max(1e-6, ab.x * ab.x + ab.y * ab.y);
+        float t = pc.p[12] > 0.5 ? length(c - a) / sqrt(len2) : ((c.x - a.x) * ab.x + (c.y - a.y) * ab.y) / len2;
+        vec4 col = mix(vec4(pc.p[4], pc.p[5], pc.p[6], pc.p[7]), vec4(pc.p[8], pc.p[9], pc.p[10], pc.p[11]), clamp(t, 0.0, 1.0));
+        vec4 g = vec4(col.rgb * col.a, col.a);
+        o = pc.ia != 0 ? mix(g, src, pc.p[13]) : g;
+    } else if (pc.mode == 3) {      // fractal noise layer: ia octaves, p0 1/scale, p1 evolution, p2 contrast, p3 brightness
+        float v = 0.0, amp = 0.5, f = pc.p[0], norm = 0.0;
+        for (int k = 0; k < pc.ia; ++k) {
+            v += amp * valueNoise(c.x * f, c.y * f, pc.p[1] + float(k) * 17.0);
+            norm += amp; amp *= 0.5; f *= 2.0;
+        }
+        v = clamp((v / norm - 0.5) * pc.p[2] + 0.5 + pc.p[3], 0.0, 1.0);
+        float l = srgbDecode(v);
+        o = vec4(l, l, l, 1.0);
+    } else if (pc.mode == 5) {      // one lens-flare ghost added onto the input: p0,p1 pos, p2 r, p3..6 colour, p7 brightness
+        vec2 gp = vec2(pc.p[0], pc.p[1]);
+        float r = pc.p[2];
+        int x0 = max(0, int(gp.x - r * 2.0)), x1 = min(pc.w, int(gp.x + r * 2.0));
+        int y0 = max(0, int(gp.y - r * 2.0)), y1 = min(pc.h, int(gp.y + r * 2.0));
+        if (pos.x >= x0 && pos.x < x1 && pos.y >= y0 && pos.y < y1) {
+            float d = length(c - gp) / r;
+            float k = exp(-d * d * 2.5) * pc.p[6] * pc.p[7];
+            o = vec4(src.rgb + vec3(pc.p[3], pc.p[4], pc.p[5]) * k, min(1.0, src.a + k));
+        }
+    } else if (pc.mode == 6) {      // circle over the input: p0,p1 centre, p2 radius, p3..6 colour
+        vec2 ctr = vec2(pc.p[0], pc.p[1]);
+        float r = pc.p[2];
+        int x0 = max(0, int(ctr.x - r - 1.0)), x1 = min(pc.w, int(ctr.x + r + 2.0));
+        int y0 = max(0, int(ctr.y - r - 1.0)), y1 = min(pc.h, int(ctr.y + r + 2.0));
+        if (pos.x >= x0 && pos.x < x1 && pos.y >= y0 && pos.y < y1) {
+            float cov = clamp(r - length(c - ctr) + 0.5, 0.0, 1.0) * pc.p[6];
+            if (cov > 0.0) o = over(vec4(pc.p[3] * cov, pc.p[4] * cov, pc.p[5] * cov, cov), src);
+        }
+    } else if (pc.mode == 7) {      // rectangle over the input: p0,p1 top-left, p2,p3 size, p4..7 colour
+        float cov = rectCover(pos.x, pos.y, vec2(pc.p[0], pc.p[1]), vec2(pc.p[2], pc.p[3])) * pc.p[7];
+        if (cov > 0.0) o = over(vec4(pc.p[4] * cov, pc.p[5] * cov, pc.p[6] * cov, cov), src);
+    } else if (pc.mode == 8) {      // grid over the input: p0 size, p1 border, p2,p3 first line x/y, p4..7 colour
+        // Same order as the CPU: every vertical line, then every horizontal one (crossings blend twice).
+        float sz = pc.p[0], bw = pc.p[1];
+        vec4 col = vec4(pc.p[4], pc.p[5], pc.p[6], pc.p[7]);
+        int kx0 = max(0, int(floor((float(pos.x) - bw / 2.0 - pc.p[2]) / sz)) - 1);
+        for (int k = kx0; k < kx0 + 3 + int(bw / sz); ++k) {
+            float x = pc.p[2] + float(k) * sz;
+            if (x >= float(pc.w)) break;
+            float cov = rectCover(pos.x, pos.y, vec2(x - bw / 2.0, 0.0), vec2(bw, float(pc.h))) * col.a;
+            if (cov > 0.0) o = over(vec4(col.rgb * cov, cov), o);
+        }
+        int ky0 = max(0, int(floor((float(pos.y) - bw / 2.0 - pc.p[3]) / sz)) - 1);
+        for (int k = ky0; k < ky0 + 3 + int(bw / sz); ++k) {
+            float y = pc.p[3] + float(k) * sz;
+            if (y >= float(pc.h)) break;
+            float cov = rectCover(pos.x, pos.y, vec2(0.0, y - bw / 2.0), vec2(float(pc.w), bw)) * col.a;
+            if (cov > 0.0) o = over(vec4(col.rgb * cov, cov), o);
+        }
+    } else if (pc.mode == 9) {      // glow highlights: p0 threshold
+        float luma = 0.2126 * src.r + 0.7152 * src.g + 0.0722 * src.b;
+        float k = luma > pc.p[0] ? (luma - pc.p[0]) / max(1e-4, 1.0 - pc.p[0]) : 0.0;
+        o = src * min(k, 1.0);
+    } else {                        // glow add: binding 2 = blurred highlights, p0 intensity
+        vec4 g = load2(i);
+        o = vec4(src.rgb + g.rgb * pc.p[0], min(1.0, src.a + g.a * pc.p[0] * (1.0 - src.a)));
+    }
+    store0(i, o);
+}
