@@ -49,9 +49,12 @@ target_include_directories(qd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/engine/inc
 target_link_libraries(qd_core PUBLIC Threads::Threads ZLIB::ZLIB)
 
 # On Windows the libraries come from vcpkg (vcpkg.json), which also provides pkgconf as a host tool.
+# pkgconf is a host tool: it sits under the host triplet, which may differ from the target triplet
+# (x64-windows-release builds), so look in every installed triplet.
 if(WIN32 AND DEFINED VCPKG_INSTALLED_DIR AND NOT PKG_CONFIG_EXECUTABLE)
+  file(GLOB QD_PKGCONF_DIRS LIST_DIRECTORIES true "${VCPKG_INSTALLED_DIR}/*/tools/pkgconf")
   find_program(PKG_CONFIG_EXECUTABLE NAMES pkgconf pkg-config
-    HINTS "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/pkgconf" NO_DEFAULT_PATH)
+    HINTS "${VCPKG_INSTALLED_DIR}/${VCPKG_HOST_TRIPLET}/tools/pkgconf" ${QD_PKGCONF_DIRS} NO_DEFAULT_PATH)
 endif()
 
 # Text (Arabic shaping + bidi) and colour management.
