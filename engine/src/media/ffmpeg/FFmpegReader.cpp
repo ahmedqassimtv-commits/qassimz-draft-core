@@ -141,10 +141,10 @@ DecodeCase decodeCaseOf(const Demux& d) {
     return c;
 }
 
-// Frames per second decoding `frames` frames after a short warm-up (GPU path includes the copy back).
+// Frames per second decoding the first `frames` frames, timed from the first one (GPU path includes the copy
+// back). Timing from the start matters: frame-threaded CPU decoders work several frames ahead, so a clock
+// started after a warm-up only sees frames that were already decoded.
 double decodeFps(Demux& d, int frames) {
-    for (int i = 0; i < 3; ++i)
-        if (!d.next()) return 0;
     const auto t0 = std::chrono::steady_clock::now();
     int n = 0;
     while (n < frames && d.next()) ++n;
@@ -166,7 +166,7 @@ bool autoChoosesGpu(const std::string& path, const Demux& cpu) {
     const std::string key = decodeCalibrationKey(c, gpu->hwDevice);
     if (auto choice = findDecodeChoice(key)) return choice->gpu;
 
-    constexpr int kFrames = 12;
+    constexpr int kFrames = 24;
     auto cpuMeasure = std::make_unique<Demux>();
     if (!cpuMeasure->open(path, AVMEDIA_TYPE_VIDEO, false)) return autoPrefersGpuDecode(c, cores);
     const double cpuFps = decodeFps(*cpuMeasure, kFrames);
