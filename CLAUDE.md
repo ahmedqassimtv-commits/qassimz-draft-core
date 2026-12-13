@@ -1,0 +1,32 @@
+# Qassimz Draft / Draft Core — notes for working in this repo
+
+Closed-source C++20 engine for the Qassimz Draft suite (Effect Draft Pro, Motion Draft Pro, Foto Draft,
+Sound Draft, and the Qassimz Draft hub app). The owner writes in Egyptian Arabic; reply in Arabic.
+
+## Build and test
+```bash
+cmake -S . -B build -G Ninja && cmake --build build
+./build/qd-tests              # all tests (must stay at 0 failed)
+./build/qd-tests playback     # tests whose name contains "playback"
+```
+ThreadSanitizer: see README ("الاختبارات"); `tests/tsan.supp` only silences FFmpeg-internal false positives.
+
+## Layout
+- `engine/include/qd/*`, `engine/src/*` — the engine (namespace `qd`), built as static `qd_core`.
+- `sdk/` — the only public surface: C ABI `qd_*` in `sdk/include/qassimz/draft.h`, shipped as `QassimzDraftCore` (hidden symbols).
+- `apps/qdraft_cli` — CLI that uses only the C API. `tests/` — custom runner (`tests/test_main.cpp`).
+- `engine/shaders/` — GLSL compute → SPIR-V at build time. `ui/` — HTML splash/panels. `website/` — draft.qassimz.com (parked).
+- `docs/` — architecture, Adobe compatibility map, roadmap.
+
+## Rules that keep the engine exact
+- CPU and GPU paths must match (tests compare them); any new kernel needs a CPU mirror and a test.
+- RenderContext width/height = authoring size; images are produced at outWidth()/outHeight();
+  every pixel-unit parameter goes through `Node::px` / `pxv`. `test_preview.cpp` enforces this for all nodes.
+- Timeline edits go through `Editor` / `UndoStack` (they take `Project::lock` exclusively); renders on
+  background threads take it shared.
+- Time is exact `Rational`; never accumulate floating-point seconds.
+- Never copy code from other projects, including `qassimz-core`; never use Adobe logos/assets.
+- Licences: FFmpeg and FriBidi are LGPL → dynamic linking only; libx264 is GPL → not for commercial builds.
+
+## Workflow
+Work on a branch per task, keep `qd-tests` green, open a PR for the owner to review.
