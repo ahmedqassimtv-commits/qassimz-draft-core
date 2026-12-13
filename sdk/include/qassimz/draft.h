@@ -89,6 +89,8 @@ QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int hei
 QD_API qd_id qd_sequence_at(qd_project* p, int index);
 QD_API double qd_sequence_duration(qd_project* p, qd_id seq);
 QD_API qd_id qd_track_add(qd_project* p, qd_id seq, int track_type);
+/* Track switches: prop = "muted" (video eye / audio mute), "solo", "locked", "syncLocked". Returns 1 or 0. */
+QD_API int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int value);
 
 /* ---- clips (every call is undoable) */
 QD_API qd_id qd_clip_add_media(qd_project* p, qd_id seq, qd_id track, const char* path,
@@ -169,6 +171,35 @@ QD_API int qd_proxy_attach(qd_project* p, const char* media_path, const char* pr
 QD_API void qd_proxy_detach(qd_project* p, const char* media_path);
 /* The proxy attached to `media`, or "" when none. */
 QD_API const char* qd_proxy_for(qd_project* p, const char* media_path);
+
+/* ---- Premiere-style editing. Every edit is one undo step; it is checked (no overlaps, no clip past its
+ * media, nothing before 0) and refused whole with the reason in qd_last_error(). Ripple edits also move
+ * sync-locked tracks, and refuse when a clip on one of them is in the way. */
+/* Linked selection (on by default): linked clips (video + audio of one file) move, trim, split and delete together. */
+QD_API void qd_set_linked_selection(qd_project* p, int on);
+/* A file placed like Premiere: video on video_track, audio on audio_track (either may be 0), linked.
+ * duration <= 0: the whole file from source_in. Writes the new clip ids to out_ids; returns how many, or -1. */
+QD_API int qd_clip_add_media_linked(qd_project* p, qd_id seq, qd_id video_track, qd_id audio_track, const char* path,
+                                    double start, double source_in, double duration, qd_id* out_ids, int max_ids);
+QD_API int qd_clips_link(qd_project* p, qd_id seq, const qd_id* clips, int count);
+QD_API int qd_clips_unlink(qd_project* p, qd_id seq, const qd_id* clips, int count);
+/* edge: 0 = in point, 1 = out point. delta in seconds (negative = earlier). */
+QD_API int qd_clip_ripple_trim(qd_project* p, qd_id seq, qd_id clip, int edge, double delta); /* Ripple Edit tool */
+QD_API int qd_clip_roll(qd_project* p, qd_id seq, qd_id clip, int edge, double delta);        /* Rolling Edit tool */
+QD_API int qd_clip_slip(qd_project* p, qd_id seq, qd_id clip, double delta);                  /* Slip tool */
+QD_API int qd_clip_slide(qd_project* p, qd_id seq, qd_id clip, double delta);                 /* Slide tool */
+QD_API int qd_clips_ripple_delete(qd_project* p, qd_id seq, const qd_id* clips, int count);
+QD_API int qd_track_close_gap(qd_project* p, qd_id seq, qd_id track, double at);             /* Ripple Delete on a gap */
+/* Three-point editing: source [in, out) of `path` placed at `at` on the target tracks (0 = not targeted).
+ * Insert pushes later material right on sync-locked tracks; Overwrite replaces the range. Returns the number of
+ * clip ids written to out_ids, or -1. */
+QD_API int qd_edit_insert(qd_project* p, qd_id seq, const char* path, double in, double out, double at,
+                          qd_id video_track, qd_id audio_track, qd_id* out_ids, int max_ids);
+QD_API int qd_edit_overwrite(qd_project* p, qd_id seq, const char* path, double in, double out, double at,
+                             qd_id video_track, qd_id audio_track, qd_id* out_ids, int max_ids);
+/* Lift leaves a gap; Extract closes it (ripple). tracks: the targeted tracks. */
+QD_API int qd_edit_lift(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int count);
+QD_API int qd_edit_extract(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int count);
 
 /* ---- disk render cache (Premiere's preview files and render bar)
  * Rendered frames are stored by what they show (ProRes 4444 files), shared by every open project and kept

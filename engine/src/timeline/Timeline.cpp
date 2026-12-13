@@ -190,6 +190,7 @@ Json Clip::toJson() const {
     j["duration"] = timeToJson(duration);
     j["sourceIn"] = timeToJson(sourceIn);
     j["enabled"] = enabled;
+    if (linkGroup) j["link"] = Json(linkGroup);
     if (kind == Kind::Media) {
         j["media"] = mediaPath;
         j["useVideo"] = useVideo;
@@ -249,6 +250,7 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
               : kindStr == "nested"  ? Kind::Nested
                                      : Kind::Media;
     c->nestedSequence = j.at("nestedSequence").asU64();
+    c->linkGroup = j.at("link").asU64();
     if (j.contains("speed")) {
         c->speed = timeFromJson(j.at("speed"));
         if (c->speed <= Rational(0)) return makeError("clip speed must be positive");
@@ -355,6 +357,7 @@ Json Track::toJson() const {
     j["muted"] = muted;
     j["locked"] = locked;
     j["solo"] = solo;
+    if (!syncLocked) j["syncLocked"] = false;
     j["volumeDb"] = volumeDb;
     j["pan"] = pan;
     if (!audioEffects.empty()) {
@@ -370,6 +373,7 @@ Json Track::toJson() const {
 
 Result<std::shared_ptr<Track>> Track::fromJson(const Json& j) {
     auto t = std::make_shared<Track>();
+    t->syncLocked = j.at("syncLocked").asBool(true);
     t->id = j.at("id").asU64(t->id);
     t->name = j.at("name").asString();
     t->type = j.at("type").asString() == "audio" ? TrackType::Audio : TrackType::Video;

@@ -116,6 +116,9 @@ public:
     std::vector<NodePtr> effects; // chain of single-input nodes, applied in clip-local time
     std::optional<Transition> transitionIn;
     bool enabled = true;
+    // Clips with the same non-zero group are linked (Premiere's video + audio of one file): with linked
+    // selection on, they move, trim, split and delete together.
+    ObjectId linkGroup = 0;
 
     // Audio
     AnimatedProperty<float> volumeDb{0.0f};
@@ -164,6 +167,9 @@ public:
     float volumeDb = 0.0f;
     float pan = 0.0f;
     bool solo = false;
+    // Sync lock (Premiere): ripple edits, inserts and extracts elsewhere shift this track too, so it stays
+    // in sync. Locked tracks are never changed.
+    bool syncLocked = true;
 
     void sortClips();
     ClipPtr clipAt(Time t) const;

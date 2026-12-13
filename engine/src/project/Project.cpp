@@ -626,9 +626,21 @@ Result<void> Editor::rateStretchClip(Sequence& seq, ObjectId clipId, Time newDur
     return setClipSpeed(seq, clipId, clip->sourceSpan() / newDuration, clip->reverse, clip->maintainPitch, false);
 }
 
+Result<void> Editor::edit(Sequence& seq, const std::string& label, std::function<Result<void>()> apply) {
+    std::vector<TrackPtr> all;
+    for (const auto* list : {&seq.videoTracks, &seq.audioTracks})
+        for (const auto& t : *list) all.push_back(t);
+    return m_history.push(std::make_unique<TrackSnapshotCommand>(label, seq, all, [apply = std::move(apply), &seq]() -> Result<void> {
+        if (auto r = apply(); !r) return r;
+        seq.touch();
+        return {};
+    }));
+}
+
 Result<void> Editor::removeClip(Sequence& seq, ObjectId clipId) {
     auto [track, clip] = seq.findClip(clipId);
     if (!clip) return makeError("clip not found");
+    if (m_linkedSelection && clip->linkGroup) return removeLinked(seq, clipId);
     if (track->locked) return makeError("track is locked");
     return m_history.push(std::make_unique<TrackSnapshotCommand>("Delete Clip", seq, std::vector<TrackPtr>{track},
         [track = track, clipId, &seq]() -> Result<void> {
@@ -641,6 +653,7 @@ Result<void> Editor::removeClip(Sequence& seq, ObjectId clipId) {
 Result<void> Editor::moveClip(Sequence& seq, ObjectId clipId, Time newStart, ObjectId newTrackId) {
     auto [track, clip] = seq.findClip(clipId);
     if (!clip) return makeError("clip not found");
+    if (m_linkedSelection && clip->linkGroup) return moveLinked(seq, clipId, newStart, newTrackId);
     TrackPtr dest = newTrackId ? seq.findTrack(newTrackId) : track;
     if (!dest || dest->type != track->type) return makeError("invalid destination track");
     if (dest->locked || track->locked) return makeError("track is locked");
@@ -666,6 +679,7 @@ Result<void> Editor::moveClip(Sequence& seq, ObjectId clipId, Time newStart, Obj
 Result<void> Editor::trimClip(Sequence& seq, ObjectId clipId, Time newStart, Time newDuration) {
     auto [track, clip] = seq.findClip(clipId);
     if (!clip) return makeError("clip not found");
+    if (m_linkedSelection && clip->linkGroup) return trimLinked(seq, clipId, newStart, newDuration);
     if (newDuration <= Time{}) return makeError("duration must be positive");
     // Source range of the trimmed clip (speed and reverse aware).
     const Time l0 = newStart - clip->start;
@@ -694,6 +708,7 @@ Result<void> Editor::trimClip(Sequence& seq, ObjectId clipId, Time newStart, Tim
 Result<ClipPtr> Editor::splitClip(Sequence& seq, ObjectId clipId, Time t) {
     auto [track, clip] = seq.findClip(clipId);
     if (!clip) return makeError("clip not found");
+    if (m_linkedSelection && clip->linkGroup) return splitLinked(seq, clipId, t);
     if (t <= clip->start || t >= clip->end()) return makeError("split point outside clip");
     ObjectId rightId = generateId();
     auto r = m_history.push(std::make_unique<TrackSnapshotCommand>("Razor", seq, std::vector<TrackPtr>{track},
