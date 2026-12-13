@@ -192,9 +192,14 @@ Flow computeFlow(const Image& from, const Image& to, int maxWidth) {
     return f;
 }
 
-Image opticalFlow(const Image& a, const Image& b, float t) {
-    const Flow f01 = computeFlow(a, b), f10 = computeFlow(b, a);
-    Image out(a.width(), a.height());
+FlowPair computeFlowPair(const Image& a, const Image& b) { return {computeFlow(a, b), computeFlow(b, a)}; }
+
+Image opticalFlow(const Image& a, const Image& b, float t) { return warpInBetween(a, b, computeFlowPair(a, b), t); }
+
+Image warpInBetween(const Image& a, const Image& b, const FlowPair& flow, float t) {
+    const Flow& f01 = flow.f01;
+    const Flow& f10 = flow.f10;
+    Image out = Image::uninitialized(a.width(), a.height());
     const float c00 = -(1 - t) * t, c01 = t * t;           // F_t->0 = c00 F01 + c01 F10
     const float c10 = (1 - t) * (1 - t), c11 = -t * (1 - t); // F_t->1 = c10 F01 + c11 F10
     JobSystem::instance().parallelFor(0, size_t(a.height()), 8, [&](size_t y0, size_t y1) {
@@ -213,6 +218,28 @@ Image opticalFlow(const Image& a, const Image& b, float t) {
         }
     });
     return out;
+}
+
+} // namespace qd::interp
+
+#include "qd/gpu/Gpu.h"
+
+namespace qd::interp {
+
+Image warpInBetweenGpu(gpu::Device& dev, const Image& a, const Image& b, const FlowPair& flow, float t) {
+    const Flow& f = flow.f01;
+    Image packed(f.width, f.height);  // u01, v01, u10, v10 per flow pixel
+    for (size_t i = 0; i < size_t(f.width) * f.height; ++i) {
+        float* p = packed.data() + i * 4;
+        p[0] = f.u[i]; p[1] = f.v[i]; p[2] = flow.f10.u[i]; p[3] = flow.f10.v[i];
+    }
+    auto ta = dev.upload(a), tb = dev.upload(b), tf = dev.upload(packed);
+    auto out = dev.create(a.width(), a.height());
+    struct { int w, h, fw, fh; float scale, t, c00, c01, c10, c11, pad0, pad1; } pc{
+        a.width(), a.height(), f.width, f.height, f.scale, t, -(1 - t) * t, t * t, (1 - t) * (1 - t), -t * (1 - t), 0, 0};
+    dev.dispatch({"flow_warp", {out.get(), ta.get(), tb.get(), tf.get()}, &pc, sizeof(pc), {}, (a.width() + 15) / 16,
+                  (a.height() + 15) / 16});
+    return dev.download(*out);
 }
 
 } // namespace qd::interp

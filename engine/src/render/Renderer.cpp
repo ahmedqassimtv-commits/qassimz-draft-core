@@ -120,9 +120,25 @@ Result<ConstImagePtr> Renderer::interpolatedSource(const Clip& clip, Time ts, co
     auto b = cached(idx + 1);
     if (!b || !b.value() || b.value()->width() != a.value()->width() || b.value()->height() != a.value()->height()) return a;
     const float t = static_cast<float>(alpha);
-    return ConstImagePtr(std::make_shared<Image>(clip.frameInterpolation == FrameInterpolation::Blending
-                                                     ? interp::blend(*a.value(), *b.value(), t)
-                                                     : interp::opticalFlow(*a.value(), *b.value(), t)));
+    if (clip.frameInterpolation == FrameInterpolation::Blending)
+        return ConstImagePtr(std::make_shared<Image>(interp::blend(*a.value(), *b.value(), t)));
+    // Optical flow: the two flows of this source pair are computed once and reused for every in-between.
+    std::shared_ptr<const interp::FlowPair> flow;
+    {
+        std::lock_guard lock(m_interpMutex);
+        for (const auto& e : m_flowCache)
+            if (e.key == cacheKey && e.index == idx) flow = e.flow;
+    }
+    if (!flow) {
+        flow = std::make_shared<interp::FlowPair>(interp::computeFlowPair(*a.value(), *b.value()));
+        std::lock_guard lock(m_interpMutex);
+        m_flowCache.push_back({cacheKey, idx, flow});
+        if (m_flowCache.size() > 4) m_flowCache.erase(m_flowCache.begin());
+    }
+    if (m_interpOnGpu) {
+        if (auto dev = gpuDevice()) return ConstImagePtr(std::make_shared<Image>(interp::warpInBetweenGpu(*dev, *a.value(), *b.value(), *flow, t)));
+    }
+    return ConstImagePtr(std::make_shared<Image>(interp::warpInBetween(*a.value(), *b.value(), *flow, t)));
 }
 
 Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip, Time t, float quality, int* authorW,
@@ -376,6 +392,7 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
 }
 
 Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const RenderSettings& rs) {
+    m_interpOnGpu = rs.backend != RenderBackend::Cpu && gpuDevice() != nullptr;
     const int64_t frame = seq.frameRate.frameAt(t);
     const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
                                  static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u) +
@@ -584,6 +601,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     {
         std::lock_guard lk(m_interpMutex);
         m_interpCache.clear();  // in-between source frames may come from proxies
+        m_flowCache.clear();
     }
 
     const Time endT = opts.rangeEnd.value_or(seq.duration());

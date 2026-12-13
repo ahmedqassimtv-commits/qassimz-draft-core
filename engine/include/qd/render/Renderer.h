@@ -16,6 +16,7 @@
 #include <unordered_map>
 
 #include "qd/gpu/Gpu.h"
+#include "qd/image/FrameInterp.h"
 #include "qd/project/Project.h"
 
 namespace qd {
@@ -108,6 +109,9 @@ private:
     struct InterpEntry { std::string key; int64_t index; ConstImagePtr image; };
     std::mutex m_interpMutex;
     std::vector<InterpEntry> m_interpCache;
+    struct FlowEntry { std::string key; int64_t index; std::shared_ptr<const interp::FlowPair> flow; };
+    std::vector<FlowEntry> m_flowCache;   // the flows of the last source pairs (slow motion reuses them)
+    bool m_interpOnGpu = false;            // this frame renders on the GPU: in-betweens warp there too
     gpu::DevicePtr m_gpu;
     bool m_gpuChosen = false;
     std::string m_lastBackend = "CPU";
