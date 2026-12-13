@@ -60,6 +60,7 @@ public:
         Time rangeStart{};
         std::optional<Time> rangeEnd; // default: sequence end
         std::function<void(double progress)> onProgress;
+        std::function<void(const std::string& encoder)> onEncoder; // which encoder was picked (GPU or CPU)
         const std::atomic<bool>* cancel = nullptr;
     };
     Result<void> exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts);

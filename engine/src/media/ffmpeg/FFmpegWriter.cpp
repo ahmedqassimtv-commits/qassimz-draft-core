@@ -10,6 +10,7 @@ extern "C" {
 #include <vector>
 
 #include "FFmpegCommon.h"
+#include "FFmpegHw.h"
 #include "qd/core/Log.h"
 #include "qd/media/Media.h"
 
@@ -41,42 +42,50 @@ public:
             return makeError("output format: " + ffErr(e));
         m_pkt = av_packet_alloc();
 
-        // ---- video
-        const AVCodec* vc = avcodec_find_encoder_by_name(s.videoCodec.c_str());
-        if (!vc) {
-            QD_WARN("encoder '{}' not available, falling back to mpeg4", s.videoCodec);
-            vc = avcodec_find_encoder(AV_CODEC_ID_MPEG4);
+        // ---- video: first encoder of the candidate list that opens (GPU encoders fail to open without one)
+        const AVCodec* vc = nullptr;
+        AVPixelFormat inFmt = AV_PIX_FMT_YUV420P;
+        std::string tried;
+        for (const auto& cand : ffhw::encoderCandidates(s)) {
+            const AVCodec* codec = avcodec_find_encoder_by_name(cand.name.c_str());
+            if (!codec) continue;
+            AVCodecContext* ctx = avcodec_alloc_context3(codec);
+            ctx->width = s.width;
+            ctx->height = s.height;
+            AVRational fps{static_cast<int>(s.frameRate.fps.num), static_cast<int>(s.frameRate.fps.den)};
+            ctx->time_base = av_inv_q(fps);
+            ctx->framerate = fps;
+            ctx->pix_fmt = ffhw::encoderInputFormat(codec);
+            ctx->gop_size = s.gop > 0 ? s.gop : 2 * static_cast<int>(s.frameRate.fps.toDouble() + 0.5);
+            ctx->color_primaries = AVCOL_PRI_BT709;
+            ctx->color_trc = AVCOL_TRC_BT709;
+            ctx->colorspace = AVCOL_SPC_BT709;
+            ctx->color_range = AVCOL_RANGE_MPEG;
+            ffhw::configureEncoder(ctx, codec, s, cand.hardware);
+            if (m_fmt->oformat->flags & AVFMT_GLOBALHEADER) ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+            if (int e = avcodec_open2(ctx, codec, nullptr); e < 0) {
+                tried += cand.name + " (" + ffErr(e) + ") ";
+                avcodec_free_context(&ctx);
+                continue;
+            }
+            vc = codec;
+            inFmt = ctx->pix_fmt;
+            m_venc = ctx;
+            m_encoderName = cand.name;
+            m_encoderHw = cand.hardware;
+            break;
         }
-        if (!vc) return makeError("no video encoder available");
+        if (!vc) return makeError("no video encoder could be opened: " + tried);
+        if (!tried.empty()) QD_INFO("encoders skipped: {}", tried);
         m_vst = avformat_new_stream(m_fmt, nullptr);
-        m_venc = avcodec_alloc_context3(vc);
-        m_venc->width = s.width;
-        m_venc->height = s.height;
-        AVRational fps{static_cast<int>(s.frameRate.fps.num), static_cast<int>(s.frameRate.fps.den)};
-        m_venc->time_base = av_inv_q(fps);
-        m_venc->framerate = fps;
-        m_venc->pix_fmt = AV_PIX_FMT_YUV420P;
-        m_venc->gop_size = s.gop > 0 ? s.gop : 2 * static_cast<int>(s.frameRate.fps.toDouble() + 0.5);
-        m_venc->color_primaries = AVCOL_PRI_BT709;
-        m_venc->color_trc = AVCOL_TRC_BT709;
-        m_venc->colorspace = AVCOL_SPC_BT709;
-        m_venc->color_range = AVCOL_RANGE_MPEG;
-        if (std::string(vc->name) == "libx264") {
-            av_opt_set(m_venc->priv_data, "preset", s.preset.c_str(), 0);
-            av_opt_set_int(m_venc->priv_data, "crf", s.crf, 0);
-        } else {
-            m_venc->bit_rate = s.videoBitrate;
-        }
-        if (m_fmt->oformat->flags & AVFMT_GLOBALHEADER) m_venc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-        if (int e = avcodec_open2(m_venc, vc, nullptr); e < 0) return makeError("open video encoder: " + ffErr(e));
         avcodec_parameters_from_context(m_vst->codecpar, m_venc);
         m_vst->time_base = m_venc->time_base;
         m_vframe = av_frame_alloc();
-        m_vframe->format = m_venc->pix_fmt;
+        m_vframe->format = inFmt;
         m_vframe->width = s.width;
         m_vframe->height = s.height;
         av_frame_get_buffer(m_vframe, 0);
-        m_sws = sws_getContext(s.width, s.height, AV_PIX_FMT_RGBA, s.width, s.height, AV_PIX_FMT_YUV420P,
+        m_sws = sws_getContext(s.width, s.height, AV_PIX_FMT_RGBA, s.width, s.height, inFmt,
                                SWS_BICUBIC, nullptr, nullptr, nullptr);
         // RGB -> YUV with BT.709 limited range (HD video standard).
         const int* coeffs = sws_getCoefficients(SWS_CS_ITU709);
@@ -194,7 +203,12 @@ private:
         }
     }
 
+    std::string encoderName() const override { return m_encoderName; }
+    bool encoderIsHardware() const override { return m_encoderHw; }
+
     EncodeSettings m_settings;
+    std::string m_encoderName;
+    bool m_encoderHw = false;
     AVFormatContext* m_fmt = nullptr;
     AVCodecContext *m_venc = nullptr, *m_aenc = nullptr;
     AVStream *m_vst = nullptr, *m_ast = nullptr;

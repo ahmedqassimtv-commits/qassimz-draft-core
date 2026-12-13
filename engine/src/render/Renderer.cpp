@@ -506,6 +506,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     auto writerR = createMediaWriter(path, es);
     if (!writerR) return writerR.error();
     auto& writer = *writerR.value();
+    if (opts.onEncoder) opts.onEncoder(writer.encoderName());
 
     const Time endT = opts.rangeEnd.value_or(seq.duration());
     const int64_t f0 = seq.frameRate.frameAt(opts.rangeStart);
