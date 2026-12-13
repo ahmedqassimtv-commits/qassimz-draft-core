@@ -1,0 +1,26 @@
+#pragma once
+// Draft Core engine (Qassimz Draft) - in-between frames for slow motion and frame-rate changes
+// (Premiere's Frame Blending and Optical Flow).
+#include <vector>
+
+#include "qd/image/Image.h"
+
+namespace qd::interp {
+
+// Cross-fade: (1 - t) * a + t * b. Same size images, premultiplied.
+Image blend(const Image& a, const Image& b, float t);
+
+// Dense motion field from `from` to `to`, computed at a reduced size (max width `maxWidth`).
+// u/v are in working pixels; scale converts them to full-size pixels.
+struct Flow {
+    int width = 0, height = 0;
+    float scale = 1;
+    std::vector<float> u, v;
+};
+Flow computeFlow(const Image& from, const Image& to, int maxWidth = 480);
+
+// Motion-compensated in-between frame at t in (0, 1): both frames are warped along the estimated
+// motion to time t and mixed (bidirectional flow, Super-SloMo style intermediate flow approximation).
+Image opticalFlow(const Image& a, const Image& b, float t);
+
+} // namespace qd::interp

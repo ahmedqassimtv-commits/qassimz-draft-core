@@ -81,6 +81,9 @@ private:
     // Source picture at preview scale (quality), plus its authoring size (what effect parameters are written for).
     Result<ConstImagePtr> clipSource(const Sequence& seq, const Clip& clip, Time t, float quality, int* authorW = nullptr,
                                      int* authorH = nullptr);
+    // Source picture at source time ts, with Frame Blending / Optical Flow between source frames.
+    Result<ConstImagePtr> interpolatedSource(const Clip& clip, Time ts, const FrameRate& srcRate, const std::string& cacheKey,
+                                             const std::function<Result<ConstImagePtr>(Time)>& fetch);
     // One clip's audio for timeline [from, from + frames), speed/reverse applied, before effects and gain.
     Result<AudioBuffer> clipAudio(const Clip& clip, Time from, size_t frames, const AudioFormat& fmt);
     // Revision of seq combined with every sequence nested in it (render caches key on this).
@@ -90,6 +93,10 @@ private:
 
     Project& m_project;
     FrameCache m_cache{size_t(512) << 20};
+    // Source frames around an in-between (Frame Blending / Optical Flow): last few, any clip.
+    struct InterpEntry { std::string key; int64_t index; ConstImagePtr image; };
+    std::mutex m_interpMutex;
+    std::vector<InterpEntry> m_interpCache;
     gpu::DevicePtr m_gpu;
     bool m_gpuChosen = false;
     std::string m_lastBackend = "CPU";

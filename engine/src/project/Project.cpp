@@ -540,6 +540,7 @@ Result<void> Editor::setClipSpeed(Sequence& seq, ObjectId clipId, Rational speed
     if (!clip) return makeError("clip not found");
     if (track->locked) return makeError("track is locked");
     if (clip->kind == Clip::Kind::Generator) return makeError("speed applies to media, linked and nested clips");
+    if (!clip->timeRemap.empty()) return makeError("the clip has time remapping (clear it first)");
     if (speed < Rational(1, 100) || speed > Rational(100)) return makeError("speed must be between 1% and 10000%");
     const Time newDuration = clip->sourceSpan() / speed;
     const Time delta = newDuration - clip->duration;
@@ -556,6 +557,62 @@ Result<void> Editor::setClipSpeed(Sequence& seq, ObjectId clipId, Rational speed
             c->reverse = reverse;
             c->maintainPitch = maintainPitch;
             c->duration = newDuration;
+            track->sortClips();
+            seq.touch();
+            return {};
+        }));
+}
+
+Result<void> Editor::setTimeRemap(Sequence& seq, ObjectId clipId, TimeRemapCurve curve) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    if (track->locked) return makeError("track is locked");
+    if (clip->kind == Clip::Kind::Generator) return makeError("time remapping applies to media, linked and nested clips");
+    curve.normalize();
+    for (const auto& k : curve.keys)
+        if (k.speed < Rational(-100) || k.speed > Rational(100)) return makeError("speed keys must be within -10000% .. 10000%");
+    return m_history.push(std::make_unique<TrackSnapshotCommand>(curve.empty() ? "Remove Time Remapping" : "Time Remapping", seq,
+        std::vector<TrackPtr>{track}, [track = track, clipId, curve, &seq]() -> Result<void> {
+            ClipPtr c = track->findClip(clipId);
+            c->timeRemap = curve;
+            if (!curve.empty()) { c->speed = Rational(1); c->reverse = false; } // the curve replaces constant speed
+            seq.touch();
+            return {};
+        }));
+}
+
+Result<void> Editor::insertFrameHold(Sequence& seq, ObjectId clipId, Time at, Time length, bool ripple) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    if (track->locked) return makeError("track is locked");
+    if (clip->kind == Clip::Kind::Generator) return makeError("frame holds apply to media, linked and nested clips");
+    const Time l = at - clip->start;
+    if (l <= Time{} || l >= clip->duration || length <= Time{}) return makeError("hold must start inside the clip");
+    if (!ripple && track->overlaps(clip->end(), clip->end() + length, clipId))
+        return makeError("the longer clip overlaps the next clip (use ripple)");
+    // Current mapping as a curve (constant speed / reverse included), then 0 for `length` at l.
+    TimeRemapCurve c = clip->timeRemap;
+    if (c.empty()) {
+        if (clip->reverse) return makeError("frame hold on a reversed clip: use time remapping keys");
+        c.keys.push_back(SpeedKey{Time{}, clip->speed, false});
+    }
+    const Rational after = c.speedAt(l);
+    TimeRemapCurve head = c.slice(Time{}, l), tail = c.slice(l, clip->duration);
+    TimeRemapCurve out = head;
+    out.keys.push_back(SpeedKey{l, Rational(0), false});
+    for (auto k : tail.keys) { k.at = k.at + l + length; out.keys.push_back(k); }
+    if (tail.keys.empty()) out.keys.push_back(SpeedKey{l + length, after, false});
+    out.normalize();
+    const Time oldEnd = clip->end();
+    return m_history.push(std::make_unique<TrackSnapshotCommand>("Frame Hold", seq, std::vector<TrackPtr>{track},
+        [track = track, clipId, out, length, ripple, oldEnd, &seq]() -> Result<void> {
+            if (ripple)
+                for (auto& o : track->clips)
+                    if (o->id != clipId && o->start >= oldEnd) o->start += length;
+            ClipPtr x = track->findClip(clipId);
+            x->timeRemap = out;
+            x->speed = Rational(1);
+            x->duration += length;
             track->sortClips();
             seq.touch();
             return {};
@@ -613,16 +670,18 @@ Result<void> Editor::trimClip(Sequence& seq, ObjectId clipId, Time newStart, Tim
     // Source range of the trimmed clip (speed and reverse aware).
     const Time l0 = newStart - clip->start;
     const Time newSourceIn = clip->sourceInFor(l0, l0 + newDuration);
-    if (clip->kind == Clip::Kind::Media && newSourceIn < Time{}) return makeError("not enough media before in-point");
-    if (clip->kind == Clip::Kind::Media) {
+    if (clip->kind == Clip::Kind::Media && clip->timeRemap.empty() && newSourceIn < Time{})
+        return makeError("not enough media before in-point");
+    if (clip->kind == Clip::Kind::Media && clip->timeRemap.empty()) {
         auto info = m_project->media.probe(clip->mediaPath);
         if (info && !info.value().isStill && newSourceIn + newDuration * clip->speed > info.value().duration + Rational(1, 1000))
             return makeError("not enough media after out-point");
     }
     if (track->overlaps(newStart, newStart + newDuration, clipId)) return makeError("trim overlaps a clip");
     return m_history.push(std::make_unique<TrackSnapshotCommand>("Trim Clip", seq, std::vector<TrackPtr>{track},
-        [track = track, clipId, newStart, newDuration, newSourceIn, &seq]() -> Result<void> {
+        [track = track, clipId, newStart, newDuration, newSourceIn, l0, &seq]() -> Result<void> {
             ClipPtr c = track->findClip(clipId);
+            if (!c->timeRemap.empty()) c->timeRemap = c->timeRemap.slice(l0, l0 + newDuration);
             c->sourceIn = newSourceIn;
             c->start = newStart;
             c->duration = newDuration;
@@ -647,6 +706,10 @@ Result<ClipPtr> Editor::splitClip(Sequence& seq, ObjectId clipId, Time t) {
             const Time cut = t - left->start;
             right->sourceIn = left->sourceInFor(cut, left->duration);
             right->transitionIn.reset();
+            if (!left->timeRemap.empty()) {
+                right->timeRemap = left->timeRemap.slice(cut, left->duration);
+                left->timeRemap = left->timeRemap.slice(Time{}, cut);
+            }
             left->sourceIn = left->sourceInFor(Time{}, cut);
             left->duration = cut;
             track->clips.push_back(right);

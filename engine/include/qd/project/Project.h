@@ -145,6 +145,10 @@ public:
     // ripple: shift the later clips on the same track by the change instead of refusing an overlap.
     Result<void> setClipSpeed(Sequence& seq, ObjectId clipId, Rational speed, bool reverse = false,
                               bool maintainPitch = true, bool ripple = false);
+    // Time remapping (keyframed speed); an empty curve removes it. The clip's duration is unchanged.
+    Result<void> setTimeRemap(Sequence& seq, ObjectId clipId, TimeRemapCurve curve);
+    // Premiere's "Insert Frame Hold Segment": freeze the frame at `at` for `length`; the clip gets longer.
+    Result<void> insertFrameHold(Sequence& seq, ObjectId clipId, Time at, Time length, bool ripple = false);
     // Rate Stretch tool: new duration for the same source range (speed follows).
     Result<void> rateStretchClip(Sequence& seq, ObjectId clipId, Time newDuration);
     Result<void> removeClip(Sequence& seq, ObjectId clipId);

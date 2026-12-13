@@ -150,6 +150,58 @@ Result<AudioBuffer> wsola(const TimeRemap& map, int64_t outFirst, size_t count, 
 
 } // namespace
 
+Result<AudioBuffer> remapAudioCurve(const std::function<double(int64_t)>& position, const std::function<double(int64_t)>& speed,
+                                    int64_t outFirst, size_t count, int channels, const SourceSamples& source) {
+    AudioBuffer out(count, channels);
+    if (count == 0) return out;
+    // Source window: positions over the range plus the widest kernel used.
+    double lo = 1e300, hi = -1e300, maxSpeed = 0;
+    std::vector<double> pos(count), spd(count);
+    for (size_t k = 0; k < count; ++k) {
+        pos[k] = position(outFirst + int64_t(k));
+        spd[k] = std::fabs(speed(outFirst + int64_t(k)));
+        lo = std::min(lo, pos[k]);
+        hi = std::max(hi, pos[k]);
+        maxSpeed = std::max(maxSpeed, spd[k]);
+    }
+    const int maxHalf = static_cast<int>(std::ceil(16.0 * std::max(1.0, std::min(maxSpeed, 64.0))));
+    const int64_t first = static_cast<int64_t>(std::floor(lo)) - maxHalf;
+    const int64_t last = static_cast<int64_t>(std::floor(hi)) + maxHalf + 2;
+    auto in = source(first, static_cast<size_t>(last - first));
+    if (!in) return in.error();
+    const float* x = in.value().data();
+    const int64_t inLen = last - first;
+    float* y = out.data();
+    std::vector<double> acc(static_cast<size_t>(channels));
+    for (size_t k = 0; k < count; ++k) {
+        if (spd[k] < 1e-3) continue; // freeze frame: silence
+        const double fc = std::min(1.0, 1.0 / spd[k]);
+        const int half = static_cast<int>(std::ceil(16.0 / fc));
+        const double p = pos[k];
+        const int64_t base = static_cast<int64_t>(std::floor(p));
+        const double frac = p - static_cast<double>(base);
+        std::fill(acc.begin(), acc.end(), 0.0);
+        if (frac == 0.0 && fc == 1.0) {
+            const int64_t i = base - first;
+            for (int c = 0; c < channels; ++c) acc[size_t(c)] = x[i * channels + c];
+        } else {
+            for (int t = -half + 1; t <= half; ++t) {
+                const int64_t i = base + t - first;
+                if (i < 0 || i >= inLen) continue;
+                const double u = static_cast<double>(t) - frac;
+                const double a = std::abs(u) / half;
+                if (a >= 1.0) continue;
+                const double w = 0.42 + 0.5 * std::cos(kPi * a) + 0.08 * std::cos(2 * kPi * a);
+                const double xu = kPi * fc * u;
+                const double h = fc * (xu == 0.0 ? 1.0 : std::sin(xu) / xu) * w;
+                for (int c = 0; c < channels; ++c) acc[size_t(c)] += h * x[i * channels + c];
+            }
+        }
+        for (int c = 0; c < channels; ++c) y[k * channels + c] = static_cast<float>(acc[size_t(c)]);
+    }
+    return out;
+}
+
 Result<AudioBuffer> remapAudio(const TimeRemap& map, int64_t outFirst, size_t count, int channels, const SourceSamples& source) {
     if (count == 0) return AudioBuffer(0, channels);
     if (map.speed <= Rational(0)) return makeError("speed must be positive");
