@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "qd/core/JobSystem.h"
 #include "qd/effects/PixelOps.h"
 #include "qd/gpu/Gpu.h"
 #include "qd/graph/Node.h"
@@ -247,19 +248,36 @@ public:
         const Image& src = *in[0];
         q = ctx.quality;  // pixel-unit parameters are scaled by this in prepare()
         prepare(ctx.time, src.width(), src.height());
-        auto out = std::make_shared<Image>(src.width(), src.height());
+        auto out = std::make_shared<Image>(Image::uninitialized(src.width(), src.height()));
         const int w = src.width(), h = src.height();
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) {
-                Vec2 s = map(Vec2(x + 0.5f, y + 0.5f), w, h);
-                out->setPixel(x, y, fetch(src, s));
-            }
+        JobSystem::instance().parallelFor(0, size_t(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y)
+                for (int x = 0; x < w; ++x) {
+                    Vec2 s = map(Vec2(x + 0.5f, float(y) + 0.5f), w, h);
+                    out->setPixel(x, int(y), fetch(src, s));
+                }
+        });
+        return out;
+    }
+    bool supportsGpu() const override { return gpuMode() >= 0; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        gpu::Texture& src = *in[0];
+        q = ctx.quality;
+        prepare(ctx.time, src.width(), src.height());
+        struct { int w, h, mode, edge; float p[16]; } pc{src.width(), src.height(), gpuMode(), int(edge), {}};
+        gpuParams(pc.p);
+        auto out = dev.create(src.width(), src.height());
+        dev.dispatch({"warp", {out.get(), &src}, &pc, sizeof(pc), {}, (src.width() + 15) / 16, (src.height() + 15) / 16});
         return out;
     }
 
 protected:
     virtual void prepare(Time t, int w, int h) {}
     virtual Vec2 map(Vec2 dst, int w, int h) = 0;
+    // GPU kernel "warp" (engine/shaders/warp.comp): which mapping, and its parameters after prepare().
+    virtual int gpuMode() const { return -1; }
+    virtual void gpuParams(float p[16]) const { (void)p; }
     Edge edge = Edge::Transparent;
     float q = 1.0f;
 
@@ -285,6 +303,8 @@ public:
         addFloat("angle", "Reflection Angle", 0, -360, 360);
     }
     void prepare(Time t, int, int) override { c = getVec2("center", t) * q; a = degToRad(getFloat("angle", t)); }
+    int gpuMode() const override { return 0; }
+    void gpuParams(float p[16]) const override { p[0] = c.x; p[1] = c.y; p[2] = a; }
     Vec2 map(Vec2 p, int, int) override {
         Vec2 n{std::cos(a), std::sin(a)};
         float d = (p.x - c.x) * n.x + (p.y - c.y) * n.y;
@@ -296,6 +316,8 @@ class OffsetFx final : public WarpNode {
 public:
     OffsetFx() : WarpNode("fx.distort.offset") { addVec2("shift", "Shift Center To", {0, 0}); edge = Edge::Wrap; }
     void prepare(Time t, int, int) override { s = getVec2("shift", t) * q; }
+    int gpuMode() const override { return 1; }
+    void gpuParams(float p[16]) const override { p[0] = s.x; p[1] = s.y; }
     Vec2 map(Vec2 p, int, int) override { return p - s; }
     Vec2 s;
 };
@@ -303,6 +325,8 @@ class FlipFx final : public WarpNode {
 public:
     FlipFx() : WarpNode("fx.transform.flip") { addBool("horizontal", "Horizontal", true); addBool("vertical", "Vertical", false); }
     void prepare(Time t, int, int) override { hz = getFloat("horizontal", t) > 0.5f; vt = getFloat("vertical", t) > 0.5f; }
+    int gpuMode() const override { return 2; }
+    void gpuParams(float p[16]) const override { p[0] = hz ? 1.f : 0.f; p[1] = vt ? 1.f : 0.f; }
     Vec2 map(Vec2 p, int w, int h) override { return {hz ? w - p.x : p.x, vt ? h - p.y : p.y}; }
     bool hz = true, vt = false;
 };
@@ -310,6 +334,8 @@ class LensDistortionFx final : public WarpNode {
 public:
     LensDistortionFx() : WarpNode("fx.distort.lens_distortion") { addFloat("curvature", "Curvature", -20, -100, 100); }
     void prepare(Time t, int, int) override { k = getFloat("curvature", t) / 100.0f; }
+    int gpuMode() const override { return 3; }
+    void gpuParams(float p[16]) const override { p[0] = k; }
     Vec2 map(Vec2 p, int w, int h) override {
         Vec2 c{w * 0.5f, h * 0.5f};
         float r = std::sqrt(c.x * c.x + c.y * c.y);
@@ -327,6 +353,8 @@ public:
         addVec2("center", "Twirl Center", {960, 540});
     }
     void prepare(Time t, int, int) override { a = degToRad(getFloat("angle", t)); r = getFloat("radius", t) * q; c = getVec2("center", t) * q; }
+    int gpuMode() const override { return 4; }
+    void gpuParams(float p[16]) const override { p[0] = a; p[1] = r; p[2] = c.x; p[3] = c.y; }
     Vec2 map(Vec2 p, int, int) override {
         Vec2 d = p - c;
         float dist = d.length();
@@ -350,6 +378,8 @@ public:
         ht = getFloat("height", t) * q; wd = getFloat("width", t) * q; dir = degToRad(getFloat("direction", t));
         phase = static_cast<float>(t.toDouble()) * getFloat("speed", t) * 2 * kPi;
     }
+    int gpuMode() const override { return 5; }
+    void gpuParams(float p[16]) const override { p[0] = ht; p[1] = wd; p[2] = dir; p[3] = phase; }
     Vec2 map(Vec2 p, int, int) override {
         Vec2 axis{std::cos(dir), std::sin(dir)};          // propagation direction
         float along = p.x * axis.x + p.y * axis.y;
@@ -366,6 +396,8 @@ public:
         addFloat("amount", "Amount", 1, -1, 1);
     }
     void prepare(Time t, int, int) override { r = getFloat("radius", t) * q; c = getVec2("center", t) * q; amt = getFloat("amount", t); }
+    int gpuMode() const override { return 6; }
+    void gpuParams(float p[16]) const override { p[0] = r; p[1] = c.x; p[2] = c.y; p[3] = amt; }
     Vec2 map(Vec2 p, int, int) override {
         Vec2 d = p - c;
         float dist = d.length() / r;
@@ -387,6 +419,8 @@ public:
         Vec2 s[4] = {{0, 0}, {float(w), 0}, {float(w), float(h)}, {0, float(h)}};
         solve(q, s);
     }
+    int gpuMode() const override { return 7; }
+    void gpuParams(float p[16]) const override { std::copy(H, H + 8, p); }
     Vec2 map(Vec2 p, int, int) override {
         float d = H[6] * p.x + H[7] * p.y + 1;
         if (std::fabs(d) < 1e-9f) return {-1e9f, -1e9f};
@@ -421,6 +455,8 @@ class ReplicateFx final : public WarpNode {
 public:
     ReplicateFx() : WarpNode("fx.stylize.replicate") { addFloat("count", "Count", 2, 1, 16); edge = Edge::Wrap; }
     void prepare(Time t, int, int) override { n = std::max(1.0f, std::round(getFloat("count", t))); }
+    int gpuMode() const override { return 8; }
+    void gpuParams(float p[16]) const override { p[0] = n; }
     Vec2 map(Vec2 p, int, int) override { return p * n; }
     float n = 2;
 };
