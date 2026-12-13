@@ -177,20 +177,15 @@ HTEST(auto_decode_policy) {
         c.chromaFull = full;
         return autoPrefersGpuDecode(c, cores);
     };
-    // Light H.264 stays on the CPU (the copy back costs more than it saves); heavy streams go to the GPU.
+    // 4+ cores: the CPU, at every size and for every codec (measured: the copy back is the bottleneck).
     HCHECK(!gpu("h264", 1920, 1080));
-    HCHECK(!gpu("h264", 2560, 1440));
-    HCHECK(!gpu("h264", 3840, 2160));      // measured: UHD H.264 31 fps CPU vs 12 fps GPU on an RX 580
-    HCHECK(!gpu("h264", 1920, 1080, 10));
-    HCHECK(gpu("hevc", 1920, 1080));
-    HCHECK(gpu("hevc", 3840, 2160, 10));
-    HCHECK(!gpu("hevc", 640, 360));
-    HCHECK(gpu("hevc", 640, 360, 10));
-    HCHECK(gpu("av1", 1280, 720) && gpu("vp9", 1920, 1080));
+    HCHECK(!gpu("h264", 3840, 2160));
+    HCHECK(!gpu("hevc", 3840, 2160));      // RX 580: 33 fps CPU vs 11 fps d3d11va
+    HCHECK(!gpu("hevc", 3840, 2160, 10));
+    HCHECK(!gpu("av1", 1920, 1080));
     // No hardware decoder for these, or 4:2:2 / 4:4:4 that most GPUs refuse.
-    HCHECK(!gpu("prores", 3840, 2160, 10));
-    HCHECK(!gpu("dnxhd", 1920, 1080));
-    HCHECK(!gpu("hevc", 3840, 2160, 10, true));
+    HCHECK(!gpu("prores", 3840, 2160, 10, false, 2));
+    HCHECK(!gpu("hevc", 3840, 2160, 10, true, 2));
     // A weak CPU takes the GPU for anything it can decode.
     HCHECK(gpu("h264", 1280, 720, 8, false, 2));
     HCHECK(!gpu("prores", 1280, 720, 8, false, 2));

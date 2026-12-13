@@ -41,14 +41,11 @@ bool autoPrefersGpuDecode(const DecodeCase& c, unsigned physicalCores) {
     bool known = false;
     for (const char* n : gpuCodecs) known = known || c.codec == n;
     if (!known || c.chromaFull) return false;  // ProRes, DNx, MJPEG...: CPU decoders only; 4:2:2: rarely on GPUs
-    if (physicalCores < 4) return true;         // a weak CPU loses to any hardware decoder
-    const int64_t px = int64_t(c.width) * int64_t(c.height);
-    if (c.codec == "hevc" || c.codec == "av1" || c.codec == "vp9")
-        return px >= int64_t(1280) * 720 || c.bitDepth > 8;
-    // H.264 / MPEG-2 / VC-1: the CPU wins at every size on 4+ cores. RX 580 + i5-6500 (qd-bench):
-    // 1080p 135 fps CPU vs 43 fps d3d11va, UHD 31 vs 12 fps - the copy back to memory is the bottleneck.
-    (void)px;
-    return false;
+    // With 4+ cores the CPU wins at every size we measured: the copy of each decoded frame from the GPU
+    // back to memory is the bottleneck, not the decoding. RX 580 + 4-core i5-6500 (qd-bench):
+    //   H.264 1080p 125 fps CPU vs 41 fps d3d11va, H.264 UHD 28 vs 11 fps, HEVC UHD 33 vs 11 fps.
+    // Frames that stay on the GPU (no copy back) will change this; until then a weak CPU is the only case.
+    return physicalCores < 4;
 }
 
 #ifndef QD_HAS_FFMPEG
