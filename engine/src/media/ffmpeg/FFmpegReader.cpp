@@ -16,6 +16,7 @@ extern "C" {
 #include <mutex>
 
 #include "FFmpegCommon.h"
+#include "FFmpegHw.h"
 #include "qd/core/Log.h"
 #include "qd/media/Media.h"
 #include "qd/color/ColorManagement.h"
@@ -34,16 +35,20 @@ struct Demux {
     int index = -1;
     AVPacket* pkt = av_packet_alloc();
     AVFrame* frame = av_frame_alloc();
+    AVFrame* hwFrame = nullptr;               // GPU decoding: frame as decoded, before the copy to memory
+    AVPixelFormat hwFormat = AV_PIX_FMT_NONE; // GPU surface format when decoding on the GPU
+    std::string hwDevice;                     // "d3d11va", "cuda"... (empty = CPU)
     bool eof = false;
 
     ~Demux() {
         av_packet_free(&pkt);
         av_frame_free(&frame);
+        av_frame_free(&hwFrame);
         avcodec_free_context(&dec);
         if (fmt) avformat_close_input(&fmt);
     }
 
-    Result<void> open(const std::string& path, AVMediaType type) {
+    Result<void> open(const std::string& path, AVMediaType type, bool allowHardware = false) {
         if (int e = avformat_open_input(&fmt, path.c_str(), nullptr, nullptr); e < 0)
             return makeError("open '" + path + "': " + ffErr(e));
         if (int e = avformat_find_stream_info(fmt, nullptr); e < 0) return makeError("stream info: " + ffErr(e));
@@ -57,6 +62,13 @@ struct Demux {
         dec = avcodec_alloc_context3(codec);
         avcodec_parameters_to_context(dec, stream->codecpar);
         dec->thread_count = 0; // auto: frame/slice threading
+        if (allowHardware && type == AVMEDIA_TYPE_VIDEO) {
+            hwFormat = ffhw::attachDecoder(dec, codec, &hwDevice);
+            if (hwFormat != AV_PIX_FMT_NONE) {
+                dec->thread_count = 1; // the GPU does the work; frame threads only add latency
+                hwFrame = av_frame_alloc();
+            }
+        }
         if (int e = avcodec_open2(dec, codec, nullptr); e < 0) return makeError("codec open: " + ffErr(e));
         return {};
     }
@@ -83,8 +95,20 @@ struct Demux {
     // Decode next frame into `frame`. Returns false at end of stream.
     bool next() {
         for (;;) {
-            int r = avcodec_receive_frame(dec, frame);
-            if (r == 0) return true;
+            int r = avcodec_receive_frame(dec, hwFrame ? hwFrame : frame);
+            if (r == 0) {
+                if (!hwFrame) return true;
+                av_frame_unref(frame);
+                if (hwFrame->format == hwFormat) {
+                    // GPU surface -> system memory (NV12 / P010), keeping timestamps and colour metadata.
+                    if (av_hwframe_transfer_data(frame, hwFrame, 0) < 0) { av_frame_unref(hwFrame); return false; }
+                    av_frame_copy_props(frame, hwFrame);
+                    av_frame_unref(hwFrame);
+                } else {
+                    av_frame_move_ref(frame, hwFrame); // decoder fell back to software for this stream
+                }
+                return true;
+            }
             if (r == AVERROR_EOF) return false;
             if (r != AVERROR(EAGAIN)) return false;
             if (eof) return false;
@@ -115,19 +139,33 @@ public:
         avformat_close_input(&probe);
 
         auto v = std::make_unique<Demux>();
-        if (v->open(path, AVMEDIA_TYPE_VIDEO)) {
+        bool videoOk = static_cast<bool>(v->open(path, AVMEDIA_TYPE_VIDEO, true));
+        if (videoOk && v->hwFormat != AV_PIX_FMT_NONE) {
+            // Prove the GPU path on this file (driver/profile support) with one frame; else decode on the CPU.
+            const bool works = v->next() && v->frame->width > 0;
+            if (works) {
+                v->seek(0);
+            } else {
+                QD_INFO("{}: GPU decoding ({}) not possible, using the CPU", path, v->hwDevice);
+                v = std::make_unique<Demux>();
+                videoOk = static_cast<bool>(v->open(path, AVMEDIA_TYPE_VIDEO, false));
+            }
+        }
+        if (videoOk) {
             m_info.hasVideo = true;
             m_info.width = v->dec->width;
             m_info.height = v->dec->height;
             AVRational fr = v->stream->avg_frame_rate.num ? v->stream->avg_frame_rate : v->stream->r_frame_rate;
             if (fr.num > 0 && fr.den > 0) m_info.frameRate = FrameRate{Rational(fr.num, fr.den)};
             m_info.videoCodec = v->dec->codec->name;
+            m_info.videoDecoder = m_info.videoCodec + (v->hwDevice.empty() ? "" : " (" + v->hwDevice + ")");
             const std::string fmtName = v->fmt->iformat->name;
             const bool pipe = fmtName.size() > 5 && fmtName.compare(fmtName.size() - 5, 5, "_pipe") == 0;
             m_info.isStill = pipe || fmtName == "image2" || fmtName == "png" || v->stream->nb_frames == 1 ||
                              (v->stream->disposition & AV_DISPOSITION_ATTACHED_PIC);
             if (m_info.isStill) m_info.duration = Time{};
-            if (const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(v->dec->pix_fmt)) {
+            const AVPixelFormat srcFmt = v->hwFormat != AV_PIX_FMT_NONE ? v->dec->sw_pix_fmt : v->dec->pix_fmt;
+            if (const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(srcFmt)) {
                 m_info.bitDepth = d->comp[0].depth;
                 m_info.sceneLinear = (d->flags & AV_PIX_FMT_FLAG_FLOAT) != 0;
             }
@@ -145,7 +183,7 @@ public:
         }
         if (!m_info.hasVideo && !m_info.hasAudio) return makeError("no audio or video streams in " + path);
         QD_INFO("opened {} ({}x{} {:.3f}fps {}, audio {}Hz x{}) duration {:.2f}s", path, m_info.width,
-                m_info.height, m_info.frameRate.fps.toDouble(), m_info.videoCodec, m_info.sampleRate,
+                m_info.height, m_info.frameRate.fps.toDouble(), m_info.videoDecoder, m_info.sampleRate,
                 m_info.channels, m_info.duration.toDouble());
         return {};
     }

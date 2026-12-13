@@ -36,6 +36,12 @@ Result<void> writeImage(const Image& image, const std::string& path, const Image
 #endif
 }
 
+#ifndef QD_HAS_FFMPEG
+void setHardwareDecoding(HardwareMode) {}
+HardwareMode hardwareDecoding() { return HardwareMode::Off; }
+HardwareCapabilities hardwareCapabilities() { return {}; }
+#endif
+
 bool mediaBackendAvailable() {
 #ifdef QD_HAS_FFMPEG
     return true;

@@ -542,6 +542,40 @@ int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_f
     return r ? 1 : fail(r);
 }
 
+int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* codec, int crf, int hardware, int allowGpl,
+                 char* encoderOut, int encoderOutSize, qd_progress_fn progress, void* user) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    Renderer::ExportOptions o;
+    o.encode.crf = crf > 0 ? crf : 20;
+    if (codec && *codec) o.encode.videoCodec = codec;
+    o.encode.hardware = hardware ? HardwareMode::Auto : HardwareMode::Off;
+    o.encode.allowGpl = allowGpl != 0;
+    std::string used;
+    o.onEncoder = [&](const std::string& name) { used = name; };
+    if (progress) o.onProgress = [=](double v) { progress(v, user); };
+    auto r = p->renderer->exportSequence(*s, path ? path : "out.mp4", o);
+    if (encoderOut && encoderOutSize > 0) {
+        std::strncpy(encoderOut, used.c_str(), static_cast<size_t>(encoderOutSize) - 1);
+        encoderOut[encoderOutSize - 1] = 0;
+    }
+    return r ? 1 : fail(r);
+}
+
+void qd_set_hardware_decoding(int enabled) { setHardwareDecoding(enabled ? HardwareMode::Auto : HardwareMode::Off); }
+
+const char* qd_hardware_info_json(void) {
+    static std::string out;
+    const auto caps = hardwareCapabilities();
+    Json j = Json::object(), d = Json::array(), e = Json::array();
+    for (const auto& x : caps.decodeDevices) d.push(x);
+    for (const auto& x : caps.encoders) e.push(x);
+    j["decode"] = std::move(d);
+    j["encode"] = std::move(e);
+    out = j.dump();
+    return out.c_str();
+}
+
 int qd_psd_render(const char* path, uint8_t* rgba, int stride, int* w, int* h, int* layers) {
     auto r = psd::load(path ? path : "");
     if (!r) return fail(r);

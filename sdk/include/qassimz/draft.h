@@ -165,6 +165,17 @@ QD_API int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view
 
 /* ---- export */
 QD_API int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_fn progress, void* user);
+/* codec: "h264", "hevc", "av1" (best encoder here, GPU first unless hardware = 0) or an exact FFmpeg
+ * encoder name. allow_gpl = 0 for closed commercial builds (never libx264/libx265).
+ * encoder_out (optional, >= 32 bytes): the encoder that was used. */
+QD_API int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* codec, int crf, int hardware,
+                        int allow_gpl, char* encoder_out, int encoder_out_size, qd_progress_fn progress, void* user);
+
+/* ---- hardware acceleration */
+/* 1 = decode on the GPU when possible (default), 0 = always the CPU. Applies to files opened afterwards. */
+QD_API void qd_set_hardware_decoding(int enabled);
+/* {"decode": ["d3d11va", ...], "encode": ["h264_amf", ...]} - what works on this machine. */
+QD_API const char* qd_hardware_info_json(void);
 
 /* ---- interop: Adobe Photoshop */
 /* Opens a .psd/.psb and composites its layers. rgba = NULL to query size. */

@@ -29,7 +29,21 @@ struct MediaInfo {
     std::string colorPrimaries;       // "bt709", "bt2020", ...
     std::string colorTransfer;        // "bt709", "smpte2084" (PQ), "arib-std-b67" (HLG), ...
     std::vector<uint8_t> iccProfile;  // embedded ICC profile (photos), applied on decode
+    std::string videoDecoder;         // what decodes the video: "h264" (CPU) or "h264 (d3d11va)" (GPU)
 };
+
+// ---- hardware video decode / encode
+// Decode: D3D11VA / DXVA2 (any GPU on Windows), NVDEC (cuda), VAAPI (Linux), VideoToolbox (macOS).
+// Encode: NVENC, AMD AMF, Intel QuickSync, Media Foundation (Windows), VideoToolbox.
+// Auto tries the GPU and falls back to the CPU per file / per export, so it is always safe to leave on.
+enum class HardwareMode { Auto, Off };
+void setHardwareDecoding(HardwareMode mode); // affects readers opened afterwards
+HardwareMode hardwareDecoding();
+struct HardwareCapabilities {
+    std::vector<std::string> decodeDevices; // device types that opened on this machine ("d3d11va", "cuda"...)
+    std::vector<std::string> encoders;      // hardware encoders that opened here ("h264_amf", "hevc_nvenc"...)
+};
+HardwareCapabilities hardwareCapabilities(); // probed once, then cached
 
 class MediaReader {
 public:
@@ -45,9 +59,13 @@ public:
 struct EncodeSettings {
     int width = 1920, height = 1080;
     FrameRate frameRate;
-    std::string videoCodec = "libx264"; // falls back to mpeg4 if unavailable
+    // A codec family ("h264", "hevc", "av1": the best encoder available is picked, GPU first when
+    // `hardware` is Auto) or an exact FFmpeg encoder name ("libx264", "h264_nvenc", "mpeg4"...).
+    std::string videoCodec = "h264";
+    HardwareMode hardware = HardwareMode::Auto;
+    bool allowGpl = true;  // libx264/libx265 may be picked (GPL: not for closed commercial builds)
     int64_t videoBitrate = 8'000'000;
-    int crf = 20;                         // x264 quality (used when codec supports it)
+    int crf = 20;                         // quality (x264 CRF scale; mapped to each encoder's own quality setting)
     std::string preset = "veryfast";
     bool withAudio = true;
     AudioFormat audioFormat;
@@ -61,6 +79,7 @@ public:
     virtual Result<void> writeVideo(const Image& frame) = 0;
     virtual Result<void> writeAudio(const AudioBuffer& samples) = 0;
     virtual Result<void> finish() = 0;
+    virtual std::string encoderName() const { return {}; } // the FFmpeg encoder actually used
 };
 
 // Still-image export: format from the extension.

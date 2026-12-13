@@ -31,7 +31,7 @@
 - [ ] Time remapping بكيفريمات (سرعة متغيّرة جوه الكليب)، ودمج الفريمات / Optical flow في الحركة البطيئة
 - [ ] قارئ الصوت: فك ثابت لأول فريمات AAC بعد الـ seek (دلوقتي أول ~20 مللي ثانية من الملف ممكن تختلف بحاجة صغيرة حسب الـ seek اللي قبلها)
 - [x] Scopes (Waveform / RGB Parade / Vectorscope / Histogram) بأرقام وصور جاهزة + عداد LUFS حسب BS.1770-4 / EBU R128 (Momentary، Short-term، Integrated، LRA، True peak)، مباشر أثناء التشغيل وتحليل كامل قبل التسليم
-- [ ] فك وترميز بالعتاد (NVDEC/NVENC، QuickSync، AMF، VideoToolbox)
+- [x] فك وترميز بكرت الشاشة: فك بـ D3D11VA / DXVA2 / NVDEC / VAAPI / VideoToolbox، وترميز بـ NVENC / AMF / QuickSync / Media Foundation / VideoToolbox، وبيختار اللي شغّال على الجهاز ويرجع للمعالج لوحده
 
 ## الدفعة 2: الصلابة
 - [ ] عملية منفصلة (sandbox worker) لفك الملفات غير الموثوقة، فلو انهار ملف لا ينهار البرنامج
@@ -41,7 +41,7 @@
 ## المرحلة 3: التطبيقات الحقيقية على ويندوز
 - [ ] الهيكل الأصلي لـ Effect Draft Pro (Win32 + WebView2 أو Qt 6) فوق الـ C API
 - [ ] محرك التشغيل الفوري (Playback): خيط فك ترميز مسبق + ساعة الصوت كمرجع + Proxy
-- [ ] فك وترميز بالعتاد (NVDEC/NVENC، QuickSync، AMF، VideoToolbox)
+- [x] فك وترميز بكرت الشاشة (اتعمل فوق، في الدفعة الأولى)
 - [ ] بقاء الإطارات على الـ GPU من فك الترميز حتى العرض (بدون نسخ للمعالج)
 - [ ] استيراد Audition `.sesx`، وقراءة خصائص Motion/Opacity داخل `.prproj`
 - [ ] الشعار النهائي ونظام الأيقونات

@@ -1,5 +1,5 @@
 {
-  "$comment": "Windows dependencies (x64-windows = DLLs). Linux CI uses system packages and ignores this file. FFmpeg and FriBidi are LGPL: dynamic linking only; no GPL features (x264/x265) here.",
+  "$comment": "Windows dependencies (x64-windows = DLLs). Linux CI uses system packages and ignores this file. FFmpeg and FriBidi are LGPL: dynamic linking only; no GPL features (x264/x265) here. amf / nvcodec / qsv: GPU encoders (AMD, NVIDIA, Intel), loaded at run time, harmless without that GPU.",
   "name": "qassimz-draft-core",
   "version": "0.4.0",
   "dependencies": [
@@ -17,7 +17,10 @@
         "swresample",
         "swscale",
         "zlib",
-        "webp"
+        "webp",
+        "amf",
+        "nvcodec",
+        "qsv"
       ]
     },
     {
