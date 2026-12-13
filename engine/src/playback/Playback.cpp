@@ -339,6 +339,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
         }
         int64_t target = -1;
         float quality;
+        Rational frameFps;
         {
             std::unique_lock lk(m_mutex);
             m_revision = rev;
@@ -386,6 +387,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             if (m_quit) break;
             if (target < 0) continue;
             quality = m_opt.quality;
+            frameFps = m_fps;  // m_fps is rewritten by every worker under m_mutex: render with a copy
             m_rendering.insert(target);
         }
 
@@ -398,7 +400,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             RenderSettings rs;
             rs.quality = quality;
             rs.backend = m_opt.backend;
-            r = renderer.renderFrame(*m_seq, Rational(target) * m_fps.inverse(), rs);
+            r = renderer.renderFrame(*m_seq, Rational(target) * frameFps.inverse(), rs);
         }
         const double ms = secondsSince(t0) * 1000.0;
         std::lock_guard lk(m_mutex);

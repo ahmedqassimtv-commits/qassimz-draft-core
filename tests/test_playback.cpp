@@ -312,3 +312,33 @@ PTEST(playback_parallel_workers_render_exact_frames) {
     PCHECK(checked == 4 && exact);
     PCHECK(pe.stats().framesRendered >= 4);
 }
+
+PTEST(export_with_parallel_workers_matches_serial_export) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    PCHECK(fx.ok);
+    if (!fx.ok) return;
+    auto exportWith = [&](int workers) -> std::string {
+        const std::string out = (fs::temp_directory_path() / "qd_playback" / ("export_w" + std::to_string(workers) + ".mp4")).string();
+        Renderer r(*fx.project);
+        Renderer::ExportOptions eo;
+        eo.encode.videoCodec = "mpeg4";  // deterministic software encoder
+        eo.encode.hardware = HardwareMode::Off;
+        eo.rangeEnd = Rational(2);
+        eo.renderWorkers = workers;
+        return r.exportSequence(*fx.seq, out, eo) ? out : std::string();
+    };
+    const std::string serial = exportWith(1), parallel = exportWith(3);
+    PCHECK(!serial.empty() && !parallel.empty());
+    if (serial.empty() || parallel.empty()) return;
+    auto a = openMediaReader(serial), b = openMediaReader(parallel);
+    PCHECK(a.ok() && b.ok());
+    if (!a.ok() || !b.ok()) return;
+    PCHECK(a.value()->info().duration == b.value()->info().duration);
+    bool same = true;
+    for (int f = 0; f < 50; f += 7) {
+        auto x = a.value()->videoFrame(Rational(f, 25)), y = b.value()->videoFrame(Rational(f, 25));
+        same = same && x.ok() && y.ok() && ops::meanAbsDiff(*x.value(), *y.value()) == 0.0f;
+    }
+    PCHECK(same);  // frames reach the encoder in order, whichever worker rendered them
+}
