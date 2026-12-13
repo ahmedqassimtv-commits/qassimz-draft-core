@@ -205,6 +205,7 @@ Json playbackBench(Bench& b, const perf::Profile& prof, double seconds) {
     j["onTimePercent"] = shown + dropped > 0 ? 100.0 * shown / (shown + dropped) : 0.0;
     j["avgRenderMs"] = st.avgRenderMs;
     j["backend"] = st.backend;
+    j["renderWorkers"] = st.renderWorkers;
     return j;
 }
 
@@ -327,7 +328,8 @@ int main(int argc, char** argv) {
 
     Json pb = playbackBench(b, prof, playSeconds);
     row("playback 1080p (profile)", num(pb, "onTimePercent", 0) + " %",
-        "on time, quality " + num(pb, "quality", 2) + ", " + num(pb, "avgRenderMs") + " ms/frame, " + str(pb, "backend"));
+        "on time, quality " + num(pb, "quality", 2) + ", " + num(pb, "avgRenderMs") + " ms/frame, " +
+        std::to_string(pb.at("renderWorkers").asInt()) + " workers, " + str(pb, "backend"));
     report["playback"] = pb;
 
     Json ex = Json::array();

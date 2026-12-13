@@ -7,6 +7,7 @@
 #include <shared_mutex>
 
 #include "qd/core/Log.h"
+#include "qd/perf/Profile.h"
 
 namespace qd {
 
@@ -20,7 +21,7 @@ constexpr double kDeviceTimeout = 0.25;  // no pull for this long -> back to the
 
 PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options options)
     : m_project(std::move(project)), m_seq(std::move(sequence)), m_opt(options),
-      m_videoRenderer(*m_project), m_audioRenderer(*m_project) {
+      m_audioRenderer(*m_project) {
     m_meter = audio::LoudnessMeter(m_opt.audio.sampleRate, m_opt.audio.channels);
     {
         std::shared_lock pl(m_project->lock);
@@ -34,7 +35,11 @@ PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options
     const size_t capFrames = size_t(std::ceil(m_opt.audio.sampleRate * (m_opt.audioAheadSec * 2 + 0.25)));
     m_ring.assign(capFrames * size_t(m_opt.audio.channels), 0.0f);
     m_anchorWall = Clock::now();
-    m_videoThread = std::thread([this] { videoLoop(); });
+    int workers = m_opt.renderWorkers > 0 ? m_opt.renderWorkers : perf::currentProfile().renderWorkers;
+    workers = std::clamp(workers, 1, 8);
+    m_opt.renderWorkers = workers;
+    for (int i = 0; i < workers; ++i) m_videoRenderers.push_back(std::make_unique<Renderer>(*m_project));
+    for (int i = 0; i < workers; ++i) m_videoThreads.emplace_back([this, i] { videoLoop(size_t(i)); });
     m_audioThread = std::thread([this] { audioLoop(); });
 }
 
@@ -42,7 +47,8 @@ PlaybackEngine::~PlaybackEngine() {
     m_quit = true;
     m_wakeVideo.notify_all();
     m_wakeAudio.notify_all();
-    if (m_videoThread.joinable()) m_videoThread.join();
+    for (auto& t : m_videoThreads)
+        if (t.joinable()) t.join();
     if (m_audioThread.joinable()) m_audioThread.join();
 }
 
@@ -311,13 +317,15 @@ PlaybackStats PlaybackEngine::stats() const {
     s.bufferedFrames = m_frames.size();
     s.bufferedAudioSec = double(m_ringFill) / m_opt.audio.sampleRate;
     s.audioClock = m_audioDriven;
+    s.renderWorkers = m_opt.renderWorkers;
     s.avgRenderMs = m_stats.framesRendered ? m_renderMsTotal / double(m_stats.framesRendered) : 0;
     return s;
 }
 
 // ---------------------------------------------------------------- video thread
 
-void PlaybackEngine::videoLoop() {
+void PlaybackEngine::videoLoop(size_t worker) {
+    Renderer& renderer = *m_videoRenderers[worker];
     while (!m_quit) {
         // Timeline snapshot first (project lock only, never together with an edit).
         uint64_t rev;
@@ -349,8 +357,8 @@ void PlaybackEngine::videoLoop() {
                 const int64_t cur = std::clamp(frameOf(pos), first, last);
                 if (m_seekRequest) {
                     const int64_t s = std::clamp(*m_seekRequest, int64_t(0), last);
-                    if (!m_frames.count(s)) return s;
-                    m_seekRequest.reset();
+                    if (!m_frames.count(s) && !m_rendering.count(s)) return s;
+                    if (m_frames.count(s)) m_seekRequest.reset();
                 }
                 const bool playing = m_state == PlayState::Playing;
                 const int dir = playing && m_rate < 0 ? -1 : 1;
@@ -369,7 +377,7 @@ void PlaybackEngine::videoLoop() {
                         idx = first + (idx - last - 1);  // wrap around for looping
                         if (idx > last) break;
                     }
-                    if (!m_frames.count(idx)) return idx;
+                    if (!m_frames.count(idx) && !m_rendering.count(idx)) return idx;
                 }
                 return -1;
             };
@@ -378,6 +386,7 @@ void PlaybackEngine::videoLoop() {
             if (m_quit) break;
             if (target < 0) continue;
             quality = m_opt.quality;
+            m_rendering.insert(target);
         }
 
         const auto t0 = Clock::now();
@@ -389,10 +398,12 @@ void PlaybackEngine::videoLoop() {
             RenderSettings rs;
             rs.quality = quality;
             rs.backend = m_opt.backend;
-            r = m_videoRenderer.renderFrame(*m_seq, Rational(target) * m_fps.inverse(), rs);
+            r = renderer.renderFrame(*m_seq, Rational(target) * m_fps.inverse(), rs);
         }
         const double ms = secondsSince(t0) * 1000.0;
         std::lock_guard lk(m_mutex);
+        m_rendering.erase(target);
+        m_wakeVideo.notify_all();  // a seek target another worker skipped may be free now
         if (!r) {
             QD_WARN("playback: frame {} failed: {}", target, r.error().message);
             if (m_seekRequest == target) m_seekRequest.reset();
@@ -402,7 +413,7 @@ void PlaybackEngine::videoLoop() {
         m_frames[target] = r.value();
         ++m_stats.framesRendered;
         m_renderMsTotal += ms;
-        m_stats.backend = m_videoRenderer.lastBackend();
+        m_stats.backend = renderer.lastBackend();
         if (m_seekRequest == target) m_seekRequest.reset();
         m_frameReady.notify_all();
     }

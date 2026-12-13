@@ -263,3 +263,52 @@ PTEST(proxies_switch_and_persist) {
     auto back = Project::fromJson(j);
     PCHECK(back.ok() && back.value()->media.useProxies() && back.value()->media.proxyFor(testMedia()) == p.value());
 }
+
+PTEST(reader_serves_out_of_order_frames_exactly) {
+    if (!mediaBackendAvailable()) return;
+    const std::string m = testMedia();
+    PCHECK(!m.empty());
+    if (m.empty()) return;
+    // Parallel playback asks a reader for nearby frames out of order. Every answer must be the exact frame
+    // a fresh reader gives for that time.
+    auto shuffled = openMediaReader(m);
+    PCHECK(shuffled.ok());
+    if (!shuffled.ok()) return;
+    bool exact = true;
+    for (int f : {10, 13, 11, 12, 16, 14, 15, 9, 40, 38, 39}) {
+        auto fresh = openMediaReader(m);
+        auto a = shuffled.value()->videoFrame(Rational(f, 25));
+        auto b = fresh.value()->videoFrame(Rational(f, 25));
+        exact = exact && a.ok() && b.ok() && ops::meanAbsDiff(*a.value(), *b.value()) == 0.0f;
+    }
+    PCHECK(exact);
+}
+
+PTEST(playback_parallel_workers_render_exact_frames) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    PCHECK(fx.ok);
+    if (!fx.ok) return;
+    auto o = opts();
+    o.renderWorkers = 3;
+    PlaybackEngine pe(fx.project, fx.seq, o);
+    PCHECK(pe.stats().renderWorkers == 3);
+    pe.seek(Rational(0));
+    pe.play();
+    std::this_thread::sleep_for(800ms);
+    pe.pause();
+    Renderer direct(*fx.project);
+    int checked = 0;
+    bool exact = true;
+    for (int64_t f : {3, 7, 12, 18}) {
+        pe.seek(Rational(f) / Rational(25));
+        if (!pe.waitForFrame(f, 5000)) { exact = false; continue; }
+        int64_t shown = -1;
+        auto img = pe.frame(&shown);
+        auto ref = direct.renderFrame(*fx.seq, Rational(f) / Rational(25), {1.0f, RenderBackend::Cpu});
+        exact = exact && img && shown == f && ref.ok() && ops::meanAbsDiff(*img, *ref.value()) < 1e-6f;
+        ++checked;
+    }
+    PCHECK(checked == 4 && exact);
+    PCHECK(pe.stats().framesRendered >= 4);
+}

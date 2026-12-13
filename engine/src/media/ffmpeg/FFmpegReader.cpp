@@ -228,14 +228,22 @@ public:
         const double target = t.toDouble();
         const double frameDur = m_info.frameRate.frameDuration().toDouble();
 
-        // Cached: the frame we already have covers t.
-        if (m_lastImage && target >= m_lastPts - 1e-6 && target < m_lastPts + frameDur - 1e-6) return m_lastImage;
+        // Cached: one of the last few converted frames covers t. Playback renders several frames at once,
+        // so requests arrive slightly out of order; serving them from here avoids a seek per frame.
+        for (const auto& [rp, img] : m_recent)
+            if (target >= rp - 1e-6 && target < rp + frameDur - 1e-6) return img;
 
         // Seek when going backwards or jumping far ahead; otherwise decode forward (fast playback).
         if (!m_lastImage || target < m_lastPts || target > m_lastPts + 2.0) {
             m_video->seek(target);
             m_lastImage.reset();
         }
+        // Frames within this many of the target are kept too: the next requests are likely for them.
+        if (m_recentLimit == 0) {
+            const double frameBytes = double(std::max(1, m_info.width)) * std::max(1, m_info.height) * 16.0;
+            m_recentLimit = size_t(std::clamp(512.0 * 1024 * 1024 / frameBytes, 2.0, 8.0));
+        }
+        const double keepFrom = target - double(m_recentLimit) * frameDur;
         bool have = false;
         double pts = 0;
         // Keep a reference to the last decoded frame: when the decoder runs dry (target at or past the
@@ -247,6 +255,7 @@ public:
             av_frame_unref(held);
             av_frame_ref(held, m_video->frame);
             if (pts + frameDur > target + 1e-6) break; // this frame covers target
+            if (pts >= keepFrom - 1e-6) remember(pts, convert(m_video->frame));
         }
         if (!have) {
             av_frame_free(&held);
@@ -256,7 +265,15 @@ public:
         m_lastPts = pts;
         m_lastImage = convert(held);
         av_frame_free(&held);
+        remember(pts, m_lastImage);
         return m_lastImage;
+    }
+
+    void remember(double pts, ConstImagePtr img) {
+        for (auto& r : m_recent)
+            if (std::abs(r.first - pts) < 1e-6) { r.second = std::move(img); return; }
+        m_recent.emplace_back(pts, std::move(img));
+        while (m_recent.size() > m_recentLimit) m_recent.pop_front();
     }
 
     Result<AudioBuffer> audio(Time start, size_t frames, AudioFormat fmt) override {
@@ -393,6 +410,8 @@ private:
     SwsContext* m_sws = nullptr;
     ConstImagePtr m_lastImage;
     double m_lastPts = -1;
+    std::deque<std::pair<double, ConstImagePtr>> m_recent; // last converted frames (pts, image)
+    size_t m_recentLimit = 0;                              // set from the frame size on first use
 
     SwrContext* m_swr = nullptr;
     AudioFormat m_outFmt{0, 0};

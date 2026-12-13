@@ -1,9 +1,11 @@
 #pragma once
 // Draft Core engine (Qassimz Draft) - real-time playback.
 //
-//   ┌────────────┐  frames ahead of the playhead   ┌──────────────┐
-//   │ video thread├────────────────────────────────►│ frame buffer │──► frame()  (UI / program monitor)
-//   └────────────┘                                  └──────────────┘
+//   ┌─────────────┐  frames ahead of the playhead  ┌──────────────┐
+//   │ video worker ├──┐                            │              │
+//   │ video worker ├──┼───────────────────────────►│ frame buffer │──► frame()  (UI / program monitor)
+//   │     ...      ├──┘  several frames at once    │              │
+//   └─────────────┘                                └──────────────┘
 //   ┌────────────┐  0.5 s of mixed audio ahead      ┌──────────────┐
 //   │ audio thread├────────────────────────────────►│  ring buffer │──► pullAudio()  (audio device callback)
 //   └────────────┘                                  └──────────────┘
@@ -19,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -47,6 +50,7 @@ struct PlaybackStats {
     double bufferedAudioSec = 0;
     bool audioClock = false;      // true while an audio device drives the clock
     std::string backend;          // "CPU" or "GPU: ..."
+    int renderWorkers = 1;        // frames rendered at the same time
 };
 
 class PlaybackEngine {
@@ -55,6 +59,7 @@ public:
         float quality = 0.5f;            // playback resolution (1, 0.5, 0.25) like Premiere's Full/Half/Quarter
         RenderBackend backend = RenderBackend::Auto;
         int framesAhead = 24;            // video prefetch while playing
+        int renderWorkers = 0;           // frames rendered at the same time; 0 = from the performance profile
         int framesBehind = 6;            // kept for stepping back
         AudioFormat audio{48000, 2};     // device format for pullAudio
         double audioAheadSec = 0.5;
@@ -95,7 +100,7 @@ public:
     const Options& options() const { return m_opt; }
 
 private:
-    void videoLoop();
+    void videoLoop(size_t worker);
     void audioLoop();
     size_t pullAudioLocked(float* interleaved, size_t frames); // m_mutex held
     double clockSecondsLocked();       // m_mutex held
@@ -109,7 +114,8 @@ private:
     ProjectPtr m_project;
     SequencePtr m_seq;
     Options m_opt;
-    Renderer m_videoRenderer, m_audioRenderer;
+    std::vector<std::unique_ptr<Renderer>> m_videoRenderers;  // one per worker (own caches, no lock contention)
+    Renderer m_audioRenderer;
 
     mutable std::mutex m_mutex;
     std::condition_variable m_wakeVideo, m_wakeAudio, m_frameReady;
@@ -133,6 +139,7 @@ private:
 
     // video buffer (m_mutex)
     std::map<int64_t, ConstImagePtr> m_frames;
+    std::set<int64_t> m_rendering;  // frames a worker is rendering right now
     uint64_t m_framesRevision = 0;
     float m_framesQuality = 0;
     ConstImagePtr m_lastShown;
@@ -153,7 +160,8 @@ private:
     PlaybackStats m_stats;
     double m_renderMsTotal = 0;
 
-    std::thread m_videoThread, m_audioThread;
+    std::vector<std::thread> m_videoThreads;
+    std::thread m_audioThread;
 };
 
 } // namespace qd
