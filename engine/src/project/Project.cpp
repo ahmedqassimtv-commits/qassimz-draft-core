@@ -243,10 +243,18 @@ public:
     void undo() override { restore(m_before); }
 
 private:
-    using Snapshot = std::vector<std::vector<ClipPtr>>;
+    // Clips of the tracks, plus the sequence markers (edits of either undo together).
+    struct Snapshot {
+        std::vector<std::vector<ClipPtr>> tracks;
+        std::vector<Marker> markers;
+        bool empty() const { return tracks.empty() && markers.empty(); }
+        void push_back(std::vector<ClipPtr> v) { tracks.push_back(std::move(v)); }
+        const std::vector<ClipPtr>& operator[](size_t i) const { return tracks[i]; }
+    };
 
     Snapshot capture() const {
         Snapshot s;
+        s.markers = m_seq.markers;
         for (const auto& t : m_tracks) {
             std::vector<ClipPtr> copy;
             for (const auto& c : t->clips) {
@@ -267,6 +275,7 @@ private:
             }
             m_tracks[i]->sortClips();
         }
+        m_seq.markers = s.markers;
         m_seq.touch();
     }
 

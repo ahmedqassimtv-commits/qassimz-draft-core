@@ -1423,3 +1423,152 @@ int qd_edit_extract(qd_project* p, qd_id seq, double in, double out, const qd_id
     return r ? 1 : fail(r);
 }
 
+// ---------------------------------------------------------------- markers, attributes, replace, snap, match frame
+namespace {
+Json markerJson(const Marker& m) {
+    Json o = Json::object();
+    o["id"] = Json(m.id);
+    o["time"] = m.time.toDouble();
+    o["duration"] = m.duration.toDouble();
+    o["name"] = m.name;
+    o["comment"] = m.comment;
+    o["color"] = m.color;
+    o["type"] = markerTypeName(m.type);
+    o["url"] = m.url;
+    return o;
+}
+// Seconds in, the engine's marker out (through Marker::fromJson for the checks).
+Result<Marker> markerFrom(const char* text) {
+    if (!text) return makeError("no marker");
+    auto j = Json::parse(text);
+    if (!j || !j.value().isObject()) return makeError("marker JSON: " + (j ? std::string("not an object") : j.error().message));
+    Json m = j.value();
+    const Time t = secs(m.at("time").asNumber());
+    const Time d = secs(m.at("duration").asNumber());
+    Json e = Json::object();
+    for (const auto& [k, v] : m.asObject())
+        if (k != "time" && k != "duration") e[k] = v;
+    auto r = Marker::fromJson(e);
+    if (!r) return r.error();
+    r.value().time = t;
+    r.value().duration = d;
+    return r;
+}
+} // namespace
+
+qd_id qd_marker_add(qd_project* p, qd_id seq, qd_id clip, const char* json) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto m = markerFrom(json);
+    if (!m) return fail(m);
+    auto r = p->editor->addMarker(*s, clip, m.value());
+    return r ? r.value() : fail(r);
+}
+
+int qd_marker_update(qd_project* p, qd_id seq, qd_id clip, const char* json) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto m = markerFrom(json);
+    if (!m) return fail(m);
+    auto r = p->editor->updateMarker(*s, clip, m.value());
+    return r ? 1 : fail(r);
+}
+
+int qd_marker_remove(qd_project* p, qd_id seq, qd_id clip, qd_id marker) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->removeMarker(*s, clip, marker);
+    return r ? 1 : fail(r);
+}
+
+const char* qd_markers_json(qd_project* p, qd_id seq, qd_id clip) {
+    static thread_local std::string out;
+    Json arr = Json::array();
+    if (auto s = seqOf(p, seq)) {
+        std::shared_lock pl(p->project->lock);
+        const std::vector<Marker>* list = &s->markers;
+        if (clip) {
+            auto c = s->findClip(clip).second;
+            list = c ? &c->markers : nullptr;
+        }
+        if (list)
+            for (const auto& m : *list) arr.push(markerJson(m));
+    }
+    out = arr.dump(0);
+    return out.c_str();
+}
+
+int qd_clips_paste_attributes(qd_project* p, qd_id seq, qd_id from, const qd_id* to, int n, unsigned what) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->pasteAttributes(*s, from, idList(to, n), what);
+    return r ? 1 : fail(r);
+}
+
+int qd_clips_remove_attributes(qd_project* p, qd_id seq, const qd_id* clips, int n, unsigned what) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->removeAttributes(*s, idList(clips, n), what);
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_replace_source(qd_project* p, qd_id seq, qd_id clip, const char* path, double in) {
+    auto s = seqOf(p, seq);
+    if (!s || !path) return 0;
+    auto r = p->editor->replaceClipSource(*s, clip, path, secs(in));
+    return r ? 1 : fail(r);
+}
+
+int qd_media_relink(qd_project* p, const char* oldPath, const char* newPath) {
+    if (!p || !oldPath || !newPath) return -1;
+    auto r = p->editor->relinkMedia(oldPath, newPath);
+    if (!r) { fail(r); return -1; }
+    return int(r.value());
+}
+
+int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double playhead, qd_id exclude, double* snapped) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    SnapOptions o;
+    if (playhead >= 0) o.playhead = secs(playhead);
+    o.exclude = exclude;
+    std::shared_lock pl(p->project->lock);
+    auto r = snapTime(*s, secs(t), secs(tolerance), o);
+    if (!r) return 0;
+    if (snapped) *snapped = r->toDouble();
+    return 1;
+}
+
+const char* qd_match_frame_json(qd_project* p, qd_id seq, double t) {
+    static thread_local std::string out;
+    out = "null";
+    if (auto s = seqOf(p, seq)) {
+        std::shared_lock pl(p->project->lock);
+        if (auto m = matchFrame(*s, secs(t))) {
+            Json o = Json::object();
+            o["track"] = Json(m->track);
+            o["clip"] = Json(m->clip);
+            o["path"] = m->path;
+            o["sourceTime"] = m->sourceTime.toDouble();
+            out = o.dump(0);
+        }
+    }
+    return out.c_str();
+}
+
+const char* qd_reverse_match_frame_json(qd_project* p, qd_id seq, const char* path, double sourceTime) {
+    static thread_local std::string out;
+    Json arr = Json::array();
+    if (auto s = seqOf(p, seq); s && path) {
+        std::shared_lock pl(p->project->lock);
+        for (const auto& [clip, at] : reverseMatchFrame(*s, path, secs(sourceTime))) {
+            Json o = Json::object();
+            o["clip"] = Json(clip);
+            o["time"] = at.toDouble();
+            arr.push(std::move(o));
+        }
+    }
+    out = arr.dump(0);
+    return out.c_str();
+}
+

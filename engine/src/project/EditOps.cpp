@@ -540,3 +540,245 @@ Result<void> Editor::extractRange(Sequence& seq, Time in, Time out, const std::v
 }
 
 } // namespace qd
+
+// ---------------------------------------------------------------- markers, attributes, replace
+namespace qd {
+
+namespace {
+std::vector<Marker>* markerList(Sequence& seq, ObjectId clipId) {
+    if (!clipId) return &seq.markers;
+    auto c = seq.findClip(clipId).second;
+    return c ? &c->markers : nullptr;
+}
+Result<void> checkMarker(const Marker& m) {
+    if (m.time < Time{}) return makeError("a marker cannot be before 0");
+    if (m.duration < Time{}) return makeError("marker duration cannot be negative");
+    if (!validMarkerColor(m.color)) return makeError("unknown marker colour: " + m.color);
+    return {};
+}
+void sortMarkers(std::vector<Marker>& v) {
+    std::stable_sort(v.begin(), v.end(), [](const Marker& a, const Marker& b) { return a.time < b.time; });
+}
+} // namespace
+
+Result<ObjectId> Editor::addMarker(Sequence& seq, ObjectId clipId, Marker marker) {
+    if (auto r = checkMarker(marker); !r) return r.error();
+    if (!markerList(seq, clipId)) return makeError("clip not found");
+    marker.id = generateId();
+    const ObjectId id = marker.id;
+    auto r = edit(seq, "Add Marker", [&seq, clipId, marker]() -> Result<void> {
+        auto* list = markerList(seq, clipId);
+        list->push_back(marker);
+        sortMarkers(*list);
+        return {};
+    });
+    if (!r) return r.error();
+    return id;
+}
+
+Result<void> Editor::updateMarker(Sequence& seq, ObjectId clipId, const Marker& marker) {
+    if (auto r = checkMarker(marker); !r) return r;
+    auto* list = markerList(seq, clipId);
+    if (!list) return makeError("clip not found");
+    if (std::none_of(list->begin(), list->end(), [&](const Marker& m) { return m.id == marker.id; }))
+        return makeError("marker not found");
+    return edit(seq, "Edit Marker", [&seq, clipId, marker]() -> Result<void> {
+        auto* l = markerList(seq, clipId);
+        for (auto& m : *l)
+            if (m.id == marker.id) m = marker;
+        sortMarkers(*l);
+        return {};
+    });
+}
+
+Result<void> Editor::removeMarker(Sequence& seq, ObjectId clipId, ObjectId markerId) {
+    auto* list = markerList(seq, clipId);
+    if (!list) return makeError("clip not found");
+    if (std::none_of(list->begin(), list->end(), [&](const Marker& m) { return m.id == markerId; }))
+        return makeError("marker not found");
+    return edit(seq, "Delete Marker", [&seq, clipId, markerId]() -> Result<void> {
+        std::erase_if(*markerList(seq, clipId), [&](const Marker& m) { return m.id == markerId; });
+        return {};
+    });
+}
+
+Result<void> Editor::pasteAttributes(Sequence& seq, ObjectId fromClip, const std::vector<ObjectId>& toClips, unsigned what) {
+    auto from = seq.findClip(fromClip).second;
+    if (!from) return makeError("source clip not found");
+    for (ObjectId id : toClips) {
+        auto [t, c] = seq.findClip(id);
+        if (!c) return makeError("clip not found");
+        if (t->locked) return makeError("track is locked");
+    }
+    const Json src = from->toJson();  // the attributes as they are now
+    return edit(seq, "Paste Attributes", [this, &seq, src, toClips, what]() -> Result<void> {
+        for (ObjectId id : toClips) {
+            auto copy = Clip::fromJson(src);  // fresh effect objects and keyframes for every target
+            if (!copy) return copy.error();
+            Clip& from = *copy.value();
+            Clip& to = *seq.findClip(id).second;
+            if (what & AttrMotion) {
+                to.motion.position = from.motion.position;
+                to.motion.scale = from.motion.scale;
+                to.motion.rotation = from.motion.rotation;
+                to.motion.anchor = from.motion.anchor;
+            }
+            if (what & AttrOpacity) {
+                to.motion.opacity = from.motion.opacity;
+                to.motion.blend = from.motion.blend;
+            }
+            if (what & AttrEffects)
+                for (auto& fx : from.effects) {  // added after the clip's own, as Premiere does; ids of their own
+                    fx->setId(generateId());
+                    to.effects.push_back(fx);
+                }
+            if (what & AttrTimeRemap) to.timeRemap = from.timeRemap;
+            if (what & AttrVolume) {
+                to.volumeDb = from.volumeDb;
+                to.pan = from.pan;
+            }
+            if (what & AttrAudioEffects)
+                for (auto& fx : from.audioEffects) to.audioEffects.push_back(fx);
+        }
+        return checkTimeline(seq, m_project->media);
+    });
+}
+
+Result<void> Editor::removeAttributes(Sequence& seq, const std::vector<ObjectId>& clips, unsigned what) {
+    for (ObjectId id : clips) {
+        auto [t, c] = seq.findClip(id);
+        if (!c) return makeError("clip not found");
+        if (t->locked) return makeError("track is locked");
+    }
+    return edit(seq, "Remove Attributes", [&seq, clips, what]() -> Result<void> {
+        const Clip defaults;
+        for (ObjectId id : clips) {
+            Clip& c = *seq.findClip(id).second;
+            if (what & AttrMotion) {
+                c.motion.position = defaults.motion.position;
+                c.motion.scale = defaults.motion.scale;
+                c.motion.rotation = defaults.motion.rotation;
+                c.motion.anchor = defaults.motion.anchor;
+            }
+            if (what & AttrOpacity) {
+                c.motion.opacity = defaults.motion.opacity;
+                c.motion.blend = defaults.motion.blend;
+            }
+            if (what & AttrEffects) c.effects.clear();
+            if (what & AttrTimeRemap) c.timeRemap = TimeRemapCurve{};
+            if (what & AttrVolume) {
+                c.volumeDb = defaults.volumeDb;
+                c.pan = defaults.pan;
+            }
+            if (what & AttrAudioEffects) c.audioEffects.clear();
+        }
+        return {};
+    });
+}
+
+Result<void> Editor::replaceClipSource(Sequence& seq, ObjectId clipId, const std::string& path, Time sourceIn) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    if (track->locked) return makeError("track is locked");
+    if (clip->kind != Clip::Kind::Media) return makeError("only media clips can be replaced");
+    auto info = m_project->media.probe(path);
+    if (!info) return info.error();
+    if ((clip->useVideo && !info.value().hasVideo) || (!clip->useVideo && !info.value().hasAudio))
+        return makeError("the new source has no " + std::string(clip->useVideo ? "video" : "audio"));
+    const std::string name = path.substr(path.find_last_of("/\\") + 1);
+    return edit(seq, "Replace With Clip", [this, &seq, clipId, path, sourceIn, name]() -> Result<void> {
+        Clip& c = *seq.findClip(clipId).second;
+        c.mediaPath = path;
+        c.name = name;
+        c.sourceIn = sourceIn;
+        return checkTimeline(seq, m_project->media);  // refused if the new source is too short
+    });
+}
+
+Result<size_t> Editor::relinkMedia(const std::string& oldPath, const std::string& newPath) {
+    auto info = m_project->media.probe(newPath);
+    if (!info) return info.error();
+    size_t changed = 0;
+    for (const auto& seqPtr : m_project->sequences) {
+        Sequence& seq = *seqPtr;
+        size_t here = 0;
+        for (const auto& t : allTracks(seq))
+            for (const auto& c : t->clips)
+                if (c->kind == Clip::Kind::Media && c->mediaPath == oldPath) ++here;
+        if (!here) continue;
+        auto r = edit(seq, "Replace Footage", [this, &seq, oldPath, newPath]() -> Result<void> {
+            for (const auto& t : allTracks(seq))
+                for (const auto& c : t->clips)
+                    if (c->kind == Clip::Kind::Media && c->mediaPath == oldPath) c->mediaPath = newPath;
+            return checkTimeline(seq, m_project->media);
+        });
+        if (!r) return makeError(seq.name + ": " + r.error().message);
+        changed += here;
+    }
+    return changed;
+}
+
+// ---------------------------------------------------------------- snapping and match frame
+std::vector<Time> snapPoints(const Sequence& seq, const SnapOptions& opts) {
+    std::vector<Time> pts;
+    if (opts.clipEdges)
+        for (const auto& t : allTracks(seq))
+            for (const auto& c : t->clips)
+                if (c->id != opts.exclude) {
+                    pts.push_back(c->start);
+                    pts.push_back(c->end());
+                }
+    if (opts.markers)
+        for (const auto& m : seq.markers) {
+            pts.push_back(m.time);
+            if (m.duration > Time{}) pts.push_back(m.time + m.duration);
+        }
+    if (opts.playhead) pts.push_back(*opts.playhead);
+    pts.push_back(Time{});
+    std::sort(pts.begin(), pts.end());
+    pts.erase(std::unique(pts.begin(), pts.end()), pts.end());
+    return pts;
+}
+
+std::optional<Time> snapTime(const Sequence& seq, Time t, Time tolerance, const SnapOptions& opts) {
+    std::optional<Time> best;
+    Time bestDist = tolerance;
+    for (Time p : snapPoints(seq, opts)) {
+        const Time d = p > t ? p - t : t - p;
+        if (d <= bestDist && (!best || d < bestDist)) {
+            best = p;
+            bestDist = d;
+        }
+    }
+    return best;
+}
+
+std::optional<MatchedFrame> matchFrame(const Sequence& seq, Time t) {
+    for (auto it = seq.videoTracks.rbegin(); it != seq.videoTracks.rend(); ++it) {  // top track first
+        const Track& tr = **it;
+        if (tr.muted) continue;
+        ClipPtr c = tr.clipAt(t);
+        if (!c || !c->enabled || !c->useVideo) continue;
+        if (c->kind != Clip::Kind::Media) return std::nullopt;  // a title or nest on top: nothing to match
+        return MatchedFrame{tr.id, c->id, c->mediaPath, c->sourceFrameTime(t, seq.frameRate.frameDuration())};
+    }
+    return std::nullopt;
+}
+
+std::vector<std::pair<ObjectId, Time>> reverseMatchFrame(const Sequence& seq, const std::string& path, Time sourceTime) {
+    std::vector<std::pair<ObjectId, Time>> out;
+    const Time fd = seq.frameRate.frameDuration();
+    for (const auto& t : allTracks(seq))
+        for (const auto& c : t->clips) {
+            if (c->kind != Clip::Kind::Media || c->mediaPath != path || !c->timeRemap.empty()) continue;
+            const Time span = c->sourceSpan();
+            if (sourceTime < c->sourceIn || sourceTime >= c->sourceIn + span) continue;
+            const Time local = c->reverse ? (c->sourceIn + span - sourceTime) / c->speed - fd : (sourceTime - c->sourceIn) / c->speed;
+            const Time at = seq.frameRate.timeOfFrame(seq.frameRate.frameAt(c->start + (local < Time{} ? Time{} : local)));
+            out.push_back({c->id, at});
+        }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+    return out;
+}
+
+} // namespace qd

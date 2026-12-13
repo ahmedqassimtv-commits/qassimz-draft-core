@@ -201,6 +201,28 @@ QD_API int qd_edit_overwrite(qd_project* p, qd_id seq, const char* path, double 
 QD_API int qd_edit_lift(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int count);
 QD_API int qd_edit_extract(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int count);
 
+/* ---- markers: clip = 0 for sequence markers, else that clip's markers (their time is in source seconds).
+ * JSON: {"id": "...", "time": 2.5, "duration": 0, "name": "", "comment": "", "color": "green|red|purple|orange|
+ * yellow|white|blue|cyan", "type": "comment|chapter|segmentation|weblink", "url": ""} */
+QD_API qd_id qd_marker_add(qd_project* p, qd_id seq, qd_id clip, const char* marker_json); /* 0 on error */
+QD_API int qd_marker_update(qd_project* p, qd_id seq, qd_id clip, const char* marker_json); /* "id" picks the marker */
+QD_API int qd_marker_remove(qd_project* p, qd_id seq, qd_id clip, qd_id marker);
+QD_API const char* qd_markers_json(qd_project* p, qd_id seq, qd_id clip); /* array, time order */
+/* Paste / Remove Attributes. what: 1 motion, 2 opacity, 4 effects, 8 time remap, 16 volume, 32 audio effects. */
+QD_API int qd_clips_paste_attributes(qd_project* p, qd_id seq, qd_id from_clip, const qd_id* to_clips, int count, unsigned what);
+QD_API int qd_clips_remove_attributes(qd_project* p, qd_id seq, const qd_id* clips, int count, unsigned what);
+/* Replace With Clip (same place, length and effects; another source from source_in). */
+QD_API int qd_clip_replace_source(qd_project* p, qd_id seq, qd_id clip, const char* path, double source_in);
+/* Replace Footage / relink in every sequence: returns how many clips changed, or -1. */
+QD_API int qd_media_relink(qd_project* p, const char* old_path, const char* new_path);
+/* Snapping: the nearest clip edge / marker / playhead within tolerance seconds of t (playhead < 0: none;
+ * exclude_clip: the clip being dragged). Returns 1 and writes *snapped, or 0 when nothing is close. */
+QD_API int qd_snap(qd_project* p, qd_id seq, double t, double tolerance, double playhead, qd_id exclude_clip, double* snapped);
+/* Match Frame: {"track": "...", "clip": "...", "path": "...", "sourceTime": 2.52} or "null". */
+QD_API const char* qd_match_frame_json(qd_project* p, qd_id seq, double t);
+/* Reverse Match Frame: [{"clip": "...", "time": 1.52}] where the sequence shows that source frame. */
+QD_API const char* qd_reverse_match_frame_json(qd_project* p, qd_id seq, const char* path, double source_time);
+
 /* ---- disk render cache (Premiere's preview files and render bar)
  * Rendered frames are stored by what they show (ProRes 4444 files), shared by every open project and kept
  * between sessions. Moving a clip keeps its renders; an edit sends back only what it changes. On by default:

@@ -6,6 +6,70 @@
 namespace qd {
 
 // ---------------------------------------------------------------- Clip
+const char* markerTypeName(Marker::Type t) {
+    switch (t) {
+    case Marker::Type::Chapter: return "chapter";
+    case Marker::Type::Segmentation: return "segmentation";
+    case Marker::Type::WebLink: return "weblink";
+    default: return "comment";
+    }
+}
+
+bool validMarkerColor(const std::string& c) {
+    for (const char* k : {"green", "red", "purple", "orange", "yellow", "white", "blue", "cyan"})
+        if (c == k) return true;
+    return false;
+}
+
+Json Marker::toJson() const {
+    Json j = Json::object();
+    j["id"] = Json(id);
+    j["time"] = timeToJson(time);
+    if (duration != Time{}) j["duration"] = timeToJson(duration);
+    if (!name.empty()) j["name"] = name;
+    if (!comment.empty()) j["comment"] = comment;
+    j["color"] = color;
+    j["type"] = markerTypeName(type);
+    if (!url.empty()) j["url"] = url;
+    return j;
+}
+
+Result<Marker> Marker::fromJson(const Json& j) {
+    Marker m;
+    m.id = j.at("id").asU64(m.id);
+    m.time = timeFromJson(j.at("time"));
+    if (j.contains("duration")) m.duration = timeFromJson(j.at("duration"));
+    if (m.duration < Time{}) return makeError("marker duration cannot be negative");
+    m.name = j.at("name").isString() ? j.at("name").asString() : std::string();
+    m.comment = j.at("comment").isString() ? j.at("comment").asString() : std::string();
+    if (j.at("color").isString()) m.color = j.at("color").asString();
+    if (!validMarkerColor(m.color)) return makeError("unknown marker colour: " + m.color);
+    const std::string t = j.at("type").isString() ? j.at("type").asString() : "comment";
+    m.type = t == "chapter" ? Marker::Type::Chapter : t == "segmentation" ? Marker::Type::Segmentation
+           : t == "weblink" ? Marker::Type::WebLink : Marker::Type::Comment;
+    m.url = j.at("url").isString() ? j.at("url").asString() : std::string();
+    return m;
+}
+
+namespace {
+Json markersToJson(const std::vector<Marker>& ms) {
+    Json a = Json::array();
+    for (const auto& m : ms) a.push(m.toJson());
+    return a;
+}
+Result<std::vector<Marker>> markersFromJson(const Json& j) {
+    std::vector<Marker> out;
+    if (!j.isArray()) return out;
+    for (const auto& mj : j.asArray()) {
+        auto m = Marker::fromJson(mj);
+        if (!m) return m.error();
+        out.push_back(m.value());
+    }
+    std::stable_sort(out.begin(), out.end(), [](const Marker& a, const Marker& b) { return a.time < b.time; });
+    return out;
+}
+} // namespace
+
 std::shared_ptr<Clip> Clip::clone() const {
     auto r = fromJson(toJson());
     if (!r) return nullptr;
@@ -191,6 +255,7 @@ Json Clip::toJson() const {
     j["sourceIn"] = timeToJson(sourceIn);
     j["enabled"] = enabled;
     if (linkGroup) j["link"] = Json(linkGroup);
+    if (!markers.empty()) j["markers"] = markersToJson(markers);
     if (kind == Kind::Media) {
         j["media"] = mediaPath;
         j["useVideo"] = useVideo;
@@ -251,6 +316,8 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
                                      : Kind::Media;
     c->nestedSequence = j.at("nestedSequence").asU64();
     c->linkGroup = j.at("link").asU64();
+    if (auto ms = markersFromJson(j.at("markers")); ms) c->markers = ms.value();
+    else return ms.error();
     if (j.contains("speed")) {
         c->speed = timeFromJson(j.at("speed"));
         if (c->speed <= Rational(0)) return makeError("clip speed must be positive");
@@ -429,6 +496,7 @@ Json Sequence::toJson() const {
     for (const auto& t : audioTracks) a.push(t->toJson());
     j["videoTracks"] = std::move(v);
     j["audioTracks"] = std::move(a);
+    if (!markers.empty()) j["markers"] = markersToJson(markers);
     return j;
 }
 
@@ -453,6 +521,9 @@ Result<std::shared_ptr<Sequence>> Sequence::fromJson(const Json& j) {
         if (!t) return t.error();
         s->audioTracks.push_back(t.value());
     }
+    auto ms = markersFromJson(j.at("markers"));
+    if (!ms) return ms.error();
+    s->markers = ms.value();
     return s;
 }
 
