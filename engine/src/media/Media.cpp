@@ -2,9 +2,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <mutex>
+#include <sstream>
 
+#include "qd/core/Json.h"
 #include "qd/interop/Psd.h"
+#include "qd/perf/Profile.h"
 
 namespace qd {
 
@@ -34,6 +40,153 @@ Result<void> writeImage(const Image& image, const std::string& path, const Image
     (void)options;
     return makeError("built without a media backend (FFmpeg)");
 #endif
+}
+
+// ---- decode calibration
+namespace {
+struct Calibration {
+    std::mutex mutex;
+    bool loaded = false;
+    std::string file = "<default>";
+    std::string machine;  // the CPU and GPU the stored choices were measured on
+    std::vector<DecodeChoice> choices;
+};
+Calibration& calibration() {
+    static Calibration* c = new Calibration;
+    return *c;
+}
+
+std::string defaultCalibrationFile() {
+    namespace fs = std::filesystem;
+    fs::path base;
+#if defined(_WIN32)
+    if (const char* d = std::getenv("LOCALAPPDATA")) base = fs::path(d) / "QassimzDraft";
+#elif defined(__APPLE__)
+    if (const char* d = std::getenv("HOME")) base = fs::path(d) / "Library" / "Caches" / "QassimzDraft";
+#else
+    if (const char* d = std::getenv("XDG_CACHE_HOME"); d && *d) base = fs::path(d) / "qassimz-draft";
+    else if (const char* home = std::getenv("HOME")) base = fs::path(home) / ".cache" / "qassimz-draft";
+#endif
+    return base.empty() ? std::string() : (base / "decode-calibration.json").string();
+}
+
+std::string machineId() {
+    const auto& m = perf::currentMachine();
+    return m.cpu + " | " + (m.hasGpu ? m.gpuName : std::string("no GPU")) + " | " + std::to_string(m.physicalCores) + " cores";
+}
+
+std::string resolvedFile(Calibration& c) {
+    if (c.file == "<default>") c.file = defaultCalibrationFile();
+    return c.file;
+}
+
+void loadLocked(Calibration& c) {
+    if (c.loaded) return;
+    c.loaded = true;
+    c.machine = machineId();
+    const std::string path = resolvedFile(c);
+    if (path.empty()) return;
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return;
+    std::stringstream ss;
+    ss << f.rdbuf();
+    auto j = Json::parse(ss.str());
+    if (!j || j.value().at("machine").asString() != c.machine) return;  // another machine (or none): measure again
+    const Json& arr = j.value().at("choices");
+    if (!arr.isArray()) return;
+    for (const Json& e : arr.asArray()) {
+        DecodeChoice d;
+        d.key = e.at("key").asString();
+        d.gpu = e.at("gpu").asBool();
+        d.cpuFps = e.at("cpuFps").asNumber();
+        d.gpuFps = e.at("gpuFps").asNumber();
+        if (!d.key.empty()) c.choices.push_back(d);
+    }
+}
+
+void saveLocked(Calibration& c) {
+    const std::string path = resolvedFile(c);
+    if (path.empty()) return;
+    Json j = Json::object();
+    j["machine"] = c.machine;
+    Json arr = Json::array();
+    for (const auto& d : c.choices) {
+        Json e = Json::object();
+        e["key"] = d.key;
+        e["gpu"] = d.gpu;
+        e["cpuFps"] = d.cpuFps;
+        e["gpuFps"] = d.gpuFps;
+        arr.push(std::move(e));
+    }
+    j["choices"] = std::move(arr);
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return;
+        f << j.dump() << "\n";
+    }
+    std::filesystem::rename(tmp, path, ec);
+}
+} // namespace
+
+std::string decodeCalibrationKey(const DecodeCase& c, const std::string& gpuDecoder) {
+    // Height classes: a 1080p and a 1088p stream decode alike; 720p and 2160p don't.
+    const int h = c.height;
+    const char* cls = h <= 576 ? "SD" : h <= 720 ? "720p" : h <= 1088 ? "1080p" : h <= 1440 ? "1440p" : h <= 2160 ? "2160p" : "8K";
+    return c.codec + " " + cls + " " + std::to_string(c.bitDepth) + "-bit " + (c.chromaFull ? "4:2:2+" : "4:2:0") + " " +
+           gpuDecoder;
+}
+
+std::optional<DecodeChoice> findDecodeChoice(const std::string& key) {
+    auto& c = calibration();
+    std::lock_guard lk(c.mutex);
+    loadLocked(c);
+    for (const auto& d : c.choices)
+        if (d.key == key) return d;
+    return std::nullopt;
+}
+
+void recordDecodeChoice(const DecodeChoice& choice) {
+    auto& c = calibration();
+    std::lock_guard lk(c.mutex);
+    loadLocked(c);
+    bool replaced = false;
+    for (auto& d : c.choices)
+        if (d.key == choice.key) { d = choice; replaced = true; }
+    if (!replaced) c.choices.push_back(choice);
+    saveLocked(c);
+}
+
+std::vector<DecodeChoice> decodeChoices() {
+    auto& c = calibration();
+    std::lock_guard lk(c.mutex);
+    loadLocked(c);
+    return c.choices;
+}
+
+void resetDecodeCalibration() {
+    auto& c = calibration();
+    std::lock_guard lk(c.mutex);
+    loadLocked(c);
+    c.choices.clear();
+    std::error_code ec;
+    if (!resolvedFile(c).empty()) std::filesystem::remove(resolvedFile(c), ec);
+}
+
+void setDecodeCalibrationFile(const std::string& path) {
+    auto& c = calibration();
+    std::lock_guard lk(c.mutex);
+    c.file = path;
+    c.loaded = false;
+    c.choices.clear();
+}
+
+std::string decodeCalibrationFile() {
+    auto& c = calibration();
+    std::lock_guard lk(c.mutex);
+    return resolvedFile(c);
 }
 
 bool autoPrefersGpuDecode(const DecodeCase& c, unsigned physicalCores) {

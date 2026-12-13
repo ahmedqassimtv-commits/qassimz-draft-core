@@ -11,6 +11,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <deque>
 #include <mutex>
@@ -49,6 +50,7 @@ struct Demux {
         if (fmt) avformat_close_input(&fmt);
     }
 
+    // allowHardware: attach a GPU decoder when one opens for this stream (the reader decides when to ask).
     Result<void> open(const std::string& path, AVMediaType type, bool allowHardware = false) {
         if (int e = avformat_open_input(&fmt, path.c_str(), nullptr, nullptr); e < 0)
             return makeError("open '" + path + "': " + ffErr(e));
@@ -63,7 +65,7 @@ struct Demux {
         dec = avcodec_alloc_context3(codec);
         avcodec_parameters_to_context(dec, stream->codecpar);
         dec->thread_count = 0; // auto: frame/slice threading
-        if (allowHardware && type == AVMEDIA_TYPE_VIDEO && wantGpu(codec, stream->codecpar)) {
+        if (allowHardware && type == AVMEDIA_TYPE_VIDEO) {
             hwFormat = ffhw::attachDecoder(dec, codec, &hwDevice);
             if (hwFormat != AV_PIX_FMT_NONE) {
                 dec->thread_count = 1; // the GPU does the work; frame threads only add latency
@@ -72,23 +74,6 @@ struct Demux {
         }
         if (int e = avcodec_open2(dec, codec, nullptr); e < 0) return makeError("codec open: " + ffErr(e));
         return {};
-    }
-
-    // Decode policy: On always tries the GPU, Auto only where it beats the CPU.
-    static bool wantGpu(const AVCodec* codec, const AVCodecParameters* par) {
-        const HardwareMode mode = hardwareDecoding();
-        if (mode == HardwareMode::Off) return false;
-        if (mode == HardwareMode::On) return true;
-        DecodeCase c;
-        c.codec = codec->name;
-        c.width = par->width;
-        c.height = par->height;
-        if (const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(par->format))) {
-            c.bitDepth = d->comp[0].depth;
-            c.chromaFull = d->nb_components >= 3 && d->log2_chroma_h == 0;
-        }
-        static const unsigned cores = sys::systemInfo().physicalCores;
-        return autoPrefersGpuDecode(c, cores);
     }
 
     double startSeconds() const {
@@ -142,6 +127,63 @@ struct Demux {
     }
 };
 
+namespace {
+
+DecodeCase decodeCaseOf(const Demux& d) {
+    DecodeCase c;
+    c.codec = d.dec->codec->name;
+    c.width = d.dec->width;
+    c.height = d.dec->height;
+    if (const AVPixFmtDescriptor* p = av_pix_fmt_desc_get(d.dec->pix_fmt)) {
+        c.bitDepth = p->comp[0].depth;
+        c.chromaFull = p->nb_components >= 3 && p->log2_chroma_h == 0;
+    }
+    return c;
+}
+
+// Frames per second decoding `frames` frames after a short warm-up (GPU path includes the copy back).
+double decodeFps(Demux& d, int frames) {
+    for (int i = 0; i < 3; ++i)
+        if (!d.next()) return 0;
+    const auto t0 = std::chrono::steady_clock::now();
+    int n = 0;
+    while (n < frames && d.next()) ++n;
+    const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return n >= frames / 2 && s > 0 ? n / s : 0;
+}
+
+// Auto: decode on the GPU for this file? Uses this machine's stored choice for the kind of stream, or
+// measures both decoders on this file once and stores the result.
+bool autoChoosesGpu(const std::string& path, const Demux& cpu) {
+    const DecodeCase c = decodeCaseOf(cpu);
+    static const unsigned cores = sys::systemInfo().physicalCores;
+    const std::string fmtName = cpu.fmt->iformat->name;
+    const bool still = fmtName == "image2" || fmtName == "png" || (fmtName.size() > 5 && fmtName.ends_with("_pipe")) ||
+                       cpu.stream->nb_frames == 1 || (cpu.stream->disposition & AV_DISPOSITION_ATTACHED_PIC);
+    if (still) return false;
+    auto gpu = std::make_unique<Demux>();
+    if (!gpu->open(path, AVMEDIA_TYPE_VIDEO, true) || gpu->hwFormat == AV_PIX_FMT_NONE) return false;  // no GPU decoder
+    const std::string key = decodeCalibrationKey(c, gpu->hwDevice);
+    if (auto choice = findDecodeChoice(key)) return choice->gpu;
+
+    constexpr int kFrames = 12;
+    auto cpuMeasure = std::make_unique<Demux>();
+    if (!cpuMeasure->open(path, AVMEDIA_TYPE_VIDEO, false)) return autoPrefersGpuDecode(c, cores);
+    const double cpuFps = decodeFps(*cpuMeasure, kFrames);
+    const double gpuFps = decodeFps(*gpu, kFrames);
+    if (cpuFps <= 0 || gpuFps <= 0) return autoPrefersGpuDecode(c, cores);  // too short to tell: the rule decides
+    DecodeChoice d;
+    d.key = key;
+    d.cpuFps = cpuFps;
+    d.gpuFps = gpuFps;
+    d.gpu = gpuFps > cpuFps * 1.1;  // the GPU has to be clearly faster: it also holds VRAM and a device context
+    recordDecodeChoice(d);
+    QD_INFO("decode calibration: {} -> {} (CPU {:.0f} fps, GPU {:.0f} fps)", key, d.gpu ? "GPU" : "CPU", cpuFps, gpuFps);
+    return d.gpu;
+}
+
+} // namespace
+
 class FFmpegReader final : public MediaReader {
 public:
     Result<void> open(const std::string& path) {
@@ -156,8 +198,13 @@ public:
         if (probe->duration != AV_NOPTS_VALUE) m_info.duration = Rational(probe->duration, AV_TIME_BASE);
         avformat_close_input(&probe);
 
+        const HardwareMode mode = hardwareDecoding();
         auto v = std::make_unique<Demux>();
-        bool videoOk = static_cast<bool>(v->open(path, AVMEDIA_TYPE_VIDEO, true));
+        bool videoOk = static_cast<bool>(v->open(path, AVMEDIA_TYPE_VIDEO, mode == HardwareMode::On));
+        if (videoOk && mode == HardwareMode::Auto && autoChoosesGpu(path, *v)) {
+            auto g = std::make_unique<Demux>();
+            if (g->open(path, AVMEDIA_TYPE_VIDEO, true) && g->hwFormat != AV_PIX_FMT_NONE) v = std::move(g);
+        }
         if (videoOk && v->hwFormat != AV_PIX_FMT_NONE) {
             // Prove the GPU path on this file (driver/profile support) with one frame; else decode on the CPU.
             const bool works = v->next() && v->frame->width > 0;

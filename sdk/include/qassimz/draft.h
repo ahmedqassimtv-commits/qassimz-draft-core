@@ -179,9 +179,15 @@ QD_API int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* 
                         int allow_gpl, char* encoder_out, int encoder_out_size, qd_progress_fn progress, void* user);
 
 /* ---- hardware acceleration */
-/* 1 = Auto (default): the CPU decodes on 4+ cores (faster than decoding on the GPU and copying back,
- * measured for H.264 and HEVC up to UHD), the GPU on weaker CPUs; 2 = always try the GPU; 0 = always the CPU. Applies to files opened afterwards. */
+/* 1 = Auto (default): per kind of stream, whichever of the CPU and the GPU decoder measured faster on this
+ * machine (see qd_decode_calibration_json); 2 = always try the GPU; 0 = always the CPU. Applies to files
+ * opened afterwards. */
 QD_API void qd_set_hardware_decoding(int mode);
+/* Auto's per-machine decode choices: [{"key": "hevc 2160p 10-bit 4:2:0 d3d11va", "gpu": false, "cpuFps": 33,
+ * "gpuFps": 11}]. Each kind of stream is measured once (CPU vs GPU decoder) and remembered for this machine. */
+QD_API const char* qd_decode_calibration_json(void);
+/* Forget them: the next files of each kind are measured again (after a driver update, say). */
+QD_API void qd_decode_calibration_reset(void);
 /* {"decode": ["d3d11va", ...], "encode": ["h264_amf", ...]} - what works on this machine. */
 QD_API const char* qd_hardware_info_json(void);
 /* {"machine": {...cores, RAM, GPU, codecs}, "profile": {...}} - the adaptive settings Draft Core picked for
