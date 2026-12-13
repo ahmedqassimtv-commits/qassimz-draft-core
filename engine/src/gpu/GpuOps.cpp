@@ -164,7 +164,8 @@ QD_F16C_TARGET void halfToFloatF16C(const uint16_t* src, float* dst, size_t n) {
     size_t i = 0;
     for (; i + 8 <= n; i += 8)
         _mm256_storeu_ps(dst + i, _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(src + i))));
-    for (; i < n; ++i) dst[i] = _cvtsh_ss(src[i]);
+    const auto& t = halfTable();  // the last few (MSVC has no scalar _cvtsh_ss)
+    for (; i < n; ++i) dst[i] = t[src[i]];
 }
 #endif
 void halfToFloat(const uint16_t* src, float* dst, size_t n) {
