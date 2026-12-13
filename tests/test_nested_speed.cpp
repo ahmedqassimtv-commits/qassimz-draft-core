@@ -300,10 +300,8 @@ NTEST(nest_command_keeps_picture_and_sound_and_undoes) {
     Fx fx;
     NCHECK(fx.ok);
     if (!fx.ok) return;
-    // sourceIn 0.5 s: away from the first AAC frames, which the reader decodes slightly differently
-    // depending on seek history (see ROADMAP) - not what this test is about.
     // Frame-aligned placement (12 and 25 frames), as edits always are.
-    auto m = fx.ed.addMediaClip(*fx.seq, fx.v1->id, barsMedia(), Rational(12, 25), Rational(1, 2), Rational(2)).value();
+    auto m = fx.ed.addMediaClip(*fx.seq, fx.v1->id, barsMedia(), Rational(12, 25), Rational(0), Rational(2)).value();
     auto top = fx.ed.addGeneratorClip(*fx.seq, fx.v2->id, solid(Color(0, 0.8f, 0, 0.5f)), Rational(1), Rational(2)).value();
     fx.ed.modifyClip(*fx.seq, top->id, "small", [](Clip& c) { c.motion.scale.set({0.5f, 0.5f}); });
     Renderer r(*fx.project);
@@ -327,7 +325,8 @@ NTEST(nest_command_keeps_picture_and_sound_and_undoes) {
     auto audioAfter = r.renderAudio(*fx.seq, Rational(12, 25), 48000).value();
     float aw = 0;
     for (size_t k = 0; k < audioAfter.samples().size(); ++k) aw = std::max(aw, std::fabs(audioAfter.samples()[k] - audioBefore.samples()[k]));
-    NCHECK(aw < 1e-4f); // AAC re-reads differ by ~1e-5 on their own
+    if (aw >= 1e-5f) std::printf("  nested audio diff %g\n", double(aw));
+    NCHECK(aw < 1e-5f);
 
     // A nested clip takes speed like any clip: frame f of the parent = frame 2f of the nest.
     NCHECK(fx.ed.setClipSpeed(*fx.seq, nested.value()->id, Rational(2)).ok());

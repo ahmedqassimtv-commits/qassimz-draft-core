@@ -180,6 +180,7 @@ public:
             m_info.channels = a->dec->ch_layout.nb_channels;
             m_info.audioCodec = a->dec->codec->name;
             m_audio = std::move(a);
+            m_audioPath = path;
         }
         if (!m_info.hasVideo && !m_info.hasAudio) return makeError("no audio or video streams in " + path);
         QD_INFO("opened {} ({}x{} {:.3f}fps {}, audio {}Hz x{}) duration {:.2f}s", path, m_info.width,
@@ -252,9 +253,16 @@ public:
         const int64_t fifoFrames = static_cast<int64_t>(m_fifo.size() / fmt.channels);
         const bool covered = m_fifoStart >= 0 && startSample >= m_fifoStart && startSample <= m_fifoStart + fifoFrames;
         if (!covered) {
-            double seekTo = std::max(0.0, start.toDouble() - 0.1);
-            m_audio->seek(seekTo);
-            swr_init(m_swr);
+            const double seekTo = start.toDouble() - 0.1; // 100 ms pre-roll: decoder warm-up is discarded
+            // Every jump starts from a fresh decoder: a flushed one keeps a little state (AAC priming is only
+            // skipped on a fresh decoder, and other state survives avcodec_flush_buffers), so the same range
+            // would decode slightly differently depending on what was read before - playback, scrubbing and
+            // export must agree sample for sample. Opening costs a few milliseconds.
+            auto fresh = std::make_unique<Demux>();
+            if (auto r = fresh->open(m_audioPath, AVMEDIA_TYPE_AUDIO); !r) return r.error();
+            m_audio = std::move(fresh);
+            if (auto r = setupResampler(fmt); !r) return r.error();
+            if (seekTo > 0.0) m_audio->seek(seekTo);
             m_fifo.clear();
             m_fifoStart = -1; // unknown until first decoded frame
         }
@@ -288,6 +296,8 @@ public:
     }
 
 private:
+    std::string m_audioPath;
+
     Result<void> setupResampler(AudioFormat fmt) {
         if (m_swr) swr_free(&m_swr);
         AVChannelLayout outLayout;
