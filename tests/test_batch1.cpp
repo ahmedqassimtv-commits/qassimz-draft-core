@@ -177,10 +177,22 @@ BTEST(arabic_text_shaping_and_bidi) {
         for (auto& g : two.value().glyphs) (g.cluster == 0 ? x0 : x1) = g.x;
         BCHECK(x0 > x1);
     }
-    // Lam + Alef ligature: two letters, one glyph.
+    // Lam + Alef: shaped together. Fonts differ: Noto draws one ligature glyph, others (Segoe UI) two
+    // joined glyphs - either way neither letter may keep its isolated form.
     st.text = "لا";
     auto la = layout(st);
-    BCHECK(la.ok() && la.value().glyphs.size() == 1);
+    st.text = "ل";
+    auto lamIso = layout(st);
+    st.text = "ا";
+    auto alefIso = layout(st);
+    BCHECK(la.ok() && lamIso.ok() && alefIso.ok());
+    if (la && lamIso && alefIso) {
+        const auto& g = la.value().glyphs;
+        BCHECK(g.size() == 1 || g.size() == 2);
+        if (g.size() == 2)
+            for (const auto& x : g)
+                BCHECK(x.glyph != lamIso.value().glyphs[0].glyph && x.glyph != alefIso.value().glyphs[0].glyph);
+    }
     // Numbers stay left-to-right inside Arabic: "سنة 2027" -> digits read 2,0,2,7 from left to right, left of the word.
     st.text = "سنة 2027";
     auto mix = layout(st);
@@ -194,11 +206,18 @@ BTEST(arabic_text_shaping_and_bidi) {
         BCHECK(xd[0] < xd[1] && xd[1] < xd[2] && xd[2] < xd[3]);
         BCHECK(xd[3] < xWord);
     }
-    // Latin inside an Arabic font -> automatic fallback font, no missing glyphs.
+    // Latin inside an Arabic font -> no missing glyphs; if the Arabic font has no Latin letters
+    // (Noto Sans Arabic) a fallback font is pulled in automatically.
     st.text = "قاسمز Draft";
     auto fb = layout(st);
-    BCHECK(fb.ok() && fb.value().fonts.size() >= 2);
+    st.text = "D";
+    auto latinOnly = layout(st);
+    BCHECK(fb.ok() && latinOnly.ok());
     if (fb) for (auto& g : fb.value().glyphs) BCHECK(g.glyph != 0);
+    if (fb && latinOnly) {
+        const bool primaryHasLatin = latinOnly.value().fonts.size() == 1 && latinOnly.value().fonts[0] == fb.value().fontPath;
+        BCHECK(primaryHasLatin || fb.value().fonts.size() >= 2);
+    }
     // English paragraph stays LTR.
     st.text = "Draft";
     auto en = layout(st);
