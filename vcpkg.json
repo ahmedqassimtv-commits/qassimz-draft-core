@@ -11,8 +11,19 @@
     {
       "name": "ffmpeg",
       "default-features": false,
-      "features": ["avcodec", "avformat", "swresample", "swscale", "zlib", "webp"]
+      "features": [
+        "avcodec",
+        "avformat",
+        "swresample",
+        "swscale",
+        "zlib",
+        "webp"
+      ]
     },
-    { "name": "pkgconf", "host": true }
-  ]
+    {
+      "name": "pkgconf",
+      "host": true
+    }
+  ],
+  "builtin-baseline": "d07e37a8b507a250a09696253b41e1a82df0240e"
 }
