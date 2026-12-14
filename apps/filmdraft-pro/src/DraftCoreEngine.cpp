@@ -51,16 +51,26 @@ QString timecode(double seconds, double fps)
         .arg(s % 60, 2, 10, QChar('0')).arg(f, 2, 10, QChar('0'));
 }
 
+// Premiere's Recent column: "just now", "today", "yesterday", "last week", "last month", "3 months ago"...
 QString whenText(const QDateTime &t)
 {
     const qint64 secs = t.secsTo(QDateTime::currentDateTime());
-    if (secs < 90) return QStringLiteral("Edited just now");
-    if (secs < 3600) return QStringLiteral("Edited %1 minutes ago").arg(secs / 60);
-    if (secs < 86400) return QStringLiteral("Edited %1 hours ago").arg(secs / 3600);
-    const qint64 days = t.daysTo(QDateTime::currentDateTime());
-    if (days == 1) return QStringLiteral("Yesterday");
+    const qint64 days = t.date().daysTo(QDate::currentDate());
+    if (secs < 120) return QStringLiteral("just now");
+    if (days == 0) return QStringLiteral("today");
+    if (days == 1) return QStringLiteral("yesterday");
     if (days < 7) return QStringLiteral("%1 days ago").arg(days);
-    return QLocale().toString(t.date(), QLocale::ShortFormat);
+    if (days < 14) return QStringLiteral("last week");
+    if (days < 31) return QStringLiteral("%1 weeks ago").arg(days / 7);
+    if (days < 62) return QStringLiteral("last month");
+    if (days < 365) return QStringLiteral("%1 months ago").arg(days / 30);
+    return days < 730 ? QStringLiteral("last year") : QStringLiteral("%1 years ago").arg(days / 365);
+}
+
+QString sizeText(qint64 bytes)
+{
+    if (bytes < 1024 * 1024) return QStringLiteral("%1 KB").arg(std::max<qint64>(1, (bytes + 512) / 1024));
+    return QStringLiteral("%1 MB").arg(double(bytes) / (1024.0 * 1024.0), 0, 'f', 1);
 }
 
 QObject *child(QObject *o, const QString &name)
@@ -134,6 +144,7 @@ void DraftCoreEngine::execute(const QString &id, const QVariantMap &args)
         const QString name = args.value("name").toString();
         const QString path = args.value("path").toString();
         if (!path.isEmpty()) openProject(path);
+        else if (!name.isEmpty() && QFileInfo(name).isFile()) openProject(name);   // the home screen sends the file
         else if (!name.isEmpty()) {
             // a recent project, by the name shown on the home screen
             QSettings st;
@@ -153,9 +164,18 @@ void DraftCoreEngine::execute(const QString &id, const QVariantMap &args)
     else if (id == "app.quit") { if (m_window) m_window->close(); }
     else if (id == "media.import") {
         QStringList files;
-        for (const QVariant &f : args.value("files").toList())
-            if (QFileInfo::exists(f.toString())) files << f.toString();
+        for (const QVariant &f : args.value("files").toList()) {
+            QString path = f.toString();
+            if (path.startsWith("file:")) path = QUrl(path).toLocalFile();   // dragged in from Explorer
+            if (QFileInfo::exists(path)) files << path;
+        }
+        if (!args.value("files").toList().isEmpty() && files.isEmpty()) return;   // dropped nothing usable
         importMedia(files);
+    }
+    else if (id == "timeline.newFromFiles") {
+        // The sequence itself comes with the timeline stage; for now the dropped files go into the project.
+        QVariantMap a = args;
+        execute("media.import", a);
     }
     else if (id == "media.newBin") newBin();
     else if (id == "media.openBin") openBin(args);
@@ -214,11 +234,9 @@ void DraftCoreEngine::newProject(const QVariantMap &args)
     const Template *t = &kTemplates[1];
     for (const Template &c : kTemplates)
         if (tpl == c.name) t = &c;
-    // Like Premiere's new sequence: three video and three audio tracks, nothing on them, nothing to undo.
-    const qd_id seq = qd_sequence_add(m_project, "Timeline 1", t->w, t->h, t->fpsNum, t->fpsDen);
-    for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_VIDEO);
-    for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_AUDIO);
-    qd_history_clear(m_project);
+    // Like Premiere, a new project has no sequence yet: the first one is made when media is dropped on the
+    // timeline or with New Sequence. The chosen template is remembered for that first sequence.
+    m_template = QString::fromUtf8(t->name);
     m_currentBin.clear();
     // Premiere writes the project file as soon as it is created.
     if (!writeTo(path)) { qd_project_free(m_project); m_project = nullptr; showHome(true); refreshAll(); return; }
@@ -426,6 +444,7 @@ void DraftCoreEngine::setProp(const QString &path, const QVariant &value)
 
 void DraftCoreEngine::refreshAll()
 {
+    setProp("hasProject", m_project != nullptr);
     refreshHeader();
     refreshPanel();
     refreshEdit();
@@ -448,6 +467,8 @@ void DraftCoreEngine::refreshHeader()
     setProp("headerBar.projectName", name);
     setProp("headerBar.timelineName", seqs.isEmpty() ? QString() : seqs.first().toObject().value("name").toString());
     setProp("headerBar.saveState", m_path.isEmpty() ? "Not saved" : m_dirty ? "Edited" : "Saved");
+    // Like Premiere's title bar: program, then the project file, with * while there are unsaved changes.
+    m_window->setTitle("FilmDraft Pro - " + (m_path.isEmpty() ? name : QDir::toNativeSeparators(m_path)) + (m_dirty ? " *" : ""));
     emit projectChanged(name);
 }
 
@@ -530,7 +551,33 @@ void DraftCoreEngine::refreshEdit()
     const QJsonArray seqs = info.value("sequences").toArray();
     QStringList names;
     for (const auto &s : seqs) names << s.toObject().value("name").toString();
-    const QJsonObject seq = seqs.isEmpty() ? QJsonObject() : seqs.first().toObject();
+    if (seqs.isEmpty()) {   // Premiere: Timeline "(no sequences)", Program "(no sequences)"
+        setProp("editWorkspace.timeline.timelines", QVariant(QStringList()));
+        setProp("editWorkspace.timeline.tracks", QVariantList());
+        setProp("editWorkspace.timeline.markers", QVariantList());
+        setProp("editWorkspace.timeline.renderBar", QVariantList());
+        setProp("editWorkspace.timeline.ticks", QVariantList());
+        setProp("editWorkspace.timeline.frames", 0);
+        setProp("editWorkspace.timeline.playhead", 0.0);
+        setProp("editWorkspace.timeline.inPoint", 0.0);
+        setProp("editWorkspace.timeline.outPoint", 0.0);
+        setProp("editWorkspace.viewer.sourceClip", "");
+        setProp("editWorkspace.viewer.sequenceName", "");
+        setProp("editWorkspace.viewer.frames", 0);
+        setProp("editWorkspace.viewer.duration", "00:00:00:00");
+        setProp("editWorkspace.viewer.inOut", "");
+        setProp("editWorkspace.viewer.inPos", 0.0);
+        setProp("editWorkspace.viewer.outPos", 0.0);
+        setProp("editWorkspace.viewer.progress", 0.0);
+        setProp("editWorkspace.viewer.scene", "black");
+        setProp("editWorkspace.inspector.clipName", "");
+        setProp("editWorkspace.inspector.groups", QVariantList());
+        setProp("editWorkspace.inspector.effects", QVariantList());
+        setProp("editWorkspace.markersList.markers", QVariantList());
+        setProp("editWorkspace.timelineIndex.rows", QVariantList());
+        return;
+    }
+    const QJsonObject seq = seqs.first().toObject();
     const double fps = seq.value("fps").toDouble(25), dur = seq.value("duration").toDouble();
     const int w = seq.value("width").toInt(1920), h = seq.value("height").toInt(1080);
 
@@ -620,13 +667,18 @@ void DraftCoreEngine::refreshRecent()
     const QStringList scenes = {"felucca", "drone", "market", "village"};
     for (const QString &p : list) {
         const QFileInfo fi(p);
-        if (!fi.exists()) continue;
+        if (!fi.exists() || fi.absolutePath().endsWith("/ui-check")) continue;   // build checks' projects
         const QString key = QString::fromLatin1(p.toUtf8().toBase64());
         const QString thumb = st.value("recentThumb/" + key).toString();
         recent << QVariantMap{{"name", fi.completeBaseName()}, {"path", p}, {"when", whenText(fi.lastModified())},
+                              {"size", sizeText(fi.size())}, {"type", "FilmDraft Pro Project"},
                               {"scene", scenes[recent.size() % scenes.size()]},
                               {"thumb", thumb.isEmpty() || !QFileInfo::exists(thumb) ? QString() : ThumbnailProvider::urlFor(thumb)},
                               {"len", timecode(st.value("recentLength/" + key).toDouble(), 25)}};
     }
     setProp("homeView.recent", recent);
+    // The welcome line uses the person's name: set in Preferences later, the system account name until then.
+    QString user = st.value("userName").toString();
+    if (user.isEmpty()) user = qEnvironmentVariable("USERNAME", qEnvironmentVariable("USER"));
+    setProp("homeView.userName", user);
 }

@@ -9,8 +9,8 @@ Button {
     property int size: Theme.controlM
 
     implicitHeight: size
-    leftPadding: iconName !== "" ? 10 : 12
-    rightPadding: 12
+    leftPadding: iconName !== "" ? 8 : 10
+    rightPadding: 10
     font.family: Theme.fontSans
     font.pixelSize: Theme.textL
     font.weight: variant === "primary" || variant === "danger" ? Font.Medium : Font.Normal
@@ -24,7 +24,7 @@ Button {
         Icon {
             visible: control.iconName !== ""
             name: control.iconName
-            size: 14
+            size: 12
             strokeWidth: 1.75
             color: control.fg
             anchors.verticalCenter: parent.verticalCenter

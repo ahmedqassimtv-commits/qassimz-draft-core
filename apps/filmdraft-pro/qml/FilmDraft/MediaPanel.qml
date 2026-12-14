@@ -99,17 +99,37 @@ EdPanel {
                 text: root.filter === "" ? root.currentBin + " · " + root.clips.length + " items" : "Searching · " + root.shown.length + " of " + root.clips.length + " shown"
                 font.family: Theme.fontSans; font.pixelSize: Theme.textS; color: root.filter === "" ? Theme.textSubdued : Theme.accentText
             }
-            // an empty project: Premiere's "Import media to start", which opens the import picker
-            Item {
+            // an empty project, as in Premiere: "Add your media" with an Import media button
+            Rectangle {
                 visible: root.clips.length === 0
                 Layout.fillWidth: true; Layout.fillHeight: true
+                color: "transparent"; border.width: 1; border.color: Theme.divider; radius: Theme.radiusM
                 Column {
                     anchors.centerIn: parent
-                    spacing: 8
-                    Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "folder"; size: 28; color: Theme.textSubdued }
-                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Import media to start"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued }
+                    spacing: 6
+                    Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "import"; size: 30; color: Theme.textSubdued }
+                    Item { width: 1; height: 4 }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Add your media"
+                           font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.DemiBold; color: Theme.textTitle }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Drag media here or import media to begin"
+                           font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textBody }
+                    Item { width: 1; height: 6 }
+                    Rectangle {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        width: impText.implicitWidth + 30; height: 24; radius: 12
+                        color: impArea.pressed ? Theme.accentHover : impArea.containsMouse ? Qt.lighter(Theme.accent, 1.1) : Theme.accent
+                        Text { id: impText; anchors.centerIn: parent; text: "Import media"; color: Theme.textOnAccent
+                               font.family: Theme.fontSans; font.pixelSize: Theme.textM; font.weight: Font.DemiBold }
+                        MouseArea { id: impArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+                                    onClicked: Cmd.run("ui.dialog", { name: "import" }) }
+                    }
                 }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onDoubleClicked: Cmd.run("ui.dialog", { name: "import" }) }
+                // double-click anywhere in the empty panel imports, like Premiere
+                MouseArea { anchors.fill: parent; z: -1; onDoubleClicked: Cmd.run("ui.dialog", { name: "import" }) }
+                DropArea {
+                    anchors.fill: parent
+                    onDropped: (d) => { if (d.hasUrls) Cmd.run("media.import", { files: d.urls.map((u) => u.toString()) }) }
+                }
             }
             // icon view
             GridView {
@@ -123,6 +143,8 @@ EdPanel {
                 cellHeight: cellWidth * 9 / 16 + 44
                 model: root.shown
                 ScrollBar.vertical: ScrollBar {}
+                // a double-click on empty space (not on a clip) imports, like Premiere
+                MouseArea { anchors.fill: parent; z: -1; onDoubleClicked: Cmd.run("ui.dialog", { name: "import" }) }
                 delegate: Item {
                     required property int index
                     required property var modelData

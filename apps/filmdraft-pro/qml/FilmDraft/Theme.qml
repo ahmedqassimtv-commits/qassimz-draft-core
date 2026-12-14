@@ -2,12 +2,13 @@ pragma Singleton
 import QtQuick
 
 // FilmDraft Pro design tokens (dark theme).
-// Every colour, size and font in the interface comes from here.
+// Every colour, size and font in the interface comes from here. Colours follow the Movie Draft tokens
+// (md_tokens.json, dark); sizes follow Premiere's compact desktop scale: 11-12 px text, 20-24 px rows.
 QtObject {
     // ── Surfaces ─────────────────────────────────────────────
     readonly property color pasteboard: "#111111"   // window background, gaps between panels
-    readonly property color layer1: "#1b1b1b"        // panels
-    readonly property color layer2: "#222222"        // raised areas inside panels
+    readonly property color layer1: "#1e1e1e"        // panels
+    readonly property color layer2: "#232323"        // raised areas inside panels (tab strips, fields)
     readonly property color control: "#2c2c2c"       // fields, inactive controls
     readonly property color controlHigh: "#393939"   // selected segment, track
     readonly property color viewerBack: "#0a0a0a"    // behind the video frame
@@ -17,9 +18,9 @@ QtObject {
 
     // ── Text ─────────────────────────────────────────────────
     readonly property color textTitle: "#f2f2f2"
-    readonly property color textBody: "#dbdbdb"
-    readonly property color textSubdued: "#afafaf"
-    readonly property color textDisabled: "#8a8a8a"
+    readonly property color textBody: "#cfcfcf"
+    readonly property color textSubdued: "#9a9a9a"
+    readonly property color textDisabled: "#6f6f6f"
 
     // ── Accent (interface blue) ──────────────────────────────
     readonly property color accent: "#4069fd"
@@ -67,10 +68,10 @@ QtObject {
     readonly property string fontArabic: "Vazirmatn"     // Arabic text (also the fallback for Arabic inside ZT Nature text)
     readonly property int textXs: 10
     readonly property int textS: 11
-    readonly property int textM: 12
-    readonly property int textL: 13     // default UI size
-    readonly property int textXl: 14
-    readonly property int titleS: 16
+    readonly property int textM: 11
+    readonly property int textL: 12     // default UI size (Premiere's panels)
+    readonly property int textXl: 13
+    readonly property int titleS: 15
     readonly property int titleM: 22
 
     // ── Spacing (4 px grid) ──────────────────────────────────
@@ -82,16 +83,19 @@ QtObject {
     readonly property int s6: 24
 
     // ── Radii ────────────────────────────────────────────────
-    readonly property int radiusS: 4
-    readonly property int radiusM: 6
-    readonly property int radiusL: 8
-    readonly property int radiusPanel: 10
+    readonly property int radiusS: 2
+    readonly property int radiusM: 3
+    readonly property int radiusL: 4
+    readonly property int radiusPanel: 4
 
     // ── Control heights ──────────────────────────────────────
-    readonly property int controlS: 24
-    readonly property int controlM: 28
-    readonly property int controlL: 32
-    readonly property int headerHeight: 40
+    readonly property int controlS: 20
+    readonly property int controlM: 22
+    readonly property int controlL: 26
+    readonly property int headerHeight: 34
+    readonly property int rowHeight: 21      // list and property rows
+    readonly property int tabHeight: 26      // panel tab strips
+    readonly property int menuBarHeight: 22
 
     // ── Motion ───────────────────────────────────────────────
     readonly property int durationFast: 120

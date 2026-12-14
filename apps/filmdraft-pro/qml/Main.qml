@@ -20,6 +20,10 @@ ApplicationWindow {
     title: (showHome ? "" : appHeader.projectName + " — ") + "FilmDraft Pro"
 
     property bool showHome: true
+    // Like Premiere, the editing workspaces open only with a project. The engine sets this; the sample-data
+    // preview tools leave it true.
+    property bool hasProject: true
+    onHasProjectChanged: if (!hasProject) showHome = true
     readonly property var workspaceNames: ["Edit", "Color", "Audio", "Text", "Titles", "Effects", "Export"]
     // for the engine: window.headerBar.projectName = "...", window.editWorkspace.timeline.playhead = ..., etc.
     property alias headerBar: appHeader
@@ -40,7 +44,7 @@ ApplicationWindow {
 
     function workspace(name, tab) {
         const i = workspaceNames.indexOf(name)
-        if (i < 0) return
+        if (i < 0 || !hasProject) return
         showHome = false
         appHeader.currentWorkspace = i
         if (tab !== undefined) {

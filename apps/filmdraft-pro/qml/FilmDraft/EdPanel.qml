@@ -5,7 +5,7 @@ Rectangle {
     id: root
     default property alias content: body.data
     property alias header: headerSlot.data
-    property int headerHeight: 36
+    property int headerHeight: 28      // the tab strip, as compact as Premiere's
 
     color: Theme.layer1
     radius: Theme.radiusPanel
