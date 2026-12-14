@@ -707,6 +707,7 @@ int qd_panel_remove(qd_project* p, const qd_id* ids, int count) {
     return r ? 1 : fail(r);
 }
 
+void qd_history_clear(qd_project* p) { if (p) p->editor->history().clear(); }
 int qd_undo(qd_project* p) { return p && p->editor->undo() ? 1 : fail("nothing to undo"); }
 int qd_redo(qd_project* p) { return p && p->editor->redo() ? 1 : fail("nothing to redo"); }
 const char* qd_undo_name(qd_project* p) {

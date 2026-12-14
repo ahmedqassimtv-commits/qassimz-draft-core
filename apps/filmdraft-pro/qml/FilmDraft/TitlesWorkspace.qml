@@ -16,7 +16,7 @@ Item {
     readonly property var curLayer: layers.find((l) => l[0] === curLayerId) || layers[0]
     readonly property bool isText: curLayer[3] === "Text"
     readonly property var sections: isText
-        ? [ { title: "Text", rows: [["Font", "Barlow", "combo"], ["Weight", "SemiBold", "combo"], ["Size", "64 px", "num"], ["Tracking", "−1%", "num"], ["Colour", "#F2F2F2", "colour"]] },
+        ? [ { title: "Text", rows: [["Font", "ZT Nature", "combo"], ["Weight", "SemiBold", "combo"], ["Size", "64 px", "num"], ["Tracking", "−1%", "num"], ["Colour", "#F2F2F2", "colour"]] },
             { title: "Arabic text", rows: [["Font", "Vazirmatn", "combo"], ["Direction", "Right to left", "combo"]] },
             { title: "Layout", rows: [["Position", "x 8% · y 72%", "num"], ["Align", "Left", "combo"], ["Max width", "44%", "num"]] },
             { title: "Animation", rows: [["In", "Slide up · 12 frames", "combo"], ["Out", "Fade · 8 frames", "combo"], ["Hold", "00:00:04:00", "num"]] } ]

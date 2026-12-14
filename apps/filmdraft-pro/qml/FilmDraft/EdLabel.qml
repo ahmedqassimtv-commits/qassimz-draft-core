@@ -1,6 +1,6 @@
 import QtQuick
 
-// Small section label in Azeret Mono capitals, e.g. "PLAYBACK RESOLUTION".
+// Small section label in the interface font, capitals, e.g. "PLAYBACK RESOLUTION".
 Text {
     property bool accent: false
     font.family: Theme.fontMono

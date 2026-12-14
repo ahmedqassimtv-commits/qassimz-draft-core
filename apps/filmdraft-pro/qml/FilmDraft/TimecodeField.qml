@@ -45,13 +45,13 @@ Item {
         border.width: input.visible ? 1 : 0
         border.color: Theme.accent
     }
-    Text {
+    TabularText {
         id: label
         visible: !input.visible
         anchors.centerIn: parent
         text: root.toText(root.frames)
-        font.family: Theme.fontMono; font.pixelSize: root.pixelSize; font.weight: Font.Medium
-        font.underline: area.containsMouse
+        pixelSize: root.pixelSize; weight: Font.Medium
+        underline: area.containsMouse
         color: Theme.accentText
     }
     TextInput {

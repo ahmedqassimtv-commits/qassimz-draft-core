@@ -62,6 +62,7 @@ qt_add_qml_module(filmdraft_ui
         SubclipDialog.qml
         TextWorkspace.qml
         Theme.qml
+        TabularText.qml
         TimecodeField.qml
         TimelineIndexPanel.qml
         TimelinePanel.qml

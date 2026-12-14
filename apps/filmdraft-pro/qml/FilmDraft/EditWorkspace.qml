@@ -10,6 +10,8 @@ Item {
     property alias viewer: viewerPanel
     property alias inspector: inspectorPanel
     property alias timeline: timelinePanel
+    property alias markersList: markersPanel
+    property alias timelineIndex: indexPanel
     property bool showTools: true
     property bool showMedia: true
     property bool showInspector: true
@@ -82,11 +84,13 @@ Item {
             }
             // Markers and Index replace the tracks; the timeline header with its switch stays on top
             MarkersPanel {
+                id: markersPanel
                 visible: timelinePanel.bottomTab === 1
                 anchors { fill: parent; topMargin: timelinePanel.headerHeight }
                 radius: 0
             }
             TimelineIndexPanel {
+                id: indexPanel
                 visible: timelinePanel.bottomTab === 2
                 anchors { fill: parent; topMargin: timelinePanel.headerHeight }
                 radius: 0

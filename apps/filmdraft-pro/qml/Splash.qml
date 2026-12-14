@@ -58,8 +58,8 @@ Window {
         Column {
             x: 100; y: 36
             spacing: 2
-            Text { text: "FilmDraft Pro"; color: "#f2f2f2"; font.family: "Barlow"; font.weight: Font.DemiBold; font.pixelSize: 24 }
-            Text { text: "Video editing"; color: "#afafaf"; font.family: "Barlow"; font.pixelSize: 13 }
+            Text { text: "FilmDraft Pro"; color: "#f2f2f2"; font.family: "ZT Nature"; font.weight: Font.DemiBold; font.pixelSize: 24 }
+            Text { text: "Video editing"; color: "#afafaf"; font.family: "ZT Nature"; font.pixelSize: 13 }
         }
 
         // ── notices and live status
@@ -69,13 +69,13 @@ Window {
             spacing: 14
             Text {
                 text: "© " + new Date().getFullYear() + " EffectDraft. All rights reserved."
-                color: "#8a8a8a"; font.family: "Barlow"; font.pixelSize: 11
+                color: "#8a8a8a"; font.family: "ZT Nature"; font.pixelSize: 11
             }
             Text {
                 width: parent.width
                 wrapMode: Text.WordWrap
                 text: "Powered by the Draft Core engine. For legal notices, go to the About FilmDraft Pro screen."
-                color: "#8a8a8a"; font.family: "Barlow"; font.weight: Font.Medium; font.pixelSize: 11
+                color: "#8a8a8a"; font.family: "ZT Nature"; font.weight: Font.Medium; font.pixelSize: 11
             }
             Text {
                 objectName: "statusText"
@@ -83,19 +83,19 @@ Window {
                 elide: Text.ElideRight
                 text: splash.status
                 color: Qt.rgba(0.941, 0.639, 0.290, 0.85)
-                font.family: "Azeret Mono"; font.pixelSize: 10
+                font.family: "ZT Nature"; font.pixelSize: 10
             }
         }
 
         Text {
             x: 32; y: 418
             text: splash.version
-            color: "#6d6d6d"; font.family: "Azeret Mono"; font.pixelSize: 10
+            color: "#6d6d6d"; font.family: "ZT Nature"; font.pixelSize: 10
         }
         Text {
             x: 32; y: 446
             text: "An EffectDraft product"
-            color: "#8a8a8a"; font.family: "Barlow"; font.weight: Font.Medium; font.pixelSize: 13
+            color: "#8a8a8a"; font.family: "ZT Nature"; font.weight: Font.Medium; font.pixelSize: 13
         }
 
         // ── artwork (right): dusk over water with the product stripes laid faintly over it

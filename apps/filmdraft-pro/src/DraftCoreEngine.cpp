@@ -214,7 +214,11 @@ void DraftCoreEngine::newProject(const QVariantMap &args)
     const Template *t = &kTemplates[1];
     for (const Template &c : kTemplates)
         if (tpl == c.name) t = &c;
-    qd_sequence_add(m_project, "Timeline 1", t->w, t->h, t->fpsNum, t->fpsDen);
+    // Like Premiere's new sequence: three video and three audio tracks, nothing on them, nothing to undo.
+    const qd_id seq = qd_sequence_add(m_project, "Timeline 1", t->w, t->h, t->fpsNum, t->fpsDen);
+    for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_VIDEO);
+    for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_AUDIO);
+    qd_history_clear(m_project);
     m_currentBin.clear();
     // Premiere writes the project file as soon as it is created.
     if (!writeTo(path)) { qd_project_free(m_project); m_project = nullptr; showHome(true); refreshAll(); return; }
@@ -424,6 +428,7 @@ void DraftCoreEngine::refreshAll()
 {
     refreshHeader();
     refreshPanel();
+    refreshEdit();
     refreshRecent();
 }
 
@@ -516,6 +521,70 @@ void DraftCoreEngine::refreshPanel()
     setProp("editWorkspace.media.currentBin", currentName);
     setProp("editWorkspace.media.clips", clips);
     if (prop("editWorkspace.media.currentIndex").toInt() >= clips.size()) setProp("editWorkspace.media.currentIndex", clips.isEmpty() ? -1 : clips.size() - 1);
+}
+
+void DraftCoreEngine::refreshEdit()
+{
+    if (!m_window || !m_project) return;
+    const QJsonObject info = parseObject(qd_project_info_json(m_project));
+    const QJsonArray seqs = info.value("sequences").toArray();
+    QStringList names;
+    for (const auto &s : seqs) names << s.toObject().value("name").toString();
+    const QJsonObject seq = seqs.isEmpty() ? QJsonObject() : seqs.first().toObject();
+    const double fps = seq.value("fps").toDouble(25), dur = seq.value("duration").toDouble();
+    const int w = seq.value("width").toInt(1920), h = seq.value("height").toInt(1080);
+
+    // Timeline: the sequence's tracks with nothing on them yet (clips arrive with the timeline stage).
+    // Eight ruler marks on round steps (1, 2, 5, 10, 15, 30 s, 1, 2, 5, 10 min...) covering at least a minute,
+    // as Premiere opens an empty sequence.
+    const double want = std::max(dur, 60.0) / 8.0;
+    double step = 1;
+    for (double s : {1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0})
+        if ((step = s) >= want) break;
+    QVariantList ticks;
+    for (int i = 0; i < 8; ++i) ticks << timecode(step * i, fps).left(8);
+    QVariantList tracks;
+    for (int i = 3; i >= 1; --i)
+        tracks << QVariantMap{{"id", QString("V%1").arg(i)}, {"name", ""}, {"height", 36}, {"clips", QVariantList()},
+                              {"targeted", i == 1}, {"patch", i == 1 ? QVariant("V1") : QVariant()}};
+    for (int i = 1; i <= 3; ++i)
+        tracks << QVariantMap{{"id", QString("A%1").arg(i)}, {"name", ""}, {"height", 40}, {"audio", true}, {"clips", QVariantList()},
+                              {"targeted", i == 1}, {"patch", i == 1 ? QVariant("A1") : QVariant()}};
+    setProp("editWorkspace.timeline.timelines", QVariant(names));
+    setProp("editWorkspace.timeline.currentTimeline", 0);
+    setProp("editWorkspace.timeline.fps", fps);
+    setProp("editWorkspace.timeline.frames", 0);
+    setProp("editWorkspace.timeline.playhead", 0.0);
+    setProp("editWorkspace.timeline.inPoint", 0.0);
+    setProp("editWorkspace.timeline.outPoint", 0.0);
+    setProp("editWorkspace.timeline.ticks", ticks);
+    setProp("editWorkspace.timeline.renderBar", QVariantList());
+    setProp("editWorkspace.timeline.markers", QVariantList());
+    setProp("editWorkspace.timeline.tracks", tracks);
+
+    // Monitors: Source has no clip, Program shows the empty sequence (black).
+    setProp("editWorkspace.viewer.sourceClip", "");
+    setProp("editWorkspace.viewer.sequenceName", names.isEmpty() ? QString() : names.first());
+    setProp("editWorkspace.viewer.fps", fps);
+    setProp("editWorkspace.viewer.frames", 0);
+    setProp("editWorkspace.viewer.duration", timecode(dur, fps));
+    setProp("editWorkspace.viewer.inOut", "");
+    setProp("editWorkspace.viewer.progress", 0.0);
+    setProp("editWorkspace.viewer.inPos", 0.0);
+    setProp("editWorkspace.viewer.outPos", 0.0);
+    setProp("editWorkspace.viewer.scene", "black");
+    setProp("editWorkspace.viewer.aspect", h > 0 ? double(w) / h : 16.0 / 9.0);
+
+    // Effect Controls: nothing selected.
+    setProp("editWorkspace.inspector.clipName", "");
+    setProp("editWorkspace.inspector.clipMeta", "");
+    setProp("editWorkspace.inspector.groups", QVariantList());
+    setProp("editWorkspace.inspector.effects", QVariantList());
+
+    setProp("editWorkspace.markersList.timelineName", names.isEmpty() ? QString() : names.first());
+    setProp("editWorkspace.markersList.markers", QVariantList());
+    setProp("editWorkspace.timelineIndex.timelineName", names.isEmpty() ? QString() : names.first());
+    setProp("editWorkspace.timelineIndex.rows", QVariantList());
 }
 
 void DraftCoreEngine::addRecent(const QString &path)

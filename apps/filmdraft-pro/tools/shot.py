@@ -23,8 +23,8 @@ props = json.loads(sys.argv[sys.argv.index("--props") + 1]) if "--props" in sys.
 app = QGuiApplication(sys.argv)
 for f in (ROOT / "fonts").glob("*.ttf"):
     QFontDatabase.addApplicationFont(str(f))
-QFont.insertSubstitution("Barlow", "Vazirmatn")
-QGuiApplication.setFont(QFont("Barlow", 10))
+QFont.insertSubstitution("ZT Nature", "Vazirmatn")
+QGuiApplication.setFont(QFont("ZT Nature", 10))
 
 is_dialog = name.endswith("Dialog")
 prop_text = "".join(f"\n        {k}: {json.dumps(v)}" for k, v in props.items())

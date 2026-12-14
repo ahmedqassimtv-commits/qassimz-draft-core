@@ -22,7 +22,13 @@ EdPanel {
 
     header: [ EdTabs { x: 12; model: ["Video", "Audio", "Info"] } ]
 
+    Text {
+        visible: root.clipName === ""
+        anchors { top: parent.top; topMargin: 18; horizontalCenter: parent.horizontalCenter }
+        text: "(no clip selected)"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued
+    }
     Flickable {
+        visible: root.clipName !== ""
         anchors.fill: parent
         contentHeight: col.implicitHeight + 20
         clip: true

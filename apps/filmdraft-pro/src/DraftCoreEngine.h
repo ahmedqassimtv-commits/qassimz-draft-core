@@ -72,6 +72,7 @@ private:
     void refreshAll();
     void refreshHeader();
     void refreshPanel();
+    void refreshEdit();             // timeline, monitors, inspector: the open sequence, empty like Premiere
     void refreshRecent();
     void setProp(const QString &path, const QVariant &value);
     QVariant prop(const QString &path) const;
