@@ -17,7 +17,7 @@ Rectangle {
         { colour: "#f9ce00", name: "Clip: lens flare", type: "Clip marker", note: "On Market_Interview_A · 00:00:09:12 into the clip", tin: "00:00:09:12", dur: "Point", scene: "market" } ]
     property int current: 2
     property var hiddenColours: ({})
-    readonly property var sel: markers[current] || markers[0]
+    readonly property var sel: markers[current] || markers[0] || ({ tin: "", name: "", dur: "", note: "", colour: "", type: "" })
     readonly property var types: ["Comment", "Chapter", "To-do", "Web link", "Segmentation"]
 
     RowLayout {
@@ -43,6 +43,8 @@ Rectangle {
                 EdIconButton { iconName: "plus"; tip: "Add marker (M)"; onClicked: Cmd.run("marker.add") }
             }
             ListView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true
                 model: root.markers
@@ -81,7 +83,15 @@ Rectangle {
         Rectangle {   // editor
             Layout.preferredWidth: 300; Layout.fillHeight: true
             radius: Theme.radiusL; color: Theme.layer2
+            Text {
+                visible: root.markers.length === 0
+                anchors { top: parent.top; topMargin: 18; horizontalCenter: parent.horizontalCenter }
+                text: "No markers"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued
+            }
             Flickable {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
+                visible: root.markers.length > 0
                 anchors { fill: parent; margins: 12 }
                 contentHeight: ed.implicitHeight
                 clip: true

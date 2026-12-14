@@ -88,6 +88,8 @@ Rectangle {
             radius: Theme.radiusPanel
             color: Theme.layer1
             Flickable {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 anchors { fill: parent; margins: 28 }
                 contentHeight: col.implicitHeight
                 clip: true

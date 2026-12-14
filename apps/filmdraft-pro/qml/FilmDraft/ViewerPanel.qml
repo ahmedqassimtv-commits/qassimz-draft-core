@@ -38,7 +38,7 @@ EdPanel {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             EdSegmented { model: ["Source", "Timeline"]; currentIndex: root.source; onActivated: (i) => { root.source = i; root.mode = "normal"; Cmd.run("viewer.show", { which: i === 0 ? "source" : "timeline" }) } }
-            Text { text: root.source === 0 ? root.sourceClip : root.sequenceName; font.family: Theme.fontSans; font.pixelSize: Theme.textL; color: Theme.textBody; anchors.verticalCenter: parent.verticalCenter }
+            Text { text: root.source === 0 ? (root.sourceClip === "" ? "(no clips)" : root.sourceClip) : root.sequenceName; font.family: Theme.fontSans; font.pixelSize: Theme.textL; color: Theme.textBody; anchors.verticalCenter: parent.verticalCenter }
             Rectangle {
                 visible: root.mode !== "normal"
                 anchors.verticalCenter: parent.verticalCenter
@@ -82,7 +82,12 @@ EdPanel {
             anchors.centerIn: parent
             width: Math.min(parent.width - 32, (parent.height - 32) * root.aspect)
             height: width / root.aspect
-            SceneFrame { anchors.fill: parent; scene: root.source === 0 ? "drone" : root.scene; visible: frameSlot.children.length === 0 }
+            SceneFrame { anchors.fill: parent; scene: root.source === 0 ? (root.sourceClip === "" ? "black" : "drone") : root.scene; visible: frameSlot.children.length === 0 }
+            Text {
+                visible: root.source === 0 && root.sourceClip === "" && frameSlot.children.length === 0
+                anchors.centerIn: parent
+                text: "(no clips)"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued
+            }
             Item { id: frameSlot; anchors.fill: parent }
             Rectangle { visible: root.safeMargins; anchors.centerIn: parent; width: parent.width * 0.93; height: parent.height * 0.93; color: "transparent"; border.width: 1; border.color: "#b3ffffff" }
             Rectangle { visible: root.safeMargins; anchors.centerIn: parent; width: parent.width * 0.90; height: parent.height * 0.90; color: "transparent"; border.width: 1; border.color: "#80ffffff" }

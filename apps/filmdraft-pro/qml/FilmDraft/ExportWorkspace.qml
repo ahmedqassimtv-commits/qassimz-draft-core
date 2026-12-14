@@ -65,6 +65,8 @@ Item {
                 Text { text: "Export"; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium; color: Theme.textTitle; anchors.verticalCenter: parent.verticalCenter }
                 Text { text: "Rough cut 3 · 00:01:30:00 in to out"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued; anchors.verticalCenter: parent.verticalCenter } } ]
             Flickable {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 anchors { fill: parent; margins: 14 }
                 contentHeight: xs.implicitHeight; clip: true
                 Column {

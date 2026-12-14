@@ -159,10 +159,14 @@ EdPanel {
 
     // ── Tracks ───────────────────────────────────────────────
     Flickable {
+        interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+        WheelScroll {}
         id: body
         anchors { left: parent.left; right: parent.right; top: ruler.bottom; bottom: parent.bottom }
         contentHeight: trackCol.implicitHeight
         clip: true
+        // Premiere's timeline never drags or flings its tracks: a drag is for clips and selection, and the tracks
+        // scroll only with the wheel or the scroll bar, stopping at the ends (no bounce).
         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
         Column {

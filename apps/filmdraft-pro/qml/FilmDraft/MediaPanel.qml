@@ -99,10 +99,24 @@ EdPanel {
                 text: root.filter === "" ? root.currentBin + " · " + root.clips.length + " items" : "Searching · " + root.shown.length + " of " + root.clips.length + " shown"
                 font.family: Theme.fontSans; font.pixelSize: Theme.textS; color: root.filter === "" ? Theme.textSubdued : Theme.accentText
             }
+            // an empty project: Premiere's "Import media to start", which opens the import picker
+            Item {
+                visible: root.clips.length === 0
+                Layout.fillWidth: true; Layout.fillHeight: true
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 8
+                    Icon { anchors.horizontalCenter: parent.horizontalCenter; name: "folder"; size: 28; color: Theme.textSubdued }
+                    Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Import media to start"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued }
+                }
+                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onDoubleClicked: Cmd.run("ui.dialog", { name: "import" }) }
+            }
             // icon view
             GridView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 id: grid
-                visible: root.view === "icons"
+                visible: root.view === "icons" && root.clips.length > 0
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true
                 cellWidth: Math.floor(width / Math.max(2, Math.floor(width / 140)))
@@ -140,8 +154,10 @@ EdPanel {
             }
             // list view
             ListView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 id: list
-                visible: root.view === "list"
+                visible: root.view === "list" && root.clips.length > 0
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true
                 model: root.shown
@@ -178,8 +194,10 @@ EdPanel {
             }
             // freeform view: drag clips anywhere to plan a story
             Flickable {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 id: free
-                visible: root.view === "freeform"
+                visible: root.view === "freeform" && root.clips.length > 0
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true
                 contentWidth: 900; contentHeight: 700
@@ -212,6 +230,8 @@ EdPanel {
         }
         // Effects and Captions tabs: compact lists that hand off to their workspaces
         ListView {
+            interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+            WheelScroll {}
             visible: root.tab !== 0
             Layout.fillWidth: true; Layout.fillHeight: true
             Layout.margins: 8

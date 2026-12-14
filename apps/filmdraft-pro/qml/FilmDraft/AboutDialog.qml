@@ -25,6 +25,6 @@ EdDialog {
         Text { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: "Video editing, colour, sound, text and titles in one timeline, running on the " + dlg.engine + "."; font.family: Theme.fontSans; font.pixelSize: Theme.textL; color: Theme.textBody }
         Text { text: "An EffectDraft product"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued }
         Item { Layout.fillHeight: true }
-        Text { text: "Fonts: Barlow, Azeret Mono and Vazirmatn, SIL Open Font License 1.1"; font.family: Theme.fontSans; font.pixelSize: Theme.textS; color: Theme.textDisabled }
+        Text { text: "Fonts: ZT Nature (Zelowtype) and Vazirmatn (SIL Open Font License 1.1)"; font.family: Theme.fontSans; font.pixelSize: Theme.textS; color: Theme.textDisabled }
     }
 }

@@ -85,6 +85,8 @@ EdDialog {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 EdSearchField { Layout.fillWidth: true; placeholderText: "Search commands"; onTextChanged: dlg.search = text }
                 ListView {
+                    interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                    WheelScroll {}
                     Layout.fillWidth: true; Layout.fillHeight: true
                     clip: true
                     model: dlg.commands

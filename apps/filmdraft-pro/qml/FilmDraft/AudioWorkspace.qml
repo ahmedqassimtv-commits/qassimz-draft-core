@@ -40,6 +40,8 @@ Item {
                     Text { text: "Sound"; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium; color: Theme.textTitle }
                     Text { text: "· 3 clips selected"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued } } ]
                 Flickable {
+                    interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                    WheelScroll {}
                     anchors { fill: parent; margins: 12 }
                     contentHeight: sc.implicitHeight; clip: true
                     Column {

@@ -1,6 +1,6 @@
 // FilmDraft Pro: application entry.
 // The engine is Draft Core (QassimzDraftCore library, C API); DraftCoreEngine turns interface commands into engine calls.
-// Registers the interface fonts (Barlow, Azeret Mono, Vazirmatn), sets the app icon,
+// Registers the interface fonts (ZT Nature, Vazirmatn), sets the app icon,
 // shows the start-up screen (Splash.qml, its own file), exposes the engine as "fdEngine",
 // loads Main.qml from the FilmDraftApp module, then swaps the start-up screen for the main window.
 
@@ -42,9 +42,9 @@ int main(int argc, char *argv[])
     QDirIterator fonts(QStringLiteral(":/fonts"), {QStringLiteral("*.ttf")});
     while (fonts.hasNext())
         QFontDatabase::addApplicationFont(fonts.next());
-    // Arabic text in any Barlow field is drawn with Vazirmatn.
-    QFont::insertSubstitution(QStringLiteral("Barlow"), QStringLiteral("Vazirmatn"));
-    QFont uiFont(QStringLiteral("Barlow"));
+    // Arabic text in any ZT Nature field is drawn with Vazirmatn (ZT Nature has no Arabic letters).
+    QFont::insertSubstitution(QStringLiteral("ZT Nature"), QStringLiteral("Vazirmatn"));
+    QFont uiFont(QStringLiteral("ZT Nature"));
     uiFont.setPixelSize(13);
     QApplication::setFont(uiFont);
 
@@ -90,7 +90,10 @@ int main(int argc, char *argv[])
         return 1;
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     if (!window) return 2;
-    filmEngine.attachWindow(window);
+    // Developer check: FILMDRAFT_DEMO=1 shows the interface's sample data (no project, engine not attached),
+    // opened on the Edit workspace, for looking at the panels themselves.
+    if (qEnvironmentVariableIsSet("FILMDRAFT_DEMO")) window->setProperty("showHome", false);
+    else filmEngine.attachWindow(window);
     step("Ready", 1.0);
 
     // At least ~1.5 s on screen so it reads as a start-up screen, not a flicker.

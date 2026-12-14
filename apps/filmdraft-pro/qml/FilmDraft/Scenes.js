@@ -10,6 +10,7 @@ var stops = {
     desert:  ["#e0b070", "#c07a3a", "#5a3a1a"],
     night:   ["#0a1430", "#2a2a5a", "#e0a040"],
     river:   ["#0b97a4", "#086570", "#05454c"],
-    music:   ["#ad33c0", "#6a1a7a", "#4f005f"]
+    music:   ["#ad33c0", "#6a1a7a", "#4f005f"],
+    black:   ["#000000", "#000000", "#000000"]   // an empty monitor
 }
 function get(name) { return stops[name] || stops.felucca }

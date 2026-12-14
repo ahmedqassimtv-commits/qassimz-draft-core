@@ -40,6 +40,8 @@ Item {
                 spacing: 10
                 Text { text: "English · 98% confident"; font.family: Theme.fontSans; font.pixelSize: Theme.textS; color: Theme.textSubdued }
                 Flickable {
+                    interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                    WheelScroll {}
                     Layout.fillWidth: true; Layout.fillHeight: true
                     contentHeight: tcol.implicitHeight; clip: true
                     Column {
@@ -98,6 +100,8 @@ Item {
                     Text { text: "24 captions · 2 need attention"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.notice }
                 }
                 ListView {
+                    interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                    WheelScroll {}
                     Layout.fillWidth: true; Layout.fillHeight: true
                     clip: true; spacing: 2
                     model: root.caps

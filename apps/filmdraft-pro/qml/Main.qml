@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 import FilmDraft
 
 // FilmDraft Pro main window.
-// - Fonts (Barlow, Azeret Mono, Vazirmatn) are registered by main.cpp (or tools/preview.py) before this loads.
+// - Fonts (ZT Nature, Vazirmatn) are registered by main.cpp (or tools/preview.py) before this loads.
 // - Every action in the interface calls Cmd.run(id, args). Ids that start with "ui." are handled here
 //   (dialogs, workspaces, panels); everything else goes to the engine object exposed as "fdEngine",
 //   which must have  Q_INVOKABLE void execute(const QString &id, const QVariantMap &args).

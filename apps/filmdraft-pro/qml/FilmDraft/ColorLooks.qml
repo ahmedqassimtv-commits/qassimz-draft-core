@@ -28,6 +28,8 @@ Item {
             spacing: 6
             EdSegmented { model: ["All", "Film emulation", "Creative", "Black and white", "My looks"]; currentIndex: model.indexOf(root.cat); onActivated: (i) => root.cat = model[i] }
             GridView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 id: g
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true

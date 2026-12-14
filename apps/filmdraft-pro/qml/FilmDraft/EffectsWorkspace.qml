@@ -37,6 +37,8 @@ Item {
                 EdSearchField { Layout.fillWidth: true; placeholderText: "Search effects"; onTextChanged: root.search = text }
                 EdSegmented { model: ["Video", "Audio", "Transitions", "Saved"]; currentIndex: model.indexOf(root.kind); onActivated: (i) => root.kind = model[i] }
                 ListView {
+                    interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                    WheelScroll {}
                     Layout.fillWidth: true; Layout.fillHeight: true
                     clip: true
                     model: root.groups[root.kind]
@@ -127,6 +129,8 @@ Item {
                 Text { text: "Effect controls"; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium; color: Theme.textTitle }
                 Text { text: "· Felucca_Wide"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued } } ]
             Flickable {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 anchors { fill: parent; margins: 10 }
                 contentHeight: ec.implicitHeight; clip: true
                 Column {

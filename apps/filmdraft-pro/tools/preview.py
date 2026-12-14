@@ -39,8 +39,8 @@ app = QGuiApplication(sys.argv)
 app.setApplicationName("FilmDraft Pro")
 for f in (ROOT / "fonts").glob("*.ttf"):
     QFontDatabase.addApplicationFont(str(f))
-QFont.insertSubstitution("Barlow", "Vazirmatn")   # Arabic text in a Barlow field falls back to Vazirmatn
-QGuiApplication.setFont(QFont("Barlow", 10))
+QFont.insertSubstitution("ZT Nature", "Vazirmatn")   # Arabic text in a ZT Nature field falls back to Vazirmatn
+QGuiApplication.setFont(QFont("ZT Nature", 10))
 
 engine = QQmlApplicationEngine()
 preview_engine = PreviewEngine()

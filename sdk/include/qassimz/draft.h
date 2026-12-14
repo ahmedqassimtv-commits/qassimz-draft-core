@@ -286,6 +286,8 @@ QD_API int qd_panel_remove(qd_project* p, const qd_id* ids, int count); /* bins 
 QD_API int qd_media_thumbnail(const char* path, double time, int max_w, int max_h,
                               uint8_t* rgba, int stride, int* out_w, int* out_h);
 
+/* Forget every undo step (used after building a new project, so its starting state cannot be undone). */
+QD_API void qd_history_clear(qd_project* p);
 QD_API int qd_undo(qd_project* p);
 QD_API int qd_redo(qd_project* p);
 QD_API const char* qd_undo_name(qd_project* p);

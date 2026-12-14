@@ -62,9 +62,9 @@ QtObject {
     readonly property color levelTimeline: "#9d4ee4"
 
     // ── Type ─────────────────────────────────────────────────
-    readonly property string fontSans: "Barlow"          // interface and body
-    readonly property string fontMono: "Azeret Mono"     // timecode, numbers, specifications
-    readonly property string fontArabic: "Vazirmatn"     // Arabic text (also the fallback for Arabic inside Barlow text)
+    readonly property string fontSans: "ZT Nature"       // interface and body
+    readonly property string fontMono: "ZT Nature"       // numbers too (running timecodes use TabularText: fixed digit cells)
+    readonly property string fontArabic: "Vazirmatn"     // Arabic text (also the fallback for Arabic inside ZT Nature text)
     readonly property int textXs: 10
     readonly property int textS: 11
     readonly property int textM: 12

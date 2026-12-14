@@ -10,6 +10,9 @@ Item {
     property alias viewer: viewerPanel
     property alias inspector: inspectorPanel
     property alias timeline: timelinePanel
+    property alias markersList: markersPanel
+    property alias audioMeters: audioMetersPanel
+    property alias timelineIndex: indexPanel
     property bool showTools: true
     property bool showMedia: true
     property bool showInspector: true
@@ -56,9 +59,15 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(Math.max(220, Math.min(360, root.height * 0.42)))
             Layout.minimumHeight: 220
+            // Audio Meters sit to the right of the timeline, as in Premiere's Editing workspace
+            AudioMetersPanel {
+                id: audioMetersPanel
+                anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
+                width: 58
+            }
             TimelinePanel {
                 id: timelinePanel
-                anchors.fill: parent
+                anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: audioMetersPanel.left; rightMargin: 6 }
                 tracks: [
                     { id: "V3", name: "Titles", height: 36, clips: [
                         { start: 0.08, length: 0.14, label: "Opening title", color: "purple", video: true, tint: "#0a0a0a" },
@@ -82,13 +91,15 @@ Item {
             }
             // Markers and Index replace the tracks; the timeline header with its switch stays on top
             MarkersPanel {
+                id: markersPanel
                 visible: timelinePanel.bottomTab === 1
-                anchors { fill: parent; topMargin: timelinePanel.headerHeight }
+                anchors { fill: timelinePanel; topMargin: timelinePanel.headerHeight }
                 radius: 0
             }
             TimelineIndexPanel {
+                id: indexPanel
                 visible: timelinePanel.bottomTab === 2
-                anchors { fill: parent; topMargin: timelinePanel.headerHeight }
+                anchors { fill: timelinePanel; topMargin: timelinePanel.headerHeight }
                 radius: 0
             }
         }
