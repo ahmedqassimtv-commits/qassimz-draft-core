@@ -38,6 +38,8 @@ EdDialog {
             Layout.fillHeight: true
             radius: Theme.radiusPanel; color: Theme.layer2
             ListView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 anchors { fill: parent; margins: 8 }
                 clip: true
                 model: dlg.groups

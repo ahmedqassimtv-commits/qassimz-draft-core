@@ -95,6 +95,8 @@ EdDialog {
                 EdCombo { options: ["Sort: Date shot", "Sort: Name", "Sort: Size", "Sort: Duration"]; implicitWidth: 150 }
             }
             GridView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 id: grid
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true

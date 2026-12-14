@@ -43,6 +43,8 @@ Rectangle {
                 EdIconButton { iconName: "plus"; tip: "Add marker (M)"; onClicked: Cmd.run("marker.add") }
             }
             ListView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 Layout.fillWidth: true; Layout.fillHeight: true
                 clip: true
                 model: root.markers
@@ -87,6 +89,8 @@ Rectangle {
                 text: "No markers"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued
             }
             Flickable {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 visible: root.markers.length > 0
                 anchors { fill: parent; margins: 12 }
                 contentHeight: ed.implicitHeight

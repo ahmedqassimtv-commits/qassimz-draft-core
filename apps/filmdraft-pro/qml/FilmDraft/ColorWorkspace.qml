@@ -53,6 +53,8 @@ Item {
                 Layout.preferredWidth: 176; Layout.fillHeight: true
                 header: [ Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "Shots · 8"; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium; color: Theme.textTitle } ]
                 ListView {
+                    interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                    WheelScroll {}
                     anchors { fill: parent; margins: 8 }
                     clip: true; spacing: 8
                     model: root.shots

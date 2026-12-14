@@ -56,6 +56,8 @@ EdDialog {
             }
         }
         Flickable {
+            interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+            WheelScroll {}
             Layout.fillWidth: true; Layout.fillHeight: true
             contentHeight: pc.implicitHeight; clip: true
             Column {

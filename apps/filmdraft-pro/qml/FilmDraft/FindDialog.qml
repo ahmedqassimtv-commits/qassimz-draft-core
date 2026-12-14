@@ -73,6 +73,8 @@ EdDialog {
                     }
                 }
                 ListView {
+                    interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                    WheelScroll {}
                     Layout.fillWidth: true; Layout.fillHeight: true
                     clip: true; spacing: 6
                     model: dlg.smart

@@ -24,6 +24,8 @@ Item {
                     delegate: Text { required property var modelData; width: modelData[1]; text: modelData[0]; font.family: Theme.fontSans; font.pixelSize: Theme.textS; color: Theme.textSubdued } }
             }
             ListView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 width: parent.width; height: parent.height - 20
                 clip: true
                 model: root.rows

@@ -52,6 +52,8 @@ SubclipDialog 1.0 SubclipDialog.qml
 TextWorkspace 1.0 TextWorkspace.qml
 singleton Theme 1.0 Theme.qml
 TabularText 1.0 TabularText.qml
+WheelScroll 1.0 WheelScroll.qml
+AudioMetersPanel 1.0 AudioMetersPanel.qml
 TimecodeField 1.0 TimecodeField.qml
 TimelineIndexPanel 1.0 TimelineIndexPanel.qml
 TimelinePanel 1.0 TimelinePanel.qml

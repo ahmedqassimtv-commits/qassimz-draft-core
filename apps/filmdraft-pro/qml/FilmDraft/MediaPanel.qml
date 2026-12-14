@@ -113,6 +113,8 @@ EdPanel {
             }
             // icon view
             GridView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 id: grid
                 visible: root.view === "icons" && root.clips.length > 0
                 Layout.fillWidth: true; Layout.fillHeight: true
@@ -152,6 +154,8 @@ EdPanel {
             }
             // list view
             ListView {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 id: list
                 visible: root.view === "list" && root.clips.length > 0
                 Layout.fillWidth: true; Layout.fillHeight: true
@@ -190,6 +194,8 @@ EdPanel {
             }
             // freeform view: drag clips anywhere to plan a story
             Flickable {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 id: free
                 visible: root.view === "freeform" && root.clips.length > 0
                 Layout.fillWidth: true; Layout.fillHeight: true
@@ -224,6 +230,8 @@ EdPanel {
         }
         // Effects and Captions tabs: compact lists that hand off to their workspaces
         ListView {
+            interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+            WheelScroll {}
             visible: root.tab !== 0
             Layout.fillWidth: true; Layout.fillHeight: true
             Layout.margins: 8

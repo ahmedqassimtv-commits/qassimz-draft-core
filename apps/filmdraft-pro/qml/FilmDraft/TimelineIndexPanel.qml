@@ -45,6 +45,8 @@ Rectangle {
             Row { anchors.fill: parent
                 Repeater { model: root.cols; delegate: Text { required property var modelData; width: root.width * modelData[1] - 2; height: 26; leftPadding: 6; verticalAlignment: Text.AlignVCenter; text: modelData[0]; font.family: Theme.fontSans; font.pixelSize: Theme.textS; color: Theme.textSubdued } } } }
         ListView {
+            interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+            WheelScroll {}
             Layout.fillWidth: true; Layout.fillHeight: true
             clip: true
             model: root.shown

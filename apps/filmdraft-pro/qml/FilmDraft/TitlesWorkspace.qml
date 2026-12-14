@@ -35,6 +35,8 @@ Item {
                 header: [ Text { x: 12; anchors.verticalCenter: parent.verticalCenter; text: "Title templates"; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium; color: Theme.textTitle },
                           Text { anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter } text: "Drag to timeline"; font.family: Theme.fontSans; font.pixelSize: Theme.textS; color: Theme.textSubdued } ]
                 GridView {
+                    interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                    WheelScroll {}
                     anchors { fill: parent; margins: 8 }
                     clip: true
                     cellWidth: width / 2; cellHeight: cellWidth * 9 / 16 + 26
@@ -123,6 +125,8 @@ Item {
                 Text { text: "Properties"; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium; color: Theme.textTitle }
                 Text { text: root.curLayer[3] + " · " + root.curLayer[2]; font.family: Theme.fontSans; font.pixelSize: Theme.textXs; color: Theme.textSubdued } } ]
             Flickable {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
                 anchors { fill: parent; margins: 12; bottomMargin: 54 }
                 contentHeight: pc.implicitHeight; clip: true
                 Column {

@@ -90,7 +90,10 @@ int main(int argc, char *argv[])
         return 1;
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     if (!window) return 2;
-    filmEngine.attachWindow(window);
+    // Developer check: FILMDRAFT_DEMO=1 shows the interface's sample data (no project, engine not attached),
+    // opened on the Edit workspace, for looking at the panels themselves.
+    if (qEnvironmentVariableIsSet("FILMDRAFT_DEMO")) window->setProperty("showHome", false);
+    else filmEngine.attachWindow(window);
     step("Ready", 1.0);
 
     // At least ~1.5 s on screen so it reads as a start-up screen, not a flicker.
