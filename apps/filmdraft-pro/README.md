@@ -1,38 +1,32 @@
-# FilmDraft Pro · واجهة Qt / QML
+# FilmDraft Pro · الواجهة الكاملة (Qt 6 / QML)
 
-واجهة **FilmDraft Pro** (مساحة Edit كاملة) جاهزة تتدمج في المحرك.
-نفس ألوان التصميم الأصلية (الأزرق `#4069FD`)، ولوجو EffectDraft الأب جنب اسم البرنامج في الشريط العلوي.
+الواجهة كاملة لبرنامج المونتاج **FilmDraft Pro**: الشاشة الرئيسية و7 مساحات عمل وكل النوافذ،
+جاهزة تتركّب على المحرك. اتجربت على **Qt 6.4** (بناء C++ وتشغيل) وعلى Qt 6.12 (معاينة PySide6).
 
-## اللي في الحزمة
+- اللون الأساسي للواجهة الأزرق الأصلي `#4069FD`.
+- لوجو البرنامج جوه الواجهة هو رمز **FilmDraft Pro** نفسه بلونه الكهرماني `#F0A34A`،
+  مرسوم على خلفية الواجهة مباشرة من غير مربع ملوّن، ومن غير لوجو EffectDraft بتاع الشركة.
+  جملة "An EffectDraft product" بس في الشاشة الرئيسية وشاشة About.
+- الخطوط: **Barlow** للواجهة، **Azeret Mono** للتايم كود والأرقام، **Vazirmatn** للعربي
+  (أي نص عربي في خانة Barlow بيترسم بـ Vazirmatn تلقائي). الثلاثة رخصة SIL OFL 1.1 والرخص جوه `fonts/`.
 
-```
-FilmDraftPro-QML/
-├─ CMakeLists.txt          بناء التطبيق (Qt 6.4 أو أحدث)
-├─ src/main.cpp            نقطة البداية: الخطوط، الأيقونة، تحميل Main.qml
-├─ qml/
-│  ├─ Main.qml             النافذة الرئيسية
-│  └─ FilmDraft/           الموديول  (import FilmDraft)
-│     ├─ Theme.qml         كل الألوان والمقاسات (Singleton)
-│     ├─ Icon.qml + IconData.js   106 أيقونة فيكتور
-│     ├─ BrandSymbol.qml   رمز EffectDraft
-│     ├─ Ed*.qml           العناصر الأساسية: Button, IconButton, Segmented, Tabs, Slider, Switch, SearchField, Panel
-│     ├─ AppHeader.qml     الشريط العلوي
-│     ├─ ToolRail.qml      شريط الأدوات
-│     ├─ MediaPanel.qml / MediaTile.qml
-│     ├─ ViewerPanel.qml   الشاشة + أزرار التشغيل
-│     ├─ InspectorPanel.qml / PropertyRow.qml
-│     ├─ TimelinePanel.qml / TrackHeader.qml / ClipItem.qml
-│     └─ EditWorkspace.qml الشاشة كلها مجمّعة
-├─ fonts/                  IBM Plex Sans / Mono / Sans Arabic + رخصة OFL
-├─ assets/icons/           نفس الأيقونات SVG (currentColor)
-├─ assets/brand/           رمز EffectDraft + أيقونة التطبيق (16 → 1024)
-├─ tokens.json             نفس قيم Theme بصيغة JSON
-└─ tools/preview.py        فتح الواجهة أو تصويرها من غير بناء C++
-```
+## اللي في الواجهة
+
+| الجزء | الملف | فيه إيه |
+|---|---|---|
+| الشاشة الرئيسية | `HomeScreen` | مشروع جديد، فتح، قوالب، آخر المشاريع |
+| الشريط العلوي | `AppHeader` | رمز البرنامج، قوائم File / Edit / Clip / Timeline / Marker / Effects / View / Window / Help بالاختصارات، مساحات العمل، حالة الحفظ، زر Export |
+| Edit | `EditWorkspace` | أدوات، Media (bins، list / icons / freeform، ألوان labels، قوائم كليك يمين)، Viewer (Source / Timeline، compare + wipe، trim two-up، slip / slide four-up، safe margins، dropped frames، in / out، insert / overwrite، lift / extract)، Inspector، Timeline (patch / target / lock / sync / mute / solo، markers، render bar، snap، linked)، Markers، Index |
+| Color | `ColorWorkspace` + `ColorLooks` `ColorMatch` `ColorMapView` | لقطات، wipe و compare، scopes (waveform / vectorscope / curves / histogram)، operations بمستويات Clip / Group / Timeline، Basic / Ranges / Hue shifts / Detail، Looks، Match، Map |
+| Audio | `AudioWorkspace` | Sound panel (Dialogue / Music / Effects / Ambience، تصليح الصوت)، mixer بـ inserts و pan و fader و M / S / R، Loudness بأهداف Streaming / Web / Broadcast، timeline صوت |
+| Text | `TextWorkspace` | Transcript بالمتكلمين وحذف الوقفات والكلمات الزيادة، Captions بلغات (عربي RTL)، قواعد القراءة، تصدير |
+| Titles | `TitlesWorkspace` | قوالب، طبقات، معاينة، خصائص النص والعربي والـ layout والأنيميشن |
+| Effects | `EffectsWorkspace` | مكتبة Video / Audio / Transitions / Saved، effect controls بالـ keyframes، رسم القيمة، easing |
+| Export | `ExportWorkspace` | وجهات متعددة مرة واحدة (ملف، YouTube، Reels، TikTok، مربع، صوت بس، GIF)، bitrate، overlays، صيغ الصوت MP3 / WAV / AAC / AIFF، GIF، معاينة، range، queue |
+| نوافذ | `*Dialog` | New project، New timeline، Import، Find، Subclip، Simplify، Render progress، Preferences (6 أقسام)، Keyboard shortcuts (خريطة كيبورد)، Confirm، About |
+| عناصر مشتركة | `Ed*`، `TimecodeField`، `XYPad`، `Fader`، `Knob`، `LevelMeter`، `ScopeView`، `Icon` (106 أيقونة)، `ProductSymbol` | |
 
 ## التشغيل
-
-**بناء C++:**
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -40,86 +34,96 @@ cmake --build build
 ./build/FilmDraftPro
 ```
 
-متطلبات: Qt 6.4+ بموديولات Gui, Qml, Quick, QuickControls2, و QtQuick.Shapes.
-على Qt 6.6+ الأيقونات بتترسم بـ Curve Renderer (أنعم)، وعلى الأقدم بتترسم بـ multisampling تلقائي.
+متطلبات: Qt 6.4 أو أحدث، بموديولات Gui و Qml و Quick و QuickControls2 (و QtQuick.Shapes و QtQuick.Layouts).
+على Qt 6.6+ الأيقونات بتترسم بالـ Curve Renderer، وعلى الأقدم بـ multisampling تلقائي.
+النسخة اللي بتظهر في Home و About جاية من `project(... VERSION ...)` في `CMakeLists.txt`.
 
-**معاينة سريعة (Python):**
+**معاينة من غير بناء C++:**
 
 ```bash
 pip install PySide6
-python tools/preview.py                       # يفتح النافذة
-python tools/preview.py --shot out.png        # صورة من غير شاشة
-python tools/preview.py --shot out.png --size 1100x720
+python tools/preview.py                                   # يفتح الواجهة ويطبع كل أمر بيطلع منها
+python tools/preview.py --shot out.png --cmd ui.workspace '{"name": "Color"}'
+python tools/shot.py AudioWorkspace out.png               # يصوّر جزء لوحده
 ```
 
 ## الربط بالمحرك
 
-كل لوحة بتاخد بياناتها من properties وبتطلع signals. `EditWorkspace` بيكشف اللوحات بأسماء:
-`header`, `tools`, `media`, `viewer`, `inspector`, `timeline`.
+### 1. الأوامر (الواجهة ← المحرك)
 
-### 1. صورة الفيديو
+كل زرار وقائمة واختصار ونافذة بينادي `Cmd.run(id, args)`.
+- الأوامر اللي بتبدأ بـ `ui.` الواجهة بتنفذها لوحدها (تفتح نافذة، تغيّر مساحة العمل، تخفي لوحة).
+- أي أمر تاني بيروح للمحرك على `execute(id, args)`.
 
-حط عنصر العرض بتاعك (VideoOutput أو QQuickItem من المحرك) جوه `viewer.videoSurface`، وساعتها الـ placeholder بيختفي:
+`src/FilmDraftEngine.h` هو العقد الوحيد:
 
-```qml
-EditWorkspace {
-    id: edit
-    viewer.videoSurface: [ EngineFrameItem { anchors.fill: parent; engine: playback } ]
-}
+```cpp
+class MyEngine : public FilmDraftEngine {
+    Q_OBJECT
+public:
+    Q_INVOKABLE void execute(const QString &id, const QVariantMap &args) override {
+        if (id == "transport.togglePlay") player.toggle();
+        else if (id == "mark.in")         timeline.markIn();
+        else if (id == "export.start")    exporter.start(args["destinations"].toStringList(), args["settings"].toMap());
+        // ...
+    }
+};
 ```
 
-| Property | معناه |
+وفي `src/main.cpp` بدّل `LoggingEngine` (اللي بيطبع الأوامر بس) بالمحرك بتاعك.
+**`COMMANDS.md`** فيه الـ 221 أمر كلهم: الاسم، طالع من أنهي ملف، والـ args.
+لو زودت زرار جديد شغّل `python tools/gen_commands.py` يحدّث القايمة.
+
+### 2. الحالة (المحرك ← الواجهة)
+
+النافذة الرئيسية بتكشف كل مساحة عمل بـ property، والمحرك يكتب فيها مباشرة:
+
+```cpp
+QObject *win = engine.rootObjects().first();
+win->property("headerBar").value<QObject*>()->setProperty("projectName", "Nile Documentary");
+QQmlProperty::write(win, "editWorkspace.viewer.playing", true);
+QQmlProperty::write(win, "editWorkspace.timeline.playhead", 0.42);
+```
+
+| من النافذة | أهم الـ properties |
 |---|---|
-| `timecode` | التايم كود المعروض في الشاشة |
-| `frameRate` | نص الفريم ريت |
-| `aspect` | نسبة الأبعاد (16/9 افتراضي) |
-| `playing` | حالة التشغيل |
-| `progress` | 0..1 مكان رأس التشغيل في الشريط الصغير |
+| `headerBar` | `projectName` `timelineName` `saveState` `currentWorkspace` |
+| `homeView` | `userName` `recent` `templates` |
+| `editWorkspace.viewer` | `videoSurface` `playing` `frames` `fps` `duration` `progress` `inPos` `outPos` `mode` `droppedFrames` `zoom` `resolution` |
+| `editWorkspace.timeline` | `tracks` `playhead` `inPoint` `outPoint` `markers` `renderBar` `timelines` `zoom` `snap` `linked` |
+| `editWorkspace.media` | `clips` `bins` `currentBin` `view` |
+| `editWorkspace.inspector` | `clipName` `clipMeta` `groups` `effects` |
+| `colorWorkspace` `audioWorkspace` `textWorkspace` `titlesWorkspace` `effectsWorkspace` `exportWorkspace` | الـ properties اللي فوق كل ملف (الشكل نفسه متوثق في أول كل ملف) |
 
-Signals: `playToggled`, `stepBack`, `stepForward`, `goStart`, `goEnd`, `markIn`, `markOut`.
+البيانات اللي ظاهرة دلوقتي (Nile Documentary، الكليبات، الأرقام) **بيانات عرض** عشان الشاشات تبان مليانة؛
+المحرك يكتب مكانها. نفس الشكل: نفس أسماء المفاتيح في كل object.
 
-### 2. التايم لاين
+### 3. صورة الفيديو
+
+حط عنصر العرض بتاع المحرك (`QQuickItem` أو `VideoOutput`) جوه `viewer.videoSurface` والـ placeholder بيختفي:
 
 ```qml
-edit.timeline.tracks: engineTracks     // نفس الشكل تحت
-edit.timeline.playhead: playback.position / sequence.duration
-edit.timeline.onPlayheadMoved: (p) => playback.seek(p * sequence.duration)
-edit.timeline.onClipSelected: (trackId, index) => selection.select(trackId, index)
+// في Main.qml
+Component.onCompleted: editWs.viewer.videoSurface = [ engineFrameItem ]
 ```
 
-شكل البيانات (المواضع نسبة من 0 لـ 1 من المدة الظاهرة):
+## الاختصارات
 
-```js
-{ id: "V1", name: "Main", height: 44, targeted: true, audio: false,
-  clips: [ { start: 0.224, length: 0.25, label: "Felucca_Wide",
-             color: "blue", video: true, fx: true, selected: true } ] }
-```
+الطقم الافتراضي متسجل في `Main.qml` (`keyMap` للحروف المنفردة و `appKeys` للـ Ctrl):
+Space / J / K / L / I / O / M / V / A / B / N / R / C / Y / U / P / H / Z / T، و Ctrl+Z / S / I / M / K / D / F / U، و Ctrl+1…7 لمساحات العمل.
+الحروف المنفردة بتشتغل في مساحات العمل بس، ومش وانت بتكتب في خانة.
 
-ألوان الكليبات من `Theme.labels`: blue, purple, seafoam, celery, turquoise, fuchsia, …
-للصوت: `ClipItem.waveform` بياخد مصفوفة قمم 0..1 من المحرك؛ لو فاضية بيترسم شكل تجريبي.
+## الهوية جوه البرنامج
 
-خصائص تانية: `timecode`, `ticks`, `renderBar`, `inPoint`, `outPoint`, `showRange`, `headerWidth`.
-
-### 3. المكتبة (Media)
-
-`edit.media.clips` مصفوفة:
-```js
-{ name, meta, duration, label, top, bottom, thumbnail }   // thumbnail = رابط صورة؛ top/bottom لون مؤقت لحد ما الصورة تيجي
-```
-
-### 4. الـ Inspector
-
-`clipName`, `clipMeta`, `groups` (مجموعات Transform/Opacity/Time وصفوفها)، `effects` (اسم + تشغيل/إيقاف).
-كل `PropertyRow` بيطلع `valueMoved(v)` و `keyframeToggled()`.
-
-### 5. الشريط العلوي
-
-`projectName`, `saveState`, `currentWorkspace` · Signals: `workspaceActivated(index)`, `menuActivated(name)`, `exportClicked()`.
+| العنصر | القاعدة |
+|---|---|
+| `ProductSymbol` | رمز FilmDraft Pro، لونه `Theme.productAmber`، من غير مربع خلفية |
+| `assets/brand/filmdraftpro-symbol.svg` | نفس الرمز SVG |
+| `assets/brand/filmdraftpro-appicon-*.png` | أيقونة التطبيق للنظام (16 → 1024): الرمز الكهرماني على لون خلفية الواجهة `#111111` |
+| `tokens.json` | كل قيم `Theme.qml` بصيغة JSON (متولّدة منه) |
 
 ## ملاحظات
 
-- الألوان كلها في `Theme.qml`؛ أي تعديل هناك بيمشي على الواجهة كلها. `tokens.json` نسخة منها لأي أداة تانية.
-- النافذة بتتظبط تلقائي لحد 1100×720: حالة المشروع وبعض القوايم وأزرار ثانوية بتختفي في المساحات الصغيرة.
-- البيانات الموجودة دلوقتي (Nile Documentary وغيره) تجريبية، مكانها في `EditWorkspace.qml`، واستبدلها بموديلات المحرك.
-- الخطوط تحت رخصة SIL OFL (الملف في `fonts/`).
-- الشاشات التانية (Color, Audio, Titles, Export) لسه مش في الحزمة دي؛ زرار التبديل موجود وبيطلع `workspaceActivated`.
+- الواجهة ما فيهاش أي حاجة بتشغّل فيديو أو صوت أو تصدير بنفسها؛ ده شغل المحرك عن طريق الأوامر.
+- الـ waveforms والـ scopes والـ meters مرسومة من بيانات عرض؛ المحرك يبعت القيم الحقيقية لنفس الـ properties.
+- `tools/gen_module.py` بيحدّث `qmldir` و `qml/FilmDraft/CMakeLists.txt` لو زودت ملفات.

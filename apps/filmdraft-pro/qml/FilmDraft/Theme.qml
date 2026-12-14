@@ -28,8 +28,9 @@ QtObject {
     readonly property color accentSubtle: "#0c2175"   // selected rows, active tool backgrounds
     readonly property color textOnAccent: "#ffffff"
 
-    // ── Brand ────────────────────────────────────────────────
-    readonly property color brandViolet: "#8067ff"    // EffectDraft symbol only
+    // ── Product ──────────────────────────────────────────────
+    readonly property color productAmber: "#f0a34a"   // FilmDraft Pro symbol and product moments only
+    readonly property color productAmberDark: "#4a2a06"
 
     // ── Status ───────────────────────────────────────────────
     readonly property color negative: "#fc432e"
@@ -44,13 +45,26 @@ QtObject {
         "celery":    ["#4e9a17", "#153301"],
         "turquoise": ["#09838e", "#003136"],
         "fuchsia":   ["#ba3cce", "#4f005f"],
-        "orange":    ["#e06400", "#4a2000"]
+        "orange":    ["#e06400", "#4a2000"],
+        "yellow":    ["#da9f00", "#3d2c00"],
+        "magenta":   ["#e0245e", "#4d0b1f"]
     })
 
+    // ── Render bar and markers ───────────────────────────────
+    readonly property color renderRed: "#fc432e"
+    readonly property color renderYellow: "#da9f00"
+    readonly property color renderGreen: "#099d59"
+    readonly property var markerColours: ["#5681ff", "#18c16e", "#f9ce00", "#ff3377", "#ff8900", "#ad69e9", "#3fb1ff", "#f2f2f2"]
+
+    // ── Grade levels (Color workspace) ───────────────────────
+    readonly property color levelClip: "#4069fd"
+    readonly property color levelGroup: "#e06400"
+    readonly property color levelTimeline: "#9d4ee4"
+
     // ── Type ─────────────────────────────────────────────────
-    readonly property string fontSans: "IBM Plex Sans"
-    readonly property string fontMono: "IBM Plex Mono"
-    readonly property string fontArabic: "IBM Plex Sans Arabic"
+    readonly property string fontSans: "Barlow"          // interface and body
+    readonly property string fontMono: "Azeret Mono"     // timecode, numbers, specifications
+    readonly property string fontArabic: "Vazirmatn"     // Arabic text (also the fallback for Arabic inside Barlow text)
     readonly property int textXs: 10
     readonly property int textS: 11
     readonly property int textM: 12

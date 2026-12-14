@@ -1,46 +1,101 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// Timeline: toolbar, ruler, track headers, clips, render bar, in/out range and playhead.
-// tracks: [{ id, name, audio, height, targeted, clips: [{ start, length, label, color, video, fx, selected, tint }] }]
-// start and length are fractions (0..1) of the visible duration; the engine can map frames to these.
+// Timeline (Parts 12–15, 22, 24–29): tabs, timecode entry, tools, ruler with markers and render bar,
+// in/out range, track headers, clips with context menus, gaps, playhead, zoom.
+// tracks: [{ id, name, audio, height, targeted, patch, clips: [{ start, length, label, color, video, fx, selected, enabled, scene }] }]
+// markers: [{ pos, colour, name }]. start, length and pos are fractions (0..1) of the visible range.
 EdPanel {
     id: root
-    property string timecode: "00:01:24:12"
+    property var timelines: ["Rough cut 3", "Assembly"]
+    property int currentTimeline: 0
+    property int frames: 2112
+    property real fps: 25
     property real playhead: 0.42
     property real inPoint: 0.20
     property real outPoint: 0.70
-    property bool showRange: false
+    property bool showRange: true
+    property bool snap: true
+    property bool linked: true
+    property real zoom: 0.5
     property var ticks: ["00:00:00", "00:00:20", "00:00:40", "00:01:00", "00:01:20", "00:01:40", "00:02:00", "00:02:20"]
-    property var renderBar: [ { start: 0, length: 0.22, color: "#099d59" }, { start: 0.224, length: 0.25, color: "#da9f00" }, { start: 0.478, length: 0.30, color: "#099d59" } ]
-    property int headerWidth: 176
+    property var renderBar: [ { start: 0, length: 0.22, color: "#099d59" }, { start: 0.224, length: 0.25, color: "#da9f00" }, { start: 0.478, length: 0.30, color: "#099d59" }, { start: 0.82, length: 0.08, color: "#fc432e" } ]
+    property var markers: [ { pos: 0.12, colour: "#5681ff", name: "Opening" }, { pos: 0.33, colour: "#18c16e", name: "Tighten cut" },
+                            { pos: 0.52, colour: "#f9ce00", name: "Replace music hit" }, { pos: 0.71, colour: "#ff3377", name: "Village website" } ]
+    property int headerWidth: 206
     property var tracks: []
+    property int bottomTab: 0     // shown by EditWorkspace: 0 timeline, 1 markers, 2 index
     signal clipSelected(string trackId, int index)
     signal playheadMoved(real position)
 
-    readonly property int rulerHeight: 28
+    readonly property int rulerHeight: 30
 
     header: [
         Row {
-            x: 12
+            x: 10
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 12
-            Text { text: root.timecode; font.family: Theme.fontMono; font.pixelSize: Theme.textXl; font.weight: Font.Medium; color: Theme.accentText; anchors.verticalCenter: parent.verticalCenter }
+            spacing: 10
+            TimecodeField { frames: root.frames; fps: root.fps; pixelSize: Theme.textXl + 2; anchors.verticalCenter: parent.verticalCenter
+                onSeek: (f) => { root.frames = f; Cmd.run("playback.seekFrames", { frames: f }) } }
             Row {
                 spacing: 2
                 anchors.verticalCenter: parent.verticalCenter
-                EdIconButton { iconName: "snap"; checkable: true; checked: true; tip: "Snap (S)" }
-                EdIconButton { iconName: "link"; checkable: true; checked: true; tip: "Linked selection" }
-                EdIconButton { iconName: "marker"; tip: "Add marker (M)" }
-                EdIconButton { iconName: "captions"; tip: "Captions track" }
+                Repeater {
+                    model: root.timelines
+                    delegate: Rectangle {
+                        required property int index
+                        required property var modelData
+                        width: tt.implicitWidth + 22; height: 26; radius: Theme.radiusM
+                        color: index === root.currentTimeline ? Theme.controlHigh : "transparent"
+                        Text { id: tt; anchors.centerIn: parent; text: modelData; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: index === root.currentTimeline ? Theme.textTitle : Theme.textSubdued }
+                        MouseArea { anchors.fill: parent; onClicked: { root.currentTimeline = index; Cmd.run("timeline.open", { name: modelData }) } }
+                    }
+                }
+            }
+            Rectangle { width: 1; height: 18; color: Theme.divider; anchors.verticalCenter: parent.verticalCenter }
+            Row {
+                spacing: 2
+                anchors.verticalCenter: parent.verticalCenter
+                EdIconButton { iconName: "snap"; checkable: true; checked: root.snap; tip: "Snap (S)"; onClicked: { root.snap = !root.snap; Cmd.run("timeline.toggleSnap") } }
+                EdIconButton { iconName: "link"; checkable: true; checked: root.linked; tip: "Linked selection"; onClicked: { root.linked = !root.linked; Cmd.run("timeline.toggleLinkedSelection") } }
+                EdIconButton { iconName: "marker"; tip: "Add marker (M)"; onClicked: Cmd.run("marker.add") }
+                EdIconButton { iconName: "captions"; tip: "Captions track"; onClicked: Cmd.run("ui.workspace", { name: "Text" }) }
+                EdIconButton { iconName: "render"; tip: "Render"; onClicked: renderMenu.popup(this, 0, height) }
             }
         },
-        Text {
-            anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-            text: "Rough cut 3 · 25 fps"
-            font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued
+        Row {
+            anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+            spacing: 6
+            EdSegmented { visible: root.width > 900; model: ["Timeline", "Markers", "Index"]; currentIndex: root.bottomTab; itemHeight: 22; fontSize: Theme.textS; onActivated: (i) => root.bottomTab = i }
+            Icon { name: "zoom"; size: 14; color: Theme.textSubdued; anchors.verticalCenter: parent.verticalCenter }
+            EdSlider { width: 90; value: root.zoom; anchors.verticalCenter: parent.verticalCenter; onMoved: { root.zoom = value; Cmd.run("timeline.zoom", { value: value }) } }
         }
     ]
+
+    EdMenu {
+        id: renderMenu
+        items: [ { label: "Render in to out", key: "Enter", icon: "render", cmd: "render.inToOut" }, { label: "Render effects in to out", icon: "render", cmd: "render.effectsInToOut" },
+                 { label: "Render selection", icon: "render", cmd: "render.selection" }, { label: "Render audio", icon: "wave", cmd: "render.audio" }, { sep: true },
+                 { label: "Delete render files", icon: "trash", cmd: "render.deleteAll" }, { label: "Delete render files in to out…", icon: "trash", cmd: "ui.dialog", args: { name: "deleteRender" } },
+                 { sep: true }, { label: "Render settings…", icon: "wrench", cmd: "ui.dialog", args: { name: "preferences", section: "Timeline" } } ]
+        onChosen: (d) => { if (d.cmd && d.cmd.indexOf("render.") === 0 && d.cmd !== "render.deleteAll") Cmd.run("ui.dialog", { name: "renderProgress" }) }
+    }
+    EdMenu {
+        id: clipMenu
+        items: [ { label: "Cut", key: "Ctrl+X", cmd: "edit.cut" }, { label: "Copy", key: "Ctrl+C", cmd: "edit.copy" }, { label: "Paste attributes…", cmd: "edit.pasteAttributes" },
+                 { sep: true }, { label: "Enable", check: true, checked: true, cmd: "clip.toggleEnabled" }, { label: "Unlink", cmd: "clip.toggleLink" }, { label: "Group", cmd: "clip.group" },
+                 { label: "Speed / duration…", key: "Ctrl+R", icon: "rate", cmd: "clip.speed" }, { sep: true },
+                 { label: "Scale to frame size", icon: "fit", cmd: "clip.scaleToFrame" }, { label: "Set to frame size", icon: "fit", cmd: "clip.setToFrame" },
+                 { label: "Fill frame", icon: "fill", cmd: "clip.fillFrame" }, { label: "Reset transform", icon: "transform", cmd: "clip.resetTransform" }, { sep: true },
+                 { label: "Ripple delete", key: "Shift+Delete", cmd: "timeline.rippleDelete" }, { label: "Make subclip…", cmd: "ui.dialog", args: { name: "subclip" } },
+                 { label: "Render selection", icon: "render", cmd: "render.selection" }, { label: "Reveal in Media", cmd: "clip.revealInMedia" }, { sep: true }, { head: "Label" } ]
+            .concat(Object.keys(Theme.labels).map((k) => ({ label: k.charAt(0).toUpperCase() + k.slice(1), cmd: "clip.setLabel", args: { label: k } })))
+    }
+    EdMenu {
+        id: gapMenu
+        items: [ { label: "Ripple delete", key: "Shift+Delete", cmd: "timeline.rippleDeleteGap" }, { label: "Close gap", icon: "closeGap", cmd: "timeline.closeGap" },
+                 { label: "Close all gaps on this track", cmd: "timeline.closeAllGapsOnTrack" }, { sep: true }, { label: "Select all gaps in timeline", cmd: "timeline.selectAllGaps" } ]
+    }
 
     // ── Ruler ────────────────────────────────────────────────
     Rectangle {
@@ -56,8 +111,20 @@ EdPanel {
                 required property var modelData
                 x: ruler.width * index / root.ticks.length
                 height: ruler.height
-                Rectangle { width: 1; height: 8; y: ruler.height - 8; color: Theme.textDisabled }
-                Text { x: 4; y: 5; text: modelData; font.family: Theme.fontMono; font.pixelSize: Theme.textXs; color: Theme.textSubdued }
+                Rectangle { width: 1; height: 8; y: ruler.height - 9; color: Theme.textDisabled }
+                Text { x: 4; y: 4; text: modelData; font.family: Theme.fontMono; font.pixelSize: Theme.textXs; color: Theme.textSubdued }
+            }
+        }
+        Repeater {   // markers
+            model: root.markers
+            delegate: Item {
+                required property var modelData
+                x: ruler.width * modelData.pos - 5
+                y: 15; width: 10; height: 12
+                Rectangle { width: 10; height: 8; radius: 2; color: modelData.colour }
+                Rectangle { x: 4.5; y: 8; width: 1; height: 4; color: modelData.colour }
+                MouseArea { anchors.fill: parent; hoverEnabled: true; ToolTip.visible: containsMouse; ToolTip.text: modelData.name
+                    onDoubleClicked: Cmd.run("ui.dialog", { name: "marker", marker: modelData.name }) }
             }
         }
         Repeater {   // render status
@@ -74,17 +141,21 @@ EdPanel {
             visible: root.showRange
             x: ruler.width * root.inPoint
             width: ruler.width * (root.outPoint - root.inPoint)
-            height: ruler.height
-            color: "#144069fd"
+            height: 13
+            color: "#264069fd"
             border.width: 1; border.color: Theme.accentText
         }
         MouseArea {
             anchors.fill: parent
-            onPressed: (m) => { root.playhead = Math.max(0, Math.min(1, m.x / width)); root.playheadMoved(root.playhead) }
+            z: -1
+            onPressed: (m) => { root.playhead = Math.max(0, Math.min(1, m.x / width)); root.playheadMoved(root.playhead); Cmd.run("playback.seek", { position: root.playhead }) }
             onPositionChanged: (m) => { if (pressed) { root.playhead = Math.max(0, Math.min(1, m.x / width)); root.playheadMoved(root.playhead) } }
         }
     }
-    Rectangle { x: 0; width: root.headerWidth; height: root.rulerHeight; color: Theme.layer1 }
+    Rectangle {
+        x: 0; width: root.headerWidth; height: root.rulerHeight; color: Theme.layer1
+        Text { x: 10; anchors.verticalCenter: parent.verticalCenter; text: "Source · Target"; font.family: Theme.fontSans; font.pixelSize: Theme.textXs; color: Theme.textDisabled }
+    }
 
     // ── Tracks ───────────────────────────────────────────────
     Flickable {
@@ -111,6 +182,7 @@ EdPanel {
                         name: tr.modelData.name
                         audio: tr.modelData.audio === true
                         targeted: tr.modelData.targeted === true
+                        patch: tr.modelData.patch || ""
                     }
                     Item {
                         id: lane
@@ -118,6 +190,11 @@ EdPanel {
                         width: parent.width - root.headerWidth
                         height: parent.height
                         Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: Theme.dividerSoft }
+                        MouseArea {   // empty lane: right-click a gap
+                            anchors.fill: parent
+                            acceptedButtons: Qt.RightButton
+                            onClicked: gapMenu.popup()
+                        }
                         Repeater {
                             model: tr.modelData.clips
                             delegate: ClipItem {
@@ -133,8 +210,10 @@ EdPanel {
                                 video: modelData.video === true
                                 hasEffect: modelData.fx === true
                                 selected: modelData.selected === true
+                                enabledClip: modelData.enabled !== false
                                 thumbTint: modelData.tint || "#000000"
-                                onClicked: root.clipSelected(tr.modelData.id, index)
+                                onClicked: { root.clipSelected(tr.modelData.id, index); Cmd.run("timeline.selectClip", { track: tr.modelData.id, index: index }) }
+                                onRightClicked: clipMenu.popup()
                             }
                         }
                     }
@@ -149,9 +228,6 @@ EdPanel {
         height: parent.height
         z: 10
         Rectangle { x: -0.5; width: 1; height: parent.height; color: Theme.accent }
-        Rectangle {
-            x: -6; y: 2; width: 12; height: 12; radius: 2
-            color: Theme.accent
-        }
+        Rectangle { x: -6; y: 2; width: 12; height: 12; radius: 2; color: Theme.accent }
     }
 }
