@@ -1,24 +1,24 @@
 import QtQuick
 import QtQuick.Layouts
 
-// The Edit workspace: header, tools, media, viewer, inspector and timeline.
-// Every panel exposes its data as properties, so the engine can replace the demo arrays with real models.
-Rectangle {
+// Edit workspace: tools, media, viewer, inspector, and the timeline with Markers and Index views.
+// Each panel takes its data through properties, so the engine can replace the demo arrays with real models.
+Item {
     id: root
-    color: Theme.pasteboard
-
-    property alias header: appHeader
     property alias tools: toolRail
     property alias media: mediaPanel
     property alias viewer: viewerPanel
     property alias inspector: inspectorPanel
     property alias timeline: timelinePanel
+    property bool showTools: true
+    property bool showMedia: true
+    property bool showInspector: true
+    property bool showViewer: true
+    property bool showTimeline: true
 
     ColumnLayout {
-        anchors { fill: parent; margins: 4 }
+        anchors.fill: parent
         spacing: 4
-
-        AppHeader { id: appHeader; Layout.fillWidth: true; Layout.preferredHeight: Theme.headerHeight }
 
         RowLayout {
             Layout.fillWidth: true
@@ -27,49 +27,70 @@ Rectangle {
             Layout.minimumHeight: 300
             spacing: 4
 
-            ToolRail { id: toolRail; Layout.fillHeight: true; Layout.preferredWidth: 40 }
+            ToolRail { id: toolRail; visible: root.showTools; Layout.fillHeight: true; Layout.preferredWidth: 40 }
             MediaPanel {
                 id: mediaPanel
+                visible: root.showMedia
                 Layout.fillHeight: true
-                Layout.preferredWidth: 320
+                Layout.preferredWidth: root.width > 1500 ? 440 : 330
                 Layout.minimumWidth: 260
                 clips: [
-                    { name: "Felucca_Wide.mov", meta: "4K · 25 fps", duration: "01:15", label: Theme.labels.blue[0], top: "#c8571e", bottom: "#1a1430" },
-                    { name: "Aswan_Drone_01.mp4", meta: "4K · 25 fps", duration: "00:42", label: Theme.labels.seafoam[0], top: "#7c9a3a", bottom: "#2a5d8a" },
-                    { name: "Market_Interview_A.mov", meta: "1080p · 25 fps", duration: "06:02", label: Theme.labels.blue[0], top: "#5a3a1a", bottom: "#1c140c" },
-                    { name: "Nubian_Village.mp4", meta: "4K · 25 fps", duration: "02:31", label: Theme.labels.seafoam[0], top: "#3b7fd1", bottom: "#d8a04a" },
-                    { name: "Ambience_River.wav", meta: "Stereo · 48 kHz", duration: "03:00", label: Theme.labels.turquoise[0], top: "#0b97a4", bottom: "#05454c" },
-                    { name: "Score_Theme_v2.wav", meta: "Stereo · 48 kHz", duration: "02:48", label: Theme.labels.fuchsia[0], top: "#ad33c0", bottom: "#4f005f" }
+                    { name: "Felucca_Wide.mov", kind: "video", scene: "felucca", duration: "01:15", meta: "4K · 25 fps", label: "blue", fps: "25.00", start: "00:00:00:00", video: "3840×2160", used: 3 },
+                    { name: "Aswan_Drone_01.mp4", kind: "video", scene: "drone", duration: "00:42", meta: "4K · 25 fps", label: "seafoam", fps: "25.00", start: "00:00:00:00", video: "3840×2160", used: 2 },
+                    { name: "Market_Interview_A.mov", kind: "video", scene: "market", duration: "06:02", meta: "1080p · 25 fps", label: "blue", fps: "25.00", start: "10:02:14:00", video: "1920×1080", used: 4 },
+                    { name: "Market_Interview_B.mov", kind: "video", scene: "market", duration: "04:57", meta: "1080p · 25 fps", label: "blue", fps: "25.00", start: "10:21:40:00", video: "1920×1080", used: 0 },
+                    { name: "Nubian_Village.mp4", kind: "video", scene: "village", duration: "02:31", meta: "4K · 25 fps", label: "seafoam", fps: "25.00", start: "00:00:00:00", video: "3840×2160", used: 1 },
+                    { name: "Title_Plate.png", kind: "image", scene: "title", duration: "00:05", meta: "Still · 4K", label: "purple", fps: "—", start: "—", video: "3840×2160", used: 1 },
+                    { name: "Ambience_River.wav", kind: "audio", scene: "river", duration: "03:00", meta: "Stereo · 48 kHz", label: "turquoise", fps: "48000 Hz", start: "00:00:00:00", video: "—", used: 1 },
+                    { name: "Score_Theme_v2.wav", kind: "audio", scene: "music", duration: "02:48", meta: "Stereo · 48 kHz", label: "fuchsia", fps: "48000 Hz", start: "00:00:00:00", video: "—", used: 1 },
+                    { name: "Rough cut 3", kind: "timeline", scene: "felucca", duration: "24:10", meta: "Timeline · 4K 25", label: "yellow", fps: "25.00", start: "00:00:00:00", video: "3840×2160" },
+                    { name: "Assembly", kind: "timeline", scene: "desert", duration: "41:12", meta: "Timeline · 4K 25", label: "yellow", fps: "25.00", start: "00:00:00:00", video: "3840×2160" }
                 ]
             }
-            ViewerPanel { id: viewerPanel; Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumWidth: 420 }
-            InspectorPanel { id: inspectorPanel; Layout.fillHeight: true; Layout.preferredWidth: 310; Layout.minimumWidth: 260 }
+            ViewerPanel { id: viewerPanel; visible: root.showViewer; Layout.fillWidth: true; Layout.fillHeight: true; Layout.minimumWidth: 420 }
+            InspectorPanel { id: inspectorPanel; visible: root.showInspector; Layout.fillHeight: true; Layout.preferredWidth: 310; Layout.minimumWidth: 260 }
         }
 
-        TimelinePanel {
-            id: timelinePanel
+        Item {
+            visible: root.showTimeline
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.round(Math.max(220, Math.min(348, root.height * 0.42)))
+            Layout.preferredHeight: Math.round(Math.max(220, Math.min(360, root.height * 0.42)))
             Layout.minimumHeight: 220
-            tracks: [
-                { id: "V3", name: "Titles", height: 36, clips: [
-                    { start: 0.08, length: 0.14, label: "Opening title", color: "purple", video: true, tint: "#0a0a0a" },
-                    { start: 0.63, length: 0.12, label: "Lower third · Amira", color: "purple", video: true, tint: "#40007a" } ] },
-                { id: "V2", name: "B-roll", height: 40, clips: [
-                    { start: 0.22, length: 0.17, label: "Aswan_Drone_01", color: "seafoam", video: true, fx: true, tint: "#3c7a0f" },
-                    { start: 0.52, length: 0.09, label: "Nubian_Village", color: "seafoam", video: true, tint: "#0d7dba" } ] },
-                { id: "V1", name: "Main", height: 44, targeted: true, clips: [
-                    { start: 0.0, length: 0.22, label: "Market_Interview_A", color: "blue", video: true, tint: "#3a280e" },
-                    { start: 0.224, length: 0.25, label: "Felucca_Wide", color: "blue", video: true, fx: true, selected: true, tint: "#e06400" },
-                    { start: 0.478, length: 0.30, label: "Market_Interview_A", color: "blue", video: true, tint: "#3a280e" } ] },
-                { id: "A1", name: "Dialogue", height: 44, audio: true, targeted: true, clips: [
-                    { start: 0.0, length: 0.22, label: "Interview A", color: "celery" },
-                    { start: 0.478, length: 0.30, label: "Interview A", color: "celery" } ] },
-                { id: "A2", name: "Ambience", height: 40, audio: true, clips: [
-                    { start: 0.10, length: 0.58, label: "Ambience_River", color: "turquoise" } ] },
-                { id: "A3", name: "Music", height: 40, audio: true, clips: [
-                    { start: 0.04, length: 0.86, label: "Score_Theme_v2", color: "fuchsia" } ] }
-            ]
+            TimelinePanel {
+                id: timelinePanel
+                anchors.fill: parent
+                tracks: [
+                    { id: "V3", name: "Titles", height: 36, clips: [
+                        { start: 0.08, length: 0.14, label: "Opening title", color: "purple", video: true, tint: "#0a0a0a" },
+                        { start: 0.63, length: 0.12, label: "Lower third · Amira", color: "purple", video: true, tint: "#40007a" } ] },
+                    { id: "V2", name: "B-roll", height: 40, clips: [
+                        { start: 0.22, length: 0.17, label: "Aswan_Drone_01", color: "seafoam", video: true, fx: true, tint: "#3c7a0f" },
+                        { start: 0.52, length: 0.09, label: "Nubian_Village", color: "seafoam", video: true, tint: "#0d7dba" },
+                        { start: 0.70, length: 0.03, label: "Drone_Alt", color: "seafoam", video: true, enabled: false, tint: "#3c7a0f" } ] },
+                    { id: "V1", name: "Main", height: 44, targeted: true, patch: "V1", clips: [
+                        { start: 0.0, length: 0.22, label: "Market_Interview_A", color: "blue", video: true, tint: "#3a280e" },
+                        { start: 0.224, length: 0.25, label: "Felucca_Wide", color: "blue", video: true, fx: true, selected: true, tint: "#e06400" },
+                        { start: 0.478, length: 0.30, label: "Market_Interview_A", color: "blue", video: true, tint: "#3a280e" } ] },
+                    { id: "A1", name: "Dialogue", height: 44, audio: true, targeted: true, patch: "A1", clips: [
+                        { start: 0.0, length: 0.22, label: "Interview A", color: "celery" },
+                        { start: 0.478, length: 0.30, label: "Interview A", color: "celery" } ] },
+                    { id: "A2", name: "Ambience", height: 40, audio: true, clips: [
+                        { start: 0.10, length: 0.58, label: "Ambience_River", color: "turquoise" } ] },
+                    { id: "A3", name: "Music", height: 40, audio: true, clips: [
+                        { start: 0.04, length: 0.86, label: "Score_Theme_v2", color: "fuchsia" } ] }
+                ]
+            }
+            // Markers and Index replace the tracks; the timeline header with its switch stays on top
+            MarkersPanel {
+                visible: timelinePanel.bottomTab === 1
+                anchors { fill: parent; topMargin: timelinePanel.headerHeight }
+                radius: 0
+            }
+            TimelineIndexPanel {
+                visible: timelinePanel.bottomTab === 2
+                anchors { fill: parent; topMargin: timelinePanel.headerHeight }
+                radius: 0
+            }
         }
     }
 }

@@ -12,6 +12,7 @@ Item {
     property real strokeWidth: 1.5          // in 24-grid units, like the design
     readonly property bool filled: IconData.filled[name] === true
 
+    onNameChanged: if (name !== "" && IconData.paths[name] === undefined) console.warn("FilmDraft: unknown icon", name)
     implicitWidth: size
     implicitHeight: size
 

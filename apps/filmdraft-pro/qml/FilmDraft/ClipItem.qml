@@ -12,7 +12,9 @@ Rectangle {
     property bool hasEffect: false
     property var waveform: []          // 0..1 peaks, from the engine; a demo shape is drawn when empty
     property color thumbTint: "#3a280e"
+    property bool enabledClip: true
     signal clicked()
+    signal rightClicked()
 
     radius: Theme.radiusS
     color: root.dark
@@ -82,5 +84,7 @@ Rectangle {
         }
     }
 
-    MouseArea { anchors.fill: parent; onClicked: root.clicked() }
+    opacity: enabledClip ? 1 : 0.45
+    MouseArea { anchors.fill: parent; acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onClicked: (m) => { root.clicked(); if (m.button === Qt.RightButton) root.rightClicked() } }
 }

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 project(FilmDraftPro VERSION 0.1.0 LANGUAGES CXX)
+# The interface shows this version (Home and About). Set it from your release process.
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,7 +14,8 @@ qt_standard_project_setup()
 add_subdirectory(qml/FilmDraft)
 
 # ── Application ─────────────────────────────────────────────
-qt_add_executable(FilmDraftPro src/main.cpp)
+qt_add_executable(FilmDraftPro src/main.cpp src/FilmDraftEngine.h src/LoggingEngine.h)
+target_compile_definitions(FilmDraftPro PRIVATE FILMDRAFT_VERSION="${PROJECT_VERSION}")
 
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
 qt_add_qml_module(FilmDraftPro
@@ -28,7 +30,7 @@ file(GLOB FILMDRAFT_ICONS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} assets/icons/*.sv
 qt_add_resources(FilmDraftPro "filmdraft_assets"
     PREFIX "/"
     FILES ${FILMDRAFT_FONTS} ${FILMDRAFT_ICONS}
-          assets/brand/effectdraft-symbol.svg
+          assets/brand/filmdraftpro-symbol.svg
           assets/brand/filmdraftpro-appicon-256.png
 )
 

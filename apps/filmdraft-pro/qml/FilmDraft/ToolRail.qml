@@ -1,11 +1,11 @@
 import QtQuick
 
-// Vertical tool palette. currentTool holds the active tool id.
+// Vertical tool palette (Parts 24–27). currentTool holds the active tool id; choosing runs tool.set { id }.
 Rectangle {
     id: root
     property string currentTool: "select"
     property var tools: [
-        { id: "select", tip: "Selection (V)" }, { id: "trackFwd", tip: "Track select forward (A)" },
+        { id: "select", tip: "Selection (V)" }, { id: "trackFwd", tip: "Track select forward (A)" }, { id: "trackBack", tip: "Track select backward (Shift+A)" },
         { id: "sep" },
         { id: "ripple", tip: "Ripple edit (B)" }, { id: "roll", tip: "Rolling edit (N)" }, { id: "rate", tip: "Rate stretch (R)" },
         { id: "sep" },
@@ -14,6 +14,7 @@ Rectangle {
         { id: "pen", tip: "Pen (P)" }, { id: "hand", tip: "Hand (H)" }, { id: "zoom", tip: "Zoom (Z)" }, { id: "type", tip: "Type (T)" }
     ]
     signal toolChosen(string id)
+    function choose(id) { currentTool = id; toolChosen(id); Cmd.run("tool.set", { id: id }) }
 
     implicitWidth: 40
     radius: Theme.radiusPanel
@@ -40,7 +41,7 @@ Rectangle {
                         checkable: true
                         accented: true
                         checked: root.currentTool === modelData.id
-                        onClicked: { root.currentTool = modelData.id; root.toolChosen(modelData.id) }
+                        onClicked: root.choose(modelData.id)
                     }
                 }
             }

@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// Text button. variant: "primary" (blue), "secondary" (outlined), "quiet" (no fill).
+// Text button. variant: "primary" (blue), "secondary" (outlined), "quiet" (no fill), "danger" (red).
 Button {
     id: control
     property string variant: "secondary"
@@ -13,11 +13,11 @@ Button {
     rightPadding: 12
     font.family: Theme.fontSans
     font.pixelSize: Theme.textL
-    font.weight: variant === "primary" ? Font.Medium : Font.Normal
+    font.weight: variant === "primary" || variant === "danger" ? Font.Medium : Font.Normal
     hoverEnabled: true
 
     readonly property color fg: !enabled ? Theme.textDisabled
-                               : variant === "primary" ? Theme.textOnAccent : Theme.textTitle
+                               : variant === "primary" || variant === "danger" ? Theme.textOnAccent : Theme.textTitle
 
     contentItem: Row {
         spacing: 6
@@ -40,7 +40,8 @@ Button {
 
     background: Rectangle {
         radius: Theme.radiusL
-        color: control.variant === "primary"
+        color: control.variant === "danger" ? (control.hovered ? "#e5321f" : Theme.negative)
+               : control.variant === "primary"
                ? (control.down ? Qt.darker(Theme.accentHover, 1.1) : control.hovered ? Theme.accentHover : Theme.accent)
                : control.variant === "quiet"
                  ? (control.hovered ? Theme.hover : "transparent")
