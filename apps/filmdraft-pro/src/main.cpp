@@ -22,6 +22,9 @@ Q_IMPORT_QML_PLUGIN(FilmDraftPlugin)
 
 int main(int argc, char *argv[])
 {
+    // Sharp on 1080p, 2K and 4K: follow Windows' exact scale (125 %, 150 %, 175 %...) instead of rounding
+    // it, so text and shapes are drawn at the screen's real density, never stretched.
+    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     QGuiApplication app(argc, argv);
     QGuiApplication::setOrganizationName(QStringLiteral("EffectDraft"));
     QGuiApplication::setApplicationName(QStringLiteral("FilmDraft Pro"));

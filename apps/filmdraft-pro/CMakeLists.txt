@@ -34,6 +34,7 @@ qt_add_resources(FilmDraftPro "filmdraft_assets"
     FILES ${FILMDRAFT_FONTS} ${FILMDRAFT_ICONS}
           assets/brand/filmdraftpro-symbol.svg
           assets/brand/filmdraftpro-appicon-256.png
+          assets/splash/dither.png
 )
 
 target_link_libraries(FilmDraftPro PRIVATE
