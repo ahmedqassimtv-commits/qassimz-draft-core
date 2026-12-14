@@ -6,6 +6,9 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 
@@ -184,6 +187,17 @@ const char* documentExtension(DocumentKind kind) {
     }
 }
 
+// Every JSON field that holds a media file path: clip "media" on every track, and Project panel item "path".
+static void forEachMediaRef(Json& projectJson, const std::function<void(Json& field)>& fn) {
+    for (auto& sj : projectJson["sequences"].asArray())
+        for (const char* key : {"videoTracks", "audioTracks"})
+            for (auto& tj : sj[key].asArray())
+                for (auto& cj : tj["clips"].asArray())
+                    if (cj.contains("media")) fn(cj["media"]);
+    if (projectJson.contains("panel"))
+        for (auto& ij : projectJson["panel"]["items"].asArray()) fn(ij["path"]);
+}
+
 Result<void> savePackage(const Project& project, const std::string& path, const PackageOptions& opts) {
     ZipArchive zip;
     zip.add("mimetype", std::string("application/x-qassimz-draft"), false);
@@ -192,21 +206,20 @@ Result<void> savePackage(const Project& project, const std::string& path, const 
     if (opts.collectMedia) {
         // Rewrite media paths to package-relative "media/<n>_<file>".
         std::map<std::string, std::string> mapped;
-        for (auto& sj : projectJson["sequences"].asArray())
-            for (const char* key : {"videoTracks", "audioTracks"})
-                for (auto& tj : sj[key].asArray())
-                    for (auto& cj : tj["clips"].asArray()) {
-                        std::string media = cj.at("media").asString();
-                        if (media.empty()) continue;
-                        if (!mapped.count(media)) {
-                            std::string inner = "media/" + std::to_string(mapped.size()) + "_" + fs::path(media).filename().string();
-                            auto data = readFile(media);
-                            if (!data) return data.error();
-                            zip.add(inner, std::move(data.value()), false); // media is already compressed
-                            mapped[media] = inner;
-                        }
-                        cj["media"] = "package:" + mapped[media];
-                    }
+        std::optional<Error> failed;
+        forEachMediaRef(projectJson, [&](Json& field) {
+            std::string media = field.asString();
+            if (media.empty() || failed) return;
+            if (!mapped.count(media)) {
+                std::string inner = "media/" + std::to_string(mapped.size()) + "_" + fs::path(media).filename().string();
+                auto data = readFile(media);
+                if (!data) { failed = data.error(); return; }
+                zip.add(inner, std::move(data.value()), false); // media is already compressed
+                mapped[media] = inner;
+            }
+            field = "package:" + mapped[media];
+        });
+        if (failed) return *failed;
     }
 
     Json manifest = Json::object();
@@ -246,22 +259,21 @@ Result<ProjectPtr> loadPackage(const std::string& path) {
     if (manifest.value().at("mediaCollected").asBool()) {
         fs::path dir = fs::path(path).parent_path() / (fs::path(path).stem().string() + "_media");
         fs::create_directories(dir);
-        for (auto& sj : json.value()["sequences"].asArray())
-            for (const char* key : {"videoTracks", "audioTracks"})
-                for (auto& tj : sj[key].asArray())
-                    for (auto& cj : tj["clips"].asArray()) {
-                        std::string media = cj.at("media").asString();
-                        if (media.rfind("package:", 0) != 0) continue;
-                        std::string inner = media.substr(8);
-                        fs::path out = dir / fs::path(inner).filename();
-                        if (!fs::exists(out)) {
-                            const auto* data = zip.find(inner);
-                            if (!data) return makeError("missing packaged media " + inner);
-                            std::ofstream f(out, std::ios::binary);
-                            f.write(reinterpret_cast<const char*>(data->data()), static_cast<std::streamsize>(data->size()));
-                        }
-                        cj["media"] = out.string();
-                    }
+        std::optional<Error> failed;
+        forEachMediaRef(json.value(), [&](Json& field) {
+            std::string media = field.asString();
+            if (media.rfind("package:", 0) != 0 || failed) return;
+            std::string inner = media.substr(8);
+            fs::path out = dir / fs::path(inner).filename();
+            if (!fs::exists(out)) {
+                const auto* data = zip.find(inner);
+                if (!data) { failed = makeError("missing packaged media " + inner); return; }
+                std::ofstream f(out, std::ios::binary);
+                f.write(reinterpret_cast<const char*>(data->data()), static_cast<std::streamsize>(data->size()));
+            }
+            field = out.string();
+        });
+        if (failed) return *failed;
     }
     return Project::fromJson(json.value());
 }
