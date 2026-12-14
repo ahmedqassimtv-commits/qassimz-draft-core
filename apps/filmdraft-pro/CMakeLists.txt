@@ -18,11 +18,13 @@ qt_add_executable(FilmDraftPro src/main.cpp src/FilmDraftEngine.h src/LoggingEng
 target_compile_definitions(FilmDraftPro PRIVATE FILMDRAFT_VERSION="${PROJECT_VERSION}")
 
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
+# The start-up screen is its own file, outside the FilmDraft interface module (see qml/Splash.qml).
+set_source_files_properties(qml/Splash.qml PROPERTIES QT_RESOURCE_ALIAS Splash.qml)
 qt_add_qml_module(FilmDraftPro
     URI FilmDraftApp
     VERSION 1.0
     RESOURCE_PREFIX /qt/qml
-    QML_FILES qml/Main.qml
+    QML_FILES qml/Main.qml qml/Splash.qml
 )
 
 file(GLOB FILMDRAFT_FONTS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} fonts/*.ttf)
