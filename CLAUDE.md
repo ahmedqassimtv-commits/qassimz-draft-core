@@ -25,8 +25,13 @@ ThreadSanitizer: see README ("الاختبارات"); `tests/tsan.supp` only sil
 - Timeline edits go through `Editor` / `UndoStack` (they take `Project::lock` exclusively); renders on
   background threads take it shared.
 - Time is exact `Rational`; never accumulate floating-point seconds.
-- Never copy code from other projects, including `qassimz-core`; never use Adobe logos/assets.
+- `qassimz-core` (github.com/ahmedqassimtv-commits/qassimz-core, same owner) is being merged into Draft Core: port
+  its modules here with their tests, adapted to this engine's types (`qd::`, `Result`). Draft Core is the one engine;
+  `qassimz-core` is a source, not a second engine to keep alive.
+- Never copy code from third-party projects whose licence does not allow it; never use Adobe logos/assets.
 - Licences: FFmpeg and FriBidi are LGPL → dynamic linking only; libx264 is GPL → not for commercial builds.
 
 ## Workflow
-Work on a branch per task, keep `qd-tests` green, open a PR for the owner to review.
+Work on a branch per task, keep `qd-tests` green, open a PR (GitHub CI runs only on pull requests and on main).
+Merge only when GitHub CI is fully green (read the raw logs of any failure) and the tests pass on the owner's
+Windows machine; then report what changed, what is proven and what is not.
