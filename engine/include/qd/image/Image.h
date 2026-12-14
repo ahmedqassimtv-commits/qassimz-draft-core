@@ -5,6 +5,7 @@
 // This is the same convention used by professional compositors (Nuke, After Effects 32bpc):
 // blending and blurring in linear premultiplied space avoids dark fringes and banding.
 #include <cstdint>
+#include <atomic>
 #include <memory>
 #include <string>
 #include <utility>
@@ -53,10 +54,11 @@ public:
     bool empty() const { return m_width <= 0 || m_height <= 0; }
     size_t pixelCount() const { return static_cast<size_t>(m_width) * static_cast<size_t>(m_height); }
 
-    // Writable access drops the 8-bit source below (the pixels may change).
-    float* data() { m_srgb8.reset(); return m_pixels.data(); }
+    // Writable access marks the 8-bit source below as stale (the pixels may change). Only an atomic flag is
+    // written, so worker threads may each take rows of the same image at once (parallelFor fills do).
+    float* data() { m_srgb8Stale.set(); return m_pixels.data(); }
     const float* data() const { return m_pixels.data(); }
-    float* row(int y) { m_srgb8.reset(); return m_pixels.data() + static_cast<size_t>(y) * m_width * 4; }
+    float* row(int y) { m_srgb8Stale.set(); return m_pixels.data() + static_cast<size_t>(y) * m_width * 4; }
     const float* row(int y) const { return m_pixels.data() + static_cast<size_t>(y) * m_width * 4; }
 
     Color pixel(int x, int y) const;
@@ -76,7 +78,7 @@ public:
         int stride = 0;
     };
     // The 8-bit pixels this image was made from, while nothing has written to it since (else null).
-    const std::shared_ptr<const Srgb8>& srgb8Source() const { return m_srgb8; }
+    std::shared_ptr<const Srgb8> srgb8Source() const { return m_srgb8Stale.get() ? nullptr : m_srgb8; }
     void toRGBA8(uint8_t* dst, int strideBytes) const;
 
     // Debug I/O: binary PPM/PAM (no external dependencies).
@@ -86,7 +88,19 @@ private:
     int m_width = 0;
     int m_height = 0;
     std::vector<float, DefaultInitAllocator<float>> m_pixels;
+    // Set once anything writes to the pixels. The pointer itself is only assigned while one thread owns the
+    // image (construction, fromRGBA8, copies); the flag is what concurrent writers touch.
+    struct StaleFlag {
+        std::atomic<bool> v{false};
+        StaleFlag() = default;
+        StaleFlag(const StaleFlag& o) : v(o.v.load(std::memory_order_relaxed)) {}
+        StaleFlag& operator=(const StaleFlag& o) { v.store(o.v.load(std::memory_order_relaxed), std::memory_order_relaxed); return *this; }
+        void set() { v.store(true, std::memory_order_relaxed); }
+        void clear() { v.store(false, std::memory_order_relaxed); }
+        bool get() const { return v.load(std::memory_order_relaxed); }
+    };
     std::shared_ptr<const Srgb8> m_srgb8;
+    StaleFlag m_srgb8Stale;
 };
 
 using ImagePtr = std::shared_ptr<Image>;

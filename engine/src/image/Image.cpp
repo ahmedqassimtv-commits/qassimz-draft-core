@@ -186,13 +186,13 @@ Color Image::pixel(int x, int y) const {
 }
 
 void Image::setPixel(int x, int y, Color c) {
-    m_srgb8.reset();
+    m_srgb8Stale.set();
     float* p = m_pixels.data() + (static_cast<size_t>(y) * m_width + x) * 4;
     p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = c.a;
 }
 
 void Image::fill(Color c) {
-    m_srgb8.reset();
+    m_srgb8Stale.set();
     auto rows = [&](size_t y0, size_t y1) {
         float* p = m_pixels.data() + y0 * static_cast<size_t>(m_width) * 4;
         float* e = m_pixels.data() + y1 * static_cast<size_t>(m_width) * 4;
@@ -232,6 +232,7 @@ Image Image::fromRGBA8(std::vector<uint8_t>&& src, int width, int height, int st
     s->bytes = std::move(src);
     s->stride = strideBytes;
     img.m_srgb8 = std::move(s);
+    img.m_srgb8Stale.clear();   // the fill above wrote rows; these 8-bit pixels are exactly what it wrote
     return img;
 }
 
