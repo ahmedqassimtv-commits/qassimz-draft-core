@@ -85,6 +85,7 @@ private:
     qd_project *m_project = nullptr;
     QString m_path;                 // where the project is saved; empty = never saved
     bool m_dirty = false;
+    QString m_template;             // new-project template, for the first sequence
     QString m_currentBin;           // engine bin id as a string; empty = project root
     QStringList m_shownIds;         // item ids in the order the media panel shows them
     QPointer<QQuickWindow> m_window;

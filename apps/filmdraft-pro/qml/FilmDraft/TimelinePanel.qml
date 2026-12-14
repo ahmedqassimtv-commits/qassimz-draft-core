@@ -14,7 +14,7 @@ EdPanel {
     property real playhead: 0.42
     property real inPoint: 0.20
     property real outPoint: 0.70
-    property bool showRange: true
+    property bool showRange: outPoint > inPoint   // like Premiere: only once In and Out are set
     property bool snap: true
     property bool linked: true
     property real zoom: 0.5
@@ -40,6 +40,8 @@ EdPanel {
             Row {
                 spacing: 2
                 anchors.verticalCenter: parent.verticalCenter
+                Text { visible: root.timelines.length === 0; text: "(no sequences)"; anchors.verticalCenter: parent.verticalCenter
+                       color: Theme.textSubdued; font.family: Theme.fontSans; font.pixelSize: Theme.textM }
                 Repeater {
                     model: root.timelines
                     delegate: Rectangle {
@@ -223,6 +225,23 @@ EdPanel {
                     }
                 }
             }
+        }
+    }
+
+    // ── No sequence yet (Premiere: "Drop media here to create a sequence.") ──
+    Rectangle {
+        visible: root.timelines.length === 0
+        anchors.fill: parent   // the panel's content area (already below its header): covers ruler and tracks
+        color: Theme.layer1
+        z: 20
+        Text {
+            anchors.centerIn: parent
+            text: "Drop media here to create a sequence."
+            color: Theme.textBody; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium
+        }
+        DropArea {
+            anchors.fill: parent
+            onDropped: (d) => { if (d.hasUrls) Cmd.run("timeline.newFromFiles", { files: d.urls.map((u) => u.toString()) }) }
         }
     }
 

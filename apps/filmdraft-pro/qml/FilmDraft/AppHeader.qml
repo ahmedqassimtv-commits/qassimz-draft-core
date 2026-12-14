@@ -155,23 +155,22 @@ Rectangle {
         anchors { fill: parent; leftMargin: 10; rightMargin: 8 }
         spacing: 10
 
-        Item {   // product symbol and name; click goes Home
+        Item {   // product symbol and name (Home is in the File menu, not here)
             Layout.alignment: Qt.AlignVCenter
             implicitWidth: brand.implicitWidth
-            implicitHeight: 28
+            implicitHeight: 22
             Row {
                 id: brand
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: 8
-                ProductSymbol { size: 20; anchors.verticalCenter: parent.verticalCenter }
+                ProductSymbol { size: 16; anchors.verticalCenter: parent.verticalCenter }
                 Text {
                     text: "FilmDraft Pro"
-                    font.family: Theme.fontSans; font.pixelSize: Theme.textXl + 1; font.weight: Font.DemiBold
+                    font.family: Theme.fontSans; font.pixelSize: Theme.textXl; font.weight: Font.DemiBold
                     color: Theme.textTitle
                     anchors.verticalCenter: parent.verticalCenter
                 }
             }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.homeRequested() }
         }
 
         Row {
@@ -181,8 +180,8 @@ Rectangle {
                 delegate: Rectangle {
                     id: mb
                     required property var modelData
-                    width: menuText.implicitWidth + 16
-                    height: 28
+                    width: menuText.implicitWidth + 12
+                    height: 22
                     radius: Theme.radiusM
                     color: menuPopup.visible ? Theme.controlHigh : mm.containsMouse ? Theme.hover : "transparent"
                     Text {
@@ -201,7 +200,9 @@ Rectangle {
         Item { Layout.fillWidth: true }
 
         EdSegmented {
-            model: root.workspaces
+            // Export opens from the blue button on the right, so it is not a tab here too
+            model: root.workspaces.filter((w) => w !== "Export")
+            enabled: root.projectName !== ""   // workspaces open only with a project
             currentIndex: root.currentWorkspace
             onActivated: (i) => { root.currentWorkspace = i; root.workspaceActivated(i) }
         }
@@ -210,7 +211,7 @@ Rectangle {
 
         Row {
             spacing: 6
-            visible: root.width >= 1320
+            visible: root.width >= 1240 && root.projectName !== ""
             Layout.alignment: Qt.AlignVCenter
             Rectangle { width: 6; height: 6; radius: 3; color: Theme.positive; anchors.verticalCenter: parent.verticalCenter }
             Text {
@@ -220,6 +221,6 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
             }
         }
-        EdButton { text: "Export"; variant: "primary"; iconName: "export"; onClicked: Cmd.run("ui.workspace", { name: "Export" }) }
+        EdButton { text: "Export"; variant: "primary"; iconName: "export"; enabled: root.projectName !== ""; onClicked: Cmd.run("ui.workspace", { name: "Export" }) }
     }
 }

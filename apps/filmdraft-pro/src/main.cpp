@@ -34,6 +34,10 @@ int main(int argc, char *argv[])
     QApplication::setOrganizationName(QStringLiteral("EffectDraft"));
     QApplication::setApplicationName(QStringLiteral("FilmDraft Pro"));
     QApplication::setApplicationVersion(QStringLiteral(FILMDRAFT_VERSION));
+    // Developer checks (FILMDRAFT_SCRIPT) keep their own settings, so their throw-away projects never reach
+    // the person's Recent list.
+    if (qEnvironmentVariableIsSet("FILMDRAFT_SCRIPT"))
+        QApplication::setApplicationName(QStringLiteral("FilmDraft Pro Checks"));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/assets/brand/filmdraftpro-appicon-256.png")));
 
     // The controls draw themselves; Basic keeps the platform style out of ScrollBars and Popups.
@@ -92,7 +96,7 @@ int main(int argc, char *argv[])
     if (!window) return 2;
     // Developer check: FILMDRAFT_DEMO=1 shows the interface's sample data (no project, engine not attached),
     // opened on the Edit workspace, for looking at the panels themselves.
-    if (qEnvironmentVariableIsSet("FILMDRAFT_DEMO")) window->setProperty("showHome", false);
+    if (qEnvironmentVariableIsSet("FILMDRAFT_DEMO")) { window->setProperty("hasProject", true); window->setProperty("showHome", false); }
     else filmEngine.attachWindow(window);
     step("Ready", 1.0);
 

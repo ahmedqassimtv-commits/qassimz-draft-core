@@ -38,7 +38,7 @@ EdPanel {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             EdSegmented { model: ["Source", "Timeline"]; currentIndex: root.source; onActivated: (i) => { root.source = i; root.mode = "normal"; Cmd.run("viewer.show", { which: i === 0 ? "source" : "timeline" }) } }
-            Text { text: root.source === 0 ? (root.sourceClip === "" ? "(no clips)" : root.sourceClip) : root.sequenceName; font.family: Theme.fontSans; font.pixelSize: Theme.textL; color: Theme.textBody; anchors.verticalCenter: parent.verticalCenter }
+            Text { text: root.source === 0 ? (root.sourceClip === "" ? "(no clips)" : root.sourceClip) : (root.sequenceName === "" ? "(no sequences)" : root.sequenceName); font.family: Theme.fontSans; font.pixelSize: Theme.textL; color: Theme.textBody; anchors.verticalCenter: parent.verticalCenter }
             Rectangle {
                 visible: root.mode !== "normal"
                 anchors.verticalCenter: parent.verticalCenter
@@ -251,7 +251,7 @@ EdPanel {
             anchors { left: parent.left; right: parent.right; top: parent.top }
             height: 4
             color: Theme.control
-            Rectangle { x: parent.width * root.inPos; width: parent.width * (root.outPos - root.inPos); height: parent.height; color: "#664069fd" }
+            Rectangle { visible: root.outPos > root.inPos; x: parent.width * root.inPos; width: parent.width * (root.outPos - root.inPos); height: parent.height; color: "#664069fd" }
             Rectangle { width: parent.width * root.progress; height: parent.height; color: Theme.accent; opacity: 0.7 }
             MouseArea { anchors { fill: parent; topMargin: -4; bottomMargin: -4 } onPressed: (m) => { root.progress = m.x / width; Cmd.run("playback.seek", { position: root.progress }) } }
         }

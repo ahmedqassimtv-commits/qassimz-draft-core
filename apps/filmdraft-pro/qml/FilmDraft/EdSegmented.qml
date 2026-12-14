@@ -6,7 +6,7 @@ Rectangle {
     id: root
     property var model: []
     property int currentIndex: 0
-    property int itemHeight: 26
+    property int itemHeight: 20
     property int fontSize: Theme.textM
     signal activated(int index)
 
@@ -28,7 +28,7 @@ Rectangle {
                 required property int index
                 required property var modelData
                 readonly property bool on: index === root.currentIndex
-                width: label.implicitWidth + 24
+                width: label.implicitWidth + 18
                 height: root.itemHeight
                 radius: Theme.radiusM
                 color: on ? Theme.controlHigh : "transparent"
