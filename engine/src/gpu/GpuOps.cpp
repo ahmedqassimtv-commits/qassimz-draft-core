@@ -185,7 +185,7 @@ struct PackParams { int w, h, pad0, pad1; };
 } // namespace
 
 TexturePtr Device::uploadImage(const Image& img) {
-    const auto& src = img.srgb8Source();
+    const auto src = img.srgb8Source();
     if (!src || src->stride % 4 != 0 || src->bytes.size() < size_t(src->stride) * size_t(img.height())) return upload(img);
     auto packed = uploadBytes(src->bytes.data(), size_t(src->stride) * size_t(img.height()));
     auto out = create(img.width(), img.height());

@@ -53,4 +53,7 @@ set_target_properties(FilmDraftPro PROPERTIES
 
 if(MSVC)
   target_compile_options(FilmDraftPro PRIVATE /utf-8)
+  # File paths are UTF-8 in the whole process (Arabic folder names such as Documents\المستندات, OneDrive, ...):
+  # without this, Windows reads the engine's paths in the old code page and saving or opening fails.
+  target_sources(FilmDraftPro PRIVATE ${CMAKE_SOURCE_DIR}/cmake/utf8.manifest)
 endif()

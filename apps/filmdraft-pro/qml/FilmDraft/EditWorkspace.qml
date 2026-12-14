@@ -30,7 +30,6 @@ Item {
             Layout.minimumHeight: 300
             spacing: 4
 
-            ToolRail { id: toolRail; visible: root.showTools; Layout.fillHeight: true; Layout.preferredWidth: 40 }
             MediaPanel {
                 id: mediaPanel
                 visible: root.showMedia
@@ -59,7 +58,14 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: Math.round(Math.max(220, Math.min(360, root.height * 0.42)))
             Layout.minimumHeight: 220
-            // Audio Meters sit to the right of the timeline, as in Premiere's Editing workspace
+            // Tools sit to the left of the timeline and Audio Meters to its right, as in Premiere's Editing workspace
+            ToolRail {
+                id: toolRail
+                visible: root.showTools
+                anchors { top: parent.top; bottom: parent.bottom; left: parent.left }
+                width: visible ? 36 : 0
+            }
+            // (Audio Meters)
             AudioMetersPanel {
                 id: audioMetersPanel
                 anchors { top: parent.top; bottom: parent.bottom; right: parent.right }
@@ -67,7 +73,7 @@ Item {
             }
             TimelinePanel {
                 id: timelinePanel
-                anchors { left: parent.left; top: parent.top; bottom: parent.bottom; right: audioMetersPanel.left; rightMargin: 6 }
+                anchors { left: toolRail.right; leftMargin: toolRail.visible ? 4 : 0; top: parent.top; bottom: parent.bottom; right: audioMetersPanel.left; rightMargin: 4 }
                 tracks: [
                     { id: "V3", name: "Titles", height: 36, clips: [
                         { start: 0.08, length: 0.14, label: "Opening title", color: "purple", video: true, tint: "#0a0a0a" },

@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMessageBox>
+#include <QQmlContext>
 #include <QQuickWindow>
 #include <QSettings>
 #include <QStandardPaths>
@@ -187,12 +188,24 @@ void DraftCoreEngine::execute(const QString &id, const QVariantMap &args)
         if (i >= 0 && i < clips.size())
             QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(clips[i].toMap().value("path").toString()).absolutePath()));
     }
+    else if (id == "prefs.set" && args.value("key").toString() == "Theme") applyTheme(m_context, args.value("value").toString());
     else if (id == "edit.undo") undoRedo(true);
     else if (id == "edit.redo") undoRedo(false);
     else {
         const auto json = QJsonDocument(QJsonObject::fromVariantMap(args)).toJson(QJsonDocument::Compact);
         qInfo().noquote() << "engine (not connected yet):" << id << json;
     }
+}
+
+void DraftCoreEngine::applyTheme(QQmlContext *context, const QString &theme)
+{
+    m_context = context;
+    QString name = theme.toLower();
+    const char *json = qd_ui_tokens_json(name.toUtf8().constData());
+    if (!json) { name = "dark"; json = qd_ui_tokens_json("dark"); }
+    if (!json || !context) return;
+    context->setContextProperty(QStringLiteral("fdTokens"), QJsonDocument::fromJson(QByteArray(json)).object().toVariantMap());
+    QSettings().setValue("theme", name);
 }
 
 // ---------------------------------------------------------------- projects

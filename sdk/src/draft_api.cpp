@@ -11,6 +11,7 @@
 #include <string>
 
 #include "qd/image/ImageOps.h"
+#include "qd/ui/DesignTokens.h"
 #include "qd/core/Log.h"
 #include "qd/hub/Hub.h"
 #include "qd/workspace/Workspace.h"
@@ -705,6 +706,22 @@ int qd_panel_remove(qd_project* p, const qd_id* ids, int count) {
     if (!p) return fail("null project");
     auto r = p->editor->removePanelEntries(idList(ids, count));
     return r ? 1 : fail(r);
+}
+
+const char* qd_ui_tokens_json(const char* theme) {
+    static thread_local std::string out;
+    auto r = qd::ui::resolvedTokens(theme ? theme : "dark");
+    if (!r) { fail(r); return nullptr; }
+    out = r.value().dump(0);
+    return out.c_str();
+}
+
+const char* qd_ui_token_themes_json(void) {
+    static thread_local std::string out;
+    Json a = Json::array();
+    for (const auto& t : qd::ui::tokenThemes()) a.push(t);
+    out = a.dump(0);
+    return out.c_str();
 }
 
 void qd_history_clear(qd_project* p) { if (p) p->editor->history().clear(); }
