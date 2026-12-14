@@ -188,7 +188,7 @@ Result<void> Editor::renamePanelEntry(ObjectId id, const std::string& name) {
 }
 
 Result<void> Editor::setPanelLabel(const std::vector<ObjectId>& ids, int label) {
-    if (label < 0 || label > kLabelCount) return makeError("label must be 0 to 8");
+    if (label < 0 || label > kLabelCount) return makeError("label must be 0 to 16");
     return editPanel("Label", [&](ProjectPanel& p) -> Result<void> {
         int n = 0;
         for (auto& m : p.items)

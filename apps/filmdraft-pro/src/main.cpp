@@ -1,13 +1,18 @@
 // FilmDraft Pro: application entry.
+// The engine is Draft Core (QassimzDraftCore library, C API); DraftCoreEngine turns interface commands into engine calls.
 // Registers the interface fonts (Barlow, Azeret Mono, Vazirmatn), sets the app icon,
 // shows the start-up screen (Splash.qml, its own file), exposes the engine as "fdEngine",
 // loads Main.qml from the FilmDraftApp module, then swaps the start-up screen for the main window.
 
 #include <QDirIterator>
 #include <QElapsedTimer>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFont>
 #include <QFontDatabase>
-#include <QGuiApplication>
+#include <QApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -16,7 +21,7 @@
 #include <QTimer>
 #include <QtQml/QQmlExtensionPlugin>
 
-#include "LoggingEngine.h"   // replace with your engine class
+#include "DraftCoreEngine.h"
 
 Q_IMPORT_QML_PLUGIN(FilmDraftPlugin)
 
@@ -24,12 +29,12 @@ int main(int argc, char *argv[])
 {
     // Sharp on 1080p, 2K and 4K: follow Windows' exact scale (125 %, 150 %, 175 %...) instead of rounding
     // it, so text and shapes are drawn at the screen's real density, never stretched.
-    QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
-    QGuiApplication app(argc, argv);
-    QGuiApplication::setOrganizationName(QStringLiteral("EffectDraft"));
-    QGuiApplication::setApplicationName(QStringLiteral("FilmDraft Pro"));
-    QGuiApplication::setApplicationVersion(QStringLiteral(FILMDRAFT_VERSION));
-    QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/assets/brand/filmdraftpro-appicon-256.png")));
+    QApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
+    QApplication app(argc, argv);   // Widgets only for the system file and message dialogs
+    QApplication::setOrganizationName(QStringLiteral("EffectDraft"));
+    QApplication::setApplicationName(QStringLiteral("FilmDraft Pro"));
+    QApplication::setApplicationVersion(QStringLiteral(FILMDRAFT_VERSION));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/assets/brand/filmdraftpro-appicon-256.png")));
 
     // The controls draw themselves; Basic keeps the platform style out of ScrollBars and Popups.
     QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -41,7 +46,7 @@ int main(int argc, char *argv[])
     QFont::insertSubstitution(QStringLiteral("Barlow"), QStringLiteral("Vazirmatn"));
     QFont uiFont(QStringLiteral("Barlow"));
     uiFont.setPixelSize(13);
-    QGuiApplication::setFont(uiFont);
+    QApplication::setFont(uiFont);
 
     // ── start-up screen: shown first, before the engine and the interface load
     QElapsedTimer shownFor;
@@ -68,11 +73,12 @@ int main(int argc, char *argv[])
         return app.exec();
     }
 
-    LoggingEngine filmEngine;   // your engine here
+    DraftCoreEngine filmEngine;   // Draft Core, through its C API
     step("Loading interface…", 0.60);
 
     QQmlApplicationEngine engine;
     engine.addImportPath(QStringLiteral("qrc:/qt/qml"));
+    engine.addImageProvider(QStringLiteral("fdthumb"), new ThumbnailProvider);   // the engine owns it
     engine.rootContext()->setContextProperty(QStringLiteral("fdEngine"), &filmEngine);
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
@@ -84,6 +90,7 @@ int main(int argc, char *argv[])
         return 1;
     auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
     if (!window) return 2;
+    filmEngine.attachWindow(window);
     step("Ready", 1.0);
 
     // At least ~1.5 s on screen so it reads as a start-up screen, not a flicker.
@@ -95,11 +102,23 @@ int main(int argc, char *argv[])
         if (auto* w = qobject_cast<QQuickWindow*>(splash)) w->close();
     });
 
+    // Developer check: FILMDRAFT_SCRIPT=<file.json> runs interface commands in order once the window is up,
+    // e.g. [["project.create", {"name": "Test", "location": "/tmp"}], ["media.import", {"files": ["/tmp/a.mp4"]}]].
+    const QString script = qEnvironmentVariable("FILMDRAFT_SCRIPT");
+    if (!script.isEmpty()) {
+        QFile f(script);
+        const QJsonArray steps = f.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(f.readAll()).array() : QJsonArray();
+        QTimer::singleShot(wait + 300, &app, [&filmEngine, steps] {
+            for (const auto &st : steps)
+                filmEngine.execute(st.toArray().at(0).toString(), st.toArray().at(1).toObject().toVariantMap());
+        });
+    }
+
     // Developer check: FILMDRAFT_SHOT=<file.png> saves the main window once it has drawn, then quits (works with
     // QT_QPA_PLATFORM=offscreen, so builds can be checked without a screen).
     const QString shot = qEnvironmentVariable("FILMDRAFT_SHOT");
     if (!shot.isEmpty()) {
-        QTimer::singleShot(wait + 2000, &app, [window, shot] {
+        QTimer::singleShot(wait + (script.isEmpty() ? 2000 : 4000), &app, [window, shot] {
             const bool ok = window->grabWindow().save(shot);
             QCoreApplication::exit(ok ? 0 : 3);
         });

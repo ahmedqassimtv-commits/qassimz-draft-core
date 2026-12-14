@@ -102,7 +102,7 @@ PTEST(project_panel_bins_rename_label_move_remove) {
     PCHECK(!ed.renamePanelEntry(ia, "").ok());
     PCHECK(ed.setPanelLabel({ia, ib}, 3).ok());
     PCHECK(proj->panel.findItem(ib)->label == 3);
-    PCHECK(!ed.setPanelLabel({ia}, 9).ok());
+    PCHECK(!ed.setPanelLabel({ia}, 17).ok());
 
     PCHECK(ed.movePanelEntries({ib}, 0).ok());
     PCHECK(proj->panel.findItem(ib)->bin == 0);

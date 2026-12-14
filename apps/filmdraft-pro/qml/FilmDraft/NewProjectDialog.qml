@@ -9,6 +9,8 @@ EdDialog {
     acceptText: "Create project"
     width: 860; height: 600
     property string template: "Documentary"
+    property alias projectName: nameField.text
+    property alias location: locField.text   // the engine fills this in (default folder, Browse…)
     property var templates: [["Blank 16:9", "3840×2160 · 25", 32, 18], ["Documentary", "3840×2160 · 25", 32, 18], ["Vertical 9:16", "1080×1920 · 30", 12, 22],
                              ["Square 1:1", "1080×1080 · 30", 18, 18], ["Interview", "1920×1080 · 25", 32, 18], ["Cinema 2.39:1", "4096×1716 · 24", 32, 13]]
     property var summary: [["Frame size", "3840 × 2160"], ["Frame rate", "25.00 fps"], ["Pixel aspect", "Square 1.0"], ["Audio", "48 kHz · Stereo"],

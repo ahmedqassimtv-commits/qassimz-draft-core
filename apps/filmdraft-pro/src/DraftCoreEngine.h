@@ -1,0 +1,90 @@
+// FilmDraft Pro <-> Draft Core: the real engine behind the interface.
+//
+// Receives every command the interface sends (FilmDraftEngine::execute) and runs it on the Draft Core engine
+// through its C API only (qassimz/draft.h, the QassimzDraftCore library), then writes the resulting state back
+// into the window's properties (README, "State"). Commands it does not handle yet are logged, like LoggingEngine.
+//
+// Milestone 1: projects (new, open, save, save as, save a copy, close, recent list, unsaved-changes prompts),
+// the Project panel (import, bins, labels, clear, thumbnails) and undo / redo.
+#pragma once
+
+#include <QHash>
+#include <QPointer>
+#include <QQuickImageProvider>
+#include <QStringList>
+#include <QVariantList>
+
+#include "FilmDraftEngine.h"
+
+struct qd_project;
+class QQuickWindow;
+
+// Thumbnails for the interface: image://fdthumb/<percent-encoded file path>[#seconds]. Decoded on Qt's image
+// threads (the engine's thumbnail call opens its own decoder, so it never disturbs playback).
+class ThumbnailProvider final : public QQuickImageProvider
+{
+public:
+    ThumbnailProvider();
+    QImage requestImage(const QString &id, QSize *size, const QSize &requestedSize) override;
+    static QString urlFor(const QString &path, double seconds = -1);
+};
+
+class DraftCoreEngine final : public FilmDraftEngine
+{
+    Q_OBJECT
+    // Main.qml asks this before showing its stand-in import dialog: the engine uses the system file picker.
+    Q_PROPERTY(bool nativeImport READ nativeImport CONSTANT)
+public:
+    explicit DraftCoreEngine(QObject *parent = nullptr);
+    ~DraftCoreEngine() override;
+
+    bool nativeImport() const { return true; }
+
+    // The main window: state is written into its properties, and closing it asks about unsaved changes.
+    void attachWindow(QQuickWindow *window);
+
+    Q_INVOKABLE void execute(const QString &id, const QVariantMap &args) override;
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    // projects
+    void newProject(const QVariantMap &args);
+    void openProject(const QString &path);
+    void openProjectDialog();
+    bool save();
+    bool saveAs(bool copyOnly = false);
+    bool writeTo(const QString &path);
+    bool closeProject();            // false when the user cancels
+    bool maybeSave();               // unsaved changes: Save / Don't Save / Cancel
+    void chooseLocation();
+
+    // project panel
+    void importMedia(QStringList files);
+    void newBin();
+    void openBin(const QVariantMap &args);
+    void clearSelected();
+    void setLabel(const QVariantMap &args);
+    void undoRedo(bool undo);
+
+    // state -> interface
+    void refreshAll();
+    void refreshHeader();
+    void refreshPanel();
+    void refreshRecent();
+    void setProp(const QString &path, const QVariant &value);
+    QVariant prop(const QString &path) const;
+    void addRecent(const QString &path);
+    void changed();                 // after any edit: unsaved, header, panel
+    QString lastError() const;
+    QString defaultLocation() const;
+    void showHome(bool on);
+
+    qd_project *m_project = nullptr;
+    QString m_path;                 // where the project is saved; empty = never saved
+    bool m_dirty = false;
+    QString m_currentBin;           // engine bin id as a string; empty = project root
+    QStringList m_shownIds;         // item ids in the order the media panel shows them
+    QPointer<QQuickWindow> m_window;
+};

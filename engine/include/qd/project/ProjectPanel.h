@@ -18,8 +18,8 @@ struct Bin {
     ObjectId parent = 0;  // 0 = top level
 };
 
-// Premiere's eight label colours, by index; 0 means "no label" (the media's default colour).
-constexpr int kLabelCount = 8;
+// Label colours by index (Premiere has sixteen); 0 means "no label" (the media type's default colour).
+constexpr int kLabelCount = 16;
 
 struct MediaItem {
     ObjectId id = 0;

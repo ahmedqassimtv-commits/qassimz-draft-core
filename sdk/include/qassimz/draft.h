@@ -276,7 +276,7 @@ QD_API qd_id qd_bin_add(qd_project* p, const char* name /* NULL or "" = "Bin", "
  *  "fps","hasVideo","hasAudio","still","videoCodec","audioCodec"}]} ("online" is 0 when the file cannot be read) */
 QD_API const char* qd_panel_json(qd_project* p);
 QD_API int qd_panel_rename(qd_project* p, qd_id id, const char* name);
-QD_API int qd_panel_set_label(qd_project* p, const qd_id* items, int count, int label /* 0 = none, 1..8 */);
+QD_API int qd_panel_set_label(qd_project* p, const qd_id* items, int count, int label /* 0 = none, 1..16 */);
 QD_API int qd_panel_move(qd_project* p, const qd_id* ids, int count, qd_id bin);
 QD_API int qd_panel_remove(qd_project* p, const qd_id* ids, int count); /* bins go with their contents */
 

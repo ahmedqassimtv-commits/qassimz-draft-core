@@ -317,7 +317,7 @@ public:
     // New bin; an empty name gives Premiere's "Bin", "Bin 01", "Bin 02"...
     Result<ObjectId> addBin(const std::string& name = {}, ObjectId parent = 0);
     Result<void> renamePanelEntry(ObjectId id, const std::string& name);       // a bin or an item
-    Result<void> setPanelLabel(const std::vector<ObjectId>& items, int label);  // 0 = none, 1..8
+    Result<void> setPanelLabel(const std::vector<ObjectId>& items, int label);  // 0 = none, 1..16
     Result<void> movePanelEntries(const std::vector<ObjectId>& ids, ObjectId bin);
     // Removes items and bins (a bin with everything in it). Clips already on timelines stay.
     Result<void> removePanelEntries(const std::vector<ObjectId>& ids);
