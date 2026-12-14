@@ -29,6 +29,7 @@ option(QD_WITH_FFMPEG "Build FFmpeg media backend (decode/encode video & audio)"
 option(QD_BUILD_TESTS "Build unit tests" ON)
 option(QD_BUILD_APPS  "Build command-line tools" ON)
 option(QD_BUILD_FILMDRAFT "Build the FilmDraft Pro interface when Qt 6.4+ is found" ON)
+option(QD_WITH_QCORE  "Build the qcore modules (merged from qassimz-core) and their tests" ON)
 option(QD_WITH_GPU    "Build the Vulkan GPU backend (all vendors; MoltenVK on macOS)" ON)
 
 find_package(Threads REQUIRED)
@@ -195,6 +196,12 @@ if(QD_BUILD_APPS AND QD_BUILD_FILMDRAFT)
   else()
     message(STATUS "Effect Draft: Qt 6 not found - FilmDraft Pro interface not built")
   endif()
+endif()
+
+# qcore: the modules merged from qassimz-core (storage, security, IPC/worker, image readers, colour, interchange,
+# plugins, ...), with their own Google Test suites. Same build, same engine; see qcore/README.md.
+if(QD_WITH_QCORE)
+  add_subdirectory(qcore)
 endif()
 
 # ---------------------------------------------------------------- tests (link internals)

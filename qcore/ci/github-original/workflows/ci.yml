@@ -1,0 +1,959 @@
+# QASSIMZ Core CI — Phase 1: build infrastructure.
+# Minimal permissions, all actions pinned by full commit SHA (verification
+# evidence lives in docs/PHASE_01_BUILD_INFRASTRUCTURE.md).
+# vcpkg comes from the third_party/vcpkg submodule, pinned to the same
+# commit as builtin-baseline in vcpkg.json; nothing here depends on the
+# runner's preinstalled C:\vcpkg. clang-tidy uses a pinned LLVM 22.1.8
+# archive (SHA-256-verified, cached by actions/cache); see the
+# static-analysis-tidy job — never a floating "latest" install.
+# Static analysis runs as two parallel jobs (static-analysis-tidy and
+# static-analysis-analyze); the old single static-analysis job was split
+# by the CI-speedup PR because clang-tidy (~17 min) is the long pole and
+# /analyze (~4 min) no longer needs to wait for it.
+# MSVC setup is the local composite action .github/actions/setup-msvc
+# (native PowerShell via vswhere + vcvars64.bat, no Node.js at all, so
+# no Node.js deprecation warnings from it). actions/checkout v7.0.1,
+# actions/cache v6.1.0 and upload-artifact v7.0.2 all run on node24.
+# Windows jobs pin runs-on to the versioned windows-2025 label (F-07):
+# windows-latest migrates to a new OS image without a commit here,
+# which would change /analyze and /W4 results between runs. The
+# toolset is pinned separately by setup-msvc (-vcvars_ver=14.52 with
+# a version assert). The image build inside the label still rolls;
+# each run's log records the resolved image version.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE'
+  pull_request:
+    branches: [main]
+    # Docs are deliberately NOT ignored on pull_request. The branch
+    # protection rule on main requires the CI job names with strict
+    # up-to-date checks and forbids bypassing them, so a docs-only PR
+    # whose CI never runs sits pending forever and cannot merge.
+    # push keeps the docs ignore: a docs merge to main still skips the
+    # full matrix.
+    paths-ignore:
+      - 'LICENSE'
+  workflow_dispatch:
+
+# On a pull request a newer push to the same ref supersedes the in-flight run,
+# which is what we want: only the head matters there. On a push to main every
+# sha gets its own group instead, because a run on main is the verdict on what
+# shipped - cancelling an older sha leaves a commit nobody can point at, and a
+# re-run of an old sha must not be able to cancel a newer one. The cost is that
+# two rapid merges each run a full matrix; that is the cheaper mistake.
+concurrency:
+  group: ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # GTEST_SKIP allow-list (CI-03): comma-separated full test names
+  # (Suite.Test) permitted to skip. EMPTY by default — zero skips
+  # allowed on Windows CI. Any exception must be added here with its
+  # reason and removal condition recorded in docs/CI_GUARDRAILS.md §9.
+  # The worker-launch test must never be listed: a launch failure is
+  # a FAIL, not a skip.
+  ALLOWED_GTEST_SKIPS: ""
+  # vcpkg binary cache: the supported `files` provider (the removed `x-gha`
+  # backend must NOT be used). The directory is restored/saved by actions/cache.
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite"
+
+jobs:
+  warm-vcpkg:
+    # One job pays a cold dependency install and everybody else restores its
+    # cache, instead of twelve Windows jobs each paying it in parallel and only
+    # one saving (the manifest-derived key misses by construction whenever
+    # vcpkg.json changes). Measured on main at 130cbce: fourteen of the fifteen
+    # Windows jobs restored build-skia's cache for a different file set because
+    # the only copy of the right key was PR-scoped, and crash-test alone went
+    # 44m56s; on the fully warm runs that followed it was 9m47s and 10m06s.
+    # On a warm cache this job restores and exits in about a minute; on a cold
+    # one it installs once and the post-job cache save publishes the result.
+    name: warm vcpkg binary cache
+    runs-on: windows-2025
+    # 70, the same as a build+test leg: this job pays exactly what a cold leg pays.
+    timeout-minutes: 70
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Install the dependency set when the exact key missed
+        # Configure runs the vcpkg manifest install. On a primary-key hit there
+        # is nothing to install and this step is skipped, which is what keeps a
+        # warm run at about a minute.
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        run: cmake --preset windows-msvc-release
+
+  build-test:
+    name: build+test (${{ matrix.preset }})
+    runs-on: windows-2025
+    needs: warm-vcpkg
+    # 30 -> 50 -> 70: the vcpkg install for the post-#188 dependency set is why this
+    # budget moved the first time. The second time is a manifest change: the vcpkg
+    # binary cache key is vcpkg-<os>-<pin>-<hash of vcpkg.json> with a prefix
+    # restore-keys, so changing the manifest rebuilds FFmpeg and everything that
+    # consumes it on every Windows job. On the E0.8 head (09db12b) that took these
+    # legs from 14m29s-15m09s on main c283238 to 45m36s-47m55s: Configure 2037s
+    # against 23s warm (88x, 71% of the job), Build +48s (the FFmpeg header and link
+    # cost of qcore-codec, which is permanent), Test unchanged to the second. The
+    # budget is headroom for a dependency install, not cover for a slow test.
+    timeout-minutes: 70
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: windows-msvc-debug
+            run-tests: true
+          - preset: windows-msvc-release
+            run-tests: true
+          - preset: windows-msvc-asan
+            run-tests: true
+          - preset: windows-msvc-release-cxx23
+            run-tests: true
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        # The bootstrapped vcpkg.exe built from the submodule source,
+        # cached between runs. Keyed on the submodule commit: bump together
+        # with the builtin-baseline in vcpkg.json and the submodule pin.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        # Builds third_party/vcpkg/vcpkg.exe from the pinned submodule
+        # source. No-op when the executable cache hit (file already there).
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Tool versions
+        run: |
+          cmake --version
+          ninja --version
+          cl 2>&1 | Select-String -Pattern 'Optimizing Compiler' | Select-Object -First 1
+          & "third_party/vcpkg/vcpkg.exe" --version
+          git --version
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure (${{ matrix.preset }})
+        run: |
+          cmake --version
+          cmake --preset ${{ matrix.preset }}
+      - name: Build (${{ matrix.preset }})
+        run: cmake --build --preset ${{ matrix.preset }}
+      - name: UI output matches source (D-16)
+        run: |
+          python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/bin/ui
+          python .github/scripts/sync_ui.py check apps/qassimz-host/ui out/build/${{ matrix.preset }}/apps/qassimz-host/ui
+      - name: Test seams gate (D-43)
+        run: python .github/scripts/check_test_seams.py
+      - name: Error-code block gate
+        run: python .github/scripts/check_error_code_blocks.py
+      - name: UI events render (D-06)
+        run: node .github/scripts/check_ui_events.js
+      - name: Crash dialog renders (D-06)
+        run: node .github/scripts/check_crash_dialog.js
+      - name: Document open UI renders (ORDER 54)
+        run: node .github/scripts/check_document_open.js
+      - name: Timeout gates (D-17)
+        run: |
+          python .github/scripts/check_timeouts.py ci .github/workflows/ci.yml
+          python .github/scripts/check_timeouts.py ci .github/workflows/tidy-next.yml
+          python .github/scripts/check_timeouts.py non-required .github/workflows/tidy-next.yml
+          python .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
+      - name: Test (${{ matrix.preset }})
+        if: matrix.run-tests
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
+      - name: Count-gate unit tests (GATE-5)
+        run: python .github/scripts/test_check_junit_counts.py -v
+      - name: Fetch PR base for count-gate base comparison
+        if: github.event_name == 'pull_request'
+        shell: bash
+        # The gate computes a merge base to tell a stale branch from one
+        # that deleted tests, and a merge base needs ancestry. The
+        # checkout is depth 1, so the history is deepened here first;
+        # without this every PR fails with "cannot compute a merge base
+        # in a shallow clone". Do not remove it as redundant.
+        run: |
+          # Both fetches below are network calls to origin. A hosted runner
+          # that misses DNS once ("Could not resolve host: github.com") must
+          # not fail this leg, so the transport is retried: three attempts,
+          # ten seconds apart. The retry covers the fetch only. After three
+          # attempts the step still exits non-zero and names the fetch as the
+          # cause, so an unreachable base is never reported as a counts
+          # problem - and the count gate itself is never retried.
+          fetch_with_retry() {
+            local what="$1"
+            shift
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "::warning::${what} failed (attempt ${attempt} of 3); retrying in 10s"
+                sleep 10
+              fi
+            done
+            echo "::error::${what} failed after 3 attempts; this is the git fetch to origin, not the test counts - the base comparison cannot run without history"
+            return 1
+          }
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            fetch_with_retry "unshallow of origin" git fetch --no-tags --unshallow origin || exit 1
+          fi
+          fetch_with_retry "fetch of PR base ${{ github.event.pull_request.base.sha }}" git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} || exit 1
+      - name: GTEST_SKIP gate (${{ matrix.preset }})
+        if: matrix.run-tests
+        env:
+          EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
+          COUNT_GATE_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+          python .github/scripts/check_junit_counts.py --build-dir out/build/${{ matrix.preset }} out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+      # D-29: CFG/CET alone is not the hardening set — the check
+      # also pins /DEPENDENTLOADFLAG per binary and covers
+      # qcore-crash-test, which the old inline step never looked at.
+      - name: Verify hardening in shipped binaries (release)
+        if: matrix.preset == 'windows-msvc-release'
+        run: |
+          & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release/apps/qassimz-host/qassimz-host.exe -ExpectedDependentLoadFlags 2560
+          & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release/bin/qassimz-ipc-worker.exe -ExpectedDependentLoadFlags 2048
+          & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release/engine/qcore-diagnostics/qcore-crash-test.exe -ExpectedDependentLoadFlags 2048
+
+      # Phase 06 Step 4 (4.1/4.2): hosted runners are administrators with UAC
+      # disabled, so the standard-user suites run under a throwaway local
+      # standard account instead of being declared gaps. The suites assert
+      # they are not elevated; that guard is what proves the run.
+      - name: Standard-user suites (4.1 credential, 4.2 app-dir DLL)
+        if: matrix.preset == 'windows-msvc-release'
+        run: >-
+          powershell.exe -NoProfile -ExecutionPolicy Bypass
+          -File .github/scripts/run_as_standard_user.ps1
+          -ExePath out/build/windows-msvc-release/engine/qcore-security/qcore-security-standard-user-tests.exe
+          -GTestFilter 'CredentialManagerStandardUserTest.*:AppdirDllStandardUserTest.*'
+          -ExpectedPassed 3
+
+      # ORDER 66: hand the owner a runnable Windows build without a clone or
+      # Visual Studio. Release leg only, and last in the job so it runs only
+      # after every test step above has passed. The exe is unsigned, so
+      # SmartScreen warns once on first launch; that is expected, not a broken
+      # build. Contents are exactly the exe, the WebView2 loader and the
+      # synced panel, so the unzipped folder runs as-is.
+      # The import table, not a hand-written file list, decides what travels:
+      # the first artifact named only the exe, the WebView2 loader and ui/,
+      # and the owner got "libsodium.dll was not found" then "sqlite3.dll was
+      # not found". The script stages every non-system import beside the exe
+      # and fails the job if one cannot be found.
+      - name: Stage and verify the FontDraft artifact
+        if: matrix.preset == 'windows-msvc-release'
+        run: |
+          & .github/scripts/stage_windows_app_artifact.ps1 `
+            -BuildDir out/build/windows-msvc-release `
+            -StageDir out/build/windows-msvc-release/fontdraft-artifact
+
+      - name: Upload FontDraft (windows-x64)
+        if: matrix.preset == 'windows-msvc-release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fontdraft-windows-x64
+          path: out/build/windows-msvc-release/fontdraft-artifact/
+          if-no-files-found: error
+
+      # E0.9: the host, for the manual checks in docs/DEFENDER_SMOKE_PLAN.md.
+      # This leg already builds it, so this stages and uploads and does nothing
+      # else. The self-test must be run on the same binary whose CI run is
+      # being cited, so the artifact comes from the leg that runs the gates.
+      # Release only. A debug build links the debug CRT (/MDd is CMake's
+      # default for a Debug configuration and nothing here overrides it), so a
+      # debug artifact either needs the Visual Studio debug CRT installed on
+      # the owner's machine or has to ship `debug_nonredist` DLLs, which are
+      # not redistributable and this repository is public. Neither is a thing
+      # to put in an artifact the owner is asked to double-click. The manual
+      # check runs the shipped configuration anyway.
+      - name: Stage and verify the host artifact
+        if: matrix.preset == 'windows-msvc-release'
+        run: |
+          & .github/scripts/stage_windows_app_artifact.ps1 `
+            -BuildDir out/build/windows-msvc-release `
+            -AppDir 'apps/qassimz-host' `
+            -ExeName 'qassimz-host.exe' `
+            -StageDir out/build/windows-msvc-release/qassimz-host-artifact
+
+      - name: Upload host (windows-x64 release)
+        if: matrix.preset == 'windows-msvc-release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qassimz-host-release
+          path: out/build/windows-msvc-release/qassimz-host-artifact/
+          if-no-files-found: error
+
+  # D-04: build the configuration that ships, and prove it
+  # carries none of the test surface. Runs on the same runner
+  # and caches as build-test.
+
+  prod-worker:
+    name: production worker (no known demo strings)
+    runs-on: windows-2025
+    needs: warm-vcpkg
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure (windows-msvc-release-prod)
+        run: cmake --preset windows-msvc-release-prod
+      - name: Build production worker
+        run: cmake --build --preset windows-msvc-release-prod --target qassimz-ipc-worker
+      - name: Verify hardening in the shipped worker
+        run: |
+          & .github/scripts/check_hardening.ps1 -ExePath out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe -ExpectedDependentLoadFlags 2048
+      - name: Reject known demo strings in the shipped worker (ASCII or UTF-16LE)
+        run: python .github/scripts/check_prod_worker.py out/build/windows-msvc-release-prod/bin/qassimz-ipc-worker.exe
+  # CI-02 (defect sweep Commit 11): portable units on Linux. The
+  # Windows matrix proves the Win32 surface; this job proves the
+  # platform-independent libraries and test suites (base, logging,
+  # diagnostics, json, ipc-pure, security-portable, storage-posix,
+  # plus the apps' portable tests) build and pass under GCC, in
+  # Debug and ASan+UBSan. Win32-only code is not compiled here —
+  # it remains CI-Windows territory (Win32 coverage rule).
+  build-test-linux:
+    name: build+test-linux (${{ matrix.preset }})
+    runs-on: ubuntu-latest
+    # 20 -> 35: the vcpkg install for the post-#188 dependency set is why this budget moved
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - preset: linux-gcc-debug
+          - preset: linux-gcc-asan
+          - preset: linux-gcc-tsan
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Bootstrap vcpkg
+        run: |
+          if [ ! -x third_party/vcpkg/vcpkg ]; then
+            ./third_party/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          fi
+      - name: Tool versions
+        run: |
+          cmake --version
+          ninja --version
+          g++ --version | head -1
+          ./third_party/vcpkg/vcpkg --version
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Install autotools (libsodium via vcpkg)
+        run: sudo apt-get update && sudo apt-get install -y autoconf autoconf-archive automake libtool ninja-build
+      - name: Configure (${{ matrix.preset }})
+        env:
+          VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build (${{ matrix.preset }})
+        run: cmake --build --preset ${{ matrix.preset }}
+      # Order 39 coverage completion: the Windows database can never
+      # hold the NOT-WIN32 genex sources (POSIX/stub implementations),
+      # so the six Windows shards prove 102 of 109 tracked C++
+      # sources. This gate tidy-analyzes the remaining 7 here, on
+      # the Linux database, with the same pinned clang-tidy and the
+      # same .clang-tidy. tidy_shard.ps1's tracked-union guard proves
+      # tracked == Windows DB union this set, disjoint.
+      - name: Restore LLVM archive cache (Linux)
+        if: matrix.preset == 'linux-gcc-debug'
+        id: cache-llvm-linux
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.llvm-cache/LLVM-22.1.8-Linux-X64.tar.xz
+          key: llvm-22.1.8-${{ runner.os }}
+      - name: Download LLVM 22.1.8 (pinned, Linux)
+        if: matrix.preset == 'linux-gcc-debug' && steps.cache-llvm-linux.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ${{ github.workspace }}/.llvm-cache
+          curl -L -o ${{ github.workspace }}/.llvm-cache/LLVM-22.1.8-Linux-X64.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/LLVM-22.1.8-Linux-X64.tar.xz"
+          echo "df0e1ecf16caf3489a272a5eea4eec9b0d82878f6477fa309504f918a0006384  ${{ github.workspace }}/.llvm-cache/LLVM-22.1.8-Linux-X64.tar.xz" | sha256sum -c -
+      - name: Non-Windows tidy gate (7 TUs)
+        if: matrix.preset == 'linux-gcc-debug'
+        run: |
+          mkdir -p ${{ github.workspace }}/.llvm-22.1.8
+          tar -xf ${{ github.workspace }}/.llvm-cache/LLVM-22.1.8-Linux-X64.tar.xz -C ${{ github.workspace }}/.llvm-22.1.8 --strip-components=1
+          ${{ github.workspace }}/.llvm-22.1.8/bin/clang-tidy --version
+          cmake --preset linux-gcc-debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          python3 .github/scripts/tidy_nonwindows.py --build-dir out/build/linux-gcc-debug --clang-tidy ${{ github.workspace }}/.llvm-22.1.8/bin/clang-tidy
+      - name: Suppression ratchet gate
+        if: matrix.preset == 'linux-gcc-debug'
+        run: python3 .github/scripts/check_suppressions.py
+      - name: Error-code block gate
+        run: python3 .github/scripts/check_error_code_blocks.py
+      - name: QDT v1 package and corpus tests (ORDER 54 Stage 2)
+        if: matrix.preset == 'linux-gcc-debug'
+        run: python3 -m unittest discover -s packages/qassimz_qdt/tests -v
+      - name: Timeout gate (D-17)
+        run: python3 .github/scripts/check_timeouts.py ctest out/build/${{ matrix.preset }}
+      - name: Test (${{ matrix.preset }})
+        run: ctest --preset ${{ matrix.preset }} --output-on-failure --output-junit junit-${{ matrix.preset }}.xml
+      - name: Count-gate unit tests (GATE-5)
+        run: python3 .github/scripts/test_check_junit_counts.py -v
+      - name: Fetch PR base for count-gate base comparison
+        if: github.event_name == 'pull_request'
+        # The gate computes a merge base to tell a stale branch from one
+        # that deleted tests, and a merge base needs ancestry. The
+        # checkout is depth 1, so the history is deepened here first;
+        # without this every PR fails with "cannot compute a merge base
+        # in a shallow clone". Do not remove it as redundant.
+        run: |
+          # Both fetches below are network calls to origin. A hosted runner
+          # that misses DNS once ("Could not resolve host: github.com") must
+          # not fail this leg, so the transport is retried: three attempts,
+          # ten seconds apart. The retry covers the fetch only. After three
+          # attempts the step still exits non-zero and names the fetch as the
+          # cause, so an unreachable base is never reported as a counts
+          # problem - and the count gate itself is never retried.
+          fetch_with_retry() {
+            local what="$1"
+            shift
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "::warning::${what} failed (attempt ${attempt} of 3); retrying in 10s"
+                sleep 10
+              fi
+            done
+            echo "::error::${what} failed after 3 attempts; this is the git fetch to origin, not the test counts - the base comparison cannot run without history"
+            return 1
+          }
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            fetch_with_retry "unshallow of origin" git fetch --no-tags --unshallow origin || exit 1
+          fi
+          fetch_with_retry "fetch of PR base ${{ github.event.pull_request.base.sha }}" git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} || exit 1
+      - name: GTEST_SKIP gate (${{ matrix.preset }})
+        env:
+          EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
+          COUNT_GATE_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 .github/scripts/check_gtest_skips.py out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+          python3 .github/scripts/check_junit_counts.py --build-dir out/build/${{ matrix.preset }} out/build/${{ matrix.preset }}/junit-${{ matrix.preset }}.xml
+
+  # Static analysis (Order 39): full clang-tidy is sharded into 6
+  # parallel jobs over compile_commands.json (index % 6 == shard,
+  # stable sorted order), with a coverage job proving the six counts
+  # sum to the database size — no silent gaps. Changed mode runs on
+  # shard 0 only; skip mode ends every shard in under a minute.
+  # /analyze is its own job and needs no LLVM.
+  # Branch protection must require the new check names:
+  #   "static-analysis (clang-tidy shard 0)" ... "shard 5"
+  #   "static-analysis (clang-tidy coverage)"
+  #   "static-analysis (MSVC /analyze)"
+  static-analysis-tidy:
+    name: static-analysis (clang-tidy shard ${{ matrix.shard }})
+    runs-on: windows-2025
+    needs: warm-vcpkg
+    # The rule: 1.5x the worst observed FULLY COLD cost, where cold means the cache
+    # key did not exist before that run. Every shard configures the whole project
+    # before it runs a check, so every shard pays the install when the manifest
+    # changes, and a run that falls back to an older cache under the prefix
+    # restore-keys is only partially warm - the 40m07s this budget was set from came
+    # from a run like that.
+    # 25 -> 40 -> 60 -> 66: the post-#188 dependency set moved it once, a manifest
+    # change moved it again, and the third move is the first honest number: on main
+    # 130cbce, cold, the slowest shard ran 43m52s. 66 is 1.50x of 43m52s.
+    timeout-minutes: 66
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5]
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          submodules: false
+      - name: Detect tidy mode
+        id: detect
+        uses: ./.github/actions/clang-tidy-changed
+        with:
+          step: detect
+          base-sha: ${{ github.event.pull_request.base.sha }}
+      - name: Init vcpkg submodule
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        run: |
+          git submodule sync --recursive
+          git -c protocol.version=2 submodule update --init --force --depth 1 --recursive
+      - name: Set up MSVC environment
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Restore LLVM archive cache
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        # The pinned LLVM 22.1.8 archive (822 MB) is cached by its file;
+        # the key is bound to the pinned version, so a version bump (new
+        # URL + new SHA-256 + new key) is a deliberate, reviewable change.
+        id: cache-llvm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz
+          key: llvm-22.1.8-${{ runner.os }}
+      - name: Download LLVM 22.1.8 (pinned)
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0) && (steps.detect.outputs.mode == 'full' || matrix.shard == 0) && steps.cache-llvm.outputs.cache-hit != 'true'
+        # Pinned release: llvmorg-22.1.8 (2026-06-16), Windows x64 archive
+        # from the official llvm/llvm-project GitHub release. The MSVC STL
+        # (toolset 14.52) requires Clang 22+ for clang-tidy (STL1000, a
+        # static_assert in yvals_core.h — not suppressible); the runner's
+        # preinstalled LLVM is 20.1.8. SHA-256 is from the release's assets
+        # table and is verified here before any use; the archive is cached
+        # (step above), so this download runs only on a cache miss.
+        run: |
+          New-Item -ItemType Directory -Force -Path ${{ github.workspace }}/.llvm-cache | Out-Null
+          curl.exe -L -o ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz"
+          $expected = "d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234"
+          $actual = (Get-FileHash ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "LLVM archive SHA-256 mismatch: expected $expected, got $actual" }
+      - name: Extract LLVM 22.1.8
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        run: |
+          New-Item -ItemType Directory -Force -Path ${{ github.workspace }}/.llvm-22.1.8 | Out-Null
+          tar -xf ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz -C ${{ github.workspace }}/.llvm-22.1.8 --strip-components=1
+      - name: Tool versions
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        run: |
+          cmake --version
+          ninja --version
+          & "${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" --version
+          & "third_party/vcpkg/vcpkg.exe" --version
+      - name: Restore vcpkg binary cache
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure for sharded tidy
+        if: steps.detect.outputs.mode != 'skip' && (steps.detect.outputs.mode == 'full' || matrix.shard == 0)
+        # Order 39: full mode no longer builds with CMAKE_CXX_CLANG_TIDY.
+        # Every shard configures with the compilation database exported
+        # and module scanning off (no build runs, so .obj.modmap files
+        # would not exist), then runs clang-tidy directly over its
+        # deterministic slice (index % 6 == shard over the sorted
+        # database). Same .clang-tidy, same WarningsAsErrors.
+        run: |
+          cmake --version
+          cmake --preset windows-msvc-clang-tidy -DQASSIMZ_CLANG_TIDY_EXE="${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+      - name: Select shard slice
+        id: shard
+        shell: pwsh
+        env:
+          TIDY_MODE: ${{ steps.detect.outputs.mode }}
+          TIDY_SHARD: ${{ matrix.shard }}
+          DETECT_COUNT: ${{ steps.detect.outputs.count }}
+          DETECT_FILES: ${{ steps.detect.outputs.files-path }}
+        run: |
+          & .github/scripts/tidy_shard.ps1 -Mode $env:TIDY_MODE -Shard ([int]$env:TIDY_SHARD) -ShardCount 6 -BuildDir out/build/windows-msvc-clang-tidy -DetectCount ([int]$env:DETECT_COUNT) -DetectFilesPath $env:DETECT_FILES
+      - name: Run clang-tidy on shard slice
+        if: steps.shard.outputs.analyzed != '0'
+        uses: ./.github/actions/clang-tidy-changed
+        with:
+          step: run
+          clang-tidy-exe: ${{ github.workspace }}\.llvm-22.1.8\bin\clang-tidy.exe
+          build-dir: out/build/windows-msvc-clang-tidy
+          files-path: ${{ steps.shard.outputs.files-path }}
+      - name: Upload shard counts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tidy-shard-${{ matrix.shard }}
+          path: ${{ steps.shard.outputs.counts-path }}
+          if-no-files-found: error
+
+  static-analysis-tidy-coverage:
+    name: static-analysis (clang-tidy coverage)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    needs: static-analysis-tidy
+    if: always()
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download shard counts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download ${{ github.run_id }} -p 'tidy-shard-*' -D tidy-counts
+      - name: Prove coverage
+        shell: pwsh
+        run: |
+          & .github/scripts/tidy_coverage.ps1 -CountsDir tidy-counts -ShardCount 6
+
+  static-analysis-analyze:
+    name: static-analysis (MSVC /analyze)
+    runs-on: windows-2025
+    needs: warm-vcpkg
+    # 25 -> 40 -> 60: the vcpkg install for the post-#188 dependency set moved this
+    # budget the first time, and a manifest change is why it moved again. This job
+    # pays the same cold Configure as build-test and the tidy shards. On the E0.8
+    # head it finished at 39m38s of its 40: twenty-two seconds of headroom is not
+    # evidence that a budget is adequate, it is the next manifest change taking it
+    # out. All four job families that configure the project move together, because
+    # the cost is shared and leaving one behind only moves the failure.
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Tool versions
+        run: |
+          cmake --version
+          ninja --version
+          & "third_party/vcpkg/vcpkg.exe" --version
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure with /analyze
+        run: |
+          cmake --version
+          cmake --preset windows-msvc-analyze -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+      - name: Build with /analyze
+        # Single /analyze job: configure, build, test and gate run
+        # once in this job. Every TU is /analyze-compiled in this
+        # build; there is no shard object handoff and no second
+        # build. The timeout stays generous (25) so a slow runner
+        # does not false-fail the gate.
+        run: cmake --build --preset windows-msvc-analyze
+      - name: Count analyzed objects
+        run: |
+          $buildDir = "out/build/windows-msvc-analyze"
+          $cachePath = Join-Path $buildDir "CMakeCache.txt"
+          $ccPath = Join-Path $buildDir "compile_commands.json"
+          if (-not (Test-Path $cachePath)) {
+            Write-Output "::error::CMakeCache.txt missing in $buildDir"
+            exit 1
+          }
+          if (-not (Select-String -Path $cachePath -Pattern '^QASSIMZ_ENABLE_MSVC_ANALYZE:BOOL=ON\s*$' -Quiet)) {
+            Write-Output "::error::QASSIMZ_ENABLE_MSVC_ANALYZE is not ON in $cachePath"
+            "## Analyzed-objects gate`n`nQASSIMZ_ENABLE_MSVC_ANALYZE=ON missing in CMakeCache.txt - FAIL" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+          if (-not (Test-Path $ccPath)) {
+            Write-Output "::error::compile_commands.json missing in $buildDir"
+            exit 1
+          }
+          if (-not (Select-String -Path $ccPath -SimpleMatch '/analyze' -Quiet)) {
+            Write-Output "::error::/analyze flag missing from $ccPath"
+            "## Analyzed-objects gate`n`n/analyze flag missing in compile_commands.json - FAIL" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+          $objs = @(Get-ChildItem $buildDir -Recurse -Filter '*.obj')
+          Write-Output "analyze coverage: $($objs.Count) objects compiled with /analyze in the single build"
+          # Strict floor: 113 objects measured on run #273 for this tree;
+          # the floor sits just below that so a collapse in analyzed
+          # coverage (e.g. the analyze build silently producing nothing)
+          # fails loudly instead of passing with a printed count.
+          $minimum = 110
+          if ($objs.Count -lt $minimum) {
+            Write-Output "::error::analyzed object count $($objs.Count) is below the expected minimum $minimum"
+            "## Analyzed-objects gate`n`nAnalyzed objects: $($objs.Count) (minimum $minimum) - FAIL" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            exit 1
+          }
+          "## Analyzed-objects gate`n`nAnalyzed objects: $($objs.Count) (minimum $minimum) - ok" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+      - name: Test (analyzed build)
+        # KEPT by design: this is the only job that runs the test suite
+        # against the /analyze-built binaries, and it runs exactly
+        # once (Order 39 item 2).
+        run: ctest --preset windows-msvc-analyze --output-on-failure --output-junit junit-windows-msvc-analyze.xml
+      - name: Count-gate unit tests (GATE-5)
+        run: python .github/scripts/test_check_junit_counts.py -v
+      - name: Fetch PR base for count-gate base comparison
+        if: github.event_name == 'pull_request'
+        shell: bash
+        # The gate computes a merge base to tell a stale branch from one
+        # that deleted tests, and a merge base needs ancestry. The
+        # checkout is depth 1, so the history is deepened here first;
+        # without this every PR fails with "cannot compute a merge base
+        # in a shallow clone". Do not remove it as redundant.
+        run: |
+          # Both fetches below are network calls to origin. A hosted runner
+          # that misses DNS once ("Could not resolve host: github.com") must
+          # not fail this leg, so the transport is retried: three attempts,
+          # ten seconds apart. The retry covers the fetch only. After three
+          # attempts the step still exits non-zero and names the fetch as the
+          # cause, so an unreachable base is never reported as a counts
+          # problem - and the count gate itself is never retried.
+          fetch_with_retry() {
+            local what="$1"
+            shift
+            local attempt
+            for attempt in 1 2 3; do
+              if "$@"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 3 ]; then
+                echo "::warning::${what} failed (attempt ${attempt} of 3); retrying in 10s"
+                sleep 10
+              fi
+            done
+            echo "::error::${what} failed after 3 attempts; this is the git fetch to origin, not the test counts - the base comparison cannot run without history"
+            return 1
+          }
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            fetch_with_retry "unshallow of origin" git fetch --no-tags --unshallow origin || exit 1
+          fi
+          fetch_with_retry "fetch of PR base ${{ github.event.pull_request.base.sha }}" git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} || exit 1
+      - name: GTEST_SKIP gate (analyzed build)
+        env:
+          EXPECTED_COUNTS_MANIFEST: .github/scripts/expected_counts.json
+          COUNT_GATE_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python .github/scripts/check_gtest_skips.py out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
+          python .github/scripts/check_junit_counts.py --build-dir out/build/windows-msvc-analyze out/build/windows-msvc-analyze/junit-windows-msvc-analyze.xml
+
+  crash-test:
+    # Phase 2: deliberate-crash proof. A plain release build (NO ASan —
+    # ASan installs its own handler and would intercept the crash).
+    # Runs the qcore-crash-test harness, expects the 0xC0000005 exit
+    # code, then verifies the dump + JSON report + PDB offline with
+    # verify_crash.ps1 (the llvm-symbolizer cross-check is soft-only).
+    # The dump, report, PDB and manifest are uploaded as an artifact.
+    name: crash-test (release, no ASan)
+    runs-on: windows-2025
+    needs: warm-vcpkg
+    # The rule: 1.5x the worst observed FULLY COLD cost, where cold means the cache
+    # key did not exist before that run. A run that restores an older cache under
+    # the prefix restore-keys is partially warm and is not a cold measurement - the
+    # numbers these budgets replaced came from runs like that, which is why they
+    # moved twice in one day.
+    # 20 -> 30 -> 45 -> 68: the vcpkg install for the post-#188 dependency set moved
+    # this budget the first time, a manifest change moved it the second time, and
+    # the third move is the first honest number: on main 130cbce, with the cache key
+    # genuinely new, this job ran 44m56s against a 45-minute budget - four seconds
+    # from cancellation - where the 30m09s it had been set from was a partially warm
+    # run. 68 is 1.51x of 44m56s.
+    timeout-minutes: 68
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Restore LLVM archive cache
+        id: cache-llvm
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz
+          key: llvm-22.1.8-${{ runner.os }}
+      - name: Download LLVM 22.1.8 (pinned)
+        if: steps.cache-llvm.outputs.cache-hit != 'true'
+        run: |
+          New-Item -ItemType Directory -Force -Path ${{ github.workspace }}/.llvm-cache | Out-Null
+          curl.exe -L -o ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz"
+          $expected = "d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234"
+          $actual = (Get-FileHash ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "LLVM archive SHA-256 mismatch: expected $expected, got $actual" }
+      - name: Extract LLVM 22.1.8
+        run: |
+          New-Item -ItemType Directory -Force -Path ${{ github.workspace }}/.llvm-22.1.8 | Out-Null
+          tar -xf ${{ github.workspace }}/.llvm-cache/clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz -C ${{ github.workspace }}/.llvm-22.1.8 --strip-components=1
+      - name: Tool versions
+        run: |
+          cmake --version
+          ninja --version
+          & "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-symbolizer.exe" --version
+          & "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-readobj.exe" --version
+          & "third_party/vcpkg/vcpkg.exe" --version
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure (windows-msvc-release)
+        run: |
+          cmake --version
+          cmake --preset windows-msvc-release
+      - name: Build (windows-msvc-release)
+        run: cmake --build --preset windows-msvc-release
+      - name: Run crash test (expect 0xC0000005)
+        run: |
+          New-Item -ItemType Directory -Force -Path .\crash-dumps | Out-Null
+          & .\out\build\windows-msvc-release\engine\qcore-diagnostics\qcore-crash-test.exe .\crash-dumps
+          if ($LASTEXITCODE -ne -1073741819) { throw "crash-test exited with $LASTEXITCODE, expected -1073741819 (0xC0000005)" }
+          Write-Output "crash-test terminated with 0xC0000005 as expected"
+          # The Actions PowerShell runner fails the step when $LASTEXITCODE
+          # is non-zero at script end — even after the expected-code check
+          # above passed (run #9). End explicitly with 0.
+          exit 0
+      - name: Verify dump + report + PDB
+        if: always()
+        run: |
+          $commit = (git rev-parse --short HEAD).Trim()
+          # ExpectedVersion is derived from the project VERSION in
+          # CMakeLists.txt (the same source the binary reports) instead
+          # of a hardcoded literal — a version bump must never again
+          # break this gate (run #35 failed on hardcoded 0.1.0 vs 0.2.0).
+          # The regex anchors on the project() block so the
+          # cmake_minimum_required(VERSION 3.28) line cannot match.
+          $cmakeLists = Get-Content CMakeLists.txt -Raw
+          if ($cmakeLists -notmatch 'project\(\s*qassimz-core\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)') {
+            throw "could not parse project VERSION from CMakeLists.txt"
+          }
+          $version = $Matches[1]
+          Write-Output "ExpectedVersion = $version (from CMakeLists.txt)"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File engine\qcore-diagnostics\tools\crash-test\verify_crash.ps1 -DumpDir .\crash-dumps -ExePath .\out\build\windows-msvc-release\engine\qcore-diagnostics\qcore-crash-test.exe -ExpectedVersion $version -ExpectedCommit $commit -SymbolizerPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-symbolizer.exe" -ReadobjPath "${{ github.workspace }}\.llvm-22.1.8\bin\llvm-readobj.exe"
+      - name: Upload crash-test evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crash-test-evidence
+          path: |
+            crash-dumps/
+            out/build/windows-msvc-release/engine/qcore-diagnostics/qcore-crash-test.pdb
+          if-no-files-found: error
+
+  unsigned-worker-debug:
+    name: unsigned-worker override (windows-msvc-debug)
+    runs-on: windows-2025
+    needs: warm-vcpkg
+    # 25 -> 40 -> 45: the vcpkg install for the post-#188 dependency set moved this
+    # budget the first time, and a manifest change is why it moved again. It pays the
+    # same cold Configure as build-test and the tidy shards: 26m58s on the E0.8 head
+    # against a 40-minute budget, which is 1.48x and just under the 1.5x line the
+    # other four sit on, so the next dependency change takes it out rather than up.
+    # 45 keeps it on the same footing without over-provisioning a 27-minute job.
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - name: Set up MSVC environment
+        uses: ./.github/actions/setup-msvc
+      - name: Restore vcpkg executable
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/vcpkg/vcpkg.exe
+          key: vcpkg-exe-${{ runner.os }}-ba33ef1a
+      - name: Bootstrap vcpkg
+        run: |
+          if (-not (Test-Path third_party/vcpkg/vcpkg.exe)) {
+            & third_party/vcpkg/bootstrap-vcpkg.bat
+          }
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.vcpkg-binary-cache
+          key: vcpkg-${{ runner.os }}-ba33ef1a-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            vcpkg-${{ runner.os }}-ba33ef1a-
+      - name: Configure (windows-msvc-debug + QASSIMZ_ALLOW_UNSIGNED_WORKER=ON)
+        run: cmake --preset windows-msvc-debug -DQASSIMZ_ALLOW_UNSIGNED_WORKER=ON
+      - name: Build qcore-host-tests
+        run: cmake --build --preset windows-msvc-debug --target qcore-host-tests
+      - name: Verify Order52 unsigned-override true branch (A-02)
+        run: .\out\build\windows-msvc-debug\bin\qcore-host-tests.exe --gtest_filter=WorkerSupervisor.Order52_UnsignedOverrideCompiledOutInRelease

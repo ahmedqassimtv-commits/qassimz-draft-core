@@ -17,6 +17,9 @@ ThreadSanitizer: see README ("الاختبارات"); `tests/tsan.supp` only sil
 - `apps/qdraft_cli` — CLI that uses only the C API. `tests/` — custom runner (`tests/test_main.cpp`).
 - `engine/shaders/` — GLSL compute → SPIR-V at build time. `ui/` — HTML splash/panels. `website/` — draft.qassimz.com (parked).
 - `docs/` — architecture, Adobe compatibility map, roadmap.
+- `qcore/` — the 26 modules merged from qassimz-core (namespace `qcore`), each with its Google Test suite
+  (`ctest --test-dir build/qcore`); see `qcore/MERGED.md`. Changes under `qcore/engine` add an entry to
+  `qcore/docs/ENGINE_CHANGE_REGISTER.md`, as they did in qassimz-core.
 
 ## Rules that keep the engine exact
 - CPU and GPU paths must match (tests compare them); any new kernel needs a CPU mirror and a test.
@@ -32,6 +35,7 @@ ThreadSanitizer: see README ("الاختبارات"); `tests/tsan.supp` only sil
 - Licences: FFmpeg and FriBidi are LGPL → dynamic linking only; libx264 is GPL → not for commercial builds.
 
 ## Workflow
-Work on a branch per task, keep `qd-tests` green, open a PR (GitHub CI runs only on pull requests and on main).
+Work on a branch per task, keep `qd-tests` and the qcore suites green, pin test counts in
+`.github/expected_counts.json` (the count gate fails on any difference), open a PR (GitHub CI runs only on pull requests and on main).
 Merge only when GitHub CI is fully green (read the raw logs of any failure) and the tests pass on the owner's
 Windows machine; then report what changed, what is proven and what is not.

@@ -1,0 +1,51 @@
+# Build outputs
+build/
+# ...except the documentation group that covers the build, which is a
+# directory named build on purpose (docs/README.md indexes it).
+!docs/build/
+out/
+vcpkg_installed/
+.vcpkg-binary-cache/
+.llvm-cache/
+.llvm-22.1.8/
+CMakeUserPresets.json
+
+# Visual Studio / MSVC
+.vs/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.VC.opendb
+*.VC.opendb
+x64/
+Debug/
+Release/
+
+# C++ artifacts
+*.exe
+*.dll
+*.lib
+*.pdb
+*.obj
+*.ilk
+*.exp
+*.idb
+
+# Phase 1.5: unpacked Skia artifacts. Fetched from the skia-pin-* release or
+# built by .github/workflows/build-skia.yml; never committed.
+third_party/skia-artifacts/
+
+# Python bytecode: the gate scripts are run directly from the tree
+__pycache__/
+*.pyc
+
+# The owner's local Adobe plugin fixtures. Never committed, never attached to a
+# pull request, never uploaded to a CI cache or artifact.
+fixtures-local/
+*.aex
+
+# CTest writes its own bookkeeping here the moment anyone runs ctest in-tree;
+# it is not source and must never be committed.
+Testing/
