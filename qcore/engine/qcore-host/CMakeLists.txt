@@ -76,7 +76,7 @@ target_link_libraries(qcore-host PRIVATE
   qcore-ipc
 )
 
-# WebView2 SDK (vcpkg port `webview2` 1.0.4370.26 at the pinned baseline;
+# WebView2 SDK (vcpkg port `webview2-sdk`, formerly `webview2`, 1.0.4370.26 at the pinned baseline;
 # pulls WIL automatically). PRIVATE: the adapter's implementation needs it,
 # but the public headers never include WebView2/COM (isolation rule, §2.1).
 find_package(unofficial-webview2 CONFIG REQUIRED)
