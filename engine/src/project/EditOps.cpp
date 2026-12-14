@@ -715,6 +715,15 @@ Result<size_t> Editor::relinkMedia(const std::string& oldPath, const std::string
         if (!r) return makeError(seq.name + ": " + r.error().message);
         changed += here;
     }
+    // The Project panel item for the old file now shows the new one (Premiere's Replace Footage).
+    if (m_project->panel.findPath(oldPath) && !m_project->panel.findPath(newPath)) {
+        auto r = editPanel("Replace Footage", [&](ProjectPanel& p) -> Result<void> {
+            for (auto& m : p.items)
+                if (m.path == oldPath) m.path = newPath;
+            return {};
+        });
+        if (!r) return r.error();
+    }
     return changed;
 }
 

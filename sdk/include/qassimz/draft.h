@@ -261,6 +261,31 @@ QD_API const char* qd_fonts_json(void);        /* installed font families */
 QD_API const char* qd_color_spaces_json(void); /* [{id,name}] for the Color Space Transform effect */
 
 /* ---- history */
+/* ---- project and Project panel (imported media and bins, saved with the project; each change is one undo step)
+ * Ids in the JSON below are strings (64-bit values do not fit a JavaScript number). */
+QD_API const char* qd_project_name(qd_project* p);
+QD_API int qd_project_set_name(qd_project* p, const char* name);
+/* {"name","sequences":[{"id","name","width","height","fps","duration"}],"undo":"<name>"|"", "redo":"<name>"|""} */
+QD_API const char* qd_project_info_json(qd_project* p);
+/* Imports files into a bin (0 = top level). Unreadable files are reported, the rest still import; a file already in
+ * the project is not added twice. Returns {"imported":[ids],"existing":[ids],"failed":[{"path","reason"}]},
+ * or NULL with qd_last_error(). */
+QD_API const char* qd_media_import(qd_project* p, const char* const* paths, int count, qd_id bin);
+QD_API qd_id qd_bin_add(qd_project* p, const char* name /* NULL or "" = "Bin", "Bin 01"... */, qd_id parent);
+/* {"bins":[{"id","name","parent"}],"items":[{"id","name","path","bin","label","online","duration","width","height",
+ *  "fps","hasVideo","hasAudio","still","videoCodec","audioCodec"}]} ("online" is 0 when the file cannot be read) */
+QD_API const char* qd_panel_json(qd_project* p);
+QD_API int qd_panel_rename(qd_project* p, qd_id id, const char* name);
+QD_API int qd_panel_set_label(qd_project* p, const qd_id* items, int count, int label /* 0 = none, 1..16 */);
+QD_API int qd_panel_move(qd_project* p, const qd_id* ids, int count, qd_id bin);
+QD_API int qd_panel_remove(qd_project* p, const qd_id* ids, int count); /* bins go with their contents */
+
+/* A still of a media file for thumbnails, fitted inside max_w x max_h (aspect kept), as RGBA8. Opens its own
+ * decoder, so it is safe to call from any thread while playback runs. rgba = NULL to query the size.
+ * Returns 1, or 0 with qd_last_error() (audio-only files have no picture). */
+QD_API int qd_media_thumbnail(const char* path, double time, int max_w, int max_h,
+                              uint8_t* rgba, int stride, int* out_w, int* out_h);
+
 QD_API int qd_undo(qd_project* p);
 QD_API int qd_redo(qd_project* p);
 QD_API const char* qd_undo_name(qd_project* p);

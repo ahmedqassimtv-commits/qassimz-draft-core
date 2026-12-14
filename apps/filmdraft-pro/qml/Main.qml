@@ -31,6 +31,7 @@ ApplicationWindow {
     property alias titlesWorkspace: titlesWs
     property alias effectsWorkspace: effectsWs
     property alias exportWorkspace: exportWs
+    property alias newProjectDialog: newProjectDlg
 
     Component.onCompleted: {
         if (typeof fdEngine !== "undefined" && fdEngine)
@@ -52,7 +53,8 @@ ApplicationWindow {
         switch (a.name) {
         case "newProject": newProjectDlg.open(); break
         case "newTimeline": newTimelineDlg.open(); break
-        case "import": importDlg.open(); break
+        // A connected engine opens the system file picker; the built-in dialog is the stand-in without one.
+        case "import": if (Cmd.target && Cmd.target.nativeImport) Cmd.run("media.import", {}); else importDlg.open(); break
         case "find": findDlg.open(); break
         case "subclip": subclipDlg.open(); break
         case "simplify": simplifyDlg.open(); break

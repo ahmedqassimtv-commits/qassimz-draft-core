@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "qd/core/Signal.h"
+#include "qd/project/ProjectPanel.h"
 #include "qd/timeline/Timeline.h"
 
 namespace qd {
@@ -133,6 +134,7 @@ public:
     std::string name = "Untitled";
     std::vector<SequencePtr> sequences;
     MediaPool media;
+    ProjectPanel panel;  // the Project panel: imported media and bins (edit through Editor)
     // Edits take this exclusively (through the undo stack); renders and playback take it shared,
     // so the timeline never changes under a frame that is being drawn.
     mutable std::shared_mutex lock;
@@ -183,6 +185,14 @@ private:
     size_t m_index = 0;
     size_t m_limit = 1000;
     std::shared_mutex* m_lock = nullptr;
+};
+
+// What an import did: new items, files already in the project (their existing items), files it refused.
+struct ImportReport {
+    std::vector<ObjectId> imported;
+    std::vector<ObjectId> existing;
+    struct Failure { std::string path, reason; };
+    std::vector<Failure> failed;
 };
 
 // ---------------------------------------------------------------- Editor facade
@@ -300,10 +310,23 @@ public:
     // sequence). Returns how many clips changed.
     Result<size_t> relinkMedia(const std::string& oldPath, const std::string& newPath);
 
+    // ---- Project panel (one undo step each)
+    // Imports files into `bin` (0 = top level). Each file is probed first; files that cannot be read are
+    // reported in `failed` and the rest still import. A file already in the project is not added twice.
+    Result<ImportReport> importMedia(const std::vector<std::string>& paths, ObjectId bin = 0);
+    // New bin; an empty name gives Premiere's "Bin", "Bin 01", "Bin 02"...
+    Result<ObjectId> addBin(const std::string& name = {}, ObjectId parent = 0);
+    Result<void> renamePanelEntry(ObjectId id, const std::string& name);       // a bin or an item
+    Result<void> setPanelLabel(const std::vector<ObjectId>& items, int label);  // 0 = none, 1..16
+    Result<void> movePanelEntries(const std::vector<ObjectId>& ids, ObjectId bin);
+    // Removes items and bins (a bin with everything in it). Clips already on timelines stay.
+    Result<void> removePanelEntries(const std::vector<ObjectId>& ids);
+
     bool undo() { return m_history.undo(); }
     bool redo() { return m_history.redo(); }
 
 private:
+    Result<void> editPanel(const std::string& label, const std::function<Result<void>(ProjectPanel&)>& apply);
     // One undo step over every track of seq: apply, then check the whole timeline; refused whole on error.
     Result<void> edit(Sequence& seq, const std::string& label, std::function<Result<void>()> apply);
     // Linked versions of move / trim / delete / razor (used while linked selection is on).

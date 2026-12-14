@@ -7,14 +7,15 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Qt 6.4 or later. On Qt 6.6+ icons use the Shape curve renderer; older versions fall back to a multisampled layer.
 set(FILMDRAFT_QT_MIN 6.4 CACHE STRING "Lowest Qt version accepted")
-find_package(Qt6 ${FILMDRAFT_QT_MIN} REQUIRED COMPONENTS Gui Qml Quick QuickControls2)
+find_package(Qt6 ${FILMDRAFT_QT_MIN} REQUIRED COMPONENTS Gui Widgets Qml Quick QuickControls2)
 qt_standard_project_setup()
 
 # ── UI module: import FilmDraft ──────────────────────────────
 add_subdirectory(qml/FilmDraft)
 
 # ── Application ─────────────────────────────────────────────
-qt_add_executable(FilmDraftPro src/main.cpp src/FilmDraftEngine.h src/LoggingEngine.h)
+qt_add_executable(FilmDraftPro src/main.cpp src/FilmDraftEngine.h src/LoggingEngine.h
+    src/DraftCoreEngine.h src/DraftCoreEngine.cpp)
 target_compile_definitions(FilmDraftPro PRIVATE FILMDRAFT_VERSION="${PROJECT_VERSION}")
 
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
@@ -34,14 +35,22 @@ qt_add_resources(FilmDraftPro "filmdraft_assets"
     FILES ${FILMDRAFT_FONTS} ${FILMDRAFT_ICONS}
           assets/brand/filmdraftpro-symbol.svg
           assets/brand/filmdraftpro-appicon-256.png
+          assets/splash/dither.png
 )
 
 target_link_libraries(FilmDraftPro PRIVATE
-    Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2
+    QassimzDraftCore   # Draft Core, closed library, C API only (qassimz/draft.h)
     filmdraft_uiplugin
 )
 
+# Next to QassimzDraftCore and its FFmpeg libraries, so the program finds them when it starts.
 set_target_properties(FilmDraftPro PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE
 )
+
+if(MSVC)
+  target_compile_options(FilmDraftPro PRIVATE /utf-8)
+endif()

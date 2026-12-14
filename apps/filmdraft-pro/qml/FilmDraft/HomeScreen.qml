@@ -140,7 +140,8 @@ Rectangle {
                                     id: thumb
                                     width: parent.width; height: parent.width * 9 / 16
                                     radius: Theme.radiusL
-                                    scene: modelData.scene
+                                    scene: modelData.scene || "felucca"
+                                    source: modelData.thumb || ""
                                     border.width: rArea.containsMouse ? 2 : 0; border.color: Theme.accent
                                     Rectangle {
                                         anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
@@ -153,7 +154,7 @@ Rectangle {
                                     Text { text: modelData.name; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium; color: Theme.textTitle }
                                     Text { text: modelData.when; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued }
                                 }
-                                MouseArea { id: rArea; anchors.fill: parent; hoverEnabled: true; onClicked: { Cmd.run("project.open", { name: modelData.name }); root.openProject(modelData.name) } }
+                                MouseArea { id: rArea; anchors.fill: parent; hoverEnabled: true; onClicked: root.openProject(modelData.name) }
                             }
                         }
                     }

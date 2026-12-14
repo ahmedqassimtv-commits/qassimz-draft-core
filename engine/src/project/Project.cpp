@@ -139,6 +139,7 @@ Json Project::toJson() const {
     Json seqs = Json::array();
     for (const auto& s : sequences) seqs.push(s->toJson());
     j["sequences"] = std::move(seqs);
+    if (!panel.bins.empty() || !panel.items.empty()) j["panel"] = panel.toJson();
     const auto px = media.proxies();
     if (!px.empty()) {
         Json pj = Json::object();
@@ -164,6 +165,11 @@ Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {
         auto s = Sequence::fromJson(sj);
         if (!s) return s.error();
         p->sequences.push_back(s.value());
+    }
+    if (j.contains("panel")) {
+        auto panel = ProjectPanel::fromJson(j.at("panel"));
+        if (!panel) return panel.error();
+        p->panel = std::move(panel.value());
     }
     if (j.contains("proxies"))
         for (const auto& [o, pv] : j.at("proxies").asObject()) p->media.setProxy(o, pv.asString());

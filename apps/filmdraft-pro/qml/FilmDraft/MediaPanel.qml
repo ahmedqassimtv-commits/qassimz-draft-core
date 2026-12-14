@@ -3,7 +3,8 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // Media panel (Parts 5 and 6): bins, quick filter, list / icon / freeform views, labels, panel menu.
-// clips: [{ name, kind (video|audio|image|timeline), scene, duration, meta, label (colour name), fps, start, end, video, audio, used }]
+// bins:  [{ name, depth, n, open, search, id }]   (id: the engine's bin id, "" for the project root)
+// clips: [{ id, thumb (image url), name, kind (video|audio|image|timeline), scene, duration, meta, label (colour name), fps, start, end, video, audio, used }]
 EdPanel {
     id: root
     property var clips: []
@@ -75,7 +76,7 @@ EdPanel {
                             Text { width: 140 - 30 - modelData.depth * 12 - 20; elide: Text.ElideRight; text: modelData.name; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: on ? Theme.textTitle : Theme.textBody; anchors.verticalCenter: parent.verticalCenter }
                         }
                         Text { anchors { right: parent.right; rightMargin: 4; verticalCenter: parent.verticalCenter } text: modelData.n || ""; font.family: Theme.fontMono; font.pixelSize: 9; color: Theme.textDisabled }
-                        MouseArea { id: ba; anchors.fill: parent; hoverEnabled: true; onClicked: { root.currentBin = modelData.name; Cmd.run("media.openBin", { bin: modelData.name }) } }
+                        MouseArea { id: ba; anchors.fill: parent; hoverEnabled: true; onClicked: { root.currentBin = modelData.name; Cmd.run("media.openBin", { bin: modelData.name, id: modelData.id || "" }) } }
                     }
                 }
             }
@@ -116,7 +117,8 @@ EdPanel {
                         id: th
                         x: 3; y: 3; width: parent.width - 6; height: width * 9 / 16
                         radius: Theme.radiusM
-                        scene: modelData.scene
+                        scene: modelData.scene || "felucca"
+                        source: modelData.thumb || ""
                         border.width: index === root.currentIndex ? 2 : 0; border.color: Theme.accent
                         Rectangle { anchors { left: parent.left; top: parent.top; margins: 5 } width: 9; height: 9; radius: 2; color: root.labelColour(modelData.label) }
                         Icon { visible: modelData.kind !== "video"; anchors { left: parent.left; bottom: parent.bottom; margins: 5 } size: 13; color: "#ffffff"; name: modelData.kind === "audio" ? "wave" : modelData.kind === "image" ? "image" : "timeline" }
@@ -188,7 +190,8 @@ EdPanel {
                         required property var modelData
                         x: 10 + (index % 3) * 150 + (index % 2) * 20; y: 10 + Math.floor(index / 3) * 110 + (index % 3) * 8
                         width: 130; height: 73; radius: Theme.radiusM
-                        scene: modelData.scene
+                        scene: modelData.scene || "felucca"
+                        source: modelData.thumb || ""
                         label: modelData.name
                         border.width: 1; border.color: Theme.divider
                         MouseArea { anchors.fill: parent; drag.target: parent; onDoubleClicked: Cmd.run("viewer.openSource", { clip: modelData.name }) }

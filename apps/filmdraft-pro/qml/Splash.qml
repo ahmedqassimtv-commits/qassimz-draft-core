@@ -22,6 +22,16 @@ Window {
     readonly property color amber: "#f0a34a"
     readonly property color violet: "#8067ff"
 
+    // Multiplies every number in an absolute SVG path (M/H/V/L/Z only) so shapes are built at their
+    // final size: nothing is drawn small and enlarged, which is what made edges soft or pixelated.
+    function scaledPath(d, k) {
+        return d.replace(/-?\d+(\.\d+)?/g, function (n) { return String(Math.round(parseFloat(n) * k * 1000) / 1000) })
+    }
+    // Exact, resolution-independent curve rendering where Qt has it (6.6+, the Windows build uses 6.8).
+    function crisp(shape) {
+        if (Shape.CurveRenderer !== undefined) shape.preferredRendererType = Shape.CurveRenderer
+    }
+
     Rectangle {
         id: card
         anchors.fill: parent
@@ -35,16 +45,14 @@ Window {
         Shape {
             id: symbol
             x: 32; y: 32
-            width: 240; height: 240
-            scale: 56 / 240
-            transformOrigin: Item.TopLeft
-            layer.enabled: true
-            layer.samples: 4
+            width: 56; height: 56
+            antialiasing: true
+            Component.onCompleted: splash.crisp(symbol)
             ShapePath {
                 fillColor: splash.amber
                 strokeColor: "transparent"
                 fillRule: ShapePath.OddEvenFill
-                PathSvg { path: "M0 0H240V240H0Z M92 0H120L60 240H32Z M180 0H208L148 240H120Z" }
+                PathSvg { path: splash.scaledPath("M0 0H240V240H0Z M92 0H120L60 240H32Z M180 0H208L148 240H120Z", 56 / 240) }
             }
         }
         Column {
@@ -107,23 +115,23 @@ Window {
             }
 
             // sun: soft radial glow sitting on the horizon
-            Rectangle {
+            Shape {
                 id: sun
-                width: 120; height: 120
-                x: 147; y: 268
-                radius: width / 2
-                color: "transparent"
-                Repeater {
-                    // stacked discs make a soft glow without a shader or image
-                    model: 24
-                    Rectangle {
-                        readonly property real f: 1 - index / 24
-                        width: sun.width * f; height: width
-                        radius: width / 2
-                        anchors.centerIn: parent
-                        color: index < 12 ? Qt.rgba(0.941, 0.639, 0.290, 0.045)
-                                         : Qt.rgba(1.0, 0.851, 0.627, 0.08)
+                x: 117; y: 238
+                width: 180; height: 180
+                antialiasing: true
+                Component.onCompleted: splash.crisp(sun)
+                ShapePath {
+                    strokeColor: "transparent"
+                    fillGradient: RadialGradient {
+                        centerX: 90; centerY: 90; centerRadius: 90
+                        focalX: 90; focalY: 90; focalRadius: 0
+                        GradientStop { position: 0.00; color: Qt.rgba(1.0, 0.878, 0.690, 1.0) }
+                        GradientStop { position: 0.18; color: Qt.rgba(1.0, 0.800, 0.560, 0.85) }
+                        GradientStop { position: 0.45; color: Qt.rgba(0.941, 0.639, 0.290, 0.40) }
+                        GradientStop { position: 1.00; color: Qt.rgba(0.941, 0.639, 0.290, 0.0) }
                     }
+                    PathSvg { path: "M0 0H180V180H0Z" }
                 }
                 SequentialAnimation on opacity {
                     loops: Animation.Infinite
@@ -132,21 +140,28 @@ Window {
                 }
             }
 
-            // product stripes: the symbol's two slanted bars (240-unit box), faint and large
+            // product stripes: the symbol's two slanted bars, faint and large, drawn at full size
             Shape {
+                id: stripes
                 x: -40; y: -60
-                width: 240; height: 240
-                scale: 520 / 240
-                transformOrigin: Item.TopLeft
+                width: 520; height: 520
                 opacity: 0.07
                 antialiasing: true
-                layer.enabled: true
-                layer.samples: 4
+                Component.onCompleted: splash.crisp(stripes)
                 ShapePath {
                     fillColor: "white"
                     strokeColor: "transparent"
-                    PathSvg { path: "M92 0H120L60 240H32Z M180 0H208L148 240H120Z" }
+                    PathSvg { path: splash.scaledPath("M92 0H120L60 240H32Z M180 0H208L148 240H120Z", 520 / 240) }
                 }
+            }
+
+            // fine grain over the sky so the colour bands blend smoothly on every screen
+            Image {
+                anchors.fill: parent
+                source: "qrc:/assets/splash/dither.png"
+                fillMode: Image.Tile
+                smooth: false
+                opacity: 0.035
             }
         }
 

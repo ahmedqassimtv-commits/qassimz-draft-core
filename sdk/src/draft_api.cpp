@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 
+#include "qd/image/ImageOps.h"
 #include "qd/core/Log.h"
 #include "qd/hub/Hub.h"
 #include "qd/workspace/Workspace.h"
@@ -523,6 +524,186 @@ int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char
             }
         }
     });
+    return r ? 1 : fail(r);
+}
+
+int qd_media_thumbnail(const char* path, double time, int maxW, int maxH, uint8_t* rgba, int stride, int* outW,
+                       int* outH) {
+    if (!path || maxW <= 0 || maxH <= 0) return fail("invalid thumbnail request");
+    auto reader = openMediaReader(path);
+    if (!reader) return fail(reader);
+    const MediaInfo& info = reader.value()->info();
+    if (!info.hasVideo || info.width <= 0 || info.height <= 0) return fail("no picture in this file");
+    const double k = std::min({1.0, double(maxW) / info.width, double(maxH) / info.height});
+    const int w = std::max(1, int(std::lround(info.width * k))), h = std::max(1, int(std::lround(info.height * k)));
+    if (outW) *outW = w;
+    if (outH) *outH = h;
+    if (!rgba) return 1;
+    const double dur = info.duration.toDouble();
+    const double t = info.isStill ? 0.0 : std::clamp(time, 0.0, std::max(0.0, dur - 0.05));
+    auto frame = reader.value()->videoFrame(secs(t));
+    if (!frame || !frame.value()) return frame ? fail("no frame at that time") : fail(frame);
+    const Image& src = *frame.value();
+    if (src.width() == w && src.height() == h) src.toRGBA8(rgba, stride);
+    else ops::resize(src, w, h).toRGBA8(rgba, stride);
+    return 1;
+}
+
+// ---- project and Project panel
+namespace {
+std::vector<ObjectId> idList(const qd_id* ids, int count) {
+    std::vector<ObjectId> v;
+    for (int i = 0; ids && i < count; ++i) v.push_back(ids[i]);
+    return v;
+}
+Json idArray(const std::vector<ObjectId>& ids) {
+    Json a = Json::array();
+    for (ObjectId id : ids) a.push(Json(id));
+    return a;
+}
+} // namespace
+
+const char* qd_project_name(qd_project* p) {
+    static thread_local std::string out;
+    if (!p) { fail("null project"); return nullptr; }
+    std::shared_lock pl(p->project->lock);
+    out = p->project->name;
+    return out.c_str();
+}
+
+int qd_project_set_name(qd_project* p, const char* name) {
+    if (!p) return fail("null project");
+    if (!name || !*name) return fail("a project name cannot be empty");
+    std::unique_lock pl(p->project->lock);
+    p->project->name = name;
+    return 1;
+}
+
+const char* qd_project_info_json(qd_project* p) {
+    static thread_local std::string out;
+    if (!p) { fail("null project"); return nullptr; }
+    Json j = Json::object();
+    {
+        std::shared_lock pl(p->project->lock);
+        j["name"] = p->project->name;
+        Json seqs = Json::array();
+        for (const auto& sp : p->project->sequences) {
+            Json o = Json::object();
+            o["id"] = Json(sp->id);
+            o["name"] = sp->name;
+            o["width"] = static_cast<int64_t>(sp->width);
+            o["height"] = static_cast<int64_t>(sp->height);
+            o["fps"] = sp->frameRate.fps.toDouble();
+            o["duration"] = sp->duration().toDouble();
+            seqs.push(std::move(o));
+        }
+        j["sequences"] = std::move(seqs);
+    }
+    j["undo"] = p->editor->history().undoName();
+    j["redo"] = p->editor->history().redoName();
+    out = j.dump(0);
+    return out.c_str();
+}
+
+const char* qd_media_import(qd_project* p, const char* const* paths, int count, qd_id bin) {
+    static thread_local std::string out;
+    if (!p) { fail("null project"); return nullptr; }
+    std::vector<std::string> v;
+    for (int i = 0; paths && i < count; ++i)
+        if (paths[i] && *paths[i]) v.emplace_back(paths[i]);
+    auto r = p->editor->importMedia(v, bin);
+    if (!r) { fail(r); return nullptr; }
+    Json j = Json::object();
+    j["imported"] = idArray(r.value().imported);
+    j["existing"] = idArray(r.value().existing);
+    Json f = Json::array();
+    for (const auto& e : r.value().failed) {
+        Json o = Json::object();
+        o["path"] = e.path;
+        o["reason"] = e.reason;
+        f.push(std::move(o));
+    }
+    j["failed"] = std::move(f);
+    out = j.dump(0);
+    return out.c_str();
+}
+
+qd_id qd_bin_add(qd_project* p, const char* name, qd_id parent) {
+    if (!p) return fail("null project");
+    auto r = p->editor->addBin(name ? name : "", parent);
+    return r ? r.value() : fail(r);
+}
+
+const char* qd_panel_json(qd_project* p) {
+    static thread_local std::string out;
+    if (!p) { fail("null project"); return nullptr; }
+    ProjectPanel panel;
+    {
+        std::shared_lock pl(p->project->lock);
+        panel = p->project->panel;
+    }
+    Json j = Json::object();
+    Json bins = Json::array();
+    for (const auto& b : panel.bins) {
+        Json o = Json::object();
+        o["id"] = Json(b.id);
+        o["name"] = b.name;
+        o["parent"] = Json(b.parent);
+        bins.push(std::move(o));
+    }
+    Json items = Json::array();
+    for (const auto& m : panel.items) {
+        Json o = Json::object();
+        o["id"] = Json(m.id);
+        o["name"] = m.name;
+        o["path"] = m.path;
+        o["bin"] = Json(m.bin);
+        o["label"] = static_cast<int64_t>(m.label);
+        auto info = p->project->media.probe(m.path);  // readers are cached by the media pool
+        o["online"] = static_cast<bool>(info);
+        if (info) {
+            const MediaInfo& i = info.value();
+            o["duration"] = i.duration.toDouble();
+            o["width"] = static_cast<int64_t>(i.width);
+            o["height"] = static_cast<int64_t>(i.height);
+            o["fps"] = i.hasVideo && !i.isStill ? i.frameRate.fps.toDouble() : 0.0;
+            o["hasVideo"] = i.hasVideo;
+            o["hasAudio"] = i.hasAudio;
+            o["still"] = i.isStill;
+            o["videoCodec"] = i.videoCodec;
+            o["audioCodec"] = i.audioCodec;
+            o["sampleRate"] = static_cast<int64_t>(i.sampleRate);
+            o["channels"] = static_cast<int64_t>(i.channels);
+        }
+        items.push(std::move(o));
+    }
+    j["bins"] = std::move(bins);
+    j["items"] = std::move(items);
+    out = j.dump(0);
+    return out.c_str();
+}
+
+int qd_panel_rename(qd_project* p, qd_id id, const char* name) {
+    if (!p) return fail("null project");
+    auto r = p->editor->renamePanelEntry(id, name ? name : "");
+    return r ? 1 : fail(r);
+}
+
+int qd_panel_set_label(qd_project* p, const qd_id* items, int count, int label) {
+    if (!p) return fail("null project");
+    auto r = p->editor->setPanelLabel(idList(items, count), label);
+    return r ? 1 : fail(r);
+}
+
+int qd_panel_move(qd_project* p, const qd_id* ids, int count, qd_id bin) {
+    if (!p) return fail("null project");
+    auto r = p->editor->movePanelEntries(idList(ids, count), bin);
+    return r ? 1 : fail(r);
+}
+
+int qd_panel_remove(qd_project* p, const qd_id* ids, int count) {
+    if (!p) return fail("null project");
+    auto r = p->editor->removePanelEntries(idList(ids, count));
     return r ? 1 : fail(r);
 }
 
@@ -1313,11 +1494,6 @@ void qd_set_linked_selection(qd_project* p, int on) {
 }
 
 namespace {
-std::vector<ObjectId> idList(const qd_id* ids, int n) {
-    std::vector<ObjectId> v;
-    for (int i = 0; ids && i < n; ++i) v.push_back(ids[i]);
-    return v;
-}
 int writeIds(const Result<std::vector<ClipPtr>>& r, qd_id* out, int max) {
     if (!r) { fail(r); return -1; }
     int n = 0;
