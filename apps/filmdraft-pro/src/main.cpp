@@ -7,6 +7,7 @@
 #include <QDirIterator>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QSettings>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -84,6 +85,8 @@ int main(int argc, char *argv[])
     engine.addImportPath(QStringLiteral("qrc:/qt/qml"));
     engine.addImageProvider(QStringLiteral("fdthumb"), new ThumbnailProvider);   // the engine owns it
     engine.rootContext()->setContextProperty(QStringLiteral("fdEngine"), &filmEngine);
+    // Colours and sizes: the design tokens built into the engine, for the saved theme (Theme.qml reads them).
+    filmEngine.applyTheme(engine.rootContext(), QSettings().value(QStringLiteral("theme"), QStringLiteral("dark")).toString());
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed,
                      &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
 

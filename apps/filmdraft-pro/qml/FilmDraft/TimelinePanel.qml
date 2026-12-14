@@ -18,6 +18,20 @@ EdPanel {
     property bool snap: true
     property bool linked: true
     property real zoom: 0.5
+    // Visible part of the sequence (0..1 of its length). The bottom bar, Alt+wheel and the zoom slider change it.
+    property real viewStart: 0
+    property real viewEnd: 1
+    readonly property real viewSpan: Math.max(0.001, viewEnd - viewStart)
+    function xOf(pos, w) { return (pos - viewStart) / viewSpan * w }
+    function lenOf(l, w) { return l / viewSpan * w }
+    function posAt(x, w) { return viewStart + x / w * viewSpan }
+    // Show `span` of the sequence around `centre`, kept inside 0..1.
+    function setView(centre, span) {
+        span = Math.max(0.005, Math.min(1, span))
+        let a = centre - span / 2
+        a = Math.max(0, Math.min(1 - span, a))
+        viewStart = a; viewEnd = a + span
+    }
     property var ticks: ["00:00:00", "00:00:20", "00:00:40", "00:01:00", "00:01:20", "00:01:40", "00:02:00", "00:02:20"]
     property var renderBar: [ { start: 0, length: 0.22, color: "#099d59" }, { start: 0.224, length: 0.25, color: "#da9f00" }, { start: 0.478, length: 0.30, color: "#099d59" }, { start: 0.82, length: 0.08, color: "#fc432e" } ]
     property var markers: [ { pos: 0.12, colour: "#5681ff", name: "Opening" }, { pos: 0.33, colour: "#18c16e", name: "Tighten cut" },
@@ -70,7 +84,7 @@ EdPanel {
             spacing: 6
             EdSegmented { visible: root.width > 900; model: ["Timeline", "Markers", "Index"]; currentIndex: root.bottomTab; itemHeight: 22; fontSize: Theme.textS; onActivated: (i) => root.bottomTab = i }
             Icon { name: "zoom"; size: 14; color: Theme.textSubdued; anchors.verticalCenter: parent.verticalCenter }
-            EdSlider { width: 90; value: root.zoom; anchors.verticalCenter: parent.verticalCenter; onMoved: { root.zoom = value; Cmd.run("timeline.zoom", { value: value }) } }
+            EdSlider { width: 90; value: root.zoom; anchors.verticalCenter: parent.verticalCenter; onMoved: { root.zoom = value; root.setView(root.playhead, 1 / (1 + value * 19)); Cmd.run("timeline.zoom", { value: value }) } }
         }
     ]
 
@@ -106,12 +120,13 @@ EdPanel {
         width: parent.width - root.headerWidth
         height: root.rulerHeight
         color: Theme.layer1
+        clip: true
         Repeater {
             model: root.ticks
             delegate: Item {
                 required property int index
                 required property var modelData
-                x: ruler.width * index / root.ticks.length
+                x: root.xOf(index / root.ticks.length, ruler.width)
                 height: ruler.height
                 Rectangle { width: 1; height: 8; y: ruler.height - 9; color: Theme.textDisabled }
                 Text { x: 4; y: 4; text: modelData; font.family: Theme.fontMono; font.pixelSize: Theme.textXs; color: Theme.textSubdued }
@@ -121,7 +136,7 @@ EdPanel {
             model: root.markers
             delegate: Item {
                 required property var modelData
-                x: ruler.width * modelData.pos - 5
+                x: root.xOf(modelData.pos, ruler.width) - 5
                 y: 15; width: 10; height: 12
                 Rectangle { width: 10; height: 8; radius: 2; color: modelData.colour }
                 Rectangle { x: 4.5; y: 8; width: 1; height: 4; color: modelData.colour }
@@ -133,16 +148,16 @@ EdPanel {
             model: root.renderBar
             delegate: Rectangle {
                 required property var modelData
-                x: ruler.width * modelData.start
-                width: ruler.width * modelData.length
+                x: root.xOf(modelData.start, ruler.width)
+                width: root.lenOf(modelData.length, ruler.width)
                 y: ruler.height - 3; height: 3
                 color: modelData.color
             }
         }
         Rectangle {
             visible: root.showRange
-            x: ruler.width * root.inPoint
-            width: ruler.width * (root.outPoint - root.inPoint)
+            x: root.xOf(root.inPoint, ruler.width)
+            width: root.lenOf(root.outPoint - root.inPoint, ruler.width)
             height: 13
             color: "#264069fd"
             border.width: 1; border.color: Theme.accentText
@@ -150,8 +165,8 @@ EdPanel {
         MouseArea {
             anchors.fill: parent
             z: -1
-            onPressed: (m) => { root.playhead = Math.max(0, Math.min(1, m.x / width)); root.playheadMoved(root.playhead); Cmd.run("playback.seek", { position: root.playhead }) }
-            onPositionChanged: (m) => { if (pressed) { root.playhead = Math.max(0, Math.min(1, m.x / width)); root.playheadMoved(root.playhead) } }
+            onPressed: (m) => { root.playhead = Math.max(0, Math.min(1, root.posAt(m.x, width))); root.playheadMoved(root.playhead); Cmd.run("playback.seek", { position: root.playhead }) }
+            onPositionChanged: (m) => { if (pressed) { root.playhead = Math.max(0, Math.min(1, root.posAt(m.x, width))); root.playheadMoved(root.playhead) } }
         }
     }
     Rectangle {
@@ -162,9 +177,8 @@ EdPanel {
     // ── Tracks ───────────────────────────────────────────────
     Flickable {
         interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
-        WheelScroll {}
         id: body
-        anchors { left: parent.left; right: parent.right; top: ruler.bottom; bottom: parent.bottom }
+        anchors { left: parent.left; right: parent.right; top: ruler.bottom; bottom: zoomBar.top }
         contentHeight: trackCol.implicitHeight
         clip: true
         // Premiere's timeline never drags or flings its tracks: a drag is for clips and selection, and the tracks
@@ -192,6 +206,7 @@ EdPanel {
                     }
                     Item {
                         id: lane
+                        clip: true
                         x: root.headerWidth
                         width: parent.width - root.headerWidth
                         height: parent.height
@@ -206,8 +221,8 @@ EdPanel {
                             delegate: ClipItem {
                                 required property int index
                                 required property var modelData
-                                x: lane.width * modelData.start
-                                width: lane.width * modelData.length - 2
+                                x: root.xOf(modelData.start, lane.width)
+                                width: root.lenOf(modelData.length, lane.width) - 2
                                 y: 3
                                 height: lane.height - 6
                                 label: modelData.label
@@ -224,6 +239,83 @@ EdPanel {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // ── Premiere's zoom bar: drag an end to zoom, the middle to scroll, double-click to see everything ──
+    Item {
+        id: zoomBar
+        anchors { left: parent.left; leftMargin: root.headerWidth; right: parent.right; rightMargin: 8; bottom: parent.bottom }
+        height: 16
+        Rectangle { anchors.verticalCenter: parent.verticalCenter; width: parent.width; height: 4; radius: 2; color: Theme.control }
+        Rectangle {
+            id: thumb
+            x: root.viewStart * zoomBar.width
+            width: Math.max(16, root.viewSpan * zoomBar.width)
+            anchors.verticalCenter: parent.verticalCenter
+            height: 8; radius: 4
+            color: midArea.containsMouse || midArea.pressed ? Theme.textSubdued : Theme.textDisabled
+            MouseArea {
+                id: midArea
+                anchors { fill: parent; leftMargin: 6; rightMargin: 6 }
+                hoverEnabled: true
+                property real startX: 0; property real startView: 0
+                onPressed: (m) => { startX = m.x + thumb.x; startView = root.viewStart }
+                onPositionChanged: (m) => {
+                    if (!pressed) return
+                    const d = (m.x + thumb.x - startX) / zoomBar.width
+                    const span = root.viewSpan
+                    const a = Math.max(0, Math.min(1 - span, startView + d))
+                    root.viewStart = a; root.viewEnd = a + span
+                }
+                onDoubleClicked: { root.viewStart = 0; root.viewEnd = 1 }
+            }
+            Repeater {   // the two round ends
+                model: 2
+                Rectangle {
+                    required property int index
+                    width: 12; height: 12; radius: 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: index === 0 ? -2 : thumb.width - 10
+                    color: Theme.layer1; border.width: 2; border.color: endArea.containsMouse || endArea.pressed ? Theme.textTitle : Theme.textSubdued
+                    MouseArea {
+                        id: endArea
+                        anchors.fill: parent; anchors.margins: -3
+                        hoverEnabled: true; cursorShape: Qt.SizeHorCursor
+                        onPositionChanged: (m) => {
+                            if (!pressed) return
+                            const p = Math.max(0, Math.min(1, (mapToItem(zoomBar, m.x, 0).x) / zoomBar.width))
+                            if (index === 0) root.viewStart = Math.min(p, root.viewEnd - 0.005)
+                            else root.viewEnd = Math.max(p, root.viewStart + 0.005)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Wheel as in Premiere: plain wheel scrolls sideways, Ctrl+wheel scrolls the tracks up and down,
+    // Alt+wheel zooms around the mouse.
+    WheelHandler {
+        target: null
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        onWheel: (e) => {
+            const steps = (e.pixelDelta.y !== 0 ? e.pixelDelta.y / 40 : e.angleDelta.y / 120)
+            const lanesW = root.width - root.headerWidth
+            if (e.modifiers & Qt.AltModifier) {
+                const at = root.posAt(Math.max(0, point.position.x - root.headerWidth), lanesW)
+                const span = root.viewSpan * Math.pow(0.85, steps)
+                const k = (at - root.viewStart) / root.viewSpan
+                const s = Math.max(0.005, Math.min(1, span))
+                let a = Math.max(0, Math.min(1 - s, at - k * s))
+                root.viewStart = a; root.viewEnd = a + s
+            } else if (e.modifiers & Qt.ControlModifier) {
+                body.contentY = Math.max(0, Math.min(body.contentHeight - body.height, body.contentY - steps * 40))
+            } else {
+                const span = root.viewSpan
+                const a = Math.max(0, Math.min(1 - span, root.viewStart - steps * span * 0.1))
+                root.viewStart = a; root.viewEnd = a + span
             }
         }
     }
@@ -247,7 +339,8 @@ EdPanel {
 
     // ── Playhead ─────────────────────────────────────────────
     Item {
-        x: root.headerWidth + (parent.width - root.headerWidth) * root.playhead
+        visible: root.playhead >= root.viewStart && root.playhead <= root.viewEnd
+        x: root.headerWidth + root.xOf(root.playhead, parent.width - root.headerWidth)
         height: parent.height
         z: 10
         Rectangle { x: -0.5; width: 1; height: parent.height; color: Theme.accent }

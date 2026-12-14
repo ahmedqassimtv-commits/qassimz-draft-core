@@ -155,24 +155,6 @@ Rectangle {
         anchors { fill: parent; leftMargin: 10; rightMargin: 8 }
         spacing: 10
 
-        Item {   // product symbol and name (Home is in the File menu, not here)
-            Layout.alignment: Qt.AlignVCenter
-            implicitWidth: brand.implicitWidth
-            implicitHeight: 22
-            Row {
-                id: brand
-                anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
-                ProductSymbol { size: 16; anchors.verticalCenter: parent.verticalCenter }
-                Text {
-                    text: "FilmDraft Pro"
-                    font.family: Theme.fontSans; font.pixelSize: Theme.textXl; font.weight: Font.DemiBold
-                    color: Theme.textTitle
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-            }
-        }
-
         Row {
             spacing: 0
             Repeater {

@@ -242,54 +242,68 @@ EdPanel {
         }
     }
 
-    // ── Transport ────────────────────────────────────────────
+    // ── Transport, laid out like Premiere's Program Monitor ──────
+    // timecode on the left and length on the right, a thin scrubber with the playhead, then small grey buttons
+    // in the middle (no oversized play button).
     Item {
         id: transport
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-        height: 56
-        Rectangle {   // mini scrubber with in/out range
-            anchors { left: parent.left; right: parent.right; top: parent.top }
-            height: 4
-            color: Theme.control
-            Rectangle { visible: root.outPos > root.inPos; x: parent.width * root.inPos; width: parent.width * (root.outPos - root.inPos); height: parent.height; color: "#664069fd" }
-            Rectangle { width: parent.width * root.progress; height: parent.height; color: Theme.accent; opacity: 0.7 }
-            MouseArea { anchors { fill: parent; topMargin: -4; bottomMargin: -4 } onPressed: (m) => { root.progress = m.x / width; Cmd.run("playback.seek", { position: root.progress }) } }
-        }
+        height: 64
         TimecodeField {
             id: tc
-            anchors { left: parent.left; leftMargin: 8; verticalCenter: parent.verticalCenter; verticalCenterOffset: 2 }
+            anchors { left: parent.left; leftMargin: 6; top: parent.top; topMargin: 2 }
+            height: 20
+            pixelSize: Theme.textXl
             frames: root.frames; fps: root.fps
             onSeek: (f) => { root.frames = f; Cmd.run("playback.seekFrames", { frames: f }) }
         }
-        Row {
-            anchors.centerIn: parent
-            anchors.verticalCenterOffset: 2
-            spacing: 2
-            EdIconButton { visible: root.width >= 560; iconName: "markIn"; tip: "Mark in (I)"; onClicked: Cmd.run("mark.in") }
-            EdIconButton { visible: root.width >= 560; iconName: "markOut"; tip: "Mark out (O)"; onClicked: Cmd.run("mark.out") }
-            EdIconButton { visible: root.width >= 640 && root.source === 0; iconName: "goIn"; tip: "Go to in (Shift+I)"; onClicked: Cmd.run("playback.goIn") }
-            EdIconButton { visible: root.width >= 640 && root.source === 0; iconName: "goOut"; tip: "Go to out (Shift+O)"; onClicked: Cmd.run("playback.goOut") }
-            EdIconButton { visible: root.source === 1; iconName: "stepBack"; tip: "Previous edit (Up)"; onClicked: Cmd.run("playback.previousEdit") }
-            EdIconButton { iconName: "frameBack"; tip: "Back one frame (Left)"; onClicked: Cmd.run("playback.stepFrames", { frames: -1 }) }
-            EdIconButton {
-                iconName: root.playing ? "pause" : "play"
-                size: 34; iconSize: 18; checkable: true; accented: true; checked: true
-                tip: "Play / stop (Space)"
-                onClicked: { checked = true; root.playing = !root.playing; Cmd.run("playback.toggle") }
+        TabularText {
+            anchors { right: parent.right; rightMargin: 10; verticalCenter: tc.verticalCenter }
+            text: root.source === 0 && root.inOut !== "" ? root.inOut : root.duration
+            pixelSize: Theme.textXl; color: Theme.textSubdued
+        }
+        Item {   // scrubber: ticks, the In/Out range, and the playhead
+            id: scrub
+            anchors { left: parent.left; right: parent.right; top: tc.bottom; topMargin: 4; leftMargin: 10; rightMargin: 10 }
+            height: 12
+            Repeater {
+                model: 41
+                Rectangle { required property int index; x: scrub.width * index / 40; y: index % 5 === 0 ? 2 : 6
+                            width: 1; height: index % 5 === 0 ? 8 : 4; color: Theme.textDisabled; opacity: 0.6 }
             }
-            EdIconButton { iconName: "frameFwd"; tip: "Forward one frame (Right)"; onClicked: Cmd.run("playback.stepFrames", { frames: 1 }) }
-            EdIconButton { visible: root.source === 1; iconName: "stepFwd"; tip: "Next edit (Down)"; onClicked: Cmd.run("playback.nextEdit") }
-            EdIconButton { visible: root.source === 0; iconName: "loop"; checkable: true; checked: root.loop; tip: "Loop"; onClicked: { root.loop = !root.loop; Cmd.run("playback.toggleLoop") } }
+            Rectangle { visible: root.outPos > root.inPos; x: scrub.width * root.inPos; width: scrub.width * (root.outPos - root.inPos)
+                        y: 9; height: 3; color: Theme.accentText; opacity: 0.6 }
+            Rectangle {   // playhead
+                x: scrub.width * root.progress - width / 2
+                width: 9; height: 9; radius: 2; rotation: 45; y: 0
+                color: Theme.accentText
+            }
+            MouseArea {
+                anchors { fill: parent; topMargin: -3; bottomMargin: -3 }
+                onPressed: (m) => { root.progress = Math.max(0, Math.min(1, m.x / width)); Cmd.run("playback.seek", { position: root.progress }) }
+                onPositionChanged: (m) => { if (pressed) { root.progress = Math.max(0, Math.min(1, m.x / width)); Cmd.run("playback.seek", { position: root.progress }) } }
+            }
         }
         Row {
-            anchors { right: parent.right; rightMargin: 8; verticalCenter: parent.verticalCenter; verticalCenterOffset: 2 }
-            spacing: 2
-            EdIconButton { visible: root.width >= 520 && root.source === 0; iconName: "insert"; tip: "Insert (,)"; onClicked: Cmd.run("timeline.insert") }
-            EdIconButton { visible: root.width >= 520 && root.source === 0; iconName: "overwrite"; tip: "Overwrite (.)"; onClicked: Cmd.run("timeline.overwrite") }
-            EdIconButton { visible: root.width >= 520 && root.source === 1; iconName: "lift"; tip: "Lift (;)"; onClicked: Cmd.run("timeline.lift") }
-            EdIconButton { visible: root.width >= 520 && root.source === 1; iconName: "extract"; tip: "Extract (')"; onClicked: Cmd.run("timeline.extract") }
+            anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 4 }
+            spacing: 1
+            EdIconButton { visible: root.width >= 520; iconName: "marker"; tip: "Add marker (M)"; onClicked: Cmd.run("marker.add") }
+            EdIconButton { iconName: "markIn"; tip: "Mark in (I)"; onClicked: Cmd.run("mark.in") }
+            EdIconButton { iconName: "markOut"; tip: "Mark out (O)"; onClicked: Cmd.run("mark.out") }
+            Item { width: 8; height: 1 }
+            EdIconButton { visible: root.width >= 460; iconName: "goIn"; tip: "Go to in (Shift+I)"; onClicked: Cmd.run("playback.goIn") }
+            EdIconButton { iconName: "frameBack"; tip: "Step back one frame (Left)"; onClicked: Cmd.run("playback.stepFrames", { frames: -1 }) }
+            EdIconButton { iconName: root.playing ? "pause" : "play"; tip: "Play / stop (Space)"
+                           onClicked: { root.playing = !root.playing; Cmd.run("playback.toggle") } }
+            EdIconButton { iconName: "frameFwd"; tip: "Step forward one frame (Right)"; onClicked: Cmd.run("playback.stepFrames", { frames: 1 }) }
+            EdIconButton { visible: root.width >= 460; iconName: "goOut"; tip: "Go to out (Shift+O)"; onClicked: Cmd.run("playback.goOut") }
+            Item { width: 8; height: 1 }
+            EdIconButton { visible: root.width >= 560 && root.source === 0; iconName: "insert"; tip: "Insert (,)"; onClicked: Cmd.run("timeline.insert") }
+            EdIconButton { visible: root.width >= 560 && root.source === 0; iconName: "overwrite"; tip: "Overwrite (.)"; onClicked: Cmd.run("timeline.overwrite") }
+            EdIconButton { visible: root.width >= 560 && root.source === 1; iconName: "lift"; tip: "Lift (;)"; onClicked: Cmd.run("timeline.lift") }
+            EdIconButton { visible: root.width >= 560 && root.source === 1; iconName: "extract"; tip: "Extract (')"; onClicked: Cmd.run("timeline.extract") }
             EdIconButton { visible: root.width >= 600; iconName: "camera"; tip: "Export frame (Shift+E)"; onClicked: Cmd.run("export.frame") }
-            Text { visible: root.width >= 760; text: root.source === 0 ? root.inOut : root.duration; font.family: Theme.fontMono; font.pixelSize: Theme.textS; color: Theme.textSubdued; anchors.verticalCenter: parent.verticalCenter; leftPadding: 6 }
+            EdIconButton { visible: root.source === 0; iconName: "loop"; checkable: true; checked: root.loop; tip: "Loop"; onClicked: { root.loop = !root.loop; Cmd.run("playback.toggleLoop") } }
         }
     }
 }

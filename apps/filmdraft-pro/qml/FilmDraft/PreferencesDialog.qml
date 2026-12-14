@@ -16,7 +16,7 @@ EdDialog {
             ["select", "Bins: double-click", "Open in new tab", ["Open in new tab", "Open in place", "Open in new window"]],
             ["select", "Timeline playback auto-scrolling", "Page scroll", ["No scroll", "Page scroll", "Smooth scroll"]], ["toggle", "Check for updates", true]]],
         "Appearance": ["image", "Theme, brightness and highlight colour for every panel.", [
-            ["swatch", "Theme", "Darkest", [["Darkest", "#111111"], ["Dark", "#2c2c2c"], ["Light", "#e9e9e9"]]], ["slider", "Brightness", "−15%", 0.35],
+            ["swatch", "Theme", "Dark", [["Dark", "#1b1b1b"], ["Light", "#f8f8f8"]]], ["slider", "Brightness", "−15%", 0.35],
             ["slider", "Interactive controls", "62%", 0.62], ["slider", "Focus indicators", "100%", 1.0],
             ["swatch", "Highlight colour", "Blue", [["Blue", "#4069fd"], ["Seafoam", "#088670"], ["Orange", "#e06400"]]], ["toggle", "Reduce motion", false]]],
         "Auto save": ["clock", "Keeps copies of the project while you work.", [

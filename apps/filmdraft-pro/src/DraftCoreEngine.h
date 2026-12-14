@@ -18,6 +18,7 @@
 
 struct qd_project;
 class QQuickWindow;
+class QQmlContext;
 
 // Thumbnails for the interface: image://fdthumb/<percent-encoded file path>[#seconds]. Decoded on Qt's image
 // threads (the engine's thumbnail call opens its own decoder, so it never disturbs playback).
@@ -42,6 +43,10 @@ public:
 
     // The main window: state is written into its properties, and closing it asks about unsaved changes.
     void attachWindow(QQuickWindow *window);
+
+    // Design tokens from the engine (qd_ui_tokens_json) exposed to the interface as `fdTokens`; Theme.qml takes
+    // every colour and size from it. Saved as the "theme" setting; "dark" when unset or unknown.
+    void applyTheme(QQmlContext *context, const QString &theme);
 
     Q_INVOKABLE void execute(const QString &id, const QVariantMap &args) override;
 
@@ -89,4 +94,5 @@ private:
     QString m_currentBin;           // engine bin id as a string; empty = project root
     QStringList m_shownIds;         // item ids in the order the media panel shows them
     QPointer<QQuickWindow> m_window;
+    QQmlContext *m_context = nullptr;
 };

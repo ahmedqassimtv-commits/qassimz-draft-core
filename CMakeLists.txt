@@ -46,6 +46,19 @@ else()
 endif()
 
 add_library(qd_core STATIC ${QD_SOURCES})
+
+# Design tokens (ui/tokens/md_tokens.json) are compiled into the engine: every app's colours and sizes come from
+# them (qd::ui::resolvedTokens, qd_ui_tokens_json). Regenerated whenever the file changes.
+set(QD_TOKENS_JSON ${CMAKE_CURRENT_SOURCE_DIR}/ui/tokens/md_tokens.json)
+set(QD_TOKENS_CPP ${CMAKE_CURRENT_BINARY_DIR}/gen/DesignTokensData.cpp)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${QD_TOKENS_JSON})
+file(READ ${QD_TOKENS_JSON} QD_TOKENS_HEX HEX)
+string(LENGTH "${QD_TOKENS_HEX}" QD_TOKENS_HEXLEN)
+math(EXPR QD_TOKENS_SIZE "${QD_TOKENS_HEXLEN} / 2")
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," QD_TOKENS_BYTES "${QD_TOKENS_HEX}")
+file(WRITE ${QD_TOKENS_CPP}.new "// Generated from ui/tokens/md_tokens.json - do not edit.\nnamespace qd::ui {\nextern const unsigned char kDesignTokensData[] = {${QD_TOKENS_BYTES}0};\nextern const unsigned long kDesignTokensSize = ${QD_TOKENS_SIZE}ul;\n}\n")
+file(COPY_FILE ${QD_TOKENS_CPP}.new ${QD_TOKENS_CPP} ONLY_IF_DIFFERENT)
+target_sources(qd_core PRIVATE ${QD_TOKENS_CPP})
 target_include_directories(qd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/engine/include)
 target_link_libraries(qd_core PUBLIC Threads::Threads ZLIB::ZLIB)
 

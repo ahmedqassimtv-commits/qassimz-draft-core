@@ -214,3 +214,41 @@ PTEST(project_panel_thumbnail) {
     PCHECK(qd_media_thumbnail(a.c_str(), 99, 4000, 4000, nullptr, 0, &w, &h) == 1 && w == 64 && h == 36); // never enlarged
     PCHECK(qd_media_thumbnail(notMedia().c_str(), 0, 32, 32, nullptr, 0, &w, &h) == 0);
 }
+
+// Saving and opening in a folder with an Arabic name (Windows Documents is "المستندات" on Arabic systems).
+PTEST(project_saves_in_arabic_folder) {
+    const auto a = panelClip("qd_panel_a.mp4", 25);
+    const fs::path dir = fs::temp_directory_path() / fs::u8path("مشروع تجربة");
+    fs::create_directories(dir);
+    const auto u8 = (dir / fs::u8path("فيلم.qdmovie")).u8string();
+    const std::string file(u8.begin(), u8.end());
+    qd_project* p = qd_project_new("عربي");
+    const char* files[] = {a.c_str()};
+    PCHECK(qd_media_import(p, files, 1, 0) != nullptr);
+    PCHECK(qd_project_save(p, file.c_str(), QD_DOC_MOVIE, 0) == 1);
+    qd_project_free(p);
+    qd_project* back = qd_project_open(file.c_str());
+    PCHECK(back != nullptr);
+    if (back) {
+        PCHECK(std::string(qd_project_name(back)) == "عربي");
+        PCHECK(std::string(qd_panel_json(back)).find("qd_panel_a.mp4") != std::string::npos);
+        qd_project_free(back);
+    }
+}
+
+// Design tokens built into the engine: themes, resolved colours and sizes.
+PTEST(design_tokens_from_engine) {
+    const std::string themes = qd_ui_token_themes_json();
+    PCHECK(themes.find("\"dark\"") != std::string::npos && themes.find("\"light\"") != std::string::npos);
+    const char* dark = qd_ui_tokens_json("dark");
+    PCHECK(dark != nullptr);
+    const std::string d = dark ? dark : "";
+    PCHECK(d.find("\"accent-background-color-default\":\"#4069FD\"") != std::string::npos);
+    PCHECK(d.find("\"color-gray-50\":\"#1B1B1B\"") != std::string::npos);
+    PCHECK(d.find("\"font-size-75\":\"12px\"") != std::string::npos);
+    PCHECK(d.find("\"base-height-s\":\"24px\"") != std::string::npos);
+    PCHECK(d.find("{font-size-100}") == std::string::npos);          // references resolved
+    const std::string l = qd_ui_tokens_json("light");
+    PCHECK(l.find("\"color-gray-50\":\"#1B1B1B\"") == std::string::npos); // the light theme differs
+    PCHECK(qd_ui_tokens_json("nope") == nullptr);
+}

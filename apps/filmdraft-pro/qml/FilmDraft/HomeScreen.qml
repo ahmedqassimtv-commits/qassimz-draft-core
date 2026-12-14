@@ -2,167 +2,160 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic
 
-// Home, laid out like Premiere's: New Project / Open Project, Home and Learn on the left; a welcome line and the
-// Recent table (name, last opened, size, type) with a filter. No logo, no templates: the engine fills `recent`.
-// recent: [{ name, path, when, size, type }]
+// Home (Part 2): navigation, new / open, templates, recent projects. Compact sizes (Premiere's scale).
+// The engine fills `recent` ([{ name, path, when, len, thumb, scene }]); a card opens the project.
 Rectangle {
     id: root
-    color: Theme.layer1
+    color: Theme.pasteboard
     property string userName: ""
+    property string version: "Version " + (Qt.application.version !== "" ? Qt.application.version : "dev")
     property int navIndex: 0
-    property var nav: [ ["home", "Home"], ["info", "Learn"] ]
+    property var nav: [ ["home", "Home"], ["clock", "Recent"], ["star", "Templates"], ["cloud", "Cloud projects"], ["info", "Learn"] ]
+    property var templates: [
+        { name: "Blank 16:9", spec: "3840×2160 · 25", w: 64, h: 36, c: "#8a8a8a", bg: "#1b1b1b" },
+        { name: "Documentary", spec: "3840×2160 · 25", w: 64, h: 36, c: "#5681ff", bg: "#0c2175" },
+        { name: "Vertical 9:16", spec: "1080×1920 · 30", w: 28, h: 50, c: "#d549eb", bg: "#4f005f" },
+        { name: "Square 1:1", spec: "1080×1080 · 30", w: 44, h: 44, c: "#0cad8e", bg: "#00322c" },
+        { name: "Interview", spec: "1920×1080 · 25", w: 64, h: 36, c: "#c7a370", bg: "#3a280e" },
+        { name: "Cinema 2.39:1", spec: "4096×1716 · 24", w: 72, h: 30, c: "#f37500", bg: "#501b00" } ]
     property var recent: []
-    property string filter: ""
-    readonly property var shown: recent.filter((r) => filter === "" || r.name.toLowerCase().indexOf(filter.toLowerCase()) >= 0)
     signal openProject(string name)
 
-    // ── left column ─────────────────────────────────────────
-    Item {
-        id: side
-        anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-        width: 220
-        Column {
-            x: 20; y: 36
-            width: side.width - 40
-            spacing: 6
-            Rectangle {   // New Project: Premiere's blue pill
-                width: newText.implicitWidth + 32; height: 30; radius: 15
-                color: newArea.pressed ? Theme.accentHover : newArea.containsMouse ? Qt.lighter(Theme.accent, 1.1) : Theme.accent
-                Text { id: newText; anchors.centerIn: parent; text: "New Project"; color: Theme.textOnAccent
-                       font.family: Theme.fontSans; font.pixelSize: Theme.textXl; font.weight: Font.Medium }
-                MouseArea { id: newArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: Cmd.run("ui.dialog", { name: "newProject" }) }
-            }
-            Rectangle {   // Open Project: plain text button
-                width: openText.implicitWidth + 32; height: 30; radius: 15
-                color: openArea.containsMouse ? Theme.hover : "transparent"
-                Text { id: openText; anchors.centerIn: parent; text: "Open Project"; color: Theme.textBody
-                       font.family: Theme.fontSans; font.pixelSize: Theme.textXl }
-                MouseArea { id: openArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: Cmd.run("project.openDialog") }
-            }
-            Item { width: 1; height: 14 }
-            Rectangle { width: parent.width; height: 1; color: Theme.divider }
-            Item { width: 1; height: 14 }
-            Repeater {
-                model: root.nav
-                delegate: Rectangle {
-                    required property int index
-                    required property var modelData
-                    width: parent.width; height: 30; radius: Theme.radiusL
-                    color: index === root.navIndex ? Theme.controlHigh : navArea.containsMouse ? Theme.hover : "transparent"
-                    Row {
-                        x: 12; anchors.verticalCenter: parent.verticalCenter; spacing: 10
-                        Icon { name: modelData[0]; size: 15; color: Theme.textTitle; anchors.verticalCenter: parent.verticalCenter }
-                        Text { text: modelData[1]; color: Theme.textTitle; font.family: Theme.fontSans; font.pixelSize: Theme.textXl
-                               anchors.verticalCenter: parent.verticalCenter }
-                    }
-                    MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; onClicked: root.navIndex = index }
-                }
-            }
-        }
-    }
+    RowLayout {
+        anchors { fill: parent; margins: 4 }
+        spacing: 4
 
-    // ── Home: welcome and Recent ────────────────────────────
-    Item {
-        visible: root.navIndex === 0
-        anchors { left: side.right; right: parent.right; top: parent.top; bottom: parent.bottom; leftMargin: 70; rightMargin: 40 }
-
-        Text {
-            id: welcome
-            anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 70 }
-            text: root.userName !== "" ? "Welcome to FilmDraft Pro, " + root.userName : "Welcome to FilmDraft Pro"
-            color: Theme.textTitle; font.family: Theme.fontSans; font.pixelSize: Theme.titleM; font.weight: Font.Light
-        }
-        Text {
-            id: recentTitle
-            anchors { left: parent.left; top: welcome.bottom; topMargin: 34 }
-            text: "Recent"; color: Theme.textTitle; font.family: Theme.fontSans; font.pixelSize: Theme.titleS
-        }
-        Row {   // filter, right aligned like Premiere's
-            id: filterRow
-            anchors { right: parent.right; top: recentTitle.bottom; topMargin: 18 }
-            spacing: 12
-            Text { text: "Filter"; color: Theme.textSubdued; font.family: Theme.fontSans; font.pixelSize: Theme.textL; anchors.verticalCenter: parent.verticalCenter }
-            Item {
-                width: 190; height: 24
-                TextInput {
-                    id: filterInput
-                    anchors { fill: parent; leftMargin: 8 }
-                    verticalAlignment: TextInput.AlignVCenter
-                    color: Theme.textBody; font.family: Theme.fontSans; font.pixelSize: Theme.textL
-                    onTextChanged: root.filter = text
-                    Text { visible: filterInput.text === "" && !filterInput.activeFocus; anchors.verticalCenter: parent.verticalCenter
-                           text: "Filter Recent Files"; color: Theme.textDisabled; font: filterInput.font }
-                }
-                Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1
-                            color: filterInput.activeFocus ? Theme.accentText : Theme.divider }
-            }
-        }
-
-        // table
-        readonly property real colRecent: 0.48
-        readonly property real colSize: 0.78
-        readonly property real colType: 0.84
-        Item {
-            id: head
-            anchors { left: parent.left; right: parent.right; top: filterRow.bottom; topMargin: 14 }
-            height: 30
-            Repeater {
-                model: [["NAME", 0], ["RECENT  ↓", head.parent.colRecent], ["SIZE", head.parent.colSize], ["TYPE", head.parent.colType]]
-                Text {
-                    required property var modelData
-                    x: 18 + (head.width - 18) * modelData[1]
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: modelData[0]; color: Theme.textSubdued; font.family: Theme.fontSans; font.pixelSize: Theme.textXs
-                }
-            }
-            Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: Theme.divider }
-        }
-        ListView {
-            id: rows
-            interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
-            WheelScroll {}
-            anchors { left: parent.left; right: parent.right; top: head.bottom; bottom: parent.bottom }
-            clip: true
-            model: root.shown
-            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-            delegate: Rectangle {
-                required property var modelData
-                width: rows.width; height: 60
-                color: rowArea.containsMouse ? Theme.hover : "transparent"
-                Repeater {
-                    model: [[modelData.name, 0, Theme.textL, Theme.textBody],
-                            [modelData.when, head.parent.colRecent, Theme.textS, Theme.textSubdued],
-                            [modelData.size, head.parent.colSize, Theme.textS, Theme.textSubdued],
-                            [modelData.type, head.parent.colType, Theme.textL, Theme.textBody]]
-                    Text {
-                        required property var modelData
-                        x: 18 + (rows.width - 18) * modelData[1]
-                        width: (rows.width - 18) * 0.3
-                        elide: Text.ElideRight
+        Rectangle {   // side navigation
+            Layout.fillHeight: true
+            Layout.preferredWidth: 210
+            radius: Theme.radiusPanel
+            color: Theme.layer1
+            ColumnLayout {
+                anchors { fill: parent; margins: 14 }
+                spacing: 4
+                Row {
+                    spacing: 10
+                    // product symbol straight on the interface background, no coloured tile
+                    ProductSymbol { size: 26; anchors.verticalCenter: parent.verticalCenter }
+                    Column {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: modelData[0] || ""; color: modelData[3]; font.family: Theme.fontSans; font.pixelSize: modelData[2]
+                        Text { text: "FilmDraft Pro"; font.family: Theme.fontSans; font.pixelSize: Theme.titleS; font.weight: Font.DemiBold; color: Theme.textTitle }
+                        Text { text: root.version; font.family: Theme.fontMono; font.pixelSize: Theme.textXs; color: Theme.textSubdued }
                     }
                 }
-                Rectangle { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } height: 1; color: Theme.dividerSoft }
-                MouseArea { id: rowArea; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor
-                            onClicked: root.openProject(modelData.path || modelData.name) }
-            }
-            Text {
-                visible: root.shown.length === 0
-                anchors { horizontalCenter: parent.horizontalCenter; top: parent.top; topMargin: 40 }
-                text: root.recent.length === 0 ? "Projects you open will appear here." : "No recent files match the filter."
-                color: Theme.textSubdued; font.family: Theme.fontSans; font.pixelSize: Theme.textL
+                Item { Layout.preferredHeight: 12 }
+                EdButton { Layout.fillWidth: true; text: "New project"; iconName: "plus"; variant: "primary"; size: Theme.controlL + 4; onClicked: Cmd.run("ui.dialog", { name: "newProject" }) }
+                EdButton { Layout.fillWidth: true; text: "Open project…"; iconName: "folder"; size: Theme.controlL + 4; onClicked: Cmd.run("project.openDialog") }
+                Item { Layout.preferredHeight: 10 }
+                Repeater {
+                    model: root.nav
+                    delegate: Rectangle {
+                        required property int index
+                        required property var modelData
+                        Layout.fillWidth: true
+                        height: Theme.controlL + 4; radius: Theme.radiusL
+                        color: index === root.navIndex ? Theme.controlHigh : navArea.containsMouse ? Theme.hover : "transparent"
+                        Row {
+                            anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter }
+                            spacing: 10
+                            Icon { name: modelData[0]; size: 14; color: Theme.textBody; anchors.verticalCenter: parent.verticalCenter }
+                            Text { text: modelData[1]; font.family: Theme.fontSans; font.pixelSize: Theme.textL; color: Theme.textTitle; anchors.verticalCenter: parent.verticalCenter }
+                        }
+                        MouseArea { id: navArea; anchors.fill: parent; hoverEnabled: true; onClicked: root.navIndex = index }
+                    }
+                }
+                Item { Layout.fillHeight: true }
+                Row {
+                    spacing: 10
+                    Rectangle { width: 30; height: 30; radius: 15; color: Theme.controlHigh; Icon { anchors.centerIn: parent; name: "user"; size: 16; color: Theme.textBody } }
+                    Text { anchors.verticalCenter: parent.verticalCenter; text: root.userName; font.family: Theme.fontSans; font.pixelSize: Theme.textL; color: Theme.textBody }
+                }
+                Text { text: "An EffectDraft product"; font.family: Theme.fontSans; font.pixelSize: Theme.textS; color: Theme.textDisabled }
             }
         }
-    }
 
-    // ── Learn ───────────────────────────────────────────────
-    Text {
-        visible: root.navIndex === 1
-        anchors.centerIn: parent
-        text: "Tutorials will appear here."
-        color: Theme.textSubdued; font.family: Theme.fontSans; font.pixelSize: Theme.textL
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            radius: Theme.radiusPanel
+            color: Theme.layer1
+            Flickable {
+                interactive: false; boundsBehavior: Flickable.StopAtBounds   // wheel scrolls, drags never fling (WheelScroll)
+                WheelScroll {}
+                anchors { fill: parent; margins: 22 }
+                contentHeight: col.implicitHeight
+                clip: true
+                ScrollBar.vertical: ScrollBar {}
+                Column {
+                    id: col
+                    width: parent.width
+                    spacing: 18
+                    Text { text: root.userName !== "" ? "Welcome back, " + root.userName : "Welcome back"; font.family: Theme.fontSans; font.pixelSize: Theme.titleM; font.weight: Font.DemiBold; color: Theme.textTitle }
+                    Text { text: "Start from a template"; font.family: Theme.fontSans; font.pixelSize: Theme.titleS; font.weight: Font.Medium; color: Theme.textBody }
+                    Grid {
+                        width: parent.width
+                        columns: Math.max(3, Math.floor(width / 160))
+                        spacing: 12
+                        Repeater {
+                            model: root.templates
+                            delegate: Rectangle {
+                                required property var modelData
+                                width: (col.width - 12 * (parent.columns - 1)) / parent.columns
+                                height: 104; radius: Theme.radiusPanel
+                                color: tArea.containsMouse ? Theme.controlHigh : Theme.layer2
+                                border.width: 1; border.color: Theme.dividerSoft
+                                Rectangle {
+                                    anchors { left: parent.left; right: parent.right; top: parent.top; margins: 8 }
+                                    height: 56; radius: Theme.radiusL; color: modelData.bg
+                                    Rectangle { anchors.centerIn: parent; width: modelData.w; height: modelData.h; radius: 4; color: "transparent"; border.width: 2; border.color: modelData.c }
+                                }
+                                Column {
+                                    anchors { left: parent.left; leftMargin: 12; bottom: parent.bottom; bottomMargin: 10 }
+                                    Text { text: modelData.name; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium; color: Theme.textTitle }
+                                    Text { text: modelData.spec; font.family: Theme.fontMono; font.pixelSize: Theme.textXs; color: Theme.textSubdued }
+                                }
+                                MouseArea { id: tArea; anchors.fill: parent; hoverEnabled: true; onClicked: Cmd.run("ui.dialog", { name: "newProject", template: modelData.name }) }
+                            }
+                        }
+                    }
+                    Item { width: 1; height: 6 }
+                    Text { text: "Recent projects"; font.family: Theme.fontSans; font.pixelSize: Theme.titleS; font.weight: Font.Medium; color: Theme.textBody }
+                    Text { visible: root.recent.length === 0; text: "Projects you open will appear here."
+                           font.family: Theme.fontSans; font.pixelSize: Theme.textL; color: Theme.textSubdued }
+                    Grid {
+                        width: parent.width
+                        columns: Math.max(3, Math.floor(width / 200))
+                        spacing: 14
+                        Repeater {
+                            model: root.recent
+                            delegate: Item {
+                                required property var modelData
+                                width: (col.width - 14 * (parent.columns - 1)) / parent.columns
+                                height: width * 9 / 16 + 50
+                                SceneFrame {
+                                    id: thumb
+                                    width: parent.width; height: parent.width * 9 / 16
+                                    radius: Theme.radiusL
+                                    scene: modelData.scene || "felucca"
+                                    source: modelData.thumb || ""
+                                    border.width: rArea.containsMouse ? 2 : 0; border.color: Theme.accent
+                                    Rectangle {
+                                        anchors { right: parent.right; bottom: parent.bottom; margins: 6 }
+                                        width: lenText.implicitWidth + 10; height: 18; radius: 4; color: "#b3000000"
+                                        Text { id: lenText; anchors.centerIn: parent; text: modelData.len; font.family: Theme.fontMono; font.pixelSize: Theme.textXs; color: "#ffffff" }
+                                    }
+                                }
+                                Column {
+                                    anchors { top: thumb.bottom; topMargin: 8 }
+                                    Text { text: modelData.name; font.family: Theme.fontSans; font.pixelSize: Theme.textL; font.weight: Font.Medium; color: Theme.textTitle }
+                                    Text { text: modelData.when; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued }
+                                }
+                                MouseArea { id: rArea; anchors.fill: parent; hoverEnabled: true; onClicked: root.openProject(modelData.path || modelData.name) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
