@@ -281,6 +281,7 @@ static_assert(static_cast<int>(SandboxVerdict::Ok) == QD_SANDBOX_OK &&
                   static_cast<int>(SandboxVerdict::Crashed) == QD_SANDBOX_CRASHED &&
                   static_cast<int>(SandboxVerdict::Unavailable) == QD_SANDBOX_UNAVAILABLE,
               "C API sandbox verdicts must match qd::SandboxVerdict");
+}  // extern "C": the helpers below are C++ (they return C++ types)
 namespace {
 std::mutex g_sandboxMutex;
 std::shared_ptr<MediaSandbox> g_sandbox;
@@ -289,6 +290,7 @@ std::shared_ptr<MediaSandbox> sandbox() {
     return g_sandbox;
 }
 }
+extern "C" {
 
 int qd_sandbox_start(const char* dir) {
     std::lock_guard lock(g_sandboxMutex);
