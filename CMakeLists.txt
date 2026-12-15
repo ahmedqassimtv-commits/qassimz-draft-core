@@ -91,16 +91,19 @@ else()
 endif()
 
 if(QD_WITH_FFMPEG)
+  # Prefix QD_LIBAV, not FFMPEG: the qcore modules call find_package(FFMPEG) (vcpkg's module, full library
+  # paths). A pkg-config result under the same FFMPEG_* names would be taken for theirs, and on Windows its bare
+  # library names (avformat;avcodec;...) then fail to link (LNK1181 cannot open avformat.lib).
   find_package(PkgConfig)
   if(PkgConfig_FOUND)
-    pkg_check_modules(FFMPEG IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
+    pkg_check_modules(QD_LIBAV IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
   endif()
-  if(FFMPEG_FOUND)
+  if(QD_LIBAV_FOUND)
     file(GLOB QD_FFMPEG_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/engine/src/media/ffmpeg/*.cpp)
     target_sources(qd_core PRIVATE ${QD_FFMPEG_SOURCES})
-    target_link_libraries(qd_core PUBLIC PkgConfig::FFMPEG)
+    target_link_libraries(qd_core PUBLIC PkgConfig::QD_LIBAV)
     target_compile_definitions(qd_core PUBLIC QD_HAS_FFMPEG=1)
-    message(STATUS "Qassimz Draft: FFmpeg backend enabled (libavcodec ${FFMPEG_libavcodec_VERSION})")
+    message(STATUS "Qassimz Draft: FFmpeg backend enabled (libavcodec ${QD_LIBAV_libavcodec_VERSION})")
   else()
     message(WARNING "Qassimz Draft: FFmpeg not found - building without video decode/encode")
   endif()
