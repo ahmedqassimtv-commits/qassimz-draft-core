@@ -12,9 +12,12 @@
 #include <QJsonObject>
 #include <QMessageBox>
 #include <QQmlContext>
+#include <QPushButton>
 #include <QQuickWindow>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTimer>
+#include <QUuid>
 #include <QUrl>
 #include <cmath>
 #include <functional>
@@ -113,7 +116,13 @@ QImage ThumbnailProvider::requestImage(const QString &id, QSize *size, const QSi
 }
 
 // ---------------------------------------------------------------- engine
-DraftCoreEngine::DraftCoreEngine(QObject *parent) : FilmDraftEngine(parent) {}
+DraftCoreEngine::DraftCoreEngine(QObject *parent) : FilmDraftEngine(parent)
+{
+    m_autosave = new QTimer(this);
+    m_autosave->setSingleShot(true);
+    m_autosave->setInterval(2000);
+    connect(m_autosave, &QTimer::timeout, this, [this] { snapshotNow(); });
+}
 
 DraftCoreEngine::~DraftCoreEngine()
 {
@@ -127,6 +136,72 @@ void DraftCoreEngine::attachWindow(QQuickWindow *window)
     setProp("newProjectDialog.location", QDir::toNativeSeparators(defaultLocation()));
     setProp("newProjectDialog.projectName", "Untitled");
     refreshAll();
+    startRecovery();
+}
+
+// ---------------------------------------------------------------- crash recovery
+void DraftCoreEngine::startRecovery()
+{
+    const QString dir = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("Recovery");
+    QDir().mkpath(dir);
+    m_recoveryOn = qd_recovery_open(QDir::toNativeSeparators(dir).toUtf8().constData()) == 1;
+    if (!m_recoveryOn) { qWarning() << "crash recovery is off:" << lastError(); return; }
+    // Developer checks run unattended: never stop them with a question.
+    if (qEnvironmentVariableIsSet("FILMDRAFT_SCRIPT") || qEnvironmentVariableIsSet("FILMDRAFT_SHOT")) return;
+    QTimer::singleShot(0, this, [this] { offerRecovery(); });
+}
+
+void DraftCoreEngine::offerRecovery()
+{
+    const QJsonArray left = QJsonDocument::fromJson(qd_recovery_pending_json()).array();
+    if (left.isEmpty() || m_project) return;
+    // The newest first; any others stay and are offered on the next launch (one project is open at a time).
+    const QJsonObject e = left.first().toObject();
+    const QString key = e.value("key").toString();
+    const QString name = e.value("name").toString();
+    const QString path = e.value("project").toString();
+    const QString when = QDateTime::fromMSecsSinceEpoch(qint64(e.value("time").toDouble())).toString("d MMM yyyy, h:mm AP");
+    QMessageBox box(QMessageBox::Warning, "FilmDraft Pro",
+                    "FilmDraft Pro closed before \"" + name + "\" was saved.",
+                    QMessageBox::NoButton);
+    box.setInformativeText("Unsaved changes from " + when + " can be recovered." +
+                           (path.isEmpty() ? QString() : "\n\n" + QDir::toNativeSeparators(path)));
+    QPushButton *recover = box.addButton("Recover", QMessageBox::AcceptRole);
+    QPushButton *discard = box.addButton("Discard", QMessageBox::DestructiveRole);
+    box.addButton("Later", QMessageBox::RejectRole);
+    box.setDefaultButton(recover);
+    box.exec();
+    if (box.clickedButton() == discard) { qd_recovery_done(key.toUtf8().constData()); return; }
+    if (box.clickedButton() != recover) return;
+    qd_project *p = qd_recovery_restore(key.toUtf8().constData());
+    if (!p) { QMessageBox::warning(nullptr, "FilmDraft Pro", "Cannot recover \"" + name + "\"\n\n" + lastError()); return; }
+    m_project = p;
+    m_path = path;                  // saving writes the recovered work back to where the project was
+    m_recoveryKey = key;            // the record stays open until it is saved or discarded
+    m_dirty = true;
+    m_currentBin.clear();
+    showHome(false);
+    refreshAll();
+}
+
+void DraftCoreEngine::setRecoveryKey()
+{
+    m_recoveryKey = m_path.isEmpty() ? "untitled-" + QUuid::createUuid().toString(QUuid::WithoutBraces)
+                                     : QFileInfo(m_path).absoluteFilePath();
+}
+
+void DraftCoreEngine::snapshotNow()
+{
+    if (!m_recoveryOn || !m_project || !m_dirty) return;
+    if (m_recoveryKey.isEmpty()) setRecoveryKey();
+    if (!qd_recovery_snapshot(m_project, m_recoveryKey.toUtf8().constData(), m_path.toUtf8().constData()))
+        qWarning() << "recovery copy failed:" << lastError();
+}
+
+void DraftCoreEngine::recoveryDone()
+{
+    m_autosave->stop();
+    if (m_recoveryOn && !m_recoveryKey.isEmpty()) qd_recovery_done(m_recoveryKey.toUtf8().constData());
 }
 
 bool DraftCoreEngine::eventFilter(QObject *watched, QEvent *event)
@@ -257,6 +332,7 @@ void DraftCoreEngine::newProject(const QVariantMap &args)
     m_dirty = false;
     addRecent(path);
     showHome(false);
+    setRecoveryKey();
     refreshAll();
     if (args.value("importNow").toBool()) importMedia({});
 }
@@ -284,6 +360,7 @@ void DraftCoreEngine::openProject(const QString &path)
     m_project = p;
     m_path = path;
     m_dirty = false;
+    setRecoveryKey();
     m_currentBin.clear();
     QSettings().setValue("lastProjectFolder", QFileInfo(path).absolutePath());
     addRecent(path);
@@ -306,6 +383,7 @@ bool DraftCoreEngine::save()
     if (m_path.isEmpty()) return saveAs();
     if (!writeTo(m_path)) return false;
     m_dirty = false;
+    recoveryDone();
     addRecent(m_path);
     refreshHeader();
     return true;
@@ -324,6 +402,8 @@ bool DraftCoreEngine::saveAs(bool copyOnly)
     if (copyOnly) return true;
     m_path = path;
     m_dirty = false;
+    recoveryDone();
+    setRecoveryKey();
     const QString base = QFileInfo(path).completeBaseName();
     qd_project_set_name(m_project, base.toUtf8().constData());  // Premiere names the project after its file
     addRecent(path);
@@ -340,6 +420,7 @@ bool DraftCoreEngine::maybeSave()
                                          QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
     if (r == QMessageBox::Cancel) return false;
     if (r == QMessageBox::Save) return save();
+    recoveryDone();                 // Don't Save: the user chose to drop these changes
     return true;
 }
 
@@ -432,6 +513,7 @@ QString DraftCoreEngine::lastError() const { return QString::fromUtf8(qd_last_er
 void DraftCoreEngine::changed()
 {
     m_dirty = true;
+    if (m_recoveryOn) m_autosave->start();
     refreshHeader();
     refreshPanel();
 }

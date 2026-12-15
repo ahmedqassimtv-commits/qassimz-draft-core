@@ -29,7 +29,7 @@ option(QD_WITH_FFMPEG "Build FFmpeg media backend (decode/encode video & audio)"
 option(QD_BUILD_TESTS "Build unit tests" ON)
 option(QD_BUILD_APPS  "Build command-line tools" ON)
 option(QD_BUILD_FILMDRAFT "Build the FilmDraft Pro interface when Qt 6.4+ is found" ON)
-option(QD_WITH_QCORE  "Build the qcore modules (merged from qassimz-core) and their tests" ON)
+option(QD_QCORE_TESTS "Build the Google Test suites of the qcore modules (merged from qassimz-core)" ON)
 option(QD_WITH_GPU    "Build the Vulkan GPU backend (all vendors; MoltenVK on macOS)" ON)
 
 find_package(Threads REQUIRED)
@@ -157,6 +157,7 @@ endif()
 add_library(QassimzDraftCore SHARED sdk/src/draft_api.cpp)
 target_include_directories(QassimzDraftCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
 target_link_libraries(QassimzDraftCore PRIVATE qd_core)
+target_link_libraries(QassimzDraftCore PRIVATE qcore-diagnostics)  # qd_crash_reports_*
 target_compile_definitions(QassimzDraftCore PRIVATE QD_BUILDING_DLL=1)
 if(MSVC)
   target_compile_options(QassimzDraftCore PRIVATE /utf-8)
@@ -200,9 +201,11 @@ endif()
 
 # qcore: the modules merged from qassimz-core (storage, security, IPC/worker, image readers, colour, interchange,
 # plugins, ...), with their own Google Test suites. Same build, same engine; see qcore/README.md.
-if(QD_WITH_QCORE)
-  add_subdirectory(qcore)
-endif()
+# The engine itself uses qcore (crash-safe saving and the recovery journal come from qcore-storage), so the
+# modules are always built; QD_QCORE_TESTS only decides whether their test suites are.
+set(QASSIMZ_BUILD_TESTS ${QD_QCORE_TESTS})
+add_subdirectory(qcore)
+target_link_libraries(qd_core PUBLIC qcore-storage)
 
 # ---------------------------------------------------------------- tests (link internals)
 if(QD_BUILD_TESTS)

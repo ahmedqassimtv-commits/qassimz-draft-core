@@ -84,6 +84,24 @@ QD_API qd_project* qd_project_open(const char* path);
 QD_API int qd_project_save(qd_project* p, const char* path, int doc_kind, int collect_media);
 QD_API void qd_project_free(qd_project* p);
 
+/* ---- crash recovery (unsaved work survives a crash, a kill or a power cut)
+   Projects are saved crash-safely (temp file + flush + one-step replace). While a project has unsaved edits the
+   app calls qd_recovery_snapshot (debounced after each edit) with a key that is stable while the project is open
+   (its path, or a unique id when untitled). Saving or discarding calls qd_recovery_done. A session that ends any
+   other way leaves its snapshots for the next launch: qd_recovery_pending_json lists them. */
+QD_API int qd_recovery_open(const char* directory);   /* once per process; 1 ok */
+QD_API int qd_recovery_snapshot(qd_project* p, const char* key, const char* project_path /* "" untitled */);
+QD_API int qd_recovery_done(const char* key);         /* saved, or changes discarded */
+/* [{"key","project","name","time"}] left by an earlier session, newest first ("[]" when none). */
+QD_API const char* qd_recovery_pending_json(void);
+QD_API qd_project* qd_recovery_restore(const char* key); /* the record stays open until qd_recovery_done */
+
+/* ---- crash reports (Windows): an unhandled crash anywhere in the process writes a minidump and a text report
+   (stack, memory, recent log lines) into `directory`, keeping the newest `keep` pairs. Prepared up front so the
+   crash path itself allocates nothing. Returns 0 with qd_last_error() on other platforms. */
+QD_API int qd_crash_reports_enable(const char* directory, const char* file_prefix, int keep);
+QD_API void qd_crash_reports_disable(void);
+
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);

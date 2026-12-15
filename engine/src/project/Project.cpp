@@ -1,4 +1,5 @@
 #include "qd/project/Project.h"
+#include "qd/core/SafeFile.h"
 
 #include <algorithm>
 #include <fstream>
@@ -151,10 +152,8 @@ Json Project::toJson() const {
 }
 
 Result<void> Project::save(const std::string& path) const {
-    std::ofstream f(path, std::ios::binary);
-    if (!f) return makeError("cannot write project file " + path);
-    f << toJson().dump(2);
-    return f.good() ? Result<void>{} : Result<void>{makeError("write failed: " + path)};
+    // Crash-safe: the old file stays intact until the new one is fully on disk.
+    return writeFileAtomic(path, toJson().dump(2));
 }
 
 Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {
