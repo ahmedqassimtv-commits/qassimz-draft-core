@@ -1,5 +1,5 @@
 {
-  "$comment": "Windows dependencies (x64-windows = DLLs). Linux CI uses system packages and ignores this file. FFmpeg and FriBidi are LGPL: dynamic linking only; no GPL features (x264/x265) here. amf / nvcodec / qsv: GPU encoders (AMD, NVIDIA, Intel), loaded at run time, harmless without that GPU.",
+  "$comment": "Windows dependencies (x64-windows = DLLs). Linux CI uses system packages and ignores this file. FFmpeg and FriBidi are LGPL: dynamic linking only; no GPL features (x264/x265) here. amf / nvcodec / qsv: GPU encoders (AMD, NVIDIA, Intel), loaded at run time, harmless without that GPU. qcore (merged from qassimz-core) adds: gtest, libsodium, sqlite3 (core only), icu, libpng, expat, webview2-sdk (Windows host; the vcpkg port was renamed from webview2 in Dec 2026, same version 1.0.4370.26 and the same unofficial::webview2::webview2 target). dav1d: AV1 decoding on any machine (BSD).",
   "name": "qassimz-draft-core",
   "version": "0.4.0",
   "dependencies": [
@@ -20,8 +20,22 @@
         "webp",
         "amf",
         "nvcodec",
-        "qsv"
+        "qsv",
+        "dav1d"
       ]
+    },
+    "gtest",
+    "libsodium",
+    "icu",
+    "libpng",
+    "expat",
+    {
+      "name": "sqlite3",
+      "default-features": false
+    },
+    {
+      "name": "webview2-sdk",
+      "platform": "windows"
     },
     {
       "name": "pkgconf",

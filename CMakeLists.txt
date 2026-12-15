@@ -29,6 +29,7 @@ option(QD_WITH_FFMPEG "Build FFmpeg media backend (decode/encode video & audio)"
 option(QD_BUILD_TESTS "Build unit tests" ON)
 option(QD_BUILD_APPS  "Build command-line tools" ON)
 option(QD_BUILD_FILMDRAFT "Build the FilmDraft Pro interface when Qt 6.4+ is found" ON)
+option(QD_WITH_QCORE  "Build the qcore modules (merged from qassimz-core) and their tests" ON)
 option(QD_WITH_GPU    "Build the Vulkan GPU backend (all vendors; MoltenVK on macOS)" ON)
 
 find_package(Threads REQUIRED)
@@ -90,16 +91,19 @@ else()
 endif()
 
 if(QD_WITH_FFMPEG)
+  # Prefix QD_LIBAV, not FFMPEG: the qcore modules call find_package(FFMPEG) (vcpkg's module, full library
+  # paths). A pkg-config result under the same FFMPEG_* names would be taken for theirs, and on Windows its bare
+  # library names (avformat;avcodec;...) then fail to link (LNK1181 cannot open avformat.lib).
   find_package(PkgConfig)
   if(PkgConfig_FOUND)
-    pkg_check_modules(FFMPEG IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
+    pkg_check_modules(QD_LIBAV IMPORTED_TARGET libavformat libavcodec libavutil libswscale libswresample)
   endif()
-  if(FFMPEG_FOUND)
+  if(QD_LIBAV_FOUND)
     file(GLOB QD_FFMPEG_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/engine/src/media/ffmpeg/*.cpp)
     target_sources(qd_core PRIVATE ${QD_FFMPEG_SOURCES})
-    target_link_libraries(qd_core PUBLIC PkgConfig::FFMPEG)
+    target_link_libraries(qd_core PUBLIC PkgConfig::QD_LIBAV)
     target_compile_definitions(qd_core PUBLIC QD_HAS_FFMPEG=1)
-    message(STATUS "Qassimz Draft: FFmpeg backend enabled (libavcodec ${FFMPEG_libavcodec_VERSION})")
+    message(STATUS "Qassimz Draft: FFmpeg backend enabled (libavcodec ${QD_LIBAV_libavcodec_VERSION})")
   else()
     message(WARNING "Qassimz Draft: FFmpeg not found - building without video decode/encode")
   endif()
@@ -195,6 +199,12 @@ if(QD_BUILD_APPS AND QD_BUILD_FILMDRAFT)
   else()
     message(STATUS "Effect Draft: Qt 6 not found - FilmDraft Pro interface not built")
   endif()
+endif()
+
+# qcore: the modules merged from qassimz-core (storage, security, IPC/worker, image readers, colour, interchange,
+# plugins, ...), with their own Google Test suites. Same build, same engine; see qcore/README.md.
+if(QD_WITH_QCORE)
+  add_subdirectory(qcore)
 endif()
 
 # ---------------------------------------------------------------- tests (link internals)

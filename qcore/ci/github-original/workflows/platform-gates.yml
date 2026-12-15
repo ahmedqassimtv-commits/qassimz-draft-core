@@ -1,0 +1,83 @@
+# platform-gates — Phase 1.5: the two cheap, mechanical gates from the stack
+# notes' section 4 that need no build.
+#
+#   platform-headers  gate 1 and gate 2: no platform header and no _WIN32 inside
+#                     qcore-render / qcore-vector / qcore-text / md_ui /
+#                     md_workspace. The platform layer is exempt by path.
+#   skia-pin          gate 6: the Skia commit in the workflow equals the one in
+#                     cmake/SkiaImported.cmake, and the checked-in GN arguments
+#                     still match the pinned decision set.
+#
+# Both run on ubuntu-latest and finish in seconds, so they run on every pull
+# request, like engine-register.yml. The gates that need a Windows build (the
+# link smoke, the full matrix) live in build-skia.yml and ci.yml.
+name: platform-gates
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'engine/**'
+      - 'apps/**'
+      - 'tests/**'
+      - 'cmake/**'
+      - '.github/**'
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  platform-headers:
+    name: platform headers
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Gate self-test
+        # The gate is a list of patterns; a pattern that stopped matching would
+        # pass every scan. This proves the patterns still see a violation.
+        run: python3 .github/scripts/check_platform_headers.py --self-test
+      - name: Platform header hygiene
+        run: python3 .github/scripts/check_platform_headers.py
+
+  skia-pin:
+    name: skia pin
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Skia pin and GN arguments
+        run: python3 .github/scripts/check_skia_pin.py
+
+  # E0.8: the engine links FFmpeg under the LGPL, and that holds only while the
+  # feature list stays LGPL-only and the libraries travel as separate DLLs.
+  # Two checks, both cheap, both with a self-test that plants a violation:
+  #   - check_ffmpeg_licence.py: the manifest, the port's resolved dependency
+  #     closure at the pinned baseline (submodules are checked out for this job
+  #     alone so that check really runs), and the configure flags.
+  #   - stage_windows_app_artifact.ps1 -SelfTest: the artifact check that fails
+  #     when FFmpeg ends up inside a shipped executable. The full staging run
+  #     needs a Windows build and dumpbin; its logic is proven here.
+  ffmpeg-licence:
+    name: ffmpeg licence
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Licence gate self-test
+        run: python3 .github/scripts/check_ffmpeg_licence.py --self-test
+      - name: FFmpeg licence
+        run: python3 .github/scripts/check_ffmpeg_licence.py
+      - name: Artifact check self-test
+        run: pwsh -NoProfile -File .github/scripts/stage_windows_app_artifact.ps1 -SelfTest
