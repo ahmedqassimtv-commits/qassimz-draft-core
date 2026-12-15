@@ -924,6 +924,13 @@ TEST(HostLifecycleWin32, StorageProbeFailureQueuesOneDegradation) {
     std::unique_ptr<qcore::host::host> retired;
   };
   auto shared = std::make_shared<state>();
+  // The test drops host_meta on purpose (twice) and leaves the store behind; start from an empty store so a
+  // second run on the same machine does not open that damaged database and fail at create (REG in Draft Core).
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(
+        std::filesystem::temp_directory_path() / "qassimz-testhost-d05-store", ec);
+  }
   std::thread runner([shared] {
     qcore::host::host_options options;
     options.app_id = "QASSIMZ.TestHost";
