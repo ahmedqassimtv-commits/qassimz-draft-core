@@ -8,5 +8,10 @@ param(
   [Parameter(Mandatory)][string]$StageDir
 )
 $ErrorActionPreference = 'Stop'
+# Dot-sourcing runs qcore's script in this scope, and its own param block (VcpkgBin, Output, RedistRoots,
+# EmitPinList) resets same-named variables to empty: keep this script's arguments under other names first.
+$workerExe = $Worker
+$vcpkgBinDir = $VcpkgBin
+$stageDirectory = $StageDir
 . (Join-Path $PSScriptRoot '..\..\qcore\.github\scripts\stage_worker_ffmpeg.ps1')
-Stage-WorkerFfmpeg -Worker $Worker -VcpkgBin $VcpkgBin -StageDir $StageDir
+Stage-WorkerFfmpeg -Worker $workerExe -VcpkgBin $vcpkgBinDir -StageDir $stageDirectory
