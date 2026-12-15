@@ -36,12 +36,15 @@ set(QASSIMZ_CODEC_PIN_LIST "" CACHE FILEPATH
 set(QASSIMZ_CODEC_PIN_HEADER ${QCORE_BINARY_DIR}/generated/qassimz_codec_digests.h)
 file(MAKE_DIRECTORY ${QCORE_BINARY_DIR}/generated)
 if(NOT QASSIMZ_CODEC_PIN_LIST AND WIN32)
-  find_program(QASSIMZ_PWSH NAMES pwsh)
+  # PowerShell 7 when installed, else the Windows PowerShell 5.1 every Windows has: the staging script uses
+  # nothing 7-only, and a machine without pwsh must still get a pinned codec runtime, not an unpinned one
+  # (REG-262, Draft Core merge).
+  find_program(QASSIMZ_PWSH NAMES pwsh powershell)
   if(QASSIMZ_PWSH AND DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
     set(_codec_pin_list ${QCORE_BINARY_DIR}/generated/codec-pin.txt)
     set(_codec_vcpkg_bin "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin")
     execute_process(
-      COMMAND ${QASSIMZ_PWSH} -NoProfile -File
+      COMMAND ${QASSIMZ_PWSH} -NoProfile -ExecutionPolicy Bypass -File
               ${QCORE_SOURCE_DIR}/.github/scripts/stage_worker_ffmpeg.ps1
               -EmitPinList -VcpkgBin "${_codec_vcpkg_bin}"
               -Output "${_codec_pin_list}"
@@ -56,7 +59,7 @@ if(NOT QASSIMZ_CODEC_PIN_LIST AND WIN32)
     endif()
   else()
     message(WARNING
-      "codec pin list needs pwsh and a vcpkg tree; this build carries no codec pin")
+      "codec pin list needs PowerShell and a vcpkg tree; this build carries no codec pin")
   endif()
 endif()
 execute_process(

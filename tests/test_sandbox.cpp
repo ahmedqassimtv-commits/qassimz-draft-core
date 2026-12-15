@@ -1,0 +1,152 @@
+// Isolated media decoding (stage 3 of the qassimz-core merge). On Windows these run against the real worker the
+// build staged beside qd-tests.exe, with the production posture: digest-pinned binary, AppContainer, pinned codecs.
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <random>
+#include <string>
+
+#include "qassimz/draft.h"
+#include "qd/media/MediaSandbox.h"
+
+using namespace qd;
+namespace fs = std::filesystem;
+
+void qdTestRegister(const char* name, std::function<void()> fn);
+void qdTestCheck(bool ok, const char* expr, const char* file, int line);
+#define STEST(name) static void name(); static int reg_##name = (qdTestRegister(#name, name), 0); static void name()
+#define SCHECK(c) qdTestCheck((c), #c, __FILE__, __LINE__)
+
+namespace {
+
+std::string u8(const fs::path& p) {
+    const auto s = p.u8string();
+    return std::string(s.begin(), s.end());
+}
+
+fs::path sandboxDir(const std::string& name) {
+    const fs::path d = fs::temp_directory_path() / ("qd_sandbox_" + name);
+    std::error_code ec;
+    fs::create_directories(d, ec);
+    return d;
+}
+
+#ifdef _WIN32
+fs::path fixtureClip() {
+    return fs::path(QD_SOURCE_DIR) / "qcore" / "apps" / "qassimz-host" / "tests" / "first_frame" /
+           "first-frame-colors.mp4";
+}
+
+bool isPng(const std::vector<std::uint8_t>& b) {
+    return b.size() > 8 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G';
+}
+#endif
+
+} // namespace
+
+STEST(sandbox_verdict_names_are_stable) {
+    SCHECK(std::string(sandboxVerdictName(SandboxVerdict::Ok)) == "ok");
+    SCHECK(std::string(sandboxVerdictName(SandboxVerdict::Unsupported)) == "unsupported");
+    SCHECK(std::string(sandboxVerdictName(SandboxVerdict::Rejected)) == "rejected");
+    SCHECK(std::string(sandboxVerdictName(SandboxVerdict::Crashed)) == "crashed");
+    SCHECK(std::string(sandboxVerdictName(SandboxVerdict::Unavailable)) == "unavailable");
+}
+
+#ifndef _WIN32
+
+STEST(sandbox_is_windows_only_elsewhere) {
+    auto s = MediaSandbox::start(u8(sandboxDir("linux")));
+    SCHECK(!s.ok());
+    SCHECK(!s.ok() && s.error().message.find("Windows only") != std::string::npos);
+    qd_sandbox_frame f{};
+    SCHECK(qd_sandbox_start(u8(sandboxDir("linux-api")).c_str()) == 0);
+    SCHECK(qd_sandbox_first_frame("/tmp/x.mp4", &f) == QD_SANDBOX_UNAVAILABLE);
+    SCHECK(f.verdict == QD_SANDBOX_UNAVAILABLE && f.png == nullptr && f.png_size == 0);
+    SCHECK(std::string(qd_sandbox_status_json()).find("\"running\":false") != std::string::npos);
+}
+
+#else
+
+STEST(sandbox_decodes_the_first_frame_in_the_isolated_worker) {
+    auto started = MediaSandbox::start(u8(sandboxDir("decode")));
+    SCHECK(started.ok());
+    if (!started.ok()) { std::printf("  sandbox: %s\n", started.error().message.c_str()); return; }
+    auto& box = *started.value();
+    const auto st = box.status();
+    SCHECK(st.running && st.state == "running" && st.workerPid != 0);
+
+    const auto r = box.firstFrame(u8(fixtureClip()));
+    SCHECK(r.verdict == SandboxVerdict::Ok);
+    if (r.verdict != SandboxVerdict::Ok) std::printf("  first frame: %s\n", r.reason.c_str());
+    SCHECK(r.width > 0 && r.height > 0 && isPng(r.png));
+}
+
+STEST(sandbox_survives_hostile_and_invalid_inputs) {
+    auto started = MediaSandbox::start(u8(sandboxDir("hostile")));
+    SCHECK(started.ok());
+    if (!started.ok()) return;
+    auto& box = *started.value();
+    const fs::path dir = sandboxDir("hostile-files");
+
+    // Random bytes named like a video: read safely and refused, never Ok.
+    const fs::path junk = dir / "junk.mp4";
+    {
+        std::mt19937 rng(1234);
+        std::ofstream f(junk, std::ios::binary);
+        for (int i = 0; i < 256 * 1024; ++i) f.put(static_cast<char>(rng() & 0xff));
+    }
+    const auto j = box.firstFrame(u8(junk));
+    SCHECK(j.verdict == SandboxVerdict::Unsupported || j.verdict == SandboxVerdict::Rejected);
+
+    // A truncated real clip: the header survives, the data does not.
+    const fs::path cut = dir / "cut.mp4";
+    {
+        std::ifstream in(fixtureClip(), std::ios::binary);
+        std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::ofstream(cut, std::ios::binary).write(all.data(), static_cast<std::streamsize>(all.size() / 3));
+    }
+    const auto c = box.firstFrame(u8(cut));
+    SCHECK(c.verdict != SandboxVerdict::Unavailable);
+
+    // Paths the gate refuses before the worker sees anything.
+    SCHECK(box.firstFrame("relative\\clip.mp4").verdict == SandboxVerdict::Rejected);
+    SCHECK(box.firstFrame(u8(dir)).verdict == SandboxVerdict::Rejected);              // a folder
+    SCHECK(box.firstFrame(u8(dir / "missing.mp4")).verdict == SandboxVerdict::Rejected);
+    { std::ofstream(dir / "empty.mp4"); }
+    SCHECK(box.firstFrame(u8(dir / "empty.mp4")).verdict == SandboxVerdict::Rejected);
+
+    // Whatever happened above, the worker is still there and still decodes a good file.
+    const auto good = box.firstFrame(u8(fixtureClip()));
+    SCHECK(good.verdict == SandboxVerdict::Ok && isPng(good.png));
+    SCHECK(box.status().running);
+}
+
+STEST(sandbox_refuses_a_file_reached_through_a_link) {
+    auto started = MediaSandbox::start(u8(sandboxDir("link")));
+    if (!started.ok()) { SCHECK(false); return; }
+    const fs::path dir = sandboxDir("link-files");
+    const fs::path link = dir / "via-link.mp4";
+    std::error_code ec;
+    fs::remove(link, ec);
+    fs::create_symlink(fixtureClip(), link, ec);
+    if (ec) return;  // creating symbolic links needs Developer Mode or elevation; nothing to test then
+    const auto r = started.value()->firstFrame(u8(link));
+    SCHECK(r.verdict == SandboxVerdict::Rejected);
+}
+
+STEST(sandbox_c_api_round_trip) {
+    SCHECK(qd_sandbox_start(u8(sandboxDir("capi")).c_str()) == 1);
+    SCHECK(qd_sandbox_start(u8(sandboxDir("capi")).c_str()) == 1);  // already running
+    SCHECK(std::string(qd_sandbox_status_json()).find("\"running\":true") != std::string::npos);
+    qd_sandbox_frame f{};
+    SCHECK(qd_sandbox_first_frame(u8(fixtureClip()).c_str(), &f) == QD_SANDBOX_OK);
+    SCHECK(f.verdict == QD_SANDBOX_OK && f.width > 0 && f.height > 0 && f.png != nullptr && f.png_size > 8);
+    SCHECK(qd_sandbox_first_frame("not\\absolute.mp4", &f) == QD_SANDBOX_REJECTED);
+    SCHECK(f.reason != nullptr && f.reason[0] != 0);
+    qd_sandbox_stop();
+    SCHECK(qd_sandbox_first_frame(u8(fixtureClip()).c_str(), &f) == QD_SANDBOX_UNAVAILABLE);
+    SCHECK(std::string(qd_sandbox_status_json()).find("\"running\":false") != std::string::npos);
+}
+
+#endif
