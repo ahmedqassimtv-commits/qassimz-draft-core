@@ -19,6 +19,7 @@
 struct qd_project;
 class QQuickWindow;
 class QQmlContext;
+class QTimer;
 
 // Thumbnails for the interface: image://fdthumb/<percent-encoded file path>[#seconds]. Decoded on Qt's image
 // threads (the engine's thumbnail call opens its own decoder, so it never disturbs playback).
@@ -87,6 +88,14 @@ private:
     QString defaultLocation() const;
     void showHome(bool on);
 
+    // crash recovery (qd_recovery_*): unsaved edits are copied crash-safely a moment after each change; a
+    // session that ends without saving or discarding them is offered back on the next launch.
+    void startRecovery();
+    void offerRecovery();
+    void snapshotNow();
+    void recoveryDone();            // saved, or changes discarded: the copy is no longer needed
+    void setRecoveryKey();          // the project's path, or a unique id while it has none
+
     qd_project *m_project = nullptr;
     QString m_path;                 // where the project is saved; empty = never saved
     bool m_dirty = false;
@@ -95,4 +104,7 @@ private:
     QStringList m_shownIds;         // item ids in the order the media panel shows them
     QPointer<QQuickWindow> m_window;
     QQmlContext *m_context = nullptr;
+    QTimer *m_autosave = nullptr;   // debounces snapshots after edits
+    QString m_recoveryKey;
+    bool m_recoveryOn = false;
 };

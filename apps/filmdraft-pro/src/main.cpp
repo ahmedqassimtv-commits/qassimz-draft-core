@@ -4,7 +4,10 @@
 // shows the start-up screen (Splash.qml, its own file), exposes the engine as "fdEngine",
 // loads Main.qml from the FilmDraftApp module, then swaps the start-up screen for the main window.
 
+#include <QDebug>
+#include <QDir>
 #include <QDirIterator>
+#include <QStandardPaths>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QSettings>
@@ -23,6 +26,7 @@
 #include <QtQml/QQmlExtensionPlugin>
 
 #include "DraftCoreEngine.h"
+#include "qassimz/draft.h"
 
 Q_IMPORT_QML_PLUGIN(FilmDraftPlugin)
 
@@ -35,6 +39,15 @@ int main(int argc, char *argv[])
     QApplication::setOrganizationName(QStringLiteral("EffectDraft"));
     QApplication::setApplicationName(QStringLiteral("FilmDraft Pro"));
     QApplication::setApplicationVersion(QStringLiteral(FILMDRAFT_VERSION));
+#ifdef _WIN32
+    // Crash reports (Draft Core, from qassimz-core's diagnostics): a crash leaves a minidump and a readable
+    // report in %LOCALAPPDATA%\EffectDraft\FilmDraft Pro\Crashes instead of vanishing without a trace.
+    {
+        const QString crashes = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath(QStringLiteral("Crashes"));
+        if (!qd_crash_reports_enable(QDir::toNativeSeparators(crashes).toUtf8().constData(), "filmdraft", 10))
+            qWarning() << "crash reports are off:" << qd_last_error();
+    }
+#endif
     // Developer checks (FILMDRAFT_SCRIPT) keep their own settings, so their throw-away projects never reach
     // the person's Recent list.
     if (qEnvironmentVariableIsSet("FILMDRAFT_SCRIPT"))

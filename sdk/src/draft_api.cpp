@@ -24,6 +24,9 @@
 #include "qd/text/Text.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
+#include "qd/project/Recovery.h"
+#include "qd/core/SafeFile.h"
+#include "qcore/diagnostics.hpp"
 #include "qd/render/Analysis.h"
 #include "qd/render/RenderCache.h"
 #include "qd/render/Renderer.h"
@@ -192,6 +195,83 @@ int qd_project_save(qd_project* p, const char* path, int kind, int collect) {
 }
 
 void qd_project_free(qd_project* p) { delete p; }
+
+// ---------------------------------------------------------------- crash recovery
+namespace {
+std::mutex g_recoveryMutex;
+std::unique_ptr<Recovery> g_recovery;
+}
+
+int qd_recovery_open(const char* directory) {
+    if (!directory || !*directory) return fail("recovery: no folder");
+    std::lock_guard lock(g_recoveryMutex);
+    if (g_recovery) return g_recovery->directory() == directory ? 1 : fail("recovery is already open in another folder");
+    auto r = Recovery::open(directory);
+    if (!r) return fail(r);
+    g_recovery = std::move(r.value());
+    return 1;
+}
+
+int qd_recovery_snapshot(qd_project* p, const char* key, const char* projectPath) {
+    if (!p) return fail("null project");
+    if (!key || !*key) return fail("recovery: empty key");
+    std::lock_guard lock(g_recoveryMutex);
+    if (!g_recovery) return fail("recovery is not open");
+    std::shared_lock pl(p->project->lock);
+    auto r = g_recovery->snapshot(*p->project, key, projectPath ? projectPath : "");
+    return r ? 1 : fail(r);
+}
+
+int qd_recovery_done(const char* key) {
+    if (!key || !*key) return fail("recovery: empty key");
+    std::lock_guard lock(g_recoveryMutex);
+    if (!g_recovery) return fail("recovery is not open");
+    auto r = g_recovery->saved(key);
+    return r ? 1 : fail(r);
+}
+
+const char* qd_recovery_pending_json(void) {
+    static thread_local std::string out;
+    Json arr = Json::array();
+    {
+        std::lock_guard lock(g_recoveryMutex);
+        if (g_recovery)
+            for (const auto& e : g_recovery->previousSession()) {
+                Json j = Json::object();
+                j["key"] = e.key;
+                j["project"] = e.projectPath;
+                j["name"] = e.name;
+                j["time"] = e.timeMs;
+                arr.push(std::move(j));
+            }
+    }
+    out = arr.dump(0);
+    return out.c_str();
+}
+
+qd_project* qd_recovery_restore(const char* key) {
+    if (!key || !*key) { fail("recovery: empty key"); return nullptr; }
+    std::lock_guard lock(g_recoveryMutex);
+    if (!g_recovery) { fail("recovery is not open"); return nullptr; }
+    auto r = g_recovery->restore(key);
+    if (!r) { fail(r); return nullptr; }
+    return new qd_project(r.value());
+}
+
+int qd_crash_reports_enable(const char* directory, const char* prefix, int keep) {
+    if (!directory || !*directory) return fail("crash reports: no folder");
+    qcore::diagnostics::crash_handler_options o;
+    o.dump_directory = pathFromUtf8(directory);
+    if (prefix && *prefix) o.dump_prefix = prefix;
+    if (keep > 0) o.max_dump_files = static_cast<std::size_t>(keep);
+    std::error_code ec;
+    std::filesystem::create_directories(o.dump_directory, ec);
+    auto r = qcore::diagnostics::install_crash_handler(o);
+    if (!r.has_value()) return fail("crash reports: " + r.error().message);
+    return 1;
+}
+
+void qd_crash_reports_disable(void) { qcore::diagnostics::uninstall_crash_handler(); }
 
 qd_id qd_sequence_add(qd_project* p, const char* name, int w, int h, int num, int den) {
     if (!p) return fail("null project");

@@ -1,4 +1,5 @@
 #include "qd/project/Package.h"
+#include "qd/core/SafeFile.h"
 
 #include <zlib.h>
 
@@ -130,17 +131,8 @@ Result<void> ZipArchive::write(const std::string& path) const {
     put16(out, static_cast<uint16_t>(m_entries.size())); put16(out, static_cast<uint16_t>(m_entries.size()));
     put32(out, static_cast<uint32_t>(central.size())); put32(out, cdOffset); put16(out, 0);
 
-    // Atomic save: write temp file then rename (never corrupts an existing document).
-    const std::string tmp = path + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary);
-        if (!f) return makeError("cannot write " + tmp);
-        f.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
-        if (!f) return makeError("write failed: " + tmp);
-    }
-    std::error_code ec;
-    fs::rename(tmp, path, ec);
-    if (ec) return makeError("rename failed: " + ec.message());
+    // Crash-safe save (qcore storage protocol): never corrupts an existing document, even on power loss.
+    if (auto r = writeFileAtomic(path, out.data(), out.size()); !r) return r;
     return {};
 }
 
@@ -268,8 +260,13 @@ Result<ProjectPtr> loadPackage(const std::string& path) {
             if (!fs::exists(out)) {
                 const auto* data = zip.find(inner);
                 if (!data) { failed = makeError("missing packaged media " + inner); return; }
-                std::ofstream f(out, std::ios::binary);
-                f.write(reinterpret_cast<const char*>(data->data()), static_cast<std::streamsize>(data->size()));
+                // Crash-safe: an interrupted unpack never leaves a half-written file that a later open would
+                // mistake for the real media (the exists() check above would skip it forever).
+                const auto u8 = out.u8string();
+                if (auto w = writeFileAtomic(std::string(u8.begin(), u8.end()), data->data(), data->size()); !w) {
+                    failed = w.error();
+                    return;
+                }
             }
             field = out.string();
         });

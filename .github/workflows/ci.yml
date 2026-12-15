@@ -51,10 +51,11 @@ jobs:
             cmake ninja-build pkg-config zlib1g-dev \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
             libfreetype-dev libharfbuzz-dev libfribidi-dev libfontconfig-dev liblcms2-dev \
+            libsodium-dev libsqlite3-dev libicu-dev libpng-dev libexpat1-dev \
             fonts-noto-core
       - name: Configure
         run: >
-          cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQD_WITH_GPU=OFF -DQD_WITH_QCORE=OFF
+          cmake -S . -B build-tsan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQD_WITH_GPU=OFF -DQD_QCORE_TESTS=OFF
           -DCMAKE_CXX_FLAGS="-fsanitize=thread -g -O1"
           -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread
       - name: Build
