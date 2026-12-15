@@ -91,6 +91,7 @@ private:
     // crash recovery (qd_recovery_*): unsaved edits are copied crash-safely a moment after each change; a
     // session that ends without saving or discarding them is offered back on the next launch.
     void startRecovery();
+    void startSandbox();            // isolated media check (Windows): qd_sandbox_*
     void offerRecovery();
     void snapshotNow();
     void recoveryDone();            // saved, or changes discarded: the copy is no longer needed
@@ -107,4 +108,5 @@ private:
     QTimer *m_autosave = nullptr;   // debounces snapshots after edits
     QString m_recoveryKey;
     bool m_recoveryOn = false;
+    bool m_sandboxOn = false;       // the isolated worker is verified and running
 };

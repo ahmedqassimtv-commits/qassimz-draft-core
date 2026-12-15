@@ -7,8 +7,7 @@ of PR #236, 15 December 2026), brought into Draft Core so the suite has one engi
   interchange, plugin, livelink, metadata, vector, fonts, text, audio, media, project, doc, ...), unchanged.
 - `qcore/apps`: its Windows host, the isolated decode worker, FontDraft and the smoke tools (built on Windows).
 - `qcore/docs`: its documentation, including `ENGINE_CHANGE_REGISTER.md`, `THREAT_MODEL.md`, `LICENCE-NOTES.md`.
-- `qcore/ci/github-original`: its original CI workflows and gate scripts, kept for reference while their gates
-  move into `.github/` one by one.
+- `qcore/.github`: its original CI workflows and gate scripts, at the path its build expects (the worker build runs `.github/scripts/stage_worker_ffmpeg.ps1` to pin the codec libraries). GitHub reads workflows only from the repository root, so these do not run as workflows; their gates are being carried into the root CI.
 
 What changed in moving it: every `CMAKE_SOURCE_DIR` / `CMAKE_BINARY_DIR` became `QCORE_SOURCE_DIR` /
 `QCORE_BINARY_DIR` (the tree is now a subdirectory), and `cmake/shims/` maps its vcpkg package names onto the

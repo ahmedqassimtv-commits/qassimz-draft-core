@@ -209,6 +209,27 @@ endif()
 set(QASSIMZ_BUILD_TESTS ${QD_QCORE_TESTS})
 add_subdirectory(qcore)
 target_link_libraries(qd_core PUBLIC qcore-storage)
+if(WIN32)
+  # Isolated media decoding (qd::MediaSandbox): qcore's worker supervisor, IPC and security, Windows only.
+  target_link_libraries(qd_core PRIVATE qcore-host qcore-ipc qcore-security)
+endif()
+# The isolated worker and its pinned codec runtime are staged beside the programs that start it (the
+# supervisor's default worker path is "beside the running program"). Re-staged whenever the worker is rebuilt.
+if(WIN32 AND TARGET qassimz-ipc-worker)
+  find_program(QD_POWERSHELL NAMES pwsh powershell REQUIRED)
+  set(QD_WORKER_STAMP ${CMAKE_BINARY_DIR}/worker-codecs.sha256)
+  add_custom_command(OUTPUT ${QD_WORKER_STAMP}
+    COMMAND ${QD_POWERSHELL} -NoProfile -ExecutionPolicy Bypass
+            -File ${CMAKE_CURRENT_SOURCE_DIR}/tools/windows/stage_worker.ps1
+            -Worker $<TARGET_FILE:qassimz-ipc-worker>
+            -VcpkgBin ${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/bin
+            -StageDir ${CMAKE_BINARY_DIR}
+    DEPENDS qassimz-ipc-worker ${CMAKE_CURRENT_SOURCE_DIR}/tools/windows/stage_worker.ps1
+            ${CMAKE_CURRENT_SOURCE_DIR}/qcore/.github/scripts/stage_worker_ffmpeg.ps1
+    COMMENT "Staging the isolated decode worker and its pinned codec runtime"
+    VERBATIM)
+  add_custom_target(qd_worker_package ALL DEPENDS ${QD_WORKER_STAMP})
+endif()
 
 # ---------------------------------------------------------------- tests (link internals)
 if(QD_BUILD_TESTS)
@@ -221,5 +242,7 @@ if(QD_BUILD_TESTS)
     target_compile_options(qd-tests PRIVATE /utf-8 /bigobj)
     target_sources(qd-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/utf8.manifest)
   endif()
+  # Fixtures that live in the source tree (e.g. qcore's first-frame clip for the isolated worker tests).
+  target_compile_definitions(qd-tests PRIVATE QD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME qd-tests COMMAND qd-tests)
 endif()

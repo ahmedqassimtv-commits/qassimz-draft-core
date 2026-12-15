@@ -19,7 +19,10 @@ ThreadSanitizer: see README ("الاختبارات"); `tests/tsan.supp` only sil
 - `docs/` — architecture, Adobe compatibility map, roadmap.
 - `qcore/` — the 26 modules merged from qassimz-core (namespace `qcore`), each with its Google Test suite
   (`ctest --test-dir build/qcore`); see `qcore/MERGED.md`. Changes under `qcore/engine` add an entry to
-  `qcore/docs/ENGINE_CHANGE_REGISTER.md`, as they did in qassimz-core.
+  `qcore/docs/ENGINE_CHANGE_REGISTER.md`, as they did in qassimz-core. `qcore/.github` holds its original
+  gate scripts (the worker build runs `stage_worker_ffmpeg.ps1` from there); only the root `.github` runs on GitHub.
+- Isolated media decoding (`qd::MediaSandbox`, `qd_sandbox_*`, Windows): the qcore worker keeps its full production
+  posture (digest-pinned binary, AppContainer, pinned codecs, one-file capabilities). Never relax it to make a test pass.
 
 ## Rules that keep the engine exact
 - CPU and GPU paths must match (tests compare them); any new kernel needs a CPU mirror and a test.

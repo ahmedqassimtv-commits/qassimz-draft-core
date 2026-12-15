@@ -102,6 +102,29 @@ QD_API qd_project* qd_recovery_restore(const char* key); /* the record stays ope
 QD_API int qd_crash_reports_enable(const char* directory, const char* file_prefix, int keep);
 QD_API void qd_crash_reports_disable(void);
 
+/* ---- isolated media decoding (Windows): untrusted files are opened first in a separate worker process that
+   runs in an AppContainer, is verified against the digest this build pinned before every launch, loads only its
+   pinned codec libraries and receives nothing but the one file and an output buffer. A file that crashes or hangs
+   the worker fails that request only; the worker is restarted and the program keeps running. */
+enum qd_sandbox_verdict {
+    QD_SANDBOX_OK = 0,          /* decoded: png holds the first frame */
+    QD_SANDBOX_UNSUPPORTED = 1, /* read safely, not a kind of file the worker decodes yet */
+    QD_SANDBOX_REJECTED = 2,    /* refused: not a local regular file, a link, too large, malformed answer */
+    QD_SANDBOX_CRASHED = 3,     /* the worker died or hung on this file: treat the file as dangerous */
+    QD_SANDBOX_UNAVAILABLE = 4  /* no isolated worker (not Windows, not started, failed verification) */
+};
+typedef struct qd_sandbox_frame {
+    int verdict;                /* qd_sandbox_verdict */
+    const char* reason;         /* the worker's or the supervisor's words; "" when ok */
+    int width, height;
+    const unsigned char* png;   /* PNG bytes; valid until the next qd_sandbox_first_frame on this thread */
+    int png_size;
+} qd_sandbox_frame;
+QD_API int qd_sandbox_start(const char* state_directory); /* once per process; 1 = worker verified and running */
+QD_API const char* qd_sandbox_status_json(void);         /* {"running","state","restarts","pid","last_error"} */
+QD_API int qd_sandbox_first_frame(const char* path, qd_sandbox_frame* out); /* returns the verdict */
+QD_API void qd_sandbox_stop(void);
+
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);

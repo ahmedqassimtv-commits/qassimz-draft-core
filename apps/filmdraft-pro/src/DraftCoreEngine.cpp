@@ -127,6 +127,7 @@ DraftCoreEngine::DraftCoreEngine(QObject *parent) : FilmDraftEngine(parent)
 DraftCoreEngine::~DraftCoreEngine()
 {
     if (m_project) qd_project_free(m_project);
+    if (m_sandboxOn) qd_sandbox_stop();
 }
 
 void DraftCoreEngine::attachWindow(QQuickWindow *window)
@@ -137,9 +138,19 @@ void DraftCoreEngine::attachWindow(QQuickWindow *window)
     setProp("newProjectDialog.projectName", "Untitled");
     refreshAll();
     startRecovery();
+    startSandbox();
 }
 
 // ---------------------------------------------------------------- crash recovery
+void DraftCoreEngine::startSandbox()
+{
+#ifdef _WIN32
+    const QString dir = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("Sandbox");
+    m_sandboxOn = qd_sandbox_start(QDir::toNativeSeparators(dir).toUtf8().constData()) == 1;
+    if (!m_sandboxOn) qWarning() << "isolated media check is off:" << lastError();
+#endif
+}
+
 void DraftCoreEngine::startRecovery()
 {
     const QString dir = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("Recovery");
@@ -450,6 +461,30 @@ void DraftCoreEngine::importMedia(QStringList files)
         if (files.isEmpty()) return;
         st.setValue("lastImportFolder", QFileInfo(files.first()).absolutePath());
     }
+    // Isolated check first (Windows): each file is opened by the sandboxed worker before this process reads it.
+    // A file that crashes or hangs the worker never reaches the in-process import; anything else goes on (a kind
+    // of file the worker does not decode yet is not a danger sign).
+    QStringList blocked;
+    if (m_sandboxOn) {
+        QStringList safe;
+        for (const QString &f : files) {
+            qd_sandbox_frame frame{};
+            const int v = qd_sandbox_first_frame(QDir::toNativeSeparators(f).toUtf8().constData(), &frame);
+            if (v == QD_SANDBOX_CRASHED) {
+                blocked << QFileInfo(f).fileName() + ": " + QString::fromUtf8(frame.reason ? frame.reason : "");
+                qWarning() << "import blocked by the isolated check:" << f << frame.reason;
+            } else {
+                safe << f;
+            }
+        }
+        files = safe;
+    }
+    if (!blocked.isEmpty())
+        QMessageBox::warning(nullptr, "Import",
+                             QString("%1 file(s) were not imported: opening them made the isolated media checker stop. "
+                                     "They may be damaged or crafted to attack the program.\n\n").arg(blocked.size()) +
+                                 blocked.join("\n"));
+    if (files.isEmpty()) return;
     std::vector<QByteArray> utf8;
     std::vector<const char *> ptrs;
     for (const QString &f : files) utf8.push_back(QDir::toNativeSeparators(f).toUtf8());

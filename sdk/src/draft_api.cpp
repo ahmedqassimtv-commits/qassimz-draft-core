@@ -25,6 +25,7 @@
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
 #include "qd/project/Recovery.h"
+#include "qd/media/MediaSandbox.h"
 #include "qd/core/SafeFile.h"
 #include "qcore/diagnostics.hpp"
 #include "qd/render/Analysis.h"
@@ -272,6 +273,79 @@ int qd_crash_reports_enable(const char* directory, const char* prefix, int keep)
 }
 
 void qd_crash_reports_disable(void) { qcore::diagnostics::uninstall_crash_handler(); }
+
+// ---------------------------------------------------------------- isolated media decoding
+static_assert(static_cast<int>(SandboxVerdict::Ok) == QD_SANDBOX_OK &&
+                  static_cast<int>(SandboxVerdict::Unsupported) == QD_SANDBOX_UNSUPPORTED &&
+                  static_cast<int>(SandboxVerdict::Rejected) == QD_SANDBOX_REJECTED &&
+                  static_cast<int>(SandboxVerdict::Crashed) == QD_SANDBOX_CRASHED &&
+                  static_cast<int>(SandboxVerdict::Unavailable) == QD_SANDBOX_UNAVAILABLE,
+              "C API sandbox verdicts must match qd::SandboxVerdict");
+}  // extern "C": the helpers below are C++ (they return C++ types)
+namespace {
+std::mutex g_sandboxMutex;
+std::shared_ptr<MediaSandbox> g_sandbox;
+std::shared_ptr<MediaSandbox> sandbox() {
+    std::lock_guard lock(g_sandboxMutex);
+    return g_sandbox;
+}
+}
+extern "C" {
+
+int qd_sandbox_start(const char* dir) {
+    std::lock_guard lock(g_sandboxMutex);
+    if (g_sandbox) return 1;
+    auto r = MediaSandbox::start(dir ? dir : "");
+    if (!r) return fail(r);
+    g_sandbox = std::shared_ptr<MediaSandbox>(std::move(r.value()));
+    return 1;
+}
+
+const char* qd_sandbox_status_json(void) {
+    static thread_local std::string out;
+    Json j = Json::object();
+    if (auto s = sandbox()) {
+        const auto st = s->status();
+        j["running"] = st.running;
+        j["state"] = st.state;
+        j["restarts"] = static_cast<int64_t>(st.restarts);
+        j["pid"] = static_cast<int64_t>(st.workerPid);
+        j["last_error"] = st.lastError;
+    } else {
+        j["running"] = false;
+        j["state"] = "stopped";
+    }
+    out = j.dump(0);
+    return out.c_str();
+}
+
+int qd_sandbox_first_frame(const char* path, qd_sandbox_frame* out) {
+    static thread_local SandboxResult last;
+    if (auto s = sandbox()) {
+        last = s->firstFrame(path ? path : "");
+    } else {
+        last = SandboxResult{};
+        last.reason = "isolated decoding is not running";
+    }
+    if (out) {
+        out->verdict = static_cast<int>(last.verdict);
+        out->reason = last.reason.c_str();
+        out->width = last.width;
+        out->height = last.height;
+        out->png = last.png.empty() ? nullptr : last.png.data();
+        out->png_size = static_cast<int>(last.png.size());
+    }
+    return static_cast<int>(last.verdict);
+}
+
+void qd_sandbox_stop(void) {
+    std::shared_ptr<MediaSandbox> s;
+    {
+        std::lock_guard lock(g_sandboxMutex);
+        s = std::move(g_sandbox);
+    }
+    s.reset();  // stops the worker (ordered shutdown, bounded) outside the lock
+}
 
 qd_id qd_sequence_add(qd_project* p, const char* name, int w, int h, int num, int den) {
     if (!p) return fail("null project");
