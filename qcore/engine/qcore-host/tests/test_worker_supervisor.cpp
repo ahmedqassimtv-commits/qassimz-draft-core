@@ -1334,7 +1334,7 @@ TEST(WorkerSupervisor, JobObjectActiveProcessLimitOption) {
             0U);
 }
 
-// REG-263: the memory cap option reaches the job, and the default job keeps no memory cap.
+// REG-271: the memory cap option reaches the job, and the default job keeps no memory cap.
 TEST(WorkerSupervisor, JobMemoryLimitOptionReachesJob) {
   auto default_job = qcore::ipc::job_object::create();
   ASSERT_TRUE(default_job.has_value()) << default_job.error().to_string();

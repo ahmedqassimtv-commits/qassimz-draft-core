@@ -1509,7 +1509,7 @@ struct worker_supervisor::impl {
     // there is no spawn path out of the job either.
     qcore::ipc::job_object_options job_options;
     job_options.active_process_limit = 1;
-    // Memory cap (REG-263): one 8K first frame needs a few hundred MiB; a crafted file that asks for more fails
+    // Memory cap (REG-271): one 8K first frame needs a few hundred MiB; a crafted file that asks for more fails
     // its own request instead of exhausting the machine.
     job_options.process_memory_limit = std::size_t{1} << 30;
     auto job_made = qcore::ipc::job_object::create(job_options);
