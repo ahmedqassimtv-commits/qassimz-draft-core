@@ -1,5 +1,6 @@
 // Draft Core engine - unit tests (no external framework).
 #include <cmath>
+#include <exception>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
@@ -208,13 +209,22 @@ void qdTestCheck(bool ok, const char* expr, const char* file, int line) {
 }
 
 int main(int argc, char** argv) {
+    // Every line reaches the log at once: a test that crashes the process still shows which one it was.
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     Log::setLevel(LogLevel::Warn);
     setDecodeCalibrationFile("");  // tests measure decoders in memory only, never touching the user's choices
     const std::string filter = argc > 1 ? argv[1] : "";  // qd-tests playback  -> only tests whose name contains it
     for (auto& [name, fn] : registry()) {
         if (!filter.empty() && name.find(filter) == std::string::npos) continue;
         int before = g_failed;
-        fn();
+        std::printf("[ .. ] %s\n", name.c_str());
+        try {
+            fn();
+        } catch (const std::exception& e) {  // a throwing test is a failed check, not the end of the run
+            qdTestCheck(false, (std::string("exception: ") + e.what()).c_str(), name.c_str(), 0);
+        } catch (...) {
+            qdTestCheck(false, "unknown exception", name.c_str(), 0);
+        }
         std::printf("[%s] %s\n", g_failed == before ? " OK " : "FAIL", name.c_str());
     }
     std::printf("\n%d checks, %d failed\n", g_checks, g_failed);
