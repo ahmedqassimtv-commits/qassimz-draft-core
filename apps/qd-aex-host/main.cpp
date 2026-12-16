@@ -28,6 +28,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -520,6 +521,40 @@ struct SuiteEntry {
 std::vector<SuiteEntry> gSuites;
 std::vector<std::string> gMissingSuites;
 
+// ---------------------------------------------------------------- probe mode (QD_AEX_PROBE=1, for development)
+// Normally a suite we do not provide is refused, as After Effects refuses a suite it does not have. In probe mode
+// the plugin instead gets a table of stand-in functions for it: each one only records "suite S, function #i was
+// called" and returns an error. A plugin then goes further in one run, and the trace names every function of every
+// suite it uses, so they can be written together instead of one failed run per suite. On Windows x64 every call
+// uses the same convention and the caller cleans up, so a stand-in that takes no arguments is safe to call.
+constexpr int kProbeSuites = 24, kProbeFunctions = 96;
+std::string gProbeNames[kProbeSuites];
+int gProbeCount = 0;
+bool probing() {
+    static const bool on = [] {
+        const char* e = std::getenv("QD_AEX_PROBE");
+        return e && e[0] == '1';
+    }();
+    return on;
+}
+template <int S, int I> SPAPI A_Err probeFn() {
+    static bool seen = false;
+    if (!seen) {
+        seen = true;
+        trace("probe: " + gProbeNames[S] + " function #" + std::to_string(I) + " called");
+    }
+    return A_Err_GENERIC;
+}
+template <int S, int... I> const void* probeTable(std::integer_sequence<int, I...>) {
+    static void* const table[] = {reinterpret_cast<void*>(&probeFn<S, I>)...};
+    return table;
+}
+template <int... S> const void* probeTableFor(int slot, std::integer_sequence<int, S...>) {
+    const void* found = nullptr;
+    ((S == slot ? (found = probeTable<S>(std::make_integer_sequence<int, kProbeFunctions>{})) : nullptr), ...);
+    return found;
+}
+
 SPAPI SPErr acquireSuite(const char* name, int32 version, const void** suite) {
     if (!name || !suite) return kSPBadParameterError;
     for (const auto& s : gSuites)
@@ -532,6 +567,15 @@ SPAPI SPErr acquireSuite(const char* name, int32 version, const void** suite) {
     const std::string what = std::string(name) + " v" + std::to_string(version);
     trace("suite " + what + ": NOT PROVIDED");
     if (std::find(gMissingSuites.begin(), gMissingSuites.end(), what) == gMissingSuites.end()) gMissingSuites.push_back(what);
+    if (probing()) {
+        int slot = 0;
+        while (slot < gProbeCount && gProbeNames[slot] != what) ++slot;
+        if (slot == gProbeCount && gProbeCount < kProbeSuites) gProbeNames[gProbeCount++] = what;
+        if (slot < gProbeCount) {
+            *suite = probeTableFor(slot, std::make_integer_sequence<int, kProbeSuites>{});
+            return kSPNoError;
+        }
+    }
     return kSPSuiteNotFoundError;
 }
 SPAPI SPErr releaseSuite(const char*, int32) { return kSPNoError; }
@@ -1391,6 +1435,39 @@ void note(const std::string& s) { std::fprintf(stderr, "qd-aex-host: %s\n", s.c_
 
 } // namespace
 
+// The host has no user interface: a dialog a plugin opens anyway (an error box, its own crash report) would wait
+// forever for a click nobody can give. A watcher closes any dialog window of this process and traces its text.
+BOOL CALLBACK closeDialog(HWND w, LPARAM) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    wchar_t cls[64]{};
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || !GetClassNameW(w, cls, 64) || std::wcscmp(cls, L"#32770") != 0)
+        return TRUE;
+    std::string text;
+    EnumChildWindows(
+        w,
+        [](HWND c, LPARAM out) -> BOOL {
+            wchar_t buf[512]{};
+            if (GetWindowTextW(c, buf, 512) > 0) {
+                char u8[1536]{};
+                WideCharToMultiByte(CP_UTF8, 0, buf, -1, u8, sizeof u8, nullptr, nullptr);
+                *reinterpret_cast<std::string*>(out) += std::string(u8) + " | ";
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&text));
+    note("closed a dialog the plugin opened: " + text);
+    PostMessageW(w, WM_COMMAND, IDOK, 0);
+    PostMessageW(w, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+DWORD WINAPI dialogWatcher(LPVOID) {
+    for (;;) {
+        EnumWindows(&closeDialog, 0);
+        Sleep(250);
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     // Our replies go to the real stdout; anything the plugin prints goes nowhere.
     // A private duplicate of the reply pipe: redirecting the C runtime's stdout below closes the original handle.
@@ -1409,6 +1486,7 @@ int wmain(int argc, wchar_t** argv) {
     std::string path(size_t(n > 0 ? n - 1 : 0), '\0');
     WideCharToMultiByte(CP_UTF8, 0, argv[1], -1, path.data(), n, nullptr, nullptr);
 
+    if (HANDLE t = CreateThread(nullptr, 0, &dialogWatcher, nullptr, 0, nullptr)) CloseHandle(t);
     setUpServices();
     const bool loaded = loadPlugin(path);
     if (!loaded) note(path + ": " + g.lastError);
