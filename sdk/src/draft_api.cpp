@@ -1499,6 +1499,8 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         for (const auto& ap : hub::apps()) {
             Json j = Json::object();
             j["id"] = ap.id; j["name"] = ap.name; j["role"] = ap.role; j["accent"] = ap.accent;
+            j["adobeEquivalent"] = ap.adobeEquivalent; j["status"] = ap.status; j["maturity"] = ap.maturity;
+            j["wave"] = static_cast<int64_t>(ap.wave); j["executable"] = ap.executable;
             Json ex = Json::array();
             for (const auto& e : ap.extensions) ex.push(e);
             j["extensions"] = std::move(ex);

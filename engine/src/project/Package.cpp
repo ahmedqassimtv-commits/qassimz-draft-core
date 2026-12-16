@@ -225,7 +225,9 @@ Result<void> savePackage(const Project& project, const std::string& path, const 
     zip.add("manifest.json", manifest.dump(2));
     zip.add("project.json", projectJson.dump(1));
     if (opts.thumbnail) zip.add("thumbnail.ppm", encodePPM(*opts.thumbnail));
-    return zip.write(path);
+    auto written = zip.write(path);
+    if (written) LinkedDocuments::noteSaved(path);
+    return written;
 }
 
 Result<ProjectPtr> loadPackage(const std::string& path) {

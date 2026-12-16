@@ -74,21 +74,53 @@ void MediaPool::clear() {
 }
 
 // ---------------------------------------------------------------- LinkedDocuments
+namespace {
+std::string revisionKey(const std::string& path) {
+    std::error_code ec;
+    const std::filesystem::path p(std::u8string(path.begin(), path.end()));
+    const auto c = std::filesystem::weakly_canonical(p, ec);
+    const auto s = (ec ? p : c).generic_u8string();
+    return std::string(s.begin(), s.end());
+}
+std::mutex& revisionMutex() {
+    static std::mutex m;
+    return m;
+}
+std::map<std::string, uint64_t>& revisions() {
+    static std::map<std::string, uint64_t> r;
+    return r;
+}
+} // namespace
+
+uint64_t LinkedDocuments::noteSaved(const std::string& path) {
+    std::lock_guard lock(revisionMutex());
+    return ++revisions()[revisionKey(path)];
+}
+
+uint64_t LinkedDocuments::savedRevision(const std::string& path) {
+    std::lock_guard lock(revisionMutex());
+    const auto it = revisions().find(revisionKey(path));
+    return it == revisions().end() ? 0 : it->second;
+}
+
 Result<LinkedDocuments::Doc*> LinkedDocuments::open(const std::string& path) {
     std::lock_guard lock(m_mutex);
     std::error_code ec;
     auto ft = std::filesystem::last_write_time(path, ec);
     if (ec) return makeError("linked document not found: " + path);
     const int64_t mtime = static_cast<int64_t>(ft.time_since_epoch().count());
+    const uint64_t revision = savedRevision(path);
     auto it = m_docs.find(path);
-    if (it != m_docs.end() && it->second.mtime == mtime) return &it->second;
+    if (it != m_docs.end() && it->second.mtime == mtime && it->second.revision == revision) return &it->second;
     auto r = (std::filesystem::path(path).extension() == ".json") ? Project::load(path) : loadPackage(path);
     if (!r) return r.error();
     Doc d;
     d.project = r.value();
     d.renderer = std::make_shared<Renderer>(*d.project);
     d.mtime = mtime;
-    if (it != m_docs.end()) QD_INFO("linked document changed on disk, reloaded: {}", path);
+    d.revision = revision;
+    d.generation = it != m_docs.end() ? it->second.generation + 1 : 1;
+    if (it != m_docs.end()) QD_INFO("linked document changed, reloaded (revision {}): {}", revision, path);
     m_docs[path] = std::move(d);
     return &m_docs[path];
 }
@@ -153,7 +185,9 @@ Json Project::toJson() const {
 
 Result<void> Project::save(const std::string& path) const {
     // Crash-safe: the old file stays intact until the new one is fully on disk.
-    return writeFileAtomic(path, toJson().dump(2));
+    auto r = writeFileAtomic(path, toJson().dump(2));
+    if (r) LinkedDocuments::noteSaved(path);
+    return r;
 }
 
 Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {

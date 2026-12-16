@@ -82,8 +82,8 @@ PTEST(hub_versions_plan_and_sha256) {
     PCHECK(hub::sha256Hex(million.data(), million.size()) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
 
     const char* feedText = R"({"format":"qassimz-draft-feed","releases":[
-      {"app":"effect-draft-pro","version":"1.1.0","url":"https://updates.qassimz.dev/edp-1.1.0.zip","sha256":"%s","minEngine":"0.2.0","notes":["GPU rendering"]},
-      {"app":"effect-draft-pro","version":"1.2.0-beta.1","channel":"beta","url":"https://updates.qassimz.dev/edp-1.2.0b1.zip","sha256":"%s","minEngine":"0.2.0"},
+      {"app":"filmdraft-pro","version":"1.1.0","url":"https://updates.qassimz.dev/edp-1.1.0.zip","sha256":"%s","minEngine":"0.2.0","notes":["GPU rendering"]},
+      {"app":"filmdraft-pro","version":"1.2.0-beta.1","channel":"beta","url":"https://updates.qassimz.dev/edp-1.2.0b1.zip","sha256":"%s","minEngine":"0.2.0"},
       {"app":"motion-draft-pro","version":"1.0.0","url":"https://updates.qassimz.dev/mdp-1.0.0.zip","sha256":"%s","minEngine":"0.3.0"},
       {"app":"foto-draft","version":"1.0.0","url":"https://updates.qassimz.dev/fd-1.0.0.zip","sha256":"%s"}]})";
     std::string h(64, 'a');
@@ -91,14 +91,40 @@ PTEST(hub_versions_plan_and_sha256) {
     std::snprintf(buf, sizeof(buf), feedText, h.c_str(), h.c_str(), h.c_str(), h.c_str());
     auto feed = hub::parseFeed(Json::parse(buf).value());
     PCHECK(feed.ok() && feed.value().size() == 4);
-    std::vector<hub::Installed> inst = {{"effect-draft-pro", Version::parse("1.0.3").value()}};
+    std::vector<hub::Installed> inst = {{"filmdraft-pro", Version::parse("1.0.3").value()}};
     auto plan = hub::planUpdates(inst, feed.value(), "stable", Version::parse("0.2.0").value(), {"motion-draft-pro", "foto-draft"});
     auto find = [&](const std::string& id) { for (auto& s : plan) if (s.app == id) return s; return hub::PlanStep{}; };
-    PCHECK(find("effect-draft-pro").action == hub::PlanStep::Action::Update && find("effect-draft-pro").to == "1.1.0");
+    PCHECK(find("filmdraft-pro").action == hub::PlanStep::Action::Update && find("filmdraft-pro").to == "1.1.0");
     PCHECK(find("motion-draft-pro").action == hub::PlanStep::Action::Blocked);   // needs a newer engine
     PCHECK(find("foto-draft").action == hub::PlanStep::Action::Install);
     auto betaPlan = hub::planUpdates(inst, feed.value(), "beta", Version::parse("0.2.0").value(), {});
     PCHECK(betaPlan.front().to == "1.2.0-beta.1");
     // http (not https) or missing hash is rejected: updates must be authenticated.
     PCHECK(!hub::parseFeed(Json::parse(R"({"format":"qassimz-draft-feed","releases":[{"app":"x","version":"1.0.0","url":"http://a/b","sha256":"00"}]})").value()).ok());
+}
+
+PTEST(hub_suite_registry_comes_from_the_validated_manifest) {
+    const auto& all = hub::apps();
+    PCHECK(all.size() == 5);
+    const hub::AppInfo* space = hub::findApp("draft-space");
+    const hub::AppInfo* film = hub::findApp("filmdraft-pro");
+    PCHECK(space && space->wave == 0 && space->status == "active" && space->adobeEquivalent == "Creative Cloud Desktop");
+    PCHECK(film && film->name == "FilmDraft Pro" && film->wave == 1 && film->status == "active");
+    PCHECK(film && !film->extensions.empty() && film->extensions.front() == ".qdmovie");
+    PCHECK(film && film->executable == "FilmDraft Pro/FilmDraftPro.exe" && film->adobeEquivalent == "Adobe Premiere Pro");
+    for (const char* planned : {"motion-draft-pro", "foto-draft", "sound-draft"}) {
+        const hub::AppInfo* a = hub::findApp(planned);
+        PCHECK(a && a->status == "planned" && a->wave == 2 && !a->role.empty() && !a->accent.empty());
+    }
+    PCHECK(hub::findApp("effect-draft-pro") == nullptr);  // the old name is gone
+    // Every app's own folders, under its own id; an id that could climb out of the suite root is refused.
+    auto f = hub::appFolders("/suite", "filmdraft-pro");
+    PCHECK(f.ok());
+    if (f) {
+        PCHECK(f.value().root.find("filmdraft-pro") != std::string::npos);
+        PCHECK(f.value().recovery.find("filmdraft-pro") != std::string::npos && f.value().recovery != f.value().cache);
+    }
+    PCHECK(!hub::appFolders("/suite", "../other").ok());
+    PCHECK(!hub::appFolders("/suite", "FilmDraft").ok());
+    PCHECK(!hub::appFolders("", "filmdraft-pro").ok());
 }

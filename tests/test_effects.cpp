@@ -131,7 +131,7 @@ ETEST(draft_link_is_live_across_documents) {
     auto mclip = me.addGeneratorClip(*comp, mv->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(3)).value();
     ECHECK(savePackage(*motion, motionPath, {DocumentKind::Motion}).ok());
 
-    // "Effect Draft Pro" project links to it.
+    // "FilmDraft Pro" project links to it.
     auto edit = std::make_shared<Project>();
     Editor ee(edit);
     auto seq = edit->addSequence("Edit", 64, 36, FrameRate{Rational(25)});
@@ -155,5 +155,51 @@ ETEST(draft_link_is_live_across_documents) {
     // Linked clips survive save/load of the editing project.
     auto j = Clip::fromJson(link.value()->toJson());
     ECHECK(j.ok() && j.value()->kind == Clip::Kind::Linked && j.value()->linkedPath == motionPath);
+    fs::remove(motionPath);
+}
+
+ETEST(live_link_sees_every_save_and_never_serves_an_old_frame) {
+    namespace fs = std::filesystem;
+    const std::string motionPath = (fs::temp_directory_path() / "qd_livelink_test.qdmotion").string();
+    auto motion = std::make_shared<Project>();
+    Editor me(motion);
+    auto comp = motion->addSequence("Comp", 32, 18, FrameRate{Rational(25)});
+    auto mv = me.addTrack(*comp, TrackType::Video).value();
+    NodeGraph g;
+    auto solid = NodeRegistry::instance().create("source.solid");
+    solid->setColor("color", Color(1, 0, 0, 1));
+    g.setOutput(g.add(solid));
+    auto mclip = me.addGeneratorClip(*comp, mv->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(4)).value();
+    const uint64_t before = LinkedDocuments::savedRevision(motionPath);
+    ECHECK(savePackage(*motion, motionPath, {DocumentKind::Motion}).ok());
+    ECHECK(LinkedDocuments::savedRevision(motionPath) == before + 1);
+    const auto firstTime = fs::last_write_time(motionPath);
+
+    auto edit = std::make_shared<Project>();
+    Editor ee(edit);
+    auto seq = edit->addSequence("Edit", 32, 18, FrameRate{Rational(25)});
+    auto v1 = ee.addTrack(*seq, TrackType::Video).value();
+    auto link = ee.addLinkedClip(*seq, v1->id, motionPath, comp->id, Rational(0));
+    ECHECK(link.ok());
+    if (!link) return;
+    // Slow motion with frame blending: frames go through the interpolation cache.
+    ee.modifyClip(*seq, link.value()->id, "blend", [](Clip& c) {
+        c.speed = Rational(1, 2);
+        c.frameInterpolation = FrameInterpolation::Blending;
+    });
+    Renderer r(*edit);
+    const Time at = Rational(1, 50) * 3;  // between two source frames
+    auto f1 = r.renderFrame(*seq, at, {1.0f, RenderBackend::Cpu});
+    ECHECK(f1.ok() && f1.value()->pixel(5, 5).r > 0.99f);
+
+    // Recolour and save at once, then put the old modification time back: only the revision shows the change,
+    // as when two saves land inside the file system's timestamp resolution.
+    me.modifyClip(*comp, mclip->id, "recolor", [](Clip& c) {
+        c.generator->nodes().begin()->second->setColor("color", Color(0, 1, 0, 1));
+    });
+    ECHECK(savePackage(*motion, motionPath, {DocumentKind::Motion}).ok());
+    fs::last_write_time(motionPath, firstTime);
+    auto f2 = r.renderFrame(*seq, at, {1.0f, RenderBackend::Cpu});
+    ECHECK(f2.ok() && f2.value()->pixel(5, 5).g > 0.99f && f2.value()->pixel(5, 5).r < 0.01f);
     fs::remove(motionPath);
 }

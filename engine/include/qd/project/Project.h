@@ -119,11 +119,24 @@ std::vector<std::pair<ObjectId, Time>> reverseMatchFrame(const Sequence& seq, co
 
 // Opens other Draft documents on demand for linked clips. Reloads a document automatically
 // when its file changes on disk (the other app saved), so links are always live.
+// Live Link (stage 7): every document save through this engine bumps that document's revision, a number that
+// only goes up. A linked document is reloaded when its revision or its modification time moved, so two saves
+// inside the file system's timestamp resolution are both seen (the time alone covers saves by other processes).
+// `generation` counts reloads; frame caches key on it, so a reload never serves a frame of the old version.
 class LinkedDocuments {
 public:
-    struct Doc { std::shared_ptr<Project> project; std::shared_ptr<Renderer> renderer; int64_t mtime = 0; };
+    struct Doc {
+        std::shared_ptr<Project> project;
+        std::shared_ptr<Renderer> renderer;
+        int64_t mtime = 0;
+        uint64_t revision = 0;    // the saved revision this copy was loaded at
+        uint64_t generation = 0;  // 1 on first load, +1 on every reload
+    };
     Result<Doc*> open(const std::string& path);
     void clear();
+    // Called after a document is written (Project::save, savePackage). Returns the new revision.
+    static uint64_t noteSaved(const std::string& path);
+    static uint64_t savedRevision(const std::string& path);  // 0 = never saved by this process
 private:
     std::mutex m_mutex;
     std::map<std::string, Doc> m_docs;

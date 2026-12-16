@@ -1,4 +1,8 @@
 #include "qd/hub/Hub.h"
+#include <filesystem>
+#include <map>
+#include "qcore/app/app_registry.hpp"
+#include "qd/core/Log.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -32,14 +36,87 @@ bool operator<(const Version& a, const Version& b) {
 }
 
 // ---------------------------------------------------------------- app family
-const std::vector<AppInfo>& apps() {
-    static const std::vector<AppInfo> list = {
-        {"effect-draft-pro", "Effect Draft Pro", "Video editing", "#4069FD", {".qdmovie", ".prproj", ".xml", ".edl"}, "Effect Draft Pro/EffectDraftPro.exe"},
-        {"motion-draft-pro", "Motion Draft Pro", "Motion graphics & VFX", "#9B5CF6", {".qdmotion", ".aep"}, "Motion Draft Pro/MotionDraftPro.exe"},
-        {"foto-draft", "Foto Draft", "Photo editing & design", "#14B8A6", {".qdphoto", ".psd", ".psb"}, "Foto Draft/FotoDraft.exe"},
-        {"sound-draft", "Sound Draft", "Audio editing & mixing", "#2D9D78", {".qdsound", ".sesx"}, "Sound Draft/SoundDraft.exe"},
+namespace detail {
+extern const char* const kSuiteManifest;
+}
+
+namespace {
+// What the hub shows that the manifest does not carry: role line, tile colour, file types, executable.
+struct Presentation {
+    const char* role;
+    const char* accent;
+    std::vector<std::string> extraExtensions;
+    const char* executable;
+};
+const std::map<std::string, Presentation>& presentation() {
+    static const std::map<std::string, Presentation> p = {
+        {"draft-space", {"Install, update and launch the apps", "#4069FD", {}, "Draft Space/DraftSpace.exe"}},
+        {"filmdraft-pro", {"Video editing", "#4069FD", {".prproj", ".xml", ".fcpxml", ".edl", ".otio"}, "FilmDraft Pro/FilmDraftPro.exe"}},
+        {"motion-draft-pro", {"Motion graphics & VFX", "#9B5CF6", {".aep"}, "Motion Draft Pro/MotionDraftPro.exe"}},
+        {"foto-draft", {"Photo editing & design", "#14B8A6", {".psd", ".psb"}, "Foto Draft/FotoDraft.exe"}},
+        {"sound-draft", {"Audio editing & mixing", "#2D9D78", {".sesx"}, "Sound Draft/SoundDraft.exe"}},
     };
+    return p;
+}
+
+const char* statusName(qcore::app::app_status s) {
+    switch (s) {
+    case qcore::app::app_status::active_on_main: return "active";
+    case qcore::app::app_status::planned: return "planned";
+    case qcore::app::app_status::deferred: return "deferred";
+    }
+    return "planned";
+}
+} // namespace
+
+const std::string& suiteManifest() {
+    static const std::string text = detail::kSuiteManifest;
+    return text;
+}
+
+const std::vector<AppInfo>& apps() {
+    static const std::vector<AppInfo> list = [] {
+        std::vector<AppInfo> out;
+        auto reg = qcore::app::app_registry::parse_manifest(suiteManifest());
+        if (!reg.has_value()) {
+            // The manifest is part of the source and a test parses it, so this is a build defect.
+            QD_ERROR("suite manifest rejected: {}", reg.error().message);
+            return out;
+        }
+        for (const auto& a : reg.value().apps()) {
+            AppInfo info;
+            info.id = a.id;
+            info.name = a.display_name;
+            info.adobeEquivalent = a.adobe_equivalent;
+            info.status = statusName(a.status);
+            info.maturity = "L" + std::to_string(static_cast<int>(a.maturity));
+            info.wave = a.wave;
+            if (a.native_extension) info.extensions.push_back(*a.native_extension);
+            if (auto it = presentation().find(a.id); it != presentation().end()) {
+                info.role = it->second.role;
+                info.accent = it->second.accent;
+                info.executable = it->second.executable;
+                info.extensions.insert(info.extensions.end(), it->second.extraExtensions.begin(), it->second.extraExtensions.end());
+            }
+            out.push_back(std::move(info));
+        }
+        return out;
+    }();
     return list;
+}
+
+const AppInfo* findApp(const std::string& id) {
+    for (const auto& a : apps())
+        if (a.id == id) return &a;
+    return nullptr;
+}
+
+Result<AppFolders> appFolders(const std::string& suiteRoot, const std::string& appId) {
+    auto p = qcore::app::resolve_app_paths(std::filesystem::path(std::u8string(suiteRoot.begin(), suiteRoot.end())), appId);
+    if (!p.has_value()) return makeError("app folders: " + p.error().message);
+    auto u8 = [](const std::filesystem::path& x) { const auto s = x.u8string(); return std::string(s.begin(), s.end()); };
+    return AppFolders{u8(p.value().root), u8(p.value().data_dir), u8(p.value().settings_dir), u8(p.value().cache_dir),
+                      u8(p.value().recovery_dir)};
 }
 
 // ---------------------------------------------------------------- feed & plan
