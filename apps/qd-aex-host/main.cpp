@@ -415,9 +415,14 @@ PF_Err addParam(PF_ProgPtr, PF_ParamIndex, PF_ParamDefPtr def) {
     g.defs.push_back(*def);
     return PF_Err_NONE;
 }
+// The parameter values of the frame being rendered: SmartFX effects read them through checkout_param, not from
+// the params array. Outside a render, the set-up defaults.
+const std::vector<PF_ParamDef>* gCurrentParams = nullptr;
+
 PF_Err checkoutParam(PF_ProgPtr, PF_ParamIndex index, A_long, A_long, A_u_long, PF_ParamDef* param) {
-    if (!param || index < 0 || size_t(index) >= g.defs.size()) return PF_Err_BAD_CALLBACK_PARAM;
-    *param = g.defs[size_t(index)];
+    const std::vector<PF_ParamDef>& set = gCurrentParams ? *gCurrentParams : g.defs;
+    if (!param || index < 0 || size_t(index) >= set.size()) return PF_Err_BAD_CALLBACK_PARAM;
+    *param = set[size_t(index)];
     return PF_Err_NONE;
 }
 PF_Err checkinParam(PF_ProgPtr, PF_ParamDef*) { return PF_Err_NONE; }
@@ -909,6 +914,10 @@ std::string render(const proto::RenderRequest& rq, const double* values, const f
     params[0].u.ld = input;
     std::vector<PF_ParamDef*> ptrs;
     for (auto& p : params) ptrs.push_back(&p);
+    gCurrentParams = &params;
+    struct ResetParams {
+        ~ResetParams() { gCurrentParams = nullptr; }
+    } resetParams;
     // Times in a 1/scale timebase that holds the frame duration exactly.
     const std::int64_t scale = std::max<std::int64_t>(1, rq.frameDen);
     g.in.time_scale = A_u_long(scale);
