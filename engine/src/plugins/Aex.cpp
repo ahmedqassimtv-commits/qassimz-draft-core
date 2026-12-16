@@ -237,6 +237,9 @@ public:
         rq.frameNum = frame.num;
         rq.frameDen = frame.den;
         rq.paramCount = std::uint32_t(m_spec->params.size());
+        // Room past each edge, kept inside the largest frame the host accepts.
+        const int sideRoom = std::max(0, int(proto::kMaxSide) - std::max(w, h)) / 2;
+        rq.maxGrow = std::uint32_t(std::clamp(ctx.maxGrow, 0, sideRoom));
         const size_t valuesBytes = size_t(rq.paramCount) * 4 * sizeof(double);
         const size_t pixelBytes = size_t(w) * size_t(h) * 4 * sizeof(float);
         std::vector<char> payload(sizeof rq + valuesBytes + pixelBytes);
@@ -265,17 +268,34 @@ public:
             }
         }
         auto reply = m_host->request(proto::Op::Render, payload);
-        if (!reply || reply.value().size() != pixelBytes) {
-            QD_WARN("{}: {}; passing the picture through", typeName(), reply ? "wrong reply size" : reply.error().message);
+        if (!reply) {
+            QD_WARN("{}: {}; passing the picture through", typeName(), reply.error().message);
             return std::make_shared<Image>(src);
         }
-        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
-        std::vector<float> back(reply.value().size() / sizeof(float));
-        std::memcpy(back.data(), reply.value().data(), back.size() * sizeof(float));
+        const std::vector<char>& bytes = reply.value();
+        proto::RenderReply rr;
+        if (bytes.size() >= sizeof rr) std::memcpy(&rr, bytes.data(), sizeof rr);
+        const std::int64_t g = rq.maxGrow;
+        const std::int64_t right = std::int64_t(rr.originX) + rr.width, bottom = std::int64_t(rr.originY) + rr.height;
+        const bool fits = bytes.size() >= sizeof rr && rr.originX <= 0 && rr.originY <= 0 && -rr.originX <= g &&
+                          -rr.originY <= g && right >= w && bottom >= h && right <= w + g && bottom <= h + g &&
+                          bytes.size() == sizeof rr + size_t(rr.width) * rr.height * 4 * sizeof(float);
+        if (!fits) {
+            QD_WARN("{}: wrong reply size; passing the picture through", typeName());
+            return std::make_shared<Image>(src);
+        }
+        // Grow evenly on every side so the frame's centre stays the picture's centre (clips are placed by it).
+        const int gx = int(std::max<std::int64_t>(-rr.originX, right - w));
+        const int gy = int(std::max<std::int64_t>(-rr.originY, bottom - h));
+        auto out = (gx == 0 && gy == 0) ? std::make_shared<Image>(Image::uninitialized(w, h))
+                                        : std::make_shared<Image>(w + 2 * gx, h + 2 * gy);  // transparent margins
+        std::vector<float> back(size_t(rr.width) * rr.height * 4);
+        std::memcpy(back.data(), bytes.data() + sizeof rr, back.size() * sizeof(float));
         const float* r = back.data();
-        for (int y = 0; y < h; ++y) {
-            float* d = out->row(y);
-            for (int x = 0; x < w; ++x, d += 4, r += 4) {
+        const int dx = rr.originX + gx, dy = rr.originY + gy;
+        for (int y = 0; y < int(rr.height); ++y) {
+            float* d = out->row(dy + y) + size_t(dx) * 4;
+            for (int x = 0; x < int(rr.width); ++x, d += 4, r += 4) {
                 const float a = std::clamp(r[0], 0.0f, 1.0f);
                 for (int c = 0; c < 3; ++c) d[c] = decode(r[1 + c]) * a;
                 d[3] = a;

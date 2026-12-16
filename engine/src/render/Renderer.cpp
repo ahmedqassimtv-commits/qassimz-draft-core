@@ -54,6 +54,13 @@ void FrameCache::clear() {
 
 // ---------------------------------------------------------------- Renderer
 namespace {
+
+// How far a clip effect may still grow the clip's picture past each edge: in all, up to the clip's longer side
+// (three times its size), less what earlier effects in the chain already added.
+int growAllowance(int baseW, int baseH, int curW, int curH) {
+    const int used = std::max(std::max(0, curW - baseW) / 2, std::max(0, curH - baseH) / 2);
+    return std::max(0, std::max(baseW, baseH) - used);
+}
 // Nested sequences render through the same Renderer, recursively. Per-thread state: depth guards
 // against a sequence nested inside itself (the Editor refuses that, a hand-edited file might not),
 // and the backend of the outermost frame is kept so a CPU-only render stays CPU all the way down.
@@ -234,6 +241,9 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
     if (!srcR) return srcR;
     ConstImagePtr src = srcR.value();
     if (!src) return src;
+    // The clip is fitted to the frame by its source size. An effect may return a larger image, grown evenly on every
+    // side (a glow spilling past the edge): the fit stays that of the source and the centre stays the centre.
+    const int baseW = src->width(), baseH = src->height();
 
     // Effects chain, evaluated in clip-local time on the source image.
     if (!clip.effects.empty()) {
@@ -245,6 +255,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.quality = quality;
         for (const auto& fx : clip.effects) {
             if (!fx->enabled()) continue;
+            ctx.maxGrow = growAllowance(baseW, baseH, src->width(), src->height());
             ConstImagePtr in[1] = {src};
             ImagePtr out = fx->process(ctx, in);
             if (out) src = out;
@@ -257,8 +268,8 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
     const Time lt = clip.localTime(t);
     auto layer = std::make_shared<Image>(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
-                          ? static_cast<float>(cw) / src->width()
-                          : std::min(static_cast<float>(cw) / src->width(), static_cast<float>(ch) / src->height());
+                          ? static_cast<float>(cw) / baseW
+                          : std::min(static_cast<float>(cw) / baseW, static_cast<float>(ch) / baseH);
     Transform2D tr;
     Vec2 userScale = clip.motion.scale.valueAt(lt);
     tr.scale = {userScale.x * fit, userScale.y * fit};
@@ -304,6 +315,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     if (!srcR) return srcR.error();
     if (!srcR.value()) return gpu::TexturePtr{};
     gpu::TexturePtr cur = dev.uploadImage(*srcR.value());  // 8-bit sources go up as 8-bit
+    const int baseW = srcR.value()->width(), baseH = srcR.value()->height();  // fit by the source (see clipImage)
 
     if (!clip.effects.empty()) {
         RenderContext ctx;
@@ -314,6 +326,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         ctx.quality = quality;
         for (const auto& fx : clip.effects) {
             if (!fx->enabled()) continue;
+            ctx.maxGrow = growAllowance(baseW, baseH, cur->width(), cur->height());
             gpu::TexturePtr next;
             if (fx->supportsGpu()) {
                 gpu::Texture* in[1] = {cur.get()};
@@ -333,8 +346,8 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     const Time lt = clip.localTime(t);
     auto layer = dev.create(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
-                          ? static_cast<float>(cw) / cur->width()
-                          : std::min(static_cast<float>(cw) / cur->width(), static_cast<float>(ch) / cur->height());
+                          ? static_cast<float>(cw) / baseW
+                          : std::min(static_cast<float>(cw) / baseW, static_cast<float>(ch) / baseH);
     Transform2D tr;
     Vec2 userScale = clip.motion.scale.valueAt(lt);
     tr.scale = {userScale.x * fit, userScale.y * fit};

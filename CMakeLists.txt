@@ -249,6 +249,14 @@ if(WIN32 AND QD_AE_SDK_DIR AND EXISTS "${QD_AE_SDK_DIR}/Headers/AE_Effect.h")
   target_compile_definitions(qd-aex-test-noise PRIVATE _WINDOWS MSWindows WIN32 _CRT_SECURE_NO_WARNINGS)
   set_target_properties(qd-aex-test-noise PROPERTIES PREFIX "" OUTPUT_NAME "SDK_Noise" SUFFIX ".aex"
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins)
+  # Resizer: a classic effect that expands its buffer (PF_OutFlag_I_EXPAND_BUFFER) to draw a border past the frame.
+  add_library(qd-aex-test-resizer MODULE
+    ${QD_AE_SDK_DIR}/Effect/Resizer/Resizer.cpp ${QD_AE_SDK_DIR}/Effect/Resizer/Resizer_Strings.cpp
+    ${QD_AE_SDK_DIR}/Util/AEGP_SuiteHandler.cpp ${QD_AE_SDK_DIR}/Util/MissingSuiteError.cpp)
+  target_include_directories(qd-aex-test-resizer PRIVATE ${QD_AE_INCLUDES})
+  target_compile_definitions(qd-aex-test-resizer PRIVATE _WINDOWS MSWindows WIN32 _CRT_SECURE_NO_WARNINGS)
+  set_target_properties(qd-aex-test-resizer PROPERTIES PREFIX "" OUTPUT_NAME "Resizer" SUFFIX ".aex"
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins)
   set(QD_HAS_AEX_HOST ON)
   message(STATUS "Effect Draft: Adobe effect host built against ${QD_AE_SDK_DIR}")
 endif()
@@ -287,7 +295,7 @@ if(QD_BUILD_TESTS)
   # qcore's sample plugins (one good effect, one deliberately broken plugin per refusal case) for tests/test_plugins.cpp.
   add_dependencies(qd-tests qcore-plugin-sample-exposure qcore-plugin-halation)
   if(QD_HAS_AEX_HOST)
-    add_dependencies(qd-tests qd-aex-host qd-aex-test-skeleton qd-aex-test-noise)
+    add_dependencies(qd-tests qd-aex-host qd-aex-test-skeleton qd-aex-test-noise qd-aex-test-resizer)
     target_compile_definitions(qd-tests PRIVATE QD_TEST_AEX_HOST="$<TARGET_FILE:qd-aex-host>"
       QD_TEST_AEX_DIR="${CMAKE_BINARY_DIR}/aex-test-plugins")
   endif()
