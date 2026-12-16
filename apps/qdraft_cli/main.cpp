@@ -2,6 +2,7 @@
 // Uses ONLY the public C API (qassimz/draft.h), exactly like the real apps will.
 #include <qassimz/draft.h>
 
+#include <cctype>
 #include <cmath>
 #include <chrono>
 #include <cstdio>
@@ -211,6 +212,66 @@ int demo(const std::string& outDir, const std::string& clipA, const std::string&
     return ok ? 0 : 1;
 }
 
+// Every value of "key":"..." in a JSON text, in order (enough for the status lists the engine prints).
+std::vector<std::string> jsonStrings(const std::string& json, const std::string& key) {
+    std::vector<std::string> out;
+    const std::string pat = "\"" + key + "\":\"";
+    for (size_t at = json.find(pat); at != std::string::npos; at = json.find(pat, at + 1)) {
+        std::string v;
+        for (size_t i = at + pat.size(); i < json.size() && json[i] != '"'; ++i) {
+            if (json[i] == '\\' && i + 1 < json.size()) ++i;
+            v += json[i];
+        }
+        out.push_back(v);
+    }
+    return out;
+}
+
+// adobe <folder> <outdir>: scans the folder's After Effects effects, prints what each one reported, then renders
+// each on a test picture (a gradient with a circle, 960x540) and writes <outdir>/<node type>.png, plus the picture
+// without any effect as <outdir>/_input.png.
+const char* kAdobeTestGraph = R"JSON({
+  "nodes": [
+    {"id": "1", "type": "source.gradient", "params": {
+        "from": {"value": [0.05, 0.08, 0.2, 1]}, "to": {"value": [0.6, 0.3, 0.1, 1]}}},
+    {"id": "2", "type": "shape.circle", "params": {
+        "center": {"value": [480, 270]}, "radius": {"value": 120}, "color": {"value": [0.9, 0.9, 0.95, 1]}}}
+  ],
+  "connections": [{"from": "1", "to": "2", "input": 0}],
+  "output": "2"
+})JSON";
+
+int adobeTest(const std::string& folder, const std::string& outDir) {
+    int failures = 0;
+    auto renderWith = [&](const std::string& nodeType, const std::string& out) {
+        qd_project* p = qd_project_new("adobe test");
+        qd_id seq = qd_sequence_add(p, "Test", 960, 540, 25, 1);
+        qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+        qd_id clip = qd_clip_add_generator(p, seq, v1, kAdobeTestGraph, 0.0, 4.0, "Test picture");
+        bool ok = clip != 0;
+        if (ok && !nodeType.empty()) ok = qd_effect_add(p, seq, clip, nodeType.c_str()) != 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        if (ok) ok = qd_frame_export_image(p, seq, 1.0, out.c_str(), 8) != 0;
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("%s %s: %s (%.0f ms)\n", ok ? "rendered" : "FAILED", nodeType.empty() ? "(no effect)" : nodeType.c_str(),
+                    ok ? out.c_str() : qd_last_error(), ms);
+        qd_project_free(p);
+        return ok;
+    };
+    if (!renderWith("", outDir + "/_input.png")) ++failures;
+    if (!check(qd_adobe_effects_scan(folder.c_str()), "scan")) return 1;
+    const std::string status = qd_adobe_effects_status_json();
+    std::printf("%s\n", status.c_str());
+    for (const std::string& type : jsonStrings(status, "nodeType")) {
+        if (type.empty()) continue;
+        std::string file = type;
+        for (char& c : file)
+            if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-')) c = '_';
+        if (!renderWith(type, outDir + "/" + file + ".png")) ++failures;
+    }
+    return failures == 0 ? 0 : 1;
+}
+
 void usage() {
     std::printf(
         "qdraft-cli  (%s)\n"
@@ -224,7 +285,8 @@ void usage() {
         "  convert <in.xml|.fcpxml|.edl|.otio|.prproj> <out.xml|.fcpxml|.edl|.otio>\n"
         "  still   <project.qdmovie> <seconds> <out.png|jpg|tif|webp|exr|psd>\n"
         "  play    <project.qdmovie> [quality 1|0.5|0.25] [seconds] [cpu|gpu]   real-time playback benchmark\n"
-        "  nodes | gpu | fonts\n"
+        "  adobe   <plugin folder> <outdir>   scan After Effects effects (.aex) and render each on a test picture\n"
+        "  nodes | gpu | fonts | licence\n"
         "  bridge '<json>' [project] [permissions]\n"
         "  backend <cpu|gpu> <project> <seconds>\n"
         "  render <project.qdmovie> [from] [to] [yellow|red|all]   Render In to Out (disk render cache)\n"
@@ -317,8 +379,10 @@ int main(int argc, char** argv) {
         qd_project_free(p);
         return 0;
     }
+    if (cmd == "adobe" && argc >= 4) return adobeTest(argv[2], argv[3]);
     if (cmd == "fonts") { std::printf("%s\n", qd_fonts_json()); return 0; }
     if (cmd == "nodes") { std::printf("%s\n", qd_node_types_json()); return 0; }
+    if (cmd == "licence") { std::printf("%s\n", qd_media_licence_json()); return 0; }
     if (cmd == "gpu") { std::printf("%s\n", qd_gpu_list_json()); return 0; }
     if (cmd == "bridge" && argc >= 3) {
         // qdraft-cli bridge '<json request>' [project] [permissions]

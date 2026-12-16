@@ -14,6 +14,7 @@ jobs:
   linux:
     name: Linux build + tests (GPU on lavapipe)
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
@@ -40,10 +41,55 @@ jobs:
         run: |
           python3 tools/ci/count_gate.py qd_tests_linux qd-tests qd-tests.txt
           python3 tools/ci/count_gate.py qcore_ctest_linux junit qcore-junit.xml
+      # Ubuntu's FFmpeg is GPL (built with x264/x265): accepted for this development build only, said in the log.
+      - name: Linked FFmpeg licence (development build)
+        run: python3 tools/ci/check_linked_ffmpeg.py build/qdraft-cli --development-gpl
+      - name: No skipped qcore tests, every test bounded
+        run: |
+          python3 qcore/.github/scripts/check_gtest_skips.py qcore-junit.xml
+          python3 qcore/.github/scripts/check_timeouts.py ctest build/qcore
+
+  # Gates that need no build: they read the tree. The qcore ones are the scripts qassimz-core ran (GitHub reads
+  # workflows only from the repository root, so they had not run since the merge); each one with a self-test
+  # runs it first, so a gate that cannot fail is caught.
+  gates:
+    name: Gates (licence, register, suppressions, timeouts)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      # The port's own manifests at the pinned baseline, so the licence gate also checks the resolved plan.
+      - name: vcpkg ports at the manifest baseline
+        run: |
+          base=$(python3 -c "import json;print(json.load(open('vcpkg.json'))['builtin-baseline'])")
+          git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg third_party/vcpkg
+          git -C third_party/vcpkg sparse-checkout set ports
+          git -C third_party/vcpkg checkout --quiet "$base"
+      - name: FFmpeg licence (manifest, resolved plan, configure flags)
+        run: |
+          python3 .github/scripts/check_ffmpeg_licence.py --self-test
+          python3 .github/scripts/check_ffmpeg_licence.py
+      - name: Linked FFmpeg licence gate self-test
+        run: python3 tools/ci/check_linked_ffmpeg.py --self-test
+      - name: Register ids
+        run: |
+          python3 tools/ci/check_register_ids.py --self-test
+          python3 tools/ci/check_register_ids.py
+      - name: Every CI job bounded
+        run: python3 qcore/.github/scripts/check_timeouts.py ci .github/workflows/ci.yml
+      - name: qcore gates (suppressions, test seams, platform headers, error codes, Skia pin)
+        working-directory: qcore
+        run: |
+          python3 .github/scripts/check_suppressions.py
+          python3 .github/scripts/check_test_seams.py
+          python3 .github/scripts/check_platform_headers.py
+          python3 .github/scripts/check_error_code_blocks.py
+          python3 .github/scripts/check_skia_pin.py
 
   tsan:
     name: ThreadSanitizer
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
@@ -74,6 +120,7 @@ jobs:
   asan:
     name: AddressSanitizer + UBSan
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
@@ -103,6 +150,7 @@ jobs:
   qcore-tsan:
     name: qcore under ThreadSanitizer
     runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies

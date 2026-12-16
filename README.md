@@ -209,8 +209,8 @@ qassimz-draft-core/
 ## الاختبارات
 
 ```bash
-./build/qd-tests                      # 2036 فحص على لينكس، 2079 على ويندوز، 0 فشل
-ctest --test-dir build/qcore          # 1288 اختبار على لينكس، 1758 على ويندوز، 0 فشل
+./build/qd-tests                      # العدد على لينكس مثبّت في .github/expected_counts.json (بوابة CI)
+ctest --test-dir build/qcore          # نفس الملف؛ أرقام ويندوز من تشغيل على جهاز المالك، مش من CI
 ./build/qd-tests playback   # اختبارات محددة بالاسم
 ```
 

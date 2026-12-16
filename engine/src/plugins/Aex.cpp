@@ -32,12 +32,17 @@ namespace proto = aexproto;
 
 struct ParamSpec {
     int index = 0;     // the plugin's own parameter index (1 = first after the input layer)
-    std::string kind;  // float | slider | angle | checkbox | color | popup | hidden
+    std::string kind;  // float | slider | angle | checkbox | color | popup | point | hidden
     std::string key, label;
     double min = 0, max = 1, sliderMin = 0, sliderMax = 1, def = 0;
     Color defColor;
+    Vec2 defPoint;  // point: the plugin's default, in percent of the layer's width and height
     std::vector<std::string> choices;
 };
+
+// A point parameter left at the plugin's default (its percentages are turned into pixels at render time, where
+// the layer's size is known). Any position the user sets is in the layer's authoring pixels.
+constexpr float kPointAtDefault = -1.0e7f;
 
 struct EffectSpec {
     std::string name;
@@ -220,6 +225,7 @@ public:
             else if (p.kind == "color") addColor(p.key, p.label, p.defColor);
             else if (p.kind == "popup" && !p.choices.empty())
                 addChoice(p.key, p.label, p.choices, std::clamp(int(p.def) - 1, 0, int(p.choices.size()) - 1));
+            else if (p.kind == "point") addVec2(p.key, p.label, Vec2{kPointAtDefault, kPointAtDefault});
         }
     }
 
@@ -253,6 +259,12 @@ public:
                 v[0] = getFloat(p.key, ctx.time);
             } else if (p.kind == "popup" && !p.choices.empty()) {
                 v[0] = getFloat(p.key, ctx.time) + 1.0;  // After Effects pop-ups count from 1
+            } else if (p.kind == "point") {
+                // The plugin sees the frame it renders: positions in its pixels (preview scale included).
+                const Vec2 at = getVec2(p.key, ctx.time);
+                const bool atDefault = at.x <= kPointAtDefault * 0.5f;
+                v[0] = atDefault ? p.defPoint.x / 100.0 * w : at.x * ctx.quality;
+                v[1] = atDefault ? p.defPoint.y / 100.0 * h : at.y * ctx.quality;
             } else if (p.kind == "color") {
                 const Color c = getColor(p.key, ctx.time);  // linear; plugin colours are sRGB-encoded
                 v[0] = linearToSrgb(c.r); v[1] = linearToSrgb(c.g); v[2] = linearToSrgb(c.b); v[3] = c.a;
@@ -347,8 +359,11 @@ private:
             if (c.size() == 4)
                 p.defColor = Color(srgbToLinear(float(c[0].asNumber())), srgbToLinear(float(c[1].asNumber())),
                                    srgbToLinear(float(c[2].asNumber())), float(c[3].asNumber()));
+        } else if (p.kind == "point") {
+            const auto& d = pj.at("default").asArray();
+            if (d.size() == 2) p.defPoint = Vec2{float(d[0].asNumber()), float(d[1].asNumber())};
         } else {
-            p.kind = "hidden";  // groups, points, layers, arbitrary data...: the plugin keeps its defaults
+            p.kind = "hidden";  // groups, layers, arbitrary data...: the plugin keeps its defaults
         }
         if (p.kind != "hidden") info.parameters.push_back(p.label);
         spec->params.push_back(std::move(p));

@@ -26,7 +26,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <fcntl.h>
@@ -39,6 +41,7 @@
 #include "AE_EffectCBSuites.h"
 #include "AE_EffectSuites.h"
 #include "AE_EffectVers.h"
+#include "AE_GeneralPlug.h"
 #include "PrSDKAESupport.h"
 #include "SPBasic.h"
 
@@ -50,23 +53,47 @@ namespace proto = qd::aexproto;
 
 using EffectMainFn = PF_Err (*)(PF_Cmd, PF_InData*, PF_OutData*, PF_ParamDef* [], PF_LayerDef*, void*);
 
+// ---------------------------------------------------------------- tracing (QD_AEX_TRACE=1)
+// With QD_AEX_TRACE=1 in the environment the host writes to stderr every suite a plugin asks for and, once each,
+// every service it calls that we only stub, so what a real plugin needs is visible line by line.
+bool tracing() {
+    static const bool on = [] {
+        const char* e = std::getenv("QD_AEX_TRACE");
+        return e && e[0] == '1';
+    }();
+    return on;
+}
+void trace(const std::string& line) {
+    if (tracing()) std::fprintf(stderr, "qd-aex-host trace: %s\n", line.c_str());
+}
+void traceOnce(const char* what) {
+    static std::set<std::string> seen;
+    if (tracing() && seen.insert(what).second) trace(std::string("called stub ") + what);
+}
+
 // ---------------------------------------------------------------- stubs for every service we do not provide
-template <class F> struct Stub;
-template <class R, class... A> struct Stub<R (*)(A...)> {
+template <size_t N> struct StubName {
+    char text[N];
+    constexpr StubName(const char (&v)[N]) { std::copy_n(v, N, text); }
+};
+template <StubName Tag, class F> struct Stub;
+template <StubName Tag, class R, class... A> struct Stub<Tag, R (*)(A...)> {
     static R fn(A...) {
+        traceOnce(Tag.text);
         if constexpr (std::is_void_v<R>) return;
         else if constexpr (std::is_pointer_v<R>) return nullptr;
         else return static_cast<R>(PF_Err_BAD_CALLBACK_PARAM);
     }
 };
-template <class R, class... A> struct Stub<R (*)(A..., ...)> {
+template <StubName Tag, class R, class... A> struct Stub<Tag, R (*)(A..., ...)> {
     static R fn(A..., ...) {
+        traceOnce(Tag.text);
         if constexpr (std::is_void_v<R>) return;
         else if constexpr (std::is_pointer_v<R>) return nullptr;
         else return static_cast<R>(PF_Err_BAD_CALLBACK_PARAM);
     }
 };
-#define QD_STUB(obj, field) (obj).field = &Stub<decltype((obj).field)>::fn
+#define QD_STUB(obj, field) (obj).field = &Stub<#field, decltype((obj).field)>::fn
 
 // ---------------------------------------------------------------- handles
 // A PF_Handle points at the data pointer, so plugins that dereference a handle directly still work.
@@ -494,16 +521,71 @@ struct SuiteEntry {
 std::vector<SuiteEntry> gSuites;
 std::vector<std::string> gMissingSuites;
 
+// ---------------------------------------------------------------- probe mode (QD_AEX_PROBE=1, for development)
+// Normally a suite we do not provide is refused, as After Effects refuses a suite it does not have. In probe mode
+// the plugin instead gets a table of stand-in functions for it: each one only records "suite S, function #i was
+// called" and returns an error. A plugin then goes further in one run, and the trace names every function of every
+// suite it uses, so they can be written together instead of one failed run per suite. On Windows x64 every call
+// uses the same convention and the caller cleans up, so a stand-in that takes no arguments is safe to call.
+constexpr int kProbeSuites = 24, kProbeFunctions = 96;
+std::string gProbeNames[kProbeSuites];
+int gProbeCount = 0;
+bool probing() {
+    static const bool on = [] {
+        const char* e = std::getenv("QD_AEX_PROBE");
+        return e && e[0] == '1';
+    }();
+    return on;
+}
+template <int S, int I> SPAPI A_Err probeFn() {
+    static bool seen = false;
+    if (!seen) {
+        seen = true;
+        trace("probe: " + gProbeNames[S] + " function #" + std::to_string(I) + " called");
+    }
+    return A_Err_GENERIC;
+}
+template <int S, int... I> const void* probeTable(std::integer_sequence<int, I...>) {
+    static void* const table[] = {reinterpret_cast<void*>(&probeFn<S, I>)...};
+    return table;
+}
+template <int... S> const void* probeTableFor(int slot, std::integer_sequence<int, S...>) {
+    const void* found = nullptr;
+    ((S == slot ? (found = probeTable<S>(std::make_integer_sequence<int, kProbeFunctions>{})) : nullptr), ...);
+    return found;
+}
+
+int probeSlot(const std::string& name) {
+    int slot = 0;
+    while (slot < gProbeCount && gProbeNames[slot] != name) ++slot;
+    if (slot == gProbeCount && gProbeCount < kProbeSuites) gProbeNames[gProbeCount++] = name;
+    return slot < gProbeCount ? slot : -1;
+}
+template <class S> void fillWithRecorders(S& suite, const std::string& name) {
+    static_assert(sizeof(S) % sizeof(void*) == 0 && sizeof(S) / sizeof(void*) <= kProbeFunctions);
+    const int slot = probeSlot(name);
+    if (slot < 0) return;
+    std::memcpy(&suite, probeTableFor(slot, std::make_integer_sequence<int, kProbeSuites>{}), sizeof(S));
+}
+
 SPAPI SPErr acquireSuite(const char* name, int32 version, const void** suite) {
     if (!name || !suite) return kSPBadParameterError;
     for (const auto& s : gSuites)
         if (std::strcmp(s.name, name) == 0 && s.version == version) {
             *suite = s.suite;
+            trace(std::string("suite ") + name + " v" + std::to_string(version));
             return kSPNoError;
         }
     *suite = nullptr;
     const std::string what = std::string(name) + " v" + std::to_string(version);
+    trace("suite " + what + ": NOT PROVIDED");
     if (std::find(gMissingSuites.begin(), gMissingSuites.end(), what) == gMissingSuites.end()) gMissingSuites.push_back(what);
+    if (probing()) {
+        if (const int slot = probeSlot(what); slot >= 0) {
+            *suite = probeTableFor(slot, std::make_integer_sequence<int, kProbeSuites>{});
+            return kSPNoError;
+        }
+    }
     return kSPSuiteNotFoundError;
 }
 SPAPI SPErr releaseSuite(const char*, int32) { return kSPNoError; }
@@ -523,6 +605,487 @@ SPAPI SPErr reallocateBlock(void* block, size_t size, void** out) {
     return *out ? kSPNoError : kSPOutOfMemoryError;
 }
 SPAPI SPErr undefinedFn() { return kSPNoError; }
+
+// ---------------------------------------------------------------- AEGP Utility Suite (v4 = version 10, v6 = version 13)
+// The host side of After Effects' utility services that effects ask for while they start: plugin registration,
+// version queries, quiet errors, undo groups (no-ops: there is no After Effects project here), palette colours,
+// ratio conversions. The host runs without a user interface: plugins are told so (GetSuppressInteractiveUI), and
+// what they would show in a dialog or console goes to the trace.
+AEGP_PluginID gNextPluginId = 1;
+HWND gHiddenWindow = nullptr;
+HWND hiddenWindow() {
+    // Some effects create their own OpenGL context and want a window from the host for it; this one is never shown.
+    if (!gHiddenWindow) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"QdAexHostWindow";
+        RegisterClassW(&wc);
+        gHiddenWindow = CreateWindowExW(0, wc.lpszClassName, L"Effect Draft", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64,
+                                        nullptr, nullptr, wc.hInstance, nullptr);
+    }
+    return gHiddenWindow;
+}
+std::string utf16ToUtf8(const A_UTF16Char* s) {
+    if (!s) return {};
+    std::wstring w;
+    for (; *s; ++s) w += wchar_t(*s);
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string out(size_t(n > 0 ? n - 1 : 0), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), n, nullptr, nullptr);
+    return out;
+}
+SPAPI A_Err aegpReportInfo(AEGP_PluginID, const A_char* info) {
+    trace(std::string("plugin reports: ") + (info ? info : ""));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpReportInfoUnicode(AEGP_PluginID, const A_UTF16Char* info) {
+    trace("plugin reports: " + utf16ToUtf8(info));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpVersions(A_short* major, A_short* minor) {
+    if (major) *major = PF_AE_PLUG_IN_VERSION;
+    if (minor) *minor = PF_AE_PLUG_IN_SUBVERS;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpStartQuiet(AEGP_ErrReportState* state) {
+    if (state) std::memset(state, 0, sizeof(*state));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpEndQuiet(A_Boolean, AEGP_ErrReportState*) { return A_Err_NONE; }
+SPAPI A_Err aegpLastError(A_long size, A_char* text, A_Err* num) {
+    if (text && size > 0) text[0] = '\0';
+    if (num) *num = A_Err_NONE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpStartUndo(const A_char*) { return A_Err_NONE; }
+SPAPI A_Err aegpEndUndo() { return A_Err_NONE; }
+SPAPI A_Err aegpRegister(AEGP_GlobalRefcon, const A_char* name, AEGP_PluginID* id) {
+    if (!id) return A_Err_PARAMETER;
+    *id = gNextPluginId++;
+    trace(std::string("registered with AEGP: ") + (name ? name : ""));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpMainWindow(void* hwnd) {
+    if (!hwnd) return A_Err_PARAMETER;
+    *static_cast<HWND*>(hwnd) = hiddenWindow();
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpFloaters(A_Boolean) { return A_Err_NONE; }
+SPAPI A_Err aegpForeColor(AEGP_ColorVal* c) {
+    if (!c) return A_Err_PARAMETER;
+    *c = AEGP_ColorVal{1, 1, 1, 1};
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpBackColor(AEGP_ColorVal* c) {
+    if (!c) return A_Err_PARAMETER;
+    *c = AEGP_ColorVal{1, 0, 0, 0};
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpSetColor(const AEGP_ColorVal*) { return A_Err_NONE; }
+SPAPI A_Err aegpCharColor(A_Boolean* defined, AEGP_ColorVal* c) {
+    if (defined) *defined = FALSE;
+    if (c) *c = AEGP_ColorVal{1, 1, 1, 1};
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpFillFront(A_Boolean* fill) {
+    if (fill) *fill = TRUE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpToRatio(A_FpLong v, A_Ratio* r) {
+    if (!r) return A_Err_PARAMETER;
+    // The closest fraction with a denominator up to 1000, as After Effects' HSF ratios are written.
+    A_u_long bestDen = 1;
+    double bestErr = 1e300;
+    for (A_u_long d = 1; d <= 1000; ++d) {
+        const double e = std::fabs(std::round(v * d) / d - v);
+        if (e < bestErr - 1e-12) { bestErr = e; bestDen = d; }
+        if (e == 0) break;
+    }
+    r->num = A_long(std::lround(v * bestDen));
+    r->den = bestDen;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpFromRatio(A_Ratio r, A_FpLong* v) {
+    if (!v) return A_Err_PARAMETER;
+    *v = r.den ? double(r.num) / double(r.den) : 0.0;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpIdle() { return A_Err_NONE; }
+SPAPI A_Err aegpNoUi(A_Boolean* suppressed) {
+    if (!suppressed) return A_Err_PARAMETER;
+    *suppressed = TRUE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpConsole(const A_char* text) {
+    trace(std::string("plugin console: ") + (text ? text : ""));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpDebugLog(const A_char* sub, const A_char* type, const A_char* info) {
+    trace(std::string("plugin log: ") + (sub ? sub : "") + " / " + (type ? type : "") + ": " + (info ? info : ""));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpScripting(A_Boolean* available) {
+    if (available) *available = FALSE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpActivated(A_Boolean* activated) {
+    if (activated) *activated = TRUE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpPlatformRef(AEGP_PluginID, void** ref) {
+    if (ref) *ref = nullptr;
+    return A_Err_NONE;
+}
+
+template <class S> void fillUtilityCommon(S& u) {
+    u.AEGP_GetDriverPluginInitFuncVersion = &aegpVersions;
+    u.AEGP_GetDriverImplementationVersion = &aegpVersions;
+    u.AEGP_StartQuietErrors = &aegpStartQuiet;
+    u.AEGP_EndQuietErrors = &aegpEndQuiet;
+    u.AEGP_GetLastErrorMessage = &aegpLastError;
+    u.AEGP_StartUndoGroup = &aegpStartUndo;
+    u.AEGP_EndUndoGroup = &aegpEndUndo;
+    u.AEGP_RegisterWithAEGP = &aegpRegister;
+    u.AEGP_GetMainHWND = &aegpMainWindow;
+    u.AEGP_ShowHideAllFloaters = &aegpFloaters;
+    u.AEGP_PaintPalGetForeColor = &aegpForeColor;
+    u.AEGP_PaintPalGetBackColor = &aegpBackColor;
+    u.AEGP_PaintPalSetForeColor = &aegpSetColor;
+    u.AEGP_PaintPalSetBackColor = &aegpSetColor;
+    u.AEGP_CharPalGetFillColor = &aegpCharColor;
+    u.AEGP_CharPalGetStrokeColor = &aegpCharColor;
+    u.AEGP_CharPalSetFillColor = &aegpSetColor;
+    u.AEGP_CharPalSetStrokeColor = &aegpSetColor;
+    u.AEGP_CharPalIsFillColorUIFrontmost = &aegpFillFront;
+    u.AEGP_ConvertFpLongToHSFRatio = &aegpToRatio;
+    u.AEGP_ConvertHSFRatioToFpLong = &aegpFromRatio;
+    u.AEGP_CauseIdleRoutinesToBeCalled = &aegpIdle;
+    u.AEGP_GetSuppressInteractiveUI = &aegpNoUi;
+    u.AEGP_WriteToOSConsole = &aegpConsole;
+    u.AEGP_WriteToDebugLog = &aegpDebugLog;
+    u.AEGP_IsScriptingAvailable = &aegpScripting;
+    QD_STUB(u, AEGP_ExecuteScript);
+    u.AEGP_HostIsActivated = &aegpActivated;
+    u.AEGP_GetPluginPlatformRef = &aegpPlatformRef;
+}
+AEGP_UtilitySuite4 sUtil4{};
+AEGP_UtilitySuite6 sUtil6{};
+void setUpUtilitySuites() {
+    fillUtilityCommon(sUtil4);
+    sUtil4.AEGP_ReportInfo = &aegpReportInfo;
+    fillUtilityCommon(sUtil6);
+    sUtil6.AEGP_ReportInfoUnicode = &aegpReportInfoUnicode;
+    QD_STUB(sUtil6, AEGP_UpdateFontList); QD_STUB(sUtil6, AEGP_GetPluginPaths);
+}
+
+// ---------------------------------------------------------------- PF AE App Suite v6 (version 1)
+// What the application looks like and how it runs: colours and fonts for an effect's own drawing, the interface
+// language, and that the host is a render engine with no user interface (dialogs are cancelled, progress dialogs
+// are never shown). Personal information is left empty: nothing about the user or a licence is invented.
+SPAPI PF_Err appBgColor(PF_App_Color* c) {
+    if (!c) return PF_Err_BAD_CALLBACK_PARAM;
+    *c = PF_App_Color{0x2323, 0x2323, 0x2323};
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appColor(PF_App_ColorType, PF_App_Color* c) {
+    if (!c) return PF_Err_BAD_CALLBACK_PARAM;
+    *c = PF_App_Color{0x8080, 0x8080, 0x8080};
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appLanguage(A_char* tag) {
+    if (!tag) return PF_Err_BAD_CALLBACK_PARAM;
+    std::snprintf(tag, PF_APP_LANG_TAG_SIZE, "%s", "en_US");
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appPersonalInfo(PF_AppPersonalTextInfo* info) {
+    if (!info) return PF_Err_BAD_CALLBACK_PARAM;
+    std::memset(info, 0, sizeof(*info));
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appFontSheet(PF_FontStyleSheet, PF_FontName* name, A_short* num, A_short* size, A_short* style) {
+    if (name) std::snprintf(name->font_nameAC, sizeof(name->font_nameAC), "%s", "Segoe UI");
+    if (num) *num = 0;
+    if (size) *size = 12;
+    if (style) *style = 0;
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appSetCursor(PF_CursorType) { return PF_Err_NONE; }
+SPAPI PF_Err appRenderEngine(PF_Boolean* engine) {
+    if (!engine) return PF_Err_BAD_CALLBACK_PARAM;
+    *engine = TRUE;
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appColorPicker(const A_char*, const PF_PixelFloat*, PF_Boolean, PF_PixelFloat*) { return PF_Interrupt_CANCEL; }
+SPAPI PF_Err appMouse(PF_Point* p) {
+    if (p) *p = PF_Point{0, 0};
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appInvalidate(const PF_ContextH, const PF_Rect*) { return PF_Err_NONE; }
+SPAPI PF_Err appToGlobal(const PF_Point* local, PF_Point* global) {
+    if (!local || !global) return PF_Err_BAD_CALLBACK_PARAM;
+    *global = *local;
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appColorAt(const PF_Point*, A_short, PF_EyeDropperSampleMode, PF_PixelFloat* c) {
+    if (c) *c = PF_PixelFloat{1, 0, 0, 0};
+    return PF_Err_NONE;
+}
+struct ProgressDialog {};
+ProgressDialog gProgressDialog;
+SPAPI PF_Err appProgressNew(const A_UTF16Char*, const A_UTF16Char*, PF_Boolean, PF_AppProgressDialogP* dlg) {
+    if (!dlg) return PF_Err_BAD_CALLBACK_PARAM;
+    *dlg = reinterpret_cast<PF_AppProgressDialogP>(&gProgressDialog);
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appProgressUpdate(PF_AppProgressDialogP, A_long, A_long) { return PF_Err_NONE; }
+SPAPI PF_Err appProgressDispose(PF_AppProgressDialogP) { return PF_Err_NONE; }
+// Every version of the suite gets the functions its layout has (After Effects 10, 12 and 13.1 layouts).
+template <class S> void fillAppSuite(S& u) {
+    u.PF_AppGetBgColor = &appBgColor;
+    u.PF_AppGetColor = &appColor;
+    if constexpr (requires { u.PF_AppGetLanguage; }) u.PF_AppGetLanguage = &appLanguage;
+    u.PF_GetPersonalInfo = &appPersonalInfo;
+    u.PF_GetFontStyleSheet = &appFontSheet;
+    u.PF_SetCursor = &appSetCursor;
+    u.PF_IsRenderEngine = &appRenderEngine;
+    u.PF_AppColorPickerDialog = &appColorPicker;
+    u.PF_GetMouse = &appMouse;
+    u.PF_InvalidateRect = &appInvalidate;
+    u.PF_ConvertLocalToGlobal = &appToGlobal;
+    u.PF_GetColorAtGlobalPoint = &appColorAt;
+    if constexpr (requires { u.PF_CreateNewAppProgressDialog; }) {
+        u.PF_CreateNewAppProgressDialog = &appProgressNew;
+        u.PF_AppProgressDialogUpdate = &appProgressUpdate;
+        u.PF_DisposeAppProgressDialog = &appProgressDispose;
+    }
+}
+PFAppSuite4 sApp4{};
+PFAppSuite5 sApp5{};
+PFAppSuite6 sApp6{};
+void setUpAppSuite() {
+    fillAppSuite(sApp4);
+    fillAppSuite(sApp5);
+    fillAppSuite(sApp6);
+}
+
+// ---------------------------------------------------------------- the effect's layer and comp (AEGP)
+// After Effects runs every effect on a layer inside a composition. Here there is one of each: the comp is the
+// frame being rendered (its size, rate and shutter), the layer is the picture the effect receives, at the comp's
+// size and in its middle, 2D, with no camera or lights. Functions not written yet return an error and, through
+// the recorders, show up in the trace by name and number.
+struct VirtualScene {
+    char comp = 0, item = 0, layer = 0;  // addresses serve as the handles' targets
+    void* compPtr = &comp;
+    void* itemPtr = &item;
+    void* layerPtr = &layer;
+    AEGP_CompH compH() { return reinterpret_cast<AEGP_CompH>(&compPtr); }
+    AEGP_ItemH itemH() { return reinterpret_cast<AEGP_ItemH>(&itemPtr); }
+    AEGP_LayerH layerH() { return reinterpret_cast<AEGP_LayerH>(&layerPtr); }
+};
+VirtualScene gScene;
+A_Time sceneTime(A_long value) { return A_Time{value, A_u_long(std::max<A_u_long>(1, g.in.time_scale))}; }
+double sceneFps() {
+    return g.in.time_step > 0 ? double(g.in.time_scale) / double(g.in.time_step) : 25.0;
+}
+
+// Fills every function of a suite with a recorder (see probe mode), so the ones not written below are traced.
+template <class S> void fillWithRecorders(S& suite, const std::string& name);
+
+SPAPI A_Err pfiEffectLayer(PF_ProgPtr, AEGP_LayerH* layer) {
+    if (!layer) return A_Err_PARAMETER;
+    *layer = gScene.layerH();
+    return A_Err_NONE;
+}
+SPAPI A_Err pfiToCompTime(PF_ProgPtr, A_long t, A_u_long scale, A_Time* out) {
+    if (!out) return A_Err_PARAMETER;
+    *out = A_Time{t, scale ? scale : 1};
+    return A_Err_NONE;
+}
+SPAPI A_Err pfiCamera(PF_ProgPtr, const A_Time*, AEGP_LayerH* camera) {
+    if (camera) *camera = nullptr;  // no camera in the scene
+    return A_Err_NONE;
+}
+
+SPAPI A_Err layNum(AEGP_CompH, A_long* n) {
+    if (!n) return A_Err_PARAMETER;
+    *n = 1;
+    return A_Err_NONE;
+}
+SPAPI A_Err layByIndex(AEGP_CompH, A_long i, AEGP_LayerH* l) {
+    if (!l || i != 0) return A_Err_PARAMETER;
+    *l = gScene.layerH();
+    return A_Err_NONE;
+}
+SPAPI A_Err layActive(AEGP_LayerH* l) {
+    if (l) *l = nullptr;
+    return A_Err_NONE;
+}
+SPAPI A_Err layIndex(AEGP_LayerH, A_long* i) {
+    if (!i) return A_Err_PARAMETER;
+    *i = 0;
+    return A_Err_NONE;
+}
+SPAPI A_Err laySource(AEGP_LayerH, AEGP_ItemH* item) {
+    if (!item) return A_Err_PARAMETER;
+    *item = nullptr;  // the layer's footage is not an After Effects item
+    return A_Err_NONE;
+}
+SPAPI A_Err layParent(AEGP_LayerH, AEGP_CompH* comp) {
+    if (!comp) return A_Err_PARAMETER;
+    *comp = gScene.compH();
+    return A_Err_NONE;
+}
+SPAPI A_Err layName(AEGP_LayerH, A_char* name, A_char* source) {
+    if (name) std::snprintf(name, AEGP_MAX_LAYER_NAME_SIZE, "%s", "Layer 1");
+    if (source) std::snprintf(source, AEGP_MAX_LAYER_NAME_SIZE, "%s", "Layer 1");
+    return A_Err_NONE;
+}
+SPAPI A_Err layFlags(AEGP_LayerH, AEGP_LayerFlags* f) {
+    if (!f) return A_Err_PARAMETER;
+    *f = AEGP_LayerFlag_VIDEO_ACTIVE;
+    return A_Err_NONE;
+}
+SPAPI A_Err layTime(AEGP_LayerH, AEGP_LTimeMode, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(g.in.current_time);
+    return A_Err_NONE;
+}
+SPAPI A_Err layZero(AEGP_LayerH, AEGP_LTimeMode, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(0);
+    return A_Err_NONE;
+}
+SPAPI A_Err layDuration(AEGP_LayerH, AEGP_LTimeMode, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(std::max<A_long>(g.in.total_time, g.in.current_time + g.in.time_step));
+    return A_Err_NONE;
+}
+SPAPI A_Err layObjectType(AEGP_LayerH, AEGP_ObjectType* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = AEGP_ObjectType_AV;
+    return A_Err_NONE;
+}
+SPAPI A_Err layIs3D(AEGP_LayerH, A_Boolean* b) {
+    if (!b) return A_Err_PARAMETER;
+    *b = FALSE;
+    return A_Err_NONE;
+}
+SPAPI A_Err layIs2D(AEGP_LayerH, A_Boolean* b) {
+    if (!b) return A_Err_PARAMETER;
+    *b = TRUE;
+    return A_Err_NONE;
+}
+SPAPI A_Err layId(AEGP_LayerH, AEGP_LayerIDVal* id) {
+    if (!id) return A_Err_PARAMETER;
+    *id = 1;
+    return A_Err_NONE;
+}
+SPAPI A_Err layToWorld(AEGP_LayerH, const A_Time*, A_Matrix4* m) {
+    if (!m) return A_Err_PARAMETER;
+    std::memset(m, 0, sizeof(*m));
+    for (int i = 0; i < 4; ++i) m->mat[i][i] = 1.0;
+    return A_Err_NONE;
+}
+
+SPAPI A_Err compFromItem(AEGP_ItemH, AEGP_CompH* c) {
+    if (!c) return A_Err_PARAMETER;
+    *c = gScene.compH();
+    return A_Err_NONE;
+}
+SPAPI A_Err compItem(AEGP_CompH, AEGP_ItemH* i) {
+    if (!i) return A_Err_PARAMETER;
+    *i = gScene.itemH();
+    return A_Err_NONE;
+}
+SPAPI A_Err compDownsample(AEGP_CompH, AEGP_DownsampleFactor* d) {
+    if (!d) return A_Err_PARAMETER;
+    d->xS = d->yS = 1;
+    return A_Err_NONE;
+}
+SPAPI A_Err compBg(AEGP_CompH, AEGP_ColorVal* c) {
+    if (!c) return A_Err_PARAMETER;
+    *c = AEGP_ColorVal{1, 0, 0, 0};
+    return A_Err_NONE;
+}
+SPAPI A_Err compFlags(AEGP_CompH, AEGP_CompFlags* f) {
+    if (!f) return A_Err_PARAMETER;
+    *f = 0;
+    return A_Err_NONE;
+}
+SPAPI A_Err compFps(AEGP_CompH, A_FpLong* fps) {
+    if (!fps) return A_Err_PARAMETER;
+    *fps = sceneFps();
+    return A_Err_NONE;
+}
+SPAPI A_Err compShutter(AEGP_CompH, A_Ratio* angle, A_Ratio* phase) {
+    // After Effects' defaults: a 180 degree shutter opening at -90 degrees.
+    if (angle) *angle = A_Ratio{180, 1};
+    if (phase) *phase = A_Ratio{-90, 1};
+    return A_Err_NONE;
+}
+SPAPI A_Err compShutterRange(AEGP_CompH, const A_Time* t, A_Time* start, A_Time* duration) {
+    // Open for half a frame, starting a quarter frame before the frame's time.
+    const A_long step = std::max<A_long>(1, g.in.time_step);
+    const A_Time at = t ? *t : sceneTime(g.in.current_time);
+    if (start) *start = A_Time{at.value - A_long(step * at.scale / std::max<A_u_long>(1, g.in.time_scale)) / 4, at.scale};
+    if (duration) *duration = A_Time{A_long(step * at.scale / std::max<A_u_long>(1, g.in.time_scale)) / 2, at.scale};
+    return A_Err_NONE;
+}
+SPAPI A_Err compWorkStart(AEGP_CompH, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(0);
+    return A_Err_NONE;
+}
+SPAPI A_Err compWorkDuration(AEGP_CompH, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(std::max<A_long>(g.in.total_time, g.in.current_time + g.in.time_step));
+    return A_Err_NONE;
+}
+
+template <class S> void fillLayerSuite(S& u) {
+    u.AEGP_GetCompNumLayers = &layNum;
+    u.AEGP_GetCompLayerByIndex = &layByIndex;
+    u.AEGP_GetActiveLayer = &layActive;
+    u.AEGP_GetLayerIndex = &layIndex;
+    u.AEGP_GetLayerSourceItem = &laySource;
+    u.AEGP_GetLayerParentComp = &layParent;
+    u.AEGP_GetLayerName = &layName;
+    u.AEGP_GetLayerFlags = &layFlags;
+    u.AEGP_GetLayerCurrentTime = &layTime;
+    u.AEGP_GetLayerInPoint = &layZero;
+    u.AEGP_GetLayerDuration = &layDuration;
+    u.AEGP_GetLayerObjectType = &layObjectType;
+    u.AEGP_IsLayer3D = &layIs3D;
+    u.AEGP_IsLayer2D = &layIs2D;
+    u.AEGP_GetLayerID = &layId;
+    u.AEGP_GetLayerToWorldXform = &layToWorld;
+}
+template <class S> void fillCompSuite(S& u) {
+    u.AEGP_GetCompFromItem = &compFromItem;
+    u.AEGP_GetItemFromComp = &compItem;
+    u.AEGP_GetCompDownsampleFactor = &compDownsample;
+    u.AEGP_GetCompBGColor = &compBg;
+    u.AEGP_GetCompFlags = &compFlags;
+    u.AEGP_GetCompFramerate = &compFps;
+    u.AEGP_GetCompShutterAnglePhase = &compShutter;
+    u.AEGP_GetCompShutterFrameRange = &compShutterRange;
+    u.AEGP_GetCompWorkAreaStart = &compWorkStart;
+    u.AEGP_GetCompWorkAreaDuration = &compWorkDuration;
+}
+AEGP_PFInterfaceSuite1 sPfi{};
+AEGP_LayerSuite5 sLayer5{};
+AEGP_CompSuite5 sComp5{};
+void setUpSceneSuites() {
+    fillWithRecorders(sPfi, "AEGP PF Interface Suite v1");
+    sPfi.AEGP_GetEffectLayer = &pfiEffectLayer;
+    sPfi.AEGP_ConvertEffectToCompTime = &pfiToCompTime;
+    sPfi.AEGP_GetEffectCamera = &pfiCamera;
+    fillWithRecorders(sLayer5, "AEGP Layer Suite v11");
+    fillLayerSuite(sLayer5);
+    fillWithRecorders(sComp5, "AEGP Comp Suite v11");
+    fillCompSuite(sComp5);
+}
 
 void setUpServices() {
     PF_UtilCallbacks& u = g.utils;
@@ -631,7 +1194,18 @@ void setUpServices() {
         {kPFSampling16Suite, kPFSampling16SuiteVersion1, &sSamp16},
         {kPFSamplingFloatSuite, kPFSamplingFloatSuiteVersion1, &sSampF},
         {kPFPixelFormatSuite, kPFPixelFormatSuiteVersion1, &sPrFormat},
+        {kAEGPUtilitySuite, kAEGPUtilitySuiteVersion4, &sUtil4},
+        {kAEGPUtilitySuite, kAEGPUtilitySuiteVersion6, &sUtil6},
+        {kPFAppSuite, kPFAppSuiteVersion4, &sApp4},
+        {kPFAppSuite, kPFAppSuiteVersion5, &sApp5},
+        {kPFAppSuite, kPFAppSuiteVersion6, &sApp6},
+        {kAEGPPFInterfaceSuite, kAEGPPFInterfaceSuiteVersion1, &sPfi},
+        {kAEGPLayerSuite, kAEGPLayerSuiteVersion5, &sLayer5},
+        {kAEGPCompSuite, kAEGPCompSuiteVersion5, &sComp5},
     };
+    setUpSceneSuites();
+    setUpUtilitySuites();
+    setUpAppSuite();
     g.basic.AcquireSuite = &acquireSuite;
     g.basic.ReleaseSuite = &releaseSuite;
     g.basic.IsEqual = &isEqual;
@@ -673,6 +1247,7 @@ PF_Err callRaw(PF_Cmd cmd, PF_ParamDef** params, PF_LayerDef* output, void* extr
 bool gCrashed = false;
 
 PF_Err call(PF_Cmd cmd, const char* what, PF_ParamDef** params = nullptr, PF_LayerDef* output = nullptr) {
+    trace(std::string("command ") + what);
     unsigned long crash = 0;
     PF_Err err = PF_Err_NONE;
     try {
@@ -793,6 +1368,9 @@ std::string describe() {
             j += "]";
             break;
         }
+        case PF_Param_POINT:  // defaults are percentages of the layer's size
+            j += "\"point\",\"default\":[" + num(d.u.td.x_dephault / 65536.0) + "," + num(d.u.td.y_dephault / 65536.0) + "]";
+            break;
         case PF_Param_GROUP_START: j += "\"groupStart\""; break;
         case PF_Param_GROUP_END: j += "\"groupEnd\""; break;
         default: j += "\"other\",\"paramType\":" + std::to_string(int(d.param_type)); break;
@@ -816,6 +1394,10 @@ void applyValue(PF_ParamDef& d, const double* v) {
     case PF_Param_ANGLE: d.u.ad.value = PF_Fixed(std::lround(v[0] * 65536.0)); break;
     case PF_Param_CHECKBOX: d.u.bd.value = v[0] != 0.0; break;
     case PF_Param_POPUP: d.u.pd.value = PF_ParamValue(std::lround(v[0])); break;
+    case PF_Param_POINT:  // in the frame's pixels
+        d.u.td.x_value = PF_Fixed(std::lround(v[0] * 65536.0));
+        d.u.td.y_value = PF_Fixed(std::lround(v[1] * 65536.0));
+        break;
     case PF_Param_COLOR:
         d.u.cd.value.red = A_u_char(std::lround(std::clamp(v[0], 0.0, 1.0) * 255));
         d.u.cd.value.green = A_u_char(std::lround(std::clamp(v[1], 0.0, 1.0) * 255));
@@ -1104,6 +1686,39 @@ void note(const std::string& s) { std::fprintf(stderr, "qd-aex-host: %s\n", s.c_
 
 } // namespace
 
+// The host has no user interface: a dialog a plugin opens anyway (an error box, its own crash report) would wait
+// forever for a click nobody can give. A watcher closes any dialog window of this process and traces its text.
+BOOL CALLBACK closeDialog(HWND w, LPARAM) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    wchar_t cls[64]{};
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(w) || !GetClassNameW(w, cls, 64) || std::wcscmp(cls, L"#32770") != 0)
+        return TRUE;
+    std::string text;
+    EnumChildWindows(
+        w,
+        [](HWND c, LPARAM out) -> BOOL {
+            wchar_t buf[512]{};
+            if (GetWindowTextW(c, buf, 512) > 0) {
+                char u8[1536]{};
+                WideCharToMultiByte(CP_UTF8, 0, buf, -1, u8, sizeof u8, nullptr, nullptr);
+                *reinterpret_cast<std::string*>(out) += std::string(u8) + " | ";
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&text));
+    note("closed a dialog the plugin opened: " + text);
+    PostMessageW(w, WM_COMMAND, IDOK, 0);
+    PostMessageW(w, WM_CLOSE, 0, 0);
+    return TRUE;
+}
+DWORD WINAPI dialogWatcher(LPVOID) {
+    for (;;) {
+        EnumWindows(&closeDialog, 0);
+        Sleep(250);
+    }
+}
+
 int wmain(int argc, wchar_t** argv) {
     // Our replies go to the real stdout; anything the plugin prints goes nowhere.
     // A private duplicate of the reply pipe: redirecting the C runtime's stdout below closes the original handle.
@@ -1122,6 +1737,7 @@ int wmain(int argc, wchar_t** argv) {
     std::string path(size_t(n > 0 ? n - 1 : 0), '\0');
     WideCharToMultiByte(CP_UTF8, 0, argv[1], -1, path.data(), n, nullptr, nullptr);
 
+    if (HANDLE t = CreateThread(nullptr, 0, &dialogWatcher, nullptr, 0, nullptr)) CloseHandle(t);
     setUpServices();
     const bool loaded = loadPlugin(path);
     if (!loaded) note(path + ": " + g.lastError);
@@ -1131,7 +1747,16 @@ int wmain(int argc, wchar_t** argv) {
         std::vector<char> payload(size_t(h.size));
         if (h.size && !readExact(payload.data(), h.size)) return 3;
         if (h.op == std::uint32_t(proto::Op::Quit)) break;
-        if (!loaded) { replyText(1, g.lastError); continue; }
+        if (!loaded) {
+            std::string why = g.lastError;
+            if (!gMissingSuites.empty()) {
+                why += "; asked for and not provided:";
+                for (const auto& m : gMissingSuites) why += " " + m + ",";
+                why.pop_back();
+            }
+            replyText(1, why);
+            continue;
+        }
         if (h.op == std::uint32_t(proto::Op::Describe)) {
             replyText(0, describe());
         } else if (h.op == std::uint32_t(proto::Op::Render)) {
