@@ -42,14 +42,15 @@ EXTEST(export_gpl_encoders_are_off_unless_the_build_says_otherwise) {
 EXTEST(export_refuses_a_codec_it_cannot_encode_instead_of_substituting) {
     // No GPL and no hardware: no HEVC encoder is left on Linux (libx265 only) or Windows (hardware only).
     const std::string path = (fs::temp_directory_path() / "qd_export_hevc.mp4").string();
-    fs::remove(path);
+    std::error_code ec;  // a test never throws over a temporary file
+    fs::remove(path, ec);
     auto w = createMediaWriter(path, small("hevc"));
     EXCHECK(!w.ok());
     if (!w) EXCHECK(w.error().message.find("no video encoder") != std::string::npos);
     // Asking for libx264 by name without allowing GPL is refused the same way.
     auto x = createMediaWriter(path, small("libx264"));
     EXCHECK(!x.ok());
-    fs::remove(path);
+    fs::remove(path, ec);
 }
 
 EXTEST(export_uses_mpeg4_only_when_asked_by_name) {
@@ -60,8 +61,12 @@ EXTEST(export_uses_mpeg4_only_when_asked_by_name) {
     Image frame(64, 36, Color(0.2f, 0.4f, 0.6f, 1.0f));
     EXCHECK(w.value()->writeVideo(frame).ok());
     EXCHECK(w.value()->finish().ok());
-    auto r = openMediaReader(path);
-    EXCHECK(r.ok() && r.value()->info().videoCodec == "mpeg4");
-    fs::remove(path);
+    w = makeError("closed");  // releases the writer before the file is read back and removed
+    {
+        auto r = openMediaReader(path);
+        EXCHECK(r.ok() && r.value()->info().videoCodec == "mpeg4");
+    }  // the reader closes here: Windows cannot remove a file that is still open
+    std::error_code ec;
+    fs::remove(path, ec);
 }
 #endif
