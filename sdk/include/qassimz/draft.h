@@ -131,6 +131,10 @@ QD_API void qd_sandbox_stop(void);
 QD_API int qd_plugins_scan(const char* directory);           /* 1 = scanned (refused files are listed, not errors) */
 QD_API const char* qd_plugins_status_json(void);             /* {"plugins":[...],"refused":[{"path","reason"}]} */
 QD_API const char* qd_adobe_effect_json(const char* path);   /* static description, or NULL (see qd_last_error) */
+/* Adobe After Effects effects (.aex), Windows, personal-use build with the After Effects SDK: each runs in
+   qd-aex-host.exe beside the program and becomes an effect node "aex.<name>". */
+QD_API int qd_adobe_effects_scan(const char* directory);     /* 1 = scanned; per-plugin problems are in the status */
+QD_API const char* qd_adobe_effects_status_json(void);       /* {"effects":[{path,name,nodeType,error,missingSuites...}]} */
 
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);

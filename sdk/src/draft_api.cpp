@@ -26,6 +26,7 @@
 #include "qd/project/Package.h"
 #include "qd/project/Recovery.h"
 #include "qd/media/MediaSandbox.h"
+#include "qd/plugins/Aex.h"
 #include "qd/plugins/Plugins.h"
 #include "qd/core/SafeFile.h"
 #include "qcore/diagnostics.hpp"
@@ -320,6 +321,18 @@ const char* qd_adobe_effect_json(const char* path) {
     auto r = qd::plugins::describeAdobeEffect(path);
     if (!r) { fail(r.error().message); return nullptr; }
     out = r.value();
+    return out.c_str();
+}
+
+int qd_adobe_effects_scan(const char* directory) {
+    if (!directory || !*directory) return fail("adobe effects: no folder");
+    auto r = qd::plugins::scanAdobe(directory);
+    return r ? 1 : fail(r.error().message);
+}
+
+const char* qd_adobe_effects_status_json(void) {
+    static thread_local std::string out;
+    out = qd::plugins::adobeStatusJson();
     return out.c_str();
 }
 
