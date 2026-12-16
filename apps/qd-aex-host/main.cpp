@@ -725,6 +725,86 @@ void setUpUtilitySuites() {
     QD_STUB(sUtil6, AEGP_UpdateFontList); QD_STUB(sUtil6, AEGP_GetPluginPaths);
 }
 
+// ---------------------------------------------------------------- PF AE App Suite v6 (version 1)
+// What the application looks like and how it runs: colours and fonts for an effect's own drawing, the interface
+// language, and that the host is a render engine with no user interface (dialogs are cancelled, progress dialogs
+// are never shown). Personal information is left empty: nothing about the user or a licence is invented.
+SPAPI PF_Err appBgColor(PF_App_Color* c) {
+    if (!c) return PF_Err_BAD_CALLBACK_PARAM;
+    *c = PF_App_Color{0x2323, 0x2323, 0x2323};
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appColor(PF_App_ColorType, PF_App_Color* c) {
+    if (!c) return PF_Err_BAD_CALLBACK_PARAM;
+    *c = PF_App_Color{0x8080, 0x8080, 0x8080};
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appLanguage(A_char* tag) {
+    if (!tag) return PF_Err_BAD_CALLBACK_PARAM;
+    std::snprintf(tag, PF_APP_LANG_TAG_SIZE, "%s", "en_US");
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appPersonalInfo(PF_AppPersonalTextInfo* info) {
+    if (!info) return PF_Err_BAD_CALLBACK_PARAM;
+    std::memset(info, 0, sizeof(*info));
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appFontSheet(PF_FontStyleSheet, PF_FontName* name, A_short* num, A_short* size, A_short* style) {
+    if (name) std::snprintf(name->font_nameAC, sizeof(name->font_nameAC), "%s", "Segoe UI");
+    if (num) *num = 0;
+    if (size) *size = 12;
+    if (style) *style = 0;
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appSetCursor(PF_CursorType) { return PF_Err_NONE; }
+SPAPI PF_Err appRenderEngine(PF_Boolean* engine) {
+    if (!engine) return PF_Err_BAD_CALLBACK_PARAM;
+    *engine = TRUE;
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appColorPicker(const A_char*, const PF_PixelFloat*, PF_Boolean, PF_PixelFloat*) { return PF_Interrupt_CANCEL; }
+SPAPI PF_Err appMouse(PF_Point* p) {
+    if (p) *p = PF_Point{0, 0};
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appInvalidate(const PF_ContextH, const PF_Rect*) { return PF_Err_NONE; }
+SPAPI PF_Err appToGlobal(const PF_Point* local, PF_Point* global) {
+    if (!local || !global) return PF_Err_BAD_CALLBACK_PARAM;
+    *global = *local;
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appColorAt(const PF_Point*, A_short, PF_EyeDropperSampleMode, PF_PixelFloat* c) {
+    if (c) *c = PF_PixelFloat{1, 0, 0, 0};
+    return PF_Err_NONE;
+}
+struct ProgressDialog {};
+ProgressDialog gProgressDialog;
+SPAPI PF_Err appProgressNew(const A_UTF16Char*, const A_UTF16Char*, PF_Boolean, PF_AppProgressDialogP* dlg) {
+    if (!dlg) return PF_Err_BAD_CALLBACK_PARAM;
+    *dlg = reinterpret_cast<PF_AppProgressDialogP>(&gProgressDialog);
+    return PF_Err_NONE;
+}
+SPAPI PF_Err appProgressUpdate(PF_AppProgressDialogP, A_long, A_long) { return PF_Err_NONE; }
+SPAPI PF_Err appProgressDispose(PF_AppProgressDialogP) { return PF_Err_NONE; }
+PFAppSuite6 sApp6{};
+void setUpAppSuite() {
+    sApp6.PF_AppGetBgColor = &appBgColor;
+    sApp6.PF_AppGetColor = &appColor;
+    sApp6.PF_AppGetLanguage = &appLanguage;
+    sApp6.PF_GetPersonalInfo = &appPersonalInfo;
+    sApp6.PF_GetFontStyleSheet = &appFontSheet;
+    sApp6.PF_SetCursor = &appSetCursor;
+    sApp6.PF_IsRenderEngine = &appRenderEngine;
+    sApp6.PF_AppColorPickerDialog = &appColorPicker;
+    sApp6.PF_GetMouse = &appMouse;
+    sApp6.PF_InvalidateRect = &appInvalidate;
+    sApp6.PF_ConvertLocalToGlobal = &appToGlobal;
+    sApp6.PF_GetColorAtGlobalPoint = &appColorAt;
+    sApp6.PF_CreateNewAppProgressDialog = &appProgressNew;
+    sApp6.PF_AppProgressDialogUpdate = &appProgressUpdate;
+    sApp6.PF_DisposeAppProgressDialog = &appProgressDispose;
+}
+
 void setUpServices() {
     PF_UtilCallbacks& u = g.utils;
     QD_STUB(u, begin_sampling); QD_STUB(u, end_sampling);
@@ -834,8 +914,10 @@ void setUpServices() {
         {kPFPixelFormatSuite, kPFPixelFormatSuiteVersion1, &sPrFormat},
         {kAEGPUtilitySuite, kAEGPUtilitySuiteVersion4, &sUtil4},
         {kAEGPUtilitySuite, kAEGPUtilitySuiteVersion6, &sUtil6},
+        {kPFAppSuite, kPFAppSuiteVersion6, &sApp6},
     };
     setUpUtilitySuites();
+    setUpAppSuite();
     g.basic.AcquireSuite = &acquireSuite;
     g.basic.ReleaseSuite = &releaseSuite;
     g.basic.IsEqual = &isEqual;
