@@ -232,7 +232,7 @@ if(WIN32 AND QD_AE_SDK_DIR AND EXISTS "${QD_AE_SDK_DIR}/Headers/AE_Effect.h")
                      ${QD_AE_SDK_DIR}/Headers/adobesdk ${QD_AE_SDK_DIR}/Util ${QD_AE_SDK_DIR}/Resources)
   add_executable(qd-aex-host apps/qd-aex-host/main.cpp)
   target_include_directories(qd-aex-host PRIVATE ${QD_AE_INCLUDES})
-  target_compile_definitions(qd-aex-host PRIVATE _WINDOWS MSWindows WIN32 UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+  target_compile_definitions(qd-aex-host PRIVATE _WINDOWS MSWindows WIN32 UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS NOMINMAX)
   set_target_properties(qd-aex-host PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
   add_library(qd-aex-test-skeleton MODULE
     ${QD_AE_SDK_DIR}/Template/Skeleton/Skeleton.cpp ${QD_AE_SDK_DIR}/Template/Skeleton/Skeleton_Strings.cpp

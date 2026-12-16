@@ -13,6 +13,9 @@
 // suites built on them (ANSI, Handle, Iterate8/16, World 1/2, Pixel Data, Fill Matte, World Transform, Param
 // Utils). Everything else answers "not available" rather than crashing: an effect that needs SmartFX, 32-bit float
 // or AEGP services reports it.
+#ifndef NOMINMAX
+#define NOMINMAX  // windows.h must not turn std::min / std::max into macros
+#endif
 #include <windows.h>
 
 #include <algorithm>
