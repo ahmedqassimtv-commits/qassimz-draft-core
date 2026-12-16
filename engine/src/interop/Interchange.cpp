@@ -19,6 +19,7 @@
 #include "qd/graph/Node.h"
 #include "qd/graph/NodeGraph.h"
 #include "qd/interop/Xml.h"
+#include "qcore/interchange/formats.hpp"
 
 namespace qd::interchange {
 
@@ -1520,6 +1521,14 @@ Result<ProjectPtr> importOtio(const std::string& text, ImportReport& rep) {
 namespace {
 
 constexpr double kTicks = 254016000000.0;
+// Premiere times are integer ticks: kept exact (254016000000 ticks per second divides evenly by every
+// broadcast frame duration), never through floating-point seconds.
+Time prTime(const std::string& text) {
+    if (text.empty()) return Time{};
+    char* end = nullptr;
+    const long long ticks = std::strtoll(text.c_str(), &end, 10);
+    return Rational(static_cast<int64_t>(ticks), 254016000000LL);
+}
 
 struct PrIndex {
     std::map<std::string, const Element*> byId, byUid;
@@ -1617,12 +1626,10 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
                 for (const Element* ti : ix.list(items, "TrackItem")) {
                     const Element* cti = ix.step(ti, "ClipTrackItem");
                     const Element* base = ix.step(cti, "TrackItem");
-                    const double startT = num(firstText(ix, base, {"Start"})), endT = num(firstText(ix, base, {"End"}));
-                    if (endT <= startT) continue;
+                    if (prTime(firstText(ix, base, {"End"})) <= prTime(firstText(ix, base, {"Start"}))) continue;
                     const Element* sub = ix.step(cti, "SubClip");
                     const Element* clipObj = ix.step(sub, "Clip");
                     const Element* clipCore = ix.step(clipObj, "Clip");
-                    const double inT = num(firstText(ix, clipCore ? clipCore : clipObj, {"InPoint"}));
                     const Element* media = ix.dig(clipCore ? clipCore : clipObj, {"Source", "MediaSource", "Media"});
                     std::string path = media ? media->childText("ActualMediaFilePath", media->childText("FilePath")) : "";
                     const std::string clipName = sub ? sub->childText("Name") : "";
@@ -1631,8 +1638,10 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
                         continue;
                     }
                     noteMedia(rep, path);
-                    auto c = mediaClip(path, clipName, fromSeconds(startT / kTicks, fps), fromSeconds((endT - startT) / kTicks, fps),
-                                       fromSeconds(inT / kTicks, fps));
+                    const Time startTime = prTime(firstText(ix, base, {"Start"}));
+                    const Time endTime = prTime(firstText(ix, base, {"End"}));
+                    auto c = mediaClip(path, clipName, startTime, endTime - startTime,
+                                       prTime(firstText(ix, clipCore ? clipCore : clipObj, {"InPoint"})));
                     c->useVideo = video;
                     c->useAudio = !video;
                     // Effects: ComponentOwner/Components -> component chain.
@@ -1666,10 +1675,125 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
         if (seq) ++rep.sequences;
     }
     if (project->sequences.empty()) return makeError("no sequences found in the Premiere project");
-    rep.warnings.push_back("Premiere .prproj import is best-effort (undocumented format): check the result");
+    rep.warnings.push_back("Premiere .prproj: sequences, tracks, clips and effects are read; check titles, nests and keyframes");
     return project;
 }
 } // namespace
+
+// ============================================================================================
+// .prproj through qcore-interchange (stage 5 of the qassimz-core merge)
+// ============================================================================================
+// Reading: qcore's reader checks the gzip container (CRC-32 and ISIZE) and the 64 MiB limit before any XML is
+// parsed, and refuses a damaged or oversized file; our importer then maps the verified XML (effects by Adobe
+// name), and qcore's model adds what ours does not read (sequence markers) and its list of what was not carried.
+// Writing: a fresh .prproj from qcore's writer, from the sequence converted to qcore's exact integer ticks.
+namespace {
+constexpr int64_t kPrTicks = qcore::interchange::kTicksPerSecond;
+
+int64_t toPrTicks(Time t) {
+    const int64_t q = kPrTicks / t.den, r = kPrTicks % t.den;
+    return t.num * q + (t.num * r) / t.den;
+}
+Time fromPrTicks(int64_t ticks) { return Rational(ticks, kPrTicks); }
+
+Result<ProjectPtr> importPrprojFile(const std::string& path, ImportReport& rep) {
+    std::error_code ec;
+    const auto size = fs::file_size(utf8Path(path), ec);
+    if (ec) return makeError("file not found: " + path);
+    if (size > qcore::interchange::kMaxPrprojUncompressedBytes) return makeError("Premiere project larger than 64 MiB: " + path);
+    std::ifstream in(utf8Path(path), std::ios::binary);
+    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(in), {}};
+    auto model = qcore::interchange::read_prproj(bytes);
+    if (!model.has_value()) return makeError("Premiere project refused: " + model.error().message);
+    const auto& m = model.value();
+    auto doc = xml::parse(m.preserved_prproj_xml);
+    if (!doc) return doc.error();
+    auto project = importPremiereDoc(doc.value().root.get(), rep);
+    if (!project) return project;
+    for (const auto& qs : m.sequences)
+        for (const auto& seq : project.value()->sequences) {
+            if (seq->name != qs.name || !seq->markers.empty()) continue;
+            for (const auto& qm : qs.markers) {
+                Marker mk;
+                mk.time = fromPrTicks(qm.position_ticks);
+                mk.duration = fromPrTicks(qm.duration_ticks);
+                mk.name = qm.name;
+                mk.comment = qm.comment;
+                seq->markers.push_back(std::move(mk));
+            }
+            std::ranges::sort(seq->markers, [](const Marker& a, const Marker& b) { return a.time < b.time; });
+            break;
+        }
+    for (const auto& d : m.report.dropped)
+        rep.warnings.push_back("not carried over: " + d.kind + (d.location.empty() ? "" : " at " + d.location) +
+                               (d.detail.empty() ? "" : " (" + d.detail + ")"));
+    return project;
+}
+
+} // namespace
+
+Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
+    namespace qi = qcore::interchange;
+    qi::timeline_project out;
+    out.name = seq.name;
+    out.source_format = "prproj";
+    std::map<std::string, std::string> mediaIds;  // path -> id
+    auto mediaFor = [&](const Clip& c) -> std::string {
+        auto [it, added] = mediaIds.try_emplace(c.mediaPath, "media-" + std::to_string(mediaIds.size() + 1));
+        if (added) {
+            qi::media_ref mr;
+            mr.id = it->second;
+            mr.name = utf8String(utf8Path(c.mediaPath).filename());
+            mr.path = c.mediaPath;
+            out.media.push_back(std::move(mr));
+        }
+        auto& mr = *std::ranges::find(out.media, it->second, &qi::media_ref::id);
+        mr.duration_ticks = std::max(mr.duration_ticks, toPrTicks(c.sourceIn + c.duration * c.speed));
+        return it->second;
+    };
+    qi::sequence qs;
+    qs.id = "sequence-1";
+    qs.name = seq.name;
+    qs.fps = {seq.frameRate.fps.num, seq.frameRate.fps.den};
+    int skipped = 0, clipNo = 0;
+    auto addTracks = [&](const std::vector<TrackPtr>& tracks, qi::track_kind kind) {
+        for (size_t i = 0; i < tracks.size(); ++i) {
+            qi::track qt;
+            qt.kind = kind;
+            qt.index = static_cast<std::uint32_t>(i);
+            qt.name = tracks[i]->name;
+            qt.id = (kind == qi::track_kind::video ? "V" : "A") + std::to_string(i + 1);
+            for (const ClipPtr& c : tracks[i]->clips) {
+                if (c->kind != Clip::Kind::Media || c->mediaPath.empty()) { ++skipped; continue; }
+                qi::clip_item ci;
+                ci.id = "clip-" + std::to_string(++clipNo);
+                ci.name = c->name;
+                ci.media_id = mediaFor(*c);
+                ci.start_ticks = toPrTicks(c->start);
+                ci.end_ticks = toPrTicks(c->end());
+                ci.in_ticks = toPrTicks(c->sourceIn);
+                ci.out_ticks = toPrTicks(c->sourceIn + c->duration * c->speed);
+                qt.clips.push_back(std::move(ci));
+            }
+            qs.tracks.push_back(std::move(qt));
+        }
+    };
+    addTracks(seq.videoTracks, qi::track_kind::video);
+    addTracks(seq.audioTracks, qi::track_kind::audio);
+    for (const Marker& mk : seq.markers)
+        qs.markers.push_back({mk.name, toPrTicks(mk.time), toPrTicks(mk.duration), mk.comment});
+    qs.duration_ticks = toPrTicks(seq.duration());
+    out.sequences.push_back(std::move(qs));
+    qi::bin all;
+    all.id = "bin-1";
+    all.name = seq.name;
+    for (const auto& mr : out.media) all.item_ids.push_back(mr.id);
+    out.bins.push_back(std::move(all));
+    if (skipped) QD_INFO("prproj export: {} generator/title/nested clips have no Premiere equivalent here and were left out", skipped);
+    auto bytes = qi::write_prproj(out);
+    if (!bytes.has_value()) return makeError("Premiere project export failed: " + bytes.error().message);
+    return std::move(bytes).take_value();
+}
 
 // ============================================================================================
 // File entry points
@@ -1701,11 +1825,7 @@ Result<ProjectPtr> importFile(const std::string& path, ImportReport* report, For
     ImportReport& rep = report ? *report : local;
     if (format == Format::Auto) format = formatFromPath(path);
     const std::string base = fs::path(path).parent_path().string();
-    if (format == Format::PremiereProject) {
-        auto doc = xml::parseFile(path);  // gunzips
-        if (!doc) return doc.error();
-        return importPremiereDoc(doc.value().root.get(), rep);
-    }
+    if (format == Format::PremiereProject) return importPrprojFile(path, rep);
     if (!fs::exists(path)) return makeError("file not found: " + path);
     const std::string text = readText(path);
     if (format == Format::FCP7Xml) {
@@ -1721,7 +1841,11 @@ Result<ProjectPtr> importFile(const std::string& path, ImportReport* report, For
 Result<void> exportSequence(const Project&, const Sequence& seq, const std::string& path, Format format) {
     if (format == Format::Auto) format = formatFromPath(path);
     std::string out;
-    switch (format) {
+    if (format == Format::PremiereProject) {
+        auto bytes = exportPrproj(seq);
+        if (!bytes) return bytes.error();
+        out.assign(bytes.value().begin(), bytes.value().end());
+    } else switch (format) {
     case Format::FCP7Xml: out = exportFcp7Xml(seq); break;
     case Format::FCPXML: out = exportFcpxml(seq); break;
     case Format::EDL: out = exportEdl(seq); break;

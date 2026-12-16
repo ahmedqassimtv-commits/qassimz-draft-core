@@ -211,6 +211,8 @@ add_subdirectory(qcore)
 target_link_libraries(qd_core PUBLIC qcore-storage)
 # Still images (qd/media/StillImage.h): qcore's hardened image readers and its XMP metadata packet.
 target_link_libraries(qd_core PRIVATE qcore-image qcore-metadata)
+# Premiere projects (.prproj) are read and written through qcore-interchange.
+target_link_libraries(qd_core PRIVATE qcore-interchange)
 if(WIN32)
   # Isolated media decoding (qd::MediaSandbox): qcore's worker supervisor, IPC and security, Windows only.
   target_link_libraries(qd_core PRIVATE qcore-host qcore-ipc qcore-security)
