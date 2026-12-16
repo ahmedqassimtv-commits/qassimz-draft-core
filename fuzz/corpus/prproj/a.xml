@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE xmeml><xmeml version="4"><sequence id="s1"><name>Seed</name><duration>100</duration>
+<rate><timebase>25</timebase><ntsc>FALSE</ntsc></rate><media><video><format><samplecharacteristics><width>1920</width><height>1080</height></samplecharacteristics></format>
+<track><clipitem id="c1"><name>a</name><start>0</start><end>50</end><in>10</in><out>60</out><file id="f1"><name>a.mov</name><pathurl>file://localhost/a.mov</pathurl><duration>200</duration></file>
+<filter><effect><name>Opacity</name><effectid>opacity</effectid><parameter><parameterid>opacity</parameterid><value>50</value></parameter></effect></filter></clipitem>
+<transitionitem><start>45</start><end>55</end><effect><name>Cross Dissolve</name></effect></transitionitem>
+<clipitem id="c2"><name>b</name><start>50</start><end>100</end><in>0</in><out>50</out><file id="f1"/></clipitem></track></video>
+<audio><track><clipitem id="c3"><start>0</start><end>50</end><in>0</in><out>50</out><file id="f1"/></clipitem></track></audio></media></sequence></xmeml>

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -23,9 +24,14 @@ public:
     size_t pos() const { return m_p; }
     size_t size() const { return m_d.size(); }
     void seek(size_t p) { if (p > m_d.size()) m_fail = true; else m_p = p; }
-    void skip(uint64_t n) { if (m_p + n > m_d.size()) { m_fail = true; m_p = m_d.size(); } else m_p += static_cast<size_t>(n); }
+    void skip(uint64_t n) { if (n > m_d.size() - m_p) { m_fail = true; m_p = m_d.size(); } else m_p += static_cast<size_t>(n); }
     const uint8_t* ptr() const { return m_d.data() + m_p; }
-    bool has(size_t n) const { return m_p + n <= m_d.size(); }
+    // End of a block of `len` bytes starting here, never past the file (a longer block marks the read failed).
+    size_t endOf(uint64_t len) {
+        if (len > m_d.size() - m_p) { m_fail = true; return m_d.size(); }
+        return m_p + static_cast<size_t>(len);
+    }
+    bool has(size_t n) const { return n <= m_d.size() - m_p; }  // m_p never passes the end; this form cannot wrap
 
     uint8_t u8() { if (!has(1)) { m_fail = true; return 0; } return m_d[m_p++]; }
     uint16_t u16() { uint16_t v = static_cast<uint16_t>(u8() << 8); return static_cast<uint16_t>(v | u8()); }
@@ -78,12 +84,22 @@ std::string utf16beToUtf8(const uint8_t* p, size_t chars) {
     return out;
 }
 
+// Largest channel plane read (a 32000 x 32000 16-bit plane is 2 GB; larger documents are refused, not allocated).
+constexpr size_t kMaxPlaneBytes = size_t(2) << 30;
+
 // Decodes one channel plane (w*h samples of `depth` bits) into 8-bit values.
 bool decodePlane(Reader& r, int compression, int w, int h, int depth, bool psb, size_t dataEnd,
                  const uint16_t* rowCountsOverride, std::vector<uint8_t>& out) {
     const int bps = depth / 8;
+    if (w <= 0 || h <= 0 || bps <= 0) return false;
     const size_t rowBytes = static_cast<size_t>(w) * bps;
-    std::vector<uint8_t> raw(rowBytes * h);
+    const size_t planeBytes = rowBytes * static_cast<size_t>(h);
+    // Before allocating: raw data must be in the file; PackBits expands at most 128 bytes per 2 read.
+    const size_t left = r.size() > r.pos() ? r.size() - r.pos() : 0;
+    if (compression == 0 && planeBytes > left) return false;
+    if (compression == 1 && planeBytes / 64 > left) return false;
+    if (planeBytes > kMaxPlaneBytes) return false;
+    std::vector<uint8_t> raw(planeBytes);
     if (compression == 0) {
         if (!r.has(raw.size())) return false;
         std::memcpy(raw.data(), r.ptr(), raw.size());
@@ -92,7 +108,7 @@ bool decodePlane(Reader& r, int compression, int w, int h, int depth, bool psb, 
         std::vector<uint32_t> counts(static_cast<size_t>(h));
         for (int y = 0; y < h; ++y) counts[y] = rowCountsOverride ? rowCountsOverride[y] : (psb ? r.u32() : r.u16());
         for (int y = 0; y < h; ++y) {
-            size_t end = r.pos() + counts[y];
+            const size_t end = r.endOf(counts[y]);
             uint8_t* row = raw.data() + rowBytes * y;
             size_t x = 0;
             while (r.pos() < end && x < rowBytes) {
@@ -191,6 +207,11 @@ Result<Document> load(const std::string& path) {
     doc.width = static_cast<int>(r.u32());
     doc.depth = r.u16();
     const int mode = r.u16();
+    // The format's own limits: 1..56 channels, 30000 px a side (PSB 300000).
+    const int maxSide = doc.isPsb ? 300000 : 30000;
+    if (channels < 1 || channels > 56) return makeError("PSD has an invalid channel count");
+    if (doc.width < 1 || doc.height < 1 || doc.width > maxSide || doc.height > maxSide)
+        return makeError("PSD has an invalid size");
     if (doc.depth != 8 && doc.depth != 16) return makeError("only 8/16-bit PSD supported (file is " + std::to_string(doc.depth) + "-bit)");
     if (mode != 3 && mode != 1) return makeError("only RGB and Grayscale PSD supported (color mode " + std::to_string(mode) + ")");
     const bool gray = mode == 1;
@@ -201,22 +222,29 @@ Result<Document> load(const std::string& path) {
 
     // ---- layer & mask information
     const uint64_t lmLen = psb ? r.u64() : r.u32();
-    const size_t lmEnd = r.pos() + static_cast<size_t>(lmLen);
+    const size_t lmEnd = r.endOf(lmLen);
     if (lmLen > 0) {
         const uint64_t liLen = psb ? r.u64() : r.u32();
-        const size_t liEnd = r.pos() + static_cast<size_t>(liLen);
+        const size_t liEnd = r.endOf(liLen);
         (void)liEnd; // global layer mask info follows; we jump to lmEnd below
         if (liLen > 0) {
-            int16_t count = r.i16();
-            if (count < 0) count = static_cast<int16_t>(-count);
+            // A negative count means the first alpha channel holds the merged transparency; the layers are |count|.
+            // Widened before negating: -(-32768) does not fit in 16 bits.
+            const int count = std::abs(static_cast<int>(r.i16()));
+            // Each layer record takes at least 34 bytes, so a count the remaining bytes cannot hold is a corrupt file.
+            if (static_cast<size_t>(count) * 34 > r.size() - r.pos()) return makeError("corrupt layer count");
             struct ChanInfo { int16_t id; uint64_t len; };
             struct Rec { Layer layer; int w = 0, h = 0; std::vector<ChanInfo> chans; };
             std::vector<Rec> recs(static_cast<size_t>(count));
             for (auto& rec : recs) {
-                int32_t top = r.i32(), left = r.i32(), bottom = r.i32(), right = r.i32();
+                const int32_t top = r.i32(), left = r.i32(), bottom = r.i32(), right = r.i32();
+                // Layers may lie partly off the canvas, but no side can be longer than the format allows.
+                const int64_t lw = int64_t(right) - left, lh = int64_t(bottom) - top;
+                if (lw < 0 || lh < 0 || lw > maxSide || lh > maxSide) return makeError("corrupt layer bounds");
                 rec.layer.top = top; rec.layer.left = left;
-                rec.w = right - left; rec.h = bottom - top;
+                rec.w = static_cast<int>(lw); rec.h = static_cast<int>(lh);
                 const int nch = r.u16();
+                if (nch > 56) return makeError("corrupt layer channel count");
                 for (int c = 0; c < nch; ++c) rec.chans.push_back({r.i16(), psb ? r.u64() : r.u32()});
                 if (r.str(4) != "8BIM") return makeError("corrupt layer record");
                 rec.layer.blendKey = r.str(4);
@@ -227,7 +255,7 @@ Result<Document> load(const std::string& path) {
                 rec.layer.visible = (flags & 0x02) == 0;
                 r.u8(); // filler
                 const uint32_t extraLen = r.u32();
-                const size_t extraEnd = r.pos() + extraLen;
+                const size_t extraEnd = r.endOf(extraLen);
                 r.skip(r.u32()); // layer mask
                 r.skip(r.u32()); // blending ranges
                 const uint8_t nameLen = r.u8();
@@ -242,10 +270,10 @@ Result<Document> load(const std::string& path) {
                                                  key == "Mt16" || key == "Mt32" || key == "Mtrn" || key == "Alph" ||
                                                  key == "FMsk" || key == "lnk2" || key == "FEid" || key == "FXid" || key == "PxSD");
                     const uint64_t len = longLen ? r.u64() : r.u32();
-                    const size_t blockEnd = r.pos() + static_cast<size_t>(len);
+                    const size_t blockEnd = r.endOf(len);
                     if (key == "luni") {
                         uint32_t chars = r.u32();
-                        if (r.has(chars * 2)) rec.layer.name = utf16beToUtf8(r.ptr(), chars);
+                        if (r.has(size_t(chars) * 2)) rec.layer.name = utf16beToUtf8(r.ptr(), chars);
                     } else if (key == "lsct" || key == "lsdk") {
                         uint32_t type = r.u32();
                         rec.layer.isGroupMarker = type == 1 || type == 2 || type == 3;
