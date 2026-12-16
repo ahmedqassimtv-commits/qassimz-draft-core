@@ -26,6 +26,7 @@
 #include "qd/project/Package.h"
 #include "qd/project/Recovery.h"
 #include "qd/media/MediaSandbox.h"
+#include "qd/plugins/Plugins.h"
 #include "qd/core/SafeFile.h"
 #include "qcore/diagnostics.hpp"
 #include "qd/render/Analysis.h"
@@ -299,6 +300,27 @@ int qd_sandbox_start(const char* dir) {
     if (!r) return fail(r);
     g_sandbox = std::shared_ptr<MediaSandbox>(std::move(r.value()));
     return 1;
+}
+
+int qd_plugins_scan(const char* directory) {
+    if (!directory || !*directory) return fail("plugins: no folder");
+    auto r = qd::plugins::scan(directory);
+    return r ? 1 : fail(r.error().message);
+}
+
+const char* qd_plugins_status_json(void) {
+    static thread_local std::string out;
+    out = qd::plugins::statusJson();
+    return out.c_str();
+}
+
+const char* qd_adobe_effect_json(const char* path) {
+    static thread_local std::string out;
+    if (!path || !*path) { fail("adobe effect: no path"); return nullptr; }
+    auto r = qd::plugins::describeAdobeEffect(path);
+    if (!r) { fail(r.error().message); return nullptr; }
+    out = r.value();
+    return out.c_str();
 }
 
 const char* qd_sandbox_status_json(void) {

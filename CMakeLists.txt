@@ -213,6 +213,8 @@ target_link_libraries(qd_core PUBLIC qcore-storage)
 target_link_libraries(qd_core PRIVATE qcore-image qcore-metadata)
 # Premiere projects (.prproj) are read and written through qcore-interchange.
 target_link_libraries(qd_core PRIVATE qcore-interchange)
+# Third-party effect plugins (qcore plugin ABI) and static reading of Adobe effect modules.
+target_link_libraries(qd_core PRIVATE qcore-plugin)
 if(WIN32)
   # Isolated media decoding (qd::MediaSandbox): qcore's worker supervisor, IPC and security, Windows only.
   target_link_libraries(qd_core PRIVATE qcore-host qcore-ipc qcore-security)
@@ -248,5 +250,11 @@ if(QD_BUILD_TESTS)
   endif()
   # Fixtures that live in the source tree (e.g. qcore's first-frame clip for the isolated worker tests).
   target_compile_definitions(qd-tests PRIVATE QD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  # qcore's sample plugins (one good effect, one deliberately broken plugin per refusal case) for tests/test_plugins.cpp.
+  add_dependencies(qd-tests qcore-plugin-sample-exposure qcore-plugin-halation)
+  foreach(variant no_metadata abi2 small_struct empty_id no_class missing_entry error_render)
+    add_dependencies(qd-tests qcore-plugin-bad-${variant})
+  endforeach()
+  target_compile_definitions(qd-tests PRIVATE QD_TEST_PLUGIN_DIR="$<TARGET_FILE_DIR:qcore-plugin-sample-exposure>")
   add_test(NAME qd-tests COMMAND qd-tests)
 endif()
