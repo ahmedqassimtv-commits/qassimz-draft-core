@@ -203,8 +203,10 @@ public:
 
 #endif
 
-// Working pixels (linear, premultiplied float) <-> the wire (sRGB-encoded, straight alpha, 16-bit ARGB 0..32768).
-[[maybe_unused]] std::uint16_t to16(float v) { return static_cast<std::uint16_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 32768.0f)); }
+// Working pixels (linear, premultiplied) <-> the wire (sRGB-encoded, straight alpha, float ARGB). Values above
+// 1.0 keep going (the sRGB curve is extended as a power curve), so HDR survives a float-aware effect.
+[[maybe_unused]] float encode(float linear) { return linear <= 1.0f ? linearToSrgb(std::max(0.0f, linear)) : std::pow(linear, 1.0f / 2.4f); }
+[[maybe_unused]] float decode(float encoded) { return encoded <= 1.0f ? srgbToLinear(std::max(0.0f, encoded)) : std::pow(encoded, 2.4f); }
 
 class AexFx final : public Node {
 public:
@@ -236,7 +238,7 @@ public:
         rq.frameDen = frame.den;
         rq.paramCount = std::uint32_t(m_spec->params.size());
         const size_t valuesBytes = size_t(rq.paramCount) * 4 * sizeof(double);
-        const size_t pixelBytes = size_t(w) * size_t(h) * 4 * sizeof(std::uint16_t);
+        const size_t pixelBytes = size_t(w) * size_t(h) * 4 * sizeof(float);
         std::vector<char> payload(sizeof rq + valuesBytes + pixelBytes);
         std::memcpy(payload.data(), &rq, sizeof rq);
         auto* values = reinterpret_cast<double*>(payload.data() + sizeof rq);
@@ -253,13 +255,13 @@ public:
                 v[0] = linearToSrgb(c.r); v[1] = linearToSrgb(c.g); v[2] = linearToSrgb(c.b); v[3] = c.a;
             }
         }
-        auto* px = reinterpret_cast<std::uint16_t*>(payload.data() + sizeof rq + valuesBytes);
+        auto* px = reinterpret_cast<float*>(payload.data() + sizeof rq + valuesBytes);
         for (int y = 0; y < h; ++y) {
             const float* s = src.row(y);
             for (int x = 0; x < w; ++x, s += 4, px += 4) {
                 const float a = std::clamp(s[3], 0.0f, 1.0f);
-                px[0] = to16(a);
-                for (int c = 0; c < 3; ++c) px[1 + c] = a > 0 ? to16(linearToSrgb(std::min(1.0f, s[c] / a))) : 0;
+                px[0] = a;
+                for (int c = 0; c < 3; ++c) px[1 + c] = a > 0 ? encode(s[c] / a) : 0.0f;
             }
         }
         auto reply = m_host->request(proto::Op::Render, payload);
@@ -268,12 +270,14 @@ public:
             return std::make_shared<Image>(src);
         }
         auto out = std::make_shared<Image>(Image::uninitialized(w, h));
-        const auto* r = reinterpret_cast<const std::uint16_t*>(reply.value().data());
+        std::vector<float> back(reply.value().size() / sizeof(float));
+        std::memcpy(back.data(), reply.value().data(), back.size() * sizeof(float));
+        const float* r = back.data();
         for (int y = 0; y < h; ++y) {
             float* d = out->row(y);
             for (int x = 0; x < w; ++x, d += 4, r += 4) {
-                const float a = std::min(1.0f, r[0] / 32768.0f);
-                for (int c = 0; c < 3; ++c) d[c] = srgbToLinear(std::min(1.0f, r[1 + c] / 32768.0f)) * a;
+                const float a = std::clamp(r[0], 0.0f, 1.0f);
+                for (int c = 0; c < 3; ++c) d[c] = decode(r[1 + c]) * a;
                 d[3] = a;
             }
         }
