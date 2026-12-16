@@ -23,7 +23,9 @@ namespace {
 class FFmpegWriter final : public MediaWriter {
 public:
     ~FFmpegWriter() override {
-        if (!m_finished && m_fmt) (void)finish();
+        // A writer whose open() failed never wrote a header: there is nothing to flush (its encoder may not even
+        // be open), so it is only freed.
+        if (!m_finished && m_fmt && m_headerWritten) (void)finish();
         if (m_sws) sws_freeContext(m_sws);
         if (m_swr) swr_free(&m_swr);
         av_frame_free(&m_vframe);
@@ -127,6 +129,7 @@ public:
                 return makeError("cannot write '" + path + "': " + ffErr(e));
         }
         if (int e = avformat_write_header(m_fmt, nullptr); e < 0) return makeError("write header: " + ffErr(e));
+        m_headerWritten = true;
         describeVideo(s);
         QD_INFO("exporting {} [{} {}x{}{}]", path, vc->name, s.width, s.height, s.withAudio ? " + aac" : "");
         return {};
@@ -191,6 +194,7 @@ public:
     Result<void> finish() override {
         if (m_finished) return {};
         m_finished = true;
+        if (!m_headerWritten) return makeError("the export was never opened");
         if (m_aenc) {
             if (auto r = flushAudio(true); !r) return r;
             if (auto r = encode(m_aenc, m_ast, nullptr); !r) return r;
@@ -298,6 +302,7 @@ private:
         }
     }
     bool m_finished = false;
+    bool m_headerWritten = false;
 };
 
 } // namespace

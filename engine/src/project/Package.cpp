@@ -40,6 +40,13 @@ bool deflateRaw(const std::vector<uint8_t>& in, std::vector<uint8_t>& out) {
     return r == Z_STREAM_END;
 }
 
+// Limits for reading a package someone else made. Compressed entries are the project, its manifest and its
+// thumbnail (collected media are stored, not compressed), so 256 MiB is far above any real one. Deflate cannot
+// expand data more than 1032 to 1, so an entry that declares more than that for the bytes it really has is a lie,
+// refused before any memory is set aside for it.
+constexpr uint64_t kMaxInflatedEntry = 256ull << 20;
+constexpr uint64_t kMaxDeflateRatio = 1032;
+
 bool inflateRaw(const uint8_t* in, size_t inSize, size_t outSize, std::vector<uint8_t>& out) {
     z_stream zs{};
     if (inflateInit2(&zs, -15) != Z_OK) return false;
@@ -149,20 +156,38 @@ Result<ZipArchive> ZipArchive::read(const std::string& path) {
     size_t p = get32(&b[eocd + 16]);
     ZipArchive za;
     for (uint16_t i = 0; i < count; ++i) {
-        if (p + 46 > b.size() || get32(&b[p]) != 0x02014b50) return makeError("corrupt package directory");
+        // Every length below comes from the file: each one is checked against what is really there before use.
+        if (p > b.size() || b.size() - p < 46 || get32(&b[p]) != 0x02014b50) return makeError("corrupt package directory");
         const uint16_t method = get16(&b[p + 10]);
+        const uint32_t crc = get32(&b[p + 16]);
         const uint32_t csize = get32(&b[p + 20]), usize = get32(&b[p + 24]);
         const uint16_t nlen = get16(&b[p + 28]), xlen = get16(&b[p + 30]), clen = get16(&b[p + 32]);
         const uint32_t off = get32(&b[p + 42]);
+        const size_t record = size_t(46) + nlen + xlen + clen;
+        if (b.size() - p < record) return makeError("corrupt package directory");
         std::string name(reinterpret_cast<const char*>(&b[p + 46]), nlen);
-        p += 46 + nlen + xlen + clen;
-        if (off + 30 > b.size()) return makeError("corrupt entry " + name);
-        const size_t dataOff = off + 30 + get16(&b[off + 26]) + get16(&b[off + 28]);
-        if (dataOff + csize > b.size()) return makeError("truncated entry " + name);
+        p += record;
+        if (off > b.size() || b.size() - off < 30) return makeError("corrupt entry " + name);
+        const size_t dataOff = size_t(off) + 30 + get16(&b[off + 26]) + get16(&b[off + 28]);
+        if (dataOff > b.size() || b.size() - dataOff < csize) return makeError("truncated entry " + name);
         std::vector<uint8_t> data;
-        if (method == 0) data.assign(b.begin() + dataOff, b.begin() + dataOff + csize);
-        else if (method == 8) { if (!inflateRaw(&b[dataOff], csize, usize, data)) return makeError("bad data in " + name); }
-        else return makeError("unsupported compression in " + name);
+        try {
+            if (method == 0) {
+                if (usize != csize) return makeError("corrupt entry " + name);
+                data.assign(b.begin() + std::ptrdiff_t(dataOff), b.begin() + std::ptrdiff_t(dataOff + csize));
+            } else if (method == 8) {
+                if (usize > kMaxInflatedEntry || uint64_t(usize) > uint64_t(csize) * kMaxDeflateRatio + 64)
+                    return makeError("entry " + name + " declares an impossible size");
+                if (!inflateRaw(&b[dataOff], csize, usize, data)) return makeError("bad data in " + name);
+            } else {
+                return makeError("unsupported compression in " + name);
+            }
+        } catch (const std::bad_alloc&) {
+            return makeError("not enough memory to read " + name);
+        }
+        // The checksum written with every entry: a damaged package is refused instead of loading wrong data.
+        if (uint32_t(crc32(0, data.data(), static_cast<uInt>(data.size()))) != crc)
+            return makeError("damaged entry " + name + " (checksum mismatch)");
         za.m_entries.push_back({name, std::move(data), method == 8});
     }
     return za;

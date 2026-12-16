@@ -124,7 +124,7 @@ constexpr int kMaxSourceDimension = 8192;
 
 constexpr const char* kContainerAllowlist = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mxf,mpegts,mpeg";
 
-// Video codecs of editing and delivery formats (REG-263). Everything else is refused as unsupported.
+// Video codecs of editing and delivery formats (REG-271). Everything else is refused as unsupported.
 bool is_allowed_codec(AVCodecID id) noexcept {
   switch (id) {
     case AV_CODEC_ID_H264: case AV_CODEC_ID_HEVC: case AV_CODEC_ID_PRORES: case AV_CODEC_ID_DNXHD:
@@ -217,7 +217,7 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
   format->max_streams = 16;
   format->probesize = 2LL * 1024LL * 1024LL;
   format->max_analyze_duration = 2LL * 1000LL * 1000LL;
-  // Containers an editor imports, probed only among these (REG-263): MP4/MOV family, Matroska/WebM, AVI, MXF and
+  // Containers an editor imports, probed only among these (REG-271): MP4/MOV family, Matroska/WebM, AVI, MXF and
   // MPEG transport/program streams. Anything else (playlists, image sequences, network or device formats) is
   // refused before a demuxer runs. avformat frees the list with the context.
   format->format_whitelist = duplicate(kContainerAllowlist);
@@ -348,7 +348,7 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
   return result_type::ok({{image.width, image.height, png_size}, std::move(png_bytes)});
 }
 
-// ---- still images (REG-266)
+// ---- still images (REG-273)
 // Photos and design files are previewed by qcore's own image readers, not by FFmpeg: the format is sniffed
 // from the bytes, declared sizes are checked before allocation and the decode has its own time budget. The
 // whole file is read into memory, so inputs are held to 256 MiB here (the worker's job is capped at 1 GiB);

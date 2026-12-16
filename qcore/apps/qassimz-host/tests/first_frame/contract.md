@@ -25,7 +25,7 @@ Portable unit checks can validate input ownership and result handling; only a re
   process handle from a published PID in the app. Keep raw process handles in
   `child_process`. Publish only a finished, validated result; a renderer reload
   invalidates the pending publication without freeing any in-flight data.
-- REG-263 widened the worker beyond this slice (container and codec allowlists, any decoded layout, sources
+- REG-271 widened the worker beyond this slice (container and codec allowlists, any decoded layout, sources
   up to 8K scaled to the preview bounds, 1 GiB job memory cap); the clip above stays the E1 acceptance input.
 - First-use FFmpeg loading must reuse the installed-directory loader; do not
   link its regular import libraries into the worker. Decode a local file from

@@ -373,9 +373,12 @@ QD_API int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view
                                 qd_timeline_hit* out);
 
 /* ---- export */
+/* H.264 with the best encoder of this build; never GPL encoders (unless the engine was built for development
+ * with QD_DEVELOPMENT_GPL_ENCODERS). Fails, with qd_last_error, when no H.264 encoder exists: never another coding. */
 QD_API int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_fn progress, void* user);
 /* codec: "h264", "hevc", "av1" (best encoder here, GPU first unless hardware = 0) or an exact FFmpeg
- * encoder name. allow_gpl = 0 for closed commercial builds (never libx264/libx265).
+ * encoder name. allow_gpl = 0 for closed commercial builds (never libx264/libx265). A codec this build cannot
+ * encode is an error (qd_last_error), never a file in another coding; MPEG-4 Part 2 only when asked as "mpeg4".
  * encoder_out (optional, >= 32 bytes): the encoder that was used. */
 QD_API int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* codec, int crf, int hardware,
                         int allow_gpl, char* encoder_out, int encoder_out_size, qd_progress_fn progress, void* user);
@@ -401,6 +404,9 @@ QD_API const char* qd_performance_profile_json(void);
 QD_API int qd_psd_render(const char* path, uint8_t* rgba, int stride, int* out_w, int* out_h, int* out_layers);
 /* JSON description of the PSD layers (name, bounds, opacity, blend, visible). Valid until next call. */
 QD_API const char* qd_psd_layers_json(const char* path);
+
+/* The licence each linked FFmpeg library states at run time: {"backend","libraries":{name:{licence,gpl,nonfree}}} */
+QD_API const char* qd_media_licence_json(void);
 
 /* ---- GPU (Vulkan: NVIDIA / AMD / Intel / Apple via MoltenVK) */
 /* JSON array of adapters: [{index,name,vendor,api,discrete,software,memoryMB}] */

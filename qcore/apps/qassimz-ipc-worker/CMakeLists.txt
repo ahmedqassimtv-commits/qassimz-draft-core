@@ -38,7 +38,7 @@ file(MAKE_DIRECTORY ${QCORE_BINARY_DIR}/generated)
 if(NOT QASSIMZ_CODEC_PIN_LIST AND WIN32)
   # PowerShell 7 when installed, else the Windows PowerShell 5.1 every Windows has: the staging script uses
   # nothing 7-only, and a machine without pwsh must still get a pinned codec runtime, not an unpinned one
-  # (REG-262, Draft Core merge).
+  # (REG-270, Draft Core merge).
   find_program(QASSIMZ_PWSH NAMES pwsh powershell)
   if(QASSIMZ_PWSH AND DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
     set(_codec_pin_list ${QCORE_BINARY_DIR}/generated/codec-pin.txt)

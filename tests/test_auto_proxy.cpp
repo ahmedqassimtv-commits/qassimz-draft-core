@@ -310,7 +310,7 @@ XTEST(proxy_manual_requests_format_and_cancel) {
     pol.enabled = false;  // automatic off: only what the user asks for
     ProxyService svc(project, pol);
     XCHECK(!svc.request(small));                // automatic request: off
-    svc.setFormat({120, "dnxhr"});
+    svc.setFormat({200, "dnxhr"});  // DNxHR's smallest frame is 256x120: 200 high gives 266x200 here
     XCHECK(svc.request(small, true));           // "Create Proxies" on a small clip still works
     XCHECK(!svc.request(small, true) || svc.jobs().size() == 1);
     XCHECK(svc.waitIdle(60000));
