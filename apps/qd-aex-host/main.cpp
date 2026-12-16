@@ -26,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -50,23 +51,47 @@ namespace proto = qd::aexproto;
 
 using EffectMainFn = PF_Err (*)(PF_Cmd, PF_InData*, PF_OutData*, PF_ParamDef* [], PF_LayerDef*, void*);
 
+// ---------------------------------------------------------------- tracing (QD_AEX_TRACE=1)
+// With QD_AEX_TRACE=1 in the environment the host writes to stderr every suite a plugin asks for and, once each,
+// every service it calls that we only stub, so what a real plugin needs is visible line by line.
+bool tracing() {
+    static const bool on = [] {
+        const char* e = std::getenv("QD_AEX_TRACE");
+        return e && e[0] == '1';
+    }();
+    return on;
+}
+void trace(const std::string& line) {
+    if (tracing()) std::fprintf(stderr, "qd-aex-host trace: %s\n", line.c_str());
+}
+void traceOnce(const char* what) {
+    static std::set<std::string> seen;
+    if (tracing() && seen.insert(what).second) trace(std::string("called stub ") + what);
+}
+
 // ---------------------------------------------------------------- stubs for every service we do not provide
-template <class F> struct Stub;
-template <class R, class... A> struct Stub<R (*)(A...)> {
+template <size_t N> struct StubName {
+    char text[N];
+    constexpr StubName(const char (&v)[N]) { std::copy_n(v, N, text); }
+};
+template <StubName Tag, class F> struct Stub;
+template <StubName Tag, class R, class... A> struct Stub<Tag, R (*)(A...)> {
     static R fn(A...) {
+        traceOnce(Tag.text);
         if constexpr (std::is_void_v<R>) return;
         else if constexpr (std::is_pointer_v<R>) return nullptr;
         else return static_cast<R>(PF_Err_BAD_CALLBACK_PARAM);
     }
 };
-template <class R, class... A> struct Stub<R (*)(A..., ...)> {
+template <StubName Tag, class R, class... A> struct Stub<Tag, R (*)(A..., ...)> {
     static R fn(A..., ...) {
+        traceOnce(Tag.text);
         if constexpr (std::is_void_v<R>) return;
         else if constexpr (std::is_pointer_v<R>) return nullptr;
         else return static_cast<R>(PF_Err_BAD_CALLBACK_PARAM);
     }
 };
-#define QD_STUB(obj, field) (obj).field = &Stub<decltype((obj).field)>::fn
+#define QD_STUB(obj, field) (obj).field = &Stub<#field, decltype((obj).field)>::fn
 
 // ---------------------------------------------------------------- handles
 // A PF_Handle points at the data pointer, so plugins that dereference a handle directly still work.
@@ -499,10 +524,12 @@ SPAPI SPErr acquireSuite(const char* name, int32 version, const void** suite) {
     for (const auto& s : gSuites)
         if (std::strcmp(s.name, name) == 0 && s.version == version) {
             *suite = s.suite;
+            trace(std::string("suite ") + name + " v" + std::to_string(version));
             return kSPNoError;
         }
     *suite = nullptr;
     const std::string what = std::string(name) + " v" + std::to_string(version);
+    trace("suite " + what + ": NOT PROVIDED");
     if (std::find(gMissingSuites.begin(), gMissingSuites.end(), what) == gMissingSuites.end()) gMissingSuites.push_back(what);
     return kSPSuiteNotFoundError;
 }
@@ -673,6 +700,7 @@ PF_Err callRaw(PF_Cmd cmd, PF_ParamDef** params, PF_LayerDef* output, void* extr
 bool gCrashed = false;
 
 PF_Err call(PF_Cmd cmd, const char* what, PF_ParamDef** params = nullptr, PF_LayerDef* output = nullptr) {
+    trace(std::string("command ") + what);
     unsigned long crash = 0;
     PF_Err err = PF_Err_NONE;
     try {
@@ -1131,7 +1159,16 @@ int wmain(int argc, wchar_t** argv) {
         std::vector<char> payload(size_t(h.size));
         if (h.size && !readExact(payload.data(), h.size)) return 3;
         if (h.op == std::uint32_t(proto::Op::Quit)) break;
-        if (!loaded) { replyText(1, g.lastError); continue; }
+        if (!loaded) {
+            std::string why = g.lastError;
+            if (!gMissingSuites.empty()) {
+                why += "; asked for and not provided:";
+                for (const auto& m : gMissingSuites) why += " " + m + ",";
+                why.pop_back();
+            }
+            replyText(1, why);
+            continue;
+        }
         if (h.op == std::uint32_t(proto::Op::Describe)) {
             replyText(0, describe());
         } else if (h.op == std::uint32_t(proto::Op::Render)) {
