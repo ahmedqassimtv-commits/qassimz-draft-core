@@ -830,23 +830,33 @@ SPAPI PF_Err appProgressNew(const A_UTF16Char*, const A_UTF16Char*, PF_Boolean, 
 }
 SPAPI PF_Err appProgressUpdate(PF_AppProgressDialogP, A_long, A_long) { return PF_Err_NONE; }
 SPAPI PF_Err appProgressDispose(PF_AppProgressDialogP) { return PF_Err_NONE; }
+// Every version of the suite gets the functions its layout has (After Effects 10, 12 and 13.1 layouts).
+template <class S> void fillAppSuite(S& u) {
+    u.PF_AppGetBgColor = &appBgColor;
+    u.PF_AppGetColor = &appColor;
+    if constexpr (requires { u.PF_AppGetLanguage; }) u.PF_AppGetLanguage = &appLanguage;
+    u.PF_GetPersonalInfo = &appPersonalInfo;
+    u.PF_GetFontStyleSheet = &appFontSheet;
+    u.PF_SetCursor = &appSetCursor;
+    u.PF_IsRenderEngine = &appRenderEngine;
+    u.PF_AppColorPickerDialog = &appColorPicker;
+    u.PF_GetMouse = &appMouse;
+    u.PF_InvalidateRect = &appInvalidate;
+    u.PF_ConvertLocalToGlobal = &appToGlobal;
+    u.PF_GetColorAtGlobalPoint = &appColorAt;
+    if constexpr (requires { u.PF_CreateNewAppProgressDialog; }) {
+        u.PF_CreateNewAppProgressDialog = &appProgressNew;
+        u.PF_AppProgressDialogUpdate = &appProgressUpdate;
+        u.PF_DisposeAppProgressDialog = &appProgressDispose;
+    }
+}
+PFAppSuite4 sApp4{};
+PFAppSuite5 sApp5{};
 PFAppSuite6 sApp6{};
 void setUpAppSuite() {
-    sApp6.PF_AppGetBgColor = &appBgColor;
-    sApp6.PF_AppGetColor = &appColor;
-    sApp6.PF_AppGetLanguage = &appLanguage;
-    sApp6.PF_GetPersonalInfo = &appPersonalInfo;
-    sApp6.PF_GetFontStyleSheet = &appFontSheet;
-    sApp6.PF_SetCursor = &appSetCursor;
-    sApp6.PF_IsRenderEngine = &appRenderEngine;
-    sApp6.PF_AppColorPickerDialog = &appColorPicker;
-    sApp6.PF_GetMouse = &appMouse;
-    sApp6.PF_InvalidateRect = &appInvalidate;
-    sApp6.PF_ConvertLocalToGlobal = &appToGlobal;
-    sApp6.PF_GetColorAtGlobalPoint = &appColorAt;
-    sApp6.PF_CreateNewAppProgressDialog = &appProgressNew;
-    sApp6.PF_AppProgressDialogUpdate = &appProgressUpdate;
-    sApp6.PF_DisposeAppProgressDialog = &appProgressDispose;
+    fillAppSuite(sApp4);
+    fillAppSuite(sApp5);
+    fillAppSuite(sApp6);
 }
 
 void setUpServices() {
@@ -958,6 +968,8 @@ void setUpServices() {
         {kPFPixelFormatSuite, kPFPixelFormatSuiteVersion1, &sPrFormat},
         {kAEGPUtilitySuite, kAEGPUtilitySuiteVersion4, &sUtil4},
         {kAEGPUtilitySuite, kAEGPUtilitySuiteVersion6, &sUtil6},
+        {kPFAppSuite, kPFAppSuiteVersion4, &sApp4},
+        {kPFAppSuite, kPFAppSuiteVersion5, &sApp5},
         {kPFAppSuite, kPFAppSuiteVersion6, &sApp6},
     };
     setUpUtilitySuites();
