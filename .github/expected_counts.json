@@ -3,5 +3,7 @@
   "qd_tests_linux": 2224,
   "qd_tests_tsan": 2068,
   "qcore_ctest_linux": 1288,
-  "qd_tests_asan": 2068
+  "qd_tests_asan": 2068,
+  "qd_tests_windows": 2113,
+  "qcore_ctest_windows": 1758
 }
