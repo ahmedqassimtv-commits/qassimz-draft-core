@@ -256,3 +256,79 @@ ETEST(clip_effect_that_grows_keeps_the_clip_in_place) {
         ECHECK(std::fabs(outside.r - plain.value()->pixel(25, 45).r) < 1e-4f);
     }
 }
+
+namespace {
+ImagePtr runFx(const std::string& type, const Image& in, const std::function<void(Node&)>& set, float quality = 1.0f) {
+    NodePtr n = NodeRegistry::instance().create(type);
+    if (!n) return nullptr;
+    set(*n);
+    RenderContext ctx;
+    ctx.width = in.width();
+    ctx.height = in.height();
+    ctx.quality = quality;
+    const ConstImagePtr src = std::make_shared<const Image>(in);
+    return n->process(ctx, std::span<const ConstImagePtr>(&src, 1));
+}
+} // namespace
+
+ETEST(shift_channels_takes_each_channel_from_its_source) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Shift Channels") == "fx.channel.shift_channels");
+    // Straight colour (sRGB-encoded) 0.2 / 0.6 / 0.9 at half coverage.
+    const float a = 0.5f;
+    Image in(4, 2, Color(srgbToLinear(0.2f) * a, srgbToLinear(0.6f) * a, srgbToLinear(0.9f) * a, a));
+    auto same = runFx("fx.channel.shift_channels", in, [](Node&) {});
+    ECHECK(same && ops::meanAbsDiff(*same, in) < 1e-5f);
+    // Red from green, green from blue, blue off, alpha full.
+    auto out = runFx("fx.channel.shift_channels", in, [](Node& n) {
+        n.setFloat("red", 2); n.setFloat("green", 3); n.setFloat("blue", 10); n.setFloat("alpha", 8);
+    });
+    ECHECK(out != nullptr);
+    if (!out) return;
+    const Color c = out->pixel(1, 1);
+    ECHECK(std::fabs(c.a - 1.0f) < 1e-5f);
+    ECHECK(std::fabs(linearToSrgb(c.r) - 0.6f) < 1e-4f && std::fabs(linearToSrgb(c.g) - 0.9f) < 1e-4f && c.b == 0.0f);
+    // Luminance and lightness of the encoded colour; "Half" is 0.5.
+    auto lum = runFx("fx.channel.shift_channels", in, [](Node& n) {
+        n.setFloat("red", 4); n.setFloat("green", 6); n.setFloat("blue", 9); n.setFloat("alpha", 8);
+    });
+    ECHECK(lum != nullptr);
+    if (!lum) return;
+    const Color l = lum->pixel(0, 0);
+    ECHECK(std::fabs(linearToSrgb(l.r) - (0.2126f * 0.2f + 0.7152f * 0.6f + 0.0722f * 0.9f)) < 1e-4f);
+    ECHECK(std::fabs(linearToSrgb(l.g) - 0.55f) < 1e-4f);
+    ECHECK(std::fabs(linearToSrgb(l.b) - 0.5f) < 1e-4f);
+}
+
+ETEST(simple_choker_shrinks_and_spreads_the_matte) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Simple Choker") == "fx.matte.simple_choker");
+    Image in(40, 40);  // transparent, with an opaque orange 20 x 20 square at (10, 10)
+    for (int y = 10; y < 30; ++y)
+        for (int x = 10; x < 30; ++x) in.setPixel(x, y, Color(0.8f, 0.4f, 0.1f, 1.0f));
+    auto countOpaque = [](const Image& img) {
+        int n = 0;
+        for (int y = 0; y < img.height(); ++y)
+            for (int x = 0; x < img.width(); ++x) n += img.pixel(x, y).a > 0.5f;
+        return n;
+    };
+    auto choke = [&](float v) { return runFx("fx.matte.simple_choker", in, [v](Node& n) { n.setFloat("choke", v); }); };
+    auto zero = choke(0);
+    ECHECK(zero && ops::meanAbsDiff(*zero, in) < 1e-6f);
+    auto shrunk = choke(3);
+    ECHECK(shrunk && countOpaque(*shrunk) == 14 * 14);
+    if (shrunk) {
+        const Color c = shrunk->pixel(20, 20);  // colour inside keeps its values
+        ECHECK(std::fabs(c.r - 0.8f) < 1e-5f && std::fabs(c.g - 0.4f) < 1e-5f);
+    }
+    auto spread = choke(-3);
+    ECHECK(spread && countOpaque(*spread) == 26 * 26);
+    auto half = choke(2.5f);  // between 2 and 3: the ring that 3 removes keeps half its coverage
+    ECHECK(half && std::fabs(half->pixel(12, 20).a - 0.5f) < 1e-5f && half->pixel(13, 20).a > 0.99f);
+    // At half resolution the distance halves too (a pixel-unit parameter).
+    Image small(20, 20);
+    for (int y = 5; y < 15; ++y)
+        for (int x = 5; x < 15; ++x) small.setPixel(x, y, Color(0.8f, 0.4f, 0.1f, 1.0f));
+    auto smallChoke = runFx("fx.matte.simple_choker", small, [](Node& n) { n.setFloat("choke", 4); }, 0.5f);
+    ECHECK(smallChoke && countOpaque(*smallChoke) == 6 * 6);
+    auto matte = runFx("fx.matte.simple_choker", in, [](Node& n) { n.setFloat("view", 1); });
+    ECHECK(matte && matte->pixel(0, 0).a == 1.0f && matte->pixel(0, 0).r == 0.0f && matte->pixel(20, 20).r == 1.0f);
+}
