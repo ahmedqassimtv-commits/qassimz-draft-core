@@ -72,7 +72,11 @@ TEST(TeardownWatchdog, MultiStepTailNamesTheStepThatBlocks) {
 
 TEST(TeardownWatchdog, CancelsWithoutEffectWhenTeardownFinishes) {
   std::atomic<bool> fired{false};
-  teardown_watchdog watchdog(200ms, [&](const char*) {
+  // REG-268: a 1 s deadline, not 200 ms. The claim is that finish() returns on
+  // notification rather than waiting the deadline out; with 200 ms the bound
+  // left for thread wake-up was 100 ms, and a loaded Windows machine running
+  // the suite in parallel measured 185 ms on a correct watchdog.
+  teardown_watchdog watchdog(1s, [&](const char*) {
     fired.store(true, std::memory_order_release);
   });
   watchdog.start();
@@ -81,12 +85,12 @@ TEST(TeardownWatchdog, CancelsWithoutEffectWhenTeardownFinishes) {
   const auto start = std::chrono::steady_clock::now();
   watchdog.finish();
   const auto elapsed = std::chrono::steady_clock::now() - start;
-  // finish() returns on notification, not on the 200ms deadline.
-  EXPECT_LT(elapsed, 100ms);
+  // finish() returns on notification, well before the 1 s deadline.
+  EXPECT_LT(elapsed, 500ms);
   EXPECT_FALSE(fired.load(std::memory_order_acquire));
   EXPECT_FALSE(watchdog.fired());
   // Give a wrongly-surviving thread a chance to fire late: it must not.
-  std::this_thread::sleep_for(250ms);
+  std::this_thread::sleep_for(1100ms);
   EXPECT_FALSE(fired.load(std::memory_order_acquire));
 }
 

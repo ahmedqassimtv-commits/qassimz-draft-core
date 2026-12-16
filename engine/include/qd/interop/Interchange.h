@@ -6,7 +6,9 @@
 //   FCPXML 1.8 - 1.11               yes     yes    Final Cut Pro, Resolve
 //   CMX 3600 EDL                    yes     yes    every NLE, online/finishing houses
 //   OpenTimelineIO (.otio JSON)     yes     yes    Resolve, Hiero/Nuke Studio, Avid, pipelines
-//   Premiere project (.prproj)      best    no     Premiere Pro (gzip XML; undocumented format, read best-effort)
+//   Premiere project (.prproj)      yes     yes    Premiere Pro (through qcore-interchange: gzip CRC and size checked,
+//                                                  64 MiB limit; export writes a fresh project of the sequence's media clips,
+//                                                  without markers, effects or titles yet)
 //
 // What carries over: sequences, frame size and rate, video/audio tracks, clips with source in/out and
 // media paths, enable state, motion (position/scale/rotation), opacity, audio level, dissolves and other
@@ -45,6 +47,7 @@ std::string exportFcp7Xml(const Sequence& seq);
 std::string exportFcpxml(const Sequence& seq);
 std::string exportEdl(const Sequence& seq);
 std::string exportOtio(const Sequence& seq);
+Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq);  // gzip-compressed .prproj bytes
 
 // Our node / audio-effect type for an Adobe effect name or match name ("Gaussian Blur", "AE.ADBE Gaussian Blur 2").
 std::string videoEffectForAdobe(const std::string& name);

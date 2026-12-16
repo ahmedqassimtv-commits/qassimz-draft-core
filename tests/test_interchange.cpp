@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iterator>
+#include <vector>
 
 #include <zlib.h>
 
@@ -330,4 +332,82 @@ ITEST(premiere_project_best_effort) {
     ICHECK(c.mediaPath == "D:\\Footage\\shot1.mp4" && c.duration == Rational(3) && c.sourceIn == Rational(1));
     ICHECK(c.effects.size() == 1 && c.effects[0]->typeName() == "filter.blur");
     ICHECK(s.audioTracks.size() == 1 && s.audioTracks[0]->clips[0]->duration == Rational(2));
+}
+
+namespace {
+TrackPtr ensureTrack(Sequence& seq, TrackType type) {
+    auto& list = type == TrackType::Video ? seq.videoTracks : seq.audioTracks;
+    if (list.empty()) {
+        auto t = std::make_shared<Track>();
+        t->type = type;
+        t->name = type == TrackType::Video ? "V1" : "A1";
+        list.push_back(t);
+    }
+    return list[0];
+}
+} // namespace
+
+ITEST(premiere_project_round_trip_through_qcore) {
+    // A sequence at 29.97 with an exact non-frame-aligned source in point, a marker, a video and an audio clip.
+    Project project;
+    auto seq = project.addSequence("ترويج", 1920, 1080, FrameRate{Rational(30000, 1001)});
+    auto v = std::make_shared<Clip>();
+    v->name = "Shot A";
+    v->mediaPath = "D:/Footage/a.mov";
+    v->start = Rational(1001, 30000) * 10;
+    v->duration = Rational(1001, 30000) * 90;
+    v->sourceIn = Rational(7, 2);
+    ensureTrack(*seq, TrackType::Video)->clips.push_back(v);
+    auto a = std::make_shared<Clip>(*v);
+    a->id = generateId();
+    a->useVideo = false;
+    ensureTrack(*seq, TrackType::Audio)->clips.push_back(a);
+    Marker mk;
+    mk.time = Rational(2);
+    mk.name = "Logo";
+    mk.comment = "نهاية المقدمة";
+    seq->markers.push_back(mk);
+    const auto path = (dir() / "roundtrip.prproj").string();
+    ICHECK(ic::exportSequence(project, *seq, path).ok());
+
+    ic::ImportReport rep;
+    auto r = ic::importFile(path, &rep);
+    ICHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const Sequence& s = *r.value()->sequences[0];
+    ICHECK(s.name == "ترويج" && s.frameRate.fps == Rational(30000, 1001));
+    ICHECK(!s.videoTracks.empty() && s.videoTracks[0]->clips.size() == 1);
+    if (s.videoTracks.empty() || s.videoTracks[0]->clips.empty()) return;
+    const Clip& c = *s.videoTracks[0]->clips[0];
+    // Exact: integer ticks carry 1001/30000 and 7/2 without rounding.
+    ICHECK(c.start == v->start && c.duration == v->duration && c.sourceIn == v->sourceIn);
+    ICHECK(c.mediaPath == "D:/Footage/a.mov");
+    ICHECK(!s.audioTracks.empty() && !s.audioTracks[0]->clips.empty());
+    // qcore's fresh .prproj writer does not write markers yet: export leaves them out, import reads them.
+    ICHECK(s.markers.empty());
+}
+
+ITEST(premiere_project_damaged_container_is_refused) {
+    Project project;
+    auto seq = project.addSequence("S", 1280, 720, FrameRate{Rational(25)});
+    auto c = std::make_shared<Clip>();
+    c->mediaPath = "/m/x.mp4";
+    c->duration = Rational(2);
+    ensureTrack(*seq, TrackType::Video)->clips.push_back(c);
+    const auto good = (dir() / "good.prproj").string();
+    ICHECK(ic::exportSequence(project, *seq, good).ok());
+    std::ifstream in(good, std::ios::binary);
+    std::vector<char> bytes{std::istreambuf_iterator<char>(in), {}};
+    ICHECK(bytes.size() > 40);
+    if (bytes.size() <= 40) return;
+    bytes[bytes.size() - 6] ^= 0x5A;  // inside the CRC-32 trailer
+    const auto bad = (dir() / "bad-crc.prproj").string();
+    std::ofstream(bad, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    auto r = ic::importFile(bad);
+    ICHECK(!r.ok());
+    if (!r.ok()) ICHECK(r.error().message.find("Premiere project refused") != std::string::npos);
+    // Not gzip at all.
+    const auto plain = (dir() / "plain.prproj").string();
+    std::ofstream(plain) << "<PremiereData Version=\"3\"></PremiereData>";
+    ICHECK(!ic::importFile(plain).ok());
 }
