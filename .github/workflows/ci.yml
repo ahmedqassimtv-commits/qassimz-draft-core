@@ -128,3 +128,51 @@ jobs:
           sudo sysctl vm.mmap_rnd_bits=28 || true
           TSAN_OPTIONS="halt_on_error=1" ctest --test-dir build-qtsan/qcore -j4 --timeout 300 --output-on-failure --output-junit $PWD/qcore-tsan-junit.xml
           python3 tools/ci/count_gate.py qcore_ctest_linux junit qcore-tsan-junit.xml
+
+  windows:
+    name: Windows build + tests (MSVC, vcpkg; no GPU)
+    runs-on: windows-2025
+    timeout-minutes: 300
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      # vcpkg at the manifest's baseline (a full clone, so the baseline commit is there), with the built
+      # packages cached between runs: the first run builds FFmpeg, ICU and the rest (about an hour).
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - uses: actions/cache@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      # GPU off: the runner has no Vulkan SDK or GPU. FilmDraft Pro (Qt) is not built here either. What this job
+      # proves is that every Windows source (the _WIN32 code of the engine and of the qcore modules: transport,
+      # process hardening, DPAPI, Authenticode, the isolated worker) compiles and its tests pass on Windows.
+      - name: Configure
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_BUILD_FILMDRAFT=OFF
+      - name: Build
+        run: cmake --build --preset windows-release
+      - name: Tests (Draft Core)
+        shell: pwsh
+        run: |
+          .\build\windows-release\qd-tests.exe 2>&1 | Tee-Object -FilePath qd-tests.txt
+          exit $LASTEXITCODE
+      - name: Tests (qcore modules)
+        shell: pwsh
+        run: ctest --test-dir build/windows-release/qcore -j4 --timeout 300 --output-on-failure --output-junit "$PWD/qcore-junit.xml"
+      - name: Count gate
+        if: always()
+        shell: pwsh
+        run: |
+          python tools/ci/count_gate.py qd_tests_windows qd-tests qd-tests.txt
+          python tools/ci/count_gate.py qcore_ctest_windows junit qcore-junit.xml
