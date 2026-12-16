@@ -24,6 +24,13 @@ ThreadSanitizer: see README ("الاختبارات"); `tests/tsan.supp` only sil
 - Isolated media decoding (`qd::MediaSandbox`, `qd_sandbox_*`, Windows): the qcore worker keeps its full production
   posture (digest-pinned binary, AppContainer, pinned codecs, one-file capabilities). Never relax it to make a test pass.
 
+## C++ practice (owner's standing rule)
+Follow the cpp-pro / expert C++ guidance: modern C++20, C++ Core Guidelines, RAII and explicit ownership
+(`unique_ptr`/`shared_ptr`/`weak_ptr`), Rule of Zero/Three/Five, const-correctness and `constexpr`, STL algorithms and
+ranges over raw loops, RAII locks, move semantics, one error-handling contract (`qd::Result` / `qcore::result`),
+tests for every change, ASan/TSan clean, measure before optimizing, clear module boundaries, small safe refactors
+with characterization tests for legacy code. Project skills live in `.claude/skills/` (see its README).
+
 ## Rules that keep the engine exact
 - CPU and GPU paths must match (tests compare them); any new kernel needs a CPU mirror and a test.
 - RenderContext width/height = authoring size; images are produced at outWidth()/outHeight();
