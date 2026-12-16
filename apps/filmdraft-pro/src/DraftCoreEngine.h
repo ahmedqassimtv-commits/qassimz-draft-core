@@ -17,6 +17,9 @@
 #include "FilmDraftEngine.h"
 
 struct qd_project;
+struct qd_playback;
+struct qd_audio_output;
+class DraftMonitor;
 class QQuickWindow;
 class QQmlContext;
 class QTimer;
@@ -66,6 +69,19 @@ private:
     bool maybeSave();               // unsaved changes: Save / Don't Save / Cancel
     void chooseLocation();
 
+    // playback (docs/PLAYBACK_OUTPUT.md, step B): the open sequence plays in the Program monitor, its sound
+    // goes to the default audio device; the viewer's transport and the timeline playhead follow it.
+    void startPlayback();           // the project's first sequence, if it has one
+    void stopPlayback();            // before the project is freed or the sequence changes
+    void playbackCommand(const QString &id, const QVariantMap &args);
+    void refreshViewer();           // position, playing, dropped frames -> viewer and timeline
+    unsigned long long currentSequence() const;
+    double playheadSeconds() const;
+
+    // timeline (the part playback needs): a new sequence, and the selected media placed at the playhead
+    void createSequence(const QVariantMap &args);
+    void placeSelectedMedia(bool insert);
+
     // project panel
     void importMedia(QStringList files);
     void newBin();
@@ -109,4 +125,9 @@ private:
     QString m_recoveryKey;
     bool m_recoveryOn = false;
     bool m_sandboxOn = false;       // the isolated worker is verified and running
+    qd_playback *m_playback = nullptr;
+    qd_audio_output *m_audio = nullptr;
+    unsigned long long m_playbackSeq = 0;
+    QPointer<DraftMonitor> m_monitor;
+    QTimer *m_viewerTick = nullptr;
 };

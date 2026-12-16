@@ -394,6 +394,24 @@ qd_id qd_sequence_at(qd_project* p, int index) {
     return p->project->sequences[static_cast<size_t>(index)]->id;
 }
 
+const char* qd_sequence_tracks_json(qd_project* p, qd_id seq) {
+    Json arr = Json::array();
+    if (auto s = seqOf(p, seq)) {
+        for (const auto* list : {&s->videoTracks, &s->audioTracks})
+            for (const auto& t : *list) {
+                Json j = Json::object();
+                j["id"] = Json(t->id);
+                j["kind"] = t->type == TrackType::Video ? "video" : "audio";
+                j["name"] = t->name;
+                j["muted"] = t->muted;
+                j["locked"] = t->locked;
+                arr.push(std::move(j));
+            }
+    }
+    g_scratch = arr.dump(0);
+    return g_scratch.c_str();
+}
+
 double qd_sequence_duration(qd_project* p, qd_id seq) {
     auto s = seqOf(p, seq);
     return s ? s->duration().toDouble() : 0.0;

@@ -342,3 +342,22 @@ PTEST(export_with_parallel_workers_matches_serial_export) {
     }
     PCHECK(same);  // frames reach the encoder in order, whichever worker rendered them
 }
+
+PTEST(playback_seek_reaches_a_clip_added_while_paused) {
+    // The Program monitor's case: the playback starts on an empty sequence, a clip is placed, and the user
+    // jumps into it straight away, while the video thread still sleeps with the old (zero) length.
+    if (!mediaBackendAvailable()) return;
+    const std::string m = testMedia();
+    PCHECK(!m.empty());
+    if (m.empty()) return;
+    auto project = std::make_shared<Project>();
+    Editor editor(project);
+    auto seq = project->addSequence("Empty", 320, 180, FrameRate{Rational(25)});
+    auto v = editor.addTrack(*seq, TrackType::Video);
+    PlaybackEngine pe(project, seq, opts());
+    std::this_thread::sleep_for(50ms);  // the video thread has seen the empty sequence and is waiting
+    PCHECK(editor.addMediaClip(*seq, v.value()->id, m, Rational(0)).ok());
+    pe.seek(Rational(2));
+    PCHECK(std::fabs(pe.position().toDouble() - 2.0) < 1e-9);
+    PCHECK(pe.waitForFrame(50, 5000));
+}

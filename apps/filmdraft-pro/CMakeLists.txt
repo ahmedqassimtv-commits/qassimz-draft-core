@@ -15,7 +15,7 @@ add_subdirectory(qml/FilmDraft)
 
 # ── Application ─────────────────────────────────────────────
 qt_add_executable(FilmDraftPro src/main.cpp src/FilmDraftEngine.h src/LoggingEngine.h
-    src/DraftCoreEngine.h src/DraftCoreEngine.cpp)
+    src/DraftCoreEngine.h src/DraftCoreEngine.cpp src/DraftMonitor.h src/DraftMonitor.cpp)
 target_compile_definitions(FilmDraftPro PRIVATE FILMDRAFT_VERSION="${PROJECT_VERSION}")
 
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)

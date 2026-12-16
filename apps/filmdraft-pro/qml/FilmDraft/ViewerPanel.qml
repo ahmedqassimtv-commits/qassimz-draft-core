@@ -88,7 +88,7 @@ EdPanel {
                 anchors.centerIn: parent
                 text: "(no clips)"; font.family: Theme.fontSans; font.pixelSize: Theme.textM; color: Theme.textSubdued
             }
-            Item { id: frameSlot; anchors.fill: parent }
+            Item { id: frameSlot; objectName: "programFrameSlot"; anchors.fill: parent }
             Rectangle { visible: root.safeMargins; anchors.centerIn: parent; width: parent.width * 0.93; height: parent.height * 0.93; color: "transparent"; border.width: 1; border.color: "#b3ffffff" }
             Rectangle { visible: root.safeMargins; anchors.centerIn: parent; width: parent.width * 0.90; height: parent.height * 0.90; color: "transparent"; border.width: 1; border.color: "#80ffffff" }
             Rectangle { visible: root.safeMargins; anchors.centerIn: parent; width: 14; height: 1; color: "#b3ffffff" }

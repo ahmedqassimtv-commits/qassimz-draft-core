@@ -141,6 +141,8 @@ QD_API const char* qd_adobe_effects_status_json(void);       /* {"effects":[{pat
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);
 QD_API double qd_sequence_duration(qd_project* p, qd_id seq);
+/* The sequence's tracks, top to bottom per kind: [{"id","kind":"video"|"audio","name","muted","locked"}] */
+QD_API const char* qd_sequence_tracks_json(qd_project* p, qd_id seq);
 QD_API qd_id qd_track_add(qd_project* p, qd_id seq, int track_type);
 /* Track switches: prop = "muted" (video eye / audio mute), "solo", "locked", "syncLocked". Returns 1 or 0. */
 QD_API int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int value);
