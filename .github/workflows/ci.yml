@@ -18,6 +18,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Dependencies
         run: |
+          # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build pkg-config zlib1g-dev \
@@ -46,6 +48,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Dependencies
         run: |
+          # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build pkg-config zlib1g-dev \
@@ -74,6 +78,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Dependencies
         run: |
+          # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake ninja-build pkg-config zlib1g-dev \
