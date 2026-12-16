@@ -1214,6 +1214,11 @@ const char* qd_psd_layers_json(const char* path) {
 }
 
 // ---------------------------------------------------------------- GPU
+const char* qd_media_licence_json(void) {
+    g_scratch = mediaBackendLicenceJson();
+    return g_scratch.c_str();
+}
+
 const char* qd_gpu_list_json(void) {
     Json arr = Json::array();
     for (const auto& a : gpu::enumerateAdapters()) {

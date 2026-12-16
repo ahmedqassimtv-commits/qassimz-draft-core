@@ -286,7 +286,7 @@ void usage() {
         "  still   <project.qdmovie> <seconds> <out.png|jpg|tif|webp|exr|psd>\n"
         "  play    <project.qdmovie> [quality 1|0.5|0.25] [seconds] [cpu|gpu]   real-time playback benchmark\n"
         "  adobe   <plugin folder> <outdir>   scan After Effects effects (.aex) and render each on a test picture\n"
-        "  nodes | gpu | fonts\n"
+        "  nodes | gpu | fonts | licence\n"
         "  bridge '<json>' [project] [permissions]\n"
         "  backend <cpu|gpu> <project> <seconds>\n"
         "  render <project.qdmovie> [from] [to] [yellow|red|all]   Render In to Out (disk render cache)\n"
@@ -382,6 +382,7 @@ int main(int argc, char** argv) {
     if (cmd == "adobe" && argc >= 4) return adobeTest(argv[2], argv[3]);
     if (cmd == "fonts") { std::printf("%s\n", qd_fonts_json()); return 0; }
     if (cmd == "nodes") { std::printf("%s\n", qd_node_types_json()); return 0; }
+    if (cmd == "licence") { std::printf("%s\n", qd_media_licence_json()); return 0; }
     if (cmd == "gpu") { std::printf("%s\n", qd_gpu_list_json()); return 0; }
     if (cmd == "bridge" && argc >= 3) {
         // qdraft-cli bridge '<json request>' [project] [permissions]
