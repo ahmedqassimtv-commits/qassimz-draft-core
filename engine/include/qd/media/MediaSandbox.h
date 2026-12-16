@@ -31,8 +31,8 @@ namespace qd {
 // What the worker made of a file.
 enum class SandboxVerdict {
     Ok,           // decoded: the file is readable and the first frame is in `png`
-    Unsupported,  // the worker read it safely but cannot decode this kind of file yet (not a danger sign)
-    Rejected,     // refused before decoding: not a local regular file, reparse point, too large...
+    Unsupported,  // the worker read it, declined to decode it and kept running (not a danger sign)
+    Rejected,     // refused here before the worker saw it: not a local regular file, reparse point, too large...
     Crashed,      // the worker died or stopped answering on this file: treat the file as dangerous
     Unavailable,  // no isolated worker (not Windows, or the worker failed verification / cannot start)
 };

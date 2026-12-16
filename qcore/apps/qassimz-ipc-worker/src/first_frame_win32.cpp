@@ -236,7 +236,9 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
     }
   }
   constexpr auto max_dimension = static_cast<int>(qcore::ipc::kFirstFrameMaxDimension);
-  if (!params || params->width <= 0 || params->height <= 0 ||
+  // Some containers (MPEG-TS, the AVCHD/.m2ts family) carry no frame size before decoding: an unknown size (0)
+  // is accepted here and the decoded frame is checked against the same bounds below.
+  if (!params || params->width < 0 || params->height < 0 ||
       params->width > kMaxSourceDimension || params->height > kMaxSourceDimension) {
     return result_type::err(frame_error("no supported video stream within preview bounds"));
   }

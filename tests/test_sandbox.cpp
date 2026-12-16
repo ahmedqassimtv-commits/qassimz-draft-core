@@ -89,7 +89,7 @@ STEST(sandbox_survives_hostile_and_invalid_inputs) {
     auto& box = *started.value();
     const fs::path dir = sandboxDir("hostile-files");
 
-    // Random bytes named like a video: read safely and refused, never Ok.
+    // Random bytes named like a video: read safely and declined by the worker, never Ok.
     const fs::path junk = dir / "junk.mp4";
     {
         std::mt19937 rng(1234);
@@ -97,7 +97,7 @@ STEST(sandbox_survives_hostile_and_invalid_inputs) {
         for (int i = 0; i < 256 * 1024; ++i) f.put(static_cast<char>(rng() & 0xff));
     }
     const auto j = box.firstFrame(u8(junk));
-    SCHECK(j.verdict == SandboxVerdict::Unsupported || j.verdict == SandboxVerdict::Rejected);
+    SCHECK(j.verdict == SandboxVerdict::Unsupported);
 
     // A truncated real clip: the header survives, the data does not.
     const fs::path cut = dir / "cut.mp4";
