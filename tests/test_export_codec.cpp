@@ -1,0 +1,67 @@
+// What an export is allowed to use (order 4.3, 4.4): a codec that this build cannot encode is an error, never
+// a file in another coding under the requested name; GPL encoders (libx264/libx265) only when the caller allows
+// them; and a writer whose encoder could not be opened fails cleanly.
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+#include <string>
+
+#include "qd/media/Media.h"
+
+using namespace qd;
+
+void qdTestRegister(const char* name, std::function<void()> fn);
+void qdTestCheck(bool ok, const char* expr, const char* file, int line);
+#define EXTEST(name) static void name(); static int reg_##name = (qdTestRegister(#name, name), 0); static void name()
+#define EXCHECK(c) qdTestCheck((c), #c, __FILE__, __LINE__)
+
+#if defined(QD_HAS_FFMPEG)
+namespace {
+namespace fs = std::filesystem;
+EncodeSettings small(const std::string& codec) {
+    EncodeSettings s;
+    s.width = 64;
+    s.height = 36;
+    s.frameRate = FrameRate{Rational(25)};
+    s.videoCodec = codec;
+    s.hardware = HardwareMode::Off;
+    s.withAudio = false;
+    s.allowGpl = false;
+    return s;
+}
+} // namespace
+
+EXTEST(export_gpl_encoders_are_off_unless_the_build_says_otherwise) {
+#if defined(QD_DEVELOPMENT_GPL_ENCODERS)
+    EXCHECK(EncodeSettings{}.allowGpl);  // development build: stated in the build log as not for release
+#else
+    EXCHECK(!EncodeSettings{}.allowGpl);
+#endif
+}
+
+EXTEST(export_refuses_a_codec_it_cannot_encode_instead_of_substituting) {
+    // No GPL and no hardware: no HEVC encoder is left on Linux (libx265 only) or Windows (hardware only).
+    const std::string path = (fs::temp_directory_path() / "qd_export_hevc.mp4").string();
+    fs::remove(path);
+    auto w = createMediaWriter(path, small("hevc"));
+    EXCHECK(!w.ok());
+    if (!w) EXCHECK(w.error().message.find("no video encoder") != std::string::npos);
+    // Asking for libx264 by name without allowing GPL is refused the same way.
+    auto x = createMediaWriter(path, small("libx264"));
+    EXCHECK(!x.ok());
+    fs::remove(path);
+}
+
+EXTEST(export_uses_mpeg4_only_when_asked_by_name) {
+    const std::string path = (fs::temp_directory_path() / "qd_export_mpeg4.mp4").string();
+    auto w = createMediaWriter(path, small("mpeg4"));
+    EXCHECK(w.ok());
+    if (!w) return;
+    Image frame(64, 36, Color(0.2f, 0.4f, 0.6f, 1.0f));
+    EXCHECK(w.value()->writeVideo(frame).ok());
+    EXCHECK(w.value()->finish().ok());
+    auto r = openMediaReader(path);
+    EXCHECK(r.ok() && r.value()->info().videoCodec == "mpeg4");
+    fs::remove(path);
+}
+#endif
