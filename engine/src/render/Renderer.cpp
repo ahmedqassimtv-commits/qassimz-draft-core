@@ -176,7 +176,8 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         auto* d = doc.value();
         const int depth = m_project.linkDepth + 1;
         return interpolatedSource(clip, clip.sourceFrameTime(t, seq.frameRate.frameDuration()), ls->frameRate,
-                                  "link:" + clip.linkedPath + ":" + std::to_string(ls->id) + ":" + std::to_string(quality),
+                                  "link:" + clip.linkedPath + ":" + std::to_string(d->generation) + ":" + std::to_string(ls->id) + ":" +
+                                      std::to_string(quality),
                                   [&](Time at) {
                                       d->project->linkDepth = depth;
                                       auto r = d->renderer->renderFrame(*ls, at, {quality});

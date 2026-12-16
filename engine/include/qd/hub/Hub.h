@@ -1,6 +1,6 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - the logic behind "Qassimz Draft" desktop app
-// (the hub that installs, updates and launches every app, like a creative-cloud manager).
+// Draft Core engine - the logic behind Draft Space, Effect Draft's hub app (installs, updates and launches
+// every app, like a creative-cloud manager).
 //
 // The hub UI is HTML; this module does the trusted work: version maths, update plans,
 // integrity checks (SHA-256) and the registry of installed apps and file associations.
@@ -23,14 +23,30 @@ struct Version {
 };
 
 struct AppInfo {
-    std::string id;          // "effect-draft-pro"
-    std::string name;        // "Effect Draft Pro"
+    std::string id;          // "filmdraft-pro"
+    std::string name;        // "FilmDraft Pro"
     std::string role;        // "Video editing"
     std::string accent;      // brand colour for tiles
-    std::vector<std::string> extensions; // file types it opens
+    std::vector<std::string> extensions; // file types it opens (its own first)
     std::string executable;  // relative to install root
+    // From the suite manifest (qcore::app registry, stage 7):
+    std::string adobeEquivalent;  // "Adobe Premiere Pro"
+    std::string status;           // "active" | "planned" | "deferred"
+    std::string maturity;         // "L0".."L5"
+    int wave = 0;                 // build order: 0 = the hub, 1 = first creative app, ...
 };
-const std::vector<AppInfo>& apps(); // the Qassimz Draft family
+// The Effect Draft family, from the suite manifest (engine/src/hub/SuiteManifest.cpp) as qcore::app validates it.
+const std::vector<AppInfo>& apps();
+const AppInfo* findApp(const std::string& id);
+// The suite manifest as stored (qcore::app manifest format, schema 1.0.0).
+const std::string& suiteManifest();
+
+// Each app's own folders under the suite root: <root>/<app id>/{data,settings,cache,recovery}. Ids are checked
+// (lowercase ASCII letters, digits and '-' only), so no app can reach another's folders.
+struct AppFolders {
+    std::string root, data, settings, cache, recovery;
+};
+Result<AppFolders> appFolders(const std::string& suiteRoot, const std::string& appId);
 
 struct Release {
     std::string app;

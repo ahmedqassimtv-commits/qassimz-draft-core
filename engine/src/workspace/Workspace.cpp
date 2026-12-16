@@ -294,7 +294,7 @@ const std::vector<PanelType>& panelTypes() {
         {"info", "Info", "native", 200, 100, {}},                {"markers", "Markers", "native", 220, 120, {}},
         {"libraries", "Libraries", "web", 240, 200, {}},         {"learn", "Learn", "web", 260, 200, {}},
         {"home", "Home", "web", 600, 400, {}},
-        // Effect Draft Pro (editing)
+        // FilmDraft Pro (editing)
         {"source", "Source Monitor", "native", 320, 200, {"effect"}},     {"program", "Program Monitor", "native", 320, 200, {"effect"}},
         {"timeline", "Timeline", "native", 400, 140, {"effect", "motion"}}, {"tools", "Tools", "native", 40, 120, {"effect", "foto"}},
         {"audio_meters", "Audio Meters", "native", 48, 120, {"effect", "sound"}},

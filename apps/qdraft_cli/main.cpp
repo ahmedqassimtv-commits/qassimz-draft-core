@@ -103,7 +103,7 @@ const char* kArabicTitle = R"JSON({
 
 int demo(const std::string& outDir, const std::string& clipA, const std::string& clipB, const std::string& music) {
     std::printf("%s\n", qd_version());
-    qd_project* p = qd_project_new("Effect Draft Pro demo");
+    qd_project* p = qd_project_new("FilmDraft Pro demo");
     qd_id seq = checkId(qd_sequence_add(p, "Main Edit", 1280, 720, 30, 1), "sequence");
     qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO);
     qd_id v2 = qd_track_add(p, seq, QD_TRACK_VIDEO);

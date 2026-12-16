@@ -215,6 +215,8 @@ target_link_libraries(qd_core PRIVATE qcore-image qcore-metadata)
 target_link_libraries(qd_core PRIVATE qcore-interchange)
 # Third-party effect plugins (qcore plugin ABI) and static reading of Adobe effect modules.
 target_link_libraries(qd_core PRIVATE qcore-plugin)
+# The suite's app registry (hub/SuiteManifest.cpp) is parsed and validated by qcore-app.
+target_link_libraries(qd_core PRIVATE qcore-app)
 if(WIN32)
   # Isolated media decoding (qd::MediaSandbox): qcore's worker supervisor, IPC and security, Windows only.
   target_link_libraries(qd_core PRIVATE qcore-host qcore-ipc qcore-security)
