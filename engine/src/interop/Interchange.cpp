@@ -80,7 +80,36 @@ std::string readText(const std::string& path) {
 }
 
 // UTF-8 std::string <-> fs::path without going through the Windows ANSI code page.
-fs::path utf8Path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+// Bytes that are not valid UTF-8 become U+FFFD: on Windows a path is converted to UTF-16 and invalid UTF-8 throws
+// there, so a damaged name in a file someone else made must not reach fs::path as it is.
+std::u8string validUtf8(const std::string& s) {
+    std::u8string out;
+    out.reserve(s.size());
+    const auto* p = reinterpret_cast<const unsigned char*>(s.data());
+    const size_t n = s.size();
+    for (size_t i = 0; i < n;) {
+        const unsigned char c = p[i];
+        size_t len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+        bool ok = len > 0 && i + len <= n;
+        uint32_t cp = len == 1 ? c : len == 2 ? (c & 0x1Fu) : len == 3 ? (c & 0x0Fu) : (c & 0x07u);
+        for (size_t k = 1; ok && k < len; ++k) {
+            ok = (p[i + k] & 0xC0) == 0x80;
+            cp = (cp << 6) | (p[i + k] & 0x3Fu);
+        }
+        // Overlong forms, surrogates and values past U+10FFFF are invalid too.
+        ok = ok && !(len == 2 && cp < 0x80) && !(len == 3 && cp < 0x800) && !(len == 4 && (cp < 0x10000 || cp > 0x10FFFF)) &&
+             !(cp >= 0xD800 && cp <= 0xDFFF);
+        if (ok) {
+            out.append(reinterpret_cast<const char8_t*>(p + i), len);
+            i += len;
+        } else {
+            out += u8"\uFFFD";
+            ++i;
+        }
+    }
+    return out;
+}
+fs::path utf8Path(const std::string& s) { return fs::path(validUtf8(s)); }
 std::string utf8String(const fs::path& p) {
     const std::u8string u = p.generic_u8string();
     return std::string(u.begin(), u.end());
