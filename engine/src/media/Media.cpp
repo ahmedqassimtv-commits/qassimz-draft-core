@@ -218,6 +218,10 @@ bool CompressedFormat::matches(const CompressedFormat& o) const {
     return false;  // other intra codecs: not proven safe to mix yet
 }
 
+#ifndef QD_HAS_FFMPEG
+std::string mediaBackendLicenceJson() { return "{\"backend\":\"none\"}"; }
+#endif
+
 bool mediaBackendAvailable() {
 #ifdef QD_HAS_FFMPEG
     return true;

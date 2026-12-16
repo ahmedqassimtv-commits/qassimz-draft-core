@@ -54,7 +54,7 @@ using qcore::fonts::parse_index;
 class temp_dir {
  public:
   temp_dir() {
-    // REG-267: named after the running test, not the random seed. ctest runs every test in its own
+    // REG-274: named after the running test, not the random seed. ctest runs every test in its own
     // process, in parallel; the seed is the same in all of them, so two tests built the same folder and
     // one removed it while the other was writing ("cannot remove: Directory not empty").
     const auto* test = ::testing::UnitTest::GetInstance()->current_test_info();

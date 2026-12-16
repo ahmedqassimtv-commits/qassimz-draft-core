@@ -389,6 +389,9 @@ QD_API int qd_psd_render(const char* path, uint8_t* rgba, int stride, int* out_w
 /* JSON description of the PSD layers (name, bounds, opacity, blend, visible). Valid until next call. */
 QD_API const char* qd_psd_layers_json(const char* path);
 
+/* The licence each linked FFmpeg library states at run time: {"backend","libraries":{name:{licence,gpl,nonfree}}} */
+QD_API const char* qd_media_licence_json(void);
+
 /* ---- GPU (Vulkan: NVIDIA / AMD / Intel / Apple via MoltenVK) */
 /* JSON array of adapters: [{index,name,vendor,api,discrete,software,memoryMB}] */
 QD_API const char* qd_gpu_list_json(void);

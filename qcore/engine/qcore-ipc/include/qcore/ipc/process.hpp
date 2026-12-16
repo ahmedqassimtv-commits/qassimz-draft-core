@@ -45,7 +45,7 @@ struct job_object_options {
   std::optional<std::uint32_t> active_process_limit;
   // JOB_OBJECT_LIMIT_PROCESS_MEMORY cap in bytes (committed memory per process). A process that asks for more
   // gets an allocation failure, and the decoder fails that request instead of exhausting the machine. Unset =
-  // no memory limit, as before (REG-263).
+  // no memory limit, as before (REG-271).
   std::optional<std::size_t> process_memory_limit;
 };
 
