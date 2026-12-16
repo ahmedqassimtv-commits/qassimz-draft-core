@@ -13,9 +13,7 @@
 
 #if defined(_WIN32)
 #include <windows.h>
-#include <initguid.h>  // the device-property keys below are defined in this file
 #include <audioclient.h>
-#include <functiondiscoverykeys_devpkey.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #endif
@@ -96,13 +94,17 @@ std::string endpointId(IMMDevice* d) {
     CoTaskMemFree(id);
     return s;
 }
+// PKEY_Device_FriendlyName, spelled out: functiondiscoverykeys_devpkey.h needs initguid.h and propkeydef.h in
+// a set order to define it, and only this one key is used.
+constexpr PROPERTYKEY kDeviceFriendlyName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+
 std::string endpointName(IMMDevice* d) {
     Com<IPropertyStore> props;
     if (FAILED(d->OpenPropertyStore(STGM_READ, props.put()))) return {};
     PROPVARIANT v;
     PropVariantInit(&v);
     std::string name;
-    if (SUCCEEDED(props->GetValue(PKEY_Device_FriendlyName, &v)) && v.vt == VT_LPWSTR) name = narrow(v.pwszVal);
+    if (SUCCEEDED(props->GetValue(kDeviceFriendlyName, &v)) && v.vt == VT_LPWSTR) name = narrow(v.pwszVal);
     PropVariantClear(&v);
     return name;
 }
