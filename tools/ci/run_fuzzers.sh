@@ -16,7 +16,11 @@ for exe in "$build"/fuzz-*; do
         echo "fuzz-$name: OK ($(grep -oE 'Done [0-9]+ runs' "fuzz-out/$name.log" | tail -1))"
     else
         echo "fuzz-$name: FAILED"
-        grep -m3 -E 'ERROR|SUMMARY|runtime error|what\(\)' "fuzz-out/$name.log"
+        # The whole report (stack included) and the input itself, so a failure can be reproduced from the log alone.
+        grep -E 'ERROR|SUMMARY|runtime error|what\(\)|^ +#[0-9]+ .* in (qd|LLVMFuzzer)' "fuzz-out/$name.log" | head -20
+        for input in fuzz-out/"$name"-crash-* fuzz-out/"$name"-oom-* fuzz-out/"$name"-timeout-*; do
+            [ -f "$input" ] && echo "input $(basename "$input") ($(wc -c < "$input") bytes), base64:" && base64 -w0 "$input" | head -c 8192 && echo
+        done
         failed=1
     fi
     rm -rf "$work"

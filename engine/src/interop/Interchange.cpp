@@ -35,7 +35,26 @@ std::string lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
     return s;
 }
-constexpr double kMaxImportNumber = 1e9;
+constexpr double kMaxImportNumber = 1e8;
+
+// A frame rate read from a file: 1 to 1000 frames per second with a numerator and denominator of at most 240000
+// (119.88 fps is 120000/1001). Anything else is not a real rate and reads as 25. Together with kMaxImportNumber
+// this keeps every exact time built from a file well inside 64-bit arithmetic.
+Rational validRate(Rational r) {
+    constexpr int64_t kMaxTerm = 240000;
+    if (r.num <= 0 || r.den <= 0 || r.num > kMaxTerm || r.den > kMaxTerm) return Rational(25);
+    if (r < Rational(1) || r > Rational(1000)) return Rational(25);
+    return r;
+}
+// The same for a rate given as a number: NTSC rates snap to their exact fractions.
+Rational rateFromDouble(double f) {
+    if (!std::isfinite(f) || f < 1 || f > 1000) return Rational(25);
+    if (std::abs(f - 29.97) < 0.01) return Rational(30000, 1001);
+    if (std::abs(f - 23.976) < 0.01) return Rational(24000, 1001);
+    if (std::abs(f - 59.94) < 0.01) return Rational(60000, 1001);
+    if (std::abs(f - 119.88) < 0.01) return Rational(120000, 1001);
+    return validRate(Rational(int64_t(std::llround(f))));
+}
 
 double num(const std::string& s, double def = 0) {
     if (s.empty()) return def;
@@ -240,7 +259,7 @@ Rational xmemlRate(const Element* rate) {
     if (!rate) return Rational(25);
     const int64_t tb = std::max<int64_t>(1, inum(rate->childText("timebase"), 25));
     const bool ntsc = lower(rate->childText("ntsc")) == "true";
-    return ntsc ? Rational(tb * 1000, 1001) : Rational(tb);
+    return validRate(ntsc ? Rational(tb * 1000, 1001) : Rational(tb));
 }
 
 void collectSequences(const Element* e, std::vector<const Element*>& out) {
@@ -896,7 +915,7 @@ Result<ProjectPtr> importFcpxml(const std::string& text, const std::string& base
             const std::string id = r->attrOr("id");
             if (r->name == "format") {
                 const Rational fd = fcpTime(r->attrOr("frameDuration", "1/25s"));
-                ctx.formatRate[id] = fd.num > 0 ? fd.inverse() : Rational(25);
+                ctx.formatRate[id] = fd.num > 0 ? validRate(fd.inverse()) : Rational(25);
                 ctx.formatSize[id] = {int(inum(r->attrOr("width", "1920"))), int(inum(r->attrOr("height", "1080")))};
             } else if (r->name == "asset") {
                 FcpAsset a;
@@ -1068,6 +1087,8 @@ int64_t tcToFrames(const std::string& tc, Rational fps) {
     int h = 0, m = 0, s = 0, f = 0;
     char sep = ':';
     if (std::sscanf(tc.c_str(), "%d:%d:%d%c%d", &h, &m, &s, &sep, &f) != 5) return -1;
+    // Timecode fields have fixed ranges; anything outside them is not a timecode.
+    if (h < 0 || h > 99 || m < 0 || m > 59 || s < 0 || s > 59 || f < 0 || f > 999) return -1;
     const int base = int(std::lround(fps.toDouble()));
     if (base <= 0) return -1;  // a rate below half a frame per second has no timecode
     int64_t total = ((int64_t(h) * 60 + m) * 60 + s) * base + f;
@@ -1101,11 +1122,11 @@ std::string framesToTc(int64_t fr, Rational fps) {
 Result<ProjectPtr> importEdl(const std::string& text, FrameRate rate, ImportReport& rep) {
     std::istringstream in(text);
     std::string line, title = "EDL";
-    Rational fps = rate.fps;
+    Rational fps = validRate(rate.fps);
     if (size_t qr = text.find("QD RATE:"); qr != std::string::npos) {  // our own exports carry the exact rate
         std::string r = xml::trim(text.substr(qr + 8, text.find('\n', qr) - qr - 8));
         size_t sl = r.find('/');
-        fps = sl == std::string::npos ? Rational(inum(r, 25)) : Rational(inum(r.substr(0, sl)), std::max<int64_t>(1, inum(r.substr(sl + 1))));
+        fps = validRate(sl == std::string::npos ? Rational(inum(r, 25)) : Rational(inum(r.substr(0, sl)), std::max<int64_t>(1, inum(r.substr(sl + 1)))));
     }
     struct Ev { std::string reel, track, trans; int64_t tdur = 0, si = 0, so = 0, ri = 0, ro = 0; std::string clipName, source; };
     std::vector<Ev> events;
@@ -1148,7 +1169,7 @@ Result<ProjectPtr> importEdl(const std::string& text, FrameRate rate, ImportRepo
         e.so = tcToFrames(tok[k + 1], fps);
         e.ri = tcToFrames(tok[k + 2], fps);
         e.ro = tcToFrames(tok[k + 3], fps);
-        if (e.si < 0 || e.ri < 0) { rep.warnings.push_back("bad timecode: " + t); continue; }
+        if (e.si < 0 || e.so < 0 || e.ri < 0 || e.ro < 0) { rep.warnings.push_back("bad timecode: " + t); continue; }
         events.push_back(e);
     }
     if (events.empty()) return makeError("EDL has no events");
@@ -1401,8 +1422,7 @@ Result<ProjectPtr> importOtio(const std::string& text, ImportReport& rep) {
         if (j.isObject()) {
             if (j.at("OTIO_SCHEMA").asString().rfind("RationalTime", 0) == 0) {
                 const double r = j.at("rate").asNumber(25);
-                fps = std::abs(r - 29.97) < 0.01 ? Rational(30000, 1001) : std::abs(r - 23.976) < 0.01 ? Rational(24000, 1001)
-                      : std::abs(r - 59.94) < 0.01 ? Rational(60000, 1001) : Rational(int64_t(std::llround(r)));
+                fps = rateFromDouble(r);
                 return true;
             }
             for (const auto& [k, v] : j.asObject())
@@ -1626,8 +1646,7 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
                 const double tpf = std::strtod(inner->childText("FrameRate", "0").c_str(), nullptr);
                 if (std::isfinite(tpf) && tpf >= kTicks / 1000 && tpf <= kTicks) {  // 1 to 1000 frames per second
                     const double f = kTicks / tpf;
-                    fps = std::abs(f - 29.97) < 0.01 ? Rational(30000, 1001) : std::abs(f - 23.976) < 0.01 ? Rational(24000, 1001)
-                          : std::abs(f - 59.94) < 0.01 ? Rational(60000, 1001) : Rational(int64_t(std::llround(f)));
+                    fps = rateFromDouble(f);
                 }
             }
             if (!seq) seq = project->addSequence(name, w, h, FrameRate{fps});
