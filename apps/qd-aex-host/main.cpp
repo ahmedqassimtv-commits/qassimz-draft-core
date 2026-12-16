@@ -13,6 +13,9 @@
 // suites built on them (ANSI, Handle, Iterate8/16, World 1/2, Pixel Data, Fill Matte, World Transform, Param
 // Utils). Everything else answers "not available" rather than crashing: an effect that needs SmartFX, 32-bit float
 // or AEGP services reports it.
+#ifndef NOMINMAX
+#define NOMINMAX  // windows.h must not turn std::min / std::max into macros
+#endif
 #include <windows.h>
 
 #include <algorithm>
@@ -29,11 +32,14 @@
 #include <fcntl.h>
 #include <io.h>
 
+#include "AEConfig.h"
+#include "entry.h"
 #include "AE_Effect.h"
 #include "AE_EffectCB.h"
 #include "AE_EffectCBSuites.h"
 #include "AE_EffectSuites.h"
 #include "AE_EffectVers.h"
+#include "PrSDKAESupport.h"
 #include "SPBasic.h"
 
 #include "../../engine/src/plugins/AexProtocol.h"
@@ -94,39 +100,59 @@ PF_Err resizeHandle(A_u_longlong size, PF_Handle* hP) {
 }
 
 // ---------------------------------------------------------------- worlds
-bool isDeep(const PF_EffectWorld* w) { return (w->world_flags & PF_WorldFlag_DEEP) != 0; }
+// Every world this host makes is remembered with its pixel format: 8-bit (ARGB32), 16-bit (ARGB64, flagged
+// DEEP as After Effects does) or 32-bit float (ARGB128, which plugins learn through PF_GetPixelFormat).
+std::map<const void*, PF_PixelFormat>& worldFormats() {
+    static std::map<const void*, PF_PixelFormat> m;
+    return m;
+}
+PF_PixelFormat formatOf(const PF_EffectWorld* w) {
+    if (!w) return PF_PixelFormat_ARGB32;
+    const auto it = worldFormats().find(w->data);
+    if (it != worldFormats().end()) return it->second;
+    return (w->world_flags & PF_WorldFlag_DEEP) ? PF_PixelFormat_ARGB64 : PF_PixelFormat_ARGB32;
+}
+bool isDeep(const PF_EffectWorld* w) { return formatOf(w) == PF_PixelFormat_ARGB64; }
+bool isFloat(const PF_EffectWorld* w) { return formatOf(w) == PF_PixelFormat_ARGB128; }
+size_t bytesPerPixel(PF_PixelFormat f) {
+    return f == PF_PixelFormat_ARGB128 ? sizeof(PF_PixelFloat) : f == PF_PixelFormat_ARGB64 ? sizeof(PF_Pixel16) : sizeof(PF_Pixel);
+}
 
-void initWorld(PF_EffectWorld* w, A_long width, A_long height, bool deep, bool clear) {
+bool initWorld(PF_EffectWorld* w, A_long width, A_long height, PF_PixelFormat fmt, bool clear) {
     std::memset(w, 0, sizeof(*w));
-    const A_long bpp = deep ? A_long(sizeof(PF_Pixel16)) : A_long(sizeof(PF_Pixel));
-    w->rowbytes = width * bpp;
+    if (width < 0 || height < 0 || width > A_long(proto::kMaxSide) || height > A_long(proto::kMaxSide)) return false;
+    w->rowbytes = A_long(size_t(width) * bytesPerPixel(fmt));
     w->width = width;
     w->height = height;
-    w->world_flags = PF_WorldFlag_WRITEABLE | (deep ? PF_WorldFlag_DEEP : 0);
-    const size_t bytes = size_t(w->rowbytes) * size_t(height ? height : 1);
-    w->data = static_cast<PF_PixelPtr>(clear ? std::calloc(bytes ? bytes : 1, 1) : std::malloc(bytes ? bytes : 1));
-    w->extent_hint.left = 0;
-    w->extent_hint.top = 0;
-    w->extent_hint.right = width;
-    w->extent_hint.bottom = height;
+    w->world_flags = PF_WorldFlag_WRITEABLE | (fmt == PF_PixelFormat_ARGB64 ? PF_WorldFlag_DEEP : 0);
+    const size_t bytes = std::max<size_t>(1, size_t(w->rowbytes) * size_t(height));
+    w->data = static_cast<PF_PixelPtr>(clear ? std::calloc(bytes, 1) : std::malloc(bytes));
+    w->extent_hint = {0, 0, width, height};
     w->pix_aspect_ratio.num = 1;
     w->pix_aspect_ratio.den = 1;
+    if (w->data) worldFormats()[w->data] = fmt;
+    return w->data != nullptr;
+}
+void freeWorld(PF_EffectWorld* w) {
+    if (!w || !w->data) return;
+    worldFormats().erase(w->data);
+    std::free(w->data);
+    w->data = nullptr;
 }
 
 PF_Err newWorld(PF_ProgPtr, A_long width, A_long height, PF_NewWorldFlags flags, PF_EffectWorld* world) {
-    if (!world || width < 0 || height < 0 || width > A_long(proto::kMaxSide) || height > A_long(proto::kMaxSide))
-        return PF_Err_BAD_CALLBACK_PARAM;
-    initWorld(world, width, height, (flags & PF_NewWorldFlag_DEEP_PIXELS) != 0, (flags & PF_NewWorldFlag_CLEAR_PIXELS) != 0);
-    return world->data ? PF_Err_NONE : PF_Err_OUT_OF_MEMORY;
+    if (!world) return PF_Err_BAD_CALLBACK_PARAM;
+    const PF_PixelFormat fmt = (flags & PF_NewWorldFlag_DEEP_PIXELS) ? PF_PixelFormat_ARGB64 : PF_PixelFormat_ARGB32;
+    return initWorld(world, width, height, fmt, (flags & PF_NewWorldFlag_CLEAR_PIXELS) != 0) ? PF_Err_NONE
+                                                                                            : PF_Err_OUT_OF_MEMORY;
 }
 PF_Err disposeWorld(PF_ProgPtr, PF_EffectWorld* world) {
     if (!world) return PF_Err_BAD_CALLBACK_PARAM;
-    std::free(world->data);
-    world->data = nullptr;
+    freeWorld(world);
     return PF_Err_NONE;
 }
 
-template <class P> P* pixelAt(PF_EffectWorld* w, A_long x, A_long y) {
+template <class P> P* pixelAt(const PF_EffectWorld* w, A_long x, A_long y) {
     return reinterpret_cast<P*>(reinterpret_cast<char*>(w->data) + size_t(y) * size_t(w->rowbytes)) + x;
 }
 
@@ -141,16 +167,26 @@ PF_Rect clipRect(const PF_Rect* area, const PF_EffectWorld* w) {
     return r;
 }
 
+// Channel ranges: 8-bit 0..255, 16-bit 0..32768, float 0..1.
+template <class P> constexpr float channelMax() {
+    if constexpr (std::is_same_v<P, PF_Pixel>) return float(PF_MAX_CHAN8);
+    else if constexpr (std::is_same_v<P, PF_Pixel16>) return float(PF_MAX_CHAN16);
+    else return 1.0f;
+}
+template <class C> C fromFloat(float v, float max) {
+    if constexpr (std::is_floating_point_v<C>) return C(v);
+    else return C(std::lround(std::clamp(v, 0.0f, max)));
+}
+
 template <class P, class Fn>
 PF_Err iterateImpl(PF_EffectWorld* src, const PF_Rect* area, const PF_Point* origin, void* refcon, Fn fn,
                    PF_EffectWorld* dst) {
     if (!dst || !fn) return PF_Err_BAD_CALLBACK_PARAM;
     const PF_Rect r = clipRect(area, dst);
-    P zero{};
     for (A_long y = r.top; y < r.bottom; ++y)
         for (A_long x = r.left; x < r.right; ++x) {
-            P inCopy = zero;
-            P* in = &inCopy;
+            P outside{};
+            P* in = &outside;
             if (src) {
                 const A_long sx = x + (origin ? origin->h : 0), sy = y + (origin ? origin->v : 0);
                 if (sx >= 0 && sy >= 0 && sx < src->width && sy < src->height) in = pixelAt<P>(src, sx, sy);
@@ -177,6 +213,14 @@ PF_Err iterateOrigin16(PF_InData*, A_long, A_long, PF_EffectWorld* src, const PF
                        PF_EffectWorld* dst) {
     return iterateImpl<PF_Pixel16>(src, area, origin, refcon, fn, dst);
 }
+PF_Err iterateFloat(PF_InData*, A_long, A_long, PF_EffectWorld* src, const PF_Rect* area, void* refcon,
+                    PF_IteratePixelFloatFunc fn, PF_EffectWorld* dst) {
+    return iterateImpl<PF_PixelFloat>(src, area, nullptr, refcon, fn, dst);
+}
+PF_Err iterateOriginFloat(PF_InData*, A_long, A_long, PF_EffectWorld* src, const PF_Rect* area,
+                          const PF_Point* origin, void* refcon, PF_IteratePixelFloatFunc fn, PF_EffectWorld* dst) {
+    return iterateImpl<PF_PixelFloat>(src, area, origin, refcon, fn, dst);
+}
 PF_Err iterateGeneric(A_long iterations, void* refcon, PF_Err (*fn)(void*, A_long, A_long, A_long)) {
     if (!fn) return PF_Err_BAD_CALLBACK_PARAM;
     if (iterations == PF_Iterations_ONCE_PER_PROCESSOR) iterations = 1;
@@ -186,11 +230,11 @@ PF_Err iterateGeneric(A_long iterations, void* refcon, PF_Err (*fn)(void*, A_lon
 }
 
 PF_Err copyWorld(PF_ProgPtr, PF_EffectWorld* src, PF_EffectWorld* dst, PF_Rect* srcR, PF_Rect* dstR) {
-    if (!src || !dst || isDeep(src) != isDeep(dst)) return PF_Err_BAD_CALLBACK_PARAM;
+    if (!src || !dst || formatOf(src) != formatOf(dst)) return PF_Err_BAD_CALLBACK_PARAM;
     const PF_Rect s = clipRect(srcR, src), d = clipRect(dstR, dst);
     const A_long sw = s.right - s.left, sh = s.bottom - s.top, dw = d.right - d.left, dh = d.bottom - d.top;
     if (sw <= 0 || sh <= 0 || dw <= 0 || dh <= 0) return PF_Err_NONE;
-    const size_t bpp = isDeep(src) ? sizeof(PF_Pixel16) : sizeof(PF_Pixel);
+    const size_t bpp = bytesPerPixel(formatOf(src));
     for (A_long y = 0; y < dh; ++y) {
         const A_long sy = s.top + (sh == dh ? y : y * sh / dh);
         char* out = reinterpret_cast<char*>(dst->data) + size_t(d.top + y) * size_t(dst->rowbytes) + size_t(d.left) * bpp;
@@ -214,29 +258,100 @@ template <class P> PF_Err fillImpl(const P* color, const PF_Rect* rect, PF_Effec
     return PF_Err_NONE;
 }
 PF_Err fill8(PF_ProgPtr, const PF_Pixel* color, const PF_Rect* rect, PF_EffectWorld* w) {
-    return isDeep(w) ? PF_Err_BAD_CALLBACK_PARAM : fillImpl(color, rect, w);
+    return w && formatOf(w) == PF_PixelFormat_ARGB32 ? fillImpl(color, rect, w) : PF_Err_BAD_CALLBACK_PARAM;
 }
 PF_Err fill16(PF_ProgPtr, const PF_Pixel16* color, const PF_Rect* rect, PF_EffectWorld* w) {
-    return isDeep(w) ? fillImpl(color, rect, w) : PF_Err_BAD_CALLBACK_PARAM;
+    return w && isDeep(w) ? fillImpl(color, rect, w) : PF_Err_BAD_CALLBACK_PARAM;
+}
+PF_Err fillFloat(PF_ProgPtr, const PF_PixelFloat* color, const PF_Rect* rect, PF_EffectWorld* w) {
+    return w && isFloat(w) ? fillImpl(color, rect, w) : PF_Err_BAD_CALLBACK_PARAM;
 }
 
-template <class P, int Max> void premultiplyImpl(bool forward, PF_EffectWorld* w) {
+template <class P> void premultiplyImpl(bool forward, PF_EffectWorld* w) {
+    const float max = channelMax<P>();
     for (A_long y = 0; y < w->height; ++y)
         for (A_long x = 0; x < w->width; ++x) {
             P* p = pixelAt<P>(w, x, y);
-            const double a = double(p->alpha) / Max;
+            const float a = float(p->alpha) / max;
             for (auto* c : {&p->red, &p->green, &p->blue}) {
-                const double v = forward ? *c * a : (a > 0 ? std::min<double>(Max, *c / a) : 0.0);
-                *c = static_cast<std::remove_reference_t<decltype(*c)>>(std::lround(v));
+                const float v = forward ? float(*c) * a : (a > 0 ? float(*c) / a : 0.0f);
+                *c = fromFloat<std::remove_reference_t<decltype(*c)>>(v, max);
             }
         }
 }
 PF_Err premultiply(PF_ProgPtr, A_long forward, PF_EffectWorld* w) {
     if (!w) return PF_Err_BAD_CALLBACK_PARAM;
-    if (isDeep(w)) premultiplyImpl<PF_Pixel16, PF_MAX_CHAN16>(forward != 0, w);
-    else premultiplyImpl<PF_Pixel, PF_MAX_CHAN8>(forward != 0, w);
+    if (isFloat(w)) premultiplyImpl<PF_PixelFloat>(forward != 0, w);
+    else if (isDeep(w)) premultiplyImpl<PF_Pixel16>(forward != 0, w);
+    else premultiplyImpl<PF_Pixel>(forward != 0, w);
     return PF_Err_NONE;
 }
+
+// blend: 0 = all src1, 0x10000 = all src2.
+template <class P> void blendImpl(const PF_EffectWorld* a, const PF_EffectWorld* b, float t, PF_EffectWorld* d) {
+    const float max = channelMax<P>();
+    const A_long w = std::min({a->width, b->width, d->width}), h = std::min({a->height, b->height, d->height});
+    for (A_long y = 0; y < h; ++y)
+        for (A_long x = 0; x < w; ++x) {
+            const P* p = pixelAt<P>(a, x, y);
+            const P* q = pixelAt<P>(b, x, y);
+            P* o = pixelAt<P>(d, x, y);
+            using C = std::remove_reference_t<decltype(o->red)>;
+            o->alpha = fromFloat<C>(float(p->alpha) + (float(q->alpha) - float(p->alpha)) * t, max);
+            o->red = fromFloat<C>(float(p->red) + (float(q->red) - float(p->red)) * t, max);
+            o->green = fromFloat<C>(float(p->green) + (float(q->green) - float(p->green)) * t, max);
+            o->blue = fromFloat<C>(float(p->blue) + (float(q->blue) - float(p->blue)) * t, max);
+        }
+}
+PF_Err blend(PF_ProgPtr, const PF_EffectWorld* a, const PF_EffectWorld* b, PF_Fixed ratio, PF_EffectWorld* d) {
+    if (!a || !b || !d || formatOf(a) != formatOf(d) || formatOf(b) != formatOf(d)) return PF_Err_BAD_CALLBACK_PARAM;
+    const float t = std::clamp(float(ratio) / 65536.0f, 0.0f, 1.0f);
+    if (isFloat(d)) blendImpl<PF_PixelFloat>(a, b, t, d);
+    else if (isDeep(d)) blendImpl<PF_Pixel16>(a, b, t, d);
+    else blendImpl<PF_Pixel>(a, b, t, d);
+    return PF_Err_NONE;
+}
+
+// Sampling at 16.16 fixed-point coordinates. Pixel centres sit at integers (After Effects' convention);
+// outside the image is transparent (PF_SampleEdgeBehav_ZERO, the only behaviour After Effects defines).
+template <class P> P fetch(const PF_EffectWorld* w, A_long x, A_long y, bool repeat) {
+    if (repeat) {
+        x = std::clamp<A_long>(x, 0, w->width - 1);
+        y = std::clamp<A_long>(y, 0, w->height - 1);
+    } else if (x < 0 || y < 0 || x >= w->width || y >= w->height) {
+        return P{};
+    }
+    return *pixelAt<P>(w, x, y);
+}
+template <class P> PF_Err sampleImpl(PF_Fixed fx, PF_Fixed fy, const PF_SampPB* pb, P* dst, bool bilinear) {
+    if (!pb || !pb->src || !dst || pb->src->width <= 0 || pb->src->height <= 0) return PF_Err_BAD_CALLBACK_PARAM;
+    const bool repeat = false;  // After Effects supports only PF_SampleEdgeBehav_ZERO: transparent outside
+    const double x = fx / 65536.0, y = fy / 65536.0;
+    if (!bilinear) {
+        *dst = fetch<P>(pb->src, A_long(std::floor(x + 0.5)), A_long(std::floor(y + 0.5)), repeat);
+        return PF_Err_NONE;
+    }
+    const A_long x0 = A_long(std::floor(x)), y0 = A_long(std::floor(y));
+    const float tx = float(x - x0), ty = float(y - y0);
+    const P a = fetch<P>(pb->src, x0, y0, repeat), b = fetch<P>(pb->src, x0 + 1, y0, repeat);
+    const P c = fetch<P>(pb->src, x0, y0 + 1, repeat), d = fetch<P>(pb->src, x0 + 1, y0 + 1, repeat);
+    const float max = channelMax<P>();
+    auto mix = [&](float pa, float pb2, float pc, float pd) {
+        return (pa * (1 - tx) + pb2 * tx) * (1 - ty) + (pc * (1 - tx) + pd * tx) * ty;
+    };
+    using C = std::remove_reference_t<decltype(dst->red)>;
+    dst->alpha = fromFloat<C>(mix(float(a.alpha), float(b.alpha), float(c.alpha), float(d.alpha)), max);
+    dst->red = fromFloat<C>(mix(float(a.red), float(b.red), float(c.red), float(d.red)), max);
+    dst->green = fromFloat<C>(mix(float(a.green), float(b.green), float(c.green), float(d.green)), max);
+    dst->blue = fromFloat<C>(mix(float(a.blue), float(b.blue), float(c.blue), float(d.blue)), max);
+    return PF_Err_NONE;
+}
+PF_Err nnSample8(PF_ProgPtr, PF_Fixed x, PF_Fixed y, const PF_SampPB* pb, PF_Pixel* d) { return sampleImpl(x, y, pb, d, false); }
+PF_Err subSample8(PF_ProgPtr, PF_Fixed x, PF_Fixed y, const PF_SampPB* pb, PF_Pixel* d) { return sampleImpl(x, y, pb, d, true); }
+PF_Err nnSample16(PF_ProgPtr, PF_Fixed x, PF_Fixed y, const PF_SampPB* pb, PF_Pixel16* d) { return sampleImpl(x, y, pb, d, false); }
+PF_Err subSample16(PF_ProgPtr, PF_Fixed x, PF_Fixed y, const PF_SampPB* pb, PF_Pixel16* d) { return sampleImpl(x, y, pb, d, true); }
+PF_Err nnSampleF(PF_ProgPtr, PF_Fixed x, PF_Fixed y, const PF_SampPB* pb, PF_PixelFloat* d) { return sampleImpl(x, y, pb, d, false); }
+PF_Err subSampleF(PF_ProgPtr, PF_Fixed x, PF_Fixed y, const PF_SampPB* pb, PF_PixelFloat* d) { return sampleImpl(x, y, pb, d, true); }
 
 // ---------------------------------------------------------------- ANSI block
 A_FpLong mAtan(A_FpLong v) { return std::atan(v); }
@@ -300,9 +415,14 @@ PF_Err addParam(PF_ProgPtr, PF_ParamIndex, PF_ParamDefPtr def) {
     g.defs.push_back(*def);
     return PF_Err_NONE;
 }
+// The parameter values of the frame being rendered: SmartFX effects read them through checkout_param, not from
+// the params array. Outside a render, the set-up defaults.
+const std::vector<PF_ParamDef>* gCurrentParams = nullptr;
+
 PF_Err checkoutParam(PF_ProgPtr, PF_ParamIndex index, A_long, A_long, A_u_long, PF_ParamDef* param) {
-    if (!param || index < 0 || size_t(index) >= g.defs.size()) return PF_Err_BAD_CALLBACK_PARAM;
-    *param = g.defs[size_t(index)];
+    const std::vector<PF_ParamDef>& set = gCurrentParams ? *gCurrentParams : g.defs;
+    if (!param || index < 0 || size_t(index) >= set.size()) return PF_Err_BAD_CALLBACK_PARAM;
+    *param = set[size_t(index)];
     return PF_Err_NONE;
 }
 PF_Err checkinParam(PF_ProgPtr, PF_ParamDef*) { return PF_Err_NONE; }
@@ -324,22 +444,27 @@ PF_PixelDataSuite2 sPixData2{};
 PF_FillMatteSuite2 sFill{};
 PF_WorldTransformSuite1 sTransform{};
 PF_ParamUtilsSuite3 sParamUtils{};
+PF_IterateFloatSuite1 sIterFv1{};
+PF_IterateFloatSuite2 sIterFv2{};
+PF_Sampling8Suite1 sSamp8{};
+PF_Sampling16Suite1 sSamp16{};
+PF_SamplingFloatSuite1 sSampF{};
+PF_PixelFormatSuite1 sPrFormat{};  // Premiere's pixel-format suite: formats are noted, never required
 
-PF_Err world2New(PF_ProgPtr ref, A_long w, A_long h, PF_Boolean clear, PF_PixelFormat fmt, PF_EffectWorld* world) {
-    if (fmt != PF_PixelFormat_ARGB32 && fmt != PF_PixelFormat_ARGB64) return PF_Err_BAD_CALLBACK_PARAM;  // no float yet
-    PF_NewWorldFlags f = clear ? PF_NewWorldFlag_CLEAR_PIXELS : PF_NewWorldFlag_NONE;
-    if (fmt == PF_PixelFormat_ARGB64) f |= PF_NewWorldFlag_DEEP_PIXELS;
-    return newWorld(ref, w, h, f, world);
+PF_Err world2New(PF_ProgPtr, A_long w, A_long h, PF_Boolean clear, PF_PixelFormat fmt, PF_EffectWorld* world) {
+    if (!world || (fmt != PF_PixelFormat_ARGB32 && fmt != PF_PixelFormat_ARGB64 && fmt != PF_PixelFormat_ARGB128))
+        return PF_Err_BAD_CALLBACK_PARAM;
+    return initWorld(world, w, h, fmt, clear != 0) ? PF_Err_NONE : PF_Err_OUT_OF_MEMORY;
 }
 PF_Err world2Dispose(PF_ProgPtr ref, PF_EffectWorld* world) { return disposeWorld(ref, world); }
 PF_Err world2Format(const PF_EffectWorld* world, PF_PixelFormat* fmt) {
     if (!world || !fmt) return PF_Err_BAD_CALLBACK_PARAM;
-    *fmt = isDeep(world) ? PF_PixelFormat_ARGB64 : PF_PixelFormat_ARGB32;
+    *fmt = formatOf(world);
     return PF_Err_NONE;
 }
 PF_Err pixelData8(PF_EffectWorld* w, PF_PixelPtr, PF_Pixel8** out) {
     if (!w || !out) return PF_Err_BAD_CALLBACK_PARAM;
-    *out = isDeep(w) ? nullptr : reinterpret_cast<PF_Pixel8*>(w->data);
+    *out = formatOf(w) == PF_PixelFormat_ARGB32 ? reinterpret_cast<PF_Pixel8*>(w->data) : nullptr;
     return *out ? PF_Err_NONE : PF_Err_BAD_CALLBACK_PARAM;
 }
 PF_Err pixelData16(PF_EffectWorld* w, PF_PixelPtr, PF_Pixel16** out) {
@@ -347,9 +472,17 @@ PF_Err pixelData16(PF_EffectWorld* w, PF_PixelPtr, PF_Pixel16** out) {
     *out = isDeep(w) ? reinterpret_cast<PF_Pixel16*>(w->data) : nullptr;
     return *out ? PF_Err_NONE : PF_Err_BAD_CALLBACK_PARAM;
 }
-PF_Err pixelDataFloat(PF_EffectWorld*, PF_PixelPtr, PF_PixelFloat** out) {
-    if (out) *out = nullptr;
-    return PF_Err_BAD_CALLBACK_PARAM;
+PF_Err pixelDataFloat(PF_EffectWorld* w, PF_PixelPtr, PF_PixelFloat** out) {
+    if (!w || !out) return PF_Err_BAD_CALLBACK_PARAM;
+    *out = isFloat(w) ? reinterpret_cast<PF_PixelFloat*>(w->data) : nullptr;
+    return *out ? PF_Err_NONE : PF_Err_BAD_CALLBACK_PARAM;
+}
+SPAPI PF_Err prAddFormat(PF_ProgPtr, PrPixelFormat) { return PF_Err_NONE; }
+SPAPI PF_Err prClearFormats(PF_ProgPtr) { return PF_Err_NONE; }
+SPAPI PF_Err prFormatOf(PF_EffectWorld* w, PrPixelFormat* f) {
+    if (!w || !f) return PF_Err_BAD_CALLBACK_PARAM;
+    *f = PrPixelFormat(formatOf(w));
+    return PF_Err_NONE;
 }
 PF_Err updateParamUi(PF_ProgPtr, PF_ParamIndex, const PF_ParamDef*) { return PF_Err_NONE; }
 
@@ -393,11 +526,14 @@ SPAPI SPErr undefinedFn() { return kSPNoError; }
 
 void setUpServices() {
     PF_UtilCallbacks& u = g.utils;
-    QD_STUB(u, begin_sampling); QD_STUB(u, subpixel_sample); QD_STUB(u, area_sample); QD_STUB(u, end_sampling);
-    QD_STUB(u, composite_rect); QD_STUB(u, blend); QD_STUB(u, convolve); QD_STUB(u, gaussian_kernel);
+    QD_STUB(u, begin_sampling); QD_STUB(u, end_sampling);
+    QD_STUB(u, composite_rect); QD_STUB(u, convolve); QD_STUB(u, gaussian_kernel);
+    u.subpixel_sample = &subSample8; u.area_sample = &subSample8;
+    u.subpixel_sample16 = &subSample16; u.area_sample16 = &subSample16;
+    u.blend = &blend;
     QD_STUB(u, premultiply_color); QD_STUB(u, iterate_lut); QD_STUB(u, transfer_rect); QD_STUB(u, transform_world);
     QD_STUB(u, get_callback_addr); QD_STUB(u, app); QD_STUB(u, iterate_origin_non_clip_src);
-    QD_STUB(u, subpixel_sample16); QD_STUB(u, area_sample16); QD_STUB(u, premultiply_color16);
+    QD_STUB(u, premultiply_color16);
     QD_STUB(u, iterate_origin_non_clip_src16); QD_STUB(u, get_pixel_data8); QD_STUB(u, get_pixel_data16);
     QD_STUB(u.colorCB, RGBtoHLS); QD_STUB(u.colorCB, HLStoRGB); QD_STUB(u.colorCB, RGBtoYIQ);
     QD_STUB(u.colorCB, YIQtoRGB); QD_STUB(u.colorCB, Luminance); QD_STUB(u.colorCB, Hue);
@@ -450,10 +586,10 @@ void setUpServices() {
     sPixData1.get_pixel_data8 = &pixelData8; sPixData1.get_pixel_data16 = &pixelData16; sPixData1.get_pixel_data_float = &pixelDataFloat;
     sPixData2.get_pixel_data8 = &pixelData8; sPixData2.get_pixel_data16 = &pixelData16; sPixData2.get_pixel_data_float = &pixelDataFloat;
     QD_STUB(sPixData2, get_pixel_data_float_gpu);
-    QD_STUB(sFill, fill_float); QD_STUB(sFill, premultiply_color); QD_STUB(sFill, premultiply_color16);
+    QD_STUB(sFill, premultiply_color); QD_STUB(sFill, premultiply_color16); sFill.fill_float = &fillFloat;
     QD_STUB(sFill, premultiply_color_float);
     sFill.fill = &fill8; sFill.fill16 = &fill16; sFill.premultiply = &premultiply;
-    QD_STUB(sTransform, composite_rect); QD_STUB(sTransform, blend); QD_STUB(sTransform, convolve);
+    QD_STUB(sTransform, composite_rect); QD_STUB(sTransform, convolve); sTransform.blend = &blend;
     QD_STUB(sTransform, transfer_rect); QD_STUB(sTransform, transform_world);
     sTransform.copy = &copyWorld; sTransform.copy_hq = &copyWorld;
     QD_STUB(sParamUtils, PF_GetCurrentState); QD_STUB(sParamUtils, PF_AreStatesIdentical);
@@ -461,6 +597,19 @@ void setUpServices() {
     QD_STUB(sParamUtils, PF_GetKeyframeCount); QD_STUB(sParamUtils, PF_CheckoutKeyframe);
     QD_STUB(sParamUtils, PF_CheckinKeyframe); QD_STUB(sParamUtils, PF_KeyIndexToTime);
     sParamUtils.PF_UpdateParamUI = &updateParamUi;
+    for (auto* f : {&sIterFv1}) {
+        QD_STUB(*f, iterate_origin_non_clip_src);
+        f->iterate = &iterateFloat; f->iterate_origin = &iterateOriginFloat;
+    }
+    QD_STUB(sIterFv2, iterate_origin_non_clip_src);
+    sIterFv2.iterate = &iterateFloat; sIterFv2.iterate_origin = &iterateOriginFloat;
+    sSamp8.nn_sample = &nnSample8; sSamp8.subpixel_sample = &subSample8; sSamp8.area_sample = &subSample8;
+    sSamp16.nn_sample16 = &nnSample16; sSamp16.subpixel_sample16 = &subSample16; sSamp16.area_sample16 = &subSample16;
+    sSampF.nn_sample_float = &nnSampleF; sSampF.subpixel_sample_float = &subSampleF; sSampF.area_sample_float = &subSampleF;
+    QD_STUB(sPrFormat, NewWorldOfPixelFormat); QD_STUB(sPrFormat, DisposeWorld); QD_STUB(sPrFormat, GetBlackForPixelFormat);
+    QD_STUB(sPrFormat, GetWhiteForPixelFormat); QD_STUB(sPrFormat, ConvertColorToPixelFormattedData);
+    sPrFormat.AddSupportedPixelFormat = &prAddFormat; sPrFormat.ClearSupportedPixelFormats = &prClearFormats;
+    sPrFormat.GetPixelFormat = &prFormatOf;
 
     gSuites = {
         {kPFANSISuite, kPFANSISuiteVersion1, &sAnsi},
@@ -476,6 +625,12 @@ void setUpServices() {
         {kPFFillMatteSuite, kPFFillMatteSuiteVersion2, &sFill},
         {kPFWorldTransformSuite, kPFWorldTransformSuiteVersion1, &sTransform},
         {kPFParamUtilsSuite, kPFParamUtilsSuiteVersion3, &sParamUtils},
+        {kPFIterateFloatSuite, kPFIterateFloatSuiteVersion1, &sIterFv1},
+        {kPFIterateFloatSuite, kPFIterateFloatSuiteVersion2, &sIterFv2},
+        {kPFSampling8Suite, kPFSampling8SuiteVersion1, &sSamp8},
+        {kPFSampling16Suite, kPFSampling16SuiteVersion1, &sSamp16},
+        {kPFSamplingFloatSuite, kPFSamplingFloatSuiteVersion1, &sSampF},
+        {kPFPixelFormatSuite, kPFPixelFormatSuiteVersion1, &sPrFormat},
     };
     g.basic.AcquireSuite = &acquireSuite;
     g.basic.ReleaseSuite = &releaseSuite;
@@ -671,30 +826,98 @@ void applyValue(PF_ParamDef& d, const double* v) {
     }
 }
 
-std::string render(const proto::RenderRequest& rq, const double* values, const std::uint16_t* pixels,
-                   std::vector<std::uint16_t>& result) {
-    const bool deep = (g.out.out_flags & PF_OutFlag_DEEP_COLOR_AWARE) != 0;
-    PF_EffectWorld input{}, output{};
-    initWorld(&input, A_long(rq.width), A_long(rq.height), deep, false);
-    initWorld(&output, A_long(rq.width), A_long(rq.height), deep, true);
-    const size_t count = size_t(rq.width) * rq.height;
-    for (size_t i = 0; i < count; ++i) {
-        const std::uint16_t* s = pixels + i * 4;  // A R G B, 0..32768
-        if (deep) {
-            auto* p = reinterpret_cast<PF_Pixel16*>(input.data) + i;
-            p->alpha = s[0]; p->red = s[1]; p->green = s[2]; p->blue = s[3];
-        } else {
-            auto* p = reinterpret_cast<PF_Pixel*>(input.data) + i;
-            auto to8 = [](std::uint16_t v) { return A_u_char((unsigned(v) * 255u + 16384u) / 32768u); };
-            p->alpha = to8(s[0]); p->red = to8(s[1]); p->green = to8(s[2]); p->blue = to8(s[3]);
-        }
+// SmartFX: what PRE_RENDER asked for, handed out again in SMART_RENDER.
+struct SmartState {
+    PF_EffectWorld* input = nullptr;
+    PF_EffectWorld* output = nullptr;
+    std::map<A_long, PF_ParamIndex> checkouts;  // checkout id -> layer parameter index
+    PF_LRect full{};
+};
+SmartState gSmart;
+
+PF_Err checkoutLayer(PF_ProgPtr, PF_ParamIndex index, A_long id, const PF_RenderRequest* req, A_long, A_long, A_u_long,
+                     PF_CheckoutResult* result) {
+    if (!result) return PF_Err_BAD_CALLBACK_PARAM;
+    gSmart.checkouts[id] = index;
+    std::memset(result, 0, sizeof(*result));
+    PF_LRect r = gSmart.full;
+    if (req) {
+        r.left = std::max(r.left, req->rect.left);
+        r.top = std::max(r.top, req->rect.top);
+        r.right = std::min(r.right, req->rect.right);
+        r.bottom = std::min(r.bottom, req->rect.bottom);
     }
+    // Only the effect's own input layer is available; other layer parameters check out empty.
+    if (index != 0) r = PF_LRect{0, 0, 0, 0};
+    result->result_rect = r;
+    result->max_result_rect = index == 0 ? gSmart.full : r;
+    result->par = {1, 1};
+    result->ref_width = gSmart.full.right;
+    result->ref_height = gSmart.full.bottom;
+    return PF_Err_NONE;
+}
+PF_Err guidMixIn(PF_ProgPtr, A_u_long, const void*) { return PF_Err_NONE; }
+PF_Err checkoutLayerPixels(PF_ProgPtr, A_long id, PF_EffectWorld** pixels) {
+    if (!pixels) return PF_Err_BAD_CALLBACK_PARAM;
+    const auto it = gSmart.checkouts.find(id);
+    *pixels = (it != gSmart.checkouts.end() && it->second == 0) ? gSmart.input : nullptr;
+    return PF_Err_NONE;
+}
+PF_Err checkinLayerPixels(PF_ProgPtr, A_long) { return PF_Err_NONE; }
+PF_Err checkoutOutput(PF_ProgPtr, PF_EffectWorld** output) {
+    if (!output) return PF_Err_BAD_CALLBACK_PARAM;
+    *output = gSmart.output;
+    return PF_Err_NONE;
+}
+
+template <class P> void loadWorld(PF_EffectWorld& w, const float* src, size_t count) {
+    const float max = channelMax<P>();
+    auto* px = reinterpret_cast<P*>(w.data);
+    using C = std::remove_reference_t<decltype(px->red)>;
+    for (size_t i = 0; i < count; ++i, src += 4) {
+        px[i].alpha = fromFloat<C>(src[0] * max, max);
+        px[i].red = fromFloat<C>(src[1] * max, max);
+        px[i].green = fromFloat<C>(src[2] * max, max);
+        px[i].blue = fromFloat<C>(src[3] * max, max);
+    }
+}
+template <class P> void storeWorld(const PF_EffectWorld& w, A_long ox, A_long oy, A_long fullWidth, float* dst) {
+    const float max = channelMax<P>();
+    for (A_long y = 0; y < w.height; ++y)
+        for (A_long x = 0; x < w.width; ++x) {
+            const P* p = pixelAt<P>(&w, x, y);
+            float* d = dst + (size_t(oy + y) * size_t(fullWidth) + size_t(ox + x)) * 4;
+            d[0] = float(p->alpha) / max;
+            d[1] = float(p->red) / max;
+            d[2] = float(p->green) / max;
+            d[3] = float(p->blue) / max;
+        }
+}
+
+std::string render(const proto::RenderRequest& rq, const double* values, const float* pixels, std::vector<float>& result) {
+    const bool smart = (g.out.out_flags2 & PF_OutFlag2_SUPPORTS_SMART_RENDER) != 0;
+    // The deepest format the effect declares: float needs SmartFX, 16-bit needs DEEP_COLOR_AWARE.
+    PF_PixelFormat fmt = PF_PixelFormat_ARGB32;
+    if (smart && (g.out.out_flags2 & PF_OutFlag2_FLOAT_COLOR_AWARE)) fmt = PF_PixelFormat_ARGB128;
+    else if (g.out.out_flags & PF_OutFlag_DEEP_COLOR_AWARE) fmt = PF_PixelFormat_ARGB64;
+    const A_long W = A_long(rq.width), H = A_long(rq.height);
+    const size_t count = size_t(W) * size_t(H);
+    PF_EffectWorld input{}, output{};
+    if (!initWorld(&input, W, H, fmt, false)) return "out of memory for the input frame";
+    if (fmt == PF_PixelFormat_ARGB128) loadWorld<PF_PixelFloat>(input, pixels, count);
+    else if (fmt == PF_PixelFormat_ARGB64) loadWorld<PF_Pixel16>(input, pixels, count);
+    else loadWorld<PF_Pixel>(input, pixels, count);
+
     std::vector<PF_ParamDef> params = g.defs;
     for (size_t i = 1; i < params.size() && i - 1 < rq.paramCount; ++i) applyValue(params[i], values + (i - 1) * 4);
     params[0].param_type = PF_Param_LAYER;
     params[0].u.ld = input;
     std::vector<PF_ParamDef*> ptrs;
     for (auto& p : params) ptrs.push_back(&p);
+    gCurrentParams = &params;
+    struct ResetParams {
+        ~ResetParams() { gCurrentParams = nullptr; }
+    } resetParams;
     // Times in a 1/scale timebase that holds the frame duration exactly.
     const std::int64_t scale = std::max<std::int64_t>(1, rq.frameDen);
     g.in.time_scale = A_u_long(scale);
@@ -702,35 +925,86 @@ std::string render(const proto::RenderRequest& rq, const double* values, const s
     g.in.local_time_step = g.in.time_step;
     g.in.current_time = A_long(rq.timeDen ? rq.timeNum * scale / rq.timeDen : 0);
     g.in.total_time = g.in.current_time + g.in.time_step;
-    g.in.width = A_long(rq.width);
-    g.in.height = A_long(rq.height);
-    g.in.extent_hint = {0, 0, A_long(rq.width), A_long(rq.height)};
+    g.in.width = W;
+    g.in.height = H;
+    g.in.extent_hint = {0, 0, W, H};
     g.in.num_params = A_long(params.size());
-    g.out.width = g.in.width;
-    g.out.height = g.in.height;
+    g.out.width = W;
+    g.out.height = H;
+
     std::string error;
-    if (call(PF_Cmd_FRAME_SETUP, "FRAME_SETUP", ptrs.data(), &output) ||
-        call(PF_Cmd_RENDER, "RENDER", ptrs.data(), &output)) {
-        error = g.lastError;
-        if (g.out.out_flags2 & PF_OutFlag2_SUPPORTS_SMART_RENDER) error += " (this effect may need SmartFX, not supported yet)";
+    PF_LRect resultRect{0, 0, W, H};
+    if (smart) {
+        // PRE_RENDER: the effect checks out its input and says what it will produce.
+        gSmart = SmartState{};
+        gSmart.full = PF_LRect{0, 0, W, H};
+        PF_PreRenderInput preIn{};
+        preIn.output_request.rect = gSmart.full;
+        preIn.output_request.field = PF_Field_FRAME;
+        preIn.output_request.channel_mask = PF_ChannelMask_ARGB;
+        preIn.bitdepth = short(fmt == PF_PixelFormat_ARGB128 ? 32 : fmt == PF_PixelFormat_ARGB64 ? 16 : 8);
+        PF_PreRenderOutput preOut{};
+        PF_PreRenderCallbacks preCb{};
+        preCb.checkout_layer = &checkoutLayer;
+        preCb.GuidMixInPtr = &guidMixIn;
+        PF_PreRenderExtra pre{&preIn, &preOut, &preCb};
+        unsigned long crash = 0;
+        PF_Err err = callRaw(PF_Cmd_SMART_PRE_RENDER, ptrs.data(), nullptr, &pre, &crash);
+        if (crash) { gCrashed = true; error = "the plugin crashed in SMART_PRE_RENDER"; }
+        else if (err) error = "SMART_PRE_RENDER failed (error " + std::to_string(err) + ")";
+        g.in.global_data = g.out.global_data;
+        g.in.sequence_data = g.out.sequence_data;
+        if (error.empty()) {
+            // Clip to the frame: pixels an effect could add outside it (a glow's spill) are not kept yet.
+            resultRect.left = std::clamp(preOut.result_rect.left, 0, W);
+            resultRect.top = std::clamp(preOut.result_rect.top, 0, H);
+            resultRect.right = std::clamp(preOut.result_rect.right, resultRect.left, W);
+            resultRect.bottom = std::clamp(preOut.result_rect.bottom, resultRect.top, H);
+            if (preOut.result_rect.right <= preOut.result_rect.left) resultRect = PF_LRect{0, 0, 0, 0};
+            if (!initWorld(&output, std::max<A_long>(1, resultRect.right - resultRect.left),
+                           std::max<A_long>(1, resultRect.bottom - resultRect.top), fmt, true))
+                error = "out of memory for the output frame";
+            output.origin_x = resultRect.left;
+            output.origin_y = resultRect.top;
+        }
+        if (error.empty()) {
+            gSmart.input = &input;
+            gSmart.output = &output;
+            PF_SmartRenderInput smIn{};
+            smIn.output_request = preIn.output_request;
+            smIn.bitdepth = preIn.bitdepth;
+            smIn.pre_render_data = preOut.pre_render_data;
+            PF_SmartRenderCallbacks smCb{};
+            smCb.checkout_layer_pixels = &checkoutLayerPixels;
+            smCb.checkin_layer_pixels = &checkinLayerPixels;
+            smCb.checkout_output = &checkoutOutput;
+            PF_SmartRenderExtra sm{&smIn, &smCb};
+            crash = 0;
+            err = callRaw(PF_Cmd_SMART_RENDER, ptrs.data(), nullptr, &sm, &crash);
+            if (crash) { gCrashed = true; error = "the plugin crashed in SMART_RENDER"; }
+            else if (err) error = "SMART_RENDER failed (error " + std::to_string(err) + ")";
+            g.in.global_data = g.out.global_data;
+            g.in.sequence_data = g.out.sequence_data;
+        }
+        if (preOut.pre_render_data && preOut.delete_pre_render_data_func && !gCrashed)
+            preOut.delete_pre_render_data_func(preOut.pre_render_data);
+    } else {
+        if (!initWorld(&output, W, H, fmt, true)) error = "out of memory for the output frame";
+        if (error.empty() && (call(PF_Cmd_FRAME_SETUP, "FRAME_SETUP", ptrs.data(), &output) ||
+                              call(PF_Cmd_RENDER, "RENDER", ptrs.data(), &output)))
+            error = g.lastError;
+        if (!gCrashed && output.data) call(PF_Cmd_FRAME_SETDOWN, "FRAME_SETDOWN", ptrs.data(), &output);
     }
-    if (!gCrashed) call(PF_Cmd_FRAME_SETDOWN, "FRAME_SETDOWN", ptrs.data(), &output);
     if (error.empty()) {
-        result.resize(count * 4);
-        for (size_t i = 0; i < count; ++i) {
-            std::uint16_t* d = result.data() + i * 4;
-            if (deep) {
-                const auto* p = pixelAt<PF_Pixel16>(&output, A_long(i % rq.width), A_long(i / rq.width));
-                d[0] = p->alpha; d[1] = p->red; d[2] = p->green; d[3] = p->blue;
-            } else {
-                const auto* p = pixelAt<PF_Pixel>(&output, A_long(i % rq.width), A_long(i / rq.width));
-                auto to16 = [](A_u_char v) { return std::uint16_t((unsigned(v) * 32768u + 127u) / 255u); };
-                d[0] = to16(p->alpha); d[1] = to16(p->red); d[2] = to16(p->green); d[3] = to16(p->blue);
-            }
+        result.assign(count * 4, 0.0f);  // outside what the effect produced: transparent
+        if (resultRect.right > resultRect.left && resultRect.bottom > resultRect.top) {
+            if (fmt == PF_PixelFormat_ARGB128) storeWorld<PF_PixelFloat>(output, resultRect.left, resultRect.top, W, result.data());
+            else if (fmt == PF_PixelFormat_ARGB64) storeWorld<PF_Pixel16>(output, resultRect.left, resultRect.top, W, result.data());
+            else storeWorld<PF_Pixel>(output, resultRect.left, resultRect.top, W, result.data());
         }
     }
-    std::free(input.data);
-    std::free(output.data);
+    freeWorld(&input);
+    freeWorld(&output);
     return error;
 }
 
@@ -806,7 +1080,7 @@ int wmain(int argc, wchar_t** argv) {
             if (payload.size() < sizeof rq) { replyText(2, "short render request"); continue; }
             std::memcpy(&rq, payload.data(), sizeof rq);
             const std::uint64_t valuesBytes = std::uint64_t(rq.paramCount) * 4 * sizeof(double);
-            const std::uint64_t pixelBytes = std::uint64_t(rq.width) * rq.height * 4 * sizeof(std::uint16_t);
+            const std::uint64_t pixelBytes = std::uint64_t(rq.width) * rq.height * 4 * sizeof(float);
             if (!rq.width || !rq.height || rq.width > proto::kMaxSide || rq.height > proto::kMaxSide ||
                 rq.paramCount > proto::kMaxParams || payload.size() != sizeof rq + valuesBytes + pixelBytes) {
                 replyText(2, "malformed render request");
@@ -814,11 +1088,11 @@ int wmain(int argc, wchar_t** argv) {
             }
             std::vector<double> values(size_t(rq.paramCount) * 4);
             std::memcpy(values.data(), payload.data() + sizeof rq, size_t(valuesBytes));
-            std::vector<std::uint16_t> pixels(size_t(pixelBytes / 2));
+            std::vector<float> pixels(size_t(pixelBytes / sizeof(float)));
             std::memcpy(pixels.data(), payload.data() + sizeof rq + valuesBytes, size_t(pixelBytes));
-            std::vector<std::uint16_t> result;
+            std::vector<float> result;
             const std::string err = render(rq, values.data(), pixels.data(), result);
-            if (err.empty()) reply(0, result.data(), result.size() * sizeof(std::uint16_t));
+            if (err.empty()) reply(0, result.data(), result.size() * sizeof(float));
             else replyText(3, err);
             if (gCrashed) return 4;  // the plugin's state cannot be trusted after a crash: start over
         } else {

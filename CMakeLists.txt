@@ -232,7 +232,7 @@ if(WIN32 AND QD_AE_SDK_DIR AND EXISTS "${QD_AE_SDK_DIR}/Headers/AE_Effect.h")
                      ${QD_AE_SDK_DIR}/Headers/adobesdk ${QD_AE_SDK_DIR}/Util ${QD_AE_SDK_DIR}/Resources)
   add_executable(qd-aex-host apps/qd-aex-host/main.cpp)
   target_include_directories(qd-aex-host PRIVATE ${QD_AE_INCLUDES})
-  target_compile_definitions(qd-aex-host PRIVATE _WINDOWS MSWindows WIN32 UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+  target_compile_definitions(qd-aex-host PRIVATE _WINDOWS MSWindows WIN32 UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS NOMINMAX)
   set_target_properties(qd-aex-host PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
   add_library(qd-aex-test-skeleton MODULE
     ${QD_AE_SDK_DIR}/Template/Skeleton/Skeleton.cpp ${QD_AE_SDK_DIR}/Template/Skeleton/Skeleton_Strings.cpp
@@ -240,6 +240,14 @@ if(WIN32 AND QD_AE_SDK_DIR AND EXISTS "${QD_AE_SDK_DIR}/Headers/AE_Effect.h")
   target_include_directories(qd-aex-test-skeleton PRIVATE ${QD_AE_INCLUDES})
   target_compile_definitions(qd-aex-test-skeleton PRIVATE _WINDOWS MSWindows WIN32 _CRT_SECURE_NO_WARNINGS)
   set_target_properties(qd-aex-test-skeleton PROPERTIES PREFIX "" OUTPUT_NAME "Skeleton" SUFFIX ".aex"
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins)
+  # SDK_Noise: a SmartFX effect that works in 8, 16 and 32-bit float.
+  add_library(qd-aex-test-noise MODULE
+    ${QD_AE_SDK_DIR}/Effect/SDK_Noise/SDK_Noise.cpp ${QD_AE_SDK_DIR}/Util/Smart_Utils.cpp
+    ${QD_AE_SDK_DIR}/Util/AEGP_SuiteHandler.cpp ${QD_AE_SDK_DIR}/Util/MissingSuiteError.cpp)
+  target_include_directories(qd-aex-test-noise PRIVATE ${QD_AE_INCLUDES})
+  target_compile_definitions(qd-aex-test-noise PRIVATE _WINDOWS MSWindows WIN32 _CRT_SECURE_NO_WARNINGS)
+  set_target_properties(qd-aex-test-noise PROPERTIES PREFIX "" OUTPUT_NAME "SDK_Noise" SUFFIX ".aex"
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins)
   set(QD_HAS_AEX_HOST ON)
   message(STATUS "Effect Draft: Adobe effect host built against ${QD_AE_SDK_DIR}")
@@ -279,7 +287,7 @@ if(QD_BUILD_TESTS)
   # qcore's sample plugins (one good effect, one deliberately broken plugin per refusal case) for tests/test_plugins.cpp.
   add_dependencies(qd-tests qcore-plugin-sample-exposure qcore-plugin-halation)
   if(QD_HAS_AEX_HOST)
-    add_dependencies(qd-tests qd-aex-host qd-aex-test-skeleton)
+    add_dependencies(qd-tests qd-aex-host qd-aex-test-skeleton qd-aex-test-noise)
     target_compile_definitions(qd-tests PRIVATE QD_TEST_AEX_HOST="$<TARGET_FILE:qd-aex-host>"
       QD_TEST_AEX_DIR="${CMAKE_BINARY_DIR}/aex-test-plugins")
   endif()
