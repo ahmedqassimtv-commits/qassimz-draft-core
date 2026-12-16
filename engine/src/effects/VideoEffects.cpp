@@ -764,7 +764,7 @@ public:
             float* p = out->row(y);
             for (int x = 0; x < out->width(); ++x, p += 4) {
                 if (p[3] <= 0) continue;
-                uint32_t h = hash32(static_cast<uint32_t>(y * 73856093) ^ static_cast<uint32_t>(x * 19349663) ^ seed);
+                uint32_t h = hash32(static_cast<uint32_t>(y) * 73856093u ^ static_cast<uint32_t>(x) * 19349663u ^ seed);
                 for (int c = 0; c < 3; ++c) {
                     uint32_t hc = col ? hash32(h + c) : h;
                     float n = ((hc & 0xFFFF) / 65535.0f - 0.5f) * 2 * amt;

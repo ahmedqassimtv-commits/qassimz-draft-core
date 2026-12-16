@@ -71,6 +71,35 @@ jobs:
           TSAN_OPTIONS="halt_on_error=1 suppressions=$PWD/tests/tsan.supp" ./build-tsan/qd-tests | tee qd-tests-tsan.txt
           python3 tools/ci/count_gate.py qd_tests_tsan qd-tests qd-tests-tsan.txt
 
+  asan:
+    name: AddressSanitizer + UBSan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies
+        run: |
+          # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config zlib1g-dev \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            libfreetype-dev libharfbuzz-dev libfribidi-dev libfontconfig-dev liblcms2-dev \
+            libsodium-dev libsqlite3-dev libicu-dev libpng-dev libexpat1-dev \
+            fonts-noto-core
+      - name: Configure
+        run: >
+          cmake -S . -B build-asan -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQD_WITH_GPU=OFF -DQD_QCORE_TESTS=OFF
+          -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g -O1"
+          -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined
+      - name: Build
+        run: cmake --build build-asan --target qd-tests
+      - name: Tests under ASan + UBSan
+        run: |
+          # Memory errors, leaks (fontconfig's own global config suppressed, tests/lsan.supp) and undefined behaviour.
+          ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp" \
+          UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" ./build-asan/qd-tests | tee qd-tests-asan.txt
+          python3 tools/ci/count_gate.py qd_tests_asan qd-tests qd-tests-asan.txt
   qcore-tsan:
     name: qcore under ThreadSanitizer
     runs-on: ubuntu-24.04

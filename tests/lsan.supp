@@ -1,0 +1,3 @@
+# LeakSanitizer suppressions for the ASan CI job. Only third-party libraries: fontconfig keeps its parsed
+# configuration (and the expat-built values in it) for the life of the process and never frees it.
+leak:libfontconfig.so
