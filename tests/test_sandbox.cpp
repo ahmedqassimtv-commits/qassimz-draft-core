@@ -89,7 +89,7 @@ STEST(sandbox_survives_hostile_and_invalid_inputs) {
     auto& box = *started.value();
     const fs::path dir = sandboxDir("hostile-files");
 
-    // Random bytes named like a video: read safely and refused, never Ok.
+    // Random bytes named like a video: read safely and declined by the worker, never Ok.
     const fs::path junk = dir / "junk.mp4";
     {
         std::mt19937 rng(1234);
@@ -97,7 +97,7 @@ STEST(sandbox_survives_hostile_and_invalid_inputs) {
         for (int i = 0; i < 256 * 1024; ++i) f.put(static_cast<char>(rng() & 0xff));
     }
     const auto j = box.firstFrame(u8(junk));
-    SCHECK(j.verdict == SandboxVerdict::Unsupported || j.verdict == SandboxVerdict::Rejected);
+    SCHECK(j.verdict == SandboxVerdict::Unsupported);
 
     // A truncated real clip: the header survives, the data does not.
     const fs::path cut = dir / "cut.mp4";
@@ -120,6 +120,32 @@ STEST(sandbox_survives_hostile_and_invalid_inputs) {
     const auto good = box.firstFrame(u8(fixtureClip()));
     SCHECK(good.verdict == SandboxVerdict::Ok && isPng(good.png));
     SCHECK(box.status().running);
+}
+
+STEST(sandbox_decodes_editing_and_delivery_formats) {
+    auto started = MediaSandbox::start(u8(sandboxDir("formats")));
+    if (!started.ok()) { SCHECK(false); return; }
+    auto& box = *started.value();
+    const fs::path dir = fs::path(QD_SOURCE_DIR) / "tests" / "media" / "sandbox";
+    struct Case { const char* file; int w, h; };
+    // Authored four-colour clips (tests/media/sandbox/README.md): containers x codecs x bit depths x chroma.
+    const Case cases[] = {
+        {"prores-422-10bit.mov", 128, 72}, {"hevc-10bit.mp4", 128, 72},  {"vp9.webm", 128, 72},
+        {"av1.mkv", 128, 72},              {"mpeg2.ts", 128, 72},        {"mpeg4.avi", 128, 72},
+        {"mjpeg.avi", 128, 72},            {"dnxhr.mov", 256, 144},      {"h264-444.mkv", 128, 72},
+        {"mpeg2-422.mxf", 256, 144},       {"h264-4k.mp4", 1920, 1080},  // 3840x2160, scaled to fit 1920
+    };
+    for (const auto& c : cases) {
+        const auto r = box.firstFrame(u8(dir / c.file));
+        if (r.verdict != SandboxVerdict::Ok || r.width != c.w || r.height != c.h)
+            std::printf("  %s: %s %dx%d (%s)\n", c.file, sandboxVerdictName(r.verdict), r.width, r.height,
+                        r.reason.c_str());
+        SCHECK(r.verdict == SandboxVerdict::Ok && r.width == c.w && r.height == c.h && isPng(r.png));
+    }
+    // A real codec outside the allowlist is read safely and refused as unsupported, not as a danger.
+    const auto ffv1 = box.firstFrame(u8(dir / "ffv1-unsupported.mkv"));
+    SCHECK(ffv1.verdict == SandboxVerdict::Unsupported);
+    SCHECK(box.status().running && box.status().restarts == 0);
 }
 
 STEST(sandbox_refuses_a_file_reached_through_a_link) {

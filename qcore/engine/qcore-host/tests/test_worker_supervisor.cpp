@@ -1334,6 +1334,25 @@ TEST(WorkerSupervisor, JobObjectActiveProcessLimitOption) {
             0U);
 }
 
+// REG-263: the memory cap option reaches the job, and the default job keeps no memory cap.
+TEST(WorkerSupervisor, JobMemoryLimitOptionReachesJob) {
+  auto default_job = qcore::ipc::job_object::create();
+  ASSERT_TRUE(default_job.has_value()) << default_job.error().to_string();
+  const auto default_flags = default_job.value()->limit_flags();
+  ASSERT_TRUE(default_flags.has_value());
+  EXPECT_EQ(default_flags.value() & JOB_OBJECT_LIMIT_PROCESS_MEMORY, 0U);
+
+  qcore::ipc::job_object_options capped;
+  capped.process_memory_limit = std::size_t{1} << 30;
+  auto capped_job = qcore::ipc::job_object::create(capped);
+  ASSERT_TRUE(capped_job.has_value()) << capped_job.error().to_string();
+  const auto capped_flags = capped_job.value()->limit_flags();
+  ASSERT_TRUE(capped_flags.has_value());
+  EXPECT_NE(capped_flags.value() & JOB_OBJECT_LIMIT_PROCESS_MEMORY, 0U)
+      << "process memory limit option did not reach the job";
+  EXPECT_NE(capped_flags.value() & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, 0U);
+}
+
 // Catches a supervised worker that can spawn its own children
 // (order 2.1: the worker fills its job alone, so CreateProcess
 // from inside it must fail).

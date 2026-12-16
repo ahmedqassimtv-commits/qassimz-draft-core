@@ -51,22 +51,6 @@ SandboxResult verdict(SandboxVerdict v, std::string reason) {
     return r;
 }
 
-// The worker's own refusals (kIpcHandlerFailed) split in two: a file it does not decode yet is not a danger
-// sign; anything else it refused (not a local regular file, reparse point, ...) is a rejection.
-SandboxVerdict classifyHandlerFailure(const std::string& reason) {
-    static const char* kUnsupported[] = {
-        "selected file is not a supported MP4",
-        "no supported H.264 video stream within preview bounds",
-        "no supported 8-bit 4:2:0 first frame within preview bounds",
-        "could not open H.264 decoder",
-        "could not initialize H.264 parameters",
-        "codec did not produce a result",
-    };
-    for (const char* u : kUnsupported)
-        if (reason == u) return SandboxVerdict::Unsupported;
-    return SandboxVerdict::Rejected;
-}
-
 } // namespace
 
 struct MediaSandbox::Impl {
@@ -182,8 +166,11 @@ SandboxResult MediaSandbox::firstFrame(const std::string& path, std::chrono::mil
 
     if (!reply.has_value()) {
         const auto& e = reply.error();
+        // The worker read the file and declined it, and is still running. Its reason does not cross the channel
+        // (qcore sends only the error code, by design), and none is needed: what matters is that the file was
+        // read safely. Danger is the worker dying or hanging, below.
         if (e.code == ipc::errors::kIpcHandlerFailed)
-            return verdict(classifyHandlerFailure(e.message), describe(e));
+            return verdict(SandboxVerdict::Unsupported, "the isolated worker read the file safely but cannot decode it");
         if (e.code == ipc::errors::kIpcNotConnected || e.code == ipc::errors::kIpcTransportError ||
             e.code == ipc::errors::kIpcTimeout || e.code == ipc::errors::kIpcCancelled) {
             // The worker was there when the request was queued: it went away while reading this file.

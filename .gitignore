@@ -21,3 +21,7 @@ website/dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Authored test media (small, generated; see their READMEs)
+!tests/media/sandbox/*
+!qcore/apps/qassimz-host/tests/first_frame/first-frame-colors.mp4
