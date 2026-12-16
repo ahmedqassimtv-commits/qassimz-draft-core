@@ -1,78 +1,150 @@
-# Qassimz Draft: محرك Draft Core
+# Effect Draft: محرك Draft Core
 
-منصة إبداعية متكاملة (بديل حزمة أدوبي)، مبنية على **محرك C++20 واحد مغلق المصدر** تشترك فيه كل البرامج:
+منصة إبداعية متكاملة على طريقة أدوبي، شركتها **Effect Draft**، وكل برامجها مبنية على **محرك واحد بلغة C++20 مغلق المصدر: Draft Core**.
 
-| البرنامج | الدور | الصيغة |
+| البرنامج | الدور | الحالة |
 |---|---|---|
-| **Qassimz Draft** | البرنامج الرئيسي: تثبيت وتحديث وتشغيل (بديل Creative Cloud) | — |
-| **Effect Draft Pro** | مونتاج فيديو (بديل Premiere) | `.qdmovie` |
-| **Motion Draft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) | `.qdmotion` |
-| **Foto Draft** | تصميم وتعديل صور (بديل Photoshop) | `.qdphoto` |
-| **Sound Draft** | صوت ومكساج (بديل Audition) | `.qdsound` |
+| **Draft Space** | البرنامج الرئيسي: تثبيت وتحديث وتشغيل البرامج (بديل Creative Cloud) | منطق التحديث جاهز في المحرك، والواجهة لاحقًا |
+| **FilmDraft Pro** | مونتاج فيديو (بديل Premiere Pro) · `.qdmovie` | الواجهة (Qt/QML) متوصلة بالمحرك وشغّالة |
+| **Motion Draft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) · `.qdmotion` | بعد FilmDraft Pro |
+| **Foto Draft** | تصميم وتعديل صور (بديل Photoshop) · `.qdphoto` | بعد FilmDraft Pro |
+| **Sound Draft** | صوت ومكساج (بديل Audition) · `.qdsound` | بعد FilmDraft Pro |
 
-الإصدار الحالي: **Draft Core 0.2.0**، والمرحلتان 1 و 2 مكتملتان.
+**Draft Core محرك واحد.** أقسام الأمان والعزل والتخزين والحفظ الآمن اللي اتبنت قبل كده في مشروع qassimz-core اتدمجت جواه بالكامل، ومكانها في فولدر `qcore/` عشان مصدرها وسجل تعديلاتها يفضلوا واضحين، لكنها جزء من نفس المحرك ونفس البناء ونفس الاختبارات.
 
 ---
 
 ## البنية في صورة واحدة
 
-```
-   Qassimz Draft (Hub, HTML)        Splash (HTML)        Web panels (HTML, UXP-style)
-              │                          │                          │
-              └──────────── JSON Bridge (qd_bridge_call + صلاحيات) ──┘
-                                         │
- Effect Draft Pro · Motion Draft Pro · Foto Draft · Sound Draft   (واجهات رفيعة)
-            │          ↕ Draft Link: مشروع داخل مشروع، حي          │
-            └───────────────── C API: draft.h (44 دالة) ───────────┘
-                                         │
-╔═══════════════════ QassimzDraftCore.dll (مغلق) ═══════════════════════╗
-║ Workspace/Docking │ Project·Undo·Format·Link │ Timeline │ Node Graph    ║
-║ Renderer CPU⇄GPU  │ GPU: Vulkan (كل الكروت)   │ FFmpeg   │ Audio Mixer   ║
-║ 64 عقدة فيديو      │ 29 مؤثر صوت               │ PSD      │ Hub·SHA-256   ║
-║ Core: Jobs · Rational time · Color · JSON · Logging                   ║
-╚═══════════════════════════════════════════════════════════════════════╝
+الخط المتصل = متوصل وشغّال ومتختبر. الخط المتقطع = موجود جوه المحرك ومتختبر لوحده، لكن لسه ما اتوصلش بالباقي (ده شغل المراحل الجاية).
+
+```mermaid
+flowchart TB
+    subgraph L6["الطبقة 6: البرامج"]
+        FD["FilmDraft Pro<br/>Qt/QML · خط ZT Nature"]
+        DS["Draft Space<br/>(البرنامج الرئيسي)"]
+        MO["Motion Draft Pro · Foto Draft · Sound Draft<br/>(لاحقًا)"]
+        CLI["qdraft-cli<br/>أداة سطر الأوامر"]
+    end
+
+    subgraph L5["الطبقة 5: الواجهة العامة الوحيدة · QassimzDraftCore.dll (مغلق)"]
+        API["C API: sdk/include/qassimz/draft.h<br/>رموز مخفية · جسر JSON للوحات HTML"]
+        HTML["الافتتاحية واللوحات (HTML)<br/>manifest + صلاحيات"]
+    end
+
+    subgraph L4["الطبقة 4: محرك المونتاج · engine/ (namespace qd)"]
+        TL["التايم لاين والتعديل<br/>Timeline · Editor · Undo · Keyframes"]
+        PRJ["المشروع<br/>Package .qd* · Draft Link · Proxy · الاسترجاع"]
+        PB["التشغيل الفوري<br/>الصوت هو الساعة · J/K/L"]
+        RN["الرندر<br/>CPU ⇄ GPU متطابقين · Render Cache · Scopes"]
+        FX["المؤثرات<br/>Node Graph · 64 عقدة فيديو · 29 مؤثر صوت"]
+        TXT["النص العربي والألوان<br/>HarfBuzz · FriBidi · ACES · HDR · ICC"]
+        INT["التبادل<br/>Premiere XML · FCPXML · EDL · OTIO · prproj · PSD"]
+        WS["مساحات العمل والتصميم<br/>Docking · md_tokens"]
+    end
+
+    subgraph L3["الطبقة 3: الوسائط وكارت الشاشة والعزل"]
+        MED["الوسائط<br/>FFmpeg (DLL) · فك وترميز · Smart Render"]
+        GPU["GPU<br/>Vulkan: كل الكروت"]
+        SBX["الفاحص المعزول<br/>MediaSandbox → qassimz-ipc-worker"]
+    end
+
+    subgraph L2["الطبقة 2: أقسام المنصة · qcore/ (namespace qcore)"]
+        SEC["الأمان<br/>Ed25519 · DPAPI · WinVerifyTrust · بصمة العامل والأكواد"]
+        IPC["الاتصال والعزل<br/>Named Pipes · AppContainer · Job (ذاكرة ١ جيجا)"]
+        STO["التخزين<br/>حفظ ذري · سجل الاسترجاع · SQLite WAL"]
+        DIA["التشخيص<br/>تقارير الأعطال · السجلات"]
+        IMG["الصور<br/>قرّاء صيغ كتير · XMP · Vector"]
+        CLR["الألوان والبيانات<br/>qcore-color · qcore-metadata"]
+        MID["التبادل والمشروع والتراجع<br/>qcore-interchange · qcore-project · qcore-doc"]
+        AFT["الصوت والنص والخطوط<br/>qcore-audio · qcore-text · qcore-fonts"]
+        PLG["الإضافات والربط<br/>qcore-plugin (AEX) · Live Link · تسجيل البرامج"]
+    end
+
+    subgraph L1["الطبقة 1: الأساس"]
+        BASE["qd::core: Result · وقت كسري دقيق · Jobs · JSON<br/>qcore-base · qcore-json"]
+    end
+
+    FD --> API
+    CLI --> API
+    DS -.-> API
+    MO -.-> API
+    HTML --> API
+    API --> TL & PRJ & PB & RN & WS & SBX
+    TL --> FX
+    PB --> RN
+    RN --> FX & GPU & MED & TXT
+    PRJ --> INT & STO
+    SBX --> IPC
+    IPC --> SEC
+    API --> DIA
+    MED -.-> IMG
+    TXT -.-> CLR
+    INT -.-> MID
+    FX -.-> AFT
+    PRJ -.-> PLG
+    TL & PRJ & RN & MED & STO & SEC --> BASE
+
+    classDef pending stroke-dasharray: 5 5
+    class IMG,CLR,MID,AFT,PLG,DS,MO pending
 ```
 
-التفاصيل الكاملة في [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+### مسار ملف من الاستيراد لحد التصدير
+
+1. **الاستيراد:** FilmDraft Pro يبعت الملف للفاحص المعزول الأول. الفاحص برنامج صغير بيتأكد المحرك من بصمته قبل كل تشغيل، وشغّال في عزل AppContainer، ومش بياخد غير الملف ده بس. لو الملف وقّعه أو علّقه، ما بيتقراش في البرنامج نفسه خالص.
+2. **المشروع:** الملف بيتضاف للمشروع. كل تعديل بيعدّي على Editor وبيتسجل في التراجع، وبعد ثانيتين بتتعمل نسخة احتياطية في سجل الاسترجاع.
+3. **التشغيل:** خيط بيرندر الفريمات مقدمًا على كارت الشاشة أو المعالج، والصوت هو الساعة.
+4. **الحفظ:** المشروع بيتكتب في ملف مؤقت، ويتأكد إنه وصل للهارد، وبعدين يتبدل بالقديم في خطوة واحدة.
+5. **التصدير:** FFmpeg كـ DLL (رخصة LGPL)، و Smart Render بينسخ اللقطات اللي ما اتعدلتش من غير ما يعيد ترميزها.
+
+التفاصيل في [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ---
 
 ## هيكل المجلدات
 
 ```
-qassimz-draft/
-├── CMakeLists.txt              نظام البناء: يبني المحرك الداخلي + الـ DLL المغلق + الأدوات + الاختبارات
-├── engine/                     ⛔ لا يُشحن: كود المحرك
-│   ├── include/qd/             رؤوس C++ الداخلية
-│   │   ├── core/               Log, Result, Time (Rational), JobSystem, Signal, Math, Json, Id
-│   │   ├── image/              Image (Float32 linear premultiplied), ImageOps, BitmapFont
-│   │   ├── anim/               Keyframes (Hold / Linear / Bezier)
-│   │   ├── graph/              Node, NodeRegistry, NodeGraph (DAG)
-│   │   ├── effects/            PixelOps (المرجع الـ CPU لشيدرات الـ GPU), LUT .cube
-│   │   ├── gpu/                Gpu.h: Device, Texture, Dispatch (طبقة GPU موحدة)
-│   │   ├── audio/              AudioBuffer, AudioEffects
-│   │   ├── media/              MediaReader / MediaWriter
-│   │   ├── timeline/           Sequence, Track, Clip (Media / Generator / Linked)
-│   │   ├── project/            Project, Editor (undo), MediaPool, Package (.qd*), LinkedDocuments
-│   │   ├── render/             Renderer (CPU/GPU, export), TimelineView
-│   │   ├── interop/            Psd (استيراد فوتوشوب)
-│   │   ├── workspace/          Workspace (docking + presets), PanelManifest
-│   │   └── hub/                Version, Feed, UpdatePlan, SHA-256
-│   ├── src/                    التنفيذ (نفس التقسيم) + media/ffmpeg + gpu/VulkanDevice
-│   └── shaders/                8 شيدرات compute بـ GLSL ← تُترجم لـ SPIR-V وتُدمج في الـ DLL
-├── sdk/                        ✅ ما يُشحن للمطوّرين
-│   ├── include/qassimz/draft.h الـ API العام الوحيد (C ABI)
-│   └── src/draft_api.cpp       تنفيذه + جسر JSON للواجهات الـ HTML
-├── ui/                         ✅ يُشحن مع البرنامج
-│   ├── splash/index.html       الافتتاحية (كل البرامج، كل برنامج بلونه)
-│   ├── panels/                 لوحات HTML (panel.json + index.html)
-│   └── tokens/md_tokens.json   نظام التصميم (darkest / dark / light)
-├── installer/QassimzDraft.iss  مثبّت ويندوز (Inno Setup)
-├── apps/qdraft_cli/            أداة سطر أوامر تستخدم الـ API العام فقط
-├── tools/gen_effects_doc.py    يولّد توثيق المؤثرات من المحرك نفسه
-├── tests/                      اختبارات: core, gpu, effects, audio, platform
+qassimz-draft-core/
+├── CMakeLists.txt              نظام البناء: المحرك + الـ DLL المغلق + البرامج + الاختبارات + تغليف الفاحص المعزول
+├── engine/                     ⛔ لا يُشحن: محرك المونتاج (namespace qd)
+│   ├── include/qd/             core · image · anim · graph · effects · gpu · audio · media · timeline · project
+│   │                           render · playback · scopes · interop · color · text · workspace · hub · ui · perf
+│   ├── src/                    التنفيذ بنفس التقسيم + media/ffmpeg + gpu/VulkanDevice
+│   └── shaders/                شيدرات compute بـ GLSL ← SPIR-V مدمجة في الـ DLL
+├── qcore/                      ⛔ لا يُشحن: أقسام المنصة (namespace qcore)، جزء من نفس المحرك
+│   ├── engine/qcore-*/         26 قسم: الأمان، الاتصال، التخزين، التشخيص، الصور، الألوان، التبادل...
+│   │                           كل قسم معاه اختباراته (Google Test)
+│   ├── apps/qassimz-ipc-worker الفاحص المعزول (بيتغلف جنب البرنامج مع أكواد FFmpeg بصماتها مثبتة)
+│   ├── docs/ENGINE_CHANGE_REGISTER.md   سجل كل تعديل على أقسام qcore
+│   └── MERGED.md               إزاي اتدمجت ومين متوصل بإيه
+├── sdk/                        ✅ الواجهة العامة الوحيدة
+│   ├── include/qassimz/draft.h C API
+│   └── src/draft_api.cpp       تنفيذه + جسر JSON
+├── apps/
+│   ├── filmdraft-pro/          FilmDraft Pro (Qt 6 / QML)، بيكلم المحرك عن طريق الـ C API بس
+│   └── qdraft_cli/             أداة سطر الأوامر
+├── ui/                         ✅ يُشحن: الافتتاحية واللوحات و tokens التصميم (md_tokens.json)
+├── tests/                      qd-tests (فحوصات المحرك) + tests/media (فيديوهات اختبار صغيرة معمولة بإيدينا)
+├── tools/                      أدوات البناء وبوابة عدد الاختبارات وتغليف الفاحص
+├── .claude/skills/             مهارات العمل على المشروع (C++، فيديو، أداء، أمان، اختبارات...)
+├── installer/                  مثبّت ويندوز
 └── docs/                       التوثيق
 ```
+
+---
+
+## توحيد المحرك (دمج qassimz-core)
+
+| المرحلة | المحتوى | الحالة |
+|---|---|---|
+| 1 | نقل الـ 26 قسم باختباراتها + بوابة عدد الاختبارات | ✅ مدموجة |
+| 2 | الحفظ الآمن، سجل الاسترجاع، تقارير الأعطال | ✅ مدموجة ومتوصلة بـ FilmDraft Pro |
+| 3 | الفاحص المعزول (AppContainer، بصمة العامل والأكواد، سقف ذاكرة) لكل صيغ المونتاج | ✅ مدموجة |
+| 4 | الصور والألوان و XMP والـ Vector في الاستيراد | التالية |
+| 5 | توحيد المكرر: صيغة المشروع والتراجع والتبادل | |
+| 6 | الصوت والوسائط والنص والخطوط | |
+| 7 | الإضافات (AEX) و Live Link وتسجيل البرامج | |
+| 8 | التوثيق | |
 
 ---
 
@@ -94,11 +166,11 @@ qassimz-draft/
 - **GPU لكل الأنواع:** Vulkan compute (NVIDIA و AMD و Intel، و Apple عبر MoltenVK). كل kernel مطابق لمرجع الـ CPU، وأي مؤثر بلا kernel يعمل على الـ CPU تلقائياً داخل نفس السلسلة.
 - **مكتبة مؤثرات الفيديو:** 47 مؤثر + 11 انتقال + 6 مولّدات (27 منها على GPU)، مقسمة بفئات لوحة Effects، ومربوطة بأسماء مؤثرات أدوبي للاستيراد. القائمة في [docs/EFFECTS_LIBRARY.md](docs/EFFECTS_LIBRARY.md).
 - **مكتبة مؤثرات الصوت (29):** EQ بارامتري، و Compressor، و Limiter بنظرة مسبقة، و Gate، و DeEsser، و Delay، و Chorus، و Flanger، و Phaser، و Reverb، و Pitch Shifter، و Stereo… مع مكساج: مؤثرات مقطع ← مستوى مقطع ← bus المسار ← مؤثرات المسار ← Master.
-- **Draft Link:** مقطع حي من مستند آخر (Motion داخل Effect)، يتحدث تلقائياً عند الحفظ.
+- **Draft Link:** مقطع حي من مستند آخر (Motion داخل FilmDraft)، يتحدث تلقائياً عند الحفظ.
 - **مساحات العمل داخل المحرك:** 15 مساحة جاهزة من ملف الـ tokens، و docking بخمس مناطق إفلات، وحفظ واسترجاع.
 - **لوحات HTML** بنظام manifest وصلاحيات، و**جسر JSON** يكلّم المحرك.
 - **منطق البرنامج الرئيسي:** إصدارات، قنوات stable/beta، خطة تحديث، حظر الإصدار غير المتوافق، SHA-256.
-- **الافتتاحية + المثبّت + تصاميم الواجهات** (Effect Draft Pro، البرنامج الرئيسي، الافتتاحية).
+- **الافتتاحية + المثبّت + تصاميم الواجهات** (FilmDraft Pro، Draft Space، الافتتاحية).
 
 ### المرحلة 3: الدفعة الأولى (الصور، النص العربي، الألوان، التبادل مع البرامج الأخرى)
 - **الصور الثابتة:** فتح وتصدير PNG (8/16 بت) و JPEG و TIFF (8/16 بت) و WebP و OpenEXR (Float 32 بت خطي، يحفظ قيم HDR فوق 1.0). الصورة على التايم لاين = مقطع 5 ثوانٍ يتمدد لأي طول. ملفات الفيديو 10 بت تُقرأ بدقتها الكاملة.
@@ -119,43 +191,26 @@ qassimz-draft/
 
 ## حجم الكود
 
-| الوحدة | الأسطر |
-|---|---|
-| Core (زمن، خيوط، JSON، سجلّات) | 891 |
-| Imaging (صور، دمج، ألوان، خط) | 679 |
-| Animation (كيفريمات) | 202 |
-| Node graph + مؤثرات أساسية | 817 |
-| مكتبة مؤثرات الفيديو والانتقالات | 1,519 |
-| GPU (Vulkan) | 622 |
-| شيدرات GPU (GLSL) | 353 |
-| الصوت ومؤثرات الصوت | 906 |
-| FFmpeg (فك وترميز + الصور الثابتة) | 887 |
-| التايم لاين | 405 |
-| المشروع، التراجع، الصيغة، Draft Link | 903 |
-| الرندر + عرض التايم لاين | 784 |
-| PSD (قراءة وكتابة) | 567 |
-| XML + التبادل (Premiere XML، FCPXML، EDL، OTIO، prproj) | 2,102 |
-| محرك النصوص العربي | 563 |
-| إدارة الألوان | 317 |
-| مساحات العمل واللوحات | 523 |
-| Hub / التحديثات / SHA-256 | 276 |
-| التشغيل الفوري + Proxy | 647 |
-| C API + جسر JSON | 1,060 |
-| أداة سطر الأوامر + أدوات | 349 |
-| الاختبارات | 1,704 |
-| واجهات HTML (افتتاحية، لوحات) | 180 |
-| مثبّت ويندوز | 119 |
-| نظام البناء (CMake) | 144 |
-| **المجموع** | **17,747** |
+حوالي **174 ألف سطر** (C++ و GLSL و QML)، منهم حوالي 55 ألف سطر اختبارات.
 
-يُضاف إليها حوالي 860 سطر توثيق، وحوالي 600 سطر في ملفات تصميم الواجهات.
+| الجزء | الأسطر |
+|---|---|
+| محرك المونتاج (`engine/`): التايم لاين، المشروع، الرندر، المؤثرات، الوسائط، الصوت، التبادل، النص، الألوان، التشغيل | 21,930 |
+| شيدرات كارت الشاشة | 816 |
+| الواجهة العامة (C API + جسر JSON) | 2,373 |
+| FilmDraft Pro (Qt/QML) | 7,211 |
+| أداة سطر الأوامر | 393 |
+| فحوصات المحرك (`tests/`) | 5,117 |
+| أقسام المنصة (`qcore/engine`) مع اختباراتها: الاستضافة 29.5 ألف، الصور 20.1، الاتصال 10.6، الأمان 9.6، التبادل 9.3، التخزين 9.1، وغيرهم | 122,397 |
+| برامج المنصة (`qcore/apps`): الفاحص المعزول وغيره | 13,613 |
 
 ---
 
 ## الاختبارات
 
 ```bash
-./build/qd-tests            # 1136 فحص، 0 فشل
+./build/qd-tests                      # 2036 فحص على لينكس، 2079 على ويندوز، 0 فشل
+ctest --test-dir build/qcore          # 1288 اختبار على لينكس، 1758 على ويندوز، 0 فشل
 ./build/qd-tests playback   # اختبارات محددة بالاسم
 ```
 
@@ -174,6 +229,11 @@ qassimz-draft/
 | playback | التوقيت، الفريم المظبوط عند التنقل، الصوت مطابق عينة بعينة وبيقود الساعة، In/Out، التكرار، العكس، التعديل وهو شغال |
 | preview | كل مؤثر بنص الدقة = نتيجته الكاملة بعد التصغير، وفريم تسلسل كامل كذلك |
 | proxies | توليد، تبديل، المقاس الأصلي محفوظ للمؤثرات، والحفظ مع المشروع |
+| recovery | الحفظ الذري، استرجاع الشغل بعد قفل مفاجئ، سجل مقطوع، ملفات بأسماء عربية، تقارير الأعطال |
+| sandbox (ويندوز) | الفاحص المعزول: 11 صيغة (ProRes 10-bit، HEVC، AV1، MXF، TS، 4K...)، ملفات تالفة وعشوائية، الروابط والفولدرات، وإنه يفضل شغّال بعدها |
+| qcore (Google Test) | الأمان، الاتصال، العزل، التخزين، الصور، الألوان، التبادل، الخطوط، الإضافات... كل قسم باختباراته |
+
+**بوابة العدد:** `.github/expected_counts.json` فيه عدد الاختبارات بالظبط، وأي تغيير يقلّله أو يزوّده من غير ما يتسجل بيوقف الدمج.
 
 **ThreadSanitizer:** `tests/tsan.supp` بيتجاهل الإنذارات الكاذبة المعروفة جوه FFmpeg بس. البناء: `-DCMAKE_CXX_FLAGS=-fsanitize=thread -DQD_WITH_GPU=OFF`، والتشغيل: `TSAN_OPTIONS=suppressions=tests/tsan.supp ./qd-tests`.
 
@@ -186,10 +246,12 @@ qassimz-draft/
 sudo apt install build-essential cmake ninja-build pkg-config zlib1g-dev \
      libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
      libvulkan-dev glslang-tools \
-     libfreetype-dev libharfbuzz-dev libfribidi-dev libfontconfig-dev liblcms2-dev
+     libfreetype-dev libharfbuzz-dev libfribidi-dev libfontconfig-dev liblcms2-dev \
+     libgtest-dev libgmock-dev libsodium-dev libsqlite3-dev libicu-dev libpng-dev libexpat1-dev
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ./build/qd-tests
+ctest --test-dir build/qcore
 ```
 
 - **Windows:** Visual Studio 2022 (أو Build Tools) + [Vulkan SDK](https://vulkan.lunarg.com) + vcpkg، والمكتبات في `vcpkg.json` بتتثبت تلقائياً (FFmpeg كـ DLL). الخطوط بتتلاقى عن طريق DirectWrite بدل fontconfig.
@@ -198,7 +260,10 @@ cmake --build build
   cmake --preset windows-release
   cmake --build --preset windows-release
   build\windows-release\qd-tests.exe
+  ctest --test-dir build\windows-release\qcore
   ```
+  البناء بيحط الفاحص المعزول (`qassimz-ipc-worker.exe`) وأكواد FFmpeg اللي بصماتها مثبتة (`worker-codecs\`) جنب البرنامج لوحده.
+  الفاحص بيرفض يشتغل من مسار فيه رابط أو هارد متركّب كفولدر، فابنِ من مسار عادي على هارد ليه حرف.
 - **macOS:** `brew install cmake ninja ffmpeg pkg-config molten-vk vulkan-headers glslang freetype harfbuzz fribidi fontconfig little-cms2`
 - بدون Vulkan SDK: `-DQD_WITH_GPU=OFF`، فيعمل المحرك على المعالج فقط.
 
@@ -229,6 +294,9 @@ cmake --build build
 | [FILE_FORMAT.md](docs/FILE_FORMAT.md) | صيغة `.qdmovie` وأخواتها |
 | [HUB_AND_INSTALLER.md](docs/HUB_AND_INSTALLER.md) | البرنامج الرئيسي، التحديثات، المثبّت، الافتتاحية |
 | [ROADMAP.md](docs/ROADMAP.md) | المراحل القادمة |
+| [qcore/MERGED.md](qcore/MERGED.md) | دمج أقسام المنصة في المحرك |
+| [qcore/docs/ENGINE_CHANGE_REGISTER.md](qcore/docs/ENGINE_CHANGE_REGISTER.md) | سجل تعديلات أقسام المنصة |
+| [CLAUDE.md](CLAUDE.md) | قواعد العمل على المحرك (البناء، الاختبارات، قواعد C++، طريقة الدمج) |
 
 ---
 
