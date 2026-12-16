@@ -40,6 +40,7 @@
 #include "AE_EffectCBSuites.h"
 #include "AE_EffectSuites.h"
 #include "AE_EffectVers.h"
+#include "AE_GeneralPlug.h"
 #include "PrSDKAESupport.h"
 #include "SPBasic.h"
 
@@ -551,6 +552,179 @@ SPAPI SPErr reallocateBlock(void* block, size_t size, void** out) {
 }
 SPAPI SPErr undefinedFn() { return kSPNoError; }
 
+// ---------------------------------------------------------------- AEGP Utility Suite (v4 = version 10, v6 = version 13)
+// The host side of After Effects' utility services that effects ask for while they start: plugin registration,
+// version queries, quiet errors, undo groups (no-ops: there is no After Effects project here), palette colours,
+// ratio conversions. The host runs without a user interface: plugins are told so (GetSuppressInteractiveUI), and
+// what they would show in a dialog or console goes to the trace.
+AEGP_PluginID gNextPluginId = 1;
+HWND gHiddenWindow = nullptr;
+HWND hiddenWindow() {
+    // Some effects create their own OpenGL context and want a window from the host for it; this one is never shown.
+    if (!gHiddenWindow) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"QdAexHostWindow";
+        RegisterClassW(&wc);
+        gHiddenWindow = CreateWindowExW(0, wc.lpszClassName, L"Effect Draft", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64,
+                                        nullptr, nullptr, wc.hInstance, nullptr);
+    }
+    return gHiddenWindow;
+}
+std::string utf16ToUtf8(const A_UTF16Char* s) {
+    if (!s) return {};
+    std::wstring w;
+    for (; *s; ++s) w += wchar_t(*s);
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    std::string out(size_t(n > 0 ? n - 1 : 0), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, out.data(), n, nullptr, nullptr);
+    return out;
+}
+SPAPI A_Err aegpReportInfo(AEGP_PluginID, const A_char* info) {
+    trace(std::string("plugin reports: ") + (info ? info : ""));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpReportInfoUnicode(AEGP_PluginID, const A_UTF16Char* info) {
+    trace("plugin reports: " + utf16ToUtf8(info));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpVersions(A_short* major, A_short* minor) {
+    if (major) *major = PF_AE_PLUG_IN_VERSION;
+    if (minor) *minor = PF_AE_PLUG_IN_SUBVERS;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpStartQuiet(AEGP_ErrReportState* state) {
+    if (state) std::memset(state, 0, sizeof(*state));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpEndQuiet(A_Boolean, AEGP_ErrReportState*) { return A_Err_NONE; }
+SPAPI A_Err aegpLastError(A_long size, A_char* text, A_Err* num) {
+    if (text && size > 0) text[0] = '\0';
+    if (num) *num = A_Err_NONE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpStartUndo(const A_char*) { return A_Err_NONE; }
+SPAPI A_Err aegpEndUndo() { return A_Err_NONE; }
+SPAPI A_Err aegpRegister(AEGP_GlobalRefcon, const A_char* name, AEGP_PluginID* id) {
+    if (!id) return A_Err_PARAMETER;
+    *id = gNextPluginId++;
+    trace(std::string("registered with AEGP: ") + (name ? name : ""));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpMainWindow(void* hwnd) {
+    if (!hwnd) return A_Err_PARAMETER;
+    *static_cast<HWND*>(hwnd) = hiddenWindow();
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpFloaters(A_Boolean) { return A_Err_NONE; }
+SPAPI A_Err aegpForeColor(AEGP_ColorVal* c) {
+    if (!c) return A_Err_PARAMETER;
+    *c = AEGP_ColorVal{1, 1, 1, 1};
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpBackColor(AEGP_ColorVal* c) {
+    if (!c) return A_Err_PARAMETER;
+    *c = AEGP_ColorVal{1, 0, 0, 0};
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpSetColor(const AEGP_ColorVal*) { return A_Err_NONE; }
+SPAPI A_Err aegpCharColor(A_Boolean* defined, AEGP_ColorVal* c) {
+    if (defined) *defined = FALSE;
+    if (c) *c = AEGP_ColorVal{1, 1, 1, 1};
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpFillFront(A_Boolean* fill) {
+    if (fill) *fill = TRUE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpToRatio(A_FpLong v, A_Ratio* r) {
+    if (!r) return A_Err_PARAMETER;
+    // The closest fraction with a denominator up to 1000, as After Effects' HSF ratios are written.
+    A_u_long bestDen = 1;
+    double bestErr = 1e300;
+    for (A_u_long d = 1; d <= 1000; ++d) {
+        const double e = std::fabs(std::round(v * d) / d - v);
+        if (e < bestErr - 1e-12) { bestErr = e; bestDen = d; }
+        if (e == 0) break;
+    }
+    r->num = A_long(std::lround(v * bestDen));
+    r->den = bestDen;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpFromRatio(A_Ratio r, A_FpLong* v) {
+    if (!v) return A_Err_PARAMETER;
+    *v = r.den ? double(r.num) / double(r.den) : 0.0;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpIdle() { return A_Err_NONE; }
+SPAPI A_Err aegpNoUi(A_Boolean* suppressed) {
+    if (!suppressed) return A_Err_PARAMETER;
+    *suppressed = TRUE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpConsole(const A_char* text) {
+    trace(std::string("plugin console: ") + (text ? text : ""));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpDebugLog(const A_char* sub, const A_char* type, const A_char* info) {
+    trace(std::string("plugin log: ") + (sub ? sub : "") + " / " + (type ? type : "") + ": " + (info ? info : ""));
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpScripting(A_Boolean* available) {
+    if (available) *available = FALSE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpActivated(A_Boolean* activated) {
+    if (activated) *activated = TRUE;
+    return A_Err_NONE;
+}
+SPAPI A_Err aegpPlatformRef(AEGP_PluginID, void** ref) {
+    if (ref) *ref = nullptr;
+    return A_Err_NONE;
+}
+
+template <class S> void fillUtilityCommon(S& u) {
+    u.AEGP_GetDriverPluginInitFuncVersion = &aegpVersions;
+    u.AEGP_GetDriverImplementationVersion = &aegpVersions;
+    u.AEGP_StartQuietErrors = &aegpStartQuiet;
+    u.AEGP_EndQuietErrors = &aegpEndQuiet;
+    u.AEGP_GetLastErrorMessage = &aegpLastError;
+    u.AEGP_StartUndoGroup = &aegpStartUndo;
+    u.AEGP_EndUndoGroup = &aegpEndUndo;
+    u.AEGP_RegisterWithAEGP = &aegpRegister;
+    u.AEGP_GetMainHWND = &aegpMainWindow;
+    u.AEGP_ShowHideAllFloaters = &aegpFloaters;
+    u.AEGP_PaintPalGetForeColor = &aegpForeColor;
+    u.AEGP_PaintPalGetBackColor = &aegpBackColor;
+    u.AEGP_PaintPalSetForeColor = &aegpSetColor;
+    u.AEGP_PaintPalSetBackColor = &aegpSetColor;
+    u.AEGP_CharPalGetFillColor = &aegpCharColor;
+    u.AEGP_CharPalGetStrokeColor = &aegpCharColor;
+    u.AEGP_CharPalSetFillColor = &aegpSetColor;
+    u.AEGP_CharPalSetStrokeColor = &aegpSetColor;
+    u.AEGP_CharPalIsFillColorUIFrontmost = &aegpFillFront;
+    u.AEGP_ConvertFpLongToHSFRatio = &aegpToRatio;
+    u.AEGP_ConvertHSFRatioToFpLong = &aegpFromRatio;
+    u.AEGP_CauseIdleRoutinesToBeCalled = &aegpIdle;
+    u.AEGP_GetSuppressInteractiveUI = &aegpNoUi;
+    u.AEGP_WriteToOSConsole = &aegpConsole;
+    u.AEGP_WriteToDebugLog = &aegpDebugLog;
+    u.AEGP_IsScriptingAvailable = &aegpScripting;
+    QD_STUB(u, AEGP_ExecuteScript);
+    u.AEGP_HostIsActivated = &aegpActivated;
+    u.AEGP_GetPluginPlatformRef = &aegpPlatformRef;
+}
+AEGP_UtilitySuite4 sUtil4{};
+AEGP_UtilitySuite6 sUtil6{};
+void setUpUtilitySuites() {
+    fillUtilityCommon(sUtil4);
+    sUtil4.AEGP_ReportInfo = &aegpReportInfo;
+    fillUtilityCommon(sUtil6);
+    sUtil6.AEGP_ReportInfoUnicode = &aegpReportInfoUnicode;
+    QD_STUB(sUtil6, AEGP_UpdateFontList); QD_STUB(sUtil6, AEGP_GetPluginPaths);
+}
+
 void setUpServices() {
     PF_UtilCallbacks& u = g.utils;
     QD_STUB(u, begin_sampling); QD_STUB(u, end_sampling);
@@ -658,7 +832,10 @@ void setUpServices() {
         {kPFSampling16Suite, kPFSampling16SuiteVersion1, &sSamp16},
         {kPFSamplingFloatSuite, kPFSamplingFloatSuiteVersion1, &sSampF},
         {kPFPixelFormatSuite, kPFPixelFormatSuiteVersion1, &sPrFormat},
+        {kAEGPUtilitySuite, kAEGPUtilitySuiteVersion4, &sUtil4},
+        {kAEGPUtilitySuite, kAEGPUtilitySuiteVersion6, &sUtil6},
     };
+    setUpUtilitySuites();
     g.basic.AcquireSuite = &acquireSuite;
     g.basic.ReleaseSuite = &releaseSuite;
     g.basic.IsEqual = &isEqual;
