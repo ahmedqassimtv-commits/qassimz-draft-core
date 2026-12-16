@@ -163,6 +163,9 @@ struct ImageWriteOptions {
 Result<void> writeImage(const Image& image, const std::string& path, const ImageWriteOptions& options = {});
 
 bool mediaBackendAvailable();
+// JSON: {"backend":"ffmpeg","libraries":{"avcodec":{"licence","gpl","nonfree"},...}} as the linked libraries
+// report it at run time ({"backend":"none"} without FFmpeg). Read by the licence gate.
+std::string mediaBackendLicenceJson();
 Result<std::unique_ptr<MediaReader>> openMediaReader(const std::string& path);
 Result<std::unique_ptr<MediaWriter>> createMediaWriter(const std::string& path, const EncodeSettings& settings);
 

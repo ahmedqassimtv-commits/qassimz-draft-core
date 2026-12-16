@@ -2,7 +2,12 @@
 #include "FFmpegHw.h"
 
 extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/avutil.h>
 #include <libavutil/opt.h>
+#include <libswresample/swresample.h>
+#include <libswscale/swscale.h>
 #include <libavutil/pixdesc.h>
 }
 
@@ -213,6 +218,23 @@ void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSet
 }
 
 } // namespace ffhw
+
+// The licence each linked FFmpeg library states about itself, and whether its configure line enabled GPL or
+// nonfree parts: what the running binary really links, not what a manifest asked for (licence gate, order 5.3).
+std::string mediaBackendLicenceJson() {
+    auto lib = [](const char* licence, const char* configuration) {
+        const std::string l = licence ? licence : "", c = configuration ? configuration : "";
+        return "{\"licence\":\"" + l + "\",\"gpl\":" +
+               ((c.find("--enable-gpl") != std::string::npos || l.rfind("GPL", 0) == 0) ? "true" : "false") +
+               ",\"nonfree\":" + (c.find("--enable-nonfree") != std::string::npos ? "true" : "false") + "}";
+    };
+    return std::string("{\"backend\":\"ffmpeg\",\"libraries\":{") +
+           "\"avcodec\":" + lib(avcodec_license(), avcodec_configuration()) +
+           ",\"avformat\":" + lib(avformat_license(), avformat_configuration()) +
+           ",\"avutil\":" + lib(avutil_license(), avutil_configuration()) +
+           ",\"swscale\":" + lib(swscale_license(), swscale_configuration()) +
+           ",\"swresample\":" + lib(swresample_license(), swresample_configuration()) + "}}";
+}
 
 HardwareCapabilities hardwareCapabilities() {
     static const HardwareCapabilities caps = [] {
