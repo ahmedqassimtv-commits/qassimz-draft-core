@@ -22,6 +22,7 @@
 #include "qd/perf/Profile.h"
 #include "qd/project/AutoProxy.h"
 #include "qd/text/Text.h"
+#include "qd/playback/AudioOutput.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
 #include "qd/project/Recovery.h"
@@ -582,6 +583,50 @@ long long qd_playback_frame(qd_playback* pb, uint8_t* rgba, int stride, int* w, 
     return idx;
 }
 size_t qd_playback_pull_audio(qd_playback* pb, float* out, size_t frames) { return pb && out ? pb->engine->pullAudio(out, frames) : 0; }
+struct qd_audio_output {
+    std::unique_ptr<AudioOutput> output;
+    std::string scratch;
+};
+
+const char* qd_audio_devices_json(void) {
+    Json arr = Json::array();
+    for (const auto& d : listAudioDevices()) {
+        Json j = Json::object();
+        j["id"] = d.id;
+        j["name"] = d.name;
+        j["default"] = d.isDefault;
+        arr.push(std::move(j));
+    }
+    g_scratch = arr.dump(0);
+    return g_scratch.c_str();
+}
+
+qd_audio_output* qd_audio_output_open(qd_playback* pb, const char* deviceId) {
+    if (!pb || !pb->engine) return nullptr;
+    auto* out = new qd_audio_output;
+    out->output = AudioOutput::forPlayback(*pb->engine, deviceId ? deviceId : "");
+    return out;
+}
+
+void qd_audio_output_close(qd_audio_output* out) { delete out; }
+
+const char* qd_audio_output_stats_json(qd_audio_output* out) {
+    if (!out || !out->output) return "{}";
+    const AudioOutputStats st = out->output->stats();
+    Json j = Json::object();
+    j["null_device"] = st.nullDevice;
+    j["device"] = st.device;
+    j["rate"] = st.format.sampleRate;
+    j["channels"] = st.format.channels;
+    j["latency_sec"] = st.latencySec;
+    j["callbacks"] = double(st.callbacks);
+    j["frames_written"] = double(st.framesWritten);
+    j["reopenings"] = double(st.reopenings);
+    j["last_error"] = st.lastError;
+    out->scratch = j.dump(0);
+    return out->scratch.c_str();
+}
+
 const char* qd_playback_stats_json(qd_playback* pb) {
     if (!pb) return "{}";
     const PlaybackStats st = pb->engine->stats();

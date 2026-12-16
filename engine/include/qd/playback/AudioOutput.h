@@ -1,0 +1,63 @@
+#pragma once
+// Draft Core engine - sound out of the speakers (docs/PLAYBACK_OUTPUT.md, step A).
+//
+// An AudioOutput owns one device stream and pulls interleaved float samples from a source (normally a
+// PlaybackEngine) on the device's own schedule, so the device drives the playback clock. Windows: WASAPI shared
+// mode, event-driven; the stream is opened in the source's format and Windows converts to the device's mix
+// format (AUTOCONVERTPCM). The device's latency is reported back so the picture follows what is heard. A lost
+// device (unplugged, default changed) is reopened. Elsewhere, or with no device at all, the output is a null
+// output: nothing is pulled and the playback engine keeps its wall clock.
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "qd/audio/AudioBuffer.h"
+#include "qd/core/Result.h"
+
+namespace qd {
+
+class PlaybackEngine;
+
+struct AudioDeviceInfo {
+    std::string id;    // stable endpoint id (empty for none)
+    std::string name;  // what Windows shows ("Speakers (Realtek(R) Audio)")
+    bool isDefault = false;
+};
+// The active render devices; empty without any (or off Windows).
+std::vector<AudioDeviceInfo> listAudioDevices();
+
+struct AudioOutputStats {
+    bool nullDevice = true;     // no device stream: the clock is the wall clock
+    std::string device;         // name of the device being played to
+    AudioFormat format;         // the stream's format (the source's)
+    double latencySec = 0;      // stream latency plus one device period, as reported to the source
+    uint64_t callbacks = 0;     // device periods served
+    uint64_t framesWritten = 0; // sample frames handed to the device
+    uint64_t reopenings = 0;    // times the stream was opened again (device lost or default changed)
+    std::string lastError;      // the last device error, if any
+};
+
+class AudioOutput {
+public:
+    using Pull = std::function<size_t(float* interleaved, size_t frames)>;  // must not block for long
+    using LatencyChanged = std::function<void(double seconds)>;
+
+    // Opens `deviceId` (empty: the default device, followed when the default changes). Never fails: without a
+    // usable device the result is a null output whose stats say why.
+    static std::unique_ptr<AudioOutput> open(AudioFormat format, Pull pull, LatencyChanged latency,
+                                             const std::string& deviceId = {});
+    // The usual case: a playback engine's audio, in its format, latency fed back to its clock.
+    static std::unique_ptr<AudioOutput> forPlayback(PlaybackEngine& engine, const std::string& deviceId = {});
+
+    virtual ~AudioOutput() = default;
+    virtual AudioOutputStats stats() const = 0;
+};
+
+// Records what the default render device plays (WASAPI loopback) for `seconds`, as interleaved float in the
+// device's mix format (written to `format`). For tests that prove sound really left the program. Windows only;
+// an error without a device.
+Result<std::vector<float>> captureDefaultOutput(double seconds, AudioFormat* format);
+
+} // namespace qd

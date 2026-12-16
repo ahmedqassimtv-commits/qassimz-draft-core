@@ -35,6 +35,7 @@ extern "C" {
 typedef uint64_t qd_id;
 typedef struct qd_project qd_project;
 typedef struct qd_playback qd_playback;
+typedef struct qd_audio_output qd_audio_output;
 
 enum qd_track_type { QD_TRACK_VIDEO = 0, QD_TRACK_AUDIO = 1 };
 enum qd_doc_kind { QD_DOC_MOVIE = 0, QD_DOC_MOTION = 1, QD_DOC_PHOTO = 2, QD_DOC_GENERIC = 3, QD_DOC_SOUND = 4 };
@@ -187,6 +188,16 @@ QD_API double qd_playback_position(qd_playback* pb);
 QD_API long long qd_playback_frame(qd_playback* pb, uint8_t* rgba, int stride, int* w, int* h);
 QD_API size_t qd_playback_pull_audio(qd_playback* pb, float* interleaved, size_t frames);
 QD_API const char* qd_playback_stats_json(qd_playback* pb);
+
+/* ---- sound out of the speakers (Windows: WASAPI). The output pulls the playback's audio on the device's own
+   schedule, so the device drives the clock; its latency keeps the picture in step with what is heard. A lost or
+   changed default device is followed. Without a device it is a null output and the clock is the wall clock.
+   Close it before freeing the playback. */
+QD_API const char* qd_audio_devices_json(void);  /* [{"id","name","default"}] (empty off Windows) */
+QD_API qd_audio_output* qd_audio_output_open(qd_playback* pb, const char* device_id /* NULL or "" = default */);
+QD_API void qd_audio_output_close(qd_audio_output* out);
+/* {"null_device","device","rate","channels","latency_sec","callbacks","frames_written","reopenings","last_error"} */
+QD_API const char* qd_audio_output_stats_json(qd_audio_output* out);
 
 /* ---- proxies */
 QD_API int qd_proxy_create(qd_project* p, const char* media_path, const char* out_dir, int height, qd_progress_fn progress, void* user);
