@@ -1,6 +1,8 @@
 // Draft Core engine (Qassimz Draft) - video effects library.
 // Categories mirror a professional NLE Effects panel. Every effect has a CPU reference
 // implementation; effects built on PixelOpNode also run on the GPU with identical results.
+#include <deque>
+#include <array>
 #include <algorithm>
 #include <cmath>
 
@@ -1048,6 +1050,148 @@ public:
     }
 };
 
+// Shift Channels (After Effects' Shift Channels): each output channel is taken from a chosen source, worked out on
+// the sRGB-encoded, unpremultiplied colour as After Effects does in its default (non-linear) working space.
+class ShiftChannelsFx final : public Node {
+public:
+    ShiftChannelsFx() : Node("fx.channel.shift_channels", 1) {
+        const std::vector<std::string> from{"Alpha", "Red", "Green", "Blue", "Luminance", "Hue",
+                                            "Lightness", "Saturation", "Full", "Half", "Off"};
+        addChoice("alpha", "Take Alpha From", from, kAlpha);
+        addChoice("red", "Take Red From", from, kRed);
+        addChoice("green", "Take Green From", from, kGreen);
+        addChoice("blue", "Take Blue From", from, kBlue);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& s = *in[0];
+        const std::array<int, 4> pick{choice("red", ctx), choice("green", ctx), choice("blue", ctx), choice("alpha", ctx)};
+        auto out = std::make_shared<Image>(Image::uninitialized(s.width(), s.height()));
+        for (int y = 0; y < s.height(); ++y) {
+            const float* src = s.row(y);
+            float* dst = out->row(y);
+            for (int x = 0; x < s.width(); ++x, src += 4, dst += 4) {
+                const float a = std::clamp(src[3], 0.0f, 1.0f);
+                // Encoded straight colour; values above white keep their brightness through the curve.
+                std::array<float, 4> e{0, 0, 0, a};
+                for (int c = 0; c < 3; ++c) e[c] = a > 0 ? linearToSrgb(src[c] / a) : 0.0f;
+                std::array<float, 4> r{};
+                for (int c = 0; c < 4; ++c) r[c] = sourceValue(pick[size_t(c)], e);
+                const float na = std::clamp(r[3], 0.0f, 1.0f);
+                for (int c = 0; c < 3; ++c) dst[c] = srgbToLinear(r[c]) * na;
+                dst[3] = na;
+            }
+        }
+        return out;
+    }
+
+private:
+    enum From { kAlpha, kRed, kGreen, kBlue, kLuminance, kHue, kLightness, kSaturation, kFull, kHalf, kOff };
+    int choice(const char* key, const RenderContext& ctx) const {
+        return std::clamp(int(std::lround(getFloat(key, ctx.time))), 0, int(kOff));
+    }
+    static float sourceValue(int from, const std::array<float, 4>& e) {
+        const float r = e[0], g = e[1], b = e[2];
+        const float mx = std::max({r, g, b}), mn = std::min({r, g, b}), l = (mx + mn) * 0.5f, d = mx - mn;
+        switch (from) {
+        case kAlpha: return e[3];
+        case kRed: return r;
+        case kGreen: return g;
+        case kBlue: return b;
+        case kLuminance: return 0.2126f * r + 0.7152f * g + 0.0722f * b;
+        case kLightness: return l;
+        case kSaturation:
+            if (d <= 0) return 0.0f;
+            return l <= 0.5f ? d / std::max(mx + mn, 1e-6f) : d / std::max(2.0f - mx - mn, 1e-6f);
+        case kHue: {
+            if (d <= 0) return 0.0f;
+            float h = mx == r ? (g - b) / d : mx == g ? 2.0f + (b - r) / d : 4.0f + (r - g) / d;
+            h /= 6.0f;
+            return h < 0 ? h + 1.0f : h;
+        }
+        case kFull: return 1.0f;
+        case kHalf: return 0.5f;
+        default: return 0.0f;
+        }
+    }
+};
+
+// Simple Choker (After Effects' Simple Choker): shrinks (positive) or spreads (negative) the matte by a distance in
+// pixels, with fractional distances blended between the two whole ones. The colour keeps its own values; only
+// coverage changes. "Matte" shows the resulting alpha in grey.
+class SimpleChokerFx final : public Node {
+public:
+    SimpleChokerFx() : Node("fx.matte.simple_choker", 1) {
+        addChoice("view", "View", {"Final Output", "Matte"}, 0);
+        addFloat("choke", "Choke Matte", 0, -100, 100);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& s = *in[0];
+        const int w = s.width(), h = s.height();
+        const float dist = px("choke", ctx);
+        const bool shrink = dist > 0;
+        const float r = std::fabs(dist);
+        const int r0 = int(std::floor(r)), r1 = int(std::ceil(r));
+        const float f = r - float(r0);
+        std::vector<float> alpha(size_t(w) * size_t(h));
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) alpha[size_t(y) * size_t(w) + size_t(x)] = std::clamp(s.row(y)[x * 4 + 3], 0.0f, 1.0f);
+        const std::vector<float> a0 = morph(alpha, w, h, r0, shrink);
+        const std::vector<float> a1 = r1 == r0 ? a0 : morph(alpha, w, h, r1, shrink);
+        const bool matte = std::lround(getFloat("view", ctx.time)) == 1;
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        for (int y = 0; y < h; ++y) {
+            const float* src = s.row(y);
+            float* dst = out->row(y);
+            for (int x = 0; x < w; ++x, src += 4, dst += 4) {
+                const size_t i = size_t(y) * size_t(w) + size_t(x);
+                const float na = a0[i] + (a1[i] - a0[i]) * f;
+                if (matte) {
+                    dst[0] = dst[1] = dst[2] = na;
+                    dst[3] = 1.0f;
+                    continue;
+                }
+                const float a = src[3];
+                for (int c = 0; c < 3; ++c) dst[c] = a > 0 ? src[c] / a * na : 0.0f;
+                dst[3] = na;
+            }
+        }
+        return out;
+    }
+
+private:
+    // Minimum (shrink) or maximum (spread) over a (2r+1)-square window, separably: rows, then columns. Edges are
+    // clamped, so a matte that fills the frame is not eaten from the frame's border.
+    static std::vector<float> morph(const std::vector<float>& src, int w, int h, int r, bool shrink) {
+        if (r <= 0) return src;
+        // An earlier sample can be dropped once a later one is at least as extreme (it outlives it in the window).
+        auto dominated = [shrink](float older, float newer) { return shrink ? older >= newer : older <= newer; };
+        auto pass = [&](const std::vector<float>& in, int len, int lines, size_t step, size_t lineStep) {
+            std::vector<float> out(in.size());
+            std::vector<float> line(static_cast<size_t>(len));
+            std::deque<int> q;
+            for (int l = 0; l < lines; ++l) {
+                for (int i = 0; i < len; ++i) line[size_t(i)] = in[size_t(l) * lineStep + size_t(i) * step];
+                // Sliding window extreme (monotonic deque): linear in the line's length whatever the radius.
+                q.clear();
+                int next = 0;
+                for (int i = 0; i < len; ++i) {
+                    for (; next <= std::min(len - 1, i + r); ++next) {
+                        while (!q.empty() && dominated(line[size_t(q.back())], line[size_t(next)])) q.pop_back();
+                        q.push_back(next);
+                    }
+                    while (q.front() < i - r) q.pop_front();
+                    out[size_t(l) * lineStep + size_t(i) * step] = line[size_t(q.front())];
+                }
+            }
+            return out;
+        };
+        const std::vector<float> rows = pass(src, w, h, 1, size_t(w));
+        return pass(rows, h, w, size_t(w), 1);
+    }
+};
+
 template <typename T> NodeRegistry::Factory make() { return [] { return std::make_shared<T>(); }; }
 
 } // namespace
@@ -1065,6 +1209,8 @@ void registerVideoEffects(NodeRegistry& r) {
     r.add("fx.adjust.levels", "Levels", "Adjust", make<LevelsFx>(), "Levels");
     r.add("fx.image.black_white", "Black & White", "Image Control", make<BlackWhiteFx>(), "Black & White");
     r.add("fx.channel.invert", "Invert", "Channel", make<InvertFx>(), "Invert");
+    r.add("fx.channel.shift_channels", "Shift Channels", "Channel", make<ShiftChannelsFx>(), "Shift Channels");
+    r.add("fx.matte.simple_choker", "Simple Choker", "Matte", make<SimpleChokerFx>(), "Simple Choker");
     r.add("fx.channel.channel_mixer", "Channel Mixer", "Adjust", make<ChannelMixerFx>(), "Channel Mixer");
     // Blur & Sharpen
     r.add("fx.blur.directional", "Directional Blur", "Blur & Sharpen", make<DirectionalBlurFx>(), "Directional Blur");
