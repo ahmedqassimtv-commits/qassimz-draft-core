@@ -31,6 +31,10 @@ struct MediaInfo {
     std::string colorTransfer;        // "bt709", "smpte2084" (PQ), "arib-std-b67" (HLG), ...
     std::vector<uint8_t> iccProfile;  // embedded ICC profile (photos), applied on decode
     std::string videoDecoder;         // what decodes the video: "h264" (CPU) or "h264 (d3d11va)" (GPU)
+    // Stills opened by the qcore image readers (qd/media/StillImage.h):
+    std::string imageFormat;          // "png", "jpeg", "tiff", "webp", "psd", "kra"...; empty otherwise
+    int orientation = 1;              // EXIF orientation as stored (1..8); the pixels are already upright
+    std::string metadataJson;         // the file's XMP as a qcore::metadata packet; empty when none
 };
 
 // ---- hardware video decode / encode

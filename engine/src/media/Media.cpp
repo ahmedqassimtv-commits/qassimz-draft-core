@@ -1,4 +1,5 @@
 #include "qd/media/Media.h"
+#include "qd/media/StillImage.h"
 
 #include <algorithm>
 #include <cctype>
@@ -9,6 +10,7 @@
 #include <sstream>
 
 #include "qd/core/Json.h"
+#include "qd/core/Log.h"
 #include "qd/interop/Psd.h"
 #include "qd/perf/Profile.h"
 
@@ -225,6 +227,14 @@ bool mediaBackendAvailable() {
 }
 
 Result<std::unique_ptr<MediaReader>> openMediaReader(const std::string& path) {
+    // Photos and design files: the hardened qcore readers first. A file they found broken is refused here; only
+    // one they decline (an unsupported variant, too large for memory) goes on to FFmpeg.
+    if (stillRouteFor(path) == StillRoute::Qcore) {
+        bool declined = false;
+        auto still = openQcoreStill(path, &declined);
+        if (still || !declined) return still;
+        QD_INFO("{}; trying the FFmpeg reader", still.error().message);
+    }
 #ifdef QD_HAS_FFMPEG
     Error err;
     auto r = createFFmpegReader(path, err);

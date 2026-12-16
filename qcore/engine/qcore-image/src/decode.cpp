@@ -638,9 +638,16 @@ result<std::vector<std::uint16_t>> flatten_document(const image_document& doc,
     sample_source samples;
     samples.depth = doc.depth;
     samples.mode = doc.mode;
+    // REG-265: the TIFF codec hands 16-bit samples over big-endian whatever the
+    // file's byte order (tiff.cpp swaps an 'II' file's samples into the
+    // document), so a 16-bit TIFF document is big-endian like PNG and PSD.
+    // Reading it in the file's order swapped every little-endian file a
+    // second time. tiff_big_endian still matters for 32-bit float documents,
+    // which the codec leaves in file order (float_document_to_straight).
+    (void)tiff_big_endian;
     samples.big_endian_samples =
         source == source_format::png || source == source_format::psd ||
-        source == source_format::psb || (source == source_format::tiff && tiff_big_endian);
+        source == source_format::psb || source == source_format::tiff;
     if (doc.layers.empty()) {
         return result<std::vector<std::uint16_t>>::err(
             make_error(errors::kImageDecodeFailed, "decoded document has no layers", "image"));

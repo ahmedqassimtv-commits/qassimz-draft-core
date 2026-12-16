@@ -829,6 +829,12 @@ const char* qd_panel_json(qd_project* p) {
             o["audioCodec"] = i.audioCodec;
             o["sampleRate"] = static_cast<int64_t>(i.sampleRate);
             o["channels"] = static_cast<int64_t>(i.channels);
+            if (!i.imageFormat.empty()) {
+                o["imageFormat"] = i.imageFormat;
+                o["orientation"] = static_cast<int64_t>(i.orientation);
+                o["colorProfile"] = !i.iccProfile.empty();
+                if (auto meta = Json::parse(i.metadataJson); !i.metadataJson.empty() && meta) o["metadata"] = meta.value();
+            }
         }
         items.push(std::move(o));
     }

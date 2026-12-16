@@ -5,9 +5,13 @@
 #include <fstream>
 #include <functional>
 #include <random>
+#include <iterator>
 #include <string>
+#include <vector>
 
 #include "qassimz/draft.h"
+#include "qd/interop/Psd.h"
+#include "qd/media/Media.h"
 #include "qd/media/MediaSandbox.h"
 
 using namespace qd;
@@ -145,6 +149,44 @@ STEST(sandbox_decodes_editing_and_delivery_formats) {
     // A real codec outside the allowlist is read safely and refused as unsupported, not as a danger.
     const auto ffv1 = box.firstFrame(u8(dir / "ffv1-unsupported.mkv"));
     SCHECK(ffv1.verdict == SandboxVerdict::Unsupported);
+    SCHECK(box.status().running && box.status().restarts == 0);
+}
+
+STEST(sandbox_previews_still_images_with_the_qcore_readers) {
+    auto started = MediaSandbox::start(u8(sandboxDir("stills")));
+    if (!started.ok()) { SCHECK(false); return; }
+    auto& box = *started.value();
+    const fs::path dir = sandboxDir("still-files");
+    Image wide(4000, 1000, Color(0.2f, 0.6f, 0.3f, 1.0f));
+    SCHECK(writeImage(wide, u8(dir / "wide.png")).ok());
+    Image small(64, 32, Color(1, 0, 0, 1));
+    SCHECK(writeImage(small, u8(dir / "small.jpg")).ok());
+    ImageWriteOptions deep;
+    deep.bitDepth = 16;
+    SCHECK(writeImage(small, u8(dir / "deep.tif"), deep).ok());
+    psd::Document doc;
+    doc.width = 40;
+    doc.height = 20;
+    psd::Layer layer;
+    layer.name = "طبقة";
+    layer.pixels = Image(40, 20, Color(0, 0, 1, 1));
+    doc.layers.push_back(std::move(layer));
+    SCHECK(psd::save(u8(dir / "design.psd"), doc).ok());
+    struct Case { const char* file; int w, h; };
+    for (const Case c : {Case{"wide.png", 1920, 480}, Case{"small.jpg", 64, 32}, Case{"deep.tif", 64, 32},
+                         Case{"design.psd", 40, 20}}) {
+        const auto r = box.firstFrame(u8(dir / c.file));
+        if (r.verdict != SandboxVerdict::Ok || r.width != c.w || r.height != c.h)
+            std::printf("  %s: %s %dx%d (%s)\n", c.file, sandboxVerdictName(r.verdict), r.width, r.height, r.reason.c_str());
+        SCHECK(r.verdict == SandboxVerdict::Ok && r.width == c.w && r.height == c.h && isPng(r.png));
+    }
+    // A cut-off image is read safely and declined; the worker keeps running and is not restarted.
+    std::ifstream in(dir / "wide.png", std::ios::binary);
+    std::vector<char> bytes{std::istreambuf_iterator<char>(in), {}};
+    bytes.resize(bytes.size() / 3);
+    std::ofstream(dir / "cut.png", std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    const auto cut = box.firstFrame(u8(dir / "cut.png"));
+    SCHECK(cut.verdict == SandboxVerdict::Unsupported);
     SCHECK(box.status().running && box.status().restarts == 0);
 }
 
