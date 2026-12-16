@@ -252,8 +252,12 @@ jobs:
         if: always()
         shell: pwsh
         run: |
+          # pwsh takes a step's result from its last command only: each gate's exit code is checked on its own.
           python tools/ci/count_gate.py qd_tests_windows qd-tests qd-tests.txt
+          $qd = $LASTEXITCODE
           python tools/ci/count_gate.py qcore_ctest_windows junit qcore-junit.xml
+          $qcore = $LASTEXITCODE
+          if ($qd -ne 0 -or $qcore -ne 0) { exit 1 }
       # The FFmpeg this build actually loads (vcpkg, the one we ship): no GPL component and no non-free one, with
       # no development exception. This is the check that matters for release builds.
       - name: Licence of the linked FFmpeg
