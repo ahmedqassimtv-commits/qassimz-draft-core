@@ -14,6 +14,8 @@
 //   * the worker gets exactly two capabilities per request: the input file (opened here read-only, local
 //     fixed drive, no reparse points, regular file, at most 2 GiB) and an 8 MiB output section. It can open
 //     nothing else.
+// Video goes through the worker's pinned FFmpeg (allowlisted containers and codecs); photos and design files
+// (PNG, JPEG, TIFF, WebP, PSD/PSB, ORA, PDN, KRA, XCF) through qcore's own image readers in the same worker.
 // A file that makes the worker crash or hang fails that request; the supervisor restarts the worker with
 // bounded backoff and the editor keeps running.
 //

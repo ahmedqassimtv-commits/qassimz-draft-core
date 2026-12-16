@@ -8,6 +8,8 @@
 #include <cstdint>
 #include <cstring>
 #include <optional>
+#include <string>
+#include <vector>
 #include <utility>
 
 #include <windows.h>
@@ -21,6 +23,8 @@ extern "C" {
 
 #include "codec_runtime.hpp"
 #include "qcore/error.hpp"
+#include "qcore/image/decode.hpp"
+#include "qcore/image/identify.hpp"
 #include "qcore/image/png.hpp"
 #include "qcore/ipc/first_frame.hpp"
 #include "qcore/ipc/protocol.hpp"
@@ -344,6 +348,132 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
   return result_type::ok({{image.width, image.height, png_size}, std::move(png_bytes)});
 }
 
+// ---- still images (REG-266)
+// Photos and design files are previewed by qcore's own image readers, not by FFmpeg: the format is sniffed
+// from the bytes, declared sizes are checked before allocation and the decode has its own time budget. The
+// whole file is read into memory, so inputs are held to 256 MiB here (the worker's job is capped at 1 GiB);
+// a larger image is declined as unsupported, never as a danger.
+constexpr std::size_t kImageSniffBytes = 64U * 1024U;
+constexpr std::int64_t kMaxImageInput = 256LL * 1024LL * 1024LL;
+
+bool read_exact(input_reader& input, std::uint8_t* destination, std::size_t count) noexcept {
+  while (count > 0U) {
+    if (should_interrupt(&input) != 0) {
+      return false;
+    }
+    const auto chunk = static_cast<DWORD>(std::min<std::size_t>(count, 1U << 20U));
+    DWORD got = 0;
+    if (::ReadFile(input.file, destination, chunk, &got, nullptr) == FALSE || got == 0U) {
+      return false;
+    }
+    destination += got;
+    count -= got;
+  }
+  return true;
+}
+
+bool rewind_input(const input_reader& input) noexcept {
+  const LARGE_INTEGER start{};
+  return ::SetFilePointerEx(input.file, start, nullptr, FILE_BEGIN) != FALSE;
+}
+
+bool is_previewable_still(qcore::image::format_id id) noexcept {
+  using qcore::image::format_id;
+  switch (id) {
+    case format_id::png: case format_id::jpeg: case format_id::tiff: case format_id::webp:
+    case format_id::psd: case format_id::psb: case format_id::ora: case format_id::pdn:
+    case format_id::kra: case format_id::xcf:
+      return true;
+    default:
+      return false;  // video containers, unknown bytes, vector/page formats, preserve-only formats
+  }
+}
+
+// True when the input is a still image the qcore readers preview. Leaves the file at its start either way.
+qcore::result<bool> sniff_still(input_reader& input) {
+  std::vector<std::uint8_t> head(static_cast<std::size_t>(
+      std::min<std::int64_t>(input.size, static_cast<std::int64_t>(kImageSniffBytes))));
+  const bool read = read_exact(input, head.data(), head.size());
+  if (!rewind_input(input)) {
+    return qcore::result<bool>::err(frame_error("first-frame input could not be rewound"));
+  }
+  if (!read) {
+    return qcore::result<bool>::err(frame_error("first-frame input could not be read"));
+  }
+  return qcore::result<bool>::ok(is_previewable_still(qcore::image::identify_format(head)));
+}
+
+qcore::result<decoded_png> decode_image_preview(input_reader& input) {
+  using result_type = qcore::result<decoded_png>;
+  if (input.size > kMaxImageInput) {
+    return result_type::err(frame_error("image larger than the preview input limit"));
+  }
+  std::vector<std::byte> bytes(static_cast<std::size_t>(input.size));
+  if (!read_exact(input, reinterpret_cast<std::uint8_t*>(bytes.data()), bytes.size())) {
+    return result_type::err(frame_error("image could not be read within the deadline"));
+  }
+  qcore::image::decode_options options;
+  options.apply_orientation = true;
+  auto decoded = qcore::image::decode_bytes(bytes, options);
+  bytes = {};
+  if (!decoded.has_value()) {
+    return result_type::err(qcore::make_error(qcore::ipc::errors::kIpcHandlerFailed,
+                                              "image: " + decoded.error().message, "first-frame"));
+  }
+  const auto& pixels = decoded.value().pixels();
+  const auto width = static_cast<std::size_t>(pixels.width());
+  const auto height = static_cast<std::size_t>(pixels.height());
+  constexpr auto max_dimension = static_cast<double>(qcore::ipc::kFirstFrameMaxDimension);
+  const double fit = std::min({1.0, max_dimension / static_cast<double>(width),
+                               max_dimension / static_cast<double>(height)});
+  const auto out_width = std::max<std::size_t>(1U, static_cast<std::size_t>(static_cast<double>(width) * fit + 0.5));
+  const auto out_height = std::max<std::size_t>(1U, static_cast<std::size_t>(static_cast<double>(height) * fit + 0.5));
+  qcore::image::image_document image;
+  image.width = static_cast<std::uint32_t>(out_width);
+  image.height = static_cast<std::uint32_t>(out_height);
+  auto& layer = image.layers.emplace_back();
+  layer.width = image.width;
+  layer.height = image.height;
+  layer.channel_count = 3;
+  layer.pixels.resize(out_width * out_height * 3U);
+  // Box filter over the premultiplied 16-bit sRGB pixels: a preview shown over black.
+  const auto source = pixels.bytes();
+  for (std::size_t oy = 0; oy < out_height; ++oy) {
+    const std::size_t y0 = oy * height / out_height;
+    const std::size_t y1 = std::max(y0 + 1U, (oy + 1U) * height / out_height);
+    for (std::size_t ox = 0; ox < out_width; ++ox) {
+      const std::size_t x0 = ox * width / out_width;
+      const std::size_t x1 = std::max(x0 + 1U, (ox + 1U) * width / out_width);
+      std::array<std::uint64_t, 3> sum{};
+      for (std::size_t y = y0; y < y1; ++y) {
+        const std::byte* row = source.data() + y * pixels.stride_bytes();
+        for (std::size_t x = x0; x < x1; ++x) {
+          for (std::size_t c = 0; c < 3U; ++c) {
+            std::uint16_t v = 0;
+            std::memcpy(&v, row + x * 8U + c * 2U, sizeof v);
+            sum[c] += v;
+          }
+        }
+      }
+      const std::uint64_t n = static_cast<std::uint64_t>(y1 - y0) * (x1 - x0);
+      for (std::size_t c = 0; c < 3U; ++c) {
+        layer.pixels[(oy * out_width + ox) * 3U + c] =
+            static_cast<std::uint8_t>((sum[c] / n + 128U) / 257U);
+      }
+    }
+  }
+  auto png = qcore::image::encode_png(image);
+  if (!png.has_value()) {
+    return result_type::err(png.error());
+  }
+  auto png_bytes = std::move(png).take_value();
+  if (png_bytes.empty() || png_bytes.size() > qcore::ipc::kFirstFrameOutputCapacity) {
+    return result_type::err(frame_error("preview PNG exceeds the output section"));
+  }
+  const auto png_size = static_cast<std::uint32_t>(png_bytes.size());
+  return result_type::ok({{image.width, image.height, png_size}, std::move(png_bytes)});
+}
+
 }  // namespace
 
 qcore::result<std::vector<std::uint8_t>> decode_first_frame_request_impl(
@@ -377,7 +507,18 @@ qcore::result<std::vector<std::uint8_t>> decode_first_frame_request_impl(
   }
   input_reader input{file.get(), size.QuadPart, clock_type::now() + std::chrono::seconds{3}};
   std::optional<decoded_png> decoded;
-  const auto loaded = with_packaged_codec_runtime([&decoded, &input](codec_modules modules) {
+  const auto still = sniff_still(input);
+  if (!still.has_value()) {
+    return result_type::err(still.error());
+  }
+  if (still.value()) {
+    auto image = decode_image_preview(input);
+    if (!image.has_value()) {
+      return result_type::err(image.error());
+    }
+    decoded = std::move(image).take_value();
+  }
+  const auto loaded = decoded ? qcore::result<void>::ok() : with_packaged_codec_runtime([&decoded, &input](codec_modules modules) {
     auto frame = decode_png_frame(modules, input);
     if (!frame.has_value()) {
       return qcore::result<void>::err(frame.error());
