@@ -136,6 +136,11 @@ void DraftCoreEngine::attachWindow(QQuickWindow *window)
     if (window) window->installEventFilter(this);
     setProp("newProjectDialog.location", QDir::toNativeSeparators(defaultLocation()));
     setProp("newProjectDialog.projectName", "Untitled");
+    // Effect plugins (qcore plugin ABI) from the user's plugins folder: before the Effects panel is filled
+    // and before anything renders.
+    const QString plugins = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("Plugins");
+    if (qd_plugins_scan(QDir::toNativeSeparators(plugins).toUtf8().constData()) != 1)
+        qWarning() << "plugins:" << lastError();
     refreshAll();
     startRecovery();
     startSandbox();

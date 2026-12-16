@@ -125,6 +125,13 @@ QD_API const char* qd_sandbox_status_json(void);         /* {"running","state","
 QD_API int qd_sandbox_first_frame(const char* path, qd_sandbox_frame* out); /* returns the verdict */
 QD_API void qd_sandbox_stop(void);
 
+/* ---- plugins (stage 7). Video effect plugins built against the qcore plugin ABI become effect nodes
+   "plugin.<id>". Call qd_plugins_scan at start-up, before any rendering. Plugins run in this process:
+   load only plugins you trust. Adobe effect modules (.aex/.prm) are described, never loaded. */
+QD_API int qd_plugins_scan(const char* directory);           /* 1 = scanned (refused files are listed, not errors) */
+QD_API const char* qd_plugins_status_json(void);             /* {"plugins":[...],"refused":[{"path","reason"}]} */
+QD_API const char* qd_adobe_effect_json(const char* path);   /* static description, or NULL (see qd_last_error) */
+
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);
