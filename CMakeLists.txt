@@ -221,6 +221,30 @@ if(WIN32)
   # Isolated media decoding (qd::MediaSandbox): qcore's worker supervisor, IPC and security, Windows only.
   target_link_libraries(qd_core PRIVATE qcore-host qcore-ipc qcore-security)
 endif()
+# Adobe After Effects effect plugins (the owner's personal-use experiment). qd-aex-host.exe runs one .aex per
+# process; it includes the After Effects SDK's headers at build time, so it is built only where the SDK is unpacked
+# (QD_AE_SDK_DIR = the SDK's "Examples" folder, outside this repository; build-windows.ps1 sets it). No SDK file is
+# ever part of this repository. The SDK's Skeleton sample is built as a test plugin for tests/test_aex.cpp.
+set(QD_AE_SDK_DIR "" CACHE PATH "After Effects SDK 'Examples' folder, outside the repository")
+set(QD_HAS_AEX_HOST OFF)
+if(WIN32 AND QD_AE_SDK_DIR AND EXISTS "${QD_AE_SDK_DIR}/Headers/AE_Effect.h")
+  set(QD_AE_INCLUDES ${QD_AE_SDK_DIR}/Headers ${QD_AE_SDK_DIR}/Headers/SP ${QD_AE_SDK_DIR}/Headers/Win
+                     ${QD_AE_SDK_DIR}/Headers/adobesdk ${QD_AE_SDK_DIR}/Util ${QD_AE_SDK_DIR}/Resources)
+  add_executable(qd-aex-host apps/qd-aex-host/main.cpp)
+  target_include_directories(qd-aex-host PRIVATE ${QD_AE_INCLUDES})
+  target_compile_definitions(qd-aex-host PRIVATE _WINDOWS MSWindows WIN32 UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
+  set_target_properties(qd-aex-host PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+  add_library(qd-aex-test-skeleton MODULE
+    ${QD_AE_SDK_DIR}/Template/Skeleton/Skeleton.cpp ${QD_AE_SDK_DIR}/Template/Skeleton/Skeleton_Strings.cpp
+    ${QD_AE_SDK_DIR}/Util/AEGP_SuiteHandler.cpp ${QD_AE_SDK_DIR}/Util/MissingSuiteError.cpp)
+  target_include_directories(qd-aex-test-skeleton PRIVATE ${QD_AE_INCLUDES})
+  target_compile_definitions(qd-aex-test-skeleton PRIVATE _WINDOWS MSWindows WIN32 _CRT_SECURE_NO_WARNINGS)
+  set_target_properties(qd-aex-test-skeleton PROPERTIES PREFIX "" OUTPUT_NAME "Skeleton" SUFFIX ".aex"
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins)
+  set(QD_HAS_AEX_HOST ON)
+  message(STATUS "Effect Draft: Adobe effect host built against ${QD_AE_SDK_DIR}")
+endif()
+
 # The isolated worker and its pinned codec runtime are staged beside the programs that start it (the
 # supervisor's default worker path is "beside the running program"). Re-staged whenever the worker is rebuilt.
 if(WIN32 AND TARGET qassimz-ipc-worker)
@@ -254,6 +278,11 @@ if(QD_BUILD_TESTS)
   target_compile_definitions(qd-tests PRIVATE QD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
   # qcore's sample plugins (one good effect, one deliberately broken plugin per refusal case) for tests/test_plugins.cpp.
   add_dependencies(qd-tests qcore-plugin-sample-exposure qcore-plugin-halation)
+  if(QD_HAS_AEX_HOST)
+    add_dependencies(qd-tests qd-aex-host qd-aex-test-skeleton)
+    target_compile_definitions(qd-tests PRIVATE QD_TEST_AEX_HOST="$<TARGET_FILE:qd-aex-host>"
+      QD_TEST_AEX_DIR="${CMAKE_BINARY_DIR}/aex-test-plugins")
+  endif()
   foreach(variant no_metadata abi2 small_struct empty_id no_class missing_entry error_render)
     add_dependencies(qd-tests qcore-plugin-bad-${variant})
   endforeach()

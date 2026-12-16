@@ -141,6 +141,12 @@ void DraftCoreEngine::attachWindow(QQuickWindow *window)
     const QString plugins = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("Plugins");
     if (qd_plugins_scan(QDir::toNativeSeparators(plugins).toUtf8().constData()) != 1)
         qWarning() << "plugins:" << lastError();
+#ifdef _WIN32
+    // Adobe effects the user put in "Adobe Plugins" (each one runs in its own qd-aex-host.exe).
+    const QString adobe = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("Adobe Plugins");
+    if (qd_adobe_effects_scan(QDir::toNativeSeparators(adobe).toUtf8().constData()) != 1)
+        qWarning() << "Adobe effects:" << lastError();
+#endif
     refreshAll();
     startRecovery();
     startSandbox();
