@@ -555,6 +555,19 @@ template <int... S> const void* probeTableFor(int slot, std::integer_sequence<in
     return found;
 }
 
+int probeSlot(const std::string& name) {
+    int slot = 0;
+    while (slot < gProbeCount && gProbeNames[slot] != name) ++slot;
+    if (slot == gProbeCount && gProbeCount < kProbeSuites) gProbeNames[gProbeCount++] = name;
+    return slot < gProbeCount ? slot : -1;
+}
+template <class S> void fillWithRecorders(S& suite, const std::string& name) {
+    static_assert(sizeof(S) % sizeof(void*) == 0 && sizeof(S) / sizeof(void*) <= kProbeFunctions);
+    const int slot = probeSlot(name);
+    if (slot < 0) return;
+    std::memcpy(&suite, probeTableFor(slot, std::make_integer_sequence<int, kProbeSuites>{}), sizeof(S));
+}
+
 SPAPI SPErr acquireSuite(const char* name, int32 version, const void** suite) {
     if (!name || !suite) return kSPBadParameterError;
     for (const auto& s : gSuites)
@@ -568,10 +581,7 @@ SPAPI SPErr acquireSuite(const char* name, int32 version, const void** suite) {
     trace("suite " + what + ": NOT PROVIDED");
     if (std::find(gMissingSuites.begin(), gMissingSuites.end(), what) == gMissingSuites.end()) gMissingSuites.push_back(what);
     if (probing()) {
-        int slot = 0;
-        while (slot < gProbeCount && gProbeNames[slot] != what) ++slot;
-        if (slot == gProbeCount && gProbeCount < kProbeSuites) gProbeNames[gProbeCount++] = what;
-        if (slot < gProbeCount) {
+        if (const int slot = probeSlot(what); slot >= 0) {
             *suite = probeTableFor(slot, std::make_integer_sequence<int, kProbeSuites>{});
             return kSPNoError;
         }
@@ -859,6 +869,224 @@ void setUpAppSuite() {
     fillAppSuite(sApp6);
 }
 
+// ---------------------------------------------------------------- the effect's layer and comp (AEGP)
+// After Effects runs every effect on a layer inside a composition. Here there is one of each: the comp is the
+// frame being rendered (its size, rate and shutter), the layer is the picture the effect receives, at the comp's
+// size and in its middle, 2D, with no camera or lights. Functions not written yet return an error and, through
+// the recorders, show up in the trace by name and number.
+struct VirtualScene {
+    char comp = 0, item = 0, layer = 0;  // addresses serve as the handles' targets
+    void* compPtr = &comp;
+    void* itemPtr = &item;
+    void* layerPtr = &layer;
+    AEGP_CompH compH() { return reinterpret_cast<AEGP_CompH>(&compPtr); }
+    AEGP_ItemH itemH() { return reinterpret_cast<AEGP_ItemH>(&itemPtr); }
+    AEGP_LayerH layerH() { return reinterpret_cast<AEGP_LayerH>(&layerPtr); }
+};
+VirtualScene gScene;
+A_Time sceneTime(A_long value) { return A_Time{value, A_u_long(std::max<A_u_long>(1, g.in.time_scale))}; }
+double sceneFps() {
+    return g.in.time_step > 0 ? double(g.in.time_scale) / double(g.in.time_step) : 25.0;
+}
+
+// Fills every function of a suite with a recorder (see probe mode), so the ones not written below are traced.
+template <class S> void fillWithRecorders(S& suite, const std::string& name);
+
+SPAPI A_Err pfiEffectLayer(PF_ProgPtr, AEGP_LayerH* layer) {
+    if (!layer) return A_Err_PARAMETER;
+    *layer = gScene.layerH();
+    return A_Err_NONE;
+}
+SPAPI A_Err pfiToCompTime(PF_ProgPtr, A_long t, A_u_long scale, A_Time* out) {
+    if (!out) return A_Err_PARAMETER;
+    *out = A_Time{t, scale ? scale : 1};
+    return A_Err_NONE;
+}
+SPAPI A_Err pfiCamera(PF_ProgPtr, const A_Time*, AEGP_LayerH* camera) {
+    if (camera) *camera = nullptr;  // no camera in the scene
+    return A_Err_NONE;
+}
+
+SPAPI A_Err layNum(AEGP_CompH, A_long* n) {
+    if (!n) return A_Err_PARAMETER;
+    *n = 1;
+    return A_Err_NONE;
+}
+SPAPI A_Err layByIndex(AEGP_CompH, A_long i, AEGP_LayerH* l) {
+    if (!l || i != 0) return A_Err_PARAMETER;
+    *l = gScene.layerH();
+    return A_Err_NONE;
+}
+SPAPI A_Err layActive(AEGP_LayerH* l) {
+    if (l) *l = nullptr;
+    return A_Err_NONE;
+}
+SPAPI A_Err layIndex(AEGP_LayerH, A_long* i) {
+    if (!i) return A_Err_PARAMETER;
+    *i = 0;
+    return A_Err_NONE;
+}
+SPAPI A_Err laySource(AEGP_LayerH, AEGP_ItemH* item) {
+    if (!item) return A_Err_PARAMETER;
+    *item = nullptr;  // the layer's footage is not an After Effects item
+    return A_Err_NONE;
+}
+SPAPI A_Err layParent(AEGP_LayerH, AEGP_CompH* comp) {
+    if (!comp) return A_Err_PARAMETER;
+    *comp = gScene.compH();
+    return A_Err_NONE;
+}
+SPAPI A_Err layName(AEGP_LayerH, A_char* name, A_char* source) {
+    if (name) std::snprintf(name, AEGP_MAX_LAYER_NAME_SIZE, "%s", "Layer 1");
+    if (source) std::snprintf(source, AEGP_MAX_LAYER_NAME_SIZE, "%s", "Layer 1");
+    return A_Err_NONE;
+}
+SPAPI A_Err layFlags(AEGP_LayerH, AEGP_LayerFlags* f) {
+    if (!f) return A_Err_PARAMETER;
+    *f = AEGP_LayerFlag_VIDEO_ACTIVE;
+    return A_Err_NONE;
+}
+SPAPI A_Err layTime(AEGP_LayerH, AEGP_LTimeMode, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(g.in.current_time);
+    return A_Err_NONE;
+}
+SPAPI A_Err layZero(AEGP_LayerH, AEGP_LTimeMode, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(0);
+    return A_Err_NONE;
+}
+SPAPI A_Err layDuration(AEGP_LayerH, AEGP_LTimeMode, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(std::max<A_long>(g.in.total_time, g.in.current_time + g.in.time_step));
+    return A_Err_NONE;
+}
+SPAPI A_Err layObjectType(AEGP_LayerH, AEGP_ObjectType* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = AEGP_ObjectType_AV;
+    return A_Err_NONE;
+}
+SPAPI A_Err layIs3D(AEGP_LayerH, A_Boolean* b) {
+    if (!b) return A_Err_PARAMETER;
+    *b = FALSE;
+    return A_Err_NONE;
+}
+SPAPI A_Err layIs2D(AEGP_LayerH, A_Boolean* b) {
+    if (!b) return A_Err_PARAMETER;
+    *b = TRUE;
+    return A_Err_NONE;
+}
+SPAPI A_Err layId(AEGP_LayerH, AEGP_LayerIDVal* id) {
+    if (!id) return A_Err_PARAMETER;
+    *id = 1;
+    return A_Err_NONE;
+}
+SPAPI A_Err layToWorld(AEGP_LayerH, const A_Time*, A_Matrix4* m) {
+    if (!m) return A_Err_PARAMETER;
+    std::memset(m, 0, sizeof(*m));
+    for (int i = 0; i < 4; ++i) m->mat[i][i] = 1.0;
+    return A_Err_NONE;
+}
+
+SPAPI A_Err compFromItem(AEGP_ItemH, AEGP_CompH* c) {
+    if (!c) return A_Err_PARAMETER;
+    *c = gScene.compH();
+    return A_Err_NONE;
+}
+SPAPI A_Err compItem(AEGP_CompH, AEGP_ItemH* i) {
+    if (!i) return A_Err_PARAMETER;
+    *i = gScene.itemH();
+    return A_Err_NONE;
+}
+SPAPI A_Err compDownsample(AEGP_CompH, AEGP_DownsampleFactor* d) {
+    if (!d) return A_Err_PARAMETER;
+    d->xS = d->yS = 1;
+    return A_Err_NONE;
+}
+SPAPI A_Err compBg(AEGP_CompH, AEGP_ColorVal* c) {
+    if (!c) return A_Err_PARAMETER;
+    *c = AEGP_ColorVal{1, 0, 0, 0};
+    return A_Err_NONE;
+}
+SPAPI A_Err compFlags(AEGP_CompH, AEGP_CompFlags* f) {
+    if (!f) return A_Err_PARAMETER;
+    *f = 0;
+    return A_Err_NONE;
+}
+SPAPI A_Err compFps(AEGP_CompH, A_FpLong* fps) {
+    if (!fps) return A_Err_PARAMETER;
+    *fps = sceneFps();
+    return A_Err_NONE;
+}
+SPAPI A_Err compShutter(AEGP_CompH, A_Ratio* angle, A_Ratio* phase) {
+    // After Effects' defaults: a 180 degree shutter opening at -90 degrees.
+    if (angle) *angle = A_Ratio{180, 1};
+    if (phase) *phase = A_Ratio{-90, 1};
+    return A_Err_NONE;
+}
+SPAPI A_Err compShutterRange(AEGP_CompH, const A_Time* t, A_Time* start, A_Time* duration) {
+    // Open for half a frame, starting a quarter frame before the frame's time.
+    const A_long step = std::max<A_long>(1, g.in.time_step);
+    const A_Time at = t ? *t : sceneTime(g.in.current_time);
+    if (start) *start = A_Time{at.value - A_long(step * at.scale / std::max<A_u_long>(1, g.in.time_scale)) / 4, at.scale};
+    if (duration) *duration = A_Time{A_long(step * at.scale / std::max<A_u_long>(1, g.in.time_scale)) / 2, at.scale};
+    return A_Err_NONE;
+}
+SPAPI A_Err compWorkStart(AEGP_CompH, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(0);
+    return A_Err_NONE;
+}
+SPAPI A_Err compWorkDuration(AEGP_CompH, A_Time* t) {
+    if (!t) return A_Err_PARAMETER;
+    *t = sceneTime(std::max<A_long>(g.in.total_time, g.in.current_time + g.in.time_step));
+    return A_Err_NONE;
+}
+
+template <class S> void fillLayerSuite(S& u) {
+    u.AEGP_GetCompNumLayers = &layNum;
+    u.AEGP_GetCompLayerByIndex = &layByIndex;
+    u.AEGP_GetActiveLayer = &layActive;
+    u.AEGP_GetLayerIndex = &layIndex;
+    u.AEGP_GetLayerSourceItem = &laySource;
+    u.AEGP_GetLayerParentComp = &layParent;
+    u.AEGP_GetLayerName = &layName;
+    u.AEGP_GetLayerFlags = &layFlags;
+    u.AEGP_GetLayerCurrentTime = &layTime;
+    u.AEGP_GetLayerInPoint = &layZero;
+    u.AEGP_GetLayerDuration = &layDuration;
+    u.AEGP_GetLayerObjectType = &layObjectType;
+    u.AEGP_IsLayer3D = &layIs3D;
+    u.AEGP_IsLayer2D = &layIs2D;
+    u.AEGP_GetLayerID = &layId;
+    u.AEGP_GetLayerToWorldXform = &layToWorld;
+}
+template <class S> void fillCompSuite(S& u) {
+    u.AEGP_GetCompFromItem = &compFromItem;
+    u.AEGP_GetItemFromComp = &compItem;
+    u.AEGP_GetCompDownsampleFactor = &compDownsample;
+    u.AEGP_GetCompBGColor = &compBg;
+    u.AEGP_GetCompFlags = &compFlags;
+    u.AEGP_GetCompFramerate = &compFps;
+    u.AEGP_GetCompShutterAnglePhase = &compShutter;
+    u.AEGP_GetCompShutterFrameRange = &compShutterRange;
+    u.AEGP_GetCompWorkAreaStart = &compWorkStart;
+    u.AEGP_GetCompWorkAreaDuration = &compWorkDuration;
+}
+AEGP_PFInterfaceSuite1 sPfi{};
+AEGP_LayerSuite5 sLayer5{};
+AEGP_CompSuite5 sComp5{};
+void setUpSceneSuites() {
+    fillWithRecorders(sPfi, "AEGP PF Interface Suite v1");
+    sPfi.AEGP_GetEffectLayer = &pfiEffectLayer;
+    sPfi.AEGP_ConvertEffectToCompTime = &pfiToCompTime;
+    sPfi.AEGP_GetEffectCamera = &pfiCamera;
+    fillWithRecorders(sLayer5, "AEGP Layer Suite v11");
+    fillLayerSuite(sLayer5);
+    fillWithRecorders(sComp5, "AEGP Comp Suite v11");
+    fillCompSuite(sComp5);
+}
+
 void setUpServices() {
     PF_UtilCallbacks& u = g.utils;
     QD_STUB(u, begin_sampling); QD_STUB(u, end_sampling);
@@ -971,7 +1199,11 @@ void setUpServices() {
         {kPFAppSuite, kPFAppSuiteVersion4, &sApp4},
         {kPFAppSuite, kPFAppSuiteVersion5, &sApp5},
         {kPFAppSuite, kPFAppSuiteVersion6, &sApp6},
+        {kAEGPPFInterfaceSuite, kAEGPPFInterfaceSuiteVersion1, &sPfi},
+        {kAEGPLayerSuite, kAEGPLayerSuiteVersion5, &sLayer5},
+        {kAEGPCompSuite, kAEGPCompSuiteVersion5, &sComp5},
     };
+    setUpSceneSuites();
     setUpUtilitySuites();
     setUpAppSuite();
     g.basic.AcquireSuite = &acquireSuite;
@@ -1136,6 +1368,9 @@ std::string describe() {
             j += "]";
             break;
         }
+        case PF_Param_POINT:  // defaults are percentages of the layer's size
+            j += "\"point\",\"default\":[" + num(d.u.td.x_dephault / 65536.0) + "," + num(d.u.td.y_dephault / 65536.0) + "]";
+            break;
         case PF_Param_GROUP_START: j += "\"groupStart\""; break;
         case PF_Param_GROUP_END: j += "\"groupEnd\""; break;
         default: j += "\"other\",\"paramType\":" + std::to_string(int(d.param_type)); break;
@@ -1159,6 +1394,10 @@ void applyValue(PF_ParamDef& d, const double* v) {
     case PF_Param_ANGLE: d.u.ad.value = PF_Fixed(std::lround(v[0] * 65536.0)); break;
     case PF_Param_CHECKBOX: d.u.bd.value = v[0] != 0.0; break;
     case PF_Param_POPUP: d.u.pd.value = PF_ParamValue(std::lround(v[0])); break;
+    case PF_Param_POINT:  // in the frame's pixels
+        d.u.td.x_value = PF_Fixed(std::lround(v[0] * 65536.0));
+        d.u.td.y_value = PF_Fixed(std::lround(v[1] * 65536.0));
+        break;
     case PF_Param_COLOR:
         d.u.cd.value.red = A_u_char(std::lround(std::clamp(v[0], 0.0, 1.0) * 255));
         d.u.cd.value.green = A_u_char(std::lround(std::clamp(v[1], 0.0, 1.0) * 255));
