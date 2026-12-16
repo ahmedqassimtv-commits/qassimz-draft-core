@@ -767,15 +767,22 @@ bool reply(std::uint32_t status, const void* data, std::uint64_t size) {
 }
 bool replyText(std::uint32_t status, const std::string& s) { return reply(status, s.data(), s.size()); }
 
+void note(const std::string& s) { std::fprintf(stderr, "qd-aex-host: %s\n", s.c_str()); }
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
     // Our replies go to the real stdout; anything the plugin prints goes nowhere.
+    // A private duplicate of the reply pipe: redirecting the C runtime's stdout below closes the original handle.
     gIn = GetStdHandle(STD_INPUT_HANDLE);
-    gOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    const HANDLE self = GetCurrentProcess();
+    if (!DuplicateHandle(self, GetStdHandle(STD_OUTPUT_HANDLE), self, &gOut, 0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        std::fprintf(stderr, "qd-aex-host: cannot keep the reply pipe (error %lu)\n", GetLastError());
+        return 5;
+    }
     HANDLE nul = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
     SetStdHandle(STD_OUTPUT_HANDLE, nul);
-    std::freopen("NUL", "w", stdout);
+    if (std::FILE* f = std::freopen("NUL", "w", stdout); !f) std::fprintf(stderr, "qd-aex-host: stdout not redirected\n");
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     if (argc < 2) return 2;
     const int n = WideCharToMultiByte(CP_UTF8, 0, argv[1], -1, nullptr, 0, nullptr, nullptr);
@@ -784,6 +791,7 @@ int wmain(int argc, wchar_t** argv) {
 
     setUpServices();
     const bool loaded = loadPlugin(path);
+    if (!loaded) note(path + ": " + g.lastError);
     for (;;) {
         proto::Header h;
         if (!readExact(&h, sizeof h) || h.magic != proto::kMagic || h.size > proto::kMaxPayload) return 3;
