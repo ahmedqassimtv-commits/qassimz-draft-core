@@ -118,28 +118,28 @@ HTEST(gpu_decode_matches_cpu_decode) {
 
 HTEST(encoder_choice_follows_settings_and_falls_back) {
     if (!mediaBackendAvailable()) return;
-    // Family "h264", hardware allowed: whatever is best here, and the file says h264 (or mpeg4 if no
-    // H.264 encoder exists at all in this build).
+    // Family "h264", hardware allowed: whatever is best here, and the file is H.264 (never another coding).
     std::string e = writeClip(tmp("auto.mp4"), settings(), 10);
     HCHECK(!e.empty());
     auto probe = openMediaReader(tmp("auto.mp4"));
-    HCHECK(probe.ok() && (probe.value()->info().videoCodec == "h264" || e == "mpeg4"));
+    HCHECK(probe.ok() && probe.value()->info().videoCodec == "h264");
     // Hardware off: never a GPU encoder.
     EncodeSettings off = settings();
     off.hardware = HardwareMode::Off;
     e = writeClip(tmp("cpu.mp4"), off, 10);
     HCHECK(!e.empty() && !g_lastHw); // (h264_mf may appear here as Windows' software encoder)
-    // GPL not allowed (closed commercial build): never x264.
+    // GPL not allowed (closed commercial build): never x264. Where no other H.264 encoder exists (Linux with
+    // the distribution's FFmpeg) the export fails instead of writing something else.
     off.allowGpl = false;
     e = writeClip(tmp("nogpl.mp4"), off, 10);
-    HCHECK(!e.empty() && e != "libx264" && !g_lastHw);
-    std::printf("  no GPU, no GPL: %s\n", e.c_str());
-    // Exact names are honoured; unknown names fall back to something that works.
+    HCHECK(e != "libx264" && !g_lastHw);
+    std::printf("  no GPU, no GPL: %s\n", e.empty() ? "(no encoder: refused)" : e.c_str());
+    // Exact names are honoured; an unknown name is refused, not replaced.
     EncodeSettings exact = settings();
     exact.videoCodec = "mpeg4";
     HCHECK(writeClip(tmp("mpeg4.mp4"), exact, 10) == "mpeg4");
     exact.videoCodec = "no_such_encoder";
-    HCHECK(writeClip(tmp("unknown.mp4"), exact, 10) == "mpeg4");
+    HCHECK(writeClip(tmp("unknown.mp4"), exact, 10).empty());
 }
 
 HTEST(every_gpu_encoder_here_writes_a_good_file) {

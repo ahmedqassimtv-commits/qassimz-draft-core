@@ -119,6 +119,12 @@ public:
     virtual Result<CompressedFrame> compressedVideo(Time) { return makeError("not supported"); }
 };
 
+#if defined(QD_DEVELOPMENT_GPL_ENCODERS)
+inline constexpr bool kGplEncodersByDefault = true;   // development build only: never shipped
+#else
+inline constexpr bool kGplEncodersByDefault = false;
+#endif
+
 struct EncodeSettings {
     int width = 1920, height = 1080;
     FrameRate frameRate;
@@ -126,7 +132,10 @@ struct EncodeSettings {
     // `hardware` is Auto) or an exact FFmpeg encoder name ("libx264", "h264_nvenc", "mpeg4"...).
     std::string videoCodec = "h264";
     HardwareMode hardware = HardwareMode::Auto;
-    bool allowGpl = true;  // libx264/libx265 may be picked (GPL: not for closed commercial builds)
+    // libx264/libx265 (GPL) only when the caller says so: never in closed commercial builds (sdk draft.h).
+    // The one exception is the development build option QD_DEVELOPMENT_GPL_ENCODERS (off by default), for Linux
+    // test builds that link a distribution's FFmpeg, which is GPL already and has no LGPL H.264 encoder.
+    bool allowGpl = kGplEncodersByDefault;
     int64_t videoBitrate = 8'000'000;
     int crf = 20;                         // quality (x264 CRF scale; mapped to each encoder's own quality setting)
     std::string preset = "veryfast";
