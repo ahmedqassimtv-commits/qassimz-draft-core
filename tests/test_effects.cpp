@@ -203,3 +203,56 @@ ETEST(live_link_sees_every_save_and_never_serves_an_old_frame) {
     ECHECK(f2.ok() && f2.value()->pixel(5, 5).g > 0.99f && f2.value()->pixel(5, 5).r < 0.01f);
     fs::remove(motionPath);
 }
+
+namespace {
+// An effect that draws a red border past the picture's edges, as an expanding effect (a glow's spill, an
+// After Effects effect with PF_OutFlag_I_EXPAND_BUFFER) does: the result is larger than its input.
+class GrowBorderNode : public Node {
+public:
+    explicit GrowBorderNode(int border) : Node("test.grow_border", 1), m_border(border) {}
+    int lastAllowance = -1;
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        lastAllowance = ctx.maxGrow;
+        const int b = std::min(m_border, ctx.maxGrow);
+        const Image& src = *in[0];
+        auto out = std::make_shared<Image>(src.width() + 2 * b, src.height() + 2 * b, Color(1, 0, 0, 1));
+        for (int y = 0; y < src.height(); ++y)
+            for (int x = 0; x < src.width(); ++x) out->setPixel(x + b, y + b, src.pixel(x, y));
+        return out;
+    }
+private:
+    int m_border;
+};
+} // namespace
+
+ETEST(clip_effect_that_grows_keeps_the_clip_in_place) {
+    auto project = std::make_shared<Project>();
+    Editor ed(project);
+    auto seq = project->addSequence("S", 160, 90, FrameRate{Rational(25)});
+    auto v1 = ed.addTrack(*seq, TrackType::Video).value();
+    NodeGraph g;
+    auto s = NodeRegistry::instance().create("source.gradient");
+    g.setOutput(g.add(s));
+    auto clip = ed.addGeneratorClip(*seq, v1->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(2)).value();
+    ed.modifyClip(*seq, clip->id, "m", [](Clip& c) { c.motion.scale.set({0.5f, 0.5f}); });
+    for (RenderBackend backend : {RenderBackend::Cpu, RenderBackend::Gpu}) {
+        if (backend == RenderBackend::Gpu && !gpu::defaultDevice()) continue;
+        Renderer plainR(*project);
+        auto plain = plainR.renderFrame(*seq, Rational(1, 2), {1.0f, backend});
+        auto grow = std::make_shared<GrowBorderNode>(20);
+        ed.modifyClip(*seq, clip->id, "fx", [&](Clip& c) { c.effects = {grow}; });
+        Renderer r(*project);
+        auto grown = r.renderFrame(*seq, Rational(1, 2), {1.0f, backend});
+        ed.modifyClip(*seq, clip->id, "fx", [](Clip& c) { c.effects.clear(); });
+        ECHECK(plain.ok() && grown.ok());
+        if (!plain || !grown) continue;
+        // The clip (80 x 45 at half scale) stays where it was; the border shows around it, 10 pixels wide.
+        ECHECK(grow->lastAllowance == 160);
+        const Color inside = grown.value()->pixel(42, 45), before = plain.value()->pixel(42, 45);
+        ECHECK(std::fabs(inside.r - before.r) < 2e-3f && std::fabs(inside.g - before.g) < 2e-3f);
+        const Color border = grown.value()->pixel(35, 45);
+        ECHECK(border.r > 0.99f && border.g < 0.01f && border.b < 0.01f && border.a > 0.99f);
+        const Color outside = grown.value()->pixel(25, 45);
+        ECHECK(std::fabs(outside.r - plain.value()->pixel(25, 45).r) < 1e-4f);
+    }
+}

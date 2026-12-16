@@ -881,12 +881,15 @@ template <class P> void loadWorld(PF_EffectWorld& w, const float* src, size_t co
         px[i].blue = fromFloat<C>(src[3] * max, max);
     }
 }
-template <class P> void storeWorld(const PF_EffectWorld& w, A_long ox, A_long oy, A_long fullWidth, float* dst) {
+// Copies a world whose top-left pixel sits at (ox, oy) of a dw x dh buffer; what falls outside is dropped.
+template <class P> void storeWorld(const PF_EffectWorld& w, A_long ox, A_long oy, A_long dw, A_long dh, float* dst) {
     const float max = channelMax<P>();
-    for (A_long y = 0; y < w.height; ++y)
-        for (A_long x = 0; x < w.width; ++x) {
+    const A_long x0 = std::max<A_long>(0, -ox), x1 = std::min<A_long>(w.width, dw - ox);
+    const A_long y0 = std::max<A_long>(0, -oy), y1 = std::min<A_long>(w.height, dh - oy);
+    for (A_long y = y0; y < y1; ++y)
+        for (A_long x = x0; x < x1; ++x) {
             const P* p = pixelAt<P>(&w, x, y);
-            float* d = dst + (size_t(oy + y) * size_t(fullWidth) + size_t(ox + x)) * 4;
+            float* d = dst + (size_t(oy + y) * size_t(dw) + size_t(ox + x)) * 4;
             d[0] = float(p->alpha) / max;
             d[1] = float(p->red) / max;
             d[2] = float(p->green) / max;
@@ -894,13 +897,34 @@ template <class P> void storeWorld(const PF_EffectWorld& w, A_long ox, A_long oy
         }
 }
 
-std::string render(const proto::RenderRequest& rq, const double* values, const float* pixels, std::vector<float>& result) {
+// Past the frame, drops whole rows and columns that are fully transparent, so an effect that only says it
+// may spill does not grow the picture. `r` is in frame pixels and always keeps the frame itself.
+PF_LRect trimTransparent(const std::vector<float>& px, PF_LRect r, A_long W, A_long H) {
+    const A_long rw = r.right - r.left;
+    auto clear = [&](A_long x0, A_long x1, A_long y0, A_long y1) {
+        for (A_long y = y0; y < y1; ++y)
+            for (A_long x = x0; x < x1; ++x)
+                if (px[(size_t(y - r.top) * size_t(rw) + size_t(x - r.left)) * 4] > 0.0f) return false;
+        return true;
+    };
+    PF_LRect t = r;
+    while (t.top < 0 && clear(t.left, t.right, t.top, t.top + 1)) ++t.top;
+    while (t.bottom > H && clear(t.left, t.right, t.bottom - 1, t.bottom)) --t.bottom;
+    while (t.left < 0 && clear(t.left, t.left + 1, t.top, t.bottom)) ++t.left;
+    while (t.right > W && clear(t.right - 1, t.right, t.top, t.bottom)) --t.right;
+    return t;
+}
+
+std::string render(const proto::RenderRequest& rq, const double* values, const float* pixels, proto::RenderReply& where,
+                   std::vector<float>& result) {
     const bool smart = (g.out.out_flags2 & PF_OutFlag2_SUPPORTS_SMART_RENDER) != 0;
     // The deepest format the effect declares: float needs SmartFX, 16-bit needs DEEP_COLOR_AWARE.
     PF_PixelFormat fmt = PF_PixelFormat_ARGB32;
     if (smart && (g.out.out_flags2 & PF_OutFlag2_FLOAT_COLOR_AWARE)) fmt = PF_PixelFormat_ARGB128;
     else if (g.out.out_flags & PF_OutFlag_DEEP_COLOR_AWARE) fmt = PF_PixelFormat_ARGB64;
     const A_long W = A_long(rq.width), H = A_long(rq.height);
+    const A_long G = A_long(std::min<std::uint32_t>(rq.maxGrow, proto::kMaxSide));
+    const PF_LRect reach{-G, -G, W + G, H + G};  // the most the result may cover, in frame pixels
     const size_t count = size_t(W) * size_t(H);
     PF_EffectWorld input{}, output{};
     if (!initWorld(&input, W, H, fmt, false)) return "out of memory for the input frame";
@@ -933,13 +957,13 @@ std::string render(const proto::RenderRequest& rq, const double* values, const f
     g.out.height = H;
 
     std::string error;
-    PF_LRect resultRect{0, 0, W, H};
+    PF_LRect resultRect{0, 0, W, H};  // where the output world sits, in frame pixels
     if (smart) {
         // PRE_RENDER: the effect checks out its input and says what it will produce.
         gSmart = SmartState{};
         gSmart.full = PF_LRect{0, 0, W, H};
         PF_PreRenderInput preIn{};
-        preIn.output_request.rect = gSmart.full;
+        preIn.output_request.rect = reach;  // the frame, and the room past it an effect may draw into
         preIn.output_request.field = PF_Field_FRAME;
         preIn.output_request.channel_mask = PF_ChannelMask_ARGB;
         preIn.bitdepth = short(fmt == PF_PixelFormat_ARGB128 ? 32 : fmt == PF_PixelFormat_ARGB64 ? 16 : 8);
@@ -955,11 +979,11 @@ std::string render(const proto::RenderRequest& rq, const double* values, const f
         g.in.global_data = g.out.global_data;
         g.in.sequence_data = g.out.sequence_data;
         if (error.empty()) {
-            // Clip to the frame: pixels an effect could add outside it (a glow's spill) are not kept yet.
-            resultRect.left = std::clamp(preOut.result_rect.left, 0, W);
-            resultRect.top = std::clamp(preOut.result_rect.top, 0, H);
-            resultRect.right = std::clamp(preOut.result_rect.right, resultRect.left, W);
-            resultRect.bottom = std::clamp(preOut.result_rect.bottom, resultRect.top, H);
+            // What the effect will produce, kept within reach (a glow's spill past the frame included).
+            resultRect.left = std::clamp(preOut.result_rect.left, reach.left, reach.right);
+            resultRect.top = std::clamp(preOut.result_rect.top, reach.top, reach.bottom);
+            resultRect.right = std::clamp(preOut.result_rect.right, resultRect.left, reach.right);
+            resultRect.bottom = std::clamp(preOut.result_rect.bottom, resultRect.top, reach.bottom);
             if (preOut.result_rect.right <= preOut.result_rect.left) resultRect = PF_LRect{0, 0, 0, 0};
             if (!initWorld(&output, std::max<A_long>(1, resultRect.right - resultRect.left),
                            std::max<A_long>(1, resultRect.bottom - resultRect.top), fmt, true))
@@ -989,19 +1013,54 @@ std::string render(const proto::RenderRequest& rq, const double* values, const f
         if (preOut.pre_render_data && preOut.delete_pre_render_data_func && !gCrashed)
             preOut.delete_pre_render_data_func(preOut.pre_render_data);
     } else {
-        if (!initWorld(&output, W, H, fmt, true)) error = "out of memory for the output frame";
-        if (error.empty() && (call(PF_Cmd_FRAME_SETUP, "FRAME_SETUP", ptrs.data(), &output) ||
-                              call(PF_Cmd_RENDER, "RENDER", ptrs.data(), &output)))
-            error = g.lastError;
-        if (!gCrashed && output.data) call(PF_Cmd_FRAME_SETDOWN, "FRAME_SETDOWN", ptrs.data(), &output);
+        // FRAME_SETUP is where an effect that expands its buffer (PF_OutFlag_I_EXPAND_BUFFER) names the output
+        // size and where the input's corner lands in it; the output world is made after it.
+        g.out.width = W;
+        g.out.height = H;
+        g.out.origin = PF_Point{0, 0};
+        const bool setUp = call(PF_Cmd_FRAME_SETUP, "FRAME_SETUP", ptrs.data(), nullptr) == PF_Err_NONE;
+        if (!setUp) error = g.lastError;
+        A_long ow = W, oh = H, ox = 0, oy = 0;
+        if (error.empty() && (g.out.out_flags & PF_OutFlag_I_EXPAND_BUFFER) && g.out.width > 0 && g.out.height > 0 &&
+            g.out.width <= A_long(proto::kMaxSide) && g.out.height <= A_long(proto::kMaxSide)) {
+            ow = g.out.width;
+            oh = g.out.height;
+            ox = g.out.origin.h;
+            oy = g.out.origin.v;
+        }
+        if (error.empty() && !initWorld(&output, ow, oh, fmt, true)) error = "out of memory for the output frame";
+        g.in.output_origin_x = A_short(ox);
+        g.in.output_origin_y = A_short(oy);
+        if (error.empty() && call(PF_Cmd_RENDER, "RENDER", ptrs.data(), &output)) error = g.lastError;
+        g.in.output_origin_x = g.in.output_origin_y = 0;
+        if (setUp && !gCrashed) call(PF_Cmd_FRAME_SETDOWN, "FRAME_SETDOWN", ptrs.data(), output.data ? &output : nullptr);
+        resultRect = PF_LRect{-ox, -oy, ow - ox, oh - oy};
     }
     if (error.empty()) {
-        result.assign(count * 4, 0.0f);  // outside what the effect produced: transparent
+        // The result covers the frame and whatever the effect drew within reach past it; outside: transparent.
+        PF_LRect d{std::max(reach.left, std::min<A_long>(0, resultRect.left)),
+                   std::max(reach.top, std::min<A_long>(0, resultRect.top)),
+                   std::min(reach.right, std::max(W, resultRect.right)),
+                   std::min(reach.bottom, std::max(H, resultRect.bottom))};
+        if (resultRect.right <= resultRect.left || resultRect.bottom <= resultRect.top) d = PF_LRect{0, 0, W, H};
+        const A_long dw = d.right - d.left, dh = d.bottom - d.top;
+        std::vector<float> full(size_t(dw) * size_t(dh) * 4, 0.0f);
         if (resultRect.right > resultRect.left && resultRect.bottom > resultRect.top) {
-            if (fmt == PF_PixelFormat_ARGB128) storeWorld<PF_PixelFloat>(output, resultRect.left, resultRect.top, W, result.data());
-            else if (fmt == PF_PixelFormat_ARGB64) storeWorld<PF_Pixel16>(output, resultRect.left, resultRect.top, W, result.data());
-            else storeWorld<PF_Pixel>(output, resultRect.left, resultRect.top, W, result.data());
+            const A_long ox = resultRect.left - d.left, oy = resultRect.top - d.top;
+            if (fmt == PF_PixelFormat_ARGB128) storeWorld<PF_PixelFloat>(output, ox, oy, dw, dh, full.data());
+            else if (fmt == PF_PixelFormat_ARGB64) storeWorld<PF_Pixel16>(output, ox, oy, dw, dh, full.data());
+            else storeWorld<PF_Pixel>(output, ox, oy, dw, dh, full.data());
         }
+        const PF_LRect t = trimTransparent(full, d, W, H);
+        const A_long tw = t.right - t.left, th = t.bottom - t.top;
+        result.resize(size_t(tw) * size_t(th) * 4);
+        for (A_long y = 0; y < th; ++y)
+            std::copy_n(full.data() + (size_t(t.top - d.top + y) * size_t(dw) + size_t(t.left - d.left)) * 4,
+                        size_t(tw) * 4, result.data() + size_t(y) * size_t(tw) * 4);
+        where.originX = t.left;
+        where.originY = t.top;
+        where.width = std::uint32_t(tw);
+        where.height = std::uint32_t(th);
     }
     freeWorld(&input);
     freeWorld(&output);
@@ -1091,8 +1150,14 @@ int wmain(int argc, wchar_t** argv) {
             std::vector<float> pixels(size_t(pixelBytes / sizeof(float)));
             std::memcpy(pixels.data(), payload.data() + sizeof rq + valuesBytes, size_t(pixelBytes));
             std::vector<float> result;
-            const std::string err = render(rq, values.data(), pixels.data(), result);
-            if (err.empty()) reply(0, result.data(), result.size() * sizeof(float));
+            proto::RenderReply where;
+            const std::string err = render(rq, values.data(), pixels.data(), where, result);
+            if (err.empty()) {
+                std::vector<char> out(sizeof where + result.size() * sizeof(float));
+                std::memcpy(out.data(), &where, sizeof where);
+                std::memcpy(out.data() + sizeof where, result.data(), result.size() * sizeof(float));
+                reply(0, out.data(), out.size());
+            }
             else replyText(3, err);
             if (gCrashed) return 4;  // the plugin's state cannot be trusted after a crash: start over
         } else {

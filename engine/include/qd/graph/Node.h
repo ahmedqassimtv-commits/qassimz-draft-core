@@ -32,6 +32,9 @@ struct RenderContext {
     float quality = 1.0f;            // 1 = full res; preview can render at 0.5, 0.25...
     int outWidth() const { return std::max(1, static_cast<int>(width * quality + 0.5f)); }
     int outHeight() const { return std::max(1, static_cast<int>(height * quality + 0.5f)); }
+    // Pixels an effect may add past each edge of its input (a glow's spill, an expanded border), in output
+    // pixels. 0 keeps every result the size of its input; the result then grows evenly on every side.
+    int maxGrow = 0;
     // Named external images (e.g. "source" = the decoded clip frame).
     std::map<std::string, ConstImagePtr> externals;
 };
