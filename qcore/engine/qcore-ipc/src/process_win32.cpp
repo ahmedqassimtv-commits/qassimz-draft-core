@@ -195,6 +195,10 @@ qcore::result<std::unique_ptr<job_object>> job_object::create(
     info.BasicLimitInformation.ActiveProcessLimit =
         *options.active_process_limit;
   }
+  if (options.process_memory_limit.has_value()) {
+    info.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+    info.ProcessMemoryLimit = static_cast<SIZE_T>(*options.process_memory_limit);
+  }
   if (::SetInformationJobObject(raw, JobObjectExtendedLimitInformation,
                                 &info, sizeof(info)) == FALSE) {
     const DWORD error = ::GetLastError();

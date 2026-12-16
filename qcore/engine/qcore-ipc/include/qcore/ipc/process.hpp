@@ -20,6 +20,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -42,6 +43,10 @@ struct job_object_options {
   // means the single assigned process cannot spawn children of
   // its own (CreateProcess fails once the job is full).
   std::optional<std::uint32_t> active_process_limit;
+  // JOB_OBJECT_LIMIT_PROCESS_MEMORY cap in bytes (committed memory per process). A process that asks for more
+  // gets an allocation failure, and the decoder fails that request instead of exhausting the machine. Unset =
+  // no memory limit, as before (REG-263).
+  std::optional<std::size_t> process_memory_limit;
 };
 
 // RAII Windows Job Object with KILL_ON_JOB_CLOSE. Assignment is by

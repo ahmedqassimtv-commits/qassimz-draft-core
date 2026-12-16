@@ -55,12 +55,18 @@ SandboxResult verdict(SandboxVerdict v, std::string reason) {
 // sign; anything else it refused (not a local regular file, reparse point, ...) is a rejection.
 SandboxVerdict classifyHandlerFailure(const std::string& reason) {
     static const char* kUnsupported[] = {
+        "selected file is not a supported video container",
+        "no supported video stream within preview bounds",
+        "no decodable first frame within preview bounds",
+        "could not open video decoder",
+        "could not initialize video decoder parameters",
+        "codec did not produce a result",
+        // the first slice's wording, kept so an older staged worker is classified the same way
         "selected file is not a supported MP4",
         "no supported H.264 video stream within preview bounds",
         "no supported 8-bit 4:2:0 first frame within preview bounds",
         "could not open H.264 decoder",
         "could not initialize H.264 parameters",
-        "codec did not produce a result",
     };
     for (const char* u : kUnsupported)
         if (reason == u) return SandboxVerdict::Unsupported;

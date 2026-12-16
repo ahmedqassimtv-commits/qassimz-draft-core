@@ -1,5 +1,6 @@
 #include "first_frame_win32.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cerrno>
 #include <chrono>
@@ -114,6 +115,23 @@ Function codec_export(void* module, const char* name) {
   return reinterpret_cast<Function>(::GetProcAddress(static_cast<HMODULE>(module), name));
 }
 
+// Sources up to 8K are decoded; the preview is scaled to kFirstFrameMaxDimension.
+constexpr int kMaxSourceDimension = 8192;
+
+constexpr const char* kContainerAllowlist = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mxf,mpegts,mpeg";
+
+// Video codecs of editing and delivery formats (REG-263). Everything else is refused as unsupported.
+bool is_allowed_codec(AVCodecID id) noexcept {
+  switch (id) {
+    case AV_CODEC_ID_H264: case AV_CODEC_ID_HEVC: case AV_CODEC_ID_PRORES: case AV_CODEC_ID_DNXHD:
+    case AV_CODEC_ID_VP8: case AV_CODEC_ID_VP9: case AV_CODEC_ID_AV1: case AV_CODEC_ID_MPEG2VIDEO:
+    case AV_CODEC_ID_MPEG4: case AV_CODEC_ID_MJPEG:
+      return true;
+    default:
+      return false;
+  }
+}
+
 qcore::error frame_error(const char* reason) {
   return qcore::make_error(qcore::ipc::errors::kIpcHandlerFailed, reason, "first-frame");
 }
@@ -126,6 +144,7 @@ struct decoded_png {
 qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader& input) {
   using result_type = qcore::result<decoded_png>;
   const auto allocate = codec_export<decltype(&av_malloc)>(modules.avutil, "av_malloc");
+  const auto duplicate = codec_export<decltype(&av_strdup)>(modules.avutil, "av_strdup");
   const auto free = codec_export<decltype(&av_free)>(modules.avutil, "av_free");
   const auto new_frame = codec_export<decltype(&av_frame_alloc)>(modules.avutil, "av_frame_alloc");
   const auto free_frame = codec_export<decltype(&av_frame_free)>(modules.avutil, "av_frame_free");
@@ -152,7 +171,7 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
   const auto scale = codec_export<decltype(&sws_scale)>(modules.swscale, "sws_scale");
   const auto coefficients = codec_export<decltype(&sws_getCoefficients)>(modules.swscale, "sws_getCoefficients");
   const auto color = codec_export<decltype(&sws_setColorspaceDetails)>(modules.swscale, "sws_setColorspaceDetails");
-  if (!allocate || !free || !new_frame || !free_frame || !new_io || !free_io ||
+  if (!allocate || !duplicate || !free || !new_frame || !free_frame || !new_io || !free_io ||
       !new_format || !free_format || !open_format || !close_format || !find_format || !read_packet ||
       !find_decoder || !new_decoder || !import_params || !open_decoder || !free_decoder ||
       !new_packet || !free_packet || !unref_packet || !send_packet || !take_frame ||
@@ -177,7 +196,7 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
   });
   auto* format = new_format();
   if (!format) {
-    return result_type::err(frame_error("could not allocate MP4 demuxer"));
+    return result_type::err(frame_error("could not allocate container demuxer"));
   }
   bool opened = false;
   const qcore::scope_exit cleanup_format([&format, &opened, close_format, free_format]() noexcept {
@@ -192,17 +211,25 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
   format->interrupt_callback = {should_interrupt, &input};
   format->io_open = refuse_secondary_input;
   format->max_streams = 16;
-  format->probesize = 1024LL * 1024LL;
-  const auto* mp4 = find_format("mov");
-  if (!mp4 || open_format(&format, nullptr, mp4, nullptr) < 0) {
-    return result_type::err(frame_error("selected file is not a supported MP4"));
+  format->probesize = 2LL * 1024LL * 1024LL;
+  format->max_analyze_duration = 2LL * 1000LL * 1000LL;
+  // Containers an editor imports, probed only among these (REG-263): MP4/MOV family, Matroska/WebM, AVI, MXF and
+  // MPEG transport/program streams. Anything else (playlists, image sequences, network or device formats) is
+  // refused before a demuxer runs. avformat frees the list with the context.
+  format->format_whitelist = duplicate(kContainerAllowlist);
+  if (!format->format_whitelist) {
+    return result_type::err(frame_error("could not allocate container allowlist"));
+  }
+  (void)find_format;
+  if (open_format(&format, nullptr, nullptr, nullptr) < 0) {
+    return result_type::err(frame_error("selected file is not a supported video container"));
   }
   opened = true;
   unsigned int video = 0;
   const AVCodecParameters* params = nullptr;
   for (; video < format->nb_streams; ++video) {
     const auto* candidate = format->streams[video]->codecpar;
-    if (candidate->codec_type == AVMEDIA_TYPE_VIDEO && candidate->codec_id == AV_CODEC_ID_H264 &&
+    if (candidate->codec_type == AVMEDIA_TYPE_VIDEO && is_allowed_codec(candidate->codec_id) &&
         (format->streams[video]->disposition & AV_DISPOSITION_ATTACHED_PIC) == 0) {
       params = candidate;
       break;
@@ -210,22 +237,22 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
   }
   constexpr auto max_dimension = static_cast<int>(qcore::ipc::kFirstFrameMaxDimension);
   if (!params || params->width <= 0 || params->height <= 0 ||
-      params->width > max_dimension || params->height > max_dimension) {
-    return result_type::err(frame_error("no supported H.264 video stream within preview bounds"));
+      params->width > kMaxSourceDimension || params->height > kMaxSourceDimension) {
+    return result_type::err(frame_error("no supported video stream within preview bounds"));
   }
-  const auto* decoder_type = find_decoder(AV_CODEC_ID_H264);
+  const auto* decoder_type = find_decoder(params->codec_id);
   auto* decoder = decoder_type ? new_decoder(decoder_type) : nullptr;
   if (!decoder) {
-    return result_type::err(frame_error("could not allocate H.264 decoder"));
+    return result_type::err(frame_error("could not allocate video decoder"));
   }
   const qcore::scope_exit cleanup_decoder([&decoder, free_decoder]() noexcept { free_decoder(&decoder); });
   if (import_params(decoder, params) < 0) {
-    return result_type::err(frame_error("could not initialize H.264 parameters"));
+    return result_type::err(frame_error("could not initialize video decoder parameters"));
   }
-  decoder->max_pixels = static_cast<std::int64_t>(max_dimension) * max_dimension;
+  decoder->max_pixels = static_cast<std::int64_t>(kMaxSourceDimension) * kMaxSourceDimension;
   decoder->thread_count = 1;
   if (open_decoder(decoder, decoder_type, nullptr) < 0) {
-    return result_type::err(frame_error("could not open H.264 decoder"));
+    return result_type::err(frame_error("could not open video decoder"));
   }
   auto* packet = new_packet();
   const qcore::scope_exit cleanup_packet([&packet, free_packet]() noexcept { free_packet(&packet); });
@@ -261,38 +288,45 @@ qcore::result<decoded_png> decode_png_frame(codec_modules modules, input_reader&
     }
   }
   if (!received || frame->width <= 0 || frame->height <= 0 ||
-      frame->width > max_dimension || frame->height > max_dimension ||
-      frame->format != AV_PIX_FMT_YUV420P) {
-    return result_type::err(frame_error("no supported 8-bit 4:2:0 first frame within preview bounds"));
+      frame->width > kMaxSourceDimension || frame->height > kMaxSourceDimension || frame->format < 0) {
+    return result_type::err(frame_error("no decodable first frame within preview bounds"));
   }
-  auto* scaler = new_scaler(frame->width, frame->height, AV_PIX_FMT_YUV420P,
-                            frame->width, frame->height, AV_PIX_FMT_RGB24,
-                            SWS_BILINEAR, nullptr, nullptr, nullptr);
+  // Any decoded layout (8/10/12-bit, 4:2:0/4:2:2/4:4:4, RGB) becomes 8-bit RGB, scaled down to fit the preview
+  // bounds with its aspect ratio kept.
+  const double fit = std::min({1.0, static_cast<double>(max_dimension) / frame->width,
+                               static_cast<double>(max_dimension) / frame->height});
+  const int out_width = std::max(1, static_cast<int>(frame->width * fit + 0.5));
+  const int out_height = std::max(1, static_cast<int>(frame->height * fit + 0.5));
+  auto* scaler = new_scaler(frame->width, frame->height, static_cast<AVPixelFormat>(frame->format),
+                            out_width, out_height, AV_PIX_FMT_RGB24,
+                            fit < 1.0 ? SWS_AREA : SWS_BILINEAR, nullptr, nullptr, nullptr);
   if (!scaler) {
     return result_type::err(frame_error("could not initialize preview color conversion"));
   }
   const qcore::scope_exit cleanup_scaler([scaler, free_scaler]() noexcept { free_scaler(scaler); });
-  const int matrix = frame->colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+  const int matrix = frame->colorspace == AVCOL_SPC_BT709                                  ? SWS_CS_ITU709
+                     : frame->colorspace == AVCOL_SPC_BT2020_NCL || frame->colorspace == AVCOL_SPC_BT2020_CL ? SWS_CS_BT2020
+                                                                                          : SWS_CS_ITU601;
   const int* table = coefficients(matrix);
   if (!table || color(scaler, table, frame->color_range == AVCOL_RANGE_JPEG ? 1 : 0,
                       table, 1, 0, 1 << 16, 1 << 16) < 0) {
     return result_type::err(frame_error("could not set preview color coefficients"));
   }
   qcore::image::image_document image;
-  image.width = static_cast<std::uint32_t>(frame->width);
-  image.height = static_cast<std::uint32_t>(frame->height);
+  image.width = static_cast<std::uint32_t>(out_width);
+  image.height = static_cast<std::uint32_t>(out_height);
   auto& layer = image.layers.emplace_back();
   layer.width = image.width;
   layer.height = image.height;
   layer.channel_count = 3;
-  const int stride = frame->width * 3;
+  const int stride = out_width * 3;
   const auto pixel_bytes = static_cast<std::size_t>(stride) * image.height;
   // Space for swscale's vectorized tail writes.
   layer.pixels.resize(pixel_bytes + AV_INPUT_BUFFER_PADDING_SIZE);
   const std::array<std::uint8_t*, 4> rgb{layer.pixels.data(), nullptr, nullptr, nullptr};
   const std::array<int, 4> strides{stride, 0, 0, 0};
   if (scale(scaler, frame->data, frame->linesize, 0, frame->height,
-            rgb.data(), strides.data()) != frame->height) {
+            rgb.data(), strides.data()) != out_height) {
     return result_type::err(frame_error("preview color conversion failed"));
   }
   layer.pixels.resize(pixel_bytes);
