@@ -274,7 +274,9 @@ TEST(InterchangePrproj, EditsRealTestPrprojLosslesslyAndPreservesOpaqueBlobs) {
   EXPECT_EQ(dst.report.dropped.size(), original_dropped_count);
 }
 
-TEST(InterchangePrproj, WritesFreshPrprojWithLumetriColorAndRoundTrips) {
+// Lumetri Color has no Premiere form in the fresh writer yet (only effects seen written by Premiere 2025 are
+// written; any other form makes Premiere refuse the project), so it is left out and said so; the clip round-trips.
+TEST(InterchangePrproj, WritesFreshPrprojLeavesOutLumetriColorAndSaysSo) {
   timeline_project fresh;
   fresh.name = "Qassimz Export to Premiere";
   fresh.media.push_back(media_ref{
@@ -321,8 +323,12 @@ TEST(InterchangePrproj, WritesFreshPrprojWithLumetriColorAndRoundTrips) {
   seq.tracks.push_back(std::move(v1));
   fresh.sequences.push_back(std::move(seq));
 
-  const auto bytes = write_prproj(fresh);
+  import_report written;
+  const auto bytes = write_prproj(fresh, written);
   ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
+  ASSERT_EQ(written.dropped.size(), 1U);
+  EXPECT_EQ(written.dropped[0].kind, "prproj_effect_not_written");
+  EXPECT_NE(written.dropped[0].detail.find("Lumetri Color"), std::string::npos);
 
   const auto parsed = read_prproj(bytes.value());
   ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
@@ -342,14 +348,8 @@ TEST(InterchangePrproj, WritesFreshPrprojWithLumetriColorAndRoundTrips) {
   EXPECT_EQ(rclip.end_ticks, frames_to_ticks(96, rational_rate{24, 1}).value());
   EXPECT_EQ(rclip.in_ticks, frames_to_ticks(12, rational_rate{24, 1}).value());
   EXPECT_EQ(rclip.out_ticks, frames_to_ticks(108, rational_rate{24, 1}).value());
-  ASSERT_EQ(rclip.effects.size(), 1U);
-  EXPECT_EQ(rclip.effects[0].name, "Lumetri Color");
-  EXPECT_EQ(rclip.effects[0].numeric_params.size(), 4U);
-  // Lumetri Color parameters automatically mapped into a qcore-color preset JSON.
-  EXPECT_NE(rclip.color_preset_json.find("\"exposure\""), std::string::npos);
-  EXPECT_NE(rclip.color_preset_json.find("\"contrast\""), std::string::npos);
-  EXPECT_NE(rclip.color_preset_json.find("\"white_balance\""), std::string::npos);
-  EXPECT_NE(rclip.color_preset_json.find("\"colour_intensity\""), std::string::npos);
+  EXPECT_TRUE(rclip.effects.empty());
+  EXPECT_TRUE(rclip.color_preset_json.empty());
 }
 
 
@@ -932,8 +932,181 @@ TEST(PrprojFreshWrite, CarriesWhatPremiereNeedsToOpenIt) {
   ASSERT_EQ(back.sequences.size(), 1U);
   EXPECT_EQ(back.sequences[0].name, "Interchange Check");
   std::size_t clips = 0;
-  for (const track& t : back.sequences[0].tracks) clips += t.clips.size();
+  std::vector<std::uint32_t> groups;
+  for (const track& t : back.sequences[0].tracks) {
+    clips += t.clips.size();
+    for (const clip_item& c : t.clips) groups.push_back(c.link_group);
+  }
   EXPECT_EQ(clips, 3U);
+  // The shot's video and audio come back linked (one group of two), the voice alone.
+  EXPECT_EQ(std::ranges::count(groups, 1U), 2);
+  EXPECT_EQ(std::ranges::count(groups, 0U), 1);
+  for (const import_finding& d : back.report.dropped) EXPECT_NE(d.location, "PremiereData/Link");
+
+  // Saving it unchanged reports no link edit; unlinking the shot is reported, not silently lost.
+  timeline_project edited = back;
+  import_report same;
+  ASSERT_TRUE(write_prproj(edited, same).has_value());
+  for (const import_finding& d : same.dropped) EXPECT_NE(d.kind, "prproj_link_edit_not_written");
+  for (track& t : edited.sequences[0].tracks)
+    for (clip_item& c : t.clips) c.link_group = 0;
+  import_report unlinked;
+  ASSERT_TRUE(write_prproj(edited, unlinked).has_value());
+  EXPECT_TRUE(std::ranges::any_of(unlinked.dropped, [](const import_finding& d) {
+    return d.kind == "prproj_link_edit_not_written";
+  }));
 }
 
 }  // namespace
+
+TEST(PrprojMarkers, WrittenAsPremiereKeepsThemAndReadBack) {
+  timeline_project fresh;
+  fresh.name = "Markers";
+  media_ref av;
+  av.id = "media-1";
+  av.name = "shot.mp4";
+  av.path = "C:/Footage/shot.mp4";
+  av.duration_ticks = 254016000000LL;
+  fresh.media = {av};
+  sequence seq;
+  seq.id = "sequence-1";
+  seq.name = "Markers";
+  seq.fps = rational_rate{25, 1};
+  track v1{.kind = track_kind::video, .index = 0, .name = "V1", .clips = {}, .transitions = {}, .id = "V1"};
+  v1.clips.push_back(clip_item{.id = "c1", .name = "Shot", .media_id = "media-1", .start_ticks = 0,
+                               .end_ticks = 254016000000LL, .in_ticks = 0, .out_ticks = 254016000000LL,
+                               .effects = {}, .color_preset_json = {}, .link_group = 0});
+  seq.tracks = {v1};
+  // Out of order, with characters that must survive both the JSON and the XML around it.
+  seq.markers = {marker{.name = "B \"two\" <&>", .position_ticks = 101606400000LL, .duration_ticks = 50803200000LL,
+                        .comment = "سطر\nتاني"},
+                 marker{.name = "A", .position_ticks = 0, .duration_ticks = 0, .comment = ""}};
+  fresh.sequences.push_back(seq);
+
+  import_report written;
+  const auto bytes = write_prproj(fresh, written);
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
+  for (const import_finding& d : written.dropped) EXPECT_NE(d.kind, "prproj_markers_not_written");
+
+  auto parsed = read_prproj(bytes.value());
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+  const std::string& xml = parsed.value().preserved_prproj_xml;
+  EXPECT_EQ(count_occurrences(xml, "<Marker ObjectID="), 2U);
+  EXPECT_EQ(count_occurrences(xml, "<MarkerOwner Version=\"1\">"), 1U);
+  EXPECT_EQ(count_occurrences(xml, "&quot;mType&quot;:&quot;Comment&quot;"), 2U);
+  ASSERT_EQ(parsed.value().sequences.size(), 1U);
+  const std::vector<marker>& back = parsed.value().sequences[0].markers;
+  ASSERT_EQ(back.size(), 2U);
+  EXPECT_EQ(back[0], seq.markers[1]);  // read in time order
+  EXPECT_EQ(back[1], seq.markers[0]);
+  for (const import_finding& d : parsed.value().report.dropped) {
+    EXPECT_NE(d.location, "PremiereData/Marker");
+    EXPECT_NE(d.location, "PremiereData/Markers");
+    EXPECT_NE(d.location, "PremiereData/VideoStream");
+    EXPECT_NE(d.location, "PremiereData/SecondaryContent");
+  }
+
+  // Saving the read project unchanged gives the same bytes; a changed marker is reported, not silently lost.
+  timeline_project edited = parsed.value();
+  import_report saved;
+  ASSERT_TRUE(write_prproj(edited, saved).has_value());
+  for (const import_finding& d : saved.dropped) EXPECT_NE(d.kind, "prproj_marker_edit_not_written");
+  edited.sequences[0].markers[0].name = "renamed";
+  import_report saved_edit;
+  ASSERT_TRUE(write_prproj(edited, saved_edit).has_value());
+  EXPECT_TRUE(std::ranges::any_of(saved_edit.dropped, [](const import_finding& d) {
+    return d.kind == "prproj_marker_edit_not_written";
+  }));
+}
+
+// Transitions and effects in the forms Premiere 2025 writes (measured on a project it saved: Cross Dissolve at a
+// clip's head, on a cut and at a tail; Gaussian Blur with Blurriness 12), and the content-derived GUIDs.
+TEST(PrprojTransitionsAndEffects, WrittenAsPremiereAndReadBack) {
+  timeline_project fresh;
+  fresh.name = "Transitions";
+  media_ref av;
+  av.id = "media-1";
+  av.name = "shot.mp4";
+  av.path = "C:/Footage/shot.mp4";
+  av.duration_ticks = 762048000000LL;  // 3 s
+  fresh.media = {av};
+  sequence seq;
+  seq.id = "sequence-1";
+  seq.name = "Transitions";
+  seq.fps = rational_rate{25, 1};
+  constexpr std::int64_t kSecond = 254016000000LL;
+  track v1{.kind = track_kind::video, .index = 0, .name = "V1", .clips = {}, .transitions = {}, .id = "V1"};
+  effect_ref blur{.id = "fx-1", .name = "Gaussian Blur", .enabled = true,
+                  .numeric_params = {effect_param_ref{.name = "Blurriness", .value = 12.0, .parameter_id = ""}}};
+  v1.clips.push_back(clip_item{.id = "a", .name = "A", .media_id = "media-1", .start_ticks = 0, .end_ticks = kSecond,
+                               .in_ticks = 0, .out_ticks = kSecond, .effects = {}, .color_preset_json = {},
+                               .link_group = 0});
+  v1.clips.push_back(clip_item{.id = "b", .name = "B", .media_id = "media-1", .start_ticks = kSecond,
+                               .end_ticks = 3 * kSecond, .in_ticks = kSecond, .out_ticks = 3 * kSecond,
+                               .effects = {blur}, .color_preset_json = {}, .link_group = 0});
+  // At A's head (no clip before), centred on the cut, and one Premiere form is not known for.
+  v1.transitions = {transition_ref{.name = "Cross Dissolve", .start_ticks = 0, .duration_ticks = kSecond / 2,
+                                   .cut_offset_ticks = 0},
+                    transition_ref{.name = "Cross Dissolve", .start_ticks = kSecond / 2, .duration_ticks = kSecond,
+                                   .cut_offset_ticks = kSecond / 2},
+                    transition_ref{.name = "Barn Doors", .start_ticks = 2 * kSecond, .duration_ticks = kSecond / 2,
+                                   .cut_offset_ticks = 0}};
+  seq.tracks = {v1};
+  fresh.sequences.push_back(seq);
+
+  import_report written;
+  const auto bytes = write_prproj(fresh, written);
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
+  ASSERT_EQ(written.dropped.size(), 1U);  // the transition with no Premiere form
+  EXPECT_EQ(written.dropped[0].kind, "prproj_transition_not_written");
+
+  auto parsed = read_prproj(bytes.value());
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+  const std::string& xml = parsed.value().preserved_prproj_xml;
+  EXPECT_EQ(count_occurrences(xml, "<VideoTransitionTrackItem ObjectID="), 2U);
+  EXPECT_EQ(count_occurrences(xml, "<MatchName>AE.ADBE Cross Dissolve New</MatchName>"), 4U);  // item + filter, x2
+  // Each clip names the transition at its head and tail (Premiere ignores a transition otherwise): A's head and
+  // tail, B's head.
+  EXPECT_EQ(count_occurrences(xml, "<HeadTransition ObjectRef="), 2U);
+  EXPECT_EQ(count_occurrences(xml, "<TailTransition ObjectRef="), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<Alignment>127008000000</Alignment>"), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<HasOutgoingClip>false</HasOutgoingClip>"), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<MatchName>AE.ADBE Gaussian Blur 2</MatchName>"), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<StartKeyframe>-91445760000000000,12.,0,0,0,0,0,0</StartKeyframe>"), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<CurrentValue>12</CurrentValue>"), 1U);
+
+  ASSERT_EQ(parsed.value().sequences.size(), 1U);
+  const track& back = parsed.value().sequences[0].tracks[0];
+  ASSERT_EQ(back.transitions.size(), 2U);
+  EXPECT_EQ(back.transitions[0], v1.transitions[0]);
+  EXPECT_EQ(back.transitions[1], v1.transitions[1]);
+  ASSERT_EQ(back.clips.size(), 2U);
+  ASSERT_EQ(back.clips[1].effects.size(), 1U);
+  EXPECT_EQ(back.clips[1].effects[0].name, "Gaussian Blur");
+  const auto blurriness = std::ranges::find(back.clips[1].effects[0].numeric_params, std::string("Blurriness"),
+                                            &effect_param_ref::name);
+  ASSERT_NE(blurriness, back.clips[1].effects[0].numeric_params.end());
+  EXPECT_EQ(blurriness->value, 12.0);
+  EXPECT_EQ(blurriness->parameter_id, "1");
+  for (const import_finding& d : parsed.value().report.dropped) {
+    EXPECT_NE(d.location, "PremiereData/VideoTransitionTrackItem");
+  }
+
+  // GUIDs come from the name and the content: the same project gives the same bytes, a changed one other GUIDs.
+  const auto again = write_prproj(fresh);
+  ASSERT_TRUE(again.has_value());
+  EXPECT_EQ(again.value(), bytes.value());
+  timeline_project changed = fresh;
+  changed.sequences[0].tracks[0].clips[1].effects[0].numeric_params[0].value = 13.0;
+  const auto other = write_prproj(changed);
+  ASSERT_TRUE(other.has_value());
+  const auto other_parsed = read_prproj(other.value());
+  ASSERT_TRUE(other_parsed.has_value());
+  const std::string& xml2 = other_parsed.value().preserved_prproj_xml;
+  const auto uid_of = [](const std::string& x) {
+    const std::size_t at = x.find("<Sequence ObjectUID=\"");
+    return at == std::string::npos ? std::string{} : x.substr(at + 21, 36);
+  };
+  ASSERT_FALSE(uid_of(xml).empty());
+  EXPECT_NE(uid_of(xml), uid_of(xml2));
+}

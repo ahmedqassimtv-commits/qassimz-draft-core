@@ -141,6 +141,9 @@ struct transition_ref {
   std::string name;
   std::int64_t start_ticks = 0;
   std::int64_t duration_ticks = 0;
+  // Where the cut sits inside the transition, from its start (Premiere's Alignment): 0 = the transition starts at
+  // the cut, duration_ticks / 2 = centred on it, duration_ticks = it ends at the cut.
+  std::int64_t cut_offset_ticks = 0;
 
   bool operator==(const transition_ref& other) const = default;
 };

@@ -185,6 +185,8 @@ std::string matchAdobe(const std::string& name, const std::function<void(const s
     for (const char* pre : {"AE.ADBE ", "ADBE ", "AE."})
         if (n.rfind(pre, 0) == 0) n = n.substr(std::strlen(pre));
     while (!n.empty() && (std::isdigit(static_cast<unsigned char>(n.back())) || n.back() == ' ')) n.pop_back();
+    // Premiere's newer versions of an effect end in " New" ("AE.ADBE Cross Dissolve New").
+    if (n.size() > 4 && n.ends_with(" New")) n.resize(n.size() - 4);
     const std::string ln = lower(n), lfull = lower(name);
     std::string found;
     each([&](const std::string& type, const std::string& /*display*/, const std::string& adobe) {
@@ -275,6 +277,18 @@ std::string audioEffectForAdobe(const std::string& name) {
             if (f(e.type, e.displayName, e.adobeMatch)) return;
     });
 }
+
+// A media path made absolute for a file URL. A Windows path ("C:\\..." or "C:/...") is already absolute even on a
+// system that does not know drive letters, where fs::absolute would put the working directory in front of it.
+namespace {
+std::string absoluteMediaPath(const std::string& path) {
+    const bool windowsDrive = path.size() > 2 && std::isalpha(static_cast<unsigned char>(path[0])) && path[1] == ':' &&
+                              (path[2] == '/' || path[2] == '\\');
+    const bool uncPath = path.size() > 1 && path[0] == '\\' && path[1] == '\\';
+    if (windowsDrive || uncPath) return path;
+    return fs::absolute(utf8Path(path)).string();
+}
+} // namespace
 
 std::string pathToFileUrl(const std::string& path, bool localhost) {
     std::string p = path;
@@ -584,6 +598,21 @@ Result<ProjectPtr> importFcp7Xml(const std::string& text, const std::string& bas
             }
         }
         links.apply();
+        // Sequence markers: <marker><name/><comment/><in/><out/></marker> (out -1 or missing = no duration).
+        for (const Element* me : se->childrenNamed("marker")) {
+            Marker mk;
+            const int64_t in = inum(me->childText("in"), -1), out = inum(me->childText("out"), -1);
+            if (in < 0) {
+                rep.warnings.push_back("marker '" + me->childText("name") + "' has no position; skipped");
+                continue;
+            }
+            mk.time = Rational(in) / fps;
+            if (out > in) mk.duration = Rational(out - in) / fps;
+            mk.name = me->childText("name");
+            mk.comment = me->childText("comment");
+            seq->markers.push_back(std::move(mk));
+        }
+        std::ranges::sort(seq->markers, {}, &Marker::time);
         ++rep.sequences;
     }
     if (project->name == "Untitled" && !project->sequences.empty()) project->name = project->sequences.front()->name;
@@ -844,7 +873,7 @@ std::string exportFcp7Xml(const Sequence& seq) {
                 fileIds[c->mediaPath] = id;
                 f.set("id", id);
                 f.addText("name", fs::path(c->mediaPath).filename().string());
-                f.addText("pathurl", pathToFileUrl(fs::absolute(c->mediaPath).string(), true));
+                f.addText("pathurl", pathToFileUrl(absoluteMediaPath(c->mediaPath), true));
                 xmemlRateEl(f, fps);
                 const Streams& st = streams.of(c->mediaPath);
                 Element& m = f.add("media");
@@ -891,6 +920,13 @@ std::string exportFcp7Xml(const Sequence& seq) {
     af.addText("depth", "16");
     af.addText("samplerate", std::to_string(seq.audioFormat.sampleRate > 0 ? seq.audioFormat.sampleRate : 48000));
     for (const XTrack& xt : aplan) writeTrack(audio, xt);
+    for (const Marker& mk : seq.markers) {
+        Element& me = s.add("marker");
+        me.addText("comment", mk.comment);
+        me.addText("name", mk.name);
+        me.addText("in", std::to_string(frames(mk.time, fps)));
+        me.addText("out", mk.duration > Rational(0) ? std::to_string(frames(mk.time + mk.duration, fps)) : "-1");
+    }
     return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE xmeml>\n" + xml::write(root, false);
 }
 
@@ -1126,6 +1162,8 @@ Result<ProjectPtr> importFcpxml(const std::string& text, const std::string& base
 }
 
 std::string exportFcpxml(const Sequence& seq) {
+    if (!seq.markers.empty())
+        QD_INFO("FCPXML export: {} sequence marker(s) not written (FCPXML keeps markers on clips, not on the sequence)", seq.markers.size());
     const Rational fps = seq.frameRate.fps, fd = fps.inverse();
     Element root;
     root.name = "fcpxml";
@@ -1153,7 +1191,7 @@ std::string exportFcpxml(const Sequence& seq) {
         Element& a = res.add("asset");
         a.set("id", id).set("name", fs::path(path).stem().string()).set("start", "0s").set("duration", fcpTimeStr(len))
             .set("hasVideo", assetVideo[path] ? "1" : "0").set("hasAudio", "1").set("format", "r1").set("audioSources", "1").set("audioChannels", "2");
-        a.add("media-rep").set("kind", "original-media").set("src", pathToFileUrl(fs::absolute(path).string()));
+        a.add("media-rep").set("kind", "original-media").set("src", pathToFileUrl(absoluteMediaPath(path)));
     }
     const std::string titleId = "r" + std::to_string(rid++);
     if (hasTitles)
@@ -1395,6 +1433,8 @@ Result<ProjectPtr> importEdl(const std::string& text, FrameRate rate, ImportRepo
 }
 
 std::string exportEdl(const Sequence& seq) {
+    if (!seq.markers.empty())
+        QD_INFO("EDL export: {} sequence marker(s) not written (CMX 3600 has no markers)", seq.markers.size());
     const Rational fps = seq.frameRate.fps;
     const int64_t recBase = tcToFrames(isDropRate(fps) ? "01:00:00;00" : "01:00:00:00", fps);
     std::ostringstream o;
@@ -1530,7 +1570,7 @@ std::string exportOtio(const Sequence& seq) {
             Json ref = Json::object();
             if (c->kind == Clip::Kind::Media) {
                 ref["OTIO_SCHEMA"] = "ExternalReference.1";
-                ref["target_url"] = pathToFileUrl(fs::absolute(c->mediaPath).string());
+                ref["target_url"] = pathToFileUrl(absoluteMediaPath(c->mediaPath));
             } else {
                 ref["OTIO_SCHEMA"] = "GeneratorReference.1";
                 ref["generator_kind"] = c->kind == Clip::Kind::Generator ? "qassimz_generator"
@@ -1582,6 +1622,21 @@ std::string exportOtio(const Sequence& seq) {
     for (const auto& t : seq.videoTracks) track(*t, "Video");
     for (const auto& t : seq.audioTracks) track(*t, "Audio");
     stack["children"] = children;
+    // Sequence markers on the tracks stack, as OTIO's Marker.2 (name, comment, colour, marked range).
+    Json markers = Json::array();
+    for (const Marker& mk : seq.markers) {
+        Json mj = Json::object();
+        mj["OTIO_SCHEMA"] = "Marker.2";
+        mj["name"] = mk.name;
+        mj["comment"] = mk.comment;
+        std::string colour = mk.color;
+        std::ranges::transform(colour, colour.begin(), [](unsigned char ch) { return char(std::toupper(ch)); });
+        mj["color"] = colour;
+        mj["marked_range"] = range(mk.time, mk.duration, fps);
+        mj["metadata"] = Json::object();
+        markers.push(std::move(mj));
+    }
+    stack["markers"] = markers;
     tl["tracks"] = stack;
     return tl.dump(2);
 }
@@ -1713,6 +1768,23 @@ Result<ProjectPtr> importOtio(const std::string& text, ImportReport& rep) {
             cursor = cursor + dur;
         }
     }
+    // Markers on the tracks stack (and on the timeline itself, where some tools put them).
+    for (const Json* holder : {&tl.at("tracks"), &tl})
+        if (holder->isObject() && holder->contains("markers") && holder->at("markers").isArray())
+            for (const Json& mj : holder->at("markers").asArray()) {
+                const Json& mr = mj.at("marked_range");
+                if (!mr.isObject()) continue;
+                Marker mk;
+                mk.time = rtValue(mr.at("start_time"), fps);
+                mk.duration = rtValue(mr.at("duration"), fps);
+                mk.name = mj.at("name").asString();
+                mk.comment = mj.at("comment").asString();
+                std::string colour = mj.at("color").asString();
+                std::ranges::transform(colour, colour.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+                if (!colour.empty()) mk.color = colour;
+                seq->markers.push_back(std::move(mk));
+            }
+    std::ranges::sort(seq->markers, {}, &Marker::time);
     rep.sequences = 1;
     return project;
 }
@@ -1808,6 +1880,7 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
         int w = 1920, h = 1080;
         Rational fps(25);
         SequencePtr seq;
+        std::map<const Element*, ClipPtr> clipOfItem;  // track item object -> the clip made from it (for links)
         for (const Element* tg : se->child("TrackGroups")->childrenNamed("TrackGroup")) {
             const Element* group = ix.deref(tg->child("Second"));
             if (!group) continue;
@@ -1873,7 +1946,28 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
                         if (video) {
                             NodePtr n = type.empty() ? nullptr : NodeRegistry::instance().create(type);
                             if (!n && !disp.empty()) n = NodeRegistry::instance().create(videoEffectForAdobe(disp));
-                            if (n) { c->effects.push_back(n); ++rep.effectsMapped; }
+                            if (n) {
+                                // Values: each parameter's CurrentValue, or the value in its StartKeyframe
+                                // ("<time>,<value>,..."). Animated ones keep their first value and are reported.
+                                for (const Element* prmEl : ix.list(ix.dig(core ? core : comp, {"Params"}), "Param")) {
+                                    Param* prm = matchParam(*n, prmEl->childText("Name"), prmEl->childText("ParameterID"));
+                                    if (!prm || prm->type != Param::Type::Float) continue;
+                                    std::string text = prmEl->childText("CurrentValue");
+                                    if (text.empty()) {
+                                        const std::string sk = prmEl->childText("StartKeyframe");
+                                        const size_t a = sk.find(','), b = a == std::string::npos ? a : sk.find(',', a + 1);
+                                        if (b != std::string::npos) text = sk.substr(a + 1, b - a - 1);
+                                    }
+                                    char* endp = nullptr;
+                                    const double v = std::strtod(text.c_str(), &endp);
+                                    if (!text.empty() && endp != text.c_str() && std::isfinite(v)) prm->f.set(float(v));
+                                    if (lower(prmEl->childText("IsTimeVarying")) == "true")
+                                        rep.warnings.push_back("effect '" + disp + "': keyframes of '" + prmEl->childText("Name") +
+                                                               "' are not read yet; its first value was used");
+                                }
+                                c->effects.push_back(n);
+                                ++rep.effectsMapped;
+                            }
                             else { ++rep.effectsUnmapped; rep.warnings.push_back("effect '" + (disp.empty() ? match : disp) + "' has no equivalent yet"); }
                         } else {
                             auto a = type.empty() ? nullptr : AudioEffectRegistry::instance().create(type);
@@ -1882,10 +1976,52 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
                         }
                     }
                     place(*seq, video ? TrackType::Video : TrackType::Audio, index, c);
+                    clipOfItem[ti] = c;
                     ++rep.clips;
+                }
+                // Transitions: ClipTrack/TransitionItems -> Video/AudioTransitionTrackItem. Ours belong to the clip
+                // that arrives at the cut and start there, so a centred one keeps its length and moves to the cut;
+                // one with no clip arriving (a fade out at a clip's tail) has no equivalent yet.
+                const Element* trItems = ix.dig(clipTrack ? clipTrack : track, {"TransitionItems", "TrackItems"});
+                for (const Element* tio : ix.list(trItems, "TrackItem")) {
+                    const Element* tti = ix.step(tio, "TransitionTrackItem");
+                    const Element* span = ix.step(tti, "TrackItem");
+                    if (!tti || !span) continue;
+                    const Time tStart = prTime(firstText(ix, span, {"Start"})), tEnd = prTime(firstText(ix, span, {"End"}));
+                    if (tEnd <= tStart) continue;
+                    const std::string display = tti->childText("DisplayName"), match = tti->childText("MatchName");
+                    const Time cut = tStart + prTime(tti->childText("Alignment", "0"));
+                    const auto& list = video ? seq->videoTracks : seq->audioTracks;
+                    ClipPtr incoming;
+                    if (index < list.size())
+                        for (const ClipPtr& c : list[index]->clips)
+                            if (c->start == cut) incoming = c;
+                    if (!incoming) {
+                        rep.warnings.push_back("transition '" + display + "' with no clip after it (a fade out) has no equivalent yet; skipped");
+                        continue;
+                    }
+                    std::string type = transitionForAdobe(match.empty() ? display : match);
+                    if (type.empty()) type = transitionForAdobe(display);
+                    if (type.empty()) {
+                        rep.warnings.push_back("transition '" + display + "' has no equivalent yet; a dissolve was used");
+                        type = "transition.dissolve";
+                    }
+                    incoming->transitionIn = Transition{type, tEnd - tStart};
+                    ++rep.transitions;
                 }
                 ++index;
             }
+        }
+        // Links (the video and audio of one shot): Sequence/PersistentGroupContainer/LinkContainer/Links -> Link
+        // objects, each listing its track items under TrackItemGroup/TrackItems.
+        const Element* links = ix.dig(se, {"PersistentGroupContainer", "LinkContainer", "Links"});
+        for (const Element* link : ix.list(links, "Link")) {
+            std::vector<ClipPtr> members;
+            for (const Element* item : ix.list(ix.dig(link, {"TrackItemGroup", "TrackItems"}), "TrackItem"))
+                if (auto it = clipOfItem.find(item); it != clipOfItem.end()) members.push_back(it->second);
+            if (members.size() < 2) continue;
+            const ObjectId group = generateId();
+            for (const ClipPtr& m : members) m->linkGroup = group;
         }
         if (seq) ++rep.sequences;
     }
@@ -2023,6 +2159,29 @@ Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
                 ci.out_ticks = toPrTicks(c->sourceIn + c->duration * c->speed);
                 if (c->linkGroup != 0)
                     ci.link_group = linkGroups.try_emplace(c->linkGroup, std::uint32_t(linkGroups.size() + 1)).first->second;
+                // Video effects, by their Adobe name, with their numeric values (the writer puts the ones whose
+                // Premiere form it knows into that form).
+                if (kind == qi::track_kind::video)
+                    for (const NodePtr& fx : c->effects) {
+                        const std::string* adobe = fx ? adobeNameOf(fx->typeName()) : nullptr;
+                        if (!adobe || adobe->empty()) continue;
+                        qi::effect_ref er;
+                        er.name = *adobe;
+                        er.enabled = fx->enabled();
+                        for (const auto& [key, prm] : fx->params())
+                            if (prm.type == Param::Type::Float)
+                                er.numeric_params.push_back({prm.label, double(prm.f.staticValue()), {}});
+                        ci.effects.push_back(std::move(er));
+                    }
+                if (c->transitionIn) {
+                    // Ours start at the cut and run into the clip (Premiere: Alignment 0).
+                    qi::transition_ref tr;
+                    tr.name = transitionAdobeName(c->transitionIn->type);
+                    tr.start_ticks = toPrTicks(c->start);
+                    tr.duration_ticks = toPrTicks(c->transitionIn->duration);
+                    tr.cut_offset_ticks = 0;
+                    qt.transitions.push_back(std::move(tr));
+                }
                 qt.clips.push_back(std::move(ci));
             }
             qs.tracks.push_back(std::move(qt));
