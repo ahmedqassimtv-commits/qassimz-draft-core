@@ -616,8 +616,8 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
     if (!rep.errorsMs.empty()) {
         std::vector<double> sorted = rep.errorsMs;
         std::ranges::sort(sorted);
-        const size_t m = sorted.size() / 2;
-        rep.medianErrorMs = sorted.size() % 2 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2;
+        const size_t mid = sorted.size() / 2;
+        rep.medianErrorMs = sorted.size() % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     }
     for (const double e : rep.errorsMs) {
         if (std::fabs(e - rep.medianErrorMs) > 10.0) {
