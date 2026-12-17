@@ -526,6 +526,7 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
     double noiseSum = 0;
     int64_t noiseN = 0, seen = 0;
     float rise = 0.1f, fall = 0.01f, peak = 0.0f;
+    int64_t quietBefore = 0;
     const int envLen = std::max(1, capRate / 1000);
     std::vector<float> envRing(size_t(envLen), 0.0f);
     double envSum = 0;
@@ -559,15 +560,18 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
                     continue;
                 }
                 peak = std::max(peak, v);
-                if (!inClick && v > rise && quiet > capRate / 10) {  // a rise after at least 100 ms of quiet
-                    onsets.push_back(qpc + uint64_t(double(i) * 1e7 / capRate));
-                    inClick = true;
-                }
+                // A click is a rise above `rise` after at least 100 ms under `fall`. The quiet run is kept from the
+                // moment the level leaves `fall`, since an envelope climbs through the levels in between.
                 if (v < fall) {
                     ++quiet;
                     if (quiet > capRate / 100) inClick = false;
                 } else {
+                    if (quiet > 0) quietBefore = quiet;
                     quiet = 0;
+                    if (!inClick && v > rise && quietBefore > capRate / 10) {
+                        onsets.push_back(qpc + uint64_t(double(i) * 1e7 / capRate));
+                        inClick = true;
+                    }
                 }
             }
             capture->ReleaseBuffer(frames);
