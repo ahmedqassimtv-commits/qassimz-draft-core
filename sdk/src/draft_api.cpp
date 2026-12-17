@@ -670,6 +670,11 @@ const char* qd_audio_sync_measure_json(double seconds, int microphone) {
     j["clicks"] = rep.clicks;
     j["mean_error_ms"] = rep.meanErrorMs;
     j["max_abs_error_ms"] = rep.maxAbsErrorMs;
+    j["median_error_ms"] = rep.medianErrorMs;
+    j["outliers"] = rep.outliers;
+    Json each = Json::array();
+    for (const double e : rep.errorsMs) each.push(Json(std::round(e * 10) / 10));
+    j["each_ms"] = std::move(each);
     j["period_ms"] = rep.periodMs;
     j["mix_rate"] = rep.output.mixRate;
     j["buffer_ms"] = rep.output.bufferMs;

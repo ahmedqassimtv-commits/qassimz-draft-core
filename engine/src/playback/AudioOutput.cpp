@@ -610,9 +610,23 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
                 if (std::fabs(e) < std::fabs(best)) best = e;
             }
         if (std::fabs(best) > 250) continue;  // not one of ours
+        rep.errorsMs.push_back(best);
+    }
+    // The median, then the mean and worst of the clicks within 10 ms of it (a stray sound is counted, not used).
+    if (!rep.errorsMs.empty()) {
+        std::vector<double> sorted = rep.errorsMs;
+        std::ranges::sort(sorted);
+        const size_t m = sorted.size() / 2;
+        rep.medianErrorMs = sorted.size() % 2 ? sorted[m] : (sorted[m - 1] + sorted[m]) / 2;
+    }
+    for (const double e : rep.errorsMs) {
+        if (std::fabs(e - rep.medianErrorMs) > 10.0) {
+            ++rep.outliers;
+            continue;
+        }
         ++rep.clicks;
-        sum += best;
-        rep.maxAbsErrorMs = std::max(rep.maxAbsErrorMs, std::fabs(best));
+        sum += e;
+        rep.maxAbsErrorMs = std::max(rep.maxAbsErrorMs, std::fabs(e));
     }
     if (rep.clicks == 0) {
         char why[256];

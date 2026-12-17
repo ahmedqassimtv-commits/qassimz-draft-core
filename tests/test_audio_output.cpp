@@ -130,8 +130,9 @@ AOTEST(audio_and_picture_stay_in_sync_on_this_device) {
         auto m = measureOutputSync(4.0, SyncListen::Microphone);
         AOCHECK(m.ok());
         if (!m) { std::printf("  microphone: %s\n", m.error().message.c_str()); return; }
-        std::printf("  heard by %s: %d clicks, sound after picture by %.1f ms on average (worst %.1f ms)\n",
-                    m.value().listener.c_str(), m.value().clicks, m.value().meanErrorMs, m.value().maxAbsErrorMs);
+        std::printf("  heard by %s: %d clicks (%d stray), sound after picture by %.1f ms (median %.1f, worst %.1f)\n",
+                    m.value().listener.c_str(), m.value().clicks, m.value().outliers, m.value().meanErrorMs,
+                    m.value().medianErrorMs, m.value().maxAbsErrorMs);
         AOCHECK(m.value().clicks >= 3);
         AOCHECK(std::fabs(m.value().meanErrorMs) < 20.0);
     }

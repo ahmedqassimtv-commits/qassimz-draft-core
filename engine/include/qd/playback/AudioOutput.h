@@ -80,6 +80,9 @@ struct OutputSyncReport {
     int clicks = 0;                 // clicks found in the recording
     double meanErrorMs = 0;         // heard - predicted, averaged
     double maxAbsErrorMs = 0;
+    double medianErrorMs = 0;       // the middle value: one stray sound (an echo, a door) does not move it
+    int outliers = 0;               // clicks more than 10 ms from the median, left out of the mean
+    std::vector<double> errorsMs;   // every click, in order
     double periodMs = 0;            // device period: the clock moves in these steps
     AudioOutputStats output;        // the stream as it was at the end
     std::string listener;           // what heard the clicks (the output's loopback, or the microphone)
