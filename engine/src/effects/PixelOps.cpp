@@ -265,7 +265,13 @@ Result<Lut3D> loadCubeLut(const std::string& path) {
         std::istringstream ss(line);
         std::string key;
         ss >> key;
-        if (key == "LUT_3D_SIZE") { ss >> lut.size; lut.table.reserve(static_cast<size_t>(lut.size) * lut.size * lut.size * 3); continue; }
+        if (key == "LUT_3D_SIZE") {
+            ss >> lut.size;
+            // The .cube specification allows 2..256 points per axis; anything else is not a LUT.
+            if (!ss || lut.size < 2 || lut.size > 256) return makeError("invalid LUT_3D_SIZE in " + path);
+            lut.table.reserve(static_cast<size_t>(lut.size) * lut.size * lut.size * 3);
+            continue;
+        }
         if (key == "TITLE" || key == "DOMAIN_MIN" || key == "DOMAIN_MAX" || key == "LUT_1D_SIZE") continue;
         float r, g, b;
         std::istringstream vs(line);

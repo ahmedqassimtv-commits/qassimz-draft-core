@@ -286,6 +286,24 @@ if(WIN32 AND TARGET qassimz-ipc-worker)
   add_custom_target(qd_worker_package ALL DEPENDS ${QD_WORKER_STAMP})
 endif()
 
+# ---------------------------------------------------------------- fuzz targets (order step 9): clang + libFuzzer
+# Configure a separate build with QD_FUZZERS=ON and CMAKE_CXX_FLAGS="-fsanitize=fuzzer-no-link,address,undefined"
+# so the engine itself is instrumented; each fuzz/fuzz_<reader>.cpp becomes fuzz-<reader>.
+option(QD_FUZZERS "Build the libFuzzer targets in fuzz/ (clang only)" OFF)
+if(QD_FUZZERS)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "QD_FUZZERS needs clang (libFuzzer)")
+  endif()
+  file(GLOB QD_FUZZ_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/fuzz_*.cpp)
+  foreach(src ${QD_FUZZ_SOURCES})
+    get_filename_component(name ${src} NAME_WE)
+    string(REPLACE "fuzz_" "fuzz-" target ${name})
+    add_executable(${target} ${src})
+    target_link_libraries(${target} PRIVATE qd_core)
+    target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
+  endforeach()
+endif()
+
 # ---------------------------------------------------------------- tests (link internals)
 if(QD_BUILD_TESTS)
   enable_testing()
