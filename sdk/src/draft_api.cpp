@@ -601,6 +601,8 @@ void qd_playback_set_range(qd_playback* pb, double in, double out) {
 void qd_playback_set_loop(qd_playback* pb, int loop) { if (pb) pb->engine->setLoop(loop != 0); }
 void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->setQuality(q); }
 void qd_playback_set_latency(qd_playback* pb, double s) { if (pb) pb->engine->setOutputLatency(s); }
+void qd_playback_set_audio_offset_ms(qd_playback* pb, double ms) { if (pb) pb->engine->setUserAudioOffset(ms / 1000.0); }
+double qd_playback_audio_offset_ms(qd_playback* pb) { return pb ? pb->engine->userAudioOffset() * 1000.0 : 0.0; }
 int qd_playback_is_playing(qd_playback* pb) { return pb && pb->engine->state() == PlayState::Playing; }
 double qd_playback_position(qd_playback* pb) { return pb ? pb->engine->position().toDouble() : 0; }
 long long qd_playback_frame(qd_playback* pb, uint8_t* rgba, int stride, int* w, int* h) {
