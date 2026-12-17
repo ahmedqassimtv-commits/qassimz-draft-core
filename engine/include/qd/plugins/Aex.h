@@ -31,8 +31,27 @@ struct AdobeEffectInfo {
 };
 
 // Starts a host for every .aex / .prm under `directory` (sub-folders included), registers the effects that set
-// up and records why the others did not. hostExe: empty = qd-aex-host.exe beside the running program.
+// up and records why the others did not. Adobe's own effects are listed with the reason and never started. hostExe: empty = qd-aex-host.exe beside the running program.
 Result<void> scanAdobe(const std::string& directory, const std::string& hostExe = {});
+
+// Finding installed plugins. Effect plugins are installed by their makers into Adobe's shared plug-ins folder
+// (Common Files\Adobe\Common\Plug-ins\<version>\MediaCore), or into an After Effects / Premiere Plug-ins folder;
+// Draft Core also has its own (Common\Plug-ins beside the programs). Adobe's own built-in effects live in the same
+// places and are never run: Draft Core has its own versions of them. A file is Adobe's own when its version info
+// or its signing certificate names Adobe (whether or not the signature still verifies), or when it carries no
+// publisher at all and sits inside an Adobe program's folder.
+struct PluginFileOrigin {
+    std::string company;  // CompanyName from the file's version info
+    std::string signer;   // subject of the certificate it is signed with
+};
+PluginFileOrigin readPluginFileOrigin(const std::string& path);  // Windows; empty elsewhere
+bool isAdobeOwnEffect(const std::string& path, const PluginFileOrigin& origin);
+
+// The plug-in folders that exist on this machine, in the order they are scanned. Windows; empty elsewhere.
+std::vector<std::string> installedPluginFolders();
+
+// scanAdobe() over every folder installedPluginFolders() returns.
+Result<void> scanInstalledAdobe(const std::string& hostExe = {});
 
 std::vector<AdobeEffectInfo> adobeEffects();
 std::string adobeStatusJson();

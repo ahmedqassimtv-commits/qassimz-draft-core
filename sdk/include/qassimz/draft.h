@@ -134,6 +134,8 @@ QD_API const char* qd_adobe_effect_json(const char* path);   /* static descripti
 /* Adobe After Effects effects (.aex), Windows, personal-use build with the After Effects SDK: each runs in
    qd-aex-host.exe beside the program and becomes an effect node "aex.<name>". */
 QD_API int qd_adobe_effects_scan(const char* directory);     /* 1 = scanned; per-plugin problems are in the status */
+QD_API int qd_adobe_effects_scan_installed(void);          /* every installed plug-ins folder (Adobe's own effects are listed, never run) */
+QD_API const char* qd_plugin_folders_json(void);            /* ["folder", ...] that exist on this machine, in scan order */
 QD_API const char* qd_adobe_effects_status_json(void);       /* {"effects":[{path,name,nodeType,error,missingSuites...}]} */
 
 /* ---- sequences / tracks */
