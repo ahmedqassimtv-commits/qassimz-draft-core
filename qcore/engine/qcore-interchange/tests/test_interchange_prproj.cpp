@@ -831,4 +831,109 @@ TEST(InterchangePrproj, GeneratedMediaPathDecodesToItsFourCC) {
   EXPECT_TRUE(generated_media_label(decode("1413567567")).empty());
 }
 
+// A fresh project carries what Premiere Pro needs to open it and load the media (checked against Premiere 2025 on
+// Windows: a project without these objects is refused as damaged, and media without stream details never loads):
+// the Project and its root bin, a bin item and master clip per file, the stream details, the audio mixer of every
+// audio track and the master track, and the links between the video and audio of one shot.
+TEST(PrprojFreshWrite, CarriesWhatPremiereNeedsToOpenIt) {
+  timeline_project fresh;
+  fresh.name = "Interchange Check";
+  media_ref av;
+  av.id = "media-1";
+  av.name = "shot.mp4";
+  av.path = "C:/Footage/shot.mp4";
+  av.duration_ticks = 254016000000LL;  // 1 s
+  av.audio_channels = 2;
+  av.width = 64;
+  av.height = 36;
+  av.video_frame_ticks = 10160640000LL;  // 25 fps
+  av.audio_sample_rate = 48000;
+  media_ref voice;
+  voice.id = "media-2";
+  voice.name = "voice.wav";
+  voice.path = "C:/Footage/voice.wav";
+  voice.duration_ticks = 508032000000LL;
+  voice.has_video = false;
+  voice.audio_channels = 1;
+  voice.audio_sample_rate = 44100;
+  fresh.media = {av, voice};
+
+  sequence seq;
+  seq.id = "sequence-1";
+  seq.name = "Interchange Check";
+  seq.fps = rational_rate{25, 1};
+  seq.frame_width = 1280;
+  seq.frame_height = 720;
+  track v1{.kind = track_kind::video, .index = 0, .name = "V1", .clips = {}, .transitions = {}, .id = "V1"};
+  clip_item shot_video{.id = "c1", .name = "Shot", .media_id = "media-1", .start_ticks = 0,
+                       .end_ticks = 254016000000LL, .in_ticks = 0, .out_ticks = 254016000000LL,
+                       .effects = {}, .color_preset_json = {}, .link_group = 7};
+  v1.clips.push_back(shot_video);
+  clip_item voice_on_video = shot_video;  // a file with no video placed on a video track
+  voice_on_video.id = "c2";
+  voice_on_video.media_id = "media-2";
+  voice_on_video.link_group = 0;
+  voice_on_video.start_ticks = 254016000000LL;
+  voice_on_video.end_ticks = 508032000000LL;
+  v1.clips.push_back(voice_on_video);
+  track a1 = v1;
+  a1.kind = track_kind::audio;
+  a1.name = "A1";
+  a1.id = "A1";
+  a1.clips = {shot_video};
+  a1.clips[0].id = "c3";
+  clip_item voice_clip = voice_on_video;
+  voice_clip.id = "c4";
+  a1.clips.push_back(voice_clip);
+  seq.tracks = {v1, a1};
+  fresh.sequences.push_back(seq);
+
+  import_report written;
+  const auto bytes = write_prproj(fresh, written);
+  ASSERT_TRUE(bytes.has_value()) << bytes.error().message;
+  // The same project gives the same bytes (ids are derived, not random).
+  const auto again = write_prproj(fresh);
+  ASSERT_TRUE(again.has_value());
+  EXPECT_EQ(bytes.value(), again.value());
+
+  // The video-less file on the video track is left out, and said so.
+  ASSERT_EQ(written.dropped.size(), 1U);
+  EXPECT_EQ(written.dropped[0].kind, "prproj_clip_stream_missing");
+
+  const auto parsed = read_prproj(bytes.value());
+  ASSERT_TRUE(parsed.has_value()) << parsed.error().message;
+  const std::string& xml = parsed.value().preserved_prproj_xml;
+  EXPECT_EQ(count_occurrences(xml, "<Project ObjectID=\"1\" ClassID=\"62ad66dd-0dcd-42da-a660-6d8fbde94876\""), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<RootProjectItem ObjectUID="), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<ClipProjectItem ObjectUID="), 3U);  // two files and the sequence
+  EXPECT_EQ(count_occurrences(xml, "<VideoStream ObjectID="), 1U);       // the wav has none
+  EXPECT_EQ(count_occurrences(xml, "<AudioStream ObjectID="), 2U);
+  EXPECT_EQ(count_occurrences(xml, "<FrameRect>0,0,64,36</FrameRect>"), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<FrameRect>0,0,1280,720</FrameRect>"), 2U);  // track group and the one video item
+  EXPECT_EQ(count_occurrences(xml, "<FrameRate>5760000</FrameRate>"), 1U);       // 44.1 kHz
+  EXPECT_EQ(count_occurrences(xml, "<AudioMixTrack ObjectID="), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<AudioTrackInlet ObjectID="), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<AudioFader ObjectID="), 2U);  // A1 and the master track
+  EXPECT_EQ(count_occurrences(xml, "<StereoToStereoPanProcessor ObjectID="), 1U);
+  EXPECT_EQ(count_occurrences(xml, "<Link ObjectID="), 1U);
+  // Each audio clip of a file maps its channels to the file's audio source, one SecondaryContent per channel
+  // (without them Premiere shows a placeholder panner): the stereo shot's master clip and A1 clip give two each,
+  // the mono wav's give one each. The sequence's own clips have none.
+  EXPECT_EQ(count_occurrences(xml, "<SecondaryContents Version=\"1\">"), 4U);
+  EXPECT_EQ(count_occurrences(xml, "<SecondaryContent ObjectID="), 6U);
+  EXPECT_EQ(count_occurrences(xml, "<ChannelIndex>0</ChannelIndex>"), 4U);
+  EXPECT_EQ(count_occurrences(xml, "<ChannelIndex>1</ChannelIndex>"), 2U);
+  EXPECT_EQ(count_occurrences(xml, "<FilePath>C:\\Footage\\shot.mp4</FilePath>"), 1U);
+  // Mono: the wav's master chain, master clip, stream, track item chain and clip instance, and the master track's
+  // inlet (which Premiere writes as mono too).
+  EXPECT_EQ(count_occurrences(xml, R"(<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>)"), 6U);
+
+  const timeline_project& back = parsed.value();
+  ASSERT_EQ(back.sequences.size(), 1U);
+  EXPECT_EQ(back.sequences[0].name, "Interchange Check");
+  std::size_t clips = 0;
+  for (const track& t : back.sequences[0].tracks) clips += t.clips.size();
+  EXPECT_EQ(clips, 3U);
+}
+
 }  // namespace

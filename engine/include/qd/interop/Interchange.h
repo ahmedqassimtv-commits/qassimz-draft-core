@@ -7,8 +7,14 @@
 //   CMX 3600 EDL                    yes     yes    every NLE, online/finishing houses
 //   OpenTimelineIO (.otio JSON)     yes     yes    Resolve, Hiero/Nuke Studio, Avid, pipelines
 //   Premiere project (.prproj)      yes     yes    Premiere Pro (through qcore-interchange: gzip CRC and size checked,
-//                                                  64 MiB limit; export writes a fresh project of the sequence's media clips,
-//                                                  without markers, effects or titles yet)
+//                                                  64 MiB limit). Export writes the object graph Premiere 2025 writes
+//                                                  (media streams with the file's real size, rate and channels; linked
+//                                                  video/audio); Premiere 2025 opens it. Not yet in Premiere's form:
+//                                                  transitions, markers, effects; titles are left out.
+//
+// Stereo in FCP7 XML is written as Premiere writes it: two exploded tracks (premiereTrackType="Stereo",
+// sourcetrack 1 and 2) with <link>s between a shot's video and audio; a file known to be mono is one "Mono" track.
+// Reading merges exploded tracks back into one clip and turns <link>s into link groups.
 //
 // What carries over: sequences, frame size and rate, video/audio tracks, clips with source in/out and
 // media paths, enable state, motion (position/scale/rotation), opacity, audio level, dissolves and other
