@@ -304,6 +304,43 @@ if(QD_FUZZERS)
   endforeach()
 endif()
 
+# ---------------------------------------------------------------- install: cmake --install <build> --prefix dist
+# The layout installer/QassimzDraft.iss packs. Each app folder holds everything the program loads when it starts
+# (Windows looks for DLLs beside the program first): the engine (QassimzDraftCore), the third-party DLLs vcpkg
+# put beside the programs (FFmpeg and its LGPL codecs, FreeType, HarfBuzz...), the isolated decode worker with its
+# pinned codecs, and the Adobe effect host when it was built. Common\ holds what every app only reads: the
+# splash, design tokens and panels, and the licences of every third-party component.
+set(QD_INSTALL_APP_DIR "FilmDraft Pro" CACHE STRING "App folder the engine is installed into")
+install(TARGETS QassimzDraftCore RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}" LIBRARY DESTINATION "${QD_INSTALL_APP_DIR}")
+install(DIRECTORY ui/splash ui/tokens DESTINATION Common/ui)
+install(DIRECTORY ui/panels/ DESTINATION Common/Panels)
+if(WIN32)
+  # Runtime DLLs beside the programs, except the test frameworks (never shipped).
+  install(CODE "
+    file(GLOB _dlls \"${CMAKE_BINARY_DIR}/*.dll\")
+    list(FILTER _dlls EXCLUDE REGEX \"/(gtest|gmock)[^/]*\\\\.dll$\")
+    file(INSTALL \${_dlls} DESTINATION \"\${CMAKE_INSTALL_PREFIX}/${QD_INSTALL_APP_DIR}\")")
+  if(TARGET qassimz-ipc-worker)
+    install(PROGRAMS ${CMAKE_BINARY_DIR}/qassimz-ipc-worker.exe DESTINATION "${QD_INSTALL_APP_DIR}")
+    install(DIRECTORY ${CMAKE_BINARY_DIR}/worker-codecs DESTINATION "${QD_INSTALL_APP_DIR}")
+    install(FILES ${CMAKE_BINARY_DIR}/worker-codecs.sha256 DESTINATION "${QD_INSTALL_APP_DIR}")
+  endif()
+  if(TARGET qd-aex-host)
+    install(TARGETS qd-aex-host RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}")
+  endif()
+  # Licences: vcpkg's copyright file of every port in this build, as Common\licenses\<port>.txt.
+  if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+    install(CODE "
+      file(GLOB _ports LIST_DIRECTORIES true \"${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/*\")
+      foreach(_p \${_ports})
+        if(EXISTS \"\${_p}/copyright\")
+          get_filename_component(_n \"\${_p}\" NAME)
+          file(INSTALL \"\${_p}/copyright\" DESTINATION \"\${CMAKE_INSTALL_PREFIX}/Common/licenses\" RENAME \"\${_n}.txt\")
+        endif()
+      endforeach()")
+  endif()
+endif()
+
 # ---------------------------------------------------------------- tests (link internals)
 if(QD_BUILD_TESTS)
   enable_testing()
