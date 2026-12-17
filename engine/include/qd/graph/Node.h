@@ -72,7 +72,8 @@ public:
     // Optional GPU implementation. Nodes without one run on the CPU and the renderer
     // moves the image between GPU and CPU automatically (results are identical).
     virtual bool supportsGpu() const { return false; }
-    virtual gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> inputs) {
+    virtual gpu::TexturePtr processGpu(gpu::Device& /*dev*/, const RenderContext& /*ctx*/,
+                                       std::span<gpu::Texture* const> /*inputs*/) {
         return nullptr;
     }
 

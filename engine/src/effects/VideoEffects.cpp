@@ -275,7 +275,7 @@ public:
     }
 
 protected:
-    virtual void prepare(Time t, int w, int h) {}
+    virtual void prepare(Time /*t*/, int /*w*/, int /*h*/) {}
     virtual Vec2 map(Vec2 dst, int w, int h) = 0;
     // GPU kernel "warp" (engine/shaders/warp.comp): which mapping, and its parameters after prepare().
     virtual int gpuMode() const { return -1; }
@@ -417,9 +417,10 @@ public:
     }
     void prepare(Time t, int w, int h) override {
         // Homography from output quad -> source rectangle (inverse mapping).
-        Vec2 q[4] = {getVec2("ul", t) * this->q, getVec2("ur", t) * this->q, getVec2("lr", t) * this->q, getVec2("ll", t) * this->q};
+        Vec2 quad[4] = {getVec2("ul", t) * this->q, getVec2("ur", t) * this->q, getVec2("lr", t) * this->q,
+                        getVec2("ll", t) * this->q};
         Vec2 s[4] = {{0, 0}, {float(w), 0}, {float(w), float(h)}, {0, float(h)}};
-        solve(q, s);
+        solve(quad, s);
     }
     int gpuMode() const override { return 7; }
     void gpuParams(float p[16]) const override { std::copy(H, H + 8, p); }

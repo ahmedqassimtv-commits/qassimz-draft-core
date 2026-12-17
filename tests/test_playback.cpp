@@ -9,6 +9,7 @@
 
 #include "qd/image/ImageOps.h"
 #include "qd/playback/Playback.h"
+#include "test_must.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -39,15 +40,15 @@ std::string testMedia() {
     for (int i = 0; i < 75; ++i) {
         Image img = ops::solid(320, 180, Color(0.05f, 0.05f, 0.08f, 1));
         ops::drawRect(img, {float(i * 4), 40}, {20, 100}, Color(1, 0.6f, 0.1f, 1));
-        w.value()->writeVideo(img);
+        MUST(w.value()->writeVideo(img));
         AudioBuffer a(1920, 2);
         for (size_t s = 0; s < 1920; ++s) {
             const float v = 0.4f * std::sin(2 * 3.14159265f * 440 * float(i * 1920 + s) / 48000);
             a.data()[s * 2] = a.data()[s * 2 + 1] = v;
         }
-        w.value()->writeAudio(a);
+        MUST(w.value()->writeAudio(a));
     }
-    w.value()->finish();
+    MUST(w.value()->finish());
     return path;
 }
 
@@ -213,8 +214,8 @@ PTEST(playback_shows_edits_and_survives_concurrent_editing) {
     std::atomic<bool> stop{false};
     std::thread editor([&] {
         for (int i = 0; i < 60 && !stop; ++i) {
-            fx.editor->modifyClip(*fx.seq, fx.clip->id, "Move", [i](Clip& c) { c.motion.position.set({float(i % 7), 0}); });
-            if (i % 5 == 0) fx.editor->addEffect(*fx.seq, fx.clip->id, "filter.blur");
+            MUST(fx.editor->modifyClip(*fx.seq, fx.clip->id, "Move", [i](Clip& c) { c.motion.position.set({float(i % 7), 0}); }));
+            if (i % 5 == 0) MUST(fx.editor->addEffect(*fx.seq, fx.clip->id, "filter.blur"));
             if (i % 3 == 0) fx.editor->history().undo();
             if (i % 4 == 0) fx.editor->history().redo();
             std::this_thread::sleep_for(3ms);

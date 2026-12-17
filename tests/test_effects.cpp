@@ -12,6 +12,7 @@
 #include <chrono>
 #include <filesystem>
 #include <thread>
+#include "test_must.h"
 
 using namespace qd;
 
@@ -92,16 +93,16 @@ ETEST(sequence_renders_identically_on_cpu_and_gpu) {
     auto a = ed.addGeneratorClip(*seq, v1->id, mk(Color(1, 0, 0, 1)), Rational(0), Rational(2)).value();
     auto b = ed.addGeneratorClip(*seq, v1->id, mk(Color(0, 0, 1, 1)), Rational(2), Rational(2)).value();
     auto top = ed.addGeneratorClip(*seq, v2->id, mk(Color(0, 1, 0, 1)), Rational(0), Rational(4)).value();
-    ed.addEffect(*seq, a->id, "fx.color.lumetri_basic");
-    ed.addEffect(*seq, a->id, "fx.stylize.mosaic");           // CPU-only effect inside a GPU chain
-    ed.addEffect(*seq, a->id, "filter.blur");
-    ed.modifyClip(*seq, b->id, "t", [](Clip& c) { c.transitionIn = Transition{"transition.dissolve", Rational(1)}; });
-    ed.modifyClip(*seq, top->id, "m", [](Clip& c) {
+    MUST(ed.addEffect(*seq, a->id, "fx.color.lumetri_basic"));
+    MUST(ed.addEffect(*seq, a->id, "fx.stylize.mosaic"));           // CPU-only effect inside a GPU chain
+    MUST(ed.addEffect(*seq, a->id, "filter.blur"));
+    MUST(ed.modifyClip(*seq, b->id, "t", [](Clip& c) { c.transitionIn = Transition{"transition.dissolve", Rational(1)}; }));
+    MUST(ed.modifyClip(*seq, top->id, "m", [](Clip& c) {
         c.motion.blend = BlendMode::Screen;
         c.motion.opacity.set(0.6f);
         c.motion.scale.set({0.5f, 0.5f});
         c.motion.rotation.set(12);
-    });
+    }));
     Renderer r(*project);
     for (Time t : {Rational(1, 2), Rational(5, 2)}) {
         auto cpu = r.renderFrame(*seq, t, {1.0f, RenderBackend::Cpu});
@@ -144,9 +145,9 @@ ETEST(draft_link_is_live_across_documents) {
     ECHECK(f1.ok() && f1.value()->pixel(10, 10).r > 0.99f);
 
     // The motion designer changes the colour and saves -> the edit updates without re-linking.
-    me.modifyClip(*comp, mclip->id, "recolor", [](Clip& c) {
+    MUST(me.modifyClip(*comp, mclip->id, "recolor", [](Clip& c) {
         c.generator->nodes().begin()->second->setColor("color", Color(0, 0, 1, 1));
-    });
+    }));
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     ECHECK(savePackage(*motion, motionPath, {DocumentKind::Motion}).ok());
     auto f2 = r.renderFrame(*seq, Rational(2), {1.0f, RenderBackend::Cpu});
@@ -183,10 +184,10 @@ ETEST(live_link_sees_every_save_and_never_serves_an_old_frame) {
     ECHECK(link.ok());
     if (!link) return;
     // Slow motion with frame blending: frames go through the interpolation cache.
-    ee.modifyClip(*seq, link.value()->id, "blend", [](Clip& c) {
+    MUST(ee.modifyClip(*seq, link.value()->id, "blend", [](Clip& c) {
         c.speed = Rational(1, 2);
         c.frameInterpolation = FrameInterpolation::Blending;
-    });
+    }));
     Renderer r(*edit);
     const Time at = Rational(1, 50) * 3;  // between two source frames
     auto f1 = r.renderFrame(*seq, at, {1.0f, RenderBackend::Cpu});
@@ -194,9 +195,9 @@ ETEST(live_link_sees_every_save_and_never_serves_an_old_frame) {
 
     // Recolour and save at once, then put the old modification time back: only the revision shows the change,
     // as when two saves land inside the file system's timestamp resolution.
-    me.modifyClip(*comp, mclip->id, "recolor", [](Clip& c) {
+    MUST(me.modifyClip(*comp, mclip->id, "recolor", [](Clip& c) {
         c.generator->nodes().begin()->second->setColor("color", Color(0, 1, 0, 1));
-    });
+    }));
     ECHECK(savePackage(*motion, motionPath, {DocumentKind::Motion}).ok());
     fs::last_write_time(motionPath, firstTime);
     auto f2 = r.renderFrame(*seq, at, {1.0f, RenderBackend::Cpu});
@@ -234,16 +235,16 @@ ETEST(clip_effect_that_grows_keeps_the_clip_in_place) {
     auto s = NodeRegistry::instance().create("source.gradient");
     g.setOutput(g.add(s));
     auto clip = ed.addGeneratorClip(*seq, v1->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(2)).value();
-    ed.modifyClip(*seq, clip->id, "m", [](Clip& c) { c.motion.scale.set({0.5f, 0.5f}); });
+    MUST(ed.modifyClip(*seq, clip->id, "m", [](Clip& c) { c.motion.scale.set({0.5f, 0.5f}); }));
     for (RenderBackend backend : {RenderBackend::Cpu, RenderBackend::Gpu}) {
         if (backend == RenderBackend::Gpu && !gpu::defaultDevice()) continue;
         Renderer plainR(*project);
         auto plain = plainR.renderFrame(*seq, Rational(1, 2), {1.0f, backend});
         auto grow = std::make_shared<GrowBorderNode>(20);
-        ed.modifyClip(*seq, clip->id, "fx", [&](Clip& c) { c.effects = {grow}; });
+        MUST(ed.modifyClip(*seq, clip->id, "fx", [&](Clip& c) { c.effects = {grow}; }));
         Renderer r(*project);
         auto grown = r.renderFrame(*seq, Rational(1, 2), {1.0f, backend});
-        ed.modifyClip(*seq, clip->id, "fx", [](Clip& c) { c.effects.clear(); });
+        MUST(ed.modifyClip(*seq, clip->id, "fx", [](Clip& c) { c.effects.clear(); }));
         ECHECK(plain.ok() && grown.ok());
         if (!plain || !grown) continue;
         // The clip (80 x 45 at half scale) stays where it was; the border shows around it, 10 pixels wide.

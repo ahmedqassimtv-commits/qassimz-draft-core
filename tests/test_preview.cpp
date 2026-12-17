@@ -9,6 +9,7 @@
 #include "qd/graph/Node.h"
 #include "qd/image/ImageOps.h"
 #include "qd/render/Renderer.h"
+#include "test_must.h"
 
 using namespace qd;
 
@@ -90,14 +91,14 @@ VTEST(half_res_frame_matches_full_res_frame) {
         return g;
     };
     auto bg = ed.addGeneratorClip(*seq, v1->id, mk("source.gradient"), Rational(0), Rational(4), "bg").value();
-    ed.addEffect(*seq, bg->id, "filter.blur");
-    ed.addEffect(*seq, bg->id, "fx.distort.twirl");
+    MUST(ed.addEffect(*seq, bg->id, "filter.blur"));
+    MUST(ed.addEffect(*seq, bg->id, "fx.distort.twirl"));
     auto g2 = std::make_shared<NodeGraph>();
     auto solid = g2->add(NodeRegistry::instance().create("source.solid"));
     auto circle = g2->add(NodeRegistry::instance().create("shape.circle"));
     auto glow = g2->add(NodeRegistry::instance().create("filter.glow"));
-    g2->connect(solid, circle, 0);
-    g2->connect(circle, glow, 0);
+    MUST(g2->connect(solid, circle, 0));
+    MUST(g2->connect(circle, glow, 0));
     g2->setOutput(glow);
     auto title = ed.addGeneratorClip(*seq, v2->id, g2, Rational(0), Rational(4), "title").value();
     (void)ed.modifyClip(*seq, title->id, "pip", [](Clip& c) {

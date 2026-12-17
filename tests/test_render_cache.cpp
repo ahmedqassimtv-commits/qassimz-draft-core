@@ -11,6 +11,7 @@
 #include "qd/perf/Profile.h"
 #include "qd/render/RenderCache.h"
 #include "qd/render/Renderer.h"
+#include "test_must.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -68,7 +69,7 @@ struct Setup {
         v2 = ed.addTrack(*seq, TrackType::Video).value();
         a = ed.addGeneratorClip(*seq, v1->id, gradient(Color(1, 0, 0, 1)), Rational(0), Rational(2)).value();
         b = ed.addGeneratorClip(*seq, v1->id, gradient(Color(0, 0, 1, 1)), Rational(3), Rational(1)).value();
-        ed.addEffect(*seq, a->id, "filter.blur");
+        MUST(ed.addEffect(*seq, a->id, "filter.blur"));
     }
 };
 
@@ -277,7 +278,7 @@ CTEST(render_cache_limit_removes_oldest_and_measured_times_decide_red) {
     // The bar's guess gives way to what this machine measured: a frame rendered here faster than real time
     // stays yellow however heavy it looks.
     Setup s;
-    for (int i = 0; i < 8; ++i) s.ed.addEffect(*s.seq, s.a->id, "filter.blur");
+    for (int i = 0; i < 8; ++i) MUST(s.ed.addEffect(*s.seq, s.a->id, "filter.blur"));
     s.project->renderCache = std::make_shared<RenderCache>(tmp("measured").string());
     // One frame per second: a 160x90 frame is far inside that budget on any machine, even under sanitizers.
     s.seq->frameRate = FrameRate{Rational(1)};

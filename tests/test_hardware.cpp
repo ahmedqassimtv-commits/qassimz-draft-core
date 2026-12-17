@@ -11,6 +11,7 @@
 
 #include "qd/image/ImageOps.h"
 #include "qd/media/Media.h"
+#include "test_must.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -109,7 +110,7 @@ HTEST(gpu_decode_matches_cpu_decode) {
         auto r = openMediaReader(big);
         if (!r) continue;
         const auto t0 = std::chrono::steady_clock::now();
-        for (int f = 0; f < 60; ++f) r.value()->videoFrame(Rational(f, 25));
+        for (int f = 0; f < 60; ++f) MUST(r.value()->videoFrame(Rational(f, 25)));
         const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
         std::printf("  720p decode %-22s %6.1f fps\n", r.value()->info().videoDecoder.c_str(), 60 / s);
     }

@@ -8,6 +8,7 @@
 #include "qd/image/FrameInterp.h"
 #include "qd/image/ImageOps.h"
 #include "qd/render/Renderer.h"
+#include "test_must.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -39,13 +40,13 @@ std::string media() {
     for (int i = 0; i < kFrames; ++i) {
         Image img = ops::solid(320, 180, Color(0.02f, 0.02f, 0.02f, 1));
         ops::drawRect(img, {float(i * 4), 0}, {4, 180}, Color(1, 1, 1, 1));
-        w.value()->writeVideo(img);
+        MUST(w.value()->writeVideo(img));
         AudioBuffer a(1920, 2);
         for (size_t s = 0; s < 1920; ++s)
             a.data()[s * 2] = a.data()[s * 2 + 1] = 0.4f * std::sin(2 * 3.14159265f * 440 * float(i * 1920 + int(s)) / 48000);
-        w.value()->writeAudio(a);
+        MUST(w.value()->writeAudio(a));
     }
-    w.value()->finish();
+    MUST(w.value()->finish());
     return path;
 }
 

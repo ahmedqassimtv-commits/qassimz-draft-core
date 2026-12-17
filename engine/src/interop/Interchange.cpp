@@ -185,7 +185,7 @@ std::string matchAdobe(const std::string& name, const std::function<void(const s
     while (!n.empty() && (std::isdigit(static_cast<unsigned char>(n.back())) || n.back() == ' ')) n.pop_back();
     const std::string ln = lower(n), lfull = lower(name);
     std::string found;
-    each([&](const std::string& type, const std::string& display, const std::string& adobe) {
+    each([&](const std::string& type, const std::string& /*display*/, const std::string& adobe) {
         const std::string la = lower(adobe);
         if (!adobe.empty() && (la == lfull || la == ln)) { found = type; return true; }
         return false;
