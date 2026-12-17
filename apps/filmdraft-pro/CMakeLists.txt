@@ -15,7 +15,7 @@ add_subdirectory(qml/FilmDraft)
 
 # ── Application ─────────────────────────────────────────────
 qt_add_executable(FilmDraftPro src/main.cpp src/FilmDraftEngine.h src/LoggingEngine.h
-    src/DraftCoreEngine.h src/DraftCoreEngine.cpp)
+    src/DraftCoreEngine.h src/DraftCoreEngine.cpp src/DraftMonitor.h src/DraftMonitor.cpp)
 target_compile_definitions(FilmDraftPro PRIVATE FILMDRAFT_VERSION="${PROJECT_VERSION}")
 
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
@@ -50,6 +50,28 @@ set_target_properties(FilmDraftPro PROPERTIES
     WIN32_EXECUTABLE TRUE
     MACOSX_BUNDLE TRUE
 )
+
+if(WIN32)
+  target_sources(FilmDraftPro PRIVATE src/FilmDraftPro.rc)  # the program's icon
+endif()
+
+# ── Install: the app folder holds the program and the Qt runtime it loads (windeployqt) ──
+# The engine and its libraries are installed into the same folder by the top-level CMakeLists.txt.
+set(FILMDRAFT_APP_DIR "FilmDraft Pro" CACHE STRING "Folder of FilmDraft Pro under the install prefix")
+install(TARGETS FilmDraftPro RUNTIME DESTINATION "${FILMDRAFT_APP_DIR}" BUNDLE DESTINATION "${FILMDRAFT_APP_DIR}")
+if(WIN32)
+  get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
+  get_filename_component(_qtbin "${_qmake}" DIRECTORY)
+  find_program(FILMDRAFT_WINDEPLOYQT windeployqt HINTS "${_qtbin}" REQUIRED)
+  install(CODE "
+    execute_process(COMMAND \"${FILMDRAFT_WINDEPLOYQT}\" --release --no-translations --no-system-d3d-compiler
+                            --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/qml\"
+                            \"\${CMAKE_INSTALL_PREFIX}/${FILMDRAFT_APP_DIR}/FilmDraftPro.exe\"
+                    RESULT_VARIABLE _rc)
+    if(NOT _rc EQUAL 0)
+      message(FATAL_ERROR \"windeployqt failed (\${_rc})\")
+    endif()")
+endif()
 
 if(MSVC)
   target_compile_options(FilmDraftPro PRIVATE /utf-8)

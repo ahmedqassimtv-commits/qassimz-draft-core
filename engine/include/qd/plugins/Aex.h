@@ -34,6 +34,14 @@ struct AdobeEffectInfo {
 // up and records why the others did not. hostExe: empty = qd-aex-host.exe beside the running program.
 Result<void> scanAdobe(const std::string& directory, const std::string& hostExe = {});
 
+// Finding installed plugins: Draft Core's own folder (Common\Plug-ins beside the programs) and Adobe's shared
+// plug-ins folder (Common Files\Adobe\Common\Plug-ins), where plugin makers install their effects.
+// The plug-in folders that exist on this machine, in the order they are scanned. Windows; empty elsewhere.
+std::vector<std::string> installedPluginFolders();
+
+// scanAdobe() over every folder installedPluginFolders() returns.
+Result<void> scanInstalledAdobe(const std::string& hostExe = {});
+
 std::vector<AdobeEffectInfo> adobeEffects();
 std::string adobeStatusJson();
 

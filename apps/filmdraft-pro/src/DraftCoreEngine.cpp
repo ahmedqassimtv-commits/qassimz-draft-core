@@ -1,6 +1,8 @@
 #include "DraftCoreEngine.h"
 
 #include <QCloseEvent>
+#include <QCoreApplication>
+#include <QElapsedTimer>
 #include <QDateTime>
 #include <QDebug>
 #include <QDesktopServices>
@@ -19,11 +21,15 @@
 #include <QTimer>
 #include <QUuid>
 #include <QUrl>
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <vector>
 
 #include "qassimz/draft.h"
+#include "DraftMonitor.h"
+
+#include <QRegularExpression>
 
 namespace {
 
@@ -122,10 +128,14 @@ DraftCoreEngine::DraftCoreEngine(QObject *parent) : FilmDraftEngine(parent)
     m_autosave->setSingleShot(true);
     m_autosave->setInterval(2000);
     connect(m_autosave, &QTimer::timeout, this, [this] { snapshotNow(); });
+    m_viewerTick = new QTimer(this);
+    m_viewerTick->setInterval(100);
+    connect(m_viewerTick, &QTimer::timeout, this, [this] { refreshViewer(); });
 }
 
 DraftCoreEngine::~DraftCoreEngine()
 {
+    stopPlayback();
     if (m_project) qd_project_free(m_project);
     if (m_sandboxOn) qd_sandbox_stop();
 }
@@ -286,6 +296,18 @@ void DraftCoreEngine::execute(const QString &id, const QVariantMap &args)
             QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(clips[i].toMap().value("path").toString()).absolutePath()));
     }
     else if (id == "prefs.set" && args.value("key").toString() == "Theme") applyTheme(m_context, args.value("value").toString());
+    else if (id.startsWith("playback.")) playbackCommand(id, args);
+    // Developer checks only (FILMDRAFT_SCRIPT): set an interface property, as a click would (e.g. select a clip).
+    else if (id == "dev.setProp" && qEnvironmentVariableIsSet("FILMDRAFT_SCRIPT")) setProp(args.value("path").toString(), args.value("value"));
+    else if (id == "dev.wait" && qEnvironmentVariableIsSet("FILMDRAFT_SCRIPT")) {
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < args.value("ms").toInt()) QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    else if (id == "timeline.create") createSequence(args);
+    else if (id == "timeline.insert") placeSelectedMedia(true);
+    else if (id == "timeline.overwrite") placeSelectedMedia(false);
+    else if (id == "timeline.newFromClip") { createSequence(QVariantMap{{"fromSelectedClip", true}}); placeSelectedMedia(false); }
     else if (id == "edit.undo") undoRedo(true);
     else if (id == "edit.redo") undoRedo(false);
     else {
@@ -450,6 +472,7 @@ bool DraftCoreEngine::closeProject()
 {
     if (!m_project) return true;
     if (!maybeSave()) return false;
+    stopPlayback();
     qd_project_free(m_project);
     m_project = nullptr;
     m_path.clear();
@@ -685,6 +708,171 @@ void DraftCoreEngine::refreshPanel()
     if (prop("editWorkspace.media.currentIndex").toInt() >= clips.size()) setProp("editWorkspace.media.currentIndex", clips.isEmpty() ? -1 : clips.size() - 1);
 }
 
+// ---------------------------------------------------------------- playback (docs/PLAYBACK_OUTPUT.md, step B)
+unsigned long long DraftCoreEngine::currentSequence() const
+{
+    return m_project ? qd_sequence_at(m_project, 0) : 0;
+}
+
+double DraftCoreEngine::playheadSeconds() const
+{
+    return m_playback ? qd_playback_position(m_playback) : 0.0;
+}
+
+void DraftCoreEngine::startPlayback()
+{
+    const unsigned long long seq = currentSequence();
+    if (!seq) { stopPlayback(); return; }
+    if (m_playback && m_playbackSeq == seq) return;
+    stopPlayback();
+    m_playback = qd_playback_create(m_project, seq, 0.5f);   // Half, Premiere's default playback resolution
+    if (!m_playback) { qWarning() << "playback:" << lastError(); return; }
+    m_playbackSeq = seq;
+    m_audio = qd_audio_output_open(m_playback, nullptr);
+    qInfo().noquote() << "audio output:" << qd_audio_output_stats_json(m_audio);
+    if (m_window) {
+        if (auto *slot = m_window->findChild<QQuickItem *>("programFrameSlot")) {
+            if (!m_monitor) m_monitor = new DraftMonitor;
+            m_monitor->setParentItem(slot);
+            m_monitor->setSize(slot->size());
+            connect(slot, &QQuickItem::widthChanged, m_monitor, [slot, this] { if (m_monitor) m_monitor->setWidth(slot->width()); });
+            connect(slot, &QQuickItem::heightChanged, m_monitor, [slot, this] { if (m_monitor) m_monitor->setHeight(slot->height()); });
+            m_monitor->setPlayback(m_playback);
+        }
+    }
+    qd_playback_seek(m_playback, 0.0);
+    m_viewerTick->start();
+}
+
+void DraftCoreEngine::stopPlayback()
+{
+    if (m_viewerTick) m_viewerTick->stop();
+    if (m_monitor) {
+        m_monitor->setPlayback(nullptr);
+        m_monitor->setParentItem(nullptr);   // the viewer's placeholder comes back
+    }
+    if (m_audio) { qd_audio_output_close(m_audio); m_audio = nullptr; }
+    if (m_playback) { qd_playback_free(m_playback); m_playback = nullptr; }
+    m_playbackSeq = 0;
+}
+
+void DraftCoreEngine::playbackCommand(const QString &id, const QVariantMap &args)
+{
+    if (!m_playback) return;
+    const double dur = qd_sequence_duration(m_project, m_playbackSeq);
+    const double fps = std::max(1.0, prop("editWorkspace.viewer.fps").toDouble());
+    if (id == "playback.toggle") {
+        if (qd_playback_is_playing(m_playback)) qd_playback_pause(m_playback);
+        else qd_playback_play(m_playback, 1.0);
+    } else if (id == "playback.stepFrames") {
+        qd_playback_step(m_playback, args.value("frames").toInt());
+    } else if (id == "playback.seek") {
+        // The viewer's scrub bar sends a fraction of the sequence; the timeline's playhead a fraction of the
+        // ruler's span, which is at least a minute (refreshEdit).
+        const bool fromViewer = prop("editWorkspace.viewer.progress").toDouble() == args.value("position").toDouble();
+        const double span = fromViewer ? dur : std::max(dur, 60.0);
+        qd_playback_seek(m_playback, std::clamp(args.value("position").toDouble(), 0.0, 1.0) * span);
+    } else if (id == "playback.seekFrames") {
+        qd_playback_seek(m_playback, args.value("frames").toDouble() / fps);
+    } else if (id == "playback.toggleLoop") {
+        const bool loop = !prop("editWorkspace.viewer.loop").toBool();
+        qd_playback_set_loop(m_playback, loop ? 1 : 0);
+    } else {
+        qInfo().noquote() << "engine (not connected yet):" << id;
+    }
+    refreshViewer();
+}
+
+void DraftCoreEngine::refreshViewer()
+{
+    if (!m_playback || !m_project) return;
+    const double fps = std::max(1.0, prop("editWorkspace.viewer.fps").toDouble());
+    const double pos = qd_playback_position(m_playback), dur = qd_sequence_duration(m_project, m_playbackSeq);
+    setProp("editWorkspace.viewer.frames", int(std::lround(pos * fps)));
+    setProp("editWorkspace.viewer.progress", dur > 0 ? std::clamp(pos / dur, 0.0, 1.0) : 0.0);
+    setProp("editWorkspace.viewer.playing", qd_playback_is_playing(m_playback) != 0);
+    setProp("editWorkspace.viewer.droppedFrames",
+            parseObject(qd_playback_stats_json(m_playback)).value("frames_dropped").toInt());
+    setProp("editWorkspace.timeline.frames", int(std::lround(pos * fps)));
+    setProp("editWorkspace.timeline.playhead", pos / std::max(dur, 60.0) > 1 ? 1.0 : pos / std::max(dur, 60.0));
+}
+
+void DraftCoreEngine::createSequence(const QVariantMap &args)
+{
+    if (!m_project) return;
+    int w = 1920, h = 1080, fpsNum = 25, fpsDen = 1;
+    QString name = args.value("name").toString().trimmed();
+    if (args.value("fromSelectedClip").toBool()) {
+        // New timeline from clip: the clip's own size and rate.
+        const int i = prop("editWorkspace.media.currentIndex").toInt();
+        const QVariantList clips = prop("editWorkspace.media.clips").toList();
+        if (i < 0 || i >= clips.size()) return;
+        const QString path = clips[i].toMap().value("path").toString();
+        qd_media_info info{};
+        if (qd_media_probe(path.toUtf8().constData(), &info) && info.has_video && info.width > 0) {
+            w = info.width;
+            h = info.height;
+            if (info.fps > 0) { fpsNum = int(std::lround(info.fps * 1000)); fpsDen = 1000; }
+        }
+        if (name.isEmpty()) name = QFileInfo(path).completeBaseName();
+    } else {
+        // Presets are named like "UHD 2160p 25" or "HD 1080p 29.97": height and rate from the name.
+        const QRegularExpressionMatch m = QRegularExpression(R"((\d{3,4})p\s+(\d+(?:\.\d+)?))").match(args.value("preset").toString());
+        if (m.hasMatch()) {
+            h = m.captured(1).toInt();
+            w = h * 16 / 9;
+            const double fps = m.captured(2).toDouble();
+            fpsNum = int(std::lround(fps * 1000));
+            fpsDen = 1000;
+        } else {
+            for (const Template &c : kTemplates)
+                if (m_template == c.name) { w = c.w; h = c.h; fpsNum = c.fpsNum; fpsDen = c.fpsDen; }
+        }
+    }
+    if (name.isEmpty()) name = "Sequence 01";
+    const qd_id seq = qd_sequence_add(m_project, name.toUtf8().constData(), w, h, fpsNum, fpsDen);
+    if (!seq) { QMessageBox::warning(nullptr, "FilmDraft Pro", "Cannot create the sequence.\n" + lastError()); return; }
+    for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_VIDEO);
+    for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_AUDIO);
+    changed();
+    refreshEdit();
+}
+
+void DraftCoreEngine::placeSelectedMedia(bool insert)
+{
+    if (!m_project) return;
+    const int i = prop("editWorkspace.media.currentIndex").toInt();
+    const QVariantList clips = prop("editWorkspace.media.clips").toList();
+    if (i < 0 || i >= clips.size()) return;
+    const QString path = clips[i].toMap().value("path").toString();
+    if (!currentSequence()) createSequence(QVariantMap{{"fromSelectedClip", true}});
+    const unsigned long long seq = currentSequence();
+    if (!seq) return;
+    qd_media_info info{};
+    if (!qd_media_probe(path.toUtf8().constData(), &info) || info.duration <= 0) {
+        QMessageBox::warning(nullptr, "FilmDraft Pro", "Cannot read " + QFileInfo(path).fileName() + "\n" + lastError());
+        return;
+    }
+    // Targets: the first video and the first audio track (V1, A1), as the timeline shows them targeted.
+    qd_id video = 0, audio = 0;
+    const QJsonArray tracks = QJsonDocument::fromJson(QByteArray(qd_sequence_tracks_json(m_project, seq))).array();
+    for (const auto &t : tracks) {
+        const QJsonObject o = t.toObject();
+        const qd_id tid = o.value("id").toString().toULongLong();
+        if (o.value("kind").toString() == "video" && !video) video = tid;
+        if (o.value("kind").toString() == "audio" && !audio) audio = tid;
+    }
+    if (!info.has_video) video = 0;
+    if (!info.has_audio) audio = 0;
+    qd_id ids[8];
+    const QByteArray p = path.toUtf8();
+    const int n = insert ? qd_edit_insert(m_project, seq, p.constData(), 0.0, info.duration, playheadSeconds(), video, audio, ids, 8)
+                         : qd_edit_overwrite(m_project, seq, p.constData(), 0.0, info.duration, playheadSeconds(), video, audio, ids, 8);
+    if (n < 0) { QMessageBox::warning(nullptr, "FilmDraft Pro", "Cannot place the clip.\n" + lastError()); return; }
+    changed();
+    refreshEdit();
+}
+
 void DraftCoreEngine::refreshEdit()
 {
     if (!m_window || !m_project) return;
@@ -693,6 +881,7 @@ void DraftCoreEngine::refreshEdit()
     QStringList names;
     for (const auto &s : seqs) names << s.toObject().value("name").toString();
     if (seqs.isEmpty()) {   // Premiere: Timeline "(no sequences)", Program "(no sequences)"
+        stopPlayback();
         setProp("editWorkspace.timeline.timelines", QVariant(QStringList()));
         setProp("editWorkspace.timeline.tracks", QVariantList());
         setProp("editWorkspace.timeline.markers", QVariantList());
@@ -731,13 +920,34 @@ void DraftCoreEngine::refreshEdit()
         if ((step = s) >= want) break;
     QVariantList ticks;
     for (int i = 0; i < 8; ++i) ticks << timecode(step * i, fps).left(8);
+    // The sequence's real tracks and clips (bridge timeline.get), placed as fractions of the ruler's span.
+    const double span = step * 8;
+    // Ids are 64-bit and travel as strings (the engine's JSON keeps them exact; a JSON number would not).
+    const QString request = QString(R"({"id":1,"method":"timeline.get","params":{"sequence":"%1"}})")
+                                .arg(seq.value("id").toString());
+    const QJsonObject tl = parseObject(qd_bridge_call(m_project, request.toUtf8().constData(), "project.read")).value("result").toObject();
+    auto clipsOf = [&](const QJsonObject &track, bool video) {
+        QVariantList clips;
+        for (const auto &c : track.value("clips").toArray()) {
+            const QJsonObject o = c.toObject();
+            clips << QVariantMap{{"start", o.value("start").toDouble() / span}, {"length", o.value("duration").toDouble() / span},
+                                 {"label", o.value("name").toString()}, {"color", video ? "blue" : "seafoam"},
+                                 {"video", video}, {"fx", !o.value("effects").toArray().isEmpty()}, {"selected", false},
+                                 {"enabled", true}, {"scene", "black"}};
+        }
+        return clips;
+    };
     QVariantList tracks;
-    for (int i = 3; i >= 1; --i)
-        tracks << QVariantMap{{"id", QString("V%1").arg(i)}, {"name", ""}, {"height", 36}, {"clips", QVariantList()},
+    const QJsonArray vts = tl.value("videoTracks").toArray(), ats = tl.value("audioTracks").toArray();
+    for (int i = int(vts.size()); i >= 1; --i)
+        tracks << QVariantMap{{"id", QString("V%1").arg(i)}, {"name", vts[i - 1].toObject().value("name").toString()}, {"height", 36},
+                              {"clips", clipsOf(vts[i - 1].toObject(), true)},
                               {"targeted", i == 1}, {"patch", i == 1 ? QVariant("V1") : QVariant()}};
-    for (int i = 1; i <= 3; ++i)
-        tracks << QVariantMap{{"id", QString("A%1").arg(i)}, {"name", ""}, {"height", 40}, {"audio", true}, {"clips", QVariantList()},
+    for (int i = 1; i <= int(ats.size()); ++i)
+        tracks << QVariantMap{{"id", QString("A%1").arg(i)}, {"name", ats[i - 1].toObject().value("name").toString()}, {"height", 40},
+                              {"audio", true}, {"clips", clipsOf(ats[i - 1].toObject(), false)},
                               {"targeted", i == 1}, {"patch", i == 1 ? QVariant("A1") : QVariant()}};
+    startPlayback();
     setProp("editWorkspace.timeline.timelines", QVariant(names));
     setProp("editWorkspace.timeline.currentTimeline", 0);
     setProp("editWorkspace.timeline.fps", fps);

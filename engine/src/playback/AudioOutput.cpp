@@ -1,0 +1,385 @@
+#include "qd/playback/AudioOutput.h"
+
+#include "qd/playback/Playback.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <mutex>
+#include <thread>
+
+#include "qd/core/Log.h"
+
+#if defined(_WIN32)
+#include <windows.h>
+#include <audioclient.h>
+#include <mmdeviceapi.h>
+#include <mmreg.h>
+#endif
+
+namespace qd {
+
+namespace {
+
+// Off Windows, and on a Windows machine without a usable device: nothing is pulled; the engine's wall clock runs.
+class NullAudioOutput final : public AudioOutput {
+public:
+    NullAudioOutput(AudioFormat format, std::string why) {
+        m_stats.format = format;
+        m_stats.lastError = std::move(why);
+    }
+    AudioOutputStats stats() const override { return m_stats; }
+
+private:
+    AudioOutputStats m_stats;
+};
+
+#if defined(_WIN32)
+
+// The smallest COM pointer this file needs: owns one reference.
+template <class T> class Com {
+public:
+    Com() = default;
+    Com(const Com&) = delete;
+    Com& operator=(const Com&) = delete;
+    ~Com() { reset(); }
+    T** put() { reset(); return &m_p; }
+    void** putVoid() { return reinterpret_cast<void**>(put()); }
+    T* operator->() const { return m_p; }
+    T* get() const { return m_p; }
+    explicit operator bool() const { return m_p != nullptr; }
+    void reset() { if (m_p) { m_p->Release(); m_p = nullptr; } }
+
+private:
+    T* m_p = nullptr;
+};
+
+// COM for the calling thread, apartment as COM already has it if it was initialised before.
+class ComScope {
+public:
+    ComScope() : m_hr(CoInitializeEx(nullptr, COINIT_MULTITHREADED)) {}
+    ~ComScope() { if (SUCCEEDED(m_hr)) CoUninitialize(); }
+    ComScope(const ComScope&) = delete;
+    ComScope& operator=(const ComScope&) = delete;
+
+private:
+    HRESULT m_hr;
+};
+
+std::string hr(const char* what, HRESULT h) {
+    char buf[96];
+    std::snprintf(buf, sizeof buf, "%s failed (0x%08lX)", what, static_cast<unsigned long>(h));
+    return buf;
+}
+
+std::string narrow(const wchar_t* w) {
+    if (!w) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    std::string s(size_t(n > 0 ? n - 1 : 0), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n, nullptr, nullptr);
+    return s;
+}
+std::wstring widen(const std::string& s) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
+    std::wstring w(size_t(n > 0 ? n - 1 : 0), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, w.data(), n);
+    return w;
+}
+
+std::string endpointId(IMMDevice* d) {
+    LPWSTR id = nullptr;
+    if (FAILED(d->GetId(&id)) || !id) return {};
+    std::string s = narrow(id);
+    CoTaskMemFree(id);
+    return s;
+}
+// PKEY_Device_FriendlyName, spelled out: functiondiscoverykeys_devpkey.h needs initguid.h and propkeydef.h in
+// a set order to define it, and only this one key is used.
+constexpr PROPERTYKEY kDeviceFriendlyName = {{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+
+std::string endpointName(IMMDevice* d) {
+    Com<IPropertyStore> props;
+    if (FAILED(d->OpenPropertyStore(STGM_READ, props.put()))) return {};
+    PROPVARIANT v;
+    PropVariantInit(&v);
+    std::string name;
+    if (SUCCEEDED(props->GetValue(kDeviceFriendlyName, &v)) && v.vt == VT_LPWSTR) name = narrow(v.pwszVal);
+    PropVariantClear(&v);
+    return name;
+}
+
+// KSDATAFORMAT_SUBTYPE_IEEE_FLOAT, spelled out so no extra import library is needed for it.
+constexpr GUID kFloatSubtype = {0x00000003, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+
+WAVEFORMATEXTENSIBLE floatFormat(AudioFormat f) {
+    WAVEFORMATEXTENSIBLE w{};
+    w.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+    w.Format.nChannels = WORD(f.channels);
+    w.Format.nSamplesPerSec = DWORD(f.sampleRate);
+    w.Format.wBitsPerSample = 32;
+    w.Format.nBlockAlign = WORD(f.channels * 4);
+    w.Format.nAvgBytesPerSec = w.Format.nSamplesPerSec * w.Format.nBlockAlign;
+    w.Format.cbSize = sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX);
+    w.Samples.wValidBitsPerSample = 32;
+    w.dwChannelMask = f.channels == 1 ? SPEAKER_FRONT_CENTER : (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT);
+    w.SubFormat = kFloatSubtype;
+    return w;
+}
+
+// One device stream on its own thread. The thread owns every COM object; the rest of the program only reads
+// the stats under the mutex.
+class WasapiOutput final : public AudioOutput {
+public:
+    WasapiOutput(AudioFormat format, Pull pull, LatencyChanged latency, std::string deviceId)
+        : m_format(format), m_pull(std::move(pull)), m_latency(std::move(latency)), m_deviceId(std::move(deviceId)) {
+        m_stats.format = format;
+        m_wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        m_thread = std::thread([this] { run(); });
+    }
+    ~WasapiOutput() override {
+        m_stop = true;
+        if (m_wake) SetEvent(m_wake);
+        if (m_thread.joinable()) m_thread.join();
+        if (m_wake) CloseHandle(m_wake);
+    }
+    AudioOutputStats stats() const override {
+        std::lock_guard lock(m_mutex);
+        return m_stats;
+    }
+
+private:
+    void note(const std::string& error) {
+        std::lock_guard lock(m_mutex);
+        m_stats.lastError = error;
+        m_stats.nullDevice = true;
+    }
+
+    // Plays until stopped or the stream is lost. Returns false when it should not be retried right away.
+    bool stream(IMMDeviceEnumerator* devices) {
+        Com<IMMDevice> device;
+        HRESULT h = m_deviceId.empty() ? devices->GetDefaultAudioEndpoint(eRender, eConsole, device.put())
+                                       : devices->GetDevice(widen(m_deviceId).c_str(), device.put());
+        if (FAILED(h)) { note(m_deviceId.empty() ? "no audio output device" : hr("GetDevice", h)); return false; }
+        const std::string playingId = endpointId(device.get());
+        Com<IAudioClient> client;
+        if (FAILED(h = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.putVoid()))) {
+            note(hr("IAudioClient", h));
+            return false;
+        }
+        WAVEFORMATEXTENSIBLE wf = floatFormat(m_format);
+        const DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
+                            AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+        const REFERENCE_TIME bufferHns = 200000;  // 20 ms asked; Windows may give more
+        if (FAILED(h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, bufferHns, 0, &wf.Format, nullptr))) {
+            note(hr("IAudioClient::Initialize", h));
+            return false;
+        }
+        HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        struct CloseEvent { HANDLE e; ~CloseEvent() { CloseHandle(e); } } closeReady{ready};
+        client->SetEventHandle(ready);
+        UINT32 bufferFrames = 0;
+        client->GetBufferSize(&bufferFrames);
+        Com<IAudioRenderClient> render;
+        if (FAILED(h = client->GetService(__uuidof(IAudioRenderClient), render.putVoid()))) {
+            note(hr("IAudioRenderClient", h));
+            return false;
+        }
+        REFERENCE_TIME streamHns = 0, periodHns = 0;
+        client->GetStreamLatency(&streamHns);
+        client->GetDevicePeriod(&periodHns, nullptr);
+        const double latency = double(streamHns + periodHns) / 1e7;
+        {
+            std::lock_guard lock(m_mutex);
+            m_stats.nullDevice = false;
+            m_stats.device = endpointName(device.get());
+            m_stats.latencySec = latency;
+            m_stats.lastError.clear();
+        }
+        if (m_latency) m_latency(latency);
+
+        auto fill = [&](UINT32 frames) -> HRESULT {
+            if (frames == 0) return S_OK;
+            BYTE* data = nullptr;
+            HRESULT r = render->GetBuffer(frames, &data);
+            if (FAILED(r)) return r;
+            auto* out = reinterpret_cast<float*>(data);
+            const size_t got = m_pull ? m_pull(out, frames) : 0;
+            if (got < frames) std::memset(out + got * size_t(m_format.channels), 0, (frames - got) * size_t(m_format.channels) * 4);
+            r = render->ReleaseBuffer(frames, 0);
+            std::lock_guard lock(m_mutex);
+            ++m_stats.callbacks;
+            m_stats.framesWritten += frames;
+            return r;
+        };
+        if (FAILED(h = fill(bufferFrames))) { note(hr("first buffer", h)); return false; }
+        if (FAILED(h = client->Start())) { note(hr("IAudioClient::Start", h)); return false; }
+
+        auto lastDefaultCheck = std::chrono::steady_clock::now();
+        HANDLE waits[2] = {ready, m_wake};
+        while (!m_stop) {
+            const DWORD w = WaitForMultipleObjects(2, waits, FALSE, 200);
+            if (m_stop) break;
+            if (w == WAIT_OBJECT_0) {
+                UINT32 padding = 0;
+                if (FAILED(h = client->GetCurrentPadding(&padding)) || FAILED(h = fill(bufferFrames - padding))) {
+                    client->Stop();
+                    note(hr("device stream", h));  // AUDCLNT_E_DEVICE_INVALIDATED: unplugged, disabled...
+                    return true;                     // reopen
+                }
+            }
+            // Following the default device: a new default (headphones plugged in) gets the stream.
+            if (m_deviceId.empty() && std::chrono::steady_clock::now() - lastDefaultCheck > std::chrono::seconds(1)) {
+                lastDefaultCheck = std::chrono::steady_clock::now();
+                Com<IMMDevice> now;
+                if (SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender, eConsole, now.put())) &&
+                    endpointId(now.get()) != playingId) {
+                    client->Stop();
+                    return true;  // reopen on the new default
+                }
+            }
+        }
+        client->Stop();
+        return false;
+    }
+
+    void run() {
+        ComScope com;
+        Com<IMMDeviceEnumerator> devices;
+        if (HRESULT h = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                         devices.putVoid());
+            FAILED(h)) {
+            note(hr("MMDeviceEnumerator", h));
+            return;
+        }
+        while (!m_stop) {
+            const bool again = stream(devices.get());
+            if (m_stop) break;
+            if (m_latency) m_latency(0.0);  // no device for now: the engine's wall clock takes over
+            {
+                std::lock_guard lock(m_mutex);
+                m_stats.nullDevice = true;
+                if (again) ++m_stats.reopenings;
+            }
+            // Try again soon after a lost stream, and every few seconds when there is no device at all.
+            WaitForSingleObject(m_wake, again ? 300 : 3000);
+        }
+    }
+
+    AudioFormat m_format;
+    Pull m_pull;
+    LatencyChanged m_latency;
+    std::string m_deviceId;
+    std::atomic<bool> m_stop{false};
+    HANDLE m_wake = nullptr;
+    mutable std::mutex m_mutex;
+    AudioOutputStats m_stats;
+    std::thread m_thread;
+};
+
+#endif
+
+} // namespace
+
+std::vector<AudioDeviceInfo> listAudioDevices() {
+    std::vector<AudioDeviceInfo> out;
+#if defined(_WIN32)
+    ComScope com;
+    Com<IMMDeviceEnumerator> devices;
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                devices.putVoid())))
+        return out;
+    std::string defaultId;
+    {
+        Com<IMMDevice> d;
+        if (SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender, eConsole, d.put()))) defaultId = endpointId(d.get());
+    }
+    Com<IMMDeviceCollection> all;
+    if (FAILED(devices->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, all.put()))) return out;
+    UINT count = 0;
+    all->GetCount(&count);
+    for (UINT i = 0; i < count; ++i) {
+        Com<IMMDevice> d;
+        if (FAILED(all->Item(i, d.put()))) continue;
+        AudioDeviceInfo info;
+        info.id = endpointId(d.get());
+        info.name = endpointName(d.get());
+        info.isDefault = !info.id.empty() && info.id == defaultId;
+        out.push_back(std::move(info));
+    }
+#endif
+    return out;
+}
+
+std::unique_ptr<AudioOutput> AudioOutput::open(AudioFormat format, Pull pull, LatencyChanged latency,
+                                               const std::string& deviceId) {
+#if defined(_WIN32)
+    return std::make_unique<WasapiOutput>(format, std::move(pull), std::move(latency), deviceId);
+#else
+    (void)pull;
+    (void)latency;
+    (void)deviceId;
+    return std::make_unique<NullAudioOutput>(format, "audio output is Windows only: the playback clock is the wall clock");
+#endif
+}
+
+std::unique_ptr<AudioOutput> AudioOutput::forPlayback(PlaybackEngine& engine, const std::string& deviceId) {
+    return open(
+        engine.options().audio, [&engine](float* out, size_t frames) { return engine.pullAudio(out, frames); },
+        [&engine](double seconds) { engine.setOutputLatency(seconds); }, deviceId);
+}
+
+Result<std::vector<float>> captureDefaultOutput(double seconds, AudioFormat* format) {
+#if defined(_WIN32)
+    ComScope com;
+    Com<IMMDeviceEnumerator> devices;
+    HRESULT h = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                 devices.putVoid());
+    if (FAILED(h)) return makeError(hr("MMDeviceEnumerator", h));
+    Com<IMMDevice> device;
+    if (FAILED(h = devices->GetDefaultAudioEndpoint(eRender, eConsole, device.put()))) return makeError("no audio output device");
+    Com<IAudioClient> client;
+    if (FAILED(h = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.putVoid())))
+        return makeError(hr("IAudioClient", h));
+    WAVEFORMATEX* mix = nullptr;
+    if (FAILED(h = client->GetMixFormat(&mix)) || !mix) return makeError(hr("GetMixFormat", h));
+    struct FreeMix { WAVEFORMATEX* m; ~FreeMix() { CoTaskMemFree(m); } } freeMix{mix};
+    const bool isFloat = mix->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
+                         (mix->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+                          IsEqualGUID(reinterpret_cast<WAVEFORMATEXTENSIBLE*>(mix)->SubFormat, kFloatSubtype));
+    if (!isFloat || mix->wBitsPerSample != 32) return makeError("the device's mix format is not 32-bit float");
+    if (FAILED(h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 1000000, 0, mix, nullptr)))
+        return makeError(hr("loopback Initialize", h));
+    Com<IAudioCaptureClient> capture;
+    if (FAILED(h = client->GetService(__uuidof(IAudioCaptureClient), capture.putVoid())))
+        return makeError(hr("IAudioCaptureClient", h));
+    if (format) *format = AudioFormat{int(mix->nSamplesPerSec), int(mix->nChannels)};
+    std::vector<float> out;
+    const size_t want = size_t(seconds * mix->nSamplesPerSec) * mix->nChannels;
+    out.reserve(want);
+    client->Start();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds + 1.0);
+    while (out.size() < want && std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        UINT32 packet = 0;
+        while (SUCCEEDED(capture->GetNextPacketSize(&packet)) && packet > 0) {
+            BYTE* data = nullptr;
+            UINT32 frames = 0;
+            DWORD flags = 0;
+            if (FAILED(capture->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
+            const size_t n = size_t(frames) * mix->nChannels;
+            if (flags & AUDCLNT_BUFFERFLAGS_SILENT) out.insert(out.end(), n, 0.0f);
+            else out.insert(out.end(), reinterpret_cast<float*>(data), reinterpret_cast<float*>(data) + n);
+            capture->ReleaseBuffer(frames);
+        }
+    }
+    client->Stop();
+    return out;
+#else
+    (void)seconds;
+    (void)format;
+    return makeError("loopback capture is Windows only");
+#endif
+}
+
+} // namespace qd

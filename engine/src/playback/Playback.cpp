@@ -130,7 +130,16 @@ void PlaybackEngine::pause() {
 }
 
 void PlaybackEngine::seek(Time t) {
+    // The sequence's length now, not as the video thread last saw it: a clip added a moment ago (while paused,
+    // with the video thread asleep) must be reachable at once. Project lock first and alone, as the video thread
+    // takes it, never together with m_mutex.
+    double duration;
+    {
+        std::shared_lock pl(m_project->lock);
+        duration = m_seq->duration().toDouble();
+    }
     std::lock_guard lk(m_mutex);
+    m_duration = duration;
     const double s = std::clamp(t.toDouble(), 0.0, std::max(0.0, m_duration));
     reanchorLocked(s);
     m_audioDriven = false;

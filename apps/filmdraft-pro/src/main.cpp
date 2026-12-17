@@ -125,6 +125,14 @@ int main(int argc, char *argv[])
         if (auto* w = qobject_cast<QQuickWindow*>(splash)) w->close();
     });
 
+    // A project given on the command line (double-click on a .qdmovie, through the installer's file association)
+    // opens once the window is up.
+    for (const QString &arg : app.arguments().mid(1)) {
+        if (arg.startsWith('-') || !arg.endsWith(QStringLiteral(".qdmovie"), Qt::CaseInsensitive) || !QFile::exists(arg)) continue;
+        QTimer::singleShot(wait + 100, &app, [&filmEngine, arg] { filmEngine.execute(QStringLiteral("project.open"), {{QStringLiteral("path"), arg}}); });
+        break;
+    }
+
     // Developer check: FILMDRAFT_SCRIPT=<file.json> runs interface commands in order once the window is up,
     // e.g. [["project.create", {"name": "Test", "location": "/tmp"}], ["media.import", {"files": ["/tmp/a.mp4"]}]].
     const QString script = qEnvironmentVariable("FILMDRAFT_SCRIPT");

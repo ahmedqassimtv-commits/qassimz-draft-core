@@ -259,7 +259,13 @@ int adobeTest(const std::string& folder, const std::string& outDir) {
         return ok;
     };
     if (!renderWith("", outDir + "/_input.png")) ++failures;
-    if (!check(qd_adobe_effects_scan(folder.c_str()), "scan")) return 1;
+    // "installed": every plug-ins folder on this machine (qd_plugin_folders_json), as the program does at start-up.
+    if (folder == "installed") {
+        std::printf("plug-in folders: %s\n", qd_plugin_folders_json());
+        if (!check(qd_adobe_effects_scan_installed(), "scan")) return 1;
+    } else if (!check(qd_adobe_effects_scan(folder.c_str()), "scan")) {
+        return 1;
+    }
     const std::string status = qd_adobe_effects_status_json();
     std::printf("%s\n", status.c_str());
     for (const std::string& type : jsonStrings(status, "nodeType")) {
@@ -285,7 +291,7 @@ void usage() {
         "  convert <in.xml|.fcpxml|.edl|.otio|.prproj> <out.xml|.fcpxml|.edl|.otio>\n"
         "  still   <project.qdmovie> <seconds> <out.png|jpg|tif|webp|exr|psd>\n"
         "  play    <project.qdmovie> [quality 1|0.5|0.25] [seconds] [cpu|gpu]   real-time playback benchmark\n"
-        "  adobe   <plugin folder> <outdir>   scan After Effects effects (.aex) and render each on a test picture\n"
+        "  adobe   <plugin folder|installed> <outdir>   scan After Effects effects (.aex) and render each on a test picture\n"
         "  nodes | gpu | fonts | licence\n"
         "  bridge '<json>' [project] [permissions]\n"
         "  backend <cpu|gpu> <project> <seconds>\n"

@@ -23,6 +23,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <shlobj.h>
 #endif
 
 namespace qd::plugins {
@@ -448,6 +449,48 @@ Result<void> scanAdobe(const std::string& directory, const std::string& hostExe)
     }
     return {};
 #endif
+}
+
+#ifdef _WIN32
+namespace {
+std::string narrowW(const std::wstring& w) {
+    const auto u = std::filesystem::path(w).u8string();
+    return std::string(u.begin(), u.end());
+}
+std::filesystem::path knownFolder(REFKNOWNFOLDERID id) {
+    PWSTR p = nullptr;
+    std::filesystem::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p)) && p) out = p;
+    CoTaskMemFree(p);
+    return out;
+}
+} // namespace
+#endif
+
+std::vector<std::string> installedPluginFolders() {
+    std::vector<std::string> out;
+#ifdef _WIN32
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    auto add = [&](const fs::path& p) {
+        if (!p.empty() && fs::is_directory(p, ec)) out.push_back(narrowW(p.wstring()));
+    };
+    // Draft Core's own: Common\Plug-ins beside the program folders of the installed layout.
+    wchar_t buf[MAX_PATH * 2];
+    const DWORD n = GetModuleFileNameW(nullptr, buf, DWORD(std::size(buf)));
+    add(fs::path(std::wstring(buf, n)).parent_path().parent_path() / L"Common" / L"Plug-ins");
+    // Adobe's shared folder, where plugin makers install (every version: 7.0\MediaCore and older).
+    add(knownFolder(FOLDERID_ProgramFilesCommon) / L"Adobe" / L"Common" / L"Plug-ins");
+#endif
+    return out;
+}
+
+Result<void> scanInstalledAdobe(const std::string& hostExe) {
+    std::string problems;
+    for (const std::string& folder : installedPluginFolders())
+        if (auto r = scanAdobe(folder, hostExe); !r) problems += (problems.empty() ? "" : "; ") + r.error().message;
+    if (!problems.empty()) return makeError(problems);
+    return {};
 }
 
 std::vector<AdobeEffectInfo> adobeEffects() {
