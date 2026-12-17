@@ -115,6 +115,9 @@ AOTEST(audio_and_picture_stay_within_20_ms_on_this_device) {
     std::printf("  %s: latency reported %.1f ms, %d clicks, sound after picture by %.1f ms on average (worst %.1f ms), "
                 "device period %.1f ms\n", rep.device.c_str(), rep.reportedLatencyMs, rep.clicks, rep.meanErrorMs,
                 rep.maxAbsErrorMs, rep.periodMs);
+    std::printf("  stream: %d Hz mixed at %d Hz, buffer %.1f ms, stream latency %.1f ms, period %.1f ms, clock %llu/s\n",
+                rep.output.format.sampleRate, rep.output.mixRate, rep.output.bufferMs, rep.output.streamLatencyMs,
+                rep.output.devicePeriodMs, static_cast<unsigned long long>(rep.output.clockFrequency));
     AOCHECK(rep.clicks >= 3);
     AOCHECK(std::fabs(rep.meanErrorMs) < 20.0);
 #else

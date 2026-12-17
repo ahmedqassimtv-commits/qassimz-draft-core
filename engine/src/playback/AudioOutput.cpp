@@ -222,6 +222,18 @@ private:
         Com<IAudioClock> clock;
         UINT64 clockFreq = 0;
         if (SUCCEEDED(client->GetService(__uuidof(IAudioClock), clock.putVoid()))) clock->GetFrequency(&clockFreq);
+        {
+            WAVEFORMATEX* mix = nullptr;
+            std::lock_guard lock(m_mutex);
+            if (SUCCEEDED(client->GetMixFormat(&mix)) && mix) {
+                m_stats.mixRate = int(mix->nSamplesPerSec);
+                CoTaskMemFree(mix);
+            }
+            m_stats.bufferMs = 1000.0 * bufferFrames / m_format.sampleRate;
+            m_stats.streamLatencyMs = double(streamHns) / 1e4;
+            m_stats.devicePeriodMs = double(periodHns) / 1e4;
+            m_stats.clockFrequency = clockFreq;
+        }
         uint64_t written = 0;  // frames handed to this stream since it started
         double reported = latency;
         auto measureLatency = [&] {
@@ -519,6 +531,7 @@ Result<OutputSyncReport> measureOutputSync(double seconds) {
     if (st.nullDevice) return makeError("the output did not open: " + st.lastError);
 
     OutputSyncReport rep;
+    rep.output = st;
     rep.device = st.device;
     rep.reportedLatencyMs = latency.load() * 1000;
     std::vector<Pulled> p;

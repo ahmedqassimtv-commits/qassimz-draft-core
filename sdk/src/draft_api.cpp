@@ -670,6 +670,10 @@ const char* qd_audio_sync_measure_json(double seconds) {
     j["mean_error_ms"] = rep.meanErrorMs;
     j["max_abs_error_ms"] = rep.maxAbsErrorMs;
     j["period_ms"] = rep.periodMs;
+    j["mix_rate"] = rep.output.mixRate;
+    j["buffer_ms"] = rep.output.bufferMs;
+    j["stream_latency_ms"] = rep.output.streamLatencyMs;
+    j["device_period_ms"] = rep.output.devicePeriodMs;
     out = j.dump(0);
     return out.c_str();
 }

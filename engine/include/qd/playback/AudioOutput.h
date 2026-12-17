@@ -37,6 +37,12 @@ struct AudioOutputStats {
     uint64_t framesWritten = 0; // sample frames handed to the device
     uint64_t reopenings = 0;    // times the stream was opened again (device lost or default changed)
     std::string lastError;      // the last device error, if any
+    // What the device stream is made of (diagnostics for the sync measurement).
+    int mixRate = 0;              // the rate Windows mixes this device at
+    double bufferMs = 0;          // our stream's buffer
+    double streamLatencyMs = 0;   // IAudioClient::GetStreamLatency
+    double devicePeriodMs = 0;    // the default device period
+    uint64_t clockFrequency = 0;  // IAudioClock units per second
 };
 
 class AudioOutput {
@@ -73,6 +79,7 @@ struct OutputSyncReport {
     double meanErrorMs = 0;         // heard - predicted, averaged
     double maxAbsErrorMs = 0;
     double periodMs = 0;            // device period: the clock moves in these steps
+    AudioOutputStats output;        // the stream as it was at the end
 };
 Result<OutputSyncReport> measureOutputSync(double seconds = 3.0);
 
