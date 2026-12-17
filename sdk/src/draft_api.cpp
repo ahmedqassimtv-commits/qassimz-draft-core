@@ -331,6 +331,19 @@ int qd_adobe_effects_scan(const char* directory) {
     return r ? 1 : fail(r.error().message);
 }
 
+int qd_adobe_effects_scan_installed(void) {
+    auto r = qd::plugins::scanInstalledAdobe();
+    return r ? 1 : fail(r.error().message);
+}
+
+const char* qd_plugin_folders_json(void) {
+    static thread_local std::string out;
+    qd::Json arr = qd::Json::array();
+    for (const std::string& f : qd::plugins::installedPluginFolders()) arr.push(qd::Json(f));
+    out = arr.dump(0);
+    return out.c_str();
+}
+
 const char* qd_adobe_effects_status_json(void) {
     static thread_local std::string out;
     out = qd::plugins::adobeStatusJson();
