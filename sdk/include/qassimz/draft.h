@@ -186,6 +186,11 @@ QD_API void qd_playback_set_range(qd_playback* pb, double in, double out); /* ne
 QD_API void qd_playback_set_loop(qd_playback* pb, int loop);
 QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* 1, 0.5, 0.25 */
 QD_API void qd_playback_set_latency(qd_playback* pb, double seconds);
+/* The user's audio latency setting in ms (like Premiere's Audio Hardware > Latency), added to the device's own:
+   positive when the sound is heard later than the device says, so the picture waits for it. Playback only, never
+   exported; -1000..1000, 0 by default. */
+QD_API void qd_playback_set_audio_offset_ms(qd_playback* pb, double ms);
+QD_API double qd_playback_audio_offset_ms(qd_playback* pb);
 QD_API int qd_playback_is_playing(qd_playback* pb);
 QD_API double qd_playback_position(qd_playback* pb);
 /* Current frame as RGBA8 (never blocks). rgba may be NULL to query the size. Returns the frame index or -1. */

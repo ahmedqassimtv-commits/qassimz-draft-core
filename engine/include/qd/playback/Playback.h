@@ -80,6 +80,11 @@ public:
     void setLoop(bool loop);
     void setQuality(float quality); // drops buffered frames
     void setOutputLatency(double seconds);  // audio device latency (keeps picture in sync with what is heard)
+    // The user's own audio latency setting (Premiere: Preferences > Audio Hardware > Latency), added to what the
+    // device reports: positive when the sound is heard later than the device says, so the picture waits for it.
+    // Playback only; never part of an export. 0 by default.
+    void setUserAudioOffset(double seconds);
+    double userAudioOffset() const;
 
     PlayState state() const;
     double rate() const;
@@ -129,6 +134,7 @@ private:
     uint64_t m_samplesSinceAnchor = 0;                   // pulled by the device since the anchor
     bool m_audioDriven = false;
     double m_latency = 0;
+    double m_userOffset = 0;
     std::optional<double> m_in, m_out;
     std::optional<int64_t> m_seekRequest;
 
