@@ -258,12 +258,16 @@ private:
             if (clock2 && deviceRate > 0 && SUCCEEDED(clock2->GetDevicePosition(&dpos, &dposQpc))) {
                 const double hwQueued =
                     writtenSec - (double(dpos) / deviceRate + std::max(0.0, nowHns - double(dposQpc)) / 1e7);
+                const bool meaningful = hwQueued > 0 && hwQueued < 1.0;
                 {
                     std::lock_guard lock(m_mutex);
                     m_stats.streamQueuedMs = streamQueued * 1000;
-                    m_stats.hardwareQueuedMs = hwQueued * 1000;
+                    m_stats.hardwareQueuedMs = meaningful ? std::optional(hwQueued * 1000) : std::nullopt;
                 }
-                if (hwQueued > 0 && hwQueued < 1.0) queued = hwQueued;
+                if (meaningful) queued = hwQueued;
+            } else {
+                std::lock_guard lock(m_mutex);
+                m_stats.streamQueuedMs = streamQueued * 1000;
             }
             if (queued <= 0 || queued > 1.0) return;  // not started yet, or a position from before a reset
             if (std::fabs(queued - reported) < 0.001) return;  // within a millisecond: the clock keeps its value

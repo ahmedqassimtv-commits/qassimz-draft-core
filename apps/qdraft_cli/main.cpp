@@ -288,7 +288,7 @@ void usage() {
         "  timeline <project.qdmovie> <playhead> <out.ppm>\n"
         "  psd    <file.psd> <out.ppm>\n"
         "  import  <file.xml|.fcpxml|.edl|.otio|.prproj> [out.qdmovie]\n"
-        "  convert <in.xml|.fcpxml|.edl|.otio|.prproj> <out.xml|.fcpxml|.edl|.otio>\n"
+        "  convert <in.xml|.fcpxml|.edl|.otio|.prproj> <out.xml|.fcpxml|.edl|.otio|.prproj>\n"
         "  still   <project.qdmovie> <seconds> <out.png|jpg|tif|webp|exr|psd>\n"
         "  play    <project.qdmovie> [quality 1|0.5|0.25] [seconds] [cpu|gpu]   real-time playback benchmark\n"
         "  adobe   <plugin folder|installed> <outdir>   scan After Effects effects (.aex) and render each on a test picture\n"

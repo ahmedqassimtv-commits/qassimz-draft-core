@@ -119,8 +119,12 @@ AOTEST(audio_and_picture_stay_in_sync_on_this_device) {
     std::printf("  stream: %d Hz mixed at %d Hz, buffer %.1f ms, stream latency %.1f ms, period %.1f ms, clock %llu/s\n",
                 rep.output.format.sampleRate, rep.output.mixRate, rep.output.bufferMs, rep.output.streamLatencyMs,
                 rep.output.devicePeriodMs, static_cast<unsigned long long>(rep.output.clockFrequency));
-    std::printf("  queued after hand-over: %.1f ms by the stream position, %.1f ms by the hardware position\n",
-                rep.output.streamQueuedMs, rep.output.hardwareQueuedMs);
+    if (rep.output.hardwareQueuedMs)
+        std::printf("  queued after hand-over: %.1f ms by the stream position, %.1f ms by the hardware position\n",
+                    rep.output.streamQueuedMs, *rep.output.hardwareQueuedMs);
+    else
+        std::printf("  queued after hand-over: %.1f ms by the stream position (hardware position not meaningful)\n",
+                    rep.output.streamQueuedMs);
     AOCHECK(rep.clicks >= 3);
     // The loopback is a copy inside Windows, before the hardware: its time is not the speaker's, so it proves the
     // clock is steady (every click lands at the same offset), not the offset itself. The offset at the speaker is
