@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <optional>
@@ -523,7 +524,7 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
     // A microphone hears the room too: the threshold is set from the noise in the first 300 ms (before any click).
     double noiseSum = 0;
     int64_t noiseN = 0, seen = 0;
-    float rise = 0.1f, fall = 0.01f;
+    float rise = 0.1f, fall = 0.01f, peak = 0.0f;
     client->Start();
     const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
     while (std::chrono::steady_clock::now() < until) {
@@ -548,6 +549,7 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
                     }
                     continue;
                 }
+                peak = std::max(peak, v);
                 if (!inClick && v > rise && quiet > capRate / 10) {  // a rise after at least 100 ms of quiet
                     onsets.push_back(qpc + uint64_t(double(i) * 1e7 / capRate));
                     inClick = true;
@@ -599,7 +601,12 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
         sum += best;
         rep.maxAbsErrorMs = std::max(rep.maxAbsErrorMs, std::fabs(best));
     }
-    if (rep.clicks == 0) return makeError("no click was heard in the recording of the output");
+    if (rep.clicks == 0) {
+        char why[256];
+        std::snprintf(why, sizeof why, "no click was heard by %s (loudest %.4f, needed %.4f, %zu rises)",
+                      listener.c_str(), double(peak), double(rise), onsets.size());
+        return makeError(why);
+    }
     rep.meanErrorMs = sum / rep.clicks;
     return rep;
 #else
