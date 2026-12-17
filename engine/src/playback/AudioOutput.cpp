@@ -215,7 +215,36 @@ private:
             m_stats.framesWritten += frames;
             return r;
         };
+        // Where the device really is: the latency reported to the clock is how long the last sample handed over
+        // waits before it is played (everything queued: our buffer, Windows' conversion and mixing), measured
+        // from the device position on every period rather than estimated once. Measured on a USB device, the
+        // estimate alone (stream latency + one period) was 66 ms short (tests: audio_and_picture_stay_within_20_ms).
+        Com<IAudioClock> clock;
+        UINT64 clockFreq = 0;
+        if (SUCCEEDED(client->GetService(__uuidof(IAudioClock), clock.putVoid()))) clock->GetFrequency(&clockFreq);
+        uint64_t written = 0;  // frames handed to this stream since it started
+        double reported = latency;
+        auto measureLatency = [&] {
+            if (!clock || clockFreq == 0) return;
+            UINT64 pos = 0, posQpc = 0;
+            if (FAILED(clock->GetPosition(&pos, &posQpc))) return;
+            LARGE_INTEGER c, f;
+            QueryPerformanceCounter(&c);
+            QueryPerformanceFrequency(&f);
+            const double nowHns = double(c.QuadPart) * 1e7 / double(f.QuadPart);
+            const double played = double(pos) / double(clockFreq) + std::max(0.0, nowHns - double(posQpc)) / 1e7;
+            const double queued = double(written) / m_format.sampleRate - played;
+            if (queued <= 0 || queued > 1.0) return;  // not started yet, or a position from before a reset
+            if (std::fabs(queued - reported) < 0.001) return;  // within a millisecond: the clock keeps its value
+            reported = reported + (queued - reported) * 0.25;  // follows the device without jumping on one period
+            {
+                std::lock_guard lock(m_mutex);
+                m_stats.latencySec = reported;
+            }
+            if (m_latency) m_latency(reported);
+        };
         if (FAILED(h = fill(bufferFrames))) { note(hr("first buffer", h)); return false; }
+        written += bufferFrames;
         if (FAILED(h = client->Start())) { note(hr("IAudioClient::Start", h)); return false; }
 
         auto lastDefaultCheck = std::chrono::steady_clock::now();
@@ -230,6 +259,8 @@ private:
                     note(hr("device stream", h));  // AUDCLNT_E_DEVICE_INVALIDATED: unplugged, disabled...
                     return true;                     // reopen
                 }
+                written += bufferFrames - padding;
+                measureLatency();
             }
             // Following the default device: a new default (headphones plugged in) gets the stream.
             if (m_deviceId.empty() && std::chrono::steady_clock::now() - lastDefaultCheck > std::chrono::seconds(1)) {

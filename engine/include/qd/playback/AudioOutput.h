@@ -32,7 +32,7 @@ struct AudioOutputStats {
     bool nullDevice = true;     // no device stream: the clock is the wall clock
     std::string device;         // name of the device being played to
     AudioFormat format;         // the stream's format (the source's)
-    double latencySec = 0;      // stream latency plus one device period, as reported to the source
+    double latencySec = 0;      // how long a sample handed over now waits before it is played (from the device position)
     uint64_t callbacks = 0;     // device periods served
     uint64_t framesWritten = 0; // sample frames handed to the device
     uint64_t reopenings = 0;    // times the stream was opened again (device lost or default changed)
