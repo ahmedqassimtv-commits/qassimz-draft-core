@@ -521,10 +521,15 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
     std::vector<uint64_t> onsets;  // time each click was heard
     bool inClick = false;
     int64_t quiet = 0;
-    // A microphone hears the room too: the threshold is set from the noise in the first 300 ms (before any click).
+    // A microphone hears the room too, so levels are judged on a 1 ms envelope (the RMS of the last 1 ms), never on
+    // single samples, and the thresholds are set from the room's noise in the first 300 ms (before any click).
     double noiseSum = 0;
     int64_t noiseN = 0, seen = 0;
     float rise = 0.1f, fall = 0.01f, peak = 0.0f;
+    const int envLen = std::max(1, capRate / 1000);
+    std::vector<float> envRing(size_t(envLen), 0.0f);
+    double envSum = 0;
+    size_t envPos = 0;
     client->Start();
     const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
     while (std::chrono::steady_clock::now() < until) {
@@ -538,13 +543,17 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
             if (FAILED(capture->GetBuffer(&data, &frames, &flags, nullptr, &qpc))) break;
             const auto* f = reinterpret_cast<const float*>(data);
             for (UINT32 i = 0; i < frames; ++i) {
-                const float v = (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? 0.0f : std::fabs(f[size_t(i) * capCh]);
+                const float x = (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? 0.0f : f[size_t(i) * capCh];
+                envSum += double(x) * x - double(envRing[envPos]) * envRing[envPos];
+                envRing[envPos] = x;
+                envPos = (envPos + 1) % envRing.size();
+                const float v = float(std::sqrt(std::max(0.0, envSum) / envLen));
                 if (seen++ < capRate * 3 / 10) {
                     noiseSum += double(v) * v;
                     ++noiseN;
                     if (seen == capRate * 3 / 10 && mic) {
                         const float rms = float(std::sqrt(noiseSum / std::max<int64_t>(1, noiseN)));
-                        rise = std::max(0.02f, rms * 8);
+                        rise = std::max(0.02f, rms * 6);
                         fall = std::max(0.004f, rms * 2);
                     }
                     continue;
