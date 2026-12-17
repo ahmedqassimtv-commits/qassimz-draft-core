@@ -13,12 +13,14 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 #include "qd/audio/AudioEffects.h"
 #include "qd/core/Log.h"
 #include "qd/graph/Node.h"
 #include "qd/graph/NodeGraph.h"
 #include "qd/interop/Xml.h"
+#include "qd/media/Media.h"
 #include "qcore/interchange/formats.hpp"
 
 namespace qd::interchange {
@@ -219,6 +221,32 @@ const std::string* adobeNameOf(const std::string& type) {
     return nullptr;
 }
 
+// What a media file holds, read once per export. A file that is not on this machine reports `known = false`.
+struct Streams {
+    bool known = false;
+    bool video = false, audio = false;
+    int channels = 0, sampleRate = 0, width = 0, height = 0;
+    Rational fps;
+    Time duration;
+};
+class StreamCache {
+public:
+    const Streams& of(const std::string& path) {
+        auto [it, added] = m_cache.try_emplace(path);
+        if (!added) return it->second;
+        std::error_code ec;
+        if (!fs::exists(utf8Path(path), ec)) return it->second;
+        auto reader = openMediaReader(path);
+        if (!reader) return it->second;
+        const MediaInfo& info = reader.value()->info();
+        it->second = Streams{true, info.hasVideo, info.hasAudio, info.channels, info.sampleRate, info.width,
+                             info.height, info.frameRate.fps, info.duration};
+        return it->second;
+    }
+private:
+    std::map<std::string, Streams> m_cache;
+};
+
 std::vector<const Clip*> sortedClips(const Track& t) {
     std::vector<const Clip*> v;
     for (const auto& c : t.clips) v.push_back(c.get());
@@ -387,8 +415,25 @@ void applyXmemlFilters(const Element* item, Clip& clip, bool video, const Sequen
     }
 }
 
+// Links between clipitems (<link><linkclipref>): clips that list the same set of linked items become one link group.
+struct XmemlLinks {
+    std::map<std::string, ClipPtr> byId;          // clipitem id -> the clip made from it
+    std::map<std::string, std::string> keyOf;     // clipitem id -> its group key (the smallest id it links to)
+    void apply() {
+        std::map<std::string, ObjectId> groups;
+        for (const auto& [id, key] : keyOf) {
+            auto clip = byId.find(id);
+            if (clip == byId.end()) continue;
+            auto [g, added] = groups.try_emplace(key, 0);
+            if (added) g->second = generateId();
+            clip->second->linkGroup = g->second;
+        }
+    }
+};
+
 void importXmemlTrack(const Element* track, Sequence& seq, TrackType type, size_t index, Rational fps,
-                      const std::map<std::string, const Element*>& files, const std::string& baseDir, ImportReport& rep) {
+                      const std::map<std::string, const Element*>& files, const std::string& baseDir, ImportReport& rep,
+                      XmemlLinks& links) {
     const Rational fd = fps.inverse();
     TrackPtr tr = trackAt(seq, type, index);
     tr->muted = lower(track->childText("enabled", "TRUE")) == "false";
@@ -481,6 +526,20 @@ void importXmemlTrack(const Element* track, Sequence& seq, TrackType type, size_
         }
         pending.reset();
         applyXmemlFilters(item.get(), *clip, type == TrackType::Video, seq, fd, rep);
+        if (type == TrackType::Audio)
+            if (const Element* st = item->child("sourcetrack");
+                st && inum(st->childText("trackindex"), 1) > 1 && !track->attr("totalExplodedTrackCount"))
+                rep.warnings.push_back("audio channel " + st->childText("trackindex") + " of '" + name +
+                                       "' plays all the file's channels (choosing a source channel is not supported yet)");
+        if (const std::string id = item->attrOr("id"); !id.empty()) {
+            std::string key;
+            for (const Element* l : item->childrenNamed("link"))
+                if (const std::string ref = l->childText("linkclipref"); !ref.empty() && (key.empty() || ref < key)) key = ref;
+            if (!key.empty()) {
+                links.byId[id] = clip;
+                links.keyOf[id] = key;
+            }
+        }
         place(seq, type, index, clip);
         ++rep.clips;
         prevEnd = e;
@@ -508,14 +567,23 @@ Result<ProjectPtr> importFcp7Xml(const std::string& text, const std::string& bas
             h = int(inum(sc->childText("height"), 1080));
         }
         auto seq = project->addSequence(se->childText("name", "Sequence"), w, h, FrameRate{fps});
+        XmemlLinks links;
         if (const Element* v = se->path("media/video")) {
             size_t i = 0;
-            for (const Element* t : v->childrenNamed("track")) importXmemlTrack(t, *seq, TrackType::Video, i++, fps, files, baseDir, rep);
+            for (const Element* t : v->childrenNamed("track"))
+                importXmemlTrack(t, *seq, TrackType::Video, i++, fps, files, baseDir, rep, links);
         }
         if (const Element* a = se->path("media/audio")) {
             size_t i = 0;
-            for (const Element* t : a->childrenNamed("track")) importXmemlTrack(t, *seq, TrackType::Audio, i++, fps, files, baseDir, rep);
+            for (const Element* t : a->childrenNamed("track")) {
+                // Premiere writes one stereo (or 5.1...) track as several xmeml tracks holding the same clips, one
+                // per channel: the first carries the track, the others are the same clips again and are skipped.
+                if (inum(t->attrOr("totalExplodedTrackCount"), 1) > 1 && inum(t->attrOr("currentExplodedTrackIndex"), 0) > 0)
+                    continue;
+                importXmemlTrack(t, *seq, TrackType::Audio, i++, fps, files, baseDir, rep, links);
+            }
         }
+        links.apply();
         ++rep.sequences;
     }
     if (project->name == "Untitled" && !project->sequences.empty()) project->name = project->sequences.front()->name;
@@ -634,6 +702,7 @@ void xmemlFilters(Element& item, const Clip& c, const Sequence& seq, Rational fp
 
 std::string exportFcp7Xml(const Sequence& seq) {
     const Rational fps = seq.frameRate.fps;
+    StreamCache streams;
     Element root;
     root.name = "xmeml";
     root.set("version", "4");
@@ -651,11 +720,67 @@ std::string exportFcp7Xml(const Sequence& seq) {
     sc.addText("anamorphic", "FALSE");
     sc.addText("pixelaspectratio", "square");
     sc.addText("fielddominance", "none");
-    std::map<std::string, std::string> fileIds;
+
+    // ---- plan: the xmeml tracks, in order. Audio of A/V clips on video tracks goes to audio tracks (that's how
+    // xmeml models it). A stereo audio track is written the way Premiere writes it: two xmeml tracks marked
+    // premiereTrackType="Stereo", each holding the same clips with sourcetrack 1 and 2. A track whose clips are all
+    // known to be mono is one plain track.
+    struct XTrack { const Track* track; bool video; int exploded; int explodedCount; };
+    std::vector<XTrack> vplan, aplan;
+    for (const auto& t : seq.videoTracks) vplan.push_back({t.get(), true, 0, 1});
+    std::vector<TrackPtr> atracks = seq.audioTracks;
+    for (const auto& vt : seq.videoTracks) {
+        auto t = std::make_shared<Track>();
+        t->type = TrackType::Audio;
+        for (const auto& c : vt->clips)
+            if (c->kind == Clip::Kind::Media && c->useAudio) t->clips.push_back(c);
+        if (!t->clips.empty()) atracks.push_back(t);
+    }
+    for (const auto& t : atracks) {
+        bool allMono = true, anyMedia = false;
+        for (const auto& c : t->clips) {
+            if (c->kind != Clip::Kind::Media) continue;
+            anyMedia = true;
+            const Streams& st = streams.of(c->mediaPath);
+            if (!(st.known && st.channels == 1)) allMono = false;
+        }
+        const int count = (anyMedia && !allMono) ? 2 : 1;
+        for (int e = 0; e < count; ++e) aplan.push_back({t.get(), false, e, count});
+    }
+
+    // ---- ids and positions of every clipitem, so links can name them
+    struct XItem { std::string id; bool video; int track; int index; int group; };
+    std::map<std::tuple<const Clip*, bool, int>, XItem> items;
+    std::map<ObjectId, std::vector<XItem>> linked;
     int clipNo = 0;
-    auto writeTrack = [&](Element& parent, const Track& t, bool vid) {
+    auto assign = [&](const std::vector<XTrack>& plan) {
+        for (size_t ti = 0; ti < plan.size(); ++ti) {
+            int index = 0;
+            for (const Clip* c : sortedClips(*plan[ti].track)) {
+                if (c->kind != Clip::Kind::Media) continue;
+                XItem it{"clipitem-" + std::to_string(++clipNo), plan[ti].video, int(ti) + 1, ++index, 1};
+                items.emplace(std::tuple{c, plan[ti].video, plan[ti].exploded}, it);
+                if (c->linkGroup != 0) linked[c->linkGroup].push_back(it);
+            }
+        }
+    };
+    assign(vplan);
+    assign(aplan);
+
+    std::map<std::string, std::string> fileIds;
+    int generatorNo = 0;
+    auto writeTrack = [&](Element& parent, const XTrack& xt) {
+        const bool vid = xt.video;
+        const bool stereo = !vid && xt.explodedCount == 2;
         Element& te = parent.add("track");
-        for (const Clip* c : sortedClips(t)) {
+        if (!vid) {
+            te.set("premiereTrackType", stereo ? "Stereo" : "Mono");
+            if (stereo) {
+                te.set("currentExplodedTrackIndex", std::to_string(xt.exploded));
+                te.set("totalExplodedTrackCount", "2");
+            }
+        }
+        for (const Clip* c : sortedClips(*xt.track)) {
             if (c->transitionIn) {
                 Element& ti = te.add("transitionitem");
                 ti.addText("start", std::to_string(frames(c->start, fps)));
@@ -676,7 +801,7 @@ std::string exportFcp7Xml(const Sequence& seq) {
                         if (n->typeName() == "fx.generate.text") text = n;
                 if (!text || !vid) continue;
                 Element& gi = te.add("generatoritem");
-                gi.set("id", "generator-" + std::to_string(++clipNo));
+                gi.set("id", "generator-" + std::to_string(++generatorNo));
                 gi.addText("name", c->name.empty() ? "Text" : c->name);
                 gi.addText("enabled", c->enabled ? "TRUE" : "FALSE");
                 gi.addText("duration", std::to_string(frames(c->duration, fps)));
@@ -698,8 +823,10 @@ std::string exportFcp7Xml(const Sequence& seq) {
                 continue;
             }
             if (c->kind != Clip::Kind::Media) continue;
+            const XItem& me = items.at(std::tuple{c, vid, xt.exploded});
             Element& ci = te.add("clipitem");
-            ci.set("id", "clipitem-" + std::to_string(++clipNo));
+            ci.set("id", me.id);
+            if (!vid) ci.set("premiereChannelType", stereo ? "stereo" : "mono");
             ci.addText("name", c->name);
             ci.addText("enabled", c->enabled ? "TRUE" : "FALSE");
             ci.addText("duration", std::to_string(frames(c->sourceIn + c->duration, fps)));
@@ -719,31 +846,51 @@ std::string exportFcp7Xml(const Sequence& seq) {
                 f.addText("name", fs::path(c->mediaPath).filename().string());
                 f.addText("pathurl", pathToFileUrl(fs::absolute(c->mediaPath).string(), true));
                 xmemlRateEl(f, fps);
+                const Streams& st = streams.of(c->mediaPath);
                 Element& m = f.add("media");
-                m.add("video");
-                m.add("audio").addText("channelcount", "2");
+                if (!st.known || st.video) {
+                    Element& vsc = m.add("video").add("samplecharacteristics");
+                    if (st.known && st.width > 0) {
+                        vsc.addText("width", std::to_string(st.width));
+                        vsc.addText("height", std::to_string(st.height));
+                    }
+                }
+                if (!st.known || st.audio) {
+                    Element& a = m.add("audio");
+                    Element& asc = a.add("samplecharacteristics");
+                    asc.addText("depth", "16");
+                    asc.addText("samplerate", std::to_string(st.known && st.sampleRate > 0 ? st.sampleRate : 48000));
+                    a.addText("channelcount", std::to_string(st.known && st.channels > 0 ? st.channels : 2));
+                }
+            }
+            if (!vid) {
+                Element& src = ci.add("sourcetrack");
+                src.addText("mediatype", "audio");
+                src.addText("trackindex", std::to_string(xt.exploded + 1));
+            }
+            if (c->linkGroup != 0) {
+                for (const XItem& other : linked[c->linkGroup]) {
+                    Element& l = ci.add("link");
+                    l.addText("linkclipref", other.id);
+                    l.addText("mediatype", other.video ? "video" : "audio");
+                    l.addText("trackindex", std::to_string(other.track));
+                    l.addText("clipindex", std::to_string(other.index));
+                    if (!other.video) l.addText("groupindex", std::to_string(other.group));
+                }
             }
             xmemlFilters(ci, *c, seq, fps, vid);
         }
-        te.addText("enabled", t.muted ? "FALSE" : "TRUE");
-        te.addText("locked", t.locked ? "TRUE" : "FALSE");
+        te.addText("enabled", xt.track->muted ? "FALSE" : "TRUE");
+        te.addText("locked", xt.track->locked ? "TRUE" : "FALSE");
+        if (stereo) te.addText("outputchannelindex", std::to_string(xt.exploded + 1));
     };
-    for (const auto& t : seq.videoTracks) writeTrack(video, *t, true);
+    for (const XTrack& xt : vplan) writeTrack(video, xt);
     Element& audio = media.add("audio");
     audio.addText("numOutputChannels", "2");
     Element& af = audio.add("format").add("samplecharacteristics");
     af.addText("depth", "16");
     af.addText("samplerate", std::to_string(seq.audioFormat.sampleRate > 0 ? seq.audioFormat.sampleRate : 48000));
-    // Audio of A/V clips on video tracks goes to audio tracks (that's how xmeml models it).
-    std::vector<TrackPtr> atracks = seq.audioTracks;
-    for (size_t i = 0; i < seq.videoTracks.size(); ++i) {
-        auto t = std::make_shared<Track>();
-        t->type = TrackType::Audio;
-        for (const auto& c : seq.videoTracks[i]->clips)
-            if (c->kind == Clip::Kind::Media && c->useAudio) t->clips.push_back(c);
-        if (!t->clips.empty()) atracks.push_back(t);
-    }
-    for (const auto& t : atracks) writeTrack(audio, *t, false);
+    for (const XTrack& xt : aplan) writeTrack(audio, xt);
     return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE xmeml>\n" + xml::write(root, false);
 }
 
@@ -1712,10 +1859,16 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
                     for (const Element* comp : ix.list(chain, "Component")) {
                         const Element* core = ix.step(comp, "Component");
                         const std::string match = comp->childText("MatchName", core ? core->childText("MatchName") : "");
-                        const std::string disp = comp->childText("DisplayName", core ? core->childText("DisplayName") : "");
-                        if (match == "AE.ADBE Motion" || match == "AE.ADBE Opacity" || disp == "Motion" || disp == "Opacity" ||
-                            disp == "Volume" || disp == "Channel Volume" || disp == "Panner")
+                        std::string disp = comp->childText("DisplayName", core ? core->childText("DisplayName") : "");
+                        // Premiere's own clip volume is an audio filter with no display name, marked Intrinsic and
+                        // named "Internal Volume Mono/Stereo/..." (FilterMatchName).
+                        const std::string filterMatch = comp->childText("FilterMatchName");
+                        const bool intrinsic = (core && lower(core->childText("Intrinsic")) == "true") ||
+                                               filterMatch.starts_with("Internal ");
+                        if (intrinsic || match == "AE.ADBE Motion" || match == "AE.ADBE Opacity" || disp == "Motion" ||
+                            disp == "Opacity" || disp == "Volume" || disp == "Channel Volume" || disp == "Panner")
                             continue;  // intrinsic effects (parameters read in a later version)
+                        if (disp.empty()) disp = filterMatch;
                         const std::string type = video ? videoEffectForAdobe(match.empty() ? disp : match) : audioEffectForAdobe(disp);
                         if (video) {
                             NodePtr n = type.empty() ? nullptr : NodeRegistry::instance().create(type);
@@ -1800,6 +1953,18 @@ Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
     out.name = seq.name;
     out.source_format = "prproj";
     std::map<std::string, std::string> mediaIds;  // path -> id
+    // What each file holds: Premiere builds a master clip per stream, so a file with no audio must not get one.
+    // Read from the file when it is on this machine; otherwise from how the timeline uses it (any video use =
+    // video, any audio use = audio), with the channel count left unknown (the writer then assumes stereo).
+    std::map<std::string, std::pair<bool, bool>> used;  // path -> {used as video, used as audio}
+    for (const auto* tracks : {&seq.videoTracks, &seq.audioTracks})
+        for (const TrackPtr& t : *tracks)
+            for (const ClipPtr& c : t->clips)
+                if (c->kind == Clip::Kind::Media && !c->mediaPath.empty()) {
+                    auto& u = used[c->mediaPath];
+                    u.first = u.first || (t->type == TrackType::Video && c->useVideo);
+                    u.second = u.second || (t->type == TrackType::Audio || c->useAudio);
+                }
     auto mediaFor = [&](const Clip& c) -> std::string {
         auto [it, added] = mediaIds.try_emplace(c.mediaPath, "media-" + std::to_string(mediaIds.size() + 1));
         if (added) {
@@ -1807,16 +1972,37 @@ Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
             mr.id = it->second;
             mr.name = utf8String(utf8Path(c.mediaPath).filename());
             mr.path = c.mediaPath;
+            std::error_code ec;
+            if (fs::exists(utf8Path(c.mediaPath), ec)) {
+                if (auto reader = openMediaReader(c.mediaPath)) {
+                    const MediaInfo& info = reader.value()->info();
+                    mr.has_video = info.hasVideo;
+                    mr.has_audio = info.hasAudio;
+                    mr.audio_channels = static_cast<std::uint32_t>(std::max(0, info.channels));
+                    mr.audio_sample_rate = static_cast<std::uint32_t>(std::max(0, info.sampleRate));
+                    mr.width = static_cast<std::uint32_t>(std::max(0, info.width));
+                    mr.height = static_cast<std::uint32_t>(std::max(0, info.height));
+                    if (info.frameRate.fps.num > 0 && info.frameRate.fps.den > 0)
+                        mr.video_frame_ticks = toPrTicks(info.frameRate.fps.inverse());
+                    mr.duration_ticks = toPrTicks(info.duration);
+                }
+            } else {
+                mr.has_video = used[c.mediaPath].first;
+                mr.has_audio = used[c.mediaPath].second;
+            }
             out.media.push_back(std::move(mr));
         }
         auto& mr = *std::ranges::find(out.media, it->second, &qi::media_ref::id);
         mr.duration_ticks = std::max(mr.duration_ticks, toPrTicks(c.sourceIn + c.duration * c.speed));
         return it->second;
     };
+    std::map<ObjectId, std::uint32_t> linkGroups;  // the engine's link groups, numbered 1, 2, ... for the file
     qi::sequence qs;
     qs.id = "sequence-1";
     qs.name = seq.name;
     qs.fps = {seq.frameRate.fps.num, seq.frameRate.fps.den};
+    qs.frame_width = static_cast<std::uint32_t>(std::max(1, seq.width));
+    qs.frame_height = static_cast<std::uint32_t>(std::max(1, seq.height));
     int skipped = 0, clipNo = 0;
     auto addTracks = [&](const std::vector<TrackPtr>& tracks, qi::track_kind kind) {
         for (size_t i = 0; i < tracks.size(); ++i) {
@@ -1835,6 +2021,8 @@ Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
                 ci.end_ticks = toPrTicks(c->end());
                 ci.in_ticks = toPrTicks(c->sourceIn);
                 ci.out_ticks = toPrTicks(c->sourceIn + c->duration * c->speed);
+                if (c->linkGroup != 0)
+                    ci.link_group = linkGroups.try_emplace(c->linkGroup, std::uint32_t(linkGroups.size() + 1)).first->second;
                 qt.clips.push_back(std::move(ci));
             }
             qs.tracks.push_back(std::move(qt));
@@ -1852,8 +2040,11 @@ Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
     for (const auto& mr : out.media) all.item_ids.push_back(mr.id);
     out.bins.push_back(std::move(all));
     if (skipped) QD_INFO("prproj export: {} generator/title/nested clips have no Premiere equivalent here and were left out", skipped);
-    auto bytes = qi::write_prproj(out);
+    qi::import_report written;
+    auto bytes = qi::write_prproj(out, written);
     if (!bytes.has_value()) return makeError("Premiere project export failed: " + bytes.error().message);
+    for (const auto& d : written.dropped)
+        QD_INFO("prproj export: not written: {} at {} ({})", d.kind, d.location, d.detail);
     return std::move(bytes).take_value();
 }
 

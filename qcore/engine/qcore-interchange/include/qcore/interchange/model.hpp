@@ -59,6 +59,17 @@ struct media_ref {
   bool offline_stated = false;
   bool proxy_stated = false;
   bool render_stated = false;
+  // What the file holds, when the caller knows it (a fresh .prproj needs it: Premiere builds a master clip per
+  // stream). audio_channels 0 = not known; the writer then assumes stereo, the common case.
+  bool has_video = true;
+  bool has_audio = true;
+  std::uint32_t audio_channels = 0;
+  // Stream details Premiere reads from the project instead of probing the file (without them it shows the clip at
+  // 0 fps and never loads it). 0 = not known; the writer then uses the first sequence's frame rate and size and 48 kHz.
+  std::int64_t video_frame_ticks = 0;  // Premiere ticks per frame
+  std::uint32_t width = 0;
+  std::uint32_t height = 0;
+  std::uint32_t audio_sample_rate = 0;
 
   bool operator==(const media_ref& other) const = default;
 };
@@ -146,6 +157,8 @@ struct clip_item {
   // Optional serialized qcore-color JSON preset attached to this clip (e.g.
   // mapped from Premiere Lumetri Color or authored natively in .qdproj).
   std::string color_preset_json;
+  // Clips with the same non-zero group are linked (the video and audio of one shot move together).
+  std::uint32_t link_group = 0;
 
   bool operator==(const clip_item& other) const = default;
 };
@@ -173,6 +186,9 @@ struct sequence {
   std::int64_t duration_ticks = 0;
   std::vector<track> tracks;
   std::vector<marker> markers;
+  // Frame size of the sequence (a fresh .prproj states it on the video track group).
+  std::uint32_t frame_width = 1920;
+  std::uint32_t frame_height = 1080;
 
   bool operator==(const sequence& other) const = default;
 };

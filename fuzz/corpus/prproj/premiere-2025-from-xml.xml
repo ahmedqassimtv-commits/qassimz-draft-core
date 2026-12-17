@@ -1,0 +1,2639 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<PremiereData Version="3">
+	<Project ObjectRef="1"/>
+	<Project ObjectID="1" ClassID="62ad66dd-0dcd-42da-a660-6d8fbde94876" Version="43">
+		<Node Version="1">
+			<Properties Version="1">
+				<ProjectViewState.List ObjectID="2" ClassID="aab0946f-7a21-4425-8908-fafa2119e30e" Version="3">
+					<ProjectViewStates Version="1">
+						<ProjectViewState Version="1" Index="0">
+							<First>0291b50a-bb93-41a9-9e22-89e7a7b8c42f</First>
+							<Second ObjectRef="1"/>
+						</ProjectViewState>
+						<ProjectViewState Version="1" Index="1">
+							<First>05afc3b8-789e-4f26-ae29-a903ec3d3e9d</First>
+							<Second ObjectRef="2"/>
+						</ProjectViewState>
+					</ProjectViewStates>
+					<ProjectViewState ObjectID="1" ClassID="18fb911d-4f21-4b7b-b196-b250dad79838" Version="3">
+						<ColumnListContents.Version>18</ColumnListContents.Version>
+						<ProjectViewState.ID>0291b50a-bb93-41a9-9e22-89e7a7b8c42f</ProjectViewState.ID>
+						<ProjectViewState.OriginalID>00000000-0000-0000-0000-000000000000</ProjectViewState.OriginalID>
+						<ProjectViewState.BinID>-1</ProjectViewState.BinID>
+						<ProjectViewState.ViewHidden>false</ProjectViewState.ViewHidden>
+						<PreviewView.Visible>false</PreviewView.Visible>
+						<ContentView.LastViewed>0</ContentView.LastViewed>
+						<IconView.Thumbnail.Size>1</IconView.Thumbnail.Size>
+						<FreeformView.Scale>1</FreeformView.Scale>
+						<ListView.Thumbnail.Size>0</ListView.Thumbnail.Size>
+						<IconView.Thumbnail.State>true</IconView.Thumbnail.State>
+						<ListView.Thumbnail.State>false</ListView.Thumbnail.State>
+						<Thumbnail.ShowsEffects.State>true</Thumbnail.ShowsEffects.State>
+						<Sort.Type>0</Sort.Type>
+						<Sort.Enabled>true</Sort.Enabled>
+						<Sort.ColumnIndex>2</Sort.ColumnIndex>
+						<Sort.Direction>0</Sort.Direction>
+						<ListView.NameColumnWidth>0</ListView.NameColumnWidth>
+						<IconSort.Type>0</IconSort.Type>
+						<IconSort.Direction>0</IconSort.Direction>
+						<IconSort.ColumnIndex>0</IconSort.ColumnIndex>
+						<Project.IsEAProject>false</Project.IsEAProject>
+						<Columns.List ObjectRef="3"/>
+					</ProjectViewState>
+					<ProjectViewState ObjectID="2" ClassID="18fb911d-4f21-4b7b-b196-b250dad79838" Version="3">
+						<ColumnListContents.Version>18</ColumnListContents.Version>
+						<ProjectViewState.ID>05afc3b8-789e-4f26-ae29-a903ec3d3e9d</ProjectViewState.ID>
+						<ProjectViewState.OriginalID>0291b50a-bb93-41a9-9e22-89e7a7b8c42f</ProjectViewState.OriginalID>
+						<ProjectViewState.BinID>-1</ProjectViewState.BinID>
+						<ProjectViewState.ViewHidden>false</ProjectViewState.ViewHidden>
+						<PreviewView.Visible>false</PreviewView.Visible>
+						<ContentView.LastViewed>0</ContentView.LastViewed>
+						<IconView.Thumbnail.Size>200</IconView.Thumbnail.Size>
+						<FreeformView.Scale>1</FreeformView.Scale>
+						<ListView.Thumbnail.Size>0</ListView.Thumbnail.Size>
+						<IconView.Thumbnail.State>true</IconView.Thumbnail.State>
+						<ListView.Thumbnail.State>false</ListView.Thumbnail.State>
+						<Thumbnail.ShowsEffects.State>true</Thumbnail.ShowsEffects.State>
+						<Sort.Type>0</Sort.Type>
+						<Sort.Enabled>true</Sort.Enabled>
+						<Sort.ColumnIndex>2</Sort.ColumnIndex>
+						<Sort.Direction>0</Sort.Direction>
+						<ListView.NameColumnWidth>0</ListView.NameColumnWidth>
+						<IconSort.Type>0</IconSort.Type>
+						<IconSort.Direction>0</IconSort.Direction>
+						<IconSort.ColumnIndex>0</IconSort.ColumnIndex>
+						<Project.IsEAProject>false</Project.IsEAProject>
+						<Columns.List ObjectRef="4"/>
+					</ProjectViewState>
+					<ColumnList ObjectID="3" ClassID="a1c709cd-35df-4821-8200-03565d374155" Version="1">
+						<Columns Version="1">
+							<Column Index="0" ObjectRef="5"/>
+							<Column Index="1" ObjectRef="6"/>
+							<Column Index="2" ObjectRef="7"/>
+							<Column Index="3" ObjectRef="8"/>
+							<Column Index="4" ObjectRef="9"/>
+							<Column Index="5" ObjectRef="10"/>
+							<Column Index="6" ObjectRef="11"/>
+							<Column Index="7" ObjectRef="12"/>
+							<Column Index="8" ObjectRef="13"/>
+							<Column Index="9" ObjectRef="14"/>
+							<Column Index="10" ObjectRef="15"/>
+							<Column Index="11" ObjectRef="16"/>
+							<Column Index="12" ObjectRef="17"/>
+							<Column Index="13" ObjectRef="18"/>
+							<Column Index="14" ObjectRef="19"/>
+							<Column Index="15" ObjectRef="20"/>
+							<Column Index="16" ObjectRef="21"/>
+							<Column Index="17" ObjectRef="22"/>
+							<Column Index="18" ObjectRef="23"/>
+							<Column Index="19" ObjectRef="24"/>
+							<Column Index="20" ObjectRef="25"/>
+							<Column Index="21" ObjectRef="26"/>
+							<Column Index="22" ObjectRef="27"/>
+							<Column Index="23" ObjectRef="28"/>
+							<Column Index="24" ObjectRef="29"/>
+							<Column Index="25" ObjectRef="30"/>
+							<Column Index="26" ObjectRef="31"/>
+							<Column Index="27" ObjectRef="32"/>
+							<Column Index="28" ObjectRef="33"/>
+							<Column Index="29" ObjectRef="34"/>
+							<Column Index="30" ObjectRef="35"/>
+							<Column Index="31" ObjectRef="36"/>
+							<Column Index="32" ObjectRef="37"/>
+							<Column Index="33" ObjectRef="38"/>
+							<Column Index="34" ObjectRef="39"/>
+							<Column Index="35" ObjectRef="40"/>
+							<Column Index="36" ObjectRef="41"/>
+							<Column Index="37" ObjectRef="42"/>
+							<Column Index="38" ObjectRef="43"/>
+							<Column Index="39" ObjectRef="44"/>
+							<Column Index="40" ObjectRef="45"/>
+							<Column Index="41" ObjectRef="46"/>
+							<Column Index="42" ObjectRef="47"/>
+							<Column Index="43" ObjectRef="48"/>
+							<Column Index="44" ObjectRef="49"/>
+							<Column Index="45" ObjectRef="50"/>
+							<Column Index="46" ObjectRef="51"/>
+							<Column Index="47" ObjectRef="52"/>
+							<Column Index="48" ObjectRef="53"/>
+							<Column Index="49" ObjectRef="54"/>
+							<Column Index="50" ObjectRef="55"/>
+							<Column Index="51" ObjectRef="56"/>
+							<Column Index="52" ObjectRef="57"/>
+							<Column Index="53" ObjectRef="58"/>
+							<Column Index="54" ObjectRef="59"/>
+							<Column Index="55" ObjectRef="60"/>
+							<Column Index="56" ObjectRef="61"/>
+						</Columns>
+					</ColumnList>
+					<ColumnList ObjectID="4" ClassID="a1c709cd-35df-4821-8200-03565d374155" Version="1">
+						<Columns Version="1">
+							<Column Index="0" ObjectRef="62"/>
+							<Column Index="1" ObjectRef="63"/>
+							<Column Index="2" ObjectRef="64"/>
+							<Column Index="3" ObjectRef="65"/>
+							<Column Index="4" ObjectRef="66"/>
+							<Column Index="5" ObjectRef="67"/>
+							<Column Index="6" ObjectRef="68"/>
+							<Column Index="7" ObjectRef="69"/>
+							<Column Index="8" ObjectRef="70"/>
+							<Column Index="9" ObjectRef="71"/>
+							<Column Index="10" ObjectRef="72"/>
+							<Column Index="11" ObjectRef="73"/>
+							<Column Index="12" ObjectRef="74"/>
+							<Column Index="13" ObjectRef="75"/>
+							<Column Index="14" ObjectRef="76"/>
+							<Column Index="15" ObjectRef="77"/>
+							<Column Index="16" ObjectRef="78"/>
+							<Column Index="17" ObjectRef="79"/>
+							<Column Index="18" ObjectRef="80"/>
+							<Column Index="19" ObjectRef="81"/>
+							<Column Index="20" ObjectRef="82"/>
+							<Column Index="21" ObjectRef="83"/>
+							<Column Index="22" ObjectRef="84"/>
+							<Column Index="23" ObjectRef="85"/>
+							<Column Index="24" ObjectRef="86"/>
+							<Column Index="25" ObjectRef="87"/>
+							<Column Index="26" ObjectRef="88"/>
+							<Column Index="27" ObjectRef="89"/>
+							<Column Index="28" ObjectRef="90"/>
+							<Column Index="29" ObjectRef="91"/>
+							<Column Index="30" ObjectRef="92"/>
+							<Column Index="31" ObjectRef="93"/>
+							<Column Index="32" ObjectRef="94"/>
+							<Column Index="33" ObjectRef="95"/>
+							<Column Index="34" ObjectRef="96"/>
+							<Column Index="35" ObjectRef="97"/>
+							<Column Index="36" ObjectRef="98"/>
+							<Column Index="37" ObjectRef="99"/>
+							<Column Index="38" ObjectRef="100"/>
+							<Column Index="39" ObjectRef="101"/>
+							<Column Index="40" ObjectRef="102"/>
+							<Column Index="41" ObjectRef="103"/>
+							<Column Index="42" ObjectRef="104"/>
+							<Column Index="43" ObjectRef="105"/>
+							<Column Index="44" ObjectRef="106"/>
+							<Column Index="45" ObjectRef="107"/>
+							<Column Index="46" ObjectRef="108"/>
+							<Column Index="47" ObjectRef="109"/>
+							<Column Index="48" ObjectRef="110"/>
+							<Column Index="49" ObjectRef="111"/>
+							<Column Index="50" ObjectRef="112"/>
+							<Column Index="51" ObjectRef="113"/>
+							<Column Index="52" ObjectRef="114"/>
+							<Column Index="53" ObjectRef="115"/>
+							<Column Index="54" ObjectRef="116"/>
+							<Column Index="55" ObjectRef="117"/>
+							<Column Index="56" ObjectRef="118"/>
+						</Columns>
+					</ColumnList>
+					<LabelColumn ObjectID="5" ClassID="0b8cc011-65dd-4b47-aad9-751ca2891f4a" Version="1">
+						<Column.Name>Label</Column.Name>
+						<Column.ID>Column.PropertyText.Label</Column.ID>
+						<Column.Type>17</Column.Type>
+						<Column.Class>1</Column.Class>
+						<Column.Width>26</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</LabelColumn>
+					<SelectedItemsColumn ObjectID="6" ClassID="88bcfb15-97a7-49ed-ac05-7d3ce637d2a0" Version="1">
+						<Column.Name>Selected</Column.Name>
+						<Column.ID>Column.PropertyText.SelectedItems</Column.ID>
+						<Column.Type>0</Column.Type>
+						<Column.Class>1</Column.Class>
+						<Column.Width>26</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</SelectedItemsColumn>
+					<NameColumn ObjectID="7" ClassID="0547b302-c849-46b3-ae2a-b245e9dd59eb" Version="1">
+						<Column.Name>Name</Column.Name>
+						<Column.ID>Column.Intrinsic.Name</Column.ID>
+						<Column.Type>0</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>200</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</NameColumn>
+					<StringColumn ObjectID="8" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Media Type</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaType</Column.ID>
+						<Column.Type>23</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="9" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Frame Rate</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaTimebase</Column.ID>
+						<Column.Type>22</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+					<TimecodeColumn ObjectID="10" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Media Start</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaStart</Column.ID>
+						<Column.Type>21</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="11" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Media End</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaEnd</Column.ID>
+						<Column.Type>20</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="12" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Media Duration</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaDuration</Column.ID>
+						<Column.Type>19</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="13" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Video In Point</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoInPoint</Column.ID>
+						<Column.Type>35</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="14" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Video Out Point</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoOutPoint</Column.ID>
+						<Column.Type>36</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="15" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Video Duration</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoDuration</Column.ID>
+						<Column.Type>33</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="16" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Audio In Point</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioInPoint</Column.ID>
+						<Column.Type>3</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="17" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Audio Out Point</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioOutPoint</Column.ID>
+						<Column.Type>4</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="18" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Audio Duration</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioDuration</Column.ID>
+						<Column.Type>1</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="19" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Subclip Start</Column.Name>
+						<Column.ID>Column.Intrinsic.SubclipStart</Column.ID>
+						<Column.Type>39</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="20" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Subclip End</Column.Name>
+						<Column.ID>Column.Intrinsic.SubclipEnd</Column.ID>
+						<Column.Type>40</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="21" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Subclip Duration</Column.Name>
+						<Column.ID>Column.Intrinsic.SubclipDuration</Column.ID>
+						<Column.Type>41</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<StringColumn ObjectID="22" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Video Info</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoInfo</Column.ID>
+						<Column.Type>34</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="23" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Audio Info</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioInfo</Column.ID>
+						<Column.Type>2</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>150</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="24" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Video Usage</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoUsage</Column.ID>
+						<Column.Type>38</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="25" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Audio Usage</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioUsage</Column.ID>
+						<Column.Type>6</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<EditTextColumn ObjectID="26" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Tape Name</Column.Name>
+						<Column.ID>Column.Intrinsic.TapeName</Column.ID>
+						<Column.Type>30</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="27" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Description</Column.Name>
+						<Column.ID>Column.PropertyText.Description</Column.ID>
+						<Column.Type>15</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="28" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Comment</Column.Name>
+						<Column.ID>Column.PropertyText.Comment</Column.ID>
+						<Column.Type>10</Column.Type>
+						<Column.Class>1</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="29" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Log Note</Column.Name>
+						<Column.ID>Column.Intrinsic.LogNote</Column.ID>
+						<Column.Type>18</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<StringColumn ObjectID="30" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Media File Path</Column.Name>
+						<Column.ID>Column.Intrinsic.FilePath</Column.ID>
+						<Column.Type>16</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="31" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Status</Column.Name>
+						<Column.ID>Column.PropertyText.Status</Column.ID>
+						<Column.Type>29</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="32" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Offline Properties</Column.Name>
+						<Column.ID>Column.PropertyText.OfflineProperties</Column.ID>
+						<Column.Type>25</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="33" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Media File Name</Column.Name>
+						<Column.ID>Column.Intrinsic.FileName</Column.ID>
+						<Column.Type>58</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<EditTextColumn ObjectID="34" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Scene</Column.Name>
+						<Column.ID>Column.PropertyText.Scene</Column.ID>
+						<Column.Type>27</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="35" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Shot</Column.Name>
+						<Column.ID>Column.PropertyText.Shot</Column.ID>
+						<Column.Type>28</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="36" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Client</Column.Name>
+						<Column.ID>Column.PropertyText.Client</Column.ID>
+						<Column.Type>9</Column.Type>
+						<Column.Class>1</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<BoolPropertyColumn ObjectID="37" ClassID="1d4dd772-4985-4f43-874a-84b2b566e724" Version="1">
+						<Column.Name>Good</Column.Name>
+						<Column.ID>Column.PropertyBool.Good</Column.ID>
+						<Column.Type>0</Column.Type>
+						<Column.Class>2</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+						<Column.Property.Key>Column.PropertyBool.Good</Column.Property.Key>
+						<Column.Editable.Key>true</Column.Editable.Key>
+					</BoolPropertyColumn>
+					<BoolPropertyColumn ObjectID="38" ClassID="1d4dd772-4985-4f43-874a-84b2b566e724" Version="1">
+						<Column.Name>Hide</Column.Name>
+						<Column.ID>Column.PropertyBool.Hide</Column.ID>
+						<Column.Type>0</Column.Type>
+						<Column.Class>2</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+						<Column.Property.Key>Column.PropertyBool.Hide</Column.Property.Key>
+						<Column.Editable.Key>true</Column.Editable.Key>
+					</BoolPropertyColumn>
+					<TimecodeColumn ObjectID="39" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Sound Timecode</Column.Name>
+						<Column.ID>Column.Intrinsic.SoundTimeCode</Column.ID>
+						<Column.Type>42</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="40" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Linear Timecode</Column.Name>
+						<Column.ID>Column.Intrinsic.LinearTimeCode</Column.ID>
+						<Column.Type>64</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="41" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Aux Timecode</Column.Name>
+						<Column.ID>Column.Intrinsic.AuxTimeCode</Column.ID>
+						<Column.Type>65</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<EditTextColumn ObjectID="42" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Sound Roll</Column.Name>
+						<Column.ID>Column.PropertyText.SoundRoll</Column.ID>
+						<Column.Type>43</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="43" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Camera Roll</Column.Name>
+						<Column.ID>Column.PropertyText.FilmCameraRoll</Column.ID>
+						<Column.Type>47</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="44" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Daily Roll</Column.Name>
+						<Column.ID>Column.PropertyText.FilmDailyRoll</Column.ID>
+						<Column.Type>48</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="45" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Lab Roll</Column.Name>
+						<Column.ID>Column.PropertyText.FilmLabRoll</Column.ID>
+						<Column.Type>49</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="46" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Keycode</Column.Name>
+						<Column.ID>Column.PropertyText.FilmKeycode</Column.ID>
+						<Column.Type>50</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<StringColumn ObjectID="47" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Sync Offset</Column.Name>
+						<Column.ID>Column.PropertyText.SyncOffset</Column.ID>
+						<Column.Type>44</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="48" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Video Codec</Column.Name>
+						<Column.ID>Column.PropertyText.Codec</Column.ID>
+						<Column.Type>45</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="49" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Field Order</Column.Name>
+						<Column.ID>Column.PropertyText.FieldOrder</Column.ID>
+						<Column.Type>46</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="50" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Proxy</Column.Name>
+						<Column.ID>Column.PropertyText.Proxy</Column.ID>
+						<Column.Type>51</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="51" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Project Locked</Column.Name>
+						<Column.ID>Column.PropertyText.BinLocked</Column.ID>
+						<Column.Type>52</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<EditTextColumn ObjectID="52" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>ASC_SOP</Column.Name>
+						<Column.ID>Column.PropertyText.ASCSOP</Column.ID>
+						<Column.Type>53</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="53" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>ASC_SAT</Column.Name>
+						<Column.ID>Column.PropertyText.ASCSAT</Column.ID>
+						<Column.Type>54</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="54" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Lut</Column.Name>
+						<Column.ID>Column.PropertyText.Lut</Column.ID>
+						<Column.Type>55</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="55" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Lut1</Column.Name>
+						<Column.ID>Column.PropertyText.Lut1</Column.ID>
+						<Column.Type>56</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="56" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Lut2</Column.Name>
+						<Column.ID>Column.PropertyText.Lut2</Column.ID>
+						<Column.Type>57</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="57" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Original Video File Name</Column.Name>
+						<Column.ID>Column.PropertyText.OriginalVideoFileName</Column.ID>
+						<Column.Type>59</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="58" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Original Audio File Name</Column.Name>
+						<Column.ID>Column.PropertyText.OriginalAudioFileName</Column.ID>
+						<Column.Type>60</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<StringColumn ObjectID="59" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Proxy Media File Path</Column.Name>
+						<Column.ID>Column.Intrinsic.ProxyFilePath</Column.ID>
+						<Column.Type>37</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="60" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Proxy Media File Name</Column.Name>
+						<Column.ID>Column.Intrinsic.ProxyFileName</Column.ID>
+						<Column.Type>61</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="61" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Transcription Status</Column.Name>
+						<Column.ID>Column.Intrinsic.TranscriptStatus</Column.ID>
+						<Column.Type>63</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+					<LabelColumn ObjectID="62" ClassID="0b8cc011-65dd-4b47-aad9-751ca2891f4a" Version="1">
+						<Column.Name>Label</Column.Name>
+						<Column.ID>Column.PropertyText.Label</Column.ID>
+						<Column.Type>17</Column.Type>
+						<Column.Class>1</Column.Class>
+						<Column.Width>26</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</LabelColumn>
+					<SelectedItemsColumn ObjectID="63" ClassID="88bcfb15-97a7-49ed-ac05-7d3ce637d2a0" Version="1">
+						<Column.Name>Selected</Column.Name>
+						<Column.ID>Column.PropertyText.SelectedItems</Column.ID>
+						<Column.Type>0</Column.Type>
+						<Column.Class>1</Column.Class>
+						<Column.Width>26</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</SelectedItemsColumn>
+					<NameColumn ObjectID="64" ClassID="0547b302-c849-46b3-ae2a-b245e9dd59eb" Version="1">
+						<Column.Name>Name</Column.Name>
+						<Column.ID>Column.Intrinsic.Name</Column.ID>
+						<Column.Type>0</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>200</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</NameColumn>
+					<StringColumn ObjectID="65" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Media Type</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaType</Column.ID>
+						<Column.Type>23</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="66" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Frame Rate</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaTimebase</Column.ID>
+						<Column.Type>22</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+					<TimecodeColumn ObjectID="67" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Media Start</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaStart</Column.ID>
+						<Column.Type>21</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="68" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Media End</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaEnd</Column.ID>
+						<Column.Type>20</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="69" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Media Duration</Column.Name>
+						<Column.ID>Column.Intrinsic.MediaDuration</Column.ID>
+						<Column.Type>19</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="70" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Video In Point</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoInPoint</Column.ID>
+						<Column.Type>35</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="71" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Video Out Point</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoOutPoint</Column.ID>
+						<Column.Type>36</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="72" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Video Duration</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoDuration</Column.ID>
+						<Column.Type>33</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="73" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Audio In Point</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioInPoint</Column.ID>
+						<Column.Type>3</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="74" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Audio Out Point</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioOutPoint</Column.ID>
+						<Column.Type>4</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="75" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Audio Duration</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioDuration</Column.ID>
+						<Column.Type>1</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="76" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Subclip Start</Column.Name>
+						<Column.ID>Column.Intrinsic.SubclipStart</Column.ID>
+						<Column.Type>39</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="77" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Subclip End</Column.Name>
+						<Column.ID>Column.Intrinsic.SubclipEnd</Column.ID>
+						<Column.Type>40</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="78" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Subclip Duration</Column.Name>
+						<Column.ID>Column.Intrinsic.SubclipDuration</Column.ID>
+						<Column.Type>41</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</TimecodeColumn>
+					<StringColumn ObjectID="79" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Video Info</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoInfo</Column.ID>
+						<Column.Type>34</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="80" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Audio Info</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioInfo</Column.ID>
+						<Column.Type>2</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>150</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="81" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Video Usage</Column.Name>
+						<Column.ID>Column.Intrinsic.VideoUsage</Column.ID>
+						<Column.Type>38</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="82" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Audio Usage</Column.Name>
+						<Column.ID>Column.Intrinsic.AudioUsage</Column.ID>
+						<Column.Type>6</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<EditTextColumn ObjectID="83" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Tape Name</Column.Name>
+						<Column.ID>Column.Intrinsic.TapeName</Column.ID>
+						<Column.Type>30</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="84" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Description</Column.Name>
+						<Column.ID>Column.PropertyText.Description</Column.ID>
+						<Column.Type>15</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="85" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Comment</Column.Name>
+						<Column.ID>Column.PropertyText.Comment</Column.ID>
+						<Column.Type>10</Column.Type>
+						<Column.Class>1</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="86" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Log Note</Column.Name>
+						<Column.ID>Column.Intrinsic.LogNote</Column.ID>
+						<Column.Type>18</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<StringColumn ObjectID="87" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Media File Path</Column.Name>
+						<Column.ID>Column.Intrinsic.FilePath</Column.ID>
+						<Column.Type>16</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="88" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Status</Column.Name>
+						<Column.ID>Column.PropertyText.Status</Column.ID>
+						<Column.Type>29</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="89" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Offline Properties</Column.Name>
+						<Column.ID>Column.PropertyText.OfflineProperties</Column.ID>
+						<Column.Type>25</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="90" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Media File Name</Column.Name>
+						<Column.ID>Column.Intrinsic.FileName</Column.ID>
+						<Column.Type>58</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<EditTextColumn ObjectID="91" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Scene</Column.Name>
+						<Column.ID>Column.PropertyText.Scene</Column.ID>
+						<Column.Type>27</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="92" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Shot</Column.Name>
+						<Column.ID>Column.PropertyText.Shot</Column.ID>
+						<Column.Type>28</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="93" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Client</Column.Name>
+						<Column.ID>Column.PropertyText.Client</Column.ID>
+						<Column.Type>9</Column.Type>
+						<Column.Class>1</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<BoolPropertyColumn ObjectID="94" ClassID="1d4dd772-4985-4f43-874a-84b2b566e724" Version="1">
+						<Column.Name>Good</Column.Name>
+						<Column.ID>Column.PropertyBool.Good</Column.ID>
+						<Column.Type>0</Column.Type>
+						<Column.Class>2</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+						<Column.Property.Key>Column.PropertyBool.Good</Column.Property.Key>
+						<Column.Editable.Key>true</Column.Editable.Key>
+					</BoolPropertyColumn>
+					<BoolPropertyColumn ObjectID="95" ClassID="1d4dd772-4985-4f43-874a-84b2b566e724" Version="1">
+						<Column.Name>Hide</Column.Name>
+						<Column.ID>Column.PropertyBool.Hide</Column.ID>
+						<Column.Type>0</Column.Type>
+						<Column.Class>2</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+						<Column.Property.Key>Column.PropertyBool.Hide</Column.Property.Key>
+						<Column.Editable.Key>true</Column.Editable.Key>
+					</BoolPropertyColumn>
+					<TimecodeColumn ObjectID="96" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Sound Timecode</Column.Name>
+						<Column.ID>Column.Intrinsic.SoundTimeCode</Column.ID>
+						<Column.Type>42</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="97" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Linear Timecode</Column.Name>
+						<Column.ID>Column.Intrinsic.LinearTimeCode</Column.ID>
+						<Column.Type>64</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<TimecodeColumn ObjectID="98" ClassID="9c9279d2-355c-487b-b644-0698b42e32f9" Version="1">
+						<Column.Name>Aux Timecode</Column.Name>
+						<Column.ID>Column.Intrinsic.AuxTimeCode</Column.ID>
+						<Column.Type>65</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</TimecodeColumn>
+					<EditTextColumn ObjectID="99" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Sound Roll</Column.Name>
+						<Column.ID>Column.PropertyText.SoundRoll</Column.ID>
+						<Column.Type>43</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="100" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Camera Roll</Column.Name>
+						<Column.ID>Column.PropertyText.FilmCameraRoll</Column.ID>
+						<Column.Type>47</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="101" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Daily Roll</Column.Name>
+						<Column.ID>Column.PropertyText.FilmDailyRoll</Column.ID>
+						<Column.Type>48</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="102" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Lab Roll</Column.Name>
+						<Column.ID>Column.PropertyText.FilmLabRoll</Column.ID>
+						<Column.Type>49</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="103" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Keycode</Column.Name>
+						<Column.ID>Column.PropertyText.FilmKeycode</Column.ID>
+						<Column.Type>50</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<StringColumn ObjectID="104" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Sync Offset</Column.Name>
+						<Column.ID>Column.PropertyText.SyncOffset</Column.ID>
+						<Column.Type>44</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="105" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Video Codec</Column.Name>
+						<Column.ID>Column.PropertyText.Codec</Column.ID>
+						<Column.Type>45</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="106" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Field Order</Column.Name>
+						<Column.ID>Column.PropertyText.FieldOrder</Column.ID>
+						<Column.Type>46</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="107" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Proxy</Column.Name>
+						<Column.ID>Column.PropertyText.Proxy</Column.ID>
+						<Column.Type>51</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="108" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Project Locked</Column.Name>
+						<Column.ID>Column.PropertyText.BinLocked</Column.ID>
+						<Column.Type>52</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<EditTextColumn ObjectID="109" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>ASC_SOP</Column.Name>
+						<Column.ID>Column.PropertyText.ASCSOP</Column.ID>
+						<Column.Type>53</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="110" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>ASC_SAT</Column.Name>
+						<Column.ID>Column.PropertyText.ASCSAT</Column.ID>
+						<Column.Type>54</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="111" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Lut</Column.Name>
+						<Column.ID>Column.PropertyText.Lut</Column.ID>
+						<Column.Type>55</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="112" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Lut1</Column.Name>
+						<Column.ID>Column.PropertyText.Lut1</Column.ID>
+						<Column.Type>56</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="113" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Lut2</Column.Name>
+						<Column.ID>Column.PropertyText.Lut2</Column.ID>
+						<Column.Type>57</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="114" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Original Video File Name</Column.Name>
+						<Column.ID>Column.PropertyText.OriginalVideoFileName</Column.ID>
+						<Column.Type>59</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<EditTextColumn ObjectID="115" ClassID="e9f21f9a-b686-440c-83f4-da1685c160ad" Version="1">
+						<Column.Name>Original Audio File Name</Column.Name>
+						<Column.ID>Column.PropertyText.OriginalAudioFileName</Column.ID>
+						<Column.Type>60</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</EditTextColumn>
+					<StringColumn ObjectID="116" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Proxy Media File Path</Column.Name>
+						<Column.ID>Column.Intrinsic.ProxyFilePath</Column.ID>
+						<Column.Type>37</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="117" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Proxy Media File Name</Column.Name>
+						<Column.ID>Column.Intrinsic.ProxyFileName</Column.ID>
+						<Column.Type>61</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>true</Column.IsHidden>
+					</StringColumn>
+					<StringColumn ObjectID="118" ClassID="f0ef302d-babc-4f75-9975-923a8ca28d7e" Version="1">
+						<Column.Name>Transcription Status</Column.Name>
+						<Column.ID>Column.Intrinsic.TranscriptStatus</Column.ID>
+						<Column.Type>63</Column.Type>
+						<Column.Class>0</Column.Class>
+						<Column.Width>100</Column.Width>
+						<Column.IsHidden>false</Column.IsHidden>
+					</StringColumn>
+				</ProjectViewState.List>
+				<MZ.PrefixKey.OpenSequenceGuidList.1>a4ccd400-2f41-4fba-920a-347e9bdf7a53</MZ.PrefixKey.OpenSequenceGuidList.1>
+				<ProjectViewState.Version>2</ProjectViewState.Version>
+				<MZ.Project.GUID>977a6ee4-41fb-4d6c-befb-5c7e723ce773</MZ.Project.GUID>
+				<MZ.Project.WorkspaceName>Editing</MZ.Project.WorkspaceName>
+				<Project.Metadata.Schema>&lt;?xml version="1.0" encoding="UTF-8" ?&gt;&#10;&lt;xmp_definitions&gt;&#10;	&lt;xmp_schema namespace="http://ns.adobe.com/premierePrivateProjectMetaData/1.0/" prefix="premierePrivateProjectMetaData" label="$$$/Premiere/PrivateProProjectMetaData_label=Premiere Pro Project Metadata"&gt;&#10;	&lt;/xmp_schema&gt;&#10;&lt;/xmp_definitions&gt;&#10;</Project.Metadata.Schema>
+				<MZ.BuildVersion.Created>25.1.0x73 - 12/17/2026 12:57:12 PM</MZ.BuildVersion.Created>
+				<MZ.BuildVersion.Modified>25.1.0x73 - 12/17/2026 12:58:20 PM</MZ.BuildVersion.Modified>
+				<MZ.Project.ApplicationID>Pro</MZ.Project.ApplicationID>
+				<BE.Prefs.AcceleratedRenderer.LastUsedIdentifier>be93941a-7488-4117-8a46-7e3596950307</BE.Prefs.AcceleratedRenderer.LastUsedIdentifier>
+				<BE.Prefs.AcceleratedRenderer.LastUsedDisplayName>Mercury Playback Engine GPU Acceleration (OpenCL)</BE.Prefs.AcceleratedRenderer.LastUsedDisplayName>
+				<BE.Prefs.kPrefsAcceleratedRenderer.OverridenIdentifier>be93941a-7488-4117-8a46-7e3596950307</BE.Prefs.kPrefsAcceleratedRenderer.OverridenIdentifier>
+				<project.settings.lastknowngoodprojectpath>\\?\C:\ExtraSpace\QassimzDraft\interchange\Premiere reference.prproj</project.settings.lastknowngoodprojectpath>
+			</Properties>
+		</Node>
+		<RootProjectItem ObjectURef="f5381f05-9c85-4efa-9f75-dac53658f9be"/>
+		<ProjectSettings ObjectRef="3"/>
+		<MovieCompileSettings ObjectRef="4"/>
+		<StillCompileSettings ObjectRef="5"/>
+		<AudioCompileSettings ObjectRef="6"/>
+		<CustomCompileSettings ObjectRef="7"/>
+		<VideoPreviewCompileSettings ObjectRef="8"/>
+		<ScratchDiskSettings ObjectRef="9"/>
+		<IngestSettings ObjectRef="10"/>
+		<ProjectWorkspace ObjectRef="11"/>
+		<NextID>1000001</NextID>
+	</Project>
+	<RootProjectItem ObjectUID="f5381f05-9c85-4efa-9f75-dac53658f9be" ClassID="1c307a89-9318-47d7-a583-bf2553736543" Version="1">
+		<ProjectItem Version="1">
+			<Node Version="1">
+				<Properties Version="1">
+					<list.view.expanded.state.05afc3b8_45_789e_45_4f26_45_ae29_45_a903ec3d3e9d>true</list.view.expanded.state.05afc3b8_45_789e_45_4f26_45_ae29_45_a903ec3d3e9d>
+				</Properties>
+				<ID>1000000</ID>
+			</Node>
+			<Name>Root Bin</Name>
+		</ProjectItem>
+		<ProjectItemContainer Version="1">
+			<Items Version="1">
+				<Item Index="0" ObjectURef="041ba1f5-54d4-4074-b3ba-f6658154aeef"/>
+				<Item Index="1" ObjectURef="7f500a1f-a026-4d8f-b4d8-bac036a747de"/>
+				<Item Index="2" ObjectURef="7081cd50-1887-4cba-bd6d-ed1f7733d433"/>
+			</Items>
+		</ProjectItemContainer>
+	</RootProjectItem>
+	<ProjectSettings ObjectID="3" ClassID="50c16708-a1a1-4d2f-98d5-4e283ae28353" Version="21">
+		<VideoSettings ObjectRef="12"/>
+		<AudioSettings ObjectRef="13"/>
+		<VideoCompileSettings ObjectRef="14"/>
+		<AudioCompileSettings ObjectRef="15"/>
+		<CaptureSettings ObjectRef="16"/>
+		<DefaultSequenceSettings ObjectRef="17"/>
+		<VideoTimeDisplay>102</VideoTimeDisplay>
+		<AudioTimeDisplay>200</AudioTimeDisplay>
+		<VideoTimeDisplayInitial>102</VideoTimeDisplayInitial>
+		<ActionSafeWidth>10</ActionSafeWidth>
+		<ActionSafeHeight>10</ActionSafeHeight>
+		<TitleSafeWidth>20</TitleSafeWidth>
+		<TitleSafeHeight>20</TitleSafeHeight>
+		<ShouldScaleMedia>false</ShouldScaleMedia>
+		<EditingModeID>00000000-0000-0000-0000-000000000000</EditingModeID>
+		<PreviewFileFormatID>00000000-0000-0000-0000-000000000000</PreviewFileFormatID>
+		<UsePreviewCache>false</UsePreviewCache>
+		<ColorManagementSettings>{"enableLogColorManagement":2,"graphicsWhiteLuminance":203,"lutInterpolationMethod":1}</ColorManagementSettings>
+		<ColorAwareEffectsEnabled>0</ColorAwareEffectsEnabled>
+	</ProjectSettings>
+	<CompileSettings ObjectID="4" ClassID="18a35d66-597e-4157-b783-938b5bec3547" Version="4">
+		<VideoCompileSettings ObjectRef="18"/>
+		<AudioCompileSettings ObjectRef="19"/>
+		<CompilerClassIDFourCC>0</CompilerClassIDFourCC>
+		<CompilerFourCC>0</CompilerFourCC>
+		<ExportVideo>true</ExportVideo>
+		<ExportAudio>true</ExportAudio>
+		<AddToProjectWhenFinished>true</AddToProjectWhenFinished>
+		<BeepWhenFinished>false</BeepWhenFinished>
+		<ExportWorkAreaOnly>false</ExportWorkAreaOnly>
+		<EmbedProjectLink>false</EmbedProjectLink>
+	</CompileSettings>
+	<CompileSettings ObjectID="5" ClassID="18a35d66-597e-4157-b783-938b5bec3547" Version="4">
+		<VideoCompileSettings ObjectRef="20"/>
+		<AudioCompileSettings ObjectRef="21"/>
+		<CompilerClassIDFourCC>0</CompilerClassIDFourCC>
+		<CompilerFourCC>0</CompilerFourCC>
+		<ExportVideo>true</ExportVideo>
+		<ExportAudio>true</ExportAudio>
+		<AddToProjectWhenFinished>true</AddToProjectWhenFinished>
+		<BeepWhenFinished>false</BeepWhenFinished>
+		<ExportWorkAreaOnly>false</ExportWorkAreaOnly>
+		<EmbedProjectLink>false</EmbedProjectLink>
+	</CompileSettings>
+	<CompileSettings ObjectID="6" ClassID="18a35d66-597e-4157-b783-938b5bec3547" Version="4">
+		<VideoCompileSettings ObjectRef="22"/>
+		<AudioCompileSettings ObjectRef="23"/>
+		<CompilerClassIDFourCC>0</CompilerClassIDFourCC>
+		<CompilerFourCC>0</CompilerFourCC>
+		<ExportVideo>true</ExportVideo>
+		<ExportAudio>true</ExportAudio>
+		<AddToProjectWhenFinished>true</AddToProjectWhenFinished>
+		<BeepWhenFinished>false</BeepWhenFinished>
+		<ExportWorkAreaOnly>false</ExportWorkAreaOnly>
+		<EmbedProjectLink>false</EmbedProjectLink>
+	</CompileSettings>
+	<CompileSettings ObjectID="7" ClassID="18a35d66-597e-4157-b783-938b5bec3547" Version="4">
+		<VideoCompileSettings ObjectRef="24"/>
+		<AudioCompileSettings ObjectRef="25"/>
+		<CompilerClassIDFourCC>0</CompilerClassIDFourCC>
+		<CompilerFourCC>0</CompilerFourCC>
+		<ExportVideo>true</ExportVideo>
+		<ExportAudio>true</ExportAudio>
+		<AddToProjectWhenFinished>true</AddToProjectWhenFinished>
+		<BeepWhenFinished>false</BeepWhenFinished>
+		<ExportWorkAreaOnly>false</ExportWorkAreaOnly>
+		<EmbedProjectLink>false</EmbedProjectLink>
+	</CompileSettings>
+	<CompileSettings ObjectID="8" ClassID="18a35d66-597e-4157-b783-938b5bec3547" Version="4">
+		<VideoCompileSettings ObjectRef="26"/>
+		<AudioCompileSettings ObjectRef="27"/>
+		<CompilerClassIDFourCC>1061109567</CompilerClassIDFourCC>
+		<CompilerFourCC>1096173910</CompilerFourCC>
+		<ExportVideo>true</ExportVideo>
+		<ExportAudio>true</ExportAudio>
+		<AddToProjectWhenFinished>true</AddToProjectWhenFinished>
+		<BeepWhenFinished>false</BeepWhenFinished>
+		<ExportWorkAreaOnly>false</ExportWorkAreaOnly>
+		<EmbedProjectLink>false</EmbedProjectLink>
+	</CompileSettings>
+	<ScratchDiskSettings ObjectID="9" ClassID="4c6ed82b-a81c-4df1-8bd0-750504c4b560" Version="4">
+		<GenerativeAssetsLocation0>SameAsProject</GenerativeAssetsLocation0>
+		<CapsuleMediaLocation0>SameAsProject</CapsuleMediaLocation0>
+		<CCLibrariesLocation0>SameAsProject</CCLibrariesLocation0>
+		<AutoSaveLocation0>SameAsProject</AutoSaveLocation0>
+		<TransferMediaLocation0>SameAsProject</TransferMediaLocation0>
+		<DVDEncodingLocation0>SameAsProject</DVDEncodingLocation0>
+		<AudioPreviewLocation0>SameAsProject</AudioPreviewLocation0>
+		<VideoPreviewLocation0>SameAsProject</VideoPreviewLocation0>
+		<CapturedAudioLocation0>SameAsProject</CapturedAudioLocation0>
+		<CapturedVideoLocation0>SameAsProject</CapturedVideoLocation0>
+	</ScratchDiskSettings>
+	<IngestSettings ObjectID="10" ClassID="2db8f76b-2c37-48ee-925d-9a4f7278152d" Version="2">
+		<Enabled>false</Enabled>
+		<Action>copy</Action>
+	</IngestSettings>
+	<WorkspaceSettings ObjectID="11" ClassID="c4372273-e1aa-4683-98aa-a2ceadf3066c" Version="1">
+	</WorkspaceSettings>
+	<ClipProjectItem ObjectUID="041ba1f5-54d4-4074-b3ba-f6658154aeef" ClassID="cb4e0ed7-aca1-4171-8525-e3658dec06dd" Version="1">
+		<ProjectItem Version="1">
+			<Node Version="1">
+				<Properties Version="1">
+					<project.icon.view.grid.order>2</project.icon.view.grid.order>
+					<Column.PropertyText.Label>BE.Prefs.LabelColors.1</Column.PropertyText.Label>
+				</Properties>
+			</Node>
+			<Name>A</Name>
+		</ProjectItem>
+		<MasterClip ObjectURef="fb661d3a-b1db-44c0-94f9-01cae85d0d77"/>
+	</ClipProjectItem>
+	<ClipProjectItem ObjectUID="7f500a1f-a026-4d8f-b4d8-bac036a747de" ClassID="cb4e0ed7-aca1-4171-8525-e3658dec06dd" Version="1">
+		<ProjectItem Version="1">
+			<Node Version="1">
+				<Properties Version="1">
+					<project.icon.view.grid.order>1</project.icon.view.grid.order>
+					<Column.PropertyText.Label>BE.Prefs.LabelColors.1</Column.PropertyText.Label>
+				</Properties>
+			</Node>
+			<Name>B</Name>
+		</ProjectItem>
+		<MasterClip ObjectURef="fde3420b-09c5-4157-afff-aa1d718f872c"/>
+	</ClipProjectItem>
+	<ClipProjectItem ObjectUID="7081cd50-1887-4cba-bd6d-ed1f7733d433" ClassID="cb4e0ed7-aca1-4171-8525-e3658dec06dd" Version="1">
+		<ProjectItem Version="1">
+			<Node Version="1">
+				<Properties Version="1">
+					<project.icon.view.grid.order>0</project.icon.view.grid.order>
+					<Column.PropertyText.Label>BE.Prefs.LabelColors.5</Column.PropertyText.Label>
+				</Properties>
+			</Node>
+			<Name>Interchange Check</Name>
+		</ProjectItem>
+		<MasterClip ObjectURef="87e2fa48-61a3-4562-863d-981e405333e4"/>
+	</ClipProjectItem>
+	<VideoSettings ObjectID="12" ClassID="58474264-30c4-43a2-bba5-dc0812df8a3a" Version="9">
+		<FrameRate>8475667200</FrameRate>
+		<FrameSize>0,0,720,480</FrameSize>
+		<PixelAspectRatio>10,11</PixelAspectRatio>
+		<MaximumBitDepth>false</MaximumBitDepth>
+	</VideoSettings>
+	<AudioSettings ObjectID="13" ClassID="6baf5521-b132-4634-840e-13cec5bc86a4" Version="7">
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+	</AudioSettings>
+	<VideoCompileSettings ObjectID="14" ClassID="db372db5-7de2-4d3c-98ae-f42659d77b22" Version="9">
+		<VideoSettings ObjectRef="28"/>
+		<Compressor>1685288558</Compressor>
+		<FramesAtMarkers>false</FramesAtMarkers>
+		<RealTimePreview>true</RealTimePreview>
+		<VideoFieldType>0</VideoFieldType>
+		<DoKeyframeEveryNFrames>false</DoKeyframeEveryNFrames>
+		<DoKeyframeEveryNFramesValue>0</DoKeyframeEveryNFramesValue>
+		<AddKeyframesAtMarkers>false</AddKeyframesAtMarkers>
+		<AddKeyframesAtEdits>false</AddKeyframesAtEdits>
+		<RelativeFrameSize>1</RelativeFrameSize>
+		<VideoCompilerClassIDFourCC>1061109567</VideoCompilerClassIDFourCC>
+		<VideoFileTypeFourCC>1096173910</VideoFileTypeFourCC>
+		<Depth>24</Depth>
+		<RenderDepth>0</RenderDepth>
+		<Aspect43>false</Aspect43>
+		<Quality>100</Quality>
+		<UseDataRate>false</UseDataRate>
+		<DataRate>3500</DataRate>
+		<ForceRecompress>true</ForceRecompress>
+		<ForceRecompressValue>2</ForceRecompressValue>
+		<Deinterlace>false</Deinterlace>
+		<IgnoreVideoFilters>false</IgnoreVideoFilters>
+		<OptimizeStills>false</OptimizeStills>
+	</VideoCompileSettings>
+	<AudioCompileSettings ObjectID="15" ClassID="34b10007-ab6d-49a7-bac5-7b60d919e387" Version="6">
+		<AudioSettings ObjectRef="29"/>
+		<SampleType>3</SampleType>
+		<Compressor>1380013856</Compressor>
+		<Interleave>1</Interleave>
+	</AudioCompileSettings>
+	<DummyCaptureSettings ObjectID="16" ClassID="328c2aa2-47f9-4211-805b-b6a6dbd4ca29" Version="1">
+	</DummyCaptureSettings>
+	<DefaultSequenceSettings ObjectID="17" ClassID="567bdf53-d6d9-4d61-b2f1-f4834bebea9b" Version="2">
+		<TotalVideoTracks>1</TotalVideoTracks>
+		<DefaultAudioStandardMonoTracks>0</DefaultAudioStandardMonoTracks>
+		<DefaultAudioStandardStereoTracks>1</DefaultAudioStandardStereoTracks>
+		<DefaultAudioStandard51Tracks>0</DefaultAudioStandard51Tracks>
+		<DefaultAudioSubmixMonoTracks>0</DefaultAudioSubmixMonoTracks>
+		<DefaultAudioSubmixStereoTracks>0</DefaultAudioSubmixStereoTracks>
+		<DefaultAudioSubmix51Tracks>0</DefaultAudioSubmix51Tracks>
+	</DefaultSequenceSettings>
+	<VideoCompileSettings ObjectID="18" ClassID="db372db5-7de2-4d3c-98ae-f42659d77b22" Version="9">
+		<VideoSettings ObjectRef="30"/>
+		<Compressor>1685288558</Compressor>
+		<FramesAtMarkers>false</FramesAtMarkers>
+		<RealTimePreview>true</RealTimePreview>
+		<VideoFieldType>0</VideoFieldType>
+		<DoKeyframeEveryNFrames>false</DoKeyframeEveryNFrames>
+		<DoKeyframeEveryNFramesValue>0</DoKeyframeEveryNFramesValue>
+		<AddKeyframesAtMarkers>false</AddKeyframesAtMarkers>
+		<AddKeyframesAtEdits>false</AddKeyframesAtEdits>
+		<RelativeFrameSize>1</RelativeFrameSize>
+		<VideoCompilerClassIDFourCC>1061109567</VideoCompilerClassIDFourCC>
+		<VideoFileTypeFourCC>1096173910</VideoFileTypeFourCC>
+		<Depth>24</Depth>
+		<RenderDepth>0</RenderDepth>
+		<Aspect43>false</Aspect43>
+		<Quality>100</Quality>
+		<UseDataRate>false</UseDataRate>
+		<DataRate>3500</DataRate>
+		<ForceRecompress>true</ForceRecompress>
+		<ForceRecompressValue>2</ForceRecompressValue>
+		<Deinterlace>false</Deinterlace>
+		<IgnoreVideoFilters>false</IgnoreVideoFilters>
+		<OptimizeStills>false</OptimizeStills>
+	</VideoCompileSettings>
+	<AudioCompileSettings ObjectID="19" ClassID="34b10007-ab6d-49a7-bac5-7b60d919e387" Version="6">
+		<AudioSettings ObjectRef="31"/>
+		<SampleType>3</SampleType>
+		<Compressor>1380013856</Compressor>
+		<Interleave>1</Interleave>
+	</AudioCompileSettings>
+	<VideoCompileSettings ObjectID="20" ClassID="db372db5-7de2-4d3c-98ae-f42659d77b22" Version="9">
+		<VideoSettings ObjectRef="32"/>
+		<Compressor>1685288558</Compressor>
+		<FramesAtMarkers>false</FramesAtMarkers>
+		<RealTimePreview>true</RealTimePreview>
+		<VideoFieldType>0</VideoFieldType>
+		<DoKeyframeEveryNFrames>false</DoKeyframeEveryNFrames>
+		<DoKeyframeEveryNFramesValue>0</DoKeyframeEveryNFramesValue>
+		<AddKeyframesAtMarkers>false</AddKeyframesAtMarkers>
+		<AddKeyframesAtEdits>false</AddKeyframesAtEdits>
+		<RelativeFrameSize>1</RelativeFrameSize>
+		<VideoCompilerClassIDFourCC>1061109567</VideoCompilerClassIDFourCC>
+		<VideoFileTypeFourCC>1096173910</VideoFileTypeFourCC>
+		<Depth>24</Depth>
+		<RenderDepth>0</RenderDepth>
+		<Aspect43>false</Aspect43>
+		<Quality>100</Quality>
+		<UseDataRate>false</UseDataRate>
+		<DataRate>3500</DataRate>
+		<ForceRecompress>true</ForceRecompress>
+		<ForceRecompressValue>2</ForceRecompressValue>
+		<Deinterlace>false</Deinterlace>
+		<IgnoreVideoFilters>false</IgnoreVideoFilters>
+		<OptimizeStills>false</OptimizeStills>
+	</VideoCompileSettings>
+	<AudioCompileSettings ObjectID="21" ClassID="34b10007-ab6d-49a7-bac5-7b60d919e387" Version="6">
+		<AudioSettings ObjectRef="33"/>
+		<SampleType>3</SampleType>
+		<Compressor>1380013856</Compressor>
+		<Interleave>1</Interleave>
+	</AudioCompileSettings>
+	<VideoCompileSettings ObjectID="22" ClassID="db372db5-7de2-4d3c-98ae-f42659d77b22" Version="9">
+		<VideoSettings ObjectRef="34"/>
+		<Compressor>1685288558</Compressor>
+		<FramesAtMarkers>false</FramesAtMarkers>
+		<RealTimePreview>true</RealTimePreview>
+		<VideoFieldType>0</VideoFieldType>
+		<DoKeyframeEveryNFrames>false</DoKeyframeEveryNFrames>
+		<DoKeyframeEveryNFramesValue>0</DoKeyframeEveryNFramesValue>
+		<AddKeyframesAtMarkers>false</AddKeyframesAtMarkers>
+		<AddKeyframesAtEdits>false</AddKeyframesAtEdits>
+		<RelativeFrameSize>1</RelativeFrameSize>
+		<VideoCompilerClassIDFourCC>1061109567</VideoCompilerClassIDFourCC>
+		<VideoFileTypeFourCC>1096173910</VideoFileTypeFourCC>
+		<Depth>24</Depth>
+		<RenderDepth>0</RenderDepth>
+		<Aspect43>false</Aspect43>
+		<Quality>100</Quality>
+		<UseDataRate>false</UseDataRate>
+		<DataRate>3500</DataRate>
+		<ForceRecompress>true</ForceRecompress>
+		<ForceRecompressValue>2</ForceRecompressValue>
+		<Deinterlace>false</Deinterlace>
+		<IgnoreVideoFilters>false</IgnoreVideoFilters>
+		<OptimizeStills>false</OptimizeStills>
+	</VideoCompileSettings>
+	<AudioCompileSettings ObjectID="23" ClassID="34b10007-ab6d-49a7-bac5-7b60d919e387" Version="6">
+		<AudioSettings ObjectRef="35"/>
+		<SampleType>3</SampleType>
+		<Compressor>1380013856</Compressor>
+		<Interleave>1</Interleave>
+	</AudioCompileSettings>
+	<VideoCompileSettings ObjectID="24" ClassID="db372db5-7de2-4d3c-98ae-f42659d77b22" Version="9">
+		<VideoSettings ObjectRef="36"/>
+		<Compressor>1685288558</Compressor>
+		<FramesAtMarkers>false</FramesAtMarkers>
+		<RealTimePreview>true</RealTimePreview>
+		<VideoFieldType>0</VideoFieldType>
+		<DoKeyframeEveryNFrames>false</DoKeyframeEveryNFrames>
+		<DoKeyframeEveryNFramesValue>0</DoKeyframeEveryNFramesValue>
+		<AddKeyframesAtMarkers>false</AddKeyframesAtMarkers>
+		<AddKeyframesAtEdits>false</AddKeyframesAtEdits>
+		<RelativeFrameSize>1</RelativeFrameSize>
+		<VideoCompilerClassIDFourCC>1061109567</VideoCompilerClassIDFourCC>
+		<VideoFileTypeFourCC>1096173910</VideoFileTypeFourCC>
+		<Depth>24</Depth>
+		<RenderDepth>0</RenderDepth>
+		<Aspect43>false</Aspect43>
+		<Quality>100</Quality>
+		<UseDataRate>false</UseDataRate>
+		<DataRate>3500</DataRate>
+		<ForceRecompress>true</ForceRecompress>
+		<ForceRecompressValue>2</ForceRecompressValue>
+		<Deinterlace>false</Deinterlace>
+		<IgnoreVideoFilters>false</IgnoreVideoFilters>
+		<OptimizeStills>false</OptimizeStills>
+	</VideoCompileSettings>
+	<AudioCompileSettings ObjectID="25" ClassID="34b10007-ab6d-49a7-bac5-7b60d919e387" Version="6">
+		<AudioSettings ObjectRef="37"/>
+		<SampleType>3</SampleType>
+		<Compressor>1380013856</Compressor>
+		<Interleave>1</Interleave>
+	</AudioCompileSettings>
+	<VideoCompileSettings ObjectID="26" ClassID="db372db5-7de2-4d3c-98ae-f42659d77b22" Version="9">
+		<VideoSettings ObjectRef="38"/>
+		<Compressor>1685288558</Compressor>
+		<FramesAtMarkers>false</FramesAtMarkers>
+		<RealTimePreview>true</RealTimePreview>
+		<VideoFieldType>0</VideoFieldType>
+		<DoKeyframeEveryNFrames>false</DoKeyframeEveryNFrames>
+		<DoKeyframeEveryNFramesValue>0</DoKeyframeEveryNFramesValue>
+		<AddKeyframesAtMarkers>false</AddKeyframesAtMarkers>
+		<AddKeyframesAtEdits>false</AddKeyframesAtEdits>
+		<RelativeFrameSize>1</RelativeFrameSize>
+		<VideoCompilerClassIDFourCC>1061109567</VideoCompilerClassIDFourCC>
+		<VideoFileTypeFourCC>1096173910</VideoFileTypeFourCC>
+		<Depth>24</Depth>
+		<RenderDepth>0</RenderDepth>
+		<Aspect43>false</Aspect43>
+		<Quality>100</Quality>
+		<UseDataRate>false</UseDataRate>
+		<DataRate>3500</DataRate>
+		<ForceRecompress>true</ForceRecompress>
+		<ForceRecompressValue>2</ForceRecompressValue>
+		<Deinterlace>false</Deinterlace>
+		<IgnoreVideoFilters>false</IgnoreVideoFilters>
+		<OptimizeStills>false</OptimizeStills>
+	</VideoCompileSettings>
+	<AudioCompileSettings ObjectID="27" ClassID="34b10007-ab6d-49a7-bac5-7b60d919e387" Version="6">
+		<AudioSettings ObjectRef="39"/>
+		<SampleType>3</SampleType>
+		<Compressor>1380013856</Compressor>
+		<Interleave>1</Interleave>
+	</AudioCompileSettings>
+	<MasterClip ObjectUID="fb661d3a-b1db-44c0-94f9-01cae85d0d77" ClassID="fb11c33a-b0a9-4465-aa94-b6d5db2628cf" Version="12">
+		<LoggingInfo ObjectRef="40"/>
+		<AudioComponentChains Version="1">
+			<AudioComponentChain Index="0" ObjectRef="41"/>
+			<AudioComponentChain Index="1" ObjectRef="42"/>
+		</AudioComponentChains>
+		<Clips Version="1">
+			<Clip Index="0" ObjectRef="43"/>
+			<Clip Index="1" ObjectRef="44"/>
+		</Clips>
+		<AudioClipChannelGroups ObjectRef="45"/>
+		<Name>A</Name>
+		<MasterClipChangeVersion>2</MasterClipChangeVersion>
+	</MasterClip>
+	<MasterClip ObjectUID="fde3420b-09c5-4157-afff-aa1d718f872c" ClassID="fb11c33a-b0a9-4465-aa94-b6d5db2628cf" Version="12">
+		<LoggingInfo ObjectRef="46"/>
+		<AudioComponentChains Version="1">
+			<AudioComponentChain Index="0" ObjectRef="47"/>
+			<AudioComponentChain Index="1" ObjectRef="48"/>
+		</AudioComponentChains>
+		<Clips Version="1">
+			<Clip Index="0" ObjectRef="49"/>
+			<Clip Index="1" ObjectRef="50"/>
+		</Clips>
+		<AudioClipChannelGroups ObjectRef="51"/>
+		<Name>B</Name>
+		<MasterClipChangeVersion>2</MasterClipChangeVersion>
+	</MasterClip>
+	<MasterClip ObjectUID="87e2fa48-61a3-4562-863d-981e405333e4" ClassID="fb11c33a-b0a9-4465-aa94-b6d5db2628cf" Version="12">
+		<LoggingInfo ObjectRef="52"/>
+		<AudioComponentChains Version="1">
+			<AudioComponentChain Index="0" ObjectRef="53"/>
+		</AudioComponentChains>
+		<Clips Version="1">
+			<Clip Index="0" ObjectRef="54"/>
+			<Clip Index="1" ObjectRef="55"/>
+		</Clips>
+		<AudioClipChannelGroups ObjectRef="56"/>
+		<Name>Interchange Check</Name>
+		<MasterClipChangeVersion>14</MasterClipChangeVersion>
+	</MasterClip>
+	<VideoSettings ObjectID="28" ClassID="58474264-30c4-43a2-bba5-dc0812df8a3a" Version="9">
+		<FrameRate>8475667200</FrameRate>
+		<FrameSize>0,0,720,480</FrameSize>
+		<PixelAspectRatio>10,11</PixelAspectRatio>
+		<MaximumBitDepth>false</MaximumBitDepth>
+	</VideoSettings>
+	<AudioSettings ObjectID="29" ClassID="6baf5521-b132-4634-840e-13cec5bc86a4" Version="7">
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+	</AudioSettings>
+	<VideoSettings ObjectID="30" ClassID="58474264-30c4-43a2-bba5-dc0812df8a3a" Version="9">
+		<FrameRate>8475667200</FrameRate>
+		<FrameSize>0,0,720,480</FrameSize>
+		<PixelAspectRatio>10,11</PixelAspectRatio>
+		<MaximumBitDepth>false</MaximumBitDepth>
+	</VideoSettings>
+	<AudioSettings ObjectID="31" ClassID="6baf5521-b132-4634-840e-13cec5bc86a4" Version="7">
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+	</AudioSettings>
+	<VideoSettings ObjectID="32" ClassID="58474264-30c4-43a2-bba5-dc0812df8a3a" Version="9">
+		<FrameRate>8475667200</FrameRate>
+		<FrameSize>0,0,720,480</FrameSize>
+		<PixelAspectRatio>10,11</PixelAspectRatio>
+		<MaximumBitDepth>false</MaximumBitDepth>
+	</VideoSettings>
+	<AudioSettings ObjectID="33" ClassID="6baf5521-b132-4634-840e-13cec5bc86a4" Version="7">
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+	</AudioSettings>
+	<VideoSettings ObjectID="34" ClassID="58474264-30c4-43a2-bba5-dc0812df8a3a" Version="9">
+		<FrameRate>8475667200</FrameRate>
+		<FrameSize>0,0,720,480</FrameSize>
+		<PixelAspectRatio>10,11</PixelAspectRatio>
+		<MaximumBitDepth>false</MaximumBitDepth>
+	</VideoSettings>
+	<AudioSettings ObjectID="35" ClassID="6baf5521-b132-4634-840e-13cec5bc86a4" Version="7">
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+	</AudioSettings>
+	<VideoSettings ObjectID="36" ClassID="58474264-30c4-43a2-bba5-dc0812df8a3a" Version="9">
+		<FrameRate>8475667200</FrameRate>
+		<FrameSize>0,0,720,480</FrameSize>
+		<PixelAspectRatio>10,11</PixelAspectRatio>
+		<MaximumBitDepth>false</MaximumBitDepth>
+	</VideoSettings>
+	<AudioSettings ObjectID="37" ClassID="6baf5521-b132-4634-840e-13cec5bc86a4" Version="7">
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+	</AudioSettings>
+	<VideoSettings ObjectID="38" ClassID="58474264-30c4-43a2-bba5-dc0812df8a3a" Version="9">
+		<FrameRate>8475667200</FrameRate>
+		<FrameSize>0,0,720,480</FrameSize>
+		<PixelAspectRatio>10,11</PixelAspectRatio>
+		<MaximumBitDepth>false</MaximumBitDepth>
+	</VideoSettings>
+	<AudioSettings ObjectID="39" ClassID="6baf5521-b132-4634-840e-13cec5bc86a4" Version="7">
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+	</AudioSettings>
+	<ClipLoggingInfo ObjectID="40" ClassID="77ab7fdd-dcdf-465d-9906-7a330ca1e738" Version="9">
+		<ClipName>qd_panel_a.mp4</ClipName>
+		<TimecodeFormat>101</TimecodeFormat>
+		<MediaInPoint>0</MediaInPoint>
+		<MediaOutPoint>254016000000</MediaOutPoint>
+		<MediaFrameRate>10160640000</MediaFrameRate>
+	</ClipLoggingInfo>
+	<AudioComponentChain ObjectID="41" ClassID="3cb131d1-d3c0-47ae-a19a-bdf75ea11674" Version="3">
+		<DefaultVol>true</DefaultVol>
+		<DefaultVolumeComponentID>1</DefaultVolumeComponentID>
+		<ComponentChain Version="3">
+		</ComponentChain>
+		<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+		<ChannelType>0</ChannelType>
+		<FrameRate>5292000</FrameRate>
+		<AutomationMode>1</AutomationMode>
+	</AudioComponentChain>
+	<AudioComponentChain ObjectID="42" ClassID="3cb131d1-d3c0-47ae-a19a-bdf75ea11674" Version="3">
+		<DefaultVol>true</DefaultVol>
+		<DefaultVolumeComponentID>1</DefaultVolumeComponentID>
+		<ComponentChain Version="3">
+		</ComponentChain>
+		<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+		<ChannelType>0</ChannelType>
+		<FrameRate>5292000</FrameRate>
+		<AutomationMode>1</AutomationMode>
+	</AudioComponentChain>
+	<VideoClip ObjectID="43" ClassID="9308dbef-2440-4acb-9ab2-953b9a4e82ec" Version="11">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.color>6769408</asl.clip.label.color>
+					<asl.clip.label.name>BE.Prefs.LabelColors.1</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<MarkerOwner Version="1">
+				<Markers ObjectRef="57"/>
+			</MarkerOwner>
+			<Source ObjectRef="58"/>
+			<ClipID>5d09d2d3-c270-4e29-b766-d5ee520ae5c1</ClipID>
+		</Clip>
+		<PosterFrame>0</PosterFrame>
+	</VideoClip>
+	<AudioClip ObjectID="44" ClassID="b8830d03-de02-41ee-84ec-fe566dc70cd9" Version="8">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.color>6769408</asl.clip.label.color>
+					<asl.clip.label.name>BE.Prefs.LabelColors.1</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<MarkerOwner Version="1">
+				<Markers ObjectRef="57"/>
+			</MarkerOwner>
+			<Source ObjectRef="59"/>
+			<ClipID>bd8dc175-3958-4a19-99c7-f8acb0d90b64</ClipID>
+		</Clip>
+		<SecondaryContents Version="1">
+			<SecondaryContentItem Index="0" ObjectRef="60"/>
+			<SecondaryContentItem Index="1" ObjectRef="61"/>
+		</SecondaryContents>
+		<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+	</AudioClip>
+	<ClipChannelGroupVectorSerializer ObjectID="45" ClassID="a3127a8c-95d4-456e-a7f5-171b3f922426" Version="1">
+		<ClipChannelVectors Version="1">
+			<ClipChannelVectorItem Index="0" ObjectRef="62"/>
+			<ClipChannelVectorItem Index="1" ObjectRef="63"/>
+		</ClipChannelVectors>
+	</ClipChannelGroupVectorSerializer>
+	<ClipLoggingInfo ObjectID="46" ClassID="77ab7fdd-dcdf-465d-9906-7a330ca1e738" Version="9">
+		<ClipName>qd_panel_b.mp4</ClipName>
+		<TimecodeFormat>101</TimecodeFormat>
+		<MediaInPoint>0</MediaInPoint>
+		<MediaOutPoint>508032000000</MediaOutPoint>
+		<MediaFrameRate>10160640000</MediaFrameRate>
+	</ClipLoggingInfo>
+	<AudioComponentChain ObjectID="47" ClassID="3cb131d1-d3c0-47ae-a19a-bdf75ea11674" Version="3">
+		<DefaultVol>true</DefaultVol>
+		<DefaultVolumeComponentID>1</DefaultVolumeComponentID>
+		<ComponentChain Version="3">
+		</ComponentChain>
+		<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+		<ChannelType>0</ChannelType>
+		<FrameRate>5292000</FrameRate>
+		<AutomationMode>1</AutomationMode>
+	</AudioComponentChain>
+	<AudioComponentChain ObjectID="48" ClassID="3cb131d1-d3c0-47ae-a19a-bdf75ea11674" Version="3">
+		<DefaultVol>true</DefaultVol>
+		<DefaultVolumeComponentID>1</DefaultVolumeComponentID>
+		<ComponentChain Version="3">
+		</ComponentChain>
+		<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+		<ChannelType>0</ChannelType>
+		<FrameRate>5292000</FrameRate>
+		<AutomationMode>1</AutomationMode>
+	</AudioComponentChain>
+	<VideoClip ObjectID="49" ClassID="9308dbef-2440-4acb-9ab2-953b9a4e82ec" Version="11">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.color>6769408</asl.clip.label.color>
+					<asl.clip.label.name>BE.Prefs.LabelColors.1</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<MarkerOwner Version="1">
+				<Markers ObjectRef="64"/>
+			</MarkerOwner>
+			<Source ObjectRef="65"/>
+			<ClipID>d80f4ba3-3c99-4724-ab05-2cc610e05dd1</ClipID>
+		</Clip>
+		<PosterFrame>0</PosterFrame>
+	</VideoClip>
+	<AudioClip ObjectID="50" ClassID="b8830d03-de02-41ee-84ec-fe566dc70cd9" Version="8">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.color>6769408</asl.clip.label.color>
+					<asl.clip.label.name>BE.Prefs.LabelColors.1</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<MarkerOwner Version="1">
+				<Markers ObjectRef="64"/>
+			</MarkerOwner>
+			<Source ObjectRef="66"/>
+			<ClipID>1f2a65b0-ecf3-4374-bda3-b41213c587d8</ClipID>
+		</Clip>
+		<SecondaryContents Version="1">
+			<SecondaryContentItem Index="0" ObjectRef="67"/>
+			<SecondaryContentItem Index="1" ObjectRef="68"/>
+		</SecondaryContents>
+		<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+	</AudioClip>
+	<ClipChannelGroupVectorSerializer ObjectID="51" ClassID="a3127a8c-95d4-456e-a7f5-171b3f922426" Version="1">
+		<ClipChannelVectors Version="1">
+			<ClipChannelVectorItem Index="0" ObjectRef="69"/>
+			<ClipChannelVectorItem Index="1" ObjectRef="70"/>
+		</ClipChannelVectors>
+	</ClipChannelGroupVectorSerializer>
+	<ClipLoggingInfo ObjectID="52" ClassID="77ab7fdd-dcdf-465d-9906-7a330ca1e738" Version="9">
+		<TimecodeFormat>101</TimecodeFormat>
+		<MediaInPoint>0</MediaInPoint>
+		<MediaOutPoint>762048000000</MediaOutPoint>
+		<MediaFrameRate>10160640000</MediaFrameRate>
+	</ClipLoggingInfo>
+	<AudioComponentChain ObjectID="53" ClassID="3cb131d1-d3c0-47ae-a19a-bdf75ea11674" Version="3">
+		<DefaultVol>true</DefaultVol>
+		<DefaultVolumeComponentID>1</DefaultVolumeComponentID>
+		<DefaultChannelVolumeComponentID>2</DefaultChannelVolumeComponentID>
+		<ComponentChain Version="3">
+		</ComponentChain>
+		<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+		<AutomationMode>1</AutomationMode>
+	</AudioComponentChain>
+	<VideoClip ObjectID="54" ClassID="9308dbef-2440-4acb-9ab2-953b9a4e82ec" Version="11">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.color>19005</asl.clip.label.color>
+					<asl.clip.label.name>BE.Prefs.LabelColors.5</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<Source ObjectRef="71"/>
+			<ClipID>ab8757aa-1f66-47da-8fa6-33f5429ad938</ClipID>
+		</Clip>
+		<PosterFrame>0</PosterFrame>
+	</VideoClip>
+	<AudioClip ObjectID="55" ClassID="b8830d03-de02-41ee-84ec-fe566dc70cd9" Version="8">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.color>19005</asl.clip.label.color>
+					<asl.clip.label.name>BE.Prefs.LabelColors.5</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<Source ObjectRef="72"/>
+			<ClipID>bb722741-9db2-46ac-a716-d28d6b3e0685</ClipID>
+		</Clip>
+		<SecondaryContents Version="1">
+			<SecondaryContentItem Index="0" ObjectRef="73"/>
+			<SecondaryContentItem Index="1" ObjectRef="74"/>
+		</SecondaryContents>
+		<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+	</AudioClip>
+	<ClipChannelGroupVectorSerializer ObjectID="56" ClassID="a3127a8c-95d4-456e-a7f5-171b3f922426" Version="1">
+		<ClipChannelVectors Version="1">
+			<ClipChannelVectorItem Index="0" ObjectRef="75"/>
+		</ClipChannelVectors>
+	</ClipChannelGroupVectorSerializer>
+	<Markers ObjectID="57" ClassID="bee50706-b524-416c-9f03-b596ce5f6866" Version="4">
+		<ByGUID>byGUID</ByGUID>
+		<LastMetadataState>00000000-0000-0000-0000-000000000000</LastMetadataState>
+		<LastContentState>87850535-ab6a-2124-4db4-497c00000024</LastContentState>
+	</Markers>
+	<VideoMediaSource ObjectID="58" ClassID="e64ddf74-8fac-4682-8aa8-0e0ca2248949" Version="2">
+		<MediaSource Version="4">
+			<Content Version="10">
+			</Content>
+			<Media ObjectURef="b3084358-1979-4ed4-a77e-dae21282cc60"/>
+		</MediaSource>
+		<OriginalDuration>254016000000</OriginalDuration>
+	</VideoMediaSource>
+	<AudioMediaSource ObjectID="59" ClassID="f588da05-fc2a-4fbc-9383-74d653b379e3" Version="2">
+		<MediaSource Version="4">
+			<Content Version="10">
+			</Content>
+			<Media ObjectURef="b3084358-1979-4ed4-a77e-dae21282cc60"/>
+		</MediaSource>
+		<OriginalDuration>254016000000</OriginalDuration>
+	</AudioMediaSource>
+	<SecondaryContent ObjectID="60" ClassID="f9d004b5-cb04-4e2f-af6f-64fadc2c4be9" Version="1">
+		<Content ObjectRef="59"/>
+		<ChannelIndex>0</ChannelIndex>
+	</SecondaryContent>
+	<SecondaryContent ObjectID="61" ClassID="f9d004b5-cb04-4e2f-af6f-64fadc2c4be9" Version="1">
+		<Content ObjectRef="59"/>
+		<ChannelIndex>1</ChannelIndex>
+	</SecondaryContent>
+	<ClipChannelVectorSerializer ObjectID="62" ClassID="333d203b-3a53-4195-8894-fc7523ff3dc7" Version="1">
+		<ClipChannels Version="1">
+			<ClipChannelItem Index="0" ObjectRef="76"/>
+		</ClipChannels>
+		<ChannelType>0</ChannelType>
+	</ClipChannelVectorSerializer>
+	<ClipChannelVectorSerializer ObjectID="63" ClassID="333d203b-3a53-4195-8894-fc7523ff3dc7" Version="1">
+		<ClipChannels Version="1">
+			<ClipChannelItem Index="0" ObjectRef="77"/>
+		</ClipChannels>
+		<ChannelType>0</ChannelType>
+	</ClipChannelVectorSerializer>
+	<Markers ObjectID="64" ClassID="bee50706-b524-416c-9f03-b596ce5f6866" Version="4">
+		<ByGUID>byGUID</ByGUID>
+		<LastMetadataState>00000000-0000-0000-0000-000000000000</LastMetadataState>
+		<LastContentState>4d9cf444-b5ec-eea9-095a-4ec700000024</LastContentState>
+	</Markers>
+	<VideoMediaSource ObjectID="65" ClassID="e64ddf74-8fac-4682-8aa8-0e0ca2248949" Version="2">
+		<MediaSource Version="4">
+			<Content Version="10">
+			</Content>
+			<Media ObjectURef="959f059b-f6bd-4d1a-ab4d-b3e554c89df7"/>
+		</MediaSource>
+		<OriginalDuration>508032000000</OriginalDuration>
+	</VideoMediaSource>
+	<AudioMediaSource ObjectID="66" ClassID="f588da05-fc2a-4fbc-9383-74d653b379e3" Version="2">
+		<MediaSource Version="4">
+			<Content Version="10">
+			</Content>
+			<Media ObjectURef="959f059b-f6bd-4d1a-ab4d-b3e554c89df7"/>
+		</MediaSource>
+		<OriginalDuration>508032000000</OriginalDuration>
+	</AudioMediaSource>
+	<SecondaryContent ObjectID="67" ClassID="f9d004b5-cb04-4e2f-af6f-64fadc2c4be9" Version="1">
+		<Content ObjectRef="66"/>
+		<ChannelIndex>0</ChannelIndex>
+	</SecondaryContent>
+	<SecondaryContent ObjectID="68" ClassID="f9d004b5-cb04-4e2f-af6f-64fadc2c4be9" Version="1">
+		<Content ObjectRef="66"/>
+		<ChannelIndex>1</ChannelIndex>
+	</SecondaryContent>
+	<ClipChannelVectorSerializer ObjectID="69" ClassID="333d203b-3a53-4195-8894-fc7523ff3dc7" Version="1">
+		<ClipChannels Version="1">
+			<ClipChannelItem Index="0" ObjectRef="78"/>
+		</ClipChannels>
+		<ChannelType>0</ChannelType>
+	</ClipChannelVectorSerializer>
+	<ClipChannelVectorSerializer ObjectID="70" ClassID="333d203b-3a53-4195-8894-fc7523ff3dc7" Version="1">
+		<ClipChannels Version="1">
+			<ClipChannelItem Index="0" ObjectRef="79"/>
+		</ClipChannels>
+		<ChannelType>0</ChannelType>
+	</ClipChannelVectorSerializer>
+	<VideoSequenceSource ObjectID="71" ClassID="4752dfa9-7a7e-4a3b-a25b-cafde1a8d036" Version="3">
+		<SequenceSource Version="4">
+			<Content Version="10">
+			</Content>
+			<Sequence ObjectURef="a4ccd400-2f41-4fba-920a-347e9bdf7a53"/>
+		</SequenceSource>
+		<OriginalDuration>762048000000</OriginalDuration>
+	</VideoSequenceSource>
+	<AudioSequenceSource ObjectID="72" ClassID="e8d4cc83-38cb-491f-9d94-e5f7e3b205ee" Version="7">
+		<SequenceSource Version="4">
+			<Content Version="10">
+			</Content>
+			<Sequence ObjectURef="a4ccd400-2f41-4fba-920a-347e9bdf7a53"/>
+		</SequenceSource>
+		<OriginalDuration>762048000000</OriginalDuration>
+	</AudioSequenceSource>
+	<SecondaryContent ObjectID="73" ClassID="f9d004b5-cb04-4e2f-af6f-64fadc2c4be9" Version="1">
+		<Content ObjectRef="72"/>
+		<ChannelIndex>0</ChannelIndex>
+	</SecondaryContent>
+	<SecondaryContent ObjectID="74" ClassID="f9d004b5-cb04-4e2f-af6f-64fadc2c4be9" Version="1">
+		<Content ObjectRef="72"/>
+		<ChannelIndex>1</ChannelIndex>
+	</SecondaryContent>
+	<ClipChannelVectorSerializer ObjectID="75" ClassID="333d203b-3a53-4195-8894-fc7523ff3dc7" Version="1">
+		<ClipChannels Version="1">
+			<ClipChannelItem Index="0" ObjectRef="80"/>
+			<ClipChannelItem Index="1" ObjectRef="81"/>
+		</ClipChannels>
+		<ChannelType>1</ChannelType>
+	</ClipChannelVectorSerializer>
+	<Media ObjectUID="b3084358-1979-4ed4-a77e-dae21282cc60" ClassID="7a5c103e-f3ac-4391-b6b4-7cc3d2f9a7ff" Version="29">
+		<AudioStream ObjectRef="82"/>
+		<VideoStream ObjectRef="83"/>
+		<ModificationState Encoding="base64" BinaryHash="cf7af5b7-824f-97f5-505c-fed900000054">OAA3ADgANQAwADUAMwA1AC0AYQBiADYAYQAtADIAMQAyADQALQA0AGQAYgA0AC0ANAA5ADcAYwAwADAAMAAwADAAMAAyADQA
+		</ModificationState>
+		<RelativePath>.\qd_panel_a.mp4</RelativePath>
+		<FilePath>C:\ExtraSpace\QassimzDraft\interchange\qd_panel_a.mp4</FilePath>
+		<ImplementationID>1fa18bfa-255c-44b1-ad73-56bcd99fceaf</ImplementationID>
+		<Title>qd_panel_a.mp4</Title>
+		<FileKey>29643739-395a-4a7b-b15f-2eca5fcd239e</FileKey>
+		<ConformedAudioRate>5292000</ConformedAudioRate>
+		<ContentAndMetadataState>87850535-ab6a-2124-4db4-497c00000024</ContentAndMetadataState>
+		<ActualMediaFilePath>C:\ExtraSpace\QassimzDraft\interchange\qd_panel_a.mp4</ActualMediaFilePath>
+	</Media>
+	<ClipChannelSerializer ObjectID="76" ClassID="5c89aa7a-89a6-4483-becd-f2b1def42316" Version="1">
+		<SourceClipIndex>0</SourceClipIndex>
+		<mSourceChannelIndex>0</mSourceChannelIndex>
+	</ClipChannelSerializer>
+	<ClipChannelSerializer ObjectID="77" ClassID="5c89aa7a-89a6-4483-becd-f2b1def42316" Version="1">
+		<SourceClipIndex>0</SourceClipIndex>
+		<mSourceChannelIndex>1</mSourceChannelIndex>
+	</ClipChannelSerializer>
+	<Media ObjectUID="959f059b-f6bd-4d1a-ab4d-b3e554c89df7" ClassID="7a5c103e-f3ac-4391-b6b4-7cc3d2f9a7ff" Version="29">
+		<AudioStream ObjectRef="84"/>
+		<VideoStream ObjectRef="85"/>
+		<ModificationState Encoding="base64" BinaryHash="cc79ca50-e394-a8fd-f43b-310a00000054">NABkADkAYwBmADQANAA0AC0AYgA1AGUAYwAtAGUAZQBhADkALQAwADkANQBhAC0ANABlAGMANwAwADAAMAAwADAAMAAyADQA
+		</ModificationState>
+		<RelativePath>.\qd_panel_b.mp4</RelativePath>
+		<FilePath>C:\ExtraSpace\QassimzDraft\interchange\qd_panel_b.mp4</FilePath>
+		<ImplementationID>1fa18bfa-255c-44b1-ad73-56bcd99fceaf</ImplementationID>
+		<Title>qd_panel_b.mp4</Title>
+		<FileKey>8bb86fa0-b2fd-4c9a-9245-795b8288e486</FileKey>
+		<ConformedAudioRate>5292000</ConformedAudioRate>
+		<ContentAndMetadataState>4d9cf444-b5ec-eea9-095a-4ec700000024</ContentAndMetadataState>
+		<ActualMediaFilePath>C:\ExtraSpace\QassimzDraft\interchange\qd_panel_b.mp4</ActualMediaFilePath>
+	</Media>
+	<ClipChannelSerializer ObjectID="78" ClassID="5c89aa7a-89a6-4483-becd-f2b1def42316" Version="1">
+		<SourceClipIndex>0</SourceClipIndex>
+		<mSourceChannelIndex>0</mSourceChannelIndex>
+	</ClipChannelSerializer>
+	<ClipChannelSerializer ObjectID="79" ClassID="5c89aa7a-89a6-4483-becd-f2b1def42316" Version="1">
+		<SourceClipIndex>0</SourceClipIndex>
+		<mSourceChannelIndex>1</mSourceChannelIndex>
+	</ClipChannelSerializer>
+	<Sequence ObjectUID="a4ccd400-2f41-4fba-920a-347e9bdf7a53" ClassID="6a15d903-8739-11d5-af2d-9b7855ad8974" Version="11">
+		<Node Version="1">
+			<Properties Version="1">
+				<TL.SQHeaderWidth>204</TL.SQHeaderWidth>
+				<TL.SQHideShyTracks>0</TL.SQHideShyTracks>
+				<TL.SQAVDividerPosition>0.5</TL.SQAVDividerPosition>
+				<TL.SQVisibleBaseTime>0</TL.SQVisibleBaseTime>
+				<TL.SQVideoVisibleBase>0</TL.SQVideoVisibleBase>
+				<TL.SQAudioVisibleBase>0</TL.SQAudioVisibleBase>
+				<TL.SQDataVisibleBase>0</TL.SQDataVisibleBase>
+				<Monitor.ProgramZoomIn>0</Monitor.ProgramZoomIn>
+				<Monitor.ProgramZoomOut>762048000000</Monitor.ProgramZoomOut>
+				<TL.SQTimePerPixel>0.0088888888888888889</TL.SQTimePerPixel>
+				<AMM.CurrentSolo>[]</AMM.CurrentSolo>
+				<MZ.Sequence.EditingModeGUID>d1a7275c-0f2f-41e8-89f5-3a75ab997b57</MZ.Sequence.EditingModeGUID>
+				<MZ.Sequence.PreviewUseMaxBitDepth>false</MZ.Sequence.PreviewUseMaxBitDepth>
+				<MZ.Sequence.PreviewRenderingPresetPath>EncoderPresets/SequencePreview/d1a7275c-0f2f-41e8-89f5-3a75ab997b57/I-Frame Only MPEG.epr</MZ.Sequence.PreviewRenderingPresetPath>
+				<MZ.Sequence.PreviewRenderingPresetCodec>1297107278</MZ.Sequence.PreviewRenderingPresetCodec>
+				<MZ.Sequence.PreviewRenderingClassID>1297106761</MZ.Sequence.PreviewRenderingClassID>
+				<MZ.Sequence.AudioTimeDisplayFormat>200</MZ.Sequence.AudioTimeDisplayFormat>
+				<MZ.Sequence.PreviewFrameSizeWidth>1920</MZ.Sequence.PreviewFrameSizeWidth>
+				<MZ.Sequence.PreviewFrameSizeHeight>1080</MZ.Sequence.PreviewFrameSizeHeight>
+				<MZ.EditLine>0</MZ.EditLine>
+				<MZ.Sequence.VideoTimeDisplayFormat>101</MZ.Sequence.VideoTimeDisplayFormat>
+			</Properties>
+		</Node>
+		<PersistentGroupContainer Version="1">
+			<LinkContainer Version="1">
+			</LinkContainer>
+		</PersistentGroupContainer>
+		<TrackGroups Version="1">
+			<TrackGroup Version="1" Index="0">
+				<First>228cda18-3625-4d2d-951e-348879e4ed93</First>
+				<Second ObjectRef="86"/>
+			</TrackGroup>
+			<TrackGroup Version="1" Index="1">
+				<First>80b8e3d5-6dca-4195-aefb-cb5f407ab009</First>
+				<Second ObjectRef="87"/>
+			</TrackGroup>
+			<TrackGroup Version="1" Index="2">
+				<First>d8143ffe-eec4-4d2a-a909-d5f7bf094dc5</First>
+				<Second ObjectRef="88"/>
+			</TrackGroup>
+		</TrackGroups>
+		<Name>Interchange Check</Name>
+		<PreviewFormatIdentifier>5a30fa24-41df-90c7-c2df-ad0a000000fa</PreviewFormatIdentifier>
+	</Sequence>
+	<ClipChannelSerializer ObjectID="80" ClassID="5c89aa7a-89a6-4483-becd-f2b1def42316" Version="1">
+		<SourceClipIndex>0</SourceClipIndex>
+		<mSourceChannelIndex>0</mSourceChannelIndex>
+	</ClipChannelSerializer>
+	<ClipChannelSerializer ObjectID="81" ClassID="5c89aa7a-89a6-4483-becd-f2b1def42316" Version="1">
+		<SourceClipIndex>0</SourceClipIndex>
+		<mSourceChannelIndex>1</mSourceChannelIndex>
+	</ClipChannelSerializer>
+	<AudioStream ObjectID="82" ClassID="0b5cf52f-2b85-4863-890b-8844b64ecfe9" Version="7">
+		<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+		<FrameRate>5292000</FrameRate>
+		<Duration>254016000000</Duration>
+		<SampleType>7</SampleType>
+		<ConformedAudioPath>C:\Users\user\AppData\Roaming\Adobe\Common\Peak Files\2026-12-17\qd_panel_a.mp4 48000.pek</ConformedAudioPath>
+		<PeakFilePath>C:\Users\user\AppData\Roaming\Adobe\Common\Peak Files\2026-12-17\qd_panel_a.mp4 48000.pek</PeakFilePath>
+	</AudioStream>
+	<VideoStream ObjectID="83" ClassID="a36e4719-3ec6-4a0c-ab11-8b4aab377aa5" Version="20">
+		<FrameRate>10160640000</FrameRate>
+		<Duration>254016000000</Duration>
+		<CodecType>1297106740</CodecType>
+		<FrameRect>0,0,64,36</FrameRect>
+		<OriginalColorSpace>{"baseColorProfile":{"colorProfileName":"BT.709 RGB Full"},"baseProfileType":1}</OriginalColorSpace>
+		<AlphaType>3</AlphaType>
+		<IgnoreAlpha>true</IgnoreAlpha>
+		<FieldTypeIsUncertain>true</FieldTypeIsUncertain>
+		<InputLUTSpecified>false</InputLUTSpecified>
+		<OriginalImageOrientationType>1</OriginalImageOrientationType>
+	</VideoStream>
+	<AudioStream ObjectID="84" ClassID="0b5cf52f-2b85-4863-890b-8844b64ecfe9" Version="7">
+		<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+		<FrameRate>5292000</FrameRate>
+		<Duration>508032000000</Duration>
+		<SampleType>7</SampleType>
+		<ConformedAudioPath>C:\Users\user\AppData\Roaming\Adobe\Common\Peak Files\2026-12-17\qd_panel_b.mp4 48000.pek</ConformedAudioPath>
+		<PeakFilePath>C:\Users\user\AppData\Roaming\Adobe\Common\Peak Files\2026-12-17\qd_panel_b.mp4 48000.pek</PeakFilePath>
+	</AudioStream>
+	<VideoStream ObjectID="85" ClassID="a36e4719-3ec6-4a0c-ab11-8b4aab377aa5" Version="20">
+		<FrameRate>10160640000</FrameRate>
+		<Duration>508032000000</Duration>
+		<CodecType>1297106740</CodecType>
+		<FrameRect>0,0,64,36</FrameRect>
+		<OriginalColorSpace>{"baseColorProfile":{"colorProfileName":"BT.709 RGB Full"},"baseProfileType":1}</OriginalColorSpace>
+		<AlphaType>3</AlphaType>
+		<IgnoreAlpha>true</IgnoreAlpha>
+		<FieldTypeIsUncertain>true</FieldTypeIsUncertain>
+		<InputLUTSpecified>false</InputLUTSpecified>
+		<OriginalImageOrientationType>1</OriginalImageOrientationType>
+	</VideoStream>
+	<VideoTrackGroup ObjectID="86" ClassID="9e9abf7a-0918-49c2-91ae-991b5dde77bb" Version="13">
+		<TrackGroup Version="1">
+			<Tracks Version="1">
+				<Track Index="0" ObjectURef="98288b89-8541-43f4-bda8-7099bd935431"/>
+			</Tracks>
+			<FrameRate>10160640000</FrameRate>
+			<NextTrackID>2</NextTrackID>
+		</TrackGroup>
+		<FrameRect>0,0,1920,1080</FrameRect>
+		<ColorManagementSettings>{"enableLogColorManagement":2}</ColorManagementSettings>
+		<OutputColorSpace>{"baseColorProfile":{"colorProfileName":"BT.709,8-bit,Display-Referred"},"baseProfileType":1}</OutputColorSpace>
+	</VideoTrackGroup>
+	<AudioTrackGroup ObjectID="87" ClassID="9b9238b9-53a8-4cc3-b03f-b36246d052e6" Version="6">
+		<TrackGroup Version="1">
+			<Tracks Version="1">
+				<Track Index="0" ObjectURef="f298ddc9-f032-4405-8f6e-2935d8c969e9"/>
+			</Tracks>
+			<FrameRate>5292000</FrameRate>
+			<NextTrackID>3</NextTrackID>
+		</TrackGroup>
+		<MasterTrack ObjectRef="89"/>
+		<AutomationSafeFlags>0</AutomationSafeFlags>
+		<NumAdaptiveChannels>2</NumAdaptiveChannels>
+		<ID>9099186a-d32b-4af0-9df0-b92f7f42212f</ID>
+	</AudioTrackGroup>
+	<DataTrackGroup ObjectID="88" ClassID="b714b71d-6838-48dd-9b77-db19088ced7e" Version="1">
+		<TrackGroup Version="1">
+			<FrameRate>10160640000</FrameRate>
+			<NextTrackID>1</NextTrackID>
+		</TrackGroup>
+	</DataTrackGroup>
+	<VideoClipTrack ObjectUID="98288b89-8541-43f4-bda8-7099bd935431" ClassID="f68dcd81-8805-11d5-af2d-9bfa89d4ddd4" Version="1">
+		<ClipTrack Version="2">
+			<Track Version="3">
+				<Node Version="1">
+					<Properties Version="1">
+						<TL.SQTrackShy>0</TL.SQTrackShy>
+						<MZ.TrackTargeted>1</MZ.TrackTargeted>
+						<TL.SQTrackExpanded>0</TL.SQTrackExpanded>
+						<TL.SQTrackExpandedHeight>41</TL.SQTrackExpandedHeight>
+					</Properties>
+				</Node>
+				<IsLocked>false</IsLocked>
+				<MediaType>228cda18-3625-4d2d-951e-348879e4ed93</MediaType>
+				<Index>0</Index>
+				<IsMuted>false</IsMuted>
+				<IsSyncLocked>true</IsSyncLocked>
+				<ID>1</ID>
+			</Track>
+			<ClipItems Version="3">
+				<TrackItems Version="1">
+					<TrackItem Index="0" ObjectRef="90"/>
+					<TrackItem Index="1" ObjectRef="91"/>
+				</TrackItems>
+				<MediaType>228cda18-3625-4d2d-951e-348879e4ed93</MediaType>
+				<Index>0</Index>
+			</ClipItems>
+			<TransitionItems Version="3">
+				<MediaType>228cda18-3625-4d2d-951e-348879e4ed93</MediaType>
+				<Index>0</Index>
+			</TransitionItems>
+		</ClipTrack>
+	</VideoClipTrack>
+	<AudioClipTrack ObjectUID="f298ddc9-f032-4405-8f6e-2935d8c969e9" ClassID="097f6203-99ae-11d5-84f2-8cf14bde7040" Version="6">
+		<ClipTrack Version="2">
+			<Track Version="3">
+				<Node Version="1">
+					<Properties Version="1">
+						<TL.SQTrackShy>0</TL.SQTrackShy>
+						<TL.SQTrackAudioKeyframeStyle>0</TL.SQTrackAudioKeyframeStyle>
+						<MZ.TrackTargeted>1</MZ.TrackTargeted>
+						<TL.SQTrackExpanded>0</TL.SQTrackExpanded>
+						<TL.SQTrackExpandedHeight>41</TL.SQTrackExpandedHeight>
+					</Properties>
+				</Node>
+				<IsLocked>false</IsLocked>
+				<MediaType>80b8e3d5-6dca-4195-aefb-cb5f407ab009</MediaType>
+				<Index>0</Index>
+				<IsMuted>false</IsMuted>
+				<IsSyncLocked>true</IsSyncLocked>
+				<ID>2</ID>
+			</Track>
+			<ClipItems Version="3">
+				<TrackItems Version="1">
+					<TrackItem Index="0" ObjectRef="92"/>
+					<TrackItem Index="1" ObjectRef="93"/>
+				</TrackItems>
+				<MediaType>80b8e3d5-6dca-4195-aefb-cb5f407ab009</MediaType>
+				<Index>0</Index>
+			</ClipItems>
+			<TransitionItems Version="3">
+				<MediaType>80b8e3d5-6dca-4195-aefb-cb5f407ab009</MediaType>
+				<Index>0</Index>
+			</TransitionItems>
+		</ClipTrack>
+		<AudioTrack Version="11">
+			<ComponentOwner Version="1">
+				<Components ObjectRef="94"/>
+			</ComponentOwner>
+			<Panner ObjectRef="95"/>
+			<ChannelType>1</ChannelType>
+			<FrameRate>5292000</FrameRate>
+			<AutomationMode>1</AutomationMode>
+			<SubType>1</SubType>
+			<Assign>1</Assign>
+			<NextPannerID>4294967279</NextPannerID>
+			<Solo>0</Solo>
+			<MutedBySolo>0</MutedBySolo>
+			<ID>0ee80b4c-1a07-47d1-96a8-9c8b614ecf05</ID>
+		</AudioTrack>
+		<RecordChannel>0</RecordChannel>
+	</AudioClipTrack>
+	<AudioMixTrack ObjectID="89" ClassID="4b1d8400-e89e-11d5-abc4-a1a13b1e80a0" Version="4">
+		<AudioTrack Version="11">
+			<ComponentOwner Version="1">
+				<Components ObjectRef="96"/>
+			</ComponentOwner>
+			<Panner ObjectRef="97"/>
+			<ChannelType>1</ChannelType>
+			<FrameRate>5292000</FrameRate>
+			<AutomationMode>1</AutomationMode>
+			<SubType>3</SubType>
+			<Assign>0</Assign>
+			<NextPannerID>4294967279</NextPannerID>
+			<Solo>0</Solo>
+			<MutedBySolo>0</MutedBySolo>
+			<ID>938e2edc-9685-4f5c-93fd-a2796040567b</ID>
+		</AudioTrack>
+		<Track Version="3">
+			<Node Version="1">
+				<Properties Version="1">
+					<TL.SQTrackShy>0</TL.SQTrackShy>
+					<TL.SQTrackAudioKeyframeStyle>2</TL.SQTrackAudioKeyframeStyle>
+					<TL.SQTrackExpanded>0</TL.SQTrackExpanded>
+					<TL.SQTrackExpandedHeight>41</TL.SQTrackExpandedHeight>
+				</Properties>
+			</Node>
+			<IsLocked>false</IsLocked>
+			<MediaType>80b8e3d5-6dca-4195-aefb-cb5f407ab009</MediaType>
+			<Index>0</Index>
+			<IsMuted>false</IsMuted>
+			<IsSyncLocked>true</IsSyncLocked>
+			<ID>1</ID>
+		</Track>
+		<Inlet ObjectRef="98"/>
+	</AudioMixTrack>
+	<VideoClipTrackItem ObjectID="90" ClassID="368b0406-29e3-4923-9fcd-094fbf9a1089" Version="8">
+		<ClipTrackItem Version="8">
+			<ComponentOwner Version="1">
+				<Components ObjectRef="99"/>
+			</ComponentOwner>
+			<TrackItem Version="3">
+				<Start>0</Start>
+				<End>254016000000</End>
+			</TrackItem>
+			<SubClip ObjectRef="100"/>
+		</ClipTrackItem>
+		<FrameRect>0,0,1920,1080</FrameRect>
+		<PixelAspectRatio>1,1</PixelAspectRatio>
+		<ToneMapSettings>{"peak":-1,"version":2}</ToneMapSettings>
+	</VideoClipTrackItem>
+	<VideoClipTrackItem ObjectID="91" ClassID="368b0406-29e3-4923-9fcd-094fbf9a1089" Version="8">
+		<ClipTrackItem Version="8">
+			<ComponentOwner Version="1">
+				<Components ObjectRef="101"/>
+			</ComponentOwner>
+			<TrackItem Version="3">
+				<Start>254016000000</Start>
+				<End>762048000000</End>
+			</TrackItem>
+			<SubClip ObjectRef="102"/>
+		</ClipTrackItem>
+		<FrameRect>0,0,1920,1080</FrameRect>
+		<PixelAspectRatio>1,1</PixelAspectRatio>
+		<ToneMapSettings>{"peak":-1,"version":2}</ToneMapSettings>
+	</VideoClipTrackItem>
+	<AudioClipTrackItem ObjectID="92" ClassID="064ec682-9ba6-11d5-af2d-9ca32c7d6164" Version="11">
+		<ClipTrackItem Version="8">
+			<ComponentOwner Version="1">
+				<Components ObjectRef="103"/>
+			</ComponentOwner>
+			<TrackItem Version="3">
+				<Start>0</Start>
+				<End>254016000000</End>
+			</TrackItem>
+			<SubClip ObjectRef="104"/>
+		</ClipTrackItem>
+		<ID>502c5ae0-d253-4cdb-b0b8-7681ca847a6d</ID>
+	</AudioClipTrackItem>
+	<AudioClipTrackItem ObjectID="93" ClassID="064ec682-9ba6-11d5-af2d-9ca32c7d6164" Version="11">
+		<ClipTrackItem Version="8">
+			<ComponentOwner Version="1">
+				<Components ObjectRef="105"/>
+			</ComponentOwner>
+			<TrackItem Version="3">
+				<Start>254016000000</Start>
+				<End>762048000000</End>
+			</TrackItem>
+			<SubClip ObjectRef="106"/>
+		</ClipTrackItem>
+		<ID>425d25da-5b08-4002-889f-94c32b00b2b2</ID>
+	</AudioClipTrackItem>
+	<AudioComponentChain ObjectID="94" ClassID="3cb131d1-d3c0-47ae-a19a-bdf75ea11674" Version="3">
+		<ComponentChain Version="3">
+			<Components Version="1">
+				<Component Index="0" ObjectRef="107"/>
+				<Component Index="1" ObjectRef="108"/>
+			</Components>
+		</ComponentChain>
+		<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+		<AutomationMode>1</AutomationMode>
+	</AudioComponentChain>
+	<StereoToStereoPanProcessor ObjectID="95" ClassID="7bf86a01-efbe-11d5-abc4-c1ce2b1e9090" Version="1">
+		<PanProcessor Version="3">
+			<AudioComponent Version="3">
+				<Component Version="6">
+					<Params Version="1">
+						<Param Index="0" ObjectRef="109"/>
+					</Params>
+					<Bypass>false</Bypass>
+					<Intrinsic>false</Intrinsic>
+					<ArchivedType>0</ArchivedType>
+					<ID>4294967280</ID>
+				</Component>
+				<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+				<ChannelType>1</ChannelType>
+				<FrameRate>5292000</FrameRate>
+				<AudioComponentType>0</AudioComponentType>
+			</AudioComponent>
+		</PanProcessor>
+	</StereoToStereoPanProcessor>
+	<AudioComponentChain ObjectID="96" ClassID="3cb131d1-d3c0-47ae-a19a-bdf75ea11674" Version="3">
+		<ComponentChain Version="3">
+			<Node Version="1">
+				<Properties Version="1">
+					<MZ.ComponentChain.ActiveComponentID>1</MZ.ComponentChain.ActiveComponentID>
+					<MZ.ComponentChain.ActiveComponentParamIndex>4294967295</MZ.ComponentChain.ActiveComponentParamIndex>
+				</Properties>
+			</Node>
+			<Components Version="1">
+				<Component Index="0" ObjectRef="110"/>
+				<Component Index="1" ObjectRef="111"/>
+			</Components>
+		</ComponentChain>
+		<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+		<ChannelType>1</ChannelType>
+		<FrameRate>5292000</FrameRate>
+		<AutomationMode>1</AutomationMode>
+	</AudioComponentChain>
+	<DefaultPanProcessor ObjectID="97" ClassID="33a94282-ee2c-11d5-abc4-c1cd7f9e3c10" Version="2">
+		<PanProcessor Version="3">
+			<AudioComponent Version="3">
+				<Component Version="6">
+					<Bypass>false</Bypass>
+					<Intrinsic>false</Intrinsic>
+					<ArchivedType>0</ArchivedType>
+					<ID>4294967280</ID>
+				</Component>
+				<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+				<ChannelType>1</ChannelType>
+				<FrameRate>5292000</FrameRate>
+				<AudioComponentType>0</AudioComponentType>
+			</AudioComponent>
+		</PanProcessor>
+		<DefaultPannerInputChannelType>1</DefaultPannerInputChannelType>
+		<DefaultPannerOutputChannelType>1</DefaultPannerOutputChannelType>
+	</DefaultPanProcessor>
+	<AudioTrackInlet ObjectID="98" ClassID="be3af080-e8c6-11d5-abc4-a1c6d5dee670" Version="3">
+		<Sources Version="1">
+			<Source Index="0" ObjectURef="f298ddc9-f032-4405-8f6e-2935d8c969e9"/>
+		</Sources>
+		<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+		<ChannelType>0</ChannelType>
+		<FrameRate>5292000</FrameRate>
+	</AudioTrackInlet>
+	<VideoComponentChain ObjectID="99" ClassID="0970e08a-f58f-4108-b29a-1a717b8e12e2" Version="3">
+		<DefaultMotion>true</DefaultMotion>
+		<DefaultOpacity>true</DefaultOpacity>
+		<DefaultMotionComponentID>2</DefaultMotionComponentID>
+		<DefaultOpacityComponentID>1</DefaultOpacityComponentID>
+		<ComponentChain Version="3">
+		</ComponentChain>
+	</VideoComponentChain>
+	<SubClip ObjectID="100" ClassID="e0c58dc9-dbdd-4166-aef7-5db7e3f22e84" Version="6">
+		<Clip ObjectRef="112"/>
+		<MasterClip ObjectURef="fb661d3a-b1db-44c0-94f9-01cae85d0d77"/>
+		<OrigChGrp>0</OrigChGrp>
+		<Name>A</Name>
+	</SubClip>
+	<VideoComponentChain ObjectID="101" ClassID="0970e08a-f58f-4108-b29a-1a717b8e12e2" Version="3">
+		<DefaultMotion>true</DefaultMotion>
+		<DefaultOpacity>true</DefaultOpacity>
+		<DefaultMotionComponentID>2</DefaultMotionComponentID>
+		<DefaultOpacityComponentID>1</DefaultOpacityComponentID>
+		<ComponentChain Version="3">
+		</ComponentChain>
+	</VideoComponentChain>
+	<SubClip ObjectID="102" ClassID="e0c58dc9-dbdd-4166-aef7-5db7e3f22e84" Version="6">
+		<Clip ObjectRef="113"/>
+		<MasterClip ObjectURef="fde3420b-09c5-4157-afff-aa1d718f872c"/>
+		<OrigChGrp>0</OrigChGrp>
+		<Name>B</Name>
+	</SubClip>
+	<AudioComponentChain ObjectID="103" ClassID="3cb131d1-d3c0-47ae-a19a-bdf75ea11674" Version="3">
+		<ComponentChain Version="3">
+			<Node Version="1">
+				<Properties Version="1">
+					<MZ.ComponentChain.ActiveComponentID>1</MZ.ComponentChain.ActiveComponentID>
+					<MZ.ComponentChain.ActiveComponentParamIndex>4294967295</MZ.ComponentChain.ActiveComponentParamIndex>
+				</Properties>
+			</Node>
+			<Components Version="1">
+				<Component Index="0" ObjectRef="114"/>
+			</Components>
+		</ComponentChain>
+		<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+		<ChannelType>0</ChannelType>
+		<FrameRate>5292000</FrameRate>
+		<AutomationMode>1</AutomationMode>
+	</AudioComponentChain>
+	<SubClip ObjectID="104" ClassID="e0c58dc9-dbdd-4166-aef7-5db7e3f22e84" Version="6">
+		<Clip ObjectRef="115"/>
+		<MasterClip ObjectURef="fb661d3a-b1db-44c0-94f9-01cae85d0d77"/>
+		<OrigChGrp>0</OrigChGrp>
+		<Name>A</Name>
+	</SubClip>
+	<AudioComponentChain ObjectID="105" ClassID="3cb131d1-d3c0-47ae-a19a-bdf75ea11674" Version="3">
+		<ComponentChain Version="3">
+			<Node Version="1">
+				<Properties Version="1">
+					<MZ.ComponentChain.ActiveComponentID>1</MZ.ComponentChain.ActiveComponentID>
+					<MZ.ComponentChain.ActiveComponentParamIndex>4294967295</MZ.ComponentChain.ActiveComponentParamIndex>
+				</Properties>
+			</Node>
+			<Components Version="1">
+				<Component Index="0" ObjectRef="116"/>
+			</Components>
+		</ComponentChain>
+		<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+		<ChannelType>0</ChannelType>
+		<FrameRate>5292000</FrameRate>
+		<AutomationMode>1</AutomationMode>
+	</AudioComponentChain>
+	<SubClip ObjectID="106" ClassID="e0c58dc9-dbdd-4166-aef7-5db7e3f22e84" Version="6">
+		<Clip ObjectRef="117"/>
+		<MasterClip ObjectURef="fde3420b-09c5-4157-afff-aa1d718f872c"/>
+		<OrigChGrp>0</OrigChGrp>
+		<Name>B</Name>
+	</SubClip>
+	<AudioFader ObjectID="107" ClassID="1a38c583-ed5c-11d5-abc4-c1cbf61ec590" Version="3">
+		<AudioComponent Version="3">
+			<Component Version="6">
+				<Params Version="1">
+					<Param Index="0" ObjectRef="118"/>
+					<Param Index="1" ObjectRef="119"/>
+				</Params>
+				<Bypass>false</Bypass>
+				<Intrinsic>false</Intrinsic>
+				<ArchivedType>0</ArchivedType>
+				<ID>1</ID>
+			</Component>
+			<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+			<ChannelType>1</ChannelType>
+			<FrameRate>5292000</FrameRate>
+			<AudioComponentType>1</AudioComponentType>
+		</AudioComponent>
+	</AudioFader>
+	<AudioMeter ObjectID="108" ClassID="72ea4700-f615-11d5-abc4-c186585e63e0" Version="2">
+		<AudioComponent Version="3">
+			<Component Version="6">
+				<Bypass>false</Bypass>
+				<Intrinsic>false</Intrinsic>
+				<ArchivedType>0</ArchivedType>
+				<ID>2</ID>
+			</Component>
+			<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+			<ChannelType>1</ChannelType>
+			<FrameRate>5292000</FrameRate>
+			<AudioComponentType>2</AudioComponentType>
+		</AudioComponent>
+	</AudioMeter>
+	<AudioComponentParam ObjectID="109" ClassID="a714635e-a628-4b27-9d59-77eba47dbc1a" Version="9">
+		<StartKeyframe>-91445760000000000,0.5,0,0,0,0,0,0</StartKeyframe>
+		<CurrentValue>0.5</CurrentValue>
+		<ParameterControlType>2</ParameterControlType>
+		<Timestamp>0</Timestamp>
+		<Name>Balance</Name>
+	</AudioComponentParam>
+	<AudioFader ObjectID="110" ClassID="1a38c583-ed5c-11d5-abc4-c1cbf61ec590" Version="3">
+		<AudioComponent Version="3">
+			<Component Version="6">
+				<Params Version="1">
+					<Param Index="0" ObjectRef="120"/>
+					<Param Index="1" ObjectRef="121"/>
+				</Params>
+				<Bypass>false</Bypass>
+				<Intrinsic>false</Intrinsic>
+				<ArchivedType>0</ArchivedType>
+				<ID>1</ID>
+			</Component>
+			<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+			<ChannelType>1</ChannelType>
+			<FrameRate>5292000</FrameRate>
+			<AudioComponentType>1</AudioComponentType>
+		</AudioComponent>
+	</AudioFader>
+	<AudioMeter ObjectID="111" ClassID="72ea4700-f615-11d5-abc4-c186585e63e0" Version="2">
+		<AudioComponent Version="3">
+			<Component Version="6">
+				<Bypass>false</Bypass>
+				<Intrinsic>false</Intrinsic>
+				<ArchivedType>0</ArchivedType>
+				<ID>2</ID>
+			</Component>
+			<AudioChannelLayout>[{"channellabel":100},{"channellabel":101}]</AudioChannelLayout>
+			<ChannelType>1</ChannelType>
+			<FrameRate>5292000</FrameRate>
+			<AudioComponentType>2</AudioComponentType>
+		</AudioComponent>
+	</AudioMeter>
+	<VideoClip ObjectID="112" ClassID="9308dbef-2440-4acb-9ab2-953b9a4e82ec" Version="11">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.name>BE.Prefs.LabelColors.1</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<MarkerOwner Version="1">
+				<Markers ObjectRef="57"/>
+			</MarkerOwner>
+			<Source ObjectRef="58"/>
+			<ClipID>741bd16c-c42b-4658-8236-0580538281ce</ClipID>
+			<InPoint>0</InPoint>
+			<OutPoint>254016000000</OutPoint>
+		</Clip>
+		<PosterFrame>0</PosterFrame>
+	</VideoClip>
+	<VideoClip ObjectID="113" ClassID="9308dbef-2440-4acb-9ab2-953b9a4e82ec" Version="11">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.name>BE.Prefs.LabelColors.1</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<MarkerOwner Version="1">
+				<Markers ObjectRef="64"/>
+			</MarkerOwner>
+			<Source ObjectRef="65"/>
+			<ClipID>d19c0faf-6c5b-44a9-8992-1a31f1a1e6d4</ClipID>
+			<InPoint>0</InPoint>
+			<OutPoint>508032000000</OutPoint>
+		</Clip>
+		<PosterFrame>0</PosterFrame>
+	</VideoClip>
+	<AudioFilterComponent ObjectID="114" ClassID="d77a90a0-6c9e-44bf-9b20-de8c21168fe1" Version="4">
+		<AudioComponent Version="3">
+			<Component Version="6">
+				<Params Version="1">
+					<Param Index="0" ObjectRef="122"/>
+					<Param Index="1" ObjectRef="123"/>
+				</Params>
+				<Bypass>false</Bypass>
+				<Intrinsic>true</Intrinsic>
+				<ArchivedType>0</ArchivedType>
+				<ID>1</ID>
+			</Component>
+			<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+			<ChannelType>0</ChannelType>
+			<FrameRate>5292000</FrameRate>
+			<AudioComponentType>0</AudioComponentType>
+		</AudioComponent>
+		<FilterPreset>0</FilterPreset>
+		<FilterMatchName>Internal Volume Mono</FilterMatchName>
+		<FilterIndex>-1</FilterIndex>
+		<ChannelConfigData>{"in":[{"layout":[0],"name":"Mono In","type":0}],"out":[{"layout":[0],"name":"Mono Out","type":0}]}</ChannelConfigData>
+	</AudioFilterComponent>
+	<AudioClip ObjectID="115" ClassID="b8830d03-de02-41ee-84ec-fe566dc70cd9" Version="8">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.name>BE.Prefs.LabelColors.1</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<MarkerOwner Version="1">
+				<Markers ObjectRef="57"/>
+			</MarkerOwner>
+			<Source ObjectRef="59"/>
+			<ClipID>7dbf280e-17ea-4c07-917e-53332e9e76c4</ClipID>
+			<InPoint>0</InPoint>
+			<OutPoint>254016000000</OutPoint>
+		</Clip>
+		<SecondaryContents Version="1">
+			<SecondaryContentItem Index="0" ObjectRef="124"/>
+		</SecondaryContents>
+		<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+	</AudioClip>
+	<AudioFilterComponent ObjectID="116" ClassID="d77a90a0-6c9e-44bf-9b20-de8c21168fe1" Version="4">
+		<AudioComponent Version="3">
+			<Component Version="6">
+				<Params Version="1">
+					<Param Index="0" ObjectRef="125"/>
+					<Param Index="1" ObjectRef="126"/>
+				</Params>
+				<Bypass>false</Bypass>
+				<Intrinsic>true</Intrinsic>
+				<ArchivedType>0</ArchivedType>
+				<ID>1</ID>
+			</Component>
+			<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+			<ChannelType>0</ChannelType>
+			<FrameRate>5292000</FrameRate>
+			<AudioComponentType>0</AudioComponentType>
+		</AudioComponent>
+		<FilterPreset>0</FilterPreset>
+		<FilterMatchName>Internal Volume Mono</FilterMatchName>
+		<FilterIndex>-1</FilterIndex>
+		<ChannelConfigData>{"in":[{"layout":[0],"name":"Mono In","type":0}],"out":[{"layout":[0],"name":"Mono Out","type":0}]}</ChannelConfigData>
+	</AudioFilterComponent>
+	<AudioClip ObjectID="117" ClassID="b8830d03-de02-41ee-84ec-fe566dc70cd9" Version="8">
+		<Clip Version="18">
+			<Node Version="1">
+				<Properties Version="1">
+					<asl.clip.label.name>BE.Prefs.LabelColors.1</asl.clip.label.name>
+				</Properties>
+			</Node>
+			<MarkerOwner Version="1">
+				<Markers ObjectRef="64"/>
+			</MarkerOwner>
+			<Source ObjectRef="66"/>
+			<ClipID>55f113fa-b0f5-48bf-b8f3-00689a856310</ClipID>
+			<InPoint>0</InPoint>
+			<OutPoint>508032000000</OutPoint>
+		</Clip>
+		<SecondaryContents Version="1">
+			<SecondaryContentItem Index="0" ObjectRef="127"/>
+		</SecondaryContents>
+		<AudioChannelLayout>[{"channellabel":0}]</AudioChannelLayout>
+	</AudioClip>
+	<AudioComponentParam ObjectID="118" ClassID="a714635e-a628-4b27-9d59-77eba47dbc1a" Version="9">
+		<UnitsString>dB</UnitsString>
+		<ParameterControlType>2</ParameterControlType>
+		<UpperBound>5.6234130859375</UpperBound>
+		<Timestamp>0</Timestamp>
+		<Name>Volume</Name>
+	</AudioComponentParam>
+	<AudioComponentParam ObjectID="119" ClassID="32657501-3aa4-445f-a49b-d09ecb9fa1ae" Version="9">
+		<ParameterControlType>4</ParameterControlType>
+		<Timestamp>0</Timestamp>
+		<Name>Mute</Name>
+	</AudioComponentParam>
+	<AudioComponentParam ObjectID="120" ClassID="a714635e-a628-4b27-9d59-77eba47dbc1a" Version="9">
+		<UnitsString>dB</UnitsString>
+		<ParameterControlType>2</ParameterControlType>
+		<UpperBound>5.6234130859375</UpperBound>
+		<Timestamp>0</Timestamp>
+		<Name>Volume</Name>
+	</AudioComponentParam>
+	<AudioComponentParam ObjectID="121" ClassID="32657501-3aa4-445f-a49b-d09ecb9fa1ae" Version="9">
+		<ParameterControlType>4</ParameterControlType>
+		<Timestamp>0</Timestamp>
+		<Name>Mute</Name>
+	</AudioComponentParam>
+	<AudioComponentParam ObjectID="122" ClassID="32657501-3aa4-445f-a49b-d09ecb9fa1ae" Version="9">
+		<ParameterControlType>4</ParameterControlType>
+		<Timestamp>0</Timestamp>
+		<Name>Mute</Name>
+	</AudioComponentParam>
+	<AudioComponentParam ObjectID="123" ClassID="a714635e-a628-4b27-9d59-77eba47dbc1a" Version="9">
+		<StartKeyframe>-91445760000000000,0.177827998996,0,0,0,0,0,0</StartKeyframe>
+		<CurrentValue>0.17782799899578094</CurrentValue>
+		<UnitsString>dB</UnitsString>
+		<ParameterControlType>2</ParameterControlType>
+		<Timestamp>0</Timestamp>
+		<Name>Level</Name>
+	</AudioComponentParam>
+	<SecondaryContent ObjectID="124" ClassID="f9d004b5-cb04-4e2f-af6f-64fadc2c4be9" Version="1">
+		<Content ObjectRef="59"/>
+		<ChannelIndex>0</ChannelIndex>
+	</SecondaryContent>
+	<AudioComponentParam ObjectID="125" ClassID="32657501-3aa4-445f-a49b-d09ecb9fa1ae" Version="9">
+		<ParameterControlType>4</ParameterControlType>
+		<Timestamp>0</Timestamp>
+		<Name>Mute</Name>
+	</AudioComponentParam>
+	<AudioComponentParam ObjectID="126" ClassID="a714635e-a628-4b27-9d59-77eba47dbc1a" Version="9">
+		<StartKeyframe>-91445760000000000,0.177827998996,0,0,0,0,0,0</StartKeyframe>
+		<CurrentValue>0.17782799899578094</CurrentValue>
+		<UnitsString>dB</UnitsString>
+		<ParameterControlType>2</ParameterControlType>
+		<Timestamp>0</Timestamp>
+		<Name>Level</Name>
+	</AudioComponentParam>
+	<SecondaryContent ObjectID="127" ClassID="f9d004b5-cb04-4e2f-af6f-64fadc2c4be9" Version="1">
+		<Content ObjectRef="66"/>
+		<ChannelIndex>0</ChannelIndex>
+	</SecondaryContent>
+</PremiereData>
+

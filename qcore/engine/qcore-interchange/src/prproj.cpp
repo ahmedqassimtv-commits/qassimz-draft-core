@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <span>
 #include <sstream>
@@ -1030,237 +1031,616 @@ void collect_preserved_prproj_edits(xml_node& root,
   }
 }
 
-// Builds a fresh, self-consistent <PremiereData Version="3"> XML string from a
-// timeline_project that was not originally loaded from .prproj.
-[[nodiscard]] std::string build_fresh_prproj_xml(
-    const timeline_project& project) {
-  std::ostringstream out;
-  out << "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n";
-  out << "<PremiereData Version=\"3\">\n";
+// ---------------------------------------------------------------------------
+// Fresh .prproj writer.
+//
+// Writes the object graph Premiere Pro writes itself, reduced to what Premiere needs to open the project. Checked
+// against Premiere Pro 2025 (25.x) on Windows: it rebuilds on open the project and view settings, the media stream
+// details (frame size, codec, channel map), the markers and the clip logging info, so those are not written; it
+// refuses a project without the audio mixer objects (track fader, meter and panner, the master track and its
+// inlet), so those are. Every ObjectUID and ClipID is a GUID derived from the project's name and the object's
+// position, so the same project always gives the same bytes.
+namespace fresh {
 
-  std::size_t next_id = 10;
-  auto alloc_id = [&]() -> std::string { return std::to_string(next_id++); };
+constexpr std::string_view kVideoMediaType = "228cda18-3625-4d2d-951e-348879e4ed93";
+constexpr std::string_view kAudioMediaType = "80b8e3d5-6dca-4195-aefb-cb5f407ab009";
+constexpr std::string_view kDataMediaType = "d8143ffe-eec4-4d2a-a909-d5f7bf094dc5";
+constexpr std::int64_t kAudioTicksPerSample = kTicksPerSecond / 48000;  // 5292000: Premiere's 48 kHz audio time base
 
-  // Emit Media objects
-  std::unordered_map<std::string, std::string> media_uid_map;
-  for (std::size_t mi = 0; mi < project.media.size(); ++mi) {
-    const media_ref& m = project.media[mi];
-    const std::string uid = m.id.empty() ? ("media-" + std::to_string(mi + 1)) : m.id;
-    media_uid_map[m.id] = uid;
-    out << "  <Media ObjectUID=\"" << escape_xml(uid) << "\" Version=\"27\">\n";
-    out << "    <Title>" << escape_xml(m.name) << "</Title>\n";
-    out << "    <FilePath>" << escape_xml(m.path) << "</FilePath>\n";
-    out << "    <ActualMediaFilePath>" << escape_xml(m.path)
-        << "</ActualMediaFilePath>\n";
-    out << "  </Media>\n";
+struct channels {
+  std::string_view layout;
+  int type;  // Premiere ChannelType: 0 mono, 1 stereo
+};
+constexpr channels kMono{R"([{"channellabel":0}])", 0};
+constexpr channels kStereo{R"([{"channellabel":100},{"channellabel":101}])", 1};
+
+[[nodiscard]] channels channels_of(const media_ref& m) noexcept {
+  return m.audio_channels == 1 ? kMono : kStereo;
+}
+
+// Premiere writes Windows paths with backslashes; a path that starts with a drive letter is turned into that form.
+[[nodiscard]] std::string premiere_path(const std::string& p) {
+  std::string out = p;
+  if (out.size() >= 2 && out[1] == ':') {
+    std::replace(out.begin(), out.end(), '/', '\\');
+  }
+  return out;
+}
+
+class graph {
+ public:
+  explicit graph(std::string_view seed) : seed_(hash(seed, 1469598103934665603ULL)) {}
+
+  [[nodiscard]] std::string id() { return std::to_string(next_id_++); }
+
+  // A GUID in the 8-4-4-4-12 form Premiere uses, the same for the same project and call order.
+  [[nodiscard]] std::string uid() {
+    const std::uint64_t a = mix(seed_ + 0x9E3779B97F4A7C15ULL * ++next_uid_);
+    const std::uint64_t b = mix(a ^ 0xD1B54A32D192ED03ULL);
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%08x-%04x-4%03x-%04x-%012llx", static_cast<unsigned>(a >> 32),
+                  static_cast<unsigned>((a >> 16) & 0xFFFF), static_cast<unsigned>(a & 0x0FFF),
+                  static_cast<unsigned>(0x8000 | ((b >> 48) & 0x3FFF)),
+                  static_cast<unsigned long long>(b & 0xFFFFFFFFFFFFULL));
+    return buf;
   }
 
-  for (std::size_t si = 0; si < project.sequences.size(); ++si) {
-    const sequence& seq = project.sequences[si];
-    const std::string seq_uid =
-        seq.id.empty() ? ("seq-" + std::to_string(si + 1)) : seq.id;
-    const std::string vtg_id = alloc_id();
-    const std::string atg_id = alloc_id();
+  [[nodiscard]] std::size_t next_id() const noexcept { return next_id_; }
 
-    std::vector<std::string> video_track_uids;
-    std::vector<std::string> audio_track_uids;
-    std::ostringstream track_objects;
-    std::ostringstream item_objects;
+ private:
+  static std::uint64_t hash(std::string_view s, std::uint64_t h) noexcept {
+    for (const unsigned char c : s) {
+      h = (h ^ c) * 1099511628211ULL;
+    }
+    return h;
+  }
+  static std::uint64_t mix(std::uint64_t z) noexcept {  // splitmix64 finaliser
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+    return z ^ (z >> 31);
+  }
 
-    for (std::size_t ti = 0; ti < seq.tracks.size(); ++ti) {
-      const track& trk = seq.tracks[ti];
-      const bool is_audio = (trk.kind == track_kind::audio);
-      const std::string trk_uid =
-          (is_audio ? "atrk-" : "vtrk-") + std::to_string(si + 1) + "-" +
-          std::to_string(ti + 1);
-      if (is_audio) {
-        audio_track_uids.push_back(trk_uid);
-      } else {
-        video_track_uids.push_back(trk_uid);
+  std::uint64_t seed_;
+  std::size_t next_id_ = 2;  // 1 is the Project
+  std::uint64_t next_uid_ = 0;
+};
+
+// One media file as the project bin holds it.
+struct media_objects {
+  std::string media_uid;
+  std::string master_uid;
+  std::string item_uid;
+  std::string video_source_id;  // empty: the file has no video
+  std::string audio_source_id;  // empty: the file has no audio
+  channels audio = kStereo;
+  const media_ref* ref = nullptr;
+};
+
+void audio_component_chain(std::ostream& out, const std::string& id, channels ch, bool default_volume,
+                           const std::vector<std::string>& components) {
+  out << "\t<AudioComponentChain ObjectID=\"" << id
+      << "\" ClassID=\"3cb131d1-d3c0-47ae-a19a-bdf75ea11674\" Version=\"3\">\n";
+  if (default_volume) {
+    out << "\t\t<DefaultVol>true</DefaultVol>\n\t\t<DefaultVolumeComponentID>1</DefaultVolumeComponentID>\n";
+    if (ch.type == 1) out << "\t\t<DefaultChannelVolumeComponentID>2</DefaultChannelVolumeComponentID>\n";
+  }
+  out << "\t\t<ComponentChain Version=\"3\">\n";
+  if (!components.empty()) {
+    out << "\t\t\t<Components Version=\"1\">\n";
+    for (std::size_t i = 0; i < components.size(); ++i) {
+      out << "\t\t\t\t<Component Index=\"" << i << "\" ObjectRef=\"" << components[i] << "\"/>\n";
+    }
+    out << "\t\t\t</Components>\n";
+  }
+  out << "\t\t</ComponentChain>\n"
+      << "\t\t<AudioChannelLayout>" << ch.layout << "</AudioChannelLayout>\n"
+      << "\t\t<ChannelType>" << ch.type << "</ChannelType>\n"
+      << "\t\t<FrameRate>" << kAudioTicksPerSample << "</FrameRate>\n"
+      << "\t\t<AutomationMode>1</AutomationMode>\n"
+      << "\t</AudioComponentChain>\n";
+}
+
+// The fader (volume, mute) and meter every audio track and the master track carry.
+std::vector<std::string> fader_and_meter(std::ostream& out, graph& g) {
+  const std::string fader = g.id(), meter = g.id(), volume = g.id(), mute = g.id();
+  out << "\t<AudioFader ObjectID=\"" << fader << "\" ClassID=\"1a38c583-ed5c-11d5-abc4-c1cbf61ec590\" Version=\"3\">\n"
+      << "\t\t<AudioComponent Version=\"3\">\n\t\t\t<Component Version=\"6\">\n\t\t\t\t<Params Version=\"1\">\n"
+      << "\t\t\t\t\t<Param Index=\"0\" ObjectRef=\"" << volume << "\"/>\n"
+      << "\t\t\t\t\t<Param Index=\"1\" ObjectRef=\"" << mute << "\"/>\n"
+      << "\t\t\t\t</Params>\n\t\t\t\t<Bypass>false</Bypass>\n\t\t\t\t<Intrinsic>false</Intrinsic>\n"
+      << "\t\t\t\t<ArchivedType>0</ArchivedType>\n\t\t\t\t<ID>1</ID>\n\t\t\t</Component>\n"
+      << "\t\t\t<AudioChannelLayout>" << kStereo.layout << "</AudioChannelLayout>\n"
+      << "\t\t\t<ChannelType>1</ChannelType>\n\t\t\t<FrameRate>" << kAudioTicksPerSample << "</FrameRate>\n"
+      << "\t\t\t<AudioComponentType>1</AudioComponentType>\n\t\t</AudioComponent>\n\t</AudioFader>\n";
+  out << "\t<AudioMeter ObjectID=\"" << meter << "\" ClassID=\"72ea4700-f615-11d5-abc4-c186585e63e0\" Version=\"2\">\n"
+      << "\t\t<AudioComponent Version=\"3\">\n\t\t\t<Component Version=\"6\">\n"
+      << "\t\t\t\t<Bypass>false</Bypass>\n\t\t\t\t<Intrinsic>false</Intrinsic>\n"
+      << "\t\t\t\t<ArchivedType>0</ArchivedType>\n\t\t\t\t<ID>2</ID>\n\t\t\t</Component>\n"
+      << "\t\t\t<AudioChannelLayout>" << kStereo.layout << "</AudioChannelLayout>\n"
+      << "\t\t\t<ChannelType>1</ChannelType>\n\t\t\t<FrameRate>" << kAudioTicksPerSample << "</FrameRate>\n"
+      << "\t\t\t<AudioComponentType>2</AudioComponentType>\n\t\t</AudioComponent>\n\t</AudioMeter>\n";
+  out << "\t<AudioComponentParam ObjectID=\"" << volume
+      << "\" ClassID=\"a714635e-a628-4b27-9d59-77eba47dbc1a\" Version=\"9\">\n"
+      << "\t\t<UnitsString>dB</UnitsString>\n\t\t<ParameterControlType>2</ParameterControlType>\n"
+      << "\t\t<UpperBound>5.6234130859375</UpperBound>\n\t\t<Timestamp>0</Timestamp>\n\t\t<Name>Volume</Name>\n"
+      << "\t</AudioComponentParam>\n";
+  out << "\t<AudioComponentParam ObjectID=\"" << mute
+      << "\" ClassID=\"32657501-3aa4-445f-a49b-d09ecb9fa1ae\" Version=\"9\">\n"
+      << "\t\t<ParameterControlType>4</ParameterControlType>\n\t\t<Timestamp>0</Timestamp>\n\t\t<Name>Mute</Name>\n"
+      << "\t</AudioComponentParam>\n";
+  return {fader, meter};
+}
+
+void pan_component(std::ostream& out, bool stereo_to_stereo, const std::string& id, const std::string& balance_id) {
+  const char* tag = stereo_to_stereo ? "StereoToStereoPanProcessor" : "DefaultPanProcessor";
+  const char* cls = stereo_to_stereo ? "7bf86a01-efbe-11d5-abc4-c1ce2b1e9090" : "33a94282-ee2c-11d5-abc4-c1cd7f9e3c10";
+  out << "\t<" << tag << " ObjectID=\"" << id << "\" ClassID=\"" << cls << "\" Version=\""
+      << (stereo_to_stereo ? 1 : 2) << "\">\n"
+      << "\t\t<PanProcessor Version=\"3\">\n\t\t\t<AudioComponent Version=\"3\">\n\t\t\t\t<Component Version=\"6\">\n";
+  if (stereo_to_stereo) {
+    out << "\t\t\t\t\t<Params Version=\"1\">\n\t\t\t\t\t\t<Param Index=\"0\" ObjectRef=\"" << balance_id
+        << "\"/>\n\t\t\t\t\t</Params>\n";
+  }
+  out << "\t\t\t\t\t<Bypass>false</Bypass>\n\t\t\t\t\t<Intrinsic>false</Intrinsic>\n"
+      << "\t\t\t\t\t<ArchivedType>0</ArchivedType>\n\t\t\t\t\t<ID>4294967280</ID>\n\t\t\t\t</Component>\n"
+      << "\t\t\t\t<AudioChannelLayout>" << kStereo.layout << "</AudioChannelLayout>\n"
+      << "\t\t\t\t<ChannelType>1</ChannelType>\n\t\t\t\t<FrameRate>" << kAudioTicksPerSample << "</FrameRate>\n"
+      << "\t\t\t\t<AudioComponentType>0</AudioComponentType>\n\t\t\t</AudioComponent>\n\t\t</PanProcessor>\n";
+  if (!stereo_to_stereo) {
+    out << "\t\t<DefaultPannerInputChannelType>1</DefaultPannerInputChannelType>\n"
+        << "\t\t<DefaultPannerOutputChannelType>1</DefaultPannerOutputChannelType>\n";
+  }
+  out << "\t</" << tag << ">\n";
+  if (stereo_to_stereo) {
+    out << "\t<AudioComponentParam ObjectID=\"" << balance_id
+        << "\" ClassID=\"a714635e-a628-4b27-9d59-77eba47dbc1a\" Version=\"9\">\n"
+        << "\t\t<StartKeyframe>-91445760000000000,0.5,0,0,0,0,0,0</StartKeyframe>\n"
+        << "\t\t<CurrentValue>0.5</CurrentValue>\n\t\t<ParameterControlType>2</ParameterControlType>\n"
+        << "\t\t<Timestamp>0</Timestamp>\n\t\t<Name>Balance</Name>\n\t</AudioComponentParam>\n";
+  }
+}
+
+// The AudioTrack part shared by clip tracks and the master track.
+void audio_track_part(std::ostream& out, graph& g, const std::string& chain_id, const std::string& panner_id,
+                      int sub_type, int assign) {
+  out << "\t\t<AudioTrack Version=\"11\">\n\t\t\t<ComponentOwner Version=\"1\">\n"
+      << "\t\t\t\t<Components ObjectRef=\"" << chain_id << "\"/>\n\t\t\t</ComponentOwner>\n"
+      << "\t\t\t<Panner ObjectRef=\"" << panner_id << "\"/>\n\t\t\t<ChannelType>1</ChannelType>\n"
+      << "\t\t\t<FrameRate>" << kAudioTicksPerSample << "</FrameRate>\n\t\t\t<AutomationMode>1</AutomationMode>\n"
+      << "\t\t\t<SubType>" << sub_type << "</SubType>\n\t\t\t<Assign>" << assign << "</Assign>\n"
+      << "\t\t\t<NextPannerID>4294967279</NextPannerID>\n\t\t\t<Solo>0</Solo>\n\t\t\t<MutedBySolo>0</MutedBySolo>\n"
+      << "\t\t\t<ID>" << g.uid() << "</ID>\n\t\t</AudioTrack>\n";
+}
+
+void track_part(std::ostream& out, std::string_view media_type, std::size_t index, std::size_t track_id,
+                const char* indent) {
+  out << indent << "<Track Version=\"3\">\n"
+      << indent << "\t<IsLocked>false</IsLocked>\n"
+      << indent << "\t<MediaType>" << media_type << "</MediaType>\n"
+      << indent << "\t<Index>" << index << "</Index>\n"
+      << indent << "\t<IsMuted>false</IsMuted>\n"
+      << indent << "\t<IsSyncLocked>true</IsSyncLocked>\n"
+      << indent << "\t<ID>" << track_id << "</ID>\n"
+      << indent << "</Track>\n";
+}
+
+// Clip effects in the form read_prproj() understands. Premiere does not read these components back as its own
+// effects (they carry no ClassID or match name); they are kept so a project written and read here keeps them.
+std::vector<std::string> effect_components(std::ostream& out, graph& g, const clip_item& clip, bool is_audio) {
+  std::vector<std::string> ids;
+  for (const effect_ref& eff : clip.effects) {
+    const std::string comp_id = g.id();
+    ids.push_back(comp_id);
+    std::vector<std::string> param_ids;
+    for (const effect_param_ref& ep : eff.numeric_params) {
+      const std::string pid = g.id();
+      param_ids.push_back(pid);
+      const char* ptag = is_audio ? "AudioComponentParam" : "VideoComponentParam";
+      out << "\t<" << ptag << " ObjectID=\"" << pid << "\" Version=\"9\">\n"
+          << "\t\t<Name>" << escape_xml(ep.name) << "</Name>\n"
+          << "\t\t<CurrentValue>" << ep.value << "</CurrentValue>\n"
+          << "\t</" << ptag << ">\n";
+    }
+    const char* ctag = is_audio ? "AudioFilterComponent" : "VideoFilterComponent";
+    out << "\t<" << ctag << " ObjectID=\"" << comp_id << "\" Version=\"3\">\n"
+        << "\t\t<Component Version=\"6\">\n"
+        << "\t\t\t<DisplayName>" << escape_xml(eff.name) << "</DisplayName>\n"
+        << "\t\t\t<Bypass>" << (eff.enabled ? "false" : "true") << "</Bypass>\n"
+        << "\t\t\t<Params Version=\"1\">\n";
+    for (std::size_t pi = 0; pi < param_ids.size(); ++pi) {
+      out << "\t\t\t\t<Param Index=\"" << pi << "\" ObjectRef=\"" << param_ids[pi] << "\"/>\n";
+    }
+    out << "\t\t\t</Params>\n\t\t</Component>\n\t</" << ctag << ">\n";
+  }
+  return ids;
+}
+
+}  // namespace fresh
+
+[[nodiscard]] std::string build_fresh_prproj_xml(const timeline_project& project, import_report& report) {
+  using namespace fresh;
+  graph g(project.name + "|" + (project.sequences.empty() ? std::string{} : project.sequences.front().name));
+  std::ostringstream objects;  // every object after the Project and the root bin
+  std::vector<std::string> bin_items;
+
+  // ---- media: one bin item, master clip and Media per file
+  const sequence* first = project.sequences.empty() ? nullptr : &project.sequences.front();
+  std::unordered_map<std::string, media_objects> media;
+  for (const media_ref& m : project.media) {
+    media_objects mo;
+    mo.ref = &m;
+    mo.media_uid = g.uid();
+    mo.master_uid = g.uid();
+    mo.item_uid = g.uid();
+    mo.audio = channels_of(m);
+    bin_items.push_back(mo.item_uid);
+    const std::string duration = std::to_string(std::max<std::int64_t>(m.duration_ticks, 1));
+    std::vector<std::string> chains, clips;
+    if (m.has_video) {
+      const std::string clip_id = g.id();
+      mo.video_source_id = g.id();
+      clips.push_back(clip_id);
+      objects << "\t<VideoClip ObjectID=\"" << clip_id
+              << "\" ClassID=\"9308dbef-2440-4acb-9ab2-953b9a4e82ec\" Version=\"11\">\n"
+              << "\t\t<Clip Version=\"18\">\n\t\t\t<Source ObjectRef=\"" << mo.video_source_id << "\"/>\n"
+              << "\t\t\t<ClipID>" << g.uid() << "</ClipID>\n\t\t</Clip>\n\t\t<PosterFrame>0</PosterFrame>\n"
+              << "\t</VideoClip>\n"
+              << "\t<VideoMediaSource ObjectID=\"" << mo.video_source_id
+              << "\" ClassID=\"e64ddf74-8fac-4682-8aa8-0e0ca2248949\" Version=\"2\">\n"
+              << "\t\t<MediaSource Version=\"4\">\n\t\t\t<Content Version=\"10\">\n\t\t\t</Content>\n"
+              << "\t\t\t<Media ObjectURef=\"" << mo.media_uid << "\"/>\n\t\t</MediaSource>\n"
+              << "\t\t<OriginalDuration>" << duration << "</OriginalDuration>\n\t</VideoMediaSource>\n";
+    }
+    if (m.has_audio) {
+      const std::string chain_id = g.id(), clip_id = g.id();
+      mo.audio_source_id = g.id();
+      chains.push_back(chain_id);
+      clips.push_back(clip_id);
+      audio_component_chain(objects, chain_id, mo.audio, true, {});
+      objects << "\t<AudioClip ObjectID=\"" << clip_id
+              << "\" ClassID=\"b8830d03-de02-41ee-84ec-fe566dc70cd9\" Version=\"8\">\n"
+              << "\t\t<Clip Version=\"18\">\n\t\t\t<Source ObjectRef=\"" << mo.audio_source_id << "\"/>\n"
+              << "\t\t\t<ClipID>" << g.uid() << "</ClipID>\n\t\t</Clip>\n"
+              << "\t\t<AudioChannelLayout>" << mo.audio.layout << "</AudioChannelLayout>\n\t</AudioClip>\n"
+              << "\t<AudioMediaSource ObjectID=\"" << mo.audio_source_id
+              << "\" ClassID=\"f588da05-fc2a-4fbc-9383-74d653b379e3\" Version=\"2\">\n"
+              << "\t\t<MediaSource Version=\"4\">\n\t\t\t<Content Version=\"10\">\n\t\t\t</Content>\n"
+              << "\t\t\t<Media ObjectURef=\"" << mo.media_uid << "\"/>\n\t\t</MediaSource>\n"
+              << "\t\t<OriginalDuration>" << duration << "</OriginalDuration>\n\t</AudioMediaSource>\n";
+    }
+    objects << "\t<ClipProjectItem ObjectUID=\"" << mo.item_uid
+            << "\" ClassID=\"cb4e0ed7-aca1-4171-8525-e3658dec06dd\" Version=\"1\">\n"
+            << "\t\t<ProjectItem Version=\"1\">\n\t\t\t<Node Version=\"1\">\n\t\t\t</Node>\n"
+            << "\t\t\t<Name>" << escape_xml(m.name) << "</Name>\n\t\t</ProjectItem>\n"
+            << "\t\t<MasterClip ObjectURef=\"" << mo.master_uid << "\"/>\n\t</ClipProjectItem>\n";
+    objects << "\t<MasterClip ObjectUID=\"" << mo.master_uid
+            << "\" ClassID=\"fb11c33a-b0a9-4465-aa94-b6d5db2628cf\" Version=\"12\">\n";
+    if (!chains.empty()) {
+      objects << "\t\t<AudioComponentChains Version=\"1\">\n";
+      for (std::size_t i = 0; i < chains.size(); ++i) {
+        objects << "\t\t\t<AudioComponentChain Index=\"" << i << "\" ObjectRef=\"" << chains[i] << "\"/>\n";
       }
+      objects << "\t\t</AudioComponentChains>\n";
+    }
+    objects << "\t\t<Clips Version=\"1\">\n";
+    for (std::size_t i = 0; i < clips.size(); ++i) {
+      objects << "\t\t\t<Clip Index=\"" << i << "\" ObjectRef=\"" << clips[i] << "\"/>\n";
+    }
+    objects << "\t\t</Clips>\n\t\t<Name>" << escape_xml(m.name) << "</Name>\n"
+            << "\t\t<MasterClipChangeVersion>1</MasterClipChangeVersion>\n\t</MasterClip>\n";
+    // stream details (checked against Premiere 2025: without them the media never loads)
+    std::string audio_stream, video_stream;
+    if (m.has_audio) {
+      audio_stream = g.id();
+      const std::uint32_t rate = m.audio_sample_rate > 0 ? m.audio_sample_rate : 48000;
+      objects << "\t<AudioStream ObjectID=\"" << audio_stream
+              << "\" ClassID=\"0b5cf52f-2b85-4863-890b-8844b64ecfe9\" Version=\"7\">\n"
+              << "\t\t<AudioChannelLayout>" << mo.audio.layout << "</AudioChannelLayout>\n"
+              << "\t\t<FrameRate>" << kTicksPerSecond / rate << "</FrameRate>\n"
+              << "\t\t<Duration>" << duration << "</Duration>\n\t\t<SampleType>7</SampleType>\n\t</AudioStream>\n";
+    }
+    if (m.has_video) {
+      video_stream = g.id();
+      const std::int64_t frame =
+          m.video_frame_ticks > 0 ? m.video_frame_ticks
+                                  : frame_duration_ticks_from_fps(first ? first->fps : rational_rate{24, 1});
+      const std::uint32_t w = m.width > 0 ? m.width : (first ? first->frame_width : 1920U);
+      const std::uint32_t h = m.height > 0 ? m.height : (first ? first->frame_height : 1080U);
+      objects << "\t<VideoStream ObjectID=\"" << video_stream
+              << "\" ClassID=\"a36e4719-3ec6-4a0c-ab11-8b4aab377aa5\" Version=\"20\">\n"
+              << "\t\t<FrameRate>" << frame << "</FrameRate>\n\t\t<Duration>" << duration << "</Duration>\n"
+              << "\t\t<FrameRect>0,0," << w << "," << h << "</FrameRect>\n\t</VideoStream>\n";
+    }
+    objects << "\t<Media ObjectUID=\"" << mo.media_uid
+            << "\" ClassID=\"7a5c103e-f3ac-4391-b6b4-7cc3d2f9a7ff\" Version=\"29\">\n";
+    if (!audio_stream.empty()) objects << "\t\t<AudioStream ObjectRef=\"" << audio_stream << "\"/>\n";
+    if (!video_stream.empty()) objects << "\t\t<VideoStream ObjectRef=\"" << video_stream << "\"/>\n";
+    objects
+            << "\t\t<FilePath>" << escape_xml(premiere_path(m.path)) << "</FilePath>\n"
+            << "\t\t<Title>" << escape_xml(m.name) << "</Title>\n"
+            << "\t\t<FileKey>" << g.uid() << "</FileKey>\n"
+            << "\t\t<ConformedAudioRate>" << kAudioTicksPerSample << "</ConformedAudioRate>\n"
+            << "\t\t<ActualMediaFilePath>" << escape_xml(premiere_path(m.path)) << "</ActualMediaFilePath>\n"
+            << "\t</Media>\n";
+    media.emplace(m.id, std::move(mo));
+  }
 
-      std::vector<std::string> item_ids;
+  // ---- sequences
+  for (const sequence& seq : project.sequences) {
+    const std::string seq_uid = g.uid(), seq_master = g.uid(), seq_item = g.uid();
+    bin_items.push_back(seq_item);
+    const std::string vtg = g.id(), atg = g.id(), dtg = g.id();
+    const std::int64_t frame_ticks = frame_duration_ticks_from_fps(seq.fps);
+    const std::string frame_rect =
+        "0,0," + std::to_string(seq.frame_width) + "," + std::to_string(seq.frame_height);
+    std::int64_t seq_end = seq.duration_ticks;
+
+    std::vector<std::string> video_tracks, audio_tracks;
+    std::map<std::uint32_t, std::vector<std::string>> link_items;  // link group -> track items
+    for (const track& trk : seq.tracks) {
+      const bool is_audio = trk.kind == track_kind::audio;
+      const std::string track_uid = g.uid();
+      (is_audio ? audio_tracks : video_tracks).push_back(track_uid);
+      const std::size_t index = (is_audio ? audio_tracks : video_tracks).size() - 1;
+      std::vector<std::string> items;
       for (const clip_item& clip : trk.clips) {
-        const std::string item_id = alloc_id();
-        const std::string subclip_id = alloc_id();
-        const std::string clip_obj_id = alloc_id();
-        const std::string source_id = alloc_id();
-        item_ids.push_back(item_id);
-
-        // Optional ComponentChain for numeric effects
-        std::string chain_id;
-        if (!clip.effects.empty()) {
-          chain_id = alloc_id();
-          std::vector<std::string> comp_ids;
-          for (const effect_ref& eff : clip.effects) {
-            const std::string comp_id = alloc_id();
-            comp_ids.push_back(comp_id);
-            std::vector<std::string> param_ids;
-            for (const effect_param_ref& ep : eff.numeric_params) {
-              const std::string pid = alloc_id();
-              param_ids.push_back(pid);
-              item_objects
-                  << "  <"
-                  << (is_audio ? "AudioComponentParam" : "VideoComponentParam")
-                  << " ObjectID=\"" << pid << "\" Version=\"9\">\n"
-                  << "    <Name>" << escape_xml(ep.name) << "</Name>\n"
-                  << "    <CurrentValue>" << ep.value << "</CurrentValue>\n"
-                  << "  </"
-                  << (is_audio ? "AudioComponentParam" : "VideoComponentParam")
-                  << ">\n";
-            }
-            item_objects
-                << "  <"
-                << (is_audio ? "AudioFilterComponent" : "VideoFilterComponent")
-                << " ObjectID=\"" << comp_id << "\" Version=\"3\">\n"
-                << "    <Component Version=\"6\">\n"
-                << "      <DisplayName>" << escape_xml(eff.name)
-                << "</DisplayName>\n"
-                << "      <Bypass>" << (eff.enabled ? "false" : "true")
-                << "</Bypass>\n"
-                << "      <Params Version=\"1\">\n";
-            for (std::size_t pi = 0; pi < param_ids.size(); ++pi) {
-              item_objects << "        <Param Index=\"" << pi
-                           << "\" ObjectRef=\"" << param_ids[pi] << "\"/>\n";
-            }
-            item_objects
-                << "      </Params>\n"
-                << "    </Component>\n"
-                << "  </"
-                << (is_audio ? "AudioFilterComponent" : "VideoFilterComponent")
-                << ">\n";
-          }
-          item_objects
-              << "  <"
-              << (is_audio ? "AudioComponentChain" : "VideoComponentChain")
-              << " ObjectID=\"" << chain_id << "\" Version=\"2\">\n"
-              << "    <ComponentChain Version=\"2\">\n"
-              << "      <Components Version=\"1\">\n";
-          for (std::size_t ci = 0; ci < comp_ids.size(); ++ci) {
-            item_objects << "        <Component Index=\"" << ci
-                         << "\" ObjectRef=\"" << comp_ids[ci] << "\"/>\n";
-          }
-          item_objects
-              << "      </Components>\n"
-              << "    </ComponentChain>\n"
-              << "  </"
-              << (is_audio ? "AudioComponentChain" : "VideoComponentChain")
-              << ">\n";
+        const auto mit = media.find(clip.media_id);
+        const std::string where = "sequence '" + seq.name + "', clip '" + clip.name + "'";
+        if (mit == media.end()) {
+          report.dropped.push_back({"prproj_clip_without_media", where, "the clip names no media of the project"});
+          continue;
         }
-
-        const auto mit = media_uid_map.find(clip.media_id);
-        const std::string resolved_media =
-            (mit != media_uid_map.end()) ? mit->second : clip.media_id;
-
-        item_objects
-            << "  <" << (is_audio ? "AudioMediaSource" : "VideoMediaSource")
-            << " ObjectID=\"" << source_id << "\" Version=\"2\">\n"
-            << "    <MediaSource Version=\"3\">\n"
-            << "      <Media ObjectURef=\"" << escape_xml(resolved_media)
-            << "\"/>\n"
-            << "    </MediaSource>\n"
-            << "  </" << (is_audio ? "AudioMediaSource" : "VideoMediaSource")
-            << ">\n";
-
-        item_objects
-            << "  <" << (is_audio ? "AudioClip" : "VideoClip")
-            << " ObjectID=\"" << clip_obj_id << "\" Version=\"6\">\n"
-            << "    <Clip Version=\"18\">\n"
-            << "      <InPoint>" << clip.in_ticks << "</InPoint>\n"
-            << "      <OutPoint>" << clip.out_ticks << "</OutPoint>\n"
-            << "      <Source ObjectRef=\"" << source_id << "\"/>\n"
-            << "    </Clip>\n"
-            << "  </" << (is_audio ? "AudioClip" : "VideoClip") << ">\n";
-
-        item_objects
-            << "  <SubClip ObjectID=\"" << subclip_id << "\" Version=\"4\">\n"
-            << "    <Name>" << escape_xml(clip.name) << "</Name>\n"
-            << "    <Clip ObjectRef=\"" << clip_obj_id << "\"/>\n"
-            << "  </SubClip>\n";
-
-        item_objects
-            << "  <" << (is_audio ? "AudioClipTrackItem" : "VideoClipTrackItem")
-            << " ObjectID=\"" << item_id << "\" Version=\"6\">\n"
-            << "    <ClipTrackItem Version=\"8\">\n";
-        if (!chain_id.empty()) {
-          item_objects << "      <ComponentOwner Version=\"1\">\n"
-                       << "        <Components ObjectRef=\"" << chain_id
-                       << "\"/>\n"
-                       << "      </ComponentOwner>\n";
+        const media_objects& mo = mit->second;
+        const std::string& source = is_audio ? mo.audio_source_id : mo.video_source_id;
+        if (source.empty()) {
+          report.dropped.push_back({"prproj_clip_stream_missing", where,
+                                    is_audio ? "the media has no audio" : "the media has no video"});
+          continue;
         }
-        item_objects
-            << "      <TrackItem Version=\"3\">\n"
-            << "        <Start>" << clip.start_ticks << "</Start>\n"
-            << "        <End>" << clip.end_ticks << "</End>\n"
-            << "      </TrackItem>\n"
-            << "      <SubClip ObjectRef=\"" << subclip_id << "\"/>\n"
-            << "    </ClipTrackItem>\n"
-            << "  </" << (is_audio ? "AudioClipTrackItem" : "VideoClipTrackItem")
-            << ">\n";
+        seq_end = std::max(seq_end, clip.end_ticks);
+        const std::string item = g.id(), chain = g.id(), subclip = g.id(), instance = g.id();
+        items.push_back(item);
+        if (clip.link_group != 0) link_items[clip.link_group].push_back(item);
+        const std::vector<std::string> fx = effect_components(objects, g, clip, is_audio);
+        if (is_audio) {
+          audio_component_chain(objects, chain, mo.audio, true, fx);
+          objects << "\t<AudioClip ObjectID=\"" << instance
+                  << "\" ClassID=\"b8830d03-de02-41ee-84ec-fe566dc70cd9\" Version=\"8\">\n"
+                  << "\t\t<Clip Version=\"18\">\n\t\t\t<Source ObjectRef=\"" << source << "\"/>\n"
+                  << "\t\t\t<ClipID>" << g.uid() << "</ClipID>\n"
+                  << "\t\t\t<InPoint>" << clip.in_ticks << "</InPoint>\n"
+                  << "\t\t\t<OutPoint>" << clip.out_ticks << "</OutPoint>\n\t\t</Clip>\n"
+                  << "\t\t<AudioChannelLayout>" << mo.audio.layout << "</AudioChannelLayout>\n\t</AudioClip>\n";
+        } else {
+          objects << "\t<VideoComponentChain ObjectID=\"" << chain
+                  << "\" ClassID=\"0970e08a-f58f-4108-b29a-1a717b8e12e2\" Version=\"3\">\n"
+                  << "\t\t<DefaultMotion>true</DefaultMotion>\n\t\t<DefaultOpacity>true</DefaultOpacity>\n"
+                  << "\t\t<DefaultMotionComponentID>2</DefaultMotionComponentID>\n"
+                  << "\t\t<DefaultOpacityComponentID>1</DefaultOpacityComponentID>\n"
+                  << "\t\t<ComponentChain Version=\"3\">\n";
+          if (!fx.empty()) {
+            objects << "\t\t\t<Components Version=\"1\">\n";
+            for (std::size_t i = 0; i < fx.size(); ++i) {
+              objects << "\t\t\t\t<Component Index=\"" << i << "\" ObjectRef=\"" << fx[i] << "\"/>\n";
+            }
+            objects << "\t\t\t</Components>\n";
+          }
+          objects << "\t\t</ComponentChain>\n\t</VideoComponentChain>\n";
+          objects << "\t<VideoClip ObjectID=\"" << instance
+                  << "\" ClassID=\"9308dbef-2440-4acb-9ab2-953b9a4e82ec\" Version=\"11\">\n"
+                  << "\t\t<Clip Version=\"18\">\n\t\t\t<Source ObjectRef=\"" << source << "\"/>\n"
+                  << "\t\t\t<ClipID>" << g.uid() << "</ClipID>\n"
+                  << "\t\t\t<InPoint>" << clip.in_ticks << "</InPoint>\n"
+                  << "\t\t\t<OutPoint>" << clip.out_ticks << "</OutPoint>\n\t\t</Clip>\n"
+                  << "\t\t<PosterFrame>0</PosterFrame>\n\t</VideoClip>\n";
+        }
+        objects << "\t<SubClip ObjectID=\"" << subclip
+                << "\" ClassID=\"e0c58dc9-dbdd-4166-aef7-5db7e3f22e84\" Version=\"6\">\n"
+                << "\t\t<Clip ObjectRef=\"" << instance << "\"/>\n"
+                << "\t\t<MasterClip ObjectURef=\"" << mo.master_uid << "\"/>\n"
+                << "\t\t<OrigChGrp>0</OrigChGrp>\n\t\t<Name>" << escape_xml(clip.name) << "</Name>\n\t</SubClip>\n";
+        objects << "\t<" << (is_audio ? "AudioClipTrackItem" : "VideoClipTrackItem") << " ObjectID=\"" << item
+                << "\" ClassID=\""
+                << (is_audio ? "064ec682-9ba6-11d5-af2d-9ca32c7d6164\" Version=\"11\">\n"
+                             : "368b0406-29e3-4923-9fcd-094fbf9a1089\" Version=\"8\">\n")
+                << "\t\t<ClipTrackItem Version=\"8\">\n\t\t\t<ComponentOwner Version=\"1\">\n"
+                << "\t\t\t\t<Components ObjectRef=\"" << chain << "\"/>\n\t\t\t</ComponentOwner>\n"
+                << "\t\t\t<TrackItem Version=\"3\">\n\t\t\t\t<Start>" << clip.start_ticks << "</Start>\n"
+                << "\t\t\t\t<End>" << clip.end_ticks << "</End>\n\t\t\t</TrackItem>\n"
+                << "\t\t\t<SubClip ObjectRef=\"" << subclip << "\"/>\n\t\t</ClipTrackItem>\n";
+        if (is_audio) {
+          objects << "\t\t<ID>" << g.uid() << "</ID>\n\t</AudioClipTrackItem>\n";
+        } else {
+          objects << "\t\t<FrameRect>" << frame_rect << "</FrameRect>\n"
+                  << "\t\t<PixelAspectRatio>1,1</PixelAspectRatio>\n\t</VideoClipTrackItem>\n";
+        }
       }
-
-      track_objects
-          << "  <" << (is_audio ? "AudioClipTrack" : "VideoClipTrack")
-          << " ObjectUID=\"" << escape_xml(trk_uid) << "\" Version=\"1\">\n"
-          << "    <ClipTrack Version=\"2\">\n"
-          << "      <ClipItems Version=\"3\">\n"
-          << "        <TrackItems Version=\"1\">\n";
-      for (std::size_t ii = 0; ii < item_ids.size(); ++ii) {
-        track_objects << "          <TrackItem Index=\"" << ii
-                      << "\" ObjectRef=\"" << item_ids[ii] << "\"/>\n";
+      // the track itself; audio track IDs follow the master track's ID 1
+      const std::size_t track_id = is_audio ? index + 2 : index + 1;
+      const std::string_view mtype = is_audio ? kAudioMediaType : kVideoMediaType;
+      objects << "\t<" << (is_audio ? "AudioClipTrack" : "VideoClipTrack") << " ObjectUID=\"" << track_uid
+              << "\" ClassID=\""
+              << (is_audio ? "097f6203-99ae-11d5-84f2-8cf14bde7040\" Version=\"6\">\n"
+                           : "f68dcd81-8805-11d5-af2d-9bfa89d4ddd4\" Version=\"1\">\n")
+              << "\t\t<ClipTrack Version=\"2\">\n";
+      track_part(objects, mtype, index, track_id, "\t\t\t");
+      objects << "\t\t\t<ClipItems Version=\"3\">\n";
+      if (!items.empty()) {
+        objects << "\t\t\t\t<TrackItems Version=\"1\">\n";
+        for (std::size_t i = 0; i < items.size(); ++i) {
+          objects << "\t\t\t\t\t<TrackItem Index=\"" << i << "\" ObjectRef=\"" << items[i] << "\"/>\n";
+        }
+        objects << "\t\t\t\t</TrackItems>\n";
       }
-      track_objects
-          << "        </TrackItems>\n"
-          << "      </ClipItems>\n"
-          << "    </ClipTrack>\n"
-          << "  </" << (is_audio ? "AudioClipTrack" : "VideoClipTrack")
-          << ">\n";
+      objects << "\t\t\t\t<MediaType>" << mtype << "</MediaType>\n\t\t\t\t<Index>" << index << "</Index>\n"
+              << "\t\t\t</ClipItems>\n\t\t\t<TransitionItems Version=\"3\">\n"
+              << "\t\t\t\t<MediaType>" << mtype << "</MediaType>\n\t\t\t\t<Index>" << index << "</Index>\n"
+              << "\t\t\t</TransitionItems>\n\t\t</ClipTrack>\n";
+      if (is_audio) {
+        const std::string chain = g.id(), panner = g.id(), balance = g.id();
+        std::ostringstream parts;
+        audio_component_chain(parts, chain, kStereo, false, fader_and_meter(parts, g));
+        pan_component(parts, true, panner, balance);
+        audio_track_part(objects, g, chain, panner, 1, 1);
+        objects << "\t\t<RecordChannel>0</RecordChannel>\n\t</AudioClipTrack>\n" << parts.str();
+      } else {
+        objects << "\t</VideoClipTrack>\n";
+      }
+      if (!trk.transitions.empty()) {
+        report.dropped.push_back({"prproj_transitions_not_written", "sequence '" + seq.name + "'",
+                                  std::to_string(trk.transitions.size()) + " transition(s) on one track"});
+      }
+    }
+    if (!seq.markers.empty()) {
+      report.dropped.push_back({"prproj_markers_not_written", "sequence '" + seq.name + "'",
+                                std::to_string(seq.markers.size()) + " marker(s)"});
     }
 
-    // VideoTrackGroup
-    out << "  <VideoTrackGroup ObjectID=\"" << vtg_id << "\" Version=\"12\">\n"
-        << "    <TrackGroup Version=\"1\">\n"
-        << "      <Tracks Version=\"1\">\n";
-    for (std::size_t vi = 0; vi < video_track_uids.size(); ++vi) {
-      out << "        <Track Index=\"" << vi << "\" ObjectURef=\""
-          << escape_xml(video_track_uids[vi]) << "\"/>\n";
+    // master track, its inlet, mixer
+    const std::string mix = g.id(), mix_chain = g.id(), mix_pan = g.id(), inlet = g.id();
+    {
+      std::ostringstream parts;
+      audio_component_chain(parts, mix_chain, kStereo, false, fader_and_meter(parts, g));
+      pan_component(parts, false, mix_pan, {});
+      objects << "\t<AudioMixTrack ObjectID=\"" << mix
+              << "\" ClassID=\"4b1d8400-e89e-11d5-abc4-a1a13b1e80a0\" Version=\"4\">\n";
+      audio_track_part(objects, g, mix_chain, mix_pan, 3, 0);
+      track_part(objects, kAudioMediaType, 0, 1, "\t\t");
+      objects << "\t\t<Inlet ObjectRef=\"" << inlet << "\"/>\n\t</AudioMixTrack>\n" << parts.str();
+      objects << "\t<AudioTrackInlet ObjectID=\"" << inlet
+              << "\" ClassID=\"be3af080-e8c6-11d5-abc4-a1c6d5dee670\" Version=\"3\">\n\t\t<Sources Version=\"1\">\n";
+      for (std::size_t i = 0; i < audio_tracks.size(); ++i) {
+        objects << "\t\t\t<Source Index=\"" << i << "\" ObjectURef=\"" << audio_tracks[i] << "\"/>\n";
+      }
+      objects << "\t\t</Sources>\n\t\t<AudioChannelLayout>" << kMono.layout << "</AudioChannelLayout>\n"
+              << "\t\t<ChannelType>0</ChannelType>\n\t\t<FrameRate>" << kAudioTicksPerSample << "</FrameRate>\n"
+              << "\t</AudioTrackInlet>\n";
     }
-    out << "      </Tracks>\n"
-        << "      <FrameRate>" << frame_duration_ticks_from_fps(seq.fps)
-        << "</FrameRate>\n"
-        << "    </TrackGroup>\n"
-        << "  </VideoTrackGroup>\n";
 
-    // AudioTrackGroup
-    out << "  <AudioTrackGroup ObjectID=\"" << atg_id << "\" Version=\"6\">\n"
-        << "    <TrackGroup Version=\"1\">\n"
-        << "      <Tracks Version=\"1\">\n";
-    for (std::size_t ai = 0; ai < audio_track_uids.size(); ++ai) {
-      out << "        <Track Index=\"" << ai << "\" ObjectURef=\""
-          << escape_xml(audio_track_uids[ai]) << "\"/>\n";
+    // track groups
+    objects << "\t<VideoTrackGroup ObjectID=\"" << vtg
+            << "\" ClassID=\"9e9abf7a-0918-49c2-91ae-991b5dde77bb\" Version=\"13\">\n\t\t<TrackGroup Version=\"1\">\n";
+    if (!video_tracks.empty()) {
+      objects << "\t\t\t<Tracks Version=\"1\">\n";
+      for (std::size_t i = 0; i < video_tracks.size(); ++i) {
+        objects << "\t\t\t\t<Track Index=\"" << i << "\" ObjectURef=\"" << video_tracks[i] << "\"/>\n";
+      }
+      objects << "\t\t\t</Tracks>\n";
     }
-    out << "      </Tracks>\n"
-        << "      <FrameRate>5292000</FrameRate>\n"
-        << "    </TrackGroup>\n"
-        << "  </AudioTrackGroup>\n";
+    objects << "\t\t\t<FrameRate>" << frame_ticks << "</FrameRate>\n"
+            << "\t\t\t<NextTrackID>" << video_tracks.size() + 1 << "</NextTrackID>\n\t\t</TrackGroup>\n"
+            << "\t\t<FrameRect>" << frame_rect << "</FrameRect>\n\t</VideoTrackGroup>\n";
+    objects << "\t<AudioTrackGroup ObjectID=\"" << atg
+            << "\" ClassID=\"9b9238b9-53a8-4cc3-b03f-b36246d052e6\" Version=\"6\">\n\t\t<TrackGroup Version=\"1\">\n";
+    if (!audio_tracks.empty()) {
+      objects << "\t\t\t<Tracks Version=\"1\">\n";
+      for (std::size_t i = 0; i < audio_tracks.size(); ++i) {
+        objects << "\t\t\t\t<Track Index=\"" << i << "\" ObjectURef=\"" << audio_tracks[i] << "\"/>\n";
+      }
+      objects << "\t\t\t</Tracks>\n";
+    }
+    objects << "\t\t\t<FrameRate>" << kAudioTicksPerSample << "</FrameRate>\n"
+            << "\t\t\t<NextTrackID>" << audio_tracks.size() + 2 << "</NextTrackID>\n\t\t</TrackGroup>\n"
+            << "\t\t<MasterTrack ObjectRef=\"" << mix << "\"/>\n\t\t<AutomationSafeFlags>0</AutomationSafeFlags>\n"
+            << "\t\t<NumAdaptiveChannels>2</NumAdaptiveChannels>\n\t\t<ID>" << g.uid() << "</ID>\n"
+            << "\t</AudioTrackGroup>\n";
+    objects << "\t<DataTrackGroup ObjectID=\"" << dtg
+            << "\" ClassID=\"b714b71d-6838-48dd-9b77-db19088ced7e\" Version=\"1\">\n\t\t<TrackGroup Version=\"1\">\n"
+            << "\t\t\t<FrameRate>" << frame_ticks << "</FrameRate>\n\t\t\t<NextTrackID>1</NextTrackID>\n"
+            << "\t\t</TrackGroup>\n\t</DataTrackGroup>\n";
 
-    out << track_objects.str();
-    out << item_objects.str();
+    // links between the video and audio of one shot
+    std::vector<std::string> links;
+    for (const auto& [group, items] : link_items) {
+      if (items.size() < 2) continue;
+      const std::string link = g.id();
+      links.push_back(link);
+      objects << "\t<Link ObjectID=\"" << link
+              << "\" ClassID=\"149d4ea5-a7d4-4b34-9bb7-16d783904bf2\" Version=\"1\">\n"
+              << "\t\t<TrackItemGroup Version=\"1\">\n\t\t\t<TrackItems Version=\"1\">\n";
+      for (std::size_t i = 0; i < items.size(); ++i) {
+        objects << "\t\t\t\t<TrackItem Index=\"" << i << "\" ObjectRef=\"" << items[i] << "\"/>\n";
+      }
+      objects << "\t\t\t</TrackItems>\n\t\t</TrackItemGroup>\n\t</Link>\n";
+    }
 
-    // Sequence
-    out << "  <Sequence ObjectUID=\"" << escape_xml(seq_uid)
-        << "\" Version=\"11\">\n"
-        << "    <Name>" << escape_xml(seq.name) << "</Name>\n"
-        << "    <TrackGroups Version=\"1\">\n"
-        << "      <TrackGroup Version=\"1\" Index=\"0\"><Second ObjectRef=\""
-        << vtg_id << "\"/></TrackGroup>\n"
-        << "      <TrackGroup Version=\"1\" Index=\"1\"><Second ObjectRef=\""
-        << atg_id << "\"/></TrackGroup>\n"
-        << "    </TrackGroups>\n"
-        << "  </Sequence>\n";
+    // the sequence, and the bin item and master clip that show it in the project
+    const std::string end = std::to_string(std::max<std::int64_t>(seq_end, 1));
+    objects << "\t<Sequence ObjectUID=\"" << seq_uid
+            << "\" ClassID=\"6a15d903-8739-11d5-af2d-9b7855ad8974\" Version=\"11\">\n"
+            << "\t\t<Node Version=\"1\">\n\t\t</Node>\n"
+            << "\t\t<PersistentGroupContainer Version=\"1\">\n\t\t\t<LinkContainer Version=\"1\">\n";
+    if (!links.empty()) {
+      objects << "\t\t\t\t<Links Version=\"1\">\n";
+      for (std::size_t i = 0; i < links.size(); ++i) {
+        objects << "\t\t\t\t\t<Link Index=\"" << i << "\" ObjectRef=\"" << links[i] << "\"/>\n";
+      }
+      objects << "\t\t\t\t</Links>\n";
+    }
+    objects << "\t\t\t</LinkContainer>\n\t\t</PersistentGroupContainer>\n\t\t<TrackGroups Version=\"1\">\n"
+            << "\t\t\t<TrackGroup Version=\"1\" Index=\"0\">\n\t\t\t\t<First>" << kVideoMediaType << "</First>\n"
+            << "\t\t\t\t<Second ObjectRef=\"" << vtg << "\"/>\n\t\t\t</TrackGroup>\n"
+            << "\t\t\t<TrackGroup Version=\"1\" Index=\"1\">\n\t\t\t\t<First>" << kAudioMediaType << "</First>\n"
+            << "\t\t\t\t<Second ObjectRef=\"" << atg << "\"/>\n\t\t\t</TrackGroup>\n"
+            << "\t\t\t<TrackGroup Version=\"1\" Index=\"2\">\n\t\t\t\t<First>" << kDataMediaType << "</First>\n"
+            << "\t\t\t\t<Second ObjectRef=\"" << dtg << "\"/>\n\t\t\t</TrackGroup>\n"
+            << "\t\t</TrackGroups>\n\t\t<Name>" << escape_xml(seq.name) << "</Name>\n\t</Sequence>\n";
+    const std::string vsrc = g.id(), asrc = g.id(), vclip = g.id(), aclip = g.id(), schain = g.id();
+    objects << "\t<VideoSequenceSource ObjectID=\"" << vsrc
+            << "\" ClassID=\"4752dfa9-7a7e-4a3b-a25b-cafde1a8d036\" Version=\"3\">\n"
+            << "\t\t<SequenceSource Version=\"4\">\n\t\t\t<Content Version=\"10\">\n\t\t\t</Content>\n"
+            << "\t\t\t<Sequence ObjectURef=\"" << seq_uid << "\"/>\n\t\t</SequenceSource>\n"
+            << "\t\t<OriginalDuration>" << end << "</OriginalDuration>\n\t</VideoSequenceSource>\n";
+    objects << "\t<AudioSequenceSource ObjectID=\"" << asrc
+            << "\" ClassID=\"e8d4cc83-38cb-491f-9d94-e5f7e3b205ee\" Version=\"7\">\n"
+            << "\t\t<SequenceSource Version=\"4\">\n\t\t\t<Content Version=\"10\">\n\t\t\t</Content>\n"
+            << "\t\t\t<Sequence ObjectURef=\"" << seq_uid << "\"/>\n\t\t</SequenceSource>\n"
+            << "\t\t<OriginalDuration>" << end << "</OriginalDuration>\n\t</AudioSequenceSource>\n";
+    objects << "\t<VideoClip ObjectID=\"" << vclip
+            << "\" ClassID=\"9308dbef-2440-4acb-9ab2-953b9a4e82ec\" Version=\"11\">\n"
+            << "\t\t<Clip Version=\"18\">\n\t\t\t<Source ObjectRef=\"" << vsrc << "\"/>\n"
+            << "\t\t\t<ClipID>" << g.uid() << "</ClipID>\n\t\t</Clip>\n\t\t<PosterFrame>0</PosterFrame>\n"
+            << "\t</VideoClip>\n";
+    objects << "\t<AudioClip ObjectID=\"" << aclip
+            << "\" ClassID=\"b8830d03-de02-41ee-84ec-fe566dc70cd9\" Version=\"8\">\n"
+            << "\t\t<Clip Version=\"18\">\n\t\t\t<Source ObjectRef=\"" << asrc << "\"/>\n"
+            << "\t\t\t<ClipID>" << g.uid() << "</ClipID>\n\t\t</Clip>\n"
+            << "\t\t<AudioChannelLayout>" << kStereo.layout << "</AudioChannelLayout>\n\t</AudioClip>\n";
+    audio_component_chain(objects, schain, kStereo, true, {});
+    objects << "\t<ClipProjectItem ObjectUID=\"" << seq_item
+            << "\" ClassID=\"cb4e0ed7-aca1-4171-8525-e3658dec06dd\" Version=\"1\">\n"
+            << "\t\t<ProjectItem Version=\"1\">\n\t\t\t<Node Version=\"1\">\n\t\t\t</Node>\n"
+            << "\t\t\t<Name>" << escape_xml(seq.name) << "</Name>\n\t\t</ProjectItem>\n"
+            << "\t\t<MasterClip ObjectURef=\"" << seq_master << "\"/>\n\t</ClipProjectItem>\n";
+    objects << "\t<MasterClip ObjectUID=\"" << seq_master
+            << "\" ClassID=\"fb11c33a-b0a9-4465-aa94-b6d5db2628cf\" Version=\"12\">\n"
+            << "\t\t<AudioComponentChains Version=\"1\">\n\t\t\t<AudioComponentChain Index=\"0\" ObjectRef=\""
+            << schain << "\"/>\n\t\t</AudioComponentChains>\n"
+            << "\t\t<Clips Version=\"1\">\n\t\t\t<Clip Index=\"0\" ObjectRef=\"" << vclip << "\"/>\n"
+            << "\t\t\t<Clip Index=\"1\" ObjectRef=\"" << aclip << "\"/>\n\t\t</Clips>\n"
+            << "\t\t<Name>" << escape_xml(seq.name) << "</Name>\n"
+            << "\t\t<MasterClipChangeVersion>1</MasterClipChangeVersion>\n\t</MasterClip>\n";
   }
 
-  out << "</PremiereData>\n";
+  // ---- the project and its root bin
+  const std::string root_uid = g.uid();
+  std::ostringstream out;
+  out << "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n<PremiereData Version=\"3\">\n"
+      << "\t<Project ObjectRef=\"1\"/>\n"
+      << "\t<Project ObjectID=\"1\" ClassID=\"62ad66dd-0dcd-42da-a660-6d8fbde94876\" Version=\"43\">\n"
+      << "\t\t<Node Version=\"1\">\n\t\t</Node>\n"
+      << "\t\t<RootProjectItem ObjectURef=\"" << root_uid << "\"/>\n"
+      << "\t\t<NextID>1000001</NextID>\n\t</Project>\n"
+      << "\t<RootProjectItem ObjectUID=\"" << root_uid
+      << "\" ClassID=\"1c307a89-9318-47d7-a583-bf2553736543\" Version=\"1\">\n"
+      << "\t\t<ProjectItem Version=\"1\">\n\t\t\t<Node Version=\"1\">\n\t\t\t\t<ID>1000000</ID>\n\t\t\t</Node>\n"
+      << "\t\t\t<Name>Root Bin</Name>\n\t\t</ProjectItem>\n"
+      << "\t\t<ProjectItemContainer Version=\"1\">\n\t\t\t<Items Version=\"1\">\n";
+  for (std::size_t i = 0; i < bin_items.size(); ++i) {
+    out << "\t\t\t\t<Item Index=\"" << i << "\" ObjectURef=\"" << bin_items[i] << "\"/>\n";
+  }
+  out << "\t\t\t</Items>\n\t\t</ProjectItemContainer>\n\t</RootProjectItem>\n"
+      << objects.str() << "</PremiereData>\n";
   return out.str();
 }
 
@@ -1560,7 +1940,7 @@ qcore::result<std::vector<std::uint8_t>> write_prproj(
           errors::kMissingField,
           "prproj: cannot write fresh .prproj with zero sequences"));
     }
-    xml_payload = build_fresh_prproj_xml(project);
+    xml_payload = build_fresh_prproj_xml(project, report);
   }
 
   return gzip_compress(xml_payload);
