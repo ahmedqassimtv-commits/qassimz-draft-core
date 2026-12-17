@@ -1,4 +1,5 @@
 // Interchange tests: XML parser, FCP7 XML (Premiere), FCPXML, EDL, OTIO, .prproj.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,7 @@
 #include "qd/graph/NodeGraph.h"
 #include "qd/interop/Interchange.h"
 #include "qd/interop/Xml.h"
+#include "qd/media/Media.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -381,7 +383,8 @@ ITEST(premiere_project_round_trip_through_qcore) {
     const Clip& c = *s.videoTracks[0]->clips[0];
     // Exact: integer ticks carry 1001/30000 and 7/2 without rounding.
     ICHECK(c.start == v->start && c.duration == v->duration && c.sourceIn == v->sourceIn);
-    ICHECK(c.mediaPath == "D:/Footage/a.mov");
+    // A drive-letter path comes back in the backslash form Premiere writes (the same file on Windows).
+    ICHECK(c.mediaPath == "D:\\Footage\\a.mov");
     ICHECK(!s.audioTracks.empty() && !s.audioTracks[0]->clips.empty());
     // qcore's fresh .prproj writer does not write markers yet: export leaves them out, import reads them.
     ICHECK(s.markers.empty());
@@ -410,4 +413,196 @@ ITEST(premiere_project_damaged_container_is_refused) {
     const auto plain = (dir() / "plain.prproj").string();
     std::ofstream(plain) << "<PremiereData Version=\"3\"></PremiereData>";
     ICHECK(!ic::importFile(plain).ok());
+}
+
+// ============================================================================================
+// What Premiere 2025 writes and reads (fixtures made by Premiere itself, tests/media/premiere)
+// ============================================================================================
+namespace {
+
+std::string premiereFixture(const char* name) { return std::string(QD_SOURCE_DIR "/tests/media/premiere/") + name; }
+
+// A real file on disk: 64x36 at 25 fps, one second, with `channels` audio channels.
+std::string avFile(const std::string& name, int channels) {
+    const auto p = dir() / name;
+    if (fs::exists(p)) return p.string();
+    EncodeSettings es;
+    es.width = 64;
+    es.height = 36;
+    es.frameRate = FrameRate{Rational(25)};
+    es.videoCodec = "mpeg4";
+    es.hardware = HardwareMode::Off;
+    es.withAudio = true;
+    es.audioFormat = AudioFormat{48000, channels};
+    auto wr = createMediaWriter(p.string(), es);
+    if (!wr) return {};
+    for (int i = 0; i < 25; ++i) {
+        if (!wr.value()->writeVideo(ops::solid(64, 36, Color(0.2f, 0.4f, float(i) / 25.0f, 1)))) return {};
+        if (!wr.value()->writeAudio(AudioBuffer(1920, channels))) return {};
+    }
+    if (!wr.value()->finish()) return {};
+    return p.string();
+}
+
+// One shot as an editor places it: its picture on V1 and its sound on A1, linked.
+std::shared_ptr<Project> linkedShot(const std::string& path) {
+    auto p = std::make_shared<Project>();
+    auto seq = p->addSequence("Linked", 64, 36, FrameRate{Rational(25)});
+    auto v = media(path, Rational(0), Rational(1), Rational(0));
+    v->useAudio = false;
+    v->linkGroup = generateId();
+    auto a = std::make_shared<Clip>(*v);
+    a->id = generateId();
+    a->useVideo = false;
+    a->useAudio = true;
+    ensureTrack(*seq, TrackType::Video)->clips.push_back(v);
+    ensureTrack(*seq, TrackType::Audio)->clips.push_back(a);
+    return p;
+}
+
+std::vector<const xml::Element*> xmemlAudioTracks(const xml::Element& root) {
+    const xml::Element* audio = root.path("sequence/media/audio");
+    return audio ? audio->childrenNamed("track") : std::vector<const xml::Element*>{};
+}
+
+std::string gunzipFile(const std::string& path) {
+    std::string out;
+    gzFile gz = gzopen(path.c_str(), "rb");
+    if (!gz) return out;
+    char buf[65536];
+    for (int n; (n = gzread(gz, buf, sizeof buf)) > 0;) out.append(buf, static_cast<size_t>(n));
+    gzclose(gz);
+    return out;
+}
+
+size_t countOf(const std::string& hay, const std::string& needle) {
+    size_t n = 0;
+    for (size_t at = hay.find(needle); at != std::string::npos; at = hay.find(needle, at + needle.size())) ++n;
+    return n;
+}
+
+} // namespace
+
+ITEST(premiere_stereo_xml_reads_as_one_linked_audio_clip) {
+    // Premiere writes a stereo clip's sound as two exploded tracks (L, R) holding the same clip; that is one clip.
+    ic::ImportReport rep;
+    auto r = ic::importFile(premiereFixture("premiere-2025-stereo.xml"), &rep);
+    ICHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const Sequence& s = *r.value()->sequences[0];
+    size_t video = 0, audio = 0;
+    for (const auto& t : s.videoTracks) video += t->clips.size();
+    for (const auto& t : s.audioTracks) audio += t->clips.size();
+    ICHECK(video == 1 && audio == 1);
+    if (video != 1 || audio != 1) return;
+    const Clip* v = nullptr;
+    const Clip* a = nullptr;
+    for (const auto& t : s.videoTracks) if (!t->clips.empty()) v = t->clips[0].get();
+    for (const auto& t : s.audioTracks) if (!t->clips.empty()) a = t->clips[0].get();
+    ICHECK(v && a && v->linkGroup != 0 && v->linkGroup == a->linkGroup);
+}
+
+ITEST(premiere_project_fixture_reads_without_nameless_effects) {
+    ic::ImportReport rep;
+    auto r = ic::importFile(premiereFixture("premiere-2025-from-xml.prproj"), &rep);
+    ICHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const Sequence& s = *r.value()->sequences[0];
+    size_t clips = 0;
+    for (const auto* tracks : {&s.videoTracks, &s.audioTracks})
+        for (const auto& t : *tracks) clips += t->clips.size();
+    ICHECK(clips == 4);
+    // One check whatever the number of warnings, so the count is the same on every machine.
+    bool nameless = false;
+    for (const auto& w : rep.warnings)
+        if (w.find("''") != std::string::npos) { nameless = true; std::printf("  warning: %s\n", w.c_str()); }
+    ICHECK(!nameless);
+}
+
+ITEST(fcp7_export_writes_stereo_as_premiere_track_pair_with_links) {
+    const std::string path = avFile("qd_ix_stereo.mp4", 2);
+    ICHECK(!path.empty());
+    if (path.empty()) return;
+    auto p = linkedShot(path);
+    const Sequence& seq = *p->sequences[0];
+    const std::string text = ic::exportFcp7Xml(seq);
+    auto doc = xml::parse(text);
+    ICHECK(doc.ok());
+    if (!doc) return;
+    const auto tracks = xmemlAudioTracks(*doc.value().root);
+    ICHECK(tracks.size() == 2);
+    if (tracks.size() != 2) return;
+    for (size_t i = 0; i < 2; ++i) {
+        ICHECK(tracks[i]->attrOr("premiereTrackType") == "Stereo");
+        ICHECK(tracks[i]->attrOr("currentExplodedTrackIndex") == std::to_string(i));
+        ICHECK(tracks[i]->attrOr("totalExplodedTrackCount") == "2");
+        const xml::Element* ci = tracks[i]->child("clipitem");
+        ICHECK(ci != nullptr);
+        if (!ci) continue;
+        ICHECK(ci->path("sourcetrack/trackindex") && ci->path("sourcetrack/trackindex")->text == std::to_string(i + 1));
+        ICHECK(ci->childrenNamed("link").size() == 3);  // the video item and both halves of the sound
+    }
+    const xml::Element* vci = doc.value().root->path("sequence/media/video/track/clipitem");
+    ICHECK(vci && vci->childrenNamed("link").size() == 3);
+    const xml::Element* ch = doc.value().root->path("sequence/media/video/track/clipitem/file/media/audio/channelcount");
+    ICHECK(ch && ch->text == "2");
+
+    // Read back: one audio clip, linked to the picture.
+    ic::ImportReport rep;
+    auto r = ic::importFcp7Xml(text, dir().string(), rep);
+    ICHECK(r.ok());
+    if (!r) return;
+    const Sequence& s = *r.value()->sequences[0];
+    size_t audio = 0;
+    for (const auto& t : s.audioTracks) audio += t->clips.size();
+    ICHECK(audio == 1);
+    ICHECK(!s.videoTracks.empty() && s.videoTracks[0]->clips.size() == 1);
+    if (audio != 1 || s.videoTracks.empty() || s.videoTracks[0]->clips.empty()) return;
+    const Clip* a = nullptr;
+    for (const auto& t : s.audioTracks) if (!t->clips.empty()) a = t->clips[0].get();
+    const Clip& v = *s.videoTracks[0]->clips[0];
+    ICHECK(a && v.linkGroup != 0 && a->linkGroup == v.linkGroup);
+    ICHECK(std::ranges::none_of(rep.warnings, [](const std::string& w) { return w.find("source channel") != std::string::npos; }));
+}
+
+ITEST(fcp7_export_writes_a_mono_file_as_one_mono_track) {
+    const std::string path = avFile("qd_ix_mono.mp4", 1);
+    ICHECK(!path.empty());
+    if (path.empty()) return;
+    auto p = linkedShot(path);
+    auto doc = xml::parse(ic::exportFcp7Xml(*p->sequences[0]));
+    ICHECK(doc.ok());
+    if (!doc) return;
+    const auto tracks = xmemlAudioTracks(*doc.value().root);
+    ICHECK(tracks.size() == 1);
+    if (tracks.size() != 1) return;
+    ICHECK(tracks[0]->attrOr("premiereTrackType") == "Mono");
+    ICHECK(tracks[0]->attr("currentExplodedTrackIndex") == nullptr);
+    const xml::Element* ch = doc.value().root->path("sequence/media/video/track/clipitem/file/media/audio/channelcount");
+    ICHECK(ch && ch->text == "1");
+}
+
+ITEST(prproj_export_carries_real_stream_size_and_one_link) {
+    const std::string media = avFile("qd_ix_stereo.mp4", 2);
+    ICHECK(!media.empty());
+    if (media.empty()) return;
+    auto p = linkedShot(media);
+    // A 1920x1080 sequence over a 64x36 file: the stream must carry the file's own size.
+    p->sequences[0]->width = 1920;
+    p->sequences[0]->height = 1080;
+    const auto path = (dir() / "linked.prproj").string();
+    ICHECK(ic::exportSequence(*p, *p->sequences[0], path).ok());
+    const std::string x = gunzipFile(path);
+    ICHECK(!x.empty());
+    ICHECK(countOf(x, "<VideoStream ObjectID=") == 1);
+    ICHECK(countOf(x, "<AudioStream ObjectID=") == 1);
+    ICHECK(x.find("<FrameRect>0,0,64,36</FrameRect>\n\t</VideoStream>") != std::string::npos);
+    ICHECK(countOf(x, "<Link ObjectID=") == 1);
+    // And it reads back as the same shot.
+    auto r = ic::importFile(path);
+    ICHECK(r.ok());
+    if (!r) return;
+    const Sequence& s = *r.value()->sequences[0];
+    ICHECK(!s.videoTracks.empty() && s.videoTracks[0]->clips.size() == 1);
+    ICHECK(!s.audioTracks.empty() && s.audioTracks[0]->clips.size() == 1);
 }
