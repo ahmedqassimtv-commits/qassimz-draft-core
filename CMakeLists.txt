@@ -79,8 +79,8 @@ endif()
 find_package(PkgConfig REQUIRED)
 if(WIN32)
   pkg_check_modules(QD_TEXT REQUIRED IMPORTED_TARGET freetype2 harfbuzz fribidi)
-  # dwrite: text; version, crypt32, shell32: who made a plugin file and where plug-ins are installed.
-  target_link_libraries(qd_core PUBLIC dwrite version crypt32 shell32 ole32)
+  # dwrite: text; shell32, ole32: where plug-ins are installed.
+  target_link_libraries(qd_core PUBLIC dwrite shell32 ole32)
 else()
   pkg_check_modules(QD_TEXT REQUIRED IMPORTED_TARGET freetype2 harfbuzz fribidi fontconfig)
 endif()

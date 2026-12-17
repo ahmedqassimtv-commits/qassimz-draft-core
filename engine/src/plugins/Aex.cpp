@@ -24,7 +24,6 @@
 #define NOMINMAX
 #include <windows.h>
 #include <shlobj.h>
-#include <wincrypt.h>
 #endif
 
 namespace qd::plugins {
@@ -416,13 +415,6 @@ Result<void> scanAdobe(const std::string& directory, const std::string& hostExe)
         if (!reg.scanned.insert(path).second) continue;
         AdobeEffectInfo info;
         info.path = path;
-        if (isAdobeOwnEffect(path, readPluginFileOrigin(path))) {
-            // Listed so the user can see it was found, never started (see Aex.h).
-            info.name = f.stem().string();
-            info.error = "Adobe's own effect: not run (Draft Core has its own version)";
-            reg.infos.push_back(std::move(info));
-            continue;
-        }
         if (auto described = describeAdobeEffect(path)) {
             if (auto j = Json::parse(described.value())) {
                 info.name = j.value().at("name").asString();
@@ -459,87 +451,12 @@ Result<void> scanAdobe(const std::string& directory, const std::string& hostExe)
 #endif
 }
 
-namespace {
-std::string lower(std::string s) {
-    std::ranges::transform(s, s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    return s;
-}
-} // namespace
-
-bool isAdobeOwnEffect(const std::string& path, const PluginFileOrigin& origin) {
-    const std::string company = lower(origin.company), signer = lower(origin.signer);
-    if (company.find("adobe") != std::string::npos || signer.find("adobe") != std::string::npos) return true;
-    if (!company.empty() || !signer.empty()) return false;  // another maker named itself
-    // No publisher in the file: inside an Adobe program's own folder it is treated as Adobe's.
-    std::string p = lower(path);
-    std::ranges::replace(p, '\\', '/');
-    for (const char* folder : {"/adobe after effects", "/adobe premiere", "/adobe media encoder", "/adobe photoshop"})
-        if (p.find(folder) != std::string::npos) return true;
-    return false;
-}
-
 #ifdef _WIN32
 namespace {
-std::wstring widen(const std::string& s) { return std::filesystem::path(std::u8string(s.begin(), s.end())).wstring(); }
 std::string narrowW(const std::wstring& w) {
     const auto u = std::filesystem::path(w).u8string();
     return std::string(u.begin(), u.end());
 }
-
-std::string versionCompany(const std::wstring& file) {
-    DWORD handle = 0;
-    const DWORD size = GetFileVersionInfoSizeW(file.c_str(), &handle);
-    if (size == 0) return {};
-    std::vector<char> data(size);
-    if (!GetFileVersionInfoW(file.c_str(), 0, size, data.data())) return {};
-    struct Translation { WORD language, codePage; };
-    Translation* tr = nullptr;
-    UINT trLen = 0;
-    std::vector<Translation> tries{{0x0409, 0x04B0}, {0x0409, 0x04E4}};  // US English, Unicode / Windows-1252
-    if (VerQueryValueW(data.data(), L"\\VarFileInfo\\Translation", reinterpret_cast<void**>(&tr), &trLen) && tr)
-        tries.insert(tries.begin(), tr, tr + trLen / sizeof(Translation));
-    for (const Translation& t : tries) {
-        wchar_t key[64];
-        swprintf(key, std::size(key), L"\\StringFileInfo\\%04x%04x\\CompanyName", t.language, t.codePage);
-        wchar_t* value = nullptr;
-        UINT len = 0;
-        if (VerQueryValueW(data.data(), key, reinterpret_cast<void**>(&value), &len) && value && len > 1)
-            return narrowW(std::wstring(value, len - 1));
-    }
-    return {};
-}
-
-// The subject of the certificate the file is signed with, read without verifying the signature: a damaged or
-// altered signature still says who signed it.
-std::string signerName(const std::wstring& file) {
-    HCERTSTORE store = nullptr;
-    HCRYPTMSG msg = nullptr;
-    if (!CryptQueryObject(CERT_QUERY_OBJECT_FILE, file.c_str(), CERT_QUERY_CONTENT_FLAG_PKCS7_SIGNED_EMBED,
-                          CERT_QUERY_FORMAT_FLAG_BINARY, 0, nullptr, nullptr, nullptr, &store, &msg, nullptr))
-        return {};
-    std::string name;
-    DWORD infoSize = 0;
-    if (CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, nullptr, &infoSize) && infoSize > 0) {
-        std::vector<BYTE> buf(infoSize);
-        if (CryptMsgGetParam(msg, CMSG_SIGNER_INFO_PARAM, 0, buf.data(), &infoSize)) {
-            const auto* info = reinterpret_cast<const CMSG_SIGNER_INFO*>(buf.data());
-            CERT_INFO find{};
-            find.Issuer = info->Issuer;
-            find.SerialNumber = info->SerialNumber;
-            if (PCCERT_CONTEXT cert = CertFindCertificateInStore(store, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, 0,
-                                                                 CERT_FIND_SUBJECT_CERT, &find, nullptr)) {
-                wchar_t subject[512];
-                const DWORD n = CertGetNameStringW(cert, CERT_NAME_SIMPLE_DISPLAY_TYPE, 0, nullptr, subject, DWORD(std::size(subject)));
-                if (n > 1) name = narrowW(std::wstring(subject, n - 1));
-                CertFreeCertificateContext(cert);
-            }
-        }
-    }
-    CryptMsgClose(msg);
-    CertCloseStore(store, 0);
-    return name;
-}
-
 std::filesystem::path knownFolder(REFKNOWNFOLDERID id) {
     PWSTR p = nullptr;
     std::filesystem::path out;
@@ -549,16 +466,6 @@ std::filesystem::path knownFolder(REFKNOWNFOLDERID id) {
 }
 } // namespace
 #endif
-
-PluginFileOrigin readPluginFileOrigin(const std::string& path) {
-#ifdef _WIN32
-    const std::wstring w = widen(path);
-    return {versionCompany(w), signerName(w)};
-#else
-    (void)path;
-    return {};
-#endif
-}
 
 std::vector<std::string> installedPluginFolders() {
     std::vector<std::string> out;
@@ -574,20 +481,6 @@ std::vector<std::string> installedPluginFolders() {
     add(fs::path(std::wstring(buf, n)).parent_path().parent_path() / L"Common" / L"Plug-ins");
     // Adobe's shared folder, where plugin makers install (every version: 7.0\MediaCore and older).
     add(knownFolder(FOLDERID_ProgramFilesCommon) / L"Adobe" / L"Common" / L"Plug-ins");
-    // The Plug-ins folders of installed After Effects and Premiere versions.
-    const fs::path adobe = knownFolder(FOLDERID_ProgramFiles) / L"Adobe";
-    if (fs::is_directory(adobe, ec)) {
-        std::vector<fs::path> apps;
-        for (const auto& e : fs::directory_iterator(adobe, fs::directory_options::skip_permission_denied, ec)) {
-            const std::string name = lower(narrowW(e.path().filename().wstring()));
-            if (name.starts_with("adobe after effects") || name.starts_with("adobe premiere")) apps.push_back(e.path());
-        }
-        std::ranges::sort(apps);
-        for (const fs::path& app : apps) {
-            add(app / L"Support Files" / L"Plug-ins");
-            add(app / L"Plug-ins");
-        }
-    }
 #endif
     return out;
 }
