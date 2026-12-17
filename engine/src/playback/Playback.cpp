@@ -78,7 +78,7 @@ double PlaybackEngine::clockSecondsLocked() {
     if (m_state != PlayState::Playing) return m_anchorSec;
     double t;
     if (m_audioDriven && m_rate == 1.0) {
-        t = m_anchorSec + std::max(0.0, double(m_samplesSinceAnchor) / m_opt.audio.sampleRate - m_latency);
+        t = m_anchorSec + std::max(0.0, double(m_samplesSinceAnchor) / m_opt.audio.sampleRate - m_latency - m_userOffset);
     } else {
         t = m_anchorSec + secondsSince(m_anchorWall) * m_rate;
     }
@@ -182,6 +182,16 @@ void PlaybackEngine::setQuality(float q) {
 void PlaybackEngine::setOutputLatency(double s) {
     std::lock_guard lk(m_mutex);
     m_latency = std::max(0.0, s);
+}
+
+void PlaybackEngine::setUserAudioOffset(double s) {
+    std::lock_guard lk(m_mutex);
+    m_userOffset = std::clamp(s, -1.0, 1.0);  // within a second either way
+}
+
+double PlaybackEngine::userAudioOffset() const {
+    std::lock_guard lk(m_mutex);
+    return m_userOffset;
 }
 
 PlayState PlaybackEngine::state() const {

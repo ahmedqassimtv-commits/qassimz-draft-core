@@ -32,11 +32,19 @@ struct AudioOutputStats {
     bool nullDevice = true;     // no device stream: the clock is the wall clock
     std::string device;         // name of the device being played to
     AudioFormat format;         // the stream's format (the source's)
-    double latencySec = 0;      // stream latency plus one device period, as reported to the source
+    double latencySec = 0;      // how long a sample handed over now waits before it is played (from the device position)
     uint64_t callbacks = 0;     // device periods served
     uint64_t framesWritten = 0; // sample frames handed to the device
     uint64_t reopenings = 0;    // times the stream was opened again (device lost or default changed)
     std::string lastError;      // the last device error, if any
+    // What the device stream is made of (diagnostics for the sync measurement).
+    int mixRate = 0;              // the rate Windows mixes this device at
+    double bufferMs = 0;          // our stream's buffer
+    double streamLatencyMs = 0;   // IAudioClient::GetStreamLatency
+    double devicePeriodMs = 0;    // the default device period
+    uint64_t clockFrequency = 0;  // IAudioClock units per second
+    double streamQueuedMs = 0;    // queued after our hand-over, by the stream position (IAudioClock::GetPosition)
+    double hardwareQueuedMs = 0;  // the same, by the hardware position (IAudioClock2::GetDevicePosition); used when known
 };
 
 class AudioOutput {
@@ -59,5 +67,30 @@ public:
 // device's mix format (written to `format`). For tests that prove sound really left the program. Windows only;
 // an error without a device.
 Result<std::vector<float>> captureDefaultOutput(double seconds, AudioFormat* format);
+
+// Audio/picture sync on this machine (docs/PLAYBACK_OUTPUT.md, step C). The picture follows the playback clock,
+// which says sample k is heard once k + latency x rate samples have been handed to the device. This plays a short
+// click every half second through the default device, records the device's own output (WASAPI loopback, with the
+// device's timestamps), and compares when each click was really heard with when the clock said it would be:
+// the difference is how far the picture is from the sound (positive: the sound comes after the picture).
+// The display's own delay (monitor, compositor) is not part of it. Windows only; an error without a device.
+struct OutputSyncReport {
+    std::string device;
+    double reportedLatencyMs = 0;   // what the device stream reports (and the clock subtracts)
+    int clicks = 0;                 // clicks found in the recording
+    double meanErrorMs = 0;         // heard - predicted, averaged
+    double maxAbsErrorMs = 0;
+    double medianErrorMs = 0;       // the middle value: one stray sound (an echo, a door) does not move it
+    int outliers = 0;               // clicks more than 10 ms from the median, left out of the mean
+    std::vector<double> errorsMs;   // every click, in order
+    double periodMs = 0;            // device period: the clock moves in these steps
+    AudioOutputStats output;        // the stream as it was at the end
+    std::string listener;           // what heard the clicks (the output's loopback, or the microphone)
+};
+// listen = Loopback: the device's own output, copied inside Windows before the hardware (no extra equipment, but
+// not the speaker itself). listen = Microphone: the default recording device placed next to the speaker hears the
+// clicks: the sound as it really leaves the speaker (plus about 3 ms per metre of air).
+enum class SyncListen { Loopback, Microphone };
+Result<OutputSyncReport> measureOutputSync(double seconds = 3.0, SyncListen listen = SyncListen::Loopback);
 
 } // namespace qd

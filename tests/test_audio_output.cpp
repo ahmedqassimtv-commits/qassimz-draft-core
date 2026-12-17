@@ -3,6 +3,7 @@
 // the tone. That proves the sound left the program, not only that a function returned. Without a device the
 // test says it did not run; off Windows the output is the null output.
 #include <cmath>
+#include <cstdlib>
 #include <chrono>
 #include <cstdio>
 #include <functional>
@@ -98,4 +99,44 @@ AOTEST(tone_detector_finds_only_the_tone_it_was_given) {
     for (size_t i = 0; i < tone.size(); ++i) tone[i] = float(0.05 * std::sin(2 * kPi * 1000.0 * double(i) / 48000));
     AOCHECK(tonePower(tone, 48000, 1000) > 100 * tonePower(tone, 48000, 700));
     AOCHECK(tonePower(silence, 48000, 1000) == 0.0);
+}
+
+// Step C: the picture is within 20 ms (half a frame at 25 fps) of what is heard. Clicks are played through the
+// default output and heard back with the recording device's timestamps.
+AOTEST(audio_and_picture_stay_in_sync_on_this_device) {
+#if defined(_WIN32)
+    if (listAudioDevices().empty()) {
+        std::printf("  NOT RUN: no audio output device on this machine\n");
+        return;
+    }
+    auto r = measureOutputSync(3.0);
+    AOCHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const OutputSyncReport& rep = r.value();
+    std::printf("  %s: latency reported %.1f ms, %d clicks, sound after picture by %.1f ms on average (worst %.1f ms), "
+                "device period %.1f ms\n", rep.device.c_str(), rep.reportedLatencyMs, rep.clicks, rep.meanErrorMs,
+                rep.maxAbsErrorMs, rep.periodMs);
+    std::printf("  stream: %d Hz mixed at %d Hz, buffer %.1f ms, stream latency %.1f ms, period %.1f ms, clock %llu/s\n",
+                rep.output.format.sampleRate, rep.output.mixRate, rep.output.bufferMs, rep.output.streamLatencyMs,
+                rep.output.devicePeriodMs, static_cast<unsigned long long>(rep.output.clockFrequency));
+    std::printf("  queued after hand-over: %.1f ms by the stream position, %.1f ms by the hardware position\n",
+                rep.output.streamQueuedMs, rep.output.hardwareQueuedMs);
+    AOCHECK(rep.clicks >= 3);
+    // The loopback is a copy inside Windows, before the hardware: its time is not the speaker's, so it proves the
+    // clock is steady (every click lands at the same offset), not the offset itself. The offset at the speaker is
+    // measured with a microphone next to it (QD_AVSYNC_MIC=1, or qdraft-cli avsync 4 mic).
+    AOCHECK(rep.maxAbsErrorMs - std::fabs(rep.meanErrorMs) < 5.0);
+    if (const char* micEnv = std::getenv("QD_AVSYNC_MIC"); micEnv && std::string(micEnv) == "1") {
+        auto m = measureOutputSync(4.0, SyncListen::Microphone);
+        AOCHECK(m.ok());
+        if (!m) { std::printf("  microphone: %s\n", m.error().message.c_str()); return; }
+        std::printf("  heard by %s: %d clicks (%d stray), sound after picture by %.1f ms (median %.1f, worst %.1f)\n",
+                    m.value().listener.c_str(), m.value().clicks, m.value().outliers, m.value().meanErrorMs,
+                    m.value().medianErrorMs, m.value().maxAbsErrorMs);
+        AOCHECK(m.value().clicks >= 3);
+        AOCHECK(std::fabs(m.value().meanErrorMs) < 20.0);
+    }
+#else
+    AOCHECK(!measureOutputSync(0.1).ok());  // Windows only: a clear error elsewhere
+#endif
 }

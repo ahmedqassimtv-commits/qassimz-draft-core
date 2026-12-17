@@ -362,3 +362,28 @@ PTEST(playback_seek_reaches_a_clip_added_while_paused) {
     PCHECK(std::fabs(pe.position().toDouble() - 2.0) < 1e-9);
     PCHECK(pe.waitForFrame(50, 5000));
 }
+
+// The user's audio latency setting moves the picture back by exactly that much while audio drives the clock.
+PTEST(playback_user_audio_offset_delays_the_picture_by_exactly_that_much) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    PCHECK(pe.userAudioOffset() == 0.0);
+    pe.setUserAudioOffset(0.040);
+    PCHECK(std::abs(pe.userAudioOffset() - 0.040) < 1e-12);
+    pe.seek(Rational(1, 2));
+    pe.play();
+    PCHECK(waitUntil([&] { return pe.stats().bufferedAudioSec >= 0.3; }, 5000));
+    float buf[480 * 2];
+    for (int i = 0; i < 20; ++i) {
+        pe.pullAudio(buf, 480);
+        std::this_thread::sleep_for(8ms);
+    }
+    PCHECK(pe.stats().audioClock);
+    // Clock = start + samples played - offset.
+    PCHECK(std::abs(pe.position().toDouble() - (0.5 + 20 * 480 / 48000.0 - 0.040)) < 1e-3);
+    pe.setUserAudioOffset(5.0);  // kept within a second
+    PCHECK(std::abs(pe.userAudioOffset() - 1.0) < 1e-12);
+    pe.pause();
+}

@@ -601,6 +601,8 @@ void qd_playback_set_range(qd_playback* pb, double in, double out) {
 void qd_playback_set_loop(qd_playback* pb, int loop) { if (pb) pb->engine->setLoop(loop != 0); }
 void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->setQuality(q); }
 void qd_playback_set_latency(qd_playback* pb, double s) { if (pb) pb->engine->setOutputLatency(s); }
+void qd_playback_set_audio_offset_ms(qd_playback* pb, double ms) { if (pb) pb->engine->setUserAudioOffset(ms / 1000.0); }
+double qd_playback_audio_offset_ms(qd_playback* pb) { return pb ? pb->engine->userAudioOffset() * 1000.0 : 0.0; }
 int qd_playback_is_playing(qd_playback* pb) { return pb && pb->engine->state() == PlayState::Playing; }
 double qd_playback_position(qd_playback* pb) { return pb ? pb->engine->position().toDouble() : 0; }
 long long qd_playback_frame(qd_playback* pb, uint8_t* rgba, int stride, int* w, int* h) {
@@ -656,6 +658,34 @@ const char* qd_audio_output_stats_json(qd_audio_output* out) {
     j["last_error"] = st.lastError;
     out->scratch = j.dump(0);
     return out->scratch.c_str();
+}
+
+const char* qd_audio_sync_measure_json(double seconds, int microphone) {
+    static thread_local std::string out;
+    auto r = measureOutputSync(seconds > 0 ? seconds : 3.0, microphone ? SyncListen::Microphone : SyncListen::Loopback);
+    if (!r) { fail(r.error().message); return nullptr; }
+    const OutputSyncReport& rep = r.value();
+    Json j = Json::object();
+    j["device"] = rep.device;
+    j["listener"] = rep.listener;
+    j["reported_latency_ms"] = rep.reportedLatencyMs;
+    j["clicks"] = rep.clicks;
+    j["mean_error_ms"] = rep.meanErrorMs;
+    j["max_abs_error_ms"] = rep.maxAbsErrorMs;
+    j["median_error_ms"] = rep.medianErrorMs;
+    j["outliers"] = rep.outliers;
+    Json each = Json::array();
+    for (const double e : rep.errorsMs) each.push(Json(std::round(e * 10) / 10));
+    j["each_ms"] = std::move(each);
+    j["period_ms"] = rep.periodMs;
+    j["mix_rate"] = rep.output.mixRate;
+    j["buffer_ms"] = rep.output.bufferMs;
+    j["stream_latency_ms"] = rep.output.streamLatencyMs;
+    j["device_period_ms"] = rep.output.devicePeriodMs;
+    j["stream_queued_ms"] = rep.output.streamQueuedMs;
+    j["hardware_queued_ms"] = rep.output.hardwareQueuedMs;
+    out = j.dump(0);
+    return out.c_str();
 }
 
 const char* qd_playback_stats_json(qd_playback* pb) {

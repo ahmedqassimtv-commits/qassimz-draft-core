@@ -186,6 +186,11 @@ QD_API void qd_playback_set_range(qd_playback* pb, double in, double out); /* ne
 QD_API void qd_playback_set_loop(qd_playback* pb, int loop);
 QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* 1, 0.5, 0.25 */
 QD_API void qd_playback_set_latency(qd_playback* pb, double seconds);
+/* The user's audio latency setting in ms (like Premiere's Audio Hardware > Latency), added to the device's own:
+   positive when the sound is heard later than the device says, so the picture waits for it. Playback only, never
+   exported; -1000..1000, 0 by default. */
+QD_API void qd_playback_set_audio_offset_ms(qd_playback* pb, double ms);
+QD_API double qd_playback_audio_offset_ms(qd_playback* pb);
 QD_API int qd_playback_is_playing(qd_playback* pb);
 QD_API double qd_playback_position(qd_playback* pb);
 /* Current frame as RGBA8 (never blocks). rgba may be NULL to query the size. Returns the frame index or -1. */
@@ -202,6 +207,12 @@ QD_API qd_audio_output* qd_audio_output_open(qd_playback* pb, const char* device
 QD_API void qd_audio_output_close(qd_audio_output* out);
 /* {"null_device","device","rate","channels","latency_sec","callbacks","frames_written","reopenings","last_error"} */
 QD_API const char* qd_audio_output_stats_json(qd_audio_output* out);
+/* Audio/picture sync on this machine (Windows): plays clicks through the default device for `seconds` (0 = 3) and
+   hears them back - microphone = 0: the output's loopback inside Windows (before the hardware); 1: the default
+   microphone placed next to the speaker (the sound as it leaves the speaker). Returns {device, listener,
+   reported_latency_ms, clicks, mean_error_ms, max_abs_error_ms, period_ms, ...}; mean_error_ms > 0 means the sound
+   comes after the picture. NULL without a device (see qd_last_error). */
+QD_API const char* qd_audio_sync_measure_json(double seconds, int microphone);
 
 /* ---- proxies */
 QD_API int qd_proxy_create(qd_project* p, const char* media_path, const char* out_dir, int height, qd_progress_fn progress, void* user);
