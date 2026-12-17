@@ -218,9 +218,9 @@ PTEST(project_panel_thumbnail) {
 // Saving and opening in a folder with an Arabic name (Windows Documents is "المستندات" on Arabic systems).
 PTEST(project_saves_in_arabic_folder) {
     const auto a = panelClip("qd_panel_a.mp4", 25);
-    const fs::path dir = fs::temp_directory_path() / fs::u8path("مشروع تجربة");
+    const fs::path dir = fs::temp_directory_path() / fs::path(u8"مشروع تجربة");
     fs::create_directories(dir);
-    const auto u8 = (dir / fs::u8path("فيلم.qdmovie")).u8string();
+    const auto u8 = (dir / fs::path(u8"فيلم.qdmovie")).u8string();
     const std::string file(u8.begin(), u8.end());
     qd_project* p = qd_project_new("عربي");
     const char* files[] = {a.c_str()};
