@@ -7,6 +7,7 @@
 // format (AUTOCONVERTPCM). The device's latency is reported back so the picture follows what is heard. A lost
 // device (unplugged, default changed) is reopened. Elsewhere, or with no device at all, the output is a null
 // output: nothing is pulled and the playback engine keeps its wall clock.
+#include <optional>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -44,7 +45,10 @@ struct AudioOutputStats {
     double devicePeriodMs = 0;    // the default device period
     uint64_t clockFrequency = 0;  // IAudioClock units per second
     double streamQueuedMs = 0;    // queued after our hand-over, by the stream position (IAudioClock::GetPosition)
-    double hardwareQueuedMs = 0;  // the same, by the hardware position (IAudioClock2::GetDevicePosition); used when known
+    // The same, by the hardware position (IAudioClock2::GetDevicePosition), when it is meaningful (0 to 1 s).
+    // The device position counts from when the device started, not this stream, so while another program kept the
+    // device playing it does not describe this stream: then this stays unset and the stream position is used.
+    std::optional<double> hardwareQueuedMs;
 };
 
 class AudioOutput {

@@ -683,7 +683,7 @@ const char* qd_audio_sync_measure_json(double seconds, int microphone) {
     j["stream_latency_ms"] = rep.output.streamLatencyMs;
     j["device_period_ms"] = rep.output.devicePeriodMs;
     j["stream_queued_ms"] = rep.output.streamQueuedMs;
-    j["hardware_queued_ms"] = rep.output.hardwareQueuedMs;
+    if (rep.output.hardwareQueuedMs) j["hardware_queued_ms"] = *rep.output.hardwareQueuedMs;
     out = j.dump(0);
     return out.c_str();
 }
