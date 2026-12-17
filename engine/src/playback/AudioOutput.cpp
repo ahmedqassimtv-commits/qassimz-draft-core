@@ -458,7 +458,7 @@ uint64_t qpc100ns() {
 } // namespace
 #endif
 
-Result<OutputSyncReport> measureOutputSync(double seconds) {
+Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
 #if defined(_WIN32)
     if (listAudioDevices().empty()) return makeError("no audio output device");
     constexpr int kRate = 48000;
@@ -491,23 +491,28 @@ Result<OutputSyncReport> measureOutputSync(double seconds) {
         },
         [&](double s) { latency = s; });
 
-    // Loopback of the same device, with the time of each packet's first sample.
+    // What hears the clicks: a loopback of the same device, or the default microphone; each packet comes with the
+    // time of its first sample.
     ComScope com;
     Com<IMMDeviceEnumerator> devices;
     HRESULT h = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
                                  devices.putVoid());
     if (FAILED(h)) return makeError(hr("MMDeviceEnumerator", h));
     Com<IMMDevice> device;
-    if (FAILED(h = devices->GetDefaultAudioEndpoint(eRender, eConsole, device.put()))) return makeError("no audio output device");
+    const bool mic = listen == SyncListen::Microphone;
+    if (FAILED(h = devices->GetDefaultAudioEndpoint(mic ? eCapture : eRender, eConsole, device.put())))
+        return makeError(mic ? "no microphone" : "no audio output device");
     Com<IAudioClient> client;
     if (FAILED(h = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.putVoid())))
         return makeError(hr("IAudioClient", h));
     WAVEFORMATEX* mix = nullptr;
     if (FAILED(h = client->GetMixFormat(&mix)) || !mix) return makeError(hr("GetMixFormat", h));
     struct FreeMix { WAVEFORMATEX* m; ~FreeMix() { CoTaskMemFree(m); } } freeMix{mix};
-    if (mix->wBitsPerSample != 32) return makeError("the device's mix format is not 32-bit float");
-    if (FAILED(h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 1000000, 0, mix, nullptr)))
-        return makeError(hr("loopback Initialize", h));
+    if (mix->wBitsPerSample != 32) return makeError("the recording device's mix format is not 32-bit float");
+    if (FAILED(h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, mic ? 0 : AUDCLNT_STREAMFLAGS_LOOPBACK, 1000000, 0, mix,
+                                      nullptr)))
+        return makeError(hr(mic ? "microphone Initialize" : "loopback Initialize", h));
+    std::string listener = endpointName(device.get());
     Com<IAudioCaptureClient> capture;
     if (FAILED(h = client->GetService(__uuidof(IAudioCaptureClient), capture.putVoid())))
         return makeError(hr("IAudioCaptureClient", h));
@@ -515,6 +520,10 @@ Result<OutputSyncReport> measureOutputSync(double seconds) {
     std::vector<uint64_t> onsets;  // time each click was heard
     bool inClick = false;
     int64_t quiet = 0;
+    // A microphone hears the room too: the threshold is set from the noise in the first 300 ms (before any click).
+    double noiseSum = 0;
+    int64_t noiseN = 0, seen = 0;
+    float rise = 0.1f, fall = 0.01f;
     client->Start();
     const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
     while (std::chrono::steady_clock::now() < until) {
@@ -529,11 +538,21 @@ Result<OutputSyncReport> measureOutputSync(double seconds) {
             const auto* f = reinterpret_cast<const float*>(data);
             for (UINT32 i = 0; i < frames; ++i) {
                 const float v = (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? 0.0f : std::fabs(f[size_t(i) * capCh]);
-                if (!inClick && v > 0.1f && quiet > capRate / 10) {  // a rise after at least 100 ms of quiet
+                if (seen++ < capRate * 3 / 10) {
+                    noiseSum += double(v) * v;
+                    ++noiseN;
+                    if (seen == capRate * 3 / 10 && mic) {
+                        const float rms = float(std::sqrt(noiseSum / std::max<int64_t>(1, noiseN)));
+                        rise = std::max(0.02f, rms * 8);
+                        fall = std::max(0.004f, rms * 2);
+                    }
+                    continue;
+                }
+                if (!inClick && v > rise && quiet > capRate / 10) {  // a rise after at least 100 ms of quiet
                     onsets.push_back(qpc + uint64_t(double(i) * 1e7 / capRate));
                     inClick = true;
                 }
-                if (v < 0.01f) {
+                if (v < fall) {
                     ++quiet;
                     if (quiet > capRate / 100) inClick = false;
                 } else {
@@ -549,6 +568,7 @@ Result<OutputSyncReport> measureOutputSync(double seconds) {
     if (st.nullDevice) return makeError("the output did not open: " + st.lastError);
 
     OutputSyncReport rep;
+    rep.listener = listener;
     rep.output = st;
     rep.device = st.device;
     rep.reportedLatencyMs = latency.load() * 1000;

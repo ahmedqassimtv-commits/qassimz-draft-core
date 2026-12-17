@@ -82,7 +82,12 @@ struct OutputSyncReport {
     double maxAbsErrorMs = 0;
     double periodMs = 0;            // device period: the clock moves in these steps
     AudioOutputStats output;        // the stream as it was at the end
+    std::string listener;           // what heard the clicks (the output's loopback, or the microphone)
 };
-Result<OutputSyncReport> measureOutputSync(double seconds = 3.0);
+// listen = Loopback: the device's own output, copied inside Windows before the hardware (no extra equipment, but
+// not the speaker itself). listen = Microphone: the default recording device placed next to the speaker hears the
+// clicks: the sound as it really leaves the speaker (plus about 3 ms per metre of air).
+enum class SyncListen { Loopback, Microphone };
+Result<OutputSyncReport> measureOutputSync(double seconds = 3.0, SyncListen listen = SyncListen::Loopback);
 
 } // namespace qd
