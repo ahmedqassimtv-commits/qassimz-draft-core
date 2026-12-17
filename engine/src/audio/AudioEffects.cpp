@@ -671,12 +671,12 @@ AudioEffectRegistry::AudioEffectRegistry() {
     A("afx.deesser", "DeEsser", amp, "DeEsser", mk<DeEsserFx>());
     A("afx.delay", "Delay", del, "Delay", mk<DelayFx>());
     A("afx.parametric_eq", "Parametric Equalizer", flt, "Parametric Equalizer", mk<ParametricEqFx>());
-    A("afx.highpass", "Highpass", flt, "Highpass", [] { return std::make_shared<FilterFx>("afx.highpass", Biquad::HighPass, 80, false, true); });
-    A("afx.lowpass", "Lowpass", flt, "Lowpass", [] { return std::make_shared<FilterFx>("afx.lowpass", Biquad::LowPass, 8000, false, true); });
-    A("afx.bandpass", "Bandpass", flt, "Bandpass", [] { return std::make_shared<FilterFx>("afx.bandpass", Biquad::BandPass, 1000, false, true); });
-    A("afx.notch", "Notch Filter", flt, "Notch Filter", [] { return std::make_shared<FilterFx>("afx.notch", Biquad::Notch, 1000, false, true); });
-    A("afx.bass", "Bass", flt, "Bass", [] { return std::make_shared<FilterFx>("afx.bass", Biquad::LowShelf, 200, true, false); });
-    A("afx.treble", "Treble", flt, "Treble", [] { return std::make_shared<FilterFx>("afx.treble", Biquad::HighShelf, 4000, true, false); });
+    A("afx.highpass", "Highpass", flt, "Highpass", [] { return std::make_shared<FilterFx>("afx.highpass", Biquad::HighPass, 80.0f, false, true); });
+    A("afx.lowpass", "Lowpass", flt, "Lowpass", [] { return std::make_shared<FilterFx>("afx.lowpass", Biquad::LowPass, 8000.0f, false, true); });
+    A("afx.bandpass", "Bandpass", flt, "Bandpass", [] { return std::make_shared<FilterFx>("afx.bandpass", Biquad::BandPass, 1000.0f, false, true); });
+    A("afx.notch", "Notch Filter", flt, "Notch Filter", [] { return std::make_shared<FilterFx>("afx.notch", Biquad::Notch, 1000.0f, false, true); });
+    A("afx.bass", "Bass", flt, "Bass", [] { return std::make_shared<FilterFx>("afx.bass", Biquad::LowShelf, 200.0f, true, false); });
+    A("afx.treble", "Treble", flt, "Treble", [] { return std::make_shared<FilterFx>("afx.treble", Biquad::HighShelf, 4000.0f, true, false); });
     A("afx.chorus", "Chorus", mod, "Chorus/Flanger", [] { return std::make_shared<ModDelayFx>("afx.chorus", 15, 6, 0.8f, 0, 50); });
     A("afx.flanger", "Flanger", mod, "Flanger", [] { return std::make_shared<ModDelayFx>("afx.flanger", 1, 3, 0.25f, 60, 50); });
     A("afx.phaser", "Phaser", mod, "Phaser", mk<PhaserFx>());
