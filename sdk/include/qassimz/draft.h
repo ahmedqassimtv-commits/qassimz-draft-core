@@ -202,6 +202,10 @@ QD_API qd_audio_output* qd_audio_output_open(qd_playback* pb, const char* device
 QD_API void qd_audio_output_close(qd_audio_output* out);
 /* {"null_device","device","rate","channels","latency_sec","callbacks","frames_written","reopenings","last_error"} */
 QD_API const char* qd_audio_output_stats_json(qd_audio_output* out);
+/* Audio/picture sync on this machine (Windows): plays clicks through the default device for `seconds` (0 = 3),
+   records them back and returns {device, reported_latency_ms, clicks, mean_error_ms, max_abs_error_ms, period_ms};
+   mean_error_ms > 0 means the sound comes after the picture. NULL without a device (see qd_last_error). */
+QD_API const char* qd_audio_sync_measure_json(double seconds);
 
 /* ---- proxies */
 QD_API int qd_proxy_create(qd_project* p, const char* media_path, const char* out_dir, int height, qd_progress_fn progress, void* user);

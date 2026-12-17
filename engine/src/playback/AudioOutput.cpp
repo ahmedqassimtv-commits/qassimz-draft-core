@@ -5,9 +5,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <vector>
 
 #include "qd/core/Log.h"
 
@@ -379,6 +382,147 @@ Result<std::vector<float>> captureDefaultOutput(double seconds, AudioFormat* for
     (void)seconds;
     (void)format;
     return makeError("loopback capture is Windows only");
+#endif
+}
+
+#if defined(_WIN32)
+namespace {
+// QueryPerformanceCounter in 100 ns units: the time base WASAPI gives capture packets in.
+uint64_t qpc100ns() {
+    LARGE_INTEGER c, f;
+    QueryPerformanceCounter(&c);
+    QueryPerformanceFrequency(&f);
+    return uint64_t((long double)c.QuadPart * 1e7L / (long double)f.QuadPart);
+}
+} // namespace
+#endif
+
+Result<OutputSyncReport> measureOutputSync(double seconds) {
+#if defined(_WIN32)
+    if (listAudioDevices().empty()) return makeError("no audio output device");
+    constexpr int kRate = 48000;
+    constexpr int64_t kEvery = kRate / 2;  // a click every half second
+    constexpr int kClickLen = 96;          // 2 ms of a 3 kHz burst
+    const AudioFormat fmt{kRate, 2};
+    struct Pulled { uint64_t at; int64_t samplesBefore; };
+    std::mutex m;
+    std::vector<Pulled> pulls;
+    std::atomic<int64_t> total{0};
+    std::atomic<double> latency{0};
+    auto out = AudioOutput::open(
+        fmt,
+        [&](float* buf, size_t frames) {
+            const uint64_t now = qpc100ns();
+            const int64_t first = total.load();
+            for (size_t i = 0; i < frames; ++i) {
+                const int64_t k = first + int64_t(i), inClick = k % kEvery;
+                const float v = (k >= kEvery && inClick < kClickLen)
+                                    ? float(0.5 * std::sin(2 * 3.14159265358979 * 3000.0 * double(inClick) / kRate))
+                                    : 0.0f;
+                buf[i * 2] = buf[i * 2 + 1] = v;
+            }
+            {
+                std::lock_guard lock(m);
+                pulls.push_back({now, first});
+            }
+            total += int64_t(frames);
+            return frames;
+        },
+        [&](double s) { latency = s; });
+
+    // Loopback of the same device, with the time of each packet's first sample.
+    ComScope com;
+    Com<IMMDeviceEnumerator> devices;
+    HRESULT h = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator),
+                                 devices.putVoid());
+    if (FAILED(h)) return makeError(hr("MMDeviceEnumerator", h));
+    Com<IMMDevice> device;
+    if (FAILED(h = devices->GetDefaultAudioEndpoint(eRender, eConsole, device.put()))) return makeError("no audio output device");
+    Com<IAudioClient> client;
+    if (FAILED(h = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.putVoid())))
+        return makeError(hr("IAudioClient", h));
+    WAVEFORMATEX* mix = nullptr;
+    if (FAILED(h = client->GetMixFormat(&mix)) || !mix) return makeError(hr("GetMixFormat", h));
+    struct FreeMix { WAVEFORMATEX* m; ~FreeMix() { CoTaskMemFree(m); } } freeMix{mix};
+    if (mix->wBitsPerSample != 32) return makeError("the device's mix format is not 32-bit float");
+    if (FAILED(h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 1000000, 0, mix, nullptr)))
+        return makeError(hr("loopback Initialize", h));
+    Com<IAudioCaptureClient> capture;
+    if (FAILED(h = client->GetService(__uuidof(IAudioCaptureClient), capture.putVoid())))
+        return makeError(hr("IAudioCaptureClient", h));
+    const int capRate = int(mix->nSamplesPerSec), capCh = int(mix->nChannels);
+    std::vector<uint64_t> onsets;  // time each click was heard
+    bool inClick = false;
+    int64_t quiet = 0;
+    client->Start();
+    const auto until = std::chrono::steady_clock::now() + std::chrono::duration<double>(seconds);
+    while (std::chrono::steady_clock::now() < until) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        UINT32 packet = 0;
+        while (SUCCEEDED(capture->GetNextPacketSize(&packet)) && packet > 0) {
+            BYTE* data = nullptr;
+            UINT32 frames = 0;
+            DWORD flags = 0;
+            UINT64 qpc = 0;
+            if (FAILED(capture->GetBuffer(&data, &frames, &flags, nullptr, &qpc))) break;
+            const auto* f = reinterpret_cast<const float*>(data);
+            for (UINT32 i = 0; i < frames; ++i) {
+                const float v = (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? 0.0f : std::fabs(f[size_t(i) * capCh]);
+                if (!inClick && v > 0.1f && quiet > capRate / 10) {  // a rise after at least 100 ms of quiet
+                    onsets.push_back(qpc + uint64_t(double(i) * 1e7 / capRate));
+                    inClick = true;
+                }
+                if (v < 0.01f) {
+                    ++quiet;
+                    if (quiet > capRate / 100) inClick = false;
+                } else {
+                    quiet = 0;
+                }
+            }
+            capture->ReleaseBuffer(frames);
+        }
+    }
+    client->Stop();
+    const AudioOutputStats st = out->stats();
+    out.reset();
+    if (st.nullDevice) return makeError("the output did not open: " + st.lastError);
+
+    OutputSyncReport rep;
+    rep.device = st.device;
+    rep.reportedLatencyMs = latency.load() * 1000;
+    std::vector<Pulled> p;
+    {
+        std::lock_guard lock(m);
+        p = pulls;
+    }
+    if (p.size() > 1) rep.periodMs = double(p.back().at - p.front().at) / 1e4 / double(p.size() - 1);
+    // The clock: sample k counts as heard at the first pull after which k + latency x rate samples were handed over.
+    const int64_t latencySamples = int64_t(std::llround(latency.load() * kRate));
+    auto predicted = [&](int64_t k) -> std::optional<uint64_t> {
+        for (size_t i = 0; i + 1 < p.size(); ++i)
+            if (p[i + 1].samplesBefore >= k + latencySamples) return p[i].at;
+        return std::nullopt;
+    };
+    // Each onset belongs to the click whose predicted time is nearest.
+    double sum = 0;
+    for (const uint64_t heard : onsets) {
+        double best = 1e18;
+        for (int64_t k = kEvery; k < total.load(); k += kEvery)
+            if (auto t = predicted(k)) {
+                const double e = (double(heard) - double(*t)) / 1e4;  // ms
+                if (std::fabs(e) < std::fabs(best)) best = e;
+            }
+        if (std::fabs(best) > 250) continue;  // not one of ours
+        ++rep.clicks;
+        sum += best;
+        rep.maxAbsErrorMs = std::max(rep.maxAbsErrorMs, std::fabs(best));
+    }
+    if (rep.clicks == 0) return makeError("no click was heard in the recording of the output");
+    rep.meanErrorMs = sum / rep.clicks;
+    return rep;
+#else
+    (void)seconds;
+    return makeError("sync measurement is Windows only");
 #endif
 }
 

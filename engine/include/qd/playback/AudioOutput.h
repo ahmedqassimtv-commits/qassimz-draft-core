@@ -60,4 +60,20 @@ public:
 // an error without a device.
 Result<std::vector<float>> captureDefaultOutput(double seconds, AudioFormat* format);
 
+// Audio/picture sync on this machine (docs/PLAYBACK_OUTPUT.md, step C). The picture follows the playback clock,
+// which says sample k is heard once k + latency x rate samples have been handed to the device. This plays a short
+// click every half second through the default device, records the device's own output (WASAPI loopback, with the
+// device's timestamps), and compares when each click was really heard with when the clock said it would be:
+// the difference is how far the picture is from the sound (positive: the sound comes after the picture).
+// The display's own delay (monitor, compositor) is not part of it. Windows only; an error without a device.
+struct OutputSyncReport {
+    std::string device;
+    double reportedLatencyMs = 0;   // what the device stream reports (and the clock subtracts)
+    int clicks = 0;                 // clicks found in the recording
+    double meanErrorMs = 0;         // heard - predicted, averaged
+    double maxAbsErrorMs = 0;
+    double periodMs = 0;            // device period: the clock moves in these steps
+};
+Result<OutputSyncReport> measureOutputSync(double seconds = 3.0);
+
 } // namespace qd

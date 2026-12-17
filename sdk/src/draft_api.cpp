@@ -658,6 +658,22 @@ const char* qd_audio_output_stats_json(qd_audio_output* out) {
     return out->scratch.c_str();
 }
 
+const char* qd_audio_sync_measure_json(double seconds) {
+    static thread_local std::string out;
+    auto r = measureOutputSync(seconds > 0 ? seconds : 3.0);
+    if (!r) { fail(r.error().message); return nullptr; }
+    const OutputSyncReport& rep = r.value();
+    Json j = Json::object();
+    j["device"] = rep.device;
+    j["reported_latency_ms"] = rep.reportedLatencyMs;
+    j["clicks"] = rep.clicks;
+    j["mean_error_ms"] = rep.meanErrorMs;
+    j["max_abs_error_ms"] = rep.maxAbsErrorMs;
+    j["period_ms"] = rep.periodMs;
+    out = j.dump(0);
+    return out.c_str();
+}
+
 const char* qd_playback_stats_json(qd_playback* pb) {
     if (!pb) return "{}";
     const PlaybackStats st = pb->engine->stats();

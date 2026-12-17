@@ -99,3 +99,25 @@ AOTEST(tone_detector_finds_only_the_tone_it_was_given) {
     AOCHECK(tonePower(tone, 48000, 1000) > 100 * tonePower(tone, 48000, 700));
     AOCHECK(tonePower(silence, 48000, 1000) == 0.0);
 }
+
+// Step C: the picture is within 20 ms (half a frame at 25 fps) of what is heard. Measured on the device itself:
+// clicks played through the default output and recorded back with the device's timestamps.
+AOTEST(audio_and_picture_stay_within_20_ms_on_this_device) {
+#if defined(_WIN32)
+    if (listAudioDevices().empty()) {
+        std::printf("  NOT RUN: no audio output device on this machine\n");
+        return;
+    }
+    auto r = measureOutputSync(3.0);
+    AOCHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const OutputSyncReport& rep = r.value();
+    std::printf("  %s: latency reported %.1f ms, %d clicks, sound after picture by %.1f ms on average (worst %.1f ms), "
+                "device period %.1f ms\n", rep.device.c_str(), rep.reportedLatencyMs, rep.clicks, rep.meanErrorMs,
+                rep.maxAbsErrorMs, rep.periodMs);
+    AOCHECK(rep.clicks >= 3);
+    AOCHECK(std::fabs(rep.meanErrorMs) < 20.0);
+#else
+    AOCHECK(!measureOutputSync(0.1).ok());  // Windows only: a clear error elsewhere
+#endif
+}

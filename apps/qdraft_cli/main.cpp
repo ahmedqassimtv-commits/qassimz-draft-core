@@ -292,6 +292,7 @@ void usage() {
         "  still   <project.qdmovie> <seconds> <out.png|jpg|tif|webp|exr|psd>\n"
         "  play    <project.qdmovie> [quality 1|0.5|0.25] [seconds] [cpu|gpu]   real-time playback benchmark\n"
         "  adobe   <plugin folder|installed> <outdir>   scan After Effects effects (.aex) and render each on a test picture\n"
+        "  avsync  [seconds]   audio/picture sync on this machine (clicks through the speakers, recorded back)\n"
         "  nodes | gpu | fonts | licence\n"
         "  bridge '<json>' [project] [permissions]\n"
         "  backend <cpu|gpu> <project> <seconds>\n"
@@ -388,6 +389,12 @@ int main(int argc, char** argv) {
     if (cmd == "adobe" && argc >= 4) return adobeTest(argv[2], argv[3]);
     if (cmd == "fonts") { std::printf("%s\n", qd_fonts_json()); return 0; }
     if (cmd == "nodes") { std::printf("%s\n", qd_node_types_json()); return 0; }
+    if (cmd == "avsync") {
+        const char* j = qd_audio_sync_measure_json(argc >= 3 ? std::atof(argv[2]) : 3.0);
+        if (!j) { std::fprintf(stderr, "error: %s\n", qd_last_error()); return 1; }
+        std::printf("%s\n", j);
+        return 0;
+    }
     if (cmd == "licence") { std::printf("%s\n", qd_media_licence_json()); return 0; }
     if (cmd == "gpu") { std::printf("%s\n", qd_gpu_list_json()); return 0; }
     if (cmd == "bridge" && argc >= 3) {
