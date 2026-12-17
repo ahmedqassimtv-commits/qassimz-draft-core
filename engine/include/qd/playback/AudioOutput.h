@@ -43,6 +43,8 @@ struct AudioOutputStats {
     double streamLatencyMs = 0;   // IAudioClient::GetStreamLatency
     double devicePeriodMs = 0;    // the default device period
     uint64_t clockFrequency = 0;  // IAudioClock units per second
+    double streamQueuedMs = 0;    // queued after our hand-over, by the stream position (IAudioClock::GetPosition)
+    double hardwareQueuedMs = 0;  // the same, by the hardware position (IAudioClock2::GetDevicePosition); used when known
 };
 
 class AudioOutput {

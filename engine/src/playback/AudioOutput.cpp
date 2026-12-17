@@ -220,13 +220,18 @@ private:
         // from the device position on every period rather than estimated once. Measured on a USB device, the
         // estimate alone (stream latency + one period) was 66 ms short (tests: audio_and_picture_stay_within_20_ms).
         Com<IAudioClock> clock;
+        Com<IAudioClock2> clock2;  // the position at the hardware ("the sample currently playing through the speakers")
         UINT64 clockFreq = 0;
-        if (SUCCEEDED(client->GetService(__uuidof(IAudioClock), clock.putVoid()))) clock->GetFrequency(&clockFreq);
+        if (SUCCEEDED(client->GetService(__uuidof(IAudioClock), clock.putVoid()))) {
+            clock->GetFrequency(&clockFreq);
+            clock->QueryInterface(__uuidof(IAudioClock2), clock2.putVoid());
+        }
+        int deviceRate = 0;
         {
             WAVEFORMATEX* mix = nullptr;
             std::lock_guard lock(m_mutex);
             if (SUCCEEDED(client->GetMixFormat(&mix)) && mix) {
-                m_stats.mixRate = int(mix->nSamplesPerSec);
+                m_stats.mixRate = deviceRate = int(mix->nSamplesPerSec);
                 CoTaskMemFree(mix);
             }
             m_stats.bufferMs = 1000.0 * bufferFrames / m_format.sampleRate;
@@ -238,14 +243,27 @@ private:
         double reported = latency;
         auto measureLatency = [&] {
             if (!clock || clockFreq == 0) return;
-            UINT64 pos = 0, posQpc = 0;
-            if (FAILED(clock->GetPosition(&pos, &posQpc))) return;
             LARGE_INTEGER c, f;
             QueryPerformanceCounter(&c);
             QueryPerformanceFrequency(&f);
             const double nowHns = double(c.QuadPart) * 1e7 / double(f.QuadPart);
-            const double played = double(pos) / double(clockFreq) + std::max(0.0, nowHns - double(posQpc)) / 1e7;
-            const double queued = double(written) / m_format.sampleRate - played;
+            const double writtenSec = double(written) / m_format.sampleRate;
+            UINT64 pos = 0, posQpc = 0;
+            if (FAILED(clock->GetPosition(&pos, &posQpc))) return;
+            const double streamQueued =
+                writtenSec - (double(pos) / double(clockFreq) + std::max(0.0, nowHns - double(posQpc)) / 1e7);
+            double queued = streamQueued;
+            UINT64 dpos = 0, dposQpc = 0;
+            if (clock2 && deviceRate > 0 && SUCCEEDED(clock2->GetDevicePosition(&dpos, &dposQpc))) {
+                const double hwQueued =
+                    writtenSec - (double(dpos) / deviceRate + std::max(0.0, nowHns - double(dposQpc)) / 1e7);
+                {
+                    std::lock_guard lock(m_mutex);
+                    m_stats.streamQueuedMs = streamQueued * 1000;
+                    m_stats.hardwareQueuedMs = hwQueued * 1000;
+                }
+                if (hwQueued > 0 && hwQueued < 1.0) queued = hwQueued;
+            }
             if (queued <= 0 || queued > 1.0) return;  // not started yet, or a position from before a reset
             if (std::fabs(queued - reported) < 0.001) return;  // within a millisecond: the clock keeps its value
             reported = reported + (queued - reported) * 0.25;  // follows the device without jumping on one period
