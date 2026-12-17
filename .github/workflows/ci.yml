@@ -225,7 +225,11 @@ jobs:
           git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
           & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
           New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
-      - uses: actions/cache@v4
+      # The built libraries (FFmpeg and the rest, ~40 min to build here) are kept in one copy, saved by main only:
+      # branches restore it and never save their own, so GitHub's 10 GB cache limit does not evict it.
+      - name: Restore built libraries
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
         with:
           path: C:\vcpkg-cache
           key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
@@ -240,6 +244,12 @@ jobs:
         run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_BUILD_FILMDRAFT=OFF
       - name: Build
         run: cmake --build --preset windows-release
+      - name: Save built libraries (main only)
+        if: github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
       - name: Tests (Draft Core)
         shell: pwsh
         run: |
