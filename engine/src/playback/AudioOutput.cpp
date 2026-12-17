@@ -464,7 +464,7 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
     if (listAudioDevices().empty()) return makeError("no audio output device");
     constexpr int kRate = 48000;
     constexpr int64_t kEvery = kRate / 2;  // a click every half second
-    constexpr int kClickLen = 96;          // 2 ms of a 3 kHz burst
+    constexpr int kClickLen = 288;         // 6 ms of a 2 kHz burst, starting at full level (a sharp onset)
     const AudioFormat fmt{kRate, 2};
     struct Pulled { uint64_t at; int64_t samplesBefore; };
     std::mutex m;
@@ -479,7 +479,7 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
             for (size_t i = 0; i < frames; ++i) {
                 const int64_t k = first + int64_t(i), inClick = k % kEvery;
                 const float v = (k >= kEvery && inClick < kClickLen)
-                                    ? float(0.5 * std::sin(2 * 3.14159265358979 * 3000.0 * double(inClick) / kRate))
+                                    ? float(0.8 * std::sin(2 * 3.14159265358979 * 2000.0 * double(inClick) / kRate + 1.5707963))
                                     : 0.0f;
                 buf[i * 2] = buf[i * 2 + 1] = v;
             }
@@ -554,8 +554,8 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
                     ++noiseN;
                     if (seen == capRate * 3 / 10 && mic) {
                         const float rms = float(std::sqrt(noiseSum / std::max<int64_t>(1, noiseN)));
-                        rise = std::max(0.02f, rms * 6);
-                        fall = std::max(0.004f, rms * 2);
+                        rise = std::max(0.01f, rms * 4);
+                        fall = std::max(0.003f, rms * 2.5f);
                     }
                     continue;
                 }
@@ -568,7 +568,7 @@ Result<OutputSyncReport> measureOutputSync(double seconds, SyncListen listen) {
                 } else {
                     if (quiet > 0) quietBefore = quiet;
                     quiet = 0;
-                    if (!inClick && v > rise && quietBefore > capRate / 10) {
+                    if (!inClick && v > rise && quietBefore > capRate / 30) {  // 33 ms under the floor
                         onsets.push_back(qpc + uint64_t(double(i) * 1e7 / capRate));
                         inClick = true;
                     }
