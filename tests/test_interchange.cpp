@@ -598,6 +598,9 @@ ITEST(prproj_export_carries_real_stream_size_and_one_link) {
     ICHECK(countOf(x, "<AudioStream ObjectID=") == 1);
     ICHECK(x.find("<FrameRect>0,0,64,36</FrameRect>\n\t</VideoStream>") != std::string::npos);
     ICHECK(countOf(x, "<Link ObjectID=") == 1);
+    // Both channels of the stereo sound are mapped, in the master clip and in the clip on A1 (Premiere shows a
+    // placeholder panner without them).
+    ICHECK(countOf(x, "<SecondaryContent ObjectID=") == 4);
     // And it reads back as the same shot.
     auto r = ic::importFile(path);
     ICHECK(r.ok());

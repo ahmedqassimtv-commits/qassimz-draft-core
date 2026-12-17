@@ -916,6 +916,13 @@ TEST(PrprojFreshWrite, CarriesWhatPremiereNeedsToOpenIt) {
   EXPECT_EQ(count_occurrences(xml, "<AudioFader ObjectID="), 2U);  // A1 and the master track
   EXPECT_EQ(count_occurrences(xml, "<StereoToStereoPanProcessor ObjectID="), 1U);
   EXPECT_EQ(count_occurrences(xml, "<Link ObjectID="), 1U);
+  // Each audio clip of a file maps its channels to the file's audio source, one SecondaryContent per channel
+  // (without them Premiere shows a placeholder panner): the stereo shot's master clip and A1 clip give two each,
+  // the mono wav's give one each. The sequence's own clips have none.
+  EXPECT_EQ(count_occurrences(xml, "<SecondaryContents Version=\"1\">"), 4U);
+  EXPECT_EQ(count_occurrences(xml, "<SecondaryContent ObjectID="), 6U);
+  EXPECT_EQ(count_occurrences(xml, "<ChannelIndex>0</ChannelIndex>"), 4U);
+  EXPECT_EQ(count_occurrences(xml, "<ChannelIndex>1</ChannelIndex>"), 2U);
   EXPECT_EQ(count_occurrences(xml, "<FilePath>C:\\Footage\\shot.mp4</FilePath>"), 1U);
   // Mono: the wav's master chain, master clip, stream, track item chain and clip instance, and the master track's
   // inlet (which Premiere writes as mono too).

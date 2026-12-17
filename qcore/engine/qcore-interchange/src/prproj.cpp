@@ -1049,14 +1049,43 @@ constexpr std::int64_t kAudioTicksPerSample = kTicksPerSecond / 48000;  // 52920
 
 struct channels {
   std::string_view layout;
-  int type;  // Premiere ChannelType: 0 mono, 1 stereo
+  int type;   // Premiere ChannelType: 0 mono, 1 stereo
+  int count;  // channels in the layout
 };
-constexpr channels kMono{R"([{"channellabel":0}])", 0};
-constexpr channels kStereo{R"([{"channellabel":100},{"channellabel":101}])", 1};
+constexpr channels kMono{R"([{"channellabel":0}])", 0, 1};
+constexpr channels kStereo{R"([{"channellabel":100},{"channellabel":101}])", 1, 2};
 
 [[nodiscard]] channels channels_of(const media_ref& m) noexcept {
   return m.audio_channels == 1 ? kMono : kStereo;
 }
+
+// An audio clip of a file names, channel by channel, the audio source each channel plays (Premiere's
+// SecondaryContents: one SecondaryContent per channel, ChannelIndex 0, 1, ...). Without them Premiere 2025 opens the
+// project but cannot tell how the clip's channels map, and its Panner shows a placeholder ("Dummy 100") instead of
+// Balance. Measured against a project Premiere saved: every AudioClip whose source is a file carries them.
+struct secondary_contents {
+  std::vector<std::string> ids;
+  std::string source;
+
+  // The block inside the AudioClip, between its Clip and its AudioChannelLayout.
+  void write_block(std::ostream& out) const {
+    out << "\t\t<SecondaryContents Version=\"1\">\n";
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      out << "\t\t\t<SecondaryContentItem Index=\"" << i << "\" ObjectRef=\"" << ids[i] << "\"/>\n";
+    }
+    out << "\t\t</SecondaryContents>\n";
+  }
+
+  // The SecondaryContent objects themselves.
+  void write_objects(std::ostream& out) const {
+    for (std::size_t i = 0; i < ids.size(); ++i) {
+      out << "\t<SecondaryContent ObjectID=\"" << ids[i]
+          << "\" ClassID=\"f9d004b5-cb04-4e2f-af6f-64fadc2c4be9\" Version=\"1\">\n"
+          << "\t\t<Content ObjectRef=\"" << source << "\"/>\n\t\t<ChannelIndex>" << i
+          << "</ChannelIndex>\n\t</SecondaryContent>\n";
+    }
+  }
+};
 
 // Premiere writes Windows paths with backslashes; a path that starts with a drive letter is turned into that form.
 [[nodiscard]] std::string premiere_path(const std::string& p) {
@@ -1297,11 +1326,16 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
       chains.push_back(chain_id);
       clips.push_back(clip_id);
       audio_component_chain(objects, chain_id, mo.audio, true, {});
+      secondary_contents channels_of_clip{{}, mo.audio_source_id};
+      for (int c = 0; c < mo.audio.count; ++c) channels_of_clip.ids.push_back(g.id());
       objects << "\t<AudioClip ObjectID=\"" << clip_id
               << "\" ClassID=\"b8830d03-de02-41ee-84ec-fe566dc70cd9\" Version=\"8\">\n"
               << "\t\t<Clip Version=\"18\">\n\t\t\t<Source ObjectRef=\"" << mo.audio_source_id << "\"/>\n"
-              << "\t\t\t<ClipID>" << g.uid() << "</ClipID>\n\t\t</Clip>\n"
-              << "\t\t<AudioChannelLayout>" << mo.audio.layout << "</AudioChannelLayout>\n\t</AudioClip>\n"
+              << "\t\t\t<ClipID>" << g.uid() << "</ClipID>\n\t\t</Clip>\n";
+      channels_of_clip.write_block(objects);
+      objects << "\t\t<AudioChannelLayout>" << mo.audio.layout << "</AudioChannelLayout>\n\t</AudioClip>\n";
+      channels_of_clip.write_objects(objects);
+      objects
               << "\t<AudioMediaSource ObjectID=\"" << mo.audio_source_id
               << "\" ClassID=\"f588da05-fc2a-4fbc-9383-74d653b379e3\" Version=\"2\">\n"
               << "\t\t<MediaSource Version=\"4\">\n\t\t\t<Content Version=\"10\">\n\t\t\t</Content>\n"
@@ -1404,13 +1438,17 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
         const std::vector<std::string> fx = effect_components(objects, g, clip, is_audio);
         if (is_audio) {
           audio_component_chain(objects, chain, mo.audio, true, fx);
+          secondary_contents channels_of_clip{{}, source};
+          for (int c = 0; c < mo.audio.count; ++c) channels_of_clip.ids.push_back(g.id());
           objects << "\t<AudioClip ObjectID=\"" << instance
                   << "\" ClassID=\"b8830d03-de02-41ee-84ec-fe566dc70cd9\" Version=\"8\">\n"
                   << "\t\t<Clip Version=\"18\">\n\t\t\t<Source ObjectRef=\"" << source << "\"/>\n"
                   << "\t\t\t<ClipID>" << g.uid() << "</ClipID>\n"
                   << "\t\t\t<InPoint>" << clip.in_ticks << "</InPoint>\n"
-                  << "\t\t\t<OutPoint>" << clip.out_ticks << "</OutPoint>\n\t\t</Clip>\n"
-                  << "\t\t<AudioChannelLayout>" << mo.audio.layout << "</AudioChannelLayout>\n\t</AudioClip>\n";
+                  << "\t\t\t<OutPoint>" << clip.out_ticks << "</OutPoint>\n\t\t</Clip>\n";
+          channels_of_clip.write_block(objects);
+          objects << "\t\t<AudioChannelLayout>" << mo.audio.layout << "</AudioChannelLayout>\n\t</AudioClip>\n";
+          channels_of_clip.write_objects(objects);
         } else {
           objects << "\t<VideoComponentChain ObjectID=\"" << chain
                   << "\" ClassID=\"0970e08a-f58f-4108-b29a-1a717b8e12e2\" Version=\"3\">\n"
