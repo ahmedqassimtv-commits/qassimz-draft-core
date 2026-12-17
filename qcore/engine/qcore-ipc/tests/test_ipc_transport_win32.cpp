@@ -1884,4 +1884,61 @@ TEST_F(IpcTransportTest, TeardownFiresNoCallbacksAndCloseIsIdempotent) {
   EXPECT_EQ(client_channel->state(), channel_state::closed);
 }
 
+// A client that opens the instance in the instant between a server connect slice's timeout and the cancel of its
+// ConnectNamedPipe is accepted, not severed. WorkerSupervisor.WorkerNeverHandshakesTimesOut failed once under load
+// with kIpcNotConnected because the worker was severed there (DisconnectNamedPipe after the timeout) and exited.
+TEST_F(IpcTransportTest, ClientConnectingAtSliceTimeoutIsAccepted) {
+  const std::string pipe = unique_pipe_name();
+  auto tokens = std::make_shared<deterministic_token_source>(deterministic_token_source::default_token());
+  auto server_channel = make_channel(role::worker, tokens, capture_responses(), nullptr);
+  ASSERT_NE(server_channel, nullptr);
+  auto server_transport =
+      make_transport(pipe, true, server_channel.get(), self_pid(), std::nullopt, std::chrono::milliseconds(50));
+  ASSERT_NE(server_transport, nullptr);
+  const std::wstring wide_pipe(pipe.begin(), pipe.end());
+  HANDLE raw = INVALID_HANDLE_VALUE;
+  DWORD open_error = 0;
+  qcore::ipc::set_connect_timeout_hook_for_test(*server_transport, [&] {
+    if (raw == INVALID_HANDLE_VALUE) {
+      raw = ::CreateFileW(wide_pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                          SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+      open_error = raw == INVALID_HANDLE_VALUE ? ::GetLastError() : 0;
+    }
+  });
+  const auto connected = server_transport->connect();
+  ASSERT_NE(raw, INVALID_HANDLE_VALUE) << "win32=" << open_error;
+  DWORD available = 0;
+  const BOOL alive = ::PeekNamedPipe(raw, nullptr, 0, nullptr, &available, nullptr);
+  const DWORD peek_error = alive == FALSE ? ::GetLastError() : 0;
+  ::CloseHandle(raw);
+  EXPECT_TRUE(connected.has_value()) << connected.error().to_string();
+  EXPECT_NE(alive, FALSE) << "client severed, win32=" << peek_error;
+}
+
+// A client that opens the instance after a timed-out connect slice stays connected, and the next connect() accepts
+// it: the timeout path no longer disconnects the instance.
+TEST_F(IpcTransportTest, ClientConnectingBetweenSlicesIsAccepted) {
+  const std::string pipe = unique_pipe_name();
+  auto tokens = std::make_shared<deterministic_token_source>(deterministic_token_source::default_token());
+  auto server_channel = make_channel(role::worker, tokens, capture_responses(), nullptr);
+  ASSERT_NE(server_channel, nullptr);
+  auto server_transport =
+      make_transport(pipe, true, server_channel.get(), self_pid(), std::nullopt, std::chrono::milliseconds(50));
+  ASSERT_NE(server_transport, nullptr);
+  const auto first = server_transport->connect();
+  ASSERT_FALSE(first.has_value());
+  EXPECT_EQ(first.error().code, qcore::ipc::errors::kIpcTimeout);
+  const std::wstring wide_pipe(pipe.begin(), pipe.end());
+  HANDLE raw = ::CreateFileW(wide_pipe.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING,
+                             SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
+  const DWORD open_error = raw == INVALID_HANDLE_VALUE ? ::GetLastError() : 0;
+  ASSERT_NE(raw, INVALID_HANDLE_VALUE) << "win32=" << open_error;
+  const auto second = server_transport->connect();
+  DWORD available = 0;
+  const BOOL alive = ::PeekNamedPipe(raw, nullptr, 0, nullptr, &available, nullptr);
+  ::CloseHandle(raw);
+  EXPECT_TRUE(second.has_value()) << second.error().to_string();
+  EXPECT_NE(alive, FALSE);
+}
+
 #endif  // _WIN32

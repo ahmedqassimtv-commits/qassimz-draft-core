@@ -1297,7 +1297,10 @@ struct worker_supervisor::impl {
                         false);
         return {};
       }
-      transport->disconnect();
+      // No transport->disconnect() between slices: a timed-out connect()
+      // leaves the instance listening, and a DisconnectNamedPipe here
+      // severed a worker that connected in the gap (it then exited and
+      // the launch failed as "worker process exited during connect").
       if (std::chrono::steady_clock::now() >= connect_deadline) {
         record_error(ipc_error(
             qcore::ipc::errors::kIpcTimeout,

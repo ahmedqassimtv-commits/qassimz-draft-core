@@ -567,7 +567,10 @@ TEST(WorkerSupervisor, WorkerNeverHandshakesTimesOut) {
   const auto outcome = supervisor->wait_first_outcome(15000ms);
   ASSERT_TRUE(outcome.has_value()) << outcome.error().to_string();
   EXPECT_EQ(outcome.value().state, worker_state::failed);
-  EXPECT_EQ(last_error_code(*supervisor), ipc_errors::kIpcTimeout);
+  // The full message names the cause if this ever fails again (e.g. "worker process exited during connect (exit
+  // code N)").
+  EXPECT_EQ(last_error_code(*supervisor), ipc_errors::kIpcTimeout)
+      << supervisor->status().last_error.value_or(qcore::error{}).to_string();
   EXPECT_TRUE(supervisor->stop().has_value());
 }
 
