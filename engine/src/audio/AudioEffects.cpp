@@ -677,8 +677,8 @@ AudioEffectRegistry::AudioEffectRegistry() {
     A("afx.notch", "Notch Filter", flt, "Notch Filter", [] { return std::make_shared<FilterFx>("afx.notch", Biquad::Notch, 1000.0f, false, true); });
     A("afx.bass", "Bass", flt, "Bass", [] { return std::make_shared<FilterFx>("afx.bass", Biquad::LowShelf, 200.0f, true, false); });
     A("afx.treble", "Treble", flt, "Treble", [] { return std::make_shared<FilterFx>("afx.treble", Biquad::HighShelf, 4000.0f, true, false); });
-    A("afx.chorus", "Chorus", mod, "Chorus/Flanger", [] { return std::make_shared<ModDelayFx>("afx.chorus", 15, 6, 0.8f, 0, 50); });
-    A("afx.flanger", "Flanger", mod, "Flanger", [] { return std::make_shared<ModDelayFx>("afx.flanger", 1, 3, 0.25f, 60, 50); });
+    A("afx.chorus", "Chorus", mod, "Chorus/Flanger", [] { return std::make_shared<ModDelayFx>("afx.chorus", 15.0f, 6.0f, 0.8f, 0.0f, 50.0f); });
+    A("afx.flanger", "Flanger", mod, "Flanger", [] { return std::make_shared<ModDelayFx>("afx.flanger", 1.0f, 3.0f, 0.25f, 60.0f, 50.0f); });
     A("afx.phaser", "Phaser", mod, "Phaser", mk<PhaserFx>());
     A("afx.tremolo", "Tremolo", mod, "", mk<TremoloFx>());
     A("afx.hum_remover", "Hum Remover", nr, "DeHummer", mk<HumRemoverFx>());
