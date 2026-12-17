@@ -9,6 +9,7 @@
 #include "qd/image/ImageOps.h"
 #include "qd/playback/Playback.h"
 #include "qd/render/Analysis.h"
+#include "test_must.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -99,7 +100,7 @@ STEST(scopes_draw_and_render_from_a_sequence) {
     NodeGraph g;
     auto grad = NodeRegistry::instance().create("source.gradient");
     g.setOutput(g.add(grad));
-    ed.addGeneratorClip(*seq, v1->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(2));
+    MUST(ed.addGeneratorClip(*seq, v1->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(2)));
     Renderer r(*project);
     for (const char* name : {"waveform", "parade", "rgb", "vectorscope", "histogram"}) {
         ScopeKind k;
@@ -182,12 +183,12 @@ STEST(loudness_of_a_sequence_offline_and_live_in_playback) {
         if (!w.ok()) return;
         AudioBuffer all = tone(1000, -23, 4, 48000, 2);
         for (int f = 0; f < 100; ++f) {
-            w.value()->writeVideo(ops::solid(64, 36, Color(0, 0, 0, 1)));
+            MUST(w.value()->writeVideo(ops::solid(64, 36, Color(0, 0, 0, 1))));
             AudioBuffer a(1920, 2);
             std::copy(all.data() + size_t(f) * 1920 * 2, all.data() + size_t(f + 1) * 1920 * 2, a.data());
-            w.value()->writeAudio(a);
+            MUST(w.value()->writeAudio(a));
         }
-        w.value()->finish();
+        MUST(w.value()->finish());
     }
     auto project = std::make_shared<Project>();
     Editor ed(project);

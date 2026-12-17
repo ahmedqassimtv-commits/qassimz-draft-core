@@ -668,20 +668,20 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         plan.resize(size_t(std::max<int64_t>(0, f1 - f0)));
         std::map<std::string, bool> usable;
         for (int64_t f = f0; f < f1; ++f) {
-            std::string path;
+            std::string source;
             Time ts;
-            if (!passThroughSource(seq, f, &path, &ts)) continue;
-            auto u = usable.find(path);
+            if (!passThroughSource(seq, f, &source, &ts)) continue;
+            auto u = usable.find(source);
             if (u == usable.end()) {
                 bool ok = false;
-                if (auto rr = openMediaReader(path)) {
+                if (auto rr = openMediaReader(source)) {
                     auto fmt = rr.value()->compressedFormat();
                     ok = fmt && fmt.value().matches(outFormat);
-                    if (ok) copyReaders[path] = std::move(rr.value());
+                    if (ok) copyReaders[source] = std::move(rr.value());
                 }
-                u = usable.emplace(path, ok).first;
+                u = usable.emplace(source, ok).first;
             }
-            if (u->second) plan[size_t(f - f0)] = Copy{copyReaders[path].get(), ts};
+            if (u->second) plan[size_t(f - f0)] = Copy{copyReaders[source].get(), ts};
         }
     }
     auto copyFrame = [&](int64_t f) -> const Copy* {

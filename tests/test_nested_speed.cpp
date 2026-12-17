@@ -7,6 +7,7 @@
 #include "qd/audio/TimeRemap.h"
 #include "qd/image/ImageOps.h"
 #include "qd/render/Renderer.h"
+#include "test_must.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -39,15 +40,15 @@ std::string barsMedia() {
     for (int i = 0; i < kFrames; ++i) {
         Image img = ops::solid(320, 180, Color(0.02f, 0.02f, 0.02f, 1));
         ops::drawRect(img, {float(i * 4), 0}, {4, 180}, Color(1, 1, 1, 1));
-        w.value()->writeVideo(img);
+        MUST(w.value()->writeVideo(img));
         AudioBuffer a(1920, 2);
         for (size_t s = 0; s < 1920; ++s) {
             const float v = 0.4f * std::sin(2 * 3.14159265f * 440 * float(i * 1920 + s) / 48000);
             a.data()[s * 2] = a.data()[s * 2 + 1] = v;
         }
-        w.value()->writeAudio(a);
+        MUST(w.value()->writeAudio(a));
     }
-    w.value()->finish();
+    MUST(w.value()->finish());
     return path;
 }
 
@@ -245,7 +246,7 @@ NTEST(speed_changes_pitch_only_without_maintain_pitch) {
     auto c = fx.ed.addMediaClip(*fx.seq, fx.v1->id, barsMedia(), Rational(0)).value();
     Renderer r(*fx.project);
     auto hzAt = [&](Rational speed, bool pitch) {
-        fx.ed.setClipSpeed(*fx.seq, c->id, speed, false, pitch, true);
+        MUST(fx.ed.setClipSpeed(*fx.seq, c->id, speed, false, pitch, true));
         auto a = r.renderAudio(*fx.seq, Rational(1, 4), 24000);
         return a.ok() ? toneHz(a.value(), 48000) : 0.0;
     };
@@ -255,7 +256,7 @@ NTEST(speed_changes_pitch_only_without_maintain_pitch) {
     NCHECK(std::fabs(hzAt(Rational(1, 2), false) - 220) < 10);
     NCHECK(std::fabs(hzAt(Rational(1, 2), true) - 440) < 15);
     // Reverse at 100 % keeps the tone (a reversed sine is still 440 Hz) and the level.
-    fx.ed.setClipSpeed(*fx.seq, c->id, Rational(1), true, true, true);
+    MUST(fx.ed.setClipSpeed(*fx.seq, c->id, Rational(1), true, true, true));
     auto a = r.renderAudio(*fx.seq, Rational(1, 4), 24000);
     NCHECK(a.ok() && std::fabs(toneHz(a.value(), 48000) - 440) < 10 && a.value().peak() > 0.3f);
 }
@@ -303,7 +304,7 @@ NTEST(nest_command_keeps_picture_and_sound_and_undoes) {
     // Frame-aligned placement (12 and 25 frames), as edits always are.
     auto m = fx.ed.addMediaClip(*fx.seq, fx.v1->id, barsMedia(), Rational(12, 25), Rational(0), Rational(2)).value();
     auto top = fx.ed.addGeneratorClip(*fx.seq, fx.v2->id, solid(Color(0, 0.8f, 0, 0.5f)), Rational(1), Rational(2)).value();
-    fx.ed.modifyClip(*fx.seq, top->id, "small", [](Clip& c) { c.motion.scale.set({0.5f, 0.5f}); });
+    MUST(fx.ed.modifyClip(*fx.seq, top->id, "small", [](Clip& c) { c.motion.scale.set({0.5f, 0.5f}); }));
     Renderer r(*fx.project);
     std::vector<ConstImagePtr> before;
     for (int f = 0; f < 80; f += 7) before.push_back(fx.frame(r, *fx.seq, f).value());

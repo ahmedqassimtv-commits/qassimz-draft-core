@@ -6,6 +6,7 @@
 
 #include "qd/image/ImageOps.h"
 #include "qd/render/Renderer.h"
+#include "test_must.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -61,7 +62,7 @@ struct Timeline {
         // 0..20 frames untouched, then 10 frames of the same source with an effect.
         plain = ed.addMediaClip(*seq, v->id, src, Rational(0), Rational(0), Rational(20, 25)).value();
         graded = ed.addMediaClip(*seq, v->id, src, Rational(20, 25), Rational(20, 25), Rational(10, 25)).value();
-        ed.addEffect(*seq, graded->id, "filter.blur");
+        MUST(ed.addEffect(*seq, graded->id, "filter.blur"));
     }
 };
 

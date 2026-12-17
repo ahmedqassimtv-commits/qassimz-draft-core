@@ -37,7 +37,7 @@ constexpr std::size_t kMaxXmpValueBytes = 4096;
 constexpr std::size_t kXmpScanBytes = 4 << 20;
 
 std::vector<std::uint8_t> readHead(const std::string& path, std::size_t limit = kSniffBytes) {
-    std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
+    std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary);
     std::vector<std::uint8_t> head(limit);
     if (!in) return {};
     in.read(reinterpret_cast<char*>(head.data()), static_cast<std::streamsize>(head.size()));
@@ -260,7 +260,7 @@ Result<std::unique_ptr<MediaReader>> openQcoreStill(const std::string& path, boo
     qi::decode_options options;
     options.max_decoded_bytes = kMaxDecodedBytes;
     options.apply_orientation = true;
-    auto decoded = qi::decode(std::filesystem::u8path(path), options);
+    auto decoded = qi::decode(std::filesystem::path(std::u8string(path.begin(), path.end())), options);
     if (!decoded.has_value()) {
         const auto& e = decoded.error();
         if (declined) *declined = isDecline(e.code);

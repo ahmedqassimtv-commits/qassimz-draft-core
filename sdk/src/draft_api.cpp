@@ -846,6 +846,7 @@ int qd_media_thumbnail(const char* path, double time, int maxW, int maxH, uint8_
 }
 
 // ---- project and Project panel
+} // extern "C": C++ helpers below
 namespace {
 std::vector<ObjectId> idList(const qd_id* ids, int count) {
     std::vector<ObjectId> v;
@@ -858,6 +859,7 @@ Json idArray(const std::vector<ObjectId>& ids) {
     return a;
 }
 } // namespace
+extern "C" {
 
 const char* qd_project_name(qd_project* p) {
     static thread_local std::string out;
@@ -1116,6 +1118,7 @@ const char* qd_hardware_info_json(void) {
     return out.c_str();
 }
 
+} // extern "C": C++ helpers below
 namespace {
 // The project's proxy service in `dir` (a new directory restarts it with the same format and switches).
 ProxyService& proxyService(qd_project* p, const std::string& dir) {
@@ -1140,6 +1143,7 @@ void refreshAfterProxyChange(qd_project* p) {
     for (auto& s : p->project->sequences) s->touch();
 }
 } // namespace
+extern "C" {
 
 int qd_proxies_auto(qd_project* p, const char* out_dir) {
     if (!p || !out_dir || !*out_dir) return -1;
@@ -1498,6 +1502,7 @@ int qd_sequence_measure_loudness(qd_project* p, qd_id seq, double start, double 
 }
 
 // ---------------------------------------------------------------- JSON bridge
+} // extern "C": C++ helpers below
 namespace {
 Json effectsCatalog() {
     Json out = Json::object();
@@ -1570,6 +1575,7 @@ bool granted(const std::string& perms, const std::string& p) {
     return (',' + perms + ',').find(',' + p + ',') != std::string::npos;
 }
 } // namespace
+extern "C" {
 
 const char* qd_bridge_call(qd_project* p, const char* request, const char* permissions) {
     Json resp = Json::object();

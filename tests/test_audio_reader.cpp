@@ -7,6 +7,7 @@
 
 #include "qd/image/ImageOps.h"
 #include "qd/media/Media.h"
+#include "test_must.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -30,15 +31,15 @@ std::string chirpFile() {
     auto w = createMediaWriter(path, es);
     if (!w) return "";
     for (int f = 0; f < 75; ++f) {
-        w.value()->writeVideo(ops::solid(64, 36, Color(0, 0, 0, 1)));
+        MUST(w.value()->writeVideo(ops::solid(64, 36, Color(0, 0, 0, 1))));
         AudioBuffer a(1920, 2);
         for (size_t i = 0; i < 1920; ++i) {
             const double t = double(f * 1920 + int(i)) / 48000;
             a.data()[i * 2] = a.data()[i * 2 + 1] = float(0.5 * std::sin(2 * 3.14159265 * (200 + 300 * t) * t));
         }
-        w.value()->writeAudio(a);
+        MUST(w.value()->writeAudio(a));
     }
-    w.value()->finish();
+    MUST(w.value()->finish());
     return path;
 }
 float maxDiff(const AudioBuffer& a, const AudioBuffer& b, size_t offsetB = 0) {
