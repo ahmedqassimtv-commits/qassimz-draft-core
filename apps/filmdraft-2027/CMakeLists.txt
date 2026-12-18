@@ -6,6 +6,8 @@ add_executable(FilmDraftPro2027 WIN32
   FilmDraftPro2027.rc
   ${PROJECT_SOURCE_DIR}/engine/src/core/Json.cpp
   ${PROJECT_SOURCE_DIR}/cmake/utf8.manifest)
+# Beside QassimzDraftCore.dll and the FFmpeg DLLs, so it starts straight from the build folder.
+set_target_properties(FilmDraftPro2027 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 target_link_libraries(FilmDraftPro2027 PRIVATE QassimzDraftCore draftui shell32 ole32 user32)
 target_include_directories(FilmDraftPro2027 PRIVATE ${PROJECT_SOURCE_DIR}/sdk/include ${PROJECT_SOURCE_DIR}/engine/include)
 target_compile_definitions(FilmDraftPro2027 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
