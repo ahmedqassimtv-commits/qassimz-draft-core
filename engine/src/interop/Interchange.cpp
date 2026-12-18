@@ -753,7 +753,7 @@ std::string exportFcp7Xml(const Sequence& seq) {
     // ---- plan: the xmeml tracks, in order. Audio of A/V clips on video tracks goes to audio tracks (that's how
     // xmeml models it). A stereo audio track is written the way Premiere writes it: two xmeml tracks marked
     // premiereTrackType="Stereo", each holding the same clips with sourcetrack 1 and 2. A track whose clips are all
-    // known to be mono is one plain track.
+    // known to be mono is one track (premiereTrackType="Stereo", totalExplodedTrackCount="1") of mono clips.
     struct XTrack { const Track* track; bool video; int exploded; int explodedCount; };
     std::vector<XTrack> vplan, aplan;
     for (const auto& t : seq.videoTracks) vplan.push_back({t.get(), true, 0, 1});
@@ -803,11 +803,11 @@ std::string exportFcp7Xml(const Sequence& seq) {
         const bool stereo = !vid && xt.explodedCount == 2;
         Element& te = parent.add("track");
         if (!vid) {
-            te.set("premiereTrackType", stereo ? "Stereo" : "Mono");
-            if (stereo) {
-                te.set("currentExplodedTrackIndex", std::to_string(xt.exploded));
-                te.set("totalExplodedTrackCount", "2");
-            }
+            // Premiere's sequence audio tracks are stereo: a track of mono files is a stereo track with one exploded
+            // track (Premiere 2025 drops a track marked "Mono" on import; its own export writes this form).
+            te.set("premiereTrackType", "Stereo");
+            te.set("currentExplodedTrackIndex", std::to_string(xt.exploded));
+            te.set("totalExplodedTrackCount", stereo ? "2" : "1");
         }
         for (const Clip* c : sortedClips(*xt.track)) {
             if (c->transitionIn) {

@@ -13,7 +13,8 @@
 //                                                  transitions, markers, effects; titles are left out.
 //
 // Stereo in FCP7 XML is written as Premiere writes it: two exploded tracks (premiereTrackType="Stereo",
-// sourcetrack 1 and 2) with <link>s between a shot's video and audio; a file known to be mono is one "Mono" track.
+// sourcetrack 1 and 2) with <link>s between a shot's video and audio; a track of mono files is one stereo track
+// (totalExplodedTrackCount 1) of mono clips, as Premiere's own export writes it.
 // Reading merges exploded tracks back into one clip and turns <link>s into link groups.
 //
 // What carries over: sequences, frame size and rate, video/audio tracks, clips with source in/out and

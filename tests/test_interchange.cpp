@@ -585,7 +585,7 @@ ITEST(fcp7_export_writes_stereo_as_premiere_track_pair_with_links) {
     ICHECK(std::ranges::none_of(rep.warnings, [](const std::string& w) { return w.find("source channel") != std::string::npos; }));
 }
 
-ITEST(fcp7_export_writes_a_mono_file_as_one_mono_track) {
+ITEST(fcp7_export_writes_a_mono_file_as_one_track_of_mono_clips) {
     const std::string path = avFile("qd_ix_mono.mp4", 1);
     ICHECK(!path.empty());
     if (path.empty()) return;
@@ -596,8 +596,11 @@ ITEST(fcp7_export_writes_a_mono_file_as_one_mono_track) {
     const auto tracks = xmemlAudioTracks(*doc.value().root);
     ICHECK(tracks.size() == 1);
     if (tracks.size() != 1) return;
-    ICHECK(tracks[0]->attrOr("premiereTrackType") == "Mono");
-    ICHECK(tracks[0]->attr("currentExplodedTrackIndex") == nullptr);
+    // Premiere's own form (its export of a mono file on a sequence track): a stereo track of one exploded track,
+    // holding a mono clip. A track marked "Mono" is dropped by Premiere 2025 on import.
+    ICHECK(tracks[0]->attrOr("premiereTrackType") == "Stereo");
+    ICHECK(tracks[0]->attrOr("totalExplodedTrackCount") == "1" && tracks[0]->attrOr("currentExplodedTrackIndex") == "0");
+    ICHECK(tracks[0]->child("clipitem") && tracks[0]->child("clipitem")->attrOr("premiereChannelType") == "mono");
     const xml::Element* ch = doc.value().root->path("sequence/media/video/track/clipitem/file/media/audio/channelcount");
     ICHECK(ch && ch->text == "1");
 }

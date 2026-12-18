@@ -993,7 +993,11 @@ TEST(PrprojMarkers, WrittenAsPremiereKeepsThemAndReadBack) {
   const std::string& xml = parsed.value().preserved_prproj_xml;
   EXPECT_EQ(count_occurrences(xml, "<Marker ObjectID="), 2U);
   EXPECT_EQ(count_occurrences(xml, "<MarkerOwner Version=\"1\">"), 1U);
-  EXPECT_EQ(count_occurrences(xml, "&quot;mType&quot;:&quot;Comment&quot;"), 2U);
+  // The JSON's quotes stay as they are, as Premiere writes them (it refuses the project with &quot; there); the
+  // name's < & > are still escaped.
+  EXPECT_EQ(count_occurrences(xml, "\"mType\":\"Comment\""), 2U);
+  EXPECT_EQ(count_occurrences(xml, "&quot;"), 0U);
+  EXPECT_EQ(count_occurrences(xml, "&lt;&amp;&gt;"), 1U);
   ASSERT_EQ(parsed.value().sequences.size(), 1U);
   const std::vector<marker>& back = parsed.value().sequences[0].markers;
   ASSERT_EQ(back.size(), 2U);

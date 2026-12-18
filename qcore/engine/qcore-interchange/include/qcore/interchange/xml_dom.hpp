@@ -52,6 +52,9 @@ struct xml_edit {
 
 [[nodiscard]] qcore::result<xml_node> parse_xml(std::string_view input);
 [[nodiscard]] std::string escape_xml(std::string_view text);
+// Escapes element text the way Premiere Pro writes it: only & < > (quotes and apostrophes stay as they are, which is
+// valid XML in element text). Premiere 2025 refuses a project whose marker JSON has its quotes as &quot;.
+[[nodiscard]] std::string escape_xml_text(std::string_view text);
 [[nodiscard]] std::string serialize_xml(const xml_node& root);
 
 // Applies an edit list to the source it was collected from and returns the

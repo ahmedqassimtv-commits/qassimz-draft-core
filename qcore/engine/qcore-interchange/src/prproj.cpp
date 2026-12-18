@@ -995,7 +995,7 @@ struct preserved_edit_context {
     }
     edits->push_back(xml_edit{.offset = node.text_begin,
                               .length = node.text_end - node.text_begin,
-                              .text = escape_xml(edit.value)});
+                              .text = escape_xml_text(edit.value)});
   }
 
   // One child-element text replacement, for the same reason set_text takes a
@@ -1713,7 +1713,7 @@ std::string premiere_effect_component(std::ostream& out, graph& g, const effect_
         << pp.extra << "\t\t<ParameterID>" << pp.id << "</ParameterID>\n\t\t<IsTimeVarying>false</IsTimeVarying>\n";
     if (pp.control_type == 7) out << "\t\t<DiscontinuousInterpolate>true</DiscontinuousInterpolate>\n";
     out << "\t\t<ParameterControlType>" << pp.control_type << "</ParameterControlType>\n"
-        << "\t\t<Name>" << escape_xml(pp.name) << "</Name>\n"
+        << "\t\t<Name>" << escape_xml_text(pp.name) << "</Name>\n"
         << "\t\t<StartKeyframe>-91445760000000000," << keyed << ",0,0,0,0,0,0</StartKeyframe>\n";
     if (value != pp.default_value && !pp.boolean) {
       out << "\t\t<CurrentValue>" << premiere_plain_number(value) << "</CurrentValue>\n";
@@ -1837,7 +1837,7 @@ namespace {
     objects << "\t<ClipProjectItem ObjectUID=\"" << mo.item_uid
             << "\" ClassID=\"cb4e0ed7-aca1-4171-8525-e3658dec06dd\" Version=\"1\">\n"
             << "\t\t<ProjectItem Version=\"1\">\n\t\t\t<Node Version=\"1\">\n\t\t\t</Node>\n"
-            << "\t\t\t<Name>" << escape_xml(m.name) << "</Name>\n\t\t</ProjectItem>\n"
+            << "\t\t\t<Name>" << escape_xml_text(m.name) << "</Name>\n\t\t</ProjectItem>\n"
             << "\t\t<MasterClip ObjectURef=\"" << mo.master_uid << "\"/>\n\t</ClipProjectItem>\n";
     objects << "\t<MasterClip ObjectUID=\"" << mo.master_uid
             << "\" ClassID=\"fb11c33a-b0a9-4465-aa94-b6d5db2628cf\" Version=\"12\">\n";
@@ -1852,7 +1852,7 @@ namespace {
     for (std::size_t i = 0; i < clips.size(); ++i) {
       objects << "\t\t\t<Clip Index=\"" << i << "\" ObjectRef=\"" << clips[i] << "\"/>\n";
     }
-    objects << "\t\t</Clips>\n\t\t<Name>" << escape_xml(m.name) << "</Name>\n"
+    objects << "\t\t</Clips>\n\t\t<Name>" << escape_xml_text(m.name) << "</Name>\n"
             << "\t\t<MasterClipChangeVersion>1</MasterClipChangeVersion>\n\t</MasterClip>\n";
     // stream details (checked against Premiere 2025: without them the media never loads)
     std::string audio_stream, video_stream;
@@ -1882,11 +1882,11 @@ namespace {
     if (!audio_stream.empty()) objects << "\t\t<AudioStream ObjectRef=\"" << audio_stream << "\"/>\n";
     if (!video_stream.empty()) objects << "\t\t<VideoStream ObjectRef=\"" << video_stream << "\"/>\n";
     objects
-            << "\t\t<FilePath>" << escape_xml(premiere_path(m.path)) << "</FilePath>\n"
-            << "\t\t<Title>" << escape_xml(m.name) << "</Title>\n"
+            << "\t\t<FilePath>" << escape_xml_text(premiere_path(m.path)) << "</FilePath>\n"
+            << "\t\t<Title>" << escape_xml_text(m.name) << "</Title>\n"
             << "\t\t<FileKey>" << g.uid() << "</FileKey>\n"
             << "\t\t<ConformedAudioRate>" << kAudioTicksPerSample << "</ConformedAudioRate>\n"
-            << "\t\t<ActualMediaFilePath>" << escape_xml(premiere_path(m.path)) << "</ActualMediaFilePath>\n"
+            << "\t\t<ActualMediaFilePath>" << escape_xml_text(premiere_path(m.path)) << "</ActualMediaFilePath>\n"
             << "\t</Media>\n";
     media.emplace(m.id, std::move(mo));
   }
@@ -1970,7 +1970,7 @@ namespace {
                 << "\" ClassID=\"e0c58dc9-dbdd-4166-aef7-5db7e3f22e84\" Version=\"6\">\n"
                 << "\t\t<Clip ObjectRef=\"" << instance << "\"/>\n"
                 << "\t\t<MasterClip ObjectURef=\"" << mo.master_uid << "\"/>\n"
-                << "\t\t<OrigChGrp>0</OrigChGrp>\n\t\t<Name>" << escape_xml(clip.name) << "</Name>\n\t</SubClip>\n";
+                << "\t\t<OrigChGrp>0</OrigChGrp>\n\t\t<Name>" << escape_xml_text(clip.name) << "</Name>\n\t</SubClip>\n";
         objects << "\t<" << (is_audio ? "AudioClipTrackItem" : "VideoClipTrackItem") << " ObjectID=\"" << item
                 << "\" ClassID=\""
                 << (is_audio ? "064ec682-9ba6-11d5-af2d-9ca32c7d6164\" Version=\"11\">\n"
@@ -2055,7 +2055,7 @@ namespace {
             })}});
         objects << "\t<Marker ObjectID=\"" << obj
                 << "\" ClassID=\"a45508e0-3ff7-4d04-90a7-2e0dfff4c910\" Version=\"3\">\n"
-                << "\t\t<DVAMarker>" << escape_xml(dva.to_string()) << "</DVAMarker>\n\t</Marker>\n";
+                << "\t\t<DVAMarker>" << escape_xml_text(dva.to_string()) << "</DVAMarker>\n\t</Marker>\n";
       }
       objects << "\t<Markers ObjectID=\"" << marker_list
               << "\" ClassID=\"bee50706-b524-416c-9f03-b596ce5f6866\" Version=\"4\">\n\t\t<Markers Version=\"1\">\n";
@@ -2160,7 +2160,7 @@ namespace {
             << "\t\t\t\t<Second ObjectRef=\"" << atg << "\"/>\n\t\t\t</TrackGroup>\n"
             << "\t\t\t<TrackGroup Version=\"1\" Index=\"2\">\n\t\t\t\t<First>" << kDataMediaType << "</First>\n"
             << "\t\t\t\t<Second ObjectRef=\"" << dtg << "\"/>\n\t\t\t</TrackGroup>\n"
-            << "\t\t</TrackGroups>\n\t\t<Name>" << escape_xml(seq.name) << "</Name>\n\t</Sequence>\n";
+            << "\t\t</TrackGroups>\n\t\t<Name>" << escape_xml_text(seq.name) << "</Name>\n\t</Sequence>\n";
     const std::string vsrc = g.id(), asrc = g.id(), vclip = g.id(), aclip = g.id(), schain = g.id();
     objects << "\t<VideoSequenceSource ObjectID=\"" << vsrc
             << "\" ClassID=\"4752dfa9-7a7e-4a3b-a25b-cafde1a8d036\" Version=\"3\">\n"
@@ -2186,7 +2186,7 @@ namespace {
     objects << "\t<ClipProjectItem ObjectUID=\"" << seq_item
             << "\" ClassID=\"cb4e0ed7-aca1-4171-8525-e3658dec06dd\" Version=\"1\">\n"
             << "\t\t<ProjectItem Version=\"1\">\n\t\t\t<Node Version=\"1\">\n\t\t\t</Node>\n"
-            << "\t\t\t<Name>" << escape_xml(seq.name) << "</Name>\n\t\t</ProjectItem>\n"
+            << "\t\t\t<Name>" << escape_xml_text(seq.name) << "</Name>\n\t\t</ProjectItem>\n"
             << "\t\t<MasterClip ObjectURef=\"" << seq_master << "\"/>\n\t</ClipProjectItem>\n";
     objects << "\t<MasterClip ObjectUID=\"" << seq_master
             << "\" ClassID=\"fb11c33a-b0a9-4465-aa94-b6d5db2628cf\" Version=\"12\">\n"
@@ -2194,7 +2194,7 @@ namespace {
             << schain << "\"/>\n\t\t</AudioComponentChains>\n"
             << "\t\t<Clips Version=\"1\">\n\t\t\t<Clip Index=\"0\" ObjectRef=\"" << vclip << "\"/>\n"
             << "\t\t\t<Clip Index=\"1\" ObjectRef=\"" << aclip << "\"/>\n\t\t</Clips>\n"
-            << "\t\t<Name>" << escape_xml(seq.name) << "</Name>\n"
+            << "\t\t<Name>" << escape_xml_text(seq.name) << "</Name>\n"
             << "\t\t<MasterClipChangeVersion>1</MasterClipChangeVersion>\n\t</MasterClip>\n";
   }
 
