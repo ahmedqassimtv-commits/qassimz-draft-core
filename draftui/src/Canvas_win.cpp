@@ -108,7 +108,7 @@ qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     if (FAILED(h)) return qd::makeError(hr("draftui: font set builder", h));
     std::error_code ec;
     int added = 0;
-    for (const auto& entry : fs::directory_iterator(fs::u8path(folder), ec)) {
+    for (const auto& entry : fs::directory_iterator(fs::path(std::u8string(reinterpret_cast<const char8_t*>(folder.data()), folder.size())), ec)) {
         auto ext = entry.path().extension().wstring();
         for (auto& ch : ext) ch = wchar_t(towlower(ch));
         if (ext != L".ttf" && ext != L".otf") continue;
