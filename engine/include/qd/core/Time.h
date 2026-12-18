@@ -26,16 +26,37 @@ struct Rational {
     constexpr double toDouble() const { return static_cast<double>(num) / static_cast<double>(den); }
     constexpr Rational inverse() const { return Rational(den, num); }
 
-    friend constexpr Rational operator+(Rational a, Rational b) { return {a.num * b.den + b.num * a.den, a.den * b.den}; }
-    friend constexpr Rational operator-(Rational a, Rational b) { return {a.num * b.den - b.num * a.den, a.den * b.den}; }
-    friend constexpr Rational operator*(Rational a, Rational b) { return {a.num * b.num, a.den * b.den}; }
-    friend constexpr Rational operator/(Rational a, Rational b) { return {a.num * b.den, a.den * b.num}; }
+    // gcd of the two denominators, never 0 (a hand-built {n, 0} stays harmless).
+    static constexpr int64_t commonDen(Rational a, Rational b) {
+        const int64_t g = std::gcd(a.den, b.den);
+        return g == 0 ? 1 : g;
+    }
+
+    // The operands are reduced against each other before multiplying, so values that
+    // share a timebase (Premiere ticks, a sequence rate) never form den*den.
+    friend constexpr Rational operator+(Rational a, Rational b) {
+        const int64_t g = commonDen(a, b);
+        return {a.num * (b.den / g) + b.num * (a.den / g), a.den / g * b.den};
+    }
+    friend constexpr Rational operator-(Rational a, Rational b) {
+        const int64_t g = commonDen(a, b);
+        return {a.num * (b.den / g) - b.num * (a.den / g), a.den / g * b.den};
+    }
+    friend constexpr Rational operator*(Rational a, Rational b) {
+        const int64_t g1 = std::gcd(a.num, b.den);
+        const int64_t g2 = std::gcd(b.num, a.den);
+        const int64_t d1 = g1 == 0 ? 1 : g1;
+        const int64_t d2 = g2 == 0 ? 1 : g2;
+        return {(a.num / d1) * (b.num / d2), (a.den / d2) * (b.den / d1)};
+    }
+    friend constexpr Rational operator/(Rational a, Rational b) { return a * Rational(b.den, b.num); }
     constexpr Rational& operator+=(Rational o) { return *this = *this + o; }
     constexpr Rational& operator-=(Rational o) { return *this = *this - o; }
 
-    friend constexpr bool operator==(Rational a, Rational b) { return a.num * b.den == b.num * a.den; }
+    friend constexpr bool operator==(Rational a, Rational b) { return (a <=> b) == 0; }
     friend constexpr std::strong_ordering operator<=>(Rational a, Rational b) {
-        return (a.num * b.den) <=> (b.num * a.den);
+        const int64_t g = commonDen(a, b);
+        return (a.num * (b.den / g)) <=> (b.num * (a.den / g));
     }
 };
 
