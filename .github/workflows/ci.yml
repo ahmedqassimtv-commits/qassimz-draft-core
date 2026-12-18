@@ -151,6 +151,9 @@ jobs:
     name: Fuzz the file readers (libFuzzer, 60 s each)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@v4
       - name: Dependencies
@@ -161,14 +164,28 @@ jobs:
             cmake ninja-build pkg-config zlib1g-dev clang-18 libclang-rt-18-dev \
             libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
             libfreetype-dev libharfbuzz-dev libfribidi-dev libfontconfig-dev liblcms2-dev \
-            libsodium-dev libsqlite3-dev libicu-dev libpng-dev libexpat1-dev
+            libsodium-dev libsqlite3-dev libicu-dev libpng-dev libexpat1-dev ccache
+      # Compiled objects kept between runs (ccache): saved by main only, restored by every branch.
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-fuzz-${{ github.sha }}
+          restore-keys: ccache-fuzz-
       - name: Configure
         run: >
           CC=clang-18 CXX=clang++-18 cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQD_FUZZERS=ON
           -DQD_WITH_GPU=OFF -DQD_QCORE_TESTS=OFF -DQD_BUILD_TESTS=OFF -DQD_BUILD_FILMDRAFT=OFF -DQD_BUILD_APPS=OFF
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           "-DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link,address,undefined" "-DCMAKE_C_FLAGS=-fsanitize=fuzzer-no-link,address,undefined"
       - name: Build
-        run: cmake --build build-fuzz
+        run: cmake --build build-fuzz && ccache --show-stats
+      - name: Save compiler cache (main only)
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-fuzz-${{ github.sha }}
       - name: Fuzz
         run: tools/ci/run_fuzzers.sh build-fuzz 60
       - name: Inputs that failed
