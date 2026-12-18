@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "draftui/Scale.h"
 #include "draftui/Tokens.h"
@@ -42,10 +43,17 @@ public:
     void clear(Color c);
     void fillRect(const Rect& r, Color c);
     void fillRoundRect(const Rect& r, float radius, Color c);
+    // A rounded frame of `width` design px drawn inside r (the boards' inset rings: fields, outline buttons).
+    void strokeRoundRect(const Rect& r, float radius, float width, Color c);
+    struct Point { float x = 0, y = 0; };
+    // An open line through `points` with round caps and joins (check marks).
+    void polyline(const std::vector<Point>& points, float width, Color c);
     // A frame of `width` design px drawn inside r (selection frames, focus rings, panel borders).
     void strokeRect(const Rect& r, float width, Color c);
     // Text laid out in `box`, vertically centred; Arabic runs right to left by itself.
     qd::Result<void> text(std::string_view utf8, const Rect& box, const TextStyle& style);
+    // The width `utf8` takes in `style`, in design px (0 when it cannot be measured).
+    float measureText(std::string_view utf8, const TextStyle& style);
 
     Scale scale() const;
     int widthPx() const;

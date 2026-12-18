@@ -182,21 +182,32 @@ void Canvas::strokeRect(const Rect& r, float width, Color c) {
     band(p.x + p.w - s, p.y + s, s, p.h - 2 * s);
 }
 
-qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const TextStyle& style) {
+namespace {
+ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1* fonts, IDWriteFontFallback* fallback,
+                                     const TextStyle& style, float scale) {
     ComPtr<IDWriteTextFormat> format;
-    HRESULT h = m->dwrite->CreateTextFormat(widen(style.family).c_str(), m->fonts.Get(),
-                                            DWRITE_FONT_WEIGHT(int(style.weight)), DWRITE_FONT_STYLE_NORMAL,
-                                            DWRITE_FONT_STRETCH_NORMAL, style.size * m->scale.factor(), L"", &format);
-    if (FAILED(h)) return qd::makeError(hr("draftui: text format", h));
+    if (FAILED(dw->CreateTextFormat(widen(style.family).c_str(), fonts, DWRITE_FONT_WEIGHT(int(style.weight)),
+                                    DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, style.size * scale, L"",
+                                    &format)))
+        return nullptr;
     format->SetTextAlignment(style.align == Align::Center     ? DWRITE_TEXT_ALIGNMENT_CENTER
                              : style.align == Align::Trailing ? DWRITE_TEXT_ALIGNMENT_TRAILING
                                                               : DWRITE_TEXT_ALIGNMENT_LEADING);
     format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-    if (m->fallback) {
+    if (fallback) {
         ComPtr<IDWriteTextFormat1> f1;
-        if (SUCCEEDED(format.As(&f1))) f1->SetFontFallback(m->fallback.Get());
+        if (SUCCEEDED(format.As(&f1))) f1->SetFontFallback(fallback);
     }
+    return format;
+}
+}  // namespace
+
+qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const TextStyle& style) {
+    ComPtr<IDWriteTextFormat> format = makeFormat(m->dwrite.Get(), m->fonts.Get(), m->fallback.Get(), style,
+                                                  m->scale.factor());
+    if (!format) return qd::makeError("draftui: text format");
+    HRESULT h = S_OK;
     const std::wstring w = widen(utf8);
     const D2D1_RECT_F px = m->pixelRect(box);
     ComPtr<IDWriteTextLayout> layout;
@@ -210,6 +221,50 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
                               D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
     m->target->PopAxisAlignedClip();
     return {};
+}
+
+float Canvas::measureText(std::string_view utf8, const TextStyle& style) {
+    ComPtr<IDWriteTextFormat> format = makeFormat(m->dwrite.Get(), m->fonts.Get(), m->fallback.Get(), style,
+                                                  m->scale.factor());
+    if (!format) return 0;
+    const std::wstring w = widen(utf8);
+    ComPtr<IDWriteTextLayout> layout;
+    if (FAILED(m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), 100000.0f, 1000.0f, &layout)))
+        return 0;
+    DWRITE_TEXT_METRICS metrics{};
+    if (FAILED(layout->GetMetrics(&metrics))) return 0;
+    return metrics.widthIncludingTrailingWhitespace / m->scale.factor();
+}
+
+void Canvas::strokeRoundRect(const Rect& r, float radius, float width, Color c) {
+    // Inset like the boards' box-shadow rings: the stroke's outer edge sits on the rectangle's edge.
+    const D2D1_RECT_F px = m->pixelRect(r);
+    const float w = std::max(1.0f, width * m->scale.factor());
+    const float half = w / 2;
+    const float rad = std::max(0.0f, radius * m->scale.factor() - half);
+    auto b = m->brush(c);
+    if (!b) return;
+    m->target->DrawRoundedRectangle(
+        D2D1::RoundedRect(D2D1::RectF(px.left + half, px.top + half, px.right - half, px.bottom - half), rad, rad),
+        b.Get(), w);
+}
+
+void Canvas::polyline(const std::vector<Point>& points, float width, Color c) {
+    if (points.size() < 2) return;
+    ComPtr<ID2D1PathGeometry> path;
+    if (FAILED(m->d2d->CreatePathGeometry(&path))) return;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(path->Open(&sink))) return;
+    const float f = m->scale.factor();
+    sink->BeginFigure(D2D1::Point2F(points[0].x * f, points[0].y * f), D2D1_FIGURE_BEGIN_HOLLOW);
+    for (std::size_t i = 1; i < points.size(); ++i) sink->AddLine(D2D1::Point2F(points[i].x * f, points[i].y * f));
+    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+    if (FAILED(sink->Close())) return;
+    ComPtr<ID2D1StrokeStyle> round;
+    m->d2d->CreateStrokeStyle(D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                          D2D1_CAP_STYLE_ROUND, D2D1_LINE_JOIN_ROUND),
+                              nullptr, 0, &round);
+    if (auto b = m->brush(c)) m->target->DrawGeometry(path.Get(), b.Get(), width * f, round.Get());
 }
 
 Scale Canvas::scale() const { return m->scale; }

@@ -1,6 +1,7 @@
 # DraftUI - the interface library of the Effect Draft programs (FilmDraft Pro first, then Draft Space and the
 # others): Win32 windows, Direct2D drawing, DirectWrite text, the FilmDraft Pro 2027 design tokens.
 add_library(draftui STATIC
+  src/Controls.cpp
   $<IF:$<BOOL:${WIN32}>,src/Canvas_win.cpp,src/Canvas_other.cpp>)
 target_include_directories(draftui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/engine/include)
 target_compile_features(draftui PUBLIC cxx_std_20)
