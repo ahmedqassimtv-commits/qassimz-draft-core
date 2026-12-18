@@ -734,3 +734,23 @@ ITEST(windows_media_paths_stay_absolute_on_export) {
     const std::string otio = ic::exportOtio(*seq);
     ICHECK(otio.find("file:///C:/Footage/clip%20one.mp4") != std::string::npos);
 }
+
+ITEST(premiere_xml_with_mono_track_and_still_reads_whole) {
+    // Premiere's own XML export: stereo shot (linked V1/A1), a still on V1, a mono WAV on A2 (a stereo track with
+    // one exploded track), a marker at frame 10.
+    ic::ImportReport rep;
+    auto r = ic::importFile(premiereFixture("premiere-2025-cases.xml"), &rep);
+    ICHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const Sequence& s = *r.value()->sequences[0];
+    ICHECK(s.videoTracks.size() >= 1 && s.videoTracks[0]->clips.size() == 2);
+    size_t audio = 0;
+    for (const auto& t : s.audioTracks) audio += t->clips.size();
+    ICHECK(audio == 2);  // the shot's sound once, the WAV once
+    const Clip* wav = nullptr;
+    for (const auto& t : s.audioTracks)
+        for (const auto& c : t->clips)
+            if (c->name == "voice_mono.wav") wav = c.get();
+    ICHECK(wav && wav->duration == Rational(2));
+    ICHECK(s.markers.size() == 1 && s.markers[0].time == Rational(10, 25));
+}
