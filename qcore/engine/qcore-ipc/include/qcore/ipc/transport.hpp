@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -173,6 +174,7 @@ class named_pipe_transport {
  private:
   named_pipe_transport() = default;
   friend void fail_writes_for_test(named_pipe_transport& transport) noexcept;
+  friend void set_connect_timeout_hook_for_test(named_pipe_transport& transport, std::function<void()> hook);
 
   struct impl;
   std::unique_ptr<impl> impl_;
@@ -185,6 +187,9 @@ class named_pipe_transport {
 // channel's dropped-outbound accounting. Guarded under QASSIMZ_TESTING
 // so shipped headers never expose it (same pattern as auth.hpp).
 void fail_writes_for_test(named_pipe_transport& transport) noexcept;
+// Server connect-race seam: `hook` runs on the connecting thread after a connect slice's wait timed out and before
+// its pending ConnectNamedPipe is cancelled. Testing builds only.
+void set_connect_timeout_hook_for_test(named_pipe_transport& transport, std::function<void()> hook);
 #endif
 
 }  // namespace qcore::ipc

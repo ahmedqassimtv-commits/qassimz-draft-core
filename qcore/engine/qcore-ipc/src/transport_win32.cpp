@@ -21,6 +21,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -60,11 +61,13 @@ qcore::error transport_error(const std::string& what, DWORD code) {
 // closing the handle (client) and then reaps — the operation is
 // guaranteed complete once the instance is disconnected/closed,
 // so the OVERLAPPED and buffers are still never touched by a late
-// completion, but no wait is unbounded any more. Returns false on
-// expiry (the caller treats the connection as broken either way).
+// completion, but no wait is unbounded any more. Returns true only
+// when the operation had completed SUCCESSFULLY within the deadline
+// (it finished before the cancel reached it); false on expiry,
+// cancellation or failure.
 constexpr DWORD kReapTimeoutMs = 5000;
 
-bool reap_cancelled(HANDLE pipe, OVERLAPPED& ov, bool is_server) {
+[[nodiscard]] bool reap_cancelled(HANDLE pipe, OVERLAPPED& ov, bool is_server) {
   const DWORD waited = ::WaitForSingleObject(ov.hEvent, kReapTimeoutMs);
   bool within_deadline = waited == WAIT_OBJECT_0;
   if (!within_deadline) {
@@ -82,9 +85,10 @@ bool reap_cancelled(HANDLE pipe, OVERLAPPED& ov, bool is_server) {
   // instead, so its handle stays valid for the reap.
   if (within_deadline || is_server) {
     DWORD transferred = 0;
-    static_cast<void>(::GetOverlappedResult(pipe, &ov, &transferred, FALSE));
+    const BOOL done = ::GetOverlappedResult(pipe, &ov, &transferred, FALSE);
+    return within_deadline && done != FALSE;
   }
-  return within_deadline;
+  return false;
 }
 
 // Cancels a pending ConnectNamedPipe and reaps it: CancelIoEx targets
@@ -97,9 +101,12 @@ bool reap_cancelled(HANDLE pipe, OVERLAPPED& ov, bool is_server) {
 // error either way (timeout / wait failure). D-17: the wait is
 // bounded now (reap_cancelled forces completion on expiry), so a
 // wedged I/O manager cannot hang the caller forever.
-void cancel_and_reap_connect(HANDLE pipe, OVERLAPPED& ov, bool is_server) {
+// Returns true when the connect had in fact completed (a client
+// connected between the wait's timeout and CancelIoEx): the caller
+// must then accept that client, never disconnect it.
+[[nodiscard]] bool cancel_and_reap_connect(HANDLE pipe, OVERLAPPED& ov, bool is_server) {
   static_cast<void>(::CancelIoEx(pipe, &ov));
-  static_cast<void>(reap_cancelled(pipe, ov, is_server));
+  return reap_cancelled(pipe, ov, is_server);
 }
 
 // RAII HANDLE (nullptr / INVALID_HANDLE_VALUE both mean "none").
@@ -157,6 +164,9 @@ struct named_pipe_transport::impl {
   // when set, start_write fails as a broken pipe without touching
   // WriteFile, after issue_write already drained the channel queue.
   bool fail_writes_for_test = false;
+  // Test seam (set_connect_timeout_hook_for_test): runs after a server
+  // connect slice's wait timed out, before its ConnectNamedPipe is cancelled.
+  std::function<void()> connect_timeout_hook_for_test;
   bool connected = false;
   bool closed = false;
   std::uint32_t peer_pid = 0;
@@ -347,35 +357,46 @@ qcore::result<void> named_pipe_transport::impl::connect_server() {
       const DWORD waited = ::WaitForSingleObject(
           connect_event, detail::to_wait_ms(options.connect_timeout));
       if (waited == WAIT_TIMEOUT) {
+        if (connect_timeout_hook_for_test) {  // test seam; empty outside tests
+          connect_timeout_hook_for_test();
+        }
         // Cancel THE SPECIFIC operation and reap it before returning:
         // the OVERLAPPED `ov` lives on this stack frame, so it must
         // not die while the operation is still pending. (The old code
         // called CancelIo() and returned at once — the pending
         // ConnectNamedPipe could then complete into freed stack.)
-        cancel_and_reap_connect(pipe, ov, options.is_server);
-        // D-13: every non-success exit disconnects the instance, so
-        // it cannot linger in a disconnecting state that makes
-        // every later connect() fail.
-        disconnect_pipe();
-        return qcore::result<void>::err(ipc_error(
-            errors::kIpcTimeout, "timed out waiting for a client"));
-      }
-      if (waited != WAIT_OBJECT_0) {
+        if (!cancel_and_reap_connect(pipe, ov, options.is_server)) {
+          // No client is connected. The instance is NOT disconnected
+          // here: a DisconnectNamedPipe at this point severed a client
+          // that opened the instance in the gap after the cancel (the
+          // worker then saw a broken pipe and exited, and the launch
+          // failed as "worker process exited during connect" instead
+          // of continuing). D-13 still holds: a client that connects
+          // and closes before the next connect() makes it fail with
+          // ERROR_NO_DATA, and that path disconnects the instance.
+          return qcore::result<void>::err(ipc_error(
+              errors::kIpcTimeout, "timed out waiting for a client"));
+        }
+        // The client connected between the timeout and the cancel: the
+        // connect completed, so accept it. The identity checks below
+        // still run.
+      } else if (waited != WAIT_OBJECT_0) {
         // Capture the wait failure first: the reap below overwrites
         // the thread's last-error value.
         const DWORD wait_error = ::GetLastError();
         // Same lifetime rule as above: reap before returning.
-        cancel_and_reap_connect(pipe, ov, options.is_server);
+        static_cast<void>(cancel_and_reap_connect(pipe, ov, options.is_server));
         disconnect_pipe();
         return qcore::result<void>::err(
             transport_error("waiting for a client failed", wait_error));
-      }
-      DWORD transferred = 0;
-      if (::GetOverlappedResult(pipe, &ov, &transferred, FALSE) == FALSE) {
-        const DWORD connect_error = ::GetLastError();
-        disconnect_pipe();
-        return qcore::result<void>::err(
-            transport_error("client connect failed", connect_error));
+      } else {
+        DWORD transferred = 0;
+        if (::GetOverlappedResult(pipe, &ov, &transferred, FALSE) == FALSE) {
+          const DWORD connect_error = ::GetLastError();
+          disconnect_pipe();
+          return qcore::result<void>::err(
+              transport_error("client connect failed", connect_error));
+        }
       }
     } else {
       // Includes ERROR_NO_DATA (a client that connected and closed
@@ -894,6 +915,10 @@ void named_pipe_transport::disconnect() noexcept {
 
 void fail_writes_for_test(named_pipe_transport& transport) noexcept {
   transport.impl_->fail_writes_for_test = true;
+}
+
+void set_connect_timeout_hook_for_test(named_pipe_transport& transport, std::function<void()> hook) {
+  transport.impl_->connect_timeout_hook_for_test = std::move(hook);
 }
 
 void named_pipe_transport::close() noexcept {
