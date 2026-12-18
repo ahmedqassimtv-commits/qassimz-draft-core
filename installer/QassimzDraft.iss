@@ -56,11 +56,14 @@ Name: "arabic";  MessagesFile: "compiler:Languages\Arabic.isl"
 Name: "filmdraft"; Description: "FilmDraft Pro - video editing (with the Draft Core engine)"; Types: full custom; Flags: fixed
 
 [Files]
-Source: "{#DistDir}\FilmDraft Pro\*"; DestDir: "{app}\FilmDraft Pro"; Components: filmdraft; Flags: ignoreversion recursesubdirs
+Source: "{#DistDir}\FilmDraft Pro\*"; DestDir: "{app}\FilmDraft Pro"; Excludes: "vc_redist.x64.exe"; Components: filmdraft; Flags: ignoreversion recursesubdirs
+; The Visual C++ runtime the program needs: run once by the setup when the machine lacks it, never left in {app}.
+Source: "{#DistDir}\FilmDraft Pro\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall
 Source: "{#DistDir}\Common\*";        DestDir: "{app}\Common";        Components: filmdraft; Flags: ignoreversion recursesubdirs
 
 [Icons]
 Name: "{group}\FilmDraft Pro"; Filename: "{app}\FilmDraft Pro\FilmDraftPro.exe"; Components: filmdraft
+Name: "{group}\Third-party licences"; Filename: "{app}\Common\licenses"; Components: filmdraft
 
 [Registry]
 ; File association: FilmDraft Pro projects.
@@ -72,4 +75,18 @@ Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Project\shell\open\command"; Value
 Root: HKCR; Subkey: ".prproj\OpenWithProgids"; ValueType: string; ValueName: "EffectDraft.FilmDraftPro.Project"; ValueData: ""; Components: filmdraft; Flags: uninsdeletevalue
 
 [Run]
+Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Visual C++ runtime..."; Check: VCRuntimeMissing; Flags: waituntilterminated
 Filename: "{app}\FilmDraft Pro\FilmDraftPro.exe"; Description: "Open FilmDraft Pro"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// The Visual C++ 2015-2022 x64 runtime registers itself here; 14.40 or later is what the MSVC 14.4x build needs.
+function VCRuntimeMissing: Boolean;
+var
+  Installed, Major, Minor: Cardinal;
+begin
+  Result := True;
+  if RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Installed', Installed) and (Installed = 1) and
+     RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Major', Major) and
+     RegQueryDWordValue(HKLM64, 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64', 'Minor', Minor) then
+    Result := (Major < 14) or ((Major = 14) and (Minor < 40));
+end;

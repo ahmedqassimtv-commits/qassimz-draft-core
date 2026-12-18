@@ -7,7 +7,8 @@ packs and what the program needs to start on a clean machine.
 Always: the engine in the app folder, Common\\ui (splash, tokens), Common\\Panels.
 --windows: FFmpeg DLLs beside the engine, the isolated worker with its pinned codecs and pin list, a licence
            file per third-party component including FFmpeg's, and no test framework DLL shipped.
---with-app: FilmDraftPro(.exe) and, on Windows, the Qt runtime windeployqt put beside it.
+--with-app: FilmDraftPro(.exe), Qt's licence and, on Windows, the Qt runtime windeployqt put beside it (without the
+            QML debugging plugins) and the Visual C++ runtime installer the setup runs.
 """
 import sys
 from pathlib import Path
@@ -49,6 +50,10 @@ def main(argv: list) -> int:
         if windows:
             need(app / "Qt6Core.dll", "the Qt runtime (windeployqt)")
             need(app / "qml", "the Qt Quick modules (windeployqt)")
+            need(app / "vc_redist.x64.exe", "the Visual C++ runtime installer (the setup runs it)")
+            if (app / "qmltooling").exists():
+                problems.append("Qt's QML debugging plugins shipped: qmltooling")
+        need(dist / "Common" / "licenses" / "qt.txt", "Qt's licence (LGPL-3.0)")
 
     for p in problems:
         print(f"install layout: {p}", file=sys.stderr)

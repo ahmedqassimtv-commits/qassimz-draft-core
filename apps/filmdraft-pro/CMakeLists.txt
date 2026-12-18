@@ -65,6 +65,7 @@ if(WIN32)
   find_program(FILMDRAFT_WINDEPLOYQT windeployqt HINTS "${_qtbin}" REQUIRED)
   install(CODE "
     execute_process(COMMAND \"${FILMDRAFT_WINDEPLOYQT}\" --release --no-translations --no-system-d3d-compiler
+                            --skip-plugin-types qmltooling
                             --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/qml\"
                             \"\${CMAKE_INSTALL_PREFIX}/${FILMDRAFT_APP_DIR}/FilmDraftPro.exe\"
                     RESULT_VARIABLE _rc)
@@ -72,6 +73,8 @@ if(WIN32)
       message(FATAL_ERROR \"windeployqt failed (\${_rc})\")
     endif()")
 endif()
+# Qt is LGPL-3.0: its notice (where its source is, that the DLLs can be replaced) and the licence texts.
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../../installer/licenses/qt.txt" DESTINATION "Common/licenses")
 
 if(MSVC)
   target_compile_options(FilmDraftPro PRIVATE /utf-8)
