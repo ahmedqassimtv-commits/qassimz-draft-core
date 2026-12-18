@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cmath>
 #include <filesystem>
 #include <vector>
 
@@ -48,6 +49,9 @@ struct Canvas::Impl {
     ComPtr<IWICBitmap> bitmap;
     ComPtr<ID2D1Factory> d2d;
     ComPtr<ID2D1RenderTarget> target;
+    ComPtr<ID2D1HwndRenderTarget> window;  // set when the Canvas draws into a window
+    HWND hwnd = nullptr;
+    std::vector<std::uint8_t> frame;       // BGRA copy of the last image handed to drawImage
     ComPtr<IDWriteFactory5> dwrite;
     ComPtr<IDWriteFontCollection1> fonts;
     ComPtr<IDWriteFontFallback> fallback;
@@ -101,6 +105,95 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::create(int widthPx, int heightPx, Sc
     return std::unique_ptr<Canvas>(new Canvas(std::move(impl)));
 }
 
+qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale scale) {
+    HWND hwnd = static_cast<HWND>(hwndPtr);
+    RECT rc{};
+    if (!hwnd || !GetClientRect(hwnd, &rc)) return qd::makeError("draftui: no window to draw into");
+    auto impl = std::make_unique<Impl>();
+    impl->hwnd = hwnd;
+    impl->width = std::max(1L, rc.right - rc.left);
+    impl->height = std::max(1L, rc.bottom - rc.top);
+    impl->scale = scale;
+    HRESULT h = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, impl->d2d.GetAddressOf());
+    if (FAILED(h)) return qd::makeError(hr("draftui: Direct2D is not available", h));
+    const auto props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+        96.0f, 96.0f);
+    h = impl->d2d->CreateHwndRenderTarget(
+        props, D2D1::HwndRenderTargetProperties(hwnd, D2D1::SizeU(UINT32(impl->width), UINT32(impl->height))),
+        &impl->window);
+    if (FAILED(h)) return qd::makeError(hr("draftui: the window target could not be created", h));
+    impl->target = impl->window;
+    impl->target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    h = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
+                            reinterpret_cast<IUnknown**>(impl->dwrite.GetAddressOf()));
+    if (FAILED(h)) return qd::makeError(hr("draftui: DirectWrite 5 is not available (Windows 10 1703 or later)", h));
+    return std::unique_ptr<Canvas>(new Canvas(std::move(impl)));
+}
+
+void Canvas::resize(int widthPx, int heightPx) {
+    m->width = std::max(1, widthPx);
+    m->height = std::max(1, heightPx);
+    if (m->window) m->window->Resize(D2D1::SizeU(UINT32(m->width), UINT32(m->height)));
+}
+
+void Canvas::setScale(Scale scale) { m->scale = scale; }
+
+void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    m->frame.resize(std::size_t(width) * std::size_t(height) * 4);
+    for (int y = 0; y < height; ++y) {  // RGBA -> BGRA (opaque video: no premultiplication needed)
+        const std::uint8_t* src = rgba + std::size_t(y) * std::size_t(stride);
+        std::uint8_t* dst = &m->frame[std::size_t(y) * std::size_t(width) * 4];
+        for (int x = 0; x < width; ++x) {
+            dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = src[3];
+            src += 4; dst += 4;
+        }
+    }
+    ComPtr<ID2D1Bitmap> bmp;
+    const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (FAILED(m->target->CreateBitmap(D2D1::SizeU(UINT32(width), UINT32(height)), m->frame.data(), UINT32(width) * 4,
+                                       props, &bmp)))
+        return;
+    const D2D1_RECT_F box = m->pixelRect(r);
+    const float bw = box.right - box.left, bh = box.bottom - box.top;
+    const float k = std::min(bw / float(width), bh / float(height));
+    const float w = float(width) * k, h = float(height) * k;
+    const float x = std::round(box.left + (bw - w) / 2), y = std::round(box.top + (bh - h) / 2);
+    m->target->DrawBitmap(bmp.Get(), D2D1::RectF(x, y, x + std::round(w), y + std::round(h)), 1.0f,
+                          D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+}
+
+void Canvas::fillPolygon(const std::vector<Point>& points, Color c) {
+    if (points.size() < 3) return;
+    ComPtr<ID2D1PathGeometry> path;
+    if (FAILED(m->d2d->CreatePathGeometry(&path))) return;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(path->Open(&sink))) return;
+    const float f = m->scale.factor();
+    sink->BeginFigure(D2D1::Point2F(points[0].x * f, points[0].y * f), D2D1_FIGURE_BEGIN_FILLED);
+    for (std::size_t i = 1; i < points.size(); ++i) sink->AddLine(D2D1::Point2F(points[i].x * f, points[i].y * f));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (FAILED(sink->Close())) return;
+    if (auto b = m->brush(c)) m->target->FillGeometry(path.Get(), b.Get());
+}
+
+void Canvas::line(Point a, Point b, float width, Color c) {
+    const int w = m->scale.stroke(width);
+    const int x0 = m->scale.edge(a.x), y0 = m->scale.edge(a.y), x1 = m->scale.edge(b.x), y1 = m->scale.edge(b.y);
+    auto br = m->brush(c);
+    if (!br) return;
+    if (x0 == x1)
+        m->target->FillRectangle(D2D1::RectF(float(x0), float(std::min(y0, y1)), float(x0 + w), float(std::max(y0, y1))), br.Get());
+    else if (y0 == y1)
+        m->target->FillRectangle(D2D1::RectF(float(std::min(x0, x1)), float(y0), float(std::max(x0, x1)), float(y0 + w)), br.Get());
+    else
+        m->target->DrawLine(D2D1::Point2F(float(x0), float(y0)), D2D1::Point2F(float(x1), float(y1)), br.Get(), float(w));
+}
+
+void Canvas::pushClip(const Rect& r) { m->target->PushAxisAlignedClip(m->pixelRect(r), D2D1_ANTIALIAS_MODE_ALIASED); }
+void Canvas::popClip() { m->target->PopAxisAlignedClip(); }
+
 qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     namespace fs = std::filesystem;
     ComPtr<IDWriteFontSetBuilder1> builder;
@@ -148,6 +241,7 @@ void Canvas::begin() { m->target->BeginDraw(); }
 qd::Result<void> Canvas::end() {
     const HRESULT h = m->target->EndDraw();
     if (FAILED(h)) return qd::makeError(hr("draftui: drawing failed", h));
+    if (!m->bitmap) return {};  // a window: presented by EndDraw
     const UINT stride = UINT(m->width) * 4;
     m->pixels.resize(std::size_t(stride) * std::size_t(m->height));
     const HRESULT c = m->bitmap->CopyPixels(nullptr, stride, UINT(m->pixels.size()), m->pixels.data());

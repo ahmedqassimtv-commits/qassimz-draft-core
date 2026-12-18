@@ -343,6 +343,11 @@ if(WIN32)
   endif()
 endif()
 
+# FilmDraft Pro 2027 on DraftUI (Windows): the editing program the owner tries first.
+if(WIN32 AND MSVC AND QD_BUILD_APPS)
+  add_subdirectory(apps/filmdraft-2027)
+endif()
+
 # ---------------------------------------------------------------- tests (link internals)
 if(QD_BUILD_TESTS)
   enable_testing()

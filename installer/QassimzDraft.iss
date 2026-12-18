@@ -63,6 +63,7 @@ Source: "{#DistDir}\Common\*";        DestDir: "{app}\Common";        Components
 
 [Icons]
 Name: "{group}\FilmDraft Pro"; Filename: "{app}\FilmDraft Pro\FilmDraftPro.exe"; Components: filmdraft
+Name: "{group}\FilmDraft Pro 2027"; Filename: "{app}\FilmDraft Pro\FilmDraftPro2027.exe"; Components: filmdraft
 Name: "{group}\Third-party licences"; Filename: "{app}\Common\licenses"; Components: filmdraft
 
 [Registry]
