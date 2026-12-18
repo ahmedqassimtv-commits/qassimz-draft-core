@@ -31,6 +31,8 @@
 #include "qcore/interchange/formats.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
@@ -402,6 +404,216 @@ struct mutable_object_index {
   }
 };
 
+// A sequence's markers as Premiere 2025 keeps them, measured on a project it saved with one comment marker:
+// <Sequence><MarkerOwner><Markers ObjectRef="A"/></MarkerOwner>; object A is a <Markers> list of
+// <Marker><First>guid</First><Second ObjectRef="B"/></Marker>; object B is a <Marker> whose <DVAMarker> holds JSON:
+// {"DVAMarker":{"mComment":..,"mDuration":{"ticks":N},"mMarkerID":guid,"mName":..,"mStartTime":{"ticks":N},
+// "mType":"Comment"}}. Works on either object index. The objects it read go into `consumed` (the list and every
+// marker it understood); a marker whose JSON does not parse or states no start is counted in `unreadable`.
+template <class Index>
+[[nodiscard]] std::vector<marker> read_sequence_markers(const xml_node& seq_node, const Index& index,
+                                                        std::vector<const xml_node*>& consumed,
+                                                        std::size_t& unreadable) {
+  std::vector<marker> out;
+  const xml_node* owner = seq_node.find_child("MarkerOwner");
+  const xml_node* list_obj = owner != nullptr ? index.resolve(owner->find_child("Markers")) : nullptr;
+  if (list_obj == nullptr) {
+    return out;
+  }
+  consumed.push_back(list_obj);
+  const xml_node* list = list_obj->find_child("Markers");
+  if (list == nullptr) {
+    return out;
+  }
+  auto ticks_of = [](const qcore::json::value* holder, std::int64_t& ticks) {
+    const qcore::json::value* t = holder != nullptr && holder->is_object() ? holder->find("ticks") : nullptr;
+    if (t == nullptr || !t->is_number()) {
+      return false;
+    }
+    const auto exact = t->as_integer();
+    if (!exact.has_value()) {
+      return false;
+    }
+    ticks = exact.value();
+    return true;
+  };
+  for (const xml_node& entry : list->children) {
+    if (entry.tag != "Marker") {
+      continue;
+    }
+    const xml_node* obj = index.resolve(entry.find_child("Second"));
+    if (obj == nullptr) {
+      ++unreadable;
+      continue;
+    }
+    const auto doc = qcore::json::parse(obj->child_text("DVAMarker"));
+    const qcore::json::value* dva =
+        doc.has_value() && doc.value().is_object() ? doc.value().find("DVAMarker") : nullptr;
+    marker mk;
+    if (dva == nullptr || !dva->is_object() || !ticks_of(dva->find("mStartTime"), mk.position_ticks)) {
+      ++unreadable;
+      continue;
+    }
+    if (!ticks_of(dva->find("mDuration"), mk.duration_ticks)) {
+      mk.duration_ticks = 0;
+    }
+    if (const qcore::json::value* v = dva->find("mName"); v != nullptr && v->is_string()) {
+      mk.name = v->as_string();
+    }
+    if (const qcore::json::value* v = dva->find("mComment"); v != nullptr && v->is_string()) {
+      mk.comment = v->as_string();
+    }
+    consumed.push_back(obj);
+    out.push_back(std::move(mk));
+  }
+  std::ranges::stable_sort(out, {}, &marker::position_ticks);
+  return out;
+}
+
+// A track's transitions as Premiere 2025 keeps them: ClipTrack/TransitionItems/TrackItems -> a
+// Video/AudioTransitionTrackItem with its start and end on the sequence, the cut's offset as Alignment and the
+// transition's display name. Works on either object index.
+template <class Index>
+[[nodiscard]] std::vector<transition_ref> read_track_transitions(const xml_node* clip_track, const Index& index) {
+  std::vector<transition_ref> out;
+  const xml_node* tr_items = clip_track != nullptr ? clip_track->find_child("TransitionItems") : nullptr;
+  const xml_node* refs = tr_items != nullptr ? tr_items->find_child("TrackItems") : nullptr;
+  if (refs == nullptr) {
+    return out;
+  }
+  for (const xml_node& ref : refs->children) {
+    const xml_node* tr_obj = index.resolve(&ref);
+    const xml_node* tti = tr_obj != nullptr ? tr_obj->find_child("TransitionTrackItem") : nullptr;
+    const xml_node* span = tti != nullptr ? tti->find_child("TrackItem") : nullptr;
+    std::int64_t start = 0;
+    std::int64_t end = 0;
+    if (span == nullptr || !parse_i64(span->child_text("Start"), start) || !parse_i64(span->child_text("End"), end) ||
+        end <= start) {
+      continue;
+    }
+    transition_ref tr;
+    tr.name = tti->child_text("DisplayName");
+    if (tr.name.empty()) {
+      tr.name = tti->child_text("MatchName");
+    }
+    tr.start_ticks = start;
+    tr.duration_ticks = end - start;
+    std::int64_t alignment = 0;
+    if (parse_i64(tti->child_text("Alignment"), alignment)) {
+      tr.cut_offset_ticks = std::clamp<std::int64_t>(alignment, 0, tr.duration_ticks);
+    }
+    out.push_back(std::move(tr));
+  }
+  return out;
+}
+
+// Every transition of a sequence, track by track in the file's track group order (the order the reader builds the
+// model's tracks in), for telling whether a saved model changed them.
+template <class Index>
+[[nodiscard]] std::vector<transition_ref> read_sequence_transitions(const xml_node& seq_node, const Index& index) {
+  std::vector<transition_ref> out;
+  const xml_node* groups = seq_node.find_child("TrackGroups");
+  if (groups == nullptr) {
+    return out;
+  }
+  for (const xml_node& pair : groups->children) {
+    const xml_node* group = pair.tag == "TrackGroup" ? index.resolve(pair.find_child("Second")) : nullptr;
+    if (group == nullptr || (group->tag != "VideoTrackGroup" && group->tag != "AudioTrackGroup")) {
+      continue;
+    }
+    const xml_node* inner = group->find_child("TrackGroup");
+    const xml_node* tracks = inner != nullptr ? inner->find_child("Tracks") : nullptr;
+    if (tracks == nullptr) {
+      continue;
+    }
+    for (const xml_node& ref : tracks->children) {
+      const xml_node* trk = index.resolve(&ref);
+      if (trk == nullptr) {
+        continue;
+      }
+      for (transition_ref& tr : read_track_transitions(trk->find_child("ClipTrack"), index)) {
+        out.push_back(std::move(tr));
+      }
+    }
+  }
+  return out;
+}
+
+// A sequence's links (the video and audio of one shot moving together), as Premiere 2025 keeps them:
+// Sequence/PersistentGroupContainer/LinkContainer/Links/Link -> a <Link> object listing its track items under
+// TrackItemGroup/TrackItems. Returns each link's track item ObjectIDs, sorted; the Link objects go into `consumed`.
+template <class Index>
+[[nodiscard]] std::vector<std::vector<std::string>> read_sequence_links(const xml_node& seq_node, const Index& index,
+                                                                        std::vector<const xml_node*>& consumed) {
+  std::vector<std::vector<std::string>> out;
+  const xml_node* pgc = seq_node.find_child("PersistentGroupContainer");
+  const xml_node* container = pgc != nullptr ? pgc->find_child("LinkContainer") : nullptr;
+  const xml_node* links = container != nullptr ? container->find_child("Links") : nullptr;
+  if (links == nullptr) {
+    return out;
+  }
+  for (const xml_node& ref : links->children) {
+    const xml_node* link = index.resolve(&ref);
+    if (link == nullptr || link->tag != "Link") {
+      continue;
+    }
+    const xml_node* group = link->find_child("TrackItemGroup");
+    const xml_node* items = group != nullptr ? group->find_child("TrackItems") : nullptr;
+    std::vector<std::string> ids;
+    if (items != nullptr) {
+      for (const xml_node& item : items->children) {
+        if (const std::string* id = item.attr("ObjectRef"); id != nullptr) {
+          ids.push_back(*id);
+        }
+      }
+    }
+    std::ranges::sort(ids);
+    consumed.push_back(link);
+    out.push_back(std::move(ids));
+  }
+  return out;
+}
+
+// The model's link groups of one sequence in the same form: each group's clip ids, sorted, the groups sorted.
+[[nodiscard]] std::vector<std::vector<std::string>> link_groups_of(const sequence& seq) {
+  std::map<std::uint32_t, std::vector<std::string>> by_group;
+  for (const track& trk : seq.tracks) {
+    for (const clip_item& clip : trk.clips) {
+      if (clip.link_group != 0) {
+        by_group[clip.link_group].push_back(clip.id);
+      }
+    }
+  }
+  std::vector<std::vector<std::string>> out;
+  for (auto& [group, ids] : by_group) {
+    std::ranges::sort(ids);
+    out.push_back(std::move(ids));
+  }
+  std::ranges::sort(out);
+  return out;
+}
+
+// Objects that hold nothing a user made, only what Premiere derives from the files and the timeline: the streams a
+// file has, the mapping of a clip's channels to its file, a sequence used as a source, and an empty data track
+// group. Their absence from the model loses nothing, so they are not reported as "not carried over". Bins, the
+// audio mixer and anything else that can hold a user's settings stay reported.
+[[nodiscard]] bool prproj_object_holds_nothing_of_the_users(const xml_node& node) {
+  if (node.tag == "VideoStream" || node.tag == "AudioStream" || node.tag == "SecondaryContent" ||
+      node.tag == "VideoSequenceSource" || node.tag == "AudioSequenceSource") {
+    return true;
+  }
+  if (node.tag == "DataTrackGroup") {
+    const xml_node* group = node.find_child("TrackGroup");
+    const xml_node* tracks = group != nullptr ? group->find_child("Tracks") : nullptr;
+    return tracks == nullptr || tracks->children.empty();
+  }
+  if (node.tag == "Markers") {  // a list with no marker in it (Premiere gives every clip one)
+    const xml_node* list = node.find_child("Markers");
+    return list == nullptr || list->children.empty();
+  }
+  return false;
+}
+
 // Maps known Premiere Lumetri Color numeric parameters on a clip's effects
 // into a valid qcore-color JSON preset attached to clip.color_preset_json.
 void build_color_preset_from_clip_effects(clip_item& clip) {
@@ -649,7 +861,8 @@ void resolve_subclip_media(const xml_node& cti,
          tag == "VideoMediaSource" || tag == "AudioMediaSource" ||
          tag == "VideoComponentChain" || tag == "AudioComponentChain" ||
          tag == "VideoFilterComponent" || tag == "AudioFilterComponent" ||
-         tag == "AudioComponentParam" || tag == "VideoComponentParam";
+         tag == "AudioComponentParam" || tag == "VideoComponentParam" ||
+         tag == "VideoTransitionTrackItem" || tag == "AudioTransitionTrackItem";
 }
 
 // Splices model-owned values into the preserved source instead of
@@ -782,7 +995,7 @@ struct preserved_edit_context {
     }
     edits->push_back(xml_edit{.offset = node.text_begin,
                               .length = node.text_end - node.text_begin,
-                              .text = escape_xml(edit.value)});
+                              .text = escape_xml_text(edit.value)});
   }
 
   // One child-element text replacement, for the same reason set_text takes a
@@ -891,6 +1104,51 @@ void collect_preserved_prproj_edits(xml_node& root,
                      .tag = "Name",
                      .value = seq.name,
                      .location = std::string("Sequence/") + seq.id});
+      // Markers are read from a Premiere project but not yet written back into one: an edit to them would be lost
+      // without a word, so it is reported instead.
+      std::vector<const xml_node*> consumed;
+      std::size_t unreadable = 0;
+      // Only the clips the model has count: an item the reader did not turn into a clip is not the user's edit.
+      std::vector<std::string> model_ids;
+      for (const track& trk : seq.tracks) {
+        for (const clip_item& clip : trk.clips) {
+          model_ids.push_back(clip.id);
+        }
+      }
+      std::ranges::sort(model_ids);
+      std::vector<std::vector<std::string>> file_links;
+      for (std::vector<std::string>& ids : read_sequence_links(*seq_node, index, consumed)) {
+        std::erase_if(ids, [&](const std::string& id) { return !std::ranges::binary_search(model_ids, id); });
+        if (ids.size() >= 2) {
+          file_links.push_back(std::move(ids));
+        }
+      }
+      std::ranges::sort(file_links);
+      if (file_links != link_groups_of(seq)) {
+        ctx.report->record_dropped(import_finding{
+            .kind = "prproj_link_edit_not_written",
+            .location = std::string("Sequence/") + seq.id,
+            .detail = "link changes are not written into an existing Premiere project yet",
+        });
+      }
+      std::vector<transition_ref> model_transitions;
+      for (const track& trk : seq.tracks) {
+        model_transitions.insert(model_transitions.end(), trk.transitions.begin(), trk.transitions.end());
+      }
+      if (read_sequence_transitions(*seq_node, index) != model_transitions) {
+        ctx.report->record_dropped(import_finding{
+            .kind = "prproj_transition_edit_not_written",
+            .location = std::string("Sequence/") + seq.id,
+            .detail = "transition changes are not written into an existing Premiere project yet",
+        });
+      }
+      if (read_sequence_markers(*seq_node, index, consumed, unreadable) != seq.markers) {
+        ctx.report->record_dropped(import_finding{
+            .kind = "prproj_marker_edit_not_written",
+            .location = std::string("Sequence/") + seq.id,
+            .detail = "marker changes are not written into an existing Premiere project yet",
+        });
+      }
     }
 
     for (const track& trk : seq.tracks) {
@@ -1035,11 +1293,12 @@ void collect_preserved_prproj_edits(xml_node& root,
 // Fresh .prproj writer.
 //
 // Writes the object graph Premiere Pro writes itself, reduced to what Premiere needs to open the project. Checked
-// against Premiere Pro 2025 (25.x) on Windows: it rebuilds on open the project and view settings, the media stream
-// details (frame size, codec, channel map), the markers and the clip logging info, so those are not written; it
-// refuses a project without the audio mixer objects (track fader, meter and panner, the master track and its
-// inlet), so those are. Every ObjectUID and ClipID is a GUID derived from the project's name and the object's
-// position, so the same project always gives the same bytes.
+// against Premiere Pro 2025 (25.x) on Windows: it rebuilds on open the project and view settings, the codec and the
+// clip logging info, so those are not written; it shows a clip at 0 fps without the media's streams, refuses a
+// project without the audio mixer objects (track fader, meter and panner, the master track and its inlet), and
+// shows a placeholder panner without each audio clip's channel map, so those are written; and it reads sequence
+// markers from their Marker objects. Every ObjectUID and ClipID is a GUID derived from the project's name and the
+// object's position, so the same project always gives the same bytes.
 namespace fresh {
 
 constexpr std::string_view kVideoMediaType = "228cda18-3625-4d2d-951e-348879e4ed93";
@@ -1255,40 +1514,273 @@ void track_part(std::ostream& out, std::string_view media_type, std::size_t inde
 
 // Clip effects in the form read_prproj() understands. Premiere does not read these components back as its own
 // effects (they carry no ClassID or match name); they are kept so a project written and read here keeps them.
-std::vector<std::string> effect_components(std::ostream& out, graph& g, const clip_item& clip, bool is_audio) {
-  std::vector<std::string> ids;
-  for (const effect_ref& eff : clip.effects) {
-    const std::string comp_id = g.id();
-    ids.push_back(comp_id);
-    std::vector<std::string> param_ids;
+// Video transitions as Premiere 2025 writes them, measured on a project it saved with Cross Dissolve at the head of
+// a clip, on a cut and at the tail of a clip: a VideoTransitionTrackItem (its start and end on the sequence, the
+// cut's offset as Alignment, and whether a clip leaves and one arrives at the cut) holding a VideoFilterComponent
+// with Premiere's match name and its one "Input" parameter. Only transitions seen written by Premiere are here.
+struct premiere_transition {
+  std::string_view display;
+  std::string_view match;
+};
+constexpr std::array kPremiereTransitions{
+    premiere_transition{"Cross Dissolve", "AE.ADBE Cross Dissolve New"},
+};
+
+[[nodiscard]] const premiere_transition* premiere_transition_for(std::string_view name) {
+  auto same = [](std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::ranges::equal(a, b, [](char x, char y) {
+             return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+           });
+  };
+  for (const premiere_transition& t : kPremiereTransitions) {
+    if (same(name, t.display) || same(name, t.match)) {
+      return &t;
+    }
+  }
+  return nullptr;
+}
+
+// A track's transitions that have a Premiere form, with the ids their objects will get. Planned before the clips
+// are written, because Premiere finds a transition through the clips too: each clip names the transition at its
+// head and at its tail (ClipTrackItem/HeadTransition, TailTransition); without that it ignores the transition.
+struct planned_transition {
+  const transition_ref* tr = nullptr;
+  const premiere_transition* pt = nullptr;
+  std::int64_t offset = 0;  // the cut, from the transition's start
+  std::int64_t cut = 0;     // the cut, on the sequence
+  std::string item, filter, input;
+};
+
+std::vector<planned_transition> plan_transitions(graph& g, const track& trk, const std::string& where,
+                                                 import_report& report) {
+  std::vector<planned_transition> out;
+  for (const transition_ref& tr : trk.transitions) {
+    const premiere_transition* pt = premiere_transition_for(tr.name);
+    if (trk.kind != track_kind::video || pt == nullptr || tr.duration_ticks <= 0) {
+      report.dropped.push_back({"prproj_transition_not_written", where,
+                                "'" + tr.name + "'" +
+                                    (trk.kind != track_kind::video ? " on an audio track" : " has no Premiere form here")});
+      continue;
+    }
+    planned_transition p;
+    p.tr = &tr;
+    p.pt = pt;
+    p.offset = std::clamp<std::int64_t>(tr.cut_offset_ticks, 0, tr.duration_ticks);
+    p.cut = tr.start_ticks + p.offset;
+    p.item = g.id();
+    p.filter = g.id();
+    p.input = g.id();
+    out.push_back(std::move(p));
+  }
+  return out;
+}
+
+// The transition whose cut is at `ticks` (a clip's start for its head, its end for its tail), or null.
+[[nodiscard]] const planned_transition* transition_at(const std::vector<planned_transition>& planned,
+                                                      std::int64_t ticks) {
+  const auto it = std::ranges::find(planned, ticks, &planned_transition::cut);
+  return it != planned.end() ? &*it : nullptr;
+}
+
+// Writes the planned transitions' objects.
+void write_transitions(std::ostream& out, const std::vector<planned_transition>& planned, const track& trk) {
+  for (const planned_transition& p : planned) {
+    const transition_ref& tr = *p.tr;
+    const premiere_transition* pt = p.pt;
+    const std::int64_t offset = p.offset;
+    const std::int64_t cut = p.cut;
+    const std::string& item = p.item;
+    const std::string& filter = p.filter;
+    const std::string& input = p.input;
+    const bool outgoing = std::ranges::any_of(trk.clips, [&](const clip_item& c) { return c.end_ticks == cut; });
+    const bool incoming = std::ranges::any_of(trk.clips, [&](const clip_item& c) { return c.start_ticks == cut; });
+    out << "\t<VideoTransitionTrackItem ObjectID=\"" << item
+        << "\" ClassID=\"3eeaed31-f78e-4144-b8e8-077656517181\" Version=\"5\">\n"
+        << "\t\t<TransitionTrackItem Version=\"3\">\n\t\t\t<TrackItem Version=\"3\">\n"
+        << "\t\t\t\t<Start>" << tr.start_ticks << "</Start>\n\t\t\t\t<End>" << tr.start_ticks + tr.duration_ticks
+        << "</End>\n\t\t\t</TrackItem>\n"
+        << "\t\t\t<DisplayName>" << pt->display << "</DisplayName>\n\t\t\t<MatchName>" << pt->match << "</MatchName>\n"
+        << "\t\t\t<Alignment>" << offset << "</Alignment>\n"
+        << "\t\t\t<HasOutgoingClip>" << (outgoing ? "true" : "false") << "</HasOutgoingClip>\n"
+        << "\t\t\t<HasIncomingClip>" << (incoming ? "true" : "false") << "</HasIncomingClip>\n"
+        << "\t\t</TransitionTrackItem>\n\t\t<VideoFilterComponent ObjectRef=\"" << filter << "\"/>\n"
+        << "\t\t<StartPosition>0.5,0.5</StartPosition>\n\t\t<EndPosition>0.5,0.5</EndPosition>\n"
+        << "\t\t<CenterPosition>0.5,0.5</CenterPosition>\n\t\t<StartPercent>0</StartPercent>\n"
+        << "\t\t<EndPercent>1</EndPercent>\n\t\t<BorderWidth>0</BorderWidth>\n\t\t<BorderColor>0,0,0</BorderColor>\n"
+        << "\t\t<SwitchSources>false</SwitchSources>\n\t\t<Reverse>false</Reverse>\n\t\t<Direction>0</Direction>\n"
+        << "\t\t<AntiAliasQuality>1</AntiAliasQuality>\n\t</VideoTransitionTrackItem>\n"
+        << "\t<VideoFilterComponent ObjectID=\"" << filter
+        << "\" ClassID=\"d10da199-beea-4dd1-b941-ed3a78766d50\" Version=\"9\">\n\t\t<Component Version=\"6\">\n"
+        << "\t\t\t<Params Version=\"1\">\n\t\t\t\t<Param Index=\"0\" ObjectRef=\"" << input << "\"/>\n\t\t\t</Params>\n"
+        << "\t\t\t<Bypass>false</Bypass>\n\t\t\t<DisplayName>" << pt->display << "</DisplayName>\n"
+        << "\t\t\t<Intrinsic>false</Intrinsic>\n\t\t\t<ArchivedType>0</ArchivedType>\n\t\t\t<ID>0</ID>\n"
+        << "\t\t</Component>\n\t\t<MatchName>" << pt->match << "</MatchName>\n\t\t<VideoFilterType>2</VideoFilterType>\n"
+        << "\t</VideoFilterComponent>\n"
+        << "\t<VideoComponentParam ObjectID=\"" << input
+        << "\" ClassID=\"2f2eb0a3-318c-4a93-99fc-f1d319edc864\" Version=\"9\">\n"
+        << "\t\t<ParameterID>1</ParameterID>\n\t\t<IsTimeVarying>false</IsTimeVarying>\n"
+        << "\t\t<ParameterControlType>13</ParameterControlType>\n\t\t<Name>Input</Name>\n"
+        << "\t\t<StartKeyframe>-91445760000000000,4294967293,0,0,0,0,0,0</StartKeyframe>\n"
+        << "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>4294967295</UpperBound>\n\t</VideoComponentParam>\n";
+  }
+}
+
+// Video effects as Premiere 2025 writes them, measured on a project it saved with Gaussian Blur (Blurriness 0 on
+// one clip, 12 on another): a VideoFilterComponent with Premiere's ClassID, display and match name, and one
+// VideoComponentParam per parameter, each with its type's ClassID, control type, bounds and a StartKeyframe that
+// holds the value; CurrentValue is written only when the value is not the default. Only effects seen written by
+// Premiere are here.
+struct premiere_param {
+  std::string_view id;         // ParameterID
+  std::string_view name;       // Name (Premiere writes " " for a checkbox with its label on the box)
+  std::string_view class_id;   // by parameter type
+  int control_type;            // ParameterControlType
+  std::string_view bounds;     // the elements written between StartKeyframe and the end, as Premiere writes them
+  std::string_view extra;      // elements written before ParameterID
+  double default_value;
+  bool boolean;
+};
+struct premiere_effect {
+  std::string_view display;
+  std::string_view match;
+  std::array<premiere_param, 3> params;
+};
+constexpr std::array kPremiereEffects{
+    premiere_effect{"Gaussian Blur",
+                    "AE.ADBE Gaussian Blur 2",
+                    {premiere_param{"1", "Blurriness", "a4ff2d6e-7ac2-44f8-9d52-17d9ca50e542", 8,
+                                    "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>30000</UpperBound>\n",
+                                    "\t\t<UpperUIBound>50</UpperUIBound>\n", 0.0, false},
+                     premiere_param{"2", "Blur Dimensions", "6e02e8bb-2569-46b2-8ab1-4ab11c43e9c8", 7,
+                                    "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>2</UpperBound>\n", "", 0.0, false},
+                     premiere_param{"3", " ", "cc12343e-f113-4d3b-ae05-b287db77d461", 4,
+                                    "\t\t<LowerBound>false</LowerBound>\n\t\t<UpperBound>true</UpperBound>\n", "", 1.0,
+                                    true}}},
+};
+
+[[nodiscard]] const premiere_effect* premiere_effect_for(std::string_view name) {
+  auto same = [](std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::ranges::equal(a, b, [](char x, char y) {
+             return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+           });
+  };
+  for (const premiere_effect& e : kPremiereEffects) {
+    if (same(name, e.display) || same(name, e.match)) {
+      return &e;
+    }
+  }
+  return nullptr;
+}
+
+// A number the way Premiere writes it in a StartKeyframe: "12." for a whole number, otherwise the shortest form.
+[[nodiscard]] std::string premiere_keyframe_number(double v) {
+  if (std::isfinite(v) && v == std::trunc(v) && std::abs(v) < 1e15) {
+    return std::to_string(static_cast<std::int64_t>(v)) + ".";
+  }
+  char buf[32];
+  const auto r = std::to_chars(buf, buf + sizeof buf, v);
+  return std::string(buf, r.ptr);
+}
+[[nodiscard]] std::string premiere_plain_number(double v) {
+  char buf[32];
+  const auto r = std::to_chars(buf, buf + sizeof buf, v);
+  return std::string(buf, r.ptr);
+}
+
+// One effect in Premiere's form; returns the component's id. `component_id` is the chain's running ID (Premiere
+// numbers a clip's own effects after its intrinsic Opacity 1 and Motion 2).
+std::string premiere_effect_component(std::ostream& out, graph& g, const effect_ref& eff, const premiere_effect& pe,
+                                      int component_id) {
+  const std::string comp = g.id();
+  std::array<std::string, 3> pids;
+  for (std::string& pid : pids) pid = g.id();
+  for (std::size_t i = 0; i < pe.params.size(); ++i) {
+    const premiere_param& pp = pe.params[i];
+    double value = pp.default_value;
     for (const effect_param_ref& ep : eff.numeric_params) {
-      const std::string pid = g.id();
-      param_ids.push_back(pid);
-      const char* ptag = is_audio ? "AudioComponentParam" : "VideoComponentParam";
-      out << "\t<" << ptag << " ObjectID=\"" << pid << "\" Version=\"9\">\n"
-          << "\t\t<Name>" << escape_xml(ep.name) << "</Name>\n"
-          << "\t\t<CurrentValue>" << ep.value << "</CurrentValue>\n"
-          << "\t</" << ptag << ">\n";
+      if ((!ep.parameter_id.empty() && ep.parameter_id == pp.id) ||
+          (ep.parameter_id.empty() && !pp.boolean &&
+           std::ranges::equal(ep.name, pp.name, [](char x, char y) {
+             return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+           }))) {
+        value = ep.value;
+      }
     }
-    const char* ctag = is_audio ? "AudioFilterComponent" : "VideoFilterComponent";
-    out << "\t<" << ctag << " ObjectID=\"" << comp_id << "\" Version=\"3\">\n"
-        << "\t\t<Component Version=\"6\">\n"
-        << "\t\t\t<DisplayName>" << escape_xml(eff.name) << "</DisplayName>\n"
-        << "\t\t\t<Bypass>" << (eff.enabled ? "false" : "true") << "</Bypass>\n"
-        << "\t\t\t<Params Version=\"1\">\n";
-    for (std::size_t pi = 0; pi < param_ids.size(); ++pi) {
-      out << "\t\t\t\t<Param Index=\"" << pi << "\" ObjectRef=\"" << param_ids[pi] << "\"/>\n";
+    const std::string keyed = pp.boolean ? (value != 0.0 ? "true" : "false")
+                              : pp.control_type == 8 ? premiere_keyframe_number(value)
+                                                     : std::to_string(static_cast<std::int64_t>(std::llround(value)));
+    out << "\t<VideoComponentParam ObjectID=\"" << pids[i] << "\" ClassID=\"" << pp.class_id << "\" Version=\"9\">\n"
+        << pp.extra << "\t\t<ParameterID>" << pp.id << "</ParameterID>\n\t\t<IsTimeVarying>false</IsTimeVarying>\n";
+    if (pp.control_type == 7) out << "\t\t<DiscontinuousInterpolate>true</DiscontinuousInterpolate>\n";
+    out << "\t\t<ParameterControlType>" << pp.control_type << "</ParameterControlType>\n"
+        << "\t\t<Name>" << escape_xml_text(pp.name) << "</Name>\n"
+        << "\t\t<StartKeyframe>-91445760000000000," << keyed << ",0,0,0,0,0,0</StartKeyframe>\n";
+    if (value != pp.default_value && !pp.boolean) {
+      out << "\t\t<CurrentValue>" << premiere_plain_number(value) << "</CurrentValue>\n";
     }
-    out << "\t\t\t</Params>\n\t\t</Component>\n\t</" << ctag << ">\n";
+    out << pp.bounds << "\t</VideoComponentParam>\n";
+  }
+  out << "\t<VideoFilterComponent ObjectID=\"" << comp
+      << "\" ClassID=\"d10da199-beea-4dd1-b941-ed3a78766d50\" Version=\"9\">\n\t\t<Component Version=\"6\">\n"
+      << "\t\t\t<Params Version=\"1\">\n";
+  for (std::size_t i = 0; i < pids.size(); ++i) {
+    out << "\t\t\t\t<Param Index=\"" << i << "\" ObjectRef=\"" << pids[i] << "\"/>\n";
+  }
+  out << "\t\t\t</Params>\n\t\t\t<Bypass>" << (eff.enabled ? "false" : "true") << "</Bypass>\n"
+      << "\t\t\t<DisplayName>" << pe.display << "</DisplayName>\n\t\t\t<Intrinsic>false</Intrinsic>\n"
+      << "\t\t\t<ArchivedType>0</ArchivedType>\n\t\t\t<ID>" << component_id << "</ID>\n\t\t</Component>\n"
+      << "\t\t<MatchName>" << pe.match << "</MatchName>\n\t\t<VideoFilterType>2</VideoFilterType>\n"
+      << "\t</VideoFilterComponent>\n";
+  return comp;
+}
+
+// The clip's effects that have a Premiere form, in that form. Any other effect is left out and reported: written in
+// any other form it makes Premiere 2025 refuse the whole project as damaged (seen with a Transform effect in the
+// writer's earlier generic form).
+std::vector<std::string> effect_components(std::ostream& out, graph& g, const clip_item& clip, bool is_audio,
+                                           const std::string& where, import_report& report) {
+  std::vector<std::string> ids;
+  int component_id = 3;
+  for (const effect_ref& eff : clip.effects) {
+    if (const premiere_effect* pe = is_audio ? nullptr : premiere_effect_for(eff.name); pe != nullptr) {
+      ids.push_back(premiere_effect_component(out, g, eff, *pe, component_id++));
+      continue;
+    }
+    report.dropped.push_back({"prproj_effect_not_written", where,
+                              "'" + eff.name + "' has no Premiere form here" + (is_audio ? " (audio effect)" : "")});
   }
   return ids;
 }
 
 }  // namespace fresh
 
+namespace {
+[[nodiscard]] std::string build_fresh_prproj_xml_seeded(const timeline_project& project, import_report& report,
+                                                        const std::string& seed);
+}  // namespace
+
+// Premiere treats every ObjectUID as a GUID: two projects that share one but differ in content must never meet in
+// it (seen in Premiere 2025: with an earlier export of the same sequence open, a later one with transitions was
+// refused as damaged). So the ids are derived from the project's name AND its content: the graph is written once
+// with the name as seed, and again with the name and a hash of that first text. The same project still gives the
+// same bytes; a different one gives different GUIDs.
 [[nodiscard]] std::string build_fresh_prproj_xml(const timeline_project& project, import_report& report) {
+  const std::string name_seed =
+      project.name + "|" + (project.sequences.empty() ? std::string{} : project.sequences.front().name);
+  import_report scratch;
+  const std::string first = build_fresh_prproj_xml_seeded(project, scratch, name_seed);
+  std::uint64_t h = 1469598103934665603ULL;
+  for (const unsigned char c : first) {
+    h = (h ^ c) * 1099511628211ULL;
+  }
+  return build_fresh_prproj_xml_seeded(project, report, name_seed + "|" + std::to_string(h));
+}
+
+namespace {
+[[nodiscard]] std::string build_fresh_prproj_xml_seeded(const timeline_project& project, import_report& report,
+                                                        const std::string& seed) {
   using namespace fresh;
-  graph g(project.name + "|" + (project.sequences.empty() ? std::string{} : project.sequences.front().name));
+  graph g(seed);
   std::ostringstream objects;  // every object after the Project and the root bin
   std::vector<std::string> bin_items;
 
@@ -1345,7 +1837,7 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
     objects << "\t<ClipProjectItem ObjectUID=\"" << mo.item_uid
             << "\" ClassID=\"cb4e0ed7-aca1-4171-8525-e3658dec06dd\" Version=\"1\">\n"
             << "\t\t<ProjectItem Version=\"1\">\n\t\t\t<Node Version=\"1\">\n\t\t\t</Node>\n"
-            << "\t\t\t<Name>" << escape_xml(m.name) << "</Name>\n\t\t</ProjectItem>\n"
+            << "\t\t\t<Name>" << escape_xml_text(m.name) << "</Name>\n\t\t</ProjectItem>\n"
             << "\t\t<MasterClip ObjectURef=\"" << mo.master_uid << "\"/>\n\t</ClipProjectItem>\n";
     objects << "\t<MasterClip ObjectUID=\"" << mo.master_uid
             << "\" ClassID=\"fb11c33a-b0a9-4465-aa94-b6d5db2628cf\" Version=\"12\">\n";
@@ -1360,7 +1852,7 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
     for (std::size_t i = 0; i < clips.size(); ++i) {
       objects << "\t\t\t<Clip Index=\"" << i << "\" ObjectRef=\"" << clips[i] << "\"/>\n";
     }
-    objects << "\t\t</Clips>\n\t\t<Name>" << escape_xml(m.name) << "</Name>\n"
+    objects << "\t\t</Clips>\n\t\t<Name>" << escape_xml_text(m.name) << "</Name>\n"
             << "\t\t<MasterClipChangeVersion>1</MasterClipChangeVersion>\n\t</MasterClip>\n";
     // stream details (checked against Premiere 2025: without them the media never loads)
     std::string audio_stream, video_stream;
@@ -1390,11 +1882,11 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
     if (!audio_stream.empty()) objects << "\t\t<AudioStream ObjectRef=\"" << audio_stream << "\"/>\n";
     if (!video_stream.empty()) objects << "\t\t<VideoStream ObjectRef=\"" << video_stream << "\"/>\n";
     objects
-            << "\t\t<FilePath>" << escape_xml(premiere_path(m.path)) << "</FilePath>\n"
-            << "\t\t<Title>" << escape_xml(m.name) << "</Title>\n"
+            << "\t\t<FilePath>" << escape_xml_text(premiere_path(m.path)) << "</FilePath>\n"
+            << "\t\t<Title>" << escape_xml_text(m.name) << "</Title>\n"
             << "\t\t<FileKey>" << g.uid() << "</FileKey>\n"
             << "\t\t<ConformedAudioRate>" << kAudioTicksPerSample << "</ConformedAudioRate>\n"
-            << "\t\t<ActualMediaFilePath>" << escape_xml(premiere_path(m.path)) << "</ActualMediaFilePath>\n"
+            << "\t\t<ActualMediaFilePath>" << escape_xml_text(premiere_path(m.path)) << "</ActualMediaFilePath>\n"
             << "\t</Media>\n";
     media.emplace(m.id, std::move(mo));
   }
@@ -1417,6 +1909,8 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
       (is_audio ? audio_tracks : video_tracks).push_back(track_uid);
       const std::size_t index = (is_audio ? audio_tracks : video_tracks).size() - 1;
       std::vector<std::string> items;
+      const std::vector<planned_transition> transitions =
+          plan_transitions(g, trk, "sequence '" + seq.name + "', track '" + trk.name + "'", report);
       for (const clip_item& clip : trk.clips) {
         const auto mit = media.find(clip.media_id);
         const std::string where = "sequence '" + seq.name + "', clip '" + clip.name + "'";
@@ -1435,7 +1929,7 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
         const std::string item = g.id(), chain = g.id(), subclip = g.id(), instance = g.id();
         items.push_back(item);
         if (clip.link_group != 0) link_items[clip.link_group].push_back(item);
-        const std::vector<std::string> fx = effect_components(objects, g, clip, is_audio);
+        const std::vector<std::string> fx = effect_components(objects, g, clip, is_audio, where, report);
         if (is_audio) {
           audio_component_chain(objects, chain, mo.audio, true, fx);
           secondary_contents channels_of_clip{{}, source};
@@ -1476,7 +1970,7 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
                 << "\" ClassID=\"e0c58dc9-dbdd-4166-aef7-5db7e3f22e84\" Version=\"6\">\n"
                 << "\t\t<Clip ObjectRef=\"" << instance << "\"/>\n"
                 << "\t\t<MasterClip ObjectURef=\"" << mo.master_uid << "\"/>\n"
-                << "\t\t<OrigChGrp>0</OrigChGrp>\n\t\t<Name>" << escape_xml(clip.name) << "</Name>\n\t</SubClip>\n";
+                << "\t\t<OrigChGrp>0</OrigChGrp>\n\t\t<Name>" << escape_xml_text(clip.name) << "</Name>\n\t</SubClip>\n";
         objects << "\t<" << (is_audio ? "AudioClipTrackItem" : "VideoClipTrackItem") << " ObjectID=\"" << item
                 << "\" ClassID=\""
                 << (is_audio ? "064ec682-9ba6-11d5-af2d-9ca32c7d6164\" Version=\"11\">\n"
@@ -1485,7 +1979,14 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
                 << "\t\t\t\t<Components ObjectRef=\"" << chain << "\"/>\n\t\t\t</ComponentOwner>\n"
                 << "\t\t\t<TrackItem Version=\"3\">\n\t\t\t\t<Start>" << clip.start_ticks << "</Start>\n"
                 << "\t\t\t\t<End>" << clip.end_ticks << "</End>\n\t\t\t</TrackItem>\n"
-                << "\t\t\t<SubClip ObjectRef=\"" << subclip << "\"/>\n\t\t</ClipTrackItem>\n";
+                << "\t\t\t<SubClip ObjectRef=\"" << subclip << "\"/>\n";
+        if (const planned_transition* head = transition_at(transitions, clip.start_ticks); head != nullptr) {
+          objects << "\t\t\t<HeadTransition ObjectRef=\"" << head->item << "\"/>\n";
+        }
+        if (const planned_transition* tail = transition_at(transitions, clip.end_ticks); tail != nullptr) {
+          objects << "\t\t\t<TailTransition ObjectRef=\"" << tail->item << "\"/>\n";
+        }
+        objects << "\t\t</ClipTrackItem>\n";
         if (is_audio) {
           objects << "\t\t<ID>" << g.uid() << "</ID>\n\t</AudioClipTrackItem>\n";
         } else {
@@ -1493,6 +1994,7 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
                   << "\t\t<PixelAspectRatio>1,1</PixelAspectRatio>\n\t</VideoClipTrackItem>\n";
         }
       }
+      write_transitions(objects, transitions, trk);
       // the track itself; audio track IDs follow the master track's ID 1
       const std::size_t track_id = is_audio ? index + 2 : index + 1;
       const std::string_view mtype = is_audio ? kAudioMediaType : kVideoMediaType;
@@ -1511,8 +2013,15 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
         objects << "\t\t\t\t</TrackItems>\n";
       }
       objects << "\t\t\t\t<MediaType>" << mtype << "</MediaType>\n\t\t\t\t<Index>" << index << "</Index>\n"
-              << "\t\t\t</ClipItems>\n\t\t\t<TransitionItems Version=\"3\">\n"
-              << "\t\t\t\t<MediaType>" << mtype << "</MediaType>\n\t\t\t\t<Index>" << index << "</Index>\n"
+              << "\t\t\t</ClipItems>\n\t\t\t<TransitionItems Version=\"3\">\n";
+      if (!transitions.empty()) {
+        objects << "\t\t\t\t<TrackItems Version=\"1\">\n";
+        for (std::size_t i = 0; i < transitions.size(); ++i) {
+          objects << "\t\t\t\t\t<TrackItem Index=\"" << i << "\" ObjectRef=\"" << transitions[i].item << "\"/>\n";
+        }
+        objects << "\t\t\t\t</TrackItems>\n";
+      }
+      objects << "\t\t\t\t<MediaType>" << mtype << "</MediaType>\n\t\t\t\t<Index>" << index << "</Index>\n"
               << "\t\t\t</TransitionItems>\n\t\t</ClipTrack>\n";
       if (is_audio) {
         const std::string chain = g.id(), panner = g.id(), balance = g.id();
@@ -1524,14 +2033,39 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
       } else {
         objects << "\t</VideoClipTrack>\n";
       }
-      if (!trk.transitions.empty()) {
-        report.dropped.push_back({"prproj_transitions_not_written", "sequence '" + seq.name + "'",
-                                  std::to_string(trk.transitions.size()) + " transition(s) on one track"});
-      }
     }
+    // Sequence markers, as Premiere 2025 writes them (see read_sequence_markers): one Marker object per marker
+    // holding its DVAMarker JSON, and a Markers list the sequence's MarkerOwner points at.
+    std::string marker_list;
     if (!seq.markers.empty()) {
-      report.dropped.push_back({"prproj_markers_not_written", "sequence '" + seq.name + "'",
-                                std::to_string(seq.markers.size()) + " marker(s)"});
+      using qcore::json::value;
+      marker_list = g.id();
+      std::vector<std::pair<std::string, std::string>> entries;  // marker GUID, object id
+      for (const marker& mk : seq.markers) {
+        const std::string guid = g.uid(), obj = g.id();
+        entries.emplace_back(guid, obj);
+        const value dva = value::object({{"DVAMarker",
+            value::object({
+                {"mComment", value::string(mk.comment)},
+                {"mDuration", value::object({{"ticks", value::integer(std::max<std::int64_t>(mk.duration_ticks, 0))}})},
+                {"mMarkerID", value::string(guid)},
+                {"mName", value::string(mk.name)},
+                {"mStartTime", value::object({{"ticks", value::integer(mk.position_ticks)}})},
+                {"mType", value::string("Comment")},
+            })}});
+        objects << "\t<Marker ObjectID=\"" << obj
+                << "\" ClassID=\"a45508e0-3ff7-4d04-90a7-2e0dfff4c910\" Version=\"3\">\n"
+                << "\t\t<DVAMarker>" << escape_xml_text(dva.to_string()) << "</DVAMarker>\n\t</Marker>\n";
+      }
+      objects << "\t<Markers ObjectID=\"" << marker_list
+              << "\" ClassID=\"bee50706-b524-416c-9f03-b596ce5f6866\" Version=\"4\">\n\t\t<Markers Version=\"1\">\n";
+      for (std::size_t i = 0; i < entries.size(); ++i) {
+        objects << "\t\t\t<Marker Version=\"1\" Index=\"" << i << "\">\n\t\t\t\t<First>" << entries[i].first
+                << "</First>\n\t\t\t\t<Second ObjectRef=\"" << entries[i].second << "\"/>\n\t\t\t</Marker>\n";
+      }
+      objects << "\t\t</Markers>\n\t\t<ByGUID>byGUID</ByGUID>\n"
+              << "\t\t<LastMetadataState>00000000-0000-0000-0000-000000000000</LastMetadataState>\n"
+              << "\t\t<LastContentState>00000000-0000-0000-0000-000000000000</LastContentState>\n\t</Markers>\n";
     }
 
     // master track, its inlet, mixer
@@ -1606,8 +2140,12 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
     const std::string end = std::to_string(std::max<std::int64_t>(seq_end, 1));
     objects << "\t<Sequence ObjectUID=\"" << seq_uid
             << "\" ClassID=\"6a15d903-8739-11d5-af2d-9b7855ad8974\" Version=\"11\">\n"
-            << "\t\t<Node Version=\"1\">\n\t\t</Node>\n"
-            << "\t\t<PersistentGroupContainer Version=\"1\">\n\t\t\t<LinkContainer Version=\"1\">\n";
+            << "\t\t<Node Version=\"1\">\n\t\t</Node>\n";
+    if (!marker_list.empty()) {
+      objects << "\t\t<MarkerOwner Version=\"1\">\n\t\t\t<Markers ObjectRef=\"" << marker_list
+              << "\"/>\n\t\t</MarkerOwner>\n";
+    }
+    objects << "\t\t<PersistentGroupContainer Version=\"1\">\n\t\t\t<LinkContainer Version=\"1\">\n";
     if (!links.empty()) {
       objects << "\t\t\t\t<Links Version=\"1\">\n";
       for (std::size_t i = 0; i < links.size(); ++i) {
@@ -1622,7 +2160,7 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
             << "\t\t\t\t<Second ObjectRef=\"" << atg << "\"/>\n\t\t\t</TrackGroup>\n"
             << "\t\t\t<TrackGroup Version=\"1\" Index=\"2\">\n\t\t\t\t<First>" << kDataMediaType << "</First>\n"
             << "\t\t\t\t<Second ObjectRef=\"" << dtg << "\"/>\n\t\t\t</TrackGroup>\n"
-            << "\t\t</TrackGroups>\n\t\t<Name>" << escape_xml(seq.name) << "</Name>\n\t</Sequence>\n";
+            << "\t\t</TrackGroups>\n\t\t<Name>" << escape_xml_text(seq.name) << "</Name>\n\t</Sequence>\n";
     const std::string vsrc = g.id(), asrc = g.id(), vclip = g.id(), aclip = g.id(), schain = g.id();
     objects << "\t<VideoSequenceSource ObjectID=\"" << vsrc
             << "\" ClassID=\"4752dfa9-7a7e-4a3b-a25b-cafde1a8d036\" Version=\"3\">\n"
@@ -1648,7 +2186,7 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
     objects << "\t<ClipProjectItem ObjectUID=\"" << seq_item
             << "\" ClassID=\"cb4e0ed7-aca1-4171-8525-e3658dec06dd\" Version=\"1\">\n"
             << "\t\t<ProjectItem Version=\"1\">\n\t\t\t<Node Version=\"1\">\n\t\t\t</Node>\n"
-            << "\t\t\t<Name>" << escape_xml(seq.name) << "</Name>\n\t\t</ProjectItem>\n"
+            << "\t\t\t<Name>" << escape_xml_text(seq.name) << "</Name>\n\t\t</ProjectItem>\n"
             << "\t\t<MasterClip ObjectURef=\"" << seq_master << "\"/>\n\t</ClipProjectItem>\n";
     objects << "\t<MasterClip ObjectUID=\"" << seq_master
             << "\" ClassID=\"fb11c33a-b0a9-4465-aa94-b6d5db2628cf\" Version=\"12\">\n"
@@ -1656,7 +2194,7 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
             << schain << "\"/>\n\t\t</AudioComponentChains>\n"
             << "\t\t<Clips Version=\"1\">\n\t\t\t<Clip Index=\"0\" ObjectRef=\"" << vclip << "\"/>\n"
             << "\t\t\t<Clip Index=\"1\" ObjectRef=\"" << aclip << "\"/>\n\t\t</Clips>\n"
-            << "\t\t<Name>" << escape_xml(seq.name) << "</Name>\n"
+            << "\t\t<Name>" << escape_xml_text(seq.name) << "</Name>\n"
             << "\t\t<MasterClipChangeVersion>1</MasterClipChangeVersion>\n\t</MasterClip>\n";
   }
 
@@ -1681,6 +2219,7 @@ std::vector<std::string> effect_components(std::ostream& out, graph& g, const cl
       << objects.str() << "</PremiereData>\n";
   return out.str();
 }
+}  // namespace
 
 }  // namespace
 
@@ -1756,8 +2295,24 @@ qcore::result<timeline_project> read_prproj(
     if (const std::string* ouid = child.attr("ObjectUID"); ouid != nullptr) {
       index.by_uid[*ouid] = &child;
     }
+  }
 
-    if (!is_known_prproj_root_tag(child.tag)) {
+  // Sequence markers and links are read below; the objects that hold them are not "not carried over".
+  std::vector<const xml_node*> marker_objects;
+  {
+    std::size_t ignored = 0;
+    for (const xml_node& child : root.children) {
+      if (child.tag == "Sequence") {
+        (void)read_sequence_markers(child, index, marker_objects, ignored);
+        (void)read_sequence_links(child, index, marker_objects);
+      }
+    }
+  }
+
+  for (const xml_node& child : root.children) {
+    const bool read_as_marker = std::ranges::find(marker_objects, &child) != marker_objects.end();
+    if (!is_known_prproj_root_tag(child.tag) && !read_as_marker &&
+        !prproj_object_holds_nothing_of_the_users(child)) {
       if (reported_unknown_tags.insert(child.tag).second) {
         project.report.record_dropped(import_finding{
             .kind = "prproj_unknown_class",
@@ -1828,6 +2383,18 @@ qcore::result<timeline_project> read_prproj(
       project.name = seq.name;
     }
     project.report.record_understood();
+    {
+      std::vector<const xml_node*> consumed;
+      std::size_t unreadable = 0;
+      seq.markers = read_sequence_markers(seq_node, index, consumed, unreadable);
+      if (unreadable > 0) {
+        project.report.record_dropped(import_finding{
+            .kind = "prproj_marker_unreadable",
+            .location = "Sequence/" + seq.name,
+            .detail = std::to_string(unreadable) + " marker(s) whose data could not be read",
+        });
+      }
+    }
 
     const xml_node* tgs = seq_node.find_child("TrackGroups");
     if (tgs != nullptr) {
@@ -1879,6 +2446,10 @@ qcore::result<timeline_project> read_prproj(
           trk.name = (is_audio_group ? "A" : "V") + std::to_string(trk.index + 1);
 
           const xml_node* clip_track = trk_obj->find_child("ClipTrack");
+          for (transition_ref& tr : read_track_transitions(clip_track, index)) {
+            trk.transitions.push_back(std::move(tr));
+            project.report.record_understood();
+          }
           if (clip_track != nullptr) {
             const xml_node* clip_items = clip_track->find_child("ClipItems");
             if (clip_items != nullptr) {
@@ -1928,6 +2499,28 @@ qcore::result<timeline_project> read_prproj(
 
           seq.tracks.push_back(std::move(trk));
           project.report.record_understood();
+        }
+      }
+    }
+
+    {
+      std::vector<const xml_node*> consumed;
+      std::uint32_t next_group = 0;
+      for (const std::vector<std::string>& ids : read_sequence_links(seq_node, index, consumed)) {
+        std::vector<clip_item*> members;
+        for (track& trk : seq.tracks) {
+          for (clip_item& clip : trk.clips) {
+            if (std::ranges::binary_search(ids, clip.id)) {
+              members.push_back(&clip);
+            }
+          }
+        }
+        if (members.size() < 2) {
+          continue;
+        }
+        ++next_group;
+        for (clip_item* clip : members) {
+          clip->link_group = next_group;
         }
       }
     }

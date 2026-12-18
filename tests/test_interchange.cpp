@@ -114,6 +114,12 @@ ITEST(xml_parser_handles_real_world_syntax) {
 
 ITEST(roundtrip_through_every_export_format) {
     auto p = sample();
+    Marker mk;
+    mk.time = Rational(3);
+    mk.duration = Rational(2, 5);  // 10 frames at 25 fps
+    mk.name = "Cut \"here\" <now>";
+    mk.comment = "بداية المشهد & كده";
+    p->sequences[0]->markers.push_back(mk);
     const Sequence& src = *p->sequences[0];
     for (ic::Format f : {ic::Format::FCP7Xml, ic::Format::FCPXML, ic::Format::OTIO, ic::Format::EDL}) {
         const char* ext = f == ic::Format::FCP7Xml ? ".xml" : f == ic::Format::FCPXML ? ".fcpxml" : f == ic::Format::OTIO ? ".otio" : ".edl";
@@ -137,6 +143,18 @@ ITEST(roundtrip_through_every_export_format) {
         // music on A1
         const Clip* m = clipAt(s, TrackType::Audio, 0, Rational(8));
         ICHECK(m && m->duration == Rational(9) && fs::path(m->mediaPath).filename() == "music.m4a");
+        // Sequence markers travel in FCP7 XML and OTIO; FCPXML keeps markers on clips and EDL has none.
+        if (f == ic::Format::FCP7Xml || f == ic::Format::OTIO) {
+            const bool same = s.markers.size() == 1 && s.markers[0].name == mk.name &&
+                              s.markers[0].comment == mk.comment && s.markers[0].time == mk.time &&
+                              s.markers[0].duration == mk.duration;
+            ICHECK(same);
+            if (!same && !s.markers.empty())
+                std::printf("  %s marker: '%s' '%s' %s +%s\n", ext, s.markers[0].name.c_str(), s.markers[0].comment.c_str(),
+                            std::to_string(s.markers[0].time.toDouble()).c_str(), std::to_string(s.markers[0].duration.toDouble()).c_str());
+        } else {
+            ICHECK(s.markers.empty());
+        }
         if (f == ic::Format::EDL) {
             ICHECK(s.width == 1920);
             continue;  // CMX 3600: one video track, no effects
@@ -386,8 +404,10 @@ ITEST(premiere_project_round_trip_through_qcore) {
     // A drive-letter path comes back in the backslash form Premiere writes (the same file on Windows).
     ICHECK(c.mediaPath == "D:\\Footage\\a.mov");
     ICHECK(!s.audioTracks.empty() && !s.audioTracks[0]->clips.empty());
-    // qcore's fresh .prproj writer does not write markers yet: export leaves them out, import reads them.
-    ICHECK(s.markers.empty());
+    // The marker comes back the way Premiere keeps it (a Marker object with its DVAMarker JSON).
+    ICHECK(s.markers.size() == 1);
+    if (s.markers.size() == 1)
+        ICHECK(s.markers[0].name == "Logo" && s.markers[0].comment == "نهاية المقدمة" && s.markers[0].time == Rational(2));
 }
 
 ITEST(premiere_project_damaged_container_is_refused) {
@@ -565,7 +585,7 @@ ITEST(fcp7_export_writes_stereo_as_premiere_track_pair_with_links) {
     ICHECK(std::ranges::none_of(rep.warnings, [](const std::string& w) { return w.find("source channel") != std::string::npos; }));
 }
 
-ITEST(fcp7_export_writes_a_mono_file_as_one_mono_track) {
+ITEST(fcp7_export_writes_a_mono_file_as_one_track_of_mono_clips) {
     const std::string path = avFile("qd_ix_mono.mp4", 1);
     ICHECK(!path.empty());
     if (path.empty()) return;
@@ -576,8 +596,11 @@ ITEST(fcp7_export_writes_a_mono_file_as_one_mono_track) {
     const auto tracks = xmemlAudioTracks(*doc.value().root);
     ICHECK(tracks.size() == 1);
     if (tracks.size() != 1) return;
-    ICHECK(tracks[0]->attrOr("premiereTrackType") == "Mono");
-    ICHECK(tracks[0]->attr("currentExplodedTrackIndex") == nullptr);
+    // Premiere's own form (its export of a mono file on a sequence track): a stereo track of one exploded track,
+    // holding a mono clip. A track marked "Mono" is dropped by Premiere 2025 on import.
+    ICHECK(tracks[0]->attrOr("premiereTrackType") == "Stereo");
+    ICHECK(tracks[0]->attrOr("totalExplodedTrackCount") == "1" && tracks[0]->attrOr("currentExplodedTrackIndex") == "0");
+    ICHECK(tracks[0]->child("clipitem") && tracks[0]->child("clipitem")->attrOr("premiereChannelType") == "mono");
     const xml::Element* ch = doc.value().root->path("sequence/media/video/track/clipitem/file/media/audio/channelcount");
     ICHECK(ch && ch->text == "1");
 }
@@ -608,4 +631,126 @@ ITEST(prproj_export_carries_real_stream_size_and_one_link) {
     const Sequence& s = *r.value()->sequences[0];
     ICHECK(!s.videoTracks.empty() && s.videoTracks[0]->clips.size() == 1);
     ICHECK(!s.audioTracks.empty() && s.audioTracks[0]->clips.size() == 1);
+    // ... still linked.
+    ICHECK(!s.videoTracks.empty() && !s.videoTracks[0]->clips.empty() && !s.audioTracks.empty() &&
+           !s.audioTracks[0]->clips.empty() && s.videoTracks[0]->clips[0]->linkGroup != 0 &&
+           s.videoTracks[0]->clips[0]->linkGroup == s.audioTracks[0]->clips[0]->linkGroup);
+}
+
+ITEST(premiere_marker_reads_from_premiere_project) {
+    // Premiere's own sequence marker: "Logo" at frame 10, 5 frames long, comment "end of intro" (25 fps).
+    ic::ImportReport rep;
+    auto r = ic::importFile(premiereFixture("premiere-2025-marker.prproj"), &rep);
+    ICHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const Sequence& s = *r.value()->sequences[0];
+    ICHECK(s.markers.size() == 1);
+    if (s.markers.size() != 1) return;
+    const Marker& m = s.markers[0];
+    ICHECK(m.name == "Logo" && m.comment == "end of intro");
+    ICHECK(m.time == Rational(10, 25) && m.duration == Rational(5, 25));
+}
+
+ITEST(premiere_link_reads_from_premiere_project) {
+    // Premiere's own stereo project: the clip's video on V1 and its sound on A1, linked.
+    ic::ImportReport rep;
+    auto r = ic::importFile(premiereFixture("premiere-2025-stereo.prproj"), &rep);
+    ICHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const Sequence* linked = nullptr;
+    for (const auto& seq : r.value()->sequences)
+        for (const auto& t : seq->videoTracks)
+            for (const auto& c : t->clips)
+                if (c->linkGroup != 0) linked = seq.get();
+    ICHECK(linked != nullptr);
+    if (!linked) return;
+    const Clip* v = linked->videoTracks.empty() || linked->videoTracks[0]->clips.empty() ? nullptr : linked->videoTracks[0]->clips[0].get();
+    const Clip* a = linked->audioTracks.empty() || linked->audioTracks[0]->clips.empty() ? nullptr : linked->audioTracks[0]->clips[0].get();
+    ICHECK(v && a && v->linkGroup != 0 && v->linkGroup == a->linkGroup);
+    // The engine carries the link, so the report does not call Link "not carried over".
+    ICHECK(std::ranges::none_of(rep.warnings, [](const std::string& w) { return w.find("PremiereData/Link ") != std::string::npos; }));
+}
+
+ITEST(premiere_transitions_and_blur_read_from_premiere_project) {
+    // Premiere's own project: Cross Dissolve at A's head, centred on the A/B cut and at B's tail; Gaussian Blur on
+    // A (Blurriness 0) and B (12).
+    ic::ImportReport rep;
+    auto r = ic::importFile(premiereFixture("premiere-2025-transitions.prproj"), &rep);
+    ICHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const Sequence& s = *r.value()->sequences[0];
+    const Clip* a = clipAt(s, TrackType::Video, 0, Rational(1, 2));
+    const Clip* b = clipAt(s, TrackType::Video, 0, Rational(2));
+    ICHECK(a && b);
+    if (!a || !b) return;
+    // Ours start at the cut: the head one stays 0.4 s; the centred one (0.4 s to 1.6 s) keeps its 1.2 s from the cut.
+    ICHECK(a->transitionIn && a->transitionIn->type == "transition.dissolve" && a->transitionIn->duration == Rational(2, 5));
+    ICHECK(b->transitionIn && b->transitionIn->type == "transition.dissolve" && b->transitionIn->duration == Rational(6, 5));
+    ICHECK(rep.transitions == 2);
+    ICHECK(std::ranges::any_of(rep.warnings, [](const std::string& w) { return w.find("fade out") != std::string::npos; }));
+    ICHECK(a->effects.size() == 1 && b->effects.size() == 1);
+    if (a->effects.size() == 1 && b->effects.size() == 1) {
+        ICHECK(a->effects[0]->typeName() == "filter.blur" && a->effects[0]->getFloat("radius", Rational(0)) == 0.0f);
+        ICHECK(b->effects[0]->typeName() == "filter.blur" && b->effects[0]->getFloat("radius", Rational(0)) == 12.0f);
+    }
+}
+
+ITEST(prproj_export_carries_cross_dissolve_and_blur) {
+    auto p = std::make_shared<Project>();
+    auto seq = p->addSequence("Fx", 1920, 1080, FrameRate{Rational(25)});
+    auto a = media("C:/Footage/a.mp4", Rational(0), Rational(2), Rational(0));
+    auto b = media("C:/Footage/b.mp4", Rational(2), Rational(2), Rational(0));
+    b->transitionIn = Transition{"transition.dissolve", Rational(1, 2)};
+    auto blur = NodeRegistry::instance().create("filter.blur");
+    blur->setFloat("radius", 7);
+    b->effects.push_back(blur);
+    auto wipe = media("C:/Footage/c.mp4", Rational(4), Rational(1), Rational(0));
+    wipe->transitionIn = Transition{"transition.barn_doors", Rational(1, 2)};  // no Premiere form known: left out
+    ensureTrack(*seq, TrackType::Video)->clips = {a, b, wipe};
+    const auto path = (dir() / "fx.prproj").string();
+    ICHECK(ic::exportSequence(*p, *seq, path).ok());
+    const std::string x = gunzipFile(path);
+    ICHECK(countOf(x, "<VideoTransitionTrackItem ObjectID=") == 1);
+    ICHECK(countOf(x, "<CurrentValue>7</CurrentValue>") == 1);
+    ICHECK(countOf(x, "<FilePath>C:\\Footage\\b.mp4</FilePath>") == 1);
+    auto r = ic::importFile(path);
+    ICHECK(r.ok());
+    if (!r) return;
+    const Sequence& s = *r.value()->sequences[0];
+    const Clip* bb = clipAt(s, TrackType::Video, 0, Rational(3));
+    ICHECK(bb && bb->transitionIn && bb->transitionIn->duration == Rational(1, 2) && bb->effects.size() == 1 &&
+           bb->effects[0]->getFloat("radius", Rational(0)) == 7.0f);
+}
+
+ITEST(windows_media_paths_stay_absolute_on_export) {
+    // A drive-letter path is absolute on every system: no working directory may be put in front of it.
+    auto p = std::make_shared<Project>();
+    auto seq = p->addSequence("Paths", 1920, 1080, FrameRate{Rational(25)});
+    auto c = media("C:/Footage/clip one.mp4", Rational(0), Rational(1), Rational(0));
+    c->useAudio = false;
+    ensureTrack(*seq, TrackType::Video)->clips = {c};
+    const std::string xml = ic::exportFcp7Xml(*seq);
+    ICHECK(xml.find("file://localhost/C:/Footage/clip%20one.mp4") != std::string::npos);
+    const std::string otio = ic::exportOtio(*seq);
+    ICHECK(otio.find("file:///C:/Footage/clip%20one.mp4") != std::string::npos);
+}
+
+ITEST(premiere_xml_with_mono_track_and_still_reads_whole) {
+    // Premiere's own XML export: stereo shot (linked V1/A1), a still on V1, a mono WAV on A2 (a stereo track with
+    // one exploded track), a marker at frame 10.
+    ic::ImportReport rep;
+    auto r = ic::importFile(premiereFixture("premiere-2025-cases.xml"), &rep);
+    ICHECK(r.ok());
+    if (!r) { std::printf("  %s\n", r.error().message.c_str()); return; }
+    const Sequence& s = *r.value()->sequences[0];
+    ICHECK(s.videoTracks.size() >= 1 && s.videoTracks[0]->clips.size() == 2);
+    size_t audio = 0;
+    for (const auto& t : s.audioTracks) audio += t->clips.size();
+    ICHECK(audio == 2);  // the shot's sound once, the WAV once
+    const Clip* wav = nullptr;
+    for (const auto& t : s.audioTracks)
+        for (const auto& c : t->clips)
+            if (c->name == "voice_mono.wav") wav = c.get();
+    ICHECK(wav && wav->duration == Rational(2));
+    ICHECK(s.markers.size() == 1 && s.markers[0].time == Rational(10, 25));
 }

@@ -299,6 +299,10 @@ qcore::result<timeline_project> read_xmeml(std::string_view xml) {
                     !converted.has_value()) {
                   return qcore::result<void>::err(converted.error());
                 }
+                const std::string alignment = item.child_text("alignment");
+                tr_ref.cut_offset_ticks = alignment == "end-black" || alignment == "end" ? tr_ref.duration_ticks
+                                          : alignment == "center"                       ? tr_ref.duration_ticks / 2
+                                                                                        : 0;
                 tr.transitions.push_back(std::move(tr_ref));
                 proj.report.record_understood();
               } else if (item.tag != "enabled" && item.tag != "locked") {

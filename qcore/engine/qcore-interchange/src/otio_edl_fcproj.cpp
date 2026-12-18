@@ -433,6 +433,7 @@ qcore::result<timeline_project> read_otio(std::string_view json) {
           }
           tr.start_ticks = std::max<std::int64_t>(0, cursor_ticks - in_off);
           tr.duration_ticks = in_off + out_off;
+          tr.cut_offset_ticks = cursor_ticks - tr.start_ticks;
           trk.transitions.push_back(std::move(tr));
           project.report.record_understood();
           continue;
