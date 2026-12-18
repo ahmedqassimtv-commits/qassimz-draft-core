@@ -1,0 +1,1482 @@
+{
+ "About": {
+  "w": 760,
+  "h": 400,
+  "items": 17
+ },
+ "Account-SignIn-Licence": {
+  "w": 1400,
+  "h": 600,
+  "items": 73
+ },
+ "Audio": {
+  "w": 1440,
+  "h": 900,
+  "items": 508
+ },
+ "C-Button": {
+  "w": 1000,
+  "h": 440,
+  "items": 67
+ },
+ "C-Clip": {
+  "w": 1200,
+  "h": 440,
+  "items": 49
+ },
+ "C-Field": {
+  "w": 1200,
+  "h": 440,
+  "items": 68
+ },
+ "C-Key": {
+  "w": 1000,
+  "h": 220,
+  "items": 23
+ },
+ "C-LabelColors": {
+  "w": 1200,
+  "h": 280,
+  "items": 53
+ },
+ "C-Logo": {
+  "w": 1000,
+  "h": 380,
+  "items": 30
+ },
+ "C-Menu": {
+  "w": 900,
+  "h": 520,
+  "items": 45
+ },
+ "C-MeterScroll": {
+  "w": 1100,
+  "h": 360,
+  "items": 59
+ },
+ "C-MonitorFooter": {
+  "w": 1200,
+  "h": 380,
+  "items": 43
+ },
+ "C-Panel": {
+  "w": 1100,
+  "h": 340,
+  "items": 25
+ },
+ "C-Ruler": {
+  "w": 1200,
+  "h": 330,
+  "items": 86
+ },
+ "C-Slider": {
+  "w": 1100,
+  "h": 360,
+  "items": 33
+ },
+ "C-Tabs": {
+  "w": 1200,
+  "h": 360,
+  "items": 39
+ },
+ "C-Toggle": {
+  "w": 1000,
+  "h": 340,
+  "items": 45
+ },
+ "C-Tokens": {
+  "w": 1200,
+  "h": 640,
+  "items": 98
+ },
+ "C-TokensLight": {
+  "w": 900,
+  "h": 700,
+  "items": 73
+ },
+ "C-ToolButton": {
+  "w": 1000,
+  "h": 380,
+  "items": 51
+ },
+ "C-TrackHeader": {
+  "w": 1200,
+  "h": 310,
+  "items": 107
+ },
+ "C-Transport": {
+  "w": 1000,
+  "h": 420,
+  "items": 56
+ },
+ "Captions": {
+  "w": 1440,
+  "h": 900,
+  "items": 459
+ },
+ "Capture": {
+  "w": 1100,
+  "h": 620,
+  "items": 81
+ },
+ "ClipDialogs": {
+  "w": 1360,
+  "h": 760,
+  "items": 143
+ },
+ "ClipDialogs2": {
+  "w": 1460,
+  "h": 860,
+  "items": 177
+ },
+ "ClipTypes": {
+  "w": 1700,
+  "h": 720,
+  "items": 147
+ },
+ "Color": {
+  "w": 1440,
+  "h": 900,
+  "items": 456
+ },
+ "ColorMatch": {
+  "w": 1440,
+  "h": 760,
+  "items": 130
+ },
+ "CommandPalette": {
+  "w": 1440,
+  "h": 760,
+  "items": 159
+ },
+ "ContextMenus": {
+  "w": 1420,
+  "h": 780,
+  "items": 154
+ },
+ "CrashRecovery": {
+  "w": 900,
+  "h": 600,
+  "items": 38
+ },
+ "Docking": {
+  "w": 1560,
+  "h": 650,
+  "items": 121
+ },
+ "EffectControls": {
+  "w": 960,
+  "h": 700,
+  "items": 193
+ },
+ "Effects": {
+  "w": 1840,
+  "h": 720,
+  "items": 134
+ },
+ "EssentialGraphics": {
+  "w": 380,
+  "h": 800,
+  "items": 89
+ },
+ "EssentialSound-RemixDuck": {
+  "w": 1400,
+  "h": 640,
+  "items": 145
+ },
+ "Export": {
+  "w": 1440,
+  "h": 900,
+  "items": 160
+ },
+ "ExportQueue": {
+  "w": 1060,
+  "h": 560,
+  "items": 78
+ },
+ "FX-additive-dissolve": {
+  "w": 1000,
+  "h": 650,
+  "items": 86
+ },
+ "FX-alpha-glow": {
+  "w": 1000,
+  "h": 560,
+  "items": 92
+ },
+ "FX-auto-reframe": {
+  "w": 1000,
+  "h": 560,
+  "items": 88
+ },
+ "FX-basic3d": {
+  "w": 1000,
+  "h": 560,
+  "items": 82
+ },
+ "FX-bevel-alpha": {
+  "w": 1000,
+  "h": 560,
+  "items": 86
+ },
+ "FX-black-white": {
+  "w": 1000,
+  "h": 560,
+  "items": 53
+ },
+ "FX-brightness-contrast": {
+  "w": 1000,
+  "h": 560,
+  "items": 70
+ },
+ "FX-camera-blur": {
+  "w": 1000,
+  "h": 560,
+  "items": 61
+ },
+ "FX-change-to-color": {
+  "w": 1000,
+  "h": 560,
+  "items": 96
+ },
+ "FX-channel-mixer": {
+  "w": 1000,
+  "h": 520,
+  "items": 84
+ },
+ "FX-circle-fx": {
+  "w": 1000,
+  "h": 560,
+  "items": 106
+ },
+ "FX-clip-name": {
+  "w": 1000,
+  "h": 560,
+  "items": 87
+ },
+ "FX-color-balance": {
+  "w": 1000,
+  "h": 560,
+  "items": 79
+ },
+ "FX-color-pass": {
+  "w": 1000,
+  "h": 560,
+  "items": 71
+ },
+ "FX-constant-gain": {
+  "w": 1000,
+  "h": 600,
+  "items": 61
+ },
+ "FX-constant-power": {
+  "w": 1000,
+  "h": 600,
+  "items": 61
+ },
+ "FX-corner-pin": {
+  "w": 1000,
+  "h": 560,
+  "items": 81
+ },
+ "FX-crop": {
+  "w": 1000,
+  "h": 560,
+  "items": 96
+ },
+ "FX-cross-dissolve": {
+  "w": 1000,
+  "h": 650,
+  "items": 90
+ },
+ "FX-cross-zoom": {
+  "w": 1000,
+  "h": 650,
+  "items": 102
+ },
+ "FX-de-esser": {
+  "w": 1000,
+  "h": 520,
+  "items": 75
+ },
+ "FX-de-hum": {
+  "w": 1000,
+  "h": 520,
+  "items": 68
+ },
+ "FX-de-noise": {
+  "w": 1000,
+  "h": 520,
+  "items": 70
+ },
+ "FX-de-reverb": {
+  "w": 1000,
+  "h": 520,
+  "items": 71
+ },
+ "FX-delay": {
+  "w": 1000,
+  "h": 520,
+  "items": 70
+ },
+ "FX-dip-to-black": {
+  "w": 1000,
+  "h": 650,
+  "items": 84
+ },
+ "FX-dip-to-white": {
+  "w": 1000,
+  "h": 650,
+  "items": 86
+ },
+ "FX-directional-blur": {
+  "w": 1000,
+  "h": 560,
+  "items": 69
+ },
+ "FX-drop-shadow": {
+  "w": 1000,
+  "h": 560,
+  "items": 98
+ },
+ "FX-dynamics": {
+  "w": 1000,
+  "h": 666,
+  "items": 113
+ },
+ "FX-echo": {
+  "w": 1000,
+  "h": 560,
+  "items": 92
+ },
+ "FX-emboss": {
+  "w": 1000,
+  "h": 560,
+  "items": 86
+ },
+ "FX-enhance-speech": {
+  "w": 1000,
+  "h": 520,
+  "items": 65
+ },
+ "FX-exponential-fade": {
+  "w": 1000,
+  "h": 600,
+  "items": 61
+ },
+ "FX-extract": {
+  "w": 1000,
+  "h": 560,
+  "items": 75
+ },
+ "FX-film-dissolve": {
+  "w": 1000,
+  "h": 650,
+  "items": 86
+ },
+ "FX-film-grain": {
+  "w": 1000,
+  "h": 560,
+  "items": 88
+ },
+ "FX-find-edges": {
+  "w": 1000,
+  "h": 560,
+  "items": 62
+ },
+ "FX-four-color-gradient": {
+  "w": 1000,
+  "h": 614,
+  "items": 145
+ },
+ "FX-gamma-correction": {
+  "w": 1000,
+  "h": 560,
+  "items": 61
+ },
+ "FX-gaussian-blur": {
+  "w": 1000,
+  "h": 560,
+  "items": 68
+ },
+ "FX-gradient": {
+  "w": 1000,
+  "h": 560,
+  "items": 105
+ },
+ "FX-hard-limiter": {
+  "w": 1000,
+  "h": 520,
+  "items": 78
+ },
+ "FX-horizontal-flip": {
+  "w": 1000,
+  "h": 560,
+  "items": 54
+ },
+ "FX-invert": {
+  "w": 1000,
+  "h": 560,
+  "items": 64
+ },
+ "FX-iris-round": {
+  "w": 1000,
+  "h": 650,
+  "items": 109
+ },
+ "FX-lens-distortion": {
+  "w": 1000,
+  "h": 560,
+  "items": 108
+ },
+ "FX-lens-flare": {
+  "w": 1000,
+  "h": 560,
+  "items": 81
+ },
+ "FX-levels": {
+  "w": 1000,
+  "h": 560,
+  "items": 90
+ },
+ "FX-light-cuts-slash": {
+  "w": 1000,
+  "h": 650,
+  "items": 135
+ },
+ "FX-linear-wipe": {
+  "w": 1000,
+  "h": 560,
+  "items": 79
+ },
+ "FX-luma-key": {
+  "w": 1000,
+  "h": 560,
+  "items": 70
+ },
+ "FX-lumetri-color": {
+  "w": 1000,
+  "h": 1008,
+  "items": 190
+ },
+ "FX-median": {
+  "w": 1000,
+  "h": 560,
+  "items": 63
+ },
+ "FX-mirror": {
+  "w": 1000,
+  "h": 560,
+  "items": 67
+ },
+ "FX-morph-cut": {
+  "w": 1000,
+  "h": 650,
+  "items": 63
+ },
+ "FX-mosaic": {
+  "w": 1000,
+  "h": 560,
+  "items": 73
+ },
+ "FX-multiband-compressor": {
+  "w": 1000,
+  "h": 592,
+  "items": 100
+ },
+ "FX-noise": {
+  "w": 1000,
+  "h": 560,
+  "items": 68
+ },
+ "FX-object-mask": {
+  "w": 1000,
+  "h": 560,
+  "items": 97
+ },
+ "FX-offset": {
+  "w": 1000,
+  "h": 560,
+  "items": 68
+ },
+ "FX-parametric-eq": {
+  "w": 1000,
+  "h": 672,
+  "items": 101
+ },
+ "FX-pitch-shifter": {
+  "w": 1000,
+  "h": 520,
+  "items": 79
+ },
+ "FX-posterize-time": {
+  "w": 1000,
+  "h": 560,
+  "items": 61
+ },
+ "FX-posterize": {
+  "w": 1000,
+  "h": 560,
+  "items": 61
+ },
+ "FX-proc-amp": {
+  "w": 1000,
+  "h": 560,
+  "items": 98
+ },
+ "FX-push": {
+  "w": 1000,
+  "h": 650,
+  "items": 94
+ },
+ "FX-radial-wipe": {
+  "w": 1000,
+  "h": 560,
+  "items": 89
+ },
+ "FX-replicate": {
+  "w": 1000,
+  "h": 560,
+  "items": 63
+ },
+ "FX-sharpen": {
+  "w": 1000,
+  "h": 560,
+  "items": 61
+ },
+ "FX-slide": {
+  "w": 1000,
+  "h": 650,
+  "items": 106
+ },
+ "FX-strobe-light": {
+  "w": 1000,
+  "h": 560,
+  "items": 96
+ },
+ "FX-studio-reverb": {
+  "w": 1000,
+  "h": 564,
+  "items": 131
+ },
+ "FX-timecode-fx": {
+  "w": 1000,
+  "h": 560,
+  "items": 100
+ },
+ "FX-tint": {
+  "w": 1000,
+  "h": 560,
+  "items": 77
+ },
+ "FX-track-matte-key": {
+  "w": 1000,
+  "h": 560,
+  "items": 63
+ },
+ "FX-transform-fx": {
+  "w": 1000,
+  "h": 560,
+  "items": 119
+ },
+ "FX-ultra-key": {
+  "w": 1000,
+  "h": 860,
+  "items": 218
+ },
+ "FX-unsharp-mask": {
+  "w": 1000,
+  "h": 560,
+  "items": 79
+ },
+ "FX-vertical-flip": {
+  "w": 1000,
+  "h": 560,
+  "items": 54
+ },
+ "FX-warp-stabilizer": {
+  "w": 1000,
+  "h": 650,
+  "items": 111
+ },
+ "FX-wave-warp": {
+  "w": 1000,
+  "h": 560,
+  "items": 108
+ },
+ "FX-wipe": {
+  "w": 1000,
+  "h": 650,
+  "items": 106
+ },
+ "FileIcons": {
+  "w": 1440,
+  "h": 900,
+  "items": 66
+ },
+ "FirstRun": {
+  "w": 1200,
+  "h": 660,
+  "items": 60
+ },
+ "FxFileIcons": {
+  "w": 1440,
+  "h": 900,
+  "items": 91
+ },
+ "FxInstall": {
+  "w": 1700,
+  "h": 620,
+  "items": 84
+ },
+ "FxLibrary": {
+  "w": 1440,
+  "h": 880,
+  "items": 247
+ },
+ "FxManager": {
+  "w": 1300,
+  "h": 780,
+  "items": 130
+ },
+ "FxMissing": {
+  "w": 640,
+  "h": 400,
+  "items": 22
+ },
+ "FxPanel": {
+  "w": 420,
+  "h": 900,
+  "items": 265
+ },
+ "FxStates": {
+  "w": 1560,
+  "h": 720,
+  "items": 124
+ },
+ "FxTransitions": {
+  "w": 1500,
+  "h": 760,
+  "items": 306
+ },
+ "HistoryInfo": {
+  "w": 680,
+  "h": 420,
+  "items": 70
+ },
+ "Home": {
+  "w": 1440,
+  "h": 900,
+  "items": 97
+ },
+ "Icon-align": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-bell": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-blade": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-camera": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-captions": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-check": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-chevron-down": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-chevron-left": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-chevron-right": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-clear-in": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-clear-out": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-clock": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-close": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-cloud-sync": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-compare": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-ellipse": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-export": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-extract": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-eye-off": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-eye": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-film": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-filter": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-folder-plus": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-folder": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-freeform": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-fx-mute": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-fx": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-go-in": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-go-next-edit": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-go-out": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-go-prev-edit": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-grid": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-guides": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-hand": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-history": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-home": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-image": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-import": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-info": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-insert": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-key-f": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-lift": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-link": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-list": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-lock": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-mark-in": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-mark-out": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-marker": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-marker2": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-match-color": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-menu": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-meter": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-mic": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-monitor": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-more": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-multicam": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-next-marker": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-obj-mask": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-overwrite": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-pause": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-pen": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-phone": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-play-around": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-play-in-out": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-play": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-plus": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-prev-marker": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-proxy": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-rate": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-record": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-rect": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-reframe": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-remove": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-review": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-ripple": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-roll": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-rulers": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-safe-margins": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-search": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-select": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-sequence": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-silence": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-slip": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-snap-mon": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-snap": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-step-back": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-step-fwd": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-stopwatch": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-text": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-title": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-track-back": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-track-fwd": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-transcript": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-trash": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-trim-view": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-type": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-undo": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-unlock": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-voice-iso": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-vr": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-warn": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-wave-audio": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-wave": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-wrench": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon-wrench2": {
+  "w": 360,
+  "h": 200,
+  "items": 25
+ },
+ "Icon": {
+  "w": 300,
+  "h": 300,
+  "items": 1
+ },
+ "Import": {
+  "w": 1440,
+  "h": 900,
+  "items": 190
+ },
+ "Keyframes": {
+  "w": 1560,
+  "h": 700,
+  "items": 76
+ },
+ "Light-Home": {
+  "w": 1440,
+  "h": 900,
+  "items": 97
+ },
+ "Light-Main": {
+  "w": 1440,
+  "h": 900,
+  "items": 586
+ },
+ "Main": {
+  "w": 1440,
+  "h": 900,
+  "items": 586
+ },
+ "Markers": {
+  "w": 900,
+  "h": 520,
+  "items": 94
+ },
+ "MediaBrowser": {
+  "w": 1100,
+  "h": 520,
+  "items": 85
+ },
+ "MenuBarAll": {
+  "w": 2568,
+  "h": 940,
+  "items": 362
+ },
+ "Metadata": {
+  "w": 480,
+  "h": 640,
+  "items": 57
+ },
+ "Monitor": {
+  "w": 1400,
+  "h": 470,
+  "items": 102
+ },
+ "MorePanels": {
+  "w": 1240,
+  "h": 560,
+  "items": 149
+ },
+ "Motion": {
+  "w": 1200,
+  "h": 900,
+  "items": 92
+ },
+ "Multicam": {
+  "w": 1100,
+  "h": 420,
+  "items": 22
+ },
+ "NewProject": {
+  "w": 1100,
+  "h": 640,
+  "items": 76
+ },
+ "NewSequence": {
+  "w": 1000,
+  "h": 680,
+  "items": 83
+ },
+ "Photo": {
+  "w": 0,
+  "h": 0,
+  "items": 0
+ },
+ "Preferences": {
+  "w": 980,
+  "h": 700,
+  "items": 79
+ },
+ "Prefs-Appearance": {
+  "w": 980,
+  "h": 700,
+  "items": 63
+ },
+ "Prefs-Audio": {
+  "w": 980,
+  "h": 700,
+  "items": 61
+ },
+ "Prefs-AudioHardware": {
+  "w": 980,
+  "h": 700,
+  "items": 61
+ },
+ "Prefs-AutoSave": {
+  "w": 980,
+  "h": 700,
+  "items": 52
+ },
+ "Prefs-Capture": {
+  "w": 980,
+  "h": 700,
+  "items": 49
+ },
+ "Prefs-Collaboration": {
+  "w": 980,
+  "h": 700,
+  "items": 47
+ },
+ "Prefs-General": {
+  "w": 980,
+  "h": 700,
+  "items": 69
+ },
+ "Prefs-Graphics": {
+  "w": 980,
+  "h": 700,
+  "items": 53
+ },
+ "Prefs-Labels": {
+  "w": 980,
+  "h": 700,
+  "items": 76
+ },
+ "Prefs-Media": {
+  "w": 980,
+  "h": 700,
+  "items": 57
+ },
+ "Prefs-MediaCache": {
+  "w": 980,
+  "h": 700,
+  "items": 55
+ },
+ "Prefs-Memory": {
+  "w": 980,
+  "h": 700,
+  "items": 44
+ },
+ "Prefs-Playback": {
+  "w": 980,
+  "h": 700,
+  "items": 61
+ },
+ "Prefs-Transcription": {
+  "w": 980,
+  "h": 700,
+  "items": 56
+ },
+ "Prefs-Trim": {
+  "w": 980,
+  "h": 700,
+  "items": 47
+ },
+ "Productions": {
+  "w": 1440,
+  "h": 900,
+  "items": 153
+ },
+ "Progress": {
+  "w": 940,
+  "h": 700,
+  "items": 101
+ },
+ "ProjectList": {
+  "w": 900,
+  "h": 440,
+  "items": 108
+ },
+ "ProjectManager": {
+  "w": 1040,
+  "h": 720,
+  "items": 88
+ },
+ "RTL-Home": {
+  "w": 1440,
+  "h": 900,
+  "items": 97
+ },
+ "RTL-Main": {
+  "w": 1440,
+  "h": 900,
+  "items": 586
+ },
+ "RTL-Rules": {
+  "w": 900,
+  "h": 560,
+  "items": 22
+ },
+ "ReferenceMonitor": {
+  "w": 1440,
+  "h": 640,
+  "items": 116
+ },
+ "Relink": {
+  "w": 860,
+  "h": 460,
+  "items": 50
+ },
+ "ReplaceEdit-ColorMatte": {
+  "w": 1440,
+  "h": 560,
+  "items": 108
+ },
+ "Responsive": {
+  "w": 1560,
+  "h": 600,
+  "items": 63
+ },
+ "Scopes-8bit": {
+  "w": 1040,
+  "h": 480,
+  "items": 25
+ },
+ "Scopes-LumaVector": {
+  "w": 1200,
+  "h": 500,
+  "items": 48
+ },
+ "Scopes-Ranges": {
+  "w": 1080,
+  "h": 470,
+  "items": 32
+ },
+ "Scopes-YC": {
+  "w": 1040,
+  "h": 480,
+  "items": 19
+ },
+ "Scopes": {
+  "w": 1600,
+  "h": 940,
+  "items": 32
+ },
+ "ShapeTools": {
+  "w": 1440,
+  "h": 760,
+  "items": 152
+ },
+ "Shortcuts": {
+  "w": 1520,
+  "h": 860,
+  "items": 340
+ },
+ "Splash": {
+  "w": 720,
+  "h": 440,
+  "items": 19
+ },
+ "States": {
+  "w": 1380,
+  "h": 640,
+  "items": 60
+ },
+ "TimelineStates": {
+  "w": 1400,
+  "h": 900,
+  "items": 325
+ },
+ "TitleEdit": {
+  "w": 760,
+  "h": 560,
+  "items": 28
+ },
+ "Tooltips": {
+  "w": 1560,
+  "h": 280,
+  "items": 39
+ },
+ "TrimMode": {
+  "w": 1000,
+  "h": 430,
+  "items": 32
+ }
+}

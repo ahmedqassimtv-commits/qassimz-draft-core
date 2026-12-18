@@ -1,29 +1,35 @@
-// FilmDraft Pro 2027 - the Editing workspace on DraftUI, driven by the engine through the C API only.
-// Layout from the FilmDraft Pro 2027 handoff (board "Main"): menu bar 28, header 40, then Source / Program /
-// Properties over Project / Tools / Timeline / Meters. What works here: new / open / save, import (menu, button,
-// drag from Explorer), placing media on the timeline (double-click), playback with sound, J K L, frame steps,
-// selecting / moving / cutting / deleting clips, undo / redo, zoom, export to MP4.
+// FilmDraft Pro 2027 - the program on DraftUI, its screens drawn from the FilmDraft Pro 2027 design boards
+// (draftui/boards, made by tools/draftui/extract_boards.py) and driven by the engine through the C API only.
+// Splash (real loading steps), Home (new / open, recent projects) and Edit (board "Main"): the Program monitor shows
+// the engine's frame, the timeline shows the sequence's real clips on the board's tracks, Project shows the real
+// media; timecodes, names and transport are live. Keys follow Premiere (Space, J K L, arrows, C, Delete, Ctrl+Z ...).
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <windowsx.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "draftui/Board.h"
 #include "draftui/Canvas.h"
 #include "draftui/Controls.h"
+#include "draftui/Theme.h"
 #include "qassimz/draft.h"
 #include "qd/core/Json.h"
 
@@ -33,6 +39,7 @@ using qd::Json;
 
 constexpr UINT kMsgExportProgress = WM_APP + 1;
 constexpr UINT kMsgExportDone = WM_APP + 2;
+constexpr UINT kMsgThumb = WM_APP + 3;
 constexpr UINT_PTR kTimer = 1;
 
 std::wstring wide(std::string_view s) {
@@ -62,27 +69,31 @@ qd_id idOf(const Json& j) { return j.isString() ? std::strtoull(j.asString().c_s
 
 std::string timecode(double seconds, double fps) {
     if (seconds < 0) seconds = 0;
+    const long long rate = std::max(1LL, (long long)std::lround(fps));
     const long long total = (long long)std::floor(seconds * fps + 1e-6);
-    const int f = int(total % (long long)std::lround(fps));
-    const long long s = total / (long long)std::lround(fps);
     char buf[32];
-    std::snprintf(buf, sizeof buf, "%02lld:%02lld:%02lld:%02d", s / 3600, (s / 60) % 60, s % 60, f);
+    std::snprintf(buf, sizeof buf, "%02lld:%02lld:%02lld:%02lld", total / rate / 3600, (total / rate / 60) % 60,
+                  (total / rate) % 60, total % rate);
     return buf;
 }
 
 bool inside(const Rect& r, float x, float y) { return x >= r.x && x < r.right() && y >= r.y && y < r.bottom(); }
+bool within(const Rect& outer, const Rect& r) {
+    const float cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    return inside(outer, cx, cy);
+}
 
 struct TrackView {
     qd_id id = 0;
     std::string label;  // V1, A1 ...
     bool video = true, muted = false, locked = false;
-    float y = 0, h = 0;  // design px, inside the tracks area
+    float y = 0, h = 0;  // board px (row on the board)
 };
 struct ClipView {
     qd_id id = 0;
     std::string name;
     double start = 0, duration = 0;
-    std::size_t track = 0;  // index into tracks
+    std::size_t track = 0;
     bool fx = false;
 };
 struct MediaView {
@@ -91,6 +102,13 @@ struct MediaView {
     double duration = 0;
     bool hasVideo = false, hasAudio = false, online = true;
 };
+struct Thumb {
+    std::vector<std::uint8_t> px;
+    int w = 0, h = 0;
+    bool asked = false;
+};
+
+enum class Screen { Home, Edit };
 
 class App {
 public:
@@ -99,7 +117,13 @@ public:
 
 private:
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
+    static LRESULT CALLBACK splashProc(HWND h, UINT m, WPARAM w, LPARAM l);
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
+
+    // start-up
+    void showSplash(HINSTANCE inst);
+    void splashStep(const char* text, float progress);
+    void paintSplash();
 
     // engine
     bool newProject();
@@ -120,34 +144,40 @@ private:
     void undo(bool redo);
     void edited();
     bool confirmDiscard();
+    void layout();
+    void rememberRecent(const std::string& path);
+    std::vector<std::string> recent() const;
+    void askThumb(std::size_t i);
 
     // drawing
-    void layout();
     void paint();
-    void drawMenuBar();
-    void drawHeader();
-    void drawPanel(const Rect& r, std::string_view title);
-    void drawSource();
-    void drawProgram();
-    void drawProperties();
-    void drawProject();
-    void drawTools();
-    void drawTimeline();
-    void drawMeters();
-    float timeToX(double t) const { return tracksArea.x + float((t - scrollSec) * pxPerSec); }
-    double xToTime(float x) const { return std::max(0.0, scrollSec + double(x - tracksArea.x) / pxPerSec); }
+    void paintHome();
+    void paintEdit();
+    void liveText(const BoardItem& it, const std::string& s, Color c = {0});
     void showMenu(int index, float x, float y);
+    Rect toBoard(const Rect& r) const { return {ox + r.x * zoom, oy + r.y * zoom, r.w * zoom, r.h * zoom}; }
+    float timeToX(double t) const { return clipArea.x + float((t - scrollSec) * pxPerSec); }
+    double xToTime(float x) const { return std::max(0.0, scrollSec + double(x - clipArea.x) / pxPerSec); }
 
-    // input
+    // input (board px)
     void mouseDown(float x, float y, bool dbl);
     void mouseMove(float x, float y, bool left);
-    void mouseUp(float x, float y);
+    void mouseUp();
     void key(WPARAM vk);
 
-    HWND hwnd = nullptr;
-    std::unique_ptr<Canvas> canvas;
+    HWND hwnd = nullptr, splash = nullptr;
+    std::unique_ptr<Canvas> canvas, splashCanvas;
     Scale scale;
-    std::string fontsDir;
+    std::string fontsDir, boardsDir, splashText = "Starting…";
+    float splashProgress = 0;
+    Board splashBoard, homeBoard, mainBoard;
+    Screen screen = Screen::Home;
+    ThemeTokens tokens;
+    std::string theme = "amber";            // amber (the design), dark (blue) or light: View > Theme
+    std::function<Color(Color)> colors;     // board colours for the theme
+    Color T(Color c) const { return colors ? colors(c) : c; }
+    void setTheme(const std::string& name);
+    float zoom = 1, ox = 0, oy = 0;  // board -> window (design px)
 
     qd_project* project = nullptr;
     qd_id seq = 0;
@@ -161,45 +191,106 @@ private:
     std::vector<TrackView> tracks;
     std::vector<ClipView> clips;
     std::vector<MediaView> media;
+    std::map<std::string, Thumb> thumbs;
+    std::mutex thumbMutex;
+    std::vector<std::thread> thumbThreads;
     qd_id selected = 0;
     int selectedMedia = -1;
 
-    double pxPerSec = 40, scrollSec = 0;
+    double pxPerSec = 16, scrollSec = 0;
     bool dragClip = false, dragPlayhead = false, dragMoved = false;
     double dragOffset = 0, dragStart = 0;
     std::vector<std::uint8_t> frame;
     int frameW = 0, frameH = 0;
     long long frameIndex = -2;
-    // The Source thumbnail is decoded on a thread of its own (opening a file can take a while), then shown.
-    std::mutex thumbMutex;
-    std::vector<std::uint8_t> thumb;
-    int thumbW = 0, thumbH = 0, thumbFor = -2;
-    std::thread thumbThread;
 
     std::thread exportThread;
     std::atomic<bool> exporting{false};
     double exportProgress = 0;
-    std::string status;
 
-    // layout (design px)
-    float W = 1440, H = 900;
-    Rect menuBar, header, source, program, props, projectPanel, tools, timeline, meters;
-    Rect monitorImage, transportPlay, rulerArea, tracksArea, headerColumn, importButton, exportButton;
+    // Regions of the Main board (board px) found from its items at load.
+    Rect programImage, clipArea, rulerArea, projectGrid, menuBar, playButton;
     std::vector<std::pair<Rect, int>> menuHits;
+    std::vector<std::pair<std::string, Rect>> rowsOnBoard;  // track label -> its row
+    Rect homeNew, homeOpen, homeTable;
 };
 
 App* g_app = nullptr;
 
 const char* kMenus[] = {"File", "Edit", "Clip", "Sequence", "Markers", "Graphics and Titles", "View", "Window", "Help"};
 enum Cmd : UINT {
-    CmdNew = 100, CmdOpen, CmdSave, CmdSaveAs, CmdImport, CmdExport, CmdExit,
+    CmdNew = 100, CmdOpen, CmdSave, CmdSaveAs, CmdImport, CmdExport, CmdExit, CmdHome,
     CmdUndo = 200, CmdRedo, CmdClear,
     CmdAddEdit = 300, CmdPlace,
     CmdZoomIn = 400, CmdZoomOut, CmdZoomFit,
     CmdAbout = 500,
+    CmdThemeAmber = 600, CmdThemeDark, CmdThemeLight,
 };
 
-// ---------------------------------------------------------------- start-up
+// ---------------------------------------------------------------- start-up: the splash with what really loads
+void App::showSplash(HINSTANCE inst) {
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = &App::splashProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"FilmDraftPro2027Splash";
+    RegisterClassExW(&wc);
+    POINT pt{};
+    GetCursorPos(&pt);
+    const HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+    UINT dx = 96, dy = 96;
+    using GetDpi = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+    if (auto f = reinterpret_cast<GetDpi>(GetProcAddress(LoadLibraryW(L"shcore.dll"), "GetDpiForMonitor"))) f(mon, 0, &dx, &dy);
+    const Scale s = Scale::fromDpi(dx);
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(mon, &mi);
+    const int w = int(std::lround(splashBoard.w * s.factor())), h = int(std::lround(splashBoard.h * s.factor()));
+    const int x = (mi.rcWork.left + mi.rcWork.right - w) / 2, y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
+    splash = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, wc.lpszClassName, L"FilmDraft Pro", WS_POPUP, x, y, w, h,
+                             nullptr, nullptr, inst, nullptr);
+    // Rounded like the board (radius 10).
+    SetWindowRgn(splash, CreateRoundRectRgn(0, 0, w + 1, h + 1, int(20 * s.factor()), int(20 * s.factor())), FALSE);
+    if (auto c = Canvas::createForWindow(splash, s)) {
+        splashCanvas = std::move(c.value());
+        (void)splashCanvas->loadFonts(fontsDir);
+    }
+    ShowWindow(splash, SW_SHOWNOACTIVATE);
+    UpdateWindow(splash);
+}
+
+void App::splashStep(const char* text, float progress) {
+    splashText = text;
+    splashProgress = progress;
+    if (!splash) return;
+    paintSplash();
+    MSG msg;  // keep the splash responsive while the steps run
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+void App::paintSplash() {
+    if (!splashCanvas) return;
+    const BoardItem* status = splashBoard.findText("Loading audio plug-ins…");
+    splashCanvas->begin();
+    splashCanvas->clear(rgb(0x0D0B09));
+    // The board, except its sample status line and progress fill (both live).
+    drawBoard(*splashCanvas, splashBoard, 0, 0, 1, [&](const BoardItem& it) {
+        if (&it == status) return true;
+        return it.kind == BoardItem::Kind::Box && it.fill == kDark.accent && it.r.h <= 3;
+    });
+    if (status) {
+        TextStyle t;
+        t.size = status->size;
+        t.color = status->color;
+        (void)splashCanvas->text(splashText, {status->r.x, status->r.y, 400, status->r.h}, t);
+    }
+    for (const auto& it : splashBoard.items)  // the progress track: 340 px; the fill follows the real steps
+        if (it.kind == BoardItem::Kind::Box && it.r.h <= 3 && it.r.w > 200)
+            splashCanvas->fillRect({it.r.x, it.r.y, it.r.w * std::clamp(splashProgress, 0.02f, 1.0f), it.r.h}, kDark.accent);
+    (void)splashCanvas->end();
+}
+
 bool App::init(HINSTANCE inst, const std::wstring& openPath) {
     g_app = this;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -207,6 +298,51 @@ bool App::init(HINSTANCE inst, const std::wstring& openPath) {
     const DWORD n = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
     const std::filesystem::path dir = std::filesystem::path(std::wstring(exe, n)).parent_path();
     fontsDir = utf8((dir / L"fonts").wstring());
+    boardsDir = utf8((dir / L"boards").wstring());
+
+    auto sb = loadBoard(boardsDir, "Splash");
+    if (!sb) {
+        MessageBoxW(nullptr, wide(sb.error().message).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        return false;
+    }
+    splashBoard = std::move(sb.value());
+    showSplash(inst);
+
+    // What the splash says is what is loading (the rest loads when it is first used).
+    splashStep("Loading the interface…", 0.10f);
+    auto hb = loadBoard(boardsDir, "Home");
+    auto mb = loadBoard(boardsDir, "Main");
+    if (!hb || !mb) {
+        MessageBoxW(nullptr, L"The interface files are missing (boards).", L"FilmDraft Pro", MB_ICONERROR);
+        return false;
+    }
+    homeBoard = std::move(hb.value());
+    mainBoard = std::move(mb.value());
+    if (auto t = ThemeTokens::load(utf8((dir / L"tokens" / L"md_tokens.json").wstring()))) tokens = std::move(t.value());
+    {
+        PWSTR local = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+            std::ifstream in(std::filesystem::path(local) / L"FilmDraft Pro" / L"theme.txt");
+            CoTaskMemFree(local);
+            std::string name;
+            if (std::getline(in, name) && tokens.hasTheme(name)) setTheme(name);
+        }
+    }
+    layout();
+    splashStep("Loading effects…", 0.35f);
+    (void)qd_node_types_json();
+    splashStep("Loading plug-ins…", 0.55f);
+    {
+        PWSTR local = nullptr;
+        if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+            const std::filesystem::path plugins = std::filesystem::path(local) / L"FilmDraft Pro" / L"Plugins";
+            CoTaskMemFree(local);
+            std::error_code ec;
+            if (std::filesystem::is_directory(plugins, ec)) (void)qd_plugins_scan(utf8(plugins.wstring()).c_str());
+        }
+    }
+    splashStep("Finding audio devices…", 0.75f);
+    (void)qd_audio_devices_json();
 
     WNDCLASSEXW wc{sizeof wc};
     wc.style = CS_DBLCLKS;
@@ -220,22 +356,19 @@ bool App::init(HINSTANCE inst, const std::wstring& openPath) {
                            CW_USEDEFAULT, 1440, 900, nullptr, nullptr, inst, nullptr);
     if (!hwnd) return false;
     scale = Scale::fromDpi(GetDpiForWindow(hwnd));
-    // 1440 x 900 design px at this monitor's scale, kept inside the work area.
-    RECT work{};
-    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    const int ww = std::min(int(1440 * scale.factor()), int(work.right - work.left));
-    const int wh = std::min(int(900 * scale.factor()), int(work.bottom - work.top));
-    SetWindowPos(hwnd, nullptr, work.left + (work.right - work.left - ww) / 2, work.top + (work.bottom - work.top - wh) / 2,
-                 ww, wh, SWP_NOZORDER);
+    splashStep("Preparing the workspace…", 0.9f);
     auto c = Canvas::createForWindow(hwnd, scale);
     if (!c) {
-        MessageBoxW(hwnd, wide(c.error().message).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        MessageBoxW(nullptr, wide(c.error().message).c_str(), L"FilmDraft Pro", MB_ICONERROR);
         return false;
     }
     canvas = std::move(c.value());
-    if (auto f = canvas->loadFonts(fontsDir); !f)
-        MessageBoxW(hwnd, wide(f.error().message).c_str(), L"FilmDraft Pro", MB_ICONWARNING);
-    if (openPath.empty() || !openProject(utf8(openPath))) newProject();
+    (void)canvas->loadFonts(fontsDir);
+    if (!openPath.empty() && openProject(utf8(openPath))) screen = Screen::Edit;
+    splashStep("Ready", 1.0f);
+    if (splash) DestroyWindow(splash);
+    splash = nullptr;
+    splashCanvas.reset();
     ShowWindow(hwnd, SW_SHOWMAXIMIZED);
     SetTimer(hwnd, kTimer, 15, nullptr);
     return true;
@@ -248,10 +381,23 @@ int App::run() {
         DispatchMessageW(&msg);
     }
     if (exportThread.joinable()) exportThread.join();
-    if (thumbThread.joinable()) thumbThread.join();
+    for (auto& t : thumbThreads)
+        if (t.joinable()) t.join();
     stopPlayback();
     if (project) qd_project_free(project);
     return 0;
+}
+
+LRESULT CALLBACK App::splashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT && g_app) {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        g_app->paintSplash();
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    return DefWindowProcW(h, m, w, l);
 }
 
 // ---------------------------------------------------------------- engine
@@ -295,6 +441,7 @@ bool App::openProject(const std::string& path) {
     }
     projectPath = path;
     projectName = utf8(std::filesystem::path(wide(path)).stem().wstring());
+    rememberRecent(path);
     dirty = false;
     selected = 0;
     selectedMedia = -1;
@@ -363,7 +510,7 @@ void App::openDialog() {
     if (!confirmDiscard()) return;
     const auto p = fileDialog(hwnd, false, L"Open Project", {{L"FilmDraft Pro project", L"*.qdmovie"}}, nullptr, false,
                               nullptr);
-    if (!p.empty()) openProject(utf8(p));
+    if (!p.empty() && openProject(utf8(p))) screen = Screen::Edit;
 }
 
 void App::save(bool as) {
@@ -382,6 +529,7 @@ void App::save(bool as) {
     projectPath = path;
     projectName = utf8(std::filesystem::path(wide(path)).stem().wstring());
     qd_project_set_name(project, projectName.c_str());
+    rememberRecent(path);
     dirty = false;
     InvalidateRect(hwnd, nullptr, FALSE);
 }
@@ -570,421 +718,158 @@ void App::undo(bool redo) {
     if ((redo ? qd_redo(project) : qd_undo(project)) == 1) edited();
 }
 
-// ---------------------------------------------------------------- layout and drawing
+// ---------------------------------------------------------------- the boards: regions, live parts
 void App::layout() {
-    RECT rc{};
-    GetClientRect(hwnd, &rc);
-    W = float(rc.right) / scale.factor();
-    H = float(rc.bottom) / scale.factor();
-    const float g = Size::panelGap;
-    menuBar = {0, 0, W, Size::menuBar};
-    header = {0, menuBar.bottom(), W, Size::header};
-    const float top = header.bottom() + g, avail = H - top - g;
-    const float topH = std::floor(avail * 0.52f), botY = top + topH + g, botH = H - botY - g;
-    const float propsW = 300, sourceW = std::floor((W - propsW - 4 * g) * 0.42f);
-    source = {g, top, sourceW, topH};
-    program = {source.right() + g, top, W - propsW - sourceW - 4 * g, topH};
-    props = {program.right() + g, top, propsW, topH};
-    const float projectW = std::floor(W * 0.24f);
-    projectPanel = {g, botY, projectW, botH};
-    tools = {projectPanel.right() + g, botY, 36, botH};
-    meters = {W - g - 40, botY, 40, botH};
-    timeline = {tools.right() + g, botY, meters.x - g - tools.right() - g, botH};
-    // Program monitor: tab 30, footer 28, transport 34.
-    monitorImage = {program.x, program.y + Size::panelTabs, program.w, program.h - Size::panelTabs - 28 - 34};
-    transportPlay = {program.x + program.w / 2 - 16, program.bottom() - 31, 32, 28};
-    // Timeline: tab 30, timecode row 30, ruler 24, then tracks; header column 176.
-    headerColumn = {timeline.x, timeline.y + Size::panelTabs + 30 + 24, Size::trackHeader, 0};
-    rulerArea = {timeline.x + Size::trackHeader, timeline.y + Size::panelTabs + 30, timeline.w - Size::trackHeader - 14, 24};
-    tracksArea = {rulerArea.x, rulerArea.bottom(), rulerArea.w, timeline.bottom() - rulerArea.bottom()};
-    headerColumn.h = tracksArea.h;
-    // Track heights (2027 timeline): V3 / V2 28, V1 50, A1 52, A2..A4 41; videos from the top in reverse order.
-    float y = 0;
-    std::vector<std::size_t> order;
-    for (std::size_t i = tracks.size(); i-- > 0;)
-        if (tracks[i].video) order.push_back(i);
-    for (std::size_t i = 0; i < tracks.size(); ++i)
-        if (!tracks[i].video) order.push_back(i);
-    for (std::size_t i : order) {
-        TrackView& t = tracks[i];
-        t.h = t.label == "V1" ? 50.f : t.label == "A1" ? 52.f : t.video ? 28.f : 41.f;
-        t.y = y;
-        y += t.h + 1;
-    }
-    exportButton = {W - 12 - 72, header.y + 8, 72, 24};
-}
-
-void App::drawPanel(const Rect& r, std::string_view title) {
-    canvas->fillRoundRect(r, Size::radiusS, kDark.panel);
-    TextStyle t;
-    t.color = kDark.textStrong;
-    t.weight = Weight::Medium;
-    TextStyle measure = t;
-    const float w = canvas->measureText(title, measure);
-    (void)canvas->text(title, {r.x + 12, r.y, w + 2, Size::panelTabs}, t);
-    canvas->fillRect({r.x + 12, r.y + Size::panelTabs - 1, w, 1}, kDark.accent);  // active tab: 1 px amber
-    canvas->fillRect({r.x, r.y + Size::panelTabs, r.w, 1}, kDark.border);
-}
-
-void App::drawMenuBar() {
-    canvas->fillRect(menuBar, kDark.bar);
+    // Regions of the Main board, found from its own items (board px).
     menuHits.clear();
-    float x = 10;
+    for (int i = 0; i < int(std::size(kMenus)); ++i)
+        if (const BoardItem* t = mainBoard.findText(kMenus[i])) menuHits.push_back({{t->r.x - 6, 0, t->r.w + 12, 28}, i});
+    menuBar = {0, 0, mainBoard.w, 28};
+    // Program monitor: the largest picture between the Program tab and its timecode row.
+    const BoardItem* progTab = nullptr;
+    for (const auto& it : mainBoard.items)
+        if (it.kind == BoardItem::Kind::Text && it.text.rfind("Program:", 0) == 0) { progTab = &it; break; }
+    programImage = {};
+    if (progTab) {
+        float best = 0;
+        for (const auto& it : mainBoard.items)
+            if (it.kind == BoardItem::Kind::Image && it.r.x >= progTab->r.x - 20 && it.r.y > progTab->r.bottom() &&
+                it.r.y < progTab->r.y + 330 && it.r.w * it.r.h > best) {
+                best = it.r.w * it.r.h;
+                programImage = it.r;
+            }
+    }
+    // Timeline: the ruler starts at its first "00:00:00:00"; the tracks are the rows labelled C1, V3 ... A4.
+    const BoardItem* zero = mainBoard.findText("00:00:00:00");
+    std::vector<const BoardItem*> labels;
+    for (const auto& it : mainBoard.items)
+        if (it.kind == BoardItem::Kind::Text && it.r.x > 440 && it.r.x < 480 && it.text.size() == 2 &&
+            (it.text[0] == 'V' || it.text[0] == 'A' || it.text[0] == 'C') && std::isdigit(static_cast<unsigned char>(it.text[1])))
+            labels.push_back(&it);
+    std::sort(labels.begin(), labels.end(), [](auto* a, auto* b) { return a->r.y < b->r.y; });
+    rowsOnBoard.clear();
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        const float cy = labels[i]->r.y + labels[i]->r.h / 2;
+        const float prev = i ? labels[i - 1]->r.y + labels[i - 1]->r.h / 2 : cy - 14;
+        const float next = i + 1 < labels.size() ? labels[i + 1]->r.y + labels[i + 1]->r.h / 2 : cy + 21;
+        const float top = (prev + cy) / 2, bottom = (cy + next) / 2;
+        rowsOnBoard.push_back({labels[i]->text, {0, i ? top : cy - (bottom - cy), 0, 0}});
+        rowsOnBoard.back().second.h = bottom - rowsOnBoard.back().second.y;
+    }
+    const float left = zero ? zero->r.x - 3 : 572;
+    const float top = rowsOnBoard.empty() ? 555 : rowsOnBoard.front().second.y;
+    const float bottom = rowsOnBoard.empty() ? 870 : rowsOnBoard.back().second.bottom();
+    clipArea = {left, top, 1384 - left, bottom - top};
+    rulerArea = {left, zero ? zero->r.y - 8 : 505, clipArea.w, top - (zero ? zero->r.y - 8 : 505)};
+    // Project panel: the thumbnails grid, from the first media name to the panel's foot.
+    const BoardItem* firstMedia = mainBoard.findText("Felucca_Wide.mov");
+    projectGrid = firstMedia ? Rect{4, firstMedia->r.y - 70, 362, 860 - (firstMedia->r.y - 70)} : Rect{4, 554, 362, 306};
+    playButton = {programImage.x + programImage.w / 2 - 20, programImage.bottom() + 54, 40, 30};
+    // Home: its two buttons and the recent-projects table.
+    if (const BoardItem* t = homeBoard.findText("New project")) homeNew = {t->r.x - 22, t->r.y - 8, t->r.w + 44, t->r.h + 16};
+    if (const BoardItem* t = homeBoard.findText("Open project")) homeOpen = {t->r.x - 16, t->r.y - 8, t->r.w + 32, t->r.h + 16};
+    const BoardItem* nameHead = homeBoard.findText("Name");
+    homeTable = nameHead ? Rect{252, nameHead->r.bottom() + 12, 796, 420} : Rect{252, 210, 796, 420};
+
+    // The sequence's tracks onto the board's rows (V1..V3 and A1..A4 by name).
+    for (auto& t : tracks) {
+        t.y = t.h = 0;
+        for (const auto& [label, row] : rowsOnBoard)
+            if (label == t.label) { t.y = row.y; t.h = row.h; }
+    }
+}
+
+void App::setTheme(const std::string& name) {
+    if (!tokens.hasTheme(name)) return;
+    theme = name;
+    colors = tokens.boardColors(theme);
+    PWSTR local = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
+        const auto dir = std::filesystem::path(local) / L"FilmDraft Pro";
+        CoTaskMemFree(local);
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        std::ofstream(dir / L"theme.txt", std::ios::trunc) << theme << "\n";
+    }
+    if (hwnd) InvalidateRect(hwnd, nullptr, FALSE);
+}
+
+std::vector<std::string> App::recent() const {
+    std::vector<std::string> out;
+    PWSTR local = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) return out;
+    std::ifstream in(std::filesystem::path(local) / L"FilmDraft Pro" / L"recent.txt");
+    CoTaskMemFree(local);
+    for (std::string line; std::getline(in, line) && out.size() < 8;)
+        if (!line.empty()) out.push_back(line);
+    return out;
+}
+
+void App::rememberRecent(const std::string& path) {
+    auto list = recent();
+    list.erase(std::remove(list.begin(), list.end(), path), list.end());
+    list.insert(list.begin(), path);
+    PWSTR local = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) return;
+    const auto dir = std::filesystem::path(local) / L"FilmDraft Pro";
+    CoTaskMemFree(local);
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    std::ofstream out(dir / L"recent.txt", std::ios::trunc);
+    for (std::size_t i = 0; i < list.size() && i < 8; ++i) out << list[i] << "\n";
+}
+
+void App::askThumb(std::size_t i) {
+    const MediaView m = media[i];
+    {
+        std::lock_guard lock(thumbMutex);
+        Thumb& t = thumbs[m.path];
+        if (t.asked || !m.hasVideo) return;
+        t.asked = true;
+    }
+    HWND h = hwnd;
+    thumbThreads.emplace_back([this, m, h] {  // decoding never runs on the interface thread
+        int w = 0, hh = 0;
+        std::vector<std::uint8_t> px;
+        const double at = std::min(1.0, m.duration / 2);
+        if (qd_media_thumbnail(m.path.c_str(), at, 320, 180, nullptr, 0, &w, &hh) == 1) {
+            px.resize(std::size_t(w) * std::size_t(hh) * 4);
+            if (qd_media_thumbnail(m.path.c_str(), at, 320, 180, px.data(), w * 4, &w, &hh) != 1) px.clear();
+        }
+        std::lock_guard lock(thumbMutex);
+        Thumb& t = thumbs[m.path];
+        t.px = std::move(px);
+        t.w = w;
+        t.h = hh;
+        PostMessageW(h, kMsgThumb, 0, 0);
+    });
+}
+
+void App::liveText(const BoardItem& it, const std::string& s, Color c) {
     TextStyle t;
-    t.color = kDark.text;
-    for (int i = 0; i < int(std::size(kMenus)); ++i) {
-        const float w = canvas->measureText(kMenus[i], t) + 16;
-        (void)canvas->text(kMenus[i], {x + 8, 0, w - 16, Size::menuBar}, t);
-        menuHits.push_back({{x, 0, w, Size::menuBar}, i});
-        x += w;
-    }
-}
-
-void App::drawHeader() {
-    canvas->fillRect(header, kDark.bar);
-    canvas->fillRect({0, header.bottom() - 1, W, 1}, kDark.border);
-    TextStyle t;
-    t.color = kDark.textMuted;
-    (void)canvas->text("Home", {12, header.y, 40, header.h}, t);
-    // Mode tabs Import / Edit / Export; the active one has the slanted amber indicator.
-    TextStyle mode;
-    mode.size = TypeSize::modeTab;
-    mode.weight = Weight::Medium;
-    float x = 72;
-    for (const char* name : {"Import", "Edit", "Export"}) {
-        const bool active = std::string_view(name) == "Edit";
-        mode.color = active ? kDark.textStrong : kDark.textMuted;
-        const float w = canvas->measureText(name, mode);
-        (void)canvas->text(name, {x, header.y, w + 2, header.h}, mode);
-        if (active) {
-            const float y0 = header.bottom() - 3, y1 = header.bottom() - 1;
-            const float slant = 2 * std::tan(kSlantDegrees * 3.14159265f / 180.f);
-            canvas->fillPolygon({{x + slant, y0}, {x + w + slant, y0}, {x + w, y1}, {x, y1}}, kDark.accent);
-        }
-        x += w + 24;
-    }
-    // Project name and save state in the middle.
-    TextStyle name;
-    name.align = Align::Center;
-    name.color = kDark.textStrong;
-    name.weight = Weight::Medium;
-    std::string title = projectName + (exporting ? "  ·  Exporting " + std::to_string(int(exportProgress * 100)) + " %"
-                                                 : dirty ? "  ·  Edited" : "  ·  Saved");
-    (void)canvas->text(title, {W / 2 - 240, header.y, 480, header.h}, name);
-    // Workspaces (Editing is the one built so far).
-    TextStyle ws;
-    float wx = W / 2 + 260;
-    for (const char* n : {"Editing", "Color", "Audio", "Captions and Graphics"}) {
-        const bool active = std::string_view(n) == "Editing";
-        ws.color = active ? kDark.accent : kDark.textFaint;
-        const float w = canvas->measureText(n, ws);
-        if (wx + w > exportButton.x - 12) break;
-        (void)canvas->text(n, {wx, header.y, w + 2, header.h}, ws);
-        wx += w + 18;
-    }
-    const auto style = buttonStyle(ButtonKind::Primary, exporting ? State::Disabled : State::Default);
-    (void)drawButton(*canvas, exportButton, "Export", style);
-}
-
-void App::drawSource() {
-    drawPanel(source, "Source");
-    const Rect area{source.x, source.y + Size::panelTabs, source.w, source.h - Size::panelTabs - 28};
-    canvas->fillRect(area, kDark.pasteboard);
-    TextStyle t;
-    t.align = Align::Center;
-    t.color = kDark.textFaint;
-    if (selectedMedia < 0) {
-        (void)canvas->text("Double-click a clip in Project to place it", area, t);
-        return;
-    }
-    const MediaView& m = media[std::size_t(selectedMedia)];
-    if (thumbFor != selectedMedia) {
-        {
-            std::lock_guard lock(thumbMutex);
-            thumbFor = selectedMedia;
-            thumb.clear();
-        }
-        if (thumbThread.joinable()) thumbThread.join();
-        if (m.hasVideo) {
-            const std::string path = m.path;
-            const double at = std::min(1.0, m.duration / 2);
-            const int want = selectedMedia;
-            HWND h = hwnd;
-            thumbThread = std::thread([this, path, at, want, h] {
-                int w = 0, hh = 0;
-                std::vector<std::uint8_t> px;
-                if (qd_media_thumbnail(path.c_str(), at, 960, 540, nullptr, 0, &w, &hh) == 1) {
-                    px.resize(std::size_t(w) * std::size_t(hh) * 4);
-                    if (qd_media_thumbnail(path.c_str(), at, 960, 540, px.data(), w * 4, &w, &hh) != 1) px.clear();
-                }
-                std::lock_guard lock(thumbMutex);
-                if (thumbFor != want) return;
-                thumb = std::move(px);
-                thumbW = w;
-                thumbH = hh;
-                InvalidateRect(h, nullptr, FALSE);
-            });
-        }
-    }
-    std::lock_guard lock(thumbMutex);
-    if (!thumb.empty()) canvas->drawImage(thumb.data(), thumbW, thumbH, thumbW * 4, {area.x + 8, area.y + 8, area.w - 16, area.h - 16});
-    else (void)canvas->text(m.hasAudio ? "Audio" : "No picture", area, t);
-    TextStyle tc;
-    tc.color = kDark.accent;
-    tc.family = Fonts::numbers;
-    (void)canvas->text(timecode(0, fps), {source.x + 10, source.bottom() - 28, 120, 28}, tc);
-    tc.color = kDark.text;
-    tc.align = Align::Trailing;
-    (void)canvas->text(timecode(m.duration, fps), {source.right() - 130, source.bottom() - 28, 120, 28}, tc);
-}
-
-void App::drawProgram() {
-    drawPanel(program, "Program: Sequence 01");
-    canvas->fillRect(monitorImage, kDark.pasteboard);
-    if (pb) {
-        int w = 0, h = 0;
-        const long long idx = qd_playback_frame(pb, nullptr, 0, &w, &h);
-        if (idx >= 0 && w > 0 && h > 0) {
-            if (w != frameW || h != frameH) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
-            frameW = w;
-            frameH = h;
-            frameIndex = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
-        }
-    }
-    // The sequence frame (black where nothing is) at the sequence's aspect.
-    const float aspect = float(seqWidth) / float(seqHeight);
-    Rect box{monitorImage.x + 8, monitorImage.y + 8, monitorImage.w - 16, monitorImage.h - 16};
-    if (box.w / box.h > aspect) { const float w = box.h * aspect; box.x += (box.w - w) / 2; box.w = w; }
-    else { const float h = box.w / aspect; box.y += (box.h - h) / 2; box.h = h; }
-    canvas->fillRect(box, rgb(0x000000));
-    if (!frame.empty() && frameIndex >= 0) canvas->drawImage(frame.data(), frameW, frameH, frameW * 4, box);
-    // Footer: current timecode (amber) left, duration right; scrubber line with the playhead.
-    const float fy = monitorImage.bottom();
-    TextStyle tc;
-    tc.family = Fonts::numbers;
-    tc.color = kDark.accent;
-    (void)canvas->text(timecode(position, fps), {program.x + 10, fy, 140, 28}, tc);
-    tc.color = kDark.text;
-    tc.align = Align::Trailing;
-    (void)canvas->text(timecode(duration, fps), {program.right() - 150, fy, 140, 28}, tc);
-    const Rect scrub{program.x + 10, fy + 26, program.w - 20, 2};
-    canvas->fillRect(scrub, kDark.control);
-    if (duration > 0) {
-        const float px = scrub.x + float(position / duration) * scrub.w;
-        canvas->fillPolygon({{px - 5, fy + 20}, {px + 5, fy + 20}, {px, fy + 27}}, kDark.accent);
-    }
-    // Transport: step back, play / pause, step forward.
-    const bool playing = pb && qd_playback_is_playing(pb);
-    const Rect& p = transportPlay;
-    canvas->fillRoundRect(p, Size::radiusS, kDark.control);
-    if (playing) {
-        canvas->fillRect({p.x + 11, p.y + 8, 3, 12}, kDark.textStrong);
-        canvas->fillRect({p.x + 18, p.y + 8, 3, 12}, kDark.textStrong);
-    } else {
-        canvas->fillPolygon({{p.x + 12, p.y + 7}, {p.x + 22, p.y + 14}, {p.x + 12, p.y + 21}}, kDark.textStrong);
-    }
-    const float by = p.y + 7;
-    const float lx = p.x - 34;
-    canvas->fillRect({lx + 7, by, 2, 14}, kDark.text);
-    canvas->fillPolygon({{lx + 19, by}, {lx + 19, by + 14}, {lx + 10, by + 7}}, kDark.text);
-    const float rx = p.right() + 8;
-    canvas->fillPolygon({{rx + 7, by}, {rx + 7, by + 14}, {rx + 16, by + 7}}, kDark.text);
-    canvas->fillRect({rx + 17, by, 2, 14}, kDark.text);
-}
-
-void App::drawProperties() {
-    drawPanel(props, "Properties");
-    TextStyle label;
-    label.color = kDark.textMuted;
-    TextStyle value;
-    value.color = kDark.accent;
-    value.family = Fonts::numbers;
-    auto it = std::find_if(clips.begin(), clips.end(), [&](const ClipView& c) { return c.id == selected; });
-    float y = props.y + Size::panelTabs + 12;
-    if (it == clips.end()) {
-        TextStyle t;
-        t.color = kDark.textFaint;
-        t.align = Align::Center;
-        (void)canvas->text("No clip selected", {props.x, props.y + Size::panelTabs, props.w, 60}, t);
-        return;
-    }
-    TextStyle name;
-    name.color = kDark.textStrong;
-    name.weight = Weight::SemiBold;
-    name.size = TypeSize::body;
-    (void)canvas->text(it->name, {props.x + 12, y, props.w - 24, 24}, name);
-    y += 32;
-    const std::pair<const char*, std::string> rows[] = {
-        {"Track", tracks[it->track].label},
-        {"Start", timecode(it->start, fps)},
-        {"End", timecode(it->start + it->duration, fps)},
-        {"Duration", timecode(it->duration, fps)},
-        {"Effects", it->fx ? "yes" : "none"},
-    };
-    for (const auto& [k, v] : rows) {
-        (void)canvas->text(k, {props.x + 12, y, Size::propertyLabel, 24}, label);
-        (void)canvas->text(v, {props.x + 12 + Size::propertyLabel, y, props.w - 24 - Size::propertyLabel, 24}, value);
-        y += 24;
-    }
-}
-
-void App::drawProject() {
-    drawPanel(projectPanel, "Project: " + projectName);
-    const float top = projectPanel.y + Size::panelTabs + 6;
-    if (media.empty()) {
-        TextStyle t;
-        t.align = Align::Center;
-        t.color = kDark.textFaint;
-        (void)canvas->text("Import media to start", {projectPanel.x, top + 30, projectPanel.w, 24}, t);
-        const auto style = buttonStyle(ButtonKind::Secondary, State::Default);
-        importButton = {projectPanel.x + projectPanel.w / 2 - 40, top + 62, 80, style.height};
-        (void)drawButton(*canvas, importButton, "Import", style);
-        return;
-    }
-    importButton = {};
-    TextStyle head;
-    head.color = kDark.textFaint;
-    head.size = TypeSize::caption;
-    (void)canvas->text("Name", {projectPanel.x + 12, top, 200, 20}, head);
-    head.align = Align::Trailing;
-    (void)canvas->text("Duration", {projectPanel.right() - 112, top, 100, 20}, head);
-    float y = top + 22;
-    canvas->pushClip({projectPanel.x, y, projectPanel.w, projectPanel.bottom() - y - 4});
-    for (std::size_t i = 0; i < media.size(); ++i) {
-        const MediaView& m = media[i];
-        const Rect row{projectPanel.x + 4, y, projectPanel.w - 8, 24};
-        if (int(i) == selectedMedia) canvas->fillRoundRect(row, 2, kDark.raised);
-        canvas->fillRect({row.x + 8, y + 8, 8, 8}, m.hasVideo ? kLabels[0].clip : kLabels[2].clip);
-        TextStyle t;
-        t.color = m.online ? kDark.text : kDark.negative;
-        (void)canvas->text(m.name, {row.x + 24, y, row.w - 130, 24}, t);
-        TextStyle d;
-        d.color = kDark.textMuted;
-        d.family = Fonts::numbers;
-        d.align = Align::Trailing;
-        (void)canvas->text(timecode(m.duration, fps), {row.right() - 108, y, 100, 24}, d);
-        y += 24;
-    }
-    canvas->popClip();
-}
-
-void App::drawTools() {
-    canvas->fillRoundRect(tools, Size::radiusS, kDark.panel);
-    // Selection (active) and Razor: drawn marks until the icon set is wired in.
-    const Rect sel{tools.x + 4, tools.y + 8, 28, 28};
-    canvas->fillRoundRect(sel, Size::radiusS, kDark.accent);
-    canvas->fillPolygon({{sel.x + 10, sel.y + 7}, {sel.x + 10, sel.y + 21}, {sel.x + 14, sel.y + 17}, {sel.x + 19, sel.y + 19}},
-                        kDark.onAccent);
-    const Rect razor{tools.x + 4, tools.y + 40, 28, 28};
-    canvas->line({razor.x + 14, razor.y + 6}, {razor.x + 14, razor.y + 22}, 1.5f, kDark.text);
-}
-
-void App::drawMeters() {
-    canvas->fillRoundRect(meters, Size::radiusS, kDark.panel);
-    const float y0 = meters.y + Size::panelTabs + 8, y1 = meters.bottom() - 20;
-    canvas->fillRect({meters.x + 12, y0, 6, y1 - y0}, kDark.pasteboard);
-    canvas->fillRect({meters.x + 22, y0, 6, y1 - y0}, kDark.pasteboard);
-}
-
-void App::drawTimeline() {
-    drawPanel(timeline, "Sequence 01");
-    TextStyle tc;
-    tc.family = Fonts::numbers;
-    tc.size = TypeSize::timecodeTimeline;
-    tc.color = kDark.accent;
-    (void)canvas->text(timecode(position, fps), {timeline.x + 12, timeline.y + Size::panelTabs, 160, 30}, tc);
-
-    // Ruler: a labelled mark every N seconds, N picked from the zoom.
-    canvas->fillRect({timeline.x, rulerArea.y, timeline.w, rulerArea.h}, kDark.raised);
-    double step = 1;
-    for (double s : {1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0})
-        if ((step = s) * pxPerSec >= 90) break;
-    canvas->pushClip(rulerArea);
-    TextStyle rl;
-    rl.family = Fonts::numbers;
-    rl.size = TypeSize::timecodeTable;
-    rl.color = kDark.textMuted;
-    for (double t = std::floor(scrollSec / step) * step; timeToX(t) < rulerArea.right(); t += step) {
-        const float x = timeToX(t);
-        canvas->line({x, rulerArea.bottom() - 8}, {x, rulerArea.bottom()}, 1, kDark.textFaint);
-        (void)canvas->text(timecode(t, fps), {x + 3, rulerArea.y, 100, 16}, rl);
-        for (int k = 1; k < 5; ++k) {
-            const float sx = timeToX(t + step * k / 5);
-            canvas->line({sx, rulerArea.bottom() - 4}, {sx, rulerArea.bottom()}, 1, kDark.textFaint);
-        }
-    }
-    canvas->popClip();
-
-    // Track headers and lanes.
-    canvas->pushClip({timeline.x, tracksArea.y, timeline.w, tracksArea.h});
-    for (const TrackView& t : tracks) {
-        const float y = tracksArea.y + t.y;
-        canvas->fillRect({headerColumn.x, y, headerColumn.w - 1, t.h}, kDark.raised);
-        canvas->fillRect({tracksArea.x, y, tracksArea.w, t.h}, rgb(0x191919));
-        TextStyle l;
-        l.color = kDark.textMuted;
-        l.weight = Weight::Medium;
-        (void)canvas->text(t.label, {headerColumn.x + 12, y, 30, std::min(t.h, 28.f)}, l);
-        if (!t.video) {
-            (void)drawTrackToggle(*canvas, headerColumn.x + 108, y + 5, TrackToggleKind::Mute, t.muted, false);
-            (void)drawTrackToggle(*canvas, headerColumn.x + 130, y + 5, TrackToggleKind::Solo, false, false);
-        }
-        canvas->fillRect({timeline.x, y + t.h, timeline.w, 1}, kDark.pasteboard);
-    }
-    // Clips.
-    canvas->pushClip(tracksArea);
-    for (const ClipView& c : clips) {
-        const TrackView& t = tracks[c.track];
-        const double start = (dragClip && c.id == selected) ? dragStart : c.start;
-        const Rect r{timeToX(start), tracksArea.y + t.y + 1, float(c.duration * pxPerSec), t.h - 2};
-        if (r.right() < tracksArea.x || r.x > tracksArea.right()) continue;
-        const LabelColor& lc = t.video ? kLabels[0] : kLabels[2];  // Violet video, Caribbean audio
-        canvas->fillRoundRect(r, 2, lc.clip);
-        if (!t.video) canvas->fillRect({r.x + 1, r.y + r.h * 0.45f, std::max(0.f, r.w - 2), r.h * 0.55f - 1}, lc.wave);
-        TextStyle n;
-        n.size = TypeSize::caption;
-        n.color = rgb(0xFFFFFF);
-        (void)canvas->text(c.name, {r.x + 6, r.y, std::max(0.f, r.w - 12), std::min(r.h, 18.f)}, n);
-        if (c.fx) (void)canvas->text("fx", {r.right() - 18, r.y, 14, 16}, n);
-        if (c.id == selected) canvas->strokeRect(r, Size::selection, rgb(0xFFFFFF));
-    }
-    canvas->popClip();
-    canvas->popClip();
-
-    // Playhead: pointed head on the ruler's bottom edge (11 x 16), amber line through the tracks.
-    const float px = timeToX(position);
-    if (px >= rulerArea.x && px <= rulerArea.right()) {
-        canvas->line({px, rulerArea.y}, {px, timeline.bottom() - 4}, 1, kDark.accent);
-        canvas->fillPolygon({{px - 5.5f, rulerArea.bottom() - 16}, {px + 5.5f, rulerArea.bottom() - 16},
-                             {px + 5.5f, rulerArea.bottom() - 6}, {px, rulerArea.bottom()},
-                             {px - 5.5f, rulerArea.bottom() - 6}},
-                            kDark.accent);
-    }
-    if (clips.empty()) {
-        TextStyle t;
-        t.align = Align::Center;
-        t.color = kDark.textFaint;
-        (void)canvas->text("Double-click media in Project, or drop files here", tracksArea, t);
-    }
+    t.family = it.mono ? Fonts::numbers : Fonts::ui;
+    t.size = it.size * zoom;
+    t.weight = it.weight >= 650 ? Weight::Bold : it.weight >= 550 ? Weight::SemiBold : it.weight >= 450 ? Weight::Medium : Weight::Regular;
+    t.color = c.a() ? c : T(it.color);
+    t.align = it.align;
+    const Rect r = toBoard(it.r);
+    (void)canvas->text(s, {r.x, r.y, std::max(r.w, 300 * zoom), r.h}, t);
 }
 
 void App::paint() {
     if (!canvas) return;
-    layout();
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    const float W = float(rc.right) / scale.factor(), H = float(rc.bottom) / scale.factor();
+    const Board& b = screen == Screen::Home ? homeBoard : mainBoard;
+    zoom = std::min(W / b.w, H / b.h);  // the whole board, as designed, at the largest size the window allows
+    ox = std::floor((W - b.w * zoom) / 2);
+    oy = std::floor((H - b.h * zoom) / 2);
     canvas->begin();
-    canvas->clear(kDark.pasteboard);
-    drawMenuBar();
-    drawHeader();
-    drawSource();
-    drawProgram();
-    drawProperties();
-    drawProject();
-    drawTools();
-    drawTimeline();
-    drawMeters();
-    if (!canvas->end()) {  // the GPU device was lost: start the window target again
-        RECT rc{};
-        GetClientRect(hwnd, &rc);
+    canvas->clear(T(kDark.pasteboard));
+    if (screen == Screen::Home) paintHome();
+    else paintEdit();
+    if (!canvas->end()) {  // the graphics device was reset: start the window target again
         if (auto c = Canvas::createForWindow(hwnd, scale)) {
             canvas = std::move(c.value());
             (void)canvas->loadFonts(fontsDir);
@@ -992,7 +877,155 @@ void App::paint() {
     }
 }
 
-// ---------------------------------------------------------------- input
+void App::paintHome() {
+    // The recent-projects rows are this machine's; the rest is the board.
+    drawBoard(*canvas, homeBoard, ox, oy, zoom, [&](const BoardItem& it) { return within(homeTable, it.r); }, colors);
+    const auto list = recent();
+    float y = homeTable.y;
+    TextStyle name;
+    name.size = 13 * zoom;
+    name.color = T(kDark.textStrong);
+    TextStyle path = name;
+    path.size = 11 * zoom;
+    path.color = T(kDark.textFaint);
+    for (const auto& p : list) {
+        const std::filesystem::path fp(wide(p));
+        (void)canvas->text(utf8(fp.stem().wstring()), toBoard({364, y + 14, 400, 16}), name);
+        (void)canvas->text(utf8(fp.parent_path().wstring()), toBoard({364, y + 32, 400, 14}), path);
+        y += 62;
+    }
+    if (list.empty()) {
+        TextStyle t;
+        t.size = 13 * zoom;
+        t.color = T(kDark.textFaint);
+        (void)canvas->text("No recent projects yet. Start with New project.", toBoard({364, homeTable.y + 20, 500, 20}), t);
+    }
+}
+
+void App::paintEdit() {
+    // Live parts replace the board's sample content: the program picture, the clips on the tracks, the ruler's
+    // marks and playhead, and the media in Project.
+    drawBoard(*canvas, mainBoard, ox, oy, zoom, [&](const BoardItem& it) {
+        if (programImage.w > 0 && it.kind == BoardItem::Kind::Image && std::fabs(it.r.x - programImage.x) < 1 &&
+            std::fabs(it.r.y - programImage.y) < 1)
+            return true;
+        if (within(clipArea, it.r) || within(rulerArea, it.r) || within(projectGrid, it.r)) return true;
+        // The sample texts that the engine's values replace.
+        if (it.kind == BoardItem::Kind::Text &&
+            (it.text == "00:00:19:10" || it.text == "00:00:48:00" || it.text.rfind("Program:", 0) == 0 ||
+             it.text.rfind("Project:", 0) == 0 || it.text == "Aswan Diaries · Episode 3" || it.text == "Episode 3 · Main"))
+            return true;
+        return false;
+    }, colors);
+    for (const auto& it : mainBoard.items) {
+        if (it.kind != BoardItem::Kind::Text) continue;
+        if (it.text == "00:00:19:10") liveText(it, timecode(position, fps));
+        else if (it.text == "00:00:48:00") liveText(it, timecode(duration, fps));
+        else if (it.text.rfind("Program:", 0) == 0) liveText(it, "Program: Sequence 01");
+        else if (it.text.rfind("Project:", 0) == 0) liveText(it, "Project: " + projectName);
+        else if (it.text == "Aswan Diaries · Episode 3") liveText(it, projectName);
+        else if (it.text == "Episode 3 · Main" && it.r.y > 400 && it.r.y < 500) liveText(it, "Sequence 01");
+    }
+    // Program monitor: the engine's frame at the sequence's aspect, black around it.
+    if (programImage.w > 0) {
+        const Rect area = toBoard(programImage);
+        canvas->fillRect(area, rgb(0x000000));
+        if (pb) {
+            int w = 0, h = 0;
+            if (qd_playback_frame(pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
+                if (w != frameW || h != frameH) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+                frameW = w;
+                frameH = h;
+                frameIndex = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
+            }
+        }
+        if (!frame.empty() && frameIndex >= 0) canvas->drawImage(frame.data(), frameW, frameH, frameW * 4, area);
+    }
+    // Ruler marks: a labelled mark every N seconds from the zoom.
+    double step = 1;
+    for (double s : {1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0})
+        if ((step = s) * pxPerSec >= 80) break;
+    canvas->pushClip(toBoard(rulerArea));
+    TextStyle rl;
+    rl.family = Fonts::numbers;
+    rl.size = 9.5f * zoom;
+    rl.color = T(kDark.textMuted);
+    for (double t = std::floor(scrollSec / step) * step; timeToX(t) < rulerArea.right(); t += step) {
+        const float x = timeToX(t);
+        canvas->line({ox + x * zoom, oy + (rulerArea.bottom() - 8) * zoom}, {ox + x * zoom, oy + rulerArea.bottom() * zoom}, 1, T(kDark.textFaint));
+        (void)canvas->text(timecode(t, fps), toBoard({x + 3, rulerArea.y + 2, 80, 12}), rl);
+    }
+    canvas->popClip();
+    // Clips on their rows: label colours from the board (Violet video, Caribbean audio), names, selection.
+    canvas->pushClip(toBoard(clipArea));
+    for (const ClipView& c : clips) {
+        const TrackView& t = tracks[c.track];
+        if (t.h <= 0) continue;
+        const double start = (dragClip && c.id == selected) ? dragStart : c.start;
+        const Rect r{timeToX(start), t.y + 1, float(c.duration * pxPerSec), t.h - 2};
+        if (r.right() < clipArea.x || r.x > clipArea.right()) continue;
+        const LabelColor& lc = t.video ? kLabels[0] : kLabels[2];
+        const Rect br = toBoard(r);
+        canvas->fillRoundRect(br, 2 * zoom, lc.clip);
+        if (!t.video) canvas->fillRect({br.x + zoom, br.y + br.h * 0.45f, std::max(0.f, br.w - 2 * zoom), br.h * 0.55f - zoom}, lc.wave);
+        TextStyle n;
+        n.size = 11 * zoom;
+        n.color = rgb(0xFFFFFF);
+        (void)canvas->text(c.name, {br.x + 6 * zoom, br.y, std::max(0.f, br.w - 12 * zoom), std::min(br.h, 18 * zoom)}, n);
+        if (c.id == selected) canvas->strokeRect(br, Size::selection * zoom, rgb(0xFFFFFF));
+    }
+    canvas->popClip();
+    // Playhead: pointed head on the ruler's bottom edge, amber line through the tracks.
+    const float px = timeToX(position);
+    if (px >= clipArea.x && px <= clipArea.right()) {
+        const float X = ox + px * zoom, yr = oy + rulerArea.bottom() * zoom;
+        canvas->line({X, yr}, {X, oy + clipArea.bottom() * zoom}, 1, T(kDark.accent));
+        canvas->fillPolygon({{X - 5.5f * zoom, yr - 16 * zoom}, {X + 5.5f * zoom, yr - 16 * zoom}, {X + 5.5f * zoom, yr - 6 * zoom},
+                             {X, yr}, {X - 5.5f * zoom, yr - 6 * zoom}},
+                            T(kDark.accent));
+    }
+    if (clips.empty()) {
+        TextStyle t;
+        t.align = Align::Center;
+        t.size = 12 * zoom;
+        t.color = T(kDark.textFaint);
+        (void)canvas->text("Double-click media in Project, or drop files here", toBoard(clipArea), t);
+    }
+    // Project: the real media as the board's tiles (picture 111 x 62, duration badge, name under it).
+    const float tileW = 111, tileH = 62, gapX = 6, gapY = 27;
+    for (std::size_t i = 0; i < media.size(); ++i) {
+        const float x = 12 + float(i % 3) * (tileW + gapX), y = projectGrid.y + 4 + float(i / 3) * (tileH + gapY);
+        if (y + tileH > projectGrid.bottom()) break;
+        const Rect tile = toBoard({x, y, tileW, tileH});
+        canvas->fillRoundRect(tile, 3 * zoom, rgb(0x000000));
+        askThumb(i);
+        {
+            std::lock_guard lock(thumbMutex);
+            const Thumb& th = thumbs[media[i].path];
+            if (!th.px.empty()) canvas->drawImage(th.px.data(), th.w, th.h, th.w * 4, tile);
+        }
+        if (int(i) == selectedMedia) canvas->strokeRoundRect(tile, 3 * zoom, 2 * zoom, T(kDark.accent));
+        TextStyle d;
+        d.family = Fonts::numbers;
+        d.size = 10 * zoom;
+        d.color = rgb(0xFFFFFF);
+        d.align = Align::Trailing;
+        (void)canvas->text(timecode(media[i].duration, fps).substr(3, 5), toBoard({x, y + tileH - 16, tileW - 6, 14}), d);
+        TextStyle nm;
+        nm.size = 11 * zoom;
+        nm.color = media[i].online ? T(kDark.text) : T(kDark.negative);
+        (void)canvas->text(media[i].name, toBoard({x, y + tileH + 4, tileW, 16}), nm);
+    }
+    if (media.empty()) {
+        TextStyle t;
+        t.align = Align::Center;
+        t.size = 12 * zoom;
+        t.color = T(kDark.textFaint);
+        (void)canvas->text("Import media to start (Ctrl+I, or drop files here)", toBoard({4, projectGrid.y + 40, 362, 20}), t);
+    }
+}
+
+// ---------------------------------------------------------------- input (board px)
 void App::showMenu(int index, float x, float y) {
     HMENU m = CreatePopupMenu();
     auto add = [&](UINT id, const wchar_t* text, bool on = true) { AppendMenuW(m, MF_STRING | (on ? 0 : MF_GRAYED), id, text); };
@@ -1001,6 +1034,7 @@ void App::showMenu(int index, float x, float y) {
     case 0:
         add(CmdNew, L"New Project\tCtrl+Alt+N", idle);
         add(CmdOpen, L"Open Project...\tCtrl+O", idle);
+        add(CmdHome, L"Home", idle);
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         add(CmdSave, L"Save\tCtrl+S", idle);
         add(CmdSaveAs, L"Save As...\tCtrl+Shift+S", idle);
@@ -1016,84 +1050,75 @@ void App::showMenu(int index, float x, float y) {
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         add(CmdClear, L"Clear\tDelete", idle && selected != 0);
         break;
-    case 2:
-        add(CmdPlace, L"Overwrite\t.", idle && selectedMedia >= 0);
-        break;
-    case 3:
-        add(CmdAddEdit, L"Add Edit\tCtrl+K", idle);
-        break;
+    case 2: add(CmdPlace, L"Overwrite\t.", idle && selectedMedia >= 0); break;
+    case 3: add(CmdAddEdit, L"Add Edit\tCtrl+K", idle); break;
     case 6:
         add(CmdZoomIn, L"Zoom In\t=");
         add(CmdZoomOut, L"Zoom Out\t-");
         add(CmdZoomFit, L"Zoom to Sequence\t\\");
+        AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(m, MF_STRING | (theme == "amber" ? MF_CHECKED : 0), CmdThemeAmber, L"Theme: FilmDraft (amber)");
+        AppendMenuW(m, MF_STRING | (theme == "dark" ? MF_CHECKED : 0), CmdThemeDark, L"Theme: Dark (blue)");
+        AppendMenuW(m, MF_STRING | (theme == "light" ? MF_CHECKED : 0), CmdThemeLight, L"Theme: Light");
         break;
-    case 8:
-        add(CmdAbout, L"About FilmDraft Pro");
-        break;
-    default:
-        add(0, L"(coming with the next screens)", false);
-        break;
+    case 8: add(CmdAbout, L"About FilmDraft Pro"); break;
+    default: add(0, L"(next)", false); break;
     }
-    POINT pt{LONG(x * scale.factor()), LONG(y * scale.factor())};
+    POINT pt{LONG((ox + x * zoom) * scale.factor()), LONG((oy + y * zoom) * scale.factor())};
     ClientToScreen(hwnd, &pt);
     TrackPopupMenuEx(m, TPM_LEFTALIGN | TPM_TOPALIGN, pt.x, pt.y, hwnd, nullptr);
     DestroyMenu(m);
 }
 
 void App::mouseDown(float x, float y, bool dbl) {
-    SetCapture(hwnd);
-    for (const auto& [r, i] : menuHits)
-        if (inside(r, x, y)) { showMenu(i, r.x, r.bottom()); return; }
-    if (inside(exportButton, x, y)) { exportDialog(); return; }
-    if (importButton.w > 0 && inside(importButton, x, y)) { importDialog(); return; }
-    if (inside(transportPlay, x, y)) { togglePlay(); return; }
-    if (inside({transportPlay.x - 34, transportPlay.y, 28, 28}, x, y)) { if (pb) qd_playback_step(pb, -1); return; }
-    if (inside({transportPlay.right() + 6, transportPlay.y, 28, 28}, x, y)) { if (pb) qd_playback_step(pb, 1); return; }
-    if (inside(projectPanel, x, y)) {
-        const float top = projectPanel.y + Size::panelTabs + 6 + 22;
-        const int row = int((y - top) / 24);
-        if (y >= top && row >= 0 && row < int(media.size())) {
-            selectedMedia = row;
-            if (dbl) placeMedia(media[std::size_t(row)]);
+    if (screen == Screen::Home) {
+        if (inside(homeNew, x, y)) { if (newProject()) screen = Screen::Edit; }
+        else if (inside(homeOpen, x, y)) openDialog();
+        else if (inside(homeTable, x, y)) {
+            const auto list = recent();
+            const int row = int((y - homeTable.y) / 62);
+            if (row >= 0 && row < int(list.size()) && openProject(list[std::size_t(row)])) screen = Screen::Edit;
         }
         InvalidateRect(hwnd, nullptr, FALSE);
         return;
     }
-    if (inside({rulerArea.x, rulerArea.y, rulerArea.w, rulerArea.h}, x, y)) {
+    for (const auto& [r, i] : menuHits)
+        if (inside(r, x, y)) { showMenu(i, r.x, r.bottom()); return; }
+    SetCapture(hwnd);
+    if (inside(playButton, x, y)) { togglePlay(); return; }
+    if (inside(programImage, x, y)) { togglePlay(); return; }
+    if (inside(projectGrid, x, y)) {
+        const int col = int((x - 12) / 117), row = int((y - projectGrid.y - 4) / 89);
+        const int i = row * 3 + col;
+        if (col >= 0 && col < 3 && i >= 0 && i < int(media.size())) {
+            selectedMedia = i;
+            if (dbl) placeMedia(media[std::size_t(i)]);
+        }
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
+    if (inside(rulerArea, x, y)) {
         dragPlayhead = true;
         seek(xToTime(x));
         return;
     }
-    if (inside(tracksArea, x, y)) {
-        for (auto& t : tracks) {
-            const float ty = tracksArea.y + t.y;
-            if (y < ty || y >= ty + t.h) continue;
-            for (const auto& c : clips) {
-                if (&tracks[c.track] != &t) continue;
-                const float cx = timeToX(c.start), cw = float(c.duration * pxPerSec);
-                if (x >= cx && x < cx + cw) {
-                    selected = c.id;
-                    dragClip = !t.locked && !exporting;
-                    dragMoved = false;
-                    dragOffset = xToTime(x) - c.start;
-                    dragStart = c.start;
-                    InvalidateRect(hwnd, nullptr, FALSE);
-                    return;
-                }
+    if (inside(clipArea, x, y)) {
+        for (const auto& c : clips) {
+            const TrackView& t = tracks[c.track];
+            if (t.h <= 0 || y < t.y || y >= t.y + t.h) continue;
+            const float cx = timeToX(c.start), cw = float(c.duration * pxPerSec);
+            if (x >= cx && x < cx + cw) {
+                selected = c.id;
+                dragClip = !t.locked && !exporting;
+                dragMoved = false;
+                dragOffset = xToTime(x) - c.start;
+                dragStart = c.start;
+                InvalidateRect(hwnd, nullptr, FALSE);
+                return;
             }
         }
         selected = 0;
         InvalidateRect(hwnd, nullptr, FALSE);
-        return;
-    }
-    if (inside(headerColumn, x, y)) {
-        for (auto& t : tracks) {
-            const float ty = tracksArea.y + t.y;
-            if (!t.video && y >= ty + 5 && y < ty + 23 && x >= headerColumn.x + 108 && x < headerColumn.x + 126) {
-                qd_track_set(project, seq, t.id, "muted", t.muted ? 0 : 1);
-                edited();
-            }
-        }
     }
 }
 
@@ -1102,13 +1127,14 @@ void App::mouseMove(float x, float, bool left) {
     if (dragPlayhead) seek(xToTime(x));
     if (dragClip) {
         double s = std::max(0.0, xToTime(x) - dragOffset);
-        // Snap to the playhead and to clip edges within 6 px (S toggles snapping in Premiere; on by default).
-        const double tol = 6 / pxPerSec;
+        const double tol = 6 / pxPerSec;  // snapping (Premiere's S), on by default
         std::vector<double> edges{position, 0};
-        for (const auto& c : clips)
-            if (c.id != selected) { edges.push_back(c.start); edges.push_back(c.start + c.duration); }
-        auto it = std::find_if(clips.begin(), clips.end(), [&](const ClipView& c) { return c.id == selected; });
-        const double len = it != clips.end() ? it->duration : 0;
+        double len = 0;
+        for (const auto& c : clips) {
+            if (c.id == selected) { len = c.duration; continue; }
+            edges.push_back(c.start);
+            edges.push_back(c.start + c.duration);
+        }
         for (double e : edges) {
             if (std::fabs(s - e) < tol) { s = e; break; }
             if (std::fabs(s + len - e) < tol) { s = e - len; break; }
@@ -1119,7 +1145,7 @@ void App::mouseMove(float x, float, bool left) {
     }
 }
 
-void App::mouseUp(float, float) {
+void App::mouseUp() {
     ReleaseCapture();
     dragPlayhead = false;
     if (dragClip) {
@@ -1136,7 +1162,7 @@ void App::key(WPARAM vk) {
     const bool ctrl = GetKeyState(VK_CONTROL) < 0, shift = GetKeyState(VK_SHIFT) < 0, alt = GetKeyState(VK_MENU) < 0;
     if (ctrl) {
         switch (vk) {
-        case 'N': if (alt) newProject(); return;
+        case 'N': if (alt && newProject()) screen = Screen::Edit; return;
         case 'O': openDialog(); return;
         case 'S': save(shift); return;
         case 'I': importDialog(); return;
@@ -1148,6 +1174,7 @@ void App::key(WPARAM vk) {
         }
         return;
     }
+    if (screen != Screen::Edit) return;
     switch (vk) {
     case VK_SPACE: togglePlay(); break;
     case 'K': if (pb) qd_playback_pause(pb); break;
@@ -1160,13 +1187,13 @@ void App::key(WPARAM vk) {
     case VK_DELETE: case VK_BACK: removeSelected(); break;
     case 'C': split(); break;
     case VK_OEM_PERIOD: if (selectedMedia >= 0) placeMedia(media[std::size_t(selectedMedia)]); break;
-    case VK_OEM_PLUS: pxPerSec = std::min(2000.0, pxPerSec * 1.5); InvalidateRect(hwnd, nullptr, FALSE); break;
-    case VK_OEM_MINUS: pxPerSec = std::max(1.0, pxPerSec / 1.5); InvalidateRect(hwnd, nullptr, FALSE); break;
-    case VK_OEM_5:  // backslash: zoom to the sequence
-        if (duration > 0) { pxPerSec = std::max(1.0, double(tracksArea.w - 40) / duration); scrollSec = 0; }
-        InvalidateRect(hwnd, nullptr, FALSE);
+    case VK_OEM_PLUS: pxPerSec = std::min(2000.0, pxPerSec * 1.5); break;
+    case VK_OEM_MINUS: pxPerSec = std::max(0.5, pxPerSec / 1.5); break;
+    case VK_OEM_5:
+        if (duration > 0) { pxPerSec = std::max(0.5, double(clipArea.w - 40) / duration); scrollSec = 0; }
         break;
     }
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 // ---------------------------------------------------------------- window procedure
@@ -1210,16 +1237,18 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
         if (p != position || idx != frameIndex) {
             position = p;
             // Keep the playhead in view while playing (page by page, like Premiere).
-            if (qd_playback_is_playing(pb) && timeToX(position) > tracksArea.right() - 20)
+            if (qd_playback_is_playing(pb) && timeToX(position) > clipArea.right() - 20)
                 scrollSec = position - 20 / pxPerSec;
             InvalidateRect(hwnd, nullptr, FALSE);
         }
         return 0;
     }
-    case WM_LBUTTONDOWN: mouseDown(GET_X_LPARAM(l) / f, GET_Y_LPARAM(l) / f, false); return 0;
-    case WM_LBUTTONDBLCLK: mouseDown(GET_X_LPARAM(l) / f, GET_Y_LPARAM(l) / f, true); return 0;
-    case WM_MOUSEMOVE: mouseMove(GET_X_LPARAM(l) / f, GET_Y_LPARAM(l) / f, (w & MK_LBUTTON) != 0); return 0;
-    case WM_LBUTTONUP: mouseUp(GET_X_LPARAM(l) / f, GET_Y_LPARAM(l) / f); return 0;
+    // Window px -> board px (the board is drawn at `zoom`, its corner at ox, oy).
+    case WM_LBUTTONDOWN: mouseDown((GET_X_LPARAM(l) / f - ox) / zoom, (GET_Y_LPARAM(l) / f - oy) / zoom, false); return 0;
+    case WM_LBUTTONDBLCLK: mouseDown((GET_X_LPARAM(l) / f - ox) / zoom, (GET_Y_LPARAM(l) / f - oy) / zoom, true); return 0;
+    case WM_MOUSEMOVE: mouseMove((GET_X_LPARAM(l) / f - ox) / zoom, (GET_Y_LPARAM(l) / f - oy) / zoom, (w & MK_LBUTTON) != 0); return 0;
+    case WM_LBUTTONUP: mouseUp(); return 0;
+    case kMsgThumb: InvalidateRect(hwnd, nullptr, FALSE); return 0;
     case WM_MOUSEWHEEL: {
         const int d = GET_WHEEL_DELTA_WPARAM(w);
         if (GetKeyState(VK_CONTROL) < 0 || GetKeyState(VK_MENU) < 0) pxPerSec = std::clamp(pxPerSec * (d > 0 ? 1.25 : 0.8), 1.0, 2000.0);
@@ -1229,11 +1258,15 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
     }
     case WM_KEYDOWN: key(w); return 0;
     case WM_SYSKEYDOWN:
-        if (w == 'N' && GetKeyState(VK_CONTROL) < 0) { newProject(); return 0; }
+        if (w == 'N' && GetKeyState(VK_CONTROL) < 0) { if (newProject()) screen = Screen::Edit; return 0; }
         break;
     case WM_COMMAND:
         switch (LOWORD(w)) {
-        case CmdNew: newProject(); break;
+        case CmdNew: if (newProject()) screen = Screen::Edit; break;
+        case CmdHome: screen = Screen::Home; InvalidateRect(hwnd, nullptr, FALSE); break;
+        case CmdThemeAmber: setTheme("amber"); break;
+        case CmdThemeDark: setTheme("dark"); break;
+        case CmdThemeLight: setTheme("light"); break;
         case CmdOpen: openDialog(); break;
         case CmdSave: save(false); break;
         case CmdSaveAs: save(true); break;
@@ -1264,6 +1297,7 @@ LRESULT App::handle(UINT m, WPARAM w, LPARAM l) {
             if (DragQueryFileW(drop, i, buf, UINT(std::size(buf)))) paths.push_back(utf8(buf));
         }
         DragFinish(drop);
+        if (screen == Screen::Home && newProject()) screen = Screen::Edit;
         const std::size_t before = media.size();
         importFiles(paths);
         for (std::size_t i = before; i < media.size(); ++i) placeMedia(media[i]);  // dropped files go on the timeline

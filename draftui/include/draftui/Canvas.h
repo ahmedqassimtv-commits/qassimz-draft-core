@@ -24,6 +24,8 @@ struct TextStyle {
     Weight weight = Weight::Regular;
     Align align = Align::Leading;
     Color color = kDark.text;
+    bool wrap = false;       // break lines at the box's width (top-aligned); otherwise one line, centred vertically
+    float lineHeight = 0;    // design px between baselines when wrapping (0 = the font's own)
 };
 
 class Canvas {
@@ -61,6 +63,8 @@ public:
     // RGBA8 pixels (a video frame, a thumbnail) fitted inside r with their aspect kept, centred.
     void drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r);
     void fillPolygon(const std::vector<Point>& points, Color c);
+    // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
+    void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);
     void line(Point a, Point b, float width, Color c);  // whole-pixel line for vertical / horizontal rules
     void pushClip(const Rect& r);
     void popClip();

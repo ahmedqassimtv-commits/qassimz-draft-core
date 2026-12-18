@@ -56,6 +56,7 @@ struct Canvas::Impl {
     // Text formats by family / size / weight / alignment: creating one per draw made every repaint slow.
     std::map<std::string, ComPtr<IDWriteTextFormat>> formats;
     std::map<std::uint32_t, ComPtr<ID2D1SolidColorBrush>> brushes;
+    std::map<std::string, ComPtr<ID2D1Bitmap>> images;  // drawImageFile, by path
     ComPtr<IDWriteFactory5> dwrite;
     ComPtr<IDWriteFontCollection1> fonts;
     ComPtr<IDWriteFontFallback> fallback;
@@ -169,6 +170,26 @@ void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stri
     const float w = float(width) * k, h = float(height) * k;
     const float x = std::round(box.left + (bw - w) / 2), y = std::round(box.top + (bh - h) / 2);
     m->target->DrawBitmap(bmp.Get(), D2D1::RectF(x, y, x + std::round(w), y + std::round(h)), 1.0f,
+                          D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+}
+
+void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
+    auto& bmp = m->images[path];
+    if (!bmp) {
+        if (!m->wic) CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m->wic));
+        ComPtr<IWICBitmapDecoder> dec;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> conv;
+        if (!m->wic || FAILED(m->wic->CreateDecoderFromFilename(widen(path).c_str(), nullptr, GENERIC_READ,
+                                                               WICDecodeMetadataCacheOnLoad, &dec)) ||
+            FAILED(dec->GetFrame(0, &frame)) || FAILED(m->wic->CreateFormatConverter(&conv)) ||
+            FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                    WICBitmapPaletteTypeCustom)) ||
+            FAILED(m->target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp)))
+            return;
+    }
+    // Exact edges: the picture covers the same device pixels its rectangle would.
+    m->target->DrawBitmap(bmp.Get(), m->pixelRect(r), std::clamp(opacity, 0.0f, 1.0f),
                           D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 }
 
@@ -296,8 +317,10 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
     format->SetTextAlignment(style.align == Align::Center     ? DWRITE_TEXT_ALIGNMENT_CENTER
                              : style.align == Align::Trailing ? DWRITE_TEXT_ALIGNMENT_TRAILING
                                                               : DWRITE_TEXT_ALIGNMENT_LEADING);
-    format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    format->SetParagraphAlignment(style.wrap ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    format->SetWordWrapping(style.wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (style.lineHeight > 0)
+        format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, style.lineHeight * scale, style.lineHeight * scale * 0.8f);
     if (fallback) {
         ComPtr<IDWriteTextFormat1> f1;
         if (SUCCEEDED(format.As(&f1))) f1->SetFontFallback(fallback);
@@ -308,7 +331,8 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
 
 ComPtr<IDWriteTextFormat> Canvas::Impl::format(const TextStyle& style) {
     const std::string key = std::string(style.family) + "|" + std::to_string(style.size * scale.factor()) + "|" +
-                            std::to_string(int(style.weight)) + "|" + std::to_string(int(style.align));
+                            std::to_string(int(style.weight)) + "|" + std::to_string(int(style.align)) + "|" +
+                            std::to_string(style.wrap) + "|" + std::to_string(style.lineHeight);
     auto& f = formats[key];
     if (!f) f = makeFormat(dwrite.Get(), fonts.Get(), fallback.Get(), style, scale.factor());
     return f;

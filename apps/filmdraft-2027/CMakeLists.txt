@@ -14,6 +14,12 @@ target_compile_definitions(FilmDraftPro2027 PRIVATE UNICODE _UNICODE WIN32_LEAN_
 target_compile_options(FilmDraftPro2027 PRIVATE /W4 /utf-8)
 # The interface fonts beside the program (build and install).
 add_custom_command(TARGET FilmDraftPro2027 POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts)
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/boards $<TARGET_FILE_DIR:FilmDraftPro2027>/boards
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/tokens $<TARGET_FILE_DIR:FilmDraftPro2027>/tokens)
 install(TARGETS FilmDraftPro2027 RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}")
 install(DIRECTORY ${DRAFTUI_FONTS_DIR}/ DESTINATION "${QD_INSTALL_APP_DIR}/fonts")
+# The screens: the FilmDraft Pro 2027 design boards as drawing lists (tools/draftui/extract_boards.py).
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/draftui/boards/ DESTINATION "${QD_INSTALL_APP_DIR}/boards")
+# Sizes and colour themes (md_tokens.json): the base of DraftUI.
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/draftui/tokens/ DESTINATION "${QD_INSTALL_APP_DIR}/tokens")

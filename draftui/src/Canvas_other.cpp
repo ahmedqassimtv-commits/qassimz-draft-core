@@ -18,6 +18,7 @@ void Canvas::resize(int, int) {}
 void Canvas::setScale(Scale) {}
 void Canvas::drawImage(const std::uint8_t*, int, int, int, const Rect&) {}
 void Canvas::fillPolygon(const std::vector<Point>&, Color) {}
+void Canvas::drawImageFile(const std::string&, const Rect&, float) {}
 void Canvas::line(Point, Point, float, Color) {}
 void Canvas::pushClip(const Rect&) {}
 void Canvas::popClip() {}
