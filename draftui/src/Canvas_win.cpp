@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cmath>
 #include <filesystem>
+#include <map>
 #include <vector>
 
 namespace draftui {
@@ -52,6 +53,9 @@ struct Canvas::Impl {
     ComPtr<ID2D1HwndRenderTarget> window;  // set when the Canvas draws into a window
     HWND hwnd = nullptr;
     std::vector<std::uint8_t> frame;       // BGRA copy of the last image handed to drawImage
+    // Text formats by family / size / weight / alignment: creating one per draw made every repaint slow.
+    std::map<std::string, ComPtr<IDWriteTextFormat>> formats;
+    std::map<std::uint32_t, ComPtr<ID2D1SolidColorBrush>> brushes;
     ComPtr<IDWriteFactory5> dwrite;
     ComPtr<IDWriteFontCollection1> fonts;
     ComPtr<IDWriteFontFallback> fallback;
@@ -65,10 +69,11 @@ struct Canvas::Impl {
     }
 
     ComPtr<ID2D1SolidColorBrush> brush(Color c) {
-        ComPtr<ID2D1SolidColorBrush> b;
-        target->CreateSolidColorBrush(toD2D(c), &b);
+        auto& b = brushes[c.rgba];
+        if (!b) target->CreateSolidColorBrush(toD2D(c), &b);
         return b;
     }
+    ComPtr<IDWriteTextFormat> format(const TextStyle& style);
     D2D1_RECT_F pixelRect(const Rect& r) const {
         const PixelRect p = scale.snap(r);
         return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
@@ -137,7 +142,10 @@ void Canvas::resize(int widthPx, int heightPx) {
     if (m->window) m->window->Resize(D2D1::SizeU(UINT32(m->width), UINT32(m->height)));
 }
 
-void Canvas::setScale(Scale scale) { m->scale = scale; }
+void Canvas::setScale(Scale scale) {
+    m->scale = scale;
+    m->formats.clear();
+}
 
 void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
     if (!rgba || width <= 0 || height <= 0) return;
@@ -225,6 +233,7 @@ qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     ComPtr<IDWriteFontFallback> system;
     if (SUCCEEDED(m->dwrite->GetSystemFontFallback(&system))) fb->AddMappings(system.Get());
     if (FAILED(h = fb->CreateFontFallback(&m->fallback))) return qd::makeError(hr("draftui: font fallback", h));
+    m->formats.clear();
     return {};
 }
 
@@ -297,9 +306,16 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
 }
 }  // namespace
 
+ComPtr<IDWriteTextFormat> Canvas::Impl::format(const TextStyle& style) {
+    const std::string key = std::string(style.family) + "|" + std::to_string(style.size * scale.factor()) + "|" +
+                            std::to_string(int(style.weight)) + "|" + std::to_string(int(style.align));
+    auto& f = formats[key];
+    if (!f) f = makeFormat(dwrite.Get(), fonts.Get(), fallback.Get(), style, scale.factor());
+    return f;
+}
+
 qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const TextStyle& style) {
-    ComPtr<IDWriteTextFormat> format = makeFormat(m->dwrite.Get(), m->fonts.Get(), m->fallback.Get(), style,
-                                                  m->scale.factor());
+    ComPtr<IDWriteTextFormat> format = m->format(style);
     if (!format) return qd::makeError("draftui: text format");
     HRESULT h = S_OK;
     const std::wstring w = widen(utf8);
@@ -318,8 +334,7 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
 }
 
 float Canvas::measureText(std::string_view utf8, const TextStyle& style) {
-    ComPtr<IDWriteTextFormat> format = makeFormat(m->dwrite.Get(), m->fonts.Get(), m->fallback.Get(), style,
-                                                  m->scale.factor());
+    ComPtr<IDWriteTextFormat> format = m->format(style);
     if (!format) return 0;
     const std::wstring w = widen(utf8);
     ComPtr<IDWriteTextLayout> layout;

@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -169,8 +170,11 @@ private:
     std::vector<std::uint8_t> frame;
     int frameW = 0, frameH = 0;
     long long frameIndex = -2;
+    // The Source thumbnail is decoded on a thread of its own (opening a file can take a while), then shown.
+    std::mutex thumbMutex;
     std::vector<std::uint8_t> thumb;
     int thumbW = 0, thumbH = 0, thumbFor = -2;
+    std::thread thumbThread;
 
     std::thread exportThread;
     std::atomic<bool> exporting{false};
@@ -244,6 +248,7 @@ int App::run() {
         DispatchMessageW(&msg);
     }
     if (exportThread.joinable()) exportThread.join();
+    if (thumbThread.joinable()) thumbThread.join();
     stopPlayback();
     if (project) qd_project_free(project);
     return 0;
@@ -694,17 +699,34 @@ void App::drawSource() {
     }
     const MediaView& m = media[std::size_t(selectedMedia)];
     if (thumbFor != selectedMedia) {
-        thumbFor = selectedMedia;
-        int w = 0, h = 0;
-        thumb.clear();
-        if (m.hasVideo && qd_media_thumbnail(m.path.c_str(), std::min(1.0, m.duration / 2), 960, 540, nullptr, 0, &w, &h) == 1) {
-            thumb.resize(std::size_t(w) * std::size_t(h) * 4);
-            if (qd_media_thumbnail(m.path.c_str(), std::min(1.0, m.duration / 2), 960, 540, thumb.data(), w * 4, &w, &h) == 1) {
+        {
+            std::lock_guard lock(thumbMutex);
+            thumbFor = selectedMedia;
+            thumb.clear();
+        }
+        if (thumbThread.joinable()) thumbThread.join();
+        if (m.hasVideo) {
+            const std::string path = m.path;
+            const double at = std::min(1.0, m.duration / 2);
+            const int want = selectedMedia;
+            HWND h = hwnd;
+            thumbThread = std::thread([this, path, at, want, h] {
+                int w = 0, hh = 0;
+                std::vector<std::uint8_t> px;
+                if (qd_media_thumbnail(path.c_str(), at, 960, 540, nullptr, 0, &w, &hh) == 1) {
+                    px.resize(std::size_t(w) * std::size_t(hh) * 4);
+                    if (qd_media_thumbnail(path.c_str(), at, 960, 540, px.data(), w * 4, &w, &hh) != 1) px.clear();
+                }
+                std::lock_guard lock(thumbMutex);
+                if (thumbFor != want) return;
+                thumb = std::move(px);
                 thumbW = w;
-                thumbH = h;
-            } else thumb.clear();
+                thumbH = hh;
+                InvalidateRect(h, nullptr, FALSE);
+            });
         }
     }
+    std::lock_guard lock(thumbMutex);
     if (!thumb.empty()) canvas->drawImage(thumb.data(), thumbW, thumbH, thumbW * 4, {area.x + 8, area.y + 8, area.w - 16, area.h - 16});
     else (void)canvas->text(m.hasAudio ? "Audio" : "No picture", area, t);
     TextStyle tc;
