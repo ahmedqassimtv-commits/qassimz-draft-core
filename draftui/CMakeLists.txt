@@ -1,0 +1,17 @@
+# DraftUI - the interface library of the Effect Draft programs (FilmDraft Pro first, then Draft Space and the
+# others): Win32 windows, Direct2D drawing, DirectWrite text, the FilmDraft Pro 2027 design tokens.
+add_library(draftui STATIC
+  $<IF:$<BOOL:${WIN32}>,src/Canvas_win.cpp,src/Canvas_other.cpp>)
+target_include_directories(draftui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/engine/include)
+target_compile_features(draftui PUBLIC cxx_std_20)
+if(WIN32)
+  target_link_libraries(draftui PUBLIC d2d1 dwrite windowscodecs ole32)
+  target_compile_definitions(draftui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+endif()
+if(MSVC)
+  target_compile_options(draftui PRIVATE /W4 /utf-8)
+else()
+  target_compile_options(draftui PRIVATE -Wall -Wextra)
+endif()
+# The interface fonts (ZT Nature, Vazirmatn) with their licences, for tests and for the installed programs.
+set(DRAFTUI_FONTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/fonts CACHE INTERNAL "DraftUI fonts")

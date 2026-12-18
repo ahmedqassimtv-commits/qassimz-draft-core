@@ -1,0 +1,227 @@
+// DraftUI - Canvas on Direct2D (WIC bitmap target) and DirectWrite (fonts loaded from files, Arabic falling back to
+// Vazirmatn). The software target is used so a test draws the same pixels on any machine, GPU or not.
+#include "draftui/Canvas.h"
+
+#include <windows.h>
+#include <d2d1.h>
+#include <dwrite_3.h>
+#include <wincodec.h>
+#include <wrl/client.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <filesystem>
+#include <vector>
+
+namespace draftui {
+namespace {
+using Microsoft::WRL::ComPtr;
+
+std::wstring widen(std::string_view s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+    std::wstring out(std::size_t(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), out.data(), n);
+    return out;
+}
+
+D2D1_COLOR_F toD2D(Color c) {
+    return D2D1::ColorF(c.r() / 255.0f, c.g() / 255.0f, c.b() / 255.0f, c.a() / 255.0f);
+}
+
+std::string hr(const char* what, HRESULT h) {
+    char buf[64];
+    std::snprintf(buf, sizeof buf, " (0x%08lX)", static_cast<unsigned long>(h));
+    return std::string(what) + buf;
+}
+
+// Arabic script blocks (Arabic, Supplement, Extended-A, Presentation Forms A and B).
+constexpr DWRITE_UNICODE_RANGE kArabic[] = {
+    {0x0600, 0x06FF}, {0x0750, 0x077F}, {0x08A0, 0x08FF}, {0xFB50, 0xFDFF}, {0xFE70, 0xFEFF}};
+}  // namespace
+
+struct Canvas::Impl {
+    int width = 0, height = 0;
+    Scale scale;
+    bool comInitialized = false;
+    ComPtr<IWICImagingFactory> wic;
+    ComPtr<IWICBitmap> bitmap;
+    ComPtr<ID2D1Factory> d2d;
+    ComPtr<ID2D1RenderTarget> target;
+    ComPtr<IDWriteFactory5> dwrite;
+    ComPtr<IDWriteFontCollection1> fonts;
+    ComPtr<IDWriteFontFallback> fallback;
+    std::vector<std::uint8_t> pixels;  // premultiplied BGRA, filled by end()
+
+    ~Impl() {
+        target.Reset();
+        bitmap.Reset();
+        wic.Reset();
+        if (comInitialized) CoUninitialize();
+    }
+
+    ComPtr<ID2D1SolidColorBrush> brush(Color c) {
+        ComPtr<ID2D1SolidColorBrush> b;
+        target->CreateSolidColorBrush(toD2D(c), &b);
+        return b;
+    }
+    D2D1_RECT_F pixelRect(const Rect& r) const {
+        const PixelRect p = scale.snap(r);
+        return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
+    }
+};
+
+Canvas::Canvas(std::unique_ptr<Impl> impl) : m(std::move(impl)) {}
+Canvas::~Canvas() = default;
+
+qd::Result<std::unique_ptr<Canvas>> Canvas::create(int widthPx, int heightPx, Scale scale) {
+    if (widthPx <= 0 || heightPx <= 0) return qd::makeError("draftui: canvas size must be positive");
+    auto impl = std::make_unique<Impl>();
+    impl->width = widthPx;
+    impl->height = heightPx;
+    impl->scale = scale;
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    impl->comInitialized = SUCCEEDED(co);  // RPC_E_CHANGED_MODE: COM is already up on this thread, which is fine
+    HRESULT h = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&impl->wic));
+    if (FAILED(h)) return qd::makeError(hr("draftui: WIC is not available", h));
+    h = impl->wic->CreateBitmap(UINT(widthPx), UINT(heightPx), GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad,
+                                &impl->bitmap);
+    if (FAILED(h)) return qd::makeError(hr("draftui: the canvas bitmap could not be created", h));
+    h = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, impl->d2d.GetAddressOf());
+    if (FAILED(h)) return qd::makeError(hr("draftui: Direct2D is not available", h));
+    const auto props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_SOFTWARE, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+        96.0f, 96.0f);  // one DIP per device pixel: the Canvas applies the Scale itself and snaps to pixels
+    h = impl->d2d->CreateWicBitmapRenderTarget(impl->bitmap.Get(), props, &impl->target);
+    if (FAILED(h)) return qd::makeError(hr("draftui: the Direct2D target could not be created", h));
+    impl->target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);  // the bitmap has alpha: no ClearType
+    h = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
+                            reinterpret_cast<IUnknown**>(impl->dwrite.GetAddressOf()));
+    if (FAILED(h)) return qd::makeError(hr("draftui: DirectWrite 5 is not available (Windows 10 1703 or later)", h));
+    return std::unique_ptr<Canvas>(new Canvas(std::move(impl)));
+}
+
+qd::Result<void> Canvas::loadFonts(const std::string& folder) {
+    namespace fs = std::filesystem;
+    ComPtr<IDWriteFontSetBuilder1> builder;
+    HRESULT h = m->dwrite->CreateFontSetBuilder(&builder);
+    if (FAILED(h)) return qd::makeError(hr("draftui: font set builder", h));
+    std::error_code ec;
+    int added = 0;
+    for (const auto& entry : fs::directory_iterator(fs::u8path(folder), ec)) {
+        auto ext = entry.path().extension().wstring();
+        for (auto& ch : ext) ch = wchar_t(towlower(ch));
+        if (ext != L".ttf" && ext != L".otf") continue;
+        ComPtr<IDWriteFontFile> file;
+        if (FAILED(m->dwrite->CreateFontFileReference(entry.path().c_str(), nullptr, &file))) continue;
+        if (SUCCEEDED(builder->AddFontFile(file.Get()))) ++added;
+    }
+    if (ec) return qd::makeError("draftui: the fonts folder could not be read: " + folder);
+    if (added == 0) return qd::makeError("draftui: no .ttf or .otf font in " + folder);
+    ComPtr<IDWriteFontSet> set;
+    if (FAILED(h = builder->CreateFontSet(&set))) return qd::makeError(hr("draftui: font set", h));
+    if (FAILED(h = m->dwrite->CreateFontCollectionFromFontSet(set.Get(), &m->fonts)))
+        return qd::makeError(hr("draftui: font collection", h));
+
+    // Arabic in any interface font is drawn with Vazirmatn; everything else falls back as Windows would.
+    ComPtr<IDWriteFontFallbackBuilder> fb;
+    if (FAILED(h = m->dwrite->CreateFontFallbackBuilder(&fb))) return qd::makeError(hr("draftui: font fallback", h));
+    const std::wstring arabic = widen(Fonts::arabic);
+    const wchar_t* names[] = {arabic.c_str()};
+    fb->AddMapping(kArabic, UINT32(std::size(kArabic)), names, 1, m->fonts.Get());
+    ComPtr<IDWriteFontFallback> system;
+    if (SUCCEEDED(m->dwrite->GetSystemFontFallback(&system))) fb->AddMappings(system.Get());
+    if (FAILED(h = fb->CreateFontFallback(&m->fallback))) return qd::makeError(hr("draftui: font fallback", h));
+    return {};
+}
+
+bool Canvas::hasFont(std::string_view family) const {
+    if (!m->fonts) return false;
+    UINT32 index = 0;
+    BOOL exists = FALSE;
+    m->fonts->FindFamilyName(widen(family).c_str(), &index, &exists);
+    return exists != FALSE;
+}
+
+void Canvas::begin() { m->target->BeginDraw(); }
+
+qd::Result<void> Canvas::end() {
+    const HRESULT h = m->target->EndDraw();
+    if (FAILED(h)) return qd::makeError(hr("draftui: drawing failed", h));
+    const UINT stride = UINT(m->width) * 4;
+    m->pixels.resize(std::size_t(stride) * std::size_t(m->height));
+    const HRESULT c = m->bitmap->CopyPixels(nullptr, stride, UINT(m->pixels.size()), m->pixels.data());
+    if (FAILED(c)) return qd::makeError(hr("draftui: reading the canvas failed", c));
+    return {};
+}
+
+void Canvas::clear(Color c) { m->target->Clear(toD2D(c)); }
+
+void Canvas::fillRect(const Rect& r, Color c) {
+    if (auto b = m->brush(c)) m->target->FillRectangle(m->pixelRect(r), b.Get());
+}
+
+void Canvas::fillRoundRect(const Rect& r, float radius, Color c) {
+    const float px = radius * m->scale.factor();
+    if (auto b = m->brush(c)) m->target->FillRoundedRectangle(D2D1::RoundedRect(m->pixelRect(r), px, px), b.Get());
+}
+
+void Canvas::strokeRect(const Rect& r, float width, Color c) {
+    // Four filled bands of whole pixels: a frame stays sharp at every scale (a centred stroke would blur).
+    const PixelRect p = m->scale.snap(r);
+    const int s = std::min({m->scale.stroke(width), p.w / 2, p.h / 2});
+    if (s <= 0) return;
+    auto b = m->brush(c);
+    if (!b) return;
+    auto band = [&](int x, int y, int w, int h) {
+        m->target->FillRectangle(D2D1::RectF(float(x), float(y), float(x + w), float(y + h)), b.Get());
+    };
+    band(p.x, p.y, p.w, s);
+    band(p.x, p.y + p.h - s, p.w, s);
+    band(p.x, p.y + s, s, p.h - 2 * s);
+    band(p.x + p.w - s, p.y + s, s, p.h - 2 * s);
+}
+
+qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const TextStyle& style) {
+    ComPtr<IDWriteTextFormat> format;
+    HRESULT h = m->dwrite->CreateTextFormat(widen(style.family).c_str(), m->fonts.Get(),
+                                            DWRITE_FONT_WEIGHT(int(style.weight)), DWRITE_FONT_STYLE_NORMAL,
+                                            DWRITE_FONT_STRETCH_NORMAL, style.size * m->scale.factor(), L"", &format);
+    if (FAILED(h)) return qd::makeError(hr("draftui: text format", h));
+    format->SetTextAlignment(style.align == Align::Center     ? DWRITE_TEXT_ALIGNMENT_CENTER
+                             : style.align == Align::Trailing ? DWRITE_TEXT_ALIGNMENT_TRAILING
+                                                              : DWRITE_TEXT_ALIGNMENT_LEADING);
+    format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (m->fallback) {
+        ComPtr<IDWriteTextFormat1> f1;
+        if (SUCCEEDED(format.As(&f1))) f1->SetFontFallback(m->fallback.Get());
+    }
+    const std::wstring w = widen(utf8);
+    const D2D1_RECT_F px = m->pixelRect(box);
+    ComPtr<IDWriteTextLayout> layout;
+    h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), px.right - px.left,
+                                    px.bottom - px.top, &layout);
+    if (FAILED(h)) return qd::makeError(hr("draftui: text layout", h));
+    auto b = m->brush(style.color);
+    if (!b) return qd::makeError("draftui: text brush");
+    m->target->PushAxisAlignedClip(px, D2D1_ANTIALIAS_MODE_ALIASED);
+    m->target->DrawTextLayout(D2D1::Point2F(px.left, px.top), layout.Get(), b.Get(),
+                              D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
+    m->target->PopAxisAlignedClip();
+    return {};
+}
+
+Scale Canvas::scale() const { return m->scale; }
+int Canvas::widthPx() const { return m->width; }
+int Canvas::heightPx() const { return m->height; }
+
+Color Canvas::pixel(int x, int y) const {
+    if (x < 0 || y < 0 || x >= m->width || y >= m->height || m->pixels.empty()) return {0};
+    const std::uint8_t* p = &m->pixels[(std::size_t(y) * std::size_t(m->width) + std::size_t(x)) * 4];
+    const unsigned a = p[3];
+    auto un = [a](unsigned v) { return a == 0 ? 0u : std::min(255u, (v * 255u + a / 2) / a); };
+    return {(un(p[2]) << 24) | (un(p[1]) << 16) | (un(p[0]) << 8) | a};
+}
+
+}  // namespace draftui
