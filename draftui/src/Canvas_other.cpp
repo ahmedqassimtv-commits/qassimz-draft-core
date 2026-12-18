@@ -1,0 +1,30 @@
+// DraftUI - the Canvas draws with Direct2D and DirectWrite, which exist on Windows only.
+#include "draftui/Canvas.h"
+
+namespace draftui {
+
+struct Canvas::Impl {};
+
+Canvas::Canvas(std::unique_ptr<Impl> impl) : m(std::move(impl)) {}
+Canvas::~Canvas() = default;
+
+qd::Result<std::unique_ptr<Canvas>> Canvas::create(int, int, Scale) {
+    return qd::makeError("draftui: the canvas needs Windows (Direct2D and DirectWrite)");
+}
+qd::Result<void> Canvas::loadFonts(const std::string&) { return qd::makeError("draftui: Windows only"); }
+bool Canvas::hasFont(std::string_view) const { return false; }
+void Canvas::begin() {}
+qd::Result<void> Canvas::end() { return qd::makeError("draftui: Windows only"); }
+void Canvas::clear(Color) {}
+void Canvas::fillRect(const Rect&, Color) {}
+void Canvas::fillRoundRect(const Rect&, float, Color) {}
+void Canvas::strokeRect(const Rect&, float, Color) {}
+qd::Result<void> Canvas::text(std::string_view, const Rect&, const TextStyle&) {
+    return qd::makeError("draftui: Windows only");
+}
+Scale Canvas::scale() const { return {}; }
+int Canvas::widthPx() const { return 0; }
+int Canvas::heightPx() const { return 0; }
+Color Canvas::pixel(int, int) const { return {0}; }
+
+}  // namespace draftui

@@ -215,6 +215,7 @@ endif()
 # The engine itself uses qcore (crash-safe saving and the recovery journal come from qcore-storage), so the
 # modules are always built; QD_QCORE_TESTS only decides whether their test suites are.
 set(QASSIMZ_BUILD_TESTS ${QD_QCORE_TESTS})
+add_subdirectory(draftui)
 add_subdirectory(qcore)
 target_link_libraries(qd_core PUBLIC qcore-storage)
 # Still images (qd/media/StillImage.h): qcore's hardened image readers and its XMP metadata packet.
@@ -348,7 +349,8 @@ if(QD_BUILD_TESTS)
   file(GLOB QD_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
   add_executable(qd-tests ${QD_TEST_SOURCES})
   # QassimzDraftCore: the C API tests call the shipped library, exactly as the apps do.
-  target_link_libraries(qd-tests PRIVATE qd_core QassimzDraftCore)
+  target_link_libraries(qd-tests PRIVATE qd_core QassimzDraftCore draftui)
+  target_compile_definitions(qd-tests PRIVATE QD_DRAFTUI_FONTS="${DRAFTUI_FONTS_DIR}")
   if(MSVC)
     target_compile_options(qd-tests PRIVATE /utf-8 /bigobj)
     target_sources(qd-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/utf8.manifest)

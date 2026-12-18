@@ -1,0 +1,112 @@
+// DraftUI foundation: design tokens, design-to-device pixel snapping at 100 % to 300 %, and (Windows) the
+// Direct2D / DirectWrite canvas drawing sharp edges and text in ZT Nature and Vazirmatn.
+#include <functional>
+#include <string>
+
+#include "draftui/Canvas.h"
+#include "draftui/Scale.h"
+#include "draftui/Tokens.h"
+
+using namespace draftui;
+
+void qdTestRegister(const char* name, std::function<void()> fn);
+void qdTestCheck(bool ok, const char* expr, const char* file, int line);
+#define DUTEST(name) static void name(); static int reg_##name = (qdTestRegister(#name, name), 0); static void name()
+#define DUCHECK(c) qdTestCheck((c), #c, __FILE__, __LINE__)
+
+DUTEST(draftui_tokens_match_the_design_handoff) {
+    DUCHECK(kDark.pasteboard == rgb(0x111111));
+    DUCHECK(kDark.panel == rgb(0x1E1E1E));
+    DUCHECK(kDark.accent == rgb(0xF0A34A));
+    DUCHECK(kDark.border.a() == 0x14 && kDark.border.r() == 0xFF);
+    DUCHECK(std::size(kLabels) == 8 && kLabels[0].clip == rgb(0x7A6FD8) && kLabels[0].wave == rgb(0x3D3592));
+    DUCHECK(Fonts::ui == "ZT Nature" && Fonts::numbers == "ZT Nature" && Fonts::arabic == "Vazirmatn");
+    DUCHECK(Size::trackHeader == 176 && Size::menuBar == 28 && Size::header == 40 && Size::panelGap == 4);
+}
+
+DUTEST(draftui_scale_follows_windows_dpi) {
+    DUCHECK(Scale::fromDpi(96).factor() == 1.0f);
+    DUCHECK(Scale::fromDpi(120).factor() == 1.25f);
+    DUCHECK(Scale::fromDpi(192).factor() == 2.0f);
+    DUCHECK(Scale::fromDpi(0).factor() == 1.0f);
+    DUCHECK(Scale(0.0f).factor() == 1.0f);
+}
+
+DUTEST(draftui_neighbouring_panels_touch_at_every_scale) {
+    // Two panels side by side with the 4 px gap, and a panel directly below: at 100, 125, 150, 175, 200, 250
+    // and 300 % the gap stays whole pixels and shared edges stay shared.
+    for (float f : {1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f}) {
+        const Scale s(f);
+        const Rect a{0, 0, 333.3f, 200}, b{a.right() + Size::panelGap, 0, 401.7f, 200}, below{0, a.bottom(), 333.3f, 77};
+        const PixelRect pa = s.snap(a), pb = s.snap(b), pbelow = s.snap(below);
+        DUCHECK(pb.x - (pa.x + pa.w) == s.edge(b.x) - s.edge(a.right()));
+        DUCHECK(pbelow.y == pa.y + pa.h);
+        DUCHECK(pa.w > 0 && pb.w > 0 && pbelow.h > 0);
+    }
+}
+
+DUTEST(draftui_one_pixel_lines_stay_whole_pixels) {
+    DUCHECK(Scale(1.0f).stroke(1) == 1);
+    DUCHECK(Scale(1.25f).stroke(1) == 1);
+    DUCHECK(Scale(1.5f).stroke(1) == 2);
+    DUCHECK(Scale(2.0f).stroke(1) == 2);
+    DUCHECK(Scale(2.0f).stroke(Size::selection) == 3);
+    DUCHECK(Scale(0.5f).stroke(1) == 1);  // never thinner than one device pixel
+}
+
+#ifdef _WIN32
+namespace {
+bool near(Color a, Color b, int tol = 2) {
+    auto d = [](int x, int y) { return x > y ? x - y : y - x; };
+    return d(a.r(), b.r()) <= tol && d(a.g(), b.g()) <= tol && d(a.b(), b.b()) <= tol && d(a.a(), b.a()) <= tol;
+}
+}  // namespace
+
+DUTEST(draftui_canvas_draws_sharp_edges_at_200_percent) {
+    auto made = Canvas::create(200, 100, Scale(2.0f));
+    DUCHECK(made.ok());
+    if (!made) return;
+    Canvas& c = **made;
+    c.begin();
+    c.clear(kDark.pasteboard);
+    c.fillRect({10, 10, 30.25f, 20}, kDark.panel);           // design 10..40.25 -> device 20..81 at 200 %
+    c.strokeRect({50, 10, 40, 20}, Size::selection, rgb(0xFFFFFF));
+    DUCHECK(c.end().ok());
+    DUCHECK(c.pixel(20, 20) == kDark.panel);                  // first device pixel inside: full colour, no blend
+    DUCHECK(c.pixel(80, 59) == kDark.panel);                  // last device pixel inside
+    DUCHECK(c.pixel(19, 20) == kDark.pasteboard);             // first pixel outside: untouched
+    DUCHECK(c.pixel(81, 20) == kDark.pasteboard);
+    DUCHECK(c.pixel(100, 30) == rgb(0xFFFFFF));               // 1.5 px frame at 200 % = 3 whole pixels
+    DUCHECK(c.pixel(102, 30) == rgb(0xFFFFFF));
+    DUCHECK(c.pixel(103, 30) == kDark.pasteboard);
+}
+
+DUTEST(draftui_canvas_loads_zt_nature_and_vazirmatn) {
+    auto made = Canvas::create(400, 60, Scale(1.0f));
+    DUCHECK(made.ok());
+    if (!made) return;
+    Canvas& c = **made;
+    DUCHECK(c.loadFonts(QD_DRAFTUI_FONTS).ok());
+    DUCHECK(c.hasFont(Fonts::ui));
+    DUCHECK(c.hasFont(Fonts::arabic));
+    c.begin();
+    c.clear(kDark.panel);
+    TextStyle style;
+    style.size = TypeSize::title;
+    style.color = kDark.accent;
+    DUCHECK(c.text("00:01:23:12", {0, 0, 200, 60}, style).ok());
+    DUCHECK(c.text("\xD9\x85\xD8\xB4\xD8\xB1\xD9\x88\xD8\xB9", {200, 0, 200, 60}, style).ok());  // "مشروع"
+    DUCHECK(c.end().ok());
+    int accentLatin = 0, accentArabic = 0;
+    for (int y = 0; y < 60; ++y)
+        for (int x = 0; x < 400; ++x)
+            if (near(c.pixel(x, y), kDark.accent, 12)) (x < 200 ? accentLatin : accentArabic)++;
+    DUCHECK(accentLatin > 40);   // the timecode was drawn, in the accent colour
+    DUCHECK(accentArabic > 40);  // and the Arabic word, through the Vazirmatn fallback
+}
+#else
+DUTEST(draftui_canvas_says_it_needs_windows) {
+    auto made = Canvas::create(10, 10, Scale(1.0f));
+    DUCHECK(!made.ok() && made.error().message.find("Windows") != std::string::npos);
+}
+#endif

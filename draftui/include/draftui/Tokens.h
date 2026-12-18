@@ -1,0 +1,86 @@
+#pragma once
+// DraftUI - the design tokens of FilmDraft Pro 2027 (docs: FilmDraft Pro 2027 UI handoff, "Colours, fonts and
+// sizes"). Every colour, font and size a DraftUI component draws comes from here; components never spell a value.
+// Sizes are design pixels at 100 % scale (96 DPI); Scale.h turns them into device pixels.
+#include <cstdint>
+#include <string_view>
+
+namespace draftui {
+
+// 0xRRGGBBAA, as the handoff writes colours (#FFFFFF14 = white at alpha 0x14).
+struct Color {
+    std::uint32_t rgba = 0x000000FF;
+    constexpr std::uint8_t r() const { return std::uint8_t(rgba >> 24); }
+    constexpr std::uint8_t g() const { return std::uint8_t(rgba >> 16); }
+    constexpr std::uint8_t b() const { return std::uint8_t(rgba >> 8); }
+    constexpr std::uint8_t a() const { return std::uint8_t(rgba); }
+    friend constexpr bool operator==(Color, Color) = default;
+};
+constexpr Color rgb(std::uint32_t hex) { return {(hex << 8) | 0xFFu}; }
+constexpr Color rgba(std::uint32_t hex) { return {hex}; }
+
+enum class Theme { Dark, Light };
+
+struct Palette {
+    Color pasteboard, bar, panel, raised, control, controlHover, border;
+    Color text, textStrong, textMuted, textFaint;
+    Color accent, onAccent, panelShortcut, modifier, positive, warning, negative, negativeAlt;
+};
+
+// Dark is the default theme; Light follows the handoff's light table (C-TokensLight) where it differs.
+constexpr Palette kDark{
+    rgb(0x111111), rgb(0x1B1B1B), rgb(0x1E1E1E), rgb(0x222222), rgb(0x2C2C2C), rgb(0x3A3A3A), rgba(0xFFFFFF14),
+    rgb(0xDBDBDB), rgb(0xF2F2F2), rgb(0xAFAFAF), rgb(0x8A8A8A),
+    rgb(0xF0A34A), rgb(0x1C1206), rgb(0x2EC4B0), rgb(0x8067FF), rgb(0x099D59), rgb(0xE8C23A), rgb(0xDF3422),
+    rgb(0xE5484D)};
+
+// Clip label colours: the clip body and the ~50 % darker shade its waveform is drawn in. They do not change with
+// the theme.
+struct LabelColor {
+    std::string_view name;
+    Color clip, wave;
+};
+constexpr LabelColor kLabels[] = {
+    {"Violet", rgb(0x7A6FD8), rgb(0x3D3592)},   {"Lavender", rgb(0x9A7FD6), rgb(0x4D3884)},
+    {"Caribbean", rgb(0x1F9E78), rgb(0x0A5640)}, {"Cerulean", rgb(0x2F86CF), rgb(0x164873)},
+    {"Forest", rgb(0x4D8A3A), rgb(0x264A1B)},    {"Mango", rgb(0xE8A13F), rgb(0x7A4E10)},
+    {"Rose", rgb(0xC9567E), rgb(0x6E2340)},      {"Iris", rgb(0x5A5A5A), rgb(0x3A3A3A)},
+};
+
+// Fonts: ZT Nature for the interface and for numbers and timecode (the owner's choice over the handoff's
+// Barlow / Azeret Mono); Vazirmatn for Arabic text.
+struct Fonts {
+    static constexpr std::string_view ui = "ZT Nature";
+    static constexpr std::string_view numbers = "ZT Nature";
+    static constexpr std::string_view arabic = "Vazirmatn";
+};
+
+// Type sizes (design px).
+struct TypeSize {
+    static constexpr float small = 11, ui = 12, modeTab = 13, body = 14, title = 18, heading = 22;
+    static constexpr float timecodeMonitor = 12, timecodeTimeline = 15, timecodeTable = 11, timecodePanel = 44;
+};
+
+// Layout sizes (design px).
+struct Size {
+    static constexpr float controlS = 24, controlM = 32;
+    static constexpr float menuBar = 28, header = 40, panelTabs = 30, modeTab = 36;
+    static constexpr float iconS = 16, iconM = 18;
+    static constexpr float radiusS = 4, radiusM = 6, radiusL = 8;
+    static constexpr float panelGap = 4;
+    static constexpr float trackHeader = 176, trackS = 26, trackM = 46, trackL = 56;
+    static constexpr float propertyLabel = 96, propertyValue = 84;
+    static constexpr float ruler = 54, focusRing = 1.5f, selection = 1.5f;
+    static constexpr float tooltipMaxWidth = 280, toastWidth = 340;
+    static constexpr float minWindowWidth = 1024, minWindowHeight = 640;
+};
+
+// Motion (milliseconds); switching workspaces, the playhead and the meters never animate.
+struct Motion {
+    static constexpr int menu = 80, dialog = 140, toast = 200, panelMaximize = 160, tooltipDelay = 600;
+};
+
+// The 14-degree slant of the Light Cuts mark: active-tab indicator, playhead head and logo strokes.
+constexpr float kSlantDegrees = 14.0f;
+
+}  // namespace draftui
