@@ -2253,10 +2253,24 @@ TEST(WorkerSupervisor, D44_ConnectTimeoutReportsTimeoutNotExit) {
   }
 
   // 3. Launch failure: must report launch failure, not an exit.
+  // The missing exe sits in an empty folder of its own: the supervisor grants
+  // the AppContainer read on the exe's folder with inheritance, and on the whole
+  // TEMP folder Windows walks every file in it, which ran past the wait.
   {
+    const auto launch_dir =
+        std::filesystem::temp_directory_path() /
+        ("qassimz-d44-" + std::to_string(static_cast<unsigned long>(
+                              ::GetCurrentProcessId())));
+    std::filesystem::create_directories(launch_dir);
+    struct remove_dir {
+      std::filesystem::path path;
+      ~remove_dir() {
+        std::error_code ignored;
+        std::filesystem::remove_all(path, ignored);
+      }
+    } cleanup{launch_dir};
     worker_supervisor_options options;
-    options.worker_exe = std::filesystem::temp_directory_path() /
-                         "qassimz-d44-no-such-worker.exe";
+    options.worker_exe = launch_dir / "qassimz-d44-no-such-worker.exe";
     options.require_signed_worker = false;
     options.max_restarts = 0;
     auto made = worker_supervisor::create(std::move(options));

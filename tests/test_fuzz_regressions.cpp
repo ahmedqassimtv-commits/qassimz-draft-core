@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "qd/core/Time.h"
 #include "qd/effects/PixelOps.h"
 #include "qd/interop/Interchange.h"
 #include "qd/interop/Psd.h"
@@ -104,4 +105,17 @@ FZTEST(fuzz_psd_with_layer_count_minus_32768_is_refused) {
 FZTEST(fuzz_psd_with_a_huge_unicode_name_is_read_safely) {
     auto doc = psd::load(writeTemp("qd_fuzz_name.psd", kPsdName));
     FZCHECK(doc.ok() || !doc.error().message.empty());
+}
+
+// fuzz-prproj: a clip whose start and duration are in Premiere ticks (den 50803200000 after reduction) made
+// Clip::end() multiply den by den and overflow int64. Times on one timebase must add, compare and scale exactly.
+FZTEST(fuzz_prproj_tick_times_add_without_overflow) {
+    const Rational start(50803199999, 50803200000);
+    const Rational length(1, 50803200000);
+    FZCHECK(start + length == Rational(1));
+    FZCHECK(Rational(1) - length == start);
+    FZCHECK(start < Rational(1));
+    FZCHECK(start + length > start);
+    FZCHECK(Rational(50803200000, 7) * Rational(7, 50803200000) == Rational(1));
+    FZCHECK(Rational(50803199999, 50803200000) / Rational(50803199999, 50803200000) == Rational(1));
 }
