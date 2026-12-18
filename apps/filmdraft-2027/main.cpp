@@ -822,7 +822,7 @@ void App::drawProject() {
     importButton = {};
     TextStyle head;
     head.color = kDark.textFaint;
-    head.size = TypeSize::small;
+    head.size = TypeSize::caption;
     (void)canvas->text("Name", {projectPanel.x + 12, top, 200, 20}, head);
     head.align = Align::Trailing;
     (void)canvas->text("Duration", {projectPanel.right() - 112, top, 100, 20}, head);
@@ -920,7 +920,7 @@ void App::drawTimeline() {
         canvas->fillRoundRect(r, 2, lc.clip);
         if (!t.video) canvas->fillRect({r.x + 1, r.y + r.h * 0.45f, std::max(0.f, r.w - 2), r.h * 0.55f - 1}, lc.wave);
         TextStyle n;
-        n.size = TypeSize::small;
+        n.size = TypeSize::caption;
         n.color = rgb(0xFFFFFF);
         (void)canvas->text(c.name, {r.x + 6, r.y, std::max(0.f, r.w - 12), std::min(r.h, 18.f)}, n);
         if (c.fx) (void)canvas->text("fx", {r.right() - 18, r.y, 14, 16}, n);
