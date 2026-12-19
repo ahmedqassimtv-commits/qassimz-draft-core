@@ -306,3 +306,74 @@ jobs:
       - name: Licence of the linked FFmpeg
         shell: pwsh
         run: python tools/ci/check_linked_ffmpeg.py build/windows-release/qdraft-cli.exe
+
+  # Nothing in CI has ever built the FilmDraft Pro app: the Windows job turns it off, and the Linux image has no Qt.
+  # This job builds it on Windows with Qt's own prebuilt binaries (a couple of minutes, no manifest change and no
+  # hour-long Qt source build), then starts it headless with FILMDRAFT_SHOT, which makes the app draw its window,
+  # save a screenshot and quit - so a green run means the app built, loaded its QML and rendered.
+  windows-app:
+    name: Windows build + FilmDraft Pro (MSVC, Qt prebuilt)
+    runs-on: windows-2025
+    timeout-minutes: 300
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - name: Qt (the official prebuilt binaries)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.5.3'
+          arch: win64_msvc2019_64
+          cache: true
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake --preset windows-release -B build\windows-app -DQD_WITH_GPU=OFF -DQD_BUILD_FILMDRAFT=ON 2>&1 | Tee-Object -FilePath configure-app.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # QD_BUILD_FILMDRAFT=ON only asks: without Qt the top level prints one status line and builds everything except
+      # the app, and this job would be green while never having compiled it. The configure output has to say so.
+      - name: Qt was found and the app is in the build
+        shell: pwsh
+        run: |
+          if (-not (Select-String -Path configure-app.txt -Pattern 'building the FilmDraft Pro interface' -Quiet)) {
+            Write-Error 'Qt was not found, so the app was skipped - the job would prove nothing'
+            exit 1
+          }
+      - name: Build
+        run: cmake --build build\windows-app
+      - name: The app starts, draws its window and quits
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path build\windows-app -Recurse -Filter FilmDraftPro.exe | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro.exe was not produced'; exit 1 }
+          $env:PATH = "$PWD\build\windows-app\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" --qmldir apps\filmdraft-pro\qml $exe.FullName
+          $env:FILMDRAFT_SHOT = "$PWD\app-shot.png"
+          & $exe.FullName
+          if ($LASTEXITCODE -ne 0) { Write-Error "the app exited with $LASTEXITCODE"; exit $LASTEXITCODE }
+          if (-not (Test-Path app-shot.png)) { Write-Error 'the app exited without drawing a window'; exit 1 }
+      - name: Keep the screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft-pro-window
+          path: app-shot.png
+          if-no-files-found: warn
