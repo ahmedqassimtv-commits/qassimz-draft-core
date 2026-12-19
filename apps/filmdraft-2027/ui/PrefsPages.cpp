@@ -237,9 +237,21 @@ const std::map<std::string, const char*, std::less<>> kWhyNot{
     {"Graphics/Install fonts used in templates automatically",
      "The program never writes to the system fonts folder, so it cannot install a font for you. Put the font in the "
      "Windows fonts folder yourself and it appears in the list."},
+    {"Audio Hardware/Default input",
+     "The program does not record yet, so there is no input for this to choose. It stays visible so the page reads as a "
+     "person expects, and it will work when capture does."},
     {"Graphics/Show safe margins when a text layer is selected",
      "Safe margins are not drawn in the Program Monitor yet. The engine and the monitor have no title-safe or "
      "action-safe overlay."}};
+}  // namespace
+
+namespace {
+// Rows the program does not show. The engine keeps its own values for these; a person chooses a device and can play a
+// test tone, and that is the whole of the Audio Hardware page. Hiding a row changes nothing in the engine, because
+// nothing reads these settings - they are stored and ignored, which is exactly why they should not be on screen.
+const std::set<std::string, std::less<>> kHiddenRows{
+    "Audio Hardware/Device class", "Audio Hardware/Master clock", "Audio Hardware/I/O buffer size",
+    "Audio Hardware/Sample rate", "Audio Hardware/Output mapping"};
 }  // namespace
 
 const char* prefWhyNot(const std::string& key) {
@@ -374,15 +386,20 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
     // Appearance: the theme row the design has no slot for sits under the THEME header, so the rows below it move down
     // by one row on this page only. Nothing else on the page moves.
     const float themeShift = page == "Appearance" ? 31.f : 0.f;
+    int hiddenAbove = 0;  // rows this page does not show, so the ones below close the gap
     auto at = [&](const Rect& r) {
-        return Rect{r.x + ox, r.y + oy + (r.y >= 227 ? themeShift : 0.f), r.w, r.h};
+        return Rect{r.x + ox, r.y + oy + (r.y >= 227 ? themeShift : 0.f) + float(hiddenAbove) * 31.f, r.w, r.h};
     };
     m_c->pushClip(card);  // a page draws inside its card, never over the dialog's edge
     Dialog& d = *m_dialog;
     (void)d;
     for (const auto& w : *cache.widgets) {
-        const Rect r = at(w.r);
         const std::string key = prefKey(page, w.label);
+        if (kHiddenRows.count(key)) {
+            ++hiddenAbove;
+            continue;
+        }
+        const Rect r = at(w.r);
         switch (w.kind) {
         case PrefWidget::Header: text(w.label, {r.x, r.y, 400, 13}, 11, C::textFaint, 600); break;
         case PrefWidget::Text: text(liveText(page, w.label), {r.x, r.y, card.right() - 16 - r.x, w.size + 3}, w.size, w.colour, w.weight); break;
