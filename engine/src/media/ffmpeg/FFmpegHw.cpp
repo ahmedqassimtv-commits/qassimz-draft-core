@@ -13,6 +13,7 @@ extern "C" {
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <map>
 #include <mutex>
 
@@ -265,6 +266,11 @@ void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSet
         av_opt_set(p, "rate_control", "quality", 0);
         av_opt_set_int(p, "quality", std::clamp(100 - (q - 10) * 2, 1, 100), 0);
         enc->bit_rate = s.videoBitrate;
+    } else if (name == "libvpx-vp9") {
+        // libvpx's own quality scale runs 0..63 where 0 is lossless; the program's CRF scale is 0..51.
+        av_opt_set_int(p, "crf", int(std::lround(double(q) * 63.0 / 51.0)), 0);
+        av_opt_set(p, "b", "0", 0);  // constant quality, no target rate
+        enc->bit_rate = 0;
     } else if (name == "prores_ks") {
         av_opt_set(p, "profile", s.profile.empty() ? "hq" : s.profile.c_str(), 0);
         enc->thread_type = FF_THREAD_SLICE;  // no frame delay: smart rendering mixes copied frames in order
@@ -272,7 +278,13 @@ void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSet
         av_opt_set(p, "profile", s.profile.empty() ? "dnxhr_hq" : s.profile.c_str(), 0);  // DNxHR: any frame size
         enc->thread_type = FF_THREAD_SLICE;
     } else {
-        enc->bit_rate = s.videoBitrate;
+        // An encoder with no quality parameter of its own still has to honour the quality the program shows:
+        // libopenh264 (the LGPL build's software H.264) takes a bit rate and nothing else, and a fixed rate meant
+        // the quality control changed nothing at all in the file. The rate follows the quality instead, halving
+        // every six steps around the program's default, so the setting is visible on every machine.
+        const double scale = std::pow(2.0, (20.0 - double(q)) / 6.0);
+        const double base = double(s.videoBitrate > 0 ? s.videoBitrate : 8'000'000);
+        enc->bit_rate = static_cast<int64_t>(std::clamp(base * scale, 200'000.0, 100'000'000.0));
     }
 }
 
