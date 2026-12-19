@@ -663,6 +663,37 @@ Result<void> Renderer::exportAudioOnly(const Sequence& seq, const std::string& p
     return writer.finish();
 }
 
+Result<void> Renderer::exportImageSequence(const Sequence& seq, const ImageSequenceSettings& settings, ExportOptions opts) {
+    // Originals, like any export: proxies are for the monitor.
+    struct Originals {
+        Renderer& r;
+        bool was;
+        bool disk;
+        ~Originals() {
+            r.m_useProxies = was;
+            r.m_useDiskCache = disk;
+        }
+    } originals{*this, m_useProxies, m_useDiskCache};
+    m_useProxies = false;
+    m_useDiskCache = false;
+
+    const Time endT = opts.rangeEnd.value_or(seq.duration());
+    const int64_t f0 = seq.frameRate.frameAt(opts.rangeStart);
+    const int64_t f1 = seq.frameRate.frameAt(endT);
+    const int64_t total = std::max<int64_t>(1, f1 - f0);
+    m_exportStats = ExportStats{};
+    for (int64_t f = f0; f < f1; ++f) {
+        if (opts.cancel && opts.cancel->load()) return makeError("export cancelled");
+        auto img = renderFrame(seq, seq.frameRate.timeOfFrame(f), {});
+        if (!img) return img.error();
+        if (auto r = writeImageSequenceFrame(*img.value(), settings, f - f0); !r) return r;
+        ++m_exportStats.frames;
+        if (opts.onProgress) opts.onProgress(static_cast<double>(f - f0 + 1) / static_cast<double>(total));
+    }
+    QD_INFO("image sequence: {} frames written to {}", m_exportStats.frames, settings.directory);
+    return {};
+}
+
 Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts) {
     if (opts.encode.audioOnly) return exportAudioOnly(seq, path, opts);
     EncodeSettings es = opts.encode;

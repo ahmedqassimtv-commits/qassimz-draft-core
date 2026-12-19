@@ -448,6 +448,13 @@ QD_API int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* 
  * end). A format this build cannot write is an error (qd_last_error) that says why, never another coding. */
 QD_API int qd_export_audio(qd_project* p, qd_id seq, const char* path, const char* format, int bitrate, double from,
                            double to, qd_progress_fn progress, void* user);
+/* An image sequence: one still per frame of the range, in `dir`, named <name>_<number>.<ext> with the number zero
+ * padded to `digits` and starting at `start_number` (Premiere starts at 1). format: "png", "tiff", "jpeg" or "exr".
+ * bit_depth is 8 or 16 for PNG and TIFF and ignored for JPEG; EXR is always 32-bit float. from/to are seconds
+ * (to <= from: to the end). Returns how many frames were written, or -1 with qd_last_error(). */
+QD_API int qd_export_image_sequence(qd_project* p, qd_id seq, const char* dir, const char* name, const char* format,
+                                    int start_number, int digits, double from, double to, int bit_depth,
+                                    qd_progress_fn progress, void* user);
 
 /* ---- hardware acceleration */
 /* 1 = Auto (default): per kind of stream, whichever of the CPU and the GPU decoder measured faster on this
