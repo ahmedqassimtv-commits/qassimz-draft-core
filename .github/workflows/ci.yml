@@ -485,15 +485,33 @@ jobs:
           $dump = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\hang.dmp'
           Remove-Item $dump, "$dump.txt" -ErrorAction SilentlyContinue
           $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput app-click.log -RedirectStandardError app-click.err
-          if (-not $p.WaitForExit(90000)) {
-            $p.Kill()
-            Write-Host 'HANG: the program did not return within 90 s of clicking a project item'
-            if (Test-Path $dump) { Copy-Item $dump "$PWD\hang.dmp" -Force; if (Test-Path "$dump.txt") { Copy-Item "$dump.txt" "$PWD\hang.dmp.txt" -Force } }
-            Get-Content app-click.log, app-click.err -ErrorAction SilentlyContinue | Write-Host
-            exit 1
+          # Everything the program said is printed whatever the exit path is. It used to be printed only when the run
+          # hung, so the one line that named a failure - the step the script stopped on, the id it could not find - was
+          # invisible on a non-zero exit, and the job went red with the cause sitting unread in app-click.log.
+          $failed = $false
+          try {
+            if (-not $p.WaitForExit(90000)) {
+              $p.Kill()
+              Write-Host 'HANG: the program did not return within 90 s of clicking a project item'
+              if (Test-Path $dump) { Copy-Item $dump "$PWD\hang.dmp" -Force; if (Test-Path "$dump.txt") { Copy-Item "$dump.txt" "$PWD\hang.dmp.txt" -Force } }
+              $failed = $true
+            } elseif ($p.ExitCode -ne 0) {
+              Write-Host "the click run exited with $($p.ExitCode)"
+              if (Test-Path app-click.png.error.txt) { Write-Host "the script's own reason:"; Get-Content app-click.png.error.txt | Write-Host }
+              $failed = $true
+            } elseif (-not (Test-Path app-click.png)) {
+              Write-Host 'the click run saved no picture'
+              $failed = $true
+            }
+          } finally {
+            Write-Host '--- app-click.log'
+            Get-Content app-click.log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- app-click.err'
+            Get-Content app-click.err -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- script-trace.txt'
+            Get-Content script-trace.txt -ErrorAction SilentlyContinue | Write-Host
           }
-          if ($p.ExitCode -ne 0) { Write-Error "the click run exited with $($p.ExitCode)"; exit 1 }
-          if (-not (Test-Path app-click.png)) { Write-Error 'the click run saved no picture'; exit 1 }
+          if ($failed) { Write-Error 'the click step failed; the program output above says why'; exit 1 }
           Write-Host 'clicking a project item returned'
       # Everything the click step produced, whether it hung or returned: the picture at the moment of the click, the
       # program's own output, the script it ran, and - when the stall watchdog fired - the minidump that names the

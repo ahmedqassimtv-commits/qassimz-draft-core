@@ -64,6 +64,10 @@ public:
     virtual std::string unprotect(const std::string& sealed) { return sealed; }
     virtual void openUrl(const std::string& url) { (void)url; }
     virtual void invalidate() = 0;
+    // Paints the window now, before returning, and says whether it did. The regions a click uses are the ones the
+    // last paint registered, and a check script changes what is drawn between its own steps, so the click step asks
+    // for a fresh frame. False where there is no window to paint (the tests).
+    virtual bool paintNow() { return false; }
     // A menu as a popup at window point (x, y) (design px); returns the chosen command, "" when dismissed.
     // `barIndex` >= 0: a menu-bar menu (the host lets the pointer slide to the other titles: "\x01<i>").
     virtual std::string popupMenu(const std::vector<draftui::MenuItem>& items, float x, float y, int barIndex) = 0;
