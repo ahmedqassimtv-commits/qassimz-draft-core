@@ -254,6 +254,7 @@ private:
     HWND m_hwnd = nullptr, m_splash = nullptr;
     std::wstring m_shot;        // FILMDRAFT_SHOT
     std::string m_checkError;   // FILMDRAFT_SCRIPT's failure, if any
+    std::string m_scriptAfterPaint;  // FILMDRAFT_SCRIPT held back until the window has painted once
     int m_exitCode = 0;
     HINSTANCE m_inst = nullptr;
     std::unique_ptr<Canvas> m_canvas, m_splashCanvas;
@@ -418,7 +419,11 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     if (const std::wstring script = envVar(L"FILMDRAFT_SCRIPT"); !script.empty()) {
         std::ifstream in(std::filesystem::path(script), std::ios::binary);
         const std::string steps((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        m_checkError = m_editor->runCheckScript(steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps);
+        const std::string script = steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps;
+        // The mouse steps need the regions a paint registers, so with FILMDRAFT_SCRIPT_AFTER_PAINT the script waits
+        // for the first frame instead of running before the window is shown.
+        if (envVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) m_checkError = m_editor->runCheckScript(script);
+        else m_scriptAfterPaint = script;
     }
     if (const std::wstring shot = envVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
         splashStep("Ready", 1.0f);
@@ -929,6 +934,13 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         if (LOWORD(l) == HTCLIENT) { SetCursor(m_cursor); return TRUE; }
         break;
     case WM_TIMER:
+        if (!m_scriptAfterPaint.empty()) {
+            const std::string steps = m_scriptAfterPaint;
+            m_scriptAfterPaint.clear();
+            m_checkError = m_editor->runCheckScript(steps);
+            if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 800, nullptr);  // the picture is after the click
+            return 0;
+        }
         if (w == kShotTimer) {
             KillTimer(m_hwnd, kShotTimer);
             const bool saved = saveWindowPng(m_hwnd, m_shot);
