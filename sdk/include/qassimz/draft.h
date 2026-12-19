@@ -148,6 +148,8 @@ QD_API const char* qd_sequence_tracks_json(qd_project* p, qd_id seq);
 QD_API qd_id qd_track_add(qd_project* p, qd_id seq, int track_type);
 /* Track switches: prop = "muted" (video eye / audio mute), "solo", "locked", "syncLocked". Returns 1 or 0. */
 QD_API int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int value);
+/* Audio Track Mixer: "volume" (dB, -96..15) or "pan" (-1 left .. 1 right) of a track. */
+QD_API int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value);
 
 /* ---- clips (every call is undoable) */
 QD_API qd_id qd_clip_add_media(qd_project* p, qd_id seq, qd_id track, const char* path,
@@ -164,14 +166,22 @@ QD_API int qd_clip_set_motion(qd_project* p, qd_id seq, qd_id clip, const char* 
                               double time, int ease /* 0 linear, 1 ease in-out, 2 hold */);
 QD_API int qd_clip_set_blend(qd_project* p, qd_id seq, qd_id clip, const char* blend_mode);
 QD_API int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, double time);
+/* Audio Clip Mixer: the clip's pan (-1 left .. 1 right) and whether it plays (0 = disabled / muted). Undoable. */
+QD_API int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan);
+QD_API int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled);
 QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration);
 
 /* ---- effects */
 QD_API qd_id qd_effect_add(qd_project* p, qd_id seq, qd_id clip, const char* effect_type);
 QD_API int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect);
+/* The stopwatch turned off: every keyframe of a property goes and it keeps its first keyframe's value. effect = 0:
+ * the clip's own "position", "scale", "rotation", "anchor", "opacity" or "volume"; else that effect's parameter. */
+QD_API int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
 QD_API int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param,
                          const double* values, int count /* 1 float, 2 vec2, 4 color */, double time);
 
+/* An effect's name; for "fx.color.lut" (Lumetri's Input LUT) the name is the .cube file's path. */
+QD_API int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* name);
 QD_API int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value);
 
 /* ---- real-time playback (program monitor). Video renders ahead on its own thread; audio is mixed
@@ -205,7 +215,7 @@ QD_API const char* qd_playback_stats_json(qd_playback* pb);
 QD_API const char* qd_audio_devices_json(void);  /* [{"id","name","default"}] (empty off Windows) */
 QD_API qd_audio_output* qd_audio_output_open(qd_playback* pb, const char* device_id /* NULL or "" = default */);
 QD_API void qd_audio_output_close(qd_audio_output* out);
-/* {"null_device","device","rate","channels","latency_sec","callbacks","frames_written","reopenings","last_error"} */
+/* {"null_device","device","rate","channels","latency_sec","callbacks","frames_written","reopenings","last_error","peak":[per channel 0..1]} */
 QD_API const char* qd_audio_output_stats_json(qd_audio_output* out);
 /* Audio/picture sync on this machine (Windows): plays clicks through the default device for `seconds` (0 = 3) and
    hears them back - microphone = 0: the output's loopback inside Windows (before the hardware); 1: the default
@@ -358,6 +368,10 @@ QD_API int qd_panel_set_label(qd_project* p, const qd_id* items, int count, int 
 QD_API int qd_panel_move(qd_project* p, const qd_id* ids, int count, qd_id bin);
 QD_API int qd_panel_remove(qd_project* p, const qd_id* ids, int count); /* bins go with their contents */
 
+/* The sound of a media file for waveforms: points_per_second peaks (0..1, largest |sample| of the mono mix) over
+ * the whole file. peaks = NULL to get how many there are. Returns the count written, or 0 with qd_last_error()
+ * (no sound in the file). Opens its own decoder: safe on any thread. */
+QD_API int qd_media_waveform(const char* path, int points_per_second, float* peaks, int max_points);
 /* A still of a media file for thumbnails, fitted inside max_w x max_h (aspect kept), as RGBA8. Opens its own
  * decoder, so it is safe to call from any thread while playback runs. rgba = NULL to query the size.
  * Returns 1, or 0 with qd_last_error() (audio-only files have no picture). */

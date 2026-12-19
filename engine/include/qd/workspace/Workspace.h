@@ -37,10 +37,19 @@ struct Node {
     int active = 0;                      // Stack: visible tab
 };
 
-enum class DockZone { Center, Left, Right, Top, Bottom };
+// Center: a tab in the group; Left..Bottom: beside the group; Outer*: along the whole frame's edge (board "Docking").
+enum class DockZone { Center, Left, Right, Top, Bottom, OuterLeft, OuterRight, OuterTop, OuterBottom };
 
 struct PanelRect { std::string panel; Rect rect; bool visible; std::string stackPath; };
 struct DropTarget { std::string stackPath; DockZone zone; Rect highlight; };
+// The space between two neighbours of a split: dragging it resizes both.
+struct Gap { std::string splitPath; int index; bool horizontal; Rect rect; };
+
+// Board "Docking": 4 px between groups, edge drop zones, the frame's outer edge band.
+inline constexpr int kGutter = 4;
+inline constexpr float kEdgeZoneX = 0.26f, kEdgeZoneY = 0.30f;  // share of a group's width / height
+inline constexpr float kCentrePreview = 0.44f;                   // the tab-drop preview: centred box of this share
+inline constexpr int kOuterBand = 14;                            // px along the frame's edge
 
 class Workspace {
 public:
@@ -51,17 +60,29 @@ public:
     Workspace(const Workspace& o);
     Workspace& operator=(const Workspace& o);
 
-    // Panel rectangles for a window of the given size (splitters take `gutter` pixels).
+    // Panel rectangles for a window of the given size (splitters take `gutter` pixels). Every group keeps the
+    // minimum size of its panels (panelTypes) while the window has room for it.
     std::vector<PanelRect> layout(int width, int height, int gutter = 1) const;
+    std::vector<Gap> gaps(int width, int height, int gutter = kGutter) const;
     // Which drop zone is under the mouse while dragging a panel (like Adobe's drop-zone overlay).
-    std::optional<DropTarget> dropTargetAt(int width, int height, int x, int y) const;
-    // Move/insert a panel next to (or into) a stack. Empty stacks/splits are collapsed.
+    std::optional<DropTarget> dropTargetAt(int width, int height, int x, int y, int gutter = 1) const;
+    // Move/insert a panel next to (or into) a stack; stackPath is ignored for the Outer zones. Empty stacks/splits
+    // are collapsed.
     bool dock(const std::string& panel, const std::string& stackPath, DockZone zone);
     bool close(const std::string& panel);
     bool activate(const std::string& panel);
     bool contains(const std::string& panel) const;
+    // Opens a panel that is not in the workspace as a tab of the stack holding `near` (or of the largest stack).
+    bool open(const std::string& panel, const std::string& near = {});
+    // Moves a tab to position `index` of its own stack.
+    bool moveTab(const std::string& panel, int index);
     // Drag a splitter: set ratio of child `index` inside the split at `splitPath`.
     bool resize(const std::string& splitPath, int index, float ratio);
+    // Drag a splitter to `position` px (x for a row, y for a column) in a width x height window: both neighbours
+    // change, neither goes below its minimum size.
+    bool resizeTo(const std::string& splitPath, int index, int position, int width, int height, int gutter = kGutter);
+    // Double-click on a gap: the two neighbours share their space equally.
+    bool equalize(const std::string& splitPath, int index);
 
     Json toJson() const;
     static Result<Workspace> fromJson(const Json& j);
@@ -72,6 +93,7 @@ private:
 
 // Built-in panel catalogue and preset workspaces for an app ("effect", "motion", "foto", "sound").
 const std::vector<PanelType>& panelTypes();
+const PanelType* findPanelType(const std::string& id);
 std::vector<std::string> presetNames(const std::string& app);
 Result<Workspace> preset(const std::string& app, const std::string& name);
 

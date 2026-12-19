@@ -28,7 +28,7 @@ extern const char* const kSuiteManifest = R"({
       "wave": 1,
       "maturity": "L1",
       "status": "active_on_main",
-      "nativeExtension": ".qdmovie",
+      "nativeExtension": ".fdproj",
       "workerProfile": "video-editing",
       "engineDependencies": ["qd-timeline", "qd-render", "qd-playback", "qcore-interchange", "qcore-image", "qcore-host"]
     },

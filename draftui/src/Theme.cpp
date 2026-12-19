@@ -1,0 +1,142 @@
+// DraftUI - themes and sizes from md_tokens.json (see Theme.h).
+#include "draftui/Theme.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <fstream>
+#include <sstream>
+
+#include "qd/core/Json.h"
+
+namespace draftui {
+namespace {
+// The design's amber accents (C-Button board) and the token each one stands for.
+struct Accent {
+    Color amber;
+    const char* token;
+};
+constexpr Accent kAccents[] = {
+    {rgb(0xF0A34A), "accent-background-color-default"},
+    {rgb(0xF5B366), "accent-background-color-hover"},
+    {rgb(0xD98D35), "accent-background-color-down"},
+};
+}  // namespace
+
+Color parseHexColor(std::string_view s, bool* ok) {
+    if (ok) *ok = false;
+    if (s.empty() || s[0] != '#' || (s.size() != 7 && s.size() != 9)) return {0};
+    std::uint32_t v = 0;
+    const auto [p, ec] = std::from_chars(s.data() + 1, s.data() + s.size(), v, 16);
+    if (ec != std::errc() || p != s.data() + s.size()) return {0};
+    if (ok) *ok = true;
+    return s.size() == 7 ? Color{(v << 8) | 0xFFu} : Color{v};
+}
+
+qd::Result<ThemeTokens> ThemeTokens::load(const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return qd::makeError("draftui: no tokens file at " + path);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    auto parsed = qd::Json::parse(ss.str());
+    if (!parsed) return qd::makeError("draftui: the tokens file does not parse: " + parsed.error().message);
+    const qd::Json& j = parsed.value();
+    ThemeTokens t;
+    if (j.at("themes").isObject())
+        for (const auto& [name, tokens] : j.at("themes").asObject()) {
+            auto& out = t.m_themes[name];
+            if (!tokens.isObject()) continue;
+            for (const auto& [token, value] : tokens.asObject()) {
+                bool ok = false;
+                const Color c = value.isString() ? parseHexColor(value.asString(), &ok) : Color{0};
+                if (ok) out[token] = c;
+            }
+        }
+    if (j.at("metrics").isObject())
+        for (const auto& [section, tokens] : j.at("metrics").asObject()) {
+            if (!tokens.isObject()) continue;
+            auto& out = t.m_metrics[section];
+            for (const auto& [token, value] : tokens.asObject())
+                if (value.isString()) out[token] = value.asString();
+                else if (value.isNumber()) out[token] = std::to_string(value.asNumber());
+        }
+    if (!t.m_themes.count("dark")) return qd::makeError("draftui: the tokens file has no dark theme");
+    // The amber theme: the dark greys with the design's amber accents (and dark text on them).
+    auto amber = t.m_themes["dark"];
+    for (const Accent& a : kAccents) amber[a.token] = a.amber;
+    amber["on-accent-text-color"] = rgb(0x1C1206);
+    t.m_themes["amber"] = std::move(amber);
+    t.m_themes["dark"]["on-accent-text-color"] = rgb(0xFFFFFF);
+    if (t.m_themes.count("light")) t.m_themes["light"]["on-accent-text-color"] = rgb(0xFFFFFF);
+    return t;
+}
+
+std::vector<std::string> ThemeTokens::themes() const {
+    std::vector<std::string> out{"amber"};
+    for (const auto& [name, _] : m_themes)
+        if (name != "amber") out.push_back(name);
+    return out;
+}
+
+bool ThemeTokens::hasTheme(std::string_view theme) const { return m_themes.find(theme) != m_themes.end(); }
+
+Color ThemeTokens::color(std::string_view theme, std::string_view token, Color fallback) const {
+    const auto t = m_themes.find(theme);
+    if (t == m_themes.end()) return fallback;
+    const auto c = t->second.find(token);
+    return c == t->second.end() ? fallback : c->second;
+}
+
+float ThemeTokens::px(std::string_view section, std::string_view token, float fallback) const {
+    const auto s = m_metrics.find(section);
+    if (s == m_metrics.end()) return fallback;
+    const auto v = s->second.find(token);
+    if (v == s->second.end()) return fallback;
+    float out = fallback;
+    const std::string& text = v->second;
+    std::from_chars(text.data(), text.data() + text.size(), out);
+    return out;
+}
+
+std::function<Color(Color)> ThemeTokens::boardColors(std::string_view theme) const {
+    if (theme == "amber" || !hasTheme(theme)) return {};
+    // Each opaque colour of the dark theme -> the token holding it; the grey ramp first (color-gray-*), so a grey
+    // moves to the same step of the target theme's ramp.
+    std::map<std::uint32_t, std::string> tokenOf;
+    const auto& dark = m_themes.at("dark");
+    for (const auto& [token, c] : dark)
+        if (c.a() == 0xFF && token.rfind("color-gray-", 0) == 0) tokenOf.emplace(c.rgba, token);
+    for (const auto& [token, c] : dark)
+        if (c.a() == 0xFF) tokenOf.emplace(c.rgba, token);
+    for (const Accent& a : kAccents) tokenOf[a.amber.rgba] = a.token;
+    tokenOf[rgb(0x1C1206).rgba] = "on-accent-text-color";
+    std::map<std::uint32_t, Color> map;
+    for (const auto& [rgbaKey, token] : tokenOf) map[rgbaKey] = color(theme, token, Color{rgbaKey});
+    // The grey ramp, dark value -> target value, for greys the file does not name (#1E1E1E between gray-50 and
+    // gray-100): placed at the same fraction between the two nearest steps.
+    std::vector<std::pair<float, Color>> ramp;
+    for (const auto& [token, c] : dark)
+        if (token.rfind("color-gray-", 0) == 0 && c.a() == 0xFF && c.r() == c.g() && c.g() == c.b())
+            ramp.push_back({float(c.r()), color(theme, token, c)});
+    std::sort(ramp.begin(), ramp.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    const bool light = theme == "light";
+    return [map = std::move(map), ramp = std::move(ramp), light](Color c) -> Color {
+        const Color opaque{c.rgba | 0xFFu};
+        if (const auto it = map.find(opaque.rgba); it != map.end()) return {(it->second.rgba & 0xFFFFFF00u) | c.a()};
+        if (c.r() == c.g() && c.g() == c.b() && ramp.size() >= 2) {
+            const float v = float(c.r());
+            std::size_t i = 1;
+            while (i + 1 < ramp.size() && ramp[i].first < v) ++i;
+            const auto& [v0, c0] = ramp[i - 1];
+            const auto& [v1, c1] = ramp[i];
+            const float t = v1 > v0 ? std::clamp((v - v0) / (v1 - v0), 0.0f, 1.0f) : 0.0f;
+            auto mix = [t](int a, int b) { return std::uint32_t(std::lround(float(a) + (float(b) - float(a)) * t)) & 0xFFu; };
+            return {(mix(c0.r(), c1.r()) << 24) | (mix(c0.g(), c1.g()) << 16) | (mix(c0.b(), c1.b()) << 8) | c.a()};
+        }
+        // Translucent white (dividers, hovers) becomes translucent black on a light theme.
+        if (light && c.a() < 0xFF && c.r() > 0xF0 && c.g() > 0xF0 && c.b() > 0xF0) return {c.a()};
+        return c;
+    };
+}
+
+}  // namespace draftui

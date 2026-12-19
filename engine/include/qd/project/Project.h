@@ -191,6 +191,14 @@ public:
     void clear() { m_commands.clear(); m_index = 0; }
     void setLock(std::shared_mutex* l) { m_lock = l; }
     size_t size() const { return m_commands.size(); }
+    // History panel: every step's name, oldest first, and how many of them are done (the rest can be redone).
+    std::vector<std::string> names() const {
+        std::vector<std::string> out;
+        out.reserve(m_commands.size());
+        for (const auto& c : m_commands) out.push_back(c->name());
+        return out;
+    }
+    size_t index() const { return m_index; }
     Signal<> changed;
 
 private:

@@ -25,7 +25,7 @@ BoxStyle buttonStyle(ButtonKind kind, State state, ButtonSize size) {
     const bool m = size == ButtonSize::M;
     s.height = m ? Size::controlM : Size::controlS;
     s.radius = s.height / 2;  // pill: radius = height / 2
-    s.paddingX = m ? 16 : 12;
+    s.paddingX = m ? 16.0f : 12.0f;
     s.fontSize = m ? TypeSize::body : TypeSize::ui;
     const bool hover = state == State::Hover, pressed = state == State::Pressed, off = state == State::Disabled;
     switch (kind) {

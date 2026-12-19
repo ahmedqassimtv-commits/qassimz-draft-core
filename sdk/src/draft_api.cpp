@@ -1,10 +1,12 @@
 // Qassimz Draft - C ABI implementation. The only translation unit whose symbols are exported.
 #include "qassimz/draft.h"
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
-#include <atomic>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -529,6 +531,20 @@ int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, double t
     return r ? 1 : fail(r);
 }
 
+int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->modifyClip(*s, clip, "Pan", [=](Clip& c) { c.pan = float(std::clamp(pan, -1.0, 1.0)); });
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->modifyClip(*s, clip, enabled ? "Enable" : "Disable", [=](Clip& c) { c.enabled = enabled != 0; });
+    return r ? 1 : fail(r);
+}
+
 int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
@@ -558,19 +574,43 @@ int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect) {
     return r ? 1 : fail(r);
 }
 
+} // extern "C"
+namespace {
+// An effect of the clip, or a node of its generator graph (a Text layer), by id.
+Node* clipNode(Clip& c, qd_id id) {
+    for (auto& e : c.effects)
+        if (e->id() == id) return e.get();
+    if (c.generator)
+        if (NodePtr n = c.generator->find(id)) return n.get();
+    return nullptr;
+}
+}  // namespace
+extern "C" {
+
+int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* name) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    Clip* c = clipOf(p, *s, clip);
+    if (!c || !clipNode(*c, effect)) return c ? fail("effect not found") : 0;
+    const std::string n = name ? name : "";
+    auto r = p->editor->modifyClip(*s, clip, "Effect name", [=](Clip& cl) {
+        if (Node* e = clipNode(cl, effect)) e->setName(n);
+    });
+    return r ? 1 : fail(r);
+}
+
 int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
     const std::string key = param ? param : "", val = value ? value : "";
     Clip* c = clipOf(p, *s, clip);
     if (!c) return 0;
-    const Node* fx = nullptr;
-    for (auto& e : c->effects) if (e->id() == effect) fx = e.get();
+    const Node* fx = clipNode(*c, effect);
     if (!fx) return fail("effect not found");
     const Param* prm = fx->findParam(key);
     if (!prm || prm->type != Param::Type::String) return fail("effect has no text parameter '" + key + "'");
     auto r = p->editor->modifyClip(*s, clip, "Effect: " + key, [=](Clip& cl) {
-        for (auto& e : cl.effects) if (e->id() == effect) e->setString(key, val);
+        if (Node* e = clipNode(cl, effect)) e->setString(key, val);
     });
     return r ? 1 : fail(r);
 }
@@ -656,6 +696,9 @@ const char* qd_audio_output_stats_json(qd_audio_output* out) {
     j["frames_written"] = double(st.framesWritten);
     j["reopenings"] = double(st.reopenings);
     j["last_error"] = st.lastError;
+    Json peak = Json::array();
+    for (float v : st.peak) peak.push(double(v));
+    j["peak"] = std::move(peak);
     out->scratch = j.dump(0);
     return out->scratch.c_str();
 }
@@ -784,6 +827,45 @@ const char* qd_color_spaces_json(void) {
     return g_scratch.c_str();
 }
 
+int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop) {
+    auto s = seqOf(p, seq);
+    if (!s || !clipOf(p, *s, clip)) return 0;
+    const std::string key = prop ? prop : "";
+    if (effect == 0 && key != "position" && key != "scale" && key != "rotation" && key != "anchor" && key != "opacity" &&
+        key != "volume")
+        return fail("unknown property '" + key + "'");
+    bool found = effect == 0;
+    if (effect != 0)
+        for (auto& e : clipOf(p, *s, clip)->effects)
+            if (e->id() == effect && e->findParam(key)) found = true;
+    if (!found) return fail("effect parameter not found: " + key);
+    // The stopwatch off: the value at the playhead's keyframes is dropped and the property holds its current value.
+    auto r = p->editor->modifyClip(*s, clip, "Animation off: " + key, [=](Clip& c) {
+        if (effect == 0) {
+            auto keepV = [](AnimatedProperty<Vec2>& a) { if (!a.keyframes().empty()) a.set(a.keyframes().front().value); a.clearKeyframes(); };
+            auto keepF = [](AnimatedProperty<float>& a) { if (!a.keyframes().empty()) a.set(a.keyframes().front().value); a.clearKeyframes(); };
+            if (key == "position") keepV(c.motion.position);
+            else if (key == "scale") keepV(c.motion.scale);
+            else if (key == "anchor") keepV(c.motion.anchor);
+            else if (key == "rotation") keepF(c.motion.rotation);
+            else if (key == "opacity") keepF(c.motion.opacity);
+            else keepF(c.volumeDb);
+            return;
+        }
+        for (auto& e : c.effects) {
+            if (e->id() != effect) continue;
+            Param& pr = e->param(key);
+            if (!pr.f.keyframes().empty()) pr.f.set(pr.f.keyframes().front().value);
+            if (!pr.v2.keyframes().empty()) pr.v2.set(pr.v2.keyframes().front().value);
+            if (!pr.c.keyframes().empty()) pr.c.set(pr.c.keyframes().front().value);
+            pr.f.clearKeyframes();
+            pr.v2.clearKeyframes();
+            pr.c.clearKeyframes();
+        }
+    });
+    return r ? 1 : fail(r);
+}
+
 int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const double* v, int count,
                   double time) {
     auto s = seqOf(p, seq);
@@ -791,8 +873,7 @@ int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char
     std::string key = param ? param : "";
     Clip* c = clipOf(p, *s, clip);
     if (!c) return 0;
-    Node* fx = nullptr;
-    for (auto& e : c->effects) if (e->id() == effect) fx = e.get();
+    Node* fx = clipNode(*c, effect);
     if (!fx) return fail("effect not found");
     const Param* prm = fx->findParam(key);
     if (!prm) return fail("effect has no parameter '" + key + "'");
@@ -800,8 +881,7 @@ int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char
     if (count < need) return fail("parameter '" + key + "' needs " + std::to_string(need) + " values");
     std::vector<double> vals(v, v + count);
     auto r = p->editor->modifyClip(*s, clip, "Effect: " + key, [=](Clip& cl) {
-        for (auto& e : cl.effects) {
-            if (e->id() != effect) continue;
+        if (Node* e = clipNode(cl, effect)) {
             Param& pr = e->param(key);
             bool kf = time >= 0;
             switch (pr.type) {
@@ -821,6 +901,39 @@ int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char
         }
     });
     return r ? 1 : fail(r);
+}
+
+int qd_media_waveform(const char* path, int points_per_second, float* peaks, int max_points) {
+    if (!path || points_per_second <= 0 || max_points < 0) return fail("invalid waveform request");
+    auto reader = openMediaReader(path);
+    if (!reader) return fail(reader);
+    const MediaInfo& info = reader.value()->info();
+    if (!info.hasAudio) return fail("no sound in this file");
+    const double dur = info.duration.toDouble();
+    const int count = std::max(1, int(std::ceil(dur * points_per_second)));
+    if (!peaks) return count;
+    // Mono at 8 kHz, read in one-second blocks: each point is the largest |sample| of its slice.
+    const int rate = 8000;
+    const AudioFormat fmt{rate, 1};
+    const int n = std::min(count, max_points);
+    const double perPoint = double(rate) / points_per_second;
+    int point = 0;
+    for (double t = 0; t < dur && point < n; t += 1.0) {
+        auto block = reader.value()->audio(secs(t), size_t(rate), fmt);
+        if (!block) return fail(block);
+        const float* d = block.value().data();
+        const size_t frames = block.value().frames();
+        const int first = int(std::lround(t * points_per_second));
+        for (int k = 0; k < points_per_second && first + k < n; ++k) {
+            const size_t a = size_t(k * perPoint), b = std::min(frames, size_t((k + 1) * perPoint));
+            float peak = 0;
+            for (size_t i = a; i < b; ++i) peak = std::max(peak, std::fabs(d[i]));
+            peaks[first + k] = std::min(1.0f, peak);
+            point = first + k + 1;
+        }
+    }
+    for (int i = point; i < n; ++i) peaks[i] = 0;
+    return n;
 }
 
 int qd_media_thumbnail(const char* path, double time, int maxW, int maxH, uint8_t* rgba, int stride, int* outW,
@@ -1525,17 +1638,47 @@ Json effectsCatalog() {
     return out;
 }
 
-Json layoutJson(const ws::Workspace& w, int width, int height) {
+Json layoutJson(const ws::Workspace& w, int width, int height, int gutter = 1) {
     Json out = w.toJson();
     Json rects = Json::array();
-    for (const auto& pr : w.layout(width, height)) {
+    for (const auto& pr : w.layout(width, height, gutter)) {
         Json r = Json::object();
         r["panel"] = pr.panel; r["x"] = pr.rect.x; r["y"] = pr.rect.y; r["w"] = pr.rect.w; r["h"] = pr.rect.h;
         r["visible"] = pr.visible; r["stack"] = pr.stackPath;
+        const ws::PanelType* t = ws::findPanelType(pr.panel);
+        r["title"] = t ? t->title : pr.panel;
         rects.push(std::move(r));
     }
     out["rects"] = std::move(rects);
+    Json gaps = Json::array();
+    for (const auto& g : w.gaps(width, height, gutter)) {
+        Json j = Json::object();
+        j["split"] = g.splitPath; j["index"] = g.index; j["horizontal"] = g.horizontal;
+        j["x"] = g.rect.x; j["y"] = g.rect.y; j["w"] = g.rect.w; j["h"] = g.rect.h;
+        gaps.push(std::move(j));
+    }
+    out["gaps"] = std::move(gaps);
     return out;
+}
+
+ws::DockZone dockZone(const std::string& z) {
+    return z == "left" ? ws::DockZone::Left : z == "right" ? ws::DockZone::Right : z == "top" ? ws::DockZone::Top
+         : z == "bottom" ? ws::DockZone::Bottom : z == "outer-left" ? ws::DockZone::OuterLeft
+         : z == "outer-right" ? ws::DockZone::OuterRight : z == "outer-top" ? ws::DockZone::OuterTop
+         : z == "outer-bottom" ? ws::DockZone::OuterBottom : ws::DockZone::Center;
+}
+const char* zoneName(ws::DockZone z) {
+    switch (z) {
+    case ws::DockZone::Left: return "left";
+    case ws::DockZone::Right: return "right";
+    case ws::DockZone::Top: return "top";
+    case ws::DockZone::Bottom: return "bottom";
+    case ws::DockZone::OuterLeft: return "outer-left";
+    case ws::DockZone::OuterRight: return "outer-right";
+    case ws::DockZone::OuterTop: return "outer-top";
+    case ws::DockZone::OuterBottom: return "outer-bottom";
+    default: return "center";
+    }
 }
 
 Json timelineJson(const Sequence& s) {
@@ -1547,10 +1690,12 @@ Json timelineJson(const Sequence& s) {
         for (const auto& t : list) {
             Json tj = Json::object();
             tj["id"] = Json(t->id); tj["name"] = t->name; tj["muted"] = t->muted; tj["locked"] = t->locked;
+            tj["solo"] = t->solo; tj["volumeDb"] = double(t->volumeDb); tj["pan"] = double(t->pan);
             Json cs = Json::array();
             for (const auto& c : t->clips) {
                 Json cj = Json::object();
                 cj["id"] = Json(c->id); cj["name"] = c->name; cj["start"] = c->start.toDouble(); cj["duration"] = c->duration.toDouble();
+                cj["sourceIn"] = c->sourceIn.toDouble(); cj["media"] = c->mediaPath;
                 cj["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked"
                            : c->kind == Clip::Kind::Nested ? "nested" : "generator";
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
@@ -1609,20 +1754,49 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         for (const auto& n : ws::presetNames(a.at("app").asString())) arr.push(n);
         return result(arr);
     }
-    if (m == "workspace.layout") {
+    if (m == "workspace.panels") {
+        Json arr = Json::array();
+        const std::string app = a.at("app").asString();
+        for (const auto& t : ws::panelTypes()) {
+            if (!app.empty() && !t.apps.empty() && std::find(t.apps.begin(), t.apps.end(), app) == t.apps.end()) continue;
+            Json j = Json::object();
+            j["id"] = t.id; j["title"] = t.title; j["minWidth"] = t.minWidth; j["minHeight"] = t.minHeight;
+            arr.push(std::move(j));
+        }
+        return result(arr);
+    }
+    // Workspace edits: the caller keeps the workspace (JSON) and sends it with each change; the answer is the
+    // changed workspace with its panel rectangles and gaps for a width x height frame ("gutter" px between groups).
+    if (m.rfind("workspace.", 0) == 0 && m != "workspace.presets") {
         auto w = a.contains("workspace") ? ws::Workspace::fromJson(a.at("workspace"))
                                          : ws::preset(a.at("app").asString(), a.at("name").asString());
         if (!w) return error(w.error().message);
-        return result(layoutJson(w.value(), int(a.at("width").asInt(1920)), int(a.at("height").asInt(1080))));
-    }
-    if (m == "workspace.dock") {
-        auto w = ws::Workspace::fromJson(a.at("workspace"));
-        if (!w) return error(w.error().message);
-        const std::string z = a.at("zone").asString();
-        ws::DockZone zone = z == "left" ? ws::DockZone::Left : z == "right" ? ws::DockZone::Right : z == "top" ? ws::DockZone::Top
-                          : z == "bottom" ? ws::DockZone::Bottom : ws::DockZone::Center;
-        if (!w.value().dock(a.at("panel").asString(), a.at("stack").asString(), zone)) return error("cannot dock there");
-        return result(layoutJson(w.value(), int(a.at("width").asInt(1920)), int(a.at("height").asInt(1080))));
+        ws::Workspace& ws_ = w.value();
+        const int width = int(a.at("width").asInt(1920)), height = int(a.at("height").asInt(1080));
+        const int gutter = int(a.at("gutter").asInt(1));
+        const std::string panel = a.at("panel").asString();
+        bool ok = true;
+        if (m == "workspace.layout") {
+        } else if (m == "workspace.dock") {
+            ok = ws_.dock(panel, a.at("stack").asString(), dockZone(a.at("zone").asString()));
+            if (!ok) return error("cannot dock there");
+        } else if (m == "workspace.dropTarget") {
+            auto t = ws_.dropTargetAt(width, height, int(a.at("x").asInt()), int(a.at("y").asInt()), gutter);
+            if (!t) return result(Json());
+            Json j = Json::object();
+            j["stack"] = t->stackPath; j["zone"] = zoneName(t->zone);
+            j["x"] = t->highlight.x; j["y"] = t->highlight.y; j["w"] = t->highlight.w; j["h"] = t->highlight.h;
+            return result(j);
+        } else if (m == "workspace.close") ok = ws_.close(panel);
+        else if (m == "workspace.open") ok = ws_.open(panel, a.at("near").asString());
+        else if (m == "workspace.activate") ok = ws_.activate(panel);
+        else if (m == "workspace.moveTab") ok = ws_.moveTab(panel, int(a.at("index").asInt()));
+        else if (m == "workspace.resize")
+            ok = ws_.resizeTo(a.at("split").asString(), int(a.at("index").asInt()), int(a.at("position").asInt()), width, height, gutter);
+        else if (m == "workspace.equalize") ok = ws_.equalize(a.at("split").asString(), int(a.at("index").asInt()));
+        else return error("unknown method: " + m);
+        if (!ok) return error(m + ": not possible for '" + panel + "'");
+        return result(layoutJson(ws_, width, height, gutter));
     }
     if (m == "hub.apps") {
         Json arr = Json::array();
@@ -1649,6 +1823,137 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         auto s = p->project->findSequence(a.at("sequence").asU64());
         if (!s) return error("sequence not found");
         return result(timelineJson(*s));
+    }
+    // One clip's settings as the Properties / Effect Controls panels show them, at sequence time "time".
+    if (m == "clip.get") {
+        if (!needProject(false)) return error("permission denied: project.read");
+        auto s = p->project->findSequence(a.at("sequence").asU64());
+        if (!s) return error("sequence not found");
+        Clip* c = clipOf(p, *s, a.at("clip").asU64());
+        if (!c) return error("clip not found");
+        const Time local = c->localTime(secs(a.at("time").asNumber(c->start.toDouble())));
+        Json j = Json::object();
+        j["id"] = Json(c->id); j["name"] = c->name; j["media"] = c->mediaPath;
+        j["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked"
+                  : c->kind == Clip::Kind::Nested ? "nested" : "generator";
+        j["start"] = c->start.toDouble(); j["duration"] = c->duration.toDouble(); j["sourceIn"] = c->sourceIn.toDouble();
+        j["enabled"] = c->enabled; j["speed"] = c->speed.toDouble(); j["reverse"] = c->reverse;
+        j["useVideo"] = c->useVideo; j["useAudio"] = c->useAudio;
+        auto vec = [](Vec2 v) { Json o = Json::array(); o.push(double(v.x)); o.push(double(v.y)); return o; };
+        Json mo = Json::object();
+        mo["position"] = vec(c->motion.position.valueAt(local));
+        mo["scale"] = vec(c->motion.scale.valueAt(local));
+        mo["rotation"] = double(c->motion.rotation.valueAt(local));
+        mo["anchor"] = vec(c->motion.anchor.valueAt(local));
+        mo["opacity"] = double(c->motion.opacity.valueAt(local));
+        mo["blend"] = blendModeName(c->motion.blend);
+        // Keyframe times (clip time, seconds) of each animated property: Effect Controls draws them.
+        Json keys = Json::object();
+        auto times = [](const auto& prop) {
+            Json t = Json::array();
+            for (const auto& k : prop.keyframes()) t.push(k.time.toDouble());
+            return t;
+        };
+        keys["position"] = times(c->motion.position);
+        keys["scale"] = times(c->motion.scale);
+        keys["rotation"] = times(c->motion.rotation);
+        keys["anchor"] = times(c->motion.anchor);
+        keys["opacity"] = times(c->motion.opacity);
+        keys["volume"] = times(c->volumeDb);
+        j["keyframes"] = std::move(keys);
+        Json animated = Json::array();
+        if (c->motion.position.isAnimated()) animated.push("position");
+        if (c->motion.scale.isAnimated()) animated.push("scale");
+        if (c->motion.rotation.isAnimated()) animated.push("rotation");
+        if (c->motion.anchor.isAnimated()) animated.push("anchor");
+        if (c->motion.opacity.isAnimated()) animated.push("opacity");
+        if (c->volumeDb.isAnimated()) animated.push("volume");
+        mo["animated"] = std::move(animated);
+        j["motion"] = std::move(mo);
+        j["volumeDb"] = double(c->volumeDb.valueAt(local));
+        j["pan"] = double(c->pan);
+        auto nodeJson = [&](const NodePtr& e) {
+            Json ej = Json::object();
+            ej["id"] = Json(e->id()); ej["type"] = e->typeName();
+            ej["name"] = e->typeName();
+            for (const auto& en : NodeRegistry::instance().entries())
+                if (en.type == e->typeName()) ej["name"] = en.displayName;
+            Json ps = Json::array();
+            for (const auto& [key, prm] : e->params()) {
+                Json pj = Json::object();
+                pj["key"] = key; pj["label"] = prm.label.empty() ? key : prm.label;
+                pj["min"] = prm.minValue; pj["max"] = prm.maxValue;
+                Json kt = Json::array();
+                switch (prm.type) {
+                case Param::Type::Vec2: {
+                    pj["type"] = "vec2";
+                    const Vec2 v = prm.v2.valueAt(local);
+                    Json a = Json::array(); a.push(double(v.x)); a.push(double(v.y)); pj["value"] = std::move(a);
+                    for (const auto& k : prm.v2.keyframes()) kt.push(k.time.toDouble());
+                    break;
+                }
+                case Param::Type::Color: {
+                    pj["type"] = "color";
+                    const Color cv = prm.c.valueAt(local);
+                    Json a = Json::array(); a.push(double(cv.r)); a.push(double(cv.g)); a.push(double(cv.b)); a.push(double(cv.a));
+                    pj["value"] = std::move(a);
+                    for (const auto& k : prm.c.keyframes()) kt.push(k.time.toDouble());
+                    break;
+                }
+                case Param::Type::String: pj["type"] = "string"; pj["value"] = prm.s; break;
+                default: {
+                    pj["type"] = prm.type == Param::Type::Choice ? "choice" : prm.type == Param::Type::Bool ? "bool" : "float";
+                    pj["value"] = double(prm.f.valueAt(local));
+                    for (const auto& k : prm.f.keyframes()) kt.push(k.time.toDouble());
+                    if (prm.type == Param::Type::Choice) {
+                        Json ch = Json::array();
+                        for (const auto& cname : prm.choices) ch.push(cname);
+                        pj["choices"] = std::move(ch);
+                    }
+                }
+                }
+                pj["keyframes"] = std::move(kt);
+                ps.push(std::move(pj));
+            }
+            ej["params"] = std::move(ps);
+            return ej;
+        };
+        Json fx = Json::array();
+        for (const auto& e : c->effects) fx.push(nodeJson(e));
+        j["effects"] = std::move(fx);
+        // A generator clip's nodes (a Text layer's text, font, fill...): Essential Graphics edits them.
+        Json gen = Json::array();
+        if (c->generator)
+            for (const auto& [nid, n] : c->generator->nodes()) gen.push(nodeJson(n));
+        j["generator"] = std::move(gen);
+        // Clip audio effects (Essential Sound, Audio Clip Effect Editor): type and parameter values.
+        Json afx = Json::array();
+        for (const auto& e : c->audioEffects) {
+            Json ej = Json::object();
+            ej["id"] = Json(e->id()); ej["type"] = e->type(); ej["enabled"] = e->enabled();
+            Json ps = Json::object();
+            for (const auto& [key, prm] : e->params()) ps[key] = double(prm.value.valueAt(local));
+            ej["params"] = std::move(ps);
+            afx.push(std::move(ej));
+        }
+        j["audioEffects"] = std::move(afx);
+        return result(j);
+    }
+    // History panel: the steps (oldest first) and how many are done; "history.goto" undoes / redoes to a step.
+    if (m == "history.list" || m == "history.goto") {
+        if (!needProject(m == "history.goto")) return error("permission denied");
+        auto& h = p->editor->history();
+        if (m == "history.goto") {
+            const size_t target = size_t(std::max<int64_t>(0, a.at("done").asInt()));
+            while (h.index() > target && h.undo()) {}
+            while (h.index() < target && h.redo()) {}
+        }
+        Json j = Json::object();
+        Json steps = Json::array();
+        for (const auto& n : h.names()) steps.push(n);
+        j["steps"] = std::move(steps);
+        j["done"] = int64_t(h.index());
+        return result(j);
     }
     if (m == "clip.addEffect") {
         if (!needProject(true)) return error("permission denied: project.write");
@@ -1805,6 +2110,20 @@ void qd_export_use_previews(qd_project* p, int on) {
 }
 
 // ---------------------------------------------------------------- tracks and Premiere-style editing
+int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value) {
+    auto s = seqOf(p, seq);
+    if (!s || !prop) return 0;
+    std::unique_lock guard(p->project->lock);
+    TrackPtr t = s->findTrack(track);
+    if (!t) return fail("track not found");
+    const std::string k = prop;
+    if (k == "volume") t->volumeDb = float(std::clamp(value, -96.0, 15.0));
+    else if (k == "pan") t->pan = float(std::clamp(value, -1.0, 1.0));
+    else return fail("unknown track level: " + k);
+    s->touch();
+    return 1;
+}
+
 int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int value) {
     auto s = seqOf(p, seq);
     if (!s || !prop) return 0;

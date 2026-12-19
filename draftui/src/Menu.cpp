@@ -1,0 +1,141 @@
+// DraftUI - menus: the data from menus.json, their layout and drawing (boards C-Menu, MenuBarAll, ContextMenus).
+#include "draftui/Menu.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+#include "draftui/Theme.h"
+#include "qd/core/Json.h"
+
+namespace draftui {
+namespace {
+
+MenuItem itemFrom(const qd::Json& j) {
+    MenuItem it;
+    it.separator = j.at("separator").asBool();
+    if (it.separator) return it;
+    it.label = j.at("label").asString();
+    it.shortcut = j.at("shortcut").isString() ? j.at("shortcut").asString() : std::string();
+    it.submenu = j.at("submenu").asBool();
+    it.checked = j.at("checked").asBool();
+    if (j.at("swatch").isString()) it.swatch = parseHexColor(j.at("swatch").asString());
+    if (j.at("items").isArray())
+        for (const auto& s : j.at("items").asArray()) it.items.push_back(itemFrom(s));
+    return it;
+}
+
+std::vector<Menu> menusFrom(const qd::Json& arr) {
+    std::vector<Menu> out;
+    if (!arr.isArray()) return out;
+    for (const auto& m : arr.asArray()) {
+        Menu menu;
+        menu.title = m.at("title").asString();
+        menu.width = float(m.at("width").asNumber(260));
+        for (const auto& i : m.at("items").asArray()) menu.items.push_back(itemFrom(i));
+        out.push_back(std::move(menu));
+    }
+    return out;
+}
+
+TextStyle labelStyle(Color c) {
+    TextStyle t;
+    t.size = MenuStyle::labelSize;
+    t.color = c;
+    return t;
+}
+TextStyle shortcutStyle(Color c) {
+    TextStyle t;
+    t.family = Fonts::numbers;
+    t.size = MenuStyle::shortcutSize;
+    t.color = c;
+    t.align = Align::Trailing;
+    return t;
+}
+
+}  // namespace
+
+qd::Result<MenuSet> MenuSet::load(const std::string& path) {
+    std::ifstream in{std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size()))};
+    if (!in) return qd::makeError("draftui: menus file missing: " + path);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    auto j = qd::Json::parse(ss.str());
+    if (!j) return qd::makeError("draftui: menus file unreadable: " + j.error().message);
+    MenuSet set;
+    set.menuBar = menusFrom(j.value().at("menuBar"));
+    set.context = menusFrom(j.value().at("context"));
+    if (set.menuBar.empty()) return qd::makeError("draftui: the menus file has no menu bar");
+    return set;
+}
+
+const Menu* MenuSet::contextMenu(std::string_view titleStart) const {
+    for (const auto& m : context)
+        if (std::string_view(m.title).substr(0, titleStart.size()) == titleStart) return &m;
+    return nullptr;
+}
+
+MenuLayout layoutMenu(Canvas& canvas, const std::vector<MenuItem>& items, float minWidth) {
+    MenuLayout l;
+    float y = MenuStyle::pad, widest = 0;
+    for (const auto& it : items) {
+        l.rowTop.push_back(y);
+        if (it.separator) {
+            y += MenuStyle::separator;
+            continue;
+        }
+        y += MenuStyle::row;
+        float w = MenuStyle::textX + canvas.measureText(it.label, labelStyle(MenuStyle::text)) + MenuStyle::shortcutRight;
+        if (!it.shortcut.empty()) w += 24 + canvas.measureText(it.shortcut, shortcutStyle(MenuStyle::shortcut));
+        if (it.submenu) w += 24;
+        widest = std::max(widest, w);
+    }
+    l.height = y + MenuStyle::pad;
+    l.width = std::ceil(std::max({minWidth, MenuStyle::minWidth, widest}));
+    return l;
+}
+
+int menuRowAt(const MenuLayout& l, const std::vector<MenuItem>& items, float y) {
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const float h = items[i].separator ? MenuStyle::separator : MenuStyle::row;
+        if (y >= l.rowTop[i] && y < l.rowTop[i] + h) return items[i].separator ? -1 : int(i);
+    }
+    return -1;
+}
+
+void drawMenu(Canvas& canvas, float x, float y, const std::vector<MenuItem>& items, const MenuLayout& l, int hover,
+              const std::function<Color(Color)>& colors, const std::string& iconsDir) {
+    auto T = [&](Color c) { return colors ? colors(c) : c; };
+    canvas.fillRoundRect({x, y, l.width, l.height}, MenuStyle::radius, T(MenuStyle::fill));
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const MenuItem& it = items[i];
+        const float top = y + l.rowTop[i];
+        if (it.separator) {
+            canvas.fillRect({x + MenuStyle::inset, top + 4, l.width - 2 * MenuStyle::inset, 1}, T(MenuStyle::separatorLine));
+            continue;
+        }
+        const bool hot = int(i) == hover && it.enabled;
+        if (hot)
+            canvas.fillRoundRect({x + MenuStyle::inset, top, l.width - 2 * MenuStyle::inset, MenuStyle::row}, MenuStyle::rowRadius,
+                                 T(MenuStyle::hover));
+        const Color text = !it.enabled ? T(MenuStyle::disabled) : hot ? T(MenuStyle::hoverText) : T(MenuStyle::text);
+        const Color dim = !it.enabled ? T(MenuStyle::disabled) : hot ? T(MenuStyle::hoverText) : T(MenuStyle::shortcut);
+        if (it.checked) canvas.drawSvg(iconsDir + "/check.svg", {x + MenuStyle::checkX, top + 6, 11, 11}, text);
+        float labelX = x + MenuStyle::textX;
+        if (it.swatch.a()) {
+            canvas.fillRoundRect({x + MenuStyle::textX, top + 7, 10, 10}, 2, it.swatch);
+            labelX += 18;
+        }
+        (void)canvas.text(it.label, {labelX, top, l.width - (labelX - x) - MenuStyle::shortcutRight, MenuStyle::row},
+                          labelStyle(text));
+        if (it.submenu)
+            canvas.drawSvg(iconsDir + "/chevron-right.svg", {x + l.width - 24, top + 7, 10, 10}, dim);
+        else if (!it.shortcut.empty())
+            (void)canvas.text(it.shortcut, {x + MenuStyle::textX, top, l.width - MenuStyle::textX - MenuStyle::shortcutRight, MenuStyle::row},
+                              shortcutStyle(dim));
+    }
+}
+
+}  // namespace draftui
