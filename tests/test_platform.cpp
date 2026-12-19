@@ -434,7 +434,17 @@ PTEST(multicam_switch_angle_cuts_and_shows_one_angle) {
     PCHECK(qd_render_track_frame(p, seq, v1, 6.0, 1.0f, px.data(), 320 * 4, &w, &h) == 1);
     PCHECK(px[(90 * 320 + 160) * 4] > 200);
     PCHECK(qd_sequence_switch_angle(p, seq, angles, 2, 12345, 1.0) == 0);  // not an angle
-    PCHECK(qd_undo(p) == 1);  // one step: the last switch
-    PCHECK(centre(3.0)[2] < 50 || centre(3.0)[0] > 200);
+    PCHECK(qd_undo(p) == 1);  // one step: the last switch, and only that one
+    {
+        // Angle 1 from 0 s is back at 3 s (the switch at 2 s is gone), and the cut to angle 2 at 4 s is still there.
+        const auto mid = centre(3.0), late = centre(6.0);
+        PCHECK(mid[0] > 200 && mid[2] < 50);
+        PCHECK(late[2] > 200 && late[0] < 50);
+    }
+    PCHECK(qd_undo(p) == 1);  // the step before it: the cut to angle 2 at 4 s goes too
+    {
+        const auto late = centre(6.0);
+        PCHECK(late[0] > 200 && late[2] < 50);
+    }
     qd_project_free(p);
 }
