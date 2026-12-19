@@ -228,14 +228,17 @@ MXTEST(export_matrix_one_setting_changes_only_that_property) {
         eo.encode.crf = crf;
         if (audioBitrate > 0) eo.encode.audioBitrate = audioBitrate;
         if (to > 0) eo.rangeEnd = Rational(int64_t(to * 25), 25);
+        std::string used;
+        eo.onEncoder = [&used](const std::string& e) { used = e; };
         auto res = r.exportSequence(*clip.seq, path, eo);
         MXCHECK(res.ok());
         struct Out {
-            std::string video, audio;
+            std::string video, audio, encoder;
             int w = 0, h = 0;
             double duration = 0;
             uintmax_t bytes = 0;
         } out;
+        out.encoder = used;
         std::error_code ec2;
         out.bytes = fs::file_size(path, ec2);
         auto reader = openMediaReader(path);
@@ -257,7 +260,9 @@ MXTEST(export_matrix_one_setting_changes_only_that_property) {
     const auto high = once(*row, "q16.mp4", 16, "", 0, 0);
     const auto low = once(*row, "q26.mp4", 26, "", 0, 0);
     MXCHECK(high.video == low.video && high.w == low.w && high.h == low.h);
-    if (high.bytes == low.bytes) std::printf("  quality: CRF 16 and CRF 26 wrote the same %ju bytes\n", high.bytes);
+    if (high.bytes == low.bytes)
+        std::printf("  quality: CRF 16 and CRF 26 both wrote %ju bytes with the %s encoder\n", high.bytes,
+                    high.encoder.c_str());
     MXCHECK(high.bytes != low.bytes);
     // Quality on VP9: libvpx has a real quality parameter (0..63), so a better quality has to write more.
     const ExportFormat* vp9 = findExportFormat("vp9-webm");

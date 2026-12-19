@@ -266,6 +266,14 @@ void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSet
         av_opt_set(p, "rate_control", "quality", 0);
         av_opt_set_int(p, "quality", std::clamp(100 - (q - 10) * 2, 1, 100), 0);
         enc->bit_rate = s.videoBitrate;
+    } else if (name == "libopenh264") {
+        // OpenH264's default rate-control mode ignores the target rate completely: two exports at 12.7 and 4 Mbit/s
+        // wrote files of the same size, byte for byte. Its rate control has to be asked for by name, and then the
+        // rate derived from the quality does reach the file.
+        av_opt_set(p, "rc_mode", "bitrate", 0);
+        const double scale = std::pow(2.0, (20.0 - double(q)) / 6.0);
+        const double base = double(s.videoBitrate > 0 ? s.videoBitrate : 8'000'000);
+        enc->bit_rate = static_cast<int64_t>(std::clamp(base * scale, 200'000.0, 100'000'000.0));
     } else if (name == "libvpx-vp9") {
         // libvpx's own quality scale runs 0..63 where 0 is lossless; the program's CRF scale is 0..51.
         av_opt_set_int(p, "crf", int(std::lround(double(q) * 63.0 / 51.0)), 0);
