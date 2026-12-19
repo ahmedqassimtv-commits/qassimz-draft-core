@@ -4,6 +4,7 @@
 // file name (and extension, when ticked). Offline skips the row, Offline All keeps the rest offline.
 // It opens by itself when a project opens with media missing, and from File > Link Media….
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <string>
 #include <system_error>
