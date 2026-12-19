@@ -336,9 +336,9 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         // Reverse Match Frame is Match Frame the other way round: a frame found in the sequence, opened in the Source
         // monitor, then put back where the sequence uses it.
         const double s0 = clipGet(vo).at("start").asNumber(), d0 = clipGet(vo).at("duration").asNumber();
-        FCHECK(d0 > 1.0);
+        FCHECK(d0 > 0.0);
         ed.selectForTests({vo});
-        ed.seekForTests(s0 + 0.5);
+        ed.seekForTests(s0 + d0 * 0.25);  // inside the clip, whatever its length: Match Frame reads the playhead
         ed.command("Match Frame");
         FCHECK(ed.enabledForTests("Reverse Match Frame"));
         ed.seekForTests(0.0);
