@@ -71,6 +71,10 @@ void Editor::paintEffectControls(const Rect& b) {
         text(s, {b.x + 10, y, 100, 13}, 11, C::textFaint, 600);
         y += 19;
     };
+    // The keyframes' property for the row being drawn (board Keyframes: shapes and the right-click menu).
+    qd_id kfEffect = 0;
+    std::string kfProp;
+    const Json* kfKinds = nullptr;
     auto stopwatchRow = [&](const std::string& id, const char* label, const std::string& value, const Json& keys, bool animated,
                             std::function<void(double)> scrub, double v0, double perPx, std::function<void()> toggle,
                             std::function<void()> addKey) {
@@ -104,10 +108,33 @@ void Editor::paintEffectControls(const Rect& b) {
                 for (double k : ks)
                     if (k > local + 1e-6) { seek(cStart + k); return; }
             });
-            for (double k : ks) {
-                const float kx = xOf(k);
-                m_c->fillPolygon({{kx, y + 7}, {kx + 5, y + 12}, {kx, y + 17}, {kx - 5, y + 12}}, T(C::accent));
-                hit({kx - 6, y + 4, 12, 16}, "ec:key:" + id + std::to_string(k)).down = [this, cStart, k](const Mouse&) { seek(cStart + k); };
+            for (std::size_t ki = 0; ki < ks.size(); ++ki) {
+                const double k = ks[ki];
+                const float kx = xOf(k), cy = y + 12;
+                const int kind = kfKinds && kfKinds->isArray() && ki < kfKinds->size() ? int(kfKinds->asArray()[ki].asNumber()) : 0;
+                const std::string kid = std::to_string(kfEffect) + "/" + kfProp + "/" + std::to_string(k);
+                const Color kc = m_kfSelected == kid ? T(C::accent) : rgb(0xDBDBDB);
+                // the shape shows the interpolation (board Keyframes): linear a diamond, bezier an hourglass,
+                // hold a square, ease in / ease out half diamonds
+                switch (kind) {
+                case 1:
+                    m_c->fillPolygon({{kx - 5, cy - 5}, {kx + 5, cy - 5}, {kx, cy}}, kc);
+                    m_c->fillPolygon({{kx - 5, cy + 5}, {kx + 5, cy + 5}, {kx, cy}}, kc);
+                    break;
+                case 4: m_c->fillRect({kx - 4, cy - 5, 8, 10}, kc); break;
+                case 5: m_c->fillPolygon({{kx + 1, cy - 5}, {kx + 1, cy + 5}, {kx - 4, cy}}, kc); break;
+                case 6: m_c->fillPolygon({{kx - 1, cy - 5}, {kx - 1, cy + 5}, {kx + 4, cy}}, kc); break;
+                default: m_c->fillPolygon({{kx, cy - 5}, {kx + 5, cy}, {kx, cy + 5}, {kx - 5, cy}}, kc); break;
+                }
+                auto& kh = hit({kx - 6, y + 4, 12, 16}, "ec:key:" + id + std::to_string(k));
+                kh.down = [this, cStart, k, kid](const Mouse&) {
+                    m_kfSelected = kid;
+                    seek(cStart + k);
+                };
+                kh.right = [this, clip, cStart, k, kid, kind, fx = kfEffect, prop = kfProp](const Mouse& m) {
+                    m_kfSelected = kid;
+                    keyframeMenu(clip, fx, prop, cStart, k, kind, m.x, m.y);
+                };
             }
         }
         hit(row, "ecrow:" + id);
@@ -158,28 +185,43 @@ void Editor::paintEffectControls(const Rect& b) {
         const double px = pos[0].asNumber(), py = pos[1].asNumber();
         std::snprintf(v, sizeof v, "%.1f %.1f", px + m_seqW / 2.0, py + m_seqH / 2.0);
         const bool pa = animated("position");
+        kfEffect = 0;
+        kfProp = "position";
+        kfKinds = &ci.at("keyframeKinds").at("position");
         stopwatchRow("position", "Position", v, keys.at("position"), pa, [=](double nx) { motion("position", nx, py, pa); }, px, 1,
                      [=] { toggle("position", pa, px, py); }, [=] { motion("position", px, py, true); });
         const double sc = mo.at("scale").asArray()[0].asNumber();
         std::snprintf(v, sizeof v, "%.1f", sc * 100);
         const bool sa = animated("scale");
+        kfEffect = 0;
+        kfProp = "scale";
+        kfKinds = &ci.at("keyframeKinds").at("scale");
         stopwatchRow("scale", "Scale", v, keys.at("scale"), sa, [=](double s) { motion("scale", std::max(0.0, s), std::max(0.0, s), sa); }, sc,
                      0.005, [=] { toggle("scale", sa, sc, sc); }, [=] { motion("scale", sc, sc, true); });
         const double rot = mo.at("rotation").asNumber();
         std::snprintf(v, sizeof v, "%.1f°", rot);
         const bool ra = animated("rotation");
+        kfEffect = 0;
+        kfProp = "rotation";
+        kfKinds = &ci.at("keyframeKinds").at("rotation");
         stopwatchRow("rotation", "Rotation", v, keys.at("rotation"), ra, [=](double r) { motion("rotation", r, 0, ra); }, rot, 0.5,
                      [=] { toggle("rotation", ra, rot, 0); }, [=] { motion("rotation", rot, 0, true); });
         const auto& an = mo.at("anchor").asArray();
         const double ax = an[0].asNumber(), ay = an[1].asNumber();
         std::snprintf(v, sizeof v, "%.1f %.1f", ax + m_seqW / 2.0, ay + m_seqH / 2.0);
         const bool aa = animated("anchor");
+        kfEffect = 0;
+        kfProp = "anchor";
+        kfKinds = &ci.at("keyframeKinds").at("anchor");
         stopwatchRow("anchor", "Anchor Point", v, keys.at("anchor"), aa, [=](double nx) { motion("anchor", nx, ay, aa); }, ax, 1,
                      [=] { toggle("anchor", aa, ax, ay); }, [=] { motion("anchor", ax, ay, true); });
         header("opacity", "Opacity", true, false);
         const double op = mo.at("opacity").asNumber();
         std::snprintf(v, sizeof v, "%.1f %%", op * 100);
         const bool oa = animated("opacity");
+        kfEffect = 0;
+        kfProp = "opacity";
+        kfKinds = &ci.at("keyframeKinds").at("opacity");
         stopwatchRow("opacity", "Opacity", v, keys.at("opacity"), oa, [=](double o) { motion("opacity", std::clamp(o, 0.0, 1.0), 0, oa); }, op,
                      0.005, [=] { toggle("opacity", oa, op, 0); }, [=] { motion("opacity", op, 0, true); });
         text("Blend Mode", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
@@ -206,6 +248,9 @@ void Editor::paintEffectControls(const Rect& b) {
                         qd_effect_set(m_project, m_seq, clip, fid, key.c_str(), &x, 1, fa ? local : -1);
                         refreshClip();
                     };
+                    kfEffect = fid;
+                    kfProp = key;
+                    kfKinds = &pj.at("kinds");
                     stopwatchRow("fx" + fx.at("id").asString() + key, pj.at("label").asString().c_str(), v, pj.at("keyframes"), fa,
                                  type == "float" ? std::function<void(double)>(setF) : nullptr, fv, range / 300,
                                  [this, clip, fid, key, fa, fv, local, refreshClip] {
@@ -221,6 +266,9 @@ void Editor::paintEffectControls(const Rect& b) {
                 } else if (type == "vec2") {
                     const auto& a = pj.at("value").asArray();
                     std::snprintf(v, sizeof v, "%.1f %.1f", a[0].asNumber(), a[1].asNumber());
+                    kfEffect = fid;
+                    kfProp = key;
+                    kfKinds = &pj.at("kinds");
                     stopwatchRow("fx" + fx.at("id").asString() + key, pj.at("label").asString().c_str(), v, pj.at("keyframes"), fa, nullptr, 0, 0,
                                  nullptr, nullptr);
                 } else if (type == "color") {
@@ -246,6 +294,9 @@ void Editor::paintEffectControls(const Rect& b) {
     const double db = ci.at("volumeDb").asNumber();
     std::snprintf(v, sizeof v, "%.1f dB", db);
     const bool va = animated("volume");
+    kfEffect = 0;
+    kfProp = "volume";
+    kfKinds = &ci.at("keyframeKinds").at("volume");
     stopwatchRow("volume", "Level", v, keys.at("volume"), va,
                  [this, clip, va, local, refreshClip](double d) {
                      qd_clip_set_volume(m_project, m_seq, clip, std::clamp(d, -96.0, 15.0), va ? local : -1);
@@ -269,6 +320,80 @@ void Editor::paintEffectControls(const Rect& b) {
         m_c->fillRect({px, b.y + 30, 1, b.h - 30}, T(C::accent));
         icon("marker2", {px - 4.5f, b.y + 14, 9, 12}, C::accent);
     }
+}
+
+// Right-click on a keyframe (board Keyframes): its interpolation, clear, copy, paste at the playhead.
+void Editor::keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double clipStart, double k, int kind, float x, float y) {
+    auto item = [](const char* label, const std::string& cmd, bool checked, bool enabled = true) {
+        MenuItem it;
+        it.label = label;
+        it.command = cmd;
+        it.checked = checked;
+        it.enabled = enabled;
+        return it;
+    };
+    MenuItem sep;
+    sep.separator = true;
+    // Auto and Continuous Bezier move the curve's handles on their own; the engine's keyframes have one ease curve,
+    // so these two wait for handles in the engine.
+    std::vector<MenuItem> kinds = {item("Linear", "kind:0", kind == 0), item("Bezier", "kind:1", kind == 1),
+                                   item("Auto Bezier", "", false, false), item("Continuous Bezier", "", false, false),
+                                   item("Hold", "kind:4", kind == 4), item("Ease In", "kind:5", kind == 5), item("Ease Out", "kind:6", kind == 6)};
+    std::vector<MenuItem> items = kinds;
+    items.push_back(sep);
+    MenuItem temporal;
+    temporal.label = "Temporal Interpolation";
+    temporal.submenu = true;
+    temporal.items = kinds;
+    items.push_back(temporal);
+    items.push_back(item("Spatial Interpolation", "", false, false));
+    items.push_back(sep);
+    items.push_back(item("Clear", "clear", false));
+    items.push_back(item("Copy", "copy", false));
+    items.push_back(item("Paste", "paste", false, m_kfCopy.valid && m_kfCopy.prop == prop && m_kfCopy.effect == fx));
+    const std::string c = menu(items, x, y);
+    if (c.rfind("kind:", 0) == 0) {
+        if (qd_keyframe_set_kind(m_project, m_seq, clip, fx, prop.c_str(), k, std::stoi(c.substr(5))) == 1) edited();
+    } else if (c == "clear") {
+        if (qd_keyframe_remove(m_project, m_seq, clip, fx, prop.c_str(), k) == 1) edited();
+    } else if (c == "copy") {
+        // the value at the keyframe, read from the engine
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
+                              std::to_string(clip) + "\",\"time\":" + std::to_string(clipStart + k) + "}}";
+        auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
+        if (!r) return;
+        const Json& ci = r.value().at("result");
+        m_kfCopy = {};
+        m_kfCopy.effect = fx;
+        m_kfCopy.prop = prop;
+        m_kfCopy.kind = kind;
+        if (fx == 0) {
+            const Json& v = prop == "volume" ? ci.at("volumeDb") : ci.at("motion").at(prop);
+            if (v.isArray()) for (const auto& e : v.asArray()) m_kfCopy.values.push_back(e.asNumber());
+            else m_kfCopy.values.push_back(v.asNumber());
+        } else {
+            for (const auto& e : ci.at("effects").asArray())
+                if (e.at("id").isString() ? std::strtoull(e.at("id").asString().c_str(), nullptr, 10) == fx : qd_id(e.at("id").asNumber()) == fx)
+                    for (const auto& pj : e.at("params").asArray())
+                        if (pj.at("key").asString() == prop) {
+                            if (pj.at("value").isArray()) for (const auto& e2 : pj.at("value").asArray()) m_kfCopy.values.push_back(e2.asNumber());
+                            else if (pj.at("value").isNumber()) m_kfCopy.values.push_back(pj.at("value").asNumber());
+                        }
+        }
+        m_kfCopy.valid = !m_kfCopy.values.empty();
+    } else if (c == "paste" && m_kfCopy.valid) {
+        const double local = m_position - clipStart;
+        int ok = 0;
+        if (fx == 0 && prop == "volume") ok = qd_clip_set_volume(m_project, m_seq, clip, m_kfCopy.values[0], local);
+        else if (fx == 0)
+            ok = qd_clip_set_motion(m_project, m_seq, clip, prop.c_str(), m_kfCopy.values[0], m_kfCopy.values.size() > 1 ? m_kfCopy.values[1] : 0, local, 0);
+        else ok = qd_effect_set(m_project, m_seq, clip, fx, prop.c_str(), m_kfCopy.values.data(), int(m_kfCopy.values.size()), local);
+        if (ok == 1) {
+            (void)qd_keyframe_set_kind(m_project, m_seq, clip, fx, prop.c_str(), local, m_kfCopy.kind);
+            edited();
+        }
+    }
+    reloadClip();
 }
 
 }  // namespace fd

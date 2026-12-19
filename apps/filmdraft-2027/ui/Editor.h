@@ -143,6 +143,16 @@ public:
     const std::string& projectName() const { return m_projectName; }
     std::string dialogOpen() const { return m_dialog ? m_dialog->kind : std::string(); }
     std::vector<std::string> textLayerTexts();
+    bool trimModeOn() const { return m_trim.active; }  // tests
+    qd_project* projectForTests() const { return m_project; }
+    qd_id sequenceForTests() const { return m_seq; }
+    void refreshForTests() { refresh(); }
+    std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }
+    void trimForTests(int frames, int side) { trimBy(frames, side); }
+    const auto& referenceForTests() const { return m_ref; }
+    bool multicamOn() const { return m_multicam.on; }
+    int activeAngleForTests() const { return activeAngle(); }
+    double positionForTests() const { return m_position; }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
     int accountGate() const { return m_gate; }
@@ -214,6 +224,7 @@ private:
         std::string media;
         std::size_t track = 0;
         bool fx = false;
+        bool enabled = true;
     };
     struct MediaView {
         qd_id id = 0;
@@ -314,6 +325,64 @@ private:
     void checkIn();
     void signOut();
     void paintSignIn(float w, float h);
+    // Effect Controls keyframes (board Keyframes)
+    struct KeyframeCopy {
+        bool valid = false;
+        qd_id effect = 0;
+        std::string prop;
+        int kind = 0;
+        std::vector<double> values;
+    };
+    KeyframeCopy m_kfCopy;
+    std::string m_kfSelected;
+    void keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double clipStart, double k, int kind, float x, float y);
+    // Multicam.cpp (board Multicam): Multi-Camera View in the Program monitor
+    struct MulticamState {
+        bool on = false;
+        long long renderedAt = -1;
+        struct Frame {
+            std::vector<std::uint8_t> px;
+            int w = 0, h = 0;
+        };
+        std::vector<Frame> frames;
+    };
+    MulticamState m_multicam;
+    std::vector<std::size_t> cameraAngles() const;  // m_tracks indexes of the angles, V1 first
+    int activeAngle() const;                         // the angle the program shows at the playhead, or -1
+    bool switchCamera(int index);
+    void paintMulticam(const Rect& b);
+    // ReferenceMonitor.cpp (board ReferenceMonitor)
+    struct RefImage {
+        std::vector<std::uint8_t> px;
+        int w = 0, h = 0;
+        bool square = false;
+    };
+    struct ReferenceState {
+        int gang = 0, view = 0;  // gang 1 Program, 2 Source; view 0 composite, 1 alpha, 2 all scopes, 3 vector, 4 wave, 5 parade
+        bool transport = true;
+        float quality = 1.f;
+        double time = 0;
+        long long renderedAt = -1;
+        std::vector<RefImage> images;
+    };
+    ReferenceState m_ref;
+    void paintReferenceMonitor(const Rect& b);
+    void referenceMenu(float x, float y);
+    // TrimMode.cpp (board TrimMode)
+    struct TrimState {
+        bool active = false, roll = false;
+        qd_id out = 0, in = 0;      // the outgoing and incoming clips
+        double edit = 0;            // the edit's time
+        int shiftOut = 0, shiftIn = 0, side = 0, dragBase = 0;
+        std::vector<std::uint8_t> outPx, inPx;
+        int outW = 0, outH = 0, inW = 0, inH = 0;
+        double outAt = -1, inAt = -1;
+    };
+    TrimState m_trim;
+    bool findTrimEdit();
+    void toggleTrimMode();
+    void trimBy(int frames, int side);
+    void paintTrimMode(const Rect& b);
     // Shortcuts.cpp
     std::vector<std::pair<std::string, std::string>> m_keys, m_keysBefore;  // command, key
     std::string m_kbKey, m_kbAssign, m_kbCommand;

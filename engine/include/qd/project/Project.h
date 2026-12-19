@@ -290,6 +290,10 @@ public:
     Result<void> rippleDelete(Sequence& seq, const std::vector<ObjectId>& clipIds);
     // Ripple Delete on a gap: the gap on `track` at time `at` closes.
     Result<void> closeGap(Sequence& seq, ObjectId trackId, Time at);
+    // Multi-camera (board Multicam): the angles are video tracks stacked over the same time. Switching to the
+    // angle on `active` at `at` cuts every angle track there and, until the next cut on any angle track (or the
+    // end), shows only that angle: its clips are enabled, the other angles' clips disabled. One undo step.
+    Result<void> switchAngle(Sequence& seq, const std::vector<ObjectId>& angleTracks, ObjectId active, Time at);
 
     // ---- three-point editing: a source range [in, out) placed at `at`
     struct EditSource {

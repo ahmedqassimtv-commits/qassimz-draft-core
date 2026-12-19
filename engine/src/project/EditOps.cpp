@@ -5,6 +5,7 @@
 // restores the tracks, so the tools never leave a half-done timeline. One edit = one undo step.
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <set>
 
 #include "qd/project/Project.h"
@@ -436,6 +437,34 @@ Result<void> Editor::closeGap(Sequence& seq, ObjectId trackId, Time at) {
     if (!found) return makeError("no gap there");
     return edit(seq, "Ripple Delete Gap", [this, &seq, track, gapStart, gapEnd]() -> Result<void> {
         if (auto r = shiftAfter(rippleTracks(seq, {track.get()}), gapEnd, gapStart - gapEnd, {}, {track.get()}); !r) return r;
+        return checkTimeline(seq, m_project->media);
+    });
+}
+
+Result<void> Editor::switchAngle(Sequence& seq, const std::vector<ObjectId>& angleTracks, ObjectId active, Time at) {
+    if (at < Time{}) return makeError("cannot switch before 0");
+    if (std::find(angleTracks.begin(), angleTracks.end(), active) == angleTracks.end()) return makeError("the active angle is not one of the angles");
+    std::vector<TrackPtr> tracks;
+    for (ObjectId id : angleTracks) {
+        TrackPtr t = seq.findTrack(id);
+        if (!t || t->type != TrackType::Video) return makeError("an angle is not a video track");
+        if (t->locked) return makeError("track is locked");
+        tracks.push_back(std::move(t));
+    }
+    return edit(seq, "Switch Angle", [this, &seq, tracks, active, at]() -> Result<void> {
+        // the next cut after `at` on any angle track ends the switch
+        std::optional<Time> until;
+        for (const auto& t : tracks)
+            for (const auto& c : t->clips) {
+                if (c->start > at && (!until || c->start < *until)) until = c->start;
+                if (c->start < at && c->end() > at && (!until || c->end() < *until)) until = c->end();
+            }
+        for (const auto& t : tracks) {
+            if (ClipPtr c = t->clipAt(at); c && c->start < at) cutAt(*t, c, at);
+            t->sortClips();
+            for (const auto& c : t->clips)
+                if (c->start >= at && (!until || c->start < *until)) c->enabled = t->id == active;
+        }
         return checkTimeline(seq, m_project->media);
     });
 }

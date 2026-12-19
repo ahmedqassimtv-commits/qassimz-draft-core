@@ -354,6 +354,7 @@ void Editor::refresh() {
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
                 v.track = m_tracks.size() - 1;
                 v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
+                v.enabled = !c.at("enabled").isBool() || c.at("enabled").asBool();
                 m_clips.push_back(v);
             }
         }
@@ -738,6 +739,8 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "layer:text" || cmd == "layer:caption") return m_seq != 0;
     if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts" || cmd == "Command Palette…") return true;
     if (cmd == "account:sign-in" || cmd == "account:sign-out") return true;
+    if (cmd == "Trim Edit" || cmd == "Multi-Camera View") return m_seq != 0;
+    if (cmd.rfind("Select Camera ", 0) == 0) return m_multicam.on;
     if (cmd == "Media…") return idle && m_duration > 0;
     if (cmd == "Undo" || cmd == "Redo") return idle;
     if (cmd == "Clear" || cmd == "Ripple Delete" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" ||
@@ -759,6 +762,8 @@ bool Editor::enabled(const std::string& cmd) const {
 
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "Multi-Camera View") return m_multicam.on;
+    if (cmd.rfind("Select Camera ", 0) == 0) return activeAngle() + 1 == std::atoi(cmd.c_str() + 14);
     if (cmd == "Linked Selection") return m_linked;
     if (cmd.rfind("theme:", 0) == 0) return cmd.substr(6) == m_theme;
     if (cmd.rfind("workspace:", 0) == 0) return cmd.substr(10) == m_workspaceName;
@@ -786,6 +791,9 @@ void Editor::command(const std::string& cmd) {
     if (cmd.rfind("workspace:", 0) == 0) { switchWorkspace(cmd.substr(10)); return; }
     if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts") { openShortcuts(); return; }
     if (cmd == "Command Palette…") { openPalette(); return; }
+    if (cmd == "Trim Edit") { toggleTrimMode(); return; }
+    if (cmd == "Multi-Camera View") { m_multicam.on = !m_multicam.on; m_multicam.renderedAt = -1; m_host.invalidate(); return; }
+    if (cmd.rfind("Select Camera ", 0) == 0) { switchCamera(std::atoi(cmd.c_str() + 14) - 1); return; }
     if (cmd == "account:sign-out") { signOut(); return; }
     if (cmd == "account:sign-in") {  // a development build shows the release build's screen on demand
         m_requireSignIn = true;
@@ -1069,6 +1077,7 @@ bool Editor::key(int vk, unsigned mods) {
     if (m_dialog && m_dialog->kind == "shortcuts" && shortcutsDialogKey(vk, mods)) return true;
     if (paletteKey(vk, mods)) return true;
     if (m_dialog || (!m_editId.empty() && m_editText)) return dialogKey(vk, mods);
+    if (m_trim.active && vk == KeyEscape) { toggleTrimMode(); return true; }
     // every other key is the keyboard shortcuts table (Shortcuts.cpp)
     return shortcutKey(vk, mods);
 }

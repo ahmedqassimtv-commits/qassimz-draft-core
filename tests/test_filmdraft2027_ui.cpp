@@ -169,6 +169,34 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
     FCHECK(ed.key('P', fd::ModCtrl | fd::ModAlt));
     FCHECK(!row(ed.barItems(3), "Snap in Timeline")->checked);
     FCHECK(row(ed.barItems(3), "Snap in Timeline")->shortcut == "Ctrl+Alt+P");
+    // Trim Edit (board TrimMode), Shift+T: with no edit between two clips there is nothing to trim
+    FCHECK(ed.key('T', fd::ModShift));
+    FCHECK(!ed.trimModeOn());
+    {   // two clips meeting at 2 s on a new video track: Trim Edit finds the edit; ripple and roll move it
+        qd_project* p = ed.projectForTests();
+        const qd_id seq = ed.sequenceForTests(), v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+        const char* g = R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})";
+        const qd_id a = qd_clip_add_generator(p, seq, v, g, 0.0, 2.0, "A");
+        const qd_id b = qd_clip_add_generator(p, seq, v, g, 2.0, 2.0, "B");
+        FCHECK(a && b);
+        ed.refreshForTests();
+        ed.command("Trim Edit");
+        FCHECK(ed.trimModeOn());
+        ed.trimForTests(-5, 0);  // ripple the outgoing clip 5 frames shorter
+        FCHECK(ed.trimShiftForTests().first == -5);
+        FCHECK(ed.key(fd::KeyEscape, 0) && !ed.trimModeOn());
+        // Multi-Camera View (board Multicam), key 0: the video tracks with clips are the angles; key 2 at the
+        // playhead cuts and shows angle 2 from there
+        const qd_id v2 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+        FCHECK(qd_clip_add_generator(p, seq, v2, g, 0.0, 4.0, "Karim") != 0);
+        ed.refreshForTests();
+        FCHECK(!ed.key('2', 0));  // no camera keys outside the view
+        FCHECK(ed.key('0', 0) && ed.multicamOn());
+        FCHECK(ed.key('2', 0));
+        FCHECK(ed.activeAngleForTests() == 1);
+        FCHECK(ed.key('1', 0) && ed.activeAngleForTests() == 0);
+        FCHECK(ed.key('0', 0) && !ed.multicamOn());
+    }
     ed.command("Keyboard Shortcuts…");
     FCHECK(ed.dialogOpen() == "shortcuts");
     FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
@@ -313,5 +341,14 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(canvas.end().ok());
     const auto scopes = at("scopes");
     FCHECK(scopes.w > 200 && canvas.pixel(int(scopes.x + 10), int(scopes.y + 60)) == draftui::rgb(0x000000));
+    // The Reference Monitor (board ReferenceMonitor): opened from the Window menu, its picture area is #111111 and
+    // it starts on its own playhead, showing the composite picture.
+    ed.command("Reference Monitor");
+    canvas.begin();
+    ed.paint(canvas, 1440, 900);
+    FCHECK(canvas.end().ok());
+    const auto ref = at("reference_monitor");
+    FCHECK(ref.w > 100 && ref.h > 100);
+    FCHECK(ed.referenceForTests().gang == 0 && ed.referenceForTests().view == 0);
 }
 #endif

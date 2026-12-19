@@ -1,5 +1,7 @@
 // Platform tests: workspace docking, web panel manifests, hub/updater logic.
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -326,6 +328,32 @@ PTEST(track_levels_and_clip_audio_effects) {
     qd_project_free(p);
 }
 
+// Keyframe interpolation and removal (board Keyframes: Effect Controls' right-click), reported by clip.get.
+PTEST(keyframe_kinds_set_and_removed) {
+    qd_project* p = qd_project_new("Keys");
+    const qd_id seq = qd_sequence_add(p, "S", 1920, 1080, 25, 1);
+    const qd_id v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id c = qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})", 0.0, 4.0, "M");
+    PCHECK(qd_clip_set_motion(p, seq, c, "opacity", 1.0, 0, 0.0, 0) == 1);
+    PCHECK(qd_clip_set_motion(p, seq, c, "opacity", 0.0, 0, 2.0, 0) == 1);
+    PCHECK(qd_keyframe_set_kind(p, seq, c, 0, "opacity", 0.01, 4) == 1);   // within half a frame: the first keyframe
+    PCHECK(qd_keyframe_set_kind(p, seq, c, 0, "opacity", 1.0, 4) == 0);    // no keyframe there
+    PCHECK(qd_keyframe_set_kind(p, seq, c, 0, "opacity", 2.0, 5) == 1);
+    const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" +
+                          std::to_string(c) + "\",\"time\":1}}";
+    auto r = Json::parse(qd_bridge_call(p, q.c_str(), "project.read"));
+    PCHECK(r.ok());
+    if (r) {
+        const Json& kinds = r.value().at("result").at("keyframeKinds").at("opacity");
+        PCHECK(kinds.size() == 2 && kinds.asArray()[0].asNumber() == 4 && kinds.asArray()[1].asNumber() == 5);
+        // hold: the value stays 1 until the next keyframe
+        PCHECK(std::abs(r.value().at("result").at("motion").at("opacity").asNumber() - 1.0) < 1e-6);
+    }
+    PCHECK(qd_keyframe_remove(p, seq, c, 0, "opacity", 2.0) == 1);
+    PCHECK(qd_undo(p) == 1);  // undoable
+    qd_project_free(p);
+}
+
 // Sign-in gate (engine/src/account): what the app may do with the session it holds.
 PTEST(account_gate_and_session_check) {
     const long long now = 1800000000, day = 86400;
@@ -372,4 +400,41 @@ PTEST(media_waveform_peaks) {
         PCHECK(peaks[15] < 0.01f);                      // the silence
     }
     PCHECK(qd_media_waveform("no-such-file.wav", 10, nullptr, 0) == 0);
+}
+
+// Multi-camera (board Multicam): angles are stacked video tracks; switching cuts them and shows one angle.
+PTEST(multicam_switch_angle_cuts_and_shows_one_angle) {
+    qd_project* p = qd_project_new("Multicam");
+    const qd_id seq = qd_sequence_add(p, "S", 320, 180, 25, 1);
+    const qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO), v2 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    auto solid = [](const char* rgba) {
+        return std::string(R"({"nodes":[{"type":"source.solid","id":"7","params":{"color":{"value":)") + rgba + R"(}}}],"connections":[],"output":"7"})";
+    };
+    const qd_id a = qd_clip_add_generator(p, seq, v1, solid("[1,0,0,1]").c_str(), 0.0, 8.0, "Wide");
+    const qd_id b = qd_clip_add_generator(p, seq, v2, solid("[0,0,1,1]").c_str(), 0.0, 8.0, "Karim");
+    PCHECK(a && b);
+    const qd_id angles[] = {v1, v2};
+    PCHECK(qd_sequence_switch_angle(p, seq, angles, 2, v1, 0.0) == 1);  // angle 1 from the start
+    PCHECK(qd_sequence_switch_angle(p, seq, angles, 2, v2, 4.0) == 1);  // angle 2 from 4 s
+    std::vector<std::uint8_t> px(320 * 180 * 4);
+    int w = 0, h = 0;
+    auto centre = [&](double t) {
+        PCHECK(qd_render_frame(p, seq, t, 1.0f, px.data(), 320 * 4, &w, &h) == 1);
+        return std::array<int, 3>{px[(90 * 320 + 160) * 4], px[(90 * 320 + 160) * 4 + 1], px[(90 * 320 + 160) * 4 + 2]};
+    };
+    const auto before = centre(2.0), after = centre(6.0);
+    PCHECK(before[0] > 200 && before[2] < 50);  // red: angle 1 (angle 2 above it is disabled)
+    PCHECK(after[2] > 200 && after[0] < 50);    // blue: angle 2
+    // switching back to angle 1 at 2 s lasts only until the cut at 4 s
+    PCHECK(qd_sequence_switch_angle(p, seq, angles, 2, v1, 2.0) == 1);
+    PCHECK(centre(3.0)[0] > 200 && centre(6.0)[2] > 200);
+    // each angle alone, whatever is enabled: angle 2 at 3 s is blue though disabled there
+    PCHECK(qd_render_track_frame(p, seq, v2, 3.0, 1.0f, px.data(), 320 * 4, &w, &h) == 1);
+    PCHECK(px[(90 * 320 + 160) * 4 + 2] > 200 && px[(90 * 320 + 160) * 4] < 50);
+    PCHECK(qd_render_track_frame(p, seq, v1, 6.0, 1.0f, px.data(), 320 * 4, &w, &h) == 1);
+    PCHECK(px[(90 * 320 + 160) * 4] > 200);
+    PCHECK(qd_sequence_switch_angle(p, seq, angles, 2, 12345, 1.0) == 0);  // not an angle
+    PCHECK(qd_undo(p) == 1);  // one step: the last switch
+    PCHECK(centre(3.0)[2] < 50 || centre(3.0)[0] > 200);
+    qd_project_free(p);
 }

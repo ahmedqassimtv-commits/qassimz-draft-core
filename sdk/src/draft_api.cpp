@@ -43,6 +43,23 @@ using namespace qd;
 
 struct qd_project;
 namespace {
+// A keyframe's interpolation as Effect Controls draws it: 0 linear, 1 bezier, 4 hold, 5 ease in, 6 ease out.
+template <typename P>
+Json keyframeKinds(const P& prop) {
+    Json out = Json::array();
+    for (const auto& k : prop.keyframes()) {
+        int kind = 0;
+        if (k.interp == Interpolation::Hold) kind = 4;
+        else if (k.interp == Interpolation::Bezier) {
+            const Easing in = Easing::easeIn(), outE = Easing::easeOut();
+            kind = (k.easing.x1 == in.x1 && k.easing.x2 == in.x2 && k.easing.y2 == in.y2) ? 5
+                   : (k.easing.x1 == outE.x1 && k.easing.x2 == outE.x2) ? 6 : 1;
+        }
+        out.push(double(kind));
+    }
+    return out;
+}
+
 // One disk render cache for every open project (frames are stored by content, so projects can share them).
 std::mutex g_cacheMutex;
 std::shared_ptr<RenderCache> g_renderCache;
@@ -580,6 +597,14 @@ int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled) {
     return r ? 1 : fail(r);
 }
 
+int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* tracks, int count, qd_id active, double at) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!tracks || count <= 0) return fail("no angles");
+    auto r = p->editor->switchAngle(*s, std::vector<ObjectId>(tracks, tracks + count), active, secs(at));
+    return r ? 1 : fail(r);
+}
+
 int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
@@ -901,6 +926,52 @@ int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, 
     return r ? 1 : fail(r);
 }
 
+// One keyframe (within half a frame of `time`, clip time): its interpolation (Effect Controls' right-click,
+// board Keyframes) or removed. kind: 0 linear, 1 bezier (ease in and out), 4 hold, 5 ease in, 6 ease out.
+static int keyframeEdit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, int kind, bool remove) {
+    auto s = seqOf(p, seq);
+    if (!s || !clipOf(p, *s, clip)) return 0;
+    const std::string key = prop ? prop : "";
+    if (!remove && kind != 0 && kind != 1 && kind != 4 && kind != 5 && kind != 6) return fail("keyframe kind: 0, 1, 4, 5 or 6");
+    const Interpolation interp = kind == 4 ? Interpolation::Hold : kind == 0 ? Interpolation::Linear : Interpolation::Bezier;
+    const Easing ease = kind == 5 ? Easing::easeIn() : kind == 6 ? Easing::easeOut() : kind == 1 ? Easing::easeInOut() : Easing::linear();
+    const Time t = secs(time);
+    const Time tol = Rational(1, 2 * std::max(1, int(std::lround(s->frameRate.fps.toDouble()))));
+    bool found = false;
+    auto r = p->editor->modifyClip(*s, clip, remove ? "Clear Keyframe" : "Keyframe Interpolation", [&](Clip& c) {
+        auto edit = [&](auto& a) {
+            if (found) return;
+            found = remove ? a.removeKeyframeNear(t, tol) : a.setInterpolationNear(t, tol, interp, ease);
+        };
+        if (effect == 0) {
+            if (key == "position") edit(c.motion.position);
+            else if (key == "scale") edit(c.motion.scale);
+            else if (key == "anchor") edit(c.motion.anchor);
+            else if (key == "rotation") edit(c.motion.rotation);
+            else if (key == "opacity") edit(c.motion.opacity);
+            else if (key == "volume") edit(c.volumeDb);
+            return;
+        }
+        for (auto& e : c.effects) {
+            if (e->id() != effect || !e->findParam(key)) continue;
+            Param& pr = e->param(key);
+            edit(pr.f);
+            edit(pr.v2);
+            edit(pr.c);
+        }
+    });
+    if (!r) return fail(r);
+    return found ? 1 : fail("no keyframe there");
+}
+
+int qd_keyframe_set_kind(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, int kind) {
+    return keyframeEdit(p, seq, clip, effect, prop, time, kind, false);
+}
+
+int qd_keyframe_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time) {
+    return keyframeEdit(p, seq, clip, effect, prop, time, 0, true);
+}
+
 int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const double* v, int count,
                   double time) {
     auto s = seqOf(p, seq);
@@ -1193,6 +1264,44 @@ int qd_render_frame(qd_project* p, qd_id seq, double time, float quality, uint8_
     if (h) *h = oh;
     if (!rgba) return 1;
     auto r = p->renderer->renderFrame(*s, secs(time), {quality, p->backend});
+    if (!r) return fail(r);
+    copyImage(*r.value(), rgba, stride);
+    return 1;
+}
+
+int qd_render_track_frame(qd_project* p, qd_id seq, qd_id track, double time, float quality, uint8_t* rgba, int stride,
+                          int* w, int* h) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    TrackPtr t = s->findTrack(track);
+    if (!t || t->type != TrackType::Video) return fail("not a video track");
+    quality = quality <= 0 ? 1.0f : std::min(quality, 1.0f);
+    const int ow = std::max(1, static_cast<int>(s->width * quality)), oh = std::max(1, static_cast<int>(s->height * quality));
+    if (w) *w = ow;
+    if (h) *h = oh;
+    if (!rgba) return 1;
+    // A sequence that shares this one's format and only this track (its clips shown even where disabled); its id
+    // is derived from both, so the frame cache keeps each angle apart and still sees the track's edits.
+    Sequence angle;
+    {
+        std::shared_lock lk(p->project->lock);
+        angle.id = (s->id * 0x9E3779B97F4A7C15ULL) ^ track ^ (1ULL << 63);
+        angle.width = s->width;
+        angle.height = s->height;
+        angle.frameRate = s->frameRate;
+        angle.audioFormat = s->audioFormat;
+        angle.background = s->background;
+        auto copy = std::make_shared<Track>(*t);
+        copy->muted = false;
+        for (auto& c : copy->clips)  // the clip shown at `time`, as a shallow copy (same id and effects), enabled
+            if (!c->enabled && c->start <= secs(time) && secs(time) < c->end()) {
+                c = std::make_shared<Clip>(*c);
+                c->enabled = true;
+            }
+        angle.videoTracks.push_back(std::move(copy));
+        angle.revision = s->revision;
+    }
+    auto r = p->renderer->renderFrame(angle, secs(time), {quality, p->backend});
     if (!r) return fail(r);
     copyImage(*r.value(), rgba, stride);
     return 1;
@@ -1736,6 +1845,7 @@ Json timelineJson(const Sequence& s) {
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
+                cj["enabled"] = c->enabled;
                 Json fx = Json::array();
                 for (const auto& e : c->effects) fx.push(e->typeName());
                 cj["effects"] = std::move(fx);
@@ -1896,6 +2006,15 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         keys["opacity"] = times(c->motion.opacity);
         keys["volume"] = times(c->volumeDb);
         j["keyframes"] = std::move(keys);
+        // Each keyframe's interpolation, in the same order (0 linear, 1 bezier, 4 hold, 5 ease in, 6 ease out).
+        Json kinds = Json::object();
+        kinds["position"] = keyframeKinds(c->motion.position);
+        kinds["scale"] = keyframeKinds(c->motion.scale);
+        kinds["rotation"] = keyframeKinds(c->motion.rotation);
+        kinds["anchor"] = keyframeKinds(c->motion.anchor);
+        kinds["opacity"] = keyframeKinds(c->motion.opacity);
+        kinds["volume"] = keyframeKinds(c->volumeDb);
+        j["keyframeKinds"] = std::move(kinds);
         Json animated = Json::array();
         if (c->motion.position.isAnimated()) animated.push("position");
         if (c->motion.scale.isAnimated()) animated.push("scale");
@@ -1925,6 +2044,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
                     const Vec2 v = prm.v2.valueAt(local);
                     Json a = Json::array(); a.push(double(v.x)); a.push(double(v.y)); pj["value"] = std::move(a);
                     for (const auto& k : prm.v2.keyframes()) kt.push(k.time.toDouble());
+                    pj["kinds"] = keyframeKinds(prm.v2);
                     break;
                 }
                 case Param::Type::Color: {
@@ -1933,6 +2053,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
                     Json a = Json::array(); a.push(double(cv.r)); a.push(double(cv.g)); a.push(double(cv.b)); a.push(double(cv.a));
                     pj["value"] = std::move(a);
                     for (const auto& k : prm.c.keyframes()) kt.push(k.time.toDouble());
+                    pj["kinds"] = keyframeKinds(prm.c);
                     break;
                 }
                 case Param::Type::String: pj["type"] = "string"; pj["value"] = prm.s; break;
@@ -1940,6 +2061,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
                     pj["type"] = prm.type == Param::Type::Choice ? "choice" : prm.type == Param::Type::Bool ? "bool" : "float";
                     pj["value"] = double(prm.f.valueAt(local));
                     for (const auto& k : prm.f.keyframes()) kt.push(k.time.toDouble());
+                    pj["kinds"] = keyframeKinds(prm.f);
                     if (prm.type == Param::Type::Choice) {
                         Json ch = Json::array();
                         for (const auto& cname : prm.choices) ch.push(cname);

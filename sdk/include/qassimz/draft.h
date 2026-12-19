@@ -181,6 +181,10 @@ QD_API int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, d
 /* Audio Clip Mixer: the clip's pan (-1 left .. 1 right) and whether it plays (0 = disabled / muted). Undoable. */
 QD_API int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan);
 QD_API int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled);
+/* Multi-camera: the angles are video tracks over the same time. Switch to the angle on `active` at `at`
+ * (seconds): every angle track is cut there and, until the next cut on any angle track, only that angle's
+ * clips are enabled. One undo step. Returns 1, or 0 (qd_last_error). */
+QD_API int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* angle_tracks, int count, qd_id active, double at);
 QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration);
 
 /* ---- effects */
@@ -189,6 +193,12 @@ QD_API int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect);
 /* The stopwatch turned off: every keyframe of a property goes and it keeps its first keyframe's value. effect = 0:
  * the clip's own "position", "scale", "rotation", "anchor", "opacity" or "volume"; else that effect's parameter. */
 QD_API int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
+/* One keyframe (within half a frame of `time`, clip time) of a property (effect = 0: position, scale, rotation,
+ * anchor, opacity, volume; else the effect's parameter): its interpolation towards the next keyframe - kind 0
+ * linear, 1 bezier (ease in and out), 4 hold, 5 ease in, 6 ease out - or removed. clip.get reports each keyframe's
+ * kind ("keyframeKinds", and "kinds" per effect parameter). Undoable. */
+QD_API int qd_keyframe_set_kind(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, int kind);
+QD_API int qd_keyframe_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time);
 QD_API int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param,
                          const double* values, int count /* 1 float, 2 vec2, 4 color */, double time);
 
@@ -407,6 +417,10 @@ QD_API const char* qd_undo_name(qd_project* p);
 /* Pass rgba = NULL to query the size. quality: 1 full, 0.5 half, 0.25 quarter. */
 QD_API int qd_render_frame(qd_project* p, qd_id seq, double time, float quality,
                            uint8_t* rgba, int stride, int* out_w, int* out_h);
+/* One video track of the sequence alone (a multi-camera angle): the frame as if the other video tracks were
+ * hidden; disabled clips on this track are shown. Same arguments and sizes as qd_render_frame. */
+QD_API int qd_render_track_frame(qd_project* p, qd_id seq, qd_id track, double time, float quality,
+                                 uint8_t* rgba, int stride, int* w, int* h);
 QD_API int qd_render_timeline(qd_project* p, qd_id seq, const qd_timeline_view* view, uint8_t* rgba, int stride);
 QD_API int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view* view, int x, int y,
                                 qd_timeline_hit* out);

@@ -67,6 +67,7 @@ void Editor::paintPanel(const std::string& id, const Rect& b) {
     else if (id == "history") paintHistory(b);
     else if (id == "audio_clip_mixer") paintAudioClipMixer(b);
     else if (id == "timecode") paintTimecode(b);
+    else if (id == "reference_monitor") paintReferenceMonitor(b);
     else if (id == "progress") paintProgress(b);
     else if (id == "events") paintEvents(b);
     else if (id == "info") paintInfo(b);
@@ -82,6 +83,14 @@ void Editor::paintEmpty(const Rect& b, std::string_view) {
 
 // ---------------------------------------------------------------- Source / Program (Main, C-Transport, C-MonitorFooter)
 void Editor::paintMonitor(bool program, const Rect& b) {
+    if (program && m_trim.active) {  // Trim Mode takes the Program monitor's picture (TrimMode.cpp)
+        paintTrimMode(b);
+        if (m_trim.active) return;
+    }
+    if (program && m_multicam.on) {  // Multi-Camera View (Multicam.cpp)
+        paintMulticam(b);
+        return;
+    }
     const std::string side = program ? "pgm" : "src";
     const Rect pic{b.x, b.y, b.w, std::max(40.f, b.h - S::monitorFooter)};
     m_c->fillRect(pic, T(C::pasteboard));
