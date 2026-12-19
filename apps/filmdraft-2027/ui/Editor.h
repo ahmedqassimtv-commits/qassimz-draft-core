@@ -157,6 +157,7 @@ public:
     std::vector<std::string> textLayerTexts();
     bool trimModeOn() const { return m_trim.active; }  // tests
     qd_project* projectForTests() const { return m_project; }
+    void applyRenderBackend();  // the Graphics page's renderer choice, to the engine
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
     std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }
