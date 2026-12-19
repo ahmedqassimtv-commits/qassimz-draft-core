@@ -91,6 +91,11 @@ bool Editor::pressControl(const std::string& id) {
             m_pressed.clear();
             return true;
         }
+    // Which controls the last paint actually registered: a picture step that names the wrong one says so, with the list,
+    // instead of silently taking a picture of a closed menu.
+    std::fprintf(stderr, "pressControl: no control \"%s\". Registered:", id.c_str());
+    for (const auto& h : m_hits) std::fprintf(stderr, " %s", h.id.c_str());
+    std::fprintf(stderr, "\n");
     return false;
 }
 
