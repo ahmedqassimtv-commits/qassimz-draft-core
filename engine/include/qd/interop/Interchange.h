@@ -9,8 +9,10 @@
 //   Premiere project (.prproj)      yes     yes    Premiere Pro (through qcore-interchange: gzip CRC and size checked,
 //                                                  64 MiB limit). Export writes the object graph Premiere 2025 writes
 //                                                  (media streams with the file's real size, rate and channels; linked
-//                                                  video/audio); Premiere 2025 opens it. Not yet in Premiere's form:
-//                                                  transitions, markers, effects; titles are left out.
+//                                                  video/audio; the clip's Motion and Opacity as its intrinsic
+//                                                  components; markers; transitions and the effects it has a measured
+//                                                  Premiere form for); Premiere 2025 opens it. Titles, a speed change
+//                                                  and a keyframed effect parameter are refused, not written wrong.
 //
 // Stereo in FCP7 XML is written as Premiere writes it: two exploded tracks (premiereTrackType="Stereo",
 // sourcetrack 1 and 2) with <link>s between a shot's video and audio; a track of mono files is one stereo track
@@ -40,7 +42,8 @@ struct ImportReport {
 // What exportPrproj() must do about content the .prproj writer cannot carry. A .prproj that opens in Premiere and
 // quietly differs from the edit is worse than an export that stops, so a loss that changes what the edit is
 // (a speed change, a keyframed effect parameter, a title, a mix) fails the export and names itself; content that
-// is left out without changing the rest (motion settings, clip markers) is reported and the export goes ahead.
+// is left out without changing the rest (clip markers, keyframed motion written as its first value, a blend mode
+// other than Normal) is reported and the export goes ahead.
 // Either way the export writes nothing when it fails.
 struct PrprojExportOptions {
     // Write the file anyway, leaving out what the writer cannot carry. Off by default.

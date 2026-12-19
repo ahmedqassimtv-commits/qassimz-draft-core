@@ -5,6 +5,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1854,6 +1855,113 @@ std::string firstText(const PrIndex& ix, const Element* e, std::initializer_list
     return t ? xml::trim(t->text) : std::string();
 }
 
+// ---- Premiere's two intrinsic video components, Motion (id 1) and Opacity (id 2) ----------------------------
+// A clip's own motion and opacity live in those components, not in an effect, so they are read into the clip instead
+// of being skipped with the other intrinsic filters. The numbers are the ones Premiere writes: Position and Anchor
+// Point are fractions of the frame with 0.5 at the centre, Scale and Opacity are percentages.
+std::map<int, const Element*> intrinsicParams(const Element* compCore, const PrIndex& ix) {
+    std::map<int, const Element*> out;
+    for (const Element* prm : ix.list(ix.dig(compCore, {"Params"}), "Param")) {
+        std::string pid = prm->childText("ParameterID");
+        if (pid.empty()) {
+            if (const std::string* a = prm->attr("ParameterID"); a != nullptr) pid = *a;
+        }
+        if (!pid.empty()) out[std::atoi(pid.c_str())] = prm;
+    }
+    return out;
+}
+
+// A parameter's number: CurrentValue when Premiere wrote one, otherwise the value field of StartKeyframe
+// ("<time>,<value>,...").
+bool paramNumber(const Element* prm, double& out) {
+    std::string text = prm->childText("CurrentValue");
+    if (text.empty()) {
+        const std::string sk = prm->childText("StartKeyframe");
+        const size_t a = sk.find(',');
+        const size_t b = a == std::string::npos ? a : sk.find(',', a + 1);
+        if (a != std::string::npos && b != std::string::npos) text = sk.substr(a + 1, b - a - 1);
+    }
+    if (text.empty()) return false;
+    char* end = nullptr;
+    const double v = std::strtod(text.c_str(), &end);
+    if (end == text.c_str()) return false;
+    out = v;
+    return true;
+}
+
+// A PointComponentParam's pair: "<time>,<x>:<y>,...".
+bool paramPoint(const Element* prm, double& x, double& y) {
+    const std::string sk = prm->childText("StartKeyframe");
+    const size_t comma = sk.find(',');
+    if (comma == std::string::npos) return false;
+    const std::string rest = sk.substr(comma + 1);
+    const size_t colon = rest.find(':');
+    if (colon == std::string::npos) return false;
+    char* end = nullptr;
+    const double fx = std::strtod(rest.c_str(), &end);
+    if (end == rest.c_str()) return false;
+    const double fy = std::strtod(rest.c_str() + colon + 1, &end);
+    if (end == rest.c_str() + colon + 1) return false;
+    x = fx;
+    y = fy;
+    return true;
+}
+
+// The source frame size of a media file, which turns Premiere's Scale (a percentage of the source) into the engine's
+// (a multiplier of the fit-to-frame scale). {0, 0} when the file is not here or has no video.
+std::pair<int, int> probeSourceSize(const std::string& path, std::map<std::string, std::pair<int, int>>& cache) {
+    if (auto it = cache.find(path); it != cache.end()) return it->second;
+    std::pair<int, int> size{0, 0};
+    if (auto reader = openMediaReader(path)) {
+        const MediaInfo& info = reader.value()->info();
+        if (info.hasVideo) size = {info.width, info.height};
+    }
+    cache.emplace(path, size);
+    return size;
+}
+
+void readIntrinsicMotion(const Element* compCore, const PrIndex& ix, Clip& c, int frameW, int frameH,
+                         const std::string& path, std::map<std::string, std::pair<int, int>>& sizes, ImportReport& rep) {
+    const std::map<int, const Element*> ps = intrinsicParams(compCore, ix);
+    auto at = [&ps](int id) { return ps.find(id) == ps.end() ? nullptr : ps.find(id)->second; };
+    const double fw = frameW > 0 ? frameW : 1920.0, fh = frameH > 0 ? frameH : 1080.0;
+    double x = 0, y = 0, v = 0;
+    if (const Element* p = at(1); p != nullptr && paramPoint(p, x, y))
+        c.motion.position.set({float((x - 0.5) * fw), float((y - 0.5) * fh)});
+    if (const Element* p = at(2); p != nullptr && paramNumber(p, v)) {
+        double sx = v / 100.0, sy = sx;
+        if (const Element* q = at(3); q != nullptr && paramNumber(q, v)) sy = v / 100.0;
+        // Premiere's "Uniform Scale" checkbox (parameter 4) makes Scale Width a leftover: read one value for both.
+        if (const Element* u = at(4); u != nullptr && u->childText("StartKeyframe").find("true") != std::string::npos)
+            sy = sx;
+        // The engine's scale is a multiplier of the fit-to-frame scale; Premiere's is of the source's own pixels.
+        const auto src = probeSourceSize(path, sizes);
+        if (src.first > 0 && src.second > 0) {
+            const double fit = std::min(fw / src.first, fh / src.second);
+            if (fit > 0) {
+                sx /= fit;
+                sy /= fit;
+            }
+        } else if (std::abs(sx - 1.0) > 1e-6 || std::abs(sy - 1.0) > 1e-6) {
+            rep.warnings.push_back("clip '" + c.name +
+                                   "': its scale is read as Premiere wrote it, and the media is not here to check the "
+                                   "source size against the frame");
+        }
+        c.motion.scale.set({float(sx), float(sy)});
+    }
+    if (const Element* p = at(5); p != nullptr && paramNumber(p, v)) c.motion.rotation.set(float(v));
+    if (const Element* p = at(6); p != nullptr && paramPoint(p, x, y))
+        c.motion.anchor.set({float((x - 0.5) * fw), float((y - 0.5) * fh)});
+}
+
+void readIntrinsicOpacity(const Element* compCore, const PrIndex& ix, Clip& c) {
+    const std::map<int, const Element*> ps = intrinsicParams(compCore, ix);
+    const auto it = ps.find(1);
+    double v = 0;
+    if (it != ps.end() && paramNumber(it->second, v)) c.motion.opacity.set(float(v / 100.0));
+    // Blend mode: only Normal's Premiere number is known here, so a blend other than Normal is left as Normal.
+}
+
 } // namespace
 
 namespace {
@@ -1881,6 +1989,7 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
         Rational fps(25);
         SequencePtr seq;
         std::map<const Element*, ClipPtr> clipOfItem;  // track item object -> the clip made from it (for links)
+        std::map<std::string, std::pair<int, int>> sourceSizes;  // media path -> source frame size, probed once
         for (const Element* tg : se->child("TrackGroups")->childrenNamed("TrackGroup")) {
             const Element* group = ix.deref(tg->child("Second"));
             if (!group) continue;
@@ -1936,11 +2045,20 @@ Result<ProjectPtr> importPremiereDoc(const Element* root, ImportReport& rep) {
                         // Premiere's own clip volume is an audio filter with no display name, marked Intrinsic and
                         // named "Internal Volume Mono/Stereo/..." (FilterMatchName).
                         const std::string filterMatch = comp->childText("FilterMatchName");
+                        // Motion and Opacity are the two intrinsic components every clip carries: their parameters
+                        // are the clip's own motion, so they are read into the clip instead of skipped.
+                        if (match == "AE.ADBE Motion" || disp == "Motion") {
+                            readIntrinsicMotion(core ? core : comp, ix, *c, w, h, path, sourceSizes, rep);
+                            continue;
+                        }
+                        if (match == "AE.ADBE Opacity" || disp == "Opacity") {
+                            readIntrinsicOpacity(core ? core : comp, ix, *c);
+                            continue;
+                        }
                         const bool intrinsic = (core && lower(core->childText("Intrinsic")) == "true") ||
                                                filterMatch.starts_with("Internal ");
-                        if (intrinsic || match == "AE.ADBE Motion" || match == "AE.ADBE Opacity" || disp == "Motion" ||
-                            disp == "Opacity" || disp == "Volume" || disp == "Channel Volume" || disp == "Panner")
-                            continue;  // intrinsic effects (parameters read in a later version)
+                        if (intrinsic || disp == "Volume" || disp == "Channel Volume" || disp == "Panner")
+                            continue;  // other intrinsic filters: their parameters are not read yet
                         if (disp.empty()) disp = filterMatch;
                         const std::string type = video ? videoEffectForAdobe(match.empty() ? disp : match) : audioEffectForAdobe(disp);
                         if (video) {
@@ -2094,8 +2212,9 @@ namespace {
 //    animation is flattened to one value, a title that disappears, a mix that comes back at unity: the file would
 //    open in Premiere and be wrong. The export stops and names it, and writes nothing.
 //  - a notice is content that is left out and would be missed, but does not change the meaning of the rest (a
-//    motion setting, a clip marker, an effect this writer has no Premiere form for). It is reported and the
-//    export goes ahead, because the project around it is still the edit.
+//    clip marker, keyframed motion written as its first value, a blend mode other than Normal, an effect this writer
+//    has no Premiere form for). It is reported and the export goes ahead, because the project around it is still the
+//    edit.
 //
 // Both are reported through PrprojExportOptions::losses, so a caller can show them; only the fatal ones stop the
 // file.
@@ -2214,14 +2333,13 @@ void scanClipForPrproj(const Clip& c, const std::string& place, PrprojLosses& ou
         out.fatal("clip level is not written; the sound would come back at unity", place,
                   formatDb(c.volumeDb.staticValue()));
     if (c.pan != 0.0f) out.fatal("clip pan is not written", place);
-    // Content the writer leaves out that does not change the meaning of the rest.
-    if (c.motion.position.isAnimated() || c.motion.position.staticValue() != Vec2{0, 0} ||
-        c.motion.scale.isAnimated() || c.motion.scale.staticValue() != Vec2{1, 1} ||
-        c.motion.rotation.isAnimated() || c.motion.rotation.staticValue() != 0.0f ||
-        c.motion.anchor.isAnimated() || c.motion.anchor.staticValue() != Vec2{0, 0} ||
-        c.motion.opacity.isAnimated() || c.motion.opacity.staticValue() != 1.0f ||
-        c.motion.blend != BlendMode::Normal)
-        out.notice("clip motion, opacity and blend are written as Premiere's defaults", place);
+    // Content the writer leaves out that does not change the meaning of the rest. Motion and opacity are written now,
+    // so only what cannot be is reported: their animation, and a blend mode other than Normal.
+    if (c.motion.position.isAnimated() || c.motion.scale.isAnimated() || c.motion.rotation.isAnimated() ||
+        c.motion.anchor.isAnimated() || c.motion.opacity.isAnimated())
+        out.notice("keyframed motion or opacity is written as its first value, and the animation is lost", place);
+    if (c.motion.blend != BlendMode::Normal)
+        out.notice("clip blend mode is written as Normal", place, blendModeName(c.motion.blend));
     if (!c.markers.empty())
         out.notice("clip marker is not written", place, std::to_string(c.markers.size()) + " marker(s)");
     if (!c.enabled) out.notice("a disabled clip is written as an enabled one", place);
@@ -2332,6 +2450,29 @@ Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq, const PrprojExpor
                 ci.out_ticks = toPrTicks(c->sourceIn + c->duration * c->speed);
                 if (c->linkGroup != 0)
                     ci.link_group = linkGroups.try_emplace(c->linkGroup, std::uint32_t(linkGroups.size() + 1)).first->second;
+                // Motion and opacity, in the units the writer turns into Premiere's Motion (component 1) and
+                // Opacity (component 2). Animation is written as its first value; scanClipForPrproj has reported it.
+                if (kind == qi::track_kind::video) {
+                    // An animated property is written as its value at the clip's start (its first keyframe), which is
+                    // what scanClipForPrproj has already reported as a loss of the animation.
+                    auto first = [](const auto& p) {
+                        return p.isAnimated() ? p.valueAt(Rational(0)) : p.staticValue();
+                    };
+                    ci.motion.pos_x = first(c->motion.position).x;
+                    ci.motion.pos_y = first(c->motion.position).y;
+                    ci.motion.scale_x = first(c->motion.scale).x;
+                    ci.motion.scale_y = first(c->motion.scale).y;
+                    ci.motion.rotation = first(c->motion.rotation);
+                    ci.motion.anchor_x = first(c->motion.anchor).x;
+                    ci.motion.anchor_y = first(c->motion.anchor).y;
+                    ci.motion.opacity = first(c->motion.opacity);
+                    // Normal is the only blend mode whose Premiere number is known (18, measured); any other one has
+                    // already been reported, and a guessed number would change the look of the clip.
+                    ci.motion.blend = 18;
+                    ci.motion.animated = c->motion.position.isAnimated() || c->motion.scale.isAnimated() ||
+                                         c->motion.rotation.isAnimated() || c->motion.anchor.isAnimated() ||
+                                         c->motion.opacity.isAnimated();
+                }
                 // Video effects, by their Adobe name, with their numeric values (the writer puts the ones whose
                 // Premiere form it knows into that form).
                 if (kind == qi::track_kind::video)
