@@ -48,7 +48,7 @@ jobs:
           # merges. On a pull request only the suites its own diff touches are checked; on main, every suite.
           CHANGED=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            git fetch --no-tags origin "${{ github.base_ref }}"
             CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
           fi
           python3 tools/ci/count_gate.py --platform linux --kind qd-tests --output qd-tests.txt --changed $CHANGED
@@ -140,7 +140,7 @@ jobs:
           TSAN_OPTIONS="halt_on_error=1 suppressions=$PWD/tests/tsan.supp" ./build-tsan/qd-tests | tee qd-tests-tsan.txt
           CHANGED=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            git fetch --no-tags origin "${{ github.base_ref }}"
             CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
           fi
           python3 tools/ci/count_gate.py --platform tsan --kind qd-tests --output qd-tests-tsan.txt --changed $CHANGED
@@ -180,7 +180,7 @@ jobs:
           UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" ./build-asan/qd-tests | tee qd-tests-asan.txt
           CHANGED=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            git fetch --no-tags origin "${{ github.base_ref }}"
             CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
           fi
           python3 tools/ci/count_gate.py --platform asan --kind qd-tests --output qd-tests-asan.txt --changed $CHANGED
@@ -265,7 +265,7 @@ jobs:
           TSAN_OPTIONS="halt_on_error=1" ctest --test-dir build-qtsan/qcore -j4 --timeout 300 --output-on-failure --output-junit $PWD/qcore-tsan-junit.xml
           CHANGED=""
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            git fetch --no-tags origin "${{ github.base_ref }}"
             CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
           fi
           python3 tools/ci/count_gate.py --platform tsan --kind junit --output qcore-tsan-junit.xml --changed $CHANGED
@@ -344,7 +344,7 @@ jobs:
           # pwsh takes a step's result from its last command only: each gate's exit code is checked on its own.
           $changed = @()
           if ("${{ github.event_name }}" -eq "pull_request") {
-            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+            git fetch --no-tags origin "${{ github.base_ref }}"
             $changed = git diff --name-only "origin/${{ github.base_ref }}...HEAD"
           }
           python tools/ci/count_gate.py --platform windows --kind qd-tests --output qd-tests.txt --changed @changed

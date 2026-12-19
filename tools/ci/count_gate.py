@@ -132,6 +132,10 @@ def render(suites):
 
 def check(platform, measured, changed):
     expected = load_expected()
+    if not expected:
+        # Bootstrap guard: an empty file is checked against every suite, so it cannot be merged in that state.
+        print("count gate: .github/expected_counts.json has no suites yet - checking every suite")
+        changed = []
     failures = []
     checked = 0
     for key in sorted(measured):
