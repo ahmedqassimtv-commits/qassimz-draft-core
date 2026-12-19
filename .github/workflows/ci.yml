@@ -338,6 +338,44 @@ jobs:
             Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
             if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
           } finally { $bmp.Dispose() }
+      # The layout at several window sizes. The design's minimum is 1024 x 640 (the tokens' minWindowWidth/Height,
+      # the board's Responsive UI minimum); the window cannot be dragged smaller than that. Each run opens the
+      # window at one size and pictures it, so a panel that lays something out past its own rect - the Recent table
+      # painting across the New in 2027 column was one - is seen at the size where it happens.
+      - name: The layout at 1024 x 640, 1280 x 800 and 1600 x 1000
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          foreach ($size in @('1024x640', '1280x800', '1600x1000')) {
+            $png = "$PWD\home-$size.png"
+            if (Test-Path $png) { Remove-Item $png }
+            $env:FILMDRAFT_SIZE = $size
+            $env:FILMDRAFT_SHOT = $png
+            $p = Start-Process -FilePath $exe.FullName -PassThru
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error "the program did not close at $size"; exit 1 }
+            if ($p.ExitCode -ne 0) { Write-Error "the program exited with $($p.ExitCode) at $size"; exit 1 }
+            if (-not (Test-Path $png)) { Write-Error "no picture at $size"; exit 1 }
+            $bmp = [System.Drawing.Bitmap]::FromFile($png)
+            try {
+              $colours = @{}
+              for ($y = 0; $y -lt $bmp.Height; $y += 7) {
+                for ($x = 0; $x -lt $bmp.Width; $x += 7) { $colours[$bmp.GetPixel($x, $y).ToArgb()] = 1 }
+              }
+              Write-Host "$size`: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours"
+              if ($colours.Count -lt 8) { Write-Error "the picture at $size is blank"; exit 1 }
+            } finally { $bmp.Dispose() }
+          }
+      - name: Keep the layout pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-layout
+          path: home-*.png
+          if-no-files-found: warn
       - name: Keep the window picture
         if: always()
         uses: actions/upload-artifact@v4

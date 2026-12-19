@@ -391,7 +391,20 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     if (m_splash) DestroyWindow(m_splash);
     m_splash = nullptr;
     m_splashCanvas.reset();
-    ShowWindow(m_hwnd, SW_SHOWMAXIMIZED);
+    // FILMDRAFT_SIZE=WxH (design pixels): the window opens at that client size instead of maximised, so the layout
+    // can be looked at and pictured at several sizes. The layout rule is the tokens' own minimum - 1024 x 640, the
+    // board's Responsive UI minimum - held by the window's minimum track size, not a reflow below it.
+    bool sized = false;
+    if (const std::wstring want = envVar(L"FILMDRAFT_SIZE"); !want.empty()) {
+        int cw = 0, ch = 0;
+        if (std::swscanf(want.c_str(), L"%dx%d", &cw, &ch) == 2 && cw > 0 && ch > 0) {
+            RECT r{0, 0, LONG(std::lround(cw * f())), LONG(std::lround(ch * f()))};
+            AdjustWindowRectEx(&r, DWORD(GetWindowLongPtrW(m_hwnd, GWL_STYLE)), FALSE, 0);
+            SetWindowPos(m_hwnd, nullptr, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+            sized = true;
+        }
+    }
+    ShowWindow(m_hwnd, sized ? SW_SHOWNORMAL : SW_SHOWMAXIMIZED);
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
     // the check's steps failed (the reason is written beside the picture).

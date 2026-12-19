@@ -48,6 +48,10 @@ Color waveColor(Color clip) {
 }  // namespace
 
 void Editor::paintPanel(const std::string& id, const Rect& b) {
+    // Every panel is clipped to its own rect: a panel that lays something out too wide can then never paint over its
+    // neighbour. This is the general rule, not a fix for one table - the Recent table on Home was painting across the
+    // column beside it because nothing clipped it.
+    m_c->pushClip(b);
     if (id == "program" || id == "source") paintMonitor(id == "program", b);
     else if (id == "project") paintProject(b);
     else if (id == "timeline") paintTimeline(b);
@@ -74,6 +78,7 @@ void Editor::paintPanel(const std::string& id, const Rect& b) {
     else if (id == "metadata") paintMetadata(b);
     else if (id == "media_browser") paintMediaBrowser(b);
     else paintEmpty(b, panelTitle(id));
+    m_c->popClip();
 }
 
 void Editor::paintEmpty(const Rect& b, std::string_view) {

@@ -501,3 +501,30 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(ed.referenceForTests().gang == 0 && ed.referenceForTests().view == 0);
 }
 #endif
+
+FTEST(filmdraft2027_whats_new_closes_and_comes_back) {
+    // Home's "New in 2027" column could not be dismissed. It now closes from its own button, the choice is kept in
+    // General/New in 2027, and Window > New in 2027 brings it back - so closing it never loses it.
+    const std::string dir = freshDir("fd2027_whats_new");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    auto win = ed.barItems(7);
+    FCHECK(row(win, "New in 2027") && row(win, "New in 2027")->checked);
+    ed.command("New in 2027");
+    win = ed.barItems(7);
+    FCHECK(row(win, "New in 2027") && !row(win, "New in 2027")->checked);
+    // Kept: a second editor on the same settings directory starts with the column closed.
+    {
+        FakeHost host2(dir);
+        fd::Editor ed2(host2, paths());
+        FCHECK(ed2.load(err));
+        auto win2 = ed2.barItems(7);
+        FCHECK(row(win2, "New in 2027") && !row(win2, "New in 2027")->checked);
+        ed2.command("New in 2027");
+        win2 = ed2.barItems(7);
+        FCHECK(row(win2, "New in 2027") && row(win2, "New in 2027")->checked);
+    }
+}

@@ -66,6 +66,7 @@ Editor::~Editor() {
 
 bool Editor::load(std::string& error) {
     loadPrefs();
+    m_whatsNew = prefBool("General", "New in 2027", true);
     loadShortcuts();
     auto menus = MenuSet::load(m_paths.menus);
     if (!menus) {
@@ -775,7 +776,7 @@ const std::map<std::string, std::string, std::less<>> kPanelOf{
 bool Editor::enabled(const std::string& cmd) const {
     const bool p = m_project != nullptr, idle = !m_exporting;
     static const std::set<std::string, std::less<>> always{"Open Project…", "Project…", "Exit", "About FilmDraft Pro…",
-                                                           "Maximize Frame", "Copy System Info"};
+                                                           "Maximize Frame", "Copy System Info", "New in 2027"};
     if (always.count(cmd) || cmd == "Sequence…" || cmd.rfind("prefs:", 0) == 0 || cmd.rfind("open:", 0) == 0 || cmd.rfind("theme:", 0) == 0 || cmd.rfind("workspace:", 0) == 0 ||
         cmd.rfind("quality:", 0) == 0 || cmd.rfind("label:", 0) == 0)
         return true;
@@ -820,6 +821,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Multi-Camera View") return m_multicam.on;
     if (cmd.rfind("Select Camera ", 0) == 0) return activeAngle() + 1 == std::atoi(cmd.c_str() + 14);
     if (cmd == "Linked Selection") return m_linked;
+    if (cmd == "New in 2027") return m_whatsNew;
     if (cmd.rfind("theme:", 0) == 0) return cmd.substr(6) == m_theme;
     if (cmd.rfind("workspace:", 0) == 0) return cmd.substr(10) == m_workspaceName;
     if (cmd.rfind("quality:", 0) == 0) return std::fabs(std::stof(cmd.substr(8)) - m_quality) < 1e-3;
@@ -875,6 +877,15 @@ void Editor::command(const std::string& cmd) {
             qd_panel_set_label(m_project, &id, 1, label);
             edited();
         }
+        return;
+    }
+    if (cmd == "New in 2027") {
+        // The Home column: closed from its own button, brought back from here. The choice is remembered, so it stays
+        // closed across launches and is never lost - the row is the way back.
+        m_whatsNew = !m_whatsNew;
+        m_prefs[prefKey("General", "New in 2027")] = m_whatsNew;
+        savePrefs();
+        m_host.invalidate();
         return;
     }
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
