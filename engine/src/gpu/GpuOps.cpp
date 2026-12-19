@@ -104,6 +104,11 @@ DevicePtr defaultDevice() {
     return g_device;
 }
 
+DevicePtr defaultDeviceIfReady() {
+    std::lock_guard lock(g_mutex);
+    return g_tried ? g_device : DevicePtr{};
+}
+
 void setDefaultDevice(DevicePtr d) {
     std::lock_guard lock(g_mutex);
     g_device = std::move(d);

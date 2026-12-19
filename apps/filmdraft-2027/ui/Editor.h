@@ -755,6 +755,7 @@ private:
     Rect m_tlArea;  // the clips area (right of the headers, under the ruler)
     bool m_snap = true, m_linked = true;
     std::string m_tool = "select";
+    bool m_gpuReported = false;  // the one thing said when no graphics device could be created
     qd_id m_dragClip = 0;
     double m_dragStart = 0, m_dragOffset = 0;
     bool m_dragMoved = false;

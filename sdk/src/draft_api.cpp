@@ -11,7 +11,9 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 
+#include "qd/gpu/Gpu.h"
 #include "qd/image/ImageOps.h"
 #include "qd/ui/DesignTokens.h"
 #include "qd/core/Log.h"
@@ -1262,7 +1264,57 @@ const char* qd_undo_name(qd_project* p) {
     return p->scratch.c_str();
 }
 
+// ---- graphics device: created on a worker, never on a thread that must stay responsive
+namespace {
+std::mutex g_gpuMutex;
+std::string g_gpuError;   // why the device could not be made, once we know
+bool g_gpuStarted = false;
+}  // namespace
+
+namespace {
+// True while the device is being created and has not answered yet: a render on this thread would wait on the driver,
+// which is exactly what must never happen on the interface thread. False once it is ready, and false again once it has
+// failed - a machine with no usable GPU then renders on the CPU path as it always did.
+bool gpuCreationInFlight() {
+    bool started = false, failed = false;
+    {
+        std::lock_guard lock(g_gpuMutex);
+        started = g_gpuStarted;
+        failed = !g_gpuError.empty();
+    }
+    return started && !failed && !qd::gpu::defaultDeviceIfReady();
+}
+}  // namespace
+
+void qd_gpu_prepare(void) {
+    {
+        std::lock_guard lock(g_gpuMutex);
+        if (g_gpuStarted) return;
+        g_gpuStarted = true;
+    }
+    std::thread([] {
+        const qd::gpu::DevicePtr dev = qd::gpu::defaultDevice();  // may block on the driver; not the interface thread
+        std::lock_guard lock(g_gpuMutex);
+        if (!dev) g_gpuError = "the graphics device could not be created";
+    }).detach();
+}
+
+int qd_gpu_ready(void) { return qd::gpu::defaultDeviceIfReady() ? 1 : 0; }
+
+const char* qd_gpu_status_json(void) {
+    static thread_local std::string out;
+    qd::Json j = qd::Json::object();
+    j["ready"] = qd_gpu_ready() != 0;
+    {
+        std::lock_guard lock(g_gpuMutex);
+        j["error"] = g_gpuError;
+    }
+    out = j.dump(0);
+    return out.c_str();
+}
+
 int qd_render_frame(qd_project* p, qd_id seq, double time, float quality, uint8_t* rgba, int stride, int* w, int* h) {
+    if (gpuCreationInFlight()) return fail("the graphics device is still being created");  // never wait on a driver here
     auto s = seqOf(p, seq);
     if (!s) return 0;
     quality = quality <= 0 ? 1.0f : std::min(quality, 1.0f);
@@ -1277,6 +1329,7 @@ int qd_render_frame(qd_project* p, qd_id seq, double time, float quality, uint8_
 }
 
 int qd_render_track_frame(qd_project* p, qd_id seq, qd_id track, double time, float quality, uint8_t* rgba, int stride,
+    if (gpuCreationInFlight()) return fail("the graphics device is still being created");  // never wait on a driver here
                           int* w, int* h) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
@@ -1886,6 +1939,7 @@ int qd_clip_set_frame_interpolation(qd_project* p, qd_id seq, qd_id clip, int mo
 }
 
 int qd_render_scope(qd_project* p, qd_id seq, double time, const char* kind, int width, int height, uint8_t* rgba, int stride) {
+    if (gpuCreationInFlight()) return fail("the graphics device is still being created");  // never wait on a driver here
     auto s = seqOf(p, seq);
     if (!s) return 0;
     ScopeKind k;

@@ -101,6 +101,9 @@ std::vector<AdapterInfo> enumerateAdapters();
 DevicePtr createDevice(int index = -1);
 // Shared engine-wide device (lazily created; null when unavailable).
 DevicePtr defaultDevice();
+// The shared device only if it has already been created. Never creates one, so a caller that must not block on a
+// driver - the interface thread, inside a paint - can ask whether the GPU is ready and carry on without it.
+DevicePtr defaultDeviceIfReady();
 void setDefaultDevice(DevicePtr d);
 
 } // namespace qd::gpu

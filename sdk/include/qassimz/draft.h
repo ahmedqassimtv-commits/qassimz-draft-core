@@ -369,6 +369,15 @@ QD_API int qd_sequence_export_interchange(qd_project* p, qd_id seq, const char* 
 /* ---- stills: render one frame to .png/.jpg/.tif/.webp/.exr/.psd (bit_depth 8 or 16 for png/tif) */
 QD_API int qd_frame_export_image(qd_project* p, qd_id seq, double time, const char* path, int bit_depth);
 
+/* ---- graphics device
+ * Creating a GPU device can block for a long time on a driver, so the program must never do it from a thread that has
+ * to stay responsive. qd_gpu_prepare starts creating the shared device on a worker and returns at once (idempotent);
+ * qd_gpu_ready answers whether it exists and never creates one; qd_gpu_status_json says {"ready","error"} so the
+ * program can tell the user why the picture is missing instead of showing a blank monitor. */
+QD_API void qd_gpu_prepare(void);
+QD_API int qd_gpu_ready(void);
+QD_API const char* qd_gpu_status_json(void);
+
 /* ---- text & colour */
 QD_API const char* qd_fonts_json(void);        /* installed font families */
 QD_API const char* qd_color_spaces_json(void); /* [{id,name}] for the Color Space Transform effect */

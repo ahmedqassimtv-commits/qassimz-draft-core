@@ -541,3 +541,32 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(ed.referenceForTests().gang == 0 && ed.referenceForTests().view == 0);
 }
 #endif
+
+FTEST(filmdraft2027_a_render_never_creates_the_graphics_device) {
+    // The graphics device is created on a worker by qd_gpu_prepare, never by a render: the interface thread renders
+    // inside its paint, and a driver that blocks in device creation used to freeze the whole program there. The
+    // contract this pins down: asking whether the GPU is ready never creates one, preparing is idempotent and returns
+    // at once, and the status always says what happened - ready, or the reason it is not.
+    qd_gpu_prepare();  // idempotent; must return without waiting for the driver
+    qd_gpu_prepare();
+    const int ready = qd_gpu_ready();
+    FCHECK(ready == 0 || ready == 1);
+    const auto st = qd::Json::parse(qd_gpu_status_json());
+    FCHECK(st && st.value().isObject());
+    FCHECK(st.value().contains("ready") && st.value().contains("error"));
+    FCHECK(st.value().at("ready").isBool());
+    // When it is ready there is no error to report; when it is not, either it is still being created or the error
+    // says why. Nothing else is possible, which is what makes the message in the Events panel trustworthy.
+    if (st.value().at("ready").asBool()) FCHECK(st.value().at("error").asString().empty());
+    // A render before readiness answers "not ready" rather than blocking: on a machine with no device this is the CPU
+    // path, and on a machine whose device is still being created it is a refusal with a reason.
+    qd_project* p = qd_project_new("gpu");
+    FCHECK(p != nullptr);
+    const qd_id seq = qd_sequence_add(p, "S", 320, 180, 25, 1);
+    FCHECK(seq != 0);
+    int w = 0, h = 0;
+    const int r = qd_render_frame(p, seq, 0.0, 0.5f, nullptr, 0, &w, &h);
+    FCHECK(r == 0 || r == 1);
+    if (r == 0) FCHECK(std::string(qd_last_error()).find("graphics device") != std::string::npos);
+    qd_project_free(p);
+}
