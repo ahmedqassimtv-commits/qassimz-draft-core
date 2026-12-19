@@ -153,6 +153,33 @@ bool haveEncoder(const std::string&) { return false; }
 
 } // namespace
 
+#ifdef QD_HAS_FFMPEG
+// Which encoder this row will actually use with no GPU and no GPL encoders, and whether that encoder has a quality
+// setting. OpenH264 is the one that does not: its rate control ignores the target rate, so every quality writes the
+// same bytes (measured at 320x180: CRF 16 and CRF 26 both 23584). x264, x265, libvpx and the GPU encoders all take a
+// quality number, so nothing is said about them.
+void qualitySupport(ExportFormat& f) {
+    if (f.group != "video" || f.codec.empty()) return;
+    EncodeSettings s;
+    s.videoCodec = f.codec;
+    s.hardware = HardwareMode::Off;
+    s.allowGpl = false;
+    s.width = 320;
+    s.height = 180;
+    s.frameRate = FrameRate{Rational(25)};
+    std::string software;
+    for (const auto& c : ffhw::encoderCandidates(s))
+        if (!c.hardware) { software = c.name; break; }
+    if (software == "libopenh264") {
+        f.qualityControl = false;
+        f.qualityReason = "this build's software H.264 encoder (OpenH264) has no quality setting: it encodes at a "
+                          "fixed quality, so the quality control would change nothing in the file";
+    }
+}
+#else
+void qualitySupport(ExportFormat&) {}
+#endif
+
 const std::vector<ExportFormat>& videoExportFormats() {
     static const std::vector<ExportFormat> formats = [] {
         std::vector<ExportFormat> out;
@@ -193,6 +220,7 @@ const std::vector<ExportFormat>& videoExportFormats() {
                                  f.audioOptions.end());
             f.reason = rowUnavailable(r, &f.hardware);
             f.available = f.reason.empty();
+            qualitySupport(f);
             out.push_back(std::move(f));
         }
         return out;
@@ -291,6 +319,8 @@ std::string exportFormatsJson() {
             o["hardware"] = f.hardware;
             o["available"] = f.available;
             o["reason"] = f.reason;
+            o["qualityControl"] = f.qualityControl;
+            o["qualityReason"] = f.qualityReason;
             formats.push(std::move(o));
         }
         group["formats"] = std::move(formats);

@@ -260,10 +260,17 @@ MXTEST(export_matrix_one_setting_changes_only_that_property) {
     const auto high = once(*row, "q16.mp4", 16, "", 0, 0);
     const auto low = once(*row, "q26.mp4", 26, "", 0, 0);
     MXCHECK(high.video == low.video && high.w == low.w && high.h == low.h);
-    if (high.bytes == low.bytes)
-        std::printf("  quality: CRF 16 and CRF 26 both wrote %ju bytes with the %s encoder\n", high.bytes,
-                    high.encoder.c_str());
-    MXCHECK(high.bytes != low.bytes);
+    if (row->qualityControl) {
+        if (high.bytes == low.bytes)
+            std::printf("  quality: CRF 16 and CRF 26 both wrote %ju bytes with the %s encoder\n", high.bytes,
+                        high.encoder.c_str());
+        MXCHECK(high.bytes != low.bytes);
+    } else {
+        // The row says its encoder has no quality setting, so the page disables the control instead of drawing one
+        // that does nothing. The claim itself is checked: the same setting either way has to write the same file.
+        MXCHECK(!row->qualityReason.empty());
+        MXCHECK(high.bytes == low.bytes);
+    }
     // Quality on VP9: libvpx has a real quality parameter (0..63), so a better quality has to write more.
     const ExportFormat* vp9 = findExportFormat("vp9-webm");
     MXCHECK(vp9 != nullptr && vp9->available);
