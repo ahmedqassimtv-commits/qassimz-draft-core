@@ -1,6 +1,7 @@
 // FilmDraft Pro 2027 - Markers, History, Info (boards Markers, HistoryInfo), Metadata (board Metadata) and the Media
 // Browser (board MediaBrowser): what the project, the sequence and this computer really hold.
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>

@@ -21,6 +21,8 @@
 #include <windows.h>
 #else
 #include <unistd.h>
+#include <cstdlib>
+#include <cstdio>
 #endif
 
 #include "Editor.h"

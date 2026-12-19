@@ -2,8 +2,10 @@
 // browses this computer and brings the chosen files into the project (with a bin, a sequence, proxies); Export
 // writes the sequence with the chosen format, size and quality, with its preview and the estimated file size.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 
 #include "Editor.h"

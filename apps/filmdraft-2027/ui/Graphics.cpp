@@ -3,8 +3,12 @@
 // Essential Graphics (the selected text layer's text, font, size, alignment, fill, stroke and shadow, which are the
 // engine's Text generator parameters).
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <tuple>
 
 #include "Editor.h"
 #include "Style.h"

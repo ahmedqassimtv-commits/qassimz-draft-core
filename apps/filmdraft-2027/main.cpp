@@ -23,6 +23,8 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <iterator>
+#include <cstdio>
 
 #include "Editor.h"
 #include "draftui/Board.h"

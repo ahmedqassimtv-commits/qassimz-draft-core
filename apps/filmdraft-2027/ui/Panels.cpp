@@ -2,10 +2,11 @@
 // C-MonitorFooter, C-TrackHeader, C-Ruler, C-Clip, C-Slider, C-ToolButton, C-MeterScroll) at their real size:
 // every panel takes the size its group has, nothing is scaled, nothing is sample data.
 #include <algorithm>
-#include <map>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
+#include <map>
 
 #include "Editor.h"
 #include "Style.h"

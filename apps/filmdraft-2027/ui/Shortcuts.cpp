@@ -3,6 +3,7 @@
 // folder; the Keyboard Shortcuts dialog draws the board's keyboard coloured by what each key does, lists the
 // commands and their keys, and assigns a key by clicking a command's shortcut and pressing the keys.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
