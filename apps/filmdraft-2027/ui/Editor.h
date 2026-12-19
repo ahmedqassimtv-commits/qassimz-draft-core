@@ -117,6 +117,9 @@ public:
 
     bool load(std::string& error);  // menus, tokens, workspace, recent projects
     void setTheme(const std::string& name);
+    // The colour a board colour becomes under the current theme: what the test reads to prove a theme really changed
+    // the colours rather than only the stored name.
+    Color themeColor(Color board) const { return T(board); }
     const std::string& theme() const { return m_theme; }
 
     // screens and projects

@@ -835,3 +835,23 @@ FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
     FCHECK(std::string(fd::prefWhyNot("Graphics/Text engine")).size() > 0);
     FCHECK(std::string(fd::prefWhyNot("Graphics/Show safe margins when a text layer is selected")).size() > 0);
 }
+
+FTEST(filmdraft2027_theme_changes_the_colours) {
+    // The Appearance page had no theme selector at all: the three colour sets in the tokens file could not be chosen,
+    // and the control that looked like one was the Brightness slider. This proves the switch reaches the palette - a
+    // known board colour becomes a different colour - and that the choice is kept.
+    FakeHost host(freshDir("fd2027_theme"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    ed.command("theme:dark");
+    const draftui::Color darkPanel = ed.themeColor(draftui::rgb(0x1E1E1E));
+    const draftui::Color darkText = ed.themeColor(draftui::rgb(0xF2F2F2));
+    ed.command("theme:light");
+    const draftui::Color lightPanel = ed.themeColor(draftui::rgb(0x1E1E1E));
+    const draftui::Color lightText = ed.themeColor(draftui::rgb(0xF2F2F2));
+    FCHECK(darkPanel != lightPanel);  // the panel colour moved
+    FCHECK(darkText != lightText);    // and the text with it
+    ed.command("theme:dark");
+    FCHECK(ed.themeColor(draftui::rgb(0x1E1E1E)) == darkPanel);
+}
