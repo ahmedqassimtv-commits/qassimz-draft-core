@@ -321,10 +321,18 @@ jobs:
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
           $env:FILMDRAFT_SHOT = "$PWD\app-window.png"
           if (Test-Path app-window.png) { Remove-Item app-window.png }
-          $p = Start-Process -FilePath $exe.FullName -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Error 'the program did not close within 60 s'; exit 1 }
-          if ($p.ExitCode -ne 0) { Write-Error "the program exited with $($p.ExitCode): no window was drawn"; exit 1 }
-          if (-not (Test-Path app-window.png)) { Write-Error 'the program exited without saving a window picture'; exit 1 }
+          if (Test-Path app-window.log) { Remove-Item app-window.log }
+          if (Test-Path app-window.err) { Remove-Item app-window.err }
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput app-window.log -RedirectStandardError app-window.err
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host 'the program did not close within 60 s'; $failed = $true }
+          elseif ($p.ExitCode -ne 0) { Write-Host "the program exited with $($p.ExitCode): no window was drawn"; $failed = $true }
+          elseif (-not (Test-Path app-window.png)) { Write-Host 'the program exited without saving a window picture'; $failed = $true }
+          # The program's own output, printed before the step can fail: a start-up failure says what it was on stderr.
+          Write-Host '--- app-window.log'
+          Get-Content app-window.log -ErrorAction SilentlyContinue | Write-Host
+          Write-Host '--- app-window.err'
+          Get-Content app-window.err -ErrorAction SilentlyContinue | Write-Host
+          if ($failed) { Write-Error 'the program did not start and draw its window; its output is above'; exit 1 }
           Add-Type -AssemblyName System.Drawing
           $bmp = [System.Drawing.Bitmap]::FromFile("$PWD\app-window.png")
           try {
@@ -359,10 +367,34 @@ jobs:
           $env:FILMDRAFT_SHOT_MENU = 'pgm:quality'
           if (Test-Path dropdown.png) { Remove-Item dropdown.png }
           $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput dropdown.log -RedirectStandardError dropdown.err
-          if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error 'the program did not close within 90 s'; exit 1 }
-          Get-Content dropdown.err -ErrorAction SilentlyContinue | Write-Host
-          if (-not (Test-Path dropdown.png)) { Write-Error "the program exited with $($p.ExitCode) and saved no picture"; exit 1 }
-          if (Test-Path dropdown.png.error.txt) { Get-Content dropdown.png.error.txt; exit 1 }
+          # Whatever the exit path, the program's own output is printed: a red job whose cause sits unread in
+          # dropdown.log is the defect this step exists to avoid. The picture is uploaded either way (see the step
+          # below), because a program that drew the menu and then failed to close still produced the evidence.
+          $failed = $false
+          try {
+            if (-not $p.WaitForExit(90000)) {
+              $p.Kill()
+              Write-Host 'HANG: the program did not close within 90 s (it saved its picture, so the hang is at exit)'
+              $failed = $true
+            } elseif ($p.ExitCode -ne 0) {
+              Write-Host "the program exited with $($p.ExitCode)"
+              $failed = $true
+            } elseif (-not (Test-Path dropdown.png)) {
+              Write-Host 'the program exited without saving a picture'
+              $failed = $true
+            } elseif (Test-Path dropdown.png.error.txt) {
+              Write-Host 'the script its own reason:'
+              Get-Content dropdown.png.error.txt | Write-Host
+              $failed = $true
+            }
+          } finally {
+            Write-Host '--- dropdown.log'
+            Get-Content dropdown.log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- dropdown.err'
+            Get-Content dropdown.err -ErrorAction SilentlyContinue | Write-Host
+            if (Test-Path dropdown.png) { Write-Host "the picture was saved: $((Get-Item dropdown.png).Length) bytes" }
+          }
+          if ($failed) { Write-Error 'the dropdown step failed; the program output above says why'; exit 1 }
       - name: Keep the dropdown picture
         if: always()
         uses: actions/upload-artifact@v4
