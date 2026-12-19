@@ -37,6 +37,12 @@ struct RenderContext {
     int maxGrow = 0;
     // Named external images (e.g. "source" = the decoded clip frame).
     std::map<std::string, ConstImagePtr> externals;
+    // Optional clip/sequence metadata populated by Renderer for burn-in effects (Clip Name, Timecode).
+    std::string clipName;
+    std::string sequenceName;
+    std::string mediaFileName;
+    Time sequenceTime;
+    Time mediaTime;
 };
 
 // A parameter: animatable float / vec2 / color, with UI metadata.

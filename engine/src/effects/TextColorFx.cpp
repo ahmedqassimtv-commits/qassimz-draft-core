@@ -1,9 +1,11 @@
 // Draft Core engine (Qassimz Draft) - text title generator and colour-space effects.
 #include <cmath>
+#include <cstdio>
 #include <sstream>
 
 #include "qd/color/ColorManagement.h"
 #include "qd/core/Log.h"
+#include "qd/gpu/Gpu.h"
 #include "qd/graph/Node.h"
 #include "qd/image/ImageOps.h"
 #include "qd/text/Text.h"
@@ -122,6 +124,203 @@ public:
     }
 };
 
+
+// Builds a semi-transparent black pill with crisp white text for burn-in overlays (Clip Name, Timecode).
+std::shared_ptr<Image> renderBurnInLabel(const std::string& label, float fontSize, float bgOpacity, bool fieldDot) {
+    text::TextStyle st;
+    st.text = label.empty() ? " " : label;
+    st.family = "Noto Sans";
+    st.weight = 600;
+    st.size = std::max(4.0f, fontSize);
+    st.fill = {1.0f, 1.0f, 1.0f, 1.0f};
+    st.align = text::Align::Start;
+    auto r = text::render(st);
+    if (!r) {
+        QD_WARN("burn-in text: {}", r.error().message);
+        return nullptr;
+    }
+    const Image& txt = r.value();
+    const int padX = std::max(2, static_cast<int>(std::lround(st.size * 0.35f)));
+    const int padY = std::max(2, static_cast<int>(std::lround(st.size * 0.22f)));
+    const int dotSpace = fieldDot ? std::max(4, static_cast<int>(std::lround(st.size * 0.55f))) : 0;
+    const int bw = txt.width() + padX * 2 + dotSpace;
+    const int bh = txt.height() + padY * 2;
+    auto box = std::make_shared<Image>(bw, bh);
+    const float bgA = clamp01(bgOpacity);
+    if (bgA > 1e-4f) ops::drawRect(*box, {0.0f, 0.0f}, {static_cast<float>(bw), static_cast<float>(bh)}, {0.0f, 0.0f, 0.0f, bgA});
+    if (fieldDot) {
+        const float dr = std::max(1.5f, st.size * 0.14f);
+        ops::drawCircle(*box, {static_cast<float>(padX) + dr, static_cast<float>(bh) * 0.5f}, dr, {1.0f, 1.0f, 1.0f, 1.0f});
+    }
+    ops::composite(*box, txt, Mat3::translate({static_cast<float>(padX + dotSpace), static_cast<float>(padY)}), 1.0f);
+    return box;
+}
+
+std::string formatTimecodeString(int64_t frame, int fmt, int dispIdx) {
+    if (frame < 0) frame = 0;
+    if (fmt == 1) return std::to_string(frame);
+    if (fmt == 2) return std::to_string(frame / 40) + "+" + (frame % 40 < 10 ? "0" : "") + std::to_string(frame % 40);
+    if (fmt == 3) return std::to_string(frame / 16) + "+" + (frame % 16 < 10 ? "0" : "") + std::to_string(frame % 16);
+
+    static constexpr int kFps[7] = {24, 25, 30, 30, 30, 50, 60};
+    const int idx = std::clamp(dispIdx, 0, 6);
+    const bool drop = (idx == 2);
+    const int fps = kFps[idx];
+    int64_t f = frame;
+    if (drop) {
+        // Standard SMPTE 29.97 drop-frame: drop 2 frame numbers per minute except every 10th minute.
+        constexpr int64_t kFramesPer10Min = 17982;
+        constexpr int64_t kFramesPerMin = 1798;
+        const int64_t d = f / kFramesPer10Min;
+        const int64_t m = f % kFramesPer10Min;
+        f += 18 * d + (m >= 2 ? 2 * ((m - 2) / kFramesPerMin) : 0);
+    }
+    const int64_t ff = f % fps;
+    const int64_t totalSec = f / fps;
+    const int64_t ss = totalSec % 60;
+    const int64_t mm = (totalSec / 60) % 60;
+    const int64_t hh = totalSec / 3600;
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%02lld:%02lld:%02lld%c%02lld", static_cast<long long>(hh),
+                  static_cast<long long>(mm), static_cast<long long>(ss), drop ? ';' : ':',
+                  static_cast<long long>(ff));
+    return buf;
+}
+
+FrameRate timecodeDisplayRate(int dispIdx) {
+    switch (std::clamp(dispIdx, 0, 6)) {
+        case 0: return FrameRate{Rational(24)};
+        case 1: return FrameRate{Rational(25)};
+        case 2:
+        case 3: return FrameRate{Rational(30000, 1001)};
+        case 4: return FrameRate{Rational(30)};
+        case 5: return FrameRate{Rational(50)};
+        default: return FrameRate{Rational(60)};
+    }
+}
+
+class ClipNameFx final : public Node {
+public:
+    ClipNameFx() : Node("fx.video.clip_name", 1) {
+        addVec2("position", "Position", {960.0f, 980.0f});
+        addChoice("alignment", "Alignment", {"Left", "Centre", "Right"}, 1);
+        addFloat("size", "Size", 12.0f, 0.0f, 100.0f);
+        addFloat("opacity", "Opacity", 60.0f, 0.0f, 100.0f);
+        addChoice("display", "Display", {"Sequence Clip Name", "Project Clip Name", "File Name", "Sequence Name"}, 0);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        auto out = std::make_shared<Image>(*in[0]);
+        const auto overlay = ensureOverlay(ctx);
+        if (!overlay) return out;
+        ops::composite(*out, *overlay, placement(ctx, *overlay), 1.0f);
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        auto out = dev.copy(*in[0]);
+        const auto overlay = ensureOverlay(ctx);
+        if (!overlay) return out;
+        auto tex = dev.upload(*overlay);
+        dev.composite(*out, *tex, placement(ctx, *overlay), 1.0f, BlendMode::Normal);
+        return out;
+    }
+
+private:
+    std::shared_ptr<Image> ensureOverlay(const RenderContext& ctx) {
+        const int disp = std::clamp(static_cast<int>(std::lround(getFloat("display", ctx.time))), 0, 3);
+        std::string label;
+        if (disp == 2) label = !ctx.mediaFileName.empty() ? ctx.mediaFileName : (!ctx.clipName.empty() ? ctx.clipName : "Clip");
+        else if (disp == 3) label = !ctx.sequenceName.empty() ? ctx.sequenceName : "Sequence";
+        else label = !ctx.clipName.empty() ? ctx.clipName : "Clip";
+
+        const float fontSize = std::max(4.0f, getFloat("size", ctx.time) * 3.5f * ctx.quality);
+        const float bgOp = clamp01(getFloat("opacity", ctx.time) / 100.0f);
+        std::ostringstream key;
+        key << label << '|' << fontSize << '|' << bgOp;
+        if (key.str() != m_key) {
+            m_image = renderBurnInLabel(label, fontSize, bgOp, false);
+            m_key = key.str();
+        }
+        return m_image;
+    }
+    Mat3 placement(const RenderContext& ctx, const Image& overlay) const {
+        const Vec2 pos = pxv("position", ctx);
+        const int al = std::clamp(static_cast<int>(std::lround(getFloat("alignment", ctx.time))), 0, 2);
+        const float ax = al == 0 ? 0.0f : (al == 2 ? static_cast<float>(overlay.width()) : overlay.width() * 0.5f);
+        const float ay = overlay.height() * 0.5f;
+        return Mat3::translate({pos.x - ax, pos.y - ay});
+    }
+
+    std::string m_key;
+    std::shared_ptr<Image> m_image;
+};
+
+class TimecodeFx final : public Node {
+public:
+    TimecodeFx() : Node("fx.video.timecode", 1) {
+        addVec2("position", "Position", {960.0f, 980.0f});
+        addFloat("size", "Size", 15.0f, 0.0f, 100.0f);
+        addFloat("opacity", "Opacity", 60.0f, 0.0f, 100.0f);
+        addBool("field_symbol", "Field Symbol", true);
+        addChoice("format", "Format", {"SMPTE", "Frames", "Feet + Frames 16mm", "Feet + Frames 35mm"}, 0);
+        addChoice("source", "Timecode Source", {"Media", "Clip", "Generate"}, 0);
+        addChoice("time_display", "Time Display", {"24", "25", "29.97 Drop", "29.97 Non-Drop", "30", "50", "60"}, 1);
+        addFloat("offset", "Offset", 0.0f, -100000.0f, 100000.0f);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        auto out = std::make_shared<Image>(*in[0]);
+        const auto overlay = ensureOverlay(ctx);
+        if (!overlay) return out;
+        ops::composite(*out, *overlay, placement(ctx, *overlay), 1.0f);
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        auto out = dev.copy(*in[0]);
+        const auto overlay = ensureOverlay(ctx);
+        if (!overlay) return out;
+        auto tex = dev.upload(*overlay);
+        dev.composite(*out, *tex, placement(ctx, *overlay), 1.0f, BlendMode::Normal);
+        return out;
+    }
+
+private:
+    std::shared_ptr<Image> ensureOverlay(const RenderContext& ctx) {
+        const int srcMode = std::clamp(static_cast<int>(std::lround(getFloat("source", ctx.time))), 0, 2);
+        const int dispIdx = std::clamp(static_cast<int>(std::lround(getFloat("time_display", ctx.time))), 0, 6);
+        const int fmt = std::clamp(static_cast<int>(std::lround(getFloat("format", ctx.time))), 0, 3);
+        const bool hasMeta = !ctx.clipName.empty() || !ctx.sequenceName.empty() || !ctx.mediaFileName.empty();
+        Time baseTime = ctx.time;
+        if (srcMode == 0 && (hasMeta || ctx.mediaTime != Time(0))) baseTime = ctx.mediaTime;
+        else if (srcMode == 2 && (hasMeta || ctx.sequenceTime != Time(0))) baseTime = ctx.sequenceTime;
+
+        const FrameRate dispRate = timecodeDisplayRate(dispIdx);
+        const int64_t frame = dispRate.frameAt(baseTime) + static_cast<int64_t>(std::llround(getFloat("offset", ctx.time)));
+        const std::string label = formatTimecodeString(frame, fmt, dispIdx);
+        const float fontSize = std::max(4.0f, getFloat("size", ctx.time) * 3.5f * ctx.quality);
+        const float bgOp = clamp01(getFloat("opacity", ctx.time) / 100.0f);
+        const bool fieldDot = getFloat("field_symbol", ctx.time) > 0.5f;
+        std::ostringstream key;
+        key << label << '|' << fontSize << '|' << bgOp << '|' << (fieldDot ? 1 : 0);
+        if (key.str() != m_key) {
+            m_image = renderBurnInLabel(label, fontSize, bgOp, fieldDot);
+            m_key = key.str();
+        }
+        return m_image;
+    }
+    Mat3 placement(const RenderContext& ctx, const Image& overlay) const {
+        const Vec2 pos = pxv("position", ctx);
+        return Mat3::translate({pos.x - overlay.width() * 0.5f, pos.y - overlay.height() * 0.5f});
+    }
+
+    std::string m_key;
+    std::shared_ptr<Image> m_image;
+};
+
 template <typename T> NodeRegistry::Factory make() { return [] { return std::make_shared<T>(); }; }
 
 } // namespace
@@ -129,6 +328,8 @@ template <typename T> NodeRegistry::Factory make() { return [] { return std::mak
 void registerTextColorEffects(NodeRegistry& r) {
     r.add("fx.generate.text", "Text (Arabic-ready)", "Generate", make<TextNode>(), "Text", "generator");
     r.add("fx.color.cst", "Color Space Transform", "Color Correction", make<ColorSpaceTransformFx>(), "Color Space Transform");
+    r.add("fx.video.clip_name", "Clip Name", "Video", make<ClipNameFx>(), "Clip Name");
+    r.add("fx.video.timecode", "Timecode", "Video", make<TimecodeFx>(), "Timecode");
 }
 
 } // namespace qd
