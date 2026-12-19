@@ -1,5 +1,5 @@
 {
-  "$comment": "Windows dependencies (x64-windows = DLLs). Linux CI uses system packages and ignores this file. FFmpeg and FriBidi are LGPL: dynamic linking only; no GPL features (x264/x265) here. amf / nvcodec / qsv: GPU encoders (AMD, NVIDIA, Intel), loaded at run time, harmless without that GPU. qcore (merged from qassimz-core) adds: gtest, libsodium, sqlite3 (core only), icu, libpng, expat, webview2-sdk (Windows host; the vcpkg port was renamed from webview2 in Dec 2026, same version 1.0.4370.26 and the same unofficial::webview2::webview2 target). dav1d: AV1 decoding on any machine (BSD). Owner decision 2026-12-16 (Draft Core order 5.4): the qassimz-core list is back - avfilter, avdevice, openh264 (H.264 encode without GPL; the patent licence Cisco pays covers only its own binaries, to be reviewed before any sale), vpx, opus, mp3lame, vorbis - and zlib is approved.",
+  "$comment": "Windows dependencies (x64-windows = DLLs). Linux CI uses system packages and ignores this file. FFmpeg and FriBidi are LGPL: dynamic linking only; no GPL features (x264/x265) here. amf / nvcodec / qsv: GPU encoders (AMD, NVIDIA, Intel), loaded at run time, harmless without that GPU. qcore (merged from qassimz-core) adds: gtest, libsodium, sqlite3 (core only), icu, libpng, expat, webview2-sdk (Windows host; the vcpkg port was renamed from webview2 in Dec 2026, same version 1.0.4370.26 and the same unofficial::webview2::webview2 target). dav1d: AV1 decoding on any machine (BSD). Owner decision 2026-12-16 (Draft Core order 5.4): the qassimz-core list is back - avfilter, avdevice, openh264 (H.264 encode without GPL; the patent licence Cisco pays covers only its own binaries, to be reviewed before any sale), vpx, opus, mp3lame, vorbis - and zlib is approved. Owner decision 2026-12-19 (export formats): svt-av1 is added so AV1 can be encoded on a machine with no GPU - without it the AV1 row in the export list could be picked and then fail at the encoder, which is the failure the format work exists to remove. SVT-AV1 is BSD-3-Clause-Clear, on the licence gate's allowlist, and needs no GPL feature.",
   "name": "qassimz-draft-core",
   "version": "0.4.0",
   "dependencies": [
@@ -26,6 +26,7 @@
         "avdevice",
         "openh264",
         "vpx",
+        "svt-av1",
         "opus",
         "mp3lame",
         "vorbis"
