@@ -1,7 +1,8 @@
 // FilmDraft Pro 2027 - sign-in (board Account-SignIn-Licence, its sign-in card; the app is free, so the licence and
 // trial cards are not used). The release build opens only signed in to an EffectDraft account; the session the
 // account server signs is kept for this Windows user, checked at every launch, and refreshed with the server when
-// it can be reached - after 7 days without it the app asks to connect. A ban the server sends closes the app on
+// it can be reached - after 7 days without it (counted from the server's time; a clock set back neither locks nor
+// adds days) the app asks to connect. A ban the server sends closes the app on
 // this computer. The server's API is docs/ACCOUNT_API.md.
 #include <algorithm>
 #include <chrono>
@@ -52,6 +53,7 @@ void Editor::loadAccount() {
     if (!j || !j.value().isObject()) return;
     const Json& a = j.value();
     m_account.lastSeen = a.at("lastSeen").isNumber() ? (long long)a.at("lastSeen").asNumber() : 0;
+    m_account.highWater = a.at("highWater").isNumber() ? (long long)a.at("highWater").asNumber() : 0;
     m_account.deviceBanned = a.at("deviceBanned").isBool() && a.at("deviceBanned").asBool();
     const std::string payload = a.at("payload").isString() ? a.at("payload").asString() : "";
     const std::string sig = a.at("signature").isString() ? a.at("signature").asString() : "";
@@ -74,6 +76,7 @@ void Editor::saveAccount() {
     a["payload"] = m_keepSignedIn || m_account.banned ? m_account.payload : std::string();
     a["signature"] = m_keepSignedIn || m_account.banned ? m_account.signature : std::string();
     a["lastSeen"] = double(m_account.lastSeen);
+    a["highWater"] = double(m_account.highWater);
     a["deviceBanned"] = m_account.deviceBanned;
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(m_host.settingsDir()), ec);
@@ -81,7 +84,13 @@ void Editor::saveAccount() {
 }
 
 void Editor::updateGate() {
-    m_gate = qd_account_gate(m_account.issued, m_account.banned ? 1 : 0, unixNow(), m_account.lastSeen, m_account.deviceBanned ? 1 : 0);
+    const long long now = unixNow();
+    if (now > m_account.highWater && !m_account.payload.empty()) {  // the latest time shown, kept
+        m_account.highWater = now;
+        saveAccount();
+    }
+    m_gate = qd_account_gate(m_account.issued, m_account.banned ? 1 : 0, now, m_account.highWater, m_account.lastSeen,
+                             m_account.deviceBanned ? 1 : 0);
     m_host.invalidate();
 }
 
@@ -111,6 +120,7 @@ bool Editor::acceptSession(const std::string& reply, std::string& error) {
     m_account.issued = (long long)s.at("issued").asNumber();
     m_account.banned = s.at("banned").asBool();
     m_account.lastSeen = std::max(m_account.lastSeen, m_account.issued);
+    m_account.highWater = m_account.issued;  // the server's clock decides; this computer's counts from here
     if (m_account.banned) m_account.deviceBanned = true;  // kept on this computer
     saveAccount();
     updateGate();
@@ -237,7 +247,7 @@ void Editor::paintSignIn(float w, float h) {
     st.color = T(C::textMuted);
     st.wrap = true;
     st.lineHeight = 16;
-    (void)m_c->text(stale ? "FilmDraft Pro has been offline for more than 7 days. Connect to the internet once to keep using it."
+    (void)m_c->text(stale ? "FilmDraft Pro has not reached the account server for 7 days. Connect to the internet once to keep using it."
                             : "Use your EffectDraft account. Your cloud projects, fonts and effects sync to this computer.",
                     {x + 22, y + 94, 336, 34}, st);
     if (stale) {

@@ -328,15 +328,19 @@ PTEST(track_levels_and_clip_audio_effects) {
 
 // Sign-in gate (engine/src/account): what the app may do with the session it holds.
 PTEST(account_gate_and_session_check) {
-    const long long now = 1800000000;
-    PCHECK(qd_account_gate(0, 0, now, 0, 0) == 1);                    // no session: sign in
-    PCHECK(qd_account_gate(now - 3600, 0, now, 0, 0) == 0);           // fresh: open
-    PCHECK(qd_account_gate(now - 8LL * 86400, 0, now, 0, 0) == 2);    // more than 7 days offline: check in
-    PCHECK(qd_account_gate(now - 6LL * 86400, 0, now, 0, 0) == 0);
-    PCHECK(qd_account_gate(now + 3600, 0, now, 0, 0) == 2);           // the clock went back: check in
-    PCHECK(qd_account_gate(now - 3600, 0, now, now, 0) == 1);         // an older session put back: not accepted
-    PCHECK(qd_account_gate(now - 3600, 1, now, 0, 0) == 3);           // banned by the server
-    PCHECK(qd_account_gate(0, 0, now, 0, 1) == 3);                    // this computer is banned: no sign-in either
+    const long long now = 1800000000, day = 86400;
+    PCHECK(qd_account_gate(0, 0, now, 0, 0, 0) == 1);                          // no session: sign in
+    PCHECK(qd_account_gate(now - 3600, 0, now, 0, 0, 0) == 0);                 // fresh: open
+    PCHECK(qd_account_gate(now - 8 * day, 0, now, 0, 0, 0) == 2);              // more than 7 days: check in
+    PCHECK(qd_account_gate(now - 6 * day, 0, now, 0, 0, 0) == 0);
+    // the computer's clock behind the server's (battery, dual boot, set after installing): no time passed, open
+    PCHECK(qd_account_gate(now + 3 * 3600, 0, now, 0, 0, 0) == 0);
+    PCHECK(qd_account_gate(now + 400 * day, 0, now, 0, 0, 0) == 0);
+    // setting the clock back gains nothing: the latest time shown (high water) still counts
+    PCHECK(qd_account_gate(now - 8 * day, 0, now - 7 * day, now, 0, 0) == 2);
+    PCHECK(qd_account_gate(now - 3600, 0, now, now, now, 0) == 1);             // an older session put back: not accepted
+    PCHECK(qd_account_gate(now - 3600, 1, now, 0, 0, 0) == 3);                 // banned by the server
+    PCHECK(qd_account_gate(0, 0, now, 0, 0, 1) == 3);                          // this computer is banned
     auto bad = Json::parse(qd_account_session_json("not json", ""));
     PCHECK(bad && !bad.value().at("ok").asBool());
     const std::string sig(88, 'A');  // 64 zero bytes in base64

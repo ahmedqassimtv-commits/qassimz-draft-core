@@ -44,8 +44,12 @@ Errors are `{"error": "<a sentence the app shows as it is>"}`.
 | `GET /v1/sso/start?device=` | (opened in the browser) | company sign-in; it ends by giving the app a session (the return path is defined with the server) |
 
 The app refreshes at every launch when the server can be reached. Without it the app keeps working for
-**7 days** from the session's `issued` (`qd::account::kOfflineSeconds`, the owner's choice of 2026-12-19); after
-that it asks to connect once. A clock set back before `issued` counts as over the 7 days.
+**7 days** (`qd::account::kOfflineSeconds`, the owner's choice of 2026-12-19); after that it asks to connect once.
+The server's clock decides: the 7 days run from the session's `issued` to the latest time the computer's clock has
+shown since (kept sealed in `account.dat`). A computer clock behind the server's (a flat board battery, dual boot,
+a clock set after installing Windows, a user's mistake) counts as no time passed, never as cheating, so nobody is
+locked out by it; and setting the clock back gains nothing, because the latest time shown is kept. Only reaching
+the server gives a new `issued`.
 
 ## The cloud (projects, fonts, effects)
 
