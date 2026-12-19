@@ -338,6 +338,10 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         MessageBoxW(nullptr, wide("The interface could not be loaded:\n" + err).c_str(), L"FilmDraft Pro", MB_ICONERROR);
         return false;
     }
+    // The GPU device is created on a worker, never here: creating one can block on a driver, and this thread has to
+    // stay responsive. Until it is ready the picture is missing rather than the program being frozen, and if it never
+    // arrives the interface says why (Editor::tick reports it once).
+    qd_gpu_prepare();
     splashStep("Checking your account…", 0.25f);
     m_editor->startAccount();  // the release build opens only signed in (AccountUi.cpp)
     splashStep("Loading effects…", 0.35f);
