@@ -306,3 +306,41 @@ jobs:
       - name: Licence of the linked FFmpeg
         shell: pwsh
         run: python tools/ci/check_linked_ffmpeg.py build/windows-release/qdraft-cli.exe
+
+  # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
+  # shader or GPU-path change could reach main without MSVC ever compiling it. This job compiles it and runs the same
+  # tests. The FilmDraft app is not built here: it needs Qt 6, which vcpkg.json does not carry yet.
+  windows-gpu:
+    name: Windows build + tests (MSVC, Vulkan on)
+    runs-on: windows-2025
+    timeout-minutes: 300
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON -DQD_BUILD_FILMDRAFT=OFF
+      - name: Build
+        run: cmake --build build\windows-gpu
+      - name: Tests (Draft Core, GPU path compiled in)
+        shell: pwsh
+        run: |
+          .\build\windows-gpu\qd-tests.exe 2>&1 | Tee-Object -FilePath qd-tests-gpu.txt
+          exit $LASTEXITCODE
