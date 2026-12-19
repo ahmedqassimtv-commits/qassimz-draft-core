@@ -70,6 +70,13 @@ AVColorTransferCharacteristic avTransfer(EncodeTransfer t) {
 AVColorSpace avMatrix(EncodeMatrix m) { return m == EncodeMatrix::BT2020NCL ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709; }
 int swsMatrix(EncodeMatrix m) { return m == EncodeMatrix::BT2020NCL ? SWS_CS_BT2020 : SWS_CS_ITU709; }
 
+// The smallest frame an encoder accepts. Its own error does not say the size is the reason, so the writer does.
+struct MinimumSize {
+    const char* encoder;
+    int width, height;
+};
+constexpr MinimumSize kMinimumSizes[] = {{"libsvtav1", 64, 64}, {"dnxhd", 256, 120}};
+
 class FFmpegWriter final : public MediaWriter {
 public:
     ~FFmpegWriter() override {
@@ -162,7 +169,20 @@ public:
             m_encoderHw = cand.hardware;
             break;
         }
-        if (!vc) return makeError("no video encoder could be opened: " + tried);
+        if (!vc) {
+            // An encoder that refuses the frame size says so in its own log and nowhere else ("Source Height must be
+            // at least 64", "Input dimensions too small"): without this, a small sequence reads as a broken project
+            // instead of a size the coding cannot take.
+            std::string tooSmall;
+            for (const auto& cand : ffhw::encoderCandidates(s))
+                for (const auto& m : kMinimumSizes)
+                    if (cand.name == m.encoder && (s.width < m.width || s.height < m.height))
+                        tooSmall += std::string(m.encoder) + " needs at least " + std::to_string(m.width) + "x" +
+                                   std::to_string(m.height) + ", this export is " + std::to_string(s.width) + "x" +
+                                   std::to_string(s.height) + "; ";
+            if (!tooSmall.empty()) return makeError("no video encoder could be opened: " + tooSmall + "tried " + tried);
+            return makeError("no video encoder could be opened: " + tried);
+        }
         if (!tried.empty()) QD_INFO("encoders skipped: {}", tried);
         m_vst = avformat_new_stream(m_fmt, nullptr);
         avcodec_parameters_from_context(m_vst->codecpar, m_venc);
