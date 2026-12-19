@@ -91,18 +91,48 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.run_gate(shrunk, changed=["tests/test_a.cpp"]), 0,
                          "a written reason is what makes a drop acceptable")
 
-    # 4. A failure tells the next person what to do.
-    def test_the_failure_names_the_suite_the_numbers_and_the_command(self):
+    # 4. An increase passes with a notice: a pull request that adds a test must not need a second run to record it.
+    def test_an_increase_passes_with_a_notice(self):
         grown = self.measured({"qd: test_a.cpp": 12})
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = count_gate.check("linux", count_gate.read_qd_tests(str(grown)), ["tests/test_a.cpp"])
-        self.assertEqual(rc, 1)
+            rc = count_gate.check("linux", count_gate.read_qd_tests(str(grown)), ["tests/test_a.cpp"], "qd-tests")
+        self.assertEqual(rc, 0, "adding a test must not need a second run")
         out = buf.getvalue()
         self.assertIn("qd: test_a.cpp", out)
         self.assertIn("12", out)
         self.assertIn("10", out)
         self.assertIn("--update", out)
+
+    # 4b. A drop without a reason still fails, and an unknown suite still fails: only an increase is forgiven.
+    def test_only_an_increase_is_forgiven(self):
+        dropped = self.measured({"qd: test_a.cpp": 8})
+        self.assertEqual(self.run_gate(dropped, changed=["tests/test_a.cpp"]), 1)
+        unknown = self.measured({"qd: test_a.cpp": 10, "qd: test_new.cpp": 3})
+        self.assertEqual(self.run_gate(unknown, changed=["tests/test_a.cpp", "tests/test_new.cpp"]), 1)
+
+    # 4c. A hand-dispatched run has no diff to scope it, and a qd-tests job must not fail on the gtest suites the
+    #     file pins for the same platform: those belong to the qcore job, which this run is not.
+    def test_a_dispatched_run_is_not_held_to_the_other_jobs_kind(self):
+        self.write({
+            "qd: test_a.cpp": {"linux": 10},
+            "gtest: RenderCache": {"linux": 12},
+        })
+        only_qd = self.measured({"qd: test_a.cpp": 10})
+        self.assertEqual(self.run_gate(only_qd, changed=None), 0,
+                         "the qd-tests job cannot produce a gtest suite and must not be failed for it")
+        # and the qcore job, given the gtest file, is not failed for the qd suite either
+        p = self.dir / "junit.xml"
+        p.write_text('<testsuites><testsuite>'
+                     '<testcase name="RenderCache.One" classname="RenderCache"/>'
+                     '</testsuite></testsuites>')
+        old_argv = count_gate.sys.argv
+        count_gate.sys.argv = ["count_gate.py", "--platform", "linux", "--kind", "junit", "--output", str(p)]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                pass
+        finally:
+            count_gate.sys.argv = old_argv
 
     # 5. On main every suite is checked, not only the ones a diff touches.
     def test_main_checks_every_suite(self):

@@ -21,7 +21,10 @@ The file, one suite per line so two lanes never edit the same line:
     }
 
 A suite may lower its count only with a "reason" beside it, which the gate prints when it accepts the drop: that is
-the half of the old total that was worth keeping, made explicit instead of accidental.
+the half of the old total that was worth keeping, made explicit instead of accidental. An increase passes with a
+notice naming the suite, both numbers and the command that records it, so a pull request that adds a test does not
+need a second run to be green; the file is brought up to date by --update, on a schedule rather than in the way of
+the merge.
 """
 import argparse
 import json
@@ -38,6 +41,10 @@ PLATFORMS = ("linux", "tsan", "asan", "windows")
 
 def suite_key(kind, name):
     return ("qd: " if kind == "qd-tests" else "gtest: ") + name
+
+
+def prefix(kind):
+    return "qd: " if kind == "qd-tests" else "gtest: "
 
 
 def read_qd_tests(path):
@@ -130,7 +137,7 @@ def render(suites):
     return "\n".join(lines)
 
 
-def check(platform, measured, changed):
+def check(platform, measured, changed, kind):
     expected = load_expected()
     if not expected:
         # Bootstrap guard: an empty file is checked against every suite, so it cannot be merged in that state.
@@ -165,13 +172,17 @@ def check(platform, measured, changed):
                             f"Put them back, or add a \"reason\" beside this suite in "
                             f".github/expected_counts.json that says where they went.")
         else:
-            failures.append(f"{key}: {measured[key]} checks, {want} pinned: new tests. "
-                            f"Run: python3 tools/ci/count_gate.py --platform {platform} --kind "
-                            f"{'qd-tests' if key.startswith('qd: ') else 'junit'} --output <file> --update")
+            # An increase passes with a notice. Requiring a second run to record it meant every pull request that
+            # adds a test paid forty minutes for the arithmetic, and the file fell behind whenever nobody did.
+            print(f"count gate {key}: {measured[key]} checks, {want} pinned: tests were added. Record it with: "
+                  f"python3 tools/ci/count_gate.py --platform {platform} --kind "
+                  f"{'qd-tests' if key.startswith('qd: ') else 'junit'} --output <file> --update")
     # Suites the file expects that this run did not produce at all: only a failure when they are in scope.
     for key, entry in sorted(expected.items()):
         if key in measured or not in_scope(key, changed):
             continue
+        if not key.startswith(prefix(kind)):
+            continue  # another job's kind: this run cannot produce it, and is not the one that should
         if platform in entry:
             failures.append(f"{key}: {entry[platform]} checks pinned, none measured: the suite did not run.")
     if failures:
@@ -199,7 +210,7 @@ def main():
     if a.update:
         update(a.platform, measured)
         return 0
-    return check(a.platform, measured, a.changed)
+    return check(a.platform, measured, a.changed, a.kind)
 
 
 if __name__ == "__main__":
