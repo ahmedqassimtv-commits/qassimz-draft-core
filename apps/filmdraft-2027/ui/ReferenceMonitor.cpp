@@ -28,7 +28,9 @@ void Editor::referenceMenu(float x, float y) {
     MenuItem res;
     res.label = "Playback Resolution";
     res.submenu = true;
-    res.items = {item("Full", "res:1", m_ref.quality == 1.f), item("1/2", "res:0.5", m_ref.quality == 0.5f), item("1/4", "res:0.25", m_ref.quality == 0.25f)};
+    res.items = {item("Full", "res:1", m_ref.quality == 1.f),     item("1/2", "res:0.5", m_ref.quality == 0.5f),
+                 item("1/4", "res:0.25", m_ref.quality == 0.25f),  item("1/8", "res:0.125", m_ref.quality == 0.125f),
+                 item("1/16", "res:0.0625", m_ref.quality == 0.0625f)};
     const std::vector<MenuItem> items = {
         item("Gang to Program Monitor", "gang:1", m_ref.gang == 1), item("Gang to Source Monitor", "gang:2", m_ref.gang == 2), sep,
         item("Composite Video", "view:0", m_ref.view == 0), item("Alpha", "view:1", m_ref.view == 1), item("All Scopes", "view:2", m_ref.view == 2),
@@ -121,7 +123,7 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     const float y1 = pic.bottom();
     text(tc(time), {b.x + 10, y1 + 7, 80, 14}, 12, C::accent, 400, 0, true);
     dropdown("ref:fit", {b.x + 91, y1 + 4, 43, 20}, "Fit", nullptr);
-    const char* res = m_ref.quality == 1.f ? "Full" : m_ref.quality == 0.5f ? "1/2" : "1/4";
+    const char* res = fd::qualityLabel(m_ref.quality);
     dropdown("ref:res", {b.right() - 167, y1 + 4, 46, 20}, res, [this, b, y1] { referenceMenu(b.right() - 167, y1 + 26); });
     text(tc(dur), {b.right() - 82, y1 + 7, 74, 14}, 12, C::text, 400, 2, true);
     // the scrub bar (its own playhead when not ganged)
