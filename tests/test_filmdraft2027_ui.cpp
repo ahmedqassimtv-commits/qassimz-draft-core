@@ -112,8 +112,16 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     canvas.begin();
     ed.paint(canvas, 1440, 900);
     FCHECK(canvas.end().ok());
-    // No logo in the menu bar: where the board had it (8,6 16x16) is the bar's colour.
-    FCHECK(canvas.pixel(16, 14) == draftui::rgb(0x1B1B1B));
+    // No logo in the menu bar: where the board had it (8,6 16x16) there is no amber (the logo's colour), only the
+    // bar and the first title's text.
+    bool amber = false;
+    for (int y = 6; y < 22; ++y)
+        for (int x = 8; x < 24; ++x) {
+            const auto p = canvas.pixel(x, y);
+            if (p.r() > 200 && p.g() > 120 && p.g() < 190 && p.b() < 110) amber = true;
+        }
+    FCHECK(!amber);
+    FCHECK(canvas.pixel(4, 14) == draftui::rgb(0x1B1B1B));
     // The groups of the board "Main": Source 4..566, Program 570..1132, Properties 1136..1436 (y 74..466);
     // Project 4..364, Tools 368..404, Timeline 408..1388, Audio Meters 1392..1436 (y 470..896).
     auto at = [&](const std::string& panel) {
