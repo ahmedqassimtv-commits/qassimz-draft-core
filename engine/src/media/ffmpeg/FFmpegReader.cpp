@@ -97,6 +97,14 @@ struct Demux {
         eof = false;
     }
 
+    // Back to the first packet, whatever the file's timestamps start at. A short MPEG-TS cannot seek to its own
+    // start: the byte position the index picks is past the last packet, so the demuxer reports end of file at once.
+    void rewind() {
+        av_seek_frame(fmt, -1, 0, AVSEEK_FLAG_BACKWARD);
+        avcodec_flush_buffers(dec);
+        eof = false;
+    }
+
     // Decode next frame into `frame`. Returns false at end of stream.
     bool next() {
         perf::ScopedStage stage(timed ? perf::Stage::Decode : perf::Stage::Count);
@@ -323,9 +331,11 @@ public:
             if (target >= rp - 1e-6 && target < rp + frameDur - 1e-6) return img;
 
         // Seek when going backwards or jumping far ahead; otherwise decode forward (fast playback).
+        bool sought = false;
         if (!m_lastImage || target < m_lastPts || target > m_lastPts + 2.0) {
             m_video->seek(target);
             m_lastImage.reset();
+            sought = true;
         }
         // Frames within this many of the target are kept too: the next requests are likely for them.
         if (m_recentLimit == 0) {
@@ -338,13 +348,23 @@ public:
         // Keep a reference to the last decoded frame: when the decoder runs dry (target at or past the
         // last frame) avcodec_receive_frame has already emptied m_video->frame.
         AVFrame* held = av_frame_alloc();
-        while (m_video->next()) {
-            pts = m_video->framePts();
-            have = true;
-            av_frame_unref(held);
-            av_frame_ref(held, m_video->frame);
-            if (pts + frameDur > target + 1e-6) break; // this frame covers target
-            if (pts >= keepFrom - 1e-6) remember(pts, convert(m_video->frame));
+        // A seek can land past the last packet, and then nothing decodes at all: every MPEG-TS shorter than a few
+        // seconds does this, so asking such a file for its own first frame failed. One retry from the top of the
+        // file is right in both cases: an in-range target is decoded forward to, and a target past the end lands
+        // on the last frame instead of an error.
+        for (int attempt = 0; attempt < 2 && !have; ++attempt) {
+            if (attempt == 1) {
+                if (!sought) break;
+                m_video->rewind();
+            }
+            while (m_video->next()) {
+                pts = m_video->framePts();
+                have = true;
+                av_frame_unref(held);
+                av_frame_ref(held, m_video->frame);
+                if (pts + frameDur > target + 1e-6) break; // this frame covers target
+                if (pts >= keepFrom - 1e-6) remember(pts, convert(m_video->frame));
+            }
         }
         if (!have) {
             av_frame_free(&held);

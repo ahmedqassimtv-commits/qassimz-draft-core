@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 
-#include "qd/image/ImageOps.h"
 #include "qd/media/ExportFormats.h"
 #include "qd/media/Media.h"
 #include "qd/render/Renderer.h"
@@ -54,7 +53,10 @@ std::string toneFile() {
 }
 
 // One second of moving picture and of tone. Detail matters: a flat colour compresses to the same few bytes at every
-// quality, so a quality setting could not show in the file size. The tone matters the same way for the sound bit rate.
+// quality (measured: a flat 320x180 frame is 2315 bytes at CRF 16 and 2285 at CRF 26, which is no difference at all),
+// so a quality setting could not show in the file size. A ramp from a dark blue to a bright yellow costs real bits at
+// high quality and few at low quality (7691 against 3438 in the same measurement), which is what the acceptance test
+// needs to see. The tone matters the same way for the sound bit rate.
 struct Strip {
     ProjectPtr project = std::make_shared<Project>();
     Editor ed{project};
@@ -64,31 +66,28 @@ struct Strip {
         auto v = ed.addTrack(*seq, TrackType::Video).value();
         auto a = ed.addTrack(*seq, TrackType::Audio).value();
         NodeGraph g;
-        auto solid = NodeRegistry::instance().create("source.solid");
-        solid->setColor("color", Color(0.2f, 0.6f, 0.3f, 1));
-        g.setOutput(g.add(solid));
-        MUST(ed.addGeneratorClip(*seq, v->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(1), "Green").ok());
+        auto ramp = NodeRegistry::instance().create("source.gradient");
+        ramp->setColor("from", Color(0.05f, 0.1f, 0.35f, 1));
+        ramp->setColor("to", Color(0.95f, 0.75f, 0.15f, 1));
+        g.setOutput(g.add(ramp));
+        MUST(ed.addGeneratorClip(*seq, v->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(1), "Ramp").ok());
         MUST(ed.addMediaClip(*seq, a->id, toneFile(), Rational(0), Rational(0), Rational(1)).ok());
-    }
-    // The picture the row test writes: a gradient with a moving bar, so a row is proven on real detail.
-    Image frame(int i) const {
-        Image img = ops::solid(320, 180, Color(0.15f, 0.2f, 0.25f, 1));
-        ops::drawRect(img, {float(i * 9 % 300), 40}, {20, 60}, Color(0.9f, 0.7f, 0.2f, 1));
-        return img;
     }
 };
 
-// The codec a written file reads back as. Families are checked by their decoder family: H.264 reads as "h264",
-// AV1 as "av1", ProRes as "prores", DNxHR as "dnxhd".
+// The codec a written file reads back as. The reader reports the name of the decoder that opened the stream, and a
+// build may decode the same coding with a different decoder: this one decodes AV1 with libdav1d, so the file reads
+// back as "libdav1d" and not "av1". Each family therefore accepts every decoder that carries it.
 bool codecMatches(const std::string& got, const std::string& wanted) {
-    if (wanted == "h264") return got == "h264";
-    if (wanted == "hevc") return got == "hevc";
-    if (wanted == "av1") return got == "av1";
-    if (wanted == "libvpx-vp9") return got == "vp9";
-    if (wanted == "prores_ks") return got == "prores";
-    if (wanted == "dnxhd") return got == "dnxhd";
-    if (wanted == "mpeg4") return got == "mpeg4";
-    return got.rfind(wanted, 0) == 0;
+    const std::string name = got.substr(0, got.find(" (")); // "h264 (d3d11va)" is still H.264
+    if (wanted == "h264") return name == "h264";
+    if (wanted == "hevc") return name == "hevc";
+    if (wanted == "av1") return name == "av1" || name == "libdav1d" || name == "libaom-av1";
+    if (wanted == "libvpx-vp9") return name == "vp9" || name == "libvpx-vp9";
+    if (wanted == "prores_ks") return name == "prores" || name == "prores_ks";
+    if (wanted == "dnxhd") return name == "dnxhd";
+    if (wanted == "mpeg4") return name == "mpeg4";
+    return name.rfind(wanted, 0) == 0;
 }
 
 } // namespace
