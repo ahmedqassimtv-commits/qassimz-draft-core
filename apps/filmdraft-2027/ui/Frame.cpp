@@ -33,6 +33,11 @@ void Editor::paint(Canvas& c, float width, float height) {
     m_w = width;
     m_h = height;
     m_nextHits.clear();
+    if (signInShown()) {  // the release build opens only signed in (AccountUi.cpp)
+        paintSignIn(width, height);
+        m_hits.swap(m_nextHits);
+        return;
+    }
     c.clear(T(C::pasteboard));
     paintMenuBar(width);
     if (m_home) {
@@ -129,6 +134,14 @@ std::vector<MenuItem> Editor::barItems(int index) {
     if (auto* e = sub("Export")) e->items = {row("Media…", "Media…", "Ctrl+M")};
     // Graphics and Titles > New Layer and Sequence > Captions: the layers the Text generator makes.
     if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T")};
+    // Help: the EffectDraft account (sign-in; the boards' Help menu has no row for it)
+    if (index == int(m_menus.menuBar.size()) - 1) {
+        draftui::MenuItem sep;
+        sep.separator = true;
+        items.push_back(sep);
+        if (m_account.payload.empty()) items.push_back(row("Sign In…", "account:sign-in"));
+        else items.push_back(row("Sign Out (" + m_account.email + ")", "account:sign-out"));
+    }
     if (auto* c = sub("Captions")) c->items = {row("Add Caption", "layer:caption")};
     if (auto* p = sub("Preferences")) {
         p->items.clear();

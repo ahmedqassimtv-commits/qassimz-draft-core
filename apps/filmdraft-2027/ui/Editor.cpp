@@ -737,6 +737,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Revert") return idle && !m_projectPath.empty() && m_dirty;
     if (cmd == "layer:text" || cmd == "layer:caption") return m_seq != 0;
     if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts" || cmd == "Command Palette…") return true;
+    if (cmd == "account:sign-in" || cmd == "account:sign-out") return true;
     if (cmd == "Media…") return idle && m_duration > 0;
     if (cmd == "Undo" || cmd == "Redo") return idle;
     if (cmd == "Clear" || cmd == "Ripple Delete" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" ||
@@ -785,6 +786,12 @@ void Editor::command(const std::string& cmd) {
     if (cmd.rfind("workspace:", 0) == 0) { switchWorkspace(cmd.substr(10)); return; }
     if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts") { openShortcuts(); return; }
     if (cmd == "Command Palette…") { openPalette(); return; }
+    if (cmd == "account:sign-out") { signOut(); return; }
+    if (cmd == "account:sign-in") {  // a development build shows the release build's screen on demand
+        m_requireSignIn = true;
+        updateGate();
+        return;
+    }
     if (cmd == "layer:text" || cmd == "layer:caption") {
         const bool caption = cmd == "layer:caption";
         askText(caption ? "New Caption" : "New Text", caption ? "" : "Title", [this, caption](const std::string& t) {
@@ -1048,6 +1055,17 @@ void Editor::wheel(float x, float y, float notches, unsigned mods) {
 }
 
 bool Editor::key(int vk, unsigned mods) {
+    if (signInShown()) {  // the sign-in screen takes the keys
+        if (vk == KeyEnter) { if (m_gate == 1) signIn(); else checkIn(); return true; }
+        if (vk == KeyTab) {
+            m_editId = m_editId == "acct:email" ? "acct:password" : "acct:email";
+            m_editText = m_editId == "acct:email" ? &m_signInEmail : &m_signInPassword;
+            m_caret = m_editText->size();
+            m_host.invalidate();
+            return true;
+        }
+        return dialogKey(vk, mods);
+    }
     if (m_dialog && m_dialog->kind == "shortcuts" && shortcutsDialogKey(vk, mods)) return true;
     if (paletteKey(vk, mods)) return true;
     if (m_dialog || (!m_editId.empty() && m_editText)) return dialogKey(vk, mods);

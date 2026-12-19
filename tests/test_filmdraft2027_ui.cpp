@@ -25,6 +25,13 @@ struct FakeHost : fd::Host {
     std::vector<std::string> answers;  // what the popup menus answer, in order
     int invalidations = 0;
     explicit FakeHost(std::string d) : dir(std::move(d)) {}
+    // the account server, as the tests want it to answer
+    fd::HttpReply serverReply{0, {}, "offline"};
+    std::vector<std::string> requests;
+    fd::HttpReply http(const std::string& method, const std::string& url, const std::string& body, const std::string&) override {
+        requests.push_back(method + " " + url + " " + body);
+        return serverReply;
+    }
     void invalidate() override { ++invalidations; }
     std::string popupMenu(const std::vector<draftui::MenuItem>&, float, float, int) override {
         if (answers.empty()) return {};
@@ -110,7 +117,7 @@ FTEST(filmdraft2027_menus_are_the_boards_bound_to_commands) {
     FCHECK(ed.dialogOpen().empty());
     FCHECK(ed.textLayerTexts() == std::vector<std::string>{"Title"});
     auto help = ed.barItems(8);
-    FCHECK(!help.empty() && help.back().label == "About FilmDraft Pro…" && help.back().enabled);
+    FCHECK(row(help, "About FilmDraft Pro…") && row(help, "About FilmDraft Pro…")->enabled && help.back().label == "Sign In…");
 }
 
 // Every Preferences page is its board: the rows become the controls they show.
@@ -177,6 +184,39 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
     ed.command("Command Palette…");
     FCHECK(ed.dialogOpen() == "palette");
     FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
+}
+
+// Sign-in (board Account-SignIn-Licence, docs/ACCOUNT_API.md): the release build shows only the sign-in screen
+// until a session the account server signed is held; the password is sent once and never kept.
+FTEST(filmdraft2027_sign_in_screen_and_server_replies) {
+    FakeHost host(freshDir("fd2027_account"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    ed.startAccount();
+    FCHECK(ed.accountGate() == 1 && !ed.signInShown());  // a development build opens without signing in
+    ed.requireSignIn(true);
+    FCHECK(ed.signInShown());
+    FCHECK(ed.signInWith("a@b.c", "pw").find("not set up") != std::string::npos);  // no server in this build
+#ifdef _WIN32
+    _putenv_s("FILMDRAFT_ACCOUNT_SERVER", "https://accounts.test");
+#else
+    setenv("FILMDRAFT_ACCOUNT_SERVER", "https://accounts.test", 1);
+#endif
+    host.serverReply = {0, {}, "offline"};
+    FCHECK(ed.signInWith("a@b.c", "pw").find("cannot be reached") != std::string::npos);
+    host.serverReply = {401, R"({"error":"Wrong email or password."})", {}};
+    FCHECK(ed.signInWith("a@b.c", "pw") == "Wrong email or password.");
+    FCHECK(!host.requests.empty() && host.requests.back().find("POST https://accounts.test/v1/session ") == 0);
+    // a session the server did not sign with its key is not accepted (until the key is in the build, none is)
+    host.serverReply = {200, R"({"payload":"{\"user\":\"u1\",\"device\":\"d\",\"issued\":1}","signature":"AAAA"})", {}};
+    FCHECK(!ed.signInWith("a@b.c", "pw").empty());
+    FCHECK(ed.signInShown());
+#ifdef _WIN32
+    _putenv_s("FILMDRAFT_ACCOUNT_SERVER", "");
+#else
+    unsetenv("FILMDRAFT_ACCOUNT_SERVER");
+#endif
 }
 
 // The device run's project check (FILMDRAFT_SCRIPT): the steps done on the real engine, the project saved as .fdproj.

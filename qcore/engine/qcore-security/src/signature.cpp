@@ -51,6 +51,12 @@ constexpr std::array<ed25519_public_key, 2> kRevokedPublicKeys{};
 // kept offline. Only this key can authorize a "revocation" payload.
 constexpr ed25519_public_key kRevocationPinnedPublicKey{0xe3, 0x91, 0x69, 0x85, 0xd2, 0xb3, 0x45, 0xd8, 0x8c, 0x57, 0xda, 0xcc, 0x97, 0x62, 0xb7, 0x24, 0xd5, 0x62, 0xc5, 0x4d, 0xa0, 0xac, 0x6c, 0xd7, 0xe6, 0x84, 0x51, 0x0c, 0xbf, 0x96, 0x2a, 0x2b};
 
+// Account server's session-signing public keys (REG-280). All-zero until the
+// server exists and its keypair is made offline like the production key;
+// slot 1 is for rotation overlap. Never put a test key here.
+constexpr std::array<ed25519_public_key, 2> kSessionPinnedPublicKeys{};
+constexpr std::array<ed25519_public_key, 2> kRevokedSessionKeys{};
+
 // The pinned keys are raw 32-byte Ed25519 public keys; the array
 // type enforces the length at compile time, and these asserts pin
 // the ceremony values as non-zero and distinct.
@@ -391,8 +397,36 @@ bool is_revocation_key_configured() noexcept {
   return !is_all_zero(kRevocationPinnedPublicKey);
 }
 
+bool is_session_key_configured() noexcept {
+  for (const ed25519_public_key& key : kSessionPinnedPublicKeys) {
+    if (!is_all_zero(key) && !key_is_revoked(key, kRevokedSessionKeys)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+qcore::result<void> verify_session_payload(const signed_payload_request& request,
+                                           const rollback_guard& guard) {
+  if (request.payload_type != "account.session") {
+    return qcore::result<void>::err(sig_error(
+        qcore::errors::kInvalidArgument,
+        "session payloads have payload_type account.session"));
+  }
+  // The session key is never the production or revocation key, and a
+  // production-signed payload is never accepted as a session.
+  return detail::verify_payload_with_keys(
+      request, detail::key_lists{kSessionPinnedPublicKeys, kRevokedSessionKeys},
+      guard);
+}
+
 qcore::result<void> verify_pinned_payload(const signed_payload_request& request,
                                           const rollback_guard& guard) {
+  if (request.payload_type == "account.session") {
+    return qcore::result<void>::err(sig_error(
+        qcore::errors::kInvalidArgument,
+        "session payloads must be verified with verify_session_payload"));
+  }
   if (request.payload_type == "revocation") {
     return qcore::result<void>::err(sig_error(
         qcore::errors::kInvalidArgument,
