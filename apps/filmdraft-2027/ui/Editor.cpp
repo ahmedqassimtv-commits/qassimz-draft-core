@@ -219,6 +219,7 @@ bool Editor::newProject() {
     m_scrollSec = 0;
     m_in = m_out = -1;
     m_home = false;
+    applyRenderBackend();  // Preferences > Graphics: the renderer chosen there applies to the project that just opened
     refresh();
     startPlayback();
     return true;
