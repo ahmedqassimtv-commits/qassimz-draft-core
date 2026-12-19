@@ -2083,8 +2083,181 @@ Result<ProjectPtr> importPrprojFile(const std::string& path, ImportReport& rep) 
 
 } // namespace
 
-Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
+namespace {
+
+// What exportPrproj() cannot put in a Premiere project. The writer it drives carries media (path, size, rate,
+// channels), tracks, clips with in/out and link groups, the values of the effects it has a Premiere form for, the
+// incoming transition and the sequence's markers. Everything else in a sequence is either written as something
+// else or left out, and the two cases are not the same size:
+//
+//  - a fatal loss changes what the edit is. A speed change that comes back as a plain clip, an effect whose
+//    animation is flattened to one value, a title that disappears, a mix that comes back at unity: the file would
+//    open in Premiere and be wrong. The export stops and names it, and writes nothing.
+//  - a notice is content that is left out and would be missed, but does not change the meaning of the rest (a
+//    motion setting, a clip marker, an effect this writer has no Premiere form for). It is reported and the
+//    export goes ahead, because the project around it is still the edit.
+//
+// Both are reported through PrprojExportOptions::losses, so a caller can show them; only the fatal ones stop the
+// file.
+class PrprojLosses {
+public:
+    void fatal(const std::string& kind, const std::string& where, const std::string& detail = {}) {
+        record(m_fatal, kind, where, detail);
+    }
+    void notice(const std::string& kind, const std::string& where, const std::string& detail = {}) {
+        record(m_notice, kind, where, detail);
+    }
+    bool hasFatal() const { return !m_fatal.empty(); }
+    bool any() const { return hasFatal() || !m_notice.empty(); }
+
+    // One line per kind of loss, fatal first. Ordered by kind, so the same sequence always reads the same way.
+    std::vector<std::string> lines() const {
+        std::vector<std::string> out;
+        for (const auto& [kind, place] : m_fatal) out.push_back(describe(kind, place));
+        for (const auto& [kind, place] : m_notice) out.push_back(describe(kind, place));
+        return out;
+    }
+
+    std::string fatalMessage() const {
+        std::string s =
+            "Premiere project export stopped: this sequence holds content the .prproj writer cannot carry, and "
+            "writing it without that content would produce a project that does not match the edit. Nothing was "
+            "written.";
+        for (const auto& [kind, place] : m_fatal) s += "\n  - " + describe(kind, place);
+        return s;
+    }
+
+private:
+    struct Place {
+        std::string where;   // the first place it occurs
+        std::string detail;  // what it is there
+        int count = 0;
+    };
+    static void record(std::map<std::string, Place>& into, const std::string& kind, const std::string& where,
+                       const std::string& detail) {
+        Place& p = into[kind];
+        if (p.count++ == 0) {
+            p.where = where;
+            p.detail = detail;
+        }
+    }
+    static std::string describe(const std::string& kind, const Place& p) {
+        std::string s = kind;
+        if (!p.where.empty()) {
+            s += " (" + p.where;
+            if (p.count > 1) s += ", and " + std::to_string(p.count - 1) + " more place(s)";
+            s += ")";
+        }
+        if (!p.detail.empty()) s += ": " + p.detail;
+        return s;
+    }
+    std::map<std::string, Place> m_fatal, m_notice;
+};
+
+std::string formatDb(float db) {
+    char buf[32];
+    std::snprintf(buf, sizeof buf, "%+.1f dB", double(db));
+    return buf;
+}
+
+// "V2 clip 'Shot A'": where a loss is, in the words Premiere uses for the timeline.
+std::string clipPlace(const char* trackKind, size_t index, const Clip& c) {
+    std::string s = std::string(trackKind) + std::to_string(index + 1) + " clip '";
+    s += c.name.empty() ? std::string("(unnamed)") : c.name;
+    return s + "'";
+}
+
+void scanClipForPrproj(const Clip& c, const std::string& place, PrprojLosses& out) {
+    if (c.kind != Clip::Kind::Media) {
+        const char* what = c.kind == Clip::Kind::Generator ? "generator/title clip"
+                           : c.kind == Clip::Kind::Nested  ? "nested sequence clip"
+                                                            : "Draft Link clip";
+        out.fatal(std::string(what) + " has no Premiere form in this writer and would be left out", place);
+    }
+    if (c.kind == Clip::Kind::Media && c.mediaPath.empty())
+        out.fatal("clip names no media file and would be left out", place);
+    if (c.hasTimeRemap()) {
+        std::string detail;
+        if (!c.timeRemap.empty()) detail = "speed is keyframed";
+        else if (c.reverse) detail = "the clip is reversed";
+        else {
+            char buf[32];
+            std::snprintf(buf, sizeof buf, "speed %.4g", c.speed.toDouble());
+            detail = buf;
+        }
+        out.fatal(
+            "speed change or time remap is not written; the clip would come back as a plain clip at its source "
+            "rate, with the wrong length",
+            place, detail);
+    }
+    // Effect parameters. The writer has a Premiere form for a fixed set of effects and writes only their numeric
+    // values, so an animated parameter arrives as one value and the animation is gone.
+    for (const NodePtr& fx : c.effects) {
+        if (!fx) continue;
+        const std::string* adobe = adobeNameOf(fx->typeName());
+        if (adobe == nullptr || adobe->empty()) {
+            out.notice("effect with no Premiere name is left out", place, fx->typeName());
+            continue;
+        }
+        for (const auto& [key, prm] : fx->params())
+            if (prm.f.isAnimated() || prm.v2.isAnimated() || prm.c.isAnimated())
+                out.fatal("keyframed effect parameter would be written as one static value and the animation lost",
+                          place, *adobe + " / " + prm.label);
+    }
+    // Audio the writer does not model at all.
+    if (!c.audioEffects.empty())
+        out.fatal("clip audio effect is not written; the sound would come back unprocessed", place,
+                  std::to_string(c.audioEffects.size()) + " effect(s)");
+    if (c.volumeDb.isAnimated())
+        out.fatal("keyframed clip level would be written as one static value", place);
+    else if (c.volumeDb.staticValue() != 0.0f)
+        out.fatal("clip level is not written; the sound would come back at unity", place,
+                  formatDb(c.volumeDb.staticValue()));
+    if (c.pan != 0.0f) out.fatal("clip pan is not written", place);
+    // Content the writer leaves out that does not change the meaning of the rest.
+    if (c.motion.position.isAnimated() || c.motion.position.staticValue() != Vec2{0, 0} ||
+        c.motion.scale.isAnimated() || c.motion.scale.staticValue() != Vec2{1, 1} ||
+        c.motion.rotation.isAnimated() || c.motion.rotation.staticValue() != 0.0f ||
+        c.motion.anchor.isAnimated() || c.motion.anchor.staticValue() != Vec2{0, 0} ||
+        c.motion.opacity.isAnimated() || c.motion.opacity.staticValue() != 1.0f ||
+        c.motion.blend != BlendMode::Normal)
+        out.notice("clip motion, opacity and blend are written as Premiere's defaults", place);
+    if (!c.markers.empty())
+        out.notice("clip marker is not written", place, std::to_string(c.markers.size()) + " marker(s)");
+    if (!c.enabled) out.notice("a disabled clip is written as an enabled one", place);
+}
+
+void scanSequenceForPrproj(const Sequence& seq, PrprojLosses& out) {
+    auto scanTracks = [&out](const std::vector<TrackPtr>& tracks, const char* trackKind) {
+        for (size_t i = 0; i < tracks.size(); ++i) {
+            const Track& t = *tracks[i];
+            const std::string where = std::string(trackKind) + std::to_string(i + 1) + " track";
+            for (const ClipPtr& c : t.clips) scanClipForPrproj(*c, clipPlace(trackKind, i, *c), out);
+            if (!t.audioEffects.empty())
+                out.fatal("audio track effect is not written; the mix would come back unprocessed", where,
+                          std::to_string(t.audioEffects.size()) + " effect(s)");
+            if (t.volumeDb != 0.0f)
+                out.fatal("track level is not written; the mix would come back at unity", where, formatDb(t.volumeDb));
+            if (t.pan != 0.0f) out.fatal("track pan is not written", where);
+            if (t.muted) out.notice("a muted track is written unmuted", where);
+            if (t.solo) out.notice("a soloed track is written without solo", where);
+        }
+    };
+    scanTracks(seq.videoTracks, "V");
+    scanTracks(seq.audioTracks, "A");
+}
+
+} // namespace
+
+Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq, const PrprojExportOptions& options) {
     namespace qi = qcore::interchange;
+    PrprojLosses losses;
+    scanSequenceForPrproj(seq, losses);
+    // Refuse before doing the work: a fatal loss means the file would not be the edit.
+    if (losses.hasFatal() && !options.allowLossy) {
+        if (options.losses != nullptr) *options.losses = losses.lines();
+        return makeError(losses.fatalMessage());
+    }
     qi::timeline_project out;
     out.name = seq.name;
     out.source_format = "prproj";
@@ -2139,7 +2312,7 @@ Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
     qs.fps = {seq.frameRate.fps.num, seq.frameRate.fps.den};
     qs.frame_width = static_cast<std::uint32_t>(std::max(1, seq.width));
     qs.frame_height = static_cast<std::uint32_t>(std::max(1, seq.height));
-    int skipped = 0, clipNo = 0;
+    int clipNo = 0;
     auto addTracks = [&](const std::vector<TrackPtr>& tracks, qi::track_kind kind) {
         for (size_t i = 0; i < tracks.size(); ++i) {
             qi::track qt;
@@ -2148,7 +2321,7 @@ Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
             qt.name = tracks[i]->name;
             qt.id = (kind == qi::track_kind::video ? "V" : "A") + std::to_string(i + 1);
             for (const ClipPtr& c : tracks[i]->clips) {
-                if (c->kind != Clip::Kind::Media || c->mediaPath.empty()) { ++skipped; continue; }
+                if (c->kind != Clip::Kind::Media || c->mediaPath.empty()) continue;  // reported by scanSequenceForPrproj
                 qi::clip_item ci;
                 ci.id = "clip-" + std::to_string(++clipNo);
                 ci.name = c->name;
@@ -2198,12 +2371,15 @@ Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq) {
     all.name = seq.name;
     for (const auto& mr : out.media) all.item_ids.push_back(mr.id);
     out.bins.push_back(std::move(all));
-    if (skipped) QD_INFO("prproj export: {} generator/title/nested clips have no Premiere equivalent here and were left out", skipped);
     qi::import_report written;
     auto bytes = qi::write_prproj(out, written);
     if (!bytes.has_value()) return makeError("Premiere project export failed: " + bytes.error().message);
+    // The writer's own account of what it could not write, on top of what the sequence scan found.
     for (const auto& d : written.dropped)
-        QD_INFO("prproj export: not written: {} at {} ({})", d.kind, d.location, d.detail);
+        losses.notice("the writer left out " + d.kind, d.location, d.detail);
+    if (options.losses != nullptr) *options.losses = losses.lines();
+    if (losses.any())
+        for (const std::string& line : losses.lines()) QD_WARN("prproj export: {}", line);
     return std::move(bytes).take_value();
 }
 
@@ -2251,11 +2427,12 @@ Result<ProjectPtr> importFile(const std::string& path, ImportReport* report, For
     return makeError("unknown interchange format: " + path);
 }
 
-Result<void> exportSequence(const Project&, const Sequence& seq, const std::string& path, Format format) {
+Result<void> exportSequence(const Project&, const Sequence& seq, const std::string& path, Format format,
+                            const PrprojExportOptions& prproj) {
     if (format == Format::Auto) format = formatFromPath(path);
     std::string out;
     if (format == Format::PremiereProject) {
-        auto bytes = exportPrproj(seq);
+        auto bytes = exportPrproj(seq, prproj);
         if (!bytes) return bytes.error();
         out.assign(bytes.value().begin(), bytes.value().end());
     } else switch (format) {
