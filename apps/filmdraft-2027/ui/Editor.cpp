@@ -67,6 +67,9 @@ Editor::~Editor() {
 bool Editor::load(std::string& error) {
     loadPrefs();
     loadShortcuts();
+    // First run: until the board FirstRun's Workspace step has been finished on this computer.
+    m_firstRun = prefString("General", "First run", "") != "done";
+    m_firstRunTips = prefBool("General", "Show tool tips", true);
     auto menus = MenuSet::load(m_paths.menus);
     if (!menus) {
         error = menus.error().message;
@@ -217,6 +220,7 @@ bool Editor::newProject() {
     m_scrollSec = 0;
     m_in = m_out = -1;
     m_home = false;
+    m_firstRun = false;  // a project means first run is behind us (board FirstRun)
     refresh();
     startPlayback();
     return true;
@@ -259,6 +263,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     m_selectedMedia = -1;
     m_in = m_out = -1;
     m_home = false;
+    m_firstRun = false;  // a project means first run is behind us (board FirstRun)
     refresh();
     startPlayback();
     zoomToSequence();

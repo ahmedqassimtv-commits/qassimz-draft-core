@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <functional>
 #include <string>
 #include <vector>
@@ -559,4 +560,34 @@ FTEST(filmdraft2027_project_panel_list_and_states) {
     FCHECK(ed.projectListRows().empty());
     ed.projectSearch("");
     FCHECK(ed.projectListRows().size() == 3);
+}
+
+// First run (board FirstRun): its drawn Workspace step is shown once per computer, and Continue records the choice.
+FTEST(filmdraft2027_first_run_is_the_workspace_step) {
+    const auto dir = freshDir("fd2027_firstrun");
+    {
+        FakeHost host(dir);
+        fd::Editor ed(host, paths());
+        std::string err;
+        FCHECK(ed.load(err));
+        FCHECK(ed.firstRunShown());  // a fresh settings folder: the step is shown before Home
+        ed.firstRunChoose(2);        // Audio
+        ed.firstRunFinish(false);
+        FCHECK(!ed.firstRunShown());
+    }
+    {  // what was recorded: the step is done and the tips setting is kept
+        std::ifstream in(fs::path(dir) / "preferences.json");
+        std::stringstream ss;
+        ss << in.rdbuf();
+        auto prefs = qd::Json::parse(ss.str());
+        FCHECK(prefs && prefs.value().at("General/First run").asString() == "done");
+        FCHECK(prefs.value().at("General/Show tool tips").isBool());
+    }
+    {  // the next launch goes straight to Home
+        FakeHost host(dir);
+        fd::Editor ed(host, paths());
+        std::string err;
+        FCHECK(ed.load(err));
+        FCHECK(!ed.firstRunShown());
+    }
 }
