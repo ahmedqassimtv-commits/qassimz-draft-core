@@ -747,6 +747,11 @@ bool Editor::enabled(const std::string& cmd) const {
         cmd == "Cut" || cmd == "Rename…")
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
+    if (cmd == "Audio Gain…") return idle && !m_selected.empty();
+    if (cmd == "Speed/Duration…")  // the engine times media, linked and nested clips (not generators)
+        return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) { return m_selected.count(c.id) && c.kind != "generator"; });
+    if (cmd == "Create Proxies…") return std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return m.hasVideo && !m.still; });
+    if (cmd == "export-frame" || cmd == "Export Frame") return m_seq != 0;
     if (cmd == "Insert" || cmd == "Overwrite") return idle && !m_src.path.empty();
     if (cmd == "Add Edit" || cmd == "Add Edit to All Tracks") return idle && !m_clips.empty();
     if (cmd == "Lift" || cmd == "Extract") return idle && m_in >= 0 && m_out > m_in;
@@ -874,12 +879,11 @@ void Editor::command(const std::string& cmd) {
         if (qd_clips_unlink(m_project, m_seq, ids.data(), int(ids.size())) >= 0) edited();
         return;
     }
-    if (cmd == "Nest…") {
-        std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
-        if (qd_clips_nest(m_project, m_seq, ids.data(), int(ids.size()), nullptr)) edited();
-        else m_host.ask("Nest", lastError(), 1);
-        return;
-    }
+    if (cmd == "Nest…") { openClipDialog("nest"); return; }
+    if (cmd == "Speed/Duration…") { openClipDialog("speed"); return; }
+    if (cmd == "Audio Gain…") { openClipDialog("gain"); return; }
+    if (cmd == "Create Proxies…") { openClipDialog("proxies"); return; }
+    if (cmd == "export-frame" || cmd == "Export Frame") { openClipDialog("export-frame"); return; }
     if (cmd == "Insert") { edit(true); return; }
     if (cmd == "Overwrite") { edit(false); return; }
     if (cmd == "Add Edit") { split(); return; }

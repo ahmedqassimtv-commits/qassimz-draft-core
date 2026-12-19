@@ -151,6 +151,20 @@ public:
     void trimForTests(int frames, int side) { trimBy(frames, side); }
     const auto& referenceForTests() const { return m_ref; }
     bool multicamOn() const { return m_multicam.on; }
+    void selectForTests(std::set<qd_id> clips) { m_selected = std::move(clips); }
+    std::map<std::string, std::string>* dialogTextForTests() { return m_dialog ? &m_dialog->text : nullptr; }
+    std::map<std::string, int>* dialogChoiceForTests() { return m_dialog ? &m_dialog->choice : nullptr; }
+    bool acceptClipDialogForTests() { return acceptClipDialog(); }
+    std::vector<std::string> barForTests(bool program) { return monitorBar(program); }
+    bool buttonEditorOpen() const { return m_btnEdit.open; }
+    void openButtonEditorForTests(bool program) { openButtonEditor(program); }
+    void dragButtonForTests(const std::string& cmd, int fromBar, float x, float y) {
+        m_btnEdit.dragging = cmd;
+        m_btnEdit.dragFromBar = fromBar;
+        dropMonitorButton(x, y);
+    }
+    std::pair<draftui::Rect, std::vector<float>> barGeometryForTests() const { return {m_btnEdit.barRect, m_btnEdit.barCentres}; }
+    void closeButtonEditorForTests(bool keep) { closeButtonEditor(keep); }
     int activeAngleForTests() const { return activeAngle(); }
     double positionForTests() const { return m_position; }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
@@ -336,6 +350,45 @@ private:
     KeyframeCopy m_kfCopy;
     std::string m_kfSelected;
     void keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double clipStart, double k, int kind, float x, float y);
+    // ClipDialogs.cpp (boards ClipDialogs, ClipDialogs2)
+    void openClipDialog(const std::string& kind);  // "speed", "gain", "nest", "proxies", "export-frame"
+    void paintClipDialog(const Rect& card);
+    bool acceptClipDialog();
+    void radio(const std::string& id, float x, float y, bool on, std::string_view label, std::function<void()> pick);
+    qd::Json clipState(qd_id clip) const;  // clip.get at the playhead
+    double clipPeakDb(qd_id clip) const;
+    // MonitorButtons.cpp (board Monitor): the monitors' button bars and the Button Editor
+    struct MonitorButton {
+        const char* icon;
+        std::string cmd;
+    };
+    struct MonitorBar {
+        bool loaded = false;
+        std::vector<std::string> buttons;
+    };
+    struct ButtonEditorState {
+        bool open = false, program = true;
+        std::vector<std::string> before;  // the bar when the editor opened (Cancel)
+        std::string dragging;             // the button being dragged
+        int dragFromBar = -1;             // its place in the bar, when dragged from there
+        struct { float x = 0, y = 0; } dragAt;
+        Rect barRect{};
+        std::vector<float> barCentres;    // where the bar's buttons are, for a drop
+    };
+    MonitorBar m_bars[2];  // 0 Source, 1 Program
+    ButtonEditorState m_btnEdit;
+    static const std::vector<MonitorButton>& monitorButtons();
+    static const MonitorButton* monitorButton(const std::string& cmd);
+    static std::string monitorButtonTip(const std::string& cmd);
+    static std::vector<std::string> defaultBar(bool program);
+    std::vector<std::string>& monitorBar(bool program);
+    bool monitorButtonEnabled(const std::string& cmd) const;
+    void pressMonitorButton(bool program, const std::string& cmd);
+    void openButtonEditor(bool program);
+    void closeButtonEditor(bool keep);
+    std::size_t barSlot(float x) const;
+    void paintButtonEditor(const Rect& pic);
+    void dropMonitorButton(float x, float y);
     // Multicam.cpp (board Multicam): Multi-Camera View in the Program monitor
     struct MulticamState {
         bool on = false;

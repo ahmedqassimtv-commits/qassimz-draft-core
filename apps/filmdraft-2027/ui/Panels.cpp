@@ -189,37 +189,55 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         go(m);
         startDrag(go, nullptr, Cursor::Hand);
     };
-    // Row 3: transport, centred; Play on a 32 x 28 #2C2C2C pill; the button editor (+) on the right.
-    struct Btn { const char* icon; std::string cmd; };
-    std::vector<Btn> row{{"marker2", "Add Marker"}, {"mark-in", "Mark In"}, {"mark-out", "Mark Out"}, {"go-in", "Go to In"},
-                         {"step-back", "step:-1"}, {"play", "play"}, {"step-fwd", "step:1"}, {"go-out", "Go to Out"}};
-    if (program) row.insert(row.end(), {{"lift", "Lift"}, {"extract", "Extract"}, {"camera", "export-frame"}, {"compare", "compare"}});
-    else row.insert(row.end(), {{"insert", "Insert"}, {"overwrite", "Overwrite"}, {"camera", "export-frame"}});
-    const float rowW = float(row.size() - 1) * 27 + 32;
+    // Row 3: the monitor's button bar (MonitorButtons.cpp), centred; Play on a 32 x 28 #2C2C2C pill; the Button
+    // Editor (+) on the right. While the editor is open the bar's buttons can be dragged out or along.
+    const std::vector<std::string> row = monitorBar(program);
+    float rowW = 0;
+    for (const auto& c : row) rowW += c == "play" ? 38.f : 27.f;
+    rowW = std::max(0.f, rowW - 6.f);
     float x = std::round(b.x + (b.w - rowW) / 2);
     const float y3 = y1 + 47;
     const bool playing = pb && qd_playback_is_playing(pb);
-    for (const auto& btn : row) {
-        const std::string id = side + ":" + btn.cmd;
-        const bool isPlay = btn.cmd == "play";
+    const bool editing = m_btnEdit.open && m_btnEdit.program == program;
+    if (editing) {
+        m_btnEdit.barRect = {x - 5, y3, std::max(40.f, rowW + 10), 28};
+        m_btnEdit.barCentres.clear();
+        if (row.empty()) m_c->strokeRoundRect({b.x + b.w / 2 - 60, y3, 120, 28}, 3, 1, T(C::fieldRing));
+        if (row.empty()) m_btnEdit.barRect = {b.x + b.w / 2 - 60, y3, 120, 28};
+    }
+    for (std::size_t i = 0; i < row.size(); ++i) {
+        const std::string& cmd = row[i];
+        const MonitorButton* btn = monitorButton(cmd);
+        if (!btn) continue;
+        const std::string id = side + ":" + cmd;
+        const bool isPlay = cmd == "play";
         const float w = isPlay ? 32.f : 26.f;
         const Rect r{x - (isPlay ? 0 : 5), y3, w, 28};
-        const bool canDo = btn.cmd == "play" || btn.cmd.rfind("step:", 0) == 0 || enabled(btn.cmd);
+        if (editing) m_btnEdit.barCentres.push_back(r.x + r.w / 2);
+        const bool canDo = monitorButtonEnabled(cmd);
         if (isPlay) m_c->fillRoundRect(r, 4, T(hot(id) ? C::controlRaised : C::control));
         else if (hot(id) && canDo) m_c->fillRoundRect(r, 3, T(C::hoverFill));
         const float is = isPlay ? 16.f : 15.f;
-        icon(isPlay && playing ? "pause" : btn.icon, {r.x + (r.w - is) / 2, r.y + (28 - is) / 2, is, is},
-             !canDo ? C::textOff : hot(id) || isPlay ? C::textStrong : C::text);
+        const bool on = (cmd == "Multi-Camera View" && m_multicam.on) || (cmd == "Trim Edit" && m_trim.active);
+        icon(isPlay && playing ? "pause" : btn->icon, {r.x + (r.w - is) / 2, r.y + (28 - is) / 2, is, is},
+             !canDo ? C::textOff : on ? C::accent : hot(id) || isPlay ? C::textStrong : C::text);
         auto& bh = hit(r, id);
-        bh.down = [this, program, cmd = btn.cmd](const Mouse&) {
-            m_sourceActive = !program;
-            if (cmd == "play") togglePlay();
-            else if (cmd.rfind("step:", 0) == 0) step(std::stoi(cmd.substr(5)));
-            else command(cmd);
-        };
+        bh.tip = monitorButtonTip(cmd);
+        if (editing)
+            bh.down = [this, cmd, i](const Mouse& m) {
+                m_btnEdit.dragging = cmd;
+                m_btnEdit.dragFromBar = int(i);
+                m_btnEdit.dragAt.x = m.x; m_btnEdit.dragAt.y = m.y;
+                startDrag([this](const Mouse& mm) { m_btnEdit.dragAt.x = mm.x; m_btnEdit.dragAt.y = mm.y; m_host.invalidate(); },
+                          [this](const Mouse& mm) { dropMonitorButton(mm.x, mm.y); }, Cursor::Hand);
+            };
+        else
+            bh.down = [this, program, cmd](const Mouse&) { pressMonitorButton(program, cmd); };
         x += isPlay ? 32 + 6 : 27;
     }
-    iconButton(side + ":buttons", "plus", {b.right() - 30, y1 + 50, 22, 22}, 12, C::text, nullptr, true, C::control);
+    iconButton(side + ":buttons", "plus", {b.right() - 30, y1 + 50, 22, 22}, 12, C::text,
+               [this, program] { if (m_btnEdit.open) closeButtonEditor(false); else openButtonEditor(program); }, true, C::control);
+    if (editing) paintButtonEditor(pic);
 }
 
 // ---------------------------------------------------------------- Project (Main)

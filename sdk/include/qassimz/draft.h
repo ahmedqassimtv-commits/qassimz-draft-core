@@ -429,6 +429,9 @@ QD_API int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view
 /* H.264 with the best encoder of this build; never GPL encoders (unless the engine was built for development
  * with QD_DEVELOPMENT_GPL_ENCODERS). Fails, with qd_last_error, when no H.264 encoder exists: never another coding. */
 QD_API int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_fn progress, void* user);
+/* Export Frame: the sequence's frame at `time` (seconds), full size, written to `path`; the format comes from
+ * the extension (.png .jpg .tif .webp .exr .psd). Returns 1, or 0 (qd_last_error). */
+QD_API int qd_export_frame(qd_project* p, qd_id seq, double time, const char* path);
 /* codec: "h264", "hevc", "av1" (best encoder here, GPU first unless hardware = 0) or an exact FFmpeg
  * encoder name. allow_gpl = 0 for closed commercial builds (never libx264/libx265). A codec this build cannot
  * encode is an error (qd_last_error), never a file in another coding; MPEG-4 Part 2 only when asked as "mpeg4".

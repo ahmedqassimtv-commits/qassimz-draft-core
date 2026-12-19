@@ -196,6 +196,64 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         FCHECK(ed.activeAngleForTests() == 1);
         FCHECK(ed.key('1', 0) && ed.activeAngleForTests() == 0);
         FCHECK(ed.key('0', 0) && !ed.multicamOn());
+        // Nested Sequence Name (board ClipDialogs): the name typed is the new sequence's
+        ed.selectForTests({a});
+        ed.command("Nest…");
+        FCHECK(ed.dialogOpen() == "nest");
+        (*ed.dialogTextForTests())["name"] = "Market scene";
+        FCHECK(ed.acceptClipDialogForTests());
+        FCHECK(std::string(qd_project_info_json(p)).find("Market scene") != std::string::npos);
+        // the nested clip that took A's place (start 0 on track v)
+        qd_id nested = 0;
+        {
+            const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+            const auto tl = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+            for (const auto& t : tl.at("videoTracks").asArray())
+                for (const auto& c : t.at("clips").asArray())
+                    if (c.at("kind").asString() == "nested") nested = c.at("id").isString() ? std::stoull(c.at("id").asString()) : qd_id(c.at("id").asNumber());
+        }
+        FCHECK(nested != 0);
+        const auto clipGet = [&](qd_id c) {
+            const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" +
+                                  std::to_string(c) + "\",\"time\":0}}";
+            return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+        };
+        // Clip Speed / Duration: 50 % (ripple on, so B moves along)
+        ed.selectForTests({nested});
+        ed.command("Speed/Duration…");
+        FCHECK(ed.dialogOpen() == "speed");
+        (*ed.dialogTextForTests())["speed"] = "50";
+        FCHECK(ed.acceptClipDialogForTests() && ed.dialogOpen().empty());
+        FCHECK(std::abs(clipGet(nested).at("speed").asNumber() - 0.5) < 1e-9);
+        // Audio Gain: adjust by +3 dB (the board's choice)
+        ed.command("Audio Gain…");
+        FCHECK(ed.dialogOpen() == "gain" && (*ed.dialogChoiceForTests())["mode"] == 1);
+        FCHECK(ed.acceptClipDialogForTests());
+        FCHECK(std::abs(clipGet(nested).at("volumeDb").asNumber() - 3.0) < 1e-6);
+    }
+    // The Button Editor (board Monitor): drag Clear In into the Program bar, drag Lift out; Cancel puts it back,
+    // OK keeps it in preferences.json
+    {
+        const auto bar = ed.barForTests(true);
+        FCHECK(bar.size() == 12 && bar.front() == "Add Marker" && bar.back() == "compare");
+        ed.openButtonEditorForTests(true);
+        FCHECK(ed.buttonEditorOpen());
+        ed.dragButtonForTests("Clear In", -1, 0, 0);  // dropped away from the bar: nothing added
+        FCHECK(ed.barForTests(true).size() == 12);
+        const std::size_t lift = std::size_t(std::find(bar.begin(), bar.end(), "Lift") - bar.begin());
+        ed.dragButtonForTests("Lift", int(lift), -1000, -1000);  // dragged out of the bar: removed
+        FCHECK(ed.barForTests(true).size() == 11);
+        ed.closeButtonEditorForTests(false);
+        FCHECK(ed.barForTests(true).size() == 12 && !ed.buttonEditorOpen());
+        ed.openButtonEditorForTests(true);
+        ed.dragButtonForTests("Lift", int(lift), -1000, -1000);
+        ed.closeButtonEditorForTests(true);
+        FCHECK(ed.barForTests(true).size() == 11);
+        FakeHost host2(dir);
+        fd::Editor again(host2, paths());
+        FCHECK(again.load(err));
+        const auto kept = again.barForTests(true);
+        FCHECK(kept.size() == 11 && std::find(kept.begin(), kept.end(), "Lift") == kept.end());
     }
     ed.command("Keyboard Shortcuts…");
     FCHECK(ed.dialogOpen() == "shortcuts");

@@ -1327,6 +1327,16 @@ int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view* view,
     return 1;
 }
 
+int qd_export_frame(qd_project* p, qd_id seq, double time, const char* path) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!path || !*path) return fail("no file name");
+    auto r = p->renderer->renderFrame(*s, secs(time), {1.0f, p->backend});
+    if (!r) return fail(r);
+    auto w = writeImage(*r.value(), path);
+    return w ? 1 : fail(w);
+}
+
 int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_fn progress, void* user) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
@@ -1983,6 +1993,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
                   : c->kind == Clip::Kind::Nested ? "nested" : "generator";
         j["start"] = c->start.toDouble(); j["duration"] = c->duration.toDouble(); j["sourceIn"] = c->sourceIn.toDouble();
         j["enabled"] = c->enabled; j["speed"] = c->speed.toDouble(); j["reverse"] = c->reverse;
+        j["frameInterpolation"] = c->frameInterpolation == FrameInterpolation::Blending ? 1 : c->frameInterpolation == FrameInterpolation::OpticalFlow ? 2 : 0;
         j["useVideo"] = c->useVideo; j["useAudio"] = c->useAudio;
         auto vec = [](Vec2 v) { Json o = Json::array(); o.push(double(v.x)); o.push(double(v.y)); return o; };
         Json mo = Json::object();
