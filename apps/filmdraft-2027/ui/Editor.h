@@ -169,6 +169,19 @@ public:
     const auto& referenceForTests() const { return m_ref; }
     const auto& markersForTests() const { return m_markers; }
     bool enabledForTests(const std::string& cmd) const { return enabled(cmd); }
+    float qualityForTests() const { return m_quality; }
+    bool clipEnabledForTests(qd_id clip) const {
+        for (const auto& c : m_clips)
+            if (c.id == clip) return c.enabled;
+        return false;
+    }
+    void seekForTests(double t) { seek(t); }
+    bool openInSourceForTests(const std::string& path) {
+        for (std::size_t i = 0; i < m_media.size(); ++i)
+            if (m_media[i].path == path) { openInSource(int(i)); return true; }
+        return false;
+    }
+    void sourceSeekForTests(double t) { sourceSeek(t); }
     void setInOutForTests(double in, double out) { m_in = in; m_out = out; }
     const std::string& selectedMarkerForTests() const { return m_selectedMarker; }
     bool multicamOn() const { return m_multicam.on; }

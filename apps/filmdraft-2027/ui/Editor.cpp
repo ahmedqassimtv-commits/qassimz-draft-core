@@ -898,7 +898,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Remove Attributes…", "not wired yet: qd_clips_remove_attributes"},
         {"Duplicate", "not wired yet: qd_clip_add_media adds the copy"},
         {"Rename…", "not wired yet: the engine renames bins, not clips"},
-        {"Enable", "not wired yet: qd_clip_set_enabled"},
         {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
         {"Create Multi-Camera Source Sequence…", "not wired yet: qd_sequence_switch_angle carries the angles"},
         {"Render Effects In to Out", "not wired yet: qd_render_cache_configure"},
@@ -906,7 +905,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Render Selection", "not wired yet: qd_render_previews"},
         {"Render Audio", "not wired yet: qd_render_cache_configure"},
         {"Delete Render Files In to Out", "not wired yet: qd_render_cache_delete"},
-        {"Reverse Match Frame", "not wired yet: qd_reverse_match_frame_json"},
         {"Extend Selected Edit to Playhead", "not wired yet: qd_clip_trim"},
         {"Apply Video Transition", "not wired yet: qd_clip_set_transition"},
         {"Apply Audio Transition", "not wired yet: qd_clip_set_transition"},
@@ -917,7 +915,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Make Subsequence", "not wired yet: qd_sequence_add"},
         {"Add Tracks…", "not wired yet: qd_track_add"},
         {"Ripple Sequence Markers", "not wired yet: qd_marker_update moves them one by one"},
-        {"High Quality Playback", "not wired yet: qd_playback_set_quality"},
         {"Show Rulers", "not wired yet: the program has no rulers"},
         {"Show Guides", "not wired yet: the program has no guides"},
         {"Lock Guides", "not wired yet: the program has no guides"},
@@ -978,6 +975,8 @@ std::string Editor::disabledReason(const std::string& cmd) const {
         cmd == "Cut" || cmd == "Rename…")
         return "select a clip first";
     if (cmd == "Audio Gain…") return "select a clip first";
+    if (cmd == "Enable") return "select a clip first";
+    if (cmd == "Reverse Match Frame") return "open a clip in the Source Monitor first";
     return {};  // nothing known: the test fails on this rather than the row staying silent
 }
 
@@ -1004,6 +1003,8 @@ bool Editor::enabled(const std::string& cmd) const {
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
+    if (cmd == "Enable") return idle && !m_selected.empty();
+    if (cmd == "Reverse Match Frame") return idle && !m_src.path.empty();
     if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame") return idle && m_selected.size() == 1 && !m_src.path.empty();
     if (cmd == "From Bin") return idle && m_selected.size() == 1 && m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size();
     if (cmd == "Link Media…") return std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return !m.online; });
@@ -1014,7 +1015,9 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Insert" || cmd == "Overwrite") return idle && !m_src.path.empty();
     if (cmd == "Add Edit" || cmd == "Add Edit to All Tracks") return idle && !m_clips.empty();
     if (cmd == "Lift" || cmd == "Extract") return idle && m_in >= 0 && m_out > m_in;
-    if (cmd == "Zoom In" || cmd == "Zoom Out" || cmd == "Snap in Timeline" || cmd == "Linked Selection") return true;
+    if (cmd == "Zoom In" || cmd == "Zoom Out" || cmd == "Snap in Timeline" || cmd == "Linked Selection" ||
+        cmd == "High Quality Playback")
+        return true;
     if (cmd == "Mark In" || cmd == "Mark Out" || cmd == "Add Marker" || cmd == "Go to In" || cmd == "Go to Out" ||
         cmd == "Clear In" || cmd == "Clear Out" || cmd == "Clear In and Out" || cmd == "Mark Clip")
         return true;
@@ -1028,6 +1031,7 @@ bool Editor::enabled(const std::string& cmd) const {
 
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "High Quality Playback") return m_quality > 0.75f;
     if (cmd == "Multi-Camera View") return m_multicam.on;
     if (cmd.rfind("Select Camera ", 0) == 0) return activeAngle() + 1 == std::atoi(cmd.c_str() + 14);
     if (cmd == "Linked Selection") return m_linked;
@@ -1201,6 +1205,34 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Clear Markers") {
         for (const auto& m : m_markers) qd_marker_remove(m_project, m_seq, 0, idOf(m.at("id")));
         edited();
+        return;
+    }
+    if (cmd == "High Quality Playback") {  // Premiere's: the frame as it will be exported, or half of it while scrubbing
+        m_quality = m_quality > 0.75f ? 0.5f : 1.0f;
+        if (m_pb) qd_playback_set_quality(m_pb, m_quality);
+        m_host.invalidate();
+        return;
+    }
+    if (cmd == "Enable") {  // Clip > Enable: off when every selected clip is on, on when any of them is off
+        if (m_selected.empty()) return;
+        bool all = true;
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id) && !c.enabled) all = false;
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id)) qd_clip_set_enabled(m_project, m_seq, c.id, all ? 0 : 1);
+        edited();
+        return;
+    }
+    if (cmd == "Reverse Match Frame") {  // the Source monitor's frame, back where the sequence uses it
+        if (m_src.path.empty()) return;
+        const Json found = parse(qd_reverse_match_frame_json(m_project, m_seq, m_src.path.c_str(), m_src.position));
+        double best = -1;
+        for (const auto& m : found.isArray() ? found.asArray() : Json::Array{}) {
+            const double t = m.at("time").asNumber();
+            if (best < 0 || std::fabs(t - m_position) < std::fabs(best - m_position)) best = t;
+        }
+        if (best < 0) { m_host.ask("Reverse Match Frame", "That frame is not used in this sequence.", 1); return; }
+        seek(best);
         return;
     }
     if (cmd == "Match Frame") {
