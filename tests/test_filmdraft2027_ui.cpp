@@ -2,6 +2,7 @@
 // engine's (board "Main" / "Docking"), and on Windows the frame is drawn at the board's own sizes: no logo in the
 // menu bar, the panel groups where the board has them, panels docked by dragging a tab.
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -14,6 +15,7 @@
 
 #include "qd/gpu/Gpu.h"
 #include "Editor.h"
+#include "Version.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
 void qdTestCheck(bool ok, const char* expr, const char* file, int line);
@@ -492,8 +494,6 @@ FTEST(filmdraft2027_check_script_makes_and_saves_a_project) {
 
 #ifdef _WIN32
 #include "draftui/Canvas.h"
-#include <iterator>
-#include "Version.h"
 
 FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FakeHost host(freshDir("fd2027_frame"));
