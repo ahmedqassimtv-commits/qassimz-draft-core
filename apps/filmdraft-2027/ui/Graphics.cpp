@@ -470,11 +470,33 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             // last paint registered. It is how a CI run reaches an interactive handler the other steps skip.
             const std::string prefix = str("hit");
             const bool dbl = prm.isObject() && prm.at("dbl").isBool() && prm.at("dbl").asBool();
-            const Hit* found = nullptr;
-            for (const auto& h : m_hits)
-                if (h.id.rfind(prefix, 0) == 0) { found = &h; break; }
+            auto findHit = [this, &prefix]() -> const Hit* {
+                for (const auto& h : m_hits)
+                    if (h.id.rfind(prefix, 0) == 0) return &h;
+                return nullptr;
+            };
+            const Hit* found = findHit();
             scriptTrace("clickHit %s: %s", prefix.c_str(), found ? "found" : "not found");
-            if (!found) return "ui.clickHit: nothing was drawn with the id " + prefix;
+            // The regions a click uses are the ones the last paint registered, and this step's own predecessors (a new
+            // project, an imported item) change what the window shows. A user sees the item in the Project panel before
+            // clicking it, so the frame is painted again here instead of clicking a window that has not drawn yet -
+            // which is why this step used to report "nothing was drawn with the id media:0" against a window that was
+            // drawing fine.
+            if (!found && m_host.paintNow()) {
+                found = findHit();
+                scriptTrace("clickHit %s: %s after painting the frame", prefix.c_str(), found ? "found" : "still not found");
+            }
+            if (!found) {
+                // Name what was drawn: the log then says which panel was empty instead of only which id was missing.
+                std::string drawn;
+                for (const auto& h : m_hits) {
+                    if (drawn.size() > 400) { drawn += ", ..."; break; }
+                    if (!drawn.empty()) drawn += ", ";
+                    drawn += h.id;
+                }
+                return "ui.clickHit: nothing was drawn with the id " + prefix +
+                       (drawn.empty() ? "; the last paint registered no regions at all" : "; drawn: " + drawn);
+            }
             const float cx = found->r.x + found->r.w / 2, cy = found->r.y + found->r.h / 2;
             // Where inside the click it stops, if it stops: the down, the paint that follows it, or the up.
             scriptTrace("clickHit %s: down at %.0f,%.0f", prefix.c_str(), cx, cy);

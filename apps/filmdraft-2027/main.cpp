@@ -153,9 +153,16 @@ class AppShell final : public fd::Host {
 public:
     bool init(HINSTANCE inst, const std::wstring& openPath);
     int run();
+    // One frame into the window's target, the same path WM_PAINT takes.
+    void paintFrame();
 
     // fd::Host
     void invalidate() override { if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE); }
+    bool paintNow() override {
+        if (!m_hwnd || !m_canvas || !m_editor) return false;
+        paintFrame();
+        return true;
+    }
     std::string popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) override;
     void setCursor(fd::Cursor c) override;
     void capture(bool on) override { if (on) SetCapture(m_hwnd); else ReleaseCapture(); }
@@ -887,23 +894,26 @@ LRESULT CALLBACK AppShell::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+void AppShell::paintFrame() {
+    if (!m_canvas || !m_editor) return;
+    RECT rc{};
+    GetClientRect(m_hwnd, &rc);
+    m_canvas->begin();
+    m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
+    if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
+        if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
+            m_canvas = std::move(c.value());
+            (void)m_canvas->loadFonts(m_paths.fonts);
+        }
+    }
+}
+
 LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(m_hwnd, &ps);
-        if (m_canvas && m_editor) {
-            RECT rc{};
-            GetClientRect(m_hwnd, &rc);
-            m_canvas->begin();
-            m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
-            if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
-                if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
-                    m_canvas = std::move(c.value());
-                    (void)m_canvas->loadFonts(m_paths.fonts);
-                }
-            }
-        }
+        paintFrame();
         EndPaint(m_hwnd, &ps);
         return 0;
     }
