@@ -53,14 +53,18 @@ SQTEST(image_sequence_names_frames_the_way_the_program_asks) {
     s.directory = "/tmp/frames";
     s.baseName = "Sequence 01";
     s.extension = "png";
-    SQCHECK(imageSequencePath(s, 0) == fs::path("/tmp/frames/Sequence 01_0001.png").string());
-    SQCHECK(imageSequencePath(s, 2) == fs::path("/tmp/frames/Sequence 01_0003.png").string());
+    // Compared as paths, built the same way the program builds them: on Windows the join puts a backslash between
+    // the folder and the name, so comparing against a hand-written "/tmp/frames/..." string fails there and passes
+    // on Linux. What is being tested is the numbering, not the separator.
+    const fs::path folder = "/tmp/frames";
+    SQCHECK(fs::path(imageSequencePath(s, 0)) == folder / "Sequence 01_0001.png");
+    SQCHECK(fs::path(imageSequencePath(s, 2)) == folder / "Sequence 01_0003.png");
     s.startNumber = 10;
     s.digits = 2;
-    SQCHECK(imageSequencePath(s, 0) == fs::path("/tmp/frames/Sequence 01_10.png").string());
-    SQCHECK(imageSequencePath(s, 5) == fs::path("/tmp/frames/Sequence 01_15.png").string());
+    SQCHECK(fs::path(imageSequencePath(s, 0)) == folder / "Sequence 01_10.png");
+    SQCHECK(fs::path(imageSequencePath(s, 5)) == folder / "Sequence 01_15.png");
     s.digits = 4;  // a number wider than the padding is not cut
-    SQCHECK(imageSequencePath(s, 9999) == fs::path("/tmp/frames/Sequence 01_10009.png").string());
+    SQCHECK(fs::path(imageSequencePath(s, 9999)) == folder / "Sequence 01_10009.png");
     s.baseName.clear();
     SQCHECK(imageSequencePath(s, 0).find("frame_0010") != std::string::npos);
 }
