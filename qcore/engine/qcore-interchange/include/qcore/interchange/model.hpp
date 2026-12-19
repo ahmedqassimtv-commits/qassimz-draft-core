@@ -148,6 +148,35 @@ struct transition_ref {
   bool operator==(const transition_ref& other) const = default;
 };
 
+// A clip's motion and opacity, the two components every Premiere clip carries as its intrinsic Motion (component
+// id 1) and Opacity (component id 2). Units are the engine's: position and anchor in pixels from the centre of the
+// frame, scale as a multiplier (1 = 100%), rotation in degrees, opacity 0..1. The writer turns them into what
+// Premiere stores: position and anchor as fractions of the frame with 0.5 at the centre, scale and opacity as
+// percentages.
+struct motion_values {
+  double pos_x = 0;
+  double pos_y = 0;
+  double scale_x = 1;
+  double scale_y = 1;
+  double rotation = 0;
+  double anchor_x = 0;
+  double anchor_y = 0;
+  double opacity = 1;
+  // Premiere's own blend-mode number; 18 is Normal, measured on a project Premiere 2025 saved. Only Normal is
+  // written: the other numbers are not known here, and a guessed one would change the look of the clip.
+  int blend = 18;
+  // Any of the values above is keyframed. The writer writes the first value and the caller reports the animation.
+  bool animated = false;
+
+  bool motion_is_default() const {
+    return pos_x == 0 && pos_y == 0 && scale_x == 1 && scale_y == 1 && rotation == 0 && anchor_x == 0 &&
+           anchor_y == 0;
+  }
+  bool opacity_is_default() const { return opacity == 1; }
+
+  bool operator==(const motion_values& other) const = default;
+};
+
 struct clip_item {
   std::string id;
   std::string name;
@@ -157,6 +186,9 @@ struct clip_item {
   std::int64_t in_ticks = 0;
   std::int64_t out_ticks = 0;
   std::vector<effect_ref> effects;
+  // Motion and opacity. A clip whose motion is_default() gets Premiere's <DefaultMotion> marker instead of a
+  // Motion component, and the same for opacity.
+  motion_values motion;
   // Optional serialized qcore-color JSON preset attached to this clip (e.g.
   // mapped from Premiere Lumetri Color or authored natively in .qdproj).
   std::string color_preset_json;
