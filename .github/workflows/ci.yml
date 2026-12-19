@@ -306,3 +306,42 @@ jobs:
       - name: Licence of the linked FFmpeg
         shell: pwsh
         run: python tools/ci/check_linked_ffmpeg.py build/windows-release/qdraft-cli.exe
+      # The program is built by this job (FilmDraftPro2027.exe, linked above) and started by no job at all: a crash
+      # in main.cpp or a QML-equivalent mistake in the interface would reach main with every test still green,
+      # because the tests link the interface library and never the program. FILMDRAFT_SHOT is the program's own
+      # developer hook: draw the window, save it as PNG, close, and exit 0 only if the picture was saved. The PNG is
+      # then opened and checked for real content - a blank frame is the failure this exists to catch, and the
+      # program's exit code alone cannot tell the two apart.
+      - name: The program starts, draws its window and closes
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SHOT = "$PWD\app-window.png"
+          if (Test-Path app-window.png) { Remove-Item app-window.png }
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Error 'the program did not close within 60 s'; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "the program exited with $($p.ExitCode): no window was drawn"; exit 1 }
+          if (-not (Test-Path app-window.png)) { Write-Error 'the program exited without saving a window picture'; exit 1 }
+          Add-Type -AssemblyName System.Drawing
+          $bmp = [System.Drawing.Bitmap]::FromFile("$PWD\app-window.png")
+          try {
+            if ($bmp.Width -lt 320 -or $bmp.Height -lt 200) { Write-Error "the window picture is $($bmp.Width)x$($bmp.Height), too small to be the program"; exit 1 }
+            $colours = @{}
+            for ($y = 0; $y -lt $bmp.Height; $y += 7) {
+              for ($x = 0; $x -lt $bmp.Width; $x += 7) {
+                $colours[$bmp.GetPixel($x, $y).ToArgb()] = 1
+              }
+            }
+            Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
+            if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
+          } finally { $bmp.Dispose() }
+      - name: Keep the window picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-window
+          path: app-window.png
+          if-no-files-found: warn
