@@ -145,10 +145,23 @@ public:
     // The menu-bar title under (x, y) (design px), or -1: the host slides an open menu to it.
     int barTitleAt(float x, float y) const;
     const std::string& projectName() const { return m_projectName; }
+    // The Project panel as the tests see it (board ProjectList): one line per row,
+    // "depth|bin|name|frameRate|mediaStart|mediaDuration|videoInfo|codec", and the header that was clicked.
+    std::vector<std::string> projectListRows();
+    void projectSort(int column, bool up) { m_sortColumn = column; m_sortUp = up; }
+    void projectSearch(const std::string& q) { m_search = q; }
     std::string dialogOpen() const { return m_dialog ? m_dialog->kind : std::string(); }
     std::vector<std::string> textLayerTexts();
     bool trimModeOn() const { return m_trim.active; }  // tests
     qd_project* projectForTests() const { return m_project; }
+    // Hooks for the tests: the same entry points the mouse uses, without a window.
+    void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
+    std::vector<std::string> mediaPathsForTests() const {
+        std::vector<std::string> o;
+        for (const auto& m : m_media) o.push_back(m.path);
+        return o;
+    }
+    void openInSourceForTests(int i) { openInSource(i); }
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
     std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }
@@ -295,6 +308,26 @@ private:
         double duration = 0;
         bool hasVideo = false, hasAudio = false, online = true, still = false;
         int label = 0;
+        // board ProjectList's columns, as qd_panel_json reports them (no extra probing)
+        qd_id bin = 0;
+        double fps = 0;
+        int width = 0, height = 0, sampleRate = 0;
+        std::string videoCodec, audioCodec;
+    };
+    struct BinView {
+        qd_id id = 0, parent = 0;
+        std::string name;
+    };
+    // One row of the Project panel's list view (board ProjectList): a bin, or an item with its six columns.
+    struct ProjectRow {
+        int depth = 0;
+        bool bin = false;
+        qd_id id = 0;
+        int item = -1;  // index into m_media
+        std::string name, rate, start, duration, video, codec;
+        bool offline = false;
+        double rateNum = 0, seconds = 0;
+        long long pixels = 0;
     };
     struct Thumb {
         std::vector<std::uint8_t> px;
@@ -311,6 +344,7 @@ private:
         int w = 0, h = 0;
         long long index = -2;
         bool hasVideo = false, hasAudio = false;
+        bool offline = false;  // the project's media is not on this computer (board States: Media Offline)
     };
 
     // ---- drawing helpers (Ui.cpp)
@@ -586,6 +620,16 @@ private:
     std::chrono::steady_clock::time_point m_lastAutoSave{};
     void paintMonitor(bool program, const Rect& b);
     void paintProject(const Rect& b);
+    // Project panel: the list view of board ProjectList and the states of board States.
+    std::vector<ProjectRow> projectRows();
+    void paintProjectList(const Rect& area, const std::vector<ProjectRow>& rows);
+    void paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& rows);
+    void paintProjectEmpty(const Rect& area);
+    void paintProjectNoResults(const Rect& area);
+    std::vector<BinView> m_bins;
+    std::set<qd_id> m_collapsedBins;
+    int m_sortColumn = 0;  // ProjectList's headers: 0 Name, 1 Frame rate, 2 Media start, 3 Media duration, 4 Video info, 5 Codec
+    bool m_sortUp = true;
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
     void paintEffectControls(const Rect& b);
@@ -777,6 +821,7 @@ private:
     Rect m_tlArea;  // the clips area (right of the headers, under the ruler)
     bool m_snap = true, m_linked = true;
     std::string m_tool = "select";
+    bool m_gpuReported = false;  // the one thing said when no graphics device could be created
     qd_id m_dragClip = 0;
     double m_dragStart = 0, m_dragOffset = 0;
     bool m_dragMoved = false;
@@ -808,6 +853,23 @@ private:
     std::map<std::string, bool> m_importFlags, m_exportFlags;
     std::map<std::string, std::string> m_importText, m_exportText;
     std::map<std::string, int> m_exportChoice;
+    // What the Export page offers: the engine's own list (qd_export_formats_json), read once. A format this
+    // machine cannot run keeps its row here so the page can say why, and is not offered in the list.
+    struct ExportRow {
+        std::string id, label, group, extension, reason;
+        // The sound codings this container takes, as the engine lists them (codec, label), the default first.
+        struct Sound { std::string codec, label; };
+        std::vector<Sound> audioOptions;
+        bool available = false;
+        bool hardware = false;
+        // Whether this format's encoder has a quality setting at all, and the sentence to show when it has none.
+        bool qualityControl = true;
+        std::string qualityReason;
+    };
+    const std::vector<ExportRow>& exportRows();
+    // The format the page last showed: when it changes, the settings that belong to the old one are reset to the new
+    // format's defaults instead of being carried across.
+    std::string m_exportLastFormat;
     // Media Browser
     std::string m_browseDir;
     float m_browseScroll = 0;
