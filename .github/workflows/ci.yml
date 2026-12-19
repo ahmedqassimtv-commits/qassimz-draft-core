@@ -332,6 +332,24 @@ jobs:
           path: C:\vcpkg-cache
           key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
           restore-keys: vcpkg-win-
+      # The runner image has no Vulkan SDK, and with QD_WITH_GPU=ON but no SDK CMake only warns and turns the
+      # backend off. The official installer is 277 MB and installs in about a minute, so this is cheaper than the
+      # job quietly compiling nothing. The next step fails if the backend still did not come on.
+      - name: Vulkan SDK
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $installer = "$env:RUNNER_TEMP\vulkan-sdk.exe"
+          curl.exe -L --retry 3 --fail -o $installer https://sdk.lunarg.com/sdk/download/latest/windows/vulkan-sdk.exe
+          if (-not (Test-Path $installer)) { Write-Error 'the Vulkan SDK download failed'; exit 1 }
+          Start-Process -FilePath $installer -ArgumentList '/S' -Wait
+          $sdk = Get-ChildItem C:\VulkanSDK -Directory -ErrorAction SilentlyContinue | Sort-Object Name | Select-Object -Last 1
+          if (-not $sdk) { Write-Error 'the Vulkan SDK installer did not create C:\VulkanSDK'; exit 1 }
+          Write-Host "Vulkan SDK at $($sdk.FullName)"
+          "VULKAN_SDK=$($sdk.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "$($sdk.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $glslang = Get-ChildItem "$($sdk.FullName)\Bin" -Filter glslangValidator.exe -ErrorAction SilentlyContinue
+          if (-not $glslang) { Write-Error 'the SDK has no glslangValidator.exe, so the shaders cannot be compiled'; exit 1 }
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
