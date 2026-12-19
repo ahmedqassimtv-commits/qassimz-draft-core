@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -20,6 +21,17 @@ using namespace qd;
 
 namespace {
 int g_failed = 0, g_checks = 0;
+// Checks per test source file: the count gate pins a number per suite rather than one total per platform, so a merge
+// in another part of the tree cannot move this file's line (see tools/ci/count_gate.py).
+std::map<std::string, int>& g_perFile() {
+    static std::map<std::string, int> m;
+    return m;
+}
+std::string suiteOf(const char* file) {
+    const std::string f = file ? file : "";
+    const auto slash = f.find_last_of("/\\");
+    return slash == std::string::npos ? f : f.substr(slash + 1);
+}
 std::vector<std::pair<std::string, std::function<void()>>>& registry() {
     static std::vector<std::pair<std::string, std::function<void()>>> r;
     return r;
@@ -205,6 +217,7 @@ TEST(timeline_hit_test) {
 void qdTestRegister(const char* name, std::function<void()> fn) { registry().emplace_back(name, std::move(fn)); }
 void qdTestCheck(bool ok, const char* expr, const char* file, int line) {
     ++g_checks;
+    ++g_perFile()[suiteOf(file)];
     if (!ok) { ++g_failed; std::printf("  FAIL %s:%d: %s\n", file, line, expr); }
 }
 
@@ -227,6 +240,8 @@ int main(int argc, char** argv) {
         }
         std::printf("[%s] %s\n", g_failed == before ? " OK " : "FAIL", name.c_str());
     }
+    // One line per suite for the count gate; the total stays for the log's own summary.
+    for (const auto& [suite, count] : g_perFile()) std::printf("SUITE %s %d\n", suite.c_str(), count);
     std::printf("\n%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

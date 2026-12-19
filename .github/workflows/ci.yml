@@ -17,6 +17,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       - name: Dependencies
         run: |
           # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
@@ -39,8 +43,16 @@ jobs:
         run: ctest --test-dir build/qcore -j4 --timeout 180 --output-on-failure --output-junit $PWD/qcore-junit.xml
       - name: Count gate
         run: |
-          python3 tools/ci/count_gate.py qd_tests_linux qd-tests qd-tests.txt
-          python3 tools/ci/count_gate.py qcore_ctest_linux junit qcore-junit.xml
+          # Per suite, not one total per platform: a merge in another lane changes other suites' lines and cannot
+          # move this branch's, so two pull requests touching unrelated files both stay green through each other's
+          # merges. On a pull request only the suites its own diff touches are checked; on main, every suite.
+          CHANGED=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          fi
+          python3 tools/ci/count_gate.py --platform linux --kind qd-tests --output qd-tests.txt --changed $CHANGED
+          python3 tools/ci/count_gate.py --platform linux --kind junit --output qcore-junit.xml --changed $CHANGED
       # Ubuntu's FFmpeg is GPL (built with x264/x265): accepted for this development build only, said in the log.
       - name: Linked FFmpeg licence (development build)
         run: python3 tools/ci/check_linked_ffmpeg.py build/qdraft-cli --development-gpl
@@ -65,6 +77,9 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/microsoft/vcpkg third_party/vcpkg
           git -C third_party/vcpkg sparse-checkout set ports
           git -C third_party/vcpkg checkout --quiet "$base"
+      # The count gate's own tests: the properties that stop it thrashing are checked, not assumed.
+      - name: Count gate self-test
+        run: python3 tools/ci/test_count_gate.py
       - name: FFmpeg licence (manifest, resolved plan, configure flags)
         run: |
           python3 .github/scripts/check_ffmpeg_licence.py --self-test
@@ -96,6 +111,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       - name: Dependencies
         run: |
           # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
@@ -119,7 +138,12 @@ jobs:
           # Ubuntu 24.04 kernels use high mmap entropy that TSAN can't handle
           sudo sysctl vm.mmap_rnd_bits=28 || true
           TSAN_OPTIONS="halt_on_error=1 suppressions=$PWD/tests/tsan.supp" ./build-tsan/qd-tests | tee qd-tests-tsan.txt
-          python3 tools/ci/count_gate.py qd_tests_tsan qd-tests qd-tests-tsan.txt
+          CHANGED=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          fi
+          python3 tools/ci/count_gate.py --platform tsan --kind qd-tests --output qd-tests-tsan.txt --changed $CHANGED
 
   asan:
     name: AddressSanitizer + UBSan
@@ -127,6 +151,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       - name: Dependencies
         run: |
           # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
@@ -150,7 +178,12 @@ jobs:
           # Memory errors, leaks (fontconfig's own global config suppressed, tests/lsan.supp) and undefined behaviour.
           ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp" \
           UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" ./build-asan/qd-tests | tee qd-tests-asan.txt
-          python3 tools/ci/count_gate.py qd_tests_asan qd-tests qd-tests-asan.txt
+          CHANGED=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          fi
+          python3 tools/ci/count_gate.py --platform asan --kind qd-tests --output qd-tests-asan.txt --changed $CHANGED
   fuzz:
     name: Fuzz the file readers (libFuzzer, 60 s each)
     runs-on: ubuntu-24.04
@@ -204,6 +237,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       - name: Dependencies
         run: |
           # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
@@ -226,7 +263,12 @@ jobs:
         run: |
           sudo sysctl vm.mmap_rnd_bits=28 || true
           TSAN_OPTIONS="halt_on_error=1" ctest --test-dir build-qtsan/qcore -j4 --timeout 300 --output-on-failure --output-junit $PWD/qcore-tsan-junit.xml
-          python3 tools/ci/count_gate.py qcore_ctest_linux junit qcore-tsan-junit.xml
+          CHANGED=""
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          fi
+          python3 tools/ci/count_gate.py --platform tsan --kind junit --output qcore-tsan-junit.xml --changed $CHANGED
 
   windows:
     name: Windows build + tests (MSVC, vcpkg; no GPU)
@@ -238,6 +280,10 @@ jobs:
       VCPKG_DISABLE_METRICS: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       # vcpkg at the manifest's baseline (a full clone, so the baseline commit is there), with the built
       # packages cached between runs: the first run builds FFmpeg, ICU and the rest (about an hour).
       - name: vcpkg
@@ -296,9 +342,14 @@ jobs:
         shell: pwsh
         run: |
           # pwsh takes a step's result from its last command only: each gate's exit code is checked on its own.
-          python tools/ci/count_gate.py qd_tests_windows qd-tests qd-tests.txt
+          $changed = @()
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            $changed = git diff --name-only "origin/${{ github.base_ref }}...HEAD"
+          }
+          python tools/ci/count_gate.py --platform windows --kind qd-tests --output qd-tests.txt --changed @changed
           $qd = $LASTEXITCODE
-          python tools/ci/count_gate.py qcore_ctest_windows junit qcore-junit.xml
+          python tools/ci/count_gate.py --platform windows --kind junit --output qcore-junit.xml --changed @changed
           $qcore = $LASTEXITCODE
           if ($qd -ne 0 -or $qcore -ne 0) { exit 1 }
       # The FFmpeg this build actually loads (vcpkg, the one we ship): no GPL component and no non-free one, with
