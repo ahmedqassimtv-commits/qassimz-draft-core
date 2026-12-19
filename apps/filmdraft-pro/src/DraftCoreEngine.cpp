@@ -137,6 +137,7 @@ DraftCoreEngine::~DraftCoreEngine()
 {
     stopPlayback();
     if (m_project) qd_project_free(m_project);
+    waitForSandbox();               // never leave the start running into a half-destroyed object
     if (m_sandboxOn) qd_sandbox_stop();
 }
 
@@ -163,13 +164,31 @@ void DraftCoreEngine::attachWindow(QQuickWindow *window)
 }
 
 // ---------------------------------------------------------------- crash recovery
+// Starting the isolated worker waits for a process to come up: the supervisor's start() returns only once the
+// worker is running, and MediaSandbox::start() then waits up to 20 s for that first outcome. Doing it here, on
+// the thread that draws, meant the start-up screen froze at 60 % and the main window could not appear until the
+// wait was over (attachWindow runs before app.exec(), so nothing repainted). It runs on its own thread instead;
+// importMedia waits for it before this process opens a file, which is the only place the order matters.
 void DraftCoreEngine::startSandbox()
 {
 #ifdef _WIN32
+    if (m_sandboxThread.joinable()) return;   // already started or starting
     const QString dir = QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("Sandbox");
-    m_sandboxOn = qd_sandbox_start(QDir::toNativeSeparators(dir).toUtf8().constData()) == 1;
-    if (!m_sandboxOn) qWarning() << "isolated media check is off:" << lastError();
+    const QByteArray native = QDir::toNativeSeparators(dir).toUtf8();
+    m_sandboxThread = std::thread([this, native] {
+        const int ok = qd_sandbox_start(native.constData());
+        m_sandboxOn = ok == 1;
+        // qd_last_error() is per-thread and was set on this one by the call above.
+        if (ok != 1) qWarning() << "isolated media check is off:" << QString::fromUtf8(qd_last_error());
+    });
 #endif
+}
+
+void DraftCoreEngine::waitForSandbox()
+{
+    // A file must not be read here before the isolated worker has looked at it, so an import waits for the start
+    // that began at launch. It has normally finished long before anyone imports; the wait is the rare case.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
 }
 
 void DraftCoreEngine::startRecovery()
@@ -499,6 +518,7 @@ void DraftCoreEngine::importMedia(QStringList files)
     // A file that crashes or hangs the worker never reaches the in-process import; anything else goes on (a kind
     // of file the worker does not decode yet is not a danger sign).
     QStringList blocked;
+    waitForSandbox();               // the isolated check has to have settled before this process reads anything
     if (m_sandboxOn) {
         QStringList safe;
         for (const QString &f : files) {
