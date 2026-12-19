@@ -29,6 +29,7 @@
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
 #include "qd/project/Recovery.h"
+#include "qd/media/ExportFormats.h"
 #include "qd/media/MediaSandbox.h"
 #include "qd/plugins/Aex.h"
 #include "qd/plugins/Plugins.h"
@@ -1371,6 +1372,30 @@ int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* codec, 
         std::strncpy(encoderOut, used.c_str(), static_cast<size_t>(encoderOutSize) - 1);
         encoderOut[encoderOutSize - 1] = 0;
     }
+    return r ? 1 : fail(r);
+}
+
+int qd_export_audio(qd_project* p, qd_id seq, const char* path, const char* format, int bitrate, double from, double to,
+                    qd_progress_fn progress, void* user) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!path || !*path) return fail("no output file");
+    const std::string id = format && *format ? format : "m4a";
+    Renderer::ExportOptions o;
+    o.encode.audioOnly = true;
+    o.encode.withAudio = true;
+    if (const ExportFormat* f = findAudioExportFormat(id)) {
+        if (!f->available) return fail(f->label + " cannot be written here: " + f->reason);
+        o.encode.audioCodec = f->codec;
+        o.encode.container = f->container;
+    } else {
+        o.encode.audioCodec = id;  // an exact FFmpeg audio encoder name ("pcm_s24le"...)
+    }
+    if (bitrate > 0) o.encode.audioBitrate = bitrate;
+    o.rangeStart = secs(from);
+    if (to > from) o.rangeEnd = secs(to);
+    if (progress) o.onProgress = [=](double v) { progress(v, user); };
+    auto r = p->renderer->exportSequence(*s, path, o);
     return r ? 1 : fail(r);
 }
 

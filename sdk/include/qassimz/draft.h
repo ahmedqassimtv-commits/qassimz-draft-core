@@ -441,6 +441,13 @@ QD_API int qd_export_frame(qd_project* p, qd_id seq, double time, const char* pa
  * encoder_out (optional, >= 32 bytes): the encoder that was used. */
 QD_API int qd_export_ex(qd_project* p, qd_id seq, const char* path, const char* codec, int crf, int hardware,
                         int allow_gpl, char* encoder_out, int encoder_out_size, qd_progress_fn progress, void* user);
+/* Audio only: the sequence's sound and no picture at all.
+ * format: "mp3" (libmp3lame), "wav" (PCM 16-bit), "m4a" (AAC), "flac", "opus" (libopus) or "aiff" (PCM 16-bit
+ * big-endian); or an exact FFmpeg audio encoder name ("pcm_s24le", "libvorbis"...). bitrate is for the lossy
+ * codings (0 = 192 kbit/s); FLAC and PCM carry the samples themselves. from/to are seconds (to <= from: to the
+ * end). A format this build cannot write is an error (qd_last_error) that says why, never another coding. */
+QD_API int qd_export_audio(qd_project* p, qd_id seq, const char* path, const char* format, int bitrate, double from,
+                           double to, qd_progress_fn progress, void* user);
 
 /* ---- hardware acceleration */
 /* 1 = Auto (default): per kind of stream, whichever of the CPU and the GPU decoder measured faster on this
