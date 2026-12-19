@@ -17,6 +17,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       - name: Dependencies
         run: |
           # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
@@ -107,6 +111,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       - name: Dependencies
         run: |
           # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
@@ -143,6 +151,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       - name: Dependencies
         run: |
           # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
@@ -225,6 +237,10 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       - name: Dependencies
         run: |
           # The runner image lists packages.microsoft.com, which has answered 403 at times; nothing here comes from it.
@@ -264,6 +280,10 @@ jobs:
       VCPKG_DISABLE_METRICS: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the count gate asks git which files this pull request changes, and a shallow
+          # clone has no merge base to diff against ("origin/main...HEAD: no merge base").
+          fetch-depth: 0
       # vcpkg at the manifest's baseline (a full clone, so the baseline commit is there), with the built
       # packages cached between runs: the first run builds FFmpeg, ICU and the rest (about an hour).
       - name: vcpkg
