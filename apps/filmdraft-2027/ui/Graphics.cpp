@@ -423,6 +423,10 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
     for (const auto& step : j.value().asArray()) {
         if (!step.isArray() || step.size() < 1) return "a step is not [name, params]";
         const std::string name = step.asArray()[0].asString();
+        // Which step is running, on stderr, so a run that never returns says where it stopped instead of leaving only a
+        // picture. The picture says what the window showed; this says which step was on the stack.
+        std::fprintf(stderr, "script step: %s\n", name.c_str());
+        std::fflush(stderr);
         const Json& prm = step.size() > 1 ? step.asArray()[1] : Json();
         auto str = [&](const char* k) { return prm.isObject() && prm.at(k).isString() ? prm.at(k).asString() : std::string(); };
         if (name == "project.create") {
