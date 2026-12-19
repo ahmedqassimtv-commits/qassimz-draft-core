@@ -56,12 +56,32 @@ void Editor::paint(Canvas& c, float width, float height) {
         }
     }
     paintDialog(width, height);
+    // The pressed state, in one place for every control. A control that acknowledges the press is the difference
+    // between a program that reacts and one that feels dead; doing it here means a new control cannot be drawn without
+    // it. The wash is the design system's own down colour (#131313, the "down" tokens) at 30 %, so a pressed control
+    // goes down and darkens whatever it is drawn on, and it is gone the moment the button is released.
+    if (!m_pressed.empty())
+        for (const auto& h : m_nextHits)
+            if (h.id == m_pressed) {
+                m_c->fillRect(h.r, rgba(0x1313134D));
+                break;
+            }
     paintTooltip(width, height);
     m_hits.swap(m_nextHits);
     m_c = nullptr;
 }
 
 // ---------------------------------------------------------------- menu bar
+bool Editor::controlPoint(const std::string& id, float* x, float* y) const {
+    for (const auto& h : m_hits)
+        if (h.id == id) {
+            if (x) *x = h.r.x + h.r.w * 0.5f;
+            if (y) *y = h.r.y + h.r.h * 0.5f;
+            return true;
+        }
+    return false;
+}
+
 void Editor::paintMenuBar(float w) {
     m_c->fillRect({0, 0, w, S::menuBar - 1}, T(C::bar));
     m_c->fillRect({0, S::menuBar - 1, w, 1}, T(C::barBorder));
