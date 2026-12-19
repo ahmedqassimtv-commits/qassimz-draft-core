@@ -130,6 +130,18 @@ MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
     for (const ExportFormat& f : videoExportFormats()) {
         MXCHECK(f.available || !f.reason.empty());
         if (!f.available) continue;
+#if defined(__SANITIZE_THREAD__)
+        // x265 runs its own worker pool with its own synchronisation, which ThreadSanitizer cannot see: it reports a
+        // race inside the library and, because the job runs halt_on_error=1, the whole test binary dies and the run
+        // produces no summary at all - so every count gate after it fails too (run 50499492420). Suppressing it is
+        // not possible: the reported frame is ThreadSanitizer's own memset interceptor, not an x265 symbol. The H.265
+        // rows are proven by the Linux, ASAN and Windows jobs; here they are skipped, with a line saying why, rather
+        // than taking the run down.
+        if (f.codec == "hevc") {
+            std::printf("  %s: skipped under ThreadSanitizer (x265's own thread pool)\n", f.id.c_str());
+            continue;
+        }
+#endif
         const std::string path = (dir() / ("row." + f.extension)).string();
         std::error_code ec;
         fs::remove(path, ec);
