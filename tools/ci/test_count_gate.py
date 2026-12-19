@@ -3,6 +3,7 @@
 
 Run: python3 tools/ci/test_count_gate.py
 """
+import contextlib
 import importlib.util
 import io
 import json
@@ -46,7 +47,9 @@ class GateTest(unittest.TestCase):
         old = count_gate.sys.argv
         count_gate.sys.argv = argv
         try:
-            return count_gate.main()
+            # Quiet: a test's synthetic block must never look like a real run's block in a CI log.
+            with contextlib.redirect_stdout(io.StringIO()):
+                return count_gate.main()
         finally:
             count_gate.sys.argv = old
 
@@ -92,12 +95,9 @@ class GateTest(unittest.TestCase):
     def test_the_failure_names_the_suite_the_numbers_and_the_command(self):
         grown = self.measured({"qd: test_a.cpp": 12})
         buf = io.StringIO()
-        old = count_gate.sys.stdout
-        count_gate.sys.stdout = buf
-        try:
-            self.assertEqual(self.run_gate(grown, changed=["tests/test_a.cpp"]), 1)
-        finally:
-            count_gate.sys.stdout = old
+        with contextlib.redirect_stdout(buf):
+            rc = count_gate.check("linux", count_gate.read_qd_tests(str(grown)), ["tests/test_a.cpp"])
+        self.assertEqual(rc, 1)
         out = buf.getvalue()
         self.assertIn("qd: test_a.cpp", out)
         self.assertIn("12", out)
