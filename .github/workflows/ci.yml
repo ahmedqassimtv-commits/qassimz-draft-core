@@ -53,7 +53,19 @@ jobs:
           fi
           python3 tools/ci/count_gate.py --platform linux --kind qd-tests --output qd-tests.txt --changed $CHANGED
           python3 tools/ci/count_gate.py --platform linux --kind junit --output qcore-junit.xml --changed $CHANGED
-      # Ubuntu's FFmpeg is GPL (built with x264/x265): accepted for this development build only, said in the log.
+      # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
+      # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
+      - name: Keep the counts this job measured
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: counts-linux
+          path: |
+            qd-tests.txt
+            qcore-junit.xml
+          retention-days: 1
+          if-no-files-found: warn
+
       - name: Linked FFmpeg licence (development build)
         run: python3 tools/ci/check_linked_ffmpeg.py build/qdraft-cli --development-gpl
       - name: No skipped qcore tests, every test bounded
@@ -145,6 +157,18 @@ jobs:
           fi
           python3 tools/ci/count_gate.py --platform tsan --kind qd-tests --output qd-tests-tsan.txt --changed $CHANGED
 
+      # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
+      # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
+      - name: Keep the counts this job measured
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: counts-tsan
+          path: |
+            qd-tests-tsan.txt
+          retention-days: 1
+          if-no-files-found: warn
+
   asan:
     name: AddressSanitizer + UBSan
     runs-on: ubuntu-24.04
@@ -184,6 +208,18 @@ jobs:
             CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
           fi
           python3 tools/ci/count_gate.py --platform asan --kind qd-tests --output qd-tests-asan.txt --changed $CHANGED
+      # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
+      # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
+      - name: Keep the counts this job measured
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: counts-asan
+          path: |
+            qd-tests-asan.txt
+          retention-days: 1
+          if-no-files-found: warn
+
   fuzz:
     name: Fuzz the file readers (libFuzzer, 60 s each)
     runs-on: ubuntu-24.04
@@ -270,6 +306,18 @@ jobs:
           fi
           python3 tools/ci/count_gate.py --platform tsan --kind junit --output qcore-tsan-junit.xml --changed $CHANGED
 
+      # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
+      # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
+      - name: Keep the counts this job measured
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: counts-qcore-tsan
+          path: |
+            qcore-tsan-junit.xml
+          retention-days: 1
+          if-no-files-found: warn
+
   windows:
     name: Windows build + tests (MSVC, vcpkg; no GPU)
     runs-on: windows-2025
@@ -352,6 +400,18 @@ jobs:
           python tools/ci/count_gate.py --platform windows --kind junit --output qcore-junit.xml --changed @changed
           $qcore = $LASTEXITCODE
           if ($qd -ne 0 -or $qcore -ne 0) { exit 1 }
+      # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
+      # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
+      - name: Keep the counts this job measured
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: counts-windows
+          path: |
+            qd-tests.txt
+            qcore-junit.xml
+          retention-days: 1
+          if-no-files-found: warn
       # The FFmpeg this build actually loads (vcpkg, the one we ship): no GPL component and no non-free one, with
       # no development exception. This is the check that matters for release builds.
       - name: Licence of the linked FFmpeg
@@ -456,3 +516,50 @@ jobs:
         run: |
           .\build\windows-gpu\qd-tests.exe 2>&1 | Tee-Object -FilePath qd-tests-gpu.txt
           exit $LASTEXITCODE
+
+  # Main is the only writer of .github/expected_counts.json. No pull request edits it, so two lanes adding a test can
+  # no longer conflict on it for a number the increase rule already allows: an increase, and a suite the file has
+  # never heard of, pass with a notice, and this job writes what main's own run measured. It commits only when a
+  # number actually moved, so a run it triggers finds nothing to write and the two settle instead of chasing.
+  record-counts:
+    name: Record the counts main measured
+    needs: [linux, tsan, asan, qcore-tsan, windows]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: record-counts
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: counts-*
+          path: counts
+      - name: Write what this run measured
+        run: |
+          set -e
+          record() { python3 tools/ci/count_gate.py --platform "$1" --kind "$2" --output "$3" --update; }
+          record linux qd-tests counts/counts-linux/qd-tests.txt
+          record linux junit counts/counts-linux/qcore-junit.xml
+          record tsan qd-tests counts/counts-tsan/qd-tests-tsan.txt
+          record asan qd-tests counts/counts-asan/qd-tests-asan.txt
+          record tsan junit counts/counts-qcore-tsan/qcore-tsan-junit.xml
+          record windows qd-tests counts/counts-windows/qd-tests.txt
+          record windows junit counts/counts-windows/qcore-junit.xml
+      - name: Commit only when a number actually moved
+        run: |
+          set -e
+          if git diff --quiet -- .github/expected_counts.json; then
+            echo "counts unchanged: nothing to record, so nothing is committed"
+            exit 0
+          fi
+          git config user.name "Instinct"
+          git config user.email "instinct@localhost"
+          git add .github/expected_counts.json
+          git commit -m "ci: record the counts main measured in run ${{ github.run_id }}"
+          git push

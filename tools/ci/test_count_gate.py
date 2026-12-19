@@ -117,14 +117,18 @@ class GateTest(unittest.TestCase):
         self.assertIn("qd: test_a.cpp", out)
         self.assertIn("12", out)
         self.assertIn("10", out)
-        self.assertIn("--update", out)
+        self.assertIn("main records it", out)
+        self.assertNotIn("--update", out,
+                         "no pull request is told to edit the file: main is the only writer")
 
-    # 4b. A drop without a reason still fails, and an unknown suite still fails: only an increase is forgiven.
-    def test_only_an_increase_is_forgiven(self):
+    # 4b. A drop without a reason still fails. A new suite does not: main records it, so the pull request that adds
+    #     one is not held for the arithmetic either.
+    def test_only_a_drop_is_refused(self):
         dropped = self.measured({"qd: test_a.cpp": 8})
         self.assertEqual(self.run_gate(dropped, changed=["tests/test_a.cpp"]), 1)
         unknown = self.measured({"qd: test_a.cpp": 10, "qd: test_new.cpp": 3})
-        self.assertEqual(self.run_gate(unknown, changed=["tests/test_a.cpp", "tests/test_new.cpp"]), 1)
+        self.assertEqual(self.run_gate(unknown, changed=["tests/test_a.cpp", "tests/test_new.cpp"]), 0,
+                         "a new suite passes with a notice; main writes it")
 
     # 4c. A hand-dispatched run has no diff to scope it, and a qd-tests job must not fail on the gtest suites the
     #     file pins for the same platform: those belong to the qcore job, which this run is not.
@@ -181,14 +185,35 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.run_gate(only_a, changed=None), 1,
                          "with no changed list, a suite that did not run at all is a failure")
 
-    # 6. An empty or partial file can never merge: a suite this change touches that is not pinned is a failure,
-    #    on a pull request exactly as on main.
-    def test_a_touched_suite_that_is_not_pinned_fails_on_a_pull_request(self):
+    # 6. A pull request never edits the file, and the check never writes it: a suite that went up, and a suite the
+    #    file has never heard of, both leave the file byte for byte as it was.
+    def test_a_pull_request_never_writes_the_file(self):
         self.write({"qd: test_a.cpp": {"linux": 10}})
-        mine = self.measured({"qd: test_a.cpp": 10, "qd: test_new.cpp": 5})
-        self.assertEqual(self.run_gate(mine, changed=["tests/test_a.cpp", "tests/test_new.cpp"]), 1,
-                         "a new suite must be pinned in the same pull request that adds it")
-        self.assertEqual(self.run_gate(self.measured({"qd: test_a.cpp": 10}), changed=["tests/test_a.cpp"]), 0)
+        before = self.expected.read_bytes()
+        grown = self.measured({"qd: test_a.cpp": 14, "qd: test_new.cpp": 5})
+        self.assertEqual(self.run_gate(grown, changed=["tests/test_a.cpp", "tests/test_new.cpp"]), 0)
+        self.assertEqual(self.expected.read_bytes(), before,
+                         "the gate read the file and left it alone: main is the writer")
+
+    # 6b. The writer converges: writing the same measurements twice leaves the file identical, so the commit that
+    #     main's run makes cannot produce another commit on the run it triggers.
+    def test_the_writer_converges(self):
+        old = count_gate.sys.argv
+        try:
+            count_gate.sys.argv = ["count_gate.py", "--platform", "linux", "--kind", "qd-tests",
+                                   "--output", str(self.measured({"qd: test_a.cpp": 10})), "--update"]
+            self.assertEqual(count_gate.main(), 0)
+            once = self.expected.read_bytes()
+            self.assertEqual(count_gate.main(), 0)
+            self.assertEqual(self.expected.read_bytes(), once,
+                             "the second write must leave the file identical, or main commits for ever")
+        finally:
+            count_gate.sys.argv = old
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(count_gate.check("linux", count_gate.read_qd_tests(
+                str(self.measured({"qd: test_a.cpp": 10}))), ["tests/test_a.cpp"], "qd-tests"), 0)
+        self.assertNotIn("main records it", buf.getvalue(), "nothing left to record once main has written it")
 
     # 7. The generator writes one suite per line, so two lanes never edit the same line.
     def test_update_writes_one_suite_per_line(self):

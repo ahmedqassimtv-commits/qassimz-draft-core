@@ -21,10 +21,13 @@ The file, one suite per line so two lanes never edit the same line:
     }
 
 A suite may lower its count only with a "reason" beside it, which the gate prints when it accepts the drop: that is
-the half of the old total that was worth keeping, made explicit instead of accidental. An increase passes with a
-notice naming the suite, both numbers and the command that records it, so a pull request that adds a test does not
-need a second run to be green; the file is brought up to date by --update, on a schedule rather than in the way of
-the merge.
+the half of the old total that was worth keeping, made explicit instead of accidental.
+
+No pull request edits the file. An increase, and a suite the file does not know yet, pass with a notice; the numbers
+are written by main's own run with --update, from what that run measured, and committed by it. Two lanes adding a
+test used to conflict on this file for a number the rule already allowed, and each conflict cost a run. With one
+writer there is nothing to conflict with: a pull request is one run, and the file on main always says what main
+measured last.
 """
 import argparse
 import json
@@ -124,26 +127,6 @@ def update(platform, measured):
     print(f"count gate: wrote {len(measured)} suites for {platform} into {shown}")
 
 
-def merged_for(platform, measured):
-    data = json.loads(EXPECTED.read_text())
-    suites = dict(data.get("suites", {}))
-    for key in measured:
-        entry = dict(suites.get(key, {}))
-        entry[platform] = measured[key]
-        suites[key] = entry
-    return suites
-
-
-def render(suites):
-    lines = ["{", '  "suites": {']
-    items = sorted(suites.items())
-    for i, (key, entry) in enumerate(items):
-        body = ", ".join(f'"{k}": {json.dumps(v)}' for k, v in entry.items())
-        lines.append(f'    {json.dumps(key)}: {{{body}}}' + ("," if i + 1 < len(items) else ""))
-    lines += ["  }", "}"]
-    return "\n".join(lines)
-
-
 def check(platform, measured, changed, kind):
     expected = load_expected()
     if not expected:
@@ -158,15 +141,11 @@ def check(platform, measured, changed, kind):
         checked += 1
         entry = expected.get(key)
         if entry is None:
-            failures.append(f"{key}: not pinned (measured {measured[key]}); "
-                            f"run: python3 tools/ci/count_gate.py --platform {platform} --kind "
-                            f"{'qd-tests' if key.startswith('qd: ') else 'junit'} --output <file> --update")
+            print(f"count gate {key}: a new suite, measured {measured[key]}: main records it")
             continue
         want = entry.get(platform)
         if want is None:
-            failures.append(f"{key}: no {platform} count pinned (measured {measured[key]}); "
-                            f"run: python3 tools/ci/count_gate.py --platform {platform} --kind "
-                            f"{'qd-tests' if key.startswith('qd: ') else 'junit'} --output <file> --update")
+            print(f"count gate {key}: no {platform} count yet, measured {measured[key]}: main records it")
             continue
         if measured[key] == want:
             continue
@@ -181,9 +160,8 @@ def check(platform, measured, changed, kind):
         else:
             # An increase passes with a notice. Requiring a second run to record it meant every pull request that
             # adds a test paid forty minutes for the arithmetic, and the file fell behind whenever nobody did.
-            print(f"count gate {key}: {measured[key]} checks, {want} pinned: tests were added. Record it with: "
-                  f"python3 tools/ci/count_gate.py --platform {platform} --kind "
-                  f"{'qd-tests' if key.startswith('qd: ') else 'junit'} --output <file> --update")
+            print(f"count gate {key}: {measured[key]} checks, {want} pinned: tests were added. "
+                  f"main records it; no pull request edits .github/expected_counts.json")
     # Suites the file expects that this run did not produce at all: only a failure when they are in scope.
     for key, entry in sorted(expected.items()):
         if key in measured or not in_scope(key, changed):
@@ -196,9 +174,6 @@ def check(platform, measured, changed, kind):
         print(f"count gate: {len(failures)} suite(s) wrong on {platform}:")
         for f in failures:
             print("  -", f)
-        if any("not pinned" in f or "new tests" in f for f in failures):
-            print(f"count gate: the {platform} counts this run measured, to paste into .github/expected_counts.json:")
-            print(render(merged_for(platform, measured)))
         return 1
     print(f"count gate {platform}: {checked} suite(s) match their pinned counts"
           f"{' (all of them)' if not changed else ' (the ones this change touches)'}")
