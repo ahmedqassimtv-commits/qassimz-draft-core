@@ -1,6 +1,7 @@
 // FilmDraft Pro sign-in: the session check (see qd/account/Account.h and docs/ACCOUNT_API.md).
 #include "qd/account/Account.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <fstream>
@@ -117,13 +118,15 @@ Result<Session> verifySession(const std::string& payloadJson, const std::string&
     return s;
 }
 
-Gate gate(const Session* session, std::int64_t now, std::int64_t lastSeen, bool deviceBanned) {
+Gate gate(const Session* session, std::int64_t now, std::int64_t highWater, std::int64_t lastSeen, bool deviceBanned) {
     if (deviceBanned || (session && session->banned)) return Gate::Banned;
     if (!session) return Gate::SignIn;
     if (session->issuedAt < lastSeen) return Gate::SignIn;  // an older session put back: not accepted
-    // the clock turned back before the session was issued counts as stale too
-    if (now < session->issuedAt || now - session->issuedAt > kOfflineSeconds) return Gate::CheckIn;
-    return Gate::Open;
+    // Time since the server issued the session, as far as this computer can tell: the latest its clock has shown.
+    // A clock behind the server's (set back, wrong after a battery or another system) counts as no time passed,
+    // never as a reason to lock; setting it back gains nothing because the latest time shown is kept.
+    const std::int64_t latest = std::max({now, highWater, session->issuedAt});
+    return latest - session->issuedAt > kOfflineSeconds ? Gate::CheckIn : Gate::Open;
 }
 
 }  // namespace qd::account

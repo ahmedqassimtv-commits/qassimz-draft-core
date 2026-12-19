@@ -296,6 +296,7 @@ private:
         std::string payload, signature;  // the session as the server signed it
         std::string email, name, user;
         long long issued = 0, lastSeen = 0;
+        long long highWater = 0;  // the latest time this computer's clock has shown since the session was issued
         bool banned = false, deviceBanned = false;
     };
     AccountState m_account;
@@ -528,9 +529,15 @@ private:
     std::vector<std::uint8_t> m_frame;
     int m_frameW = 0, m_frameH = 0;
     long long m_frameIndex = -2;
-    int m_scopeKind = 0, m_scopeW = 0, m_scopeH = 0, m_soundKind = 0;
+    int m_soundKind = 0, m_scopeBright = 1, m_scopeDepth = 32;
+    unsigned m_scopeShow = 4;  // Lumetri Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
+    bool m_scopeWaveRgb = false;
     long long m_scopeKey = -1;
-    std::vector<std::uint8_t> m_scope;
+    struct ScopeImage {
+        int w = 0, h = 0;
+        std::vector<std::uint8_t> rgba;
+    };
+    std::vector<ScopeImage> m_scopes;
     double m_lastLufs = -100;
     std::string m_transcriptSearch;
     float m_textScroll = 0;
