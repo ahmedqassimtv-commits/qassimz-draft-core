@@ -50,11 +50,13 @@ bool isMedia(const fs::path& p) {
                                  ".flac", ".aif", ".aiff", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".psd", ".exr", ".webp"};
     return std::any_of(std::begin(exts), std::end(exts), [&](const char* x) { return e == x; });
 }
-// Export formats this build writes (qd_export_ex codec families) and quality steps (CRF and the bitrate it tends to).
-struct Format { const char* label; const char* codec; const char* ext; };
-const Format kFormats[] = {{"H.264", "h264", "mp4"}, {"H.265 (HEVC)", "hevc", "mp4"}, {"AV1", "av1", "mp4"}};
+// Quality steps (CRF and the bitrate it tends to). The formats themselves come from the engine
+// (qd_export_formats_json): the page lists what the engine can write here, never a table of its own.
 struct Quality { const char* label; int crf; double mbpsAt1080; };
 const Quality kQualities[] = {{"High bitrate", 16, 24}, {"Medium bitrate", 20, 12}, {"Low bitrate", 26, 5}};
+// The four groups the list is shown in, in this order.
+const char* const kGroupOrder[] = {"video", "audio", "sequence", "still"};
+const char* const kGroupNames[] = {"Video", "Audio only", "Image sequence", "Still image"};
 }  // namespace
 
 void Editor::toggleSwitch(const std::string& id, float x, float y, bool& value, bool enabled) {
@@ -340,6 +342,34 @@ void Editor::importChosen() {
 }
 
 // ---------------------------------------------------------------- Export (board Export)
+const std::vector<Editor::ExportRow>& Editor::exportRows() {
+    static std::vector<ExportRow> rows;
+    static bool read = false;
+    if (!read) {
+        read = true;
+        const char* text = qd_export_formats_json();
+        if (!text || !*text) return rows;
+        auto parsed = qd::Json::parse(text);
+        if (!parsed) return rows;
+        for (const auto& g : parsed.value().at("groups").asArray()) {
+            const std::string group = g.at("id").asString();
+            for (const auto& f : g.at("formats").asArray()) {
+                ExportRow r;
+                r.id = f.at("id").asString();
+                r.label = f.at("label").asString();
+                r.group = group;
+                r.extension = f.at("extension").asString();
+                r.reason = f.at("reason").asString();
+                r.available = f.at("available").asBool();
+                r.hardware = f.at("hardware").asBool();
+                for (const auto& a : f.at("audioOptions").asArray()) r.audioOptions.push_back({a.at("codec").asString(), a.at("label").asString()});
+                rows.push_back(std::move(r));
+            }
+        }
+    }
+    return rows;
+}
+
 void Editor::paintExportPage(const Rect& a) {
     const float top = a.y;
     // Destinations (260).
@@ -389,11 +419,68 @@ void Editor::paintExportPage(const Rect& a) {
     label("Preset");
     choiceField("exp:preset", {fx, ry, fw, 24}, presets, m_exportChoice["quality"]);
     ry += 28;
-    std::vector<std::string> formats;
-    for (const auto& f : kFormats) formats.push_back(f.label);
+    // Format: the engine's list, grouped video / audio-only / image sequence / still, with the extension each one
+    // writes. A format this machine cannot run is not offered; the line under the field says which ones and why,
+    // so nothing is picked that would only fail at the encoder.
+    const auto& rows = exportRows();
+    std::vector<std::string> formats, keys;
+    std::vector<const ExportRow*> offered;
+    for (std::size_t gi = 0; gi < std::size(kGroupOrder); ++gi) {
+        for (const auto& r : rows) {
+            if (!r.available || r.group != kGroupOrder[gi]) continue;
+            formats.push_back(std::string(kGroupNames[gi]) + " · " + r.label + " (." + r.extension + ")");
+            keys.push_back(r.id);
+            offered.push_back(&r);
+        }
+    }
+    if (formats.empty()) formats.push_back("No format this machine can write");
+    const int chosen = std::clamp(m_exportChoice["format"], 0, int(formats.size()) - 1);
+    m_exportChoice["format"] = chosen;
+    const ExportRow* row = chosen < int(offered.size()) ? offered[std::size_t(chosen)] : nullptr;
+    // A format's settings belong to that format: switching resets them to its own defaults rather than carrying a
+    // value the new format cannot take (a bit rate into a lossless file, a ProRes profile into an MP3).
+    const std::string rowId = row ? row->id : std::string();
+    if (rowId != m_exportLastFormat) {
+        m_exportLastFormat = rowId;
+        m_exportChoice["aformat"] = 0;
+        m_exportChoice["abitrate"] = 1;  // 192 kbit/s
+    }
+    // A field the engine cannot honour: drawn like a field, muted, with no hit area and the reason under it.
+    auto fixedField = [&](float y, const std::string& shown, const std::string& why) {
+        m_c->fillRoundRect({fx, y, fw, 24}, 4, T(C::control));
+        m_c->strokeRoundRect({fx, y, fw, 24}, 4, 1, T(C::fieldRing));
+        text(shown, {fx + 8, y + 5, fw - 60, 14}, 12, C::textMuted);
+        if (!why.empty()) text(why, {fx + 8, y + 25, fw, 12}, 10.5f, C::textFaint);
+    };
     label("Format");
     choiceField("exp:format", {fx, ry, fw, 24}, formats, m_exportChoice["format"]);
-    ry += 39;
+    ry += 26;
+    {
+        // What the file will be called, then what this machine cannot run and why - never a choice that would only
+        // fail at the encoder. One line each: a long reason is ellipsized rather than drawn over the sections below.
+        const std::string id = chosen < int(keys.size()) ? keys[std::size_t(chosen)] : std::string();
+        std::string ext;
+        for (const auto& r : rows)
+            if (r.id == id) ext = r.extension;
+        if (!ext.empty())
+            text("Writes " + (m_exportText["name"].empty() ? m_projectName : m_exportText["name"]) + "." + ext,
+                 {fx, ry, fw, 13}, 11, C::textMuted);
+        ry += 15;
+        std::string names, firstReason;
+        int missing = 0;
+        for (const auto& r : rows) {
+            if (r.available) continue;
+            ++missing;
+            if (missing <= 3) names += (names.empty() ? "" : ", ") + r.label;
+            if (firstReason.empty()) firstReason = r.reason;
+        }
+        if (missing > 0) {
+            text("Not on this machine (" + std::to_string(missing) + "): " + names, {lx, ry, sw - 24, 13}, 10.5f, C::textFaint);
+            text(firstReason, {lx, ry + 13, sw - 24, 13}, 10.5f, C::textFaint);
+            ry += 26;
+        }
+    }
+    ry += 13;
     m_c->fillRect({sx, ry - 6, sw, 1}, T(C::barBorder));
     auto section = [&](const char* s) {
         icon("chevron-down", {lx + 2, ry + 3, 10, 10}, C::textMuted);
@@ -401,16 +488,18 @@ void Editor::paintExportPage(const Rect& a) {
         ry += 28;
     };
     section("Video");
+    // The picture is the sequence's: the engine renders it and writes it at the size and rate the sequence has, so
+    // these two say what that is instead of offering a choice that would reach nothing.
     label("Frame size");
-    char fsz[48];
-    std::snprintf(fsz, sizeof fsz, "%d × %d", m_seqW, m_seqH);
-    choiceField("exp:size", {fx, ry, fw, 24}, {fsz}, m_exportChoice["size"]);
-    ry += 28;
+    char fsz[64];
+    std::snprintf(fsz, sizeof fsz, "%d × %d (the sequence's)", m_seqW, m_seqH);
+    fixedField(ry, fsz, "written at the sequence's size");
+    ry += 40;
     label("Frame rate");
-    char fr[32];
-    std::snprintf(fr, sizeof fr, "%.3g fps", m_fps);
-    choiceField("exp:rate", {fx, ry, fw, 24}, {fr}, m_exportChoice["rate"]);
-    ry += 28;
+    char fr[64];
+    std::snprintf(fr, sizeof fr, "%.3g fps (the sequence's)", m_fps);
+    fixedField(ry, fr, "written at the sequence's rate");
+    ry += 40;
     const Quality& q = kQualities[std::size_t(std::clamp(m_exportChoice["quality"], 0, 2))];
     const double mbps = q.mbpsAt1080 * double(m_seqW) * m_seqH / (1920.0 * 1080.0) * (m_exportChoice["format"] == 0 ? 1.0 : 0.6);
     char br[64];
@@ -423,18 +512,45 @@ void Editor::paintExportPage(const Rect& a) {
     ry += 33;
     bool maxDepth = false;
     checkBox("exp:depth", lx + 12, ry, maxDepth, "Render at maximum depth", false);
-    ry += 33;
+    text("the render path is 8-bit: a video file cannot carry more", {lx + 12, ry + 18, sw - 40, 12}, 10.5f, C::textFaint);
+    ry += 41;
     m_c->fillRect({sx, ry - 6, sw, 1}, T(C::barBorder));
     section("Audio");
+    // Only the sound codings this container takes (the list's audioOptions): a container handed one it refuses
+    // fails at write header, which is the failure this page exists to prevent.
+    std::vector<std::string> audioLabels, audioCodecs;
+    if (row)
+        for (const auto& a : row->audioOptions) {
+            audioLabels.push_back(a.label);
+            audioCodecs.push_back(a.codec);
+        }
+    const bool hasSound = !audioLabels.empty();
     label("Format");
-    choiceField("exp:aformat", {fx, ry, fw, 24}, {"AAC"}, m_exportChoice["aformat"]);
-    ry += 28;
+    if (hasSound) {
+        m_exportChoice["aformat"] = std::clamp(m_exportChoice["aformat"], 0, int(audioLabels.size()) - 1);
+        choiceField("exp:aformat", {fx, ry, fw, 24}, audioLabels, m_exportChoice["aformat"]);
+        ry += 28;
+    } else {
+        fixedField(ry, "No sound in this format", "");
+        ry += 40;
+    }
     label("Sample rate");
-    choiceField("exp:arate", {fx, ry, fw, 24}, {"48 kHz"}, m_exportChoice["arate"]);
-    ry += 28;
+    fixedField(ry, "48 kHz (the sequence's)", "written at the sequence's rate");
+    ry += 40;
     label("Bitrate");
-    choiceField("exp:abitrate", {fx, ry, fw, 24}, {"320 kbps"}, m_exportChoice["abitrate"]);
-    ry += 39;
+    // A lossless coding carries the samples themselves: a bit rate means nothing to it, so it is not offered.
+    const std::string audioCodec = hasSound ? audioCodecs[std::size_t(m_exportChoice["aformat"])] : std::string();
+    const bool lossy = audioCodec == "aac" || audioCodec == "libmp3lame" || audioCodec == "libopus" ||
+                       audioCodec == "libvorbis";
+    if (lossy) {
+        choiceField("exp:abitrate", {fx, ry, fw, 24}, {"128 kbit/s", "192 kbit/s", "256 kbit/s", "320 kbit/s"},
+                    m_exportChoice["abitrate"]);
+        ry += 28;
+    } else {
+        fixedField(ry, "Lossless: no bit rate", "");
+        ry += 40;
+    }
+    ry += 11;
     for (const char* s : {"Captions", "Effects", "Metadata", "General"}) {
         m_c->fillRect({sx, ry - 6, sw, 1}, T(C::barBorder));
         icon("chevron-right", {lx + 2, ry + 7, 10, 10}, C::textMuted);
@@ -499,7 +615,17 @@ void Editor::paintExportPage(const Rect& a) {
 
 void Editor::exportFromPage() {
     if (m_exporting || !m_project) return;
-    const Format& f = kFormats[std::size_t(std::clamp(m_exportChoice["format"], 0, 2))];
+    // The format the page shows: the engine's list, filtered the same way the field filtered it.
+    const auto& rows = exportRows();
+    std::vector<const ExportRow*> offered;
+    for (std::size_t gi = 0; gi < std::size(kGroupOrder); ++gi)
+        for (const auto& r : rows)
+            if (r.available && r.group == kGroupOrder[gi]) offered.push_back(&r);
+    if (offered.empty()) {
+        m_host.ask("Export", "This build has no export format it can write on this machine.", 1);
+        return;
+    }
+    const ExportRow& f = *offered[std::size_t(std::clamp(m_exportChoice["format"], 0, int(offered.size()) - 1))];
     const Quality& q = kQualities[std::size_t(std::clamp(m_exportChoice["quality"], 0, 2))];
     const fs::path dir = u8p(m_exportText["location"]);
     std::error_code ec;
@@ -511,24 +637,57 @@ void Editor::exportFromPage() {
             m_host.ask("Export", "The thumbnail was not written:\n" + std::string(qd_last_error()), 1);
     }
     if (!m_exportFlags["media"]) return;
-    const std::string path = u8s(dir / (base + "." + f.ext));
-    if (fs::exists(u8p(path), ec) && m_host.ask("Export", "\"" + u8s(u8p(path).filename()) + "\" is already there. Replace it?", 2) != 0) return;
+    // An image sequence writes a folder of frames; every other format writes one file.
+    const bool sequence = f.group == "sequence";
+    const std::string path = sequence ? u8s(dir) : u8s(dir / (base + "." + f.extension));
+    if (!sequence && fs::exists(u8p(path), ec) &&
+        m_host.ask("Export", "\"" + u8s(u8p(path).filename()) + "\" is already there. Replace it?", 2) != 0)
+        return;
     if (m_pb) qd_playback_pause(m_pb);
     m_exporting = true;
     m_exportProgress = 0;
     if (m_exportThread.joinable()) m_exportThread.join();
-    const std::string codec = f.codec;
+    const std::string id = f.id, name = base;
     const int crf = q.crf, hardware = m_exportChoice["encoding"] == 0 ? 1 : 0;
-    m_exportThread = std::thread([this, path, codec, crf, hardware] {
+    // The sound the page shows: the coding the container takes, at the bit rate chosen.
+    std::string audioCodec;
+    for (const auto& r : rows) {
+        if (r.id != id) continue;
+        std::vector<std::string> codecs;
+        for (const auto& a : r.audioOptions) codecs.push_back(a.codec);
+        if (!codecs.empty())
+            audioCodec = codecs[std::size_t(std::clamp(m_exportChoice["aformat"], 0, int(codecs.size()) - 1))];
+    }
+    static const int kBitrates[] = {128000, 192000, 256000, 320000};
+    const int audioBitrate = kBitrates[std::size_t(std::clamp(m_exportChoice["abitrate"], 0, 3))];
+    const bool inOut = m_exportChoice["range"] == 1 && m_in >= 0 && m_out > m_in;
+    const double from = inOut ? m_in : 0.0;
+    const double to = inOut ? m_out : 0.0;
+    m_exportThread = std::thread([this, path, name, id, crf, hardware, from, to, audioCodec, audioBitrate] {
         struct Ctx { Editor* e; };
         Ctx ctx{this};
         char encoder[64] = {};
-        const int ok = qd_export_ex(m_project, m_seq, path.c_str(), codec.c_str(), crf, hardware, 0, encoder, int(sizeof encoder),
-                                    [](double p, void* user) {
-                                        auto* e = static_cast<Ctx*>(user)->e;
-                                        e->m_host.post([e, p] { e->m_exportProgress = p; e->m_host.invalidate(); });
-                                    },
-                                    &ctx);
+        qd_export_options o{};
+        o.path = path.c_str();
+        o.name = name.c_str();
+        o.format = id.c_str();
+        o.profile = "";
+        o.crf = crf;
+        o.hardware = hardware;
+        o.allow_gpl = 0;
+        o.from = from;
+        o.to = to;
+        o.start_number = 1;
+        o.digits = 4;
+        o.bit_depth = 0;
+        o.audio_codec = audioCodec.c_str();
+        o.audio_bitrate = audioBitrate;
+        const int ok = qd_export_run(m_project, m_seq, &o, encoder, int(sizeof encoder),
+                                     [](double p, void* user) {
+                                         auto* e = static_cast<Ctx*>(user)->e;
+                                         e->m_host.post([e, p] { e->m_exportProgress = p; e->m_host.invalidate(); });
+                                     },
+                                     &ctx);
         const std::string err = ok == 1 ? std::string() : std::string(qd_last_error());
         m_host.post([this, path, err] {
             if (m_exportThread.joinable()) m_exportThread.join();
