@@ -29,6 +29,7 @@
 #include <cstdio>
 
 #include "Editor.h"
+#include "Version.h"
 #include "draftui/Board.h"
 #include "draftui/Canvas.h"
 #include "draftui/Menu.h"
@@ -730,8 +731,8 @@ void AppShell::about() {
         if (it.kind == BoardItem::Kind::Box && it.radius >= 6 && it.r.w > 300 && it.r.w < d.board.w - 10) { d.card = it.r; break; }
     if (d.card.w <= 0) return;
     // This machine's facts in place of the board's example lines.
-    std::string version = qd_version();
-    if (auto sp = version.rfind(' '); sp != std::string::npos) version = version.substr(sp + 1);
+    // The product's version, not the engine's: the splash draws "Version 27.0.1" and this line must agree with it.
+    const std::string version = FILMDRAFT_VERSION;
     std::string gpu = "CPU";
     if (auto g = qd::Json::parse(qd_gpu_list_json()); g && g.value().isArray() && g.value().size() > 0)
         gpu = g.value().asArray()[0].at("name").asString();
@@ -817,7 +818,8 @@ LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             const auto lic = std::filesystem::path(std::wstring(exe, n)).parent_path().parent_path() / L"Common" / L"licenses";
             ShellExecuteW(nullptr, L"open", lic.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         } else if (o == "Copy system info") {
-            std::string info = std::string("FilmDraft Pro 2027\r\n") + qd_version() + "\r\n" + qd_hardware_info_json() + "\r\n";
+            std::string info = std::string("FilmDraft Pro 2027 ") + FILMDRAFT_VERSION + "\r\nEngine " + qd_version() +
+                               "\r\n" + qd_hardware_info_json() + "\r\n";
             const std::wstring wi = wide(info);
             if (OpenClipboard(h)) {
                 EmptyClipboard();
