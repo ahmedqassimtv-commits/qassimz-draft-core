@@ -213,15 +213,16 @@ MXTEST(export_matrix_one_setting_changes_only_that_property) {
     const ExportFormat* row = findExportFormat("h264-mp4");
     MXCHECK(row != nullptr && row->available);
     if (!row || !row->available) return;
-    auto once = [&](const char* name, int crf, const char* audioCodec, int audioBitrate, double to) {
+    auto once = [&](const ExportFormat& f, const char* name, int crf, const char* audioCodec, int audioBitrate,
+                    double to) {
         const std::string path = (dir() / name).string();
         std::error_code ec;
         fs::remove(path, ec);
         Renderer r(*clip.project);
         Renderer::ExportOptions eo;
-        eo.encode.videoCodec = row->codec;
-        eo.encode.container = row->container;
-        eo.encode.audioCodec = audioCodec && *audioCodec ? audioCodec : row->audioCodec;
+        eo.encode.videoCodec = f.codec;
+        eo.encode.container = f.container;
+        eo.encode.audioCodec = audioCodec && *audioCodec ? audioCodec : f.audioCodec;
         eo.encode.withAudio = true;
         eo.encode.hardware = HardwareMode::Off;
         eo.encode.crf = crf;
@@ -248,19 +249,35 @@ MXTEST(export_matrix_one_setting_changes_only_that_property) {
         }
         return out;
     };
-    // Quality: the same picture, a bigger file.
-    const auto high = once("q16.mp4", 16, "", 0, 0);
-    const auto low = once("q26.mp4", 26, "", 0, 0);
+    // Quality on H.264: the setting has to reach the encoder and change the file. What is NOT asserted here is that
+    // a better quality writes a bigger file: on an LGPL build the software H.264 encoder is libopenh264, which has no
+    // quality parameter at all (its only control is a target rate), and at a 320x180 frame its rate control is coarse
+    // enough to invert: measured on that encoder, a 12.7 Mbit/s target wrote 3709 bytes where 4 Mbit/s wrote 4021.
+    // The ordering is asserted on the row below, whose encoder does take a quality number.
+    const auto high = once(*row, "q16.mp4", 16, "", 0, 0);
+    const auto low = once(*row, "q26.mp4", 26, "", 0, 0);
     MXCHECK(high.video == low.video && high.w == low.w && high.h == low.h);
-    MXCHECK(high.bytes > low.bytes);
+    if (high.bytes == low.bytes) std::printf("  quality: CRF 16 and CRF 26 wrote the same %ju bytes\n", high.bytes);
+    MXCHECK(high.bytes != low.bytes);
+    // Quality on VP9: libvpx has a real quality parameter (0..63), so a better quality has to write more.
+    const ExportFormat* vp9 = findExportFormat("vp9-webm");
+    MXCHECK(vp9 != nullptr && vp9->available);
+    if (vp9 && vp9->available) {
+        const auto vhigh = once(*vp9, "vq16.webm", 16, "", 0, 0);
+        const auto vlow = once(*vp9, "vq26.webm", 26, "", 0, 0);
+        MXCHECK(vhigh.video == vlow.video && vhigh.w == vlow.w && vhigh.h == vlow.h);
+        if (!(vhigh.bytes > vlow.bytes))
+            std::printf("  quality: VP9 CRF 16 wrote %ju bytes, CRF 26 wrote %ju\n", vhigh.bytes, vlow.bytes);
+        MXCHECK(vhigh.bytes > vlow.bytes);
+    }
     // The sound's bit rate: the same picture and size, a different sound stream.
-    const auto loud = once("a320.mp4", 20, "aac", 320000, 0);
-    const auto quiet = once("a64.mp4", 20, "aac", 64000, 0);
+    const auto loud = once(*row, "a320.mp4", 20, "aac", 320000, 0);
+    const auto quiet = once(*row, "a64.mp4", 20, "aac", 64000, 0);
     MXCHECK(loud.video == quiet.video && loud.w == quiet.w && loud.h == quiet.h);
     MXCHECK(loud.bytes != quiet.bytes);
     // The range: half the sequence writes a shorter file, same coding.
-    const auto whole = once("whole.mp4", 20, "", 0, 0);
-    const auto half = once("half.mp4", 20, "", 0, 0.4);
+    const auto whole = once(*row, "whole.mp4", 20, "", 0, 0);
+    const auto half = once(*row, "half.mp4", 20, "", 0, 0.4);
     MXCHECK(whole.video == half.video && whole.w == half.w);
     MXCHECK(whole.duration > half.duration);
 }
