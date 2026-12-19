@@ -253,6 +253,11 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.width = aw;
         ctx.height = ah;
         ctx.quality = quality;
+        ctx.clipName = clip.name;
+        ctx.sequenceName = seq.name;
+        ctx.mediaFileName = std::filesystem::path(clip.mediaPath).filename().string();
+        ctx.sequenceTime = t;
+        ctx.mediaTime = clip.sourceTime(t);
         for (const auto& fx : clip.effects) {
             if (!fx->enabled()) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, src->width(), src->height());
@@ -324,6 +329,11 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         ctx.width = aw;
         ctx.height = ah;
         ctx.quality = quality;
+        ctx.clipName = clip.name;
+        ctx.sequenceName = seq.name;
+        ctx.mediaFileName = std::filesystem::path(clip.mediaPath).filename().string();
+        ctx.sequenceTime = t;
+        ctx.mediaTime = clip.sourceTime(t);
         for (const auto& fx : clip.effects) {
             if (!fx->enabled()) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, cur->width(), cur->height());

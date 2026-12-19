@@ -1,9 +1,9 @@
 {
   "$comment": "Test counts each CI job must produce exactly (the count gate, as in qassimz-core). A PR that adds tests updates these in the same PR; a PR that lowers one needs a reason in its description. qd_tests_* = checks from qd-tests; qcore_ctest = Google Test cases of the qcore modules.",
-  "qd_tests_linux": 2901,
-  "qd_tests_tsan": 2745,
+  "qd_tests_linux": 3056,
+  "qd_tests_tsan": 2876,
   "qcore_ctest_linux": 1294,
-  "qd_tests_asan": 2745,
-  "qd_tests_windows": 2872,
+  "qd_tests_asan": 2876,
+  "qd_tests_windows": 3003,
   "qcore_ctest_windows": 1766
 }
