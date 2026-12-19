@@ -962,9 +962,12 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
                 m_clicked = true;
                 const float f = m_scale.factor();
                 const LPARAM at = MAKELPARAM(int(cx * f), int(cy * f));
+                // Down only. The button going down is what opens a menu, and it does so inside a modal loop of its
+                // own: a matching up would arrive at the open menu and pick whatever row is under the pointer, which
+                // closed the dropdown before the picture could be taken (seen in run 50498408828: the picture showed
+                // the window with no menu open). The menu is closed with Escape after the shot instead.
                 PostMessageW(m_hwnd, WM_MOUSEMOVE, 0, at);
                 PostMessageW(m_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
-                PostMessageW(m_hwnd, WM_LBUTTONUP, 0, at);
             }
         }
         if (m_editor) m_editor->tick();
