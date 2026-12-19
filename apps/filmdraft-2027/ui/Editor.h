@@ -648,6 +648,7 @@ private:
     void refresh();
     void edited();
     void startPlayback();
+
     void stopPlayback();
     void seek(double t);
     void togglePlay();
@@ -713,7 +714,27 @@ private:
     qd_project* m_project = nullptr;
     qd_id m_seq = 0;
     qd_playback* m_pb = nullptr;
-    qd_audio_output* m_audio = nullptr;
+    // The audio device is opened on its own thread: opening one can block on hardware (a busy or exclusive-mode
+    // device holds it until it answers), and nothing that can block on hardware runs on the interface thread. The slot
+    // outlives the opener, so a device that answers after the editor has let go closes its own handle instead of
+    // touching a dead object, and the playback it belongs to is freed by whoever still owns it.
+public:
+    struct AudioSlot {
+        std::mutex m;
+        qd_playback* pb = nullptr;      // the playback the device belongs to, owned here until the open finishes
+        qd_audio_output* out = nullptr; // the device, once it answers
+        bool closed = false;            // the editor let go (stopPlayback, project close, another sequence)
+        bool opening = true;            // the opener has not answered yet
+        bool gaveUp = false;            // the wait is over: play silently, do not open another one for this playback
+    };
+    std::shared_ptr<AudioSlot> m_audio;
+    std::chrono::steady_clock::time_point m_audioAsked;  // when the open was started
+    bool m_audioWarned = false;                          // the one thing said when the device does not answer
+    // For the test: what the opener does when the device answers after the editor has let go. Returns true when the
+    // caller must close the handle it was given (the editor is gone, or gave up waiting).
+    friend bool audioSlotDeliversAfterTheEditorLetGo(AudioSlot& slot, qd_audio_output* out);
+
+private:
     std::string m_projectPath, m_projectName = "Untitled", m_seqName = "Sequence 01";
     bool m_dirty = false;
     double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
@@ -792,5 +813,9 @@ private:
     std::atomic<bool> m_exporting{false};
     double m_exportProgress = 0;
 };
+
+// What the audio opener does when the device answers, with the slot's lock held: hand the handle over, or close it
+// itself because the editor let go (or gave up waiting). True means the caller must close the handle it was given.
+bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_output* out);
 
 }  // namespace fd

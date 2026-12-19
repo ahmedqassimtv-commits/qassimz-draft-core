@@ -501,3 +501,28 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(ed.referenceForTests().gang == 0 && ed.referenceForTests().view == 0);
 }
 #endif
+
+FTEST(filmdraft2027_audio_device_answering_late_is_disposed_by_the_opener) {
+    // Opening the audio device can block on hardware, so it runs on its own thread. If the editor lets go while the
+    // device is still answering, the opener must close the handle itself and free the playback it owns, rather than
+    // touching an editor that may be gone.
+    auto* fake = reinterpret_cast<qd_audio_output*>(std::uintptr_t(1));
+    fd::Editor::AudioSlot live;
+    live.opening = true;
+    FCHECK(!fd::audioSlotDeliversAfterTheEditorLetGo(live, fake));  // the editor is still there: it takes the device
+    FCHECK(live.out == fake);
+    FCHECK(!live.opening);
+
+    fd::Editor::AudioSlot late;
+    late.opening = true;
+    late.closed = true;  // stopPlayback ran while the device was answering
+    FCHECK(fd::audioSlotDeliversAfterTheEditorLetGo(late, fake));  // the opener closes it
+    FCHECK(late.out == nullptr);
+    FCHECK(!late.opening);
+
+    fd::Editor::AudioSlot gaveUp;
+    gaveUp.opening = true;
+    gaveUp.gaveUp = true;  // the wait is over: play silently
+    FCHECK(fd::audioSlotDeliversAfterTheEditorLetGo(gaveUp, fake));
+    FCHECK(gaveUp.out == nullptr);
+}

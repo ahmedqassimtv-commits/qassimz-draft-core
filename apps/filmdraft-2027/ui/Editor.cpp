@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <memory>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -476,19 +478,68 @@ void Editor::edited() {
     if (m_pb) qd_playback_seek(m_pb, m_position);  // the picture under the playhead may have changed
 }
 
+namespace {
+// What the opener does with the device when it answers, with the slot's lock held: hand it over, or close it itself
+// because the editor has already let go. Returns true when the caller must close the handle it was given.
+bool audioDeliverLocked(Editor::AudioSlot& slot, qd_audio_output* out) {
+    slot.opening = false;
+    if (slot.closed) {
+        // The editor let go while the device was answering: the handle and the playback are ours to dispose of.
+        if (slot.pb) {
+            qd_playback_free(slot.pb);
+            slot.pb = nullptr;
+        }
+        return true;
+    }
+    if (slot.gaveUp) return true;  // too late to be useful; the picture is already playing silently
+    slot.out = out;
+    return false;
+}
+}  // namespace
+
+bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_output* out) {
+    return audioDeliverLocked(slot, out);
+}
+
 void Editor::startPlayback() {
     if (m_pb || !m_seq) return;
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
     if (!m_pb) return;
-    m_audio = qd_audio_output_open(m_pb, nullptr);
+    // The device is opened on its own thread. Opening one can block on hardware - a busy or exclusive-mode device holds
+    // it until it answers - and a user's machine with real hardware hung here on every project open, while a runner
+    // with no audio device never does. The picture never waits for the sound: playback runs silently until the device
+    // answers, and the interface thread is never inside the call.
+    auto slot = std::make_shared<AudioSlot>();
+    slot->pb = m_pb;
+    m_audio = slot;
+    m_audioAsked = std::chrono::steady_clock::now();
+    m_audioWarned = false;
+    qd_playback* pb = m_pb;
+    std::thread([slot, pb] {
+        qd_audio_output* out = qd_audio_output_open(pb, nullptr);
+        std::lock_guard lk(slot->m);
+        if (audioDeliverLocked(*slot, out) && out) qd_audio_output_close(out);
+    }).detach();
     qd_playback_seek(m_pb, 0);
     m_position = 0;
 }
 
 void Editor::stopPlayback() {
-    if (m_audio) qd_audio_output_close(m_audio);
-    m_audio = nullptr;
-    if (m_pb) qd_playback_free(m_pb);
+    bool openerOwnsPlayback = false;
+    if (m_audio) {
+        const std::shared_ptr<AudioSlot> slot = m_audio;
+        m_audio.reset();
+        std::lock_guard lk(slot->m);
+        slot->closed = true;
+        if (slot->out) {
+            qd_audio_output_close(slot->out);
+            slot->out = nullptr;
+        }
+        // Still opening: the opener frees the playback when it answers, so this side must not.
+        openerOwnsPlayback = slot->opening;
+        if (!openerOwnsPlayback) slot->pb = nullptr;
+    }
+    if (m_pb && !openerOwnsPlayback) qd_playback_free(m_pb);
     m_pb = nullptr;
     m_frameIndex = -2;
 }
@@ -1170,8 +1221,13 @@ void Editor::tick() {
         }
     }
     // Audio meters: the device's peaks, held and falling as Premiere's do.
+    qd_audio_output* device = nullptr;
     if (m_audio) {
-        const Json st = parse(qd_audio_output_stats_json(m_audio));
+        std::lock_guard lk(m_audio->m);
+        device = m_audio->out;
+    }
+    if (device) {
+        const Json st = parse(qd_audio_output_stats_json(device));
         const bool playing = m_pb && qd_playback_is_playing(m_pb);
         for (std::size_t ch = 0; ch < 2; ++ch) {
             float v = 0;
@@ -1180,6 +1236,24 @@ void Editor::tick() {
             m_peaks[ch] = std::max(v, m_peaks[ch] * 0.86f);
             m_peakHold[ch] = std::max(v, m_peakHold[ch] - 0.004f);
             if (std::fabs(before - m_peaks[ch]) > 1e-4f) repaint = true;
+        }
+    }
+    // A device that never answers must not leave the program silent without saying so: after a few seconds the sound
+    // is given up for this playback, once, and the picture carries on.
+    if (m_audio && !m_audioWarned) {
+        bool opening = false;
+        {
+            std::lock_guard lk(m_audio->m);
+            opening = m_audio->opening;
+        }
+        if (opening && std::chrono::steady_clock::now() - m_audioAsked > std::chrono::seconds(4)) {
+            m_audioWarned = true;
+            {
+                std::lock_guard lk(m_audio->m);
+                m_audio->gaveUp = true;
+            }
+            logEvent("No sound: the audio device did not answer",
+                     "Playback continues without audio, and the device is not tried again for this sequence.");
         }
     }
     if (repaint) m_host.invalidate();
