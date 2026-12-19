@@ -74,8 +74,29 @@ def main():
                             print(f'{os.path.relpath(p, ROOT)}: uses {m.group(0)} without #include <{header}>')
                             bad += 1
                             break
+    # windows.h defines these as macros: a name like near() or small compiles on Linux and breaks MSVC
+    macros = re.compile(r'\b(near|far|small|interface|ERROR|DELETE|IN|OUT|OPTIONAL|CALLBACK|min|max)\s*\(')
+    for r in roots:
+        for d, _, files in os.walk(os.path.join(ROOT, r)):
+            for f in files:
+                if not f.endswith(('.cpp', '.h')):
+                    continue
+                p = os.path.join(d, f)
+                text = open(p, encoding='utf-8', errors='replace').read()
+                if 'windows.h' not in text.lower():
+                    continue
+                code = strip(text)
+                for m in macros.finditer(code):
+                    word = m.group(1)
+                    before = code[max(0, m.start() - 6):m.start()]
+                    if word in ('min', 'max') and ('std::' in before or '(std::' in code[m.start() - 7:m.start()]):
+                        continue
+                    if word in ('min', 'max') and 'NOMINMAX' in text:
+                        continue
+                    print(f'{os.path.relpath(p, ROOT)}: "{word}" is a macro in windows.h')
+                    bad += 1
     if bad:
-        sys.exit(f'check_includes: {bad} missing standard headers (MSVC does not bring them in through others)')
+        sys.exit(f'check_includes: {bad} problems that break the MSVC build (missing standard headers, windows.h macros)')
     print('check_includes: every standard name has its header')
 
 

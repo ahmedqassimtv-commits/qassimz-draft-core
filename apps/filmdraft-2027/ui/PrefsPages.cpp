@@ -68,7 +68,7 @@ std::string gb(double v) {
 }  // the dialog card's place on every Prefs-* board
 
 
-bool near(float a, float b, float tol) { return std::abs(a - b) <= tol; }
+bool within(float a, float b, float tol) { return std::abs(a - b) <= tol; }
 bool isAmber(Color c) { return c == rgb(0xF0A34A); }
 
 std::vector<PrefWidget> parsePage(const Board& b) {
@@ -89,12 +89,12 @@ std::vector<PrefWidget> parsePage(const Board& b) {
         PrefWidget w;
         w.r = r;
         auto labelLeft = [&] {
-            const int l = textAt([&](const BoardItem& t) { return t.r.x < r.x && near(t.r.y, r.y + r.h / 2 - 7, 5); });
+            const int l = textAt([&](const BoardItem& t) { return t.r.x < r.x && within(t.r.y, r.y + r.h / 2 - 7, 5); });
             if (l >= 0) { used[std::size_t(l)] = true; return items[std::size_t(l)]->text; }
             return std::string();
         };
         auto labelRight = [&] {
-            const int l = textAt([&](const BoardItem& t) { return t.r.x > r.x && t.r.x < r.x + 40 && near(t.r.y, r.y, 4); });
+            const int l = textAt([&](const BoardItem& t) { return t.r.x > r.x && t.r.x < r.x + 40 && within(t.r.y, r.y, 4); });
             if (l >= 0) { used[std::size_t(l)] = true; return items[std::size_t(l)]->text; }
             return std::string();
         };
@@ -103,7 +103,7 @@ std::vector<PrefWidget> parsePage(const Board& b) {
             if (l >= 0) { used[std::size_t(l)] = true; return items[std::size_t(l)]->text; }
             return std::string();
         };
-        if (near(r.h, 24, 0.5f) && r.w > 40) {
+        if (within(r.h, 24, 0.5f) && r.w > 40) {
             const bool button = it.radius >= 10;
             bool chevron = false;
             for (std::size_t k = 0; k < items.size(); ++k)
@@ -118,15 +118,15 @@ std::vector<PrefWidget> parsePage(const Board& b) {
             if (w.kind == PrefWidget::Field && w.label.empty()) {
                 // a field after a colour swatch (Labels) is that label's name
                 for (auto& s : out)
-                    if (s.kind == PrefWidget::Swatch && near(s.r.y + 7, r.y + 12, 6)) w.label = "Label " + std::to_string(&s - &out[0]);
+                    if (s.kind == PrefWidget::Swatch && within(s.r.y + 7, r.y + 12, 6)) w.label = "Label " + std::to_string(&s - &out[0]);
                 if (w.label.empty()) w.label = "Field " + std::to_string(out.size());
             }
             out.push_back(w);
-        } else if (near(r.w, 16, 0.5f) && near(r.h, 16, 0.5f)) {
+        } else if (within(r.w, 16, 0.5f) && within(r.h, 16, 0.5f)) {
             w.kind = PrefWidget::Swatch;
             w.colour = it.fill;
             out.push_back(w);
-        } else if (near(r.w, 14, 0.5f) && near(r.h, 14, 0.5f) && it.radius < 6) {
+        } else if (within(r.w, 14, 0.5f) && within(r.h, 14, 0.5f) && it.radius < 6) {
             if (it.fill.a() > 0 && !isAmber(it.fill)) {
                 w.kind = PrefWidget::Swatch;
                 w.colour = it.fill;
@@ -136,11 +136,11 @@ std::vector<PrefWidget> parsePage(const Board& b) {
                 w.label = labelRight();
             }
             out.push_back(w);
-        } else if (near(r.w, 14, 0.5f) && near(r.h, 14, 0.5f) && it.radius >= 6) {
+        } else if (within(r.w, 14, 0.5f) && within(r.h, 14, 0.5f) && it.radius >= 6) {
             // a slider's knob is part of its slider; otherwise a radio button
             bool knob = false;
             for (const auto* o : items)
-                if (o->kind == BoardItem::Kind::Box && near(o->r.h, 4, 0.5f) && near(o->r.y + 2, r.y + 7, 3)) knob = true;
+                if (o->kind == BoardItem::Kind::Box && within(o->r.h, 4, 0.5f) && within(o->r.y + 2, r.y + 7, 3)) knob = true;
             if (knob) continue;
             w.kind = PrefWidget::Radio;
             w.on = it.fill.a() > 0 || (it.ringWidth >= 3 && isAmber(it.ring));  // selected: a thick amber ring
@@ -148,16 +148,16 @@ std::vector<PrefWidget> parsePage(const Board& b) {
                 if (o != &it && o->kind == BoardItem::Kind::Box && o->r.w < 10 && o->r.x > r.x && o->r.right() < r.right() && o->r.y > r.y) w.on = true;
             w.label = labelRight();
             out.push_back(w);
-        } else if ((near(r.h, 4, 0.5f) || near(r.h, 10, 0.5f)) && r.w > 40 && !isAmber(it.fill)) {
-            w.kind = near(r.h, 4, 0.5f) ? PrefWidget::Slider : PrefWidget::Bar;
+        } else if ((within(r.h, 4, 0.5f) || within(r.h, 10, 0.5f)) && r.w > 40 && !isAmber(it.fill)) {
+            w.kind = within(r.h, 4, 0.5f) ? PrefWidget::Slider : PrefWidget::Bar;
             for (std::size_t k = 0; k < items.size(); ++k)
-                if (items[k]->kind == BoardItem::Kind::Box && isAmber(items[k]->fill) && near(items[k]->r.y, r.y, 0.5f) && near(items[k]->r.x, r.x, 0.5f)) {
+                if (items[k]->kind == BoardItem::Kind::Box && isAmber(items[k]->fill) && within(items[k]->r.y, r.y, 0.5f) && within(items[k]->r.x, r.x, 0.5f)) {
                     w.amount = items[k]->r.w / r.w;
                     used[k] = true;
                 }
             w.label = labelLeft();
             if (w.kind == PrefWidget::Slider) {
-                const int v = textAt([&](const BoardItem& t) { return t.r.x > r.right() && near(t.r.y, r.y - 5, 5); });
+                const int v = textAt([&](const BoardItem& t) { return t.r.x > r.right() && within(t.r.y, r.y - 5, 5); });
                 if (v >= 0) { used[std::size_t(v)] = true; w.value = items[std::size_t(v)]->text; }
             }
             out.push_back(w);
@@ -421,7 +421,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
                 // the field on the same row takes the folder
                 std::string fieldKey;
                 for (const auto& f : *cache.widgets)
-                    if (f.kind == PrefWidget::Field && near(f.r.y, w.r.y, 1)) fieldKey = prefKey(page, f.label);
+                    if (f.kind == PrefWidget::Field && within(f.r.y, w.r.y, 1)) fieldKey = prefKey(page, f.label);
                 if (!fieldKey.empty())
                     act = [this, fieldKey] {
                         const std::string folder = m_host.chooseFolder("Choose a folder", m_dialog->text[fieldKey]);
