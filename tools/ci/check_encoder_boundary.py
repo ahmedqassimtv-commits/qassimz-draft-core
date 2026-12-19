@@ -9,7 +9,8 @@ over a pipe (encoder-gpl/PROTOCOL.md). This gate proves the separation from the 
      on its sources, or a path into it in a target's sources);
   2. no target outside `encoder-gpl/` links it (`target_link_libraries(... draft-gpl-encoder)`) or names it as a
      dependency;
-  3. no source outside `encoder-gpl/` includes a header from inside it;
+  3. no source outside `encoder-gpl/` includes a header from inside it, and no glob outside the folder reaches the
+     whole tree, which would sweep the folder's sources into the engine's build without naming it;
   4. no build file outside `encoder-gpl/` asks to *link* the GPL encoders (`find_library`, `pkg_check_modules`,
      `target_link_libraries` or `-lx264` / `-lx265` on them), and no build file asks FFmpeg for GPL features
      (`--enable-gpl`, `--enable-nonfree`). The vcpkg side of that is checked by .github/scripts/check_ffmpeg_licence.py;
@@ -84,6 +85,15 @@ def check(root: Path) -> list[str]:
         for match in include.finditer(text):
             problems.append(f"{path.relative_to(root)}: includes {match.group(1)}")
 
+    # 3b: a glob that reaches the whole tree would sweep the folder into the engine's sources without ever naming it.
+    wide_glob = re.compile(r"file\s*\(\s*GLOB(?:_RECURSE)?[^)]*(\$\{CMAKE_SOURCE_DIR\}|\$\{PROJECT_SOURCE_DIR\}"
+                           r"|\*encoder-gpl\*)", re.I | re.S)
+    for cmake in build_files(root):
+        if is_inside_gpl(cmake, root):
+            continue
+        if wide_glob.search(cmake.read_text(encoding="utf-8", errors="replace")):
+            problems.append(f"{cmake.relative_to(root)}: a glob over the source tree would pick up {GPL_DIR}/")
+
     # 4: no build file outside the folder asks to link the GPL encoders, or asks FFmpeg for GPL features.
     link_x264 = re.compile(
         r"(find_library\s*\([^)]*x26[45][^)]*\)"
@@ -118,6 +128,8 @@ def self_test() -> int:
         ("target_link_libraries(filmdraft-2027 PRIVATE draft-gpl-encoder)", "apps/CMakeLists.txt", "links the GPL encoder process"),
         ("add_dependencies(filmdraft-2027 draft-gpl-encoder)", "apps/CMakeLists.txt", "depends on the GPL encoder process"),
         ("#include \"encoder-gpl/src/main.cpp\"", "engine/src/render/Renderer.cpp", "includes encoder-gpl"),
+        ('file(GLOB_RECURSE ENGINE_SOURCES ${CMAKE_SOURCE_DIR}/engine/src/*.cpp)', "engine/CMakeLists.txt",
+         "a glob over the source tree"),
         ("target_link_libraries(filmdraft-2027 PRIVATE x264 x265)", "apps/CMakeLists.txt", "links a GPL encoder"),
         ("add_compile_options(--enable-gpl)", "cmake/Options.cmake", "asks FFmpeg for --enable-gpl"),
     ]
