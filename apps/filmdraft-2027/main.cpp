@@ -58,7 +58,7 @@ std::string knownFolder(REFKNOWNFOLDERID id) {
     return out;
 }
 
-class Shell final : public fd::Host {
+class AppShell final : public fd::Host {
 public:
     bool init(HINSTANCE inst, const std::wstring& openPath);
     int run();
@@ -108,12 +108,12 @@ private:
     bool m_tracking = false;
 };
 
-Shell* g_shell = nullptr;
+AppShell* g_shell = nullptr;
 
 // ---------------------------------------------------------------- splash: what really loads
-void Shell::showSplash(HINSTANCE inst) {
+void AppShell::showSplash(HINSTANCE inst) {
     WNDCLASSEXW wc{sizeof wc};
-    wc.lpfnWndProc = &Shell::splashProc;
+    wc.lpfnWndProc = &AppShell::splashProc;
     wc.hInstance = inst;
     wc.lpszClassName = L"FilmDraftPro2027Splash";
     RegisterClassExW(&wc);
@@ -139,7 +139,7 @@ void Shell::showSplash(HINSTANCE inst) {
     UpdateWindow(m_splash);
 }
 
-void Shell::splashStep(const char* text, float progress) {
+void AppShell::splashStep(const char* text, float progress) {
     m_splashText = text;
     m_splashProgress = progress;
     if (!m_splash) return;
@@ -151,7 +151,7 @@ void Shell::splashStep(const char* text, float progress) {
     }
 }
 
-void Shell::paintSplash() {
+void AppShell::paintSplash() {
     if (!m_splashCanvas) return;
     const BoardItem* status = m_splashBoard.findText("Loading audio plug-ins…");
     m_splashCanvas->begin();
@@ -172,7 +172,7 @@ void Shell::paintSplash() {
     (void)m_splashCanvas->end();
 }
 
-LRESULT CALLBACK Shell::splashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+LRESULT CALLBACK AppShell::splashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_PAINT && g_shell) {
         PAINTSTRUCT ps;
         BeginPaint(h, &ps);
@@ -184,7 +184,7 @@ LRESULT CALLBACK Shell::splashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
-bool Shell::init(HINSTANCE inst, const std::wstring& openPath) {
+bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     g_shell = this;
     m_inst = inst;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -226,7 +226,7 @@ bool Shell::init(HINSTANCE inst, const std::wstring& openPath) {
 
     WNDCLASSEXW wc{sizeof wc};
     wc.style = CS_DBLCLKS;
-    wc.lpfnWndProc = &Shell::proc;
+    wc.lpfnWndProc = &AppShell::proc;
     wc.hInstance = inst;
     wc.hCursor = nullptr;  // the interface sets it
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
@@ -258,7 +258,7 @@ bool Shell::init(HINSTANCE inst, const std::wstring& openPath) {
     return true;
 }
 
-int Shell::run() {
+int AppShell::run() {
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
@@ -269,7 +269,7 @@ int Shell::run() {
 }
 
 // ---------------------------------------------------------------- host services
-std::string Shell::popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) {
+std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) {
     POINT pt{LONG(std::lround(x * f())), LONG(std::lround(y * f()))};
     ClientToScreen(m_hwnd, &pt);
     PopupOptions o;
@@ -286,7 +286,7 @@ std::string Shell::popupMenu(const std::vector<MenuItem>& items, float x, float 
     return draftui::popupMenu(items, pt.x, pt.y, o);
 }
 
-void Shell::setCursor(fd::Cursor c) {
+void AppShell::setCursor(fd::Cursor c) {
     const wchar_t* id = IDC_ARROW;
     switch (c) {
     case fd::Cursor::Hand: id = IDC_HAND; break;
@@ -302,7 +302,7 @@ void Shell::setCursor(fd::Cursor c) {
     SetCursor(m_cursor);
 }
 
-std::vector<std::string> Shell::openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) {
+std::vector<std::string> AppShell::openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) {
     std::vector<std::string> out;
     IFileOpenDialog* dlg = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return out;
@@ -337,7 +337,7 @@ std::vector<std::string> Shell::openFiles(const std::string& title, const std::v
     return out;
 }
 
-std::string Shell::saveFile(const std::string& title, const std::vector<fd::FileType>& types, const std::string& ext,
+std::string AppShell::saveFile(const std::string& title, const std::vector<fd::FileType>& types, const std::string& ext,
                             const std::string& name) {
     std::string out;
     IFileSaveDialog* dlg = nullptr;
@@ -367,7 +367,7 @@ std::string Shell::saveFile(const std::string& title, const std::vector<fd::File
     return out;
 }
 
-int Shell::ask(const std::string& title, const std::string& text, int buttons) {
+int AppShell::ask(const std::string& title, const std::string& text, int buttons) {
     const UINT type = buttons == 3 ? MB_YESNOCANCEL | MB_ICONQUESTION : buttons == 2 ? MB_YESNO | MB_ICONQUESTION : MB_OK | MB_ICONINFORMATION;
     const int r = MessageBoxW(m_hwnd, wide(text).c_str(), wide(title).c_str(), type);
     return r == IDYES || r == IDOK ? 0 : r == IDNO ? 1 : 2;
@@ -415,7 +415,7 @@ void paintAbout(AboutDialog& d) {
     (void)d.canvas->end();
 }
 
-void Shell::about() {
+void AppShell::about() {
     auto b = loadBoard(m_paths.boards, "About");
     if (!b) return;
     AboutDialog d;
@@ -531,12 +531,12 @@ LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 }
 
 // ---------------------------------------------------------------- the window
-LRESULT CALLBACK Shell::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+LRESULT CALLBACK AppShell::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (g_shell && g_shell->m_hwnd == h) return g_shell->handle(m, w, l);
     return DefWindowProcW(h, m, w, l);
 }
 
-LRESULT Shell::handle(UINT m, WPARAM w, LPARAM l) {
+LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -652,7 +652,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     if (open.size() >= 2 && open.front() == L'"' && open.back() == L'"') open = open.substr(1, open.size() - 2);
     int rc = 1;
     {
-        Shell shell;
+        AppShell shell;
         if (shell.init(inst, open)) rc = shell.run();
     }
     CoUninitialize();

@@ -428,7 +428,7 @@ void Editor::paintGroup(const Group& g) {
         const std::string title = panelTitle(p);
         const bool active = i == g.active, isTimeline = p == "timeline";
         const float tw = std::min(measure(title, 12), r.w - 60);
-        const float lead = isTimeline ? 16 : 0;  // the sequence tab's close button (C-Tabs)
+        const float lead = isTimeline ? 16.f : 0.f;  // the sequence tab's close button (C-Tabs)
         const float need = lead + tw + (active ? 6 + S::tabMenuIcon : 0);
         if (overflow || x + need > r.right() - 34) {
             overflow = true;

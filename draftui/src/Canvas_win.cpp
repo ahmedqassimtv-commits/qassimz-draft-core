@@ -240,8 +240,8 @@ bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
     if (!doc) {
         auto& text = m->svgText[path];
         if (text.empty()) {
-            FILE* f = _wfopen(widen(path).c_str(), L"rb");
-            if (!f) return false;
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, widen(path).c_str(), L"rb") != 0 || !f) return false;
             char buf[4096];
             for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
             std::fclose(f);

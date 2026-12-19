@@ -174,12 +174,12 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     for (const auto& btn : row) {
         const std::string id = side + ":" + btn.cmd;
         const bool isPlay = btn.cmd == "play";
-        const float w = isPlay ? 32 : 26;
+        const float w = isPlay ? 32.f : 26.f;
         const Rect r{x - (isPlay ? 0 : 5), y3, w, 28};
         const bool canDo = btn.cmd == "play" || btn.cmd.rfind("step:", 0) == 0 || enabled(btn.cmd);
         if (isPlay) m_c->fillRoundRect(r, 4, T(hot(id) ? C::controlRaised : C::control));
         else if (hot(id) && canDo) m_c->fillRoundRect(r, 3, T(C::hoverFill));
-        const float is = isPlay ? 16 : 15;
+        const float is = isPlay ? 16.f : 15.f;
         icon(isPlay && playing ? "pause" : btn.icon, {r.x + (r.w - is) / 2, r.y + (28 - is) / 2, is, is},
              !canDo ? C::textOff : hot(id) || isPlay ? C::textStrong : C::text);
         auto& bh = hit(r, id);
