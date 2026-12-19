@@ -236,6 +236,11 @@ int qd_recovery_open(const char* directory) {
     return 1;
 }
 
+void qd_recovery_close(void) {
+    std::lock_guard lock(g_recoveryMutex);
+    g_recovery.reset();
+}
+
 int qd_recovery_snapshot(qd_project* p, const char* key, const char* projectPath) {
     if (!p) return fail("null project");
     if (!key || !*key) return fail("recovery: empty key");

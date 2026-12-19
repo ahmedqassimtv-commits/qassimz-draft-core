@@ -323,6 +323,48 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
 
 // Sign-in (board Account-SignIn-Licence, docs/ACCOUNT_API.md): the release build shows only the sign-in screen
 // until a session the account server signed is held; the password is sent once and never kept.
+void run_crash_recovery_case();
+
+// Crash recovery (board CrashRecovery) on the engine's recovery service: an edit is snapshotted, the snapshot is
+// offered as "Recovered state" (here the dialog is shown for this run's own record, since a crash needs another
+// process) and opening it brings the project back unsaved; saving closes the record.
+FTEST(filmdraft2027_crash_recovery_offers_the_recovered_state) {
+    {
+        run_crash_recovery_case();
+    }
+    // the editor closed the process's recovery folder on exit, so another can be opened (qd_recovery_close)
+    const std::string other = freshDir("fd2027_crash_other");
+    FCHECK(qd_recovery_open(other.c_str()) == 1);
+    qd_recovery_close();
+}
+
+void run_crash_recovery_case() {
+    FakeHost host(freshDir("fd2027_crash"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    FCHECK(!ed.snapshotForTests());  // nothing unsaved yet
+    qd_project* p = ed.projectForTests();
+    const qd_id v = qd_track_add(p, ed.sequenceForTests(), QD_TRACK_VIDEO);
+    FCHECK(qd_clip_add_generator(p, ed.sequenceForTests(), v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                 0.0, 2.0, "Matte") != 0);
+    ed.command("Select All");  // any edit through the editor marks the project changed
+    ed.refreshForTests();
+    ed.editedForTests();
+    FCHECK(ed.snapshotForTests());
+    qd::Json left = qd::Json::object();
+    left["key"] = ed.recoveryKeyForTests();
+    left["name"] = "Untitled";
+    left["project"] = "";
+    left["time"] = 1.7e12;
+    ed.openCrashRecoveryForTests(left);
+    FCHECK(ed.dialogOpen() == "crash" && ed.recoverVersionsForTests() >= 1);
+    FCHECK(ed.key(fd::KeyEnter, 0));
+    FCHECK(ed.dialogOpen().empty() && ed.projectForTests() != nullptr && ed.projectForTests() != p);
+    FCHECK(qd_sequence_duration(ed.projectForTests(), ed.sequenceForTests()) > 1.9);  // the clip came back
+}
+
 FTEST(filmdraft2027_sign_in_screen_and_server_replies) {
     FakeHost host(freshDir("fd2027_account"));
     fd::Editor ed(host, paths());

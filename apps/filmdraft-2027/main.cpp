@@ -974,6 +974,9 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    // Crash reports (Draft Core diagnostics): a crash leaves a minidump and a readable report in
+    // %LOCALAPPDATA%\FilmDraft Pro\Crashes (kept on this computer; the newest 10).
+    (void)qd_crash_reports_enable((knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\Crashes").c_str(), "filmdraft", 10);
     std::wstring open = cmd ? cmd : L"";
     if (open.size() >= 2 && open.front() == L'"' && open.back() == L'"') open = open.substr(1, open.size() - 2);
     int rc = 1;

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -79,6 +80,8 @@ public:
     virtual void quit() = 0;
     virtual void reveal(const std::string& path) = 0;  // shows the file in Explorer
     virtual std::string settingsDir() = 0;            // %LOCALAPPDATA%/FilmDraft Pro (UTF-8)
+    // Where unsaved work is kept for crash recovery (one folder per process; the engine opens it once).
+    virtual std::string recoveryDir() { return settingsDir() + "/Recovery"; }
     virtual std::string chooseFolder(const std::string& title, const std::string& start) = 0;
     virtual std::string documentsDir() = 0;
 };
@@ -162,6 +165,16 @@ public:
     std::map<std::string, int>* dialogChoiceForTests() { return m_dialog ? &m_dialog->choice : nullptr; }
     bool acceptClipDialogForTests() { return acceptClipDialog(); }
     std::size_t linkRowsForTests() const { return m_link.rows.size(); }
+    std::size_t recoverVersionsForTests() const { return m_recover.size(); }
+    void openCrashRecoveryForTests(const qd::Json& left) { openCrashRecovery(left); }
+    bool snapshotForTests() {
+        m_snapshotDue = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+        const long long before = m_changesInSnapshot;
+        keepRecoveryCopy();
+        return m_changesInSnapshot != before;
+    }
+    const std::string& recoveryKeyForTests() const { return m_recoveryKey; }
+    void editedForTests() { edited(); }
     void setLinkRowForTests(const std::string& name, const std::string& path) {
         m_link = LinkState{};
         m_link.rows.push_back({name, path, false, {}});
@@ -376,6 +389,26 @@ private:
         return s && *s;
     }
     void replaceSelected(const std::string& how);  // Replace With Clip › From Source Monitor / From Bin
+    // CrashRecovery.cpp (board CrashRecovery), on the engine's recovery service
+    struct RecoverVersion {
+        std::string title, when, note, path;  // path "" = the recovered snapshot
+    };
+    std::vector<RecoverVersion> m_recover;
+    bool m_recoveryOn = false;
+    std::string m_recoveryKey, m_crashKey;
+    long long m_changesSinceSave = 0, m_changesInSnapshot = 0;
+    std::chrono::steady_clock::time_point m_snapshotDue{};
+    std::string autoSaveFolder() const;
+    void openRecovery();
+    void startRecovery(const std::string& key);
+    void endRecovery();
+    void savedForRecovery();
+    void keepRecoveryCopy();
+    void openCrashRecovery(const qd::Json& left);
+    void paintCrashRecovery(const Rect& card);
+    void keepRecoveredInAutoSave();
+    void acceptCrashRecovery();
+    bool adoptProject(qd_project* p, const std::string& path, const std::string& name, bool dirty, const std::string& recoveryKey);
     // LinkMedia.cpp (board Relink)
     struct LinkRow {
         std::string name, path;

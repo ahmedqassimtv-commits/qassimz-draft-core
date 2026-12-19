@@ -91,6 +91,9 @@ QD_API void qd_project_free(qd_project* p);
    (its path, or a unique id when untitled). Saving or discarding calls qd_recovery_done. A session that ends any
    other way leaves its snapshots for the next launch: qd_recovery_pending_json lists them. */
 QD_API int qd_recovery_open(const char* directory);   /* once per process; 1 ok */
+/* Closes the folder opened by qd_recovery_open (the app is closing); records not done stay for the next launch,
+ * and another folder may be opened after. */
+QD_API void qd_recovery_close(void);
 QD_API int qd_recovery_snapshot(qd_project* p, const char* key, const char* project_path /* "" untitled */);
 QD_API int qd_recovery_done(const char* key);         /* saved, or changes discarded */
 /* [{"key","project","name","time"}] left by an earlier session, newest first ("[]" when none). */

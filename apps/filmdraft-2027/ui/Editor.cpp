@@ -54,6 +54,8 @@ const std::vector<FileType> kOpenTypes{{"Projects", "*.fdproj;*.qdmovie;*.prproj
 Editor::Editor(Host& host, Paths paths) : m_host(host), m_paths(std::move(paths)) {}
 
 Editor::~Editor() {
+    if (!m_dirty) endRecovery();  // nothing unsaved: no snapshot to offer next time (CrashRecovery.cpp)
+    if (m_recoveryOn) qd_recovery_close();
     if (m_exportThread.joinable()) m_exportThread.join();
     for (auto& t : m_threads)
         if (t.joinable()) t.join();
@@ -94,6 +96,7 @@ bool Editor::load(std::string& error) {
         m_workspace["layout"] = r.at("result").at("layout");
     }
     m_layoutDirty = true;
+    openRecovery();
     return true;
 }
 
@@ -193,6 +196,7 @@ std::string Editor::projectFileName() const {
 
 bool Editor::newProject() {
     if (!canClose()) return false;
+    endRecovery();
     closeSource();
     stopPlayback();
     if (m_project) qd_project_free(m_project);
@@ -207,6 +211,7 @@ bool Editor::newProject() {
     m_projectPath.clear();
     m_projectName = "Untitled";
     m_dirty = false;
+    startRecovery({});
     m_selected.clear();
     m_selectedMedia = -1;
     m_scrollSec = 0;
@@ -229,6 +234,13 @@ bool Editor::openProject(const std::string& path) {
         m_host.ask("Open Project", "The project could not be opened:\n" + lastError(), 1);
         return false;
     }
+    if (native) rememberRecent(path);
+    return adoptProject(p, native ? path : std::string(), u8str(u8path(path).stem()), !native, {});
+}
+
+// The project `p` becomes the open one (opened, imported or restored after a crash).
+bool Editor::adoptProject(qd_project* p, const std::string& path, const std::string& name, bool dirty, const std::string& recoveryKey) {
+    endRecovery();
     closeSource();
     stopPlayback();
     if (m_project) qd_project_free(m_project);
@@ -239,10 +251,10 @@ bool Editor::openProject(const std::string& path) {
         for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
         for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
     }
-    m_projectPath = native ? path : std::string();
-    m_projectName = u8str(u8path(path).stem());
-    if (native) rememberRecent(path);
-    m_dirty = !native;
+    m_projectPath = path;
+    m_projectName = name;
+    m_dirty = dirty;
+    startRecovery(recoveryKey);
     m_selected.clear();
     m_selectedMedia = -1;
     m_in = m_out = -1;
@@ -286,6 +298,7 @@ bool Editor::canClose() {
         save(false);
         return !m_dirty;
     }
+    endRecovery();  // Don't Save: the changes are given up, so no snapshot of them is kept
     return true;
 }
 
@@ -312,6 +325,7 @@ void Editor::save(bool as) {
     qd_project_set_name(m_project, m_projectName.c_str());
     rememberRecent(path);
     m_dirty = false;
+    savedForRecovery();  // the file now holds everything (CrashRecovery.cpp)
     m_host.invalidate();
 }
 
@@ -456,6 +470,8 @@ void Editor::autoSave() {
 
 void Editor::edited() {
     m_dirty = true;
+    ++m_changesSinceSave;
+    m_snapshotDue = std::chrono::steady_clock::now();
     refresh();
     if (m_pb) qd_playback_seek(m_pb, m_position);  // the picture under the playhead may have changed
 }
@@ -1124,6 +1140,7 @@ bool Editor::key(int vk, unsigned mods) {
 
 void Editor::tick() {
     autoSave();
+    keepRecoveryCopy();
     if (!m_hover.empty() && !m_tipShown && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {
         m_tipShown = true;
         m_host.invalidate();
