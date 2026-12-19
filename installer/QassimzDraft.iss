@@ -25,7 +25,7 @@
 ; =====================================================================
 
 #define AppName      "Effect Draft"
-#define AppVersion   "0.4.0"
+#define AppVersion   "27.0.1"
 #define Publisher    "Effect Draft"
 #define DistDir      "..\dist"
 

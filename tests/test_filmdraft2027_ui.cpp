@@ -492,6 +492,8 @@ FTEST(filmdraft2027_check_script_makes_and_saves_a_project) {
 
 #ifdef _WIN32
 #include "draftui/Canvas.h"
+#include <iterator>
+#include "Version.h"
 
 FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FakeHost host(freshDir("fd2027_frame"));
@@ -682,4 +684,20 @@ FTEST(filmdraft2027_project_panel_list_and_states) {
     FCHECK(ed.projectListRows().empty());
     ed.projectSearch("");
     FCHECK(ed.projectListRows().size() == 3);
+}
+
+FTEST(filmdraft2027_version_is_one_string) {
+    // The splash board draws the product version; the About dialog, the system-info text, the account client and the
+    // installer all read ui/Version.h. This fails the moment one of them drifts again.
+    const std::string version = FILMDRAFT_VERSION;
+    FCHECK(version == "27.0.1");
+    const fs::path root = FILMDRAFT_SOURCE_DIR;
+    std::ifstream splash(root / "draftui" / "boards" / "Splash.json");
+    FCHECK(splash.good());
+    const std::string board((std::istreambuf_iterator<char>(splash)), std::istreambuf_iterator<char>());
+    FCHECK(board.find("\"Version " + version + "\"") != std::string::npos);
+    std::ifstream iss(root / "installer" / "QassimzDraft.iss");
+    FCHECK(iss.good());
+    const std::string setup((std::istreambuf_iterator<char>(iss)), std::istreambuf_iterator<char>());
+    FCHECK(setup.find("#define AppVersion   \"" + version + "\"") != std::string::npos);
 }

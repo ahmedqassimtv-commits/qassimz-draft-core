@@ -15,6 +15,7 @@
 
 #include "Editor.h"
 #include "Style.h"
+#include "Version.h"
 
 #ifndef QD_ACCOUNT_SERVER
 #define QD_ACCOUNT_SERVER ""
@@ -143,7 +144,7 @@ void Editor::signIn() {
     body["password"] = m_signInPassword;
     body["device"] = deviceIdOrEmpty();
     body["app"] = "filmdraft-pro";
-    body["version"] = std::string(qd_version());
+    body["version"] = std::string(FILMDRAFT_VERSION);
     const HttpReply r = m_host.http("POST", server + "/v1/session", body.dump(), "");
     m_signInPassword.clear();  // never kept
     if (r.status == 0) {
