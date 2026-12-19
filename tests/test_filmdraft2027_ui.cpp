@@ -467,23 +467,31 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(ed.load(err));
     FCHECK(ed.newProject());
     auto c = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
-    FCHECK(c.ok());
-    if (!c) return;
-    auto& canvas = *c.value();
-    FCHECK(canvas.loadFonts(QD_DRAFTUI_FONTS).ok());
-    canvas.begin();
-    ed.paint(canvas, 1440, 900);
-    FCHECK(canvas.end().ok());
+    // No early return: a test that stops here would change the suite's count and the count gate would read it as "tests
+    // disappeared" rather than as the failure it is. Without a canvas every check still runs - the pixel ones fail, the
+    // geometry ones still mean something - so the suite's size is the same on every machine and a pin means something.
+    const bool haveCanvas = c.ok();
+    FCHECK(haveCanvas);
+    draftui::Canvas* canvasPtr = haveCanvas ? c.value().get() : nullptr;
+    auto px = [canvasPtr](int x, int y) { return canvasPtr ? canvasPtr->pixel(x, y) : draftui::Color{0}; };
+    auto paintAll = [&] {
+        if (!canvasPtr) return false;
+        canvasPtr->begin();
+        ed.paint(*canvasPtr, 1440, 900);
+        return canvasPtr->end().ok();
+    };
+    FCHECK(!haveCanvas || canvasPtr->loadFonts(QD_DRAFTUI_FONTS).ok());
+    FCHECK(paintAll());
     // No logo in the menu bar: where the board had it (8,6 16x16) there is no amber (the logo's colour), only the
     // bar and the first title's text.
     bool amber = false;
     for (int y = 6; y < 22; ++y)
         for (int x = 8; x < 24; ++x) {
-            const auto p = canvas.pixel(x, y);
+            const auto p = px(x, y);
             if (p.r() > 200 && p.g() > 120 && p.g() < 190 && p.b() < 110) amber = true;
         }
     FCHECK(!amber);
-    FCHECK(canvas.pixel(4, 14) == draftui::rgb(0x1B1B1B));
+    FCHECK(px(4, 14) == draftui::rgb(0x1B1B1B));
     // The groups of the board "Main": Source 4..566, Program 570..1132, Properties 1136..1436 (y 74..466);
     // Project 4..364, Tools 368..404, Timeline 408..1388, Audio Meters 1392..1436 (y 470..896).
     auto at = [&](const std::string& panel) {
@@ -497,12 +505,10 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(std::abs(prog.x - 570) <= 1 && std::abs(props.x - 1136) <= 1 && std::abs(props.right() - 1436) <= 1);
     FCHECK(std::abs(tl.x - 408) <= 1 && std::abs(tl.w - 980) <= 1 && std::abs(proj.w - 360) <= 1 && std::abs(tl.bottom() - 896) <= 1);
     // A panel's fill (#1E1E1E) inside Program's tab row, and the 4 px gap (#111111) between Source and Program.
-    FCHECK(canvas.pixel(900, 80) == draftui::rgb(0x1E1E1E));
-    FCHECK(canvas.pixel(568, 200) == draftui::rgb(0x111111));
+    FCHECK(px(900, 80) == draftui::rgb(0x1E1E1E));
+    FCHECK(px(568, 200) == draftui::rgb(0x111111));
     // Dragging the Info-less History tab... : drag the Effects tab onto Program's left edge docks it there.
-    canvas.begin();
-    ed.paint(canvas, 1440, 900);
-    (void)canvas.end();
+    paintAll();
     const auto projTabs = at("project");
     (void)projTabs;
     // Press on the Project group's first tab, move onto Program's left edge, release.
@@ -510,33 +516,25 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     ed.mouseMove(40, 482, 0, true);
     ed.mouseMove(prog.x + 30, prog.y + prog.h / 2, 0, true);
     ed.mouseUp(prog.x + 30, prog.y + prog.h / 2, 0);
-    canvas.begin();
-    ed.paint(canvas, 1440, 900);
-    (void)canvas.end();
+    paintAll();
     const auto moved = at("project"), prog2 = at("program");
     FCHECK(moved.y == prog2.y && moved.right() <= prog2.x);  // now beside Program, on its left
     // The Audio workspace (board Audio): the Audio Track Mixer's strips (#222222, 102 px wide) and the Mix strip.
     ed.command("workspace:Audio");
-    canvas.begin();
-    ed.paint(canvas, 1440, 900);
-    FCHECK(canvas.end().ok());
+    FCHECK(paintAll());
     const auto mixer = at("audio_mixer"), sound = at("essential_sound");
     FCHECK(mixer.w > 300 && sound.w > 200);
-    FCHECK(canvas.pixel(int(mixer.x + 8), int(mixer.y + 40)) == draftui::rgb(0x222222));
-    FCHECK(canvas.pixel(int(mixer.right() - 10), int(mixer.y + 40)) == draftui::rgb(0x262626));
+    FCHECK(px(int(mixer.x + 8), int(mixer.y + 40)) == draftui::rgb(0x222222));
+    FCHECK(px(int(mixer.right() - 10), int(mixer.y + 40)) == draftui::rgb(0x262626));
     // The Color workspace (board Color): Lumetri Color and Lumetri Scopes are drawn (no "coming next" placeholder).
     ed.command("workspace:Color");
-    canvas.begin();
-    ed.paint(canvas, 1440, 900);
-    FCHECK(canvas.end().ok());
+    FCHECK(paintAll());
     const auto scopes = at("scopes");
-    FCHECK(scopes.w > 200 && canvas.pixel(int(scopes.x + 10), int(scopes.y + 60)) == draftui::rgb(0x000000));
+    FCHECK(scopes.w > 200 && px(int(scopes.x + 10), int(scopes.y + 60)) == draftui::rgb(0x000000));
     // The Reference Monitor (board ReferenceMonitor): opened from the Window menu, its picture area is #111111 and
     // it starts on its own playhead, showing the composite picture.
     ed.command("Reference Monitor");
-    canvas.begin();
-    ed.paint(canvas, 1440, 900);
-    FCHECK(canvas.end().ok());
+    FCHECK(paintAll());
     const auto ref = at("reference_monitor");
     FCHECK(ref.w > 100 && ref.h > 100);
     FCHECK(ed.referenceForTests().gang == 0 && ed.referenceForTests().view == 0);
