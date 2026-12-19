@@ -20,6 +20,54 @@ namespace qd {
 
 namespace {
 
+// The colour a file declares, in the words the error messages use, and in FFmpeg's own values.
+const char* primariesName(EncodePrimaries p) {
+    switch (p) {
+    case EncodePrimaries::Rec2020: return "Rec.2020";
+    case EncodePrimaries::DisplayP3: return "Display P3";
+    case EncodePrimaries::Rec709: break;
+    }
+    return "Rec.709";
+}
+
+const char* transferName(EncodeTransfer t) {
+    switch (t) {
+    case EncodeTransfer::BT1886: return "BT.1886";
+    case EncodeTransfer::SRGB: return "sRGB";
+    case EncodeTransfer::PQ: return "PQ (ST 2084)";
+    case EncodeTransfer::HLG: return "HLG";
+    case EncodeTransfer::Linear: return "linear";
+    case EncodeTransfer::BT709: break;
+    }
+    return "BT.709";
+}
+
+AVColorPrimaries avPrimaries(EncodePrimaries p) {
+    switch (p) {
+    case EncodePrimaries::Rec2020: return AVCOL_PRI_BT2020;
+    case EncodePrimaries::DisplayP3: return AVCOL_PRI_SMPTE432;
+    case EncodePrimaries::Rec709: break;
+    }
+    return AVCOL_PRI_BT709;
+}
+
+AVColorTransferCharacteristic avTransfer(EncodeTransfer t) {
+    switch (t) {
+    // FFmpeg has no BT.1886 transfer value: the tag for a display-encoded Rec.709 stream is BT.709, and the
+    // difference between the two curves is below what a container can say.
+    case EncodeTransfer::BT1886: return AVCOL_TRC_BT709;
+    case EncodeTransfer::SRGB: return AVCOL_TRC_IEC61966_2_1;
+    case EncodeTransfer::PQ: return AVCOL_TRC_SMPTE2084;
+    case EncodeTransfer::HLG: return AVCOL_TRC_ARIB_STD_B67;
+    case EncodeTransfer::Linear: return AVCOL_TRC_LINEAR;
+    case EncodeTransfer::BT709: break;
+    }
+    return AVCOL_TRC_BT709;
+}
+
+AVColorSpace avMatrix(EncodeMatrix m) { return m == EncodeMatrix::BT2020NCL ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709; }
+int swsMatrix(EncodeMatrix m) { return m == EncodeMatrix::BT2020NCL ? SWS_CS_BT2020 : SWS_CS_ITU709; }
+
 class FFmpegWriter final : public MediaWriter {
 public:
     ~FFmpegWriter() override {
@@ -41,6 +89,24 @@ public:
 
     Result<void> open(const std::string& path, const EncodeSettings& s) {
         m_settings = s;
+        // What the render path can fill, checked before anything is allocated. It hands the encoder 8-bit RGBA in
+        // Rec.709, display-encoded; a file that declares anything else is labelled as data it does not hold, and that
+        // is the one thing an export must never do quietly.
+        if (s.primaries != EncodePrimaries::Rec709)
+            return makeError(std::string("this export cannot fill ") + primariesName(s.primaries) +
+                             " primaries: the render path is Rec.709. Convert with the Color Space Transform effect "
+                             "and export a Rec.709 file.");
+        if (s.transfer == EncodeTransfer::PQ || s.transfer == EncodeTransfer::HLG)
+            return makeError(std::string("this export cannot fill ") + transferName(s.transfer) +
+                             ": an HDR transfer needs more than the 8-bit SDR render path this build has, and the "
+                             "file would declare what the pixels are not.");
+        if (s.transfer == EncodeTransfer::Linear)
+            return makeError(
+                "this export cannot fill a linear transfer: the render path hands the encoder display-encoded values");
+        if (s.bitDepth != 8 && s.bitDepth != 10 && s.bitDepth != 12)
+            return makeError("bit depth " + std::to_string(s.bitDepth) + " is not 8, 10 or 12");
+        if (s.bitDepth > 8)
+            QD_WARN("exporting {} bits from the 8-bit render path: the extra bits carry no extra precision", s.bitDepth);
         av_log_set_level(AV_LOG_ERROR);
         if (int e = avformat_alloc_output_context2(&m_fmt, nullptr, nullptr, path.c_str()); e < 0 || !m_fmt)
             return makeError("output format: " + ffErr(e));
@@ -60,11 +126,16 @@ public:
             ctx->time_base = av_inv_q(fps);
             ctx->framerate = fps;
             ctx->pix_fmt = ffhw::encoderInputFormat(codec, s);
+            if (ctx->pix_fmt == AV_PIX_FMT_NONE) {
+                tried += cand.name + " (no " + std::to_string(s.bitDepth) + "-bit input format) ";
+                avcodec_free_context(&ctx);
+                continue;
+            }
             ctx->gop_size = s.gop > 0 ? s.gop : 2 * static_cast<int>(s.frameRate.fps.toDouble() + 0.5);
-            ctx->color_primaries = AVCOL_PRI_BT709;
-            ctx->color_trc = AVCOL_TRC_BT709;
-            ctx->colorspace = AVCOL_SPC_BT709;
-            ctx->color_range = AVCOL_RANGE_MPEG;
+            ctx->color_primaries = avPrimaries(s.primaries);
+            ctx->color_trc = avTransfer(s.transfer);
+            ctx->colorspace = avMatrix(s.matrix);
+            ctx->color_range = s.range == EncodeRange::Full ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
             ffhw::configureEncoder(ctx, codec, s, cand.hardware);
             if (m_fmt->oformat->flags & AVFMT_GLOBALHEADER) ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
             if (int e = avcodec_open2(ctx, codec, nullptr); e < 0) {
@@ -91,9 +162,12 @@ public:
         av_frame_get_buffer(m_vframe, 0);
         m_sws = sws_getContext(s.width, s.height, AV_PIX_FMT_RGBA, s.width, s.height, inFmt,
                                SWS_BICUBIC, nullptr, nullptr, nullptr);
-        // RGB -> YUV with BT.709 limited range (HD video standard).
-        const int* coeffs = sws_getCoefficients(SWS_CS_ITU709);
-        sws_setColorspaceDetails(m_sws, coeffs, 1, coeffs, 0, 0, 1 << 16, 1 << 16);
+        // RGB -> YUV with the matrix and range the file declares, instead of a fixed BT.709 / limited pair: the tags
+        // above and the conversion here have to agree, or the file says one thing and holds another.
+        const int* srcCoeffs = sws_getCoefficients(SWS_CS_ITU709);  // the render path's RGB is Rec.709
+        const int* dstCoeffs = sws_getCoefficients(swsMatrix(s.matrix));
+        sws_setColorspaceDetails(m_sws, srcCoeffs, 1, dstCoeffs, s.range == EncodeRange::Full ? 1 : 0, 0, 1 << 16,
+                                 1 << 16);
 
         // ---- audio
         if (s.withAudio) {

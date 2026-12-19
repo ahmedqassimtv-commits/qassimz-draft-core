@@ -166,6 +166,15 @@ AVPixelFormat encoderInputFormat(const AVCodec* codec, const EncodeSettings& s) 
         if (s.profile == "dnxhr_hqx") return AV_PIX_FMT_YUV422P10LE;
         return AV_PIX_FMT_YUV422P;
     }
+    if (s.bitDepth > 8) {
+        // Only a format of the depth that was asked for: handing an encoder 8-bit input and calling the stream
+        // 10-bit is the same lie one layer down. AV_PIX_FMT_NONE means this encoder has none, and the caller says so.
+        for (AVPixelFormat f : supportedPixFmts(codec)) {
+            const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(f);
+            if (d != nullptr && !isHwFormat(f) && d->comp[0].depth == s.bitDepth) return f;
+        }
+        return AV_PIX_FMT_NONE;
+    }
     return encoderInputFormat(codec);
 }
 

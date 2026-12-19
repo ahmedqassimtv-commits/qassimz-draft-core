@@ -125,6 +125,15 @@ inline constexpr bool kGplEncodersByDefault = true;   // development build only:
 inline constexpr bool kGplEncodersByDefault = false;
 #endif
 
+// What an exported file declares it holds. The render path is 8-bit RGBA, Rec.709 primaries, display-encoded, so
+// the defaults are exactly that and the writer refuses anything it cannot fill (FFmpegWriter::open). These are
+// separate types from qd::color's working-space ones on purpose: they are what a container can declare, not what a
+// colour transform can target.
+enum class EncodePrimaries { Rec709, Rec2020, DisplayP3 };
+enum class EncodeTransfer { BT709, BT1886, SRGB, PQ, HLG, Linear };
+enum class EncodeMatrix { BT709, BT2020NCL };
+enum class EncodeRange { Limited, Full };
+
 struct EncodeSettings {
     int width = 1920, height = 1080;
     FrameRate frameRate;
@@ -146,6 +155,16 @@ struct EncodeSettings {
     // Codec profile. ProRes ("prores_ks"): proxy | lt | standard | hq (default) | 4444 | 4444xq.
     // DNxHR ("dnxhd"): dnxhr_lb | dnxhr_sq | dnxhr_hq (default) | dnxhr_hqx | dnxhr_444.
     std::string profile;
+    // What the file says it holds, and how the pixels are coded. Before this existed the writer tagged every stream
+    // BT.709 / MPEG range no matter what, so the tags were a constant rather than a property of the export.
+    EncodePrimaries primaries = EncodePrimaries::Rec709;
+    EncodeTransfer transfer = EncodeTransfer::BT709;
+    EncodeMatrix matrix = EncodeMatrix::BT709;
+    EncodeRange range = EncodeRange::Limited;
+    // Bits per channel the encoder is given. 8 is what the render path produces; 10 and 12 are honoured when the
+    // encoder has a pixel format of that depth (ProRes and DNxHR always run at 10 or 12), and refused when it has
+    // none, rather than handing it 8-bit data under a 10-bit name.
+    int bitDepth = 8;
 };
 
 class MediaWriter {
