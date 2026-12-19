@@ -336,7 +336,20 @@ jobs:
         with:
           arch: x64
       - name: Configure
-        run: cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON -DQD_BUILD_FILMDRAFT=OFF
+        shell: pwsh
+        run: |
+          cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON -DQD_BUILD_FILMDRAFT=OFF 2>&1 | Tee-Object -FilePath configure-gpu.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # QD_WITH_GPU=ON only asks for the backend: when the Vulkan SDK or glslangValidator is missing, CMake warns and
+      # quietly turns it off, and this job would then be green while compiling none of the GPU path - the exact thing
+      # it exists to prevent. So the configure output has to say the backend was enabled.
+      - name: The Vulkan backend was actually enabled
+        shell: pwsh
+        run: |
+          if (-not (Select-String -Path configure-gpu.txt -Pattern 'Vulkan GPU backend enabled' -Quiet)) {
+            Write-Error 'Vulkan backend not enabled on this runner: the Vulkan SDK or glslangValidator is missing, so nothing GPU was compiled'
+            exit 1
+          }
       - name: Build
         run: cmake --build build\windows-gpu
       - name: Tests (Draft Core, GPU path compiled in)
