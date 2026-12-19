@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dbghelp.h>
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -15,15 +16,18 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 #include <iterator>
 #include <cstdio>
@@ -63,6 +67,35 @@ std::string knownFolder(REFKNOWNFOLDERID id) {
     if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) out = utf8(p);
     CoTaskMemFree(p);
     return out;
+}
+
+// ---------------------------------------------------------------- stall watchdog
+// FILMDRAFT_WATCHDOG=<seconds>: off unless it is set, so it costs nothing in normal use. The window's timer beats
+// every 15 ms; if the beat stops for that many seconds the program is hung, and a minidump of the whole process is
+// written so the interface thread's stack can be read instead of guessed at. It runs on its own thread, touches no
+// interface state and holds no lock the interface thread can want, so it cannot deadlock the program it watches. It
+// writes one dump and then stops: the dump is the hard limit on what it costs.
+std::atomic<unsigned long long> g_beat{0};
+std::atomic<bool> g_watchdogStop{false};
+
+void startWatchdog(std::wstring dumpPath, int seconds) {
+    std::thread([path = std::move(dumpPath), seconds] {
+        unsigned long long last = 0;
+        int still = 0;
+        while (!g_watchdogStop.load(std::memory_order_relaxed)) {
+            Sleep(1000);
+            const unsigned long long now = g_beat.load(std::memory_order_relaxed);
+            if (now != last) { last = now; still = 0; continue; }
+            if (++still < seconds) continue;
+            const HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (f != INVALID_HANDLE_VALUE) {
+                (void)MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f, MiniDumpNormal, nullptr, nullptr, nullptr);
+                CloseHandle(f);
+            }
+            std::ofstream(path + L".txt") << "the interface thread made no progress for " << seconds << " s\n";
+            return;
+        }
+    }).detach();
 }
 
 // The device run's pictures (FILMDRAFT_SHOT, FILMDRAFT_SPLASH_SHOT): a window as it is on screen, saved as PNG.
@@ -402,6 +435,12 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // the check's steps failed (the reason is written beside the picture).
     m_shot = envVar(L"FILMDRAFT_SHOT");
     if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
+    // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
+    // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
+    if (const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG"); !wd.empty()) {
+        const int seconds = std::max(5, std::atoi(utf8(wd).c_str()));
+        startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
+    }
     return true;
 }
 
@@ -411,6 +450,7 @@ int AppShell::run() {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    g_watchdogStop.store(true, std::memory_order_relaxed);
     m_editor.reset();
     return m_exitCode;
 }
@@ -899,6 +939,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_hwnd);
             return 0;
         }
+        g_beat.fetch_add(1, std::memory_order_relaxed);  // the watchdog's sign that the interface thread is alive
         if (m_editor) m_editor->tick();
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN:
