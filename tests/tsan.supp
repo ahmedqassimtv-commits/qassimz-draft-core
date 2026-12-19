@@ -5,3 +5,12 @@ race:libswscale.so
 race:libswresample.so
 race:av_buffer_unref
 race:av_frame_unref
+
+# x265 and x264 run their own worker pools with their own synchronisation, which ThreadSanitizer cannot see. It reports
+# a race between an x265 worker writing a CTU and the allocation that handed it that buffer - both frames inside
+# libx265, with nothing of ours on either stack except the call that started the encoder (run 50495434076, TSAN job,
+# export_matrix_every_offered_video_row_writes_a_file_a_reader_opens encoding the H.265 row). Same class as the FFmpeg
+# entries above and limited the same way: the library's own symbols, never our frames. The TSAN job builds with
+# QD_DEVELOPMENT_GPL_ENCODERS=ON, which is the only configuration that loads them.
+race:libx265.so
+race:libx264.so
