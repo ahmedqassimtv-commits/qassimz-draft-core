@@ -325,11 +325,11 @@ const char* qd_account_session_json(const char* payload, const char* signature_b
     return out.c_str();
 }
 
-int qd_account_gate(long long issued, int session_banned, long long now, long long last_seen, int device_banned) {
+int qd_account_gate(long long issued, int session_banned, long long now, long long high_water, long long last_seen, int device_banned) {
     qd::account::Session s;
     s.issuedAt = issued;
     s.banned = session_banned != 0;
-    return int(qd::account::gate(issued > 0 ? &s : nullptr, now, last_seen, device_banned != 0));
+    return int(qd::account::gate(issued > 0 ? &s : nullptr, now, high_water, last_seen, device_banned != 0));
 }
 
 int qd_sandbox_start(const char* dir) {

@@ -240,45 +240,121 @@ void Editor::paintLumetri(const Rect& b) {
     section("Vignette", "filter.vignette", false);
 }
 
-// ---------------------------------------------------------------- Lumetri Scopes (board Color, top left)
+// ---------------------------------------------------------------- Lumetri Scopes (boards Scopes, Scopes-*)
+// The scopes shown side by side, chosen in the panel's menu (the wrench): Vectorscope YUV, Histogram, Parade (RGB),
+// Waveform (Luma or RGB) - the engine's scopes of the frame at the playhead. The scale reads 8 Bit (0-255) or Float
+// (0-100). What the engine does not draw yet (Vectorscope HLS, YC waveform, tonal ranges, HDR, clamping) is in the
+// menu, disabled.
 void Editor::paintScopes(const Rect& b) {
-    static const char* kinds[] = {"parade", "waveform", "vectorscope", "histogram"};
-    static const char* names[] = {"Parade (RGB)", "Waveform (Luma)", "Vectorscope YUV", "Histogram"};
-    const int k = std::clamp(m_scopeKind, 0, 3);
-    text(names[k], {b.x + 157, b.y - 22, b.w - 160, 13}, 11, C::textFaint);
-    hit({b.x + 150, b.y - 26, b.w - 160, 22}, "scope:kind").down = [this, b](const Mouse&) {
-        std::vector<MenuItem> items;
-        for (int i = 0; i < 4; ++i) {
+    // the source: the clip under the playhead on the topmost video track
+    std::string src;
+    for (auto it = m_tracks.rbegin(); it != m_tracks.rend() && src.empty(); ++it) {
+        if (!it->video) continue;
+        const std::size_t ti = std::size_t(m_tracks.rend() - it - 1);
+        for (const auto& c : m_clips)
+            if (c.track == ti && m_position >= c.start && m_position < c.start + c.duration) src = c.name;
+    }
+    if (!src.empty()) {
+        const int f = std::max(1, int(std::lround(m_fps)));
+        const long long fr = std::llround(m_position * m_fps);
+        char tc[64];
+        std::snprintf(tc, sizeof tc, "%02lld:%02lld:%02lld:%02lld", fr / (3600LL * f), fr / (60LL * f) % 60, fr / f % 60, fr % f);
+        text("Source: " + src + ": " + tc, {b.x + 150, b.y - 22, b.w - 184, 13}, 11, C::textFaint, 400, 2);
+    }
+    // the panel's menu
+    const Rect wrench{b.right() - 26, b.y - 26, 22, 22};
+    icon("wrench", {wrench.x + 4, wrench.y + 4, 14, 14}, C::textMuted);
+    hit(wrench, "scope:menu", Cursor::Hand).down = [this, wrench](const Mouse&) {
+        auto item = [](const char* label, const std::string& cmd, bool checked, bool enabled = true) {
             MenuItem it;
-            it.label = names[i];
-            it.command = std::to_string(i);
-            it.checked = i == m_scopeKind;
-            items.push_back(it);
-        }
-        const std::string c = menu(items, b.x + 150, b.y);
-        if (!c.empty()) { m_scopeKind = std::stoi(c); m_scopeKey = -1; }
+            it.label = label;
+            it.command = cmd;
+            it.checked = checked;
+            it.enabled = enabled;
+            return it;
+        };
+        MenuItem sep;
+        sep.separator = true;
+        auto sub = [](const char* label, std::vector<MenuItem> items) {
+            MenuItem it;
+            it.label = label;
+            it.submenu = true;
+            it.items = std::move(items);
+            return it;
+        };
+        std::vector<MenuItem> items = {
+            item("Vectorscope HLS", "", false, false), item("Vectorscope YUV", "show:0", m_scopeShow & 1u), item("Histogram", "show:1", m_scopeShow & 2u),
+            item("Parade (RGB)", "show:2", m_scopeShow & 4u), item("Waveform (Luma)", "show:3", m_scopeShow & 8u), sep,
+            sub("Presets", {item("Vectorscope and Waveform", "preset:9", m_scopeShow == 9), item("Parade and Vectorscope", "preset:5", m_scopeShow == 5),
+                            item("All", "preset:15", m_scopeShow == 15)}),
+            sub("Waveform Type", {item("Luma", "wave:0", !m_scopeWaveRgb), item("RGB", "wave:1", m_scopeWaveRgb), item("YC", "", false, false)}),
+            sub("Parade Type", {item("RGB", "", true)}),
+            sub("Vectorscope Display", {item("Normal", "", true), item("By tonal range", "", false, false)}),
+            sub("Colour Space", {item("Rec. 709", "", true)}),
+            sub("Brightness", {item("Bright", "bright:0", m_scopeBright == 0), item("Normal", "bright:1", m_scopeBright == 1),
+                               item("Dimmed", "bright:2", m_scopeBright == 2)}),
+            sep, item("8 Bit", "depth:8", m_scopeDepth == 8), item("Float", "depth:32", m_scopeDepth == 32), item("HDR", "", false, false)};
+        const std::string c = menu(items, wrench.x - 190, wrench.bottom() + 2);
+        if (c.rfind("show:", 0) == 0) {
+            m_scopeShow ^= 1u << std::stoi(c.substr(5));
+            if (!m_scopeShow) m_scopeShow = 4;
+        } else if (c.rfind("preset:", 0) == 0) m_scopeShow = unsigned(std::stoi(c.substr(7)));
+        else if (c.rfind("wave:", 0) == 0) m_scopeWaveRgb = c == "wave:1";
+        else if (c.rfind("bright:", 0) == 0) m_scopeBright = std::stoi(c.substr(7));
+        else if (c.rfind("depth:", 0) == 0) m_scopeDepth = std::stoi(c.substr(6));
+        m_scopeKey = -1;
     };
-    m_c->fillRect(b, T(C::pasteboard));
-    const Rect area{b.x + 6, b.y + 6, b.w - 12, b.h - 12};
-    m_c->fillRect(area, C::black);
+    m_c->fillRect(b, rgb(0x111111));
+    const Rect area{b.x + 6, b.y + 6, b.w - 12, b.h - 36};
+    // footer: Clamp Signal (not drawn by the engine yet) and the scale
+    const float fy = b.bottom() - 24;
+    m_c->strokeRoundRect({b.right() - 146, fy, 14, 14}, 3, 1.5f, T(C::textOff));
+    text("Clamp Signal", {b.right() - 127, fy, 80, 13}, 11, C::textOff);
+    text(m_scopeDepth == 8 ? "8 Bit" : "Float", {b.right() - 51, fy, 45, 13}, 11, C::text);
     if (!m_project) return;
-    const int w = std::max(64, int(area.w) - 32), h = std::max(64, int(area.h) - 16);
-    // Rendered again when the frame, the size or the kind changes.
-    const long long key = (m_frameIndex << 4) ^ (static_cast<long long>(w) << 20) ^ (static_cast<long long>(h) << 36) ^ k;
-    if (key != m_scopeKey) {
-        m_scopeKey = key;
-        m_scope.assign(std::size_t(w) * std::size_t(h) * 4, 0);
-        m_scopeW = w;
-        m_scopeH = h;
-        if (qd_render_scope(m_project, m_seq, m_position, kinds[k], w, h, m_scope.data(), w * 4) != 1) m_scope.clear();
-    }
-    if (k <= 1) {  // the IRE scale of the waveforms
-        for (int ire = 0; ire <= 100; ire += 20) {
-            const float yy = area.bottom() - 10 - float(ire) / 100 * (area.h - 20);
-            text(std::to_string(ire), {area.x + 2, yy - 5, 22, 10}, 8.5f, C::textFaint, 400, 2, true);
+    // the shown scopes, side by side (the vectorscope square)
+    std::vector<int> kinds;  // 0 vectorscope, 1 histogram, 2 parade, 3 waveform
+    for (int i : {2, 3, 0, 1})
+        if (m_scopeShow & (1u << i)) kinds.push_back(i);
+    const float gap = 6, each = (area.w - gap * float(kinds.size() - 1)) / float(kinds.size());
+    if (m_scopes.size() != kinds.size()) m_scopes.assign(kinds.size(), {});
+    const long long key = (m_frameIndex << 8) ^ (static_cast<long long>(area.w) << 20) ^ (static_cast<long long>(area.h) << 36) ^
+                          (long long)m_scopeShow ^ (m_scopeWaveRgb ? 1LL << 7 : 0);
+    const bool again = key != m_scopeKey;
+    m_scopeKey = key;
+    const float dim = m_scopeBright == 0 ? 1.f : m_scopeBright == 1 ? 0.85f : 0.6f;
+    for (std::size_t i = 0; i < kinds.size(); ++i) {
+        const Rect r{area.x + float(i) * (each + gap), area.y, each, area.h};
+        m_c->fillRect(r, C::black);
+        const bool scale = kinds[i] == 2 || kinds[i] == 3;
+        const Rect img = scale ? Rect{r.x + 28, r.y + 8, r.w - 34, r.h - 16} : Rect{r.x + 4, r.y + 4, r.w - 8, r.h - 8};
+        const int w = std::max(32, int(img.w)), h = std::max(32, int(img.h));
+        const char* names[] = {"vectorscope", "histogram", "parade", m_scopeWaveRgb ? "rgb" : "waveform"};
+        auto& sc = m_scopes[i];
+        if (again || sc.w != w || sc.h != h) {
+            sc.w = w;
+            sc.h = h;
+            sc.rgba.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+            if (qd_render_scope(m_project, m_seq, m_position, names[kinds[i]], w, h, sc.rgba.data(), w * 4) != 1) sc.rgba.clear();
+            if (dim < 1.f)
+                for (std::size_t p = 3; p < sc.rgba.size(); p += 4) sc.rgba[p] = std::uint8_t(sc.rgba[p] * dim);
+        }
+        if (scale)
+            for (int v = 0; v <= 100; v += 20) {
+                const float yy = img.bottom() - float(v) / 100 * img.h;
+                const std::string label = m_scopeDepth == 8 ? std::to_string(int(std::lround(v * 2.55))) : std::to_string(v);
+                text(label, {r.x + 2, yy - 5, 22, 10}, 8.5f, C::textFaint, 400, 2, true);
+                m_c->fillRect({img.x, yy, img.w, 1}, rgba(0xFFFFFF14));
+            }
+        if (!sc.rgba.empty()) {
+            if (kinds[i] == 0) {  // square, centred
+                const float side = std::min(img.w, img.h);
+                m_c->drawImage(sc.rgba.data(), sc.w, sc.h, sc.w * 4, {img.x + (img.w - side) / 2, img.y + (img.h - side) / 2, side, side});
+            } else {
+                m_c->drawImage(sc.rgba.data(), sc.w, sc.h, sc.w * 4, img);
+            }
         }
     }
-    if (!m_scope.empty()) m_c->drawImage(m_scope.data(), m_scopeW, m_scopeH, m_scopeW * 4, {area.x + 26, area.y + 8, area.w - 32, area.h - 16});
 }
 
 // ---------------------------------------------------------------- Audio Track Mixer (board Audio, top left)
