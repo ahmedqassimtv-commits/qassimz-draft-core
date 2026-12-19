@@ -338,6 +338,37 @@ jobs:
             Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
             if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
           } finally { $bmp.Dispose() }
+      # A menu is its own window, so a picture of the playback-resolution dropdown open needs the screen, not the
+      # window. The picture is the check the product owner asked for: menus and dropdowns must size to their contents.
+      - name: The playback-resolution dropdown, open, as a picture
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $steps = @(
+            @('project.create', @{ name = 'Menus' }),
+            @('media.import', @{ files = @($media) })
+          ) | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path menu-steps.json -Value $steps -Encoding utf8
+          $env:FILMDRAFT_SCRIPT = "$PWD\menu-steps.json"
+          $env:FILMDRAFT_SHOT = "$PWD\dropdown.png"
+          $env:FILMDRAFT_SHOT_SCREEN = '1'
+          $env:FILMDRAFT_CLICK = 'program:quality'
+          if (Test-Path dropdown.png) { Remove-Item dropdown.png }
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error 'the program did not close within 90 s'; exit 1 }
+          if (-not (Test-Path dropdown.png)) { Write-Error "the program exited with $($p.ExitCode) and saved no picture"; exit 1 }
+          if (Test-Path dropdown.png.error.txt) { Get-Content dropdown.png.error.txt; exit 1 }
+      - name: Keep the dropdown picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-dropdown
+          path: dropdown.png
+          if-no-files-found: warn
       - name: Keep the window picture
         if: always()
         uses: actions/upload-artifact@v4

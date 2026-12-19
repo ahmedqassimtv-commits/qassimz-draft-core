@@ -149,6 +149,8 @@ public:
     std::vector<std::string> textLayerTexts();
     bool trimModeOn() const { return m_trim.active; }  // tests
     qd_project* projectForTests() const { return m_project; }
+    // The centre of a control as the last paint laid it out (design px): the picture hook clicks a control to open it.
+    bool controlPoint(const std::string& id, float* x, float* y) const;
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
     std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }
