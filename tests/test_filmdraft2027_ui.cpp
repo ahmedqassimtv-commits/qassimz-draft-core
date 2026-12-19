@@ -319,6 +319,33 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         const double before = clipGet(vo).at("duration").asNumber();
         ed.command("From Bin");
         FCHECK(clipGet(vo).at("media").asString() == take2 && clipGet(vo).at("duration").asNumber() == before);
+    // Playback quality, Enable and Reverse Match Frame: the three rows that were listed as not wired and now run.
+    {
+        const float q = ed.qualityForTests();
+        FCHECK(ed.enabledForTests("High Quality Playback"));
+        ed.command("High Quality Playback");
+        FCHECK(std::fabs(ed.qualityForTests() - (q > 0.75f ? 0.5f : 1.0f)) < 1e-3);
+        ed.command("High Quality Playback");
+        FCHECK(std::fabs(ed.qualityForTests() - q) < 1e-3);
+        ed.selectForTests({vo});
+        FCHECK(ed.enabledForTests("Enable"));
+        ed.command("Enable");
+        FCHECK(!ed.clipEnabledForTests(vo));
+        ed.command("Enable");
+        FCHECK(ed.clipEnabledForTests(vo));
+        // Reverse Match Frame is Match Frame the other way round: a frame found in the sequence, opened in the Source
+        // monitor, then put back where the sequence uses it.
+        const double s0 = clipGet(vo).at("start").asNumber(), d0 = clipGet(vo).at("duration").asNumber();
+        FCHECK(d0 > 0.0);
+        ed.selectForTests({vo});
+        ed.seekForTests(s0 + d0 * 0.25);  // inside the clip, whatever its length: Match Frame reads the playhead
+        ed.command("Match Frame");
+        FCHECK(ed.enabledForTests("Reverse Match Frame"));
+        ed.seekForTests(0.0);
+        ed.command("Reverse Match Frame");
+        const double back = ed.positionForTests();
+        FCHECK(back >= s0 - 1e-6 && back <= s0 + d0 + 1e-6);
+    }
     }
     // Markers (board Markers): Mark Selection is one marker spanning In to Out, the marker it makes is the selected
     // one, Edit Marker changes its comment in the text dialog and leaves its time, length and colour alone, and
