@@ -52,6 +52,22 @@ const Json* paramOf(const Json& node, const std::string& key) {
 }
 }  // namespace
 
+// The script's trace, written straight to its own file and closed after each line: a run that hangs must not hang in a
+// print, and stderr is shared with the decoders' own logging on their threads. Here rather than in the anonymous
+// namespace because the editor's own steps use it too, to name the call a hang stops in.
+void scriptTrace(const char* fmt, ...) {
+    static const char* path = std::getenv("FILMDRAFT_SCRIPT_TRACE");
+    if (!path || !*path) return;
+    std::FILE* f = std::fopen(path, "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(f, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', f);
+    std::fclose(f);
+}
+
 // The sequence's text layers (generator clips whose graph holds a Text node), in time order.
 std::vector<Editor::TextLayer> Editor::textLayers() {
     std::vector<TextLayer> out;
@@ -418,22 +434,7 @@ void Editor::paintEssentialGraphics(const Rect& b) {
     text(timecodeOf(0, m_fps), {b.x + 94, y + 1, 120, 13}, 11, C::textOff);
 }
 
-namespace {
-// The script's trace, written straight to its own file and closed after each line: a run that hangs must not hang in a
-// print, and stderr is shared with the decoders' own logging on their threads.
-void scriptTrace(const char* fmt, ...) {
-    static const char* path = std::getenv("FILMDRAFT_SCRIPT_TRACE");
-    if (!path || !*path) return;
-    std::FILE* f = std::fopen(path, "a");
-    if (!f) return;
-    va_list ap;
-    va_start(ap, fmt);
-    std::vfprintf(f, fmt, ap);
-    va_end(ap);
-    std::fputc('\n', f);
-    std::fclose(f);
-}
-}  // namespace
+
 
 std::string Editor::runCheckScript(const std::string& stepsJson) {
     auto j = Json::parse(stepsJson);

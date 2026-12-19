@@ -52,6 +52,10 @@ struct HttpReply {
     std::string body, error;
 };
 
+// The program's own trace for a scripted run (FILMDRAFT_SCRIPT_TRACE): one line per step, opened and closed each time,
+// so a run that hangs leaves the step it stopped in. Used by the script's steps and by the calls a click reaches.
+void scriptTrace(const char* fmt, ...);
+
 class Host {
 public:
     virtual ~Host() = default;
