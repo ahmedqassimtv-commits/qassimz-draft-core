@@ -505,6 +505,21 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             scriptTrace("clickHit %s: down returned", prefix.c_str());
             mouseUp(cx, cy, 0);
             scriptTrace("clickHit %s: up returned", prefix.c_str());
+        } else if (name == "media.open") {
+            // A file into the Source monitor, as double-clicking it in the Media Browser does.
+            const std::string want = str("path");
+            int idx = -1;
+            for (int i = 0; i < int(m_media.size()) && idx < 0; ++i)
+                if (want.empty() ? i == int(prm.isObject() ? prm.at("index").asInt() : 0) : m_media[std::size_t(i)].path == want)
+                    idx = i;
+            if (idx < 0) return "media.open: no such item";
+            openInSource(idx);
+        } else if (name == "panel.open") {
+            // A panel from the Window menu: opened where the layout puts it, and shown.
+            const std::string panel = str("panel");
+            if (panel.empty()) return "panel.open: no panel";
+            workspaceCall("workspace.open", "\"panel\":\"" + panel + "\"");
+            workspaceCall("workspace.activate", "\"panel\":\"" + panel + "\"");
         } else if (name == "project.save") {
             if (m_projectPath.empty()) return "project.save: no location";
             save(false);
