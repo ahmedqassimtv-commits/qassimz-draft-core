@@ -358,8 +358,9 @@ jobs:
           $env:FILMDRAFT_SHOT_SCREEN = '1'
           $env:FILMDRAFT_SHOT_MENU = 'program:quality'
           if (Test-Path dropdown.png) { Remove-Item dropdown.png }
-          $p = Start-Process -FilePath $exe.FullName -PassThru
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput dropdown.log -RedirectStandardError dropdown.err
           if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error 'the program did not close within 90 s'; exit 1 }
+          Get-Content dropdown.err -ErrorAction SilentlyContinue | Write-Host
           if (-not (Test-Path dropdown.png)) { Write-Error "the program exited with $($p.ExitCode) and saved no picture"; exit 1 }
           if (Test-Path dropdown.png.error.txt) { Get-Content dropdown.png.error.txt; exit 1 }
       - name: Keep the dropdown picture
@@ -367,7 +368,10 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: filmdraft2027-dropdown
-          path: dropdown.png
+          path: |
+            dropdown.png
+            dropdown.log
+            dropdown.err
           if-no-files-found: warn
       - name: Keep the window picture
         if: always()
