@@ -119,8 +119,14 @@ void drawBoard(Canvas& canvas, const Board& board, float x, float y, float zoom,
             s.align = it.align;
             s.wrap = it.lines > 1;
             s.lineHeight = it.lines > 1 ? r.h / float(it.lines) : 0;
-            // A little room on the right: ZT Nature is not the font the board was measured in.
-            (void)canvas.text(it.text, {r.x, r.y, r.w + (s.wrap ? 2 * zoom : 40 * zoom), r.h}, s);
+            // A little room on the right: ZT Nature is not the font the board was measured in. A centred or trailing
+            // label must still sit on its shape, so the slack is taken off the left (or split) instead of pushing the
+            // text right: a pill's label is centred on the pill, with equal padding either side.
+            const float slack = (s.wrap ? 2.f : 40.f) * zoom;
+            float x = r.x;
+            if (s.align == Align::Center) x -= slack / 2;
+            else if (s.align == Align::Trailing) x -= slack;
+            (void)canvas.text(it.text, {x, r.y, r.w + slack, r.h}, s);
             break;
         }
         case BoardItem::Kind::Image:

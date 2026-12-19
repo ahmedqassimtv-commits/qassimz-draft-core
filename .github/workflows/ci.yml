@@ -442,11 +442,14 @@ jobs:
           if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
           $env:FILMDRAFT_SHOT = "$PWD\app-window.png"
+          $env:FILMDRAFT_ABOUT_SHOT = "$PWD\app-about.png"
           if (Test-Path app-window.png) { Remove-Item app-window.png }
+          if (Test-Path app-about.png) { Remove-Item app-about.png }
           $p = Start-Process -FilePath $exe.FullName -PassThru
           if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Error 'the program did not close within 60 s'; exit 1 }
           if ($p.ExitCode -ne 0) { Write-Error "the program exited with $($p.ExitCode): no window was drawn"; exit 1 }
           if (-not (Test-Path app-window.png)) { Write-Error 'the program exited without saving a window picture'; exit 1 }
+          if (-not (Test-Path app-about.png)) { Write-Error 'the program exited without saving the About dialog picture'; exit 1 }
           Add-Type -AssemblyName System.Drawing
           $bmp = [System.Drawing.Bitmap]::FromFile("$PWD\app-window.png")
           try {
@@ -546,7 +549,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: filmdraft2027-window
-          path: app-window.png
+          path: |
+            app-window.png
+            app-about.png
           if-no-files-found: warn
 
   # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
