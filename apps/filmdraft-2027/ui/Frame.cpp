@@ -81,6 +81,19 @@ void Editor::paint(Canvas& c, float width, float height) {
 }
 
 // ---------------------------------------------------------------- menu bar
+bool Editor::pressControl(const std::string& id) {
+    for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it)
+        if (it->id == id && it->down) {
+            const auto fn = it->down;  // copied: the handler repaints, which rebuilds the hit list
+            m_pressed = id;
+            m_host.invalidate();
+            fn(m_mouse);
+            m_pressed.clear();
+            return true;
+        }
+    return false;
+}
+
 bool Editor::controlPoint(const std::string& id, float* x, float* y) const {
     for (const auto& h : m_hits)
         if (h.id == id) {
