@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -63,6 +64,12 @@ struct load_options {
   // cap exists so a mistaken path cannot pull a multi-gigabyte file into
   // memory.
   std::uint64_t max_file_bytes = 64ULL * 1024ULL * 1024ULL;
+  // Optional. The sha256 the caller expects the file to have, as 64 hex characters in either case. When set, a
+  // file whose bytes hash to anything else is refused before it is loaded: a plugin is code that runs in this
+  // process, and the hash is the only thing that says the bytes are the ones that were reviewed. When unset the
+  // hash is still computed and recorded in load_record::file_hash, and it is then a record for the caller and the
+  // log, not a check - the loader has no signature and no trust store of its own to compare it against.
+  std::optional<std::string> expected_sha256;
 };
 
 // A loaded plugin file: the module handle plus the metadata and class tables it
