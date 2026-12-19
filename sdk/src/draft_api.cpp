@@ -1329,8 +1329,8 @@ int qd_render_frame(qd_project* p, qd_id seq, double time, float quality, uint8_
 }
 
 int qd_render_track_frame(qd_project* p, qd_id seq, qd_id track, double time, float quality, uint8_t* rgba, int stride,
-    if (gpuCreationInFlight()) return fail("the graphics device is still being created");  // never wait on a driver here
                           int* w, int* h) {
+    if (gpuCreationInFlight()) return fail("the graphics device is still being created");  // never wait on a driver here
     auto s = seqOf(p, seq);
     if (!s) return 0;
     TrackPtr t = s->findTrack(track);
