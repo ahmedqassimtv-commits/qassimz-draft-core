@@ -151,6 +151,9 @@ public:
     qd_project* projectForTests() const { return m_project; }
     // The centre of a control as the last paint laid it out (design px): the picture hook clicks a control to open it.
     bool controlPoint(const std::string& id, float* x, float* y) const;
+    // Press a control the way the mouse does - by running the handler the last paint registered for it - so a picture can
+    // show what it opens without depending on where the control happens to be on screen.
+    bool pressControl(const std::string& id);
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
     std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }

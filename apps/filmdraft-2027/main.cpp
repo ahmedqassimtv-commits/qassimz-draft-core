@@ -40,7 +40,7 @@ namespace {
 using namespace draftui;
 
 constexpr UINT kMsgPost = WM_APP + 10;
-constexpr UINT_PTR kTimer = 1, kShotTimer = 2;
+constexpr UINT_PTR kTimer = 1, kShotTimer = 2, kShotMenuTimer = 3;
 
 std::wstring wide(std::string_view s) {
     if (s.empty()) return {};
@@ -273,6 +273,8 @@ private:
     std::wstring m_shot;        // FILMDRAFT_SHOT
     bool m_shotScreen = false;  // FILMDRAFT_SHOT_SCREEN: capture the screen, so an open menu is in the picture
     std::wstring m_clickTarget; // FILMDRAFT_CLICK: the control to click once drawn (e.g. "program:quality")
+    std::wstring m_shotMenu;    // FILMDRAFT_SHOT_MENU: the control to press before the picture, e.g. "program:quality"
+    bool m_menuPressed = false;
     bool m_clicked = false;
     std::string m_checkError;   // FILMDRAFT_SCRIPT's failure, if any
     int m_exitCode = 0;
@@ -453,6 +455,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     m_shot = envVar(L"FILMDRAFT_SHOT");
     m_shotScreen = !envVar(L"FILMDRAFT_SHOT_SCREEN").empty();
     m_clickTarget = envVar(L"FILMDRAFT_CLICK");
+    m_shotMenu = envVar(L"FILMDRAFT_SHOT_MENU");
     if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
     return true;
 }
@@ -942,6 +945,14 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == kShotTimer) {
             KillTimer(m_hwnd, kShotTimer);
+            if (!m_shotMenu.empty() && m_editor && !m_menuPressed) {
+                // Press the control first: its menu opens inside its own modal loop, which keeps pumping this window's
+                // timers, so a second timer takes the picture and closes the menu.
+                m_menuPressed = true;
+                SetTimer(m_hwnd, kShotMenuTimer, 400, nullptr);
+                (void)m_editor->pressControl(utf8(m_shotMenu));
+                return 0;
+            }
             const bool saved = m_shotScreen ? saveScreenPng(m_hwnd, m_shot) : saveWindowPng(m_hwnd, m_shot);
             // A menu is its own window with its own message loop: close it so the program can end after the picture.
             MenuSearch popup;
@@ -969,6 +980,17 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
                 PostMessageW(m_hwnd, WM_MOUSEMOVE, 0, at);
                 PostMessageW(m_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
             }
+        }
+        if (w == kShotMenuTimer) {
+            KillTimer(m_hwnd, kShotMenuTimer);
+            const bool saved = m_shotScreen ? saveScreenPng(m_hwnd, m_shot) : saveWindowPng(m_hwnd, m_shot);
+            MenuSearch popup;
+            EnumWindows(&findMenuWindow, reinterpret_cast<LPARAM>(&popup));
+            if (popup.found) PostMessageW(popup.found, WM_KEYDOWN, VK_ESCAPE, 0);
+            if (!m_checkError.empty()) std::ofstream(std::filesystem::path(m_shot + L".error.txt")) << m_checkError << "\n";
+            m_exitCode = !saved ? 3 : m_checkError.empty() ? 0 : 2;
+            DestroyWindow(m_hwnd);
+            return 0;
         }
         if (m_editor) m_editor->tick();
         return 0;
