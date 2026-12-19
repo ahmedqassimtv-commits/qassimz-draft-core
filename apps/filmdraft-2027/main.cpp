@@ -377,6 +377,9 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     (void)m_canvas->loadFonts(m_paths.fonts);
     if (!openPath.empty()) m_editor->openProject(utf8(openPath));
     // The device run's project check: the steps are done on the real engine, as the user would.
+    // FILMDRAFT_THEME=dark|light: open in that theme. The theme is kept in theme.txt, so a picture of each theme needs
+    // a way in that does not depend on the machine's saved choice.
+    if (const std::wstring theme = envVar(L"FILMDRAFT_THEME"); !theme.empty()) m_editor->setTheme(utf8(theme));
     if (const std::wstring script = envVar(L"FILMDRAFT_SCRIPT"); !script.empty()) {
         std::ifstream in(std::filesystem::path(script), std::ios::binary);
         const std::string steps((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
