@@ -795,6 +795,8 @@ FTEST(filmdraft2027_home_has_no_menu_bar) {
     FCHECK(!ed.home());
     FCHECK(ed.menuBarShown());
     for (int i = 0; i < 9; ++i) FCHECK(ed.barTitleShown(i));
+}
+
 FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
     // The user found the whole Text section of Preferences > Graphics inert: five controls that stored a value nothing
     // read. This is the rule that keeps it from coming back, applied to the page he found: every control there is
