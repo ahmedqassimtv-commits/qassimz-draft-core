@@ -183,6 +183,66 @@ void main() {
         float f = (1.0 + pc.p[1] / 100.0) * (1.0 + pc.p[0] / 100.0 * (1.0 - clamp(sat, 0.0, 1.0)));
         e = vec3(l) + (e - vec3(l)) * f;
     }
+    else if (op == 21) {                                                // gamma correction
+        float ex = clamp(pc.p[0], 0.1, 20.0) / 10.0;
+        e = pow(clamp(e, 0.0, 1.0), vec3(ex));
+    }
+    else if (op == 22) {                                                // extract
+        float l = luma709(clamp(e, 0.0, 1.0));
+        float b = pc.p[0], wh = max(pc.p[1], b + 1e-4), soft = max(pc.p[2], 0.0);
+        float v = soft <= 1e-5
+                      ? ((l >= b && l <= wh) ? 1.0 : 0.0)
+                      : smooth01(b - soft, b + soft, l) * (1.0 - smooth01(wh - soft, wh + soft, l));
+        if (pc.p[3] > 0.5) v = 1.0 - v;
+        e = vec3(v);
+    }
+    else if (op == 23) {                                                // procamp
+        if (!(pc.p[4] > 0.5 && (float(pos.x) + 0.5) / float(pc.w) < pc.p[5] / 100.0)) {
+            float k = pc.p[1] / 100.0;
+            float br = pc.p[0] / 100.0;
+            e = (e - 0.5) * k + 0.5 + br;
+            if (abs(pc.p[2]) > 1e-5) {
+                vec3 hsl = rgb2hsl(clamp(e, 0.0, 1.0));
+                hsl.x = fract(hsl.x + pc.p[2] / 360.0);
+                e = hsl2rgb(hsl);
+            }
+            float l = luma709(e);
+            float sf = pc.p[3] / 100.0;
+            e = vec3(l) + (e - vec3(l)) * sf;
+        }
+    }
+    else if (op == 24) {                                                // colour pass
+        vec3 ec = clamp(e, 0.0, 1.0);
+        float dist = length(ec - vec3(pc.p[0], pc.p[1], pc.p[2])) / 1.7320508;
+        float sim = pc.p[3] / 100.0;
+        float feather = max(sim * 0.25, 0.02);
+        float keep = 1.0 - smooth01(max(0.0, sim - feather * 0.5), sim + feather * 0.5, dist);
+        if (pc.p[4] > 0.5) keep = 1.0 - keep;
+        e = mix(vec3(luma709(ec)), ec, keep);
+    }
+    else if (op == 25) {                                                // change to colour
+        vec3 ec = clamp(e, 0.0, 1.0);
+        vec3 srcHsl = rgb2hsl(ec);
+        vec3 fromHsl = rgb2hsl(vec3(pc.p[0], pc.p[1], pc.p[2]));
+        vec3 toHsl = rgb2hsl(vec3(pc.p[3], pc.p[4], pc.p[5]));
+        float dh = abs(srcHsl.x - fromHsl.x);
+        if (dh > 0.5) dh = 1.0 - dh;
+        float tol = pc.p[8] / 100.0 * 0.5;
+        float soft = max(pc.p[9] / 100.0 * 0.25, 1e-4);
+        float matte = 1.0 - smooth01(tol, tol + soft, dh);
+        if (fromHsl.y > 0.05) matte *= smooth01(0.02, 0.12, srcHsl.y);
+        if (pc.p[10] > 0.5) {
+            e = vec3(matte);
+        } else {
+            int mode = int(pc.p[6] + 0.5);
+            bool tf = pc.p[7] > 0.5;
+            vec3 dstHsl = srcHsl;
+            dstHsl.x = tf ? fract(srcHsl.x + (toHsl.x - fromHsl.x)) : toHsl.x;
+            if (mode == 2 || mode == 3) dstHsl.y = tf ? clamp(srcHsl.y + (toHsl.y - fromHsl.y), 0.0, 1.0) : toHsl.y;
+            if (mode == 1 || mode == 3) dstHsl.z = tf ? clamp(srcHsl.z + (toHsl.z - fromHsl.z), 0.0, 1.0) : toHsl.z;
+            e = mix(ec, hsl2rgb(dstHsl), matte);
+        }
+    }
     vec3 outLin = toLin(max(e, vec3(0.0)));
     if (op == 1 && pc.p[0] > 0.0) outLin = mix(outLin, orig, pc.p[0]);   // invert: blend with original
     store0(i, vec4(outLin * a, a));

@@ -1193,6 +1193,454 @@ private:
     }
 };
 
+
+// ================================================================ Batch 1 per-pixel & neighbourhood effects
+class GammaCorrectionFx final : public PixelOpNode {
+public:
+    GammaCorrectionFx() : PixelOpNode("fx.image.gamma_correction", gpu::OpGammaCorrection) {
+        addFloat("gamma", "Gamma", 8.0f, 0.0f, 20.0f);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        p[0] = getFloat("gamma", t);
+    }
+};
+
+class ExtractFx final : public PixelOpNode {
+public:
+    ExtractFx() : PixelOpNode("fx.adjust.extract", gpu::OpExtract) {
+        addFloat("black_input", "Black Input Level", 40.0f, 0.0f, 255.0f);
+        addFloat("white_input", "White Input Level", 200.0f, 0.0f, 255.0f);
+        addFloat("softness", "Softness", 20.0f, 0.0f, 100.0f);
+        addBool("invert", "Invert", false);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        p[0] = getFloat("black_input", t) / 255.0f;
+        p[1] = getFloat("white_input", t) / 255.0f;
+        p[2] = getFloat("softness", t) / 255.0f;
+        p[3] = getFloat("invert", t);
+    }
+};
+
+class ProcAmpFx final : public PixelOpNode {
+public:
+    ProcAmpFx() : PixelOpNode("fx.adjust.proc_amp", gpu::OpProcAmp) {
+        addFloat("brightness", "Brightness", 0.0f, -100.0f, 100.0f);
+        addFloat("contrast", "Contrast", 100.0f, 0.0f, 200.0f);
+        addFloat("hue", "Hue", 0.0f, -180.0f, 180.0f);
+        addFloat("saturation", "Saturation", 140.0f, 0.0f, 200.0f);
+        addBool("split_screen", "Split Screen", false);
+        addFloat("split_percent", "Split Percent", 50.0f, 0.0f, 100.0f);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        p[0] = getFloat("brightness", t);
+        p[1] = getFloat("contrast", t);
+        p[2] = getFloat("hue", t);
+        p[3] = getFloat("saturation", t);
+        p[4] = getFloat("split_screen", t);
+        p[5] = getFloat("split_percent", t);
+    }
+};
+
+class ColorPassFx final : public PixelOpNode {
+public:
+    ColorPassFx() : PixelOpNode("fx.color.color_pass", gpu::OpColorPass) {
+        addColor("color", "Colour", {0.9098f, 0.6314f, 0.2471f, 1.0f}); // #E8A13F
+        addFloat("similarity", "Similarity", 20.0f, 0.0f, 100.0f);
+        addBool("reverse", "Reverse", false);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        rgb(t, "color", p);
+        p[3] = getFloat("similarity", t);
+        p[4] = getFloat("reverse", t);
+    }
+};
+
+class ChangeToColorFx final : public PixelOpNode {
+public:
+    ChangeToColorFx() : PixelOpNode("fx.color.change_to_color", gpu::OpChangeToColor) {
+        addColor("from", "From", {0.9098f, 0.6314f, 0.2471f, 1.0f}); // #E8A13F
+        addColor("to", "To", {0.1843f, 0.5255f, 0.8118f, 1.0f});     // #2F86CF
+        addChoice("change", "Change", {"Hue", "Hue & Lightness", "Hue & Saturation", "Hue, Lightness & Saturation"}, 0);
+        addChoice("change_by", "Change By", {"Setting to Colour", "Transforming to Colour"}, 0);
+        addFloat("hue_tolerance", "Hue Tolerance", 5.0f, 0.0f, 100.0f);
+        addFloat("softness", "Softness", 50.0f, 0.0f, 100.0f);
+        addBool("view_matte", "View Correction Matte", false);
+    }
+    void pack(Time t, float p[16], std::vector<float>&) override {
+        rgb(t, "from", p);
+        rgb(t, "to", p + 3);
+        p[6] = getFloat("change", t);
+        p[7] = getFloat("change_by", t);
+        p[8] = getFloat("hue_tolerance", t);
+        p[9] = getFloat("softness", t);
+        p[10] = getFloat("view_matte", t);
+    }
+};
+
+// Runs engine/shaders/batch1_fx.comp: binding 0 = out, binding 1 = src, optional binding 2 = extra.
+gpu::TexturePtr batch1Kernel(gpu::Device& dev, gpu::Texture& src, int mode, uint32_t seed,
+                             std::initializer_list<float> p, gpu::Texture* extra = nullptr) {
+    struct {
+        int w, h, mode;
+        uint32_t seed;
+        float p[8];
+    } pc{src.width(), src.height(), mode, seed, {}};
+    std::copy_n(p.begin(), std::min<size_t>(p.size(), 8), pc.p);
+    auto out = dev.create(src.width(), src.height());
+    std::vector<gpu::Texture*> tex{out.get(), &src};
+    if (extra) tex.push_back(extra);
+    dev.dispatch({"batch1_fx", tex, &pc, sizeof(pc), {}, (src.width() + 15) / 16, (src.height() + 15) / 16});
+    return out;
+}
+
+Color sampleClampedImg(const Image& img, Vec2 q) {
+    const float w = static_cast<float>(img.width());
+    const float h = static_cast<float>(img.height());
+    return img.sample(std::clamp(q.x, 0.5f, w - 0.5f), std::clamp(q.y, 0.5f, h - 0.5f));
+}
+
+class DropShadowFx final : public Node {
+public:
+    DropShadowFx() : Node("fx.perspective.drop_shadow", 1) {
+        addColor("shadow_color", "Shadow Colour", {0.0f, 0.0f, 0.0f, 1.0f});
+        addFloat("opacity", "Opacity", 50.0f, 0.0f, 100.0f);
+        addFloat("direction", "Direction", 135.0f, -360.0f, 360.0f);
+        addFloat("distance", "Distance", 8.0f, 0.0f, 50.0f);
+        addFloat("softness", "Softness", 12.0f, 0.0f, 50.0f);
+        addBool("shadow_only", "Shadow Only", false);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& src = *in[0];
+        const int w = src.width(), h = src.height();
+        const Color sc = getColor("shadow_color", ctx.time);
+        const float lr = srgbToLinear(sc.r), lg = srgbToLinear(sc.g), lb = srgbToLinear(sc.b);
+        const float op = clamp01(getFloat("opacity", ctx.time) / 100.0f);
+        const float rad = degToRad(getFloat("direction", ctx.time));
+        const float dist = px("distance", ctx);
+        const float dx = std::sin(rad) * dist, dy = -std::cos(rad) * dist;
+        const float soft = px("softness", ctx);
+        const bool only = getFloat("shadow_only", ctx.time) > 0.5f;
+
+        auto shadow = std::make_shared<Image>(Image::uninitialized(w, h));
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const float sa = src.sample(x + 0.5f - dx, static_cast<float>(y) + 0.5f - dy).a * op;
+                    shadow->setPixel(x, static_cast<int>(y), {lr * sa, lg * sa, lb * sa, sa});
+                }
+        });
+        if (soft > 0.01f) ops::gaussianBlur(*shadow, soft);
+        if (only) return shadow;
+
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y) {
+                const float* srow = src.row(static_cast<int>(y));
+                const float* shrow = shadow->row(static_cast<int>(y));
+                float* drow = out->row(static_cast<int>(y));
+                for (int x = 0; x < w; ++x) {
+                    const float* sp = srow + x * 4;
+                    const float* hp = shrow + x * 4;
+                    float* dp = drow + x * 4;
+                    const float invA = 1.0f - sp[3];
+                    for (int c = 0; c < 4; ++c) dp[c] = sp[c] + hp[c] * invA;
+                }
+            }
+        });
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        const Color sc = getColor("shadow_color", ctx.time);
+        const float lr = srgbToLinear(sc.r), lg = srgbToLinear(sc.g), lb = srgbToLinear(sc.b);
+        const float op = clamp01(getFloat("opacity", ctx.time) / 100.0f);
+        const float rad = degToRad(getFloat("direction", ctx.time));
+        const float dist = px("distance", ctx);
+        const float dx = std::sin(rad) * dist, dy = -std::cos(rad) * dist;
+        const float soft = px("softness", ctx);
+        const bool only = getFloat("shadow_only", ctx.time) > 0.5f;
+
+        auto shadow = batch1Kernel(dev, *in[0], 0, 0, {dx, dy, lr, lg, lb, op});
+        if (soft > 0.01f) shadow = dev.gaussianBlur(*shadow, soft);
+        if (only) return shadow;
+        return batch1Kernel(dev, *in[0], 1, 0, {}, shadow.get());
+    }
+};
+
+class BevelAlphaFx final : public Node {
+public:
+    BevelAlphaFx() : Node("fx.perspective.bevel_alpha", 1) {
+        addFloat("edge_thickness", "Edge Thickness", 2.0f, 0.0f, 10.0f);
+        addFloat("light_angle", "Light Angle", -60.0f, -360.0f, 360.0f);
+        addColor("light_color", "Light Colour", {1.0f, 1.0f, 1.0f, 1.0f});
+        addFloat("light_intensity", "Light Intensity", 0.40f, 0.0f, 1.0f);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const float thick = px("edge_thickness", ctx);
+        const float intensity = clamp01(getFloat("light_intensity", ctx.time));
+        if (thick <= 1e-3f || intensity <= 1e-4f) return copyOf(in[0]);
+
+        const Image& src = *in[0];
+        const int w = src.width(), h = src.height();
+        Image blurred(src);
+        ops::gaussianBlur(blurred, thick);
+
+        const float rad = degToRad(getFloat("light_angle", ctx.time));
+        const float stepLen = std::max(1.0f, thick * 0.5f);
+        // Step points away from light so lit edge (facing light) has aPlus > aMinus.
+        const Vec2 step{-std::sin(rad) * stepLen, std::cos(rad) * stepLen};
+        const Color lc = getColor("light_color", ctx.time);
+        const float lr = srgbToLinear(lc.r), lg = srgbToLinear(lc.g), lb = srgbToLinear(lc.b);
+
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const Color sp = src.pixel(x, static_cast<int>(y));
+                    if (sp.a <= 1e-6f) {
+                        out->setPixel(x, static_cast<int>(y), sp);
+                        continue;
+                    }
+                    const Vec2 c{x + 0.5f, static_cast<float>(y) + 0.5f};
+                    const float aPlus = sampleClampedImg(blurred, c + step).a;
+                    const float aMinus = sampleClampedImg(blurred, c - step).a;
+                    const float diff = aPlus - aMinus;
+                    const float s = clamp01(std::fabs(diff) * intensity * 2.0f);
+                    float r = sp.r / sp.a, g = sp.g / sp.a, b = sp.b / sp.a;
+                    if (diff > 0.0f) {
+                        r = lerp(r, lr, s);
+                        g = lerp(g, lg, s);
+                        b = lerp(b, lb, s);
+                    } else {
+                        r *= (1.0f - s);
+                        g *= (1.0f - s);
+                        b *= (1.0f - s);
+                    }
+                    out->setPixel(x, static_cast<int>(y), {r * sp.a, g * sp.a, b * sp.a, sp.a});
+                }
+        });
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        const float thick = px("edge_thickness", ctx);
+        const float intensity = clamp01(getFloat("light_intensity", ctx.time));
+        if (thick <= 1e-3f || intensity <= 1e-4f) return dev.copy(*in[0]);
+
+        auto blurred = dev.gaussianBlur(*in[0], thick);
+        const float rad = degToRad(getFloat("light_angle", ctx.time));
+        const float stepLen = std::max(1.0f, thick * 0.5f);
+        const float sx = -std::sin(rad) * stepLen, sy = std::cos(rad) * stepLen;
+        const Color lc = getColor("light_color", ctx.time);
+        return batch1Kernel(dev, *in[0], 2, 0,
+                            {sx, sy, srgbToLinear(lc.r), srgbToLinear(lc.g), srgbToLinear(lc.b), intensity},
+                            blurred.get());
+    }
+};
+
+class CameraBlurFx final : public Node {
+public:
+    CameraBlurFx() : Node("fx.blur.camera_blur", 1) {
+        addFloat("percent_blur", "Percent Blur", 30.0f, 0.0f, 100.0f);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const float r = getFloat("percent_blur", ctx.time) * 0.25f * ctx.quality;
+        if (r <= 0.1f) return copyOf(in[0]);
+        const int ir = std::clamp(static_cast<int>(std::ceil(r)), 1, 6);
+        const float step = r / static_cast<float>(ir);
+        const Image& src = *in[0];
+        const int w = src.width(), h = src.height();
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const Vec2 c{x + 0.5f, static_cast<float>(y) + 0.5f};
+                    Color acc{0, 0, 0, 0};
+                    int count = 0;
+                    for (int dy = -ir; dy <= ir; ++dy) {
+                        const float fy = static_cast<float>(dy) * step;
+                        const float afy = std::fabs(fy);
+                        for (int dx = -ir; dx <= ir; ++dx) {
+                            const float fx = static_cast<float>(dx) * step;
+                            const float afx = std::fabs(fx);
+                            const float hexDist = std::max(afx, afx * 0.5f + afy * 0.8660254f);
+                            if (hexDist <= r + 0.001f) {
+                                acc = acc + sampleClampedImg(src, {c.x + fx, c.y + fy});
+                                ++count;
+                            }
+                        }
+                    }
+                    out->setPixel(x, static_cast<int>(y),
+                                  count > 0 ? acc * (1.0f / static_cast<float>(count)) : src.pixel(x, static_cast<int>(y)));
+                }
+        });
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        const float r = getFloat("percent_blur", ctx.time) * 0.25f * ctx.quality;
+        if (r <= 0.1f) return dev.copy(*in[0]);
+        const int ir = std::clamp(static_cast<int>(std::ceil(r)), 1, 6);
+        const float step = r / static_cast<float>(ir);
+        return batch1Kernel(dev, *in[0], 3, 0, {r, step, static_cast<float>(ir)});
+    }
+};
+
+class MedianFx final : public Node {
+public:
+    MedianFx() : Node("fx.noise.median", 1) {
+        addFloat("radius", "Radius", 4.0f, 0.0f, 50.0f);
+        addBool("operate_on_alpha", "Operate On Alpha Channel", false);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const float r = px("radius", ctx);
+        if (r < 0.5f) return copyOf(in[0]);
+        const int k = std::clamp(static_cast<int>(std::lround(r)), 1, 3);
+        const float step = r / static_cast<float>(k);
+        const bool opAlpha = getFloat("operate_on_alpha", ctx.time) > 0.5f;
+        const Image& src = *in[0];
+        const int w = src.width(), h = src.height();
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            float vr[49], vg[49], vb[49], va[49];
+            for (size_t y = y0; y < y1; ++y)
+                for (int x = 0; x < w; ++x) {
+                    int n = 0;
+                    for (int dy = -k; dy <= k; ++dy) {
+                        const int sy = std::clamp(static_cast<int>(std::floor(static_cast<float>(y) + dy * step + 0.5f)),
+                                                  0, h - 1);
+                        for (int dx = -k; dx <= k; ++dx) {
+                            const int sx = std::clamp(static_cast<int>(std::floor(static_cast<float>(x) + dx * step + 0.5f)),
+                                                      0, w - 1);
+                            const Color q = src.pixel(sx, sy);
+                            const float invA = q.a > 1e-6f ? 1.0f / q.a : 0.0f;
+                            vr[n] = q.r * invA;
+                            vg[n] = q.g * invA;
+                            vb[n] = q.b * invA;
+                            va[n] = q.a;
+                            ++n;
+                        }
+                    }
+                    for (int i = 1; i < n; ++i) {
+                        const float kr = vr[i], kg = vg[i], kb = vb[i], ka = va[i];
+                        int j = i - 1;
+                        while (j >= 0 && vr[j] > kr) { vr[j + 1] = vr[j]; --j; }
+                        vr[j + 1] = kr;
+                        j = i - 1;
+                        while (j >= 0 && vg[j] > kg) { vg[j + 1] = vg[j]; --j; }
+                        vg[j + 1] = kg;
+                        j = i - 1;
+                        while (j >= 0 && vb[j] > kb) { vb[j + 1] = vb[j]; --j; }
+                        vb[j + 1] = kb;
+                        if (opAlpha) {
+                            j = i - 1;
+                            while (j >= 0 && va[j] > ka) { va[j + 1] = va[j]; --j; }
+                            va[j + 1] = ka;
+                        }
+                    }
+                    const int mid = n / 2;
+                    const float outA = opAlpha ? va[mid] : src.pixel(x, static_cast<int>(y)).a;
+                    out->setPixel(x, static_cast<int>(y), {vr[mid] * outA, vg[mid] * outA, vb[mid] * outA, outA});
+                }
+        });
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        const float r = px("radius", ctx);
+        if (r < 0.5f) return dev.copy(*in[0]);
+        const int k = std::clamp(static_cast<int>(std::lround(r)), 1, 3);
+        const float step = r / static_cast<float>(k);
+        const float opAlpha = getFloat("operate_on_alpha", ctx.time) > 0.5f ? 1.0f : 0.0f;
+        return batch1Kernel(dev, *in[0], 4, 0, {step, static_cast<float>(k), opAlpha});
+    }
+};
+
+class FilmGrainFx final : public Node {
+public:
+    FilmGrainFx() : Node("fx.noise.film_grain", 1) {
+        addFloat("amount", "Amount", 30.0f, 0.0f, 100.0f);
+        addFloat("size", "Size", 1.2f, 0.0f, 5.0f);
+        addFloat("softness", "Softness", 20.0f, 0.0f, 100.0f);
+        addFloat("saturation", "Saturation", 0.0f, 0.0f, 100.0f);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const float amtNorm = clamp01(getFloat("amount", ctx.time) / 100.0f);
+        if (amtNorm <= 1e-4f) return copyOf(in[0]);
+        const float amt = amtNorm * 0.35f;
+        const float cell = std::max(0.5f, getFloat("size", ctx.time) * ctx.quality * 2.0f);
+        const float soft = clamp01(getFloat("softness", ctx.time) / 100.0f);
+        const float sat = clamp01(getFloat("saturation", ctx.time) / 100.0f);
+        const uint32_t seed = static_cast<uint32_t>(ctx.rate.frameAt(ctx.time)) * 7919u + 1337u;
+
+        const Image& src = *in[0];
+        const int w = src.width(), h = src.height();
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const Color sp = src.pixel(x, static_cast<int>(y));
+                    if (sp.a <= 1e-6f) {
+                        out->setPixel(x, static_cast<int>(y), sp);
+                        continue;
+                    }
+                    const float u = (static_cast<float>(x) + 0.5f) / cell;
+                    const float v = (static_cast<float>(y) + 0.5f) / cell;
+                    const float n0 = sampleGrain(u, v, soft, seed);
+                    const float nr = lerp(n0, sampleGrain(u, v, soft, seed ^ 0x9e3779b9u), sat);
+                    const float ng = lerp(n0, sampleGrain(u, v, soft, seed ^ 0x85ebca6bu), sat);
+                    const float nb = lerp(n0, sampleGrain(u, v, soft, seed ^ 0xc2b2ae35u), sat);
+                    const float er = clamp01(linearToSrgb(sp.r / sp.a) + nr * amt);
+                    const float eg = clamp01(linearToSrgb(sp.g / sp.a) + ng * amt);
+                    const float eb = clamp01(linearToSrgb(sp.b / sp.a) + nb * amt);
+                    out->setPixel(x, static_cast<int>(y),
+                                  {srgbToLinear(er) * sp.a, srgbToLinear(eg) * sp.a, srgbToLinear(eb) * sp.a, sp.a});
+                }
+        });
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        const float amtNorm = clamp01(getFloat("amount", ctx.time) / 100.0f);
+        if (amtNorm <= 1e-4f) return dev.copy(*in[0]);
+        const float cell = std::max(0.5f, getFloat("size", ctx.time) * ctx.quality * 2.0f);
+        const float soft = clamp01(getFloat("softness", ctx.time) / 100.0f);
+        const float sat = clamp01(getFloat("saturation", ctx.time) / 100.0f);
+        const uint32_t seed = static_cast<uint32_t>(ctx.rate.frameAt(ctx.time)) * 7919u + 1337u;
+        return batch1Kernel(dev, *in[0], 5, seed, {amtNorm, cell, soft, sat});
+    }
+
+private:
+    static float cellNoise(int gx, int gy, uint32_t chSeed) {
+        const uint32_t h = hash32(static_cast<uint32_t>(gy) * 73856093u ^ static_cast<uint32_t>(gx) * 19349663u ^ chSeed);
+        return static_cast<float>(h & 0xFFFFu) / 65535.0f * 2.0f - 1.0f;
+    }
+    static float sampleGrain(float u, float v, float softness, uint32_t chSeed) {
+        const int gx = static_cast<int>(std::floor(u));
+        const int gy = static_cast<int>(std::floor(v));
+        const float sharp = cellNoise(gx, gy, chSeed);
+        if (softness <= 1e-4f) return sharp;
+        const float fx = u - static_cast<float>(gx);
+        const float fy = v - static_cast<float>(gy);
+        const float n00 = cellNoise(gx, gy, chSeed);
+        const float n10 = cellNoise(gx + 1, gy, chSeed);
+        const float n01 = cellNoise(gx, gy + 1, chSeed);
+        const float n11 = cellNoise(gx + 1, gy + 1, chSeed);
+        const float soft = lerp(lerp(n00, n10, fx), lerp(n01, n11, fx), fy);
+        return lerp(sharp, soft, softness);
+    }
+};
+
 template <typename T> NodeRegistry::Factory make() { return [] { return std::make_shared<T>(); }; }
 
 } // namespace
@@ -1247,6 +1695,17 @@ void registerVideoEffects(NodeRegistry& r) {
     r.add("fx.generate.grid", "Grid", "Generate", make<GridFx>(), "Grid");
     r.add("fx.generate.ramp", "Ramp", "Generate", make<RampFx>(), "Ramp");
     r.add("fx.generate.lens_flare", "Lens Flare", "Generate", make<LensFlareFx>(), "Lens Flare");
+    // Batch 1 missing FilmDraft effects
+    r.add("fx.image.gamma_correction", "Gamma Correction", "Image Control", make<GammaCorrectionFx>(), "Gamma Correction");
+    r.add("fx.adjust.extract", "Extract", "Adjust", make<ExtractFx>(), "Extract");
+    r.add("fx.adjust.proc_amp", "ProcAmp", "Adjust", make<ProcAmpFx>(), "ProcAmp");
+    r.add("fx.color.color_pass", "Colour Pass", "Color Correction", make<ColorPassFx>(), "Colour Pass");
+    r.add("fx.color.change_to_color", "Change to Colour", "Color Correction", make<ChangeToColorFx>(), "Change to Colour");
+    r.add("fx.perspective.drop_shadow", "Drop Shadow", "Perspective", make<DropShadowFx>(), "Drop Shadow");
+    r.add("fx.perspective.bevel_alpha", "Bevel Alpha", "Perspective", make<BevelAlphaFx>(), "Bevel Alpha");
+    r.add("fx.blur.camera_blur", "Camera Blur", "Blur & Sharpen", make<CameraBlurFx>(), "Camera Blur");
+    r.add("fx.noise.median", "Median", "Noise & Grain", make<MedianFx>(), "Median");
+    r.add("fx.noise.film_grain", "Film Grain", "Noise & Grain", make<FilmGrainFx>(), "Film Grain");
 }
 
 } // namespace qd

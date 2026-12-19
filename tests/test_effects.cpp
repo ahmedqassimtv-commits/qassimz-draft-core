@@ -333,3 +333,253 @@ ETEST(simple_choker_shrinks_and_spreads_the_matte) {
     auto matte = runFx("fx.matte.simple_choker", in, [](Node& n) { n.setFloat("view", 1); });
     ECHECK(matte && matte->pixel(0, 0).a == 1.0f && matte->pixel(0, 0).r == 0.0f && matte->pixel(20, 20).r == 1.0f);
 }
+
+ETEST(gamma_correction_scales_midtones_with_gamma) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Gamma Correction") == "fx.image.gamma_correction");
+    const float lin05 = srgbToLinear(0.5f);
+    Image in(8, 8, Color(lin05, lin05, lin05, 1.0f));
+    auto neutral = runFx("fx.image.gamma_correction", in, [](Node& n) { n.setFloat("gamma", 10.0f); });
+    ECHECK(neutral && ops::meanAbsDiff(*neutral, in) < 1e-4f);
+    auto brighter = runFx("fx.image.gamma_correction", in, [](Node& n) { n.setFloat("gamma", 8.0f); });
+    ECHECK(brighter && std::fabs(linearToSrgb(brighter->pixel(4, 4).r) - std::pow(0.5f, 0.8f)) < 2e-3f);
+    auto darker = runFx("fx.image.gamma_correction", in, [](Node& n) { n.setFloat("gamma", 20.0f); });
+    ECHECK(darker && std::fabs(linearToSrgb(darker->pixel(4, 4).r) - 0.25f) < 2e-3f);
+}
+
+ETEST(extract_isolates_luma_band_and_inverts) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Extract") == "fx.adjust.extract");
+    Image in(12, 4);
+    for (int y = 0; y < 4; ++y) {
+        for (int x = 0; x < 4; ++x) { float v = srgbToLinear(0.05f); in.setPixel(x, y, {v, v, v, 1.0f}); }
+        for (int x = 4; x < 8; ++x) { float v = srgbToLinear(0.50f); in.setPixel(x, y, {v, v, v, 1.0f}); }
+        for (int x = 8; x < 12; ++x) { float v = srgbToLinear(0.95f); in.setPixel(x, y, {v, v, v, 1.0f}); }
+    }
+    auto out = runFx("fx.adjust.extract", in, [](Node& n) {
+        n.setFloat("black_input", 40.0f); n.setFloat("white_input", 200.0f); n.setFloat("softness", 0.0f); n.setFloat("invert", 0.0f);
+    });
+    ECHECK(out && out->pixel(1, 1).r < 1e-4f && out->pixel(5, 1).r > 0.99f && out->pixel(10, 1).r < 1e-4f);
+    auto inv = runFx("fx.adjust.extract", in, [](Node& n) {
+        n.setFloat("black_input", 40.0f); n.setFloat("white_input", 200.0f); n.setFloat("softness", 0.0f); n.setFloat("invert", 1.0f);
+    });
+    ECHECK(inv && inv->pixel(1, 1).r > 0.99f && inv->pixel(5, 1).r < 1e-4f && inv->pixel(10, 1).r > 0.99f);
+}
+
+ETEST(procamp_adjusts_luma_saturation_and_split_screen) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("ProcAmp") == "fx.adjust.proc_amp");
+    Image in(20, 8, Color(srgbToLinear(0.7f), srgbToLinear(0.3f), srgbToLinear(0.2f), 1.0f));
+    auto neutral = runFx("fx.adjust.proc_amp", in, [](Node& n) {
+        n.setFloat("brightness", 0.0f); n.setFloat("contrast", 100.0f); n.setFloat("hue", 0.0f); n.setFloat("saturation", 100.0f);
+    });
+    ECHECK(neutral && ops::meanAbsDiff(*neutral, in) < 1e-4f);
+    auto split = runFx("fx.adjust.proc_amp", in, [](Node& n) {
+        n.setFloat("brightness", 25.0f); n.setFloat("contrast", 100.0f); n.setFloat("saturation", 100.0f);
+        n.setFloat("split_screen", 1.0f); n.setFloat("split_percent", 50.0f);
+    });
+    ECHECK(split != nullptr);
+    if (!split) return;
+    ECHECK(std::fabs(linearToSrgb(split->pixel(2, 4).r) - 0.7f) < 2e-3f);
+    ECHECK(std::fabs(linearToSrgb(split->pixel(16, 4).r) - 0.95f) < 2e-3f);
+}
+
+ETEST(color_pass_keeps_selected_color_and_desaturates_rest) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Colour Pass") == "fx.color.color_pass");
+    const Color warm{srgbToLinear(0.9098f), srgbToLinear(0.6314f), srgbToLinear(0.2471f), 1.0f};
+    const Color blue{srgbToLinear(0.1843f), srgbToLinear(0.5255f), srgbToLinear(0.8118f), 1.0f};
+    Image in(16, 8);
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) in.setPixel(x, y, warm);
+        for (int x = 8; x < 16; ++x) in.setPixel(x, y, blue);
+    }
+    auto out = runFx("fx.color.color_pass", in, [](Node&) {});
+    ECHECK(out != nullptr);
+    if (!out) return;
+    const Color lw = out->pixel(3, 4), rb = out->pixel(12, 4);
+    ECHECK(linearToSrgb(lw.r) - linearToSrgb(lw.b) > 0.5f);
+    ECHECK(std::fabs(rb.r - rb.g) < 1e-3f && std::fabs(rb.g - rb.b) < 1e-3f);
+    auto rev = runFx("fx.color.color_pass", in, [](Node& n) { n.setFloat("reverse", 1.0f); });
+    ECHECK(rev != nullptr);
+    if (!rev) return;
+    const Color rlw = rev->pixel(3, 4), rrb = rev->pixel(12, 4);
+    ECHECK(std::fabs(rlw.r - rlw.g) < 1e-3f && linearToSrgb(rrb.b) - linearToSrgb(rrb.r) > 0.5f);
+}
+
+ETEST(change_to_color_shifts_matching_hue_and_exposes_matte) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Change to Colour") == "fx.color.change_to_color");
+    const Color warm{srgbToLinear(0.9098f), srgbToLinear(0.6314f), srgbToLinear(0.2471f), 1.0f};
+    const Color green{srgbToLinear(0.15f), srgbToLinear(0.75f), srgbToLinear(0.20f), 1.0f};
+    Image in(16, 8);
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) in.setPixel(x, y, warm);
+        for (int x = 8; x < 16; ++x) in.setPixel(x, y, green);
+    }
+    auto out = runFx("fx.color.change_to_color", in, [](Node&) {});
+    ECHECK(out != nullptr);
+    if (!out) return;
+    const Color shifted = out->pixel(3, 4), kept = out->pixel(12, 4);
+    ECHECK(shifted.b > shifted.r * 2.0f);
+    ECHECK(std::fabs(kept.g - green.g) < 1e-3f && std::fabs(kept.r - green.r) < 1e-3f);
+    auto matte = runFx("fx.color.change_to_color", in, [](Node& n) { n.setFloat("view_matte", 1.0f); });
+    ECHECK(matte && matte->pixel(3, 4).r > 0.99f && matte->pixel(12, 4).r < 0.01f);
+}
+
+ETEST(drop_shadow_offsets_blurs_and_composites_under_source) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Drop Shadow") == "fx.perspective.drop_shadow");
+    Image in(40, 40);
+    for (int y = 10; y < 22; ++y)
+        for (int x = 10; x < 22; ++x) in.setPixel(x, y, Color(0.9f, 0.2f, 0.1f, 1.0f));
+    auto out = runFx("fx.perspective.drop_shadow", in, [](Node& n) {
+        n.setFloat("opacity", 100.0f); n.setFloat("direction", 135.0f); n.setFloat("distance", 6.0f);
+        n.setFloat("softness", 0.0f); n.setFloat("shadow_only", 0.0f);
+    });
+    ECHECK(out != nullptr);
+    if (!out) return;
+    // Source square remains intact; bottom-right of square receives black shadow; top-left stays clear.
+    ECHECK(out->pixel(15, 15).r > 0.85f && out->pixel(15, 15).a > 0.99f);
+    ECHECK(out->pixel(24, 24).a > 0.95f && out->pixel(24, 24).r < 0.02f);
+    ECHECK(out->pixel(5, 5).a < 0.01f);
+    auto only = runFx("fx.perspective.drop_shadow", in, [](Node& n) {
+        n.setFloat("opacity", 100.0f); n.setFloat("direction", 135.0f); n.setFloat("distance", 6.0f);
+        n.setFloat("softness", 0.0f); n.setFloat("shadow_only", 1.0f);
+    });
+    ECHECK(only && only->pixel(11, 11).a < 0.01f && only->pixel(24, 24).a > 0.95f);
+}
+
+ETEST(bevel_alpha_lights_facing_edge_and_shades_opposite) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Bevel Alpha") == "fx.perspective.bevel_alpha");
+    Image in(40, 40);
+    const Color mid(0.25f, 0.25f, 0.25f, 1.0f);
+    for (int y = 10; y < 30; ++y)
+        for (int x = 10; x < 30; ++x) in.setPixel(x, y, mid);
+    auto out = runFx("fx.perspective.bevel_alpha", in, [](Node& n) {
+        n.setFloat("edge_thickness", 3.0f); n.setFloat("light_angle", -60.0f); n.setFloat("light_intensity", 0.6f);
+    });
+    ECHECK(out != nullptr);
+    if (!out) return;
+    // Top-left edge faces light (-60 deg) -> brightened; bottom-right edge faces away -> darkened; interior unchanged.
+    ECHECK(out->pixel(10, 10).r > mid.r + 0.1f);
+    ECHECK(out->pixel(29, 29).r < mid.r - 0.05f);
+    ECHECK(std::fabs(out->pixel(20, 20).r - mid.r) < 0.02f);
+    ECHECK(out->pixel(2, 2).a < 1e-4f);
+}
+
+ETEST(camera_blur_softens_edges_proportionally) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Camera Blur") == "fx.blur.camera_blur");
+    Image in(48, 48, Color(0.0f, 0.0f, 0.0f, 1.0f));
+    for (int y = 16; y < 32; ++y)
+        for (int x = 16; x < 32; ++x) in.setPixel(x, y, Color(1.0f, 1.0f, 1.0f, 1.0f));
+    auto zero = runFx("fx.blur.camera_blur", in, [](Node& n) { n.setFloat("percent_blur", 0.0f); });
+    ECHECK(zero && ops::meanAbsDiff(*zero, in) < 1e-5f);
+    auto blurred = runFx("fx.blur.camera_blur", in, [](Node& n) { n.setFloat("percent_blur", 20.0f); });
+    ECHECK(blurred != nullptr);
+    if (!blurred) return;
+    ECHECK(blurred->pixel(24, 24).r > 0.95f);
+    ECHECK(blurred->pixel(16, 24).r > 0.25f && blurred->pixel(16, 24).r < 0.75f);
+    ECHECK(blurred->pixel(2, 2).r < 0.01f);
+}
+
+ETEST(median_removes_impulse_noise_and_respects_alpha_flag) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Median") == "fx.noise.median");
+    const Color base(0.2f, 0.2f, 0.2f, 1.0f);
+    Image in(16, 16, base);
+    in.setPixel(8, 8, Color(1.0f, 1.0f, 1.0f, 1.0f)); // isolated white impulse
+    in.setPixel(4, 4, Color(0.0f, 0.0f, 0.0f, 0.0f)); // isolated alpha hole
+    auto rgbOnly = runFx("fx.noise.median", in, [](Node& n) {
+        n.setFloat("radius", 2.0f); n.setFloat("operate_on_alpha", 0.0f);
+    });
+    ECHECK(rgbOnly != nullptr);
+    if (!rgbOnly) return;
+    ECHECK(std::fabs(rgbOnly->pixel(8, 8).r - base.r) < 1e-4f);
+    ECHECK(rgbOnly->pixel(4, 4).a < 1e-4f);
+    auto withAlpha = runFx("fx.noise.median", in, [](Node& n) {
+        n.setFloat("radius", 2.0f); n.setFloat("operate_on_alpha", 1.0f);
+    });
+    ECHECK(withAlpha && withAlpha->pixel(4, 4).a > 0.99f && std::fabs(withAlpha->pixel(4, 4).r - base.r) < 1e-4f);
+}
+
+ETEST(film_grain_adds_frame_dependent_noise_and_chroma_saturation) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Film Grain") == "fx.noise.film_grain");
+    const float v = srgbToLinear(0.5f);
+    Image in(32, 32, Color(v, v, v, 1.0f));
+    auto zero = runFx("fx.noise.film_grain", in, [](Node& n) { n.setFloat("amount", 0.0f); });
+    ECHECK(zero && ops::meanAbsDiff(*zero, in) < 1e-5f);
+
+    NodePtr n = NodeRegistry::instance().create("fx.noise.film_grain");
+    ECHECK(n != nullptr);
+    if (!n) return;
+    n->setFloat("amount", 60.0f); n->setFloat("size", 1.0f); n->setFloat("saturation", 0.0f);
+    const ConstImagePtr src = std::make_shared<const Image>(in);
+    RenderContext c0; c0.width = 32; c0.height = 32; c0.time = Rational(0); c0.rate = FrameRate{Rational(25)};
+    RenderContext c1 = c0; c1.time = Rational(1, 25);
+    auto f0 = n->process(c0, std::span<const ConstImagePtr>(&src, 1));
+    auto f1 = n->process(c1, std::span<const ConstImagePtr>(&src, 1));
+    ECHECK(f0 && f1 && ops::meanAbsDiff(*f0, in) > 0.02f && ops::meanAbsDiff(*f0, *f1) > 0.02f);
+    // Monochrome grain (saturation=0) keeps R==G==B per pixel.
+    if (f0) ECHECK(std::fabs(f0->pixel(10, 10).r - f0->pixel(10, 10).b) < 1e-4f);
+
+    n->setFloat("saturation", 100.0f);
+    auto col = n->process(c0, std::span<const ConstImagePtr>(&src, 1));
+    float maxChroma = 0.0f;
+    if (col) {
+        for (int y = 0; y < 32; ++y)
+            for (int x = 0; x < 32; ++x)
+                maxChroma = std::max(maxChroma, std::fabs(col->pixel(x, y).r - col->pixel(x, y).b));
+    }
+    ECHECK(maxChroma > 0.02f);
+}
+
+ETEST(clip_name_burns_in_metadata_from_context_and_renderer) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Clip Name") == "fx.video.clip_name");
+    auto project = std::make_shared<Project>();
+    Editor ed(project);
+    auto seq = project->addSequence("MainSeq", 320, 180, FrameRate{Rational(25)});
+    auto v1 = ed.addTrack(*seq, TrackType::Video).value();
+    NodeGraph g;
+    auto solid = NodeRegistry::instance().create("source.solid");
+    solid->setColor("color", Color(0.2f, 0.4f, 0.6f, 1.0f));
+    g.setOutput(g.add(solid));
+    auto clip = ed.addGeneratorClip(*seq, v1->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(2), "A001_C004").value();
+
+    Renderer plainR(*project);
+    auto plain = plainR.renderFrame(*seq, Rational(0), {1.0f, RenderBackend::Cpu});
+    auto fxR = ed.addEffect(*seq, clip->id, "fx.video.clip_name");
+    ECHECK(fxR.ok());
+    if (!fxR) return;
+    NodePtr fx = fxR.value();
+    fx->setVec2("position", {160.0f, 90.0f});
+    fx->setFloat("size", 10.0f);
+    Renderer r(*project);
+    auto burned = r.renderFrame(*seq, Rational(0), {1.0f, RenderBackend::Cpu});
+    ECHECK(plain.ok() && burned.ok() && ops::meanAbsDiff(*plain.value(), *burned.value()) > 0.01f);
+
+    fx->setFloat("display", 3.0f); // Sequence Name ("MainSeq") vs Clip Name ("A001_C004")
+    Renderer r2(*project);
+    auto seqBurn = r2.renderFrame(*seq, Rational(0), {1.0f, RenderBackend::Cpu});
+    ECHECK(seqBurn.ok() && ops::meanAbsDiff(*burned.value(), *seqBurn.value()) > 1e-3f);
+}
+
+ETEST(timecode_burns_in_smpte_and_advances_with_time_and_offset) {
+    ECHECK(NodeRegistry::instance().typeForAdobe("Timecode") == "fx.video.timecode");
+    Image in(320, 180, Color(0.15f, 0.25f, 0.35f, 1.0f));
+    const ConstImagePtr src = std::make_shared<const Image>(in);
+    NodePtr n = NodeRegistry::instance().create("fx.video.timecode");
+    ECHECK(n != nullptr);
+    if (!n) return;
+    n->setVec2("position", {160.0f, 90.0f});
+    n->setFloat("size", 10.0f);
+    n->setFloat("source", 1.0f); // Clip time
+
+    RenderContext c0; c0.width = 320; c0.height = 180; c0.time = Rational(0); c0.rate = FrameRate{Rational(25)};
+    RenderContext c1 = c0; c1.time = Rational(2); // 00:00:02:00 vs 00:00:00:00
+    auto f0 = n->process(c0, std::span<const ConstImagePtr>(&src, 1));
+    auto f1 = n->process(c1, std::span<const ConstImagePtr>(&src, 1));
+    ECHECK(f0 && f1 && ops::meanAbsDiff(*f0, in) > 0.01f && ops::meanAbsDiff(*f0, *f1) > 1e-3f);
+
+    n->setFloat("offset", 100.0f);
+    auto off = n->process(c0, std::span<const ConstImagePtr>(&src, 1));
+    ECHECK(off && ops::meanAbsDiff(*f0, *off) > 1e-3f);
+
+    n->setFloat("offset", 0.0f);
+    n->setFloat("format", 1.0f); // Frames vs SMPTE
+    auto frames = n->process(c1, std::span<const ConstImagePtr>(&src, 1));
+    ECHECK(frames && ops::meanAbsDiff(*f1, *frames) > 1e-3f);
+}
