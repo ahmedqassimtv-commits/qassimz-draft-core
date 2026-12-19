@@ -69,6 +69,12 @@ void Editor::paint(Canvas& c, float width, float height) {
                 m_c->fillRect(h.r, rgba(0x1313134D));
                 break;
             }
+    // A dialog fades in over motion::openMs instead of appearing in one step: the layer that has just been drawn is
+    // washed with the pasteboard colour, thinning to nothing as the change settles. Reduced motion finishes it at once.
+    if (m_dialog && motion::openMs > 0.0f) {
+        const float t = easeOut(progress(m_dialog->openedAt, motion::openMs));
+        if (t < 1.0f) m_c->fillRect({0, 0, width, height}, rgba(0x1E1E1E00u | unsigned(std::lround((1.0f - t) * 255.0f))));
+    }
     paintTooltip(width, height);
     m_hits.swap(m_nextHits);
     m_c = nullptr;
