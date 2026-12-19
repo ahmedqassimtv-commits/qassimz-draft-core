@@ -847,6 +847,12 @@ ITEST(prproj_export_carries_motion_and_opacity) {
         r.value()->sequences[0]->videoTracks[0]->clips.empty())
         return;
     const Clip& back = *r.value()->sequences[0]->videoTracks[0]->clips[0];
+    // Printed so a mismatch says what came back, not only which line failed.
+    std::printf("  motion back: pos %.4f,%.4f scale %.4f,%.4f rot %.4f anchor %.4f,%.4f opacity %.4f\n",
+                double(back.motion.position.staticValue().x), double(back.motion.position.staticValue().y),
+                double(back.motion.scale.staticValue().x), double(back.motion.scale.staticValue().y),
+                double(back.motion.rotation.staticValue()), double(back.motion.anchor.staticValue().x),
+                double(back.motion.anchor.staticValue().y), double(back.motion.opacity.staticValue()));
     auto near = [](float got, float want) { return std::abs(got - want) < 0.01f; };
     ICHECK(near(back.motion.position.staticValue().x, -324.0f));
     ICHECK(near(back.motion.position.staticValue().y, 0.0f));

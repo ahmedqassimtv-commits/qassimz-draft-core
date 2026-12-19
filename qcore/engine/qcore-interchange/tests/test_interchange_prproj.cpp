@@ -975,7 +975,7 @@ TEST(PrprojMarkers, WrittenAsPremiereKeepsThemAndReadBack) {
   track v1{.kind = track_kind::video, .index = 0, .name = "V1", .clips = {}, .transitions = {}, .id = "V1"};
   v1.clips.push_back(clip_item{.id = "c1", .name = "Shot", .media_id = "media-1", .start_ticks = 0,
                                .end_ticks = 254016000000LL, .in_ticks = 0, .out_ticks = 254016000000LL,
-                               .effects = {}, .color_preset_json = {}, .link_group = 0});
+                               .effects = {}, .color_preset_json = {}, .link_group = 0, .motion = {}});
   seq.tracks = {v1};
   // Out of order, with characters that must survive both the JSON and the XML around it.
   seq.markers = {marker{.name = "B \"two\" <&>", .position_ticks = 101606400000LL, .duration_ticks = 50803200000LL,
@@ -1044,10 +1044,10 @@ TEST(PrprojTransitionsAndEffects, WrittenAsPremiereAndReadBack) {
                   .numeric_params = {effect_param_ref{.name = "Blurriness", .value = 12.0, .parameter_id = ""}}};
   v1.clips.push_back(clip_item{.id = "a", .name = "A", .media_id = "media-1", .start_ticks = 0, .end_ticks = kSecond,
                                .in_ticks = 0, .out_ticks = kSecond, .effects = {}, .color_preset_json = {},
-                               .link_group = 0});
+                               .link_group = 0, .motion = {}});
   v1.clips.push_back(clip_item{.id = "b", .name = "B", .media_id = "media-1", .start_ticks = kSecond,
                                .end_ticks = 3 * kSecond, .in_ticks = kSecond, .out_ticks = 3 * kSecond,
-                               .effects = {blur}, .color_preset_json = {}, .link_group = 0});
+                               .effects = {blur}, .color_preset_json = {}, .link_group = 0, .motion = {}});
   // At A's head (no clip before), centred on the cut, and one Premiere form is not known for.
   v1.transitions = {transition_ref{.name = "Cross Dissolve", .start_ticks = 0, .duration_ticks = kSecond / 2,
                                    .cut_offset_ticks = 0},

@@ -186,14 +186,14 @@ struct clip_item {
   std::int64_t in_ticks = 0;
   std::int64_t out_ticks = 0;
   std::vector<effect_ref> effects;
-  // Motion and opacity. A clip whose motion is_default() gets Premiere's <DefaultMotion> marker instead of a
-  // Motion component, and the same for opacity.
-  motion_values motion;
   // Optional serialized qcore-color JSON preset attached to this clip (e.g.
   // mapped from Premiere Lumetri Color or authored natively in .qdproj).
   std::string color_preset_json;
   // Clips with the same non-zero group are linked (the video and audio of one shot move together).
   std::uint32_t link_group = 0;
+  // Motion and opacity. A clip whose motion is_default() gets Premiere's <DefaultMotion> marker instead of a
+  // Motion component, and the same for opacity.
+  motion_values motion;
 
   bool operator==(const clip_item& other) const = default;
 };
