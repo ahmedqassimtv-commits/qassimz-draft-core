@@ -1856,6 +1856,7 @@ Json timelineJson(const Sequence& s) {
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
                 cj["enabled"] = c->enabled;
+                cj["timeRemapped"] = !c->timeRemap.empty();
                 Json fx = Json::array();
                 for (const auto& e : c->effects) fx.push(e->typeName());
                 cj["effects"] = std::move(fx);

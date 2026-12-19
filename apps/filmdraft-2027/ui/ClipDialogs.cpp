@@ -91,7 +91,6 @@ void Editor::openClipDialog(const std::string& kind) {
         d.text["set"] = fixed1(clipState(sel.front()).at("volumeDb").asNumber(0));
         d.text["adjust"] = "+3.0";
         d.text["max"] = "-3.0";
-        d.text["all"] = "-3.0";
         double peak = -INFINITY;
         for (qd_id c : sel) peak = std::max(peak, clipPeakDb(c) + clipState(c).at("volumeDb").asNumber(0));
         d.text["peak"] = std::isfinite(peak) ? fixed1(peak) + " dB" : "—";
@@ -166,16 +165,14 @@ void Editor::paintClipDialog(const Rect& card) {
         });
     } else if (d.kind == "gain") {
         dialogFrame(card, "Audio Gain");
-        const char* keys[] = {"set", "adjust", "max", "all"};
+        const char* keys[] = {"set", "adjust", "max"};
         const char* labels[] = {"Set gain to", "Adjust gain by", "Normalize max peak to", "Normalize all peaks to"};
         for (int i = 0; i < 4; ++i) {
             const float y = card.y + 56 + float(i) * 56;
             radio("dlg:gain" + std::to_string(i), card.x + 16, y, d.choice["mode"] == i, labels[i], [this, i] { m_dialog->choice["mode"] = i; });
-            if (i < 3 || true) {
-                if (i == 3) continue;  // the board has no field under the last choice; it uses the one above
-                textField(std::string("dlg:") + keys[i], {card.x + 38, y + 23, 70, 24}, d.text[keys[i]]);
-                unit("dB", card.x + 114, y + 28);
-            }
+            if (i == 3) continue;  // the board has no field under the last choice: both normalizes use the level above
+            textField(std::string("dlg:") + keys[i], {card.x + 38, y + 23, 70, 24}, d.text[keys[i]]);
+            unit("dB", card.x + 114, y + 28);
         }
         m_c->fillRect({card.x + 16, card.y + 251, card.w - 32, 1}, T(C::fieldRing));
         text("Peak amplitude", {card.x + 16, card.y + 265, 150, 14}, 12, C::textMuted);

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -155,6 +156,17 @@ public:
     std::map<std::string, std::string>* dialogTextForTests() { return m_dialog ? &m_dialog->text : nullptr; }
     std::map<std::string, int>* dialogChoiceForTests() { return m_dialog ? &m_dialog->choice : nullptr; }
     bool acceptClipDialogForTests() { return acceptClipDialog(); }
+    std::size_t linkRowsForTests() const { return m_link.rows.size(); }
+    void setLinkRowForTests(const std::string& name, const std::string& path) {
+        m_link = LinkState{};
+        m_link.rows.push_back({name, path, false, {}});
+        Dialog d;
+        d.kind = "link-media";
+        d.flag["name"] = d.flag["ext"] = d.flag["auto"] = true;
+        m_dialog = d;
+    }
+    bool relinkForTests(std::size_t row, const std::string& file) { return relinkRow(row, file); }
+    std::string linkMatchForTests(const std::string& dir, const std::string& path) const { return linkMatch(dir, path); }
     std::vector<std::string> barForTests(bool program) { return monitorBar(program); }
     bool buttonEditorOpen() const { return m_btnEdit.open; }
     void openButtonEditorForTests(bool program) { openButtonEditor(program); }
@@ -239,6 +251,8 @@ private:
         std::size_t track = 0;
         bool fx = false;
         bool enabled = true;
+        double speed = 1;                      // board ClipTypes: "[150 %]", "[-100 %]" when reversed
+        bool reverse = false, remapped = false;
     };
     struct MediaView {
         qd_id id = 0;
@@ -350,6 +364,31 @@ private:
     KeyframeCopy m_kfCopy;
     std::string m_kfSelected;
     void keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double clipStart, double k, int kind, float x, float y);
+    // proxies being played (board ClipTypes' PROXY badge): refreshed with the timeline
+    bool m_proxiesOn = false;
+    bool proxyFor(const std::string& media) const {
+        const char* s = m_project ? qd_proxy_for(m_project, media.c_str()) : nullptr;
+        return s && *s;
+    }
+    // LinkMedia.cpp (board Relink)
+    struct LinkRow {
+        std::string name, path;
+        bool found = false;
+        std::string now;  // where it was found
+    };
+    struct LinkState {
+        std::vector<LinkRow> rows;
+        std::size_t current = 0;
+        int scroll = 0;
+    };
+    LinkState m_link;
+    void openLinkMedia();
+    void paintLinkMedia(const Rect& card);
+    std::string linkMatch(const std::filesystem::path& dir, const std::string& path) const;
+    bool relinkRow(std::size_t row, const std::string& file);
+    void locateLinkRow();
+    void nextLinkRow();
+    void finishLinkMedia();
     // ClipDialogs.cpp (boards ClipDialogs, ClipDialogs2)
     void openClipDialog(const std::string& kind);  // "speed", "gain", "nest", "proxies", "export-frame"
     void paintClipDialog(const Rect& card);

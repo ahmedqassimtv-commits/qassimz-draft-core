@@ -546,11 +546,19 @@ void Editor::paintTimeline(const Rect& b) {
         if (x1 < m_tlArea.x || x0 > m_tlArea.right()) continue;
         const float ry = tracks.y + t.y - m_trackScroll;
         const Rect r{x0, ry + 1, std::max(2.f, x1 - x0), t.h - 2};
-        bool audioOnly = false;
+        bool audioOnly = false, offline = false;
         for (const auto& m : m_media)
-            if (m.path == c.media && !m.hasVideo) audioOnly = true;
-        const Color fill = clipColor(c.kind, t.video, audioOnly);
-        m_c->fillRoundRect(r, 2, T(fill));
+            if (m.path == c.media) {
+                audioOnly = audioOnly || !m.hasVideo;
+                offline = offline || !m.online;
+            }
+        // board ClipTypes: offline clips are #5A2224 with #F2A0A0 names; a disabled clip is drawn at 40 %
+        const auto dim = [this, &c](Color col) {
+            col = T(col);
+            return c.enabled ? col : Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.4f))};
+        };
+        const Color fill = offline ? rgb(0x5A2224) : clipColor(c.kind, t.video, audioOnly);
+        m_c->fillRoundRect(r, 2, dim(fill));
         const bool expanded = t.h > 40;
         // A video clip shows its first frame on an open track; an audio clip its file's sound.
         const std::string& mediaPath = c.media;
@@ -570,9 +578,23 @@ void Editor::paintTimeline(const Rect& b) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
             m_c->fillRect(wave, T(waveColor(fill)));
         }
-        text(c.name, {r.x + 5, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (c.fx ? 24 : 10)), 13},
-             t.video ? 11.f : 10.5f, C::white);
-        if (c.fx && r.w > 30) text("fx", {r.right() - 14, r.y + 1, 10, 13}, 10, C::white);
+        std::string name = c.name;
+        if (std::fabs(c.speed - 1.0) > 1e-9 || c.reverse) {  // "Drone_Nile_02.mov [150 %]", reversed "[-100 %]"
+            char pct[32];
+            std::snprintf(pct, sizeof pct, " [%s%g %%]", c.reverse ? "-" : "", std::round(c.speed * 10000.0) / 100.0);
+            name += pct;
+        }
+        if (c.remapped && t.video) name += " · Time Remapping ▾";
+        const Color nameColor = offline ? rgb(0xF2A0A0) : C::white;
+        text(name, {r.x + 5, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (c.fx ? 24 : 10)), 13},
+             t.video ? 11.f : 10.5f, dim(nameColor));
+        if (offline && r.w > 40) icon("warn", {r.right() - 34, r.y + 2, 12, 12}, rgb(0xF2A0A0));
+        if (!offline && !c.media.empty() && m_proxiesOn && r.w > 90 && proxyFor(c.media)) {  // "PROXY" while a proxy plays
+            const Rect badge{r.right() - 61, r.y + 2, 39, 12};
+            m_c->fillRoundRect(badge, 2, rgba(0x000000AA));
+            text("PROXY", {badge.x + 4, badge.y, 35, 12}, 9.5f, C::accent);
+        }
+        if (c.fx && r.w > 30) text("fx", {r.right() - 14, r.y + 1, 10, 13}, 10, dim(C::white));
         const bool sel = m_selected.count(c.id) > 0;
         if (sel) {
             m_c->fillRoundRect(r, 2, T(C::clipSelectedFill));

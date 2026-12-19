@@ -250,6 +250,7 @@ bool Editor::openProject(const std::string& path) {
     refresh();
     startPlayback();
     zoomToSequence();
+    if (std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return !m.online; })) openLinkMedia();  // board Relink
     return true;
 }
 
@@ -321,6 +322,10 @@ void Editor::refresh() {
         m_seqName = s.at("name").isString() ? s.at("name").asString() : m_seqName;
     }
     m_duration = qd_sequence_duration(m_project, m_seq);
+    {
+        const Json proxies = parse(qd_proxies_settings_json(m_project));
+        m_proxiesOn = proxies.at("enabled").isBool() && proxies.at("enabled").asBool();
+    }
     std::vector<TrackView> before = m_tracks;
     m_tracks.clear();
     m_clips.clear();
@@ -355,6 +360,9 @@ void Editor::refresh() {
                 v.track = m_tracks.size() - 1;
                 v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
                 v.enabled = !c.at("enabled").isBool() || c.at("enabled").asBool();
+                v.speed = c.at("speed").asNumber(1.0);
+                v.reverse = c.at("reverse").isBool() && c.at("reverse").asBool();
+                v.remapped = c.at("timeRemapped").isBool() && c.at("timeRemapped").asBool();
                 m_clips.push_back(v);
             }
         }
@@ -748,6 +756,7 @@ bool Editor::enabled(const std::string& cmd) const {
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
+    if (cmd == "Link Media…") return std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return !m.online; });
     if (cmd == "Speed/Duration…")  // the engine times media, linked and nested clips (not generators)
         return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) { return m_selected.count(c.id) && c.kind != "generator"; });
     if (cmd == "Create Proxies…") return std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return m.hasVideo && !m.still; });
@@ -880,6 +889,7 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Nest…") { openClipDialog("nest"); return; }
+    if (cmd == "Link Media…") { openLinkMedia(); return; }
     if (cmd == "Speed/Duration…") { openClipDialog("speed"); return; }
     if (cmd == "Audio Gain…") { openClipDialog("gain"); return; }
     if (cmd == "Create Proxies…") { openClipDialog("proxies"); return; }

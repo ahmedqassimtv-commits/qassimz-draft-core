@@ -2,6 +2,8 @@
 // engine's (board "Main" / "Docking"), and on Windows the frame is drawn at the board's own sizes: no logo in the
 // menu bar, the panel groups where the board has them, panels docked by dragging a tab.
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -230,6 +232,42 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         FCHECK(ed.dialogOpen() == "gain" && (*ed.dialogChoiceForTests())["mode"] == 1);
         FCHECK(ed.acceptClipDialogForTests());
         FCHECK(std::abs(clipGet(nested).at("volumeDb").asNumber() - 3.0) < 1e-6);
+        // Audio Gain › Normalize max peak to -3 dB on a WAV whose peak is half scale (-6 dB): +3 dB
+        namespace fs = std::filesystem;
+        const fs::path d1 = fs::path(dir) / "card_a", d2 = fs::path(dir) / "found";
+        fs::create_directories(d1);
+        fs::create_directories(d2);
+        const fs::path wav = d1 / "VO_Take1.wav";
+        {
+            const int rate = 8000, n = rate;
+            std::ofstream f(wav, std::ios::binary);
+            auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+            auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+            f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+            f.write("data", 4); u32(n * 2);
+            for (int i = 0; i < n; ++i) u16(std::uint16_t(std::int16_t(16384 * std::sin(2 * 3.14159265 * 440 * i / rate))));
+        }
+        const qd_id a1 = qd_track_add(p, seq, QD_TRACK_AUDIO);
+        const char* wp[] = {nullptr};
+        const std::string ws = wav.string();
+        wp[0] = ws.c_str();
+        (void)qd_media_import(p, wp, 1, 0);
+        const qd_id vo = qd_clip_add_media(p, seq, a1, ws.c_str(), 10.0, 0.0, 0.0);
+        FCHECK(vo != 0);
+        ed.refreshForTests();
+        ed.selectForTests({vo});
+        ed.command("Audio Gain…");
+        FCHECK(ed.dialogOpen() == "gain");
+        (*ed.dialogChoiceForTests())["mode"] = 2;
+        FCHECK(ed.acceptClipDialogForTests());
+        FCHECK(std::abs(clipGet(vo).at("volumeDb").asNumber() - 3.0) < 0.1);
+        // Link Media (board Relink): the file found in another folder by name and extension, then relinked
+        fs::copy_file(wav, d2 / "VO_Take1.wav");
+        ed.setLinkRowForTests("VO_Take1.wav", ws);
+        const std::string match = ed.linkMatchForTests(d2.string(), ws);
+        FCHECK(fs::path(match).filename() == "VO_Take1.wav" && fs::path(match).parent_path() == d2);
+        FCHECK(ed.relinkForTests(0, match));
+        FCHECK(clipGet(vo).at("media").asString() == match);
     }
     // The Button Editor (board Monitor): drag Clear In into the Program bar, drag Lift out; Cancel puts it back,
     // OK keeps it in preferences.json
