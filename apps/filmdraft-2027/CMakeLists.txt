@@ -36,6 +36,10 @@ target_link_libraries(FilmDraftPro2027 PRIVATE filmdraft2027_ui QassimzDraftCore
 target_include_directories(FilmDraftPro2027 PRIVATE ${PROJECT_SOURCE_DIR}/sdk/include ${PROJECT_SOURCE_DIR}/engine/include)
 target_compile_definitions(FilmDraftPro2027 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(FilmDraftPro2027 PRIVATE /W4 /utf-8)
+# Symbols for a crash report. A minidump from a user names a module and an offset; without the .pdb of that exact
+# build the offset cannot be turned into a function, so every build keeps one beside the program (never installed).
+target_compile_options(FilmDraftPro2027 PRIVATE /Zi)
+target_link_options(FilmDraftPro2027 PRIVATE /DEBUG)
 # The interface fonts beside the program (build and install).
 add_custom_command(TARGET FilmDraftPro2027 POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts

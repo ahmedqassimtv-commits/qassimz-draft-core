@@ -312,6 +312,17 @@ jobs:
       # developer hook: draw the window, save it as PNG, close, and exit 0 only if the picture was saved. The PNG is
       # then opened and checked for real content - a blank frame is the failure this exists to catch, and the
       # program's exit code alone cannot tell the two apart.
+      # The .pdb of this exact build, kept with the run. A user's minidump names a module and an offset; without the
+      # symbols of that build the offset cannot become a function name, and the crash can only be guessed at.
+      - name: Keep the program's symbols
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-symbols
+          path: |
+            build/windows-release/**/FilmDraftPro2027.pdb
+            build/windows-release/**/FilmDraftPro2027.exe
+          if-no-files-found: warn
       - name: The program starts, draws its window and closes
         shell: pwsh
         timeout-minutes: 2
