@@ -37,9 +37,21 @@ SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".m
 BUILD_FILE_SUFFIXES = (".cmake", ".txt", ".yml", ".yaml", ".sh", ".py", ".ps1", ".bat", ".json", ".toml")
 
 
+# Vendored trees are not our build: third_party/ holds the vcpkg ports (which legitimately build x264 and glob over
+# their own sources) and a build directory holds generated files. Scanning them made this gate fail on code nobody
+# here wrote - the Gates job clones the vcpkg ports tree before it runs - which is how a gate gets ignored.
+SKIP_DIRS = {".git", "third_party", "build", "build-tsan", "build-asan", "build-qtsan", "node_modules", "vcpkg_installed"}
+
+
+def skipped(path: Path, root: Path) -> bool:
+    return any(part in SKIP_DIRS for part in path.relative_to(root).parts)
+
+
 def build_files(root: Path):
     for pattern in CMAKE_FILES:
-        yield from root.rglob(pattern)
+        for path in root.rglob(pattern):
+            if not skipped(path, root):
+                yield path
 
 
 def is_inside_gpl(path: Path, root: Path) -> bool:
@@ -77,7 +89,7 @@ def check(root: Path) -> list[str]:
     # 3: no source outside the folder includes a header from inside it.
     include = re.compile(r'#\s*include\s*[<"]([^>"]*' + re.escape(GPL_DIR) + r'/[^>"]*)[>"]')
     for path in root.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in SOURCE_SUFFIXES:
+        if not path.is_file() or path.suffix.lower() not in SOURCE_SUFFIXES or skipped(path, root):
             continue
         if is_inside_gpl(path, root):
             continue
@@ -104,7 +116,7 @@ def check(root: Path) -> list[str]:
     )
     gpl_configure = re.compile(r"--enable-(gpl|nonfree)")
     for path in root.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in BUILD_FILE_SUFFIXES:
+        if not path.is_file() or path.suffix.lower() not in BUILD_FILE_SUFFIXES or skipped(path, root):
             continue
         if is_inside_gpl(path, root):
             continue
