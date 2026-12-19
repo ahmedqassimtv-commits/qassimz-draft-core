@@ -11,6 +11,8 @@
 #include <shobjidl.h>
 #include <windowsx.h>
 #include <wincodec.h>
+#include <wincrypt.h>
+#include <winhttp.h>
 
 #include <algorithm>
 #include <cmath>
@@ -84,14 +86,19 @@ bool saveWindowPng(HWND hwnd, const std::wstring& path) {
         IWICStream* stream = nullptr;
         IWICBitmapEncoder* enc = nullptr;
         IWICBitmapFrameEncode* frame = nullptr;
-        if (SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+        IWICBitmap* source = nullptr;
+        // The pixels as a WIC bitmap: WriteSource converts them to whatever the PNG encoder takes (writing them raw
+        // gave a striped picture when the encoder chose another format).
+        if (SUCCEEDED(wic->CreateBitmapFromMemory(UINT(w), UINT(h), GUID_WICPixelFormat32bppBGR, UINT(w) * 4, UINT(w) * 4 * UINT(h),
+                                                  static_cast<BYTE*>(bits), &source)) &&
+            SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
             SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && SUCCEEDED(enc->Initialize(stream, WICBitmapEncoderNoCache)) &&
             SUCCEEDED(enc->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(UINT(w), UINT(h)))) {
-            WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGR;
-            ok = SUCCEEDED(frame->SetPixelFormat(&fmt)) &&
-                 SUCCEEDED(frame->WritePixels(UINT(h), UINT(w) * 4, UINT(w) * 4 * UINT(h), static_cast<BYTE*>(bits))) &&
-                 SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
+            WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+            ok = SUCCEEDED(frame->SetPixelFormat(&fmt)) && SUCCEEDED(frame->WriteSource(source, nullptr)) && SUCCEEDED(frame->Commit()) &&
+                 SUCCEEDED(enc->Commit());
         }
+        if (source) source->Release();
         if (frame) frame->Release();
         if (enc) enc->Release();
         if (stream) stream->Release();
@@ -125,6 +132,68 @@ public:
     int ask(const std::string& title, const std::string& text, int buttons, const std::vector<std::string>& labels) override;
     std::string chooseFolder(const std::string& title, const std::string& start) override;
     std::string documentsDir() override { return knownFolder(FOLDERID_Documents); }
+    // Sign-in (ui/AccountUi.cpp): HTTPS to the account server with WinHTTP (system proxy, TLS checked by Windows),
+    // the session sealed for this Windows user with DPAPI, the browser for "Forgot password?" and company sign-in.
+    fd::HttpReply http(const std::string& method, const std::string& url, const std::string& body, const std::string& auth) override {
+        fd::HttpReply out;
+        const std::wstring wurl = wide(url);
+        URL_COMPONENTS uc{};
+        uc.dwStructSize = sizeof uc;
+        wchar_t host[256] = {}, path[2048] = {};
+        uc.lpszHostName = host;
+        uc.dwHostNameLength = 256;
+        uc.lpszUrlPath = path;
+        uc.dwUrlPathLength = 2048;
+        if (!WinHttpCrackUrl(wurl.c_str(), 0, 0, &uc) || uc.nScheme != INTERNET_SCHEME_HTTPS) {
+            out.error = "the account server must be an https:// address";
+            return out;
+        }
+        HINTERNET session = WinHttpOpen(L"FilmDraftPro/2027", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        if (!session) return out;
+        WinHttpSetTimeouts(session, 5000, 5000, 10000, 15000);
+        HINTERNET conn = WinHttpConnect(session, host, uc.nPort, 0);
+        HINTERNET req = conn ? WinHttpOpenRequest(conn, wide(method).c_str(), path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
+                                                  WINHTTP_FLAG_SECURE)
+                             : nullptr;
+        std::wstring headers = L"Content-Type: application/json\r\n";
+        if (!auth.empty()) headers += L"Authorization: " + wide(auth) + L"\r\n";
+        if (req && WinHttpSendRequest(req, headers.c_str(), DWORD(-1), const_cast<char*>(body.data()), DWORD(body.size()), DWORD(body.size()), 0) &&
+            WinHttpReceiveResponse(req, nullptr)) {
+            DWORD status = 0, size = sizeof status;
+            WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
+            out.status = int(status);
+            for (DWORD avail = 0; WinHttpQueryDataAvailable(req, &avail) && avail > 0;) {
+                std::string chunk(avail, '\0');
+                DWORD read = 0;
+                if (!WinHttpReadData(req, chunk.data(), avail, &read)) break;
+                out.body.append(chunk.data(), read);
+                if (out.body.size() > (8u << 20)) break;  // an account reply is small
+            }
+        } else {
+            out.error = "the account server cannot be reached";
+        }
+        if (req) WinHttpCloseHandle(req);
+        if (conn) WinHttpCloseHandle(conn);
+        WinHttpCloseHandle(session);
+        return out;
+    }
+    std::string protect(const std::string& plain) override {
+        DATA_BLOB in{DWORD(plain.size()), reinterpret_cast<BYTE*>(const_cast<char*>(plain.data()))}, out{};
+        if (!CryptProtectData(&in, L"FilmDraft Pro account", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return {};
+        std::string sealed(reinterpret_cast<char*>(out.pbData), out.cbData);
+        LocalFree(out.pbData);
+        return sealed;
+    }
+    std::string unprotect(const std::string& sealed) override {
+        DATA_BLOB in{DWORD(sealed.size()), reinterpret_cast<BYTE*>(const_cast<char*>(sealed.data()))}, out{};
+        if (!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) return {};
+        std::string plain(reinterpret_cast<char*>(out.pbData), out.cbData);
+        LocalFree(out.pbData);
+        return plain;
+    }
+    void openUrl(const std::string& url) override {
+        if (url.rfind("https://", 0) == 0) ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }
     void about() override;
     void post(std::function<void()> fn) override {
         PostMessageW(m_hwnd, kMsgPost, 0, reinterpret_cast<LPARAM>(new std::function<void()>(std::move(fn))));
@@ -269,6 +338,8 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         MessageBoxW(nullptr, wide("The interface could not be loaded:\n" + err).c_str(), L"FilmDraft Pro", MB_ICONERROR);
         return false;
     }
+    splashStep("Checking your account…", 0.25f);
+    m_editor->startAccount();  // the release build opens only signed in (AccountUi.cpp)
     splashStep("Loading effects…", 0.35f);
     (void)qd_node_types_json();
     splashStep("Loading plug-ins…", 0.55f);
@@ -313,8 +384,8 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     }
     if (const std::wstring shot = envVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
         splashStep("Ready", 1.0f);
-        saveWindowPng(m_splash, shot);
-        PostQuitMessage(0);
+        // the start-up screen's picture, then the program ends here (nothing else of the check runs)
+        ExitProcess(saveWindowPng(m_splash, shot) ? 0 : 3);
     }
     splashStep("Ready", 1.0f);
     if (m_splash) DestroyWindow(m_splash);

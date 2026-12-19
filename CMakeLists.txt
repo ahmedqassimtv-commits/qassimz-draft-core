@@ -226,6 +226,8 @@ target_link_libraries(qd_core PRIVATE qcore-interchange)
 target_link_libraries(qd_core PRIVATE qcore-plugin)
 # The suite's app registry (hub/SuiteManifest.cpp) is parsed and validated by qcore-app.
 target_link_libraries(qd_core PRIVATE qcore-app)
+# Sign-in (engine/src/account): the account server's signed sessions are checked with qcore-security (Ed25519).
+target_link_libraries(qd_core PRIVATE qcore-security)
 if(WIN32)
   # Isolated media decoding (qd::MediaSandbox): qcore's worker supervisor, IPC and security, Windows only.
   target_link_libraries(qd_core PRIVATE qcore-host qcore-ipc qcore-security)

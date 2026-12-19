@@ -121,6 +121,18 @@ typedef struct qd_sandbox_frame {
     const unsigned char* png;   /* PNG bytes; valid until the next qd_sandbox_first_frame on this thread */
     int png_size;
 } qd_sandbox_frame;
+/* ---- Sign-in (docs/ACCOUNT_API.md). FilmDraft Pro is free; an EffectDraft account opens it. ----
+ * qd_account_device_id: this computer's id as the account server sees it (a hash of the machine's id, 64 hex).
+ * qd_account_session_json: checks a session the server sent (its JSON and base64 Ed25519 signature): signed by
+ *   the account server, for this computer. Returns {"ok":true,"user","email","name","issued","banned"} or
+ *   {"ok":false,"error"}. Until the server's key is in the build every session is refused.
+ * qd_account_gate: what the app may do with the session it holds (issued 0 = none): 0 open, 1 sign in, 2 check in
+ *   with the server (more than 7 days from the server's issue time to the latest time this computer's clock has
+ *   shown, `high_water`, which the app keeps: a clock set back neither locks nor adds days), 3 banned. */
+QD_API int qd_account_device_id(char* out, int capacity);
+QD_API const char* qd_account_session_json(const char* payload, const char* signature_base64);
+QD_API int qd_account_gate(long long issued, int session_banned, long long now, long long high_water, long long last_seen,
+                           int device_banned);
 QD_API int qd_sandbox_start(const char* state_directory); /* once per process; 1 = worker verified and running */
 QD_API const char* qd_sandbox_status_json(void);         /* {"running","state","restarts","pid","last_error"} */
 QD_API int qd_sandbox_first_frame(const char* path, qd_sandbox_frame* out); /* returns the verdict */

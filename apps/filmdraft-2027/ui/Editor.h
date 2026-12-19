@@ -45,9 +45,22 @@ struct FileType {
     std::string name, pattern;  // "FilmDraft Pro project", "*.fdproj"
 };
 
+struct HttpReply {
+    int status = 0;          // 0: the request did not reach the server
+    std::string body, error;
+};
+
 class Host {
 public:
     virtual ~Host() = default;
+    // Sign-in (AccountUi.cpp): HTTPS to the account server, secrets kept for this Windows user (DPAPI), the browser.
+    virtual HttpReply http(const std::string& method, const std::string& url, const std::string& body, const std::string& auth) {
+        (void)method, (void)url, (void)body, (void)auth;
+        return {0, {}, "no network here"};
+    }
+    virtual std::string protect(const std::string& plain) { return plain; }
+    virtual std::string unprotect(const std::string& sealed) { return sealed; }
+    virtual void openUrl(const std::string& url) { (void)url; }
     virtual void invalidate() = 0;
     // A menu as a popup at window point (x, y) (design px); returns the chosen command, "" when dismissed.
     // `barIndex` >= 0: a menu-bar menu (the host lets the pointer slide to the other titles: "\x01<i>").
@@ -130,6 +143,17 @@ public:
     const std::string& projectName() const { return m_projectName; }
     std::string dialogOpen() const { return m_dialog ? m_dialog->kind : std::string(); }
     std::vector<std::string> textLayerTexts();
+    // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
+    void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
+    int accountGate() const { return m_gate; }
+    bool signInShown() const { return m_requireSignIn && m_gate != 0; }
+    void startAccount();  // at launch: the stored session, checked; checks in with the server when it is time
+    std::string signInWith(const std::string& email, const std::string& password) {  // tests
+        m_signInEmail = email;
+        m_signInPassword = password;
+        signIn();
+        return m_signInError;
+    }
     std::string fxDescription(const std::string& type) {  // tests
         const qd::Json* s = fxSpec(type);
         return s ? s->at("description").asString() : std::string();
@@ -267,6 +291,29 @@ private:
     double effectParam(const std::string& type, const std::string& key, double fallback) const;
     void reloadClip();
     void autoSave();
+    // AccountUi.cpp: sign-in (docs/ACCOUNT_API.md)
+    struct AccountState {
+        std::string payload, signature;  // the session as the server signed it
+        std::string email, name, user;
+        long long issued = 0, lastSeen = 0;
+        long long highWater = 0;  // the latest time this computer's clock has shown since the session was issued
+        bool banned = false, deviceBanned = false;
+    };
+    AccountState m_account;
+    int m_gate = 1;                      // qd_account_gate: 0 open, 1 sign in, 2 check in, 3 banned
+    bool m_requireSignIn = false;        // release builds: the app opens only signed in
+    std::string m_signInError, m_signInEmail, m_signInPassword;
+    bool m_signInBusy = false, m_keepSignedIn = true;
+    std::string accountServer() const;
+    std::string accountFile() const;
+    void loadAccount();
+    void saveAccount();
+    void updateGate();
+    bool acceptSession(const std::string& reply, std::string& error);
+    void signIn();
+    void checkIn();
+    void signOut();
+    void paintSignIn(float w, float h);
     // Shortcuts.cpp
     std::vector<std::pair<std::string, std::string>> m_keys, m_keysBefore;  // command, key
     std::string m_kbKey, m_kbAssign, m_kbCommand;
@@ -482,9 +529,15 @@ private:
     std::vector<std::uint8_t> m_frame;
     int m_frameW = 0, m_frameH = 0;
     long long m_frameIndex = -2;
-    int m_scopeKind = 0, m_scopeW = 0, m_scopeH = 0, m_soundKind = 0;
+    int m_soundKind = 0, m_scopeBright = 1, m_scopeDepth = 32;
+    unsigned m_scopeShow = 4;  // Lumetri Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
+    bool m_scopeWaveRgb = false;
     long long m_scopeKey = -1;
-    std::vector<std::uint8_t> m_scope;
+    struct ScopeImage {
+        int w = 0, h = 0;
+        std::vector<std::uint8_t> rgba;
+    };
+    std::vector<ScopeImage> m_scopes;
     double m_lastLufs = -100;
     std::string m_transcriptSearch;
     float m_textScroll = 0;

@@ -326,6 +326,30 @@ PTEST(track_levels_and_clip_audio_effects) {
     qd_project_free(p);
 }
 
+// Sign-in gate (engine/src/account): what the app may do with the session it holds.
+PTEST(account_gate_and_session_check) {
+    const long long now = 1800000000, day = 86400;
+    PCHECK(qd_account_gate(0, 0, now, 0, 0, 0) == 1);                          // no session: sign in
+    PCHECK(qd_account_gate(now - 3600, 0, now, 0, 0, 0) == 0);                 // fresh: open
+    PCHECK(qd_account_gate(now - 8 * day, 0, now, 0, 0, 0) == 2);              // more than 7 days: check in
+    PCHECK(qd_account_gate(now - 6 * day, 0, now, 0, 0, 0) == 0);
+    // the computer's clock behind the server's (battery, dual boot, set after installing): no time passed, open
+    PCHECK(qd_account_gate(now + 3 * 3600, 0, now, 0, 0, 0) == 0);
+    PCHECK(qd_account_gate(now + 400 * day, 0, now, 0, 0, 0) == 0);
+    // setting the clock back gains nothing: the latest time shown (high water) still counts
+    PCHECK(qd_account_gate(now - 8 * day, 0, now - 7 * day, now, 0, 0) == 2);
+    PCHECK(qd_account_gate(now - 3600, 0, now, now, now, 0) == 1);             // an older session put back: not accepted
+    PCHECK(qd_account_gate(now - 3600, 1, now, 0, 0, 0) == 3);                 // banned by the server
+    PCHECK(qd_account_gate(0, 0, now, 0, 0, 1) == 3);                          // this computer is banned
+    auto bad = Json::parse(qd_account_session_json("not json", ""));
+    PCHECK(bad && !bad.value().at("ok").asBool());
+    const std::string sig(88, 'A');  // 64 zero bytes in base64
+    auto unsigned_ = Json::parse(qd_account_session_json(R"({"user":"u","device":"d","issued":5})", (sig.substr(0, 86) + "==").c_str()));
+    PCHECK(unsigned_ && !unsigned_.value().at("ok").asBool());
+    char id[80] = {};
+    if (qd_account_device_id(id, int(sizeof id)) == 1) PCHECK(std::string(id).size() == 64);
+}
+
 PTEST(media_waveform_peaks) {
     namespace fs = std::filesystem;
     const fs::path wav = fs::temp_directory_path() / "qd_waveform_test.wav";

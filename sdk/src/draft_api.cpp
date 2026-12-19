@@ -15,6 +15,7 @@
 #include "qd/image/ImageOps.h"
 #include "qd/ui/DesignTokens.h"
 #include "qd/core/Log.h"
+#include "qd/account/Account.h"
 #include "qd/hub/Hub.h"
 #include "qd/workspace/Workspace.h"
 #include "qd/interop/Psd.h"
@@ -296,6 +297,40 @@ std::shared_ptr<MediaSandbox> sandbox() {
 }
 }
 extern "C" {
+
+// ---- sign-in (engine/src/account, docs/ACCOUNT_API.md)
+int qd_account_device_id(char* out, int capacity) {
+    auto id = qd::account::deviceId();
+    if (!id) return fail(id);
+    if (!out || capacity <= int(id.value().size())) return fail("buffer too small");
+    std::memcpy(out, id.value().c_str(), id.value().size() + 1);
+    return 1;
+}
+
+const char* qd_account_session_json(const char* payload, const char* signature_base64) {
+    static thread_local std::string out;
+    auto s = qd::account::verifySession(payload ? payload : "", signature_base64 ? signature_base64 : "");
+    Json j = Json::object();
+    j["ok"] = bool(s);
+    if (s) {
+        j["user"] = s.value().userId;
+        j["email"] = s.value().email;
+        j["name"] = s.value().displayName;
+        j["issued"] = double(s.value().issuedAt);
+        j["banned"] = s.value().banned;
+    } else {
+        j["error"] = s.error().message;
+    }
+    out = j.dump();
+    return out.c_str();
+}
+
+int qd_account_gate(long long issued, int session_banned, long long now, long long high_water, long long last_seen, int device_banned) {
+    qd::account::Session s;
+    s.issuedAt = issued;
+    s.banned = session_banned != 0;
+    return int(qd::account::gate(issued > 0 ? &s : nullptr, now, high_water, last_seen, device_banned != 0));
+}
 
 int qd_sandbox_start(const char* dir) {
     std::lock_guard lock(g_sandboxMutex);

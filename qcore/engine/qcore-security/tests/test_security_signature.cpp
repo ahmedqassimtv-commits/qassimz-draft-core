@@ -409,3 +409,34 @@ TEST(SecuritySignatureTest, PinnedPathRejectsTestKeySignature) {
 }
 
 }  // namespace
+
+namespace {
+
+// REG-280: account sessions have their own key. Until the account server's key is embedded, every session is
+// refused (fails closed); a session is never verified against the production key, and a production-signed
+// payload is never a session.
+TEST(SecuritySignatureTest, AccountSessionsUseTheirOwnKeyAndFailClosed) {
+  EXPECT_FALSE(qcore::security::is_session_key_configured());
+  test_keypair keys;
+  ASSERT_TRUE(generate_test_keypair(keys));
+  const std::array<std::uint8_t, 4> payload{1, 2, 3, 4};
+  auto sig_res = sign_test_payload(keys, "account.session", 1700000000ULL, payload);
+  ASSERT_TRUE(sig_res.has_value());
+  const ed25519_signature sig = std::move(sig_res).take_value();
+  in_memory_rollback_guard guard;
+  const signed_payload_request req{"account.session", payload, sig, 1700000000ULL};
+  const auto verified = qcore::security::verify_session_payload(req, guard);
+  ASSERT_FALSE(verified.has_value());
+  EXPECT_EQ(verified.error().code, qcore::security::errors::kSecurityNotConfigured);
+  // a session is not a production payload
+  const auto pinned = verify_pinned_payload(req, guard);
+  ASSERT_FALSE(pinned.has_value());
+  EXPECT_EQ(pinned.error().code, qcore::errors::kInvalidArgument);
+  // and only "account.session" goes through the session check
+  const signed_payload_request other{"manifest", payload, sig, 1700000000ULL};
+  const auto wrong = qcore::security::verify_session_payload(other, guard);
+  ASSERT_FALSE(wrong.has_value());
+  EXPECT_EQ(wrong.error().code, qcore::errors::kInvalidArgument);
+}
+
+}  // namespace
