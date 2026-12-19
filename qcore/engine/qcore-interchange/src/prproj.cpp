@@ -1752,8 +1752,8 @@ std::string premiere_effect_component(std::ostream& out, graph& g, const effect_
 constexpr const char* kPremiereKeyframeStart = "-91445760000000000";
 
 [[nodiscard]] std::string premiere_point_keyframe(double fx, double fy) {
-  return std::string(kPremiereKeyframeStart) + "," + premiere_plain_number(fx) + ":" + premiere_plain_number(fy) +
-         ",0,0,0,0,0,0,5,4,0,0,0,0";
+  // The value part only: the writer puts the keyframe's time in front of it, as it does for every other parameter.
+  return premiere_plain_number(fx) + ":" + premiere_plain_number(fy) + ",0,0,0,0,0,0,5,4,0,0,0,0";
 }
 
 // Position and Anchor Point are fractions of the frame with 0.5 at the centre; `pixels` is measured from the centre
