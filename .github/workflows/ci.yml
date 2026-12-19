@@ -368,6 +368,7 @@ jobs:
           $env:FILMDRAFT_SCRIPT = "$PWD\hang-script.json"
           $env:FILMDRAFT_SCRIPT_AFTER_PAINT = "1"
           $env:FILMDRAFT_WATCHDOG = "8"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$PWD\script-trace.txt"
           $env:FILMDRAFT_SHOT = "$PWD\app-click.png"
           if (Test-Path app-click.png) { Remove-Item app-click.png }
           $dump = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\hang.dmp'
@@ -406,6 +407,7 @@ jobs:
             app-click.png
             app-click.log
             app-click.err
+            script-trace.txt
             hang-script.json
             hang.dmp
             hang.dmp.txt

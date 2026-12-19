@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <tuple>
@@ -417,6 +418,23 @@ void Editor::paintEssentialGraphics(const Rect& b) {
     text(timecodeOf(0, m_fps), {b.x + 94, y + 1, 120, 13}, 11, C::textOff);
 }
 
+namespace {
+// The script's trace, written straight to its own file and closed after each line: a run that hangs must not hang in a
+// print, and stderr is shared with the decoders' own logging on their threads.
+void scriptTrace(const char* fmt, ...) {
+    static const char* path = std::getenv("FILMDRAFT_SCRIPT_TRACE");
+    if (!path || !*path) return;
+    std::FILE* f = std::fopen(path, "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(f, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', f);
+    std::fclose(f);
+}
+}  // namespace
+
 std::string Editor::runCheckScript(const std::string& stepsJson) {
     auto j = Json::parse(stepsJson);
     if (!j || !j.value().isArray()) return "the steps are not a JSON array";
@@ -425,8 +443,7 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
         const std::string name = step.asArray()[0].asString();
         // Which step is running, on stderr, so a run that never returns says where it stopped instead of leaving only a
         // picture. The picture says what the window showed; this says which step was on the stack.
-        std::fprintf(stderr, "script step: %s\n", name.c_str());
-        std::fflush(stderr);
+        scriptTrace("script step: %s", name.c_str());
         const Json& prm = step.size() > 1 ? step.asArray()[1] : Json();
         auto str = [&](const char* k) { return prm.isObject() && prm.at(k).isString() ? prm.at(k).asString() : std::string(); };
         if (name == "project.create") {
@@ -456,17 +473,15 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             const Hit* found = nullptr;
             for (const auto& h : m_hits)
                 if (h.id.rfind(prefix, 0) == 0) { found = &h; break; }
+            scriptTrace("clickHit %s: %s", prefix.c_str(), found ? "found" : "not found");
             if (!found) return "ui.clickHit: nothing was drawn with the id " + prefix;
             const float cx = found->r.x + found->r.w / 2, cy = found->r.y + found->r.h / 2;
             // Where inside the click it stops, if it stops: the down, the paint that follows it, or the up.
-            std::fprintf(stderr, "clickHit %s: down at %.0f,%.0f\n", prefix.c_str(), cx, cy);
-            std::fflush(stderr);
+            scriptTrace("clickHit %s: down at %.0f,%.0f", prefix.c_str(), cx, cy);
             mouseDown(cx, cy, 0, dbl, 0);
-            std::fprintf(stderr, "clickHit %s: down returned\n", prefix.c_str());
-            std::fflush(stderr);
+            scriptTrace("clickHit %s: down returned", prefix.c_str());
             mouseUp(cx, cy, 0);
-            std::fprintf(stderr, "clickHit %s: up returned\n", prefix.c_str());
-            std::fflush(stderr);
+            scriptTrace("clickHit %s: up returned", prefix.c_str());
         } else if (name == "project.save") {
             if (m_projectPath.empty()) return "project.save: no location";
             save(false);
