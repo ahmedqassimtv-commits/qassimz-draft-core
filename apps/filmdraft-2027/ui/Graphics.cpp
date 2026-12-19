@@ -444,6 +444,18 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             std::vector<std::string> paths;
             for (const auto& m : m_media) paths.push_back(m.path);
             if (!paths.empty()) sequenceFromFiles(paths, "Sequence 01");
+        } else if (name == "ui.clickHit") {
+            // A real click on a real region: the same mouseDown/mouseUp the window sends, at the centre of what the
+            // last paint registered. It is how a CI run reaches an interactive handler the other steps skip.
+            const std::string prefix = str("hit");
+            const bool dbl = prm.isObject() && prm.at("dbl").isBool() && prm.at("dbl").asBool();
+            const Hit* found = nullptr;
+            for (const auto& h : m_hits)
+                if (h.id.rfind(prefix, 0) == 0) { found = &h; break; }
+            if (!found) return "ui.clickHit: nothing was drawn with the id " + prefix;
+            const float cx = found->r.x + found->r.w / 2, cy = found->r.y + found->r.h / 2;
+            mouseDown(cx, cy, 0, dbl, 0);
+            mouseUp(cx, cy, 0);
         } else if (name == "project.save") {
             if (m_projectPath.empty()) return "project.save: no location";
             save(false);
