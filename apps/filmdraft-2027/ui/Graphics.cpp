@@ -101,14 +101,39 @@ void Editor::addTextLayer(const std::string& text, bool caption) {
     if (!track) return;
     int w = 1920, h = 1080;
     std::tie(w, h) = sequenceSize();
-    // Captions sit low in the frame at a reading size; a title is centred and larger.
-    const double size = caption ? h * 0.05 : h * 0.09, y = caption ? h * 0.88 : h * 0.5;
+    // Captions sit low in the frame at a reading size; a title is centred and larger. Both come from Preferences >
+    // Graphics (the "Text" settings): Default size is in pixels at 1080 high, so a 4K sequence gets the same look.
+    const double defSize = std::atof(prefString("Graphics", "Default size", "54").c_str());
+    const double size = caption ? h * 0.05 : (defSize > 0 ? defSize * (double(h) / 1080.0) : h * 0.09);
+    const double y = caption ? h * 0.88 : h * 0.5;
     Json node = Json::object();
     node["type"] = "fx.generate.text";
     node["id"] = "1";
     Json params = Json::object();
     params["text"] = text;
     params["size"] = size;
+    // Default font: the board writes it as family and weight ("Barlow SemiBold"); the text node takes the family and a
+    // weight choice, so the two are split here rather than handed over as one name that no font has.
+    {
+        static const char* kWeights[] = {"Light", "Regular", "Medium", "SemiBold", "Bold", "Black"};
+        std::string font = prefString("Graphics", "Default font", "Barlow SemiBold");
+        int weight = 1;
+        for (int i = 0; i < 6; ++i) {
+            const std::string tail = std::string(" ") + kWeights[i];
+            if (font.size() > tail.size() && font.compare(font.size() - tail.size(), tail.size(), tail) == 0) {
+                font.resize(font.size() - tail.size());
+                weight = i;
+                break;
+            }
+        }
+        if (!font.empty()) params["font"] = font;
+        params["weight"] = weight;
+    }
+    // Paragraph direction: Automatic / Right-to-Left / Left-to-Right, as the text node's own choice.
+    {
+        const std::string d = prefString("Graphics", "Paragraph direction", "Automatic");
+        params["direction"] = d == "Right-to-Left" ? 1 : d == "Left-to-Right" ? 2 : 0;
+    }
     Json pos = Json::array();
     pos.push(double(w) / 2);
     pos.push(y);
