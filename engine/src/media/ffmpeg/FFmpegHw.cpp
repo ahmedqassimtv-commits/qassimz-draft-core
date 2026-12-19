@@ -62,6 +62,34 @@ std::vector<AVPixelFormat> supportedPixFmts(const AVCodec* codec) {
     return out;
 }
 
+std::vector<AVSampleFormat> supportedSampleFmts(const AVCodec* codec) {
+    std::vector<AVSampleFormat> out;
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+    const void* cfg = nullptr;
+    int n = 0;
+    if (avcodec_get_supported_config(nullptr, codec, AV_CODEC_CONFIG_SAMPLE_FORMAT, 0, &cfg, &n) >= 0 && cfg)
+        for (int i = 0; i < n; ++i) out.push_back(static_cast<const AVSampleFormat*>(cfg)[i]);
+#else
+    if (codec->sample_fmts)
+        for (const AVSampleFormat* p = codec->sample_fmts; *p != AV_SAMPLE_FMT_NONE; ++p) out.push_back(*p);
+#endif
+    return out;
+}
+
+std::vector<int> supportedRates(const AVCodec* codec) {
+    std::vector<int> out;
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+    const void* cfg = nullptr;
+    int n = 0;
+    if (avcodec_get_supported_config(nullptr, codec, AV_CODEC_CONFIG_SAMPLE_RATE, 0, &cfg, &n) >= 0 && cfg)
+        for (int i = 0; i < n; ++i) out.push_back(static_cast<const int*>(cfg)[i]);
+#else
+    if (codec->supported_samplerates)
+        for (const int* p = codec->supported_samplerates; *p; ++p) out.push_back(*p);
+#endif
+    return out;
+}
+
 bool startsWith(const std::string& s, const char* p) { return s.rfind(p, 0) == 0; }
 bool endsWith(const std::string& s, const char* e) {
     const size_t n = std::char_traits<char>::length(e);
@@ -184,6 +212,28 @@ AVPixelFormat encoderInputFormat(const AVCodec* codec) {
     if (std::find(fmts.begin(), fmts.end(), AV_PIX_FMT_NV12) != fmts.end()) return AV_PIX_FMT_NV12;
     for (AVPixelFormat f : fmts) if (!isHwFormat(f)) return f;
     return AV_PIX_FMT_YUV420P;
+}
+
+std::vector<AVSampleFormat> supportedSampleFormats(const AVCodec* codec) { return supportedSampleFmts(codec); }
+
+AVSampleFormat audioSampleFormat(const AVCodec* codec) {
+    const auto fmts = supportedSampleFmts(codec);
+    return fmts.empty() ? AV_SAMPLE_FMT_NONE : fmts.front();  // the encoder's own first choice
+}
+
+std::vector<int> supportedSampleRates(const AVCodec* codec) { return supportedRates(codec); }
+
+bool audioEncoderIsLossless(const AVCodec* codec) {
+    switch (codec->id) {
+    case AV_CODEC_ID_FLAC:
+    case AV_CODEC_ID_ALAC:
+    case AV_CODEC_ID_WAVPACK:
+    case AV_CODEC_ID_TTA:
+        return true;
+    default:
+        // The PCM codecs are one contiguous block of ids (s16le ... s64be): the samples are the file.
+        return codec->id >= AV_CODEC_ID_PCM_S16LE && codec->id <= AV_CODEC_ID_PCM_S64BE;
+    }
 }
 
 void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSettings& s, bool hardware) {
