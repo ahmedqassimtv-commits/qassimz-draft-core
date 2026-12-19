@@ -223,6 +223,7 @@ bool Editor::newProject() {
     m_in = m_out = -1;
     m_home = false;
     applyRenderBackend();  // Preferences > Graphics: the renderer chosen there applies to the project that just opened
+    m_firstRun = false;  // a project means first run is behind us (board FirstRun)
     refresh();
     startPlayback();
     return true;
@@ -265,6 +266,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     m_selectedMedia = -1;
     m_in = m_out = -1;
     m_home = false;
+    m_firstRun = false;  // a project means first run is behind us (board FirstRun)
     refresh();
     startPlayback();
     zoomToSequence();
