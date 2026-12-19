@@ -49,10 +49,16 @@ void Editor::paintPanel(const std::string& id, const Rect& b) {
     if (id == "program" || id == "source") paintMonitor(id == "program", b);
     else if (id == "project") paintProject(b);
     else if (id == "timeline") paintTimeline(b);
-    else if (id == "properties" || id == "effect_controls") paintProperties(b);
+    else if (id == "properties") paintProperties(b);
+    else if (id == "effect_controls") paintEffectControls(b);
     else if (id == "tools") paintTools(b);
     else if (id == "audio_meters") paintMeters(b);
     else if (id == "effects") paintEffects(b);
+    else if (id == "markers") paintMarkers(b);
+    else if (id == "history") paintHistory(b);
+    else if (id == "info") paintInfo(b);
+    else if (id == "metadata") paintMetadata(b);
+    else if (id == "media_browser") paintMediaBrowser(b);
     else paintEmpty(b, panelTitle(id));
 }
 
@@ -502,15 +508,15 @@ void Editor::paintTimeline(const Rect& b) {
         const Rect r{x0, ry + 1, std::max(2.f, x1 - x0), t.h - 2};
         bool audioOnly = false;
         for (const auto& m : m_media)
-            if (m.name == c.name && !m.hasVideo) audioOnly = true;
+            if (m.path == c.media && !m.hasVideo) audioOnly = true;
         const Color fill = clipColor(c.kind, t.video, audioOnly);
         m_c->fillRoundRect(r, 2, T(fill));
         const bool expanded = t.h > 40;
         // A video clip shows its first frame on an open track; an audio clip its file's sound.
-        std::string mediaPath;
-        for (const auto& m : m_media)
-            if (m.name == c.name) mediaPath = m.path;
+        const std::string& mediaPath = c.media;
         if (t.video && expanded && !mediaPath.empty()) {
+            for (const auto& m : m_media)
+                if (m.path == mediaPath) askThumb(m);
             std::lock_guard lock(m_thumbMutex);
             const Thumb& th = m_thumbs[mediaPath];
             if (!th.px.empty()) {
@@ -615,7 +621,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     }
     if (dbl) {  // double-click: the clip's source in the Source monitor
         for (std::size_t i = 0; i < m_media.size(); ++i)
-            if (m_media[i].name == c.name) openInSource(int(i));
+            if (m_media[i].path == c.media) openInSource(int(i));
         return;
     }
     if (m.mods & ModShift) {

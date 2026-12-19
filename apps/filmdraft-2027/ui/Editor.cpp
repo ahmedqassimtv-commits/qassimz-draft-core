@@ -341,6 +341,8 @@ void Editor::refresh() {
                 v.kind = c.at("kind").asString();
                 v.start = c.at("start").asNumber();
                 v.duration = c.at("duration").asNumber();
+                v.sourceIn = c.at("sourceIn").asNumber();
+                v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
                 v.track = m_tracks.size() - 1;
                 v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
                 m_clips.push_back(v);

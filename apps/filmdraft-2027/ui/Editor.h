@@ -154,7 +154,8 @@ private:
     struct ClipView {
         qd_id id = 0;
         std::string name, kind;
-        double start = 0, duration = 0;
+        double start = 0, duration = 0, sourceIn = 0;
+        std::string media;
         std::size_t track = 0;
         bool fx = false;
     };
@@ -217,6 +218,13 @@ private:
     void paintProject(const Rect& b);
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
+    void paintEffectControls(const Rect& b);
+    void paintMarkers(const Rect& b);
+    void paintHistory(const Rect& b);
+    void paintInfo(const Rect& b);
+    void paintMetadata(const Rect& b);
+    void paintMediaBrowser(const Rect& b);
+    void searchField(const std::string& id, const Rect& r, std::string_view placeholder);
     void paintTools(const Rect& b);
     void paintMeters(const Rect& b);
     void paintEffects(const Rect& b);
@@ -334,6 +342,16 @@ private:
     std::map<std::string, Thumb> m_thumbs;
     std::mutex m_thumbMutex;
     std::vector<std::thread> m_threads;
+
+    // Info / Metadata: what each file is (probed once)
+    struct Probe {
+        bool done = false, ok = false;
+        qd_media_info info{};
+    };
+    std::map<std::string, Probe> m_probe;
+    // Media Browser
+    std::string m_browseDir;
+    float m_browseScroll = 0;
 
     // export
     std::thread m_exportThread;

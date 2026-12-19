@@ -169,6 +169,9 @@ QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const ch
 /* ---- effects */
 QD_API qd_id qd_effect_add(qd_project* p, qd_id seq, qd_id clip, const char* effect_type);
 QD_API int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect);
+/* The stopwatch turned off: every keyframe of a property goes and it keeps its first keyframe's value. effect = 0:
+ * the clip's own "position", "scale", "rotation", "anchor", "opacity" or "volume"; else that effect's parameter. */
+QD_API int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
 QD_API int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param,
                          const double* values, int count /* 1 float, 2 vec2, 4 color */, double time);
 

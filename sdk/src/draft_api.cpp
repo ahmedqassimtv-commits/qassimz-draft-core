@@ -788,6 +788,45 @@ const char* qd_color_spaces_json(void) {
     return g_scratch.c_str();
 }
 
+int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop) {
+    auto s = seqOf(p, seq);
+    if (!s || !clipOf(p, *s, clip)) return 0;
+    const std::string key = prop ? prop : "";
+    if (effect == 0 && key != "position" && key != "scale" && key != "rotation" && key != "anchor" && key != "opacity" &&
+        key != "volume")
+        return fail("unknown property '" + key + "'");
+    bool found = effect == 0;
+    if (effect != 0)
+        for (auto& e : clipOf(p, *s, clip)->effects)
+            if (e->id() == effect && e->findParam(key)) found = true;
+    if (!found) return fail("effect parameter not found: " + key);
+    // The stopwatch off: the value at the playhead's keyframes is dropped and the property holds its current value.
+    auto r = p->editor->modifyClip(*s, clip, "Animation off: " + key, [=](Clip& c) {
+        if (effect == 0) {
+            auto keepV = [](AnimatedProperty<Vec2>& a) { if (!a.keyframes().empty()) a.set(a.keyframes().front().value); a.clearKeyframes(); };
+            auto keepF = [](AnimatedProperty<float>& a) { if (!a.keyframes().empty()) a.set(a.keyframes().front().value); a.clearKeyframes(); };
+            if (key == "position") keepV(c.motion.position);
+            else if (key == "scale") keepV(c.motion.scale);
+            else if (key == "anchor") keepV(c.motion.anchor);
+            else if (key == "rotation") keepF(c.motion.rotation);
+            else if (key == "opacity") keepF(c.motion.opacity);
+            else keepF(c.volumeDb);
+            return;
+        }
+        for (auto& e : c.effects) {
+            if (e->id() != effect) continue;
+            Param& pr = e->param(key);
+            if (!pr.f.keyframes().empty()) pr.f.set(pr.f.keyframes().front().value);
+            if (!pr.v2.keyframes().empty()) pr.v2.set(pr.v2.keyframes().front().value);
+            if (!pr.c.keyframes().empty()) pr.c.set(pr.c.keyframes().front().value);
+            pr.f.clearKeyframes();
+            pr.v2.clearKeyframes();
+            pr.c.clearKeyframes();
+        }
+    });
+    return r ? 1 : fail(r);
+}
+
 int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const double* v, int count,
                   double time) {
     auto s = seqOf(p, seq);
@@ -1618,6 +1657,7 @@ Json timelineJson(const Sequence& s) {
             for (const auto& c : t->clips) {
                 Json cj = Json::object();
                 cj["id"] = Json(c->id); cj["name"] = c->name; cj["start"] = c->start.toDouble(); cj["duration"] = c->duration.toDouble();
+                cj["sourceIn"] = c->sourceIn.toDouble(); cj["media"] = c->mediaPath;
                 cj["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked"
                            : c->kind == Clip::Kind::Nested ? "nested" : "generator";
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
@@ -1769,6 +1809,20 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         mo["anchor"] = vec(c->motion.anchor.valueAt(local));
         mo["opacity"] = double(c->motion.opacity.valueAt(local));
         mo["blend"] = blendModeName(c->motion.blend);
+        // Keyframe times (clip time, seconds) of each animated property: Effect Controls draws them.
+        Json keys = Json::object();
+        auto times = [](const auto& prop) {
+            Json t = Json::array();
+            for (const auto& k : prop.keyframes()) t.push(k.time.toDouble());
+            return t;
+        };
+        keys["position"] = times(c->motion.position);
+        keys["scale"] = times(c->motion.scale);
+        keys["rotation"] = times(c->motion.rotation);
+        keys["anchor"] = times(c->motion.anchor);
+        keys["opacity"] = times(c->motion.opacity);
+        keys["volume"] = times(c->volumeDb);
+        j["keyframes"] = std::move(keys);
         Json animated = Json::array();
         if (c->motion.position.isAnimated()) animated.push("position");
         if (c->motion.scale.isAnimated()) animated.push("scale");
@@ -1784,9 +1838,66 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         for (const auto& e : c->effects) {
             Json ej = Json::object();
             ej["id"] = Json(e->id()); ej["type"] = e->typeName();
+            ej["name"] = e->typeName();
+            for (const auto& en : NodeRegistry::instance().entries())
+                if (en.type == e->typeName()) ej["name"] = en.displayName;
+            Json ps = Json::array();
+            for (const auto& [key, prm] : e->params()) {
+                Json pj = Json::object();
+                pj["key"] = key; pj["label"] = prm.label.empty() ? key : prm.label;
+                pj["min"] = prm.minValue; pj["max"] = prm.maxValue;
+                Json kt = Json::array();
+                switch (prm.type) {
+                case Param::Type::Vec2: {
+                    pj["type"] = "vec2";
+                    const Vec2 v = prm.v2.valueAt(local);
+                    Json a = Json::array(); a.push(double(v.x)); a.push(double(v.y)); pj["value"] = std::move(a);
+                    for (const auto& k : prm.v2.keyframes()) kt.push(k.time.toDouble());
+                    break;
+                }
+                case Param::Type::Color: {
+                    pj["type"] = "color";
+                    const Color cv = prm.c.valueAt(local);
+                    Json a = Json::array(); a.push(double(cv.r)); a.push(double(cv.g)); a.push(double(cv.b)); a.push(double(cv.a));
+                    pj["value"] = std::move(a);
+                    for (const auto& k : prm.c.keyframes()) kt.push(k.time.toDouble());
+                    break;
+                }
+                case Param::Type::String: pj["type"] = "string"; pj["value"] = prm.s; break;
+                default: {
+                    pj["type"] = prm.type == Param::Type::Choice ? "choice" : prm.type == Param::Type::Bool ? "bool" : "float";
+                    pj["value"] = double(prm.f.valueAt(local));
+                    for (const auto& k : prm.f.keyframes()) kt.push(k.time.toDouble());
+                    if (prm.type == Param::Type::Choice) {
+                        Json ch = Json::array();
+                        for (const auto& cname : prm.choices) ch.push(cname);
+                        pj["choices"] = std::move(ch);
+                    }
+                }
+                }
+                pj["keyframes"] = std::move(kt);
+                ps.push(std::move(pj));
+            }
+            ej["params"] = std::move(ps);
             fx.push(std::move(ej));
         }
         j["effects"] = std::move(fx);
+        return result(j);
+    }
+    // History panel: the steps (oldest first) and how many are done; "history.goto" undoes / redoes to a step.
+    if (m == "history.list" || m == "history.goto") {
+        if (!needProject(m == "history.goto")) return error("permission denied");
+        auto& h = p->editor->history();
+        if (m == "history.goto") {
+            const size_t target = size_t(std::max<int64_t>(0, a.at("done").asInt()));
+            while (h.index() > target && h.undo()) {}
+            while (h.index() < target && h.redo()) {}
+        }
+        Json j = Json::object();
+        Json steps = Json::array();
+        for (const auto& n : h.names()) steps.push(n);
+        j["steps"] = std::move(steps);
+        j["done"] = int64_t(h.index());
         return result(j);
     }
     if (m == "clip.addEffect") {

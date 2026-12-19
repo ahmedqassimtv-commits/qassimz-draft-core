@@ -255,7 +255,23 @@ PTEST(bridge_clip_get_for_properties) {
         PCHECK(std::abs(c.at("motion").at("opacity").asNumber() - 0.5) < 1e-3);  // 1 s into the 2 s ramp
         PCHECK(c.at("motion").at("blend").asString() == "screen");
         PCHECK(c.at("motion").at("animated").size() == 1);
+        PCHECK(c.at("keyframes").at("opacity").size() == 2 && c.at("keyframes").at("opacity").asArray()[1].asNumber() == 2.0);
     }
+    // The stopwatch off: no keyframes left, the property holds the first keyframe's value (0 %).
+    PCHECK(qd_clip_clear_keyframes(p, seq, clip, 0, "opacity") == 1);
+    auto r2 = Json::parse(qd_bridge_call(p, req.c_str(), "project.read"));
+    PCHECK(r2.ok() && r2.value().at("result").at("keyframes").at("opacity").size() == 0 &&
+           std::abs(r2.value().at("result").at("motion").at("opacity").asNumber()) < 1e-6);
+    PCHECK(qd_clip_clear_keyframes(p, seq, clip, 0, "nonsense") == 0);
+    // History: the steps by name, how many are done; going back to a step undoes the later ones.
+    auto hist = [&](const std::string& method, const std::string& params) {
+        const std::string q = "{\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}";
+        return Json::parse(qd_bridge_call(p, q.c_str(), "project.read,project.write")).value().at("result");
+    };
+    const Json h1 = hist("history.list", "{}");
+    PCHECK(h1.at("steps").size() >= 5 && h1.at("done").asInt() == int64_t(h1.at("steps").size()));
+    const Json h2 = hist("history.goto", "{\"done\":1}");
+    PCHECK(h2.at("done").asInt() == 1 && h2.at("steps").size() == h1.at("steps").size());
     qd_project_free(p);
 }
 

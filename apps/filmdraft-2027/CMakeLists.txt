@@ -2,7 +2,7 @@
 # through the C API only (QassimzDraftCore.dll). The JSON the API returns is read with the engine's JSON source,
 # compiled into the program (the DLL exports no C++).
 # The interface: drawing, input, commands, the workspace (no window system in it).
-add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/Panels.cpp ui/Ui.cpp)
+add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/Panels.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Ui.cpp)
 target_include_directories(filmdraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(filmdraft2027_ui PUBLIC draftui QassimzDraftCore)
