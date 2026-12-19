@@ -978,3 +978,27 @@ FTEST(filmdraft2027_the_renderer_choice_reaches_the_engine) {
     }
     FCHECK(withChoice("Automatic").size() > 0);
 }
+
+FTEST(filmdraft2027_a_playback_resolution_renders_at_that_size) {
+    // The Program and Reference monitors offer 1/8 and 1/16 as well as Full, 1/2 and 1/4. They are real sizes the engine
+    // renders - the playback quality is a multiplier on the frame - not labels that do nothing: a render at 1/8 comes
+    // back one eighth as wide, and each one is named the same way in every monitor.
+    FakeHost host(freshDir("fd2027_quality"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    int fullW = 0, fullH = 0;
+    FCHECK(qd_render_frame(p, seq, 0.0, 1.0f, nullptr, 0, &fullW, &fullH) == 1 && fullW >= 320);
+    for (auto [quality, want] : {std::pair{0.5f, "1/2"}, std::pair{0.25f, "1/4"}, std::pair{0.125f, "1/8"},
+                                 std::pair{0.0625f, "1/16"}}) {
+        int w = 0, h = 0;
+        FCHECK(qd_render_frame(p, seq, 0.0, quality, nullptr, 0, &w, &h) == 1);
+        FCHECK(std::abs(w - int(fullW * quality + 0.5f)) <= 1);
+        FCHECK(std::string(fd::qualityLabel(quality)) == want);
+    }
+    FCHECK(std::string(fd::qualityLabel(1.0f)) == "Full");
+}
