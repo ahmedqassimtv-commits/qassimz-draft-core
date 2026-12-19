@@ -452,7 +452,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         const std::vector<std::string> opts{"Automatic", "GPU", "Software only"};
         const std::string cur = prefString("Graphics", "Renderer", "Automatic");
         const int idx = int(std::find(opts.begin(), opts.end(), cur) - opts.begin());
-        const int shown = idx >= 0 && idx < int(opts.size()) ? idx : 0;
+        int shown = idx >= 0 && idx < int(opts.size()) ? idx : 0;
         choiceField("pref:Graphics/Renderer", {slot.x, slot.y, 182, 20}, opts, shown,
                     [this, opts](int i) {
                         if (i < 0 || i >= int(opts.size())) return;
