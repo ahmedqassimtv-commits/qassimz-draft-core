@@ -1734,6 +1734,231 @@ std::string premiere_effect_component(std::ostream& out, graph& g, const effect_
   return comp;
 }
 
+// Premiere's two intrinsic video components, in the shape Premiere 2025 writes them. Measured on a project it saved
+// with one clip scaled to 67% and moved off centre, and another at 50% opacity:
+//
+//   Motion (component id 1, eleven parameters). Position (1) and Anchor Point (6) are PointComponentParams whose
+//   keyframe holds "<x>:<y>" as fractions with 0.5 at the centre, followed by six zeroes and "5,4,0,0,0,0".
+//   Scale (2) and Scale Width (3) are percentages, and the one with UI bounds carries a CurrentValue as well.
+//   Parameter 4 is the "Uniform Scale" checkbox, which Premiere stores with the name " ". Rotation (5) is degrees.
+//   Anti-flicker Filter (7) and Crop Left/Top/Right/Bottom (8-11) are zero: this writer has no crop.
+//
+//   Opacity (component id 2, three parameters). Opacity (1) as a percentage, then the two blend-mode parameters.
+//
+// Premiere leaves out the <DefaultMotion>/<DefaultOpacity> marker of a component it actually writes, and keeps it
+// for the one at its default: a clip with a real Motion carries <DefaultOpacity>true</DefaultOpacity> and no
+// <DefaultMotion> element at all, and the other way round for a clip with a real Opacity. The marker names the
+// component id it stands for (1 = Motion, 2 = Opacity), which is the pair this writer had swapped.
+constexpr const char* kPremiereKeyframeStart = "-91445760000000000";
+
+[[nodiscard]] std::string premiere_point_keyframe(double fx, double fy) {
+  // The value part only: the writer puts the keyframe's time in front of it, as it does for every other parameter.
+  return premiere_plain_number(fx) + ":" + premiere_plain_number(fy) + ",0,0,0,0,0,0,5,4,0,0,0,0";
+}
+
+// Position and Anchor Point are fractions of the frame with 0.5 at the centre; `pixels` is measured from the centre
+// of the frame (position) or of the source (anchor), in pixels of that frame. Rounded to a ten-millionth: the value
+// comes from a float, and Premiere shows what is written.
+[[nodiscard]] double premiere_fraction(double pixels, double size) {
+  const double v = 0.5 + (size > 0 ? pixels / size : 0.0);
+  return std::round(v * 1e7) / 1e7;
+}
+
+// A percentage for Premiere's own fields (Scale, Opacity, Rotation): four decimals, so a float's noise does not reach
+// the value Premiere displays.
+[[nodiscard]] double premiere_percent(double v) { return std::round(v * 1e4) / 1e4; }
+
+struct premiere_intrinsic_param {
+  const char* tag = "VideoComponentParam";  // PointComponentParam for Position and Anchor Point
+  const char* class_id = "fe47129e-6c94-4fc0-95d5-c056a517aaf3";
+  int version = 9;
+  int parameter_id = 0;
+  int control_type = 2;
+  const char* name = "";
+  std::string keyed;    // the value inside StartKeyframe, after the time
+  std::string extra;    // elements before ParameterID (UpperUIBound)
+  std::string bounds;   // elements after CurrentValue
+  std::string current;  // CurrentValue; empty when Premiere writes none for this parameter
+  bool discontinuous = false;
+};
+
+[[nodiscard]] std::string premiere_intrinsic_param_out(std::ostream& out, graph& g, const premiere_intrinsic_param& pp) {
+  const std::string id = g.id();
+  out << "\t<" << pp.tag << " ObjectID=\"" << id << "\" ClassID=\"" << pp.class_id << "\" Version=\""
+      << pp.version << "\">\n"
+      << pp.extra << "\t\t<ParameterID>" << pp.parameter_id << "</ParameterID>\n"
+      << "\t\t<IsTimeVarying>false</IsTimeVarying>\n";
+  if (pp.discontinuous) out << "\t\t<DiscontinuousInterpolate>true</DiscontinuousInterpolate>\n";
+  out << "\t\t<ParameterControlType>" << pp.control_type << "</ParameterControlType>\n"
+      << "\t\t<Name>" << escape_xml_text(pp.name) << "</Name>\n"
+      << "\t\t<StartKeyframe>" << kPremiereKeyframeStart << "," << pp.keyed << ",0,0,0,0,0,0</StartKeyframe>\n";
+  if (!pp.current.empty()) out << "\t\t<CurrentValue>" << pp.current << "</CurrentValue>\n";
+  out << pp.bounds << "\t</" << pp.tag << ">\n";
+  return id;
+}
+
+// The ids of the two intrinsic components written for one clip; empty when that component is at its default.
+struct premiere_intrinsic {
+  std::string motion;
+  std::string opacity;
+};
+
+[[nodiscard]] std::string premiere_intrinsic_component_out(std::ostream& out, graph& g,
+                                                          const std::vector<premiere_intrinsic_param>& params,
+                                                          int component_id, const char* display, const char* match) {
+  std::vector<std::string> ids;
+  ids.reserve(params.size());
+  for (const premiere_intrinsic_param& pp : params) ids.push_back(premiere_intrinsic_param_out(out, g, pp));
+  const std::string comp = g.id();
+  out << "\t<VideoFilterComponent ObjectID=\"" << comp
+      << "\" ClassID=\"d10da199-beea-4dd1-b941-ed3a78766d50\" Version=\"9\">\n\t\t<Component Version=\"6\">\n"
+      << "\t\t\t<Params Version=\"1\">\n";
+  for (std::size_t i = 0; i < ids.size(); ++i) {
+    out << "\t\t\t\t<Param Index=\"" << i << "\" ObjectRef=\"" << ids[i] << "\"/>\n";
+  }
+  out << "\t\t\t</Params>\n\t\t\t<Bypass>false</Bypass>\n\t\t\t<DisplayName>" << display
+      << "</DisplayName>\n\t\t\t<Intrinsic>true</Intrinsic>\n\t\t\t<ArchivedType>0</ArchivedType>\n"
+      << "\t\t\t<ID>" << component_id << "</ID>\n\t\t</Component>\n\t\t<MatchName>" << match
+      << "</MatchName>\n\t\t<VideoFilterType>2</VideoFilterType>\n\t</VideoFilterComponent>\n";
+  return comp;
+}
+
+// The clip's Motion and Opacity, when they are not Premiere's defaults. `frame` is the sequence's frame size: Position
+// and Anchor Point are stored as fractions of it (0.5 = the centre), which is what the one project Premiere saved for
+// this measurement shows. A source whose own size differs from the frame would have its anchor measured against the
+// source in Premiere's UI; nothing here can tell the two apart, so both are written against the frame, and the same
+// rule reads them back.
+premiere_intrinsic premiere_intrinsic_components(std::ostream& out, graph& g, const clip_item& clip,
+                                                 const media_ref& media, std::uint32_t frame_w,
+                                                 std::uint32_t frame_h) {
+  premiere_intrinsic written;
+  const motion_values& mv = clip.motion;
+  const double fw = frame_w > 0 ? frame_w : 1920.0, fh = frame_h > 0 ? frame_h : 1080.0;
+  const double sw = media.width > 0 ? media.width : fw, sh = media.height > 0 ? media.height : fh;
+  // Premiere's Scale is a percentage of the source frame. The engine's is a multiplier of the fit-to-frame scale, so
+  // a source larger than the sequence needs that fit folded in, or the clip would arrive at the wrong size.
+  const double fit = std::min(fw / sw, fh / sh);
+  const double scale_x = premiere_percent(mv.scale_x * fit * 100.0), scale_y = premiere_percent(mv.scale_y * fit * 100.0);
+  const bool uniform = std::abs(mv.scale_x - mv.scale_y) < 1e-9;
+
+  if (mv.motion_is_default()) {
+    // Premiere keeps <DefaultMotion> for this clip; nothing to write.
+  } else {
+    std::vector<premiere_intrinsic_param> ps;
+    ps.reserve(11);
+    premiere_intrinsic_param position;
+    position.tag = "PointComponentParam";
+    position.class_id = "ca81d347-309b-44d2-acc7-1c572efb973c";
+    position.version = 3;
+    position.parameter_id = 1;
+    position.control_type = 6;
+    position.name = "Position";
+    position.keyed = premiere_point_keyframe(premiere_fraction(mv.pos_x, fw), premiere_fraction(mv.pos_y, fh));
+    ps.push_back(std::move(position));
+
+    premiere_intrinsic_param scale;
+    scale.parameter_id = 2;
+    scale.name = "Scale";
+    scale.extra = "\t\t<UpperUIBound>200</UpperUIBound>\n";
+    scale.keyed = premiere_keyframe_number(scale_x);
+    if (std::abs(scale_x - 100.0) > 1e-9) scale.current = premiere_plain_number(scale_x);
+    scale.bounds = "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>10000</UpperBound>\n";
+    ps.push_back(std::move(scale));
+
+    premiere_intrinsic_param scale_w;
+    scale_w.parameter_id = 3;
+    scale_w.name = "Scale Width";
+    scale_w.extra = "\t\t<UpperUIBound>200</UpperUIBound>\n";
+    const double width_pct = uniform ? 100.0 : scale_y;
+    scale_w.keyed = premiere_keyframe_number(width_pct);
+    if (std::abs(width_pct - 100.0) > 1e-9) scale_w.current = premiere_plain_number(width_pct);
+    scale_w.bounds = "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>10000</UpperBound>\n";
+    ps.push_back(std::move(scale_w));
+
+    premiere_intrinsic_param uniform_scale;
+    uniform_scale.class_id = "cc12343e-f113-4d3b-ae05-b287db77d461";
+    uniform_scale.parameter_id = 4;
+    uniform_scale.control_type = 4;
+    uniform_scale.name = " ";  // Premiere stores the checkbox's label on the box, so the name is a space
+    uniform_scale.keyed = uniform ? "true" : "false";
+    uniform_scale.bounds = "\t\t<LowerBound>false</LowerBound>\n\t\t<UpperBound>true</UpperBound>\n";
+    ps.push_back(std::move(uniform_scale));
+
+    premiere_intrinsic_param rotation;
+    rotation.parameter_id = 5;
+    rotation.control_type = 3;
+    rotation.name = "Rotation";
+    rotation.keyed = premiere_keyframe_number(premiere_percent(mv.rotation));
+    rotation.bounds = "\t\t<LowerBound>-32768</LowerBound>\n\t\t<UpperBound>32767</UpperBound>\n";
+    ps.push_back(std::move(rotation));
+
+    premiere_intrinsic_param anchor;
+    anchor.tag = "PointComponentParam";
+    anchor.class_id = "ca81d347-309b-44d2-acc7-1c572efb973c";
+    anchor.version = 3;
+    anchor.parameter_id = 6;
+    anchor.control_type = 6;
+    anchor.name = "Anchor Point";
+    anchor.keyed = premiere_point_keyframe(premiere_fraction(mv.anchor_x, fw), premiere_fraction(mv.anchor_y, fh));
+    ps.push_back(std::move(anchor));
+
+    premiere_intrinsic_param anti_flicker;
+    anti_flicker.class_id = "a4ff2d6e-7ac2-44f8-9d52-17d9ca50e542";
+    anti_flicker.parameter_id = 7;
+    anti_flicker.control_type = 8;
+    anti_flicker.name = "Anti-flicker Filter";
+    anti_flicker.keyed = premiere_keyframe_number(0.0);
+    anti_flicker.bounds = "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>1</UpperBound>\n";
+    ps.push_back(std::move(anti_flicker));
+
+    const char* crops[4] = {"Crop Left", "Crop Top", "Crop Right", "Crop Bottom"};
+    for (int i = 0; i < 4; ++i) {
+      premiere_intrinsic_param crop;
+      crop.parameter_id = 8 + i;
+      crop.name = crops[i];
+      crop.keyed = premiere_keyframe_number(0.0);
+      crop.bounds = "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>100</UpperBound>\n";
+      ps.push_back(std::move(crop));
+    }
+    written.motion = premiere_intrinsic_component_out(out, g, ps, 1, "Motion", "AE.ADBE Motion");
+  }
+
+  if (mv.opacity_is_default()) {
+    // Premiere keeps <DefaultOpacity> for this clip.
+  } else {
+    std::vector<premiere_intrinsic_param> ps;
+    ps.reserve(3);
+    premiere_intrinsic_param opacity;
+    opacity.parameter_id = 1;
+    opacity.name = "Opacity";
+    opacity.keyed = premiere_keyframe_number(premiere_percent(mv.opacity * 100.0));
+    opacity.bounds = "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>100</UpperBound>\n";
+    ps.push_back(std::move(opacity));
+
+    premiere_intrinsic_param blend;
+    blend.class_id = "6e02e8bb-2569-46b2-8ab1-4ab11c43e9c8";
+    blend.parameter_id = 2;
+    blend.control_type = 10;
+    blend.name = "Blend Mode";
+    blend.keyed = std::to_string(mv.blend);
+    blend.bounds = "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>29</UpperBound>\n";
+    blend.discontinuous = true;
+    ps.push_back(std::move(blend));
+
+    premiere_intrinsic_param blend_extra;
+    blend_extra.class_id = "6e02e8bb-2569-46b2-8ab1-4ab11c43e9c8";
+    blend_extra.parameter_id = 3;
+    blend_extra.control_type = 7;
+    blend_extra.name = "Blend Mode";
+    blend_extra.keyed = "0";
+    blend_extra.bounds = "\t\t<LowerBound>0</LowerBound>\n\t\t<UpperBound>34</UpperBound>\n";
+    blend_extra.discontinuous = true;
+    ps.push_back(std::move(blend_extra));
+    written.opacity = premiere_intrinsic_component_out(out, g, ps, 2, "Opacity", "AE.ADBE Opacity");
+  }
+  return written;
+}
+
 // The clip's effects that have a Premiere form, in that form. Any other effect is left out and reported: written in
 // any other form it makes Premiere 2025 refuse the whole project as damaged (seen with a Transform effect in the
 // writer's earlier generic form).
@@ -1930,6 +2155,11 @@ namespace {
         items.push_back(item);
         if (clip.link_group != 0) link_items[clip.link_group].push_back(item);
         const std::vector<std::string> fx = effect_components(objects, g, clip, is_audio, where, report);
+        // The two intrinsic components come first in the chain (Motion 1, Opacity 2, the clip's own effects after
+        // them), and the marker for whichever one is at its default stays.
+        premiere_intrinsic intrinsic;
+        if (!is_audio && mo.ref != nullptr)
+          intrinsic = premiere_intrinsic_components(objects, g, clip, *mo.ref, seq.frame_width, seq.frame_height);
         if (is_audio) {
           audio_component_chain(objects, chain, mo.audio, true, fx);
           secondary_contents channels_of_clip{{}, source};
@@ -1945,15 +2175,20 @@ namespace {
           channels_of_clip.write_objects(objects);
         } else {
           objects << "\t<VideoComponentChain ObjectID=\"" << chain
-                  << "\" ClassID=\"0970e08a-f58f-4108-b29a-1a717b8e12e2\" Version=\"3\">\n"
-                  << "\t\t<DefaultMotion>true</DefaultMotion>\n\t\t<DefaultOpacity>true</DefaultOpacity>\n"
-                  << "\t\t<DefaultMotionComponentID>2</DefaultMotionComponentID>\n"
-                  << "\t\t<DefaultOpacityComponentID>1</DefaultOpacityComponentID>\n"
-                  << "\t\t<ComponentChain Version=\"3\">\n";
-          if (!fx.empty()) {
+                  << "\" ClassID=\"0970e08a-f58f-4108-b29a-1a717b8e12e2\" Version=\"3\">\n";
+          if (intrinsic.motion.empty())
+            objects << "\t\t<DefaultMotion>true</DefaultMotion>\n\t\t<DefaultMotionComponentID>1</DefaultMotionComponentID>\n";
+          if (intrinsic.opacity.empty())
+            objects << "\t\t<DefaultOpacity>true</DefaultOpacity>\n\t\t<DefaultOpacityComponentID>2</DefaultOpacityComponentID>\n";
+          objects << "\t\t<ComponentChain Version=\"3\">\n";
+          std::vector<std::string> components;
+          if (!intrinsic.motion.empty()) components.push_back(intrinsic.motion);
+          if (!intrinsic.opacity.empty()) components.push_back(intrinsic.opacity);
+          components.insert(components.end(), fx.begin(), fx.end());
+          if (!components.empty()) {
             objects << "\t\t\t<Components Version=\"1\">\n";
-            for (std::size_t i = 0; i < fx.size(); ++i) {
-              objects << "\t\t\t\t<Component Index=\"" << i << "\" ObjectRef=\"" << fx[i] << "\"/>\n";
+            for (std::size_t i = 0; i < components.size(); ++i) {
+              objects << "\t\t\t\t<Component Index=\"" << i << "\" ObjectRef=\"" << components[i] << "\"/>\n";
             }
             objects << "\t\t\t</Components>\n";
           }

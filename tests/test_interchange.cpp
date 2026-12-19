@@ -817,6 +817,118 @@ ITEST(prproj_export_still_writes_a_plain_edit) {
     ICHECK(fs::exists(path));
 }
 
+// A clip's motion and opacity are Premiere's intrinsic Motion (component 1) and Opacity (component 2) components, not
+// effects. The writer puts them in the shape Premiere 2025 writes (measured on a project it saved: position and anchor
+// as fractions of the frame with 0.5 at the centre, scale and opacity as percentages), and the reader takes them back
+// out of a project. This is the round trip through the public entry points: export a sequence, read the file back.
+ITEST(prproj_export_carries_motion_and_opacity) {
+    auto p = std::make_shared<Project>();
+    auto seq = p->addSequence("Motion", 1920, 1080, FrameRate{Rational(25)});
+    auto a = media("C:/Footage/a.mp4", Rational(0), Rational(2), Rational(0));
+    a->motion.position.set({-324.0f, 0.0f});  // 324 px left of centre = 0.33125 of the frame
+    a->motion.scale.set({0.67f, 0.67f});
+    a->motion.rotation.set(12.5f);
+    a->motion.anchor.set({100.0f, -50.0f});
+    a->motion.opacity.set(0.5f);
+    ensureTrack(*seq, TrackType::Video)->clips = {a};
+    const auto path = (dir() / "motion.prproj").string();
+    std::remove(path.c_str());
+    ic::PrprojExportOptions opts;
+    std::vector<std::string> losses;
+    opts.losses = &losses;
+    ICHECK(ic::exportSequence(*p, *seq, path, ic::Format::Auto, opts).ok());
+    // Motion and opacity are written now, so nothing about them is reported as lost.
+    for (const std::string& line : losses) ICHECK(line.find("motion") == std::string::npos);
+
+    ic::ImportReport rep;
+    auto r = ic::importFile(path, &rep);
+    ICHECK(r.ok());
+    if (!r || r.value()->sequences.empty() || r.value()->sequences[0]->videoTracks.empty() ||
+        r.value()->sequences[0]->videoTracks[0]->clips.empty())
+        return;
+    const Clip& back = *r.value()->sequences[0]->videoTracks[0]->clips[0];
+    // Printed so a mismatch says what came back, not only which line failed.
+    std::printf("  motion back: pos %.4f,%.4f scale %.4f,%.4f rot %.4f anchor %.4f,%.4f opacity %.4f\n",
+                double(back.motion.position.staticValue().x), double(back.motion.position.staticValue().y),
+                double(back.motion.scale.staticValue().x), double(back.motion.scale.staticValue().y),
+                double(back.motion.rotation.staticValue()), double(back.motion.anchor.staticValue().x),
+                double(back.motion.anchor.staticValue().y), double(back.motion.opacity.staticValue()));
+    auto near = [](float got, float want) { return std::abs(got - want) < 0.01f; };
+    ICHECK(near(back.motion.position.staticValue().x, -324.0f));
+    ICHECK(near(back.motion.position.staticValue().y, 0.0f));
+    ICHECK(near(back.motion.scale.staticValue().x, 0.67f));
+    ICHECK(near(back.motion.scale.staticValue().y, 0.67f));
+    ICHECK(near(back.motion.rotation.staticValue(), 12.5f));
+    ICHECK(near(back.motion.anchor.staticValue().x, 100.0f));
+    ICHECK(near(back.motion.anchor.staticValue().y, -50.0f));
+    ICHECK(near(back.motion.opacity.staticValue(), 0.5f));
+}
+
+// A clip at Premiere's defaults carries the two markers instead of the components, and they name the right component
+// ids (Motion 1, Opacity 2). Getting those the wrong way round is what this writer did before.
+ITEST(prproj_export_marks_default_motion_and_opacity) {
+    auto p = std::make_shared<Project>();
+    auto seq = p->addSequence("Default", 1920, 1080, FrameRate{Rational(25)});
+    auto a = media("C:/Footage/a.mp4", Rational(0), Rational(2), Rational(0));
+    ensureTrack(*seq, TrackType::Video)->clips = {a};
+    const auto path = (dir() / "default-motion.prproj").string();
+    std::remove(path.c_str());
+    ICHECK(ic::exportSequence(*p, *seq, path).ok());
+    // The file is gzip-compressed XML; read it back the way the importer does and look at the chain.
+    std::ifstream in(path, std::ios::binary);
+    std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(in), {}};
+    std::string xml;
+    if (!bytes.empty()) {
+        z_stream zs{};
+        if (inflateInit2(&zs, 16 + MAX_WBITS) == Z_OK) {
+            zs.next_in = bytes.data();
+            zs.avail_in = static_cast<uInt>(bytes.size());
+            char buf[8192];
+            int rc = Z_OK;
+            while (rc == Z_OK) {
+                zs.next_out = reinterpret_cast<Bytef*>(buf);
+                zs.avail_out = sizeof buf;
+                rc = inflate(&zs, Z_NO_FLUSH);
+                xml.append(buf, sizeof buf - zs.avail_out);
+            }
+            inflateEnd(&zs);
+        }
+    }
+    ICHECK(!xml.empty());
+    ICHECK(xml.find("<DefaultMotion>true</DefaultMotion>") != std::string::npos);
+    ICHECK(xml.find("<DefaultOpacity>true</DefaultOpacity>") != std::string::npos);
+    ICHECK(xml.find("<DefaultMotionComponentID>1</DefaultMotionComponentID>") != std::string::npos);
+    ICHECK(xml.find("<DefaultOpacityComponentID>2</DefaultOpacityComponentID>") != std::string::npos);
+    ICHECK(xml.find("AE.ADBE Motion") == std::string::npos);  // no Motion component for a clip at its defaults
+}
+
+// Keyframed motion cannot be written as keyframes yet: the first value is written and the loss is reported, so the
+// export still goes ahead (a notice, not a refusal) and the caller can say what happened.
+ITEST(prproj_export_reports_keyframed_motion) {
+    auto p = std::make_shared<Project>();
+    auto seq = p->addSequence("Animated", 1920, 1080, FrameRate{Rational(25)});
+    auto a = media("C:/Footage/a.mp4", Rational(0), Rational(2), Rational(0));
+    a->motion.position.setKeyframe(Rational(0), {-100.0f, 0.0f});
+    a->motion.position.setKeyframe(Rational(1), {100.0f, 0.0f});
+    ensureTrack(*seq, TrackType::Video)->clips = {a};
+    const auto path = (dir() / "animated-motion.prproj").string();
+    std::remove(path.c_str());
+    ic::PrprojExportOptions opts;
+    std::vector<std::string> losses;
+    opts.losses = &losses;
+    ICHECK(ic::exportSequence(*p, *seq, path, ic::Format::Auto, opts).ok());
+    bool reported = false;
+    for (const std::string& line : losses) reported = reported || line.find("keyframed motion") != std::string::npos;
+    ICHECK(reported);
+    // The first value is what the file holds.
+    ic::ImportReport rep;
+    auto r = ic::importFile(path, &rep);
+    ICHECK(r.ok());
+    if (r && !r.value()->sequences.empty() && !r.value()->sequences[0]->videoTracks.empty() &&
+        !r.value()->sequences[0]->videoTracks[0]->clips.empty())
+        ICHECK(std::abs(r.value()->sequences[0]->videoTracks[0]->clips[0]->motion.position.staticValue().x + 100.0f) < 0.01f);
+}
+
 ITEST(windows_media_paths_stay_absolute_on_export) {
     // A drive-letter path is absolute on every system: no working directory may be put in front of it.
     auto p = std::make_shared<Project>();

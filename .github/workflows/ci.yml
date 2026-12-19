@@ -71,6 +71,8 @@ jobs:
           python3 .github/scripts/check_ffmpeg_licence.py
       - name: Linked FFmpeg licence gate self-test
         run: python3 tools/ci/check_linked_ffmpeg.py --self-test
+      - name: Export gate self-test
+        run: python3 tools/ci/check_exports.py --self-test
       - name: Register ids
         run: |
           python3 tools/ci/check_register_ids.py --self-test
@@ -263,6 +265,18 @@ jobs:
         run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_BUILD_FILMDRAFT=OFF
       - name: Build
         run: cmake --build --preset windows-release
+      # The header is the promise; the DLL is what the app links against. A function declared QD_API that the
+      # binary does not export compiles and links here and then fails at startup on the user's machine
+      # ("qd_account_device_id could not be located"), which no test in this repo can see. dumpbin reads the
+      # real export table, so the comparison is against the shipped binary, not against the source.
+      - name: Exports (every QD_API in the header is in the DLL)
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem -Path build/windows-release -Recurse -Filter QassimzDraftCore.dll | Select-Object -First 1
+          if (-not $dll) { Write-Error 'QassimzDraftCore.dll was not built'; exit 1 }
+          dumpbin /nologo /exports $dll.FullName | Out-File -Encoding utf8 exports.txt
+          python tools/ci/check_exports.py --header sdk/include/qassimz/draft.h --dumpbin exports.txt
+          exit $LASTEXITCODE
       - name: Save built libraries (main only)
         if: github.ref == 'refs/heads/main' && steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

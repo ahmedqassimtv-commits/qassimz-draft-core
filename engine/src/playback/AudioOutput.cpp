@@ -223,8 +223,10 @@ private:
         };
         // Where the device really is: the latency reported to the clock is how long the last sample handed over
         // waits before it is played (everything queued: our buffer, Windows' conversion and mixing), measured
-        // from the device position on every period rather than estimated once. Measured on a USB device, the
-        // estimate alone (stream latency + one period) was 66 ms short (tests: audio_and_picture_stay_within_20_ms).
+        // from the device position on every period rather than estimated once. The estimate alone (stream latency
+        // plus one period) was short by tens of milliseconds on a USB device during development; nothing asserts
+        // that number, because the measurement depends on the room and the default device. `qdraft-cli avsync`
+        // takes it and the run records what it prints.
         Com<IAudioClock> clock;
         Com<IAudioClock2> clock2;  // the position at the hardware ("the sample currently playing through the speakers")
         UINT64 clockFreq = 0;

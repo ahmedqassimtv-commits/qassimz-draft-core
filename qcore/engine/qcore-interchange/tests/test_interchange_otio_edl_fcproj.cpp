@@ -38,6 +38,7 @@ TEST(InterchangeOtioEdlFcproj, OtioWriteAndReadRoundTripAndDroppedSchemaReport) 
       .out_ticks = frames_to_ticks(82, seq.fps).value(),
       .effects = {},
       .color_preset_json = {},
+      .motion = {},
   });
   seq.tracks.push_back(std::move(v1));
   seq.markers.push_back(marker{
@@ -105,6 +106,7 @@ TEST(InterchangeOtioEdlFcproj, EdlCmx3600RoundTripAndSpeedLineDropReport) {
       .out_ticks = frames_to_ticks(72, seq.fps).value(),
       .effects = {},
       .color_preset_json = {},
+      .motion = {},
   });
   seq.tracks.push_back(std::move(v1));
   src.sequences.push_back(std::move(seq));
