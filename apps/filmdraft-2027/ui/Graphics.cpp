@@ -458,8 +458,15 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
                 if (h.id.rfind(prefix, 0) == 0) { found = &h; break; }
             if (!found) return "ui.clickHit: nothing was drawn with the id " + prefix;
             const float cx = found->r.x + found->r.w / 2, cy = found->r.y + found->r.h / 2;
+            // Where inside the click it stops, if it stops: the down, the paint that follows it, or the up.
+            std::fprintf(stderr, "clickHit %s: down at %.0f,%.0f\n", prefix.c_str(), cx, cy);
+            std::fflush(stderr);
             mouseDown(cx, cy, 0, dbl, 0);
+            std::fprintf(stderr, "clickHit %s: down returned\n", prefix.c_str());
+            std::fflush(stderr);
             mouseUp(cx, cy, 0);
+            std::fprintf(stderr, "clickHit %s: up returned\n", prefix.c_str());
+            std::fflush(stderr);
         } else if (name == "project.save") {
             if (m_projectPath.empty()) return "project.save: no location";
             save(false);
