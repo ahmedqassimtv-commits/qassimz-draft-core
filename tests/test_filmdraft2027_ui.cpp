@@ -857,3 +857,47 @@ FTEST(filmdraft2027_theme_changes_the_colours) {
     ed.command("theme:dark");
     FCHECK(ed.themeColor(draftui::rgb(0x1E1E1E)) == darkPanel);
 }
+
+FTEST(filmdraft2027_every_preferences_page_opens_or_says_why) {
+    // Every page stays in the list: a page removed now has to be added back later. One that cannot change the program
+    // yet is greyed, cannot be opened, and says why on hover; it opens by itself once one of its settings is read.
+    FakeHost host(freshDir("fd2027_prefs_pages"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const char* pages[] = {"General",  "Appearance", "Audio",      "Audio Hardware", "Auto Save", "Capture",
+                           "Collaboration", "Graphics", "Labels", "Media",       "Media Cache", "Memory",
+                           "Playback", "Timeline",   "Trim",       "Transcription"};
+    for (const char* page : pages) {
+        const std::string why = ed.prefPageWhy(page);
+        // Never both, and never neither: a page either opens or explains itself.
+        if (!why.empty()) FCHECK(why.size() > 20);
+    }
+    // The pages with something the code reads open, including Audio Hardware, whose default output the device work wired.
+    FCHECK(std::string(ed.prefPageWhy("General")).empty());
+    FCHECK(std::string(ed.prefPageWhy("Appearance")).empty());
+    FCHECK(std::string(ed.prefPageWhy("Auto Save")).empty());
+    FCHECK(std::string(ed.prefPageWhy("Graphics")).empty());
+    FCHECK(std::string(ed.prefPageWhy("Audio Hardware")).empty());
+    FCHECK(std::string(ed.prefPageWhy("Media Cache")).empty());
+    FCHECK(std::string(ed.prefPageWhy("Memory")).empty());
+    FCHECK(std::string(ed.prefPageWhy("Timeline")).empty());
+    // The ones with nothing behind them say so.
+    FCHECK(!std::string(ed.prefPageWhy("Capture")).empty());
+    FCHECK(!std::string(ed.prefPageWhy("Transcription")).empty());
+    FCHECK(!std::string(ed.prefPageWhy("Collaboration")).empty());
+    // Rows inside a working page are greyed with a reason, never hidden: the five Audio Hardware rows that used to be
+    // hidden are on the page, each with its reason.
+    for (const char* row : {"Device class", "Master clock", "I/O buffer size", "Sample rate", "Output mapping"})
+        FCHECK(std::string(fd::prefWhyNot(std::string("Audio Hardware/") + row)).size() > 20);
+    // And nothing is both wired and excused.
+    for (const char* page : pages)
+        for (const std::string& r : ed.prefsPageControls(page)) {
+            const auto colon = r.find(':');
+            if (colon == std::string::npos) continue;
+            std::string label = r.substr(colon + 1);
+            if (label.size() > 3 && label.compare(label.size() - 3, 3, ":on") == 0) label.resize(label.size() - 3);
+            const std::string key = std::string(page) + "/" + label;
+            FCHECK(std::string(fd::prefWhyNot(key)).empty() || !fd::prefReadByCode(key));
+        }
+}

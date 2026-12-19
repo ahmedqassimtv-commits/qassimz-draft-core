@@ -275,7 +275,8 @@ public:
         return out;
     }
     // The controls a Preferences page board makes, as "kind:label" (tests).
-    std::vector<std::string> prefsPageControls(const std::string& page);  // the sequence's text layers' words, in time order (tests)
+    std::vector<std::string> prefsPageControls(const std::string& page);
+    const char* prefPageWhy(const std::string& page);  // "" when the page can change something (Dialogs.cpp)  // the sequence's text layers' words, in time order (tests)
     std::pair<int, int> sequenceSize() const { return {m_seqW, m_seqH}; }
 
 private:
