@@ -146,6 +146,17 @@ struct EncodeSettings {
     // Codec profile. ProRes ("prores_ks"): proxy | lt | standard | hq (default) | 4444 | 4444xq.
     // DNxHR ("dnxhd"): dnxhr_lb | dnxhr_sq | dnxhr_hq (default) | dnxhr_hqx | dnxhr_444.
     std::string profile;
+    // Audio-only export: the file holds a sound stream and no picture at all (an MP3, WAV, M4A, FLAC, Opus or
+    // AIFF). `audioCodec` is the FFmpeg encoder; `withAudio` is ignored (there is nothing else to write).
+    bool audioOnly = false;
+    // The audio encoder, by FFmpeg name: "aac", "libmp3lame", "flac", "libopus", "libvorbis", "pcm_s16le",
+    // "pcm_s16be", "pcm_s24le". A name this build has no encoder for is an error, never another coding.
+    std::string audioCodec = "aac";
+    // The container, by FFmpeg muxer name: "mp4", "mov", "ipod" (an Apple .m4v/.m4a), "matroska", "webm",
+    // "avi", "mpegts", "mxf", "mp3", "wav", "flac", "opus", "aiff". Empty = chosen from the file name,
+    // which is wrong for .m4v (FFmpeg reads that extension as raw MPEG-4 video), so a caller that wants an
+    // Apple .m4v names "ipod".
+    std::string container;
 };
 
 class MediaWriter {
