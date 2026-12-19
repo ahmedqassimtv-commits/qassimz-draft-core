@@ -795,6 +795,9 @@ private:
         std::vector<Sound> audioOptions;
         bool available = false;
         bool hardware = false;
+        // Whether this format's encoder has a quality setting at all, and the sentence to show when it has none.
+        bool qualityControl = true;
+        std::string qualityReason;
     };
     const std::vector<ExportRow>& exportRows();
     // The format the page last showed: when it changes, the settings that belong to the old one are reset to the new

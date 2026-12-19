@@ -362,6 +362,8 @@ const std::vector<Editor::ExportRow>& Editor::exportRows() {
                 r.reason = f.at("reason").asString();
                 r.available = f.at("available").asBool();
                 r.hardware = f.at("hardware").asBool();
+                r.qualityControl = f.at("qualityControl").asBool();
+                r.qualityReason = f.at("qualityReason").asString();
                 for (const auto& a : f.at("audioOptions").asArray()) r.audioOptions.push_back({a.at("codec").asString(), a.at("label").asString()});
                 rows.push_back(std::move(r));
             }
@@ -502,11 +504,20 @@ void Editor::paintExportPage(const Rect& a) {
     ry += 40;
     const Quality& q = kQualities[std::size_t(std::clamp(m_exportChoice["quality"], 0, 2))];
     const double mbps = q.mbpsAt1080 * double(m_seqW) * m_seqH / (1920.0 * 1080.0) * (m_exportChoice["format"] == 0 ? 1.0 : 0.6);
-    char br[64];
-    std::snprintf(br, sizeof br, "Constant quality (CRF %d) · about %.0f Mbps", q.crf, mbps);
-    label("Bitrate");
-    choiceField("exp:bitrate", {fx, ry, fw, 24}, presets.empty() ? std::vector<std::string>{} : std::vector<std::string>{br}, m_exportChoice["bitrate"]);
-    ry += 28;
+    // The format's own encoder decides whether the quality setting can do anything: OpenH264, the LGPL build's
+    // software H.264, ignores it completely (measured: two qualities, the same file). Rather than draw a control that
+    // changes nothing, the page says why in place.
+    if (row && !row->qualityControl) {
+        label("Quality");
+        fixedField(ry, "fixed by the encoder", row->qualityReason);
+        ry += 40;
+    } else {
+        char br[64];
+        std::snprintf(br, sizeof br, "Constant quality (CRF %d) · about %.0f Mbps", q.crf, mbps);
+        label("Bitrate");
+        choiceField("exp:bitrate", {fx, ry, fw, 24}, presets.empty() ? std::vector<std::string>{} : std::vector<std::string>{br}, m_exportChoice["bitrate"]);
+        ry += 28;
+    }
     label("Encoding");
     choiceField("exp:encoding", {fx, ry, fw, 24}, {"Hardware (when there is one)", "Software"}, m_exportChoice["encoding"]);
     ry += 33;
