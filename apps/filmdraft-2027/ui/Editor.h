@@ -213,6 +213,7 @@ public:
         signIn();
         return m_signInError;
     }
+    const qd::Json* effectSpec(const std::string& type) { return fxSpec(type); }  // tests: the effect's board
     std::string fxDescription(const std::string& type) {  // tests
         const qd::Json* s = fxSpec(type);
         return s ? s->at("description").asString() : std::string();
@@ -828,5 +829,8 @@ private:
     std::atomic<bool> m_exporting{false};
     double m_exportProgress = 0;
 };
+
+// Effect Controls row order for one effect (EffectControls.cpp): the board's rows first, engine parameters after.
+std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);
 
 }  // namespace fd
