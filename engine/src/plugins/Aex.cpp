@@ -12,6 +12,7 @@
 #include <set>
 #include <span>
 #include <thread>
+#include <vector>
 
 #include "AexProtocol.h"
 #include "qd/core/Json.h"
@@ -113,16 +114,63 @@ private:
         if (!CreatePipe(&inRead, &inWrite, &sa, 1 << 20) || !CreatePipe(&outRead, &outWrite, &sa, 1 << 20)) return false;
         SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
         SetHandleInformation(outRead, HANDLE_FLAG_INHERIT, 0);
-        STARTUPINFOW si{};
-        si.cb = sizeof(si);
-        si.dwFlags = STARTF_USESTDHANDLES;
-        si.hStdInput = inRead;
-        si.hStdOutput = outWrite;
-        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+
+        // The child's standard error: a duplicate of the editor's, made inheritable for this one launch, so the
+        // host's diagnostics still reach the log without handing over the editor's own handle (a NUL handle if
+        // there is no standard error to duplicate).
+        HANDLE childErr = INVALID_HANDLE_VALUE;
+        const HANDLE parentErr = GetStdHandle(STD_ERROR_HANDLE);
+        if (parentErr == nullptr || parentErr == INVALID_HANDLE_VALUE ||
+            !DuplicateHandle(GetCurrentProcess(), parentErr, GetCurrentProcess(), &childErr, 0, TRUE,
+                             DUPLICATE_SAME_ACCESS))
+            childErr = CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0,
+                                   nullptr);
+        if (childErr == INVALID_HANDLE_VALUE) {
+            CloseHandle(inRead);
+            CloseHandle(inWrite);
+            CloseHandle(outRead);
+            CloseHandle(outWrite);
+            return false;
+        }
+
+        // Only the three handles the protocol needs may cross into the plugin's process. bInheritHandles alone
+        // hands the child every inheritable handle in the editor - the open project, the audio device, a licence
+        // socket - so the list is named explicitly. This is the only mechanism Windows offers: inheritance cannot
+        // be switched off wholesale while still passing the pipes.
+        HANDLE inherited[3] = {inRead, outWrite, childErr};
+        SIZE_T attrSize = 0;
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &attrSize);
+        std::vector<char> attrStorage(attrSize > 0 ? attrSize : 1);
+        auto* attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrStorage.data());
+        const bool attrsStarted = InitializeProcThreadAttributeList(attrs, 1, 0, &attrSize) != FALSE;
+        const bool attrsOk =
+            attrsStarted && UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited,
+                                                      sizeof inherited, nullptr, nullptr) != FALSE;
+        if (!attrsOk) {
+            QD_ERROR("could not restrict the handles qd-aex-host.exe inherits ({})", m_plugin);
+            if (attrsStarted) DeleteProcThreadAttributeList(attrs);
+            CloseHandle(childErr);
+            CloseHandle(inRead);
+            CloseHandle(inWrite);
+            CloseHandle(outRead);
+            CloseHandle(outWrite);
+            return false;
+        }
+
+        STARTUPINFOEXW si{};
+        si.StartupInfo.cb = sizeof(si);
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdInput = inRead;
+        si.StartupInfo.hStdOutput = outWrite;
+        si.StartupInfo.hStdError = childErr;
+        si.lpAttributeList = attrs;
         PROCESS_INFORMATION pi{};
         std::wstring cmd = L"\"" + wide(m_exe) + L"\" \"" + wide(m_plugin) + L"\"";
-        const BOOL ok = CreateProcessW(wide(m_exe).c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
-                                       nullptr, &si, &pi);
+        const BOOL ok = CreateProcessW(wide(m_exe).c_str(), cmd.data(), nullptr, nullptr, TRUE,
+                                       CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr,
+                                       &si.StartupInfo, &pi);
+        DeleteProcThreadAttributeList(attrs);
+        CloseHandle(childErr);
         CloseHandle(inRead);
         CloseHandle(outWrite);
         if (!ok) {
@@ -134,6 +182,59 @@ private:
         m_process = pi.hProcess;
         m_in = inWrite;
         m_out = outRead;
+        // Third-party code runs in that process, so it goes into a job object before anything is asked of it. If the
+        // job cannot be set, the host is not started: a plugin running unconfined is the thing this exists to
+        // prevent.
+        if (!confine()) {
+            QD_ERROR("could not confine qd-aex-host.exe for {} in a job object", m_plugin);
+            TerminateProcess(m_process, 1);
+            CloseHandle(m_process);
+            CloseHandle(m_in);
+            CloseHandle(m_out);
+            m_process = m_in = m_out = nullptr;
+            return false;
+        }
+        return true;
+    }
+
+    // Not done here, and named so nobody reads it as done: the host still runs with the editor's own token. An
+    // AppContainer needs a container profile plus a read grant on whatever folder each user keeps .aex plugins in;
+    // qcore-ipc already has that launch path (process_win32.cpp, app_container_sid, measured by
+    // apps/spike-appcontainer). Until the grant exists at install time a container would make every plugin fail to
+    // load, so what confines the host here is the job object and the handle list.
+    //
+    // The host renders third-party effect code, so it lives inside a job object: KILL_ON_JOB_CLOSE ties the host's
+    // life to this object, so nothing of it survives the editor; DIE_ON_UNHANDLED_EXCEPTION ends a host whose
+    // plugin throws instead of leaving it parked in Windows Error Reporting; and the process memory cap stops one
+    // effect from taking the machine with it. 2 GiB, twice the media worker's 1 GiB, because an effect renders whole
+    // frames at the project's resolution.
+    static constexpr SIZE_T kHostMemoryCap = SIZE_T(2) << 30;
+
+    bool confine() {
+        if (m_job == nullptr) {
+            m_job = CreateJobObjectW(nullptr, nullptr);
+            if (m_job == nullptr) {
+                QD_ERROR("CreateJobObject failed ({})", GetLastError());
+                return false;
+            }
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE |
+                                                      JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION |
+                                                      JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            limits.ProcessMemoryLimit = kHostMemoryCap;
+            if (SetInformationJobObject(m_job, JobObjectExtendedLimitInformation, &limits, sizeof limits) == FALSE) {
+                QD_ERROR("SetInformationJobObject failed ({})", GetLastError());
+                CloseHandle(m_job);
+                m_job = nullptr;
+                return false;
+            }
+        }
+        // A job cannot always be joined (a host that is itself in a job which forbids nesting refuses this), and
+        // that is reported as a failure rather than a warning: the caller's answer to it is not to run the plugin.
+        if (AssignProcessToJobObject(m_job, m_process) == FALSE) {
+            QD_ERROR("AssignProcessToJobObject failed ({})", GetLastError());
+            return false;
+        }
         return true;
     }
 
@@ -151,6 +252,8 @@ private:
         if (m_in) CloseHandle(m_in);
         if (m_out) CloseHandle(m_out);
         m_process = m_in = m_out = nullptr;
+        if (m_job) CloseHandle(m_job);  // KILL_ON_JOB_CLOSE: whatever is left of the host dies here
+        m_job = nullptr;
     }
 
     bool write(const void* data, size_t n) {
@@ -197,7 +300,7 @@ private:
 
     std::mutex m_mutex;
     std::string m_exe, m_plugin;
-    HANDLE m_process = nullptr, m_in = nullptr, m_out = nullptr;
+    HANDLE m_process = nullptr, m_in = nullptr, m_out = nullptr, m_job = nullptr;
 };
 
 #else

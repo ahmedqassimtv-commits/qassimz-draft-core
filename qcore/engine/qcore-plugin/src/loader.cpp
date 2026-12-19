@@ -2,10 +2,12 @@
 // operations this file implements (ORDER 65 section 3.3).
 #include "qcore/plugin/loader.hpp"
 
+#include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -123,6 +125,21 @@ std::string platform_reason() {
   return result<std::vector<std::uint8_t>>::ok(std::move(bytes));
 }
 
+// Two hex digests are the same digest whatever case they are written in: the record is lower case, a pinned
+// value comes from wherever the reviewer wrote it down.
+[[nodiscard]] bool same_digest(std::string_view a, std::string_view b) {
+  if (a.size() != b.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (std::tolower(static_cast<unsigned char>(a[i])) !=
+        std::tolower(static_cast<unsigned char>(b[i]))) {
+      return false;
+    }
+  }
+  return true;
+}
+
 [[nodiscard]] std::string hex_digest(const qcore::security::sha256_digest& digest) {
   static constexpr char kHex[] = "0123456789abcdef";
   std::string text;
@@ -234,6 +251,18 @@ result<loaded_plugin> load_plugin_file(const std::filesystem::path& path,
     return refuse(path, options,
                   detail::plugin_error(errors::kModuleLoadFailed,
                                        "cannot hash " + qcore::path_to_utf8(path)));
+  }
+
+  const std::string file_hash = hex_digest(digest.value());
+  if (options.expected_sha256.has_value() &&
+      !same_digest(*options.expected_sha256, file_hash)) {
+    // Refused before open_module(): a file whose bytes are not the ones the caller pinned is never mapped into
+    // this process, so its DllMain does not run.
+    return refuse(path, options,
+                  detail::plugin_error(errors::kModuleLoadFailed,
+                                       qcore::path_to_utf8(path) + " hashes to " +
+                                           file_hash + ", not the expected " +
+                                           *options.expected_sha256));
   }
 
   void* const module = open_module(path);
@@ -360,7 +389,7 @@ result<loaded_plugin> load_plugin_file(const std::filesystem::path& path,
 
   plugin.metadata_ = metadata;
   plugin.record_.path = qcore::path_to_utf8(path);
-  plugin.record_.file_hash = hex_digest(digest.value());
+  plugin.record_.file_hash = file_hash;
   plugin.record_.id = metadata->id;
   plugin.record_.name = metadata->name != nullptr ? metadata->name : "";
   plugin.record_.version = metadata->version != nullptr ? metadata->version : "";
