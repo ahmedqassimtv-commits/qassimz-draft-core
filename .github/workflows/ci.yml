@@ -356,7 +356,7 @@ jobs:
           $env:FILMDRAFT_SCRIPT = "$PWD\menu-steps.json"
           $env:FILMDRAFT_SHOT = "$PWD\dropdown.png"
           $env:FILMDRAFT_SHOT_SCREEN = '1'
-          $env:FILMDRAFT_SHOT_MENU = 'program:quality'
+          $env:FILMDRAFT_SHOT_MENU = 'pgm:quality'
           if (Test-Path dropdown.png) { Remove-Item dropdown.png }
           $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput dropdown.log -RedirectStandardError dropdown.err
           if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error 'the program did not close within 90 s'; exit 1 }
