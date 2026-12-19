@@ -602,6 +602,10 @@ private:
     Rect dialogFrame(const Rect& card, const std::string& title);
     void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});
+    // A numeric field: the same field, plus a scrub. Press and drag left or right and the number moves; press and let
+    // go still types, and a field being typed in never scrubs. One rule for every number in the program.
+    void numericField(const std::string& id, const Rect& r, std::string& value, double step, double min, double max,
+                      std::function<void()> changed);
     void checkBox(const std::string& id, float x, float y, bool& value, std::string_view label, bool enabled = true,
                   std::function<void(bool)> changed = {});
     void choiceField(const std::string& id, const Rect& r, const std::vector<std::string>& options, int& value,
@@ -792,5 +796,9 @@ private:
     std::atomic<bool> m_exporting{false};
     double m_exportProgress = 0;
 };
+
+// The value a scrub lands on, for the test: the field's own text moved by dx at step per pixel, fine with Shift,
+// coarse with Ctrl or Alt, held inside min..max, in the field's own number of decimals.
+std::string scrubValueForTest(const std::string& start, float dx, double step, unsigned mods, double min, double max);
 
 }  // namespace fd
