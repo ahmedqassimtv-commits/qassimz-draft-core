@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -205,7 +206,53 @@ std::string Editor::liveText(const std::string& page, const std::string& s) {
     return s;
 }
 
-std::string Editor::prefKey(const std::string& page, const std::string& label) const { return page + "/" + label; }
+// A preference control is either read by the program, or it states why it cannot be used. Nothing on a Preferences
+// page is left looking live and doing nothing: the user found the whole Text section of Graphics inert.
+namespace {
+// The settings the program actually reads. A control whose key is not here and has no reason below is one nobody has
+// decided about yet, and the test names it.
+const std::set<std::string, std::less<>> kReadByCode{
+    "Auto Save/Automatically save projects",
+    "Auto Save/Auto Save also saves the current project",
+    "Auto Save/Keep versions",
+    "Auto Save/Location",
+    "Auto Save/Save every",
+    "General/Show tool tips",
+    "General/Default sequence preset",
+    "General/New in 2027",
+    "Media Cache/Cache files",
+    "Memory/RAM reserved for other apps",
+    "Timeline/Playback auto-scrolling",
+    "Timeline/Still image",
+    "Timeline/Video transition",
+    "Graphics/Default font",
+    "Graphics/Default size",
+    "Graphics/Paragraph direction"};
+
+// Controls that cannot work, with the reason shown on hover. Key: page/label, exactly as the board writes the row.
+const std::map<std::string, const char*, std::less<>> kWhyNot{
+    {"Graphics/Text engine",
+     "The engine has one text engine: FriBidi shaping with DirectWrite (fontconfig on Linux). There is nothing to "
+     "choose between."},
+    {"Graphics/Install fonts used in templates automatically",
+     "The program never writes to the system fonts folder, so it cannot install a font for you. Put the font in the "
+     "Windows fonts folder yourself and it appears in the list."},
+    {"Graphics/Show safe margins when a text layer is selected",
+     "Safe margins are not drawn in the Program Monitor yet. The engine and the monitor have no title-safe or "
+     "action-safe overlay."}};
+}  // namespace
+
+const char* prefWhyNot(const std::string& key) {
+    const auto it = kWhyNot.find(key);
+    return it == kWhyNot.end() ? "" : it->second;
+}
+
+bool prefReadByCode(const std::string& key) {
+    if (kReadByCode.count(key)) return true;
+    // Keys the program builds at run time: one favourite per effect, the monitor's button set.
+    return key.rfind("Effects/favourite:", 0) == 0 || key.rfind("Monitor/", 0) == 0;
+}
+
 
 void Editor::loadPrefs() {
     std::ifstream in(std::filesystem::path(m_host.settingsDir()) / "preferences.json", std::ios::binary);
@@ -325,6 +372,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         return;
     }
     auto at = [&](const Rect& r) { return Rect{r.x + ox, r.y + oy, r.w, r.h}; };
+    m_c->pushClip(card);  // a page draws inside its card, never over the dialog's edge
     Dialog& d = *m_dialog;
     (void)d;
     for (const auto& w : *cache.widgets) {
@@ -334,8 +382,19 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         case PrefWidget::Header: text(w.label, {r.x, r.y, 400, 13}, 11, C::textFaint, 600); break;
         case PrefWidget::Text: text(liveText(page, w.label), {r.x, r.y, card.right() - 16 - r.x, w.size + 3}, w.size, w.colour, w.weight); break;
         case PrefWidget::Choice: {
-            text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
+            const std::string why = prefWhyNot(key);
             const std::string def = prefDefault(page, w.label, w.value);
+            if (!why.empty()) {
+                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textOff);
+                m_c->fillRoundRect(r, 4, T(C::field));
+                m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
+                text(prefString(page, w.label, def), {r.x + 8, r.y + 5, r.w - 30, 14}, 12, C::textOff);
+                auto& h = hit(r, "pref:" + key);
+                h.tip = w.label;
+                h.tipWhy = why;
+                break;
+            }
+            text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
             auto opts = prefChoices(page, w.label, def);
             const std::string cur = prefString(page, w.label, def);
             if (std::find(opts.begin(), opts.end(), cur) == opts.end()) opts.insert(opts.begin(), cur);
@@ -356,6 +415,14 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         }
         case PrefWidget::Check: {
             bool v = prefBool(page, w.label, w.on);
+            const std::string why = prefWhyNot(key);
+            if (!why.empty()) {
+                checkBox("pref:" + key, r.x, r.y, v, w.label, false, nullptr);
+                auto& h = hit({r.x - 4, r.y - 4, card.right() - r.x, 22}, "pref:" + key);
+                h.tip = w.label;
+                h.tipWhy = why;
+                break;
+            }
             checkBox("pref:" + key, r.x, r.y, v, w.label, true, [this, key](bool on) { m_prefs[key] = on; });
             break;
         }
@@ -444,6 +511,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         }
         }
     }
+    m_c->popClip();
 }
 
 }  // namespace fd

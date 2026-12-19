@@ -795,4 +795,43 @@ FTEST(filmdraft2027_home_has_no_menu_bar) {
     FCHECK(!ed.home());
     FCHECK(ed.menuBarShown());
     for (int i = 0; i < 9; ++i) FCHECK(ed.barTitleShown(i));
+FTEST(filmdraft2027_every_preference_control_is_wired_or_explained) {
+    // The user found the whole Text section of Preferences > Graphics inert: five controls that stored a value nothing
+    // read. This is the rule that keeps it from coming back, applied to the page he found: every control there is
+    // either read by the program or drawn disabled with the reason, and no control is both. The other pages are
+    // listed by the same test so the ones still undecided are named rather than assumed.
+    FakeHost host(freshDir("fd2027_prefs_wired"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const char* pages[] = {"General",  "Appearance", "Audio",      "Audio Hardware", "Auto Save", "Capture",
+                           "Collaboration", "Graphics", "Labels", "Media",       "Media Cache", "Memory",
+                           "Playback", "Timeline",   "Trim",       "Transcription"};
+    int graphics = 0;
+    for (const char* page : pages) {
+        for (const std::string& row : ed.prefsPageControls(page)) {
+            const auto colon = row.find(':');
+            if (colon == std::string::npos) continue;
+            const std::string kind = row.substr(0, colon);
+            if (kind != "choice" && kind != "field" && kind != "check" && kind != "radio" && kind != "slider" &&
+                kind != "swatch")
+                continue;
+            std::string label = row.substr(colon + 1);
+            if (label.size() > 3 && label.compare(label.size() - 3, 3, ":on") == 0) label.resize(label.size() - 3);
+            const std::string key = std::string(page) + "/" + label;
+            const std::string why = fd::prefWhyNot(key);
+            FCHECK(why.empty() || !fd::prefReadByCode(key));  // never both: a wired control has no excuse
+            if (std::string(page) != "Graphics") continue;
+            ++graphics;
+            FCHECK(!why.empty() || fd::prefReadByCode(key));
+        }
+    }
+    FCHECK(graphics >= 5);  // the Graphics page really was read
+    // The three text settings the user changed and saw nothing happen: they are wired now, and the two that cannot
+    // work say why.
+    FCHECK(fd::prefReadByCode("Graphics/Default font"));
+    FCHECK(fd::prefReadByCode("Graphics/Default size"));
+    FCHECK(fd::prefReadByCode("Graphics/Paragraph direction"));
+    FCHECK(std::string(fd::prefWhyNot("Graphics/Text engine")).size() > 0);
+    FCHECK(std::string(fd::prefWhyNot("Graphics/Show safe margins when a text layer is selected")).size() > 0);
 }

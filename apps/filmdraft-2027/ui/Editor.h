@@ -27,6 +27,11 @@
 #include "qd/core/Json.h"
 
 namespace fd {
+
+// A preference control is either wired to something that reads it, or it states why it cannot be used (PrefsPages.cpp).
+// Empty means wired. prefWired is the same question the other way round, for the test that keeps it that way.
+const char* prefWhyNot(const std::string& key);
+bool prefReadByCode(const std::string& key);
 using draftui::Canvas;
 using draftui::Color;
 using draftui::Rect;
