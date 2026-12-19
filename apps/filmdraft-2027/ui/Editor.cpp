@@ -1046,6 +1046,9 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
         else if (it->down) fn = it->down;
     }
     const std::string editing = m_editId;
+    // The press is drawn before the handler runs, so the control goes down while the button is held even when the
+    // handler does nothing visible until release.
+    if (!m_pressed.empty()) m_host.invalidate();
     if (fn) fn(m_mouse);
     // A click anywhere but the field being typed in ends the typing.
     if (!editing.empty() && m_editId == editing && m_pressed != editing) {
@@ -1088,6 +1091,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
 void Editor::mouseUp(float x, float y, int) {
     m_mouse.x = x;
     m_mouse.y = y;
+    if (!m_pressed.empty()) m_host.invalidate();  // back up on release
     m_pressed.clear();
     if (m_drag) {
         auto d = std::move(*m_drag);
