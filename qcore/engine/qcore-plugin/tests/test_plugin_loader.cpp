@@ -2,6 +2,7 @@
 // record it produces for a plugin that loads.
 #include "qcore/plugin/loader.hpp"
 
+#include <cctype>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
@@ -97,6 +98,39 @@ TEST(PluginLoader, LoadRecordHashMatchesTheFileBytes) {
   EXPECT_EQ(first.value().record().file_hash, second.value().record().file_hash);
   auto other = load_plugin_file(std::filesystem::path(QCORE_TEST_BAD_ABI2));
   EXPECT_FALSE(other.has_value());
+}
+
+TEST(PluginLoader, RefusesAFileWhoseHashIsNotThePinnedOne) {
+  load_options options;
+  options.expected_sha256 = std::string(64, '0');
+  const auto loaded = load_plugin_file(sample_path(), options);
+  ASSERT_FALSE(loaded.has_value());
+  EXPECT_EQ(loaded.error().code, qcore::plugin::errors::kModuleLoadFailed);
+  EXPECT_NE(loaded.error().message.find("not the expected"), std::string::npos);
+}
+
+TEST(PluginLoader, LoadsAFileWhoseHashIsThePinnedOne) {
+  // The recorded hash is the file's own bytes, so loading once tells the test what to pin; the pinned value is the
+  // same bytes stated in advance, which is what a caller that reviewed a plugin has.
+  const auto first = load_plugin_file(sample_path());
+  ASSERT_TRUE(first.has_value());
+  const std::string pinned = first.value().record().file_hash;
+  ASSERT_EQ(pinned.size(), 64U);
+
+  load_options options;
+  options.expected_sha256 = pinned;
+  const auto second = load_plugin_file(sample_path(), options);
+  ASSERT_TRUE(second.has_value());
+  EXPECT_EQ(second.value().record().file_hash, pinned);
+
+  // Upper case is the same digest.
+  std::string upper = pinned;
+  for (char& c : upper) {
+    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+  }
+  load_options upper_options;
+  upper_options.expected_sha256 = upper;
+  EXPECT_TRUE(load_plugin_file(sample_path(), upper_options).has_value());
 }
 
 TEST(PluginLoader, MapsAPluginRefusalToAModuleError) {

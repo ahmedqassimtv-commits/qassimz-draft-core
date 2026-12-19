@@ -37,11 +37,24 @@ struct ImportReport {
     std::vector<std::string> missingMedia;  // referenced files that don't exist on this machine
 };
 
+// What exportPrproj() must do about content the .prproj writer cannot carry. A .prproj that opens in Premiere and
+// quietly differs from the edit is worse than an export that stops, so a loss that changes what the edit is
+// (a speed change, a keyframed effect parameter, a title, a mix) fails the export and names itself; content that
+// is left out without changing the rest (motion settings, clip markers) is reported and the export goes ahead.
+// Either way the export writes nothing when it fails.
+struct PrprojExportOptions {
+    // Write the file anyway, leaving out what the writer cannot carry. Off by default.
+    bool allowLossy = false;
+    // When not null, filled with one line per kind of loss found, whether or not the export goes ahead.
+    std::vector<std::string>* losses = nullptr;
+};
+
 Format formatFromPath(const std::string& path);
 const char* formatName(Format f);
 
 Result<ProjectPtr> importFile(const std::string& path, ImportReport* report = nullptr, Format format = Format::Auto);
-Result<void> exportSequence(const Project& project, const Sequence& seq, const std::string& path, Format format = Format::Auto);
+Result<void> exportSequence(const Project& project, const Sequence& seq, const std::string& path,
+                            Format format = Format::Auto, const PrprojExportOptions& prproj = {});
 
 // Parsers on in-memory text (used by the file functions; handy for tests and the UXP bridge).
 Result<ProjectPtr> importFcp7Xml(const std::string& xml, const std::string& baseDir, ImportReport& rep);
@@ -54,7 +67,9 @@ std::string exportFcp7Xml(const Sequence& seq);
 std::string exportFcpxml(const Sequence& seq);
 std::string exportEdl(const Sequence& seq);
 std::string exportOtio(const Sequence& seq);
-Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq);  // gzip-compressed .prproj bytes
+// gzip-compressed .prproj bytes. Refuses, and writes nothing, when the sequence holds content the writer cannot
+// carry; the error names each kind of loss and where it is.
+Result<std::vector<uint8_t>> exportPrproj(const Sequence& seq, const PrprojExportOptions& options = {});
 
 // Our node / audio-effect type for an Adobe effect name or match name ("Gaussian Blur", "AE.ADBE Gaussian Blur 2").
 std::string videoEffectForAdobe(const std::string& name);

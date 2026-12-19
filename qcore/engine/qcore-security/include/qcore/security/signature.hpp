@@ -110,6 +110,15 @@ bool is_revocation_key_configured() noexcept;
 qcore::result<void> verify_revocation_payload(
     const signed_payload_request& request, const rollback_guard& guard);
 
+// Account sessions (FilmDraft Pro sign-in, REG-280): the account server signs each session it issues
+// (payload_type "account.session", version = the issue time in seconds) with its own Ed25519 key, separate from
+// the production signing key and the revocation key. The app keeps the signed session and checks it here before
+// every launch, so a session file cannot be written or edited by hand. Fails closed with kSecurityNotConfigured
+// until the server's public key is embedded in src/signature.cpp (its key ceremony comes with the server).
+bool is_session_key_configured() noexcept;
+qcore::result<void> verify_session_payload(const signed_payload_request& request,
+                                           const rollback_guard& guard);
+
 // Verifies signature against the pinned production Ed25519 public key and
 // checks `request.version > guard.highest_seen(request.payload_type)`.
 // Pure verification (does not mutate `guard`). Fails closed with
