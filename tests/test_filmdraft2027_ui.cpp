@@ -122,6 +122,46 @@ FTEST(filmdraft2027_menus_are_the_boards_bound_to_commands) {
     FCHECK(row(help, "About FilmDraft Pro…") && row(help, "About FilmDraft Pro…")->enabled && help.back().label == "Sign In…");
 }
 
+// The owner's rule: a row the menus disable says why. Never hidden, never silent - every disabled row carries the
+// reason (the engine cannot, the program does not call it yet, or the project is in a state that rules it out), and
+// an enabled row carries none, so a stale reason cannot linger on a row that now works.
+FTEST(filmdraft2027_every_disabled_command_says_why) {
+    FakeHost host(freshDir("fd2027_reasons"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    int disabled = 0, enabled = 0;
+    std::vector<std::string> silent, stale;
+    std::function<void(const std::vector<draftui::MenuItem>&)> walk = [&](const std::vector<draftui::MenuItem>& items) {
+        for (const auto& it : items) {
+            if (it.separator) continue;
+            if (it.submenu) {
+                walk(it.items);
+                continue;
+            }
+            if (it.enabled) {
+                ++enabled;
+                if (!it.reason.empty()) stale.push_back(it.label + " (" + it.reason + ")");
+            } else {
+                ++disabled;
+                if (it.reason.empty()) silent.push_back(it.label);
+            }
+        }
+    };
+    // Without a project, then with one: the two states the menus are drawn in, and both must say why.
+    for (int i = 0; i < 9; ++i) walk(ed.barItems(i));
+    const int disabledWithoutProject = disabled;
+    FCHECK(ed.newProject());
+    disabled = enabled = 0;
+    for (int i = 0; i < 9; ++i) walk(ed.barItems(i));
+    for (const auto& s : silent) std::printf("  disabled with no reason: %s\n", s.c_str());
+    for (const auto& s : stale) std::printf("  enabled but still carries a reason: %s\n", s.c_str());
+    FCHECK(disabledWithoutProject > 0);
+    FCHECK(disabled > 0);
+    FCHECK(silent.empty());
+    FCHECK(stale.empty());
+}
+
 // Every Preferences page is its board: the rows become the controls they show.
 FTEST(filmdraft2027_preferences_pages_come_from_their_boards) {
     FakeHost host(freshDir("fd2027_prefs"));

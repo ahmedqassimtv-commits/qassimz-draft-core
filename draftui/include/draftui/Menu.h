@@ -21,6 +21,7 @@ struct MenuItem {
     std::string command;          // what the program does when it is chosen (empty: the label)
     bool separator = false;
     bool enabled = true;
+    std::string reason;           // why a disabled row cannot run: a disabled row always says why
     bool checked = false;
     bool submenu = false;         // has a chevron (items may still be empty: filled by the program)
     Color swatch{0};              // a label colour square (Label submenu), alpha 0 = none
@@ -46,6 +47,7 @@ struct MenuStyle {
     static constexpr float pad = 4, row = 24, separator = 9, textX = 32, checkX = 10, shortcutRight = 14;
     static constexpr float radius = 4, rowRadius = 3, inset = 4, minWidth = 200;
     static constexpr float labelSize = 12, shortcutSize = 10.5f, barTextSize = 12;
+    static constexpr float reasonMaxWidth = 300;  // how much of a disabled row's reason the menu shows
     static constexpr Color fill = rgb(0x2C2C2C), text = rgb(0xDBDBDB), shortcut = rgb(0x8A8A8A);
     static constexpr Color disabled = rgb(0x6D6D6D), separatorLine = rgba(0xFFFFFF1A);
     static constexpr Color hover = rgb(0xF0A34A), hoverText = rgb(0x1C1206), barOpen = rgb(0x3A3A3A);

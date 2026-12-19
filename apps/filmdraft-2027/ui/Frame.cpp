@@ -198,11 +198,15 @@ void Editor::bind(std::vector<MenuItem>& items) {
         if (it.submenu) {
             bind(it.items);
             it.enabled = std::any_of(it.items.begin(), it.items.end(), [](const MenuItem& s) { return !s.separator && s.enabled; });
+            it.reason = it.enabled ? std::string() : std::string("nothing in it can be used right now");
             it.checked = false;
             continue;
         }
         it.enabled = enabled(it.command);
         it.checked = checked(it.command);
+        // A row the menus disable says why: the engine has no way, the program does not call it yet, or the project
+        // is in a state that rules it out.
+        it.reason = it.enabled ? std::string() : disabledReason(it.command);
         // the shortcut shown is the one the keyboard really has (Keyboard Shortcuts can change it)
         if (const std::string k = shortcutOf(it.label); !k.empty()) it.shortcut = k;
         else if (!it.shortcut.empty() && !commandOfKey(it.shortcut).empty() && commandOfKey(it.shortcut) != it.label)

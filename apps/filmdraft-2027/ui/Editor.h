@@ -318,6 +318,9 @@ private:
     void openBarMenu(int index);
     void bind(std::vector<draftui::MenuItem>& items);
     bool enabled(const std::string& cmd) const;
+    // Why a command cannot run, in the words the interface shows (empty when it can). Every row the menus disable
+    // carries one: a disabled row that says nothing is a row the user cannot act on or understand.
+    std::string disabledReason(const std::string& cmd) const;
     bool checked(const std::string& cmd) const;
     void panelMenu(const std::string& panel, float x, float y);
     void relayout();

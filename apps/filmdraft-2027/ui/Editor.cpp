@@ -11,7 +11,9 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <sstream>
+#include <string_view>
 
 #include "Style.h"
 #include "draftui/Theme.h"
@@ -771,6 +773,140 @@ const std::map<std::string, std::string, std::less<>> kPanelOf{
     {"Reference Monitor", "reference_monitor"}, {"Source Monitor", "source"}, {"Text", "text"}, {"Timecode", "timecode"},
     {"Timelines", "timeline"}, {"Tools", "tools"}};
 }  // namespace
+
+namespace {
+// Why a command the menus show cannot run. Two tables, because the two answers are different work:
+//   notPossible - the engine has no way to do it at all (no C API call exists for it)
+//   notWired    - the engine can do it and the program does not call it yet (the call is named)
+// A command in neither table is disabled by the state of the project (nothing selected, nothing to undo); the state
+// is answered below. Every disabled row carries one of the three, which the test
+// filmdraft2027_every_disabled_command_says_why enforces.
+const std::map<std::string, std::string, std::less<>>& notPossible() {
+    static const std::map<std::string, std::string, std::less<>> t{
+        {"Capture…", "capturing from a device is not in the engine yet"},
+        {"Batch Capture…", "capturing from a device is not in the engine yet"},
+        {"Import from Media Browser", "there is no media browser to import from yet"},
+        {"Project Manager…", "consolidating and trimming a project is not in the engine yet"},
+        {"Find…", "searching a project is not in the engine yet"},
+        {"Find Faces", "face detection is not in the engine yet"},
+        {"Edit Original", "opening a clip in the program that made it is not in the engine yet"},
+        {"Make Offline…", "the engine has no offline state for media yet"},
+        {"Make Subclip…", "subclips are not in the engine yet"},
+        {"Edit Subclip…", "subclips are not in the engine yet"},
+        {"Scene Edit Detection…", "content analysis is not in the engine yet"},
+        {"Analyze Content…", "content analysis is not in the engine yet"},
+        {"Group", "grouping clips is not in the engine yet (linking is)"},
+        {"Ungroup", "grouping clips is not in the engine yet (linking is)"},
+        {"Merge Clips…", "merging clips is not in the engine yet"},
+        {"Sequence Settings…", "a sequence's settings cannot be changed after it is made yet"},
+        {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
+        {"Delete Tracks…", "the engine adds a track but cannot remove one yet"},
+        {"Add Chapter Marker…", "the engine's markers have no chapter kind yet"},
+        {"Add Segmentation Marker…", "the engine's markers have no segmentation kind yet"},
+        {"Install Graphics Template…", "graphics templates are not in the engine yet"},
+        {"Upgrade Caption to Graphic", "graphics templates are not in the engine yet"},
+        {"Export As Graphics Template…", "graphics templates are not in the engine yet"},
+        {"Replace Fonts in Projects…", "the engine lists fonts but cannot replace them yet"},
+    };
+    return t;
+}
+
+const std::map<std::string, std::string, std::less<>>& notWired() {
+    static const std::map<std::string, std::string, std::less<>> t{
+        {"Close", "not wired yet: qd_project_free closes the open project"},
+        {"Close All Projects", "not wired yet: qd_project_free closes the open project"},
+        {"Refresh All Projects", "not wired yet: qd_project_open re-reads it"},
+        {"Save All", "not wired yet: qd_project_save saves the open project"},
+        {"Cut", "not wired yet: the program has no clipboard (the engine splits and removes clips)"},
+        {"Copy", "not wired yet: the program has no clipboard"},
+        {"Paste", "not wired yet: the program has no clipboard"},
+        {"Paste Insert", "not wired yet: the program has no clipboard"},
+        {"Paste Attributes…", "not wired yet: qd_clips_paste_attributes"},
+        {"Remove Attributes…", "not wired yet: qd_clips_remove_attributes"},
+        {"Duplicate", "not wired yet: qd_clip_add_media adds the copy"},
+        {"Rename…", "not wired yet: the engine renames bins, not clips"},
+        {"Enable", "not wired yet: qd_clip_set_enabled"},
+        {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
+        {"Create Multi-Camera Source Sequence…", "not wired yet: qd_sequence_switch_angle carries the angles"},
+        {"Render Effects In to Out", "not wired yet: qd_render_cache_configure"},
+        {"Render In to Out", "not wired yet: qd_render_cache_configure"},
+        {"Render Selection", "not wired yet: qd_render_previews"},
+        {"Render Audio", "not wired yet: qd_render_cache_configure"},
+        {"Delete Render Files In to Out", "not wired yet: qd_render_cache_delete"},
+        {"Reverse Match Frame", "not wired yet: qd_reverse_match_frame_json"},
+        {"Extend Selected Edit to Playhead", "not wired yet: qd_clip_trim"},
+        {"Apply Video Transition", "not wired yet: qd_clip_set_transition"},
+        {"Apply Audio Transition", "not wired yet: qd_clip_set_transition"},
+        {"Apply Default Transitions to Selection", "not wired yet: qd_clip_set_transition"},
+        {"Selection Follows Playhead", "not wired yet: the program's own setting"},
+        {"Show Through Edits", "not wired yet: the program's own view setting"},
+        {"Normalize Mix Track…", "not wired yet: qd_sequence_measure_loudness and qd_track_set_level"},
+        {"Make Subsequence", "not wired yet: qd_sequence_add"},
+        {"Add Tracks…", "not wired yet: qd_track_add"},
+        {"Mark Selection", "not wired yet: qd_marker_add"},
+        {"Clear Selected Marker", "not wired yet: qd_marker_remove"},
+        {"Edit Marker…", "not wired yet: qd_marker_update"},
+        {"Ripple Sequence Markers", "not wired yet: qd_marker_update moves them one by one"},
+        {"High Quality Playback", "not wired yet: qd_playback_set_quality"},
+        {"Show Rulers", "not wired yet: the program has no rulers"},
+        {"Show Guides", "not wired yet: the program has no guides"},
+        {"Lock Guides", "not wired yet: the program has no guides"},
+        {"Add Guide…", "not wired yet: the program has no guides"},
+        {"Clear Guides", "not wired yet: the program has no guides"},
+        {"Snap in Program Monitor", "not wired yet: qd_snap snaps in the timeline"},
+        {"Workspaces Bar", "not wired yet: the workspace layout is the engine's"},
+        {"FilmDraft Pro Help…", "not wired yet: no help content is shipped"},
+        {"Learn", "not wired yet: no help content is shipped"},
+        {"What's New in 2027", "not wired yet: no help content is shipped"},
+        {"Release Notes", "not wired yet: no help content is shipped"},
+        {"Updates…", "not wired yet: there is no update check"},
+        {"Show Logs", "not wired yet: the program keeps no log the interface can show"},
+        {"Copy System Info", "not wired yet: qd_hardware_info_json has the facts"},
+        {"Send Feedback…", "not wired yet: there is nowhere to send it"},
+    };
+    return t;
+}
+
+const std::string* lookUp(const std::map<std::string, std::string, std::less<>>& m, const std::string& k) {
+    const auto it = m.find(k);
+    return it == m.end() ? nullptr : &it->second;
+}
+}  // namespace
+
+std::string Editor::disabledReason(const std::string& cmd) const {
+    if (enabled(cmd)) return {};
+    if (const std::string* r = lookUp(notPossible(), cmd)) return *r;
+    if (const std::string* r = lookUp(notWired(), cmd)) return *r;
+    // Disabled by the state of the project: say which state.
+    if (!m_project) return "open or make a project first";
+    if (m_exporting) return "wait for the export to finish";
+    if (cmd == "Revert") return m_projectPath.empty() ? "this project has not been saved yet" : "there are no unsaved changes";
+    if (cmd == "Undo") return "nothing to undo";
+    if (cmd == "Redo") return "nothing to redo";
+    if (cmd == "Trim Edit" || cmd == "Multi-Camera View") return "open a sequence first";
+    if (cmd.rfind("Select Camera ", 0) == 0) return "turn on Multi-Camera View first";
+    if (cmd == "Media…") return m_duration > 0 ? "wait for the export to finish" : "open a sequence with something in it first";
+    if (cmd == "Select All") return "there is nothing in the timeline";
+    if (cmd == "Link Media…") return "every clip's media is online";
+    if (cmd == "Speed/Duration…")
+        return m_selected.empty() ? "select a clip first" : "a generator has no media speed to change";
+    if (cmd == "Create Proxies…") return "there is no video media to make proxies for";
+    if (cmd == "export-frame" || cmd == "Export Frame") return "open a sequence first";
+    if (cmd == "Insert" || cmd == "Overwrite") return "open something in the Source Monitor first";
+    if (cmd == "Add Edit" || cmd == "Add Edit to All Tracks") return "there is nothing in the timeline";
+    if (cmd == "Lift" || cmd == "Extract") return "set In and Out points first";
+    if (cmd == "Go to Next Marker" || cmd == "Go to Previous Marker" || cmd == "Clear Markers") return "there are no markers";
+    if (cmd == "Match Frame") return "there is nothing in the timeline";
+    if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame")
+        return "select one clip and open its media in the Source Monitor first";
+    if (cmd == "From Bin") return "select one Project item first";
+    if (cmd == "layer:text" || cmd == "layer:caption") return "open a sequence first";
+    if (cmd == "Clear" || cmd == "Ripple Delete" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" ||
+        cmd == "Cut" || cmd == "Rename…")
+        return "select a clip first";
+    if (cmd == "Audio Gain…") return "select a clip first";
+    return {};  // nothing known: the test fails on this rather than the row staying silent
+}
 
 bool Editor::enabled(const std::string& cmd) const {
     const bool p = m_project != nullptr, idle = !m_exporting;
