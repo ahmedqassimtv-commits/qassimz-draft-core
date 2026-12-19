@@ -501,3 +501,26 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(ed.referenceForTests().gang == 0 && ed.referenceForTests().view == 0);
 }
 #endif
+
+FTEST(filmdraft2027_home_shows_only_the_menus_that_can_act) {
+    // On Home no project is open, so Clip, Sequence, Markers, Graphics and Titles cannot do anything: they are absent
+    // rather than disabled. File, View, Window and Help stay - they open a project, adjust the window and get help.
+    FakeHost host(freshDir("fd2027_home_menus"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const char* all[] = {"File", "Edit", "Clip", "Sequence", "Markers", "Graphics and Titles", "View", "Window", "Help"};
+    const char* home[] = {"File", "View", "Window", "Help"};
+    auto shown = [&](const char* title) {
+        for (int i = 0; i < 9; ++i)
+            if (std::string(all[i]) == title) return ed.barTitleShown(i);
+        return false;
+    };
+    for (const char* t : all) {
+        const bool want = std::any_of(std::begin(home), std::end(home), [&](const char* h) { return std::string(h) == t; });
+        FCHECK(shown(t) == want);
+    }
+    // A project brings the whole bar back, by the same rule.
+    FCHECK(ed.newProject());
+    for (const char* t : all) FCHECK(shown(t));
+}

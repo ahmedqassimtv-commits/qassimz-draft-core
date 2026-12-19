@@ -68,6 +68,7 @@ void Editor::paintMenuBar(float w) {
     m_barTitles.clear();
     float x = kBarFirstX;
     for (int i = 0; i < int(std::size(kBarTitles)); ++i) {
+        if (!barTitleShown(i)) continue;  // on Home only File, View, Window and Help exist
         const float tw = measure(kBarTitles[i], 12);
         const Rect pill{x - 7, 2, tw + 14, 24};
         const std::string id = std::string("bar:") + kBarTitles[i];
@@ -87,6 +88,16 @@ void Editor::paintMenuBar(float w) {
     }
 }
 
+// Which menus exist right now. Home is a screen with no project, so the menus that act on a project - Clip, Sequence,
+// Markers, Graphics and Titles - are not there at all: a menu that cannot do anything is not shown disabled, it is not
+// shown. One rule, driven by whether a project is open, so it cannot drift menu by menu.
+bool Editor::barTitleShown(int index) const {
+    if (m_project) return true;
+    static const std::set<std::string, std::less<>> kOnHome{"File", "View", "Window", "Help"};
+    const int n = int(std::size(kBarTitles));
+    return index >= 0 && index < n && kOnHome.count(kBarTitles[index]) > 0;
+}
+
 int Editor::barTitleAt(float x, float y) const {
     for (const auto& [r, i] : m_barTitles)
         if (x >= r.x && y >= r.y && x < r.right() && y < r.bottom()) return i;
@@ -102,8 +113,15 @@ void Editor::openBarMenu(int index) {
         const Rect pill = m_barTitles[std::size_t(i)].first;
         const std::string r = m_host.popupMenu(items, pill.x, S::menuBar - 1, i);
         if (!r.empty() && r[0] == '\x01') { i = std::stoi(r.substr(1)); continue; }
-        if (r == "\x02+1") { i = (i + 1) % int(std::size(kBarTitles)); continue; }
-        if (r == "\x02-1") { i = (i + int(std::size(kBarTitles)) - 1) % int(std::size(kBarTitles)); continue; }
+        // Left and right walk the menus that exist right now, not the ones the board draws.
+        if (r == "\x02+1" || r == "\x02-1") {
+            const int n = int(std::size(kBarTitles)), step = r == "\x02+1" ? 1 : -1;
+            for (int k = 1; k <= n; ++k) {
+                const int cand = ((i + step * k) % n + n) % n;
+                if (barTitleShown(cand)) { i = cand; break; }
+            }
+            continue;
+        }
         m_openBar = -1;
         m_host.invalidate();
         command(r);
