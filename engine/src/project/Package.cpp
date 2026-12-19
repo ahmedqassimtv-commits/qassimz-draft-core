@@ -196,7 +196,7 @@ Result<ZipArchive> ZipArchive::read(const std::string& path) {
 // ---------------------------------------------------------------- packages
 const char* documentExtension(DocumentKind kind) {
     switch (kind) {
-        case DocumentKind::Movie: return ".qdmovie";
+        case DocumentKind::Movie: return ".fdproj";  // earlier projects: .qdmovie (opened the same way)
         case DocumentKind::Motion: return ".qdmotion";
         case DocumentKind::Photo: return ".qdphoto";
         case DocumentKind::Sound: return ".qdsound";

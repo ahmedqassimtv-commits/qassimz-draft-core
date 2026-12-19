@@ -1,0 +1,1069 @@
+// FilmDraft Pro 2027 - the engine side of the interface (C API only), the commands of the menus and the input.
+#include "Editor.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <sstream>
+
+#include "Style.h"
+#include "draftui/Theme.h"
+
+namespace fd {
+using namespace draftui;
+using qd::Json;
+
+namespace {
+Json parse(const char* text) {
+    if (!text) return Json::object();
+    auto r = Json::parse(text);
+    return r ? r.value() : Json::object();
+}
+qd_id idOf(const Json& j) { return j.isString() ? std::strtoull(j.asString().c_str(), nullptr, 10) : qd_id(j.asNumber()); }
+std::string lastError() {
+    const char* e = qd_last_error();
+    return e && *e ? e : "unknown error";
+}
+std::filesystem::path u8path(const std::string& s) {
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+}
+std::string u8str(const std::filesystem::path& p) {
+    const auto s = p.u8string();
+    return std::string(reinterpret_cast<const char*>(s.data()), s.size());
+}
+std::string readFile(const std::string& path) {
+    std::ifstream in(u8path(path), std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+}  // namespace
+
+const std::vector<FileType> kProjectTypes{{"FilmDraft Pro project", "*.fdproj"}, {"Earlier FilmDraft project", "*.qdmovie"}};
+const std::vector<FileType> kOpenTypes{{"Projects", "*.fdproj;*.qdmovie;*.prproj;*.xml;*.fcpxml;*.edl;*.otio"},
+                                       {"FilmDraft Pro project", "*.fdproj"}, {"Premiere Pro project", "*.prproj"},
+                                       {"Edit lists (XML, FCPXML, EDL, OTIO)", "*.xml;*.fcpxml;*.edl;*.otio"}};
+
+Editor::Editor(Host& host, Paths paths) : m_host(host), m_paths(std::move(paths)) {}
+
+Editor::~Editor() {
+    if (m_exportThread.joinable()) m_exportThread.join();
+    for (auto& t : m_threads)
+        if (t.joinable()) t.join();
+    closeSource();
+    stopPlayback();
+    if (m_project) qd_project_free(m_project);
+}
+
+bool Editor::load(std::string& error) {
+    auto menus = MenuSet::load(m_paths.menus);
+    if (!menus) {
+        error = menus.error().message;
+        return false;
+    }
+    m_menus = std::move(menus.value());
+    // Colours: the tokens file (md_tokens.json) in the theme chosen last time (View is the board's amber).
+    if (auto t = ThemeTokens::load(m_paths.tokens)) {
+        std::string saved;
+        std::ifstream in(u8path(m_host.settingsDir()) / "theme.txt");
+        if (std::getline(in, saved) && t.value().hasTheme(saved)) m_theme = saved;
+        m_colors = t.value().boardColors(m_theme);
+    }
+    // The workspace: the last one used (saved on every change), else the Editing preset of the board "Main".
+    const std::string saved = readFile(u8str(u8path(m_host.settingsDir()) / "Workspaces" / (m_workspaceName + ".json")));
+    if (auto j = Json::parse(saved); j && j.value().contains("layout")) m_workspace = j.value();
+    if (m_workspace.isNull() || !workspaceCall("workspace.layout", "")) {
+        m_workspace = Json();
+        const Json r = parse(qd_bridge_call(nullptr, ("{\"id\":1,\"method\":\"workspace.layout\",\"params\":{\"app\":\"effect\",\"name\":\"" +
+                                                       m_workspaceName + "\",\"width\":1432,\"height\":822,\"gutter\":4}}").c_str(), ""));
+        if (!r.contains("result")) {
+            error = "the Editing workspace could not be made: " + r.at("error").asString();
+            return false;
+        }
+        m_workspace = Json::object();
+        m_workspace["name"] = r.at("result").at("name");
+        m_workspace["layout"] = r.at("result").at("layout");
+    }
+    m_layoutDirty = true;
+    return true;
+}
+
+void Editor::setTheme(const std::string& name) {
+    auto t = ThemeTokens::load(m_paths.tokens);
+    if (!t || !t.value().hasTheme(name)) return;
+    m_theme = name;
+    m_colors = t.value().boardColors(name);
+    std::error_code ec;
+    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
+    std::ofstream(u8path(m_host.settingsDir()) / "theme.txt", std::ios::trunc) << name << "\n";
+    m_host.invalidate();
+}
+
+// ---------------------------------------------------------------- workspace through the engine
+bool Editor::workspaceCall(const std::string& method, const std::string& extra) {
+    char size[96];
+    std::snprintf(size, sizeof size, "\"width\":%d,\"height\":%d,\"gutter\":4", int(std::lround(std::max(1.f, m_area.w))),
+                  int(std::lround(std::max(1.f, m_area.h))));
+    const std::string req = "{\"id\":1,\"method\":\"" + method + "\",\"params\":{\"workspace\":" + m_workspace.dump(0) + "," +
+                            size + (extra.empty() ? "" : "," + extra) + "}}";
+    const Json r = parse(qd_bridge_call(nullptr, req.c_str(), ""));
+    if (!r.contains("result")) return false;
+    const Json& res = r.at("result");
+    if (method == "workspace.dropTarget") return true;
+    m_workspace = Json::object();
+    m_workspace["name"] = res.at("name");
+    m_workspace["layout"] = res.at("layout");
+    m_groups.clear();
+    std::map<std::string, std::size_t> byStack;
+    for (const auto& pr : res.at("rects").asArray()) {
+        const std::string stack = pr.at("stack").asString();
+        auto it = byStack.find(stack);
+        if (it == byStack.end()) {
+            Group g;
+            g.stack = stack;
+            g.r = {m_area.x + float(pr.at("x").asNumber()), m_area.y + float(pr.at("y").asNumber()), float(pr.at("w").asNumber()),
+                   float(pr.at("h").asNumber())};
+            it = byStack.emplace(stack, m_groups.size()).first;
+            m_groups.push_back(std::move(g));
+        }
+        Group& g = m_groups[it->second];
+        if (pr.at("visible").asBool()) g.active = int(g.panels.size());
+        g.panels.push_back(pr.at("panel").asString());
+        g.titles.push_back(pr.at("title").asString());
+    }
+    m_gaps.clear();
+    for (const auto& gj : res.at("gaps").asArray())
+        m_gaps.push_back({gj.at("split").asString(), int(gj.at("index").asInt()), gj.at("horizontal").asBool(),
+                          {m_area.x + float(gj.at("x").asNumber()), m_area.y + float(gj.at("y").asNumber()),
+                           float(gj.at("w").asNumber()), float(gj.at("h").asNumber())}});
+    return true;
+}
+
+void Editor::relayout() {
+    if (!m_layoutDirty && m_layoutW == m_area.w && m_layoutH == m_area.h) return;
+    m_layoutW = m_area.w;
+    m_layoutH = m_area.h;
+    m_layoutDirty = false;
+    workspaceCall("workspace.layout", "");
+}
+
+void Editor::saveWorkspace() {
+    std::error_code ec;
+    const auto dir = u8path(m_host.settingsDir()) / "Workspaces";
+    std::filesystem::create_directories(dir, ec);
+    std::ofstream(dir / (m_workspaceName + ".json"), std::ios::trunc) << m_workspace.dump(1);
+}
+
+void Editor::switchWorkspace(const std::string& name) {
+    saveWorkspace();
+    const std::string saved = readFile(u8str(u8path(m_host.settingsDir()) / "Workspaces" / (name + ".json")));
+    Json ws;
+    if (auto j = Json::parse(saved); j && j.value().contains("layout")) ws = j.value();
+    if (ws.isNull()) {
+        const Json r = parse(qd_bridge_call(nullptr, ("{\"id\":1,\"method\":\"workspace.layout\",\"params\":{\"app\":\"effect\",\"name\":\"" +
+                                                       name + "\"}}").c_str(), ""));
+        if (!r.contains("result")) {
+            m_host.ask("Workspaces", "The workspace \"" + name + "\" is not available yet.", 1);
+            return;
+        }
+        ws = Json::object();
+        ws["name"] = r.at("result").at("name");
+        ws["layout"] = r.at("result").at("layout");
+    }
+    m_workspaceName = name;
+    m_workspace = ws;
+    m_maximized.clear();
+    m_layoutDirty = true;
+    m_host.invalidate();
+}
+
+// ---------------------------------------------------------------- projects
+std::string Editor::projectFileName() const {
+    return m_projectPath.empty() ? m_projectName + ".fdproj" : u8str(u8path(m_projectPath).filename());
+}
+
+bool Editor::newProject() {
+    if (!canClose()) return false;
+    closeSource();
+    stopPlayback();
+    if (m_project) qd_project_free(m_project);
+    m_project = qd_project_new("Untitled");
+    m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
+    // Premiere's new sequence: three video tracks over three audio tracks.
+    if (parse(qd_sequence_tracks_json(m_project, m_seq)).size() == 0) {
+        for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
+        for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
+    }
+    qd_history_clear(m_project);
+    m_projectPath.clear();
+    m_projectName = "Untitled";
+    m_dirty = false;
+    m_selected.clear();
+    m_selectedMedia = -1;
+    m_scrollSec = 0;
+    m_in = m_out = -1;
+    m_home = false;
+    refresh();
+    startPlayback();
+    return true;
+}
+
+bool Editor::openProject(const std::string& path) {
+    if (!canClose()) return false;
+    // A FilmDraft project opens; a Premiere project or an edit list (XML, FCPXML, EDL, OTIO) is imported into a new,
+    // untitled one.
+    std::string ext = u8str(u8path(path).extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+    const bool native = ext == ".fdproj" || ext == ".qdmovie" || ext == ".qdraft" || ext == ".json";
+    qd_project* p = native ? qd_project_open(path.c_str()) : qd_project_import(path.c_str());
+    if (!p) {
+        m_host.ask("Open Project", "The project could not be opened:\n" + lastError(), 1);
+        return false;
+    }
+    closeSource();
+    stopPlayback();
+    if (m_project) qd_project_free(m_project);
+    m_project = p;
+    m_seq = qd_sequence_at(m_project, 0);
+    if (!m_seq) {
+        m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
+        for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
+        for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
+    }
+    m_projectPath = native ? path : std::string();
+    m_projectName = u8str(u8path(path).stem());
+    if (native) rememberRecent(path);
+    m_dirty = !native;
+    m_selected.clear();
+    m_selectedMedia = -1;
+    m_in = m_out = -1;
+    m_home = false;
+    refresh();
+    startPlayback();
+    zoomToSequence();
+    return true;
+}
+
+bool Editor::canClose() {
+    if (!m_dirty || !m_project) return true;
+    const int r = m_host.ask("FilmDraft Pro", "Save changes to \"" + m_projectName + "\" before closing it?", 3);
+    if (r == 2) return false;
+    if (r == 0) {
+        save(false);
+        return !m_dirty;
+    }
+    return true;
+}
+
+void Editor::openDialog() {
+    const auto files = m_host.openFiles("Open Project", kOpenTypes, false);
+    if (!files.empty()) openProject(files.front());
+}
+
+void Editor::save(bool as) {
+    if (!m_project || m_exporting) return;
+    std::string path = m_projectPath;
+    // An earlier .qdmovie is saved as .fdproj from now on, next to it.
+    if (!as && !path.empty() && u8path(path).extension() != ".fdproj") path = u8str(u8path(path).replace_extension(".fdproj"));
+    if (as || path.empty()) {
+        path = m_host.saveFile(as ? "Save Project As" : "Save Project", {kProjectTypes.front()}, "fdproj", m_projectName);
+        if (path.empty()) return;
+    }
+    if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) {
+        m_host.ask("Save", "The project was not saved:\n" + lastError(), 1);
+        return;
+    }
+    m_projectPath = path;
+    m_projectName = u8str(u8path(path).stem());
+    qd_project_set_name(m_project, m_projectName.c_str());
+    rememberRecent(path);
+    m_dirty = false;
+    m_host.invalidate();
+}
+
+std::vector<std::string> Editor::recent() const {
+    std::vector<std::string> out;
+    std::ifstream in(u8path(m_host.settingsDir()) / "recent.txt");
+    for (std::string line; std::getline(in, line) && out.size() < 12;)
+        if (!line.empty()) out.push_back(line);
+    return out;
+}
+
+void Editor::rememberRecent(const std::string& path) {
+    auto list = recent();
+    list.erase(std::remove(list.begin(), list.end(), path), list.end());
+    list.insert(list.begin(), path);
+    std::error_code ec;
+    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
+    std::ofstream out(u8path(m_host.settingsDir()) / "recent.txt", std::ios::trunc);
+    for (std::size_t i = 0; i < list.size() && i < 12; ++i) out << list[i] << "\n";
+}
+
+// ---------------------------------------------------------------- the sequence
+void Editor::refresh() {
+    if (!m_project) return;
+    const Json info = parse(qd_project_info_json(m_project));
+    for (const Json& s : info.at("sequences").isArray() ? info.at("sequences").asArray() : Json::Array{}) {
+        if (idOf(s.at("id")) != m_seq) continue;
+        m_fps = std::max(1.0, s.at("fps").asNumber(25));
+        m_seqW = int(s.at("width").asNumber(1920));
+        m_seqH = int(s.at("height").asNumber(1080));
+        m_seqName = s.at("name").isString() ? s.at("name").asString() : m_seqName;
+    }
+    m_duration = qd_sequence_duration(m_project, m_seq);
+    std::vector<TrackView> before = m_tracks;
+    m_tracks.clear();
+    m_clips.clear();
+    const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\"}}";
+    const Json tl = parse(qd_bridge_call(m_project, req.c_str(), "project.read")).at("result");
+    auto take = [&](const Json& arr, bool video) {
+        if (!arr.isArray()) return;
+        const auto& a = arr.asArray();
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            TrackView t;
+            t.id = idOf(a[i].at("id"));
+            t.video = video;
+            t.label = (video ? "V" : "A") + std::to_string(i + 1);
+            t.muted = a[i].at("muted").asBool();
+            t.locked = a[i].at("locked").asBool();
+            t.target = i == 0;  // V1 and A1 are the targets of a new sequence (Premiere)
+            for (const auto& b : before)
+                if (b.id == t.id) { t.target = b.target; t.solo = b.solo; }
+            m_tracks.push_back(t);
+            for (const Json& c : a[i].at("clips").isArray() ? a[i].at("clips").asArray() : Json::Array{}) {
+                ClipView v;
+                v.id = idOf(c.at("id"));
+                v.name = c.at("name").asString();
+                v.kind = c.at("kind").asString();
+                v.start = c.at("start").asNumber();
+                v.duration = c.at("duration").asNumber();
+                v.track = m_tracks.size() - 1;
+                v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
+                m_clips.push_back(v);
+            }
+        }
+    };
+    take(tl.at("videoTracks"), true);
+    take(tl.at("audioTracks"), false);
+    m_media.clear();
+    const Json panel = parse(qd_panel_json(m_project));
+    for (const Json& it : panel.at("items").isArray() ? panel.at("items").asArray() : Json::Array{}) {
+        if (it.at("kind").isString() && it.at("kind").asString() == "bin") continue;
+        MediaView m;
+        m.id = idOf(it.at("id"));
+        m.name = it.at("name").asString();
+        m.path = it.at("path").asString();
+        m.duration = it.at("duration").asNumber();
+        m.still = it.at("still").asBool();
+        m.hasVideo = it.at("hasVideo").asBool() || m.still;
+        m.hasAudio = it.at("hasAudio").asBool();
+        m.label = int(it.at("label").asInt());
+        const Json& on = it.at("online");
+        m.online = on.isNumber() ? on.asNumber() != 0 : on.asBool(true);
+        m_media.push_back(m);
+    }
+    if (m_selectedMedia >= int(m_media.size())) m_selectedMedia = -1;
+    for (auto it = m_selected.begin(); it != m_selected.end();)
+        it = std::none_of(m_clips.begin(), m_clips.end(), [&](const ClipView& c) { return c.id == *it; }) ? m_selected.erase(it) : std::next(it);
+    m_markers.clear();
+    const Json mk = parse(qd_markers_json(m_project, m_seq, 0));
+    if (mk.isArray())
+        for (const auto& m : mk.asArray()) m_markers.push_back(m);
+    m_clipInfo = Json();
+    if (m_selected.size() >= 1) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) +
+                               "\",\"clip\":\"" + std::to_string(*m_selected.begin()) + "\",\"time\":" + std::to_string(m_position) + "}}";
+        m_clipInfo = parse(qd_bridge_call(m_project, q.c_str(), "project.read")).at("result");
+    }
+    m_host.invalidate();
+}
+
+void Editor::edited() {
+    m_dirty = true;
+    refresh();
+    if (m_pb) qd_playback_seek(m_pb, m_position);  // the picture under the playhead may have changed
+}
+
+void Editor::startPlayback() {
+    if (m_pb || !m_seq) return;
+    m_pb = qd_playback_create(m_project, m_seq, m_quality);
+    if (!m_pb) return;
+    m_audio = qd_audio_output_open(m_pb, nullptr);
+    qd_playback_seek(m_pb, 0);
+    m_position = 0;
+}
+
+void Editor::stopPlayback() {
+    if (m_audio) qd_audio_output_close(m_audio);
+    m_audio = nullptr;
+    if (m_pb) qd_playback_free(m_pb);
+    m_pb = nullptr;
+    m_frameIndex = -2;
+}
+
+void Editor::seek(double t) {
+    m_position = std::clamp(t, 0.0, std::max(m_duration, 0.0));
+    if (m_pb) qd_playback_seek(m_pb, m_position);
+    m_host.invalidate();
+}
+
+void Editor::togglePlay() {
+    if (m_sourceActive && m_src.pb) {
+        if (qd_playback_is_playing(m_src.pb)) qd_playback_pause(m_src.pb);
+        else {
+            if (m_pb) qd_playback_pause(m_pb);
+            qd_playback_play(m_src.pb, 1.0);
+        }
+        return;
+    }
+    if (!m_pb || m_exporting) return;
+    if (qd_playback_is_playing(m_pb)) qd_playback_pause(m_pb);
+    else {
+        if (m_src.pb) qd_playback_pause(m_src.pb);
+        if (m_position >= m_duration - 1e-3) seek(0);
+        qd_playback_play(m_pb, 1.0);
+    }
+}
+
+void Editor::shuttle(double rate) {
+    qd_playback* pb = m_sourceActive && m_src.pb ? m_src.pb : m_pb;
+    if (!pb || m_exporting) return;
+    if (rate == 0) qd_playback_pause(pb);
+    else qd_playback_play(pb, rate);
+}
+
+void Editor::step(int frames) {
+    qd_playback* pb = m_sourceActive && m_src.pb ? m_src.pb : m_pb;
+    if (pb) qd_playback_step(pb, frames);
+}
+
+void Editor::split() {
+    if (!m_project || m_exporting) return;
+    bool any = false;
+    for (const auto& c : m_clips) {
+        if (m_position <= c.start + 1e-6 || m_position >= c.start + c.duration - 1e-6) continue;
+        if (!m_selected.empty() && !m_selected.count(c.id)) continue;
+        if (m_tracks[c.track].locked) continue;
+        if (qd_clip_split(m_project, m_seq, c.id, m_position)) any = true;
+    }
+    if (any) edited();
+}
+
+void Editor::removeSelected(bool ripple) {
+    if (m_selected.empty() || m_exporting) return;
+    std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
+    bool ok = false;
+    if (ripple) ok = qd_clips_ripple_delete(m_project, m_seq, ids.data(), int(ids.size())) >= 0;
+    else
+        for (qd_id id : ids) ok = qd_clip_remove(m_project, m_seq, id) == 1 || ok;
+    if (!ok) m_host.ask("FilmDraft Pro", "The clips were not removed:\n" + lastError(), 1);
+    m_selected.clear();
+    edited();
+}
+
+void Editor::undo(bool redo) {
+    if (!m_project || m_exporting) return;
+    if ((redo ? qd_redo(m_project) : qd_undo(m_project)) == 1) edited();
+}
+
+void Editor::importDialog() {
+    if (!m_project && !newProject()) return;
+    const auto files = m_host.openFiles(
+        "Import", {{"All supported media", "*.mp4;*.mov;*.mkv;*.avi;*.mxf;*.webm;*.m4v;*.mts;*.wav;*.mp3;*.aac;*.m4a;*.flac;*.aif;*.aiff;*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.psd;*.exr;*.webp"},
+                   {"All files", "*.*"}},
+        true);
+    importFiles(files);
+}
+
+void Editor::importFiles(const std::vector<std::string>& paths) {
+    if (paths.empty() || m_exporting || !m_project) return;
+    std::vector<const char*> ptrs;
+    for (const auto& p : paths) ptrs.push_back(p.c_str());
+    const Json r = parse(qd_media_import(m_project, ptrs.data(), int(ptrs.size()), 0));
+    std::string failed;
+    for (const Json& f : r.at("failed").isArray() ? r.at("failed").asArray() : Json::Array{})
+        failed += "\n" + f.at("path").asString() + ": " + f.at("reason").asString();
+    if (!failed.empty()) m_host.ask("Import", "Some files were not imported:" + failed, 1);
+    edited();
+}
+
+void Editor::dropFiles(const std::vector<std::string>& paths, float, float) {
+    if (!m_project && !newProject()) return;
+    const std::size_t before = m_media.size();
+    importFiles(paths);
+    m_focus = "project";
+    if (m_media.size() > before) m_selectedMedia = int(before);
+}
+
+void Editor::askThumb(const MediaView& m) {
+    {
+        std::lock_guard lock(m_thumbMutex);
+        Thumb& t = m_thumbs[m.path];
+        if (t.asked || !m.hasVideo) return;
+        t.asked = true;
+    }
+    const std::string path = m.path;
+    const double at = std::min(1.0, m.duration / 2);
+    m_threads.emplace_back([this, path, at] {  // decoding never runs on the interface thread
+        int w = 0, h = 0;
+        std::vector<std::uint8_t> px;
+        if (qd_media_thumbnail(path.c_str(), at, 320, 180, nullptr, 0, &w, &h) == 1) {
+            px.resize(std::size_t(w) * std::size_t(h) * 4);
+            if (qd_media_thumbnail(path.c_str(), at, 320, 180, px.data(), w * 4, &w, &h) != 1) px.clear();
+        }
+        {
+            std::lock_guard lock(m_thumbMutex);
+            Thumb& t = m_thumbs[path];
+            t.px = std::move(px);
+            t.w = w;
+            t.h = h;
+        }
+        m_host.post([this] { m_host.invalidate(); });
+    });
+}
+
+// ---------------------------------------------------------------- Source monitor: the clip in a project of its own
+void Editor::closeSource() {
+    if (m_src.pb) qd_playback_free(m_src.pb);
+    if (m_src.project) qd_project_free(m_src.project);
+    m_src = SourceMonitor{};
+}
+
+void Editor::openInSource(int index) {
+    if (index < 0 || index >= int(m_media.size())) return;
+    const MediaView m = m_media[std::size_t(index)];
+    closeSource();
+    qd_media_info info{};
+    if (!qd_media_probe(m.path.c_str(), &info)) {
+        m_host.ask("Source", "The file cannot be read:\n" + lastError(), 1);
+        return;
+    }
+    m_src.path = m.path;
+    m_src.name = m.name;
+    m_src.duration = info.duration > 0 ? info.duration : 5.0;
+    m_src.fps = info.fps > 0 ? info.fps : 25;
+    m_src.hasVideo = info.has_video != 0;
+    m_src.hasAudio = info.has_audio != 0;
+    // Its own little project: the file alone on V1 / A1, played by its own playback (with its sound).
+    m_src.project = qd_project_new("Source");
+    const int fpsNum = int(std::lround(m_src.fps * 1000)), fpsDen = 1000;
+    m_src.seq = qd_sequence_add(m_src.project, "Source", info.width > 0 ? info.width : 1920, info.height > 0 ? info.height : 1080,
+                                fpsNum, fpsDen);
+    const qd_id v = qd_track_add(m_src.project, m_src.seq, QD_TRACK_VIDEO);
+    const qd_id a = qd_track_add(m_src.project, m_src.seq, QD_TRACK_AUDIO);
+    qd_id ids[4];
+    qd_clip_add_media_linked(m_src.project, m_src.seq, m_src.hasVideo ? v : 0, m_src.hasAudio ? a : 0, m.path.c_str(), 0, 0,
+                             m_src.duration, ids, 4);
+    m_src.pb = qd_playback_create(m_src.project, m_src.seq, 0.5f);
+    if (m_src.pb) qd_playback_seek(m_src.pb, 0);
+    m_sourceActive = true;
+    m_host.invalidate();
+}
+
+void Editor::sourceSeek(double t) {
+    m_src.position = std::clamp(t, 0.0, std::max(0.0, m_src.duration));
+    if (m_src.pb) qd_playback_seek(m_src.pb, m_src.position);
+    m_host.invalidate();
+}
+
+void Editor::edit(bool insert) {
+    if (!m_project || m_src.path.empty() || m_exporting) return;
+    qd_id v = 0, a = 0;
+    for (const auto& t : m_tracks) {
+        if (t.target && t.video && !v) v = t.id;
+        if (t.target && !t.video && !a) a = t.id;
+    }
+    const double in = m_src.in >= 0 ? m_src.in : 0, out = m_src.out > in ? m_src.out : m_src.duration;
+    qd_id ids[8];
+    const int n = insert ? qd_edit_insert(m_project, m_seq, m_src.path.c_str(), in, out, m_position, m_src.hasVideo ? v : 0,
+                                          m_src.hasAudio ? a : 0, ids, 8)
+                         : qd_edit_overwrite(m_project, m_seq, m_src.path.c_str(), in, out, m_position, m_src.hasVideo ? v : 0,
+                                             m_src.hasAudio ? a : 0, ids, 8);
+    if (n < 0) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + lastError(), 1);
+    else m_position += out - in;  // the playhead goes to the end of the edit (Premiere)
+    edited();
+}
+
+void Editor::liftExtract(bool extract) {
+    if (!m_project || m_in < 0 || m_out <= m_in) return;
+    std::vector<qd_id> tracks;
+    for (const auto& t : m_tracks)
+        if (t.target) tracks.push_back(t.id);
+    if (tracks.empty())
+        for (const auto& t : m_tracks) tracks.push_back(t.id);
+    const int r = extract ? qd_edit_extract(m_project, m_seq, m_in, m_out, tracks.data(), int(tracks.size()))
+                          : qd_edit_lift(m_project, m_seq, m_in, m_out, tracks.data(), int(tracks.size()));
+    if (r < 0) m_host.ask(extract ? "Extract" : "Lift", lastError(), 1);
+    edited();
+}
+
+void Editor::markIn(bool program, bool out) {
+    if (program) {
+        (out ? m_out : m_in) = m_position;
+        if (m_pb) qd_playback_set_range(m_pb, m_in, m_out);
+    } else {
+        (out ? m_src.out : m_src.in) = m_src.position;
+    }
+    m_host.invalidate();
+}
+
+void Editor::addMarker() {
+    if (!m_project) return;
+    const std::string j = "{\"time\":" + std::to_string(m_position) + ",\"color\":\"green\",\"type\":\"comment\"}";
+    if (qd_marker_add(m_project, m_seq, 0, j.c_str())) edited();
+}
+
+void Editor::zoomToSequence() {
+    if (m_tlArea.w <= 0) return;
+    m_scrollSec = 0;
+    m_pxPerSec = m_duration > 0 ? std::max(0.5, double(m_tlArea.w - 40) / m_duration) : 16;
+    m_host.invalidate();
+}
+
+void Editor::exportMedia() {
+    if (m_exporting || !m_project) return;
+    if (m_duration <= 0) {
+        m_host.ask("Export", "The sequence is empty: place a clip on the timeline first.", 1);
+        return;
+    }
+    const std::string path = m_host.saveFile("Export Media", {{"H.264 (MP4)", "*.mp4"}}, "mp4", m_projectName);
+    if (path.empty()) return;
+    if (m_pb) qd_playback_pause(m_pb);
+    m_exporting = true;
+    m_exportProgress = 0;
+    if (m_exportThread.joinable()) m_exportThread.join();
+    m_exportThread = std::thread([this, path] {
+        struct Ctx { Editor* e; };
+        Ctx ctx{this};
+        const int ok = qd_export(m_project, m_seq, path.c_str(), 18,
+                                 [](double p, void* user) {
+                                     auto* e = static_cast<Ctx*>(user)->e;
+                                     e->m_host.post([e, p] { e->m_exportProgress = p; e->m_host.invalidate(); });
+                                 },
+                                 &ctx);
+        const std::string err = ok == 1 ? std::string() : lastError();
+        m_host.post([this, path, err] {
+            if (m_exportThread.joinable()) m_exportThread.join();
+            m_exporting = false;
+            m_host.invalidate();
+            if (!err.empty()) m_host.ask("Export", "The export failed:\n" + err, 1);
+            else if (m_host.ask("Export", "Exported:\n" + path + "\n\nShow it in its folder?", 2) == 0) m_host.reveal(path);
+        });
+    });
+}
+
+// ---------------------------------------------------------------- commands (menu rows by label)
+namespace {
+// Window menu rows -> panel ids of the engine's workspace.
+const std::map<std::string, std::string, std::less<>> kPanelOf{
+    {"Audio Clip Effect Editor", "audio_clip_effect_editor"}, {"Audio Track Effect Editor", "audio_track_effect_editor"},
+    {"Audio Clip Mixer", "audio_clip_mixer"}, {"Audio Track Mixer", "audio_mixer"}, {"Capture", "capture"},
+    {"Effect Controls", "effect_controls"}, {"Effects", "effects"}, {"Essential Graphics", "essential_graphics"},
+    {"Essential Sound", "essential_sound"}, {"Events", "events"}, {"History", "history"}, {"Info", "info"},
+    {"Lumetri Color", "lumetri_color"}, {"Lumetri Scopes", "scopes"}, {"Markers", "markers"}, {"Media Browser", "media_browser"},
+    {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Progress", "progress"}, {"Project", "project"},
+    {"Reference Monitor", "reference_monitor"}, {"Source Monitor", "source"}, {"Text", "text"}, {"Timecode", "timecode"},
+    {"Timelines", "timeline"}, {"Tools", "tools"}};
+}  // namespace
+
+bool Editor::enabled(const std::string& cmd) const {
+    const bool p = m_project != nullptr, idle = !m_exporting;
+    static const std::set<std::string, std::less<>> always{"Open Project…", "Project…", "Exit", "About FilmDraft Pro…",
+                                                           "Maximize Frame", "Copy System Info"};
+    if (always.count(cmd) || cmd.rfind("open:", 0) == 0 || cmd.rfind("theme:", 0) == 0 || cmd.rfind("workspace:", 0) == 0 ||
+        cmd.rfind("quality:", 0) == 0 || cmd.rfind("label:", 0) == 0)
+        return true;
+    if (kPanelOf.count(cmd)) return true;
+    if (!p) return false;
+    if (cmd == "Save" || cmd == "Save As…" || cmd == "Save a Copy…" || cmd == "Import…" || cmd == "Close Project") return idle;
+    if (cmd == "Revert") return idle && !m_projectPath.empty() && m_dirty;
+    if (cmd == "Media…") return idle && m_duration > 0;
+    if (cmd == "Undo" || cmd == "Redo") return idle;
+    if (cmd == "Clear" || cmd == "Ripple Delete" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" ||
+        cmd == "Cut" || cmd == "Rename…")
+        return idle && !m_selected.empty();
+    if (cmd == "Select All") return !m_clips.empty();
+    if (cmd == "Insert" || cmd == "Overwrite") return idle && !m_src.path.empty();
+    if (cmd == "Add Edit" || cmd == "Add Edit to All Tracks") return idle && !m_clips.empty();
+    if (cmd == "Lift" || cmd == "Extract") return idle && m_in >= 0 && m_out > m_in;
+    if (cmd == "Zoom In" || cmd == "Zoom Out" || cmd == "Snap in Timeline" || cmd == "Linked Selection") return true;
+    if (cmd == "Mark In" || cmd == "Mark Out" || cmd == "Add Marker" || cmd == "Go to In" || cmd == "Go to Out" ||
+        cmd == "Clear In" || cmd == "Clear Out" || cmd == "Clear In and Out" || cmd == "Mark Clip")
+        return true;
+    if (cmd == "Go to Next Marker" || cmd == "Go to Previous Marker" || cmd == "Clear Markers") return !m_markers.empty();
+    if (cmd == "Match Frame") return !m_clips.empty();
+    if (cmd == "Delete Render Files") return true;
+    return false;
+}
+
+bool Editor::checked(const std::string& cmd) const {
+    if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "Linked Selection") return m_linked;
+    if (cmd.rfind("theme:", 0) == 0) return cmd.substr(6) == m_theme;
+    if (cmd.rfind("workspace:", 0) == 0) return cmd.substr(10) == m_workspaceName;
+    if (cmd.rfind("quality:", 0) == 0) return std::fabs(std::stof(cmd.substr(8)) - m_quality) < 1e-3;
+    if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
+        // In the workspace: in one of the layout's stacks.
+        std::function<bool(const Json&)> has = [&](const Json& n) {
+            if (n.at("stack").isArray())
+                for (const auto& p : n.at("stack").asArray())
+                    if (p.asString() == it->second) return true;
+            if (n.at("children").isArray())
+                for (const auto& c : n.at("children").asArray())
+                    if (has(c)) return true;
+            return false;
+        };
+        return has(m_workspace.at("layout"));
+    }
+    return false;
+}
+
+void Editor::command(const std::string& cmd) {
+    if (cmd.empty()) return;
+    if (cmd.rfind("open:", 0) == 0) { openProject(cmd.substr(5)); return; }
+    if (cmd.rfind("theme:", 0) == 0) { setTheme(cmd.substr(6)); return; }
+    if (cmd.rfind("workspace:", 0) == 0) { switchWorkspace(cmd.substr(10)); return; }
+    if (cmd.rfind("quality:", 0) == 0) {
+        m_quality = std::stof(cmd.substr(8));
+        if (m_pb) qd_playback_set_quality(m_pb, m_quality);
+        m_host.invalidate();
+        return;
+    }
+    if (cmd.rfind("label:", 0) == 0) {
+        const int label = std::stoi(cmd.substr(6));
+        if (m_selectedMedia >= 0) {
+            const qd_id id = m_media[std::size_t(m_selectedMedia)].id;
+            qd_panel_set_label(m_project, &id, 1, label);
+            edited();
+        }
+        return;
+    }
+    if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
+        if (checked(cmd)) workspaceCall("workspace.close", "\"panel\":\"" + it->second + "\"");
+        else workspaceCall("workspace.open", "\"panel\":\"" + it->second + "\"");
+        saveWorkspace();
+        m_host.invalidate();
+        return;
+    }
+    if (cmd == "Project…") { newProject(); return; }
+    if (cmd == "Open Project…") { openDialog(); return; }
+    if (cmd == "Close Project") {
+        if (canClose()) {
+            closeSource();
+            stopPlayback();
+            if (m_project) qd_project_free(m_project);
+            m_project = nullptr;
+            m_dirty = false;
+            m_home = true;
+            m_host.invalidate();
+        }
+        return;
+    }
+    if (cmd == "Save") { save(false); return; }
+    if (cmd == "Save As…") { save(true); return; }
+    if (cmd == "Save a Copy…") {
+        const std::string path = m_host.saveFile("Save a Copy", {kProjectTypes.front()}, "fdproj", m_projectName + " copy");
+        if (!path.empty() && qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1)
+            m_host.ask("Save a Copy", "The copy was not saved:\n" + lastError(), 1);
+        return;
+    }
+    if (cmd == "Revert") {
+        if (m_host.ask("Revert", "Discard the changes since the last save?", 2) == 0) {
+            m_dirty = false;
+            openProject(m_projectPath);
+        }
+        return;
+    }
+    if (cmd == "Import…") { importDialog(); return; }
+    if (cmd == "Media…") { exportMedia(); return; }
+    if (cmd == "Exit") { m_host.quit(); return; }
+    if (cmd == "Undo") { undo(false); return; }
+    if (cmd == "Redo") { undo(true); return; }
+    if (cmd == "Clear") { removeSelected(false); return; }
+    if (cmd == "Ripple Delete") { removeSelected(true); return; }
+    if (cmd == "Select All") { for (const auto& c : m_clips) m_selected.insert(c.id); refresh(); return; }
+    if (cmd == "Deselect All") { m_selected.clear(); refresh(); return; }
+    if (cmd == "Unlink") {
+        std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
+        if (qd_clips_unlink(m_project, m_seq, ids.data(), int(ids.size())) >= 0) edited();
+        return;
+    }
+    if (cmd == "Nest…") {
+        std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
+        if (qd_clips_nest(m_project, m_seq, ids.data(), int(ids.size()), nullptr)) edited();
+        else m_host.ask("Nest", lastError(), 1);
+        return;
+    }
+    if (cmd == "Insert") { edit(true); return; }
+    if (cmd == "Overwrite") { edit(false); return; }
+    if (cmd == "Add Edit") { split(); return; }
+    if (cmd == "Add Edit to All Tracks") {
+        const auto keep = m_selected;
+        m_selected.clear();
+        split();
+        m_selected = keep;
+        return;
+    }
+    if (cmd == "Lift") { liftExtract(false); return; }
+    if (cmd == "Extract") { liftExtract(true); return; }
+    if (cmd == "Zoom In") { m_pxPerSec = std::min(2000.0, m_pxPerSec * 1.5); m_host.invalidate(); return; }
+    if (cmd == "Zoom Out") { m_pxPerSec = std::max(0.5, m_pxPerSec / 1.5); m_host.invalidate(); return; }
+    if (cmd == "Snap in Timeline") { m_snap = !m_snap; m_host.invalidate(); return; }
+    if (cmd == "Linked Selection") { m_linked = !m_linked; if (m_project) qd_set_linked_selection(m_project, m_linked); m_host.invalidate(); return; }
+    if (cmd == "Mark In") { markIn(!m_sourceActive, false); return; }
+    if (cmd == "Mark Out") { markIn(!m_sourceActive, true); return; }
+    if (cmd == "Mark Clip") {
+        for (const auto& c : m_clips)
+            if (m_position >= c.start && m_position < c.start + c.duration) { m_in = c.start; m_out = c.start + c.duration; }
+        if (m_pb) qd_playback_set_range(m_pb, m_in, m_out);
+        m_host.invalidate();
+        return;
+    }
+    if (cmd == "Go to In") { if (m_sourceActive) sourceSeek(std::max(0.0, m_src.in)); else seek(std::max(0.0, m_in)); return; }
+    if (cmd == "Go to Out") { if (m_sourceActive) sourceSeek(m_src.out >= 0 ? m_src.out : m_src.duration); else seek(m_out >= 0 ? m_out : m_duration); return; }
+    if (cmd == "Clear In") { if (m_sourceActive) m_src.in = -1; else m_in = -1; if (m_pb) qd_playback_set_range(m_pb, m_in, m_out); m_host.invalidate(); return; }
+    if (cmd == "Clear Out") { if (m_sourceActive) m_src.out = -1; else m_out = -1; if (m_pb) qd_playback_set_range(m_pb, m_in, m_out); m_host.invalidate(); return; }
+    if (cmd == "Clear In and Out") {
+        if (m_sourceActive) m_src.in = m_src.out = -1;
+        else m_in = m_out = -1;
+        if (m_pb) qd_playback_set_range(m_pb, -1, -1);
+        m_host.invalidate();
+        return;
+    }
+    if (cmd == "Add Marker") { addMarker(); return; }
+    if (cmd == "Go to Next Marker" || cmd == "Go to Previous Marker") {
+        const bool next = cmd == "Go to Next Marker";
+        double best = next ? 1e18 : -1;
+        for (const auto& m : m_markers) {
+            const double t = m.at("time").asNumber();
+            if (next && t > m_position + 1e-6 && t < best) best = t;
+            if (!next && t < m_position - 1e-6 && t > best) best = t;
+        }
+        if (best >= 0 && best < 1e17) seek(best);
+        return;
+    }
+    if (cmd == "Clear Markers") {
+        for (const auto& m : m_markers) qd_marker_remove(m_project, m_seq, 0, idOf(m.at("id")));
+        edited();
+        return;
+    }
+    if (cmd == "Match Frame") {
+        const Json mf = parse(qd_match_frame_json(m_project, m_seq, m_position));
+        if (mf.isObject() && mf.contains("path")) {
+            for (std::size_t i = 0; i < m_media.size(); ++i)
+                if (m_media[i].path == mf.at("path").asString()) {
+                    openInSource(int(i));
+                    sourceSeek(mf.at("sourceTime").asNumber());
+                }
+        }
+        return;
+    }
+    if (cmd == "Delete Render Files") { qd_render_cache_clear(); m_host.invalidate(); return; }
+    if (cmd == "Maximize Frame") {
+        for (const auto& g : m_groups)
+            if (std::find(g.panels.begin(), g.panels.end(), m_focus) != g.panels.end())
+                m_maximized = m_maximized == g.stack ? std::string() : g.stack;
+        m_host.invalidate();
+        return;
+    }
+    if (cmd == "About FilmDraft Pro…") { m_host.about(); return; }
+    // Panel ≡ menu and tab rows
+    if (cmd == "Close Panel") {
+        workspaceCall("workspace.close", "\"panel\":\"" + m_focus + "\"");
+        saveWorkspace();
+        m_host.invalidate();
+        return;
+    }
+    if (cmd == "Close Other Panels in Group") {
+        for (const auto& g : m_groups)
+            if (std::find(g.panels.begin(), g.panels.end(), m_focus) != g.panels.end())
+                for (const auto& p : std::vector<std::string>(g.panels))
+                    if (p != m_focus) workspaceCall("workspace.close", "\"panel\":\"" + p + "\"");
+        saveWorkspace();
+        m_host.invalidate();
+        return;
+    }
+    if (cmd == "Maximize Panel") { command("Maximize Frame"); return; }
+    if (cmd == "Thumbnails") { m_listView = false; m_host.invalidate(); return; }
+    if (cmd == "List") { m_listView = true; m_host.invalidate(); return; }
+}
+
+// ---------------------------------------------------------------- input
+void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
+    m_mouse = {x, y, mods};
+    // The handler is copied before it runs: a menu or dialog it opens repaints, which rebuilds the hit list.
+    std::function<void(const Mouse&)> fn;
+    for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it) {
+        if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
+        if (button == 1) {
+            if (it->right) { m_pressed = it->id; fn = it->right; }
+            continue;  // a right click goes to whatever under it has a menu
+        }
+        m_pressed = it->id;
+        if (dbl && it->dbl) fn = it->dbl;
+        else if (it->down) fn = it->down;
+    }
+    if (fn) fn(m_mouse);
+    m_host.invalidate();
+}
+
+void Editor::mouseMove(float x, float y, unsigned mods, bool) {
+    m_mouse = {x, y, mods};
+    m_mouseIn = true;
+    if (m_drag) {
+        if (m_drag->move) m_drag->move(m_mouse);
+        m_host.setCursor(m_drag->cursor);
+        m_host.invalidate();
+        return;
+    }
+    std::string over;
+    Cursor cursor = Cursor::Arrow;
+    for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it)
+        if (x >= it->r.x && y >= it->r.y && x < it->r.right() && y < it->r.bottom()) {
+            over = it->id;
+            cursor = it->cursor;
+            break;
+        }
+    m_host.setCursor(cursor);
+    if (over != m_hover) {
+        m_hover = over;
+        m_host.invalidate();
+    }
+}
+
+void Editor::mouseUp(float x, float y, int) {
+    m_mouse.x = x;
+    m_mouse.y = y;
+    m_pressed.clear();
+    if (m_drag) {
+        auto d = std::move(*m_drag);
+        m_drag.reset();
+        m_host.capture(false);
+        if (d.up) d.up(m_mouse);
+        mouseMove(x, y, m_mouse.mods, false);
+    }
+    m_host.invalidate();
+}
+
+void Editor::mouseLeave() {
+    m_mouseIn = false;
+    if (!m_hover.empty()) {
+        m_hover.clear();
+        m_host.invalidate();
+    }
+}
+
+void Editor::wheel(float x, float y, float notches, unsigned mods) {
+    std::function<void(float, unsigned)> fn;
+    for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it)
+        if (x >= it->r.x && y >= it->r.y && x < it->r.right() && y < it->r.bottom() && it->wheel) fn = it->wheel;
+    if (fn) {
+        fn(notches, mods);
+        m_host.invalidate();
+    }
+}
+
+bool Editor::key(int vk, unsigned mods) {
+    const bool ctrl = mods & ModCtrl, shift = mods & ModShift, alt = mods & ModAlt;
+    if (ctrl) {
+        switch (vk) {
+        case 'N': if (alt) { newProject(); return true; } break;
+        case 'O': command("Open Project…"); return true;
+        case 'S': command(alt ? "Save a Copy…" : shift ? "Save As…" : "Save"); return true;
+        case 'I': command("Import…"); return true;
+        case 'M': command("Media…"); return true;
+        case 'Z': undo(shift); return true;
+        case 'Y': undo(true); return true;
+        case 'K': if (shift) command("Add Edit to All Tracks"); else split(); return true;
+        case 'Q': m_host.quit(); return true;
+        case 'A': command(shift ? "Deselect All" : "Select All"); return true;
+        case 'L': command("Unlink"); return true;
+        case 'W': if (shift) command("Close Project"); else command("Close Panel"); return true;
+        }
+        if (shift && vk == 'I') { command("Clear In"); return true; }
+        if (shift && vk == 'O') { command("Clear Out"); return true; }
+        if (shift && vk == 'X') { command("Clear In and Out"); return true; }
+        if (shift && vk == 'M') { command("Go to Previous Marker"); return true; }
+        return false;
+    }
+    if (m_home) return false;
+    switch (vk) {
+    case KeySpace: togglePlay(); return true;
+    case 'K': shuttle(0); return true;
+    case 'L': shuttle(1.0); return true;
+    case 'J': shuttle(-1.0); return true;
+    case KeyLeft: step(shift ? -5 : -1); return true;
+    case KeyRight: step(shift ? 5 : 1); return true;
+    case KeyHome: if (m_sourceActive) sourceSeek(0); else seek(0); return true;
+    case KeyEnd: if (m_sourceActive) sourceSeek(m_src.duration); else seek(m_duration); return true;
+    case KeyDelete: removeSelected(shift); return true;
+    case KeyBack: removeSelected(false); return true;
+    case 'C': m_tool = "blade"; m_host.invalidate(); return true;
+    case 'V': m_tool = "select"; m_host.invalidate(); return true;
+    case 'A': m_tool = "track"; m_host.invalidate(); return true;
+    case 'B': m_tool = "ripple"; m_host.invalidate(); return true;
+    case 'Y': m_tool = "slip"; m_host.invalidate(); return true;
+    case 'P': m_tool = "pen"; m_host.invalidate(); return true;
+    case 'H': m_tool = "hand"; m_host.invalidate(); return true;
+    case 'T': m_tool = "type"; m_host.invalidate(); return true;
+    case 'I': command(shift ? "Go to In" : "Mark In"); return true;
+    case 'O': command(shift ? "Go to Out" : "Mark Out"); return true;
+    case 'X': command("Mark Clip"); return true;
+    case 'M': command(shift ? "Go to Next Marker" : "Add Marker"); return true;
+    case 'S': command("Snap in Timeline"); return true;
+    case 'F': command("Match Frame"); return true;
+    case KeyComma: command("Insert"); return true;
+    case KeyPeriod: command("Overwrite"); return true;
+    case KeySemicolon: command("Lift"); return true;
+    case KeyQuote: command("Extract"); return true;
+    case KeyPlus: command("Zoom In"); return true;
+    case KeyMinus: command("Zoom Out"); return true;
+    case KeyBackslash: zoomToSequence(); return true;
+    case KeyBacktick: command("Maximize Frame"); return true;
+    case KeyF1: m_host.about(); return true;
+    }
+    return false;
+}
+
+void Editor::tick() {
+    bool repaint = false;
+    if (m_pb) {
+        const double p = qd_playback_position(m_pb);
+        int fw = 0, fh = 0;
+        const long long idx = qd_playback_frame(m_pb, nullptr, 0, &fw, &fh);
+        if (p != m_position || idx != m_frameIndex) {
+            m_position = p;
+            if (qd_playback_is_playing(m_pb) && timeToX(m_position) > m_tlArea.right() - 20) m_scrollSec = m_position - 20 / m_pxPerSec;
+            repaint = true;
+        }
+    }
+    if (m_src.pb) {
+        const double p = qd_playback_position(m_src.pb);
+        int fw = 0, fh = 0;
+        const long long idx = qd_playback_frame(m_src.pb, nullptr, 0, &fw, &fh);
+        if (p != m_src.position || idx != m_src.index) {
+            m_src.position = p;
+            repaint = true;
+        }
+    }
+    // Audio meters: the device's peaks, held and falling as Premiere's do.
+    if (m_audio) {
+        const Json st = parse(qd_audio_output_stats_json(m_audio));
+        const bool playing = m_pb && qd_playback_is_playing(m_pb);
+        for (std::size_t ch = 0; ch < 2; ++ch) {
+            float v = 0;
+            if (playing && st.at("peak").isArray() && st.at("peak").size() > ch) v = float(st.at("peak").asArray()[ch].asNumber());
+            const float before = m_peaks[ch];
+            m_peaks[ch] = std::max(v, m_peaks[ch] * 0.86f);
+            m_peakHold[ch] = std::max(v, m_peakHold[ch] - 0.004f);
+            if (std::fabs(before - m_peaks[ch]) > 1e-4f) repaint = true;
+        }
+    }
+    if (repaint) m_host.invalidate();
+}
+
+}  // namespace fd

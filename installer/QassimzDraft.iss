@@ -32,6 +32,7 @@
 [Setup]
 AppId={{6E1C8A54-2F0B-4E37-9C7A-5A1D2C3B4E6F}
 AppName={#AppName}
+ChangesAssociations=yes
 AppVersion={#AppVersion}
 AppPublisher={#Publisher}
 DefaultDirName={autopf}\Effect Draft
@@ -67,13 +68,34 @@ Name: "{group}\FilmDraft Pro 2027"; Filename: "{app}\FilmDraft Pro\FilmDraftPro2
 Name: "{group}\Third-party licences"; Filename: "{app}\Common\licenses"; Components: filmdraft
 
 [Registry]
-; File association: FilmDraft Pro projects.
+; File types (boards FileIcons and FxFileIcons): each with its own icon; projects open in FilmDraft Pro 2027.
+Root: HKCR; Subkey: ".fdproj"; ValueType: string; ValueData: "EffectDraft.FilmDraftPro.Project"; Components: filmdraft; Flags: uninsdeletevalue
 Root: HKCR; Subkey: ".qdmovie"; ValueType: string; ValueData: "EffectDraft.FilmDraftPro.Project"; Components: filmdraft; Flags: uninsdeletevalue
 Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Project"; ValueType: string; ValueData: "FilmDraft Pro Project"; Components: filmdraft; Flags: uninsdeletekey
-Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Project\DefaultIcon"; ValueType: string; ValueData: "{app}\FilmDraft Pro\FilmDraftPro.exe,0"; Components: filmdraft
-Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Project\shell\open\command"; ValueType: string; ValueData: """{app}\FilmDraft Pro\FilmDraftPro.exe"" ""%1"""; Components: filmdraft
-; Premiere projects: offered under "Open with" only - the user's default app is never taken over.
-Root: HKCR; Subkey: ".prproj\OpenWithProgids"; ValueType: string; ValueName: "EffectDraft.FilmDraftPro.Project"; ValueData: ""; Components: filmdraft; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Project\DefaultIcon"; ValueType: string; ValueData: "{app}\FilmDraft Pro\filetypes\fdproj.ico"; Components: filmdraft
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Project\shell\open\command"; ValueType: string; ValueData: """{app}\FilmDraft Pro\FilmDraftPro2027.exe"" ""%1"""; Components: filmdraft
+; Keyboard shortcuts, export presets, effects packs, effect presets, colour looks, graphics templates: their icons
+; and names (what opens them comes with the screens that make them).
+Root: HKCR; Subkey: ".fdkeys"; ValueType: string; ValueData: "EffectDraft.FilmDraftPro.Keys"; Components: filmdraft; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Keys"; ValueType: string; ValueData: "FilmDraft Pro Keyboard Shortcuts"; Components: filmdraft; Flags: uninsdeletekey
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Keys\DefaultIcon"; ValueType: string; ValueData: "{app}\FilmDraft Pro\filetypes\fdkeys.ico"; Components: filmdraft
+Root: HKCR; Subkey: ".fdpreset"; ValueType: string; ValueData: "EffectDraft.FilmDraftPro.ExportPreset"; Components: filmdraft; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.ExportPreset"; ValueType: string; ValueData: "FilmDraft Pro Export Preset"; Components: filmdraft; Flags: uninsdeletekey
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.ExportPreset\DefaultIcon"; ValueType: string; ValueData: "{app}\FilmDraft Pro\filetypes\fdpreset.ico"; Components: filmdraft
+Root: HKCR; Subkey: ".fdfx"; ValueType: string; ValueData: "EffectDraft.FilmDraftPro.EffectsPack"; Components: filmdraft; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.EffectsPack"; ValueType: string; ValueData: "FilmDraft Pro Effects Pack"; Components: filmdraft; Flags: uninsdeletekey
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.EffectsPack\DefaultIcon"; ValueType: string; ValueData: "{app}\FilmDraft Pro\filetypes\fdfx.ico"; Components: filmdraft
+Root: HKCR; Subkey: ".fdfxp"; ValueType: string; ValueData: "EffectDraft.FilmDraftPro.EffectPreset"; Components: filmdraft; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.EffectPreset"; ValueType: string; ValueData: "FilmDraft Pro Effect Preset"; Components: filmdraft; Flags: uninsdeletekey
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.EffectPreset\DefaultIcon"; ValueType: string; ValueData: "{app}\FilmDraft Pro\filetypes\fdfxp.ico"; Components: filmdraft
+Root: HKCR; Subkey: ".fdlook"; ValueType: string; ValueData: "EffectDraft.FilmDraftPro.Look"; Components: filmdraft; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Look"; ValueType: string; ValueData: "FilmDraft Pro Colour Look"; Components: filmdraft; Flags: uninsdeletekey
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.Look\DefaultIcon"; ValueType: string; ValueData: "{app}\FilmDraft Pro\filetypes\fdlook.ico"; Components: filmdraft
+Root: HKCR; Subkey: ".fdgt"; ValueType: string; ValueData: "EffectDraft.FilmDraftPro.GraphicsTemplate"; Components: filmdraft; Flags: uninsdeletevalue
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.GraphicsTemplate"; ValueType: string; ValueData: "FilmDraft Pro Graphics Template"; Components: filmdraft; Flags: uninsdeletekey
+Root: HKCR; Subkey: "EffectDraft.FilmDraftPro.GraphicsTemplate\DefaultIcon"; ValueType: string; ValueData: "{app}\FilmDraft Pro\filetypes\fdgt.ico"; Components: filmdraft
+; Premiere projects: offered under "Open with" only (imported into a new project) - the user's default app is never taken over.
+Root: HKCR; Subkey: ".prproj\OpenWithProgids"; ValueType: string; ValueData: ""; ValueName: "EffectDraft.FilmDraftPro.Project"; Components: filmdraft; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Visual C++ runtime..."; Check: VCRuntimeMissing; Flags: waituntilterminated

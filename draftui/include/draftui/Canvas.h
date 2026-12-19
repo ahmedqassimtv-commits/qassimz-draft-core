@@ -26,6 +26,7 @@ struct TextStyle {
     Color color = kDark.text;
     bool wrap = false;       // break lines at the box's width (top-aligned); otherwise one line, centred vertically
     float lineHeight = 0;    // design px between baselines when wrapping (0 = the font's own)
+    bool ellipsis = false;   // a line too long for its box ends in "…" instead of being cut
 };
 
 class Canvas {
@@ -66,6 +67,9 @@ public:
     // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
     void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);
     void line(Point a, Point b, float width, Color c);  // whole-pixel line for vertical / horizontal rules
+    // An icon of the design's set (an SVG file, UTF-8 path, drawn with "currentColor" = c) filling r. False when
+    // the file cannot be read or Windows cannot draw SVG (before Windows 10 1703).
+    bool drawSvg(const std::string& path, const Rect& r, Color c);
     void pushClip(const Rect& r);
     void popClip();
     // The width `utf8` takes in `style`, in design px (0 when it cannot be measured).

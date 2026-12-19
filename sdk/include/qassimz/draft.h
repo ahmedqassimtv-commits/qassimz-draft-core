@@ -205,7 +205,7 @@ QD_API const char* qd_playback_stats_json(qd_playback* pb);
 QD_API const char* qd_audio_devices_json(void);  /* [{"id","name","default"}] (empty off Windows) */
 QD_API qd_audio_output* qd_audio_output_open(qd_playback* pb, const char* device_id /* NULL or "" = default */);
 QD_API void qd_audio_output_close(qd_audio_output* out);
-/* {"null_device","device","rate","channels","latency_sec","callbacks","frames_written","reopenings","last_error"} */
+/* {"null_device","device","rate","channels","latency_sec","callbacks","frames_written","reopenings","last_error","peak":[per channel 0..1]} */
 QD_API const char* qd_audio_output_stats_json(qd_audio_output* out);
 /* Audio/picture sync on this machine (Windows): plays clicks through the default device for `seconds` (0 = 3) and
    hears them back - microphone = 0: the output's loopback inside Windows (before the hardware); 1: the default
@@ -358,6 +358,10 @@ QD_API int qd_panel_set_label(qd_project* p, const qd_id* items, int count, int 
 QD_API int qd_panel_move(qd_project* p, const qd_id* ids, int count, qd_id bin);
 QD_API int qd_panel_remove(qd_project* p, const qd_id* ids, int count); /* bins go with their contents */
 
+/* The sound of a media file for waveforms: points_per_second peaks (0..1, largest |sample| of the mono mix) over
+ * the whole file. peaks = NULL to get how many there are. Returns the count written, or 0 with qd_last_error()
+ * (no sound in the file). Opens its own decoder: safe on any thread. */
+QD_API int qd_media_waveform(const char* path, int points_per_second, float* peaks, int max_points);
 /* A still of a media file for thumbnails, fitted inside max_w x max_h (aspect kept), as RGBA8. Opens its own
  * decoder, so it is safe to call from any thread while playback runs. rgba = NULL to query the size.
  * Returns 1, or 0 with qd_last_error() (audio-only files have no picture). */

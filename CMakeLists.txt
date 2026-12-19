@@ -343,8 +343,9 @@ if(WIN32)
   endif()
 endif()
 
-# FilmDraft Pro 2027 on DraftUI (Windows): the editing program the owner tries first.
-if(WIN32 AND MSVC AND QD_BUILD_APPS)
+# FilmDraft Pro 2027 on DraftUI: its interface (a library, built and tested on every platform) and, on Windows,
+# the program around it.
+if(QD_BUILD_APPS OR QD_BUILD_TESTS)
   add_subdirectory(apps/filmdraft-2027)
 endif()
 
@@ -354,7 +355,9 @@ if(QD_BUILD_TESTS)
   file(GLOB QD_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
   add_executable(qd-tests ${QD_TEST_SOURCES})
   # QassimzDraftCore: the C API tests call the shipped library, exactly as the apps do.
-  target_link_libraries(qd-tests PRIVATE qd_core QassimzDraftCore draftui)
+  target_link_libraries(qd-tests PRIVATE qd_core QassimzDraftCore draftui filmdraft2027_ui)
+  target_compile_definitions(qd-tests PRIVATE QD_FILMDRAFT2027_MENUS="${CMAKE_CURRENT_SOURCE_DIR}/draftui/menus/menus.json"
+    QD_FILMDRAFT2027_TOKENS="${CMAKE_CURRENT_SOURCE_DIR}/draftui/tokens/md_tokens.json")
   target_compile_definitions(qd-tests PRIVATE QD_DRAFTUI_FONTS="${DRAFTUI_FONTS_DIR}")
   if(MSVC)
     target_compile_options(qd-tests PRIVATE /utf-8 /bigobj)

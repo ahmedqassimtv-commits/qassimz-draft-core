@@ -4,11 +4,13 @@ add_library(draftui STATIC
   src/Controls.cpp
   src/Board.cpp
   src/Theme.cpp
-  $<IF:$<BOOL:${WIN32}>,src/Canvas_win.cpp,src/Canvas_other.cpp>)
+  src/Menu.cpp
+  $<IF:$<BOOL:${WIN32}>,src/Canvas_win.cpp,src/Canvas_other.cpp>
+  $<IF:$<BOOL:${WIN32}>,src/Menu_win.cpp,src/Menu_other.cpp>)
 target_include_directories(draftui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/engine/include)
 target_compile_features(draftui PUBLIC cxx_std_20)
 if(WIN32)
-  target_link_libraries(draftui PUBLIC d2d1 dwrite windowscodecs ole32)
+  target_link_libraries(draftui PUBLIC d2d1 dwrite windowscodecs ole32 shlwapi user32 dwmapi)
   target_compile_definitions(draftui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 endif()
 if(MSVC)

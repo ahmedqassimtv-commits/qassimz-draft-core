@@ -3,13 +3,15 @@
 #include "draftui/Canvas.h"
 
 #include <windows.h>
-#include <d2d1.h>
+#include <d2d1_3.h>
+#include <shlwapi.h>
 #include <dwrite_3.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <cmath>
 #include <filesystem>
 #include <map>
@@ -57,6 +59,10 @@ struct Canvas::Impl {
     std::map<std::string, ComPtr<IDWriteTextFormat>> formats;
     std::map<std::uint32_t, ComPtr<ID2D1SolidColorBrush>> brushes;
     std::map<std::string, ComPtr<ID2D1Bitmap>> images;  // drawImageFile, by path
+    std::map<std::string, std::string> svgText;           // drawSvg: file contents, by path
+    std::map<std::string, ComPtr<ID2D1SvgDocument>> svgs; // drawSvg: documents by path, colour and pixel size
+    ComPtr<ID2D1DeviceContext5> dc5;                      // SVG drawing (Windows 10 1703+); null when missing
+    bool dc5Asked = false;
     ComPtr<IDWriteFactory5> dwrite;
     ComPtr<IDWriteFontCollection1> fonts;
     ComPtr<IDWriteFontFallback> fallback;
@@ -220,6 +226,61 @@ void Canvas::line(Point a, Point b, float width, Color c) {
         m->target->DrawLine(D2D1::Point2F(float(x0), float(y0)), D2D1::Point2F(float(x1), float(y1)), br.Get(), float(w));
 }
 
+bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
+    if (!m->dc5Asked) {
+        m->dc5Asked = true;
+        m->target.As(&m->dc5);
+    }
+    if (!m->dc5) return false;
+    const PixelRect p = m->scale.snap(r);
+    if (p.w <= 0 || p.h <= 0) return false;
+    char key[64];
+    std::snprintf(key, sizeof key, "|%08X|%dx%d", unsigned(c.rgba), p.w, p.h);
+    auto& doc = m->svgs[path + key];
+    if (!doc) {
+        auto& text = m->svgText[path];
+        if (text.empty()) {
+            FILE* f = _wfopen(widen(path).c_str(), L"rb");
+            if (!f) return false;
+            char buf[4096];
+            for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+            std::fclose(f);
+            if (text.empty()) return false;
+        }
+        // The icon's colour and size: currentColor becomes the colour, the root fills the viewport (its viewBox
+        // scales the drawing), and a translucent colour becomes the root's opacity.
+        std::string svg = text;
+        char hex[16];
+        std::snprintf(hex, sizeof hex, "#%02X%02X%02X", c.r(), c.g(), c.b());
+        for (std::size_t at; (at = svg.find("currentColor")) != std::string::npos;) svg.replace(at, 12, hex);
+        const std::size_t open = svg.find("<svg");
+        if (open == std::string::npos) return false;
+        const std::size_t close = svg.find('>', open);
+        std::string head = svg.substr(open, close - open);
+        for (const char* attr : {" width=\"", " height=\""}) {
+            const std::size_t a = head.find(attr);
+            if (a == std::string::npos) continue;
+            const std::size_t e = head.find('"', a + std::strlen(attr));
+            head.erase(a, e + 1 - a);
+        }
+        char extra[96];
+        std::snprintf(extra, sizeof extra, " width=\"%d\" height=\"%d\" opacity=\"%.3f\"", p.w, p.h, c.a() / 255.0);
+        svg = svg.substr(0, open) + head + extra + svg.substr(close);
+        ComPtr<IStream> stream;
+        stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(svg.data()), UINT(svg.size())));
+        if (!stream || FAILED(m->dc5->CreateSvgDocument(stream.Get(), D2D1::SizeF(float(p.w), float(p.h)), &doc))) {
+            m->svgs.erase(path + key);
+            return false;
+        }
+    }
+    D2D1_MATRIX_3X2_F old;
+    m->dc5->GetTransform(&old);
+    m->dc5->SetTransform(D2D1::Matrix3x2F::Translation(float(p.x), float(p.y)) * old);
+    m->dc5->DrawSvgDocument(doc.Get());
+    m->dc5->SetTransform(old);
+    return true;
+}
+
 void Canvas::pushClip(const Rect& r) { m->target->PushAxisAlignedClip(m->pixelRect(r), D2D1_ANTIALIAS_MODE_ALIASED); }
 void Canvas::popClip() { m->target->PopAxisAlignedClip(); }
 
@@ -319,6 +380,13 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
                                                               : DWRITE_TEXT_ALIGNMENT_LEADING);
     format->SetParagraphAlignment(style.wrap ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     format->SetWordWrapping(style.wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (style.ellipsis) {
+        ComPtr<IDWriteInlineObject> dots;
+        if (SUCCEEDED(dw->CreateEllipsisTrimmingSign(format.Get(), &dots))) {
+            const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            format->SetTrimming(&trim, dots.Get());
+        }
+    }
     if (style.lineHeight > 0)
         format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, style.lineHeight * scale, style.lineHeight * scale * 0.8f);
     if (fallback) {
@@ -332,7 +400,7 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
 ComPtr<IDWriteTextFormat> Canvas::Impl::format(const TextStyle& style) {
     const std::string key = std::string(style.family) + "|" + std::to_string(style.size * scale.factor()) + "|" +
                             std::to_string(int(style.weight)) + "|" + std::to_string(int(style.align)) + "|" +
-                            std::to_string(style.wrap) + "|" + std::to_string(style.lineHeight);
+                            std::to_string(style.wrap) + "|" + std::to_string(style.lineHeight) + "|" + std::to_string(style.ellipsis);
     auto& f = formats[key];
     if (!f) f = makeFormat(dwrite.Get(), fonts.Get(), fallback.Get(), style, scale.factor());
     return f;

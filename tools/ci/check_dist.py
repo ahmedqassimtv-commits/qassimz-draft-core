@@ -54,6 +54,15 @@ def main(argv: list) -> int:
             if (app / "qmltooling").exists():
                 problems.append("Qt's QML debugging plugins shipped: qmltooling")
         need(dist / "Common" / "licenses" / "qt.txt", "Qt's licence (LGPL-3.0)")
+        if windows:
+            # FilmDraft Pro 2027 (DraftUI): the program, what it draws with, and the file types' icons.
+            need(app / "FilmDraftPro2027.exe", "FilmDraft Pro 2027")
+            for folder, what in (("fonts", "the interface fonts"), ("boards", "the design boards"), ("tokens", "the design tokens"),
+                                 ("icons", "the icon set"), ("menus", "the menus")):
+                need(app / folder, what)
+            need(app / "menus" / "menus.json", "the menus made from the boards")
+            for ext in ("fdproj", "fdkeys", "fdpreset", "fdfx", "fdfxp", "fdlook", "fdgt"):
+                need(app / "filetypes" / f"{ext}.ico", f"the .{ext} icon")
 
     for p in problems:
         print(f"install layout: {p}", file=sys.stderr)

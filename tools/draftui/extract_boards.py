@@ -94,6 +94,33 @@ WALK = r"""
 """
 
 
+def prepare(page, src: Path):
+    """Board runtime, icons, photos and fonts for `page` (boards in `src`)."""
+    # The canvas runtime the boards expect (support.js) is ours; icons and photos come from the package.
+    pack = src.parent
+    icons = {}
+    for folder in (pack / "icons" / "FilmDraftPro-Icons" / "effects", pack / "icons" / "FilmDraftPro-Icons" / "svg"):
+        for f in sorted(folder.glob("*.svg")):
+            icons[f.stem] = f.read_text()
+    photos = (pack / "assets" / "photos").resolve().as_uri() + "/"
+    page.add_init_script(f"window.__duiIcons = {json.dumps(icons)}; window.__duiPhotos = {json.dumps(photos)};")
+    # The boards were drawn in Barlow / Azeret Mono; the program uses ZT Nature (owner's choice). Chrome lays the
+    # boards out in ZT Nature itself, so every line break and text width is the one the program will draw.
+    fonts = (Path(__file__).resolve().parents[2] / "draftui" / "fonts").resolve()
+    faces = []
+    for fam in ("Barlow", "Azeret Mono", "ZT Nature"):
+        for weight, file in ((400, "Regular"), (500, "Medium"), (600, "SemiBold"), (700, "Bold")):
+            faces.append(f"@font-face{{font-family:'{fam}';font-weight:{weight};src:url('{(fonts / f'ZTNature-{file}.ttf').as_uri()}')}}")
+    for weight, file in ((400, "Regular"), (500, "Medium"), (600, "SemiBold"), (700, "Bold")):
+        faces.append(f"@font-face{{font-family:'Vazirmatn';font-weight:{weight};src:url('{(fonts / f'Vazirmatn-{file}.ttf').as_uri()}')}}")
+    css = json.dumps("".join(faces))
+    page.add_init_script("document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); "
+                         "s.textContent = " + css + "; document.head.appendChild(s); });")
+    page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(body="", content_type="text/css"))
+    runtime = (Path(__file__).parent / "support.js").read_text()
+    page.route("**/support.js", lambda route: route.fulfill(body=runtime, content_type="application/javascript"))
+
+
 def main(argv):
     src, dst = Path(argv[0]), Path(argv[1])
     reverse = "--reverse" in argv
@@ -104,29 +131,7 @@ def main(argv):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path="/usr/bin/google-chrome", args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 2600, "height": 1800}, device_scale_factor=2)
-        # The canvas runtime the boards expect (support.js) is ours; icons and photos come from the package.
-        pack = src.parent
-        icons = {}
-        for folder in (pack / "icons" / "FilmDraftPro-Icons" / "effects", pack / "icons" / "FilmDraftPro-Icons" / "svg"):
-            for f in sorted(folder.glob("*.svg")):
-                icons[f.stem] = f.read_text()
-        photos = (pack / "assets" / "photos").resolve().as_uri() + "/"
-        page.add_init_script(f"window.__duiIcons = {json.dumps(icons)}; window.__duiPhotos = {json.dumps(photos)};")
-        # The boards were drawn in Barlow / Azeret Mono; the program uses ZT Nature (owner's choice). Chrome lays the
-        # boards out in ZT Nature itself, so every line break and text width is the one the program will draw.
-        fonts = (Path(__file__).resolve().parents[2] / "draftui" / "fonts").resolve()
-        faces = []
-        for fam in ("Barlow", "Azeret Mono", "ZT Nature"):
-            for weight, file in ((400, "Regular"), (500, "Medium"), (600, "SemiBold"), (700, "Bold")):
-                faces.append(f"@font-face{{font-family:'{fam}';font-weight:{weight};src:url('{(fonts / f'ZTNature-{file}.ttf').as_uri()}')}}")
-        for weight, file in ((400, "Regular"), (500, "Medium"), (600, "SemiBold"), (700, "Bold")):
-            faces.append(f"@font-face{{font-family:'Vazirmatn';font-weight:{weight};src:url('{(fonts / f'Vazirmatn-{file}.ttf').as_uri()}')}}")
-        css = json.dumps("".join(faces))
-        page.add_init_script("document.addEventListener('DOMContentLoaded', () => { const s = document.createElement('style'); "
-                             "s.textContent = " + css + "; document.head.appendChild(s); });")
-        page.route("https://fonts.googleapis.com/**", lambda route: route.fulfill(body="", content_type="text/css"))
-        runtime = (Path(__file__).parent / "support.js").read_text()
-        page.route("**/support.js", lambda route: route.fulfill(body=runtime, content_type="application/javascript"))
+        prepare(page, src)
         for board in boards:
             name = board.name.split(".")[0]
             if reverse and (dst / f"{name}.json").exists():

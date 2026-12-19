@@ -1,0 +1,541 @@
+// FilmDraft Pro 2027 - the frame: Home (board "Home"), the menu bar (C-Menu, without the logo: it is in the window
+// title, as in Adobe's programs), the header (Main: Home, Import / Edit / Export, the project's name, the
+// workspaces), and the workspace: the engine's panel groups with their tabs (C-Tabs, C-Panel), the 4 px gaps that
+// resize them, drag and drop of panels onto groups and edges (Docking), and ` to maximize a group.
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <ctime>
+#include <filesystem>
+
+#include "Editor.h"
+#include "Style.h"
+
+namespace fd {
+using namespace draftui;
+using qd::Json;
+
+namespace {
+const char* kBarTitles[] = {"File", "Edit", "Clip", "Sequence", "Markers", "Graphics and Titles", "View", "Window", "Help"};
+constexpr float kBarFirstX = 15;  // the first title's text (its open pill starts at 8, where the logo was)
+
+std::string u8name(const std::string& path, bool stem) {
+    const auto p = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size()));
+    const auto s = (stem ? p.stem() : p.parent_path()).u8string();
+    return std::string(reinterpret_cast<const char*>(s.data()), s.size());
+}
+}  // namespace
+
+void Editor::paint(Canvas& c, float width, float height) {
+    m_c = &c;
+    m_w = width;
+    m_h = height;
+    m_nextHits.clear();
+    c.clear(T(C::pasteboard));
+    paintMenuBar(width);
+    if (m_home) {
+        paintHome(width, height);
+    } else {
+        paintHeader(width);
+        m_area = {S::frameMargin, S::menuBar + S::header + S::frameMargin, width - 2 * S::frameMargin,
+                  height - S::menuBar - S::header - 2 * S::frameMargin};
+        relayout();
+        paintWorkspace(m_area);
+    }
+    m_hits.swap(m_nextHits);
+    m_c = nullptr;
+}
+
+// ---------------------------------------------------------------- menu bar
+void Editor::paintMenuBar(float w) {
+    m_c->fillRect({0, 0, w, S::menuBar - 1}, T(C::bar));
+    m_c->fillRect({0, S::menuBar - 1, w, 1}, T(C::barBorder));
+    m_barTitles.clear();
+    float x = kBarFirstX;
+    for (int i = 0; i < int(std::size(kBarTitles)); ++i) {
+        const float tw = measure(kBarTitles[i], 12);
+        const Rect pill{x - 7, 2, tw + 14, 24};
+        const std::string id = std::string("bar:") + kBarTitles[i];
+        const bool open = m_openBar == i, h = hot(id);
+        if (open || h) m_c->fillRoundRect(pill, 3, T(C::controlRaised));
+        text(kBarTitles[i], {x, 7, tw + 2, 14}, 12, open || h ? C::white : C::text);
+        m_barTitles.push_back({pill, i});
+        auto& ht = hit(pill, id);
+        ht.down = [this, i](const Mouse&) { openBarMenu(i); };
+        x += tw + 18;
+    }
+    // The project and where it is (right edge), as on the board.
+    if (m_project) {
+        std::string where = projectFileName();
+        if (!m_projectPath.empty()) where += " · " + u8name(m_projectPath, false);
+        text(where, {x + 20, 7, w - 8 - x - 20, 14}, 11, C::textFaint, 400, 2);
+    }
+}
+
+int Editor::barTitleAt(float x, float y) const {
+    for (const auto& [r, i] : m_barTitles)
+        if (x >= r.x && y >= r.y && x < r.right() && y < r.bottom()) return i;
+    return -1;
+}
+
+void Editor::openBarMenu(int index) {
+    int i = index;
+    for (int guard = 0; guard < 32; ++guard) {
+        m_openBar = i;
+        m_host.invalidate();
+        const auto items = barItems(i);
+        const Rect pill = m_barTitles[std::size_t(i)].first;
+        const std::string r = m_host.popupMenu(items, pill.x, S::menuBar - 1, i);
+        if (!r.empty() && r[0] == '\x01') { i = std::stoi(r.substr(1)); continue; }
+        if (r == "\x02+1") { i = (i + 1) % int(std::size(kBarTitles)); continue; }
+        if (r == "\x02-1") { i = (i + int(std::size(kBarTitles)) - 1) % int(std::size(kBarTitles)); continue; }
+        m_openBar = -1;
+        m_host.invalidate();
+        command(r);
+        return;
+    }
+    m_openBar = -1;
+}
+
+std::vector<MenuItem> Editor::barItems(int index) {
+    std::vector<MenuItem> items = m_menus.menuBar[std::size_t(index)].items;
+    auto sub = [&](const std::string& label) -> MenuItem* {
+        for (auto& it : items)
+            if (it.label == label) return &it;
+        return nullptr;
+    };
+    auto row = [](std::string label, std::string cmd, std::string shortcut = {}) {
+        MenuItem it;
+        it.label = std::move(label);
+        it.command = std::move(cmd);
+        it.shortcut = std::move(shortcut);
+        return it;
+    };
+    if (auto* n = sub("New")) n->items = {row("Project…", "Project…", "Ctrl+Alt+N")};
+    if (auto* r = sub("Open Recent")) {
+        r->items.clear();
+        for (const auto& p : recent()) r->items.push_back(row(u8name(p, true), "open:" + p));
+    }
+    if (auto* e = sub("Export")) e->items = {row("Media…", "Media…", "Ctrl+M")};
+    if (auto* p = sub("Preferences")) {
+        MenuItem appearance = row("Appearance", "");
+        appearance.submenu = true;
+        appearance.items = {row("Amber", "theme:amber"), row("Dark", "theme:dark"), row("Light", "theme:light")};
+        p->items = {appearance};
+    }
+    if (auto* q = sub("Playback Resolution"))
+        q->items = {row("Full", "quality:1"), row("1/2", "quality:0.5"), row("1/4", "quality:0.25")};
+    if (auto* l = sub("Label")) {
+        // The label colours of the clip context menu (board ContextMenus), for the selected Project items.
+        if (const Menu* clipMenu = m_menus.contextMenu("CLIP IN TIMELINE"))
+            for (const auto& it : clipMenu->items)
+                if (it.label == "Label") {
+                    l->items = it.items;
+                    for (std::size_t k = 0; k < l->items.size(); ++k) l->items[k].command = "label:" + std::to_string(k + 1);
+                }
+    }
+    if (auto* w = sub("Workspaces")) {
+        w->items.clear();
+        const Json r = Json::parse(qd_bridge_call(nullptr, R"({"id":1,"method":"workspace.presets","params":{"app":"effect"}})", ""))
+                           .value()
+                           .at("result");
+        if (r.isArray())
+            for (const auto& n : r.asArray()) w->items.push_back(row(n.asString(), "workspace:" + n.asString()));
+    }
+    bind(items);
+    return items;
+}
+
+void Editor::bind(std::vector<MenuItem>& items) {
+    for (auto& it : items) {
+        if (it.separator) continue;
+        if (it.command.empty()) it.command = it.label;
+        if (it.submenu) {
+            bind(it.items);
+            it.enabled = std::any_of(it.items.begin(), it.items.end(), [](const MenuItem& s) { return !s.separator && s.enabled; });
+            it.checked = false;
+            continue;
+        }
+        it.enabled = enabled(it.command);
+        it.checked = checked(it.command);
+    }
+}
+
+// ---------------------------------------------------------------- header (board Main, y 29..70)
+void Editor::paintHeader(float w) {
+    const float y0 = S::menuBar;
+    m_c->fillRect({0, y0, w, S::header - 1}, T(C::bar));
+    m_c->fillRect({0, y0 + S::header - 1, w, 1}, T(C::barBorder));
+    iconButton("hdr:home", "home", {8, y0 + 6, 28, 28}, 16, C::text, [this] { m_home = true; m_host.invalidate(); });
+    // Import / Edit / Export (C-Tabs: mode tabs 13 px, the active one semibold with a 2 px amber underline).
+    float x = 54;
+    for (const char* mode : {"Import", "Edit", "Export"}) {
+        const bool active = std::string_view(mode) == "Edit";
+        const float tw = measure(mode, 13, active ? 600 : 400);
+        const std::string id = std::string("mode:") + mode;
+        text(mode, {x, y0 + 12, tw + 2, 15}, 13, active || hot(id) ? C::textStrong : C::textMuted, active ? 600 : 400);
+        if (active) m_c->fillRect({x - 3, y0 + 36, tw + 6, 2}, T(C::accent));
+        auto& ht = hit({x - 8, y0 + 4, tw + 16, 32}, id);
+        if (std::string_view(mode) == "Import") ht.down = [this](const Mouse&) { importDialog(); };
+        if (std::string_view(mode) == "Export") ht.down = [this](const Mouse&) { exportMedia(); };
+        x += tw + 20;
+    }
+    // The project's name and whether it is saved, centred.
+    const std::string name = m_projectName, state = m_exporting ? "Exporting " + std::to_string(int(m_exportProgress * 100)) + " %"
+                                                    : m_dirty ? "Not saved" : "Saved";
+    const float nw = measure(name, 13, 600), sw = measure(state, 12);
+    const float cx = std::round((w - (nw + 6 + sw)) / 2);
+    text(name, {cx, y0 + 12, nw + 2, 15}, 13, C::textStrong, 600);
+    text(state, {cx + nw + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
+    // Right: notifications, comments, export, search (36 apart), a divider, the workspaces and their menu.
+    const char* icons[] = {"bell", "review", "export", "search"};
+    float ix = w - 30;
+    for (const char* ic : icons) {
+        const std::string id = std::string("hdr:") + ic;
+        std::function<void()> act;
+        if (std::string_view(ic) == "export") act = [this] { exportMedia(); };
+        iconButton(id, ic, {ix - 6, y0 + 6, 28, 28}, 16, C::text, act);
+        ix -= 36;
+    }
+    m_c->fillRect({ix + 15, y0 + 12, 1, 16}, T(C::divider));
+    float wx = ix - 8;
+    iconButton("hdr:workspaces", "chevron-down", {wx - 14, y0 + 8, 24, 24}, 12, C::text, [this, wx, y0] {
+        std::vector<MenuItem> items = barItems(7);
+        for (auto& it : items)
+            if (it.label == "Workspaces") {
+                command(menu(it.items, wx - 120, y0 + 34));
+                return;
+            }
+    });
+    wx -= 30;
+    const char* spaces[] = {"Captions and Graphics", "Audio", "Color", "Editing"};
+    for (const char* s : spaces) {
+        const float tw = measure(s, 12);
+        const float tx = wx - tw;
+        const bool active = m_workspaceName == s;
+        const std::string id = std::string("ws:") + s;
+        if (active) m_c->fillRoundRect({tx - 8, y0 + 8, tw + 16, 24}, 4, T(C::control));
+        text(s, {tx, y0 + 13, tw + 2, 14}, 12, active || hot(id) ? C::textStrong : C::textMuted);
+        auto& ht = hit({tx - 8, y0 + 8, tw + 16, 24}, id);
+        ht.down = [this, name = std::string(s)](const Mouse&) { switchWorkspace(name); };
+        wx = tx - 18;
+    }
+}
+
+// ---------------------------------------------------------------- Home (board "Home")
+void Editor::paintHome(float w, float h) {
+    const float top = S::menuBar;
+    // Sidebar 220 wide.
+    m_c->fillRect({0, top, 220, h - top}, T(C::bar));
+    m_c->fillRect({219, top, 1, h - top}, T(C::barBorder));
+    m_c->drawImageFile(m_paths.boards + "/assets/7a99f647718fd95f.png", {18, top + 20, 28, 28});
+    text("FilmDraft Pro", {56, top + 17, 150, 17}, 14, C::textStrong, 700);
+    text("2027", {56, top + 35, 60, 13}, 11, C::accent);
+    struct Nav { const char* label; const char* icon; };
+    const Nav nav[] = {{"Home", "home"}, {"Learn", "info"}, {"Projects", "folder"}, {"Shared with you", "cloud-sync"}};
+    float y = top + 72;
+    for (const auto& n : nav) {
+        const bool active = std::string_view(n.label) == "Home";
+        const std::string id = std::string("nav:") + n.label;
+        if (active || hot(id)) m_c->fillRoundRect({12, y, 195, 32}, 6, T(active ? C::control : C::hoverFill));
+        icon(n.icon, {22, y + 8, 16, 16}, active ? C::textStrong : C::textMuted);
+        text(n.label, {48, y + 8, 150, 15}, 13, active ? C::textStrong : C::textMuted, active ? 600 : 400);
+        hit({12, y, 195, 32}, id);
+        y += 36;
+    }
+    // "New in 2027" column (360 wide on the right), the design's copy.
+    const float rx = w - 360;
+    m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
+    m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
+    text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
+    struct News { const char* title; const char* body; const char* icon; float h; };
+    const News news[] = {{"Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76},
+                         {"Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76},
+                         {"Text-based editing", "Cut your video by editing its transcript.", "transcript", 59},
+                         {"Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76}};
+    float ny = top + 54;
+    for (const auto& n : news) {
+        const Rect card{rx + 25, ny, 311, n.h};
+        m_c->fillRoundRect(card, 8, T(rgb(0x222222)));
+        m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
+        m_c->fillRoundRect({card.x + 12, card.y + 12, 32, 32}, 6, T(rgba(0xF0A34A26)));
+        icon(n.icon, {card.x + 20, card.y + 20, 16, 16}, C::accent);
+        text(n.title, {card.x + 54, card.y + 12, 240, 15}, 13, C::textStrong, 600);
+        TextStyle body;
+        body.size = 12;
+        body.color = T(C::textMuted);
+        body.wrap = true;
+        body.lineHeight = 15.5f;
+        (void)m_c->text(n.body, {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
+        ny += n.h + 10;
+    }
+    // Main column: from 252 to 32 px before the right column.
+    const float x0 = 252, x1 = rx - 32;
+    text("Welcome back", {x0, top + 28, 400, 30}, 25, C::textStrong, 700);
+    text("Pick up where you left off, or start something new.", {x0, top + 62, 500, 15}, 13, C::textMuted);
+    // Buttons, right-aligned to the column: Open project (#2C2C2C), New project (amber), radius 16.
+    const float ow = measure("Open project", 13) + 32, nw = measure("New project", 13, 600) + 52;
+    const Rect openR{x1 - ow, top + 46, ow, 32}, newR{openR.x - 8 - nw, top + 46, nw, 32};
+    m_c->fillRoundRect(newR, 16, T(hot("home:new") ? rgb(0xF5B366) : C::accent));
+    icon("plus", {newR.x + 16, newR.y + 9, 14, 14}, C::onAccent);
+    text("New project", {newR.x + 36, newR.y + 8, nw - 40, 15}, 13, C::onAccent, 600);
+    hit(newR, "home:new").down = [this](const Mouse&) { newProject(); };
+    m_c->fillRoundRect(openR, 16, T(hot("home:open") ? C::controlRaised : C::control));
+    text("Open project", {openR.x + 16, openR.y + 9, ow - 20, 15}, 13, C::textStrong);
+    hit(openR, "home:open").down = [this](const Mouse&) { openDialog(); };
+    // Recent: header row and the projects opened on this computer.
+    text("Recent", {x0, top + 103, 200, 17}, 14, C::textStrong, 600);
+    text("Name", {x0 + 112, top + 147, 200, 14}, 11.5f, C::textFaint);
+    text("Last opened", {x0 + 522, top + 147, 120, 14}, 11.5f, C::textFaint);
+    text("Size", {x1 - 80, top + 147, 70, 14}, 11.5f, C::textFaint, 400, 2);
+    const auto list = recent();
+    float ry = top + 184;
+    for (std::size_t i = 0; i < list.size() && ry + 60 < h; ++i) {
+        const std::string& p = list[i];
+        const auto fp = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(p.data()), p.size()));
+        std::error_code ec;
+        const bool exists = std::filesystem::exists(fp, ec);
+        const Rect row{x0, ry, x1 - x0, 60};
+        const std::string id = "recent:" + std::to_string(i);
+        if (hot(id)) m_c->fillRoundRect(row, 6, T(C::control));
+        m_c->fillRoundRect({x0 + 10, ry + 5, 88, 50}, 4, T(C::field));
+        icon("film", {x0 + 44, ry + 20, 20, 20}, C::textFaint);
+        text(u8name(p, true), {x0 + 112, ry + 14, 400, 15}, 13, exists ? C::textStrong : C::textOff);
+        text(u8name(p, false), {x0 + 112, ry + 31, 400, 14}, 11.5f, C::textFaint);
+        if (exists) {
+            const auto when = std::filesystem::last_write_time(fp, ec);
+            const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(when);
+            const std::time_t tt = std::chrono::system_clock::to_time_t(sys);
+            char buf[64];
+            std::tm tmv{};
+#ifdef _WIN32
+            localtime_s(&tmv, &tt);
+#else
+            localtime_r(&tt, &tmv);
+#endif
+            std::strftime(buf, sizeof buf, "%d %b %Y, %H:%M", &tmv);
+            text(buf, {x0 + 522, ry + 23, 200, 14}, 12, C::textMuted);
+            const double mb = double(std::filesystem::file_size(fp, ec)) / (1024.0 * 1024.0);
+            char sz[32];
+            if (mb >= 1024) std::snprintf(sz, sizeof sz, "%.1f GB", mb / 1024);
+            else if (mb >= 1) std::snprintf(sz, sizeof sz, "%.0f MB", mb);
+            else std::snprintf(sz, sizeof sz, "%.0f KB", mb * 1024);
+            text(sz, {x1 - 120, ry + 23, 110, 13}, 11, C::textMuted, 400, 2);
+        } else {
+            text("Missing", {x0 + 522, ry + 23, 200, 14}, 12, C::textOff);
+        }
+        hit(row, id).down = [this, p](const Mouse&) { openProject(p); };
+        ry += 62;
+    }
+    if (list.empty()) text("No projects yet: start with New project, or open one.", {x0, top + 190, 500, 16}, 13, C::textFaint);
+}
+
+// ---------------------------------------------------------------- workspace
+std::vector<Editor::GroupInfo> Editor::groups() const {
+    std::vector<GroupInfo> out;
+    for (const auto& g : m_groups) out.push_back({g.stack, g.r, g.panels});
+    return out;
+}
+
+std::string Editor::panelTitle(const std::string& id) const {
+    if (id == "source") return m_src.name.empty() ? "Source: (no clips)" : "Source: " + m_src.name;
+    if (id == "program") return "Program: " + m_seqName;
+    if (id == "project") return "Project: " + m_projectName;
+    if (id == "timeline") return m_seqName;
+    for (const auto& g : m_groups)
+        for (std::size_t i = 0; i < g.panels.size(); ++i)
+            if (g.panels[i] == id) return g.titles[i];
+    return id;
+}
+
+void Editor::paintWorkspace(const Rect& area) {
+    if (!m_maximized.empty()) {
+        for (const auto& g : m_groups)
+            if (g.stack == m_maximized) {
+                Group full = g;
+                full.r = area;
+                paintGroup(full);
+                return;
+            }
+        m_maximized.clear();
+    }
+    for (const auto& g : m_groups) paintGroup(g);
+    // Gaps: hovering shows an amber line, dragging resizes both neighbours, a double-click makes them equal.
+    for (const auto& gap : m_gaps) {
+        const Rect band = gap.horizontal ? Rect{gap.r.x - 1, gap.r.y, gap.r.w + 2, gap.r.h} : Rect{gap.r.x, gap.r.y - 1, gap.r.w, gap.r.h + 2};
+        const std::string id = "gap:" + gap.split + ":" + std::to_string(gap.index);
+        const bool active = hot(id) || (m_drag && m_pressed == id);
+        if (active) {
+            const Rect line = gap.horizontal ? Rect{gap.r.x + 1, gap.r.y, 2, gap.r.h} : Rect{gap.r.x, gap.r.y + 1, gap.r.w, 2};
+            m_c->fillRect(line, T(C::accent));
+            const float cx = gap.r.x + gap.r.w / 2, cy = gap.r.y + gap.r.h / 2;
+            const float mx = gap.horizontal ? cx : std::clamp(m_mouse.x, gap.r.x + 9, gap.r.right() - 9);
+            const float my = gap.horizontal ? std::clamp(m_mouse.y, gap.r.y + 9, gap.r.bottom() - 9) : cy;
+            m_c->fillRoundRect({mx - 9, my - 9, 18, 18}, 9, T(C::accent));
+            text(gap.horizontal ? "↔" : "↕", {mx - 9, my - 9, 18, 18}, 11, C::onAccent, 700, 1);
+        }
+        auto& ht = hit(band, id, gap.horizontal ? Cursor::SizeWE : Cursor::SizeNS);
+        ht.down = [this, gap, id](const Mouse&) {
+            m_pressed = id;
+            startDrag([this, gap](const Mouse& m) {
+                          const int pos = int(std::lround(gap.horizontal ? m.x - m_area.x : m.y - m_area.y));
+                          workspaceCall("workspace.resize", "\"split\":\"" + gap.split + "\",\"index\":" + std::to_string(gap.index) +
+                                                               ",\"position\":" + std::to_string(pos));
+                      },
+                      [this](const Mouse&) { saveWorkspace(); }, gap.horizontal ? Cursor::SizeWE : Cursor::SizeNS);
+        };
+        ht.dbl = [this, gap](const Mouse&) {
+            workspaceCall("workspace.equalize", "\"split\":\"" + gap.split + "\",\"index\":" + std::to_string(gap.index));
+            saveWorkspace();
+        };
+    }
+    // A panel being dragged: where it would go (amber 25 % with a 1.5 px amber ring) and its tab under the pointer.
+    if (m_dragging && !m_dragPanel.empty()) {
+        if (m_dropPreview.w > 0) {
+            m_c->fillRect(m_dropPreview, T(C::dropFill));
+            m_c->strokeRect(m_dropPreview, 1.5f, T(C::accent));
+        }
+        const std::string t = panelTitle(m_dragPanel);
+        const float tw = measure(t, 12);
+        const Rect ghost{m_mouse.x + 12, m_mouse.y + 8, tw + 20, 24};
+        m_c->fillRoundRect(ghost, 4, T(C::control));
+        m_c->strokeRoundRect(ghost, 4, 1, T(C::accent));
+        text(t, {ghost.x + 10, ghost.y, tw + 4, 24}, 12, C::textStrong);
+    }
+}
+
+void Editor::paintGroup(const Group& g) {
+    const Rect& r = g.r;
+    const bool tools = g.panels.size() == 1 && (g.panels[0] == "tools" || g.panels[0] == "audio_meters");
+    // Tools and Audio Meters are slim strips without tabs (board Main: #1B1B1B, radius 6).
+    if (tools) {
+        m_c->fillRoundRect(r, S::smallPanelRadius, T(C::bar));
+        m_c->strokeRoundRect(r, S::smallPanelRadius, 1, T(C::panelRing));
+        m_c->pushClip(r);
+        paintPanel(g.panels[0], r);
+        m_c->popClip();
+        return;
+    }
+    m_c->fillRoundRect(r, S::panelRadius, T(C::panel));
+    m_c->strokeRoundRect(r, S::panelRadius, 1, T(C::panelRing));
+    // Tabs (C-Tabs): 12 px, 16 apart from 10; the active one #F2F2F2 with the ≡ menu and a 1 px amber underline.
+    m_c->pushClip({r.x, r.y, r.w, S::tabRow});
+    float x = r.x + S::tabX;
+    bool overflow = false;
+    std::vector<int> hidden;
+    for (int i = 0; i < int(g.panels.size()); ++i) {
+        const std::string& p = g.panels[std::size_t(i)];
+        const std::string title = panelTitle(p);
+        const bool active = i == g.active, isTimeline = p == "timeline";
+        const float tw = std::min(measure(title, 12), r.w - 60);
+        const float lead = isTimeline ? 16 : 0;  // the sequence tab's close button (C-Tabs)
+        const float need = lead + tw + (active ? 6 + S::tabMenuIcon : 0);
+        if (overflow || x + need > r.right() - 34) {
+            overflow = true;
+            hidden.push_back(i);
+            continue;
+        }
+        const std::string id = "tab:" + p;
+        if (isTimeline) icon("close", {x, r.y + 10, 10, 10}, C::textMuted);
+        text(title, {x + lead, r.y + S::tabTextY, tw + 1, 14}, 12, active || hot(id) ? C::textStrong : C::textMuted);
+        if (active) {
+            m_c->fillRect({x, r.y + S::tabUnderlineY, lead + tw, 1}, T(C::accent));
+            const Rect mr{x + lead + tw + 6, r.y + 8, S::tabMenuIcon, S::tabMenuIcon};
+            icon("menu", mr, hot("tabmenu:" + p) ? C::textStrong : C::textMuted);
+            auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);
+            mh.down = [this, p, mr](const Mouse&) { panelMenu(p, mr.x, mr.bottom() + 4); };
+        }
+        auto& ht = hit({x - 4, r.y, lead + tw + 8, S::tabRow}, id);
+        ht.down = [this, p](const Mouse& m) {
+            m_focus = p;
+            workspaceCall("workspace.activate", "\"panel\":\"" + p + "\"");
+            m_dragPanel = p;
+            m_dragging = false;
+            m_dragX0 = m.x;
+            m_dragY0 = m.y;
+            startDrag(
+                [this](const Mouse& mm) {
+                    if (!m_dragging && std::hypot(mm.x - m_dragX0, mm.y - m_dragY0) < 4) return;
+                    m_dragging = true;
+                    const std::string req = "{\"id\":1,\"method\":\"workspace.dropTarget\",\"params\":{\"workspace\":" + m_workspace.dump(0) +
+                                            ",\"x\":" + std::to_string(int(mm.x - m_area.x)) + ",\"y\":" + std::to_string(int(mm.y - m_area.y)) +
+                                            ",\"width\":" + std::to_string(int(m_area.w)) + ",\"height\":" + std::to_string(int(m_area.h)) +
+                                            ",\"gutter\":4}}";
+                    auto r = Json::parse(qd_bridge_call(nullptr, req.c_str(), ""));
+                    m_dropPreview = {};
+                    m_dropZone.clear();
+                    if (r && r.value().at("result").isObject()) {
+                        const Json& t = r.value().at("result");
+                        m_dropZone = t.at("zone").asString();
+                        m_dropStack = t.at("stack").asString();
+                        m_dropPreview = {m_area.x + float(t.at("x").asNumber()), m_area.y + float(t.at("y").asNumber()),
+                                         float(t.at("w").asNumber()), float(t.at("h").asNumber())};
+                    }
+                },
+                [this](const Mouse&) {
+                    if (m_dragging && !m_dropZone.empty())
+                        if (workspaceCall("workspace.dock", "\"panel\":\"" + m_dragPanel + "\",\"stack\":\"" + m_dropStack + "\",\"zone\":\"" +
+                                                                m_dropZone + "\""))
+                            saveWorkspace();
+                    m_dragging = false;
+                    m_dragPanel.clear();
+                    m_dropPreview = {};
+                },
+                Cursor::Arrow);
+        };
+        ht.right = [this, p](const Mouse& m) { panelMenu(p, m.x, m.y); };
+        x += lead + tw + (active ? 6 + S::tabMenuIcon : 0) + S::tabGap;
+    }
+    if (overflow) {
+        const Rect o{r.right() - 30, r.y + 9, 24, 12};
+        icon("chevron-right", {o.x, o.y, 12, 12}, C::textMuted);
+        icon("chevron-right", {o.x + 7, o.y, 12, 12}, C::textMuted);
+        auto& oh = hit({o.x - 4, r.y + 2, 32, 26}, "overflow:" + g.stack);
+        oh.down = [this, g, hidden, o](const Mouse&) {
+            std::vector<MenuItem> items;
+            for (int i : hidden) {
+                MenuItem it;
+                it.label = panelTitle(g.panels[std::size_t(i)]);
+                it.command = "activate:" + g.panels[std::size_t(i)];
+                items.push_back(it);
+            }
+            const std::string c = menu(items, o.x, o.bottom() + 6);
+            if (c.rfind("activate:", 0) == 0) {
+                m_focus = c.substr(9);
+                workspaceCall("workspace.activate", "\"panel\":\"" + m_focus + "\"");
+                saveWorkspace();
+            }
+        };
+    }
+    m_c->popClip();
+    // Body: what the active panel draws; a click anywhere in it gives the group the focus.
+    const Rect body{r.x, r.y + S::tabRow, r.w, r.h - S::tabRow};
+    const std::string& active = g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))];
+    auto& focusHit = hit(body, "body:" + g.stack);
+    focusHit.down = [this, active](const Mouse&) { m_focus = active; };
+    m_c->pushClip(body);
+    paintPanel(active, body);
+    m_c->popClip();
+    // The focused group (keyboard goes here): a 1 px amber ring (C-Panel), drawn last so it is never covered.
+    if (std::find(g.panels.begin(), g.panels.end(), m_focus) != g.panels.end())
+        m_c->strokeRoundRect(r, S::panelRadius, 1, T(C::accent));
+}
+
+void Editor::panelMenu(const std::string& panel, float x, float y) {
+    m_focus = panel;
+    const Menu* m = m_menus.contextMenu("PANEL TAB");
+    if (!m) return;
+    std::vector<MenuItem> items = m->items;
+    for (auto& it : items) {
+        if (it.label == "Thumbnails" || it.label == "List" || it.label == "Font Size") it.enabled = panel == "project";
+    }
+    bind(items);
+    for (auto& it : items) {
+        if (it.label == "Thumbnails") { it.enabled = panel == "project"; it.checked = panel == "project" && !m_listView; }
+        if (it.label == "List") { it.enabled = panel == "project"; it.checked = panel == "project" && m_listView; }
+        if (it.label == "Close Panel" || it.label == "Close Other Panels in Group" || it.label == "Maximize Panel") it.enabled = true;
+    }
+    command(menu(items, x, y));
+}
+
+}  // namespace fd
