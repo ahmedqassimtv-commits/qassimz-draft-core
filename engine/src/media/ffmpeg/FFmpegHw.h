@@ -27,6 +27,15 @@ std::vector<EncoderChoice> encoderCandidates(const EncodeSettings& s);
 AVPixelFormat encoderInputFormat(const AVCodec* codec);
 // The same, for the profile asked for (ProRes 4444 and DNxHR 444/HQX need 4:4:4 or 10-bit input).
 AVPixelFormat encoderInputFormat(const AVCodec* codec, const EncodeSettings& s);
+// Sample formats this audio encoder accepts, and the one to hand it (its own first choice, which is what the
+// encoder's documentation asks for). AV_SAMPLE_FMT_NONE when it lists none.
+std::vector<AVSampleFormat> supportedSampleFormats(const AVCodec* codec);
+AVSampleFormat audioSampleFormat(const AVCodec* codec);
+// Sample rates this audio encoder accepts (empty = any). Opus takes 8, 12, 16, 24 and 48 kHz only: a 44.1 kHz
+// sequence is resampled to 48 kHz rather than refused.
+std::vector<int> supportedSampleRates(const AVCodec* codec);
+// True for an encoder whose output is the samples themselves (FLAC, PCM): a bit rate means nothing to it.
+bool audioEncoderIsLossless(const AVCodec* codec);
 // Quality / rate-control options for this encoder from the x264-style crf.
 void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSettings& s, bool hardware);
 
