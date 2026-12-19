@@ -322,6 +322,21 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         const double before = clipGet(vo).at("duration").asNumber();
         ed.command("From Bin");
         FCHECK(clipGet(vo).at("media").asString() == take2 && clipGet(vo).at("duration").asNumber() == before);
+    // Clip > Apply Audio Transition, Apply Video Transition and Apply Default Transitions to Selection: the cross
+    // dissolve the engine ships, at the clip's in point, on the clips of that kind in the selection and no others.
+    {
+        ed.selectForTests({vo});  // an audio clip
+        FCHECK(!ed.enabledForTests("Apply Video Transition"));
+        FCHECK(ed.enabledForTests("Apply Audio Transition"));
+        FCHECK(ed.enabledForTests("Apply Default Transitions to Selection"));
+        ed.command("Apply Audio Transition");
+        const auto& tin = clipGet(vo).at("transitionIn");
+        FCHECK(tin.at("type").asString() == "transition.dissolve");
+        FCHECK(tin.at("duration").isArray() && tin.at("duration").asArray().size() == 2 &&
+               tin.at("duration").asArray()[0].asNumber() > 0);
+        ed.command("Apply Default Transitions to Selection");
+        FCHECK(clipGet(vo).at("transitionIn").at("type").asString() == "transition.dissolve");
+    }
     // Playback quality, Enable and Reverse Match Frame: the three rows that were listed as not wired and now run.
     {
         const float q = ed.qualityForTests();
