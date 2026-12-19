@@ -795,6 +795,23 @@ private:
     std::map<std::string, bool> m_importFlags, m_exportFlags;
     std::map<std::string, std::string> m_importText, m_exportText;
     std::map<std::string, int> m_exportChoice;
+    // What the Export page offers: the engine's own list (qd_export_formats_json), read once. A format this
+    // machine cannot run keeps its row here so the page can say why, and is not offered in the list.
+    struct ExportRow {
+        std::string id, label, group, extension, reason;
+        // The sound codings this container takes, as the engine lists them (codec, label), the default first.
+        struct Sound { std::string codec, label; };
+        std::vector<Sound> audioOptions;
+        bool available = false;
+        bool hardware = false;
+        // Whether this format's encoder has a quality setting at all, and the sentence to show when it has none.
+        bool qualityControl = true;
+        std::string qualityReason;
+    };
+    const std::vector<ExportRow>& exportRows();
+    // The format the page last showed: when it changes, the settings that belong to the old one are reset to the new
+    // format's defaults instead of being carried across.
+    std::string m_exportLastFormat;
     // Media Browser
     std::string m_browseDir;
     float m_browseScroll = 0;
