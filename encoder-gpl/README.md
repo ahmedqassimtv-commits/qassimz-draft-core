@@ -38,6 +38,19 @@ libavutil libswscale`). Check what a build can do with:
     build/encoder-gpl/draft-gpl-encoder --probe
     # {"version":1,"encoders":{"libx264":true,"libx265":true}}
 
+## How this is tested
+
+Two different jobs, on purpose:
+
+- **Every pull request** runs `tools/ci/check_encoder_boundary.py` in the Gates job. It proves from the build files
+  that the engine never builds, links, depends on or includes this folder, and that no build file links x264/x265 or
+  asks FFmpeg for `--enable-gpl`. That is what protects `main`, and it needs no GPL FFmpeg.
+- **Weekly, and on demand**, `.github/workflows/encoder-gpl.yml` builds this process against a GPL FFmpeg and runs
+  `encoder-gpl/tests/prove-quality.py`: the same clip at CRF 16 and CRF 26 for both H.264 and H.265, each read back by
+  ffprobe and decoded, failing if a quality stops changing the file or the better quality stops writing more. It is
+  deliberately **not** a required check and does not run on pull requests: building a GPL FFmpeg on every push costs
+  minutes and bandwidth for a folder that changes a few times a year, and a green boundary gate is what a merge needs.
+
 ## The pipe
 
 `PROTOCOL.md` has the details; the shape is: one JSON header line on stdin, then raw RGBA8 frames until the pipe
