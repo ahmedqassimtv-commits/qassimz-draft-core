@@ -515,8 +515,18 @@ void Editor::startPlayback() {
     m_audioAsked = std::chrono::steady_clock::now();
     m_audioWarned = false;
     qd_playback* pb = m_pb;
-    std::thread([slot, pb] {
-        qd_audio_output* out = qd_audio_output_open(pb, nullptr);
+    // The chosen default output, by the device id the engine knows it by (the page lists device names).
+    std::string device;
+    if (const std::string want = prefString("Audio Hardware", "Default output", ""); !want.empty()) {
+        if (const auto j = Json::parse(qd_audio_devices_json()); j && j.value().isArray())
+            for (const auto& d : j.value().asArray())
+                if (d.at("name").isString() && d.at("name").asString() == want) {
+                    device = d.at("id").isString() ? d.at("id").asString() : std::string();
+                    break;
+                }
+    }
+    std::thread([slot, pb, device] {
+        qd_audio_output* out = qd_audio_output_open(pb, device.empty() ? nullptr : device.c_str());
         std::lock_guard lk(slot->m);
         if (audioDeliverLocked(*slot, out) && out) qd_audio_output_close(out);
     }).detach();
