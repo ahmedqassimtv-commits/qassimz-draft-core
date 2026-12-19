@@ -210,10 +210,15 @@ private:
             auto* out = reinterpret_cast<float*>(data);
             const size_t got = m_pull ? m_pull(out, frames) : 0;
             if (got < frames) std::memset(out + got * size_t(m_format.channels), 0, (frames - got) * size_t(m_format.channels) * 4);
+            // The meters: each channel's peak in this period.
+            const int ch = std::max(1, m_format.channels);
+            std::vector<float> peak(size_t(ch), 0.0f);
+            for (size_t i = 0; i < got * size_t(ch); ++i) peak[i % size_t(ch)] = std::max(peak[i % size_t(ch)], std::fabs(out[i]));
             r = render->ReleaseBuffer(frames, 0);
             std::lock_guard lock(m_mutex);
             ++m_stats.callbacks;
             m_stats.framesWritten += frames;
+            m_stats.peak = std::move(peak);
             return r;
         };
         // Where the device really is: the latency reported to the clock is how long the last sample handed over

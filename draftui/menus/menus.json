@@ -1,0 +1,1188 @@
+{
+ "menuBar": [
+  {
+   "title": "FILE",
+   "width": 260,
+   "items": [
+    {
+     "label": "New",
+     "submenu": true
+    },
+    {
+     "label": "Open Project…",
+     "shortcut": "Ctrl+O"
+    },
+    {
+     "label": "Open Recent",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Close",
+     "shortcut": "Ctrl+W"
+    },
+    {
+     "label": "Close Project",
+     "shortcut": "Ctrl+Shift+W"
+    },
+    {
+     "label": "Close All Projects"
+    },
+    {
+     "label": "Refresh All Projects"
+    },
+    {
+     "label": "Save",
+     "shortcut": "Ctrl+S"
+    },
+    {
+     "label": "Save As…",
+     "shortcut": "Ctrl+Shift+S"
+    },
+    {
+     "label": "Save a Copy…",
+     "shortcut": "Ctrl+Alt+S"
+    },
+    {
+     "label": "Save All"
+    },
+    {
+     "label": "Revert"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Capture…",
+     "shortcut": "F5"
+    },
+    {
+     "label": "Batch Capture…",
+     "shortcut": "F6"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Link Media…"
+    },
+    {
+     "label": "Make Offline…"
+    },
+    {
+     "label": "Proxy",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Import from Media Browser",
+     "shortcut": "Ctrl+Alt+I"
+    },
+    {
+     "label": "Import…",
+     "shortcut": "Ctrl+I"
+    },
+    {
+     "label": "Import Recent File",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Export",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Get Properties for",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Project Settings",
+     "submenu": true
+    },
+    {
+     "label": "Project Manager…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Exit",
+     "shortcut": "Ctrl+Q"
+    }
+   ]
+  },
+  {
+   "title": "EDIT",
+   "width": 260,
+   "items": [
+    {
+     "label": "Undo",
+     "shortcut": "Ctrl+Z"
+    },
+    {
+     "label": "Redo",
+     "shortcut": "Ctrl+Shift+Z"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Cut",
+     "shortcut": "Ctrl+X"
+    },
+    {
+     "label": "Copy",
+     "shortcut": "Ctrl+C"
+    },
+    {
+     "label": "Paste",
+     "shortcut": "Ctrl+V"
+    },
+    {
+     "label": "Paste Insert",
+     "shortcut": "Ctrl+Shift+V"
+    },
+    {
+     "label": "Paste Attributes…",
+     "shortcut": "Ctrl+Alt+V"
+    },
+    {
+     "label": "Remove Attributes…"
+    },
+    {
+     "label": "Clear",
+     "shortcut": "Delete"
+    },
+    {
+     "label": "Ripple Delete",
+     "shortcut": "Shift+Delete"
+    },
+    {
+     "label": "Duplicate",
+     "shortcut": "Ctrl+Shift+/"
+    },
+    {
+     "label": "Select All",
+     "shortcut": "Ctrl+A"
+    },
+    {
+     "label": "Deselect All",
+     "shortcut": "Ctrl+Shift+A"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Find…",
+     "shortcut": "Ctrl+F"
+    },
+    {
+     "label": "Find Faces"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Label",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Edit Original",
+     "shortcut": "Ctrl+E"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Keyboard Shortcuts…",
+     "shortcut": "Ctrl+Alt+K"
+    },
+    {
+     "label": "Preferences",
+     "submenu": true
+    }
+   ]
+  },
+  {
+   "title": "CLIP",
+   "width": 290,
+   "items": [
+    {
+     "label": "Rename…"
+    },
+    {
+     "label": "Make Subclip…",
+     "shortcut": "Ctrl+U"
+    },
+    {
+     "label": "Edit Subclip…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Audio Options",
+     "submenu": true
+    },
+    {
+     "label": "Speed/Duration…",
+     "shortcut": "Ctrl+R"
+    },
+    {
+     "label": "Scene Edit Detection…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Video Options",
+     "submenu": true
+    },
+    {
+     "label": "Analyze Content…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Insert",
+     "shortcut": ","
+    },
+    {
+     "label": "Overwrite",
+     "shortcut": "."
+    },
+    {
+     "label": "Replace With Clip",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Enable",
+     "shortcut": "Shift+E"
+    },
+    {
+     "label": "Unlink",
+     "shortcut": "Ctrl+L"
+    },
+    {
+     "label": "Group",
+     "shortcut": "Ctrl+G"
+    },
+    {
+     "label": "Ungroup",
+     "shortcut": "Ctrl+Shift+G"
+    },
+    {
+     "label": "Synchronize…"
+    },
+    {
+     "label": "Merge Clips…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Nest…"
+    },
+    {
+     "label": "Create Multi-Camera Source Sequence…"
+    },
+    {
+     "label": "Multi-Camera",
+     "submenu": true
+    }
+   ]
+  },
+  {
+   "title": "SEQUENCE",
+   "width": 290,
+   "items": [
+    {
+     "label": "Sequence Settings…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Render Effects In to Out",
+     "shortcut": "Enter"
+    },
+    {
+     "label": "Render In to Out"
+    },
+    {
+     "label": "Render Selection"
+    },
+    {
+     "label": "Render Audio"
+    },
+    {
+     "label": "Delete Render Files"
+    },
+    {
+     "label": "Delete Render Files In to Out"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Match Frame",
+     "shortcut": "F"
+    },
+    {
+     "label": "Reverse Match Frame",
+     "shortcut": "Shift+R"
+    },
+    {
+     "label": "Add Edit",
+     "shortcut": "Ctrl+K"
+    },
+    {
+     "label": "Add Edit to All Tracks",
+     "shortcut": "Ctrl+Shift+K"
+    },
+    {
+     "label": "Trim Edit",
+     "shortcut": "Shift+T"
+    },
+    {
+     "label": "Extend Selected Edit to Playhead",
+     "shortcut": "E"
+    },
+    {
+     "label": "Apply Video Transition",
+     "shortcut": "Ctrl+D"
+    },
+    {
+     "label": "Apply Audio Transition",
+     "shortcut": "Ctrl+Shift+D"
+    },
+    {
+     "label": "Apply Default Transitions to Selection",
+     "shortcut": "Shift+D"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Lift",
+     "shortcut": ";"
+    },
+    {
+     "label": "Extract",
+     "shortcut": "'"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Zoom In",
+     "shortcut": "="
+    },
+    {
+     "label": "Zoom Out",
+     "shortcut": "-"
+    },
+    {
+     "label": "Go to Gap",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Snap in Timeline",
+     "shortcut": "S",
+     "checked": true
+    },
+    {
+     "label": "Linked Selection",
+     "checked": true
+    },
+    {
+     "label": "Selection Follows Playhead"
+    },
+    {
+     "label": "Show Through Edits"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Normalize Mix Track…"
+    },
+    {
+     "label": "Make Subsequence",
+     "shortcut": "Shift+U"
+    },
+    {
+     "label": "Auto Reframe Sequence…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Add Tracks…"
+    },
+    {
+     "label": "Delete Tracks…"
+    },
+    {
+     "label": "Captions",
+     "submenu": true
+    }
+   ]
+  },
+  {
+   "title": "MARKERS",
+   "width": 260,
+   "items": [
+    {
+     "label": "Mark In",
+     "shortcut": "I"
+    },
+    {
+     "label": "Mark Out",
+     "shortcut": "O"
+    },
+    {
+     "label": "Mark Clip",
+     "shortcut": "X"
+    },
+    {
+     "label": "Mark Selection",
+     "shortcut": "/"
+    },
+    {
+     "label": "Mark Split",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Go to In",
+     "shortcut": "Shift+I"
+    },
+    {
+     "label": "Go to Out",
+     "shortcut": "Shift+O"
+    },
+    {
+     "label": "Go to Split",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Clear In",
+     "shortcut": "Ctrl+Shift+I"
+    },
+    {
+     "label": "Clear Out",
+     "shortcut": "Ctrl+Shift+O"
+    },
+    {
+     "label": "Clear In and Out",
+     "shortcut": "Ctrl+Shift+X"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Add Marker",
+     "shortcut": "M"
+    },
+    {
+     "label": "Go to Next Marker",
+     "shortcut": "Shift+M"
+    },
+    {
+     "label": "Go to Previous Marker",
+     "shortcut": "Ctrl+Shift+M"
+    },
+    {
+     "label": "Clear Selected Marker",
+     "shortcut": "Ctrl+Alt+M"
+    },
+    {
+     "label": "Clear Markers",
+     "shortcut": "Ctrl+Alt+Shift+M"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Edit Marker…"
+    },
+    {
+     "label": "Add Chapter Marker…"
+    },
+    {
+     "label": "Add Segmentation Marker…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Ripple Sequence Markers",
+     "checked": true
+    }
+   ]
+  },
+  {
+   "title": "GRAPHICS AND TITLES",
+   "width": 260,
+   "items": [
+    {
+     "label": "Install Graphics Template…"
+    },
+    {
+     "label": "New Layer",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Align To",
+     "submenu": true
+    },
+    {
+     "label": "Arrange",
+     "submenu": true
+    },
+    {
+     "label": "Select",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Upgrade Caption to Graphic"
+    },
+    {
+     "label": "Replace Fonts in Projects…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Export As Graphics Template…"
+    }
+   ]
+  },
+  {
+   "title": "VIEW",
+   "width": 260,
+   "items": [
+    {
+     "label": "Playback Resolution",
+     "submenu": true
+    },
+    {
+     "label": "Paused Resolution",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "High Quality Playback",
+     "checked": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Display Mode",
+     "submenu": true
+    },
+    {
+     "label": "Magnification",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Show Rulers",
+     "shortcut": "Ctrl+Shift+R"
+    },
+    {
+     "label": "Show Guides",
+     "shortcut": "Ctrl+;",
+     "checked": true
+    },
+    {
+     "label": "Lock Guides",
+     "shortcut": "Ctrl+Alt+;"
+    },
+    {
+     "label": "Add Guide…"
+    },
+    {
+     "label": "Clear Guides"
+    },
+    {
+     "label": "Snap in Program Monitor",
+     "shortcut": "Ctrl+Shift+;",
+     "checked": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Guide Templates",
+     "submenu": true
+    }
+   ]
+  },
+  {
+   "title": "WINDOW",
+   "width": 260,
+   "items": [
+    {
+     "label": "Workspaces",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Maximize Frame",
+     "shortcut": "Shift+`"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Audio Clip Effect Editor"
+    },
+    {
+     "label": "Audio Track Effect Editor"
+    },
+    {
+     "label": "Audio Clip Mixer"
+    },
+    {
+     "label": "Audio Track Mixer",
+     "checked": true
+    },
+    {
+     "label": "Capture"
+    },
+    {
+     "label": "Effect Controls",
+     "shortcut": "Shift+5",
+     "checked": true
+    },
+    {
+     "label": "Effects",
+     "shortcut": "Shift+7",
+     "checked": true
+    },
+    {
+     "label": "Essential Graphics"
+    },
+    {
+     "label": "Essential Sound"
+    },
+    {
+     "label": "Events"
+    },
+    {
+     "label": "History"
+    },
+    {
+     "label": "Info"
+    },
+    {
+     "label": "Lumetri Color"
+    },
+    {
+     "label": "Lumetri Scopes"
+    },
+    {
+     "label": "Markers"
+    },
+    {
+     "label": "Media Browser",
+     "shortcut": "Shift+8"
+    },
+    {
+     "label": "Metadata"
+    },
+    {
+     "label": "Program Monitor",
+     "submenu": true
+    },
+    {
+     "label": "Progress"
+    },
+    {
+     "label": "Project",
+     "submenu": true
+    },
+    {
+     "label": "Reference Monitor"
+    },
+    {
+     "label": "Source Monitor",
+     "submenu": true
+    },
+    {
+     "label": "Text"
+    },
+    {
+     "label": "Timecode"
+    },
+    {
+     "label": "Timelines",
+     "submenu": true
+    },
+    {
+     "label": "Tools"
+    },
+    {
+     "label": "Workspaces Bar",
+     "checked": true
+    }
+   ]
+  },
+  {
+   "title": "HELP",
+   "width": 260,
+   "items": [
+    {
+     "label": "FilmDraft Pro Help…",
+     "shortcut": "F1"
+    },
+    {
+     "label": "Learn"
+    },
+    {
+     "label": "Keyboard Shortcuts"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "What's New in 2027"
+    },
+    {
+     "label": "Release Notes"
+    },
+    {
+     "label": "Updates…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Show Logs"
+    },
+    {
+     "label": "Copy System Info"
+    },
+    {
+     "label": "Send Feedback…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "About FilmDraft Pro…"
+    }
+   ]
+  }
+ ],
+ "context": [
+  {
+   "title": "CLIP IN TIMELINE · RIGHT-CLICK",
+   "width": 270,
+   "items": [
+    {
+     "label": "Cut",
+     "shortcut": "Ctrl+X"
+    },
+    {
+     "label": "Copy",
+     "shortcut": "Ctrl+C"
+    },
+    {
+     "label": "Paste Attributes…",
+     "shortcut": "Ctrl+Alt+V"
+    },
+    {
+     "label": "Remove Attributes…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Enable",
+     "shortcut": "Shift+E",
+     "checked": true
+    },
+    {
+     "label": "Unlink",
+     "shortcut": "Ctrl+L"
+    },
+    {
+     "label": "Group"
+    },
+    {
+     "label": "Synchronise…"
+    },
+    {
+     "label": "Merge Clips…"
+    },
+    {
+     "label": "Nest…"
+    },
+    {
+     "label": "Make Subsequence",
+     "shortcut": "Shift+U"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Label",
+     "submenu": true,
+     "items": [
+      {
+       "label": "Violet",
+       "checked": true,
+       "swatch": "#7a6fd8"
+      },
+      {
+       "label": "Lavender",
+       "swatch": "#9a7fd6"
+      },
+      {
+       "label": "Caribbean",
+       "swatch": "#1f9e78"
+      },
+      {
+       "label": "Cerulean",
+       "swatch": "#2f86cf"
+      },
+      {
+       "label": "Forest",
+       "swatch": "#4d8a3a"
+      },
+      {
+       "label": "Mango",
+       "swatch": "#e8a13f"
+      },
+      {
+       "label": "Rose",
+       "swatch": "#c9567e"
+      },
+      {
+       "label": "Iris",
+       "swatch": "#5a5a5a"
+      }
+     ]
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Speed/Duration…",
+     "shortcut": "Ctrl+R"
+    },
+    {
+     "label": "Scene Edit Detection…"
+    },
+    {
+     "label": "Audio Gain…",
+     "shortcut": "G"
+    },
+    {
+     "label": "Audio Channels…",
+     "shortcut": "Shift+G"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Frame Hold Options…"
+    },
+    {
+     "label": "Add Frame Hold"
+    },
+    {
+     "label": "Set to Frame Size"
+    },
+    {
+     "label": "Scale to Frame Size"
+    },
+    {
+     "label": "Adjustment Layer"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Link Media…"
+    },
+    {
+     "label": "Make Offline…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Rename…"
+    },
+    {
+     "label": "Reveal in Project",
+     "shortcut": "Shift+F"
+    },
+    {
+     "label": "Reveal in Finder…"
+    },
+    {
+     "label": "Properties"
+    }
+   ]
+  },
+  {
+   "title": "TRACK HEADER",
+   "width": 230,
+   "items": [
+    {
+     "label": "Rename"
+    },
+    {
+     "label": "Add Track"
+    },
+    {
+     "label": "Add Tracks…"
+    },
+    {
+     "label": "Delete Track"
+    },
+    {
+     "label": "Delete Tracks…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Show Clip Keyframes",
+     "submenu": true
+    },
+    {
+     "label": "Show Track Keyframes",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Customize…"
+    },
+    {
+     "label": "Track Height",
+     "submenu": true,
+     "items": [
+      {
+       "label": "Small"
+      },
+      {
+       "label": "Medium",
+       "checked": true
+      },
+      {
+       "label": "Large"
+      },
+      {
+       "label": "Extra large"
+      }
+     ]
+    },
+    {
+     "label": "Minimize All Tracks"
+    },
+    {
+     "label": "Expand All Tracks"
+    }
+   ]
+  },
+  {
+   "title": "PANEL TAB ≡ MENU",
+   "width": 230,
+   "items": [
+    {
+     "label": "Close Panel"
+    },
+    {
+     "label": "Undock Panel"
+    },
+    {
+     "label": "Close Other Panels in Group"
+    },
+    {
+     "label": "Panel Group Settings",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Maximize Panel",
+     "shortcut": "`"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Thumbnails",
+     "checked": true
+    },
+    {
+     "label": "List"
+    },
+    {
+     "label": "Font Size",
+     "submenu": true
+    }
+   ]
+  },
+  {
+   "title": "PROJECT ITEM",
+   "width": 250,
+   "items": [
+    {
+     "label": "New Bin",
+     "shortcut": "Ctrl+B"
+    },
+    {
+     "label": "New Search Bin"
+    },
+    {
+     "label": "New Item",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Import…",
+     "shortcut": "Ctrl+I"
+    },
+    {
+     "label": "Find…",
+     "shortcut": "Ctrl+F"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "New Sequence From Clip"
+    },
+    {
+     "label": "Proxy",
+     "submenu": true,
+     "items": [
+      {
+       "label": "Create Proxies…"
+      },
+      {
+       "label": "Attach Proxies…"
+      },
+      {
+       "label": "Reconnect Full-Res Media…"
+      }
+     ]
+    },
+    {
+     "label": "Transcribe"
+    },
+    {
+     "label": "Replace Footage…"
+    },
+    {
+     "label": "Link Media…"
+    },
+    {
+     "label": "Make Offline…"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Interpret Footage…"
+    },
+    {
+     "label": "Modify",
+     "submenu": true
+    },
+    {
+     "label": "Properties"
+    },
+    {
+     "label": "Reveal in Finder…"
+    }
+   ]
+  },
+  {
+   "title": "PROGRAM MONITOR · WRENCH",
+   "width": 250,
+   "items": [
+    {
+     "label": "Playback Resolution",
+     "submenu": true
+    },
+    {
+     "label": "Paused Resolution",
+     "submenu": true
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "High Quality Playback",
+     "checked": true
+    },
+    {
+     "label": "Show Audio Time Units"
+    },
+    {
+     "separator": true
+    },
+    {
+     "label": "Safe Margins",
+     "checked": true
+    },
+    {
+     "label": "Transparency Grid"
+    }
+   ]
+  }
+ ]
+}

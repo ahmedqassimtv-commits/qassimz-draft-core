@@ -5,6 +5,7 @@
 // rectangles to whole device pixels (Scale.h), so edges are sharp at 720p to 4K.
 #include <memory>
 #include <string>
+#include <cstdint>
 #include <string_view>
 #include <vector>
 
@@ -23,12 +24,20 @@ struct TextStyle {
     Weight weight = Weight::Regular;
     Align align = Align::Leading;
     Color color = kDark.text;
+    bool wrap = false;       // break lines at the box's width (top-aligned); otherwise one line, centred vertically
+    float lineHeight = 0;    // design px between baselines when wrapping (0 = the font's own)
+    bool ellipsis = false;   // a line too long for its box ends in "…" instead of being cut
 };
 
 class Canvas {
 public:
     // A bitmap of widthPx x heightPx device pixels drawn at `scale`. Windows only; elsewhere an error.
     static qd::Result<std::unique_ptr<Canvas>> create(int widthPx, int heightPx, Scale scale);
+    // Draws straight into a window (HWND) on the GPU when there is one; end() presents. pixel() reads nothing.
+    static qd::Result<std::unique_ptr<Canvas>> createForWindow(void* hwnd, Scale scale);
+    // The window's client area changed size (device px), or it moved to a monitor with another DPI.
+    void resize(int widthPx, int heightPx);
+    void setScale(Scale scale);
     ~Canvas();
     Canvas(const Canvas&) = delete;
     Canvas& operator=(const Canvas&) = delete;
@@ -52,6 +61,17 @@ public:
     void strokeRect(const Rect& r, float width, Color c);
     // Text laid out in `box`, vertically centred; Arabic runs right to left by itself.
     qd::Result<void> text(std::string_view utf8, const Rect& box, const TextStyle& style);
+    // RGBA8 pixels (a video frame, a thumbnail) fitted inside r with their aspect kept, centred.
+    void drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r);
+    void fillPolygon(const std::vector<Point>& points, Color c);
+    // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
+    void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);
+    void line(Point a, Point b, float width, Color c);  // whole-pixel line for vertical / horizontal rules
+    // An icon of the design's set (an SVG file, UTF-8 path, drawn with "currentColor" = c) filling r. False when
+    // the file cannot be read or Windows cannot draw SVG (before Windows 10 1703).
+    bool drawSvg(const std::string& path, const Rect& r, Color c);
+    void pushClip(const Rect& r);
+    void popClip();
     // The width `utf8` takes in `style`, in design px (0 when it cannot be measured).
     float measureText(std::string_view utf8, const TextStyle& style);
 
