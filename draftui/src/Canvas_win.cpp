@@ -136,7 +136,10 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale
         &impl->window);
     if (FAILED(h)) return qd::makeError(hr("draftui: the window target could not be created", h));
     impl->target = impl->window;
-    impl->target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    // The window target is opaque (ALPHA_MODE_IGNORE), so ClearType is available and is what keeps small text sharp:
+    // greyscale antialiasing on a dark background is what made every label look blurred. The off-screen bitmap keeps
+    // greyscale because it has an alpha channel, where ClearType cannot be used.
+    impl->target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
     h = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                             reinterpret_cast<IUnknown**>(impl->dwrite.GetAddressOf()));
     if (FAILED(h)) return qd::makeError(hr("draftui: DirectWrite 5 is not available (Windows 10 1703 or later)", h));
@@ -419,8 +422,9 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     auto b = m->brush(style.color);
     if (!b) return qd::makeError("draftui: text brush");
     m->target->PushAxisAlignedClip(px, D2D1_ANTIALIAS_MODE_ALIASED);
-    m->target->DrawTextLayout(D2D1::Point2F(px.left, px.top), layout.Get(), b.Get(),
-                              D2D1_DRAW_TEXT_OPTIONS_NO_SNAP);
+    // No NO_SNAP: that option puts every stem on a fractional pixel, which blurs text at any scale. Letting Direct2D
+    // snap the glyphs to the device pixel grid is what makes it read as crisp at 100 %, 125 % and 150 %.
+    m->target->DrawTextLayout(D2D1::Point2F(px.left, px.top), layout.Get(), b.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
     m->target->PopAxisAlignedClip();
     return {};
 }
