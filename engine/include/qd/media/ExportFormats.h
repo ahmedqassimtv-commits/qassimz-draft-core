@@ -35,6 +35,12 @@ struct ExportFormat {
     bool hardware = false;   // this row encodes on the GPU here (there is no software encoder for it)
     bool available = false;  // can this build and this machine write it now?
     std::string reason;      // why not, in words a person reads ("" when it can)
+    // Whether the encoder this row ends up using has a quality setting that changes the file. OpenH264, the LGPL
+    // build's software H.264 encoder, has none: it takes a target rate and ignores it, and two exports at different
+    // qualities come out byte for byte identical (measured). The page disables the quality control and shows
+    // qualityReason instead of offering a control that does nothing.
+    bool qualityControl = true;
+    std::string qualityReason;
 };
 
 // The audio-only formats: MP3, WAV, M4A, FLAC, Opus, AIFF - in the order the program lists them.
