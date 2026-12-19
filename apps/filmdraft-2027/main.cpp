@@ -5,6 +5,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <dbghelp.h>
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -15,15 +16,18 @@
 #include <winhttp.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 #include <iterator>
 #include <cstdio>
@@ -62,6 +66,35 @@ std::string knownFolder(REFKNOWNFOLDERID id) {
     if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) out = utf8(p);
     CoTaskMemFree(p);
     return out;
+}
+
+// ---------------------------------------------------------------- stall watchdog
+// FILMDRAFT_WATCHDOG=<seconds>: off unless it is set, so it costs nothing in normal use. The window's timer beats
+// every 15 ms; if the beat stops for that many seconds the program is hung, and a minidump of the whole process is
+// written so the interface thread's stack can be read instead of guessed at. It runs on its own thread, touches no
+// interface state and holds no lock the interface thread can want, so it cannot deadlock the program it watches. It
+// writes one dump and then stops: the dump is the hard limit on what it costs.
+std::atomic<unsigned long long> g_beat{0};
+std::atomic<bool> g_watchdogStop{false};
+
+void startWatchdog(std::wstring dumpPath, int seconds) {
+    std::thread([path = std::move(dumpPath), seconds] {
+        unsigned long long last = 0;
+        int still = 0;
+        while (!g_watchdogStop.load(std::memory_order_relaxed)) {
+            Sleep(1000);
+            const unsigned long long now = g_beat.load(std::memory_order_relaxed);
+            if (now != last) { last = now; still = 0; continue; }
+            if (++still < seconds) continue;
+            const HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (f != INVALID_HANDLE_VALUE) {
+                (void)MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), f, MiniDumpNormal, nullptr, nullptr, nullptr);
+                CloseHandle(f);
+            }
+            std::ofstream(path + L".txt") << "the interface thread made no progress for " << seconds << " s\n";
+            return;
+        }
+    }).detach();
 }
 
 // The device run's pictures (FILMDRAFT_SHOT, FILMDRAFT_SPLASH_SHOT): a window as it is on screen, saved as PNG.
@@ -120,9 +153,16 @@ class AppShell final : public fd::Host {
 public:
     bool init(HINSTANCE inst, const std::wstring& openPath);
     int run();
+    // One frame into the window's target, the same path WM_PAINT takes.
+    void paintFrame();
 
     // fd::Host
     void invalidate() override { if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE); }
+    bool paintNow() override {
+        if (!m_hwnd || !m_canvas || !m_editor) return false;
+        paintFrame();
+        return true;
+    }
     std::string popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) override;
     void setCursor(fd::Cursor c) override;
     void capture(bool on) override { if (on) SetCapture(m_hwnd); else ReleaseCapture(); }
@@ -220,6 +260,7 @@ private:
     HWND m_hwnd = nullptr, m_splash = nullptr;
     std::wstring m_shot;        // FILMDRAFT_SHOT
     std::string m_checkError;   // FILMDRAFT_SCRIPT's failure, if any
+    std::string m_scriptAfterPaint;  // FILMDRAFT_SCRIPT held back until the window has painted once
     int m_exitCode = 0;
     HINSTANCE m_inst = nullptr;
     std::unique_ptr<Canvas> m_canvas, m_splashCanvas;
@@ -384,7 +425,11 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     if (const std::wstring script = envVar(L"FILMDRAFT_SCRIPT"); !script.empty()) {
         std::ifstream in(std::filesystem::path(script), std::ios::binary);
         const std::string steps((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        m_checkError = m_editor->runCheckScript(steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps);
+        const std::string text = steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps;
+        // The mouse steps need the regions a paint registers, so with FILMDRAFT_SCRIPT_AFTER_PAINT the script waits
+        // for the first frame instead of running before the window is shown.
+        if (envVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) m_checkError = m_editor->runCheckScript(text);
+        else m_scriptAfterPaint = text;
     }
     if (const std::wstring shot = envVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
         splashStep("Ready", 1.0f);
@@ -401,6 +446,12 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // the check's steps failed (the reason is written beside the picture).
     m_shot = envVar(L"FILMDRAFT_SHOT");
     if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
+    // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
+    // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
+    if (const std::wstring wd = envVar(L"FILMDRAFT_WATCHDOG"); !wd.empty()) {
+        const int seconds = std::max(5, std::atoi(utf8(wd).c_str()));
+        startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
+    }
     return true;
 }
 
@@ -410,7 +461,11 @@ int AppShell::run() {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    // The watchdog is stopped after the editor is destroyed, not before: shutdown is where a hang hid - the picture
+    // was saved, the window closed, and the process never exited, with no dump to read because the watchdog had been
+    // disarmed on this very line. Whatever blocks in the editor's destruction now leaves a dump that names it.
     m_editor.reset();
+    g_watchdogStop.store(true, std::memory_order_relaxed);
     return m_exitCode;
 }
 
@@ -846,23 +901,26 @@ LRESULT CALLBACK AppShell::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(h, m, w, l);
 }
 
+void AppShell::paintFrame() {
+    if (!m_canvas || !m_editor) return;
+    RECT rc{};
+    GetClientRect(m_hwnd, &rc);
+    m_canvas->begin();
+    m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
+    if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
+        if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
+            m_canvas = std::move(c.value());
+            (void)m_canvas->loadFonts(m_paths.fonts);
+        }
+    }
+}
+
 LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(m_hwnd, &ps);
-        if (m_canvas && m_editor) {
-            RECT rc{};
-            GetClientRect(m_hwnd, &rc);
-            m_canvas->begin();
-            m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
-            if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
-                if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
-                    m_canvas = std::move(c.value());
-                    (void)m_canvas->loadFonts(m_paths.fonts);
-                }
-            }
-        }
+        paintFrame();
         EndPaint(m_hwnd, &ps);
         return 0;
     }
@@ -887,6 +945,13 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         if (LOWORD(l) == HTCLIENT) { SetCursor(m_cursor); return TRUE; }
         break;
     case WM_TIMER:
+        if (!m_scriptAfterPaint.empty()) {
+            const std::string steps = m_scriptAfterPaint;
+            m_scriptAfterPaint.clear();
+            m_checkError = m_editor->runCheckScript(steps);
+            if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 800, nullptr);  // the picture is after the click
+            return 0;
+        }
         if (w == kShotTimer) {
             KillTimer(m_hwnd, kShotTimer);
             const bool saved = saveWindowPng(m_hwnd, m_shot);
@@ -897,6 +962,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_hwnd);
             return 0;
         }
+        g_beat.fetch_add(1, std::memory_order_relaxed);  // the watchdog's sign that the interface thread is alive
         if (m_editor) m_editor->tick();
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN:

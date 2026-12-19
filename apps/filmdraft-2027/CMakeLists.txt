@@ -32,10 +32,14 @@ add_executable(FilmDraftPro2027 WIN32
   ${PROJECT_SOURCE_DIR}/cmake/utf8.manifest)
 # Beside QassimzDraftCore.dll and the FFmpeg DLLs, so it starts straight from the build folder.
 set_target_properties(FilmDraftPro2027 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
-target_link_libraries(FilmDraftPro2027 PRIVATE filmdraft2027_ui QassimzDraftCore draftui shell32 ole32 user32 dwmapi windowscodecs winhttp crypt32)
+target_link_libraries(FilmDraftPro2027 PRIVATE filmdraft2027_ui QassimzDraftCore draftui shell32 ole32 user32 dwmapi windowscodecs winhttp crypt32 dbghelp)
 target_include_directories(FilmDraftPro2027 PRIVATE ${PROJECT_SOURCE_DIR}/sdk/include ${PROJECT_SOURCE_DIR}/engine/include)
 target_compile_definitions(FilmDraftPro2027 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(FilmDraftPro2027 PRIVATE /W4 /utf-8)
+# Symbols for a crash report. A minidump from a user names a module and an offset; without the .pdb of that exact
+# build the offset cannot be turned into a function, so every build keeps one beside the program (never installed).
+target_compile_options(FilmDraftPro2027 PRIVATE /Zi)
+target_link_options(FilmDraftPro2027 PRIVATE /DEBUG)
 # The interface fonts beside the program (build and install).
 add_custom_command(TARGET FilmDraftPro2027 POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts

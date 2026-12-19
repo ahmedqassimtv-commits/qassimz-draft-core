@@ -36,6 +36,12 @@ struct FakeHost : fd::Host {
         return serverReply;
     }
     void invalidate() override { ++invalidations; }
+    // The tests have no window to paint: a click step asks for a frame and is told there is none.
+    int paintNowCalls = 0;
+    bool paintNow() override {
+        ++paintNowCalls;
+        return false;
+    }
     std::string popupMenu(const std::vector<draftui::MenuItem>&, float, float, int) override {
         if (answers.empty()) return {};
         std::string a = answers.front();
@@ -438,6 +444,22 @@ FTEST(filmdraft2027_sign_in_screen_and_server_replies) {
 }
 
 // The device run's project check (FILMDRAFT_SCRIPT): the steps done on the real engine, the project saved as .fdproj.
+// A click step can only hit a region the last paint registered, and a script's own steps change what is drawn: a
+// new project and an imported item are not in the frame the window painted before the script ran. The step asks for a
+// fresh frame, and when a region is still missing it says which panel was empty instead of only which id it wanted.
+// This is the CI run that reported "clickHit media:0: not found" against a window that was drawing fine.
+FTEST(filmdraft2027_a_click_step_paints_before_it_clicks_and_names_what_it_saw) {
+    FakeHost host(freshDir("fd2027_clickhit"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const std::string miss = ed.runCheckScript(R"([["project.create",{"name":"Click"}],["ui.clickHit",{"hit":"media:0"}]])");
+    FCHECK(!miss.empty());                                        // the step failed, it did not pass quietly
+    FCHECK(miss.find("media:0") != std::string::npos);            // it names the id it wanted
+    FCHECK(miss.find("no regions at all") != std::string::npos);  // and that the paint had drawn nothing
+    FCHECK(host.paintNowCalls >= 1);                              // after asking for a frame first
+}
+
 FTEST(filmdraft2027_check_script_makes_and_saves_a_project) {
     const auto dir = freshDir("fd2027_check");
     FakeHost host(dir);
