@@ -39,10 +39,13 @@ void Editor::paint(Canvas& c, float width, float height) {
         return;
     }
     c.clear(T(C::pasteboard));
-    paintMenuBar(width);
     if (m_home) {
+        // Home has no menu bar at all: New project and Open project are buttons on the screen, so there is nothing for a
+        // menu strip to add. The bar belongs to the workspace, not to every screen.
+        m_barTitles.clear();
         paintHome(width, height);
     } else {
+        paintMenuBar(width);
         paintHeader(width);
         if (m_mode == "import") {
             paintImportPage({0, S::menuBar + S::header, width, height - S::menuBar - S::header});
@@ -88,14 +91,13 @@ void Editor::paintMenuBar(float w) {
     }
 }
 
-// Which menus exist right now. Home is a screen with no project, so the menus that act on a project - Clip, Sequence,
-// Markers, Graphics and Titles - are not there at all: a menu that cannot do anything is not shown disabled, it is not
-// shown. One rule, driven by whether a project is open, so it cannot drift menu by menu.
+// The menu bar exists only in the workspace. Home and every other pre-project screen have no strip at all - Home carries
+// New project and Open project as buttons - so this is a property of the screen, not a list of which menus to keep.
+bool Editor::menuBarShown() const { return !m_home; }
+
 bool Editor::barTitleShown(int index) const {
-    if (m_project) return true;
-    static const std::set<std::string, std::less<>> kOnHome{"File", "View", "Window", "Help"};
     const int n = int(std::size(kBarTitles));
-    return index >= 0 && index < n && kOnHome.count(kBarTitles[index]) > 0;
+    return menuBarShown() && index >= 0 && index < n;
 }
 
 int Editor::barTitleAt(float x, float y) const {
@@ -296,7 +298,7 @@ void Editor::paintHeader(float w) {
 
 // ---------------------------------------------------------------- Home (board "Home")
 void Editor::paintHome(float w, float h) {
-    const float top = S::menuBar;
+    const float top = menuBarShown() ? S::menuBar : 0.0f;  // no strip above Home, so the screen starts at the top
     // Sidebar 220 wide.
     m_c->fillRect({0, top, 220, h - top}, T(C::bar));
     m_c->fillRect({219, top, 1, h - top}, T(C::barBorder));

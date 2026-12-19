@@ -502,25 +502,20 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
 }
 #endif
 
-FTEST(filmdraft2027_home_shows_only_the_menus_that_can_act) {
-    // On Home no project is open, so Clip, Sequence, Markers, Graphics and Titles cannot do anything: they are absent
-    // rather than disabled. File, View, Window and Help stay - they open a project, adjust the window and get help.
+FTEST(filmdraft2027_home_has_no_menu_bar) {
+    // Home is a screen with no project, and it carries New project and Open project as buttons, so there is no menu strip
+    // there at all - not a shortened one. The bar is a property of the screen: it exists only in the workspace, and every
+    // one of its nine menus returns with the project.
     FakeHost host(freshDir("fd2027_home_menus"));
     fd::Editor ed(host, paths());
     std::string err;
     FCHECK(ed.load(err));
-    const char* all[] = {"File", "Edit", "Clip", "Sequence", "Markers", "Graphics and Titles", "View", "Window", "Help"};
-    const char* home[] = {"File", "View", "Window", "Help"};
-    auto shown = [&](const char* title) {
-        for (int i = 0; i < 9; ++i)
-            if (std::string(all[i]) == title) return ed.barTitleShown(i);
-        return false;
-    };
-    for (const char* t : all) {
-        const bool want = std::any_of(std::begin(home), std::end(home), [&](const char* h) { return std::string(h) == t; });
-        FCHECK(shown(t) == want);
-    }
+    FCHECK(ed.home());
+    FCHECK(!ed.menuBarShown());
+    for (int i = 0; i < 9; ++i) FCHECK(!ed.barTitleShown(i));
     // A project brings the whole bar back, by the same rule.
     FCHECK(ed.newProject());
-    for (const char* t : all) FCHECK(shown(t));
+    FCHECK(!ed.home());
+    FCHECK(ed.menuBarShown());
+    for (int i = 0; i < 9; ++i) FCHECK(ed.barTitleShown(i));
 }
