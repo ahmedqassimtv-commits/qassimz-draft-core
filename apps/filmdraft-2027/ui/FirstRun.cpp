@@ -47,8 +47,8 @@ void Editor::paintFirstRun(float w, float h) {
                                             "Step 2",          "Workspace",      "Pick where you start",
                                             "Step 3",          "Media and cache", "Where proxies and cache go",
                                             "Step 4",          "First project",  "Open the sample project or start new",
-                                            "Back",            "Continue",       "Use Premiere Pro keyboard shortcuts",
-                                            "Turn on GPU acceleration"};
+                                            "Back",            "Continue",       "Show tips while I work",
+                                            "Use Premiere Pro keyboard shortcuts", "Turn on GPU acceleration"};
             for (const char* s : kHidden)
                 if (it.text == s) return true;
             return false;
@@ -84,18 +84,41 @@ void Editor::paintFirstRun(float w, float h) {
         };
     }
 
-    // The one setting this step can honour: tips while working (Preferences > General > Show tool tips).
-    const Rect check{sx(kCheckX), sy(kCheckY), 14 * zoom, 14 * zoom};
-    if (m_firstRunTips) {
-        m_c->fillRoundRect(check, 3 * zoom, T(C::accent));
-        icon("check", {check.x + 2 * zoom, check.y + 2 * zoom, 10 * zoom, 10 * zoom}, C::onAccent);
-    } else {
-        m_c->strokeRoundRect(check, 3 * zoom, 1.5f * zoom, T(C::textFaint));
-    }
-    hit({check.x - 3, check.y - 3, check.w + 160 * zoom, check.h + 6}, "fr:tips", Cursor::Hand).down = [this](const Mouse&) {
-        m_firstRunTips = !m_firstRunTips;
-        m_host.invalidate();
+    // The board's three checkboxes. The first has a real setting behind it (Preferences > General > Show tool tips);
+    // the other two are drawn disabled with the reason, because the program has nothing to switch yet: one keyboard
+    // layout ships, and GPU or software rendering is chosen per project in New Project.
+    struct Box {
+        float x;
+        const char* label;
+        bool on, enabled;
+        const char* why;
     };
+    const Box boxes[3] = {{kCheckX, "Show tips while I work", m_firstRunTips, true, nullptr},
+                          {380.23f, "Use Premiere Pro keyboard shortcuts", false, false,
+                           "One keyboard layout ships today (FilmDraft Pro Default, which is Premiere's): a second layout would have to exist for this to switch between them."},
+                          {627.16f, "Turn on GPU acceleration", false, false,
+                           "GPU or software rendering is chosen for each project in New Project, so there is no global switch yet."}};
+    for (const Box& bx : boxes) {
+        const Rect check{sx(bx.x), sy(kCheckY), 14 * zoom, 14 * zoom};
+        if (bx.on) {
+            m_c->fillRoundRect(check, 3 * zoom, T(C::accent));
+            icon("check", {check.x + 2 * zoom, check.y + 2 * zoom, 10 * zoom, 10 * zoom}, C::onAccent);
+        } else {
+            m_c->strokeRoundRect(check, 3 * zoom, 1.5f * zoom, T(bx.enabled ? C::textFaint : C::textOff));
+        }
+        text(bx.label, {sx(bx.x + 22), sy(kCheckY), 200 * zoom, 14 * zoom}, 12 * zoom, bx.enabled ? C::text : C::textOff);
+        auto& h = hit({check.x - 3, check.y - 3, 200 * zoom, check.h + 6}, std::string("fr:box:") + bx.label);
+        if (!bx.enabled) {
+            h.tipWhy = bx.why;
+            h.cursor = Cursor::Arrow;
+            continue;
+        }
+        h.cursor = Cursor::Hand;
+        h.down = [this](const Mouse&) {
+            m_firstRunTips = !m_firstRunTips;
+            m_host.invalidate();
+        };
+    }
 
     // Back has nothing to go back to (this is the first step), so it is drawn disabled, as on the board's colours.
     const Rect back{sx(kBackX), sy(kButtonY), kBackW * zoom, 24 * zoom};
