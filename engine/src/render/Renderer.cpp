@@ -626,7 +626,45 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
     return mix;
 }
 
+Result<void> Renderer::exportAudioOnly(const Sequence& seq, const std::string& path, ExportOptions opts) {
+    EncodeSettings es = opts.encode;
+    es.audioOnly = true;
+    es.withAudio = true;
+    es.audioFormat = seq.audioFormat;
+    auto writerR = createMediaWriter(path, es);
+    if (!writerR) return writerR.error();
+    MediaWriter& writer = *writerR.value();
+
+    // The original media, like any export (proxies are for the monitor).
+    struct Originals {
+        Renderer& r;
+        bool was;
+        ~Originals() { r.m_useProxies = was; }
+    } originals{*this, m_useProxies};
+    m_useProxies = false;
+
+    const int rate = std::max(1, seq.audioFormat.sampleRate);
+    const Time endT = opts.rangeEnd.value_or(seq.duration());
+    const Time span = endT - opts.rangeStart;
+    const Rational inSamples = span * Rational(rate);
+    const int64_t total = std::max<int64_t>(0, inSamples.num / inSamples.den);
+    const int64_t block = std::max<int64_t>(1, rate / 10);  // a tenth of a second per mix
+    int64_t done = 0;
+    while (done < total) {
+        if (opts.cancel && opts.cancel->load()) return makeError("export cancelled");
+        const int64_t n = std::min(block, total - done);
+        auto ab = renderAudio(seq, opts.rangeStart + Rational(done, rate), static_cast<size_t>(n));
+        if (!ab) return ab.error();
+        if (auto r = writer.writeAudio(ab.value()); !r) return r;
+        done += n;
+        if (opts.onProgress) opts.onProgress(static_cast<double>(done) / static_cast<double>(total));
+    }
+    m_exportStats = ExportStats{};
+    return writer.finish();
+}
+
 Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts) {
+    if (opts.encode.audioOnly) return exportAudioOnly(seq, path, opts);
     EncodeSettings es = opts.encode;
     es.width = seq.width;
     es.height = seq.height;

@@ -8,7 +8,9 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include <algorithm>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "FFmpegCommon.h"
@@ -108,9 +110,19 @@ public:
         if (s.bitDepth > 8)
             QD_WARN("exporting {} bits from the 8-bit render path: the extra bits carry no extra precision", s.bitDepth);
         av_log_set_level(AV_LOG_ERROR);
-        if (int e = avformat_alloc_output_context2(&m_fmt, nullptr, nullptr, path.c_str()); e < 0 || !m_fmt)
+        // The container the caller named, or the one FFmpeg reads from the file name. Naming it matters where an
+        // extension does not mean what a user means by it: .m4v is raw MPEG-4 video to FFmpeg, an Apple .m4v is
+        // the ipod muxer.
+        const char* container = s.container.empty() ? nullptr : s.container.c_str();
+        if (int e = avformat_alloc_output_context2(&m_fmt, nullptr, container, path.c_str()); e < 0 || !m_fmt)
             return makeError("output format: " + ffErr(e));
         m_pkt = av_packet_alloc();
+
+        // Audio only: a file with a sound stream and no picture at all.
+        if (s.audioOnly) {
+            if (auto r = openAudio(s); !r) return r;
+            return openFile(path);
+        }
 
         // ---- video: first encoder of the candidate list that opens (GPU encoders fail to open without one)
         const AVCodec* vc = nullptr;
@@ -171,45 +183,71 @@ public:
 
         // ---- audio
         if (s.withAudio) {
-            const AVCodec* ac = avcodec_find_encoder(AV_CODEC_ID_AAC);
-            if (!ac) return makeError("no AAC encoder");
-            m_ast = avformat_new_stream(m_fmt, nullptr);
-            m_aenc = avcodec_alloc_context3(ac);
-            m_aenc->sample_rate = s.audioFormat.sampleRate;
-            av_channel_layout_default(&m_aenc->ch_layout, s.audioFormat.channels);
-            m_aenc->sample_fmt = AV_SAMPLE_FMT_FLTP;
-            m_aenc->bit_rate = s.audioBitrate;
-            m_aenc->time_base = AVRational{1, s.audioFormat.sampleRate};
-            if (m_fmt->oformat->flags & AVFMT_GLOBALHEADER) m_aenc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
-            if (int e = avcodec_open2(m_aenc, ac, nullptr); e < 0) return makeError("open audio encoder: " + ffErr(e));
-            avcodec_parameters_from_context(m_ast->codecpar, m_aenc);
-            m_ast->time_base = m_aenc->time_base;
-            m_aframe = av_frame_alloc();
-            m_aframe->format = m_aenc->sample_fmt;
-            av_channel_layout_copy(&m_aframe->ch_layout, &m_aenc->ch_layout);
-            m_aframe->sample_rate = m_aenc->sample_rate;
-            m_aframe->nb_samples = m_aenc->frame_size > 0 ? m_aenc->frame_size : 1024;
-            av_frame_get_buffer(m_aframe, 0);
-            AVChannelLayout inLayout;
-            av_channel_layout_default(&inLayout, s.audioFormat.channels);
-            swr_alloc_set_opts2(&m_swr, &m_aenc->ch_layout, AV_SAMPLE_FMT_FLTP, m_aenc->sample_rate, &inLayout,
-                                AV_SAMPLE_FMT_FLT, s.audioFormat.sampleRate, 0, nullptr);
-            av_channel_layout_uninit(&inLayout);
-            if (swr_init(m_swr) < 0) return makeError("audio resampler init failed");
+            if (auto r = openAudio(s); !r) return r;
         }
 
+        if (auto r = openFile(path); !r) return r;
+        describeVideo(s);
+        QD_INFO("exporting {} [{} {}x{}{}]", path, vc->name, s.width, s.height,
+                m_aenc ? " + " + std::string(m_aenc->codec->name) : "");
+        return {};
+    }
+
+    // The audio stream: the encoder the caller named (AAC when they named none), its own sample format and, when
+    // it does not take the sequence's rate, the rate it does take (Opus has no 44.1 kHz mode).
+    Result<void> openAudio(const EncodeSettings& s) {
+        const std::string name = s.audioCodec.empty() ? std::string("aac") : s.audioCodec;
+        const AVCodec* ac = avcodec_find_encoder_by_name(name.c_str());
+        if (!ac) return makeError("no audio encoder '" + name + "' in this build");
+        const AVSampleFormat fmt = ffhw::audioSampleFormat(ac);
+        if (fmt == AV_SAMPLE_FMT_NONE)
+            return makeError("audio encoder '" + name + "' accepts no sample format this build can give it");
+        int rate = s.audioFormat.sampleRate;
+        const std::vector<int> rates = ffhw::supportedSampleRates(ac);
+        if (!rates.empty() && std::find(rates.begin(), rates.end(), rate) == rates.end()) {
+            rate = *std::max_element(rates.begin(), rates.end());
+            QD_INFO("{} does not take {} Hz: the sound is resampled to {} Hz", name, s.audioFormat.sampleRate, rate);
+        }
+        m_aenc = avcodec_alloc_context3(ac);
+        m_aenc->sample_rate = rate;
+        av_channel_layout_default(&m_aenc->ch_layout, s.audioFormat.channels);
+        m_aenc->sample_fmt = fmt;
+        // A bit rate is a target for a lossy encoder; FLAC and PCM carry the samples themselves.
+        if (!ffhw::audioEncoderIsLossless(ac) && s.audioBitrate > 0) m_aenc->bit_rate = s.audioBitrate;
+        m_aenc->time_base = AVRational{1, rate};
+        m_ast = avformat_new_stream(m_fmt, nullptr);
+        if (!m_ast) return makeError("cannot add an audio stream");
+        if (m_fmt->oformat->flags & AVFMT_GLOBALHEADER) m_aenc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        if (int e = avcodec_open2(m_aenc, ac, nullptr); e < 0) return makeError("open audio encoder: " + ffErr(e));
+        avcodec_parameters_from_context(m_ast->codecpar, m_aenc);
+        m_ast->time_base = m_aenc->time_base;
+        m_aframe = av_frame_alloc();
+        m_aframe->format = m_aenc->sample_fmt;
+        av_channel_layout_copy(&m_aframe->ch_layout, &m_aenc->ch_layout);
+        m_aframe->sample_rate = m_aenc->sample_rate;
+        m_aframe->nb_samples = m_aenc->frame_size > 0 ? m_aenc->frame_size : 1024;
+        if (av_frame_get_buffer(m_aframe, 0) < 0) return makeError("out of memory");
+        AVChannelLayout inLayout;
+        av_channel_layout_default(&inLayout, s.audioFormat.channels);
+        swr_alloc_set_opts2(&m_swr, &m_aenc->ch_layout, m_aenc->sample_fmt, m_aenc->sample_rate, &inLayout,
+                            AV_SAMPLE_FMT_FLT, s.audioFormat.sampleRate, 0, nullptr);
+        av_channel_layout_uninit(&inLayout);
+        if (!m_swr || swr_init(m_swr) < 0) return makeError("audio resampler init failed");
+        return {};
+    }
+
+    Result<void> openFile(const std::string& path) {
         if (!(m_fmt->oformat->flags & AVFMT_NOFILE)) {
             if (int e = avio_open(&m_fmt->pb, path.c_str(), AVIO_FLAG_WRITE); e < 0)
                 return makeError("cannot write '" + path + "': " + ffErr(e));
         }
         if (int e = avformat_write_header(m_fmt, nullptr); e < 0) return makeError("write header: " + ffErr(e));
         m_headerWritten = true;
-        describeVideo(s);
-        QD_INFO("exporting {} [{} {}x{}{}]", path, vc->name, s.width, s.height, s.withAudio ? " + aac" : "");
         return {};
     }
 
     Result<void> writeVideo(const Image& frame) override {
+        if (!m_venc) return makeError("this export has no video stream (audio only)");
         if (frame.width() != m_settings.width || frame.height() != m_settings.height)
             return makeError("frame size does not match export settings");
         // Flatten onto black (video has no alpha) then convert to 8-bit sRGB.
@@ -273,7 +311,9 @@ public:
             if (auto r = flushAudio(true); !r) return r;
             if (auto r = encode(m_aenc, m_ast, nullptr); !r) return r;
         }
-        if (auto r = encode(m_venc, m_vst, nullptr); !r) return r;
+        if (m_venc) {
+            if (auto r = encode(m_venc, m_vst, nullptr); !r) return r;
+        }
         av_write_trailer(m_fmt);
         QD_INFO("export finished: {} video frames ({} copied), {} audio samples", m_videoPts, m_copied, m_audioPts);
         return {};

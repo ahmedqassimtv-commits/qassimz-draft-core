@@ -80,6 +80,9 @@ public:
     };
     const ExportStats& lastExportStats() const { return m_exportStats; }
     Result<void> exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts);
+    // The sound of the sequence and nothing else: no picture is rendered, and the file has one audio stream
+    // (settings.audioOnly and settings.audioCodec say which coding). Writes in blocks of a tenth of a second.
+    Result<void> exportAudioOnly(const Sequence& seq, const std::string& path, ExportOptions opts);
 
     FrameCache& cache() { return m_cache; }
 

@@ -165,6 +165,18 @@ struct EncodeSettings {
     // encoder has a pixel format of that depth (ProRes and DNxHR always run at 10 or 12), and refused when it has
     // none, rather than handing it 8-bit data under a 10-bit name.
     int bitDepth = 8;
+
+    // Audio-only export: the file holds a sound stream and no picture at all (an MP3, WAV, M4A, FLAC, Opus or
+    // AIFF). `audioCodec` is the FFmpeg encoder; `withAudio` is ignored (there is nothing else to write).
+    bool audioOnly = false;
+    // The audio encoder, by FFmpeg name: "aac", "libmp3lame", "flac", "libopus", "libvorbis", "pcm_s16le",
+    // "pcm_s16be", "pcm_s24le". A name this build has no encoder for is an error, never another coding.
+    std::string audioCodec = "aac";
+    // The container, by FFmpeg muxer name: "mp4", "mov", "ipod" (an Apple .m4v/.m4a), "matroska", "webm",
+    // "avi", "mpegts", "mxf", "mp3", "wav", "flac", "opus", "aiff". Empty = chosen from the file name,
+    // which is wrong for .m4v (FFmpeg reads that extension as raw MPEG-4 video), so a caller that wants an
+    // Apple .m4v names "ipod".
+    std::string container;
 };
 
 class MediaWriter {
