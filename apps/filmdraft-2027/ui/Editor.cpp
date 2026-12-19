@@ -1138,6 +1138,15 @@ bool Editor::key(int vk, unsigned mods) {
     return shortcutKey(vk, mods);
 }
 
+// Ask for frames for as long as a change is settling: the timer paints, tick() invalidates while the clock says a
+// change is still running, and the invalidating stops by itself when the last one is done.
+void Editor::animatingFor(float ms) {
+    if (ms <= 0.0f || reducedMotion()) return;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(ms));
+    if (until > m_motionUntil) m_motionUntil = until;
+    m_host.invalidate();
+}
+
 void Editor::tick() {
     autoSave();
     keepRecoveryCopy();
@@ -1182,6 +1191,7 @@ void Editor::tick() {
             if (std::fabs(before - m_peaks[ch]) > 1e-4f) repaint = true;
         }
     }
+    if (std::chrono::steady_clock::now() < m_motionUntil) repaint = true;  // a change is still settling
     if (repaint) m_host.invalidate();
 }
 

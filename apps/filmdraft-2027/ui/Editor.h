@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "draftui/Board.h"
+#include "Motion.h"
 #include "draftui/Canvas.h"
 #include "draftui/Menu.h"
 #include "qassimz/draft.h"
@@ -533,6 +534,10 @@ private:
     // Tooltips.cpp
     void paintTooltip(float w, float h);
     std::chrono::steady_clock::time_point m_hoverSince{};
+    // The frame clock: the window repaints while a change is still settling and stops when nothing is animating, so an
+    // idle window costs nothing.
+    std::chrono::steady_clock::time_point m_motionUntil{};
+    void animatingFor(float ms);
     bool m_tipShown = false;
     // Palette.cpp
     struct PaletteItem {
@@ -588,6 +593,7 @@ private:
         std::function<void()> primary;             // what Enter does (the amber button)
         std::string title;                         // "edit-text": the card's title
         std::function<void(const std::string&)> onText;  // "edit-text": what OK does with the text
+        std::chrono::steady_clock::time_point openedAt{};  // the fade-in (Motion.h)
     };
     void askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done);
     void acceptDialog();  // the amber button / Enter
