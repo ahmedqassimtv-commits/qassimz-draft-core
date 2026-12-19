@@ -320,6 +320,39 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         ed.command("From Bin");
         FCHECK(clipGet(vo).at("media").asString() == take2 && clipGet(vo).at("duration").asNumber() == before);
     }
+    // Markers (board Markers): Mark Selection is one marker spanning In to Out, the marker it makes is the selected
+    // one, Edit Marker changes its comment in the text dialog and leaves its time, length and colour alone, and
+    // Clear Selected Marker removes that marker and no other.
+    {
+        ed.setInOutForTests(0.0, 2.0);
+        const std::size_t before = ed.markersForTests().size();
+        FCHECK(!ed.enabledForTests("Clear Selected Marker") && !ed.enabledForTests("Edit Marker…"));
+        ed.command("Mark Selection");
+        FCHECK(ed.markersForTests().size() == before + 1);
+        const std::string made = ed.selectedMarkerForTests();
+        FCHECK(!made.empty());
+        double at = -1, span = -1;
+        for (const auto& mk : ed.markersForTests())
+            if (mk.at("id").asString() == made) { at = mk.at("time").asNumber(); span = mk.at("duration").asNumber(); }
+        FCHECK(std::fabs(at) < 1e-6 && std::fabs(span - 2.0) < 1e-6);
+        FCHECK(ed.enabledForTests("Clear Selected Marker") && ed.enabledForTests("Edit Marker…"));
+        ed.command("Edit Marker…");
+        FCHECK(ed.dialogOpen() == "edit-text");
+        (*ed.dialogTextForTests())["value"] = "Chorus";
+        FCHECK(ed.key(fd::KeyEnter, 0) && ed.dialogOpen().empty());
+        bool kept = false;
+        for (const auto& mk : ed.markersForTests())
+            if (mk.at("id").asString() == made) {
+                kept = true;
+                FCHECK(mk.at("comment").asString() == "Chorus");
+                FCHECK(std::fabs(mk.at("time").asNumber() - at) < 1e-6);
+                FCHECK(std::fabs(mk.at("duration").asNumber() - span) < 1e-6);
+                FCHECK(mk.at("color").asString() == "green");
+            }
+        FCHECK(kept);
+        ed.command("Clear Selected Marker");
+        FCHECK(ed.markersForTests().size() == before && ed.selectedMarkerForTests().empty());
+    }
     // The Button Editor (board Monitor): drag Clear In into the Program bar, drag Lift out; Cancel puts it back,
     // OK keeps it in preferences.json
     {
