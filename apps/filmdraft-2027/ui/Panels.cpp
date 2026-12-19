@@ -306,6 +306,14 @@ void Editor::paintProject(const Rect& b) {
     });
     // Body: the list view of board ProjectList, the thumbnails, or board States' empty and no-results tiles.
     const Rect area{b.x, b.y + 58, b.w, fy - (b.y + 58)};
+    // The panel's own hit is registered before its items, because the hit list is a z-order: a click goes to the last
+    // hit registered under the pointer. Registered after the items, as it was, every double-click inside the panel went
+    // to this one instead of the item under it - so double-clicking a clip opened the Import dialog (and hung on a
+    // machine with no dialog) rather than opening the clip in the Source monitor.
+    auto& ah = hit(area, "prj:area");
+    ah.down = [this](const Mouse&) { m_selectedMedia = -1; m_focus = "project"; };
+    ah.dbl = [this](const Mouse&) { importDialog(); };
+    ah.wheel = [](float, unsigned) {};
     m_c->pushClip(area);
     if (m_media.empty() && m_bins.empty()) {
         paintProjectEmpty(area);
@@ -316,10 +324,6 @@ void Editor::paintProject(const Rect& b) {
         else paintProjectGrid(area, rows);
     }
     m_c->popClip();
-    auto& ah = hit(area, "prj:area");
-    ah.down = [this](const Mouse&) { m_selectedMedia = -1; m_focus = "project"; };
-    ah.dbl = [this](const Mouse&) { importDialog(); };
-    ah.wheel = [](float, unsigned) {};
 }
 
 // ---------------------------------------------------------------- Project list (board ProjectList) and the panel's states (board States)

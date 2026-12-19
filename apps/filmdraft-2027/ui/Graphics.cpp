@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <tuple>
@@ -50,6 +51,22 @@ const Json* paramOf(const Json& node, const std::string& key) {
     return nullptr;
 }
 }  // namespace
+
+// The script's trace, written straight to its own file and closed after each line: a run that hangs must not hang in a
+// print, and stderr is shared with the decoders' own logging on their threads. Here rather than in the anonymous
+// namespace because the editor's own steps use it too, to name the call a hang stops in.
+void scriptTrace(const char* fmt, ...) {
+    static const char* path = std::getenv("FILMDRAFT_SCRIPT_TRACE");
+    if (!path || !*path) return;
+    std::FILE* f = std::fopen(path, "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    std::vfprintf(f, fmt, ap);
+    va_end(ap);
+    std::fputc('\n', f);
+    std::fclose(f);
+}
 
 // The sequence's text layers (generator clips whose graph holds a Text node), in time order.
 std::vector<Editor::TextLayer> Editor::textLayers() {
@@ -417,12 +434,17 @@ void Editor::paintEssentialGraphics(const Rect& b) {
     text(timecodeOf(0, m_fps), {b.x + 94, y + 1, 120, 13}, 11, C::textOff);
 }
 
+
+
 std::string Editor::runCheckScript(const std::string& stepsJson) {
     auto j = Json::parse(stepsJson);
     if (!j || !j.value().isArray()) return "the steps are not a JSON array";
     for (const auto& step : j.value().asArray()) {
         if (!step.isArray() || step.size() < 1) return "a step is not [name, params]";
         const std::string name = step.asArray()[0].asString();
+        // Which step is running, on stderr, so a run that never returns says where it stopped instead of leaving only a
+        // picture. The picture says what the window showed; this says which step was on the stack.
+        scriptTrace("script step: %s", name.c_str());
         const Json& prm = step.size() > 1 ? step.asArray()[1] : Json();
         auto str = [&](const char* k) { return prm.isObject() && prm.at(k).isString() ? prm.at(k).asString() : std::string(); };
         if (name == "project.create") {
@@ -444,6 +466,45 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             std::vector<std::string> paths;
             for (const auto& m : m_media) paths.push_back(m.path);
             if (!paths.empty()) sequenceFromFiles(paths, "Sequence 01");
+        } else if (name == "ui.clickHit") {
+            // A real click on a real region: the same mouseDown/mouseUp the window sends, at the centre of what the
+            // last paint registered. It is how a CI run reaches an interactive handler the other steps skip.
+            const std::string prefix = str("hit");
+            const bool dbl = prm.isObject() && prm.at("dbl").isBool() && prm.at("dbl").asBool();
+            auto findHit = [this, &prefix]() -> const Hit* {
+                for (const auto& h : m_hits)
+                    if (h.id.rfind(prefix, 0) == 0) return &h;
+                return nullptr;
+            };
+            const Hit* found = findHit();
+            scriptTrace("clickHit %s: %s", prefix.c_str(), found ? "found" : "not found");
+            // The regions a click uses are the ones the last paint registered, and this step's own predecessors (a new
+            // project, an imported item) change what the window shows. A user sees the item in the Project panel before
+            // clicking it, so the frame is painted again here instead of clicking a window that has not drawn yet -
+            // which is why this step used to report "nothing was drawn with the id media:0" against a window that was
+            // drawing fine.
+            if (!found && m_host.paintNow()) {
+                found = findHit();
+                scriptTrace("clickHit %s: %s after painting the frame", prefix.c_str(), found ? "found" : "still not found");
+            }
+            if (!found) {
+                // Name what was drawn: the log then says which panel was empty instead of only which id was missing.
+                std::string drawn;
+                for (const auto& h : m_hits) {
+                    if (drawn.size() > 400) { drawn += ", ..."; break; }
+                    if (!drawn.empty()) drawn += ", ";
+                    drawn += h.id;
+                }
+                return "ui.clickHit: nothing was drawn with the id " + prefix +
+                       (drawn.empty() ? "; the last paint registered no regions at all" : "; drawn: " + drawn);
+            }
+            const float cx = found->r.x + found->r.w / 2, cy = found->r.y + found->r.h / 2;
+            // Where inside the click it stops, if it stops: the down, the paint that follows it, or the up.
+            scriptTrace("clickHit %s: down at %.0f,%.0f", prefix.c_str(), cx, cy);
+            mouseDown(cx, cy, 0, dbl, 0);
+            scriptTrace("clickHit %s: down returned", prefix.c_str());
+            mouseUp(cx, cy, 0);
+            scriptTrace("clickHit %s: up returned", prefix.c_str());
         } else if (name == "project.save") {
             if (m_projectPath.empty()) return "project.save: no location";
             save(false);

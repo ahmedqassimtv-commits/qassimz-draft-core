@@ -666,6 +666,8 @@ void Editor::openInSource(int index) {
         m_host.invalidate();
         return;
     }
+    // Each call traced: the double-click hung inside this function and the trace named the click but not the call.
+    scriptTrace("openInSource: probing %s", m.path.c_str());
     if (!qd_media_probe(m.path.c_str(), &info)) {
         m_host.ask("Source", "The file cannot be read:\n" + lastError(), 1);
         return;
@@ -677,6 +679,7 @@ void Editor::openInSource(int index) {
     m_src.hasVideo = info.has_video != 0;
     m_src.hasAudio = info.has_audio != 0;
     // Its own little project: the file alone on V1 / A1, played by its own playback (with its sound).
+    scriptTrace("openInSource: probed");
     m_src.project = qd_project_new("Source");
     const int fpsNum = int(std::lround(m_src.fps * 1000)), fpsDen = 1000;
     m_src.seq = qd_sequence_add(m_src.project, "Source", info.width > 0 ? info.width : 1920, info.height > 0 ? info.height : 1080,
@@ -684,10 +687,14 @@ void Editor::openInSource(int index) {
     const qd_id v = qd_track_add(m_src.project, m_src.seq, QD_TRACK_VIDEO);
     const qd_id a = qd_track_add(m_src.project, m_src.seq, QD_TRACK_AUDIO);
     qd_id ids[4];
+    scriptTrace("openInSource: tracks added");
     qd_clip_add_media_linked(m_src.project, m_src.seq, m_src.hasVideo ? v : 0, m_src.hasAudio ? a : 0, m.path.c_str(), 0, 0,
                              m_src.duration, ids, 4);
+    scriptTrace("openInSource: clip added");
     m_src.pb = qd_playback_create(m_src.project, m_src.seq, 0.5f);
+    scriptTrace("openInSource: playback created");
     if (m_src.pb) qd_playback_seek(m_src.pb, 0);
+    scriptTrace("openInSource: sought");
     m_sourceActive = true;
     m_host.invalidate();
 }
