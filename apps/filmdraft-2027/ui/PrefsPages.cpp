@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -205,7 +206,69 @@ std::string Editor::liveText(const std::string& page, const std::string& s) {
     return s;
 }
 
-std::string Editor::prefKey(const std::string& page, const std::string& label) const { return page + "/" + label; }
+// A preference control is either read by the program, or it states why it cannot be used. Nothing on a Preferences
+// page is left looking live and doing nothing: the user found the whole Text section of Graphics inert.
+namespace {
+// The settings the program actually reads. A control whose key is not here and has no reason below is one nobody has
+// decided about yet, and the test names it.
+const std::set<std::string, std::less<>> kReadByCode{
+    "Auto Save/Automatically save projects",
+    "Auto Save/Auto Save also saves the current project",
+    "Auto Save/Keep versions",
+    "Auto Save/Location",
+    "Auto Save/Save every",
+    "General/Show tool tips",
+    "General/Default sequence preset",
+    "General/New in 2027",
+    "Media Cache/Cache files",
+    "Memory/RAM reserved for other apps",
+    "Timeline/Playback auto-scrolling",
+    "Timeline/Still image",
+    "Timeline/Video transition",
+    "Audio Hardware/Default output",
+    "Graphics/Default font",
+    "Graphics/Default size",
+    "Graphics/Paragraph direction"};
+
+// Controls that cannot work, with the reason shown on hover. Key: page/label, exactly as the board writes the row.
+const std::map<std::string, const char*, std::less<>> kWhyNot{
+    {"Graphics/Text engine",
+     "The engine has one text engine: FriBidi shaping with DirectWrite (fontconfig on Linux). There is nothing to "
+     "choose between."},
+    {"Graphics/Install fonts used in templates automatically",
+     "The program never writes to the system fonts folder, so it cannot install a font for you. Put the font in the "
+     "Windows fonts folder yourself and it appears in the list."},
+    {"Audio Hardware/Default input",
+     "The program does not record yet, so there is no input for this to choose. It stays visible so the page reads as a "
+     "person expects, and it will work when capture does."},
+    {"Graphics/Show safe margins when a text layer is selected",
+     "Safe margins are not drawn in the Program Monitor yet. The engine and the monitor have no title-safe or "
+     "action-safe overlay."},
+    {"Audio Hardware/Device class",
+     "The engine opens one output device through WASAPI's shared mode, so there is no device class to choose."},
+    {"Audio Hardware/Master clock",
+     "One device is open at a time and it is always the clock. There is nothing here to sync to."},
+    {"Audio Hardware/I/O buffer size",
+     "The engine takes the buffer and the latency from the device itself (GetDevicePeriod), so a size chosen here "
+     "would change nothing."},
+    {"Audio Hardware/Sample rate",
+     "The device runs at its own mix rate and the engine resamples the sequence to it, so a rate chosen here would "
+     "change nothing."},
+    {"Audio Hardware/Output mapping",
+     "The engine opens the device's default stereo pair. Channel mapping needs a multi-output path it does not have."}};
+}  // namespace
+
+const char* prefWhyNot(const std::string& key) {
+    const auto it = kWhyNot.find(key);
+    return it == kWhyNot.end() ? "" : it->second;
+}
+
+bool prefReadByCode(const std::string& key) {
+    if (kReadByCode.count(key)) return true;
+    // Keys the program builds at run time: one favourite per effect, the monitor's button set.
+    return key.rfind("Effects/favourite:", 0) == 0 || key.rfind("Monitor/", 0) == 0;
+}
+
 
 void Editor::loadPrefs() {
     std::ifstream in(std::filesystem::path(m_host.settingsDir()) / "preferences.json", std::ios::binary);
@@ -309,6 +372,40 @@ std::vector<std::string> Editor::prefsPageControls(const std::string& page) {
     return out;
 }
 
+// A Preferences page opens when something on it changes the program: one control the code reads, or the theme selector
+// on Appearance. A page where nothing does stays in the list, greyed, and says why on hover - it is never removed,
+// because a page removed now has to be added back later, and it opens by itself the day one of its settings reaches
+// something. Same rule for the rows inside a page: greyed with the reason, never hidden.
+const char* Editor::prefPageWhy(const std::string& page) {
+    // Sharper reasons where the missing thing is a whole capability rather than a setting nobody reads.
+    static const std::map<std::string, const char*, std::less<>> kPageWhy{
+        {"Capture", "The program does not record yet, so nothing on this page can act."},
+        {"Collaboration", "There is no sharing or review service behind these settings yet."},
+        {"Transcription", "There is no speech recognition in the program yet, so nothing here can act."},
+        {"Labels", "The panels draw the design's own label colours, so a colour chosen here would change nothing."}};
+    // Answered once: the boards and the code do not change while the program runs, and this is asked for all sixteen
+    // pages on every paint.
+    static std::map<std::string, std::string, std::less<>> cache;
+    if (const auto it = cache.find(page); it != cache.end()) return it->second.c_str();
+    if (page == "Appearance") return cache.emplace(page, "").first->second.c_str();  // the theme selector writes theme.txt
+    for (const std::string& row : prefsPageControls(page)) {
+        const auto colon = row.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string kind = row.substr(0, colon);
+        if (kind != "choice" && kind != "field" && kind != "check" && kind != "radio" && kind != "slider" &&
+            kind != "swatch")
+            continue;
+        std::string label = row.substr(colon + 1);
+        if (label.size() > 3 && label.compare(label.size() - 3, 3, ":on") == 0) label.resize(label.size() - 3);
+        if (prefReadByCode(page + "/" + label)) return cache.emplace(page, "").first->second.c_str();
+    }
+    const auto it = kPageWhy.find(page);
+    const std::string why =
+        it == kPageWhy.end() ? "Nothing on this page changes the program yet: every setting here is stored and not read."
+                             : std::string(it->second);
+    return cache.emplace(page, why).first->second.c_str();
+}
+
 void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
     std::string name = "Prefs-";
     for (char ch : page)
@@ -324,18 +421,61 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         text("There is no board for this page", {card.x + 206, card.y + 88, 400, 14}, 12, C::textOff);
         return;
     }
-    auto at = [&](const Rect& r) { return Rect{r.x + ox, r.y + oy, r.w, r.h}; };
+    // Appearance: the theme row the design has no slot for sits under the THEME header, so the rows below it move down
+    // by one row on this page only. Nothing else on the page moves.
+    const float themeShift = page == "Appearance" ? 31.f : 0.f;
+    auto at = [&](const Rect& r) {
+        return Rect{r.x + ox, r.y + oy + (r.y >= 227 ? themeShift : 0.f), r.w, r.h};
+    };
+    m_c->pushClip(card);  // a page draws inside its card, never over the dialog's edge
     Dialog& d = *m_dialog;
     (void)d;
     for (const auto& w : *cache.widgets) {
-        const Rect r = at(w.r);
         const std::string key = prefKey(page, w.label);
+        const Rect r = at(w.r);
         switch (w.kind) {
         case PrefWidget::Header: text(w.label, {r.x, r.y, 400, 13}, 11, C::textFaint, 600); break;
         case PrefWidget::Text: text(liveText(page, w.label), {r.x, r.y, card.right() - 16 - r.x, w.size + 3}, w.size, w.colour, w.weight); break;
         case PrefWidget::Choice: {
-            text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
+            if (page == "Appearance" && w.label == "Accent colour") {
+                // The theme selector: the colour sets in the tokens file. It changes colours only - the board's
+                // metrics are the same for every set - and the choice is kept (Editor::setTheme writes theme.txt).
+                const Rect tr{w.r.x + ox, 227 + oy, w.r.w, 14};  // the free slot: unshifted, above the Accent row
+                text("Theme", {card.x + 206, tr.y + 1, tr.x - card.x - 212, 14}, 12, C::textMuted);
+                static const char* kNames[] = {"Dark", "Light"};
+                static const char* kIds[] = {"dark", "light"};
+                float sx = tr.x;
+                for (int i = 0; i < 2; ++i) {
+                    const float wSeg = 74;
+                    const bool on = m_theme == kIds[i];
+                    m_c->fillRoundRect({sx, tr.y - 4, wSeg, 22}, 4, T(on ? C::accent : C::control));
+                    text(kNames[i], {sx, tr.y + 1, wSeg, 14}, 11.5f, on ? C::onAccent : C::text, on ? 600 : 400, 1);
+                    hit({sx, tr.y - 4, wSeg, 22}, std::string("pref:theme:") + kIds[i], Cursor::Hand).down =
+                        [this, id = std::string(kIds[i])](const Mouse&) { setTheme(id); };
+                    sx += wSeg + 6;
+                }
+                break;
+            }
+            if (page == "Appearance" && w.label == "Accent colour") {
+                // The board says "Light Cuts amber (fixed)": a fixed value is written as one, not offered as a choice
+                // that would store a setting nothing reads.
+                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
+                text(w.value, {r.x, r.y + 5, card.right() - 16 - r.x, 14}, 12, C::text);
+                break;
+            }
+            const std::string why = prefWhyNot(key);
             const std::string def = prefDefault(page, w.label, w.value);
+            if (!why.empty()) {
+                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textOff);
+                m_c->fillRoundRect(r, 4, T(C::field));
+                m_c->strokeRoundRect(r, 4, 1, T(C::fieldRing));
+                text(prefString(page, w.label, def), {r.x + 8, r.y + 5, r.w - 30, 14}, 12, C::textOff);
+                auto& h = hit(r, "pref:" + key);
+                h.tip = w.label;
+                h.tipWhy = why;
+                break;
+            }
+            text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
             auto opts = prefChoices(page, w.label, def);
             const std::string cur = prefString(page, w.label, def);
             if (std::find(opts.begin(), opts.end(), cur) == opts.end()) opts.insert(opts.begin(), cur);
@@ -356,6 +496,14 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         }
         case PrefWidget::Check: {
             bool v = prefBool(page, w.label, w.on);
+            const std::string why = prefWhyNot(key);
+            if (!why.empty()) {
+                checkBox("pref:" + key, r.x, r.y, v, w.label, false, nullptr);
+                auto& h = hit({r.x - 4, r.y - 4, card.right() - r.x, 22}, "pref:" + key);
+                h.tip = w.label;
+                h.tipWhy = why;
+                break;
+            }
             checkBox("pref:" + key, r.x, r.y, v, w.label, true, [this, key](bool on) { m_prefs[key] = on; });
             break;
         }
@@ -373,27 +521,6 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             break;
         }
         case PrefWidget::Slider: {
-            if (page == "Appearance" && w.label == "Brightness") {
-                // Brightness: the three colour themes of the tokens file, darkest to lightest.
-                static const char* themes[] = {"amber", "dark", "light"};
-                static const char* names[] = {"Dark", "Dark blue", "Light"};
-                int at = 0;
-                for (int i = 0; i < 3; ++i)
-                    if (m_theme == themes[i]) at = i;
-                text(w.label, {card.x + 206, r.y - 5, r.x - card.x - 212, 14}, 12, C::textMuted);
-                m_c->fillRoundRect(r, 2, T(C::sliderTrack));
-                m_c->fillRoundRect({r.x, r.y, r.w * at / 2.f, 4}, 2, T(C::accent));
-                m_c->fillRoundRect({r.x + r.w * at / 2.f - 7, r.y - 5, 14, 14}, 7, T(C::textStrong));
-                text(names[at], {r.right() + 8, r.y - 5, card.right() - 16 - r.right() - 8, 13}, 11, C::accent, 400, 2);
-                hit({r.x - 8, r.y - 8, r.w + 16, 20}, "pref:brightness", Cursor::Hand).down = [this, r](const Mouse& m) {
-                    auto pick = [this, r](const Mouse& mm) {
-                        setTheme(themes[int(std::lround(std::clamp((mm.x - r.x) / r.w, 0.f, 1.f) * 2))]);
-                    };
-                    pick(m);
-                    startDrag(pick, nullptr, Cursor::Hand);
-                };
-                break;
-            }
             text(w.label, {card.x + 206, r.y - 5, r.x - card.x - 212, 14}, 12, C::textMuted);
             const double v = m_prefs.contains(key) && m_prefs.at(key).isNumber() ? m_prefs.at(key).asNumber() : w.amount;
             m_c->fillRoundRect(r, 2, T(C::sliderTrack));
@@ -444,6 +571,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         }
         }
     }
+    m_c->popClip();
 }
 
 }  // namespace fd

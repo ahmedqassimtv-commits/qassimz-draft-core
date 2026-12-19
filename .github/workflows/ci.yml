@@ -338,6 +338,48 @@ jobs:
             Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
             if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
           } finally { $bmp.Dispose() }
+      # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
+      # pictured at the same size and compared: the light picture must not still be dark anywhere.
+      - name: Home in the dark and light themes
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $means = @{}
+          foreach ($theme in @('dark', 'light')) {
+            $png = "$PWD\home-theme-$theme.png"
+            if (Test-Path $png) { Remove-Item $png }
+            $env:FILMDRAFT_THEME = $theme
+            $env:FILMDRAFT_SIZE = '1280x800'
+            $env:FILMDRAFT_SHOT = $png
+            $p = Start-Process -FilePath $exe.FullName -PassThru
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error "the program did not close in the $theme theme"; exit 1 }
+            if ($p.ExitCode -ne 0) { Write-Error "the program exited with $($p.ExitCode) in the $theme theme"; exit 1 }
+            if (-not (Test-Path $png)) { Write-Error "no picture in the $theme theme"; exit 1 }
+            $bmp = [System.Drawing.Bitmap]::FromFile($png)
+            try {
+              $sum = 0.0; $n = 0
+              for ($y = 0; $y -lt $bmp.Height; $y += 9) {
+                for ($x = 0; $x -lt $bmp.Width; $x += 9) { $sum += $bmp.GetPixel($x, $y).GetBrightness(); $n++ }
+              }
+              $means[$theme] = $sum / $n
+              Write-Host "$theme`: mean brightness $([math]::Round($means[$theme], 3))"
+            } finally { $bmp.Dispose() }
+          }
+          if (-not ($means['light'] -gt $means['dark'] + 0.15)) {
+            Write-Error "the light theme is not lighter than the dark one ($([math]::Round($means['light'],3)) vs $([math]::Round($means['dark'],3))): the switch is not reaching the surfaces"
+            exit 1
+          }
+      - name: Keep the theme pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-themes
+          path: home-theme-*.png
+          if-no-files-found: warn
       - name: Keep the window picture
         if: always()
         uses: actions/upload-artifact@v4
