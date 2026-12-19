@@ -696,6 +696,12 @@ void Editor::openInSource(int index) {
     if (m_src.pb) qd_playback_seek(m_src.pb, 0);
     scriptTrace("openInSource: sought");
     m_sourceActive = true;
+    // Opening a clip belongs in the Source monitor, so that is where the program shows it: the panel becomes the visible
+    // tab of whatever stack holds it, and if the workspace has no Source panel at all it is docked beside the Program
+    // monitor - never left to dock into whichever stack is largest, which is the timeline's, where a clip has no place.
+    workspaceCall("workspace.open", "\"panel\":\"source\",\"near\":\"program\"");
+    workspaceCall("workspace.activate", "\"panel\":\"source\"");
+    m_focus = "source";
     m_host.invalidate();
 }
 
