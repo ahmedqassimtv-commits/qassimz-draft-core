@@ -163,7 +163,12 @@ public:
         return false;
     }
     void seekForTests(double t) { seek(t); }
-    void openInSourceForTests(int media) { openInSource(media); }
+    bool openInSourceForTests(const std::string& path) {
+        for (std::size_t i = 0; i < m_media.size(); ++i)
+            if (m_media[i].path == path) { openInSource(int(i)); return true; }
+        return false;
+    }
+    void sourceSeekForTests(double t) { sourceSeek(t); }
     void setInOutForTests(double in, double out) { m_in = in; m_out = out; }
     const std::string& selectedMarkerForTests() const { return m_selectedMarker; }
     bool multicamOn() const { return m_multicam.on; }

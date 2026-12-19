@@ -333,18 +333,19 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         FCHECK(!ed.clipEnabledForTests(vo));
         ed.command("Enable");
         FCHECK(ed.clipEnabledForTests(vo));
-        // Reverse Match Frame is Match Frame the other way round: a frame found in the sequence, opened in the Source
-        // monitor, then put back where the sequence uses it.
+        // Reverse Match Frame: the frame open in the Source monitor, put back where the sequence uses it. The
+        // source is opened on the clip's own media at a known source time, so the answer is the frame it sits on.
         const double s0 = clipGet(vo).at("start").asNumber(), d0 = clipGet(vo).at("duration").asNumber();
-        FCHECK(d0 > 0.0);
-        ed.selectForTests({vo});
-        ed.seekForTests(s0 + d0 * 0.25);  // inside the clip, whatever its length: Match Frame reads the playhead
-        ed.command("Match Frame");
+        const double srcIn = clipGet(vo).at("sourceIn").asNumber();
+        FCHECK(d0 > 0.0 && srcIn >= 0.0);
+        FCHECK(!ed.enabledForTests("Reverse Match Frame"));  // nothing in the Source monitor yet
+        FCHECK(ed.openInSourceForTests(clipGet(vo).at("media").asString()));
         FCHECK(ed.enabledForTests("Reverse Match Frame"));
+        ed.sourceSeekForTests(srcIn + d0 * 0.25);
         ed.seekForTests(0.0);
         ed.command("Reverse Match Frame");
         const double back = ed.positionForTests();
-        FCHECK(back >= s0 - 1e-6 && back <= s0 + d0 + 1e-6);
+        FCHECK(std::fabs(back - (s0 + d0 * 0.25)) < 0.2);
     }
     }
     // Markers (board Markers): Mark Selection is one marker spanning In to Out, the marker it makes is the selected
