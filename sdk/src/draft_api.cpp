@@ -2061,6 +2061,14 @@ Json timelineJson(const Sequence& s) {
                 Json fx = Json::array();
                 for (const auto& e : c->effects) fx.push(e->typeName());
                 cj["effects"] = std::move(fx);
+                // The transition at the clip's in point, which the timeline draws and nothing else reported: a clip
+                // whose transition was set could not be read back, by a panel or by a test.
+                if (c->transitionIn) {
+                    Json tr = Json::object();
+                    tr["type"] = c->transitionIn->type;
+                    tr["duration"] = c->transitionIn->duration.toDouble();
+                    cj["transitionIn"] = std::move(tr);
+                }
                 cs.push(std::move(cj));
             }
             tj["clips"] = std::move(cs);

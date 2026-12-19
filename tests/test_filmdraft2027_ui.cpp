@@ -329,13 +329,25 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         FCHECK(!ed.enabledForTests("Apply Video Transition"));
         FCHECK(ed.enabledForTests("Apply Audio Transition"));
         FCHECK(ed.enabledForTests("Apply Default Transitions to Selection"));
+        // clip.get does not carry a transition; the timeline does, which is also what the timeline draws.
+        const auto transitionOf = [&](qd_id c) {
+            const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" +
+                                  std::to_string(seq) + "\"}}";
+            const auto tl = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+            for (const char* list : {"videoTracks", "audioTracks"})
+                for (const auto& tr : tl.at(list).asArray())
+                    for (const auto& cj : tr.at("clips").asArray()) {
+                        const qd_id id = cj.at("id").isString() ? std::stoull(cj.at("id").asString())
+                                                               : qd_id(cj.at("id").asNumber());
+                        if (id == c) return cj.at("transitionIn");
+                    }
+            return qd::Json();
+        };
         ed.command("Apply Audio Transition");
-        const auto& tin = clipGet(vo).at("transitionIn");
-        FCHECK(tin.at("type").asString() == "transition.dissolve");
-        FCHECK(tin.at("duration").isArray() && tin.at("duration").asArray().size() == 2 &&
-               tin.at("duration").asArray()[0].asNumber() > 0);
+        FCHECK(transitionOf(vo).at("type").asString() == "transition.dissolve");
+        FCHECK(transitionOf(vo).at("duration").asNumber() > 0);
         ed.command("Apply Default Transitions to Selection");
-        FCHECK(clipGet(vo).at("transitionIn").at("type").asString() == "transition.dissolve");
+        FCHECK(transitionOf(vo).at("type").asString() == "transition.dissolve");
     }
     // Playback quality, Enable and Reverse Match Frame: the three rows that were listed as not wired and now run.
     {
