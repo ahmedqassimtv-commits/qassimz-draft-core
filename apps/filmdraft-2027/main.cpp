@@ -709,8 +709,15 @@ void paintAbout(AboutDialog& d) {
         TextStyle t;
         t.size = it.size;
         t.color = it.color;
+        t.align = it.align;
         t.weight = it.weight >= 650 ? Weight::Bold : it.weight >= 550 ? Weight::SemiBold : Weight::Regular;
-        (void)d.canvas->text(f->second, {it.r.x - d.card.x, it.r.y - d.card.y, d.card.w - (it.r.x - d.card.x) - 20, it.r.h}, t);
+        // The live line is longer than the board's example, so it gets room to the right - but a centred line stays
+        // centred on the shape it belongs to (the same rule drawBoard applies to every pill label).
+        const float x = it.r.x - d.card.x, y = it.r.y - d.card.y;
+        if (it.align == Align::Center)
+            (void)d.canvas->text(f->second, {x - 40, y, it.r.w + 80, it.r.h}, t);
+        else
+            (void)d.canvas->text(f->second, {x, y, d.card.w - x - 20, it.r.h}, t);
     }
     // Hover on the two buttons (C-Button: the pill lightens).
     for (const char* label : {"Copy system info", "OK"}) {
@@ -769,6 +776,20 @@ void AppShell::about() {
     EnableWindow(m_hwnd, FALSE);
     ShowWindow(d.hwnd, SW_SHOW);
     paintAbout(d);
+    // FILMDRAFT_ABOUT_SHOT=<file.png>: the dialog as it is on screen, saved, then the program closes. It is the only
+    // way to look at this dialog outside Windows, and it catches a label that is not centred in its pill.
+    if (const std::wstring shot = envVar(L"FILMDRAFT_ABOUT_SHOT"); !shot.empty()) {
+        UpdateWindow(d.hwnd);
+        RedrawWindow(d.hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
+        paintAbout(d);
+        const bool saved = saveWindowPng(d.hwnd, shot);
+        d.done = true;
+        EnableWindow(m_hwnd, TRUE);
+        DestroyWindow(d.hwnd);
+        SetForegroundWindow(m_hwnd);
+        m_exitCode = saved ? 0 : 3;
+        return;
+    }
     MSG msg;
     while (!d.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == WM_KEYDOWN && (msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN)) { d.done = true; continue; }
@@ -885,6 +906,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == kShotTimer) {
             KillTimer(m_hwnd, kShotTimer);
+            if (!envVar(L"FILMDRAFT_ABOUT_SHOT").empty()) about();  // saves the dialog and returns
             const bool saved = saveWindowPng(m_hwnd, m_shot);
             if (!m_checkError.empty()) {
                 std::ofstream(std::filesystem::path(m_shot + L".error.txt")) << m_checkError << "\n";
