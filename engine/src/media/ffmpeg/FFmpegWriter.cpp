@@ -167,6 +167,9 @@ public:
         m_vst = avformat_new_stream(m_fmt, nullptr);
         avcodec_parameters_from_context(m_vst->codecpar, m_venc);
         m_vst->time_base = m_venc->time_base;
+        // The frame rate on the stream, not only in the encoder: MXF takes its edit rate from here and refuses the
+        // header with "Unsupported frame rate 0/0" without it (seen on MXF + DNxHR).
+        m_vst->avg_frame_rate = m_vst->r_frame_rate = m_venc->framerate;
         m_vframe = av_frame_alloc();
         m_vframe->format = inFmt;
         m_vframe->width = s.width;
