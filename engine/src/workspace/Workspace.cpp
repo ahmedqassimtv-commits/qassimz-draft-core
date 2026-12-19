@@ -382,18 +382,46 @@ bool Workspace::resize(const std::string& splitPath, int index, float ratio) {
     return true;
 }
 
+namespace {
+// The app whose presets include this workspace name: the catalogue of panels is per app, and so is the board layout.
+const char* appOf(const std::string& name) {
+    for (const char* app : {"effect", "motion", "foto", "sound"})
+        for (const auto& n : presetNames(app))
+            if (n == name) return app;
+    return "";
+}
+
+}  // namespace
+
 bool Workspace::open(const std::string& panel, const std::string& near) {
     if (!root) {
         root = stack({panel});
         return true;
     }
     if (contains(panel)) return activate(panel);
-    // The stack that holds `near`, else the largest stack in a 1920 x 1080 frame.
+    // Where the board puts the panel. A monitor opens beside the Program monitor, a panel of the right column opens in
+    // the right column - the largest stack is only the last resort, for a panel the board does not place at all. Without
+    // this every panel opened from the Window menu landed in the timeline's tabs, which is nowhere.
     std::string path;
-    int bestArea = -1;
-    for (const auto& pr : layout(1920, 1080)) {
-        if (!near.empty() && pr.panel == near) { path = pr.stackPath; break; }
-        if (pr.visible && pr.rect.w * pr.rect.h > bestArea) { bestArea = pr.rect.w * pr.rect.h; path = pr.stackPath; }
+    if (const char* app = appOf(name); *app) {
+        if (auto home = preset(app, name); home) {
+            for (const auto& pr : home.value().layout(1920, 1080))
+                if (pr.panel == panel) {
+                    path = pr.stackPath;
+                    break;
+                }
+        }
+    }
+    if (path.empty() && !near.empty())
+        for (const auto& pr : layout(1920, 1080))
+            if (pr.panel == near) {
+                path = pr.stackPath;
+                break;
+            }
+    if (path.empty()) {
+        int bestArea = -1;
+        for (const auto& pr : layout(1920, 1080))
+            if (pr.visible && pr.rect.w * pr.rect.h > bestArea) { bestArea = pr.rect.w * pr.rect.h; path = pr.stackPath; }
     }
     Node* target = nodeAt(path);
     if (!target || target->type != Node::Type::Stack) return false;

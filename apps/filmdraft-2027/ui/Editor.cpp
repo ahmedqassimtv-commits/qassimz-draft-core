@@ -879,7 +879,18 @@ void Editor::command(const std::string& cmd) {
     }
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
         if (checked(cmd)) workspaceCall("workspace.close", "\"panel\":\"" + it->second + "\"");
-        else workspaceCall("workspace.open", "\"panel\":\"" + it->second + "\"");
+        else {
+            // Where a panel goes when the board does not draw it: the monitors open beside the Program monitor, the
+            // panels of the right column beside Properties. The board's own placement still wins when it has one.
+            static const std::map<std::string, std::string, std::less<>> kPanelNear{
+                {"source", "program"},        {"reference_monitor", "program"}, {"effect_controls", "source"},
+                {"audio_clip_mixer", "source"}, {"metadata", "source"},         {"timeline", "program"},
+                {"essential_graphics", "properties"}, {"lumetri_color", "properties"}, {"scopes", "properties"},
+                {"essential_sound", "properties"}, {"audio_mixer", "essential_sound"}, {"events", "project"}};
+            const auto near = kPanelNear.find(it->second);
+            workspaceCall("workspace.open", "\"panel\":\"" + it->second +
+                                                 (near == kPanelNear.end() ? "" : "\",\"near\":\"" + near->second) + "\"");
+        }
         saveWorkspace();
         m_host.invalidate();
         return;
