@@ -11,7 +11,9 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 
+#include "qd/gpu/Gpu.h"
 #include "qd/image/ImageOps.h"
 #include "qd/ui/DesignTokens.h"
 #include "qd/core/Log.h"
@@ -1262,7 +1264,57 @@ const char* qd_undo_name(qd_project* p) {
     return p->scratch.c_str();
 }
 
+// ---- graphics device: created on a worker, never on a thread that must stay responsive
+namespace {
+std::mutex g_gpuMutex;
+std::string g_gpuError;   // why the device could not be made, once we know
+bool g_gpuStarted = false;
+}  // namespace
+
+namespace {
+// True while the device is being created and has not answered yet: a render on this thread would wait on the driver,
+// which is exactly what must never happen on the interface thread. False once it is ready, and false again once it has
+// failed - a machine with no usable GPU then renders on the CPU path as it always did.
+bool gpuCreationInFlight() {
+    bool started = false, failed = false;
+    {
+        std::lock_guard lock(g_gpuMutex);
+        started = g_gpuStarted;
+        failed = !g_gpuError.empty();
+    }
+    return started && !failed && !qd::gpu::defaultDeviceIfReady();
+}
+}  // namespace
+
+void qd_gpu_prepare(void) {
+    {
+        std::lock_guard lock(g_gpuMutex);
+        if (g_gpuStarted) return;
+        g_gpuStarted = true;
+    }
+    std::thread([] {
+        const qd::gpu::DevicePtr dev = qd::gpu::defaultDevice();  // may block on the driver; not the interface thread
+        std::lock_guard lock(g_gpuMutex);
+        if (!dev) g_gpuError = "the graphics device could not be created";
+    }).detach();
+}
+
+int qd_gpu_ready(void) { return qd::gpu::defaultDeviceIfReady() ? 1 : 0; }
+
+const char* qd_gpu_status_json(void) {
+    static thread_local std::string out;
+    qd::Json j = qd::Json::object();
+    j["ready"] = qd_gpu_ready() != 0;
+    {
+        std::lock_guard lock(g_gpuMutex);
+        j["error"] = g_gpuError;
+    }
+    out = j.dump(0);
+    return out.c_str();
+}
+
 int qd_render_frame(qd_project* p, qd_id seq, double time, float quality, uint8_t* rgba, int stride, int* w, int* h) {
+    if (gpuCreationInFlight()) return fail("the graphics device is still being created");  // never wait on a driver here
     auto s = seqOf(p, seq);
     if (!s) return 0;
     quality = quality <= 0 ? 1.0f : std::min(quality, 1.0f);
@@ -1278,6 +1330,7 @@ int qd_render_frame(qd_project* p, qd_id seq, double time, float quality, uint8_
 
 int qd_render_track_frame(qd_project* p, qd_id seq, qd_id track, double time, float quality, uint8_t* rgba, int stride,
                           int* w, int* h) {
+    if (gpuCreationInFlight()) return fail("the graphics device is still being created");  // never wait on a driver here
     auto s = seqOf(p, seq);
     if (!s) return 0;
     TrackPtr t = s->findTrack(track);
@@ -1424,6 +1477,96 @@ int qd_export_image_sequence(qd_project* p, qd_id seq, const char* dir, const ch
     auto r = p->renderer->exportImageSequence(*s, settings, o);
     if (!r) return fail(r);
     return static_cast<int>(p->renderer->lastExportStats().frames);
+}
+
+const char* qd_export_formats_json(void) {
+    static thread_local std::string out;
+    out = exportFormatsJson();
+    return out.c_str();
+}
+
+int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* encoderOut, int encoderOutSize,
+                  qd_progress_fn progress, void* user) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!o || !o->path || !*o->path) return fail("no output file");
+    const std::string id = o->format && *o->format ? o->format : "h264-mp4";
+    const ExportFormat* f = findExportFormat(id);
+    if (!f) return fail("unknown export format '" + id + "'");
+    if (!f->available) return fail(f->label + " cannot be written here: " + f->reason);
+    auto report = [&](const std::string& name) {
+        if (!encoderOut || encoderOutSize <= 0) return;
+        std::strncpy(encoderOut, name.c_str(), static_cast<size_t>(encoderOutSize) - 1);
+        encoderOut[encoderOutSize - 1] = 0;
+    };
+    Renderer::ExportOptions eo;
+    eo.rangeStart = secs(o->from);
+    if (o->to > o->from) eo.rangeEnd = secs(o->to);
+    if (progress) eo.onProgress = [=](double v) { progress(v, user); };
+    // The sound settings the page shows. 0 or "" means the format's own, so a page that offers nothing but the
+    // format still exports what it always did.
+    if (o->audio_bitrate > 0) eo.encode.audioBitrate = o->audio_bitrate;
+    const std::string audioCodec = o->audio_codec ? o->audio_codec : "";
+    if (!audioCodec.empty() && audioCodec != f->audioCodec) {
+        // Only a coding the format itself lists: a container handed one it refuses fails at write header, which is
+        // the failure this list exists to prevent.
+        const auto& options = f->audioOptions;
+        const bool allowed = std::any_of(options.begin(), options.end(),
+                                         [&](const ExportAudioOption& a) { return a.codec == audioCodec; });
+        if (!allowed) return fail(f->label + " does not take " + audioCodec + " sound");
+    }
+
+    if (f->group == "audio") {
+        eo.encode.audioOnly = true;
+        eo.encode.withAudio = true;
+        eo.encode.audioCodec = audioCodec.empty() ? f->codec : audioCodec;
+        eo.encode.container = f->container;
+        if (o->crf > 0) eo.encode.crf = o->crf;
+        auto r = p->renderer->exportSequence(*s, o->path, eo);
+        report(f->codec);
+        return r ? 1 : fail(r);
+    }
+    if (f->group == "sequence") {
+        ImageSequenceSettings settings;
+        settings.directory = o->path;
+        settings.baseName = o->name && *o->name ? o->name : "frame";
+        settings.extension = "." + f->extension;
+        settings.startNumber = o->start_number > 0 ? o->start_number : 1;
+        settings.digits = o->digits > 0 ? o->digits : 4;
+        settings.bitDepth = o->bit_depth == 16 ? 16 : 8;
+        auto r = p->renderer->exportImageSequence(*s, settings, eo);
+        report("");
+        return r ? 1 : fail(r);
+    }
+    if (f->group == "still") {
+        // One frame, written with the format's own extension: a PNG chosen and a .jpg path is refused, not a
+        // JPEG written under the name of a PNG.
+        const std::string ext = "." + f->extension;
+        const std::string path = o->path;
+        if (path.size() < ext.size() || path.compare(path.size() - ext.size(), ext.size(), ext) != 0)
+            return fail("a " + f->label + " export writes " + ext + ": '" + path + "' does not end in it");
+        const Time at = eo.rangeStart;
+        auto img = p->renderer->renderFrame(*s, at, {});
+        if (!img) return fail(img);
+        ImageWriteOptions wo;
+        wo.bitDepth = o->bit_depth == 16 ? 16 : 8;
+        if (o->crf > 0) wo.quality = std::clamp(100 - (o->crf - 10) * 2, 1, 100);
+        auto r = writeImage(*img.value(), path, wo);
+        report("");
+        return r ? 1 : fail(r);
+    }
+    // Video: the container, the coding and the sound the row names.
+    eo.encode.videoCodec = f->codec;
+    eo.encode.container = f->container;
+    eo.encode.profile = o->profile && *o->profile ? o->profile : f->profile;
+    eo.encode.audioCodec = audioCodec.empty() ? f->audioCodec : audioCodec;
+    eo.encode.withAudio = !eo.encode.audioCodec.empty();
+    eo.encode.hardware = o->hardware ? HardwareMode::Auto : HardwareMode::Off;
+    eo.encode.allowGpl = o->allow_gpl != 0;
+    if (o->crf > 0) eo.encode.crf = o->crf;
+    eo.onEncoder = [&](const std::string& name) { report(name); };
+    auto r = p->renderer->exportSequence(*s, o->path, eo);
+    return r ? 1 : fail(r);
 }
 
 void qd_set_hardware_decoding(int mode) {
@@ -1796,6 +1939,7 @@ int qd_clip_set_frame_interpolation(qd_project* p, qd_id seq, qd_id clip, int mo
 }
 
 int qd_render_scope(qd_project* p, qd_id seq, double time, const char* kind, int width, int height, uint8_t* rgba, int stride) {
+    if (gpuCreationInFlight()) return fail("the graphics device is still being created");  // never wait on a driver here
     auto s = seqOf(p, seq);
     if (!s) return 0;
     ScopeKind k;
