@@ -162,6 +162,10 @@ public:
     std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }
     void trimForTests(int frames, int side) { trimBy(frames, side); }
     const auto& referenceForTests() const { return m_ref; }
+    const auto& markersForTests() const { return m_markers; }
+    bool enabledForTests(const std::string& cmd) const { return enabled(cmd); }
+    void setInOutForTests(double in, double out) { m_in = in; m_out = out; }
+    const std::string& selectedMarkerForTests() const { return m_selectedMarker; }
     bool multicamOn() const { return m_multicam.on; }
     void selectForTests(std::set<qd_id> clips) { m_selected = std::move(clips); }
     bool selectMediaForTests(const std::string& path) {
@@ -682,6 +686,10 @@ private:
     void askThumb(const MediaView& m);
     void markIn(bool program, bool out);
     void addMarker();
+    void markSelection();      // a marker spanning In to Out
+    void clearSelectedMarker();
+    void editSelectedMarker(); // the comment, in the text dialog
+    int selectedMarkerRow() const;  // index in m_markers, -1 when none is selected
     void zoomToSequence();
     std::string projectFileName() const;
 
@@ -734,6 +742,7 @@ private:
     std::vector<ClipView> m_clips;
     std::vector<MediaView> m_media;
     std::vector<qd::Json> m_markers;
+    std::string m_selectedMarker;  // marker id, set by adding one or clicking its row in the Markers panel
     qd::Json m_clipInfo;  // clip.get of the selected clip
     std::set<qd_id> m_selected;
     int m_selectedMedia = -1;
@@ -795,6 +804,23 @@ private:
     std::map<std::string, bool> m_importFlags, m_exportFlags;
     std::map<std::string, std::string> m_importText, m_exportText;
     std::map<std::string, int> m_exportChoice;
+    // What the Export page offers: the engine's own list (qd_export_formats_json), read once. A format this
+    // machine cannot run keeps its row here so the page can say why, and is not offered in the list.
+    struct ExportRow {
+        std::string id, label, group, extension, reason;
+        // The sound codings this container takes, as the engine lists them (codec, label), the default first.
+        struct Sound { std::string codec, label; };
+        std::vector<Sound> audioOptions;
+        bool available = false;
+        bool hardware = false;
+        // Whether this format's encoder has a quality setting at all, and the sentence to show when it has none.
+        bool qualityControl = true;
+        std::string qualityReason;
+    };
+    const std::vector<ExportRow>& exportRows();
+    // The format the page last showed: when it changes, the settings that belong to the old one are reset to the new
+    // format's defaults instead of being carried across.
+    std::string m_exportLastFormat;
     // Media Browser
     std::string m_browseDir;
     float m_browseScroll = 0;

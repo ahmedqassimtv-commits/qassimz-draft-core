@@ -717,7 +717,55 @@ void Editor::markIn(bool program, bool out) {
 void Editor::addMarker() {
     if (!m_project) return;
     const std::string j = "{\"time\":" + std::to_string(m_position) + ",\"color\":\"green\",\"type\":\"comment\"}";
-    if (qd_marker_add(m_project, m_seq, 0, j.c_str())) edited();
+    const qd_id id = qd_marker_add(m_project, m_seq, 0, j.c_str());
+    if (!id) return;
+    m_selectedMarker = std::to_string(id);
+    edited();
+}
+
+// A marker over the selection, In to Out on the sequence (Premiere's Mark Selection): it keeps its range through
+// an edit before it, where a point marker at the same place would not.
+void Editor::markSelection() {
+    if (!m_project || m_in < 0 || m_out <= m_in) return;
+    const std::string j = "{\"time\":" + std::to_string(m_in) + ",\"duration\":" + std::to_string(m_out - m_in) +
+                          ",\"color\":\"green\",\"type\":\"comment\"}";
+    const qd_id id = qd_marker_add(m_project, m_seq, 0, j.c_str());
+    if (!id) return;
+    m_selectedMarker = std::to_string(id);
+    edited();
+}
+
+int Editor::selectedMarkerRow() const {
+    if (m_selectedMarker.empty()) return -1;
+    for (std::size_t i = 0; i < m_markers.size(); ++i)
+        if (m_markers[i].at("id").asString() == m_selectedMarker) return int(i);
+    return -1;
+}
+
+void Editor::clearSelectedMarker() {
+    const int row = selectedMarkerRow();
+    if (!m_project || row < 0) return;
+    qd_marker_remove(m_project, m_seq, 0, idOf(m_markers[std::size_t(row)].at("id")));
+    m_selectedMarker.clear();
+    edited();
+}
+
+// The comment, in the text dialog the graphics layers already use. Everything else about the marker is carried over
+// unchanged, so editing the words cannot move the marker or change its colour.
+void Editor::editSelectedMarker() {
+    const int row = selectedMarkerRow();
+    if (!m_project || row < 0) return;
+    const Json mk = m_markers[std::size_t(row)];
+    const std::string comment = mk.at("comment").isString() ? mk.at("comment").asString() : "";
+    askText("Edit Marker", comment, [this, mk](const std::string& t) {
+        const std::string j = "{\"id\":\"" + mk.at("id").asString() + "\",\"time\":" +
+                              std::to_string(mk.at("time").asNumber()) +
+                              ",\"duration\":" + std::to_string(mk.at("duration").asNumber()) +
+                              ",\"color\":\"" + mk.at("color").asString() + "\",\"type\":\"" +
+                              (mk.at("type").isString() ? mk.at("type").asString() : "comment") +
+                              "\",\"comment\":" + Json(t).dump() + "}";
+        if (qd_marker_update(m_project, m_seq, 0, j.c_str()) == 1) edited();
+    });
 }
 
 void Editor::zoomToSequence() {
@@ -843,9 +891,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Normalize Mix Track…", "not wired yet: qd_sequence_measure_loudness and qd_track_set_level"},
         {"Make Subsequence", "not wired yet: qd_sequence_add"},
         {"Add Tracks…", "not wired yet: qd_track_add"},
-        {"Mark Selection", "not wired yet: qd_marker_add"},
-        {"Clear Selected Marker", "not wired yet: qd_marker_remove"},
-        {"Edit Marker…", "not wired yet: qd_marker_update"},
         {"Ripple Sequence Markers", "not wired yet: qd_marker_update moves them one by one"},
         {"High Quality Playback", "not wired yet: qd_playback_set_quality"},
         {"Show Rulers", "not wired yet: the program has no rulers"},
@@ -896,6 +941,9 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Add Edit" || cmd == "Add Edit to All Tracks") return "there is nothing in the timeline";
     if (cmd == "Lift" || cmd == "Extract") return "set In and Out points first";
     if (cmd == "Go to Next Marker" || cmd == "Go to Previous Marker" || cmd == "Clear Markers") return "there are no markers";
+    if (cmd == "Mark Selection") return "set In and Out points first";
+    if (cmd == "Clear Selected Marker" || cmd == "Edit Marker…")
+        return m_markers.empty() ? "there are no markers" : "select a marker in the Markers panel first";
     if (cmd == "Match Frame") return "there is nothing in the timeline";
     if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame")
         return "select one clip and open its media in the Source Monitor first";
@@ -946,6 +994,8 @@ bool Editor::enabled(const std::string& cmd) const {
         cmd == "Clear In" || cmd == "Clear Out" || cmd == "Clear In and Out" || cmd == "Mark Clip")
         return true;
     if (cmd == "Go to Next Marker" || cmd == "Go to Previous Marker" || cmd == "Clear Markers") return !m_markers.empty();
+    if (cmd == "Mark Selection") return idle && m_in >= 0 && m_out > m_in;
+    if (cmd == "Clear Selected Marker" || cmd == "Edit Marker…") return idle && selectedMarkerRow() >= 0;
     if (cmd == "Match Frame") return !m_clips.empty();
     if (cmd == "Delete Render Files") return true;
     return false;
@@ -1109,6 +1159,9 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Add Marker") { addMarker(); return; }
+    if (cmd == "Mark Selection") { markSelection(); return; }
+    if (cmd == "Clear Selected Marker") { clearSelectedMarker(); return; }
+    if (cmd == "Edit Marker…") { editSelectedMarker(); return; }
     if (cmd == "Go to Next Marker" || cmd == "Go to Previous Marker") {
         const bool next = cmd == "Go to Next Marker";
         double best = next ? 1e18 : -1;
