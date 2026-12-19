@@ -765,6 +765,10 @@
      "label": "Tools"
     },
     {
+     "label": "New in 2027",
+     "checked": true
+    },
+    {
      "label": "Workspaces Bar",
      "checked": true
     }

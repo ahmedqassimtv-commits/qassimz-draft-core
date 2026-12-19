@@ -297,34 +297,67 @@ void Editor::paintHome(float w, float h) {
         hit({12, y, 195, 32}, id);
         y += 36;
     }
-    // "New in 2027" column (360 wide on the right), the design's copy.
-    const float rx = w - 360;
-    m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
-    m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
-    text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
-    struct News { const char* title; const char* body; const char* icon; float h; };
-    const News news[] = {{"Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76},
-                         {"Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76},
-                         {"Text-based editing", "Cut your video by editing its transcript.", "transcript", 59},
-                         {"Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76}};
-    float ny = top + 54;
-    for (const auto& n : news) {
-        const Rect card{rx + 25, ny, 311, n.h};
-        m_c->fillRoundRect(card, 8, T(rgb(0x222222)));
-        m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
-        m_c->fillRoundRect({card.x + 12, card.y + 12, 32, 32}, 6, T(rgba(0xF0A34A26)));
-        icon(n.icon, {card.x + 20, card.y + 20, 16, 16}, C::accent);
-        text(n.title, {card.x + 54, card.y + 12, 240, 15}, 13, C::textStrong, 600);
-        TextStyle body;
-        body.size = 12;
-        body.color = T(C::textMuted);
-        body.wrap = true;
-        body.lineHeight = 15.5f;
-        (void)m_c->text(n.body, {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
-        ny += n.h + 10;
+    // "New in 2027" column (360 wide on the right), the design's copy. It can be closed, the choice is kept in
+    // General/New in 2027, and Window > New in 2027 brings it back, so closing it never loses it.
+    const float rx = m_whatsNew ? w - 360 : w;
+    if (m_whatsNew) {
+        m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
+        m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
+        text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
+        const Rect closeR{rx + 360 - 34, top + 20, 24, 24};
+        iconButton("home:whatsnew-close", "close", closeR, 12, C::textMuted, [this] {
+            m_whatsNew = false;
+            m_prefs[prefKey("General", "New in 2027")] = false;
+            savePrefs();
+        });
+        auto& closeHit = hit(closeR, "home:whatsnew-close");
+        closeHit.tip = "Hide New in 2027";
+        closeHit.tipBody = "Window > New in 2027 brings it back.";
+        // A card for something the build cannot do yet is drawn as unavailable everywhere else is: the title and body
+        // dimmed, a "Not yet" mark, and the reason on hover. The copy stays, so the panel does not claim more than the
+        // program does.
+        struct News { const char* title; const char* body; const char* icon; float h; const char* why; };
+        const News news[] = {
+            {"Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76,
+             "Not yet: the engine has no object masking."},
+            {"Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76,
+             "Not yet: the speech model is not in this build."},
+            {"Text-based editing", "Cut your video by editing its transcript.", "transcript", 59,
+             "Not yet: text-based editing is deferred."},
+            {"Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76,
+             "Not yet: the engine has no auto reframe."}};
+        float ny = top + 54;
+        for (const auto& n : news) {
+            const Rect card{rx + 25, ny, 311, n.h};
+            const bool built = n.why == nullptr;
+            m_c->fillRoundRect(card, 8, T(rgb(0x222222)));
+            m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
+            m_c->fillRoundRect({card.x + 12, card.y + 12, 32, 32}, 6, T(rgba(0xF0A34A26)));
+            icon(n.icon, {card.x + 20, card.y + 20, 16, 16}, built ? C::accent : C::textOff);
+            text(n.title, {card.x + 54, card.y + 12, 200, 15}, 13, built ? C::textStrong : C::textOff, 600);
+            if (!built) {
+                const float bw = measure("Not yet", 10) + 14;
+                m_c->fillRoundRect({card.right() - bw - 10, card.y + 12, bw, 16}, 8, T(rgba(0xFFFFFF14)));
+                text("Not yet", {card.right() - bw - 10, card.y + 14, bw, 12}, 10, C::textMuted, 400, 1);
+            }
+            TextStyle body;
+            body.size = 12;
+            body.color = T(built ? C::textMuted : C::textOff);
+            body.wrap = true;
+            body.lineHeight = 15.5f;
+            (void)m_c->text(n.body, {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
+            auto& h = hit(card, std::string("news:") + n.icon);
+            h.tip = n.title;
+            h.tipWhy = n.why ? n.why : "";
+            ny += n.h + 10;
+        }
     }
-    // Main column: from 252 to 32 px before the right column.
+    // Main column: from 252 to 32 px before the right column. It is clipped to itself, and its table's columns are
+    // placed inside that width: at a narrower window a fixed column position lands in the panel beside it.
     const float x0 = 252, x1 = rx - 32;
+    m_c->pushClip({x0 - 8, top, x1 - x0 + 8, h - top});
+    const float colLast = x0 + (x1 - x0) * 0.655f;   // the board's 774 at 1440 wide
+    const float colSize = x1 - 10;                    // the board's Size column, right-aligned to the column
     text("Welcome back", {x0, top + 28, 400, 30}, 25, C::textStrong, 700);
     text("Pick up where you left off, or start something new.", {x0, top + 62, 500, 15}, 13, C::textMuted);
     // Buttons, right-aligned to the column: Open project (#2C2C2C), New project (amber), radius 16.
@@ -340,8 +373,8 @@ void Editor::paintHome(float w, float h) {
     // Recent: header row and the projects opened on this computer.
     text("Recent", {x0, top + 103, 200, 17}, 14, C::textStrong, 600);
     text("Name", {x0 + 112, top + 147, 200, 14}, 11.5f, C::textFaint);
-    text("Last opened", {x0 + 522, top + 147, 120, 14}, 11.5f, C::textFaint);
-    text("Size", {x1 - 80, top + 147, 70, 14}, 11.5f, C::textFaint, 400, 2);
+    text("Last opened", {colLast, top + 147, 150, 14}, 11.5f, C::textFaint);
+    text("Size", {colSize - 70, top + 147, 70, 14}, 11.5f, C::textFaint, 400, 2);
     const auto list = recent();
     float ry = top + 184;
     for (std::size_t i = 0; i < list.size() && ry + 60 < h; ++i) {
@@ -354,8 +387,8 @@ void Editor::paintHome(float w, float h) {
         if (hot(id)) m_c->fillRoundRect(row, 6, T(C::control));
         m_c->fillRoundRect({x0 + 10, ry + 5, 88, 50}, 4, T(C::field));
         icon("film", {x0 + 44, ry + 20, 20, 20}, C::textFaint);
-        text(u8name(p, true), {x0 + 112, ry + 14, 400, 15}, 13, exists ? C::textStrong : C::textOff);
-        text(u8name(p, false), {x0 + 112, ry + 31, 400, 14}, 11.5f, C::textFaint);
+        text(u8name(p, true), {x0 + 112, ry + 14, colLast - (x0 + 112) - 16, 15}, 13, exists ? C::textStrong : C::textOff);
+        text(u8name(p, false), {x0 + 112, ry + 31, colLast - (x0 + 112) - 16, 14}, 11.5f, C::textFaint);
         if (exists) {
             const auto when = std::filesystem::last_write_time(fp, ec);
             const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(when);
@@ -368,20 +401,21 @@ void Editor::paintHome(float w, float h) {
             localtime_r(&tt, &tmv);
 #endif
             std::strftime(buf, sizeof buf, "%d %b %Y, %H:%M", &tmv);
-            text(buf, {x0 + 522, ry + 23, 200, 14}, 12, C::textMuted);
+            text(buf, {colLast, ry + 23, colSize - colLast - 90, 14}, 12, C::textMuted);
             const double mb = double(std::filesystem::file_size(fp, ec)) / (1024.0 * 1024.0);
             char sz[32];
             if (mb >= 1024) std::snprintf(sz, sizeof sz, "%.1f GB", mb / 1024);
             else if (mb >= 1) std::snprintf(sz, sizeof sz, "%.0f MB", mb);
             else std::snprintf(sz, sizeof sz, "%.0f KB", mb * 1024);
-            text(sz, {x1 - 120, ry + 23, 110, 13}, 11, C::textMuted, 400, 2);
+            text(sz, {colSize - 70, ry + 23, 70, 13}, 11, C::textMuted, 400, 2);
         } else {
-            text("Missing", {x0 + 522, ry + 23, 200, 14}, 12, C::textOff);
+            text("Missing", {colLast, ry + 23, colSize - colLast - 90, 14}, 12, C::textOff);
         }
         hit(row, id).down = [this, p](const Mouse&) { openProject(p); };
         ry += 62;
     }
     if (list.empty()) text("No projects yet: start with New project, or open one.", {x0, top + 190, 500, 16}, 13, C::textFaint);
+    m_c->popClip();
 }
 
 // ---------------------------------------------------------------- workspace
