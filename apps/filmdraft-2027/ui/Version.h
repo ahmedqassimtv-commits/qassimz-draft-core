@@ -3,7 +3,7 @@
 // About dialog, the system-info text, the account client and the installer all read this, and
 // filmdraft2027_version_is_one_string fails if any of them drifts. The engine keeps its own version (qd_version):
 // that is the DLL's, and it is reported as the engine's, never as the program's.
-#define FILMDRAFT_VERSION "27.0.1"
-#define FILMDRAFT_VERSION_MAJOR 27
-#define FILMDRAFT_VERSION_MINOR 0
-#define FILMDRAFT_VERSION_PATCH 1
+#ifndef QD_VERSION_STRING
+#error "the product version comes from CMake (project VERSION); QD_VERSION_STRING must be defined"
+#endif
+#define FILMDRAFT_VERSION QD_VERSION_STRING

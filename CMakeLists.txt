@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
-project(QassimzDraft VERSION 0.4.0 LANGUAGES C CXX)
+# The product's version, in one place: CMake passes it to every target as QD_VERSION_STRING, so the program, the engine
+# and the installer cannot disagree, and a second literal anywhere else is a mistake (a test checks for one).
+project(QassimzDraft VERSION 27.0.1 LANGUAGES C CXX)
 
 # =====================================================================
 #  Qassimz Draft - Draft Core engine
@@ -169,7 +171,7 @@ add_library(QassimzDraftCore SHARED sdk/src/draft_api.cpp)
 target_include_directories(QassimzDraftCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
 target_link_libraries(QassimzDraftCore PRIVATE qd_core)
 target_link_libraries(QassimzDraftCore PRIVATE qcore-diagnostics)  # qd_crash_reports_*
-target_compile_definitions(QassimzDraftCore PRIVATE QD_BUILDING_DLL=1)
+target_compile_definitions(QassimzDraftCore PRIVATE QD_BUILDING_DLL=1 QD_VERSION_STRING="${PROJECT_VERSION}")
 if(MSVC)
   target_compile_options(QassimzDraftCore PRIVATE /utf-8)
 endif()

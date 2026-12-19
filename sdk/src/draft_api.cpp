@@ -142,7 +142,7 @@ TimelineViewState toState(const qd_timeline_view* v) {
 
 extern "C" {
 
-const char* qd_version(void) { return "Qassimz Draft / Draft Core 0.4.0"; }
+const char* qd_version(void) { return "Qassimz Draft / Draft Core " QD_VERSION_STRING; }
 const char* qd_last_error(void) { return g_error.c_str(); }
 
 const char* qd_node_types_json(void) {

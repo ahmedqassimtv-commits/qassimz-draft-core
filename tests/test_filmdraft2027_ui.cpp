@@ -519,3 +519,43 @@ FTEST(filmdraft2027_version_is_one_string) {
     const std::string setup((std::istreambuf_iterator<char>(iss)), std::istreambuf_iterator<char>());
     FCHECK(setup.find("#define AppVersion   \"" + version + "\"") != std::string::npos);
 }
+
+FTEST(filmdraft2027_the_product_version_is_one_string) {
+    // 27.0.1 is the first release that goes to people; 0.4.0 was never a release. One definition, in CMakeLists' project
+    // VERSION, passed to every target as QD_VERSION_STRING: the program, the engine's qd_version and the installer all
+    // read it, and a second literal anywhere in the sources fails here.
+    FCHECK(std::string(FILMDRAFT_VERSION) == "27.0.1");
+    const std::string engine = qd_version();
+    FCHECK(engine.find("27.0.1") != std::string::npos);
+    FCHECK(engine.find("0.4.0") == std::string::npos);  // the number that was never a release
+    const std::filesystem::path root(FILMDRAFT_SOURCE_DIR);
+    const std::string product = FILMDRAFT_VERSION;
+    auto read = [](const std::filesystem::path& f) {
+        std::ifstream in(f, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    // The one other place a version can be written: the installer script, which is not compiled. It has to agree.
+    const std::string iss = read(root / "installer" / "QassimzDraft.iss");
+    FCHECK(iss.find("#define AppVersion   \"" + product + "\"") != std::string::npos);
+    // And no source file may carry the version as a literal of its own.
+    int found = 0;
+    for (const auto& dir : {"apps", "sdk", "engine", "draftui"})
+        for (const auto& e : std::filesystem::recursive_directory_iterator(root / dir)) {
+            if (!e.is_regular_file()) continue;
+            const auto ext = e.path().extension().string();
+            if (ext != ".cpp" && ext != ".h" && ext != ".hpp") continue;
+            const std::string text = read(e.path());
+            if (text.find("\"" + product + "\"") != std::string::npos) {
+                std::printf("  version literal in %s\n", e.path().string().c_str());
+                ++found;
+            }
+        }
+    FCHECK(found == 0);
+    // 0.4.0 must not appear anywhere a user can see it - and nowhere in the sources at all.
+    for (const auto& dir : {"apps", "sdk", "engine", "installer", "draftui"})
+        for (const auto& e : std::filesystem::recursive_directory_iterator(root / dir)) {
+            if (!e.is_regular_file()) continue;
+            const std::string text = read(e.path());
+            FCHECK(text.find("0.4.0") == std::string::npos);
+        }
+}
