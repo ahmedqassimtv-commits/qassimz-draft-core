@@ -435,6 +435,38 @@ QD_API int qd_export_audio(qd_project* p, qd_id seq, const char* path, const cha
 QD_API int qd_export_image_sequence(qd_project* p, qd_id seq, const char* dir, const char* name, const char* format,
                                     int start_number, int digits, double from, double to, int bit_depth,
                                     qd_progress_fn progress, void* user);
+/* Every export format this build and this machine can write, grouped video / audio / sequence / still:
+ * {"default":"h264-mp4","groups":[{"id","name","formats":[{"id","label","container","extension","codec",
+ *  "profile","profiles":[...],"audio","audioLabel","hardware","available","reason"}]}]}
+ * A format that cannot run here carries "available": false and the reason in words a person reads. */
+QD_API const char* qd_export_formats_json(void);
+
+typedef struct qd_export_options {
+    const char* path;    /* the file to write; for an image sequence, the folder */
+    const char* name;    /* image sequence: the base name of the frames ("" = "frame") */
+    const char* format;  /* an id from qd_export_formats_json ("" = "h264-mp4") */
+    const char* profile; /* ProRes / DNxHR profile ("" = the format's own) */
+    int crf;             /* quality 0..51 (0 = 20) */
+    int hardware;        /* 1 = a GPU encoder first, 0 = the CPU */
+    int allow_gpl;       /* 0 for closed builds */
+    double from, to;     /* seconds; to <= from = to the end of the sequence */
+    int start_number;    /* image sequence: the first frame's number (0 = 1) */
+    int digits;          /* image sequence: zero padding (0 = 4) */
+    int bit_depth;       /* 0 = the format's own (8, or 16 for PNG and TIFF) */
+    /* The sound, when the page offers a coding other than the format's default ("" = the format's own). Only a
+     * coding the format's own audioOptions list contains is accepted; anything else is refused with the reason. */
+    const char* audio_codec;
+    int audio_bitrate;   /* 0 = 192 kbit/s */
+} qd_export_options;
+
+/* One export, whatever the format is: a video file, an audio file, an image sequence or a single still. The format
+ * decides; a format this machine cannot run is refused with the reason and writes nothing. For a still, `path`
+ * must end in the format's own extension. encoder_out (optional, >= 32 bytes) receives the encoder that was used
+ * ("" for a sequence or a still). Returns 1, or 0 with qd_last_error().
+ * The picture is written at the sequence's own size and rate: the engine renders the sequence, and a size or rate
+ * the sequence does not have is not something this call pretends to make. */
+QD_API int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* encoder_out, int encoder_out_size,
+                         qd_progress_fn progress, void* user);
 
 /* ---- hardware acceleration */
 /* 1 = Auto (default): per kind of stream, whichever of the CPU and the GPU decoder measured faster on this

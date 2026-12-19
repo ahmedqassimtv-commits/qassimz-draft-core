@@ -1302,6 +1302,96 @@ int qd_export_image_sequence(qd_project* p, qd_id seq, const char* dir, const ch
     return static_cast<int>(p->renderer->lastExportStats().frames);
 }
 
+const char* qd_export_formats_json(void) {
+    static thread_local std::string out;
+    out = exportFormatsJson();
+    return out.c_str();
+}
+
+int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* encoderOut, int encoderOutSize,
+                  qd_progress_fn progress, void* user) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!o || !o->path || !*o->path) return fail("no output file");
+    const std::string id = o->format && *o->format ? o->format : "h264-mp4";
+    const ExportFormat* f = findExportFormat(id);
+    if (!f) return fail("unknown export format '" + id + "'");
+    if (!f->available) return fail(f->label + " cannot be written here: " + f->reason);
+    auto report = [&](const std::string& name) {
+        if (!encoderOut || encoderOutSize <= 0) return;
+        std::strncpy(encoderOut, name.c_str(), static_cast<size_t>(encoderOutSize) - 1);
+        encoderOut[encoderOutSize - 1] = 0;
+    };
+    Renderer::ExportOptions eo;
+    eo.rangeStart = secs(o->from);
+    if (o->to > o->from) eo.rangeEnd = secs(o->to);
+    if (progress) eo.onProgress = [=](double v) { progress(v, user); };
+    // The sound settings the page shows. 0 or "" means the format's own, so a page that offers nothing but the
+    // format still exports what it always did.
+    if (o->audio_bitrate > 0) eo.encode.audioBitrate = o->audio_bitrate;
+    const std::string audioCodec = o->audio_codec ? o->audio_codec : "";
+    if (!audioCodec.empty() && audioCodec != f->audioCodec) {
+        // Only a coding the format itself lists: a container handed one it refuses fails at write header, which is
+        // the failure this list exists to prevent.
+        const auto& options = f->audioOptions;
+        const bool allowed = std::any_of(options.begin(), options.end(),
+                                         [&](const ExportAudioOption& a) { return a.codec == audioCodec; });
+        if (!allowed) return fail(f->label + " does not take " + audioCodec + " sound");
+    }
+
+    if (f->group == "audio") {
+        eo.encode.audioOnly = true;
+        eo.encode.withAudio = true;
+        eo.encode.audioCodec = audioCodec.empty() ? f->codec : audioCodec;
+        eo.encode.container = f->container;
+        if (o->crf > 0) eo.encode.crf = o->crf;
+        auto r = p->renderer->exportSequence(*s, o->path, eo);
+        report(f->codec);
+        return r ? 1 : fail(r);
+    }
+    if (f->group == "sequence") {
+        ImageSequenceSettings settings;
+        settings.directory = o->path;
+        settings.baseName = o->name && *o->name ? o->name : "frame";
+        settings.extension = "." + f->extension;
+        settings.startNumber = o->start_number > 0 ? o->start_number : 1;
+        settings.digits = o->digits > 0 ? o->digits : 4;
+        settings.bitDepth = o->bit_depth == 16 ? 16 : 8;
+        auto r = p->renderer->exportImageSequence(*s, settings, eo);
+        report("");
+        return r ? 1 : fail(r);
+    }
+    if (f->group == "still") {
+        // One frame, written with the format's own extension: a PNG chosen and a .jpg path is refused, not a
+        // JPEG written under the name of a PNG.
+        const std::string ext = "." + f->extension;
+        const std::string path = o->path;
+        if (path.size() < ext.size() || path.compare(path.size() - ext.size(), ext.size(), ext) != 0)
+            return fail("a " + f->label + " export writes " + ext + ": '" + path + "' does not end in it");
+        const Time at = eo.rangeStart;
+        auto img = p->renderer->renderFrame(*s, at, {});
+        if (!img) return fail(img);
+        ImageWriteOptions wo;
+        wo.bitDepth = o->bit_depth == 16 ? 16 : 8;
+        if (o->crf > 0) wo.quality = std::clamp(100 - (o->crf - 10) * 2, 1, 100);
+        auto r = writeImage(*img.value(), path, wo);
+        report("");
+        return r ? 1 : fail(r);
+    }
+    // Video: the container, the coding and the sound the row names.
+    eo.encode.videoCodec = f->codec;
+    eo.encode.container = f->container;
+    eo.encode.profile = o->profile && *o->profile ? o->profile : f->profile;
+    eo.encode.audioCodec = audioCodec.empty() ? f->audioCodec : audioCodec;
+    eo.encode.withAudio = !eo.encode.audioCodec.empty();
+    eo.encode.hardware = o->hardware ? HardwareMode::Auto : HardwareMode::Off;
+    eo.encode.allowGpl = o->allow_gpl != 0;
+    if (o->crf > 0) eo.encode.crf = o->crf;
+    eo.onEncoder = [&](const std::string& name) { report(name); };
+    auto r = p->renderer->exportSequence(*s, o->path, eo);
+    return r ? 1 : fail(r);
+}
+
 void qd_set_hardware_decoding(int mode) {
     setHardwareDecoding(mode == 0 ? HardwareMode::Off : mode >= 2 ? HardwareMode::On : HardwareMode::Auto);
 }
