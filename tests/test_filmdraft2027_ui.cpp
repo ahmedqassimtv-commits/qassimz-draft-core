@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "qd/gpu/Gpu.h"
 #include "Editor.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
@@ -541,3 +542,20 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(ed.referenceForTests().gang == 0 && ed.referenceForTests().view == 0);
 }
 #endif
+
+FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
+    // A double-click on a project item opens the clip in the Source monitor, and that path builds a project, a playback
+    // and renderers - the place the crash report and the CI hang both point at. It must return without the calling
+    // thread ever creating a graphics device.
+    FakeHost host(freshDir("fd2027_click_gpu"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    ed.importFilesForTests({media});
+    FCHECK(!ed.mediaPathsForTests().empty());
+    const int before = qd::gpu::synchronousDeviceCreations();
+    ed.openInSourceForTests(0);  // the double-click
+    FCHECK(qd::gpu::synchronousDeviceCreations() == before);
+}

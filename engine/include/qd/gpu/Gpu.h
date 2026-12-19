@@ -101,6 +101,9 @@ std::vector<AdapterInfo> enumerateAdapters();
 DevicePtr createDevice(int index = -1);
 // Shared engine-wide device (lazily created; null when unavailable).
 DevicePtr defaultDevice();
+// How many times this process has created a device because a caller asked for one. It exists so a test can prove that a
+// path which must not block - opening a clip, painting a frame - never does it. Diagnostic only.
+int synchronousDeviceCreations();
 void setDefaultDevice(DevicePtr d);
 
 } // namespace qd::gpu

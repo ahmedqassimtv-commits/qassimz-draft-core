@@ -1,5 +1,6 @@
 // Draft Core engine (Qassimz Draft) - backend-independent GPU operations.
 // Every function mirrors the CPU reference in ImageOps.cpp.
+#include <atomic>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -95,7 +96,14 @@ DevicePtr g_device;
 bool g_tried = false;
 } // namespace
 
+namespace {
+std::atomic<int> g_syncCreations{0};
+}  // namespace
+
+int synchronousDeviceCreations() { return g_syncCreations.load(std::memory_order_relaxed); }
+
 DevicePtr defaultDevice() {
+    g_syncCreations.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard lock(g_mutex);
     if (!g_tried) {
         g_tried = true;
