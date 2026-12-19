@@ -556,7 +556,10 @@ FTEST(filmdraft2027_a_render_never_creates_the_graphics_device) {
     FCHECK(st.value().at("ready").isBool());
     // When it is ready there is no error to report; when it is not, either it is still being created or the error
     // says why. Nothing else is possible, which is what makes the message in the Events panel trustworthy.
-    if (st.value().at("ready").asBool()) FCHECK(st.value().at("error").asString().empty());
+    // One check either way: a conditional FCHECK changes the suite's count from one machine to the next, and the count
+    // gate reads that as a test that stopped running. The invariant holds when the device is not ready too - there is
+    // nothing claimed about an error that has not happened yet.
+    FCHECK(!st.value().at("ready").asBool() || st.value().at("error").asString().empty());
     // A render before readiness answers "not ready" rather than blocking: on a machine with no device this is the CPU
     // path, and on a machine whose device is still being created it is a refusal with a reason.
     qd_project* p = qd_project_new("gpu");
@@ -566,7 +569,8 @@ FTEST(filmdraft2027_a_render_never_creates_the_graphics_device) {
     int w = 0, h = 0;
     const int r = qd_render_frame(p, seq, 0.0, 0.5f, nullptr, 0, &w, &h);
     FCHECK(r == 0 || r == 1);
-    if (r == 0) FCHECK(std::string(qd_last_error()).find("graphics device") != std::string::npos);
+    // Same shape as above: a render that was refused still has to name the device, and this check runs on every machine.
+    FCHECK(r != 0 || std::string(qd_last_error()).find("graphics device") != std::string::npos);
     qd_project_free(p);
 }
 
