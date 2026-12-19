@@ -722,6 +722,101 @@ ITEST(prproj_export_carries_cross_dissolve_and_blur) {
            bb->effects[0]->getFloat("radius", Rational(0)) == 7.0f);
 }
 
+ITEST(prproj_export_refuses_to_flatten_a_keyframed_effect) {
+    auto p = std::make_shared<Project>();
+    auto seq = p->addSequence("Anim", 1920, 1080, FrameRate{Rational(25)});
+    auto a = media("C:/Footage/a.mp4", Rational(0), Rational(2), Rational(0));
+    auto blur = NodeRegistry::instance().create("filter.blur");
+    blur->param("radius").f.setKeyframe(Rational(0), 0.0f);
+    blur->param("radius").f.setKeyframe(Rational(1), 20.0f);
+    a->effects.push_back(blur);
+    ensureTrack(*seq, TrackType::Video)->clips = {a};
+    const auto path = (dir() / "anim.prproj").string();
+    std::remove(path.c_str());
+
+    auto refused = ic::exportSequence(*p, *seq, path);
+    ICHECK(!refused.ok());
+    if (!refused.ok()) {
+        ICHECK(refused.error().message.find("keyframed effect parameter") != std::string::npos);
+        ICHECK(refused.error().message.find("Blurriness") != std::string::npos);
+    }
+    ICHECK(!fs::exists(path));  // a refused export writes nothing
+
+    // A caller that accepts the loss gets the file, and is told what it lost.
+    ic::PrprojExportOptions opts;
+    opts.allowLossy = true;
+    std::vector<std::string> losses;
+    opts.losses = &losses;
+    ICHECK(ic::exportSequence(*p, *seq, path, ic::Format::Auto, opts).ok());
+    ICHECK(fs::exists(path));
+    bool named = false;
+    for (const std::string& l : losses) named = named || l.find("keyframed effect parameter") != std::string::npos;
+    ICHECK(named);
+}
+
+ITEST(prproj_export_refuses_speed_title_and_mix) {
+    auto refusedFor = [&](auto&& setup, const char* expected) {
+        auto p = std::make_shared<Project>();
+        auto seq = p->addSequence("S", 1920, 1080, FrameRate{Rational(25)});
+        auto a = media("C:/Footage/a.mp4", Rational(0), Rational(2), Rational(0));
+        ensureTrack(*seq, TrackType::Video)->clips = {a};
+        setup(*seq);
+        const auto path = (dir() / "refused.prproj").string();
+        std::remove(path.c_str());
+        auto r = ic::exportSequence(*p, *seq, path);
+        ICHECK(!r.ok());
+        if (!r.ok()) ICHECK(r.error().message.find(expected) != std::string::npos);
+        ICHECK(!fs::exists(path));
+    };
+
+    refusedFor([](Sequence& s) { s.videoTracks[0]->clips[0]->speed = Rational(2); }, "speed change");
+    refusedFor([](Sequence& s) { s.videoTracks[0]->clips[0]->reverse = true; }, "speed change");
+    refusedFor(
+        [](Sequence& s) {
+            auto title = std::make_shared<Clip>();
+            title->kind = Clip::Kind::Generator;
+            title->name = "Title";
+            title->duration = Rational(1);
+            s.videoTracks[0]->clips.push_back(title);
+        },
+        "generator/title clip");
+    refusedFor(
+        [](Sequence& s) {
+            auto sound = std::make_shared<Clip>(*s.videoTracks[0]->clips[0]);
+            sound->id = generateId();
+            sound->useVideo = false;
+            sound->useAudio = true;
+            sound->volumeDb.set(-6.0f);
+            auto t = std::make_shared<Track>();
+            t->type = TrackType::Audio;
+            t->clips.push_back(sound);
+            s.audioTracks.push_back(t);
+        },
+        "clip level");
+    refusedFor(
+        [](Sequence& s) {
+            auto t = std::make_shared<Track>();
+            t->type = TrackType::Audio;
+            t->volumeDb = -3.0f;
+            s.audioTracks.push_back(t);
+        },
+        "track level");
+}
+
+// The gate refuses content, not projects: a plain edit still exports, and says nothing was lost.
+ITEST(prproj_export_still_writes_a_plain_edit) {
+    auto p = std::make_shared<Project>();
+    auto seq = p->addSequence("Plain", 1920, 1080, FrameRate{Rational(25)});
+    auto a = media("C:/Footage/a.mp4", Rational(0), Rational(2), Rational(0));
+    ensureTrack(*seq, TrackType::Video)->clips = {a};
+    const auto path = (dir() / "plain-ok.prproj").string();
+    ic::PrprojExportOptions opts;
+    std::vector<std::string> losses;
+    opts.losses = &losses;
+    ICHECK(ic::exportSequence(*p, *seq, path, ic::Format::Auto, opts).ok());
+    ICHECK(fs::exists(path));
+}
+
 ITEST(windows_media_paths_stay_absolute_on_export) {
     // A drive-letter path is absolute on every system: no working directory may be put in front of it.
     auto p = std::make_shared<Project>();
