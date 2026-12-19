@@ -114,6 +114,9 @@ bool saveWindowPng(HWND hwnd, const std::wstring& path) {
     if (!PrintWindow(hwnd, mem, 2 /* PW_RENDERFULLCONTENT: the GPU-drawn content too */))
         BitBlt(mem, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
     SelectObject(mem, old);
+// Writes 32-bit BGR pixels as a PNG. The pixels as a WIC bitmap: WriteSource converts them to whatever the PNG encoder
+// takes (writing them raw gave a striped picture when the encoder chose another format).
+static bool encodePng(void* bits, int w, int h, const std::wstring& path) {
     bool ok = false;
     IWICImagingFactory* wic = nullptr;
     if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) {
@@ -138,6 +141,71 @@ bool saveWindowPng(HWND hwnd, const std::wstring& path) {
         if (stream) stream->Release();
         wic->Release();
     }
+    return ok;
+}
+
+// The device run's pictures (FILMDRAFT_SHOT, FILMDRAFT_SPLASH_SHOT): a window as it is on screen, saved as PNG.
+bool saveWindowPng(HWND hwnd, const std::wstring& path) {
+    RECT rc{};
+    GetWindowRect(hwnd, &rc);
+    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return false;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    if (!PrintWindow(hwnd, mem, 2 /* PW_RENDERFULLCONTENT: the GPU-drawn content too */))
+        BitBlt(mem, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
+    SelectObject(mem, old);
+    const bool ok = encodePng(bits, w, h, path);
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return ok;
+}
+
+// A menu is its own window, so a picture of the program with a menu open has to come from the screen, over the union of
+// the window and the open menu (FILMDRAFT_SHOT_SCREEN).
+struct MenuSearch {
+    HWND found = nullptr;
+};
+static BOOL CALLBACK findMenuWindow(HWND h, LPARAM lp) {
+    wchar_t cls[64]{};
+    GetClassNameW(h, cls, 64);
+    if (std::wstring(cls) == L"DraftUIMenu" && IsWindowVisible(h)) {
+        reinterpret_cast<MenuSearch*>(lp)->found = h;
+        return FALSE;
+    }
+    return TRUE;
+}
+bool saveScreenPng(HWND hwnd, const std::wstring& path) {
+    RECT rc{};
+    GetWindowRect(hwnd, &rc);
+    MenuSearch search;
+    EnumWindows(&findMenuWindow, reinterpret_cast<LPARAM>(&search));
+    if (search.found) {
+        RECT mr{};
+        GetWindowRect(search.found, &mr);
+        rc.left = std::min(rc.left, mr.left);
+        rc.top = std::min(rc.top, mr.top);
+        rc.right = std::max(rc.right, mr.right);
+        rc.bottom = std::max(rc.bottom, mr.bottom);
+    }
+    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return false;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    const bool copied = BitBlt(mem, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY) != 0;
+    SelectObject(mem, old);
+    const bool ok = copied && encodePng(bits, w, h, path);
     DeleteObject(bmp);
     DeleteDC(mem);
     ReleaseDC(nullptr, screen);
@@ -260,6 +328,9 @@ private:
 
     HWND m_hwnd = nullptr, m_splash = nullptr;
     std::wstring m_shot;        // FILMDRAFT_SHOT
+    bool m_shotScreen = false;  // FILMDRAFT_SHOT_SCREEN: capture the screen, so an open menu is in the picture
+    std::wstring m_clickTarget; // FILMDRAFT_CLICK: the control to click once drawn (e.g. "program:quality")
+    bool m_clicked = false;
     std::string m_checkError;   // FILMDRAFT_SCRIPT's failure, if any
     std::string m_scriptAfterPaint;  // FILMDRAFT_SCRIPT held back until the window has painted once
     int m_exitCode = 0;
@@ -449,6 +520,8 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
     // the check's steps failed (the reason is written beside the picture).
     m_shot = envVar(L"FILMDRAFT_SHOT");
+    m_shotScreen = !envVar(L"FILMDRAFT_SHOT_SCREEN").empty();
+    m_clickTarget = envVar(L"FILMDRAFT_CLICK");
     if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
     // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
     // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
@@ -982,6 +1055,11 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             KillTimer(m_hwnd, kShotTimer);
             if (!envVar(L"FILMDRAFT_ABOUT_SHOT").empty()) about();  // saves the dialog and returns
             const bool saved = saveWindowPng(m_hwnd, m_shot);
+            const bool saved = m_shotScreen ? saveScreenPng(m_hwnd, m_shot) : saveWindowPng(m_hwnd, m_shot);
+            // A menu is its own window with its own message loop: close it so the program can end after the picture.
+            MenuSearch popup;
+            EnumWindows(&findMenuWindow, reinterpret_cast<LPARAM>(&popup));
+            if (popup.found) PostMessageW(popup.found, WM_KEYDOWN, VK_ESCAPE, 0);
             if (!m_checkError.empty()) {
                 std::ofstream(std::filesystem::path(m_shot + L".error.txt")) << m_checkError << "\n";
             }
@@ -990,6 +1068,19 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         g_beat.fetch_add(1, std::memory_order_relaxed);  // the watchdog's sign that the interface thread is alive
+        // FILMDRAFT_CLICK: click a control once it has been laid out, so a picture can show what it opens. The click is
+        // posted rather than sent, so the modal menu it opens runs its own loop while this timer keeps ticking.
+        if (!m_clickTarget.empty() && !m_clicked && m_editor) {
+            float cx = 0, cy = 0;
+            if (m_editor->controlPoint(utf8(m_clickTarget), &cx, &cy)) {
+                m_clicked = true;
+                const float f = m_scale.factor();
+                const LPARAM at = MAKELPARAM(int(cx * f), int(cy * f));
+                PostMessageW(m_hwnd, WM_MOUSEMOVE, 0, at);
+                PostMessageW(m_hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at);
+                PostMessageW(m_hwnd, WM_LBUTTONUP, 0, at);
+            }
+        }
         if (m_editor) m_editor->tick();
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN:

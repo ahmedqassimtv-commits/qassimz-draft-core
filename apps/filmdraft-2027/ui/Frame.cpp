@@ -81,6 +81,16 @@ void Editor::paint(Canvas& c, float width, float height) {
 }
 
 // ---------------------------------------------------------------- menu bar
+bool Editor::controlPoint(const std::string& id, float* x, float* y) const {
+    for (const auto& h : m_hits)
+        if (h.id == id) {
+            if (x) *x = h.r.x + h.r.w * 0.5f;
+            if (y) *y = h.r.y + h.r.h * 0.5f;
+            return true;
+        }
+    return false;
+}
+
 void Editor::paintMenuBar(float w) {
     m_c->fillRect({0, 0, w, S::menuBar - 1}, T(C::bar));
     m_c->fillRect({0, S::menuBar - 1, w, 1}, T(C::barBorder));

@@ -194,6 +194,8 @@ public:
     }
     void openInSourceForTests(int i) { openInSource(i); }
     void applyRenderBackend();  // the Graphics page's renderer choice, to the engine
+    // The centre of a control as the last paint laid it out (design px): the picture hook clicks a control to open it.
+    bool controlPoint(const std::string& id, float* x, float* y) const;
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
     // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare
