@@ -268,6 +268,17 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         FCHECK(fs::path(match).filename() == "VO_Take1.wav" && fs::path(match).parent_path() == d2);
         FCHECK(ed.relinkForTests(0, match));
         FCHECK(clipGet(vo).at("media").asString() == match);
+        // Replace With Clip › From Bin (board ReplaceEdit-ColorMatte): same place and length, another source
+        const std::string take2 = (d2 / "VO_Take2.wav").string();
+        fs::copy_file(wav, take2);
+        wp[0] = take2.c_str();
+        (void)qd_media_import(p, wp, 1, 0);
+        ed.refreshForTests();
+        ed.selectForTests({vo});
+        FCHECK(ed.selectMediaForTests(take2));
+        const double before = clipGet(vo).at("duration").asNumber();
+        ed.command("From Bin");
+        FCHECK(clipGet(vo).at("media").asString() == take2 && clipGet(vo).at("duration").asNumber() == before);
     }
     // The Button Editor (board Monitor): drag Clear In into the Program bar, drag Lift out; Cancel puts it back,
     // OK keeps it in preferences.json

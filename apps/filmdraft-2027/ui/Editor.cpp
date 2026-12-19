@@ -254,6 +254,29 @@ bool Editor::openProject(const std::string& path) {
     return true;
 }
 
+// Replace With Clip (board ReplaceEdit-ColorMatte): the selected clip keeps its place, length and effects and
+// takes another source - the Source monitor's clip from its In point (or, with Match Frame, the frame at the
+// Source playhead lined up with the Program playhead), or the item selected in the Project panel.
+void Editor::replaceSelected(const std::string& how) {
+    if (m_selected.size() != 1) return;
+    const qd_id clip = *m_selected.begin();
+    std::string path;
+    double in = 0;
+    if (how == "From Bin") {
+        if (m_selectedMedia < 0 || std::size_t(m_selectedMedia) >= m_media.size()) return;
+        path = m_media[std::size_t(m_selectedMedia)].path;
+    } else {
+        path = m_src.path;
+        in = m_src.in >= 0 ? m_src.in : 0;
+        if (how == "From Source Monitor, Match Frame")
+            for (const auto& c : m_clips)
+                if (c.id == clip) in = std::max(0.0, m_src.position - (m_position - c.start));
+    }
+    if (path.empty()) return;
+    if (qd_clip_replace_source(m_project, m_seq, clip, path.c_str(), in) != 1) m_host.ask("Replace With Clip", lastError(), 1);
+    edited();
+}
+
 bool Editor::canClose() {
     if (!m_dirty || !m_project) return true;
     const int r = m_host.ask("Save changes?", "Save changes to \"" + m_projectName + "\" before closing?\nUnsaved changes will be lost.", 3,
@@ -756,6 +779,8 @@ bool Editor::enabled(const std::string& cmd) const {
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
+    if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame") return idle && m_selected.size() == 1 && !m_src.path.empty();
+    if (cmd == "From Bin") return idle && m_selected.size() == 1 && m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size();
     if (cmd == "Link Media…") return std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return !m.online; });
     if (cmd == "Speed/Duration…")  // the engine times media, linked and nested clips (not generators)
         return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) { return m_selected.count(c.id) && c.kind != "generator"; });
@@ -890,6 +915,7 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Nest…") { openClipDialog("nest"); return; }
     if (cmd == "Link Media…") { openLinkMedia(); return; }
+    if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame" || cmd == "From Bin") { replaceSelected(cmd); return; }
     if (cmd == "Speed/Duration…") { openClipDialog("speed"); return; }
     if (cmd == "Audio Gain…") { openClipDialog("gain"); return; }
     if (cmd == "Create Proxies…") { openClipDialog("proxies"); return; }

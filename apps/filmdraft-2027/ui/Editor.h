@@ -153,6 +153,11 @@ public:
     const auto& referenceForTests() const { return m_ref; }
     bool multicamOn() const { return m_multicam.on; }
     void selectForTests(std::set<qd_id> clips) { m_selected = std::move(clips); }
+    bool selectMediaForTests(const std::string& path) {
+        for (std::size_t i = 0; i < m_media.size(); ++i)
+            if (m_media[i].path == path) { m_selectedMedia = int(i); return true; }
+        return false;
+    }
     std::map<std::string, std::string>* dialogTextForTests() { return m_dialog ? &m_dialog->text : nullptr; }
     std::map<std::string, int>* dialogChoiceForTests() { return m_dialog ? &m_dialog->choice : nullptr; }
     bool acceptClipDialogForTests() { return acceptClipDialog(); }
@@ -370,6 +375,7 @@ private:
         const char* s = m_project ? qd_proxy_for(m_project, media.c_str()) : nullptr;
         return s && *s;
     }
+    void replaceSelected(const std::string& how);  // Replace With Clip › From Source Monitor / From Bin
     // LinkMedia.cpp (board Relink)
     struct LinkRow {
         std::string name, path;

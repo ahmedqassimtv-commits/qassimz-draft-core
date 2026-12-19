@@ -345,6 +345,18 @@ void Editor::paintProject(const Rect& b) {
                     m_dragPanel.clear();
                     if (!inside(m_tlArea, mm.x, mm.y) || i >= m_media.size()) return;
                     const MediaView md = m_media[i];
+                    if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
+                        for (const auto& c : m_clips) {
+                            const TrackView& t = m_tracks[c.track];
+                            const float ry = m_tlArea.y + t.y - m_trackScroll;
+                            if (mm.y >= ry && mm.y < ry + t.h && mm.x >= timeToX(c.start) && mm.x < timeToX(c.start + c.duration)) {
+                                if (qd_clip_replace_source(m_project, m_seq, c.id, md.path.c_str(), 0) != 1)
+                                    m_host.ask("Replace", "The clip was not replaced:\n" + std::string(qd_last_error()), 1);
+                                edited();
+                                return;
+                            }
+                        }
+                    }
                     qd_id v = 0, a = 0;
                     for (const auto& t : m_tracks) {
                         if (mm.y >= m_tlArea.y + t.y - m_trackScroll && mm.y < m_tlArea.y + t.y - m_trackScroll + t.h) {
