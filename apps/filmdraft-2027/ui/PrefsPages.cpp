@@ -225,6 +225,7 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Timeline/Playback auto-scrolling",
     "Timeline/Still image",
     "Timeline/Video transition",
+    "Audio Hardware/Default output",
     "Graphics/Default font",
     "Graphics/Default size",
     "Graphics/Paragraph direction"};
@@ -242,16 +243,19 @@ const std::map<std::string, const char*, std::less<>> kWhyNot{
      "person expects, and it will work when capture does."},
     {"Graphics/Show safe margins when a text layer is selected",
      "Safe margins are not drawn in the Program Monitor yet. The engine and the monitor have no title-safe or "
-     "action-safe overlay."}};
-}  // namespace
-
-namespace {
-// Rows the program does not show. The engine keeps its own values for these; a person chooses a device and can play a
-// test tone, and that is the whole of the Audio Hardware page. Hiding a row changes nothing in the engine, because
-// nothing reads these settings - they are stored and ignored, which is exactly why they should not be on screen.
-const std::set<std::string, std::less<>> kHiddenRows{
-    "Audio Hardware/Device class", "Audio Hardware/Master clock", "Audio Hardware/I/O buffer size",
-    "Audio Hardware/Sample rate", "Audio Hardware/Output mapping"};
+     "action-safe overlay."},
+    {"Audio Hardware/Device class",
+     "The engine opens one output device through WASAPI's shared mode, so there is no device class to choose."},
+    {"Audio Hardware/Master clock",
+     "One device is open at a time and it is always the clock. There is nothing here to sync to."},
+    {"Audio Hardware/I/O buffer size",
+     "The engine takes the buffer and the latency from the device itself (GetDevicePeriod), so a size chosen here "
+     "would change nothing."},
+    {"Audio Hardware/Sample rate",
+     "The device runs at its own mix rate and the engine resamples the sequence to it, so a rate chosen here would "
+     "change nothing."},
+    {"Audio Hardware/Output mapping",
+     "The engine opens the device's default stereo pair. Channel mapping needs a multi-output path it does not have."}};
 }  // namespace
 
 const char* prefWhyNot(const std::string& key) {
@@ -368,6 +372,40 @@ std::vector<std::string> Editor::prefsPageControls(const std::string& page) {
     return out;
 }
 
+// A Preferences page opens when something on it changes the program: one control the code reads, or the theme selector
+// on Appearance. A page where nothing does stays in the list, greyed, and says why on hover - it is never removed,
+// because a page removed now has to be added back later, and it opens by itself the day one of its settings reaches
+// something. Same rule for the rows inside a page: greyed with the reason, never hidden.
+const char* Editor::prefPageWhy(const std::string& page) {
+    // Sharper reasons where the missing thing is a whole capability rather than a setting nobody reads.
+    static const std::map<std::string, const char*, std::less<>> kPageWhy{
+        {"Capture", "The program does not record yet, so nothing on this page can act."},
+        {"Collaboration", "There is no sharing or review service behind these settings yet."},
+        {"Transcription", "There is no speech recognition in the program yet, so nothing here can act."},
+        {"Labels", "The panels draw the design's own label colours, so a colour chosen here would change nothing."}};
+    // Answered once: the boards and the code do not change while the program runs, and this is asked for all sixteen
+    // pages on every paint.
+    static std::map<std::string, std::string, std::less<>> cache;
+    if (const auto it = cache.find(page); it != cache.end()) return it->second.c_str();
+    if (page == "Appearance") return cache.emplace(page, "").first->second.c_str();  // the theme selector writes theme.txt
+    for (const std::string& row : prefsPageControls(page)) {
+        const auto colon = row.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string kind = row.substr(0, colon);
+        if (kind != "choice" && kind != "field" && kind != "check" && kind != "radio" && kind != "slider" &&
+            kind != "swatch")
+            continue;
+        std::string label = row.substr(colon + 1);
+        if (label.size() > 3 && label.compare(label.size() - 3, 3, ":on") == 0) label.resize(label.size() - 3);
+        if (prefReadByCode(page + "/" + label)) return cache.emplace(page, "").first->second.c_str();
+    }
+    const auto it = kPageWhy.find(page);
+    const std::string why =
+        it == kPageWhy.end() ? "Nothing on this page changes the program yet: every setting here is stored and not read."
+                             : std::string(it->second);
+    return cache.emplace(page, why).first->second.c_str();
+}
+
 void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
     std::string name = "Prefs-";
     for (char ch : page)
@@ -386,19 +424,14 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
     // Appearance: the theme row the design has no slot for sits under the THEME header, so the rows below it move down
     // by one row on this page only. Nothing else on the page moves.
     const float themeShift = page == "Appearance" ? 31.f : 0.f;
-    int hiddenAbove = 0;  // rows this page does not show, so the ones below close the gap
     auto at = [&](const Rect& r) {
-        return Rect{r.x + ox, r.y + oy + (r.y >= 227 ? themeShift : 0.f) + float(hiddenAbove) * 31.f, r.w, r.h};
+        return Rect{r.x + ox, r.y + oy + (r.y >= 227 ? themeShift : 0.f), r.w, r.h};
     };
     m_c->pushClip(card);  // a page draws inside its card, never over the dialog's edge
     Dialog& d = *m_dialog;
     (void)d;
     for (const auto& w : *cache.widgets) {
         const std::string key = prefKey(page, w.label);
-        if (kHiddenRows.count(key)) {
-            ++hiddenAbove;
-            continue;
-        }
         const Rect r = at(w.r);
         switch (w.kind) {
         case PrefWidget::Header: text(w.label, {r.x, r.y, 400, 13}, 11, C::textFaint, 600); break;
