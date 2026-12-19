@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -41,7 +42,10 @@ const std::vector<std::pair<std::string, std::string>>& defaultKeys() {
         {"Ripple Trim Next Edit", "W"}, {"Extend Selected Edit", "E"}, {"Insert", ","}, {"Overwrite", "."}, {"Lift", ";"},
         {"Extract", "'"}, {"Zoom In", "="}, {"Zoom Out", "-"}, {"Zoom to Sequence", "\\"}, {"Maximize or Restore Frame", "`"},
         {"Decrease Clip Volume", "["}, {"Increase Clip Volume", "]"}, {"Render Effects In to Out", "Enter"},
-        {"FilmDraft Pro Help…", "F1"}, {"Multi-Camera View", "0"},
+        {"FilmDraft Pro Help…", "F1"}, {"Trim Edit", "Shift+T"}, {"Multi-Camera View", "0"},
+        {"Select Camera 1", "1"}, {"Select Camera 2", "2"}, {"Select Camera 3", "3"}, {"Select Camera 4", "4"},
+        {"Select Camera 5", "5"}, {"Select Camera 6", "6"}, {"Select Camera 7", "7"}, {"Select Camera 8", "8"},
+        {"Select Camera 9", "9"},
     };
     return k;
 }
@@ -205,6 +209,9 @@ bool Editor::runShortcut(const std::string& cmd) {
     if (cmd == "Add Edit") { split(); return true; }
     if (cmd == "Keyboard Shortcuts…") { openShortcuts(); return true; }
     if (cmd == "Command Palette…") { openPalette(); return true; }
+    if (cmd == "Trim Edit") { toggleTrimMode(); return true; }
+    if (cmd == "Multi-Camera View") { command(cmd); return true; }
+    if (cmd.rfind("Select Camera ", 0) == 0) { if (m_multicam.on) switchCamera(std::atoi(cmd.c_str() + 14) - 1); return m_multicam.on; }
     if (cmd == "Select Clip at Playhead") {
         m_selected.clear();
         for (const auto& c : m_clips)

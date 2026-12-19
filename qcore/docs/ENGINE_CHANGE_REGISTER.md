@@ -2889,3 +2889,4 @@ PR #187 and PR #188 still carry REG-219 on their branches from before this map. 
   register; the app side is `engine/src/account/Account.cpp` and `docs/ACCOUNT_API.md`.
 - **Tests**: `SecuritySignatureTest.AccountSessionsUseTheirOwnKeyAndFailClosed` (qcore +1).
 - **Revert**: revert the PR's commit range.
+| REG-282 | 2026-12-19 | PR (`vcpkg-svt-av1`) | build, media | `vcpkg.json` asks for the `ffmpeg` feature `svt-av1`. Until now AV1 encoding on Windows existed only through a GPU encoder (`av1_nvenc`, `av1_amf`, `av1_qsv`), so an AV1 export on a machine with no such GPU could be chosen and then failed at the encoder - the exact failure the export-format work exists to remove. SVT-AV1 is BSD-3-Clause-Clear and already on the licence gate's allowlist, so no GPL feature is involved. Cost: the vcpkg cache key changes (`hashFiles('vcpkg.json')`), so the Windows job rebuilds FFmpeg once after this merges, then restores the saved cache again. |

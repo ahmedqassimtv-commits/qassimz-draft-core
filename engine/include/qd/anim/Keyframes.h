@@ -67,6 +67,21 @@ public:
 
     void clearKeyframes() { m_keys.clear(); }
 
+    // The keyframe within `tolerance` of `time` (Effect Controls' right-click): its interpolation, or removed.
+    bool setInterpolationNear(Time time, Time tolerance, Interpolation interp, Easing ease) {
+        for (auto& k : m_keys)
+            if (k.time - time <= tolerance && time - k.time <= tolerance) {
+                k.interp = interp;
+                k.easing = ease;
+                return true;
+            }
+        return false;
+    }
+    bool removeKeyframeNear(Time time, Time tolerance) {
+        auto n = std::erase_if(m_keys, [&](const Keyframe<T>& k) { return k.time - time <= tolerance && time - k.time <= tolerance; });
+        return n > 0;
+    }
+
     T valueAt(Time time) const {
         if (m_keys.empty()) return m_value;
         if (time <= m_keys.front().time) return m_keys.front().value;

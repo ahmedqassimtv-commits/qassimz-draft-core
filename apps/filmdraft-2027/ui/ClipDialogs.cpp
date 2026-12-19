@@ -1,0 +1,304 @@
+// FilmDraft Pro 2027 - the clip dialogs of the boards ClipDialogs and ClipDialogs2: Clip Speed / Duration,
+// Audio Gain, Nested Sequence Name, Create Proxies and Export Frame. Each opens from its menu command, works on
+// the selected clips (or the selected media, or the playhead) and makes its change through the SDK.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "Editor.h"
+#include "Style.h"
+
+namespace fd {
+using namespace draftui;
+using qd::Json;
+
+namespace {
+std::string lastError() {
+    const char* e = qd_last_error();
+    return e && *e ? e : "unknown error";
+}
+std::string fixed1(double v, bool sign = false) {
+    char s[32];
+    std::snprintf(s, sizeof s, sign ? "%+.1f" : "%.1f", v);
+    return s;
+}
+std::string tcText(double seconds, double fps) {
+    const int f = std::max(1, int(std::lround(fps)));
+    const long long fr = std::llround(std::max(0.0, seconds) * fps);
+    char s[64];
+    std::snprintf(s, sizeof s, "%02lld:%02lld:%02lld:%02lld", fr / (3600LL * f), fr / (60LL * f) % 60, fr / f % 60, fr % f);
+    return s;
+}
+}  // namespace
+
+Json Editor::clipState(qd_id clip) const {
+    const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
+                          std::to_string(clip) + "\",\"time\":" + std::to_string(m_position) + "}}";
+    auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
+    return r && r.value().at("result").isObject() ? r.value().at("result") : Json::object();
+}
+
+// The loudest sample of a clip's part of its media, in dBFS (before the clip's own gain), or -inf.
+double Editor::clipPeakDb(qd_id clip) const {
+    for (const auto& c : m_clips) {
+        if (c.id != clip || c.media.empty()) continue;
+        constexpr int kPerSecond = 100;
+        const int points = std::max(1, int(std::ceil((c.sourceIn + c.duration) * kPerSecond)) + 1);
+        std::vector<float> peaks(std::size_t(points), 0.f);
+        const int n = qd_media_waveform(c.media.c_str(), kPerSecond, peaks.data(), points);
+        if (n <= 0) return -INFINITY;
+        const int from = std::clamp(int(c.sourceIn * kPerSecond), 0, n), to = std::clamp(int((c.sourceIn + c.duration) * kPerSecond) + 1, from, n);
+        float peak = 0;
+        for (int i = from; i < to; ++i) peak = std::max(peak, std::fabs(peaks[std::size_t(i)]));
+        return peak > 0 ? 20.0 * std::log10(double(peak)) : -INFINITY;
+    }
+    return -INFINITY;
+}
+
+void Editor::radio(const std::string& id, float x, float y, bool on, std::string_view label, std::function<void()> pick) {
+    // C-Radio: 14 x 14 circle; off = 1.5 px #8A8A8A ring, on = 4 px amber ring
+    const Rect r{x, y, 14, 14};
+    if (on) m_c->strokeRoundRect({r.x + 2, r.y + 2, 10, 10}, 5, 4, T(C::accent));
+    else m_c->strokeRoundRect({r.x + 0.75f, r.y + 0.75f, 12.5f, 12.5f}, 6.25f, 1.5f, T(C::textMuted));
+    text(label, {x + 22, y, 400, 14}, 12, C::text);
+    hit({x, y - 3, 22 + measure(label, 12), 20}, id).down = [pick = std::move(pick)](const Mouse&) { if (pick) pick(); };
+}
+
+void Editor::openClipDialog(const std::string& kind) {
+    Dialog d;
+    d.kind = kind;
+    std::vector<qd_id> sel(m_selected.begin(), m_selected.end());
+    if (kind == "speed") {
+        if (sel.empty()) return;
+        const Json c = clipState(sel.front());
+        d.w = 380;
+        d.h = 296;
+        d.text["speed"] = fixed1(c.at("speed").asNumber(1.0) * 100.0);
+        if (d.text["speed"].size() > 2 && d.text["speed"].substr(d.text["speed"].size() - 2) == ".0") d.text["speed"].resize(d.text["speed"].size() - 2);
+        d.flag["reverse"] = c.at("reverse").isBool() && c.at("reverse").asBool();
+        d.flag["pitch"] = true;
+        d.flag["ripple"] = true;
+        d.choice["interp"] = int(c.at("frameInterpolation").asNumber(0));
+    } else if (kind == "gain") {
+        if (sel.empty()) return;
+        d.w = 340;
+        d.h = 338;
+        d.choice["mode"] = 1;  // the board's choice: Adjust gain by
+        d.text["set"] = fixed1(clipState(sel.front()).at("volumeDb").asNumber(0));
+        d.text["adjust"] = "+3.0";
+        d.text["max"] = "-3.0";
+        double peak = -INFINITY;
+        for (qd_id c : sel) peak = std::max(peak, clipPeakDb(c) + clipState(c).at("volumeDb").asNumber(0));
+        d.text["peak"] = std::isfinite(peak) ? fixed1(peak) + " dB" : "—";
+    } else if (kind == "nest") {
+        if (sel.empty()) return;
+        d.w = 360;
+        d.h = 182;
+        d.text["name"] = "Nested Sequence " + std::to_string(int(std::count_if(m_media.begin(), m_media.end(), [](const MediaView&) { return true; })) + 1);
+        m_editId = "dlg:name";
+        m_editText = nullptr;
+        m_caret = d.text["name"].size();
+    } else if (kind == "proxies") {
+        std::vector<std::string> paths;
+        for (const auto& m : m_media)
+            if (m.hasVideo && !m.still) paths.push_back(m.path);
+        if (m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size()) paths = {m_media[std::size_t(m_selectedMedia)].path};
+        if (paths.empty()) return;
+        d.w = 380;
+        d.h = 338;
+        d.choice["format"] = 0;
+        d.choice["preset"] = 0;
+        d.choice["dest"] = 0;
+        d.text["count"] = std::to_string(paths.size());
+        d.text["dir"] = "";
+    } else if (kind == "export-frame") {
+        if (!m_project || !m_seq) return;
+        d.w = 420;
+        d.h = 236;
+        std::string tc = tcText(m_position, m_fps);
+        std::replace(tc.begin(), tc.end(), ':', '_');
+        d.text["name"] = m_seqName + "_" + tc;
+        d.choice["format"] = 0;
+        const std::filesystem::path base = m_projectPath.empty() ? std::filesystem::path(m_host.settingsDir()) : std::filesystem::path(m_projectPath).parent_path();
+        d.text["path"] = base.string();
+        d.flag["import"] = true;
+    } else {
+        return;
+    }
+    m_dialog = d;
+    m_host.invalidate();
+}
+
+void Editor::paintClipDialog(const Rect& card) {
+    Dialog& d = *m_dialog;
+    const float by = card.bottom() - 37;
+    auto cancel = [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; };
+    auto unit = [this](const std::string& s, float x, float y) { text(s, {x, y, 30, 14}, 12, C::textFaint); };
+    if (d.kind == "speed") {
+        dialogFrame(card, "Clip Speed / Duration");
+        text("Speed", {card.x + 16, card.y + 60, 70, 14}, 12, C::textMuted);
+        textField("dlg:speed", {card.x + 94, card.y + 55, 70, 24}, d.text["speed"]);
+        unit("%", card.x + 170, card.y + 60);
+        // Duration follows the speed (the clip keeps its source range)
+        double dur = 0;
+        for (const auto& c : m_clips)
+            if (!m_selected.empty() && c.id == *m_selected.begin()) {
+                const double now = clipState(c.id).at("speed").asNumber(1.0);
+                const double pct = std::atof(d.text["speed"].c_str());
+                dur = pct > 0 ? c.duration * now * 100.0 / pct : 0;
+            }
+        text("Duration", {card.x + 16, card.y + 92, 70, 14}, 12, C::textMuted);
+        text(tcText(dur, m_fps), {card.x + 94, card.y + 92, 120, 14}, 12, C::accent, 400, 0, true);
+        checkBox("dlg:reverse", card.x + 16, card.y + 123, d.flag["reverse"], "Reverse speed");
+        checkBox("dlg:pitch", card.x + 16, card.y + 153, d.flag["pitch"], "Maintain audio pitch");
+        checkBox("dlg:ripple", card.x + 16, card.y + 183, d.flag["ripple"], "Ripple edit, shifting trailing clips");
+        text("Time interpolation", {card.x + 16, card.y + 214, 120, 14}, 12, C::textMuted);
+        choiceField("dlg:interp", {card.x + 134, card.y + 209, 230, 24}, {"Frame sampling", "Frame blending", "Optical flow"}, d.choice["interp"]);
+        dialogButton("dlg:reset", {card.x + 16, by, 51, 24}, "Reset", false, [this] {
+            m_dialog->text["speed"] = "100";
+            m_dialog->flag["reverse"] = false;
+            m_dialog->choice["interp"] = 0;
+        });
+    } else if (d.kind == "gain") {
+        dialogFrame(card, "Audio Gain");
+        const char* keys[] = {"set", "adjust", "max"};
+        const char* labels[] = {"Set gain to", "Adjust gain by", "Normalize max peak to", "Normalize all peaks to"};
+        for (int i = 0; i < 4; ++i) {
+            const float y = card.y + 56 + float(i) * 56;
+            radio("dlg:gain" + std::to_string(i), card.x + 16, y, d.choice["mode"] == i, labels[i], [this, i] { m_dialog->choice["mode"] = i; });
+            if (i == 3) continue;  // the board has no field under the last choice: both normalizes use the level above
+            textField(std::string("dlg:") + keys[i], {card.x + 38, y + 23, 70, 24}, d.text[keys[i]]);
+            unit("dB", card.x + 114, y + 28);
+        }
+        m_c->fillRect({card.x + 16, card.y + 251, card.w - 32, 1}, T(C::fieldRing));
+        text("Peak amplitude", {card.x + 16, card.y + 265, 150, 14}, 12, C::textMuted);
+        text(d.text["peak"], {card.right() - 116, card.y + 265, 100, 14}, 12, C::textStrong, 400, 2);
+    } else if (d.kind == "nest") {
+        dialogFrame(card, "Nested Sequence Name");
+        text("Name", {card.x + 16, card.y + 60, 50, 14}, 12, C::textMuted);
+        textField("dlg:name", {card.x + 74, card.y + 55, 240, 24}, d.text["name"]);
+        const std::size_t n = m_selected.size();
+        text("The " + std::to_string(n) + (n == 1 ? " selected clip becomes" : " selected clips become") + " one clip that opens as its own sequence.",
+             {card.x + 16, card.y + 88, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "proxies") {
+        dialogFrame(card, "Create Proxies");
+        // the engine's proxy presets, grouped by codec (FORMAT) - qd_proxy_presets_json
+        const Json presets = Json::parse(qd_proxy_presets_json()).value();
+        const std::vector<std::pair<std::string, std::string>> formats{{"h264", "H.264"}, {"prores", "ProRes"}, {"dnxhr", "DNxHR"}};
+        text("FORMAT", {card.x + 16, card.y + 62, 100, 13}, 11, C::textFaint, 600);
+        for (int i = 0; i < 3; ++i)
+            radio("dlg:fmt" + std::to_string(i), card.x + 16, card.y + 86 + float(i) * 24, d.choice["format"] == i, formats[std::size_t(i)].second,
+                  [this, i] { m_dialog->choice["format"] = i; m_dialog->choice["preset"] = 0; });
+        std::vector<std::string> names, ids;
+        for (const Json& p : presets.isArray() ? presets.asArray() : Json::Array{})
+            if (p.at("codec").asString() == formats[std::size_t(d.choice["format"])].first) {
+                names.push_back(p.at("name").asString());
+                ids.push_back(p.at("id").asString());
+            }
+        d.text["presetId"] = ids.empty() ? std::string() : ids[std::size_t(std::clamp(d.choice["preset"], 0, int(ids.size()) - 1))];
+        text("Preset", {card.x + 16, card.y + 162, 70, 14}, 12, C::textMuted);
+        choiceField("dlg:preset", {card.x + 94, card.y + 157, 270, 24}, names, d.choice["preset"]);
+        text("DESTINATION", {card.x + 16, card.y + 196, 150, 13}, 11, C::textFaint, 600);
+        radio("dlg:dest0", card.x + 16, card.y + 220, d.choice["dest"] == 0, "Next to original media, in Proxies folder",
+              [this] { m_dialog->choice["dest"] = 0; });
+        radio("dlg:dest1", card.x + 16, card.y + 244, d.choice["dest"] == 1, d.text["dir"].empty() ? "Browse…" : d.text["dir"], [this] {
+            const std::string dir = m_host.chooseFolder("Proxies folder", m_dialog->text["dir"]);
+            if (!dir.empty()) m_dialog->text["dir"] = dir;
+            if (!m_dialog->text["dir"].empty()) m_dialog->choice["dest"] = 1;
+        });
+        const std::string n = d.text["count"];
+        text(n + (n == "1" ? " clip" : " clips") + " · runs in DraftEncoder · editing continues", {card.x + 16, card.y + 268, card.w - 32, 14}, 11.5f,
+             C::textFaint);
+    } else if (d.kind == "export-frame") {
+        dialogFrame(card, "Export Frame");
+        static const std::vector<std::string> kFormats{"PNG", "JPEG", "TIFF", "WebP", "OpenEXR", "Photoshop"};
+        text("Name", {card.x + 16, card.y + 60, 60, 14}, 12, C::textMuted);
+        textField("dlg:name", {card.x + 84, card.y + 55, 320, 24}, d.text["name"]);
+        text("Format", {card.x + 16, card.y + 92, 60, 14}, 12, C::textMuted);
+        choiceField("dlg:format", {card.x + 84, card.y + 87, 320, 24}, kFormats, d.choice["format"]);
+        text("Path", {card.x + 16, card.y + 124, 60, 14}, 12, C::textMuted);
+        textField("dlg:path", {card.x + 84, card.y + 119, 245, 24}, d.text["path"]);
+        dialogButton("dlg:browse", {card.x + 335, card.y + 119, 69, 24}, "Browse…", false, [this] {
+            const std::string dir = m_host.chooseFolder("Export Frame", m_dialog->text["path"]);
+            if (!dir.empty()) m_dialog->text["path"] = dir;
+        });
+        checkBox("dlg:import", card.x + 16, card.y + 155, d.flag["import"], "Import into project");
+    }
+    d.primary = [this] { acceptClipDialog(); };
+    dialogButton("dlg:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, cancel);
+    dialogButton("dlg:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptClipDialog(); });
+}
+
+bool Editor::acceptClipDialog() {
+    if (!m_dialog) return false;
+    const Dialog d = *m_dialog;
+    std::vector<qd_id> sel(m_selected.begin(), m_selected.end());
+    bool ok = true;
+    std::string why;
+    if (d.kind == "speed") {
+        const double pct = std::atof(d.text.at("speed").c_str());
+        if (pct <= 0) return false;
+        for (qd_id c : sel) {
+            ok = qd_clip_set_speed(m_project, m_seq, c, pct, d.flag.at("reverse"), d.flag.at("pitch"), d.flag.at("ripple")) == 1 &&
+                 qd_clip_set_frame_interpolation(m_project, m_seq, c, d.choice.at("interp")) == 1 && ok;
+            if (!ok && why.empty()) why = lastError();
+        }
+    } else if (d.kind == "gain") {
+        const int mode = d.choice.at("mode");
+        double loudest = -INFINITY;
+        if (mode == 2)
+            for (qd_id c : sel) loudest = std::max(loudest, clipPeakDb(c) + clipState(c).at("volumeDb").asNumber(0));
+        for (qd_id c : sel) {
+            const double now = clipState(c).at("volumeDb").asNumber(0);
+            double to = now;
+            if (mode == 0) to = std::atof(d.text.at("set").c_str());
+            else if (mode == 1) to = now + std::atof(d.text.at("adjust").c_str());
+            else if (mode == 2) to = std::isfinite(loudest) ? now + std::atof(d.text.at("max").c_str()) - loudest : now;  // one change for all
+            else {  // each clip's own peak to the level
+                const double peak = clipPeakDb(c);
+                to = std::isfinite(peak) ? std::atof(d.text.at("max").c_str()) - peak : now;
+            }
+            if (qd_clip_set_volume(m_project, m_seq, c, std::clamp(to, -96.0, 15.0), -1) != 1) {
+                ok = false;
+                if (why.empty()) why = lastError();
+            }
+        }
+    } else if (d.kind == "nest") {
+        const std::string name = d.text.at("name");
+        ok = qd_clips_nest(m_project, m_seq, sel.data(), int(sel.size()), name.empty() ? nullptr : name.c_str()) != 0;
+        if (!ok) why = lastError();
+    } else if (d.kind == "proxies") {
+        std::vector<std::string> paths;
+        if (m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size()) paths = {m_media[std::size_t(m_selectedMedia)].path};
+        else
+            for (const auto& m : m_media)
+                if (m.hasVideo && !m.still) paths.push_back(m.path);
+        const Json settings = Json::parse(qd_proxies_settings_json(m_project)).value();
+        const std::string dir = d.choice.at("dest") == 1 && !d.text.at("dir").empty() ? d.text.at("dir") : settings.at("directory").asString();
+        ok = qd_proxies_configure(m_project, dir.c_str(), d.text.at("presetId").empty() ? "auto" : d.text.at("presetId").c_str(),
+                                  settings.at("automatic").isBool() && settings.at("automatic").asBool()) == 1;
+        std::vector<const char*> ptrs;
+        for (const auto& p : paths) ptrs.push_back(p.c_str());
+        if (ok) ok = qd_proxies_create(m_project, ptrs.data(), int(ptrs.size())) >= 0;
+        if (!ok) why = lastError();
+    } else if (d.kind == "export-frame") {
+        static const char* kExt[] = {".png", ".jpg", ".tif", ".webp", ".exr", ".psd"};
+        const std::filesystem::path file = std::filesystem::path(d.text.at("path")) / (d.text.at("name") + kExt[std::clamp(d.choice.at("format"), 0, 5)]);
+        ok = qd_export_frame(m_project, m_seq, m_position, file.string().c_str()) == 1;
+        if (!ok) why = lastError();
+        else if (d.flag.at("import")) importFiles({file.string()});
+    }
+    m_dialog.reset();
+    m_editId.clear();
+    m_editText = nullptr;
+    if (d.kind != "proxies" && d.kind != "export-frame" && !sel.empty()) edited();
+    if (!ok) m_host.ask(d.kind == "export-frame" ? "Export Frame" : "FilmDraft Pro", why.empty() ? "That did not work." : why, 1);
+    m_host.invalidate();
+    return ok;
+}
+
+}  // namespace fd

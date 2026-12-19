@@ -67,6 +67,7 @@ void Editor::paintPanel(const std::string& id, const Rect& b) {
     else if (id == "history") paintHistory(b);
     else if (id == "audio_clip_mixer") paintAudioClipMixer(b);
     else if (id == "timecode") paintTimecode(b);
+    else if (id == "reference_monitor") paintReferenceMonitor(b);
     else if (id == "progress") paintProgress(b);
     else if (id == "events") paintEvents(b);
     else if (id == "info") paintInfo(b);
@@ -82,6 +83,14 @@ void Editor::paintEmpty(const Rect& b, std::string_view) {
 
 // ---------------------------------------------------------------- Source / Program (Main, C-Transport, C-MonitorFooter)
 void Editor::paintMonitor(bool program, const Rect& b) {
+    if (program && m_trim.active) {  // Trim Mode takes the Program monitor's picture (TrimMode.cpp)
+        paintTrimMode(b);
+        if (m_trim.active) return;
+    }
+    if (program && m_multicam.on) {  // Multi-Camera View (Multicam.cpp)
+        paintMulticam(b);
+        return;
+    }
     const std::string side = program ? "pgm" : "src";
     const Rect pic{b.x, b.y, b.w, std::max(40.f, b.h - S::monitorFooter)};
     m_c->fillRect(pic, T(C::pasteboard));
@@ -180,37 +189,55 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         go(m);
         startDrag(go, nullptr, Cursor::Hand);
     };
-    // Row 3: transport, centred; Play on a 32 x 28 #2C2C2C pill; the button editor (+) on the right.
-    struct Btn { const char* icon; std::string cmd; };
-    std::vector<Btn> row{{"marker2", "Add Marker"}, {"mark-in", "Mark In"}, {"mark-out", "Mark Out"}, {"go-in", "Go to In"},
-                         {"step-back", "step:-1"}, {"play", "play"}, {"step-fwd", "step:1"}, {"go-out", "Go to Out"}};
-    if (program) row.insert(row.end(), {{"lift", "Lift"}, {"extract", "Extract"}, {"camera", "export-frame"}, {"compare", "compare"}});
-    else row.insert(row.end(), {{"insert", "Insert"}, {"overwrite", "Overwrite"}, {"camera", "export-frame"}});
-    const float rowW = float(row.size() - 1) * 27 + 32;
+    // Row 3: the monitor's button bar (MonitorButtons.cpp), centred; Play on a 32 x 28 #2C2C2C pill; the Button
+    // Editor (+) on the right. While the editor is open the bar's buttons can be dragged out or along.
+    const std::vector<std::string> row = monitorBar(program);
+    float rowW = 0;
+    for (const auto& c : row) rowW += c == "play" ? 38.f : 27.f;
+    rowW = std::max(0.f, rowW - 6.f);
     float x = std::round(b.x + (b.w - rowW) / 2);
     const float y3 = y1 + 47;
     const bool playing = pb && qd_playback_is_playing(pb);
-    for (const auto& btn : row) {
-        const std::string id = side + ":" + btn.cmd;
-        const bool isPlay = btn.cmd == "play";
+    const bool editing = m_btnEdit.open && m_btnEdit.program == program;
+    if (editing) {
+        m_btnEdit.barRect = {x - 5, y3, std::max(40.f, rowW + 10), 28};
+        m_btnEdit.barCentres.clear();
+        if (row.empty()) m_c->strokeRoundRect({b.x + b.w / 2 - 60, y3, 120, 28}, 3, 1, T(C::fieldRing));
+        if (row.empty()) m_btnEdit.barRect = {b.x + b.w / 2 - 60, y3, 120, 28};
+    }
+    for (std::size_t i = 0; i < row.size(); ++i) {
+        const std::string& cmd = row[i];
+        const MonitorButton* btn = monitorButton(cmd);
+        if (!btn) continue;
+        const std::string id = side + ":" + cmd;
+        const bool isPlay = cmd == "play";
         const float w = isPlay ? 32.f : 26.f;
         const Rect r{x - (isPlay ? 0 : 5), y3, w, 28};
-        const bool canDo = btn.cmd == "play" || btn.cmd.rfind("step:", 0) == 0 || enabled(btn.cmd);
+        if (editing) m_btnEdit.barCentres.push_back(r.x + r.w / 2);
+        const bool canDo = monitorButtonEnabled(cmd);
         if (isPlay) m_c->fillRoundRect(r, 4, T(hot(id) ? C::controlRaised : C::control));
         else if (hot(id) && canDo) m_c->fillRoundRect(r, 3, T(C::hoverFill));
         const float is = isPlay ? 16.f : 15.f;
-        icon(isPlay && playing ? "pause" : btn.icon, {r.x + (r.w - is) / 2, r.y + (28 - is) / 2, is, is},
-             !canDo ? C::textOff : hot(id) || isPlay ? C::textStrong : C::text);
+        const bool on = (cmd == "Multi-Camera View" && m_multicam.on) || (cmd == "Trim Edit" && m_trim.active);
+        icon(isPlay && playing ? "pause" : btn->icon, {r.x + (r.w - is) / 2, r.y + (28 - is) / 2, is, is},
+             !canDo ? C::textOff : on ? C::accent : hot(id) || isPlay ? C::textStrong : C::text);
         auto& bh = hit(r, id);
-        bh.down = [this, program, cmd = btn.cmd](const Mouse&) {
-            m_sourceActive = !program;
-            if (cmd == "play") togglePlay();
-            else if (cmd.rfind("step:", 0) == 0) step(std::stoi(cmd.substr(5)));
-            else command(cmd);
-        };
+        bh.tip = monitorButtonTip(cmd);
+        if (editing)
+            bh.down = [this, cmd, i](const Mouse& m) {
+                m_btnEdit.dragging = cmd;
+                m_btnEdit.dragFromBar = int(i);
+                m_btnEdit.dragAt.x = m.x; m_btnEdit.dragAt.y = m.y;
+                startDrag([this](const Mouse& mm) { m_btnEdit.dragAt.x = mm.x; m_btnEdit.dragAt.y = mm.y; m_host.invalidate(); },
+                          [this](const Mouse& mm) { dropMonitorButton(mm.x, mm.y); }, Cursor::Hand);
+            };
+        else
+            bh.down = [this, program, cmd](const Mouse&) { pressMonitorButton(program, cmd); };
         x += isPlay ? 32 + 6 : 27;
     }
-    iconButton(side + ":buttons", "plus", {b.right() - 30, y1 + 50, 22, 22}, 12, C::text, nullptr, true, C::control);
+    iconButton(side + ":buttons", "plus", {b.right() - 30, y1 + 50, 22, 22}, 12, C::text,
+               [this, program] { if (m_btnEdit.open) closeButtonEditor(false); else openButtonEditor(program); }, true, C::control);
+    if (editing) paintButtonEditor(pic);
 }
 
 // ---------------------------------------------------------------- Project (Main)
@@ -318,6 +345,18 @@ void Editor::paintProject(const Rect& b) {
                     m_dragPanel.clear();
                     if (!inside(m_tlArea, mm.x, mm.y) || i >= m_media.size()) return;
                     const MediaView md = m_media[i];
+                    if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
+                        for (const auto& c : m_clips) {
+                            const TrackView& t = m_tracks[c.track];
+                            const float ry = m_tlArea.y + t.y - m_trackScroll;
+                            if (mm.y >= ry && mm.y < ry + t.h && mm.x >= timeToX(c.start) && mm.x < timeToX(c.start + c.duration)) {
+                                if (qd_clip_replace_source(m_project, m_seq, c.id, md.path.c_str(), 0) != 1)
+                                    m_host.ask("Replace", "The clip was not replaced:\n" + std::string(qd_last_error()), 1);
+                                edited();
+                                return;
+                            }
+                        }
+                    }
                     qd_id v = 0, a = 0;
                     for (const auto& t : m_tracks) {
                         if (mm.y >= m_tlArea.y + t.y - m_trackScroll && mm.y < m_tlArea.y + t.y - m_trackScroll + t.h) {
@@ -519,11 +558,19 @@ void Editor::paintTimeline(const Rect& b) {
         if (x1 < m_tlArea.x || x0 > m_tlArea.right()) continue;
         const float ry = tracks.y + t.y - m_trackScroll;
         const Rect r{x0, ry + 1, std::max(2.f, x1 - x0), t.h - 2};
-        bool audioOnly = false;
+        bool audioOnly = false, offline = false;
         for (const auto& m : m_media)
-            if (m.path == c.media && !m.hasVideo) audioOnly = true;
-        const Color fill = clipColor(c.kind, t.video, audioOnly);
-        m_c->fillRoundRect(r, 2, T(fill));
+            if (m.path == c.media) {
+                audioOnly = audioOnly || !m.hasVideo;
+                offline = offline || !m.online;
+            }
+        // board ClipTypes: offline clips are #5A2224 with #F2A0A0 names; a disabled clip is drawn at 40 %
+        const auto dim = [this, &c](Color col) {
+            col = T(col);
+            return c.enabled ? col : Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.4f))};
+        };
+        const Color fill = offline ? rgb(0x5A2224) : clipColor(c.kind, t.video, audioOnly);
+        m_c->fillRoundRect(r, 2, dim(fill));
         const bool expanded = t.h > 40;
         // A video clip shows its first frame on an open track; an audio clip its file's sound.
         const std::string& mediaPath = c.media;
@@ -543,9 +590,23 @@ void Editor::paintTimeline(const Rect& b) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
             m_c->fillRect(wave, T(waveColor(fill)));
         }
-        text(c.name, {r.x + 5, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (c.fx ? 24 : 10)), 13},
-             t.video ? 11.f : 10.5f, C::white);
-        if (c.fx && r.w > 30) text("fx", {r.right() - 14, r.y + 1, 10, 13}, 10, C::white);
+        std::string name = c.name;
+        if (std::fabs(c.speed - 1.0) > 1e-9 || c.reverse) {  // "Drone_Nile_02.mov [150 %]", reversed "[-100 %]"
+            char pct[32];
+            std::snprintf(pct, sizeof pct, " [%s%g %%]", c.reverse ? "-" : "", std::round(c.speed * 10000.0) / 100.0);
+            name += pct;
+        }
+        if (c.remapped && t.video) name += " · Time Remapping ▾";
+        const Color nameColor = offline ? rgb(0xF2A0A0) : C::white;
+        text(name, {r.x + 5, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (c.fx ? 24 : 10)), 13},
+             t.video ? 11.f : 10.5f, dim(nameColor));
+        if (offline && r.w > 40) icon("warn", {r.right() - 34, r.y + 2, 12, 12}, rgb(0xF2A0A0));
+        if (!offline && !c.media.empty() && m_proxiesOn && r.w > 90 && proxyFor(c.media)) {  // "PROXY" while a proxy plays
+            const Rect badge{r.right() - 61, r.y + 2, 39, 12};
+            m_c->fillRoundRect(badge, 2, rgba(0x000000AA));
+            text("PROXY", {badge.x + 4, badge.y, 35, 12}, 9.5f, C::accent);
+        }
+        if (c.fx && r.w > 30) text("fx", {r.right() - 14, r.y + 1, 10, 13}, 10, dim(C::white));
         const bool sel = m_selected.count(c.id) > 0;
         if (sel) {
             m_c->fillRoundRect(r, 2, T(C::clipSelectedFill));

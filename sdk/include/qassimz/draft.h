@@ -91,6 +91,9 @@ QD_API void qd_project_free(qd_project* p);
    (its path, or a unique id when untitled). Saving or discarding calls qd_recovery_done. A session that ends any
    other way leaves its snapshots for the next launch: qd_recovery_pending_json lists them. */
 QD_API int qd_recovery_open(const char* directory);   /* once per process; 1 ok */
+/* Closes the folder opened by qd_recovery_open (the app is closing); records not done stay for the next launch,
+ * and another folder may be opened after. */
+QD_API void qd_recovery_close(void);
 QD_API int qd_recovery_snapshot(qd_project* p, const char* key, const char* project_path /* "" untitled */);
 QD_API int qd_recovery_done(const char* key);         /* saved, or changes discarded */
 /* [{"key","project","name","time"}] left by an earlier session, newest first ("[]" when none). */
@@ -181,6 +184,10 @@ QD_API int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, d
 /* Audio Clip Mixer: the clip's pan (-1 left .. 1 right) and whether it plays (0 = disabled / muted). Undoable. */
 QD_API int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan);
 QD_API int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled);
+/* Multi-camera: the angles are video tracks over the same time. Switch to the angle on `active` at `at`
+ * (seconds): every angle track is cut there and, until the next cut on any angle track, only that angle's
+ * clips are enabled. One undo step. Returns 1, or 0 (qd_last_error). */
+QD_API int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* angle_tracks, int count, qd_id active, double at);
 QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration);
 
 /* ---- effects */
@@ -189,6 +196,12 @@ QD_API int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect);
 /* The stopwatch turned off: every keyframe of a property goes and it keeps its first keyframe's value. effect = 0:
  * the clip's own "position", "scale", "rotation", "anchor", "opacity" or "volume"; else that effect's parameter. */
 QD_API int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
+/* One keyframe (within half a frame of `time`, clip time) of a property (effect = 0: position, scale, rotation,
+ * anchor, opacity, volume; else the effect's parameter): its interpolation towards the next keyframe - kind 0
+ * linear, 1 bezier (ease in and out), 4 hold, 5 ease in, 6 ease out - or removed. clip.get reports each keyframe's
+ * kind ("keyframeKinds", and "kinds" per effect parameter). Undoable. */
+QD_API int qd_keyframe_set_kind(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time, int kind);
+QD_API int qd_keyframe_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time);
 QD_API int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param,
                          const double* values, int count /* 1 float, 2 vec2, 4 color */, double time);
 
@@ -407,6 +420,10 @@ QD_API const char* qd_undo_name(qd_project* p);
 /* Pass rgba = NULL to query the size. quality: 1 full, 0.5 half, 0.25 quarter. */
 QD_API int qd_render_frame(qd_project* p, qd_id seq, double time, float quality,
                            uint8_t* rgba, int stride, int* out_w, int* out_h);
+/* One video track of the sequence alone (a multi-camera angle): the frame as if the other video tracks were
+ * hidden; disabled clips on this track are shown. Same arguments and sizes as qd_render_frame. */
+QD_API int qd_render_track_frame(qd_project* p, qd_id seq, qd_id track, double time, float quality,
+                                 uint8_t* rgba, int stride, int* w, int* h);
 QD_API int qd_render_timeline(qd_project* p, qd_id seq, const qd_timeline_view* view, uint8_t* rgba, int stride);
 QD_API int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view* view, int x, int y,
                                 qd_timeline_hit* out);
@@ -415,6 +432,9 @@ QD_API int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view
 /* H.264 with the best encoder of this build; never GPL encoders (unless the engine was built for development
  * with QD_DEVELOPMENT_GPL_ENCODERS). Fails, with qd_last_error, when no H.264 encoder exists: never another coding. */
 QD_API int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_fn progress, void* user);
+/* Export Frame: the sequence's frame at `time` (seconds), full size, written to `path`; the format comes from
+ * the extension (.png .jpg .tif .webp .exr .psd). Returns 1, or 0 (qd_last_error). */
+QD_API int qd_export_frame(qd_project* p, qd_id seq, double time, const char* path);
 /* codec: "h264", "hevc", "av1" (best encoder here, GPU first unless hardware = 0) or an exact FFmpeg
  * encoder name. allow_gpl = 0 for closed commercial builds (never libx264/libx265). A codec this build cannot
  * encode is an error (qd_last_error), never a file in another coding; MPEG-4 Part 2 only when asked as "mpeg4".
