@@ -3,14 +3,18 @@
 #include "draftui/Canvas.h"
 
 #include <windows.h>
-#include <d2d1.h>
+#include <d2d1_3.h>
+#include <shlwapi.h>
 #include <dwrite_3.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
+#include <cmath>
 #include <filesystem>
+#include <map>
 #include <vector>
 
 namespace draftui {
@@ -48,6 +52,17 @@ struct Canvas::Impl {
     ComPtr<IWICBitmap> bitmap;
     ComPtr<ID2D1Factory> d2d;
     ComPtr<ID2D1RenderTarget> target;
+    ComPtr<ID2D1HwndRenderTarget> window;  // set when the Canvas draws into a window
+    HWND hwnd = nullptr;
+    std::vector<std::uint8_t> frame;       // BGRA copy of the last image handed to drawImage
+    // Text formats by family / size / weight / alignment: creating one per draw made every repaint slow.
+    std::map<std::string, ComPtr<IDWriteTextFormat>> formats;
+    std::map<std::uint32_t, ComPtr<ID2D1SolidColorBrush>> brushes;
+    std::map<std::string, ComPtr<ID2D1Bitmap>> images;  // drawImageFile, by path
+    std::map<std::string, std::string> svgText;           // drawSvg: file contents, by path
+    std::map<std::string, ComPtr<ID2D1SvgDocument>> svgs; // drawSvg: documents by path, colour and pixel size
+    ComPtr<ID2D1DeviceContext5> dc5;                      // SVG drawing (Windows 10 1703+); null when missing
+    bool dc5Asked = false;
     ComPtr<IDWriteFactory5> dwrite;
     ComPtr<IDWriteFontCollection1> fonts;
     ComPtr<IDWriteFontFallback> fallback;
@@ -61,10 +76,11 @@ struct Canvas::Impl {
     }
 
     ComPtr<ID2D1SolidColorBrush> brush(Color c) {
-        ComPtr<ID2D1SolidColorBrush> b;
-        target->CreateSolidColorBrush(toD2D(c), &b);
+        auto& b = brushes[c.rgba];
+        if (!b) target->CreateSolidColorBrush(toD2D(c), &b);
         return b;
     }
+    ComPtr<IDWriteTextFormat> format(const TextStyle& style);
     D2D1_RECT_F pixelRect(const Rect& r) const {
         const PixelRect p = scale.snap(r);
         return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
@@ -101,6 +117,173 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::create(int widthPx, int heightPx, Sc
     return std::unique_ptr<Canvas>(new Canvas(std::move(impl)));
 }
 
+qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale scale) {
+    HWND hwnd = static_cast<HWND>(hwndPtr);
+    RECT rc{};
+    if (!hwnd || !GetClientRect(hwnd, &rc)) return qd::makeError("draftui: no window to draw into");
+    auto impl = std::make_unique<Impl>();
+    impl->hwnd = hwnd;
+    impl->width = std::max(1L, rc.right - rc.left);
+    impl->height = std::max(1L, rc.bottom - rc.top);
+    impl->scale = scale;
+    HRESULT h = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, impl->d2d.GetAddressOf());
+    if (FAILED(h)) return qd::makeError(hr("draftui: Direct2D is not available", h));
+    const auto props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
+        96.0f, 96.0f);
+    h = impl->d2d->CreateHwndRenderTarget(
+        props, D2D1::HwndRenderTargetProperties(hwnd, D2D1::SizeU(UINT32(impl->width), UINT32(impl->height))),
+        &impl->window);
+    if (FAILED(h)) return qd::makeError(hr("draftui: the window target could not be created", h));
+    impl->target = impl->window;
+    impl->target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    h = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
+                            reinterpret_cast<IUnknown**>(impl->dwrite.GetAddressOf()));
+    if (FAILED(h)) return qd::makeError(hr("draftui: DirectWrite 5 is not available (Windows 10 1703 or later)", h));
+    return std::unique_ptr<Canvas>(new Canvas(std::move(impl)));
+}
+
+void Canvas::resize(int widthPx, int heightPx) {
+    m->width = std::max(1, widthPx);
+    m->height = std::max(1, heightPx);
+    if (m->window) m->window->Resize(D2D1::SizeU(UINT32(m->width), UINT32(m->height)));
+}
+
+void Canvas::setScale(Scale scale) {
+    m->scale = scale;
+    m->formats.clear();
+}
+
+void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    m->frame.resize(std::size_t(width) * std::size_t(height) * 4);
+    for (int y = 0; y < height; ++y) {  // RGBA -> BGRA (opaque video: no premultiplication needed)
+        const std::uint8_t* src = rgba + std::size_t(y) * std::size_t(stride);
+        std::uint8_t* dst = &m->frame[std::size_t(y) * std::size_t(width) * 4];
+        for (int x = 0; x < width; ++x) {
+            dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = src[3];
+            src += 4; dst += 4;
+        }
+    }
+    ComPtr<ID2D1Bitmap> bmp;
+    const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+    if (FAILED(m->target->CreateBitmap(D2D1::SizeU(UINT32(width), UINT32(height)), m->frame.data(), UINT32(width) * 4,
+                                       props, &bmp)))
+        return;
+    const D2D1_RECT_F box = m->pixelRect(r);
+    const float bw = box.right - box.left, bh = box.bottom - box.top;
+    const float k = std::min(bw / float(width), bh / float(height));
+    const float w = float(width) * k, h = float(height) * k;
+    const float x = std::round(box.left + (bw - w) / 2), y = std::round(box.top + (bh - h) / 2);
+    m->target->DrawBitmap(bmp.Get(), D2D1::RectF(x, y, x + std::round(w), y + std::round(h)), 1.0f,
+                          D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+}
+
+void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
+    auto& bmp = m->images[path];
+    if (!bmp) {
+        if (!m->wic) CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m->wic));
+        ComPtr<IWICBitmapDecoder> dec;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        ComPtr<IWICFormatConverter> conv;
+        if (!m->wic || FAILED(m->wic->CreateDecoderFromFilename(widen(path).c_str(), nullptr, GENERIC_READ,
+                                                               WICDecodeMetadataCacheOnLoad, &dec)) ||
+            FAILED(dec->GetFrame(0, &frame)) || FAILED(m->wic->CreateFormatConverter(&conv)) ||
+            FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
+                                    WICBitmapPaletteTypeCustom)) ||
+            FAILED(m->target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp)))
+            return;
+    }
+    // Exact edges: the picture covers the same device pixels its rectangle would.
+    m->target->DrawBitmap(bmp.Get(), m->pixelRect(r), std::clamp(opacity, 0.0f, 1.0f),
+                          D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+}
+
+void Canvas::fillPolygon(const std::vector<Point>& points, Color c) {
+    if (points.size() < 3) return;
+    ComPtr<ID2D1PathGeometry> path;
+    if (FAILED(m->d2d->CreatePathGeometry(&path))) return;
+    ComPtr<ID2D1GeometrySink> sink;
+    if (FAILED(path->Open(&sink))) return;
+    const float f = m->scale.factor();
+    sink->BeginFigure(D2D1::Point2F(points[0].x * f, points[0].y * f), D2D1_FIGURE_BEGIN_FILLED);
+    for (std::size_t i = 1; i < points.size(); ++i) sink->AddLine(D2D1::Point2F(points[i].x * f, points[i].y * f));
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    if (FAILED(sink->Close())) return;
+    if (auto b = m->brush(c)) m->target->FillGeometry(path.Get(), b.Get());
+}
+
+void Canvas::line(Point a, Point b, float width, Color c) {
+    const int w = m->scale.stroke(width);
+    const int x0 = m->scale.edge(a.x), y0 = m->scale.edge(a.y), x1 = m->scale.edge(b.x), y1 = m->scale.edge(b.y);
+    auto br = m->brush(c);
+    if (!br) return;
+    if (x0 == x1)
+        m->target->FillRectangle(D2D1::RectF(float(x0), float(std::min(y0, y1)), float(x0 + w), float(std::max(y0, y1))), br.Get());
+    else if (y0 == y1)
+        m->target->FillRectangle(D2D1::RectF(float(std::min(x0, x1)), float(y0), float(std::max(x0, x1)), float(y0 + w)), br.Get());
+    else
+        m->target->DrawLine(D2D1::Point2F(float(x0), float(y0)), D2D1::Point2F(float(x1), float(y1)), br.Get(), float(w));
+}
+
+bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
+    if (!m->dc5Asked) {
+        m->dc5Asked = true;
+        m->target.As(&m->dc5);
+    }
+    if (!m->dc5) return false;
+    const PixelRect p = m->scale.snap(r);
+    if (p.w <= 0 || p.h <= 0) return false;
+    char key[64];
+    std::snprintf(key, sizeof key, "|%08X|%dx%d", unsigned(c.rgba), p.w, p.h);
+    auto& doc = m->svgs[path + key];
+    if (!doc) {
+        auto& text = m->svgText[path];
+        if (text.empty()) {
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, widen(path).c_str(), L"rb") != 0 || !f) return false;
+            char buf[4096];
+            for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
+            std::fclose(f);
+            if (text.empty()) return false;
+        }
+        // The icon's colour and size: currentColor becomes the colour, the root fills the viewport (its viewBox
+        // scales the drawing), and a translucent colour becomes the root's opacity.
+        std::string svg = text;
+        char hex[16];
+        std::snprintf(hex, sizeof hex, "#%02X%02X%02X", c.r(), c.g(), c.b());
+        for (std::size_t at; (at = svg.find("currentColor")) != std::string::npos;) svg.replace(at, 12, hex);
+        const std::size_t open = svg.find("<svg");
+        if (open == std::string::npos) return false;
+        const std::size_t close = svg.find('>', open);
+        std::string head = svg.substr(open, close - open);
+        for (const char* attr : {" width=\"", " height=\""}) {
+            const std::size_t a = head.find(attr);
+            if (a == std::string::npos) continue;
+            const std::size_t e = head.find('"', a + std::strlen(attr));
+            head.erase(a, e + 1 - a);
+        }
+        char extra[96];
+        std::snprintf(extra, sizeof extra, " width=\"%d\" height=\"%d\" opacity=\"%.3f\"", p.w, p.h, c.a() / 255.0);
+        svg = svg.substr(0, open) + head + extra + svg.substr(close);
+        ComPtr<IStream> stream;
+        stream.Attach(SHCreateMemStream(reinterpret_cast<const BYTE*>(svg.data()), UINT(svg.size())));
+        if (!stream || FAILED(m->dc5->CreateSvgDocument(stream.Get(), D2D1::SizeF(float(p.w), float(p.h)), &doc))) {
+            m->svgs.erase(path + key);
+            return false;
+        }
+    }
+    D2D1_MATRIX_3X2_F old;
+    m->dc5->GetTransform(&old);
+    m->dc5->SetTransform(D2D1::Matrix3x2F::Translation(float(p.x), float(p.y)) * old);
+    m->dc5->DrawSvgDocument(doc.Get());
+    m->dc5->SetTransform(old);
+    return true;
+}
+
+void Canvas::pushClip(const Rect& r) { m->target->PushAxisAlignedClip(m->pixelRect(r), D2D1_ANTIALIAS_MODE_ALIASED); }
+void Canvas::popClip() { m->target->PopAxisAlignedClip(); }
+
 qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     namespace fs = std::filesystem;
     ComPtr<IDWriteFontSetBuilder1> builder;
@@ -132,6 +315,7 @@ qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     ComPtr<IDWriteFontFallback> system;
     if (SUCCEEDED(m->dwrite->GetSystemFontFallback(&system))) fb->AddMappings(system.Get());
     if (FAILED(h = fb->CreateFontFallback(&m->fallback))) return qd::makeError(hr("draftui: font fallback", h));
+    m->formats.clear();
     return {};
 }
 
@@ -148,6 +332,7 @@ void Canvas::begin() { m->target->BeginDraw(); }
 qd::Result<void> Canvas::end() {
     const HRESULT h = m->target->EndDraw();
     if (FAILED(h)) return qd::makeError(hr("draftui: drawing failed", h));
+    if (!m->bitmap) return {};  // a window: presented by EndDraw
     const UINT stride = UINT(m->width) * 4;
     m->pixels.resize(std::size_t(stride) * std::size_t(m->height));
     const HRESULT c = m->bitmap->CopyPixels(nullptr, stride, UINT(m->pixels.size()), m->pixels.data());
@@ -193,8 +378,17 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
     format->SetTextAlignment(style.align == Align::Center     ? DWRITE_TEXT_ALIGNMENT_CENTER
                              : style.align == Align::Trailing ? DWRITE_TEXT_ALIGNMENT_TRAILING
                                                               : DWRITE_TEXT_ALIGNMENT_LEADING);
-    format->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-    format->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+    format->SetParagraphAlignment(style.wrap ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+    format->SetWordWrapping(style.wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
+    if (style.ellipsis) {
+        ComPtr<IDWriteInlineObject> dots;
+        if (SUCCEEDED(dw->CreateEllipsisTrimmingSign(format.Get(), &dots))) {
+            const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            format->SetTrimming(&trim, dots.Get());
+        }
+    }
+    if (style.lineHeight > 0)
+        format->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, style.lineHeight * scale, style.lineHeight * scale * 0.8f);
     if (fallback) {
         ComPtr<IDWriteTextFormat1> f1;
         if (SUCCEEDED(format.As(&f1))) f1->SetFontFallback(fallback);
@@ -203,9 +397,17 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
 }
 }  // namespace
 
+ComPtr<IDWriteTextFormat> Canvas::Impl::format(const TextStyle& style) {
+    const std::string key = std::string(style.family) + "|" + std::to_string(style.size * scale.factor()) + "|" +
+                            std::to_string(int(style.weight)) + "|" + std::to_string(int(style.align)) + "|" +
+                            std::to_string(style.wrap) + "|" + std::to_string(style.lineHeight) + "|" + std::to_string(style.ellipsis);
+    auto& f = formats[key];
+    if (!f) f = makeFormat(dwrite.Get(), fonts.Get(), fallback.Get(), style, scale.factor());
+    return f;
+}
+
 qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const TextStyle& style) {
-    ComPtr<IDWriteTextFormat> format = makeFormat(m->dwrite.Get(), m->fonts.Get(), m->fallback.Get(), style,
-                                                  m->scale.factor());
+    ComPtr<IDWriteTextFormat> format = m->format(style);
     if (!format) return qd::makeError("draftui: text format");
     HRESULT h = S_OK;
     const std::wstring w = widen(utf8);
@@ -224,8 +426,7 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
 }
 
 float Canvas::measureText(std::string_view utf8, const TextStyle& style) {
-    ComPtr<IDWriteTextFormat> format = makeFormat(m->dwrite.Get(), m->fonts.Get(), m->fallback.Get(), style,
-                                                  m->scale.factor());
+    ComPtr<IDWriteTextFormat> format = m->format(style);
     if (!format) return 0;
     const std::wstring w = widen(utf8);
     ComPtr<IDWriteTextLayout> layout;

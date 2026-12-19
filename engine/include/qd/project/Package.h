@@ -2,7 +2,7 @@
 // Draft Core engine (Qassimz Draft) - native document format.
 //
 // File extensions (one container format, different "kind" in the manifest):
-//   .qdmovie   FilmDraft Pro (video editing project)
+//   .fdproj    FilmDraft Pro (video editing project; earlier versions wrote .qdmovie, still read)
 //   .qdmotion  Motion Draft Pro (motion graphics composition)
 //   .qdphoto   Foto Draft (layered image document)
 //   .qdsound   Sound Draft (audio session)

@@ -1,0 +1,449 @@
+// FilmDraft Pro 2027 - the Preferences pages drawn from their boards (Prefs-*.json): every row of a page board
+// becomes the control it shows - a dropdown, a field, a checkbox, a radio button, a slider, a button - at the board's
+// place, with the board's value as the default. What the user sets is kept in preferences.json in the settings
+// folder (OK saves, Cancel puts back). Values that name the Mac on a board (Core Audio, ~/Library) are this
+// computer's real ones on Windows.
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <thread>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <unistd.h>
+#include <cstdlib>
+#include <cstdio>
+#endif
+
+#include "Editor.h"
+#include "Style.h"
+#include "draftui/Board.h"
+
+namespace fd {
+using namespace draftui;
+using qd::Json;
+
+std::vector<std::string> sequencePresetNames();  // Dialogs.cpp
+
+struct PrefWidget {
+    enum Kind { Header, Text, Choice, Field, Check, Radio, Slider, Button, Swatch, Bar } kind = Text;
+    Rect r;                // board coordinates
+    std::string label;     // the row's label (or the text itself)
+    std::string value;     // dropdown / field value, button caption
+    bool on = false;       // checkbox / radio
+    double amount = 0;     // slider / bar 0..1
+    Color colour{0};       // swatch / text colour
+    float size = 12;
+    int weight = 400;
+};
+
+namespace {
+constexpr float kCardX = 80, kCardY = 45;
+
+double installedRamGB() {
+#ifdef _WIN32
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof m;
+    return GlobalMemoryStatusEx(&m) ? double(m.ullTotalPhys) / (1024.0 * 1024 * 1024) : 0;
+#else
+    const long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGE_SIZE);
+    return pages > 0 && size > 0 ? double(pages) * double(size) / (1024.0 * 1024 * 1024) : 0;
+#endif
+}
+
+std::string gb(double v) {
+    char b[32];
+    std::snprintf(b, sizeof b, v >= 10 ? "%.0f GB" : "%.1f GB", v);
+    return b;
+}  // the dialog card's place on every Prefs-* board
+
+
+bool within(float a, float b, float tol) { return std::abs(a - b) <= tol; }
+bool isAmber(Color c) { return c == rgb(0xF0A34A); }
+
+std::vector<PrefWidget> parsePage(const Board& b) {
+    std::vector<const BoardItem*> items;
+    for (const auto& it : b.items)
+        if (it.r.x >= 280 && it.r.y >= 90 && it.r.y <= 600) items.push_back(&it);
+    std::vector<bool> used(items.size(), false);
+    auto textAt = [&](auto pred) -> int {
+        for (std::size_t i = 0; i < items.size(); ++i)
+            if (!used[i] && items[i]->kind == BoardItem::Kind::Text && pred(*items[i])) return int(i);
+        return -1;
+    };
+    std::vector<PrefWidget> out;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const BoardItem& it = *items[i];
+        if (it.kind != BoardItem::Kind::Box || used[i]) continue;
+        const Rect r = it.r;
+        PrefWidget w;
+        w.r = r;
+        auto labelLeft = [&] {
+            const int l = textAt([&](const BoardItem& t) { return t.r.x < r.x && within(t.r.y, r.y + r.h / 2 - 7, 5); });
+            if (l >= 0) { used[std::size_t(l)] = true; return items[std::size_t(l)]->text; }
+            return std::string();
+        };
+        auto labelRight = [&] {
+            const int l = textAt([&](const BoardItem& t) { return t.r.x > r.x && t.r.x < r.x + 40 && within(t.r.y, r.y, 4); });
+            if (l >= 0) { used[std::size_t(l)] = true; return items[std::size_t(l)]->text; }
+            return std::string();
+        };
+        auto inside = [&] {
+            const int l = textAt([&](const BoardItem& t) { return t.r.x >= r.x && t.r.x <= r.right() && t.r.y >= r.y && t.r.y <= r.bottom(); });
+            if (l >= 0) { used[std::size_t(l)] = true; return items[std::size_t(l)]->text; }
+            return std::string();
+        };
+        if (within(r.h, 24, 0.5f) && r.w > 40) {
+            const bool button = it.radius >= 10;
+            bool chevron = false;
+            for (std::size_t k = 0; k < items.size(); ++k)
+                if (items[k]->kind == BoardItem::Kind::Image && items[k]->r.x >= r.x && items[k]->r.right() <= r.right() + 1 && items[k]->r.y >= r.y &&
+                    items[k]->r.bottom() <= r.bottom() + 1) {
+                    chevron = true;
+                    used[k] = true;
+                }
+            w.value = inside();
+            w.kind = button ? PrefWidget::Button : chevron ? PrefWidget::Choice : PrefWidget::Field;
+            w.label = labelLeft();
+            if (w.kind == PrefWidget::Field && w.label.empty()) {
+                // a field after a colour swatch (Labels) is that label's name
+                for (auto& s : out)
+                    if (s.kind == PrefWidget::Swatch && within(s.r.y + 7, r.y + 12, 6)) w.label = "Label " + std::to_string(&s - &out[0]);
+                if (w.label.empty()) w.label = "Field " + std::to_string(out.size());
+            }
+            out.push_back(w);
+        } else if (within(r.w, 16, 0.5f) && within(r.h, 16, 0.5f)) {
+            w.kind = PrefWidget::Swatch;
+            w.colour = it.fill;
+            out.push_back(w);
+        } else if (within(r.w, 14, 0.5f) && within(r.h, 14, 0.5f) && it.radius < 6) {
+            if (it.fill.a() > 0 && !isAmber(it.fill)) {
+                w.kind = PrefWidget::Swatch;
+                w.colour = it.fill;
+            } else {
+                w.kind = PrefWidget::Check;
+                w.on = isAmber(it.fill);
+                w.label = labelRight();
+            }
+            out.push_back(w);
+        } else if (within(r.w, 14, 0.5f) && within(r.h, 14, 0.5f) && it.radius >= 6) {
+            // a slider's knob is part of its slider; otherwise a radio button
+            bool knob = false;
+            for (const auto* o : items)
+                if (o->kind == BoardItem::Kind::Box && within(o->r.h, 4, 0.5f) && within(o->r.y + 2, r.y + 7, 3)) knob = true;
+            if (knob) continue;
+            w.kind = PrefWidget::Radio;
+            w.on = it.fill.a() > 0 || (it.ringWidth >= 3 && isAmber(it.ring));  // selected: a thick amber ring
+            for (const auto* o : items)  // a selected radio button has a small dot inside
+                if (o != &it && o->kind == BoardItem::Kind::Box && o->r.w < 10 && o->r.x > r.x && o->r.right() < r.right() && o->r.y > r.y) w.on = true;
+            w.label = labelRight();
+            out.push_back(w);
+        } else if ((within(r.h, 4, 0.5f) || within(r.h, 10, 0.5f)) && r.w > 40 && !isAmber(it.fill)) {
+            w.kind = within(r.h, 4, 0.5f) ? PrefWidget::Slider : PrefWidget::Bar;
+            for (std::size_t k = 0; k < items.size(); ++k)
+                if (items[k]->kind == BoardItem::Kind::Box && isAmber(items[k]->fill) && within(items[k]->r.y, r.y, 0.5f) && within(items[k]->r.x, r.x, 0.5f)) {
+                    w.amount = items[k]->r.w / r.w;
+                    used[k] = true;
+                }
+            w.label = labelLeft();
+            if (w.kind == PrefWidget::Slider) {
+                const int v = textAt([&](const BoardItem& t) { return t.r.x > r.right() && within(t.r.y, r.y - 5, 5); });
+                if (v >= 0) { used[std::size_t(v)] = true; w.value = items[std::size_t(v)]->text; }
+            }
+            out.push_back(w);
+        } else {
+            continue;
+        }
+        used[i] = true;
+    }
+    // what is left: section titles and plain text (notes, sizes...)
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (used[i] || items[i]->kind != BoardItem::Kind::Text) continue;
+        PrefWidget w;
+        w.r = items[i]->r;
+        w.label = items[i]->text;
+        w.size = items[i]->size;
+        w.weight = items[i]->weight;
+        w.colour = items[i]->color;
+        w.kind = items[i]->weight >= 600 && items[i]->size <= 11.5f ? PrefWidget::Header : PrefWidget::Text;
+        out.push_back(w);
+    }
+    return out;
+}
+}  // namespace
+
+// A board's sample figure as it is on this computer (installed RAM, the media cache's size).
+std::string Editor::liveText(const std::string& page, const std::string& s) {
+    if (page == "Memory") {
+        const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
+        if (s.rfind("Installed RAM", 0) == 0) return "Installed RAM " + gb(total);
+        if (s.rfind("FilmDraft Pro and other EffectDraft apps", 0) == 0) return "FilmDraft Pro and other EffectDraft apps " + gb(std::max(0.0, total - reserved));
+        if (s.rfind("Other apps", 0) == 0) return "Other apps " + gb(reserved);
+    }
+    if (page == "Media Cache" && s.rfind("Using ", 0) == 0) {
+        const std::filesystem::path dir = prefString("Media Cache", "Cache files", prefDefault("Media Cache", "Cache files", ""));
+        std::error_code ec;
+        std::uintmax_t used = 0;
+        if (std::filesystem::exists(dir, ec))
+            for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
+                if (it->is_regular_file(ec)) used += it->file_size(ec);
+        std::filesystem::path probe = dir;
+        while (!probe.empty() && !std::filesystem::exists(probe, ec)) probe = probe.parent_path();
+        const auto space = std::filesystem::space(probe.empty() ? std::filesystem::path(".") : probe, ec);
+        return "Using " + gb(double(used) / (1024.0 * 1024 * 1024)) + " of " + gb(ec ? 0 : double(space.capacity) / (1024.0 * 1024 * 1024));
+    }
+    return s;
+}
+
+std::string Editor::prefKey(const std::string& page, const std::string& label) const { return page + "/" + label; }
+
+void Editor::loadPrefs() {
+    std::ifstream in(std::filesystem::path(m_host.settingsDir()) / "preferences.json", std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    auto j = Json::parse(ss.str());
+    m_prefs = j && j.value().isObject() ? j.value() : Json::object();
+}
+
+void Editor::savePrefs() {
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(m_host.settingsDir()), ec);
+    std::ofstream(std::filesystem::path(m_host.settingsDir()) / "preferences.json", std::ios::binary) << m_prefs.dump();
+}
+
+std::string Editor::prefString(const std::string& page, const std::string& label, const std::string& fallback) const {
+    const std::string k = prefKey(page, label);
+    return m_prefs.isObject() && m_prefs.contains(k) && m_prefs.at(k).isString() ? m_prefs.at(k).asString() : fallback;
+}
+
+bool Editor::prefBool(const std::string& page, const std::string& label, bool fallback) const {
+    const std::string k = prefKey(page, label);
+    return m_prefs.isObject() && m_prefs.contains(k) && m_prefs.at(k).isBool() ? m_prefs.at(k).asBool() : fallback;
+}
+
+// The choices a dropdown offers: the board's value first, then the others the setting has.
+std::vector<std::string> Editor::prefChoices(const std::string& page, const std::string& label, const std::string& boardValue) {
+    std::vector<std::string> o;
+    auto devices = [] {
+        std::vector<std::string> names;
+        auto j = Json::parse(qd_audio_devices_json());
+        if (j && j.value().isArray())
+            for (const auto& d : j.value().asArray()) names.push_back(d.at("name").asString());
+        if (names.empty()) names.push_back("Default output");
+        return names;
+    };
+    if (label == "Show") o = {"Home", "Most recent project"};
+    else if (label == "When opening a project") o = {"Show Open Project dialog", "Show Home"};
+    else if (label == "Double-click" || label == "+ Ctrl" || label == "+ Alt") o = {"Open in place", "Open in new window", "Open in new tab"};
+    else if (label == "Default sequence preset") o = sequencePresetNames();
+    else if (label == "5.1 mixdown type") o = {"Front Only", "Front + Rear", "Front + LFE", "Front + Rear + LFE"};
+    else if (label == "Device class") o = {"Windows Audio (WASAPI)"};
+    else if (label == "Default output" || label == "Audio device") o = devices();
+    else if (label == "Default input") o = {"Default microphone"};
+    else if (label == "Master clock") { for (const auto& d : devices()) o.push_back("Out: " + d); }
+    else if (label == "I/O buffer size") o = {"128 samples", "256 samples", "512 samples", "1024 samples", "2048 samples"};
+    else if (label == "Sample rate") o = {"44100 Hz", "48000 Hz", "96000 Hz"};
+    else if (label == "Review links") o = {"Expire after 7 days", "Expire after 14 days", "Expire after 30 days", "Never expire"};
+    else if (label == "Default font") o = {boardValue, "ZT Nature", "Vazirmatn"};
+    else if (label == "Paragraph direction") o = {"Automatic", "Right-to-left", "Left-to-right"};
+    else if (label == "Indeterminate media timebase") o = {"23.976 fps", "24.00 fps", "25.00 fps", "29.97 fps", "30.00 fps", "50.00 fps", "59.94 fps", "60.00 fps"};
+    else if (label == "Timecode") o = {"Use media source", "Generate from 00:00:00:00"};
+    else if (label == "Frame count") o = {"Start at 0", "Start at 1", "Timecode conversion"};
+    else if (label == "Optimise rendering for") o = {"Performance", "Memory"};
+    else if (label == "Playback auto-scrolling") o = {"Page Scroll", "Smooth Scroll", "No Scroll"};
+    else if (label == "Mouse scrolling") o = {"Horizontal", "Vertical"};
+    else if (label == "Interface scale") o = {"100 % (medium)", "System (Windows display scale)"};
+    else if (label == "Language" && page == "Transcription") o = {"Auto detect · English, Arabic", "English", "Arabic"};
+    else if (page == "Labels") {  // the label names, as typed on this page
+        for (int i = 0; i < 16; ++i) {
+            const std::string k = prefKey(page, "Label " + std::to_string(i));
+            if (m_prefs.contains(k)) o.push_back(m_prefs.at(k).asString());
+        }
+        for (const char* n : {"Violet", "Lavender", "Caribbean", "Cerulean", "Forest", "Mango", "Rose", "Iris"})
+            if (std::find(o.begin(), o.end(), n) == o.end()) o.push_back(n);
+    }
+    // a value that only says what this computer has (a device) is put first when it is one of the choices
+    if (std::find(o.begin(), o.end(), boardValue) == o.end() && !boardValue.empty() && o.empty()) o.push_back(boardValue);
+    if (o.empty()) o.push_back(boardValue);
+    return o;
+}
+
+// A board value that names the Mac, as it is on this computer.
+std::string Editor::prefDefault(const std::string& page, const std::string& label, const std::string& boardValue) {
+    if (label == "Device class") return "Windows Audio (WASAPI)";
+    if (label == "Default output" || label == "Audio device" || label == "Master clock") {
+        auto j = Json::parse(qd_audio_devices_json());
+        std::string name = "Default output";
+        if (j && j.value().isArray())
+            for (const auto& d : j.value().asArray())
+                if (d.at("default").isBool() && d.at("default").asBool()) name = d.at("name").asString();
+        return label == "Master clock" ? "Out: " + name : name;
+    }
+    if (label == "Default input") return "Default microphone";
+    if (page == "Media Cache" && label == "Cache files") return (std::filesystem::path(m_host.settingsDir()) / "Media Cache").string();
+    if (page == "Media Cache" && label == "Database") return (std::filesystem::path(m_host.settingsDir()) / "Media Cache" / "DB").string();
+    if (page == "Auto Save" && label == "Location") return (std::filesystem::path(m_host.documentsDir()) / "FilmDraft Pro" / "Auto Save").string();
+    return boardValue;
+}
+
+std::vector<std::string> Editor::prefsPageControls(const std::string& page) {
+    std::string name = "Prefs-";
+    for (char ch : page)
+        if (ch != ' ') name += ch;
+    std::vector<std::string> out;
+    auto b = loadBoard(m_paths.boards, name);
+    if (!b) return out;
+    static const char* kinds[] = {"header", "text", "choice", "field", "check", "radio", "slider", "button", "swatch", "bar"};
+    for (const auto& w : parsePage(b.value()))
+        out.push_back(std::string(kinds[w.kind]) + ":" + (w.kind == PrefWidget::Button ? w.value : w.label) + (w.on ? ":on" : ""));
+    return out;
+}
+
+void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
+    std::string name = "Prefs-";
+    for (char ch : page)
+        if (ch != ' ') name += ch;
+    auto& cache = m_prefBoards[page];
+    if (!cache.loaded) {
+        cache.loaded = true;
+        if (auto b = loadBoard(m_paths.boards, name)) cache.widgets = std::make_shared<std::vector<PrefWidget>>(parsePage(b.value()));
+    }
+    const float ox = card.x - kCardX, oy = card.y - kCardY;
+    if (!cache.widgets) {
+        text(page, {card.x + 206, card.y + 60, 400, 16}, 13, C::textStrong, 600);
+        text("There is no board for this page", {card.x + 206, card.y + 88, 400, 14}, 12, C::textOff);
+        return;
+    }
+    auto at = [&](const Rect& r) { return Rect{r.x + ox, r.y + oy, r.w, r.h}; };
+    Dialog& d = *m_dialog;
+    (void)d;
+    for (const auto& w : *cache.widgets) {
+        const Rect r = at(w.r);
+        const std::string key = prefKey(page, w.label);
+        switch (w.kind) {
+        case PrefWidget::Header: text(w.label, {r.x, r.y, 400, 13}, 11, C::textFaint, 600); break;
+        case PrefWidget::Text: text(liveText(page, w.label), {r.x, r.y, card.right() - 16 - r.x, w.size + 3}, w.size, w.colour, w.weight); break;
+        case PrefWidget::Choice: {
+            text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
+            const std::string def = prefDefault(page, w.label, w.value);
+            auto opts = prefChoices(page, w.label, def);
+            const std::string cur = prefString(page, w.label, def);
+            if (std::find(opts.begin(), opts.end(), cur) == opts.end()) opts.insert(opts.begin(), cur);
+            int idx = int(std::find(opts.begin(), opts.end(), cur) - opts.begin());
+            choiceField("pref:" + key, r, opts, idx, [this, key, opts](int i) {
+                if (i >= 0 && i < int(opts.size())) m_prefs[key] = opts[std::size_t(i)];
+            });
+            break;
+        }
+        case PrefWidget::Field: {
+            if (w.label.rfind("Label ", 0) != 0 && w.label.rfind("Field ", 0) != 0)
+                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
+            auto it = d.text.find(key);
+            if (it == d.text.end()) it = d.text.emplace(key, prefString(page, w.label, prefDefault(page, w.label, w.value))).first;
+            textField("pref:" + key, r, it->second);
+            if (!m_prefs.contains(key) || m_prefs.at(key).asString() != it->second) m_prefs[key] = it->second;
+            break;
+        }
+        case PrefWidget::Check: {
+            bool v = prefBool(page, w.label, w.on);
+            checkBox("pref:" + key, r.x, r.y, v, w.label, true, [this, key](bool on) { m_prefs[key] = on; });
+            break;
+        }
+        case PrefWidget::Radio: {
+            // one radio group per page section: choosing one turns the others in the group off
+            const std::string group = prefKey(page, "radio@" + std::to_string(int(w.r.x)));
+            const std::string cur = m_prefs.contains(group) ? m_prefs.at(group).asString() : std::string();
+            const bool on = cur.empty() ? w.on : cur == w.label;
+            m_c->strokeRoundRect(on ? Rect{r.x + 2, r.y + 2, 10, 10} : Rect{r.x, r.y, 14, 14}, on ? 5.f : 7.f, on ? 4.f : 1.5f,
+                                 T(on ? C::accent : C::textFaint));
+            text(w.label, {r.x + 22, r.y, card.right() - r.x - 40, 14}, 12, C::text);
+            hit({r.x - 2, r.y - 4, card.right() - r.x - 20, 22}, "pref:" + key, Cursor::Hand).down = [this, group, label = w.label](const Mouse&) {
+                m_prefs[group] = label;
+            };
+            break;
+        }
+        case PrefWidget::Slider: {
+            if (page == "Appearance" && w.label == "Brightness") {
+                // Brightness: the three colour themes of the tokens file, darkest to lightest.
+                static const char* themes[] = {"amber", "dark", "light"};
+                static const char* names[] = {"Dark", "Dark blue", "Light"};
+                int at = 0;
+                for (int i = 0; i < 3; ++i)
+                    if (m_theme == themes[i]) at = i;
+                text(w.label, {card.x + 206, r.y - 5, r.x - card.x - 212, 14}, 12, C::textMuted);
+                m_c->fillRoundRect(r, 2, T(C::sliderTrack));
+                m_c->fillRoundRect({r.x, r.y, r.w * at / 2.f, 4}, 2, T(C::accent));
+                m_c->fillRoundRect({r.x + r.w * at / 2.f - 7, r.y - 5, 14, 14}, 7, T(C::textStrong));
+                text(names[at], {r.right() + 8, r.y - 5, card.right() - 16 - r.right() - 8, 13}, 11, C::accent, 400, 2);
+                hit({r.x - 8, r.y - 8, r.w + 16, 20}, "pref:brightness", Cursor::Hand).down = [this, r](const Mouse& m) {
+                    auto pick = [this, r](const Mouse& mm) {
+                        setTheme(themes[int(std::lround(std::clamp((mm.x - r.x) / r.w, 0.f, 1.f) * 2))]);
+                    };
+                    pick(m);
+                    startDrag(pick, nullptr, Cursor::Hand);
+                };
+                break;
+            }
+            text(w.label, {card.x + 206, r.y - 5, r.x - card.x - 212, 14}, 12, C::textMuted);
+            const double v = m_prefs.contains(key) && m_prefs.at(key).isNumber() ? m_prefs.at(key).asNumber() : w.amount;
+            m_c->fillRoundRect(r, 2, T(C::sliderTrack));
+            m_c->fillRoundRect({r.x, r.y, float(r.w * v), 4}, 2, T(C::accent));
+            m_c->fillRoundRect({r.x + float(r.w * v) - 7, r.y - 5, 14, 14}, 7, T(C::textStrong));
+            text(std::to_string(int(std::lround(v * 100))), {r.right() + 8, r.y - 5, card.right() - 16 - r.right() - 8, 13}, 11, C::accent, 400, 2);
+            hit({r.x - 8, r.y - 8, r.w + 16, 20}, "pref:" + key, Cursor::Hand).down = [this, r, key](const Mouse& m) {
+                auto set = [this, r, key](const Mouse& mm) { m_prefs[key] = std::clamp(double(mm.x - r.x) / r.w, 0.0, 1.0); };
+                set(m);
+                startDrag(set, nullptr, Cursor::Hand);
+            };
+            break;
+        }
+        case PrefWidget::Bar: {  // Memory: the part of this computer's RAM the EffectDraft apps may use
+            const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
+            const double k = total > 0 ? std::clamp((total - reserved) / total, 0.0, 1.0) : w.amount;
+            m_c->fillRect(r, T(C::sliderTrack));
+            m_c->fillRect({r.x, r.y, float(r.w * k), r.h}, T(C::accent));
+            break;
+        }
+        case PrefWidget::Swatch: m_c->fillRoundRect(r, 3, w.colour == rgb(0xF0A34A) ? T(C::accent) : w.colour); break;
+        case PrefWidget::Button: {
+            std::function<void()> act;
+            if (w.value == "Browse…") {
+                // the field on the same row takes the folder
+                std::string fieldKey;
+                for (const auto& f : *cache.widgets)
+                    if (f.kind == PrefWidget::Field && within(f.r.y, w.r.y, 1)) fieldKey = prefKey(page, f.label);
+                if (!fieldKey.empty())
+                    act = [this, fieldKey] {
+                        const std::string folder = m_host.chooseFolder("Choose a folder", m_dialog->text[fieldKey]);
+                        if (!folder.empty()) {
+                            m_dialog->text[fieldKey] = folder;
+                            m_prefs[fieldKey] = folder;
+                        }
+                    };
+            } else if (w.value == "Play test tone") {
+                act = [] { std::thread([] { (void)qd_audio_sync_measure_json(1.0, 0); }).detach(); };
+            }
+            if (!w.label.empty() && r.x - card.x > 220) text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
+            if (act) {
+                dialogButton("pref:btn:" + key + w.value, r, w.value, false, act);
+            } else {  // what the engine cannot do yet is shown, not offered
+                m_c->fillRoundRect(r, 12, T(C::control));
+                text(w.value, r, 12, C::textOff, 400, 1);
+            }
+            break;
+        }
+        }
+    }
+}
+
+}  // namespace fd

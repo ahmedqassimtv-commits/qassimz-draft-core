@@ -1,0 +1,915 @@
+// FilmDraft Pro 2027 - the Windows program around its interface (ui/Editor): the window, the splash that says what
+// is really loading (board "Splash"), the menus as popup windows drawn like the boards, file dialogs, the About
+// dialog drawn from its board, and the engine through the C API only.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shobjidl.h>
+#include <windowsx.h>
+#include <wincodec.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <cstring>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+#include <iterator>
+#include <cstdio>
+
+#include "Editor.h"
+#include "draftui/Board.h"
+#include "draftui/Canvas.h"
+#include "draftui/Menu.h"
+#include "draftui/Theme.h"
+#include "qassimz/draft.h"
+#include "qd/core/Json.h"
+
+namespace {
+using namespace draftui;
+
+constexpr UINT kMsgPost = WM_APP + 10;
+constexpr UINT_PTR kTimer = 1, kShotTimer = 2;
+
+std::wstring wide(std::string_view s) {
+    if (s.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), nullptr, 0);
+    std::wstring w(std::size_t(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), w.data(), n);
+    return w;
+}
+std::string utf8(std::wstring_view w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(std::size_t(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), int(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+std::string knownFolder(REFKNOWNFOLDERID id) {
+    PWSTR p = nullptr;
+    std::string out;
+    if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) out = utf8(p);
+    CoTaskMemFree(p);
+    return out;
+}
+
+// The device run's pictures (FILMDRAFT_SHOT, FILMDRAFT_SPLASH_SHOT): a window as it is on screen, saved as PNG.
+bool saveWindowPng(HWND hwnd, const std::wstring& path) {
+    RECT rc{};
+    GetWindowRect(hwnd, &rc);
+    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
+    if (w <= 0 || h <= 0) return false;
+    HDC screen = GetDC(nullptr);
+    HDC mem = CreateCompatibleDC(screen);
+    BITMAPINFO bi{};
+    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+    void* bits = nullptr;
+    HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HGDIOBJ old = SelectObject(mem, bmp);
+    if (!PrintWindow(hwnd, mem, 2 /* PW_RENDERFULLCONTENT: the GPU-drawn content too */))
+        BitBlt(mem, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
+    SelectObject(mem, old);
+    bool ok = false;
+    IWICImagingFactory* wic = nullptr;
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) {
+        IWICStream* stream = nullptr;
+        IWICBitmapEncoder* enc = nullptr;
+        IWICBitmapFrameEncode* frame = nullptr;
+        if (SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE)) &&
+            SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && SUCCEEDED(enc->Initialize(stream, WICBitmapEncoderNoCache)) &&
+            SUCCEEDED(enc->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) && SUCCEEDED(frame->SetSize(UINT(w), UINT(h)))) {
+            WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGR;
+            ok = SUCCEEDED(frame->SetPixelFormat(&fmt)) &&
+                 SUCCEEDED(frame->WritePixels(UINT(h), UINT(w) * 4, UINT(w) * 4 * UINT(h), static_cast<BYTE*>(bits))) &&
+                 SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
+        }
+        if (frame) frame->Release();
+        if (enc) enc->Release();
+        if (stream) stream->Release();
+        wic->Release();
+    }
+    DeleteObject(bmp);
+    DeleteDC(mem);
+    ReleaseDC(nullptr, screen);
+    return ok;
+}
+
+std::wstring envVar(const wchar_t* name) {
+    wchar_t buf[2048];
+    const DWORD n = GetEnvironmentVariableW(name, buf, 2048);
+    return n > 0 && n < 2048 ? std::wstring(buf, n) : std::wstring();
+}
+
+class AppShell final : public fd::Host {
+public:
+    bool init(HINSTANCE inst, const std::wstring& openPath);
+    int run();
+
+    // fd::Host
+    void invalidate() override { if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE); }
+    std::string popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) override;
+    void setCursor(fd::Cursor c) override;
+    void capture(bool on) override { if (on) SetCapture(m_hwnd); else ReleaseCapture(); }
+    std::vector<std::string> openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) override;
+    std::string saveFile(const std::string& title, const std::vector<fd::FileType>& types, const std::string& ext,
+                         const std::string& name) override;
+    int ask(const std::string& title, const std::string& text, int buttons, const std::vector<std::string>& labels) override;
+    std::string chooseFolder(const std::string& title, const std::string& start) override;
+    std::string documentsDir() override { return knownFolder(FOLDERID_Documents); }
+    void about() override;
+    void post(std::function<void()> fn) override {
+        PostMessageW(m_hwnd, kMsgPost, 0, reinterpret_cast<LPARAM>(new std::function<void()>(std::move(fn))));
+    }
+    void quit() override { PostMessageW(m_hwnd, WM_CLOSE, 0, 0); }
+    void reveal(const std::string& path) override {
+        ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + wide(path) + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
+    }
+    std::string settingsDir() override { return knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro"; }
+
+private:
+    static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
+    static LRESULT CALLBACK splashProc(HWND h, UINT m, WPARAM w, LPARAM l);
+    LRESULT handle(UINT m, WPARAM w, LPARAM l);
+    void showSplash(HINSTANCE inst);
+    void splashStep(const char* text, float progress);
+    void paintSplash();
+    unsigned mods() const {
+        return (GetKeyState(VK_SHIFT) < 0 ? fd::ModShift : 0u) | (GetKeyState(VK_CONTROL) < 0 ? fd::ModCtrl : 0u) |
+               (GetKeyState(VK_MENU) < 0 ? fd::ModAlt : 0u);
+    }
+    float f() const { return m_scale.factor(); }
+
+    HWND m_hwnd = nullptr, m_splash = nullptr;
+    std::wstring m_shot;        // FILMDRAFT_SHOT
+    std::string m_checkError;   // FILMDRAFT_SCRIPT's failure, if any
+    int m_exitCode = 0;
+    HINSTANCE m_inst = nullptr;
+    std::unique_ptr<Canvas> m_canvas, m_splashCanvas;
+    Scale m_scale;
+    fd::Paths m_paths;
+    std::unique_ptr<fd::Editor> m_editor;
+    Board m_splashBoard;
+    std::string m_splashText = "Starting…";
+    float m_splashProgress = 0;
+    HCURSOR m_cursor = LoadCursorW(nullptr, IDC_ARROW);
+    bool m_tracking = false;
+};
+
+AppShell* g_shell = nullptr;
+
+// ---------------------------------------------------------------- splash: what really loads
+void AppShell::showSplash(HINSTANCE inst) {
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = &AppShell::splashProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = L"FilmDraftPro2027Splash";
+    RegisterClassExW(&wc);
+    POINT pt{};
+    GetCursorPos(&pt);
+    const HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+    UINT dx = 96, dy = 96;
+    using GetDpi = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+    if (auto fn = reinterpret_cast<GetDpi>(GetProcAddress(LoadLibraryW(L"shcore.dll"), "GetDpiForMonitor"))) fn(mon, 0, &dx, &dy);
+    const Scale s = Scale::fromDpi(dx);
+    MONITORINFO mi{sizeof mi};
+    GetMonitorInfoW(mon, &mi);
+    const int w = int(std::lround(m_splashBoard.w * s.factor())), h = int(std::lround(m_splashBoard.h * s.factor()));
+    const int x = (mi.rcWork.left + mi.rcWork.right - w) / 2, y = (mi.rcWork.top + mi.rcWork.bottom - h) / 2;
+    m_splash = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, wc.lpszClassName, L"FilmDraft Pro", WS_POPUP, x, y, w, h, nullptr,
+                               nullptr, inst, nullptr);
+    SetWindowRgn(m_splash, CreateRoundRectRgn(0, 0, w + 1, h + 1, int(20 * s.factor()), int(20 * s.factor())), FALSE);
+    if (auto c = Canvas::createForWindow(m_splash, s)) {
+        m_splashCanvas = std::move(c.value());
+        (void)m_splashCanvas->loadFonts(m_paths.fonts);
+    }
+    ShowWindow(m_splash, SW_SHOWNOACTIVATE);
+    UpdateWindow(m_splash);
+}
+
+void AppShell::splashStep(const char* text, float progress) {
+    m_splashText = text;
+    m_splashProgress = progress;
+    if (!m_splash) return;
+    paintSplash();
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
+void AppShell::paintSplash() {
+    if (!m_splashCanvas) return;
+    const BoardItem* status = m_splashBoard.findText("Loading audio plug-ins…");
+    m_splashCanvas->begin();
+    m_splashCanvas->clear(rgb(0x0D0B09));
+    drawBoard(*m_splashCanvas, m_splashBoard, 0, 0, 1, [&](const BoardItem& it) {
+        if (&it == status) return true;
+        return it.kind == BoardItem::Kind::Box && it.fill == kDark.accent && it.r.h <= 3;
+    });
+    if (status) {
+        TextStyle t;
+        t.size = status->size;
+        t.color = status->color;
+        (void)m_splashCanvas->text(m_splashText, {status->r.x, status->r.y, 400, status->r.h}, t);
+    }
+    for (const auto& it : m_splashBoard.items)
+        if (it.kind == BoardItem::Kind::Box && it.r.h <= 3 && it.r.w > 200)
+            m_splashCanvas->fillRect({it.r.x, it.r.y, it.r.w * std::clamp(m_splashProgress, 0.02f, 1.0f), it.r.h}, kDark.accent);
+    (void)m_splashCanvas->end();
+}
+
+LRESULT CALLBACK AppShell::splashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (m == WM_PAINT && g_shell) {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        g_shell->paintSplash();
+        EndPaint(h, &ps);
+        return 0;
+    }
+    if (m == WM_ERASEBKGND) return 1;
+    return DefWindowProcW(h, m, w, l);
+}
+
+bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
+    g_shell = this;
+    m_inst = inst;
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    wchar_t exe[MAX_PATH * 2];
+    const DWORD n = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
+    const std::filesystem::path dir = std::filesystem::path(std::wstring(exe, n)).parent_path();
+    m_paths.fonts = utf8((dir / L"fonts").wstring());
+    m_paths.boards = utf8((dir / L"boards").wstring());
+    m_paths.icons = utf8((dir / L"icons").wstring());
+    m_paths.menus = utf8((dir / L"menus" / L"menus.json").wstring());
+    m_paths.tokens = utf8((dir / L"tokens" / L"md_tokens.json").wstring());
+
+    auto sb = loadBoard(m_paths.boards, "Splash");
+    if (!sb) {
+        MessageBoxW(nullptr, wide(sb.error().message).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        return false;
+    }
+    m_splashBoard = std::move(sb.value());
+    showSplash(inst);
+
+    // What the splash says is what is loading (the rest loads when it is first used).
+    splashStep("Loading the interface…", 0.10f);
+    m_editor = std::make_unique<fd::Editor>(*this, m_paths);
+    std::string err;
+    if (!m_editor->load(err)) {
+        MessageBoxW(nullptr, wide("The interface could not be loaded:\n" + err).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        return false;
+    }
+    splashStep("Loading effects…", 0.35f);
+    (void)qd_node_types_json();
+    splashStep("Loading plug-ins…", 0.55f);
+    {
+        const std::filesystem::path plugins = wide(settingsDir() + "\\Plugins");
+        std::error_code ec;
+        if (std::filesystem::is_directory(plugins, ec)) (void)qd_plugins_scan(utf8(plugins.wstring()).c_str());
+    }
+    splashStep("Finding audio devices…", 0.75f);
+    (void)qd_audio_devices_json();
+
+    WNDCLASSEXW wc{sizeof wc};
+    wc.style = CS_DBLCLKS;
+    wc.lpfnWndProc = &AppShell::proc;
+    wc.hInstance = inst;
+    wc.hCursor = nullptr;  // the interface sets it
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+    wc.lpszClassName = L"FilmDraftPro2027";
+    RegisterClassExW(&wc);
+    // The title bar carries the logo and the name (Windows draws them), as in Adobe's programs.
+    m_hwnd = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FilmDraft Pro", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+                             1440, 900, nullptr, nullptr, inst, nullptr);
+    if (!m_hwnd) return false;
+    // A dark title bar to match the interface (Windows 10 20H1+ / 11).
+    const BOOL dark = TRUE;
+    DwmSetWindowAttribute(m_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
+    m_scale = Scale::fromDpi(GetDpiForWindow(m_hwnd));
+    splashStep("Preparing the workspace…", 0.9f);
+    auto c = Canvas::createForWindow(m_hwnd, m_scale);
+    if (!c) {
+        MessageBoxW(nullptr, wide(c.error().message).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        return false;
+    }
+    m_canvas = std::move(c.value());
+    (void)m_canvas->loadFonts(m_paths.fonts);
+    if (!openPath.empty()) m_editor->openProject(utf8(openPath));
+    // The device run's project check: the steps are done on the real engine, as the user would.
+    if (const std::wstring script = envVar(L"FILMDRAFT_SCRIPT"); !script.empty()) {
+        std::ifstream in(std::filesystem::path(script), std::ios::binary);
+        const std::string steps((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        m_checkError = m_editor->runCheckScript(steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps);
+    }
+    if (const std::wstring shot = envVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
+        splashStep("Ready", 1.0f);
+        saveWindowPng(m_splash, shot);
+        PostQuitMessage(0);
+    }
+    splashStep("Ready", 1.0f);
+    if (m_splash) DestroyWindow(m_splash);
+    m_splash = nullptr;
+    m_splashCanvas.reset();
+    ShowWindow(m_hwnd, SW_SHOWMAXIMIZED);
+    SetTimer(m_hwnd, kTimer, 15, nullptr);
+    // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
+    // the check's steps failed (the reason is written beside the picture).
+    m_shot = envVar(L"FILMDRAFT_SHOT");
+    if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
+    return true;
+}
+
+int AppShell::run() {
+    MSG msg;
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    m_editor.reset();
+    return m_exitCode;
+}
+
+// ---------------------------------------------------------------- host services
+std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) {
+    POINT pt{LONG(std::lround(x * f())), LONG(std::lround(y * f()))};
+    ClientToScreen(m_hwnd, &pt);
+    PopupOptions o;
+    o.owner = m_hwnd;
+    o.fontsDir = m_paths.fonts;
+    o.iconsDir = m_paths.icons;
+    if (barIndex >= 0)
+        o.barSwitch = [this, barIndex](int sx, int sy) {
+            POINT p{sx, sy};
+            ScreenToClient(m_hwnd, &p);
+            const int i = m_editor->barTitleAt(float(p.x) / f(), float(p.y) / f());
+            return i == barIndex ? -1 : i;
+        };
+    return draftui::popupMenu(items, pt.x, pt.y, o);
+}
+
+void AppShell::setCursor(fd::Cursor c) {
+    const wchar_t* id = IDC_ARROW;
+    switch (c) {
+    case fd::Cursor::Hand: id = IDC_HAND; break;
+    case fd::Cursor::SizeWE: id = IDC_SIZEWE; break;
+    case fd::Cursor::SizeNS: id = IDC_SIZENS; break;
+    case fd::Cursor::Move: id = IDC_SIZEALL; break;
+    case fd::Cursor::IBeam: id = IDC_IBEAM; break;
+    case fd::Cursor::Blade: id = IDC_CROSS; break;
+    case fd::Cursor::No: id = IDC_NO; break;
+    default: break;
+    }
+    m_cursor = LoadCursorW(nullptr, id);
+    SetCursor(m_cursor);
+}
+
+std::vector<std::string> AppShell::openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) {
+    std::vector<std::string> out;
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return out;
+    std::vector<std::wstring> names, specs;
+    for (const auto& t : types) { names.push_back(wide(t.name)); specs.push_back(wide(t.pattern)); }
+    std::vector<COMDLG_FILTERSPEC> f;
+    for (std::size_t i = 0; i < types.size(); ++i) f.push_back({names[i].c_str(), specs[i].c_str()});
+    // An open dialog shows everything the program reads in its first type.
+    dlg->SetTitle(wide(title).c_str());
+    dlg->SetFileTypes(UINT(f.size()), f.data());
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | (many ? FOS_ALLOWMULTISELECT : 0));
+    if (SUCCEEDED(dlg->Show(m_hwnd))) {
+        IShellItemArray* items = nullptr;
+        if (SUCCEEDED(dlg->GetResults(&items))) {
+            DWORD count = 0;
+            items->GetCount(&count);
+            for (DWORD i = 0; i < count; ++i) {
+                IShellItem* it = nullptr;
+                PWSTR p = nullptr;
+                if (SUCCEEDED(items->GetItemAt(i, &it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+                    out.push_back(utf8(p));
+                    CoTaskMemFree(p);
+                }
+                if (it) it->Release();
+            }
+            items->Release();
+        }
+    }
+    dlg->Release();
+    return out;
+}
+
+std::string AppShell::saveFile(const std::string& title, const std::vector<fd::FileType>& types, const std::string& ext,
+                            const std::string& name) {
+    std::string out;
+    IFileSaveDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return out;
+    std::vector<std::wstring> names, specs;
+    for (const auto& t : types) { names.push_back(wide(t.name)); specs.push_back(wide(t.pattern)); }
+    std::vector<COMDLG_FILTERSPEC> f;
+    for (std::size_t i = 0; i < types.size(); ++i) f.push_back({names[i].c_str(), specs[i].c_str()});
+    dlg->SetTitle(wide(title).c_str());
+    dlg->SetFileTypes(UINT(f.size()), f.data());
+    const std::wstring e = wide(ext), n = wide(name);
+    dlg->SetDefaultExtension(e.c_str());
+    dlg->SetFileName(n.c_str());
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+    if (SUCCEEDED(dlg->Show(m_hwnd))) {
+        IShellItem* it = nullptr;
+        PWSTR p = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+            out = utf8(p);
+            CoTaskMemFree(p);
+        }
+        if (it) it->Release();
+    }
+    dlg->Release();
+    return out;
+}
+
+// ---------------------------------------------------------------- questions (board NewProject: "Save changes?")
+// A 400 px card: the title bar (41), the message, the buttons on a 49 px footer: the first (Yes / OK) amber on the
+// right, Cancel beside it, No ("Don't Save") on the left.
+struct AskDialog {
+    HWND hwnd = nullptr;
+    std::unique_ptr<Canvas> canvas;
+    std::string title, text;
+    std::vector<std::string> labels;  // Yes, No, Cancel order
+    int buttons = 1, result = 2, hover = -1;
+    bool done = false;
+    float w = 400, h = 172;
+    Rect button(int i) const {  // i: 0 Yes, 1 No, 2 Cancel
+        const float by = h - 36;
+        auto wOf = [&](int k) { return float(labels[std::size_t(k)].size()) * 6.6f + 22; };
+        if (i == 0) return {w - 16 - wOf(0), by, wOf(0), 24};
+        if (i == 2) return {button(0).x - 8 - wOf(2), by, wOf(2), 24};
+        return {16, by, wOf(1), 24};
+    }
+};
+
+LRESULT CALLBACK askProc(HWND h, UINT m, WPARAM w, LPARAM l);
+
+void paintAsk(AskDialog& d) {
+    Canvas& c = *d.canvas;
+    c.begin();
+    c.clear(rgb(0x1E1E1E));
+    TextStyle t;
+    t.size = 13;
+    t.weight = Weight::SemiBold;
+    t.color = rgb(0xF2F2F2);
+    (void)c.text(d.title, {16, 12, d.w - 32, 16}, t);
+    c.fillRect({0, 40, d.w, 1}, rgba(0xFFFFFF14));
+    TextStyle m;
+    m.size = 12.5f;
+    m.color = rgb(0xDBDBDB);
+    m.wrap = true;
+    m.lineHeight = 18;
+    (void)c.text(d.text, {50, 56, d.w - 66, d.h - 56 - 56}, m);
+    c.fillRect({0, d.h - 49, d.w, 1}, rgba(0xFFFFFF14));
+    for (int i = 0; i < 3; ++i) {
+        if ((d.buttons == 1 && i != 0) || (d.buttons == 2 && i == 2)) continue;
+        const Rect r = d.button(i);
+        const bool primary = i == 0, hot = d.hover == i;
+        c.fillRoundRect(r, 12, primary ? (hot ? rgb(0xF5B366) : rgb(0xF0A34A)) : (hot ? rgb(0x3A3A3A) : rgb(0x2C2C2C)));
+        TextStyle b;
+        b.size = 12;
+        b.align = Align::Center;
+        b.weight = primary ? Weight::SemiBold : Weight::Regular;
+        b.color = primary ? rgb(0x1C1206) : rgb(0xF2F2F2);
+        (void)c.text(d.labels[std::size_t(i)], r, b);
+    }
+    (void)c.end();
+}
+
+int AppShell::ask(const std::string& title, const std::string& text, int buttons, const std::vector<std::string>& labels) {
+    AskDialog d;
+    d.title = title;
+    d.text = text;
+    d.buttons = std::clamp(buttons, 1, 3);
+    d.labels = labels;
+    const std::vector<std::string> def = d.buttons == 1 ? std::vector<std::string>{"OK", "", ""} : std::vector<std::string>{"Yes", "No", "Cancel"};
+    for (std::size_t i = d.labels.size(); i < 3; ++i) d.labels.push_back(def[i]);
+    d.result = d.buttons == 1 ? 0 : d.buttons == 2 ? 1 : 2;  // closing it = OK / No / Cancel
+    // Taller for longer messages (about 50 characters a line).
+    const int lines = 1 + int(std::count(text.begin(), text.end(), '\n')) + int(text.size() / 50);
+    d.h = std::max(172.f, 41 + 15 + lines * 18.f + 30 + 49);
+    WNDCLASSEXW wc{sizeof wc};
+    wc.style = CS_DROPSHADOW;
+    wc.lpfnWndProc = &askProc;
+    wc.hInstance = m_inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"FilmDraftPro2027Ask";
+    RegisterClassExW(&wc);
+    const int pw = int(std::lround(d.w * f())), ph = int(std::lround(d.h * f()));
+    RECT owner{};
+    GetWindowRect(m_hwnd, &owner);
+    d.hwnd = CreateWindowExW(0, wc.lpszClassName, wide(title).c_str(), WS_POPUP, (owner.left + owner.right - pw) / 2,
+                             (owner.top + owner.bottom - ph) / 2, pw, ph, m_hwnd, nullptr, m_inst, nullptr);
+    SetWindowLongPtrW(d.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&d));
+    const DWORD corner = 2;
+    DwmSetWindowAttribute(d.hwnd, 33, &corner, sizeof corner);
+    auto c = Canvas::createForWindow(d.hwnd, m_scale);
+    if (!c) {
+        DestroyWindow(d.hwnd);
+        const int r = MessageBoxW(m_hwnd, wide(text).c_str(), wide(title).c_str(), MB_OK);
+        return r == IDOK ? 0 : 2;
+    }
+    d.canvas = std::move(c.value());
+    (void)d.canvas->loadFonts(m_paths.fonts);
+    const bool wasEnabled = IsWindowEnabled(m_hwnd) != FALSE;
+    EnableWindow(m_hwnd, FALSE);
+    ShowWindow(d.hwnd, SW_SHOW);
+    SetForegroundWindow(d.hwnd);
+    paintAsk(d);
+    MSG msg;
+    while (!d.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { d.done = true; continue; }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) { d.result = 0; d.done = true; continue; }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    if (wasEnabled) EnableWindow(m_hwnd, TRUE);
+    DestroyWindow(d.hwnd);
+    SetForegroundWindow(m_hwnd);
+    return d.result;
+}
+
+LRESULT CALLBACK askProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    auto* d = reinterpret_cast<AskDialog*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    if (!d) return DefWindowProcW(h, m, w, l);
+    const float f = d->canvas ? d->canvas->scale().factor() : 1.0f;
+    auto which = [&](LPARAM lp) {
+        const float x = GET_X_LPARAM(lp) / f, y = GET_Y_LPARAM(lp) / f;
+        for (int i = 0; i < 3; ++i) {
+            if ((d->buttons == 1 && i != 0) || (d->buttons == 2 && i == 2)) continue;
+            const Rect r = d->button(i);
+            if (x >= r.x && x < r.right() && y >= r.y && y < r.bottom()) return i;
+        }
+        return -1;
+    };
+    switch (m) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        if (d->canvas) paintAsk(*d);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_MOUSEMOVE: {
+        const int o = which(l);
+        if (o != d->hover) { d->hover = o; paintAsk(*d); }
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        const int o = which(l);
+        if (o >= 0) { d->result = o; d->done = true; }
+        return 0;
+    }
+    case WM_CLOSE: d->done = true; return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+std::string AppShell::chooseFolder(const std::string& title, const std::string& start) {
+    std::string out;
+    IFileOpenDialog* dlg = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return out;
+    dlg->SetTitle(wide(title).c_str());
+    DWORD opts = 0;
+    dlg->GetOptions(&opts);
+    dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM);
+    IShellItem* folder = nullptr;
+    if (!start.empty() && SUCCEEDED(SHCreateItemFromParsingName(wide(start).c_str(), nullptr, IID_PPV_ARGS(&folder)))) {
+        dlg->SetFolder(folder);
+        folder->Release();
+    }
+    if (SUCCEEDED(dlg->Show(m_hwnd))) {
+        IShellItem* it = nullptr;
+        PWSTR p = nullptr;
+        if (SUCCEEDED(dlg->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &p))) {
+            out = utf8(p);
+            CoTaskMemFree(p);
+        }
+        if (it) it->Release();
+    }
+    dlg->Release();
+    return out;
+}
+
+// ---------------------------------------------------------------- About (board "About")
+struct AboutDialog {
+    HWND hwnd = nullptr;
+    std::unique_ptr<Canvas> canvas;
+    Board board;
+    Rect card;  // the dialog on the board (its card), drawn at 0,0
+    std::map<std::string, std::string> live;  // board text -> what this machine says
+    std::string hover;
+    bool done = false;
+    std::string iconsDir;
+    std::function<Color(Color)> colors;
+};
+
+LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l);
+
+void paintAbout(AboutDialog& d) {
+    d.canvas->begin();
+    d.canvas->clear(rgb(0x1E1E1E));
+    drawBoard(*d.canvas, d.board, -d.card.x, -d.card.y, 1, [&](const BoardItem& it) {
+        if (it.r.x < d.card.x - 1 || it.r.y < d.card.y - 1 || it.r.right() > d.card.right() + 1 || it.r.bottom() > d.card.bottom() + 1)
+            return true;  // the board's backdrop
+        return it.kind == BoardItem::Kind::Text && d.live.count(it.text) > 0;
+    });
+    for (const auto& it : d.board.items) {
+        if (it.kind != BoardItem::Kind::Text) continue;
+        auto f = d.live.find(it.text);
+        if (f == d.live.end()) continue;
+        TextStyle t;
+        t.size = it.size;
+        t.color = it.color;
+        t.weight = it.weight >= 650 ? Weight::Bold : it.weight >= 550 ? Weight::SemiBold : Weight::Regular;
+        (void)d.canvas->text(f->second, {it.r.x - d.card.x, it.r.y - d.card.y, d.card.w - (it.r.x - d.card.x) - 20, it.r.h}, t);
+    }
+    // Hover on the two buttons (C-Button: the pill lightens).
+    for (const char* label : {"Copy system info", "OK"}) {
+        const BoardItem* t = d.board.findText(label);
+        if (!t || d.hover != label) continue;
+        d.canvas->strokeRoundRect({t->r.x - d.card.x - 10, t->r.y - d.card.y - 5, t->r.w + 20, 24}, 12, 1, rgba(0xFFFFFF33));
+    }
+    (void)d.canvas->end();
+}
+
+void AppShell::about() {
+    auto b = loadBoard(m_paths.boards, "About");
+    if (!b) return;
+    AboutDialog d;
+    d.board = std::move(b.value());
+    for (const auto& it : d.board.items)
+        if (it.kind == BoardItem::Kind::Box && it.radius >= 6 && it.r.w > 300 && it.r.w < d.board.w - 10) { d.card = it.r; break; }
+    if (d.card.w <= 0) return;
+    // This machine's facts in place of the board's example lines.
+    std::string version = qd_version();
+    if (auto sp = version.rfind(' '); sp != std::string::npos) version = version.substr(sp + 1);
+    std::string gpu = "CPU";
+    if (auto g = qd::Json::parse(qd_gpu_list_json()); g && g.value().isArray() && g.value().size() > 0)
+        gpu = g.value().asArray()[0].at("name").asString();
+    MEMORYSTATUSEX mem{sizeof mem};
+    GlobalMemoryStatusEx(&mem);
+    char memText[64];
+    std::snprintf(memText, sizeof memText, "%.0f GB memory", double(mem.ullTotalPhys) / (1024.0 * 1024.0 * 1024.0));
+    for (const auto& it : d.board.items) {
+        if (it.kind != BoardItem::Kind::Text) continue;
+        if (it.text.rfind("· Version", 0) == 0) d.live[it.text] = "· Version " + version;
+        else if (it.text.rfind("Licence:", 0) == 0) d.live[it.text] = "Licence: free";
+        else if (it.text.rfind("Renderer:", 0) == 0) d.live[it.text] = "Renderer: " + gpu + " · " + memText;
+    }
+    WNDCLASSEXW wc{sizeof wc};
+    wc.style = CS_DROPSHADOW;
+    wc.lpfnWndProc = &aboutProc;
+    wc.hInstance = m_inst;
+    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    wc.lpszClassName = L"FilmDraftPro2027About";
+    RegisterClassExW(&wc);
+    const int w = int(std::lround(d.card.w * f())), h = int(std::lround(d.card.h * f()));
+    RECT owner{};
+    GetWindowRect(m_hwnd, &owner);
+    const int x = (owner.left + owner.right - w) / 2, y = (owner.top + owner.bottom - h) / 2;
+    d.hwnd = CreateWindowExW(0, wc.lpszClassName, L"About FilmDraft Pro", WS_POPUP, x, y, w, h, m_hwnd, nullptr,
+                             m_inst, nullptr);
+    SetWindowLongPtrW(d.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&d));
+    const DWORD corner = 2;  // DWMWCP_ROUND (the board's radius 6)
+    DwmSetWindowAttribute(d.hwnd, 33, &corner, sizeof corner);
+    auto c = Canvas::createForWindow(d.hwnd, m_scale);
+    if (!c) { DestroyWindow(d.hwnd); return; }
+    d.canvas = std::move(c.value());
+    (void)d.canvas->loadFonts(m_paths.fonts);
+    // The board draws its pictures from boards/: the logo is one of them.
+    EnableWindow(m_hwnd, FALSE);
+    ShowWindow(d.hwnd, SW_SHOW);
+    paintAbout(d);
+    MSG msg;
+    while (!d.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_KEYDOWN && (msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN)) { d.done = true; continue; }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    EnableWindow(m_hwnd, TRUE);
+    DestroyWindow(d.hwnd);
+    SetForegroundWindow(m_hwnd);
+}
+
+LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    auto* d = reinterpret_cast<AboutDialog*>(GetWindowLongPtrW(h, GWLP_USERDATA));
+    if (!d) return DefWindowProcW(h, m, w, l);
+    const float f = d->canvas ? d->canvas->scale().factor() : 1.0f;
+    auto over = [&](LPARAM lp) -> std::string {
+        const float x = GET_X_LPARAM(lp) / f + d->card.x, y = GET_Y_LPARAM(lp) / f + d->card.y;
+        for (const char* label : {"Copy system info", "OK"})
+            if (const BoardItem* t = d->board.findText(label))
+                if (x >= t->r.x - 10 && x < t->r.right() + 10 && y >= t->r.y - 6 && y < t->r.bottom() + 6) return label;
+        if (const BoardItem* t = d->board.findText("Legal notices · Third-party licences · Release notes"))
+            if (x >= t->r.x && x < t->r.right() && y >= t->r.y && y < t->r.bottom()) return "licences";
+        return {};
+    };
+    switch (m) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        if (d->canvas) paintAbout(*d);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_MOUSEMOVE: {
+        const std::string o = over(l);
+        SetCursor(LoadCursorW(nullptr, o.empty() ? IDC_ARROW : IDC_HAND));
+        if (o != d->hover) { d->hover = o; paintAbout(*d); }
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        const std::string o = over(l);
+        if (o == "OK") d->done = true;
+        else if (o == "licences") {
+            wchar_t exe[MAX_PATH * 2];
+            const DWORD n = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
+            const auto lic = std::filesystem::path(std::wstring(exe, n)).parent_path().parent_path() / L"Common" / L"licenses";
+            ShellExecuteW(nullptr, L"open", lic.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        } else if (o == "Copy system info") {
+            std::string info = std::string("FilmDraft Pro 2027\r\n") + qd_version() + "\r\n" + qd_hardware_info_json() + "\r\n";
+            const std::wstring wi = wide(info);
+            if (OpenClipboard(h)) {
+                EmptyClipboard();
+                if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (wi.size() + 1) * sizeof(wchar_t))) {
+                    std::memcpy(GlobalLock(mem), wi.c_str(), (wi.size() + 1) * sizeof(wchar_t));
+                    GlobalUnlock(mem);
+                    SetClipboardData(CF_UNICODETEXT, mem);
+                }
+                CloseClipboard();
+            }
+        }
+        return 0;
+    }
+    case WM_CLOSE: d->done = true; return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
+// ---------------------------------------------------------------- the window
+LRESULT CALLBACK AppShell::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    if (g_shell && g_shell->m_hwnd == h) return g_shell->handle(m, w, l);
+    return DefWindowProcW(h, m, w, l);
+}
+
+LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(m_hwnd, &ps);
+        if (m_canvas && m_editor) {
+            RECT rc{};
+            GetClientRect(m_hwnd, &rc);
+            m_canvas->begin();
+            m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
+            if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
+                if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
+                    m_canvas = std::move(c.value());
+                    (void)m_canvas->loadFonts(m_paths.fonts);
+                }
+            }
+        }
+        EndPaint(m_hwnd, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_SIZE:
+        if (m_canvas) m_canvas->resize(LOWORD(l), HIWORD(l));
+        invalidate();
+        return 0;
+    case WM_DPICHANGED: {
+        m_scale = Scale::fromDpi(HIWORD(w));
+        if (m_canvas) m_canvas->setScale(m_scale);
+        const RECT* r = reinterpret_cast<const RECT*>(l);
+        SetWindowPos(m_hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_GETMINMAXINFO: {
+        auto* mm = reinterpret_cast<MINMAXINFO*>(l);
+        mm->ptMinTrackSize = {LONG(Size::minWindowWidth * f()), LONG(Size::minWindowHeight * f())};
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT) { SetCursor(m_cursor); return TRUE; }
+        break;
+    case WM_TIMER:
+        if (w == kShotTimer) {
+            KillTimer(m_hwnd, kShotTimer);
+            const bool saved = saveWindowPng(m_hwnd, m_shot);
+            if (!m_checkError.empty()) {
+                std::ofstream(std::filesystem::path(m_shot + L".error.txt")) << m_checkError << "\n";
+            }
+            m_exitCode = !saved ? 3 : m_checkError.empty() ? 0 : 2;
+            DestroyWindow(m_hwnd);
+            return 0;
+        }
+        if (m_editor) m_editor->tick();
+        return 0;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN:
+        SetFocus(m_hwnd);
+        m_editor->mouseDown(GET_X_LPARAM(l) / f(), GET_Y_LPARAM(l) / f(), m == WM_RBUTTONDOWN ? 1 : 0, m == WM_LBUTTONDBLCLK, mods());
+        return 0;
+    case WM_LBUTTONUP: case WM_RBUTTONUP:
+        m_editor->mouseUp(GET_X_LPARAM(l) / f(), GET_Y_LPARAM(l) / f(), m == WM_RBUTTONUP ? 1 : 0);
+        return 0;
+    case WM_MOUSEMOVE:
+        if (!m_tracking) {
+            TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, m_hwnd, 0};
+            m_tracking = TrackMouseEvent(&t) != FALSE;
+        }
+        m_editor->mouseMove(GET_X_LPARAM(l) / f(), GET_Y_LPARAM(l) / f(), mods(), (w & MK_LBUTTON) != 0);
+        return 0;
+    case WM_MOUSELEAVE:
+        m_tracking = false;
+        m_editor->mouseLeave();
+        return 0;
+    case WM_CAPTURECHANGED:
+        return 0;
+    case WM_MOUSEWHEEL: {
+        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+        ScreenToClient(m_hwnd, &p);
+        m_editor->wheel(p.x / f(), p.y / f(), GET_WHEEL_DELTA_WPARAM(w) / 120.0f, mods());
+        return 0;
+    }
+    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        if (m_editor->key(int(w), mods())) return 0;
+        break;
+    case WM_CHAR: {
+        // UTF-16 to code points (a pair arrives as two messages).
+        static wchar_t high = 0;
+        const wchar_t ch = wchar_t(w);
+        if (ch >= 0xD800 && ch <= 0xDBFF) { high = ch; return 0; }
+        std::uint32_t cp = ch;
+        if (ch >= 0xDC00 && ch <= 0xDFFF && high) { cp = 0x10000 + ((std::uint32_t(high) - 0xD800) << 10) + (ch - 0xDC00); high = 0; }
+        m_editor->character(cp);
+        return 0;
+    }
+    case WM_SYSCHAR:
+        return 0;  // no beep for Alt combinations the interface handles
+    case WM_DROPFILES: {
+        HDROP drop = reinterpret_cast<HDROP>(w);
+        POINT p{};
+        DragQueryPoint(drop, &p);
+        std::vector<std::string> paths;
+        const UINT n = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+        for (UINT i = 0; i < n; ++i) {
+            wchar_t buf[MAX_PATH * 4];
+            if (DragQueryFileW(drop, i, buf, UINT(std::size(buf)))) paths.push_back(utf8(buf));
+        }
+        DragFinish(drop);
+        m_editor->dropFiles(paths, p.x / f(), p.y / f());
+        return 0;
+    }
+    case kMsgPost: {
+        std::unique_ptr<std::function<void()>> fn(reinterpret_cast<std::function<void()>*>(l));
+        if (*fn) (*fn)();
+        return 0;
+    }
+    case WM_CLOSE:
+        if (m_editor->exporting()) {
+            ask("FilmDraft Pro", "Wait for the export to finish.", 1, {});
+            return 0;
+        }
+        if (!m_editor->canClose()) return 0;
+        DestroyWindow(m_hwnd);
+        return 0;
+    case WM_DESTROY:
+        KillTimer(m_hwnd, kTimer);
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcW(m_hwnd, m, w, l);
+}
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    std::wstring open = cmd ? cmd : L"";
+    if (open.size() >= 2 && open.front() == L'"' && open.back() == L'"') open = open.substr(1, open.size() - 2);
+    int rc = 1;
+    {
+        AppShell shell;
+        if (shell.init(inst, open)) rc = shell.run();
+    }
+    CoUninitialize();
+    return rc;
+}

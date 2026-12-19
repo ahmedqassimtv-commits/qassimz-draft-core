@@ -1,0 +1,4113 @@
+[
+ {
+  "slug": "additive-dissolve",
+  "name": "Additive Dissolve",
+  "path": "Video Transitions › Dissolve",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Adds the two clips together, so it flashes bright in the middle.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/additive-dissolve",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": "transition.additive_dissolve"
+ },
+ {
+  "slug": "alpha-glow",
+  "name": "Alpha Glow",
+  "path": "Video Effects › Stylize",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "A glow around the edges of graphics and text.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/alpha-glow",
+  "rows": [
+   {
+    "label": "Glow",
+    "kind": "slider",
+    "value": "10",
+    "indent": false
+   },
+   {
+    "label": "Brightness",
+    "kind": "slider",
+    "value": "255",
+    "indent": false
+   },
+   {
+    "label": "Start Colour",
+    "kind": "value",
+    "value": "#FFFFFF",
+    "indent": false
+   },
+   {
+    "label": "End Colour",
+    "kind": "value",
+    "value": "#F0A34A",
+    "indent": false
+   },
+   {
+    "label": "Use End Colour",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Fade Out",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   }
+  ],
+  "engine": "filter.glow"
+ },
+ {
+  "slug": "auto-reframe",
+  "name": "Auto Reframe",
+  "path": "Video Effects › Transform",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Follows the subject to make 9:16, 1:1 or 4:5 versions.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/auto-reframe",
+  "rows": [
+   {
+    "label": "Motion Preset",
+    "kind": "choice",
+    "value": "Default",
+    "indent": false
+   },
+   {
+    "label": "Aspect",
+    "kind": "choice",
+    "value": "9:16 Vertical",
+    "indent": false
+   },
+   {
+    "label": "Reframe Offset",
+    "kind": "value",
+    "value": "40.0 0.0",
+    "indent": false
+   },
+   {
+    "label": "Reframe Scale",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Reframe Rotation",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Analyze again",
+    "kind": "value",
+    "value": "",
+    "indent": true
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "basic3d",
+  "name": "Basic 3D",
+  "path": "Video Effects › Perspective",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Swivels and tilts the image in 3D space.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/basic3d",
+  "rows": [
+   {
+    "label": "Swivel",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Tilt",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Distance to Image",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Show Specular Highlight",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Draw Preview Wireframe",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "bevel-alpha",
+  "name": "Bevel Alpha",
+  "path": "Video Effects › Perspective",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Adds a lit, chiselled edge to graphics.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/bevel-alpha",
+  "rows": [
+   {
+    "label": "Edge Thickness",
+    "kind": "slider",
+    "value": "2.00",
+    "indent": false
+   },
+   {
+    "label": "Light Angle",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Light Colour",
+    "kind": "value",
+    "value": "#FFFFFF",
+    "indent": false
+   },
+   {
+    "label": "Light Intensity",
+    "kind": "slider",
+    "value": "0.40",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "black-white",
+  "name": "Black & White",
+  "path": "Video Effects › Image Control",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Removes all colour. It has no settings.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/black-white",
+  "rows": [
+   {
+    "label": "This effect has no settings. Use Opacity and blend in Effect Controls to mix it.",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   }
+  ],
+  "engine": "fx.image.black_white"
+ },
+ {
+  "slug": "brightness-contrast",
+  "name": "Brightness & Contrast",
+  "path": "Video Effects › Adjust",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Lifts or lowers the whole image and widens or narrows the gap between darks and lights.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/brightness-contrast",
+  "rows": [
+   {
+    "label": "Brightness",
+    "kind": "slider",
+    "value": "12.0",
+    "indent": false
+   },
+   {
+    "label": "Contrast",
+    "kind": "slider",
+    "value": "20.0",
+    "indent": false
+   }
+  ],
+  "engine": "fx.color.brightness_contrast"
+ },
+ {
+  "slug": "camera-blur",
+  "name": "Camera Blur",
+  "path": "Video Effects › Blur & Sharpen",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Out-of-focus blur shaped like a lens aperture.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/camera-blur",
+  "rows": [
+   {
+    "label": "Percent Blur",
+    "kind": "slider",
+    "value": "30",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "change-to-color",
+  "name": "Change to Colour",
+  "path": "Video Effects › Color Correction",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Replaces one colour with another.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/change-to-color",
+  "rows": [
+   {
+    "label": "From",
+    "kind": "value",
+    "value": "#E8A13F",
+    "indent": false
+   },
+   {
+    "label": "To",
+    "kind": "value",
+    "value": "#2F86CF",
+    "indent": false
+   },
+   {
+    "label": "Change",
+    "kind": "choice",
+    "value": "Hue",
+    "indent": false
+   },
+   {
+    "label": "Change By",
+    "kind": "choice",
+    "value": "Setting to Colour",
+    "indent": false
+   },
+   {
+    "label": "Hue Tolerance",
+    "kind": "slider",
+    "value": "5.0 %",
+    "indent": false
+   },
+   {
+    "label": "Softness",
+    "kind": "slider",
+    "value": "50.0 %",
+    "indent": false
+   },
+   {
+    "label": "View Correction Matte",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "channel-mixer",
+  "name": "Channel Mixer",
+  "path": "Audio Effects › Stereo Imagery",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Routes and mixes left and right channels.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/channel-mixer",
+  "rows": [
+   {
+    "label": "L from L",
+    "kind": "slider",
+    "value": "100 %",
+    "indent": false
+   },
+   {
+    "label": "L from R",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   },
+   {
+    "label": "R from L",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   },
+   {
+    "label": "R from R",
+    "kind": "slider",
+    "value": "100 %",
+    "indent": false
+   },
+   {
+    "label": "Invert Left",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Invert Right",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": "fx.channel.channel_mixer"
+ },
+ {
+  "slug": "circle-fx",
+  "name": "Circle",
+  "path": "Video Effects › Generate",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Draws a solid or feathered circle or ring.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/circle-fx",
+  "rows": [
+   {
+    "label": "Center",
+    "kind": "value",
+    "value": "960.0 540.0",
+    "indent": false
+   },
+   {
+    "label": "Radius",
+    "kind": "slider",
+    "value": "260.0",
+    "indent": false
+   },
+   {
+    "label": "Edge",
+    "kind": "choice",
+    "value": "None",
+    "indent": false
+   },
+   {
+    "label": "Feather Outer Edge",
+    "kind": "slider",
+    "value": "40.0",
+    "indent": false
+   },
+   {
+    "label": "Invert Circle",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Colour",
+    "kind": "value",
+    "value": "#000000",
+    "indent": false
+   },
+   {
+    "label": "Opacity",
+    "kind": "slider",
+    "value": "70 %",
+    "indent": false
+   },
+   {
+    "label": "Blending Mode",
+    "kind": "choice",
+    "value": "Normal",
+    "indent": false
+   }
+  ],
+  "engine": "shape.circle"
+ },
+ {
+  "slug": "clip-name",
+  "name": "Clip Name",
+  "path": "Video Effects › Video",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Burns the clip name into the picture.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/clip-name",
+  "rows": [
+   {
+    "label": "Position",
+    "kind": "value",
+    "value": "960.0 980.0",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Centre",
+    "indent": false
+   },
+   {
+    "label": "Size",
+    "kind": "slider",
+    "value": "12.0 %",
+    "indent": false
+   },
+   {
+    "label": "Opacity",
+    "kind": "slider",
+    "value": "60.0 %",
+    "indent": false
+   },
+   {
+    "label": "Display",
+    "kind": "choice",
+    "value": "Sequence Clip Name",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "color-balance",
+  "name": "Colour Balance (RGB)",
+  "path": "Video Effects › Color Correction",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Raises or lowers each of red, green and blue.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/color-balance",
+  "rows": [
+   {
+    "label": "Red",
+    "kind": "slider",
+    "value": "110",
+    "indent": false
+   },
+   {
+    "label": "Green",
+    "kind": "slider",
+    "value": "100",
+    "indent": false
+   },
+   {
+    "label": "Blue",
+    "kind": "slider",
+    "value": "92",
+    "indent": false
+   }
+  ],
+  "engine": "fx.color.color_balance"
+ },
+ {
+  "slug": "color-pass",
+  "name": "Colour Pass",
+  "path": "Video Effects › Color Correction",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Keeps one colour and turns the rest grey.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/color-pass",
+  "rows": [
+   {
+    "label": "Colour",
+    "kind": "value",
+    "value": "#E8A13F",
+    "indent": false
+   },
+   {
+    "label": "Similarity",
+    "kind": "slider",
+    "value": "20",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "constant-gain",
+  "name": "Constant Gain",
+  "path": "Audio Transitions › Crossfade",
+  "section": "AUDIO TRANSITION",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "A straight linear crossfade; can dip in the middle.",
+  "apply": "Drag onto an audio cut, or press Ctrl+Shift+D for the default.",
+  "icon": "effects/constant-gain",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "constant-power",
+  "name": "Constant Power",
+  "path": "Audio Transitions › Crossfade",
+  "section": "AUDIO TRANSITION",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "A smooth crossfade that keeps loudness even. The default audio transition.",
+  "apply": "Drag onto an audio cut, or press Ctrl+Shift+D for the default.",
+  "icon": "effects/constant-power",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "corner-pin",
+  "name": "Corner Pin",
+  "path": "Video Effects › Distort",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Pins each corner to a new point, for screens and signs.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/corner-pin",
+  "rows": [
+   {
+    "label": "Upper Left",
+    "kind": "value",
+    "value": "120.0 80.0",
+    "indent": false
+   },
+   {
+    "label": "Upper Right",
+    "kind": "value",
+    "value": "1800.0 40.0",
+    "indent": false
+   },
+   {
+    "label": "Lower Left",
+    "kind": "value",
+    "value": "90.0 1020.0",
+    "indent": false
+   },
+   {
+    "label": "Lower Right",
+    "kind": "value",
+    "value": "1830.0 1060.0",
+    "indent": false
+   }
+  ],
+  "engine": "fx.perspective.corner_pin"
+ },
+ {
+  "slug": "crop",
+  "name": "Crop",
+  "path": "Video Effects › Transform",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Trims the edges, with optional zoom to fill.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/crop",
+  "rows": [
+   {
+    "label": "Left",
+    "kind": "slider",
+    "value": "0.0 %",
+    "indent": false
+   },
+   {
+    "label": "Top",
+    "kind": "slider",
+    "value": "0.0 %",
+    "indent": false
+   },
+   {
+    "label": "Right",
+    "kind": "slider",
+    "value": "0.0 %",
+    "indent": false
+   },
+   {
+    "label": "Bottom",
+    "kind": "slider",
+    "value": "12.0 %",
+    "indent": false
+   },
+   {
+    "label": "Zoom",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Feather Edges",
+    "kind": "slider",
+    "value": "0",
+    "indent": false
+   }
+  ],
+  "engine": "fx.transform.crop"
+ },
+ {
+  "slug": "cross-dissolve",
+  "name": "Cross Dissolve",
+  "path": "Video Transitions › Dissolve",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Fades one clip into the next. The default video transition.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/cross-dissolve",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Anti-aliasing Quality",
+    "kind": "choice",
+    "value": "Off",
+    "indent": false
+   }
+  ],
+  "engine": "transition.dissolve"
+ },
+ {
+  "slug": "cross-zoom",
+  "name": "Cross Zoom",
+  "path": "Video Transitions › Zoom",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Zooms into the cut and out of the next clip.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/cross-zoom",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Center",
+    "kind": "value",
+    "value": "960.0 540.0",
+    "indent": false
+   },
+   {
+    "label": "Zoom",
+    "kind": "slider",
+    "value": "200 %",
+    "indent": false
+   }
+  ],
+  "engine": "transition.cross_zoom"
+ },
+ {
+  "slug": "de-esser",
+  "name": "DeEsser",
+  "path": "Audio Effects › Amplitude and Compression",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Softens harsh S sounds.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/de-esser",
+  "rows": [
+   {
+    "label": "Mode",
+    "kind": "choice",
+    "value": "Broadband",
+    "indent": false
+   },
+   {
+    "label": "Threshold",
+    "kind": "slider",
+    "value": "-28.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Center Frequency",
+    "kind": "value",
+    "value": "6000 Hz",
+    "indent": false
+   },
+   {
+    "label": "Bandwidth",
+    "kind": "value",
+    "value": "3000 Hz",
+    "indent": false
+   },
+   {
+    "label": "Output",
+    "kind": "choice",
+    "value": "Audio",
+    "indent": false
+   }
+  ],
+  "engine": "afx.deesser"
+ },
+ {
+  "slug": "de-hum",
+  "name": "DeHum",
+  "path": "Audio Effects › Noise Reduction › Restoration",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Removes mains hum and its harmonics.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/de-hum",
+  "rows": [
+   {
+    "label": "Frequency",
+    "kind": "choice",
+    "value": "50 Hz",
+    "indent": false
+   },
+   {
+    "label": "Number of harmonics",
+    "kind": "slider",
+    "value": "4",
+    "indent": false
+   },
+   {
+    "label": "Gain",
+    "kind": "slider",
+    "value": "-40.0 dB",
+    "indent": false
+   }
+  ],
+  "engine": "afx.hum_remover"
+ },
+ {
+  "slug": "de-noise",
+  "name": "DeNoise",
+  "path": "Audio Effects › Noise Reduction › Restoration",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Lowers steady background noise like hiss and air conditioning.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/de-noise",
+  "rows": [
+   {
+    "label": "Amount",
+    "kind": "slider",
+    "value": "40 %",
+    "indent": false
+   },
+   {
+    "label": "Processing focus",
+    "kind": "choice",
+    "value": "Focus on all frequencies",
+    "indent": false
+   },
+   {
+    "label": "Gain",
+    "kind": "slider",
+    "value": "0.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Output noise only",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "de-reverb",
+  "name": "DeReverb",
+  "path": "Audio Effects › Noise Reduction › Restoration",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Removes room echo from dialogue.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/de-reverb",
+  "rows": [
+   {
+    "label": "Amount",
+    "kind": "slider",
+    "value": "50 %",
+    "indent": false
+   },
+   {
+    "label": "Processing focus",
+    "kind": "choice",
+    "value": "Focus on all frequencies",
+    "indent": false
+   },
+   {
+    "label": "Gain",
+    "kind": "slider",
+    "value": "0.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Auto gain",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "delay",
+  "name": "Delay",
+  "path": "Audio Effects › Delay and Echo",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Repeats the sound after a set time.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/delay",
+  "rows": [
+   {
+    "label": "Delay Time",
+    "kind": "value",
+    "value": "300 ms",
+    "indent": false
+   },
+   {
+    "label": "Feedback",
+    "kind": "slider",
+    "value": "30 %",
+    "indent": false
+   },
+   {
+    "label": "Mix",
+    "kind": "slider",
+    "value": "25 %",
+    "indent": false
+   }
+  ],
+  "engine": "afx.delay"
+ },
+ {
+  "slug": "dip-to-black",
+  "name": "Dip to Black",
+  "path": "Video Transitions › Dissolve",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Fades out to black, then in to the next clip.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/dip-to-black",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": "transition.dip_black"
+ },
+ {
+  "slug": "dip-to-white",
+  "name": "Dip to White",
+  "path": "Video Transitions › Dissolve",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Fades out to white, then in to the next clip.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/dip-to-white",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": "transition.dip_white"
+ },
+ {
+  "slug": "directional-blur",
+  "name": "Directional Blur",
+  "path": "Video Effects › Blur & Sharpen",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Smears the image along one angle, as if it moved fast.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/directional-blur",
+  "rows": [
+   {
+    "label": "Direction",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Blur Length",
+    "kind": "slider",
+    "value": "12.0",
+    "indent": false
+   }
+  ],
+  "engine": "fx.blur.directional"
+ },
+ {
+  "slug": "drop-shadow",
+  "name": "Drop Shadow",
+  "path": "Video Effects › Perspective",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Casts a soft shadow behind a graphic or a scaled clip.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/drop-shadow",
+  "rows": [
+   {
+    "label": "Shadow Colour",
+    "kind": "value",
+    "value": "#000000",
+    "indent": false
+   },
+   {
+    "label": "Opacity",
+    "kind": "slider",
+    "value": "50 %",
+    "indent": false
+   },
+   {
+    "label": "Direction",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Distance",
+    "kind": "slider",
+    "value": "8.0",
+    "indent": false
+   },
+   {
+    "label": "Softness",
+    "kind": "slider",
+    "value": "12.0",
+    "indent": false
+   },
+   {
+    "label": "Shadow Only",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "dynamics",
+  "name": "Dynamics",
+  "path": "Audio Effects › Amplitude and Compression",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Gate, compressor, expander and limiter in one.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/dynamics",
+  "rows": [
+   {
+    "label": "AutoGate",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Enabled",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Threshold",
+    "kind": "value",
+    "value": "-50.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Compressor",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Enabled",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Threshold",
+    "kind": "slider",
+    "value": "-18.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Ratio",
+    "kind": "choice",
+    "value": "3:1",
+    "indent": false
+   },
+   {
+    "label": "Attack",
+    "kind": "value",
+    "value": "10 ms",
+    "indent": false
+   },
+   {
+    "label": "Release",
+    "kind": "value",
+    "value": "100 ms",
+    "indent": false
+   },
+   {
+    "label": "Auto",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Makeup",
+    "kind": "slider",
+    "value": "2.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Limiter",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Enabled",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Threshold",
+    "kind": "slider",
+    "value": "-1.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Soft Clip",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "echo",
+  "name": "Echo",
+  "path": "Video Effects › Time",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Repeats earlier frames on top, for trails.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/echo",
+  "rows": [
+   {
+    "label": "Echo Time (seconds)",
+    "kind": "value",
+    "value": "-0.033",
+    "indent": false
+   },
+   {
+    "label": "Number of Echoes",
+    "kind": "slider",
+    "value": "3",
+    "indent": false
+   },
+   {
+    "label": "Starting Intensity",
+    "kind": "slider",
+    "value": "1.00",
+    "indent": false
+   },
+   {
+    "label": "Decay",
+    "kind": "slider",
+    "value": "0.50",
+    "indent": false
+   },
+   {
+    "label": "Echo Operator",
+    "kind": "choice",
+    "value": "Add",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "emboss",
+  "name": "Emboss",
+  "path": "Video Effects › Stylize",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Grey relief that looks pressed into metal.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/emboss",
+  "rows": [
+   {
+    "label": "Direction",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Relief",
+    "kind": "slider",
+    "value": "1.70",
+    "indent": false
+   },
+   {
+    "label": "Contrast",
+    "kind": "slider",
+    "value": "100",
+    "indent": false
+   },
+   {
+    "label": "Blend With Original",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   }
+  ],
+  "engine": "fx.stylize.emboss"
+ },
+ {
+  "slug": "enhance-speech",
+  "name": "Enhance Speech",
+  "path": "Audio Effects › Noise Reduction › Restoration",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "New in 2027. Cleans dialogue on this computer: noise, room and level in one step.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/enhance-speech",
+  "rows": [
+   {
+    "label": "Enhance",
+    "kind": "value",
+    "value": "",
+    "indent": true
+   },
+   {
+    "label": "Enhanced on this computer · 1 min 40 s",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Mix Amount",
+    "kind": "slider",
+    "value": "70 %",
+    "indent": false
+   },
+   {
+    "label": "Reduce background",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Keep breaths",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "exponential-fade",
+  "name": "Exponential Fade",
+  "path": "Audio Transitions › Crossfade",
+  "section": "AUDIO TRANSITION",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Fades out slowly then quickly, for natural endings.",
+  "apply": "Drag onto an audio cut, or press Ctrl+Shift+D for the default.",
+  "icon": "effects/exponential-fade",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "extract",
+  "name": "Extract",
+  "path": "Video Effects › Adjust",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Turns the image black and white by a brightness range.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/extract",
+  "rows": [
+   {
+    "label": "Black Input Level",
+    "kind": "value",
+    "value": "40",
+    "indent": false
+   },
+   {
+    "label": "White Input Level",
+    "kind": "value",
+    "value": "200",
+    "indent": false
+   },
+   {
+    "label": "Softness",
+    "kind": "slider",
+    "value": "20",
+    "indent": false
+   },
+   {
+    "label": "Invert",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "film-dissolve",
+  "name": "Film Dissolve",
+  "path": "Video Transitions › Dissolve",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "A dissolve in linear colour, like a film lab.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/film-dissolve",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "film-grain",
+  "name": "Film Grain",
+  "path": "Video Effects › Noise & Grain",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Photographic grain with size and softness.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/film-grain",
+  "rows": [
+   {
+    "label": "Amount",
+    "kind": "slider",
+    "value": "30.0",
+    "indent": false
+   },
+   {
+    "label": "Size",
+    "kind": "slider",
+    "value": "1.2",
+    "indent": false
+   },
+   {
+    "label": "Softness",
+    "kind": "slider",
+    "value": "20.0",
+    "indent": false
+   },
+   {
+    "label": "Saturation",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "find-edges",
+  "name": "Find Edges",
+  "path": "Video Effects › Stylize",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Draws the edges as lines, like a sketch.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/find-edges",
+  "rows": [
+   {
+    "label": "Invert",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Blend With Original",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   }
+  ],
+  "engine": "fx.stylize.find_edges"
+ },
+ {
+  "slug": "four-color-gradient",
+  "name": "4-Colour Gradient",
+  "path": "Video Effects › Generate",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Blends four colours from four points.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/four-color-gradient",
+  "rows": [
+   {
+    "label": "Positions & Colours",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Point 1",
+    "kind": "value",
+    "value": "192.0 108.0",
+    "indent": false
+   },
+   {
+    "label": "Colour 1",
+    "kind": "value",
+    "value": "#F0A34A",
+    "indent": false
+   },
+   {
+    "label": "Point 2",
+    "kind": "value",
+    "value": "1728.0 108.0",
+    "indent": false
+   },
+   {
+    "label": "Colour 2",
+    "kind": "value",
+    "value": "#C9567E",
+    "indent": false
+   },
+   {
+    "label": "Point 3",
+    "kind": "value",
+    "value": "192.0 972.0",
+    "indent": false
+   },
+   {
+    "label": "Colour 3",
+    "kind": "value",
+    "value": "#2F86CF",
+    "indent": false
+   },
+   {
+    "label": "Point 4",
+    "kind": "value",
+    "value": "1728.0 972.0",
+    "indent": false
+   },
+   {
+    "label": "Colour 4",
+    "kind": "value",
+    "value": "#1F9E78",
+    "indent": false
+   },
+   {
+    "label": "Blend",
+    "kind": "slider",
+    "value": "100",
+    "indent": false
+   },
+   {
+    "label": "Jitter",
+    "kind": "slider",
+    "value": "0",
+    "indent": false
+   },
+   {
+    "label": "Opacity",
+    "kind": "slider",
+    "value": "60 %",
+    "indent": false
+   },
+   {
+    "label": "Blending Mode",
+    "kind": "choice",
+    "value": "Soft Light",
+    "indent": false
+   }
+  ],
+  "engine": "fx.generate.four_color_gradient"
+ },
+ {
+  "slug": "gamma-correction",
+  "name": "Gamma Correction",
+  "path": "Video Effects › Image Control",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Brightens or darkens the midtones only.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/gamma-correction",
+  "rows": [
+   {
+    "label": "Gamma",
+    "kind": "slider",
+    "value": "8",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "gaussian-blur",
+  "name": "Gaussian Blur",
+  "path": "Video Effects › Blur & Sharpen",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Softens the image evenly. Use small values to calm detail, large ones for backgrounds.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/gaussian-blur",
+  "rows": [
+   {
+    "label": "Blurriness",
+    "kind": "slider",
+    "value": "24.0",
+    "indent": false
+   },
+   {
+    "label": "Blur Dimensions",
+    "kind": "choice",
+    "value": "Horizontal and Vertical",
+    "indent": false
+   },
+   {
+    "label": "Repeat Edge Pixels",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   }
+  ],
+  "engine": "filter.blur"
+ },
+ {
+  "slug": "gradient",
+  "name": "Gradient",
+  "path": "Video Effects › Generate",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Draws a linear or radial ramp between two colours.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/gradient",
+  "rows": [
+   {
+    "label": "Start of Ramp",
+    "kind": "value",
+    "value": "960.0 0.0",
+    "indent": false
+   },
+   {
+    "label": "Start Colour",
+    "kind": "value",
+    "value": "#1C1206",
+    "indent": false
+   },
+   {
+    "label": "End of Ramp",
+    "kind": "value",
+    "value": "960.0 1080.0",
+    "indent": false
+   },
+   {
+    "label": "End Colour",
+    "kind": "value",
+    "value": "#F0A34A",
+    "indent": false
+   },
+   {
+    "label": "Ramp Shape",
+    "kind": "choice",
+    "value": "Linear Ramp",
+    "indent": false
+   },
+   {
+    "label": "Ramp Scatter",
+    "kind": "slider",
+    "value": "0",
+    "indent": false
+   },
+   {
+    "label": "Blend With Original",
+    "kind": "slider",
+    "value": "50 %",
+    "indent": false
+   }
+  ],
+  "engine": "source.gradient"
+ },
+ {
+  "slug": "hard-limiter",
+  "name": "Hard Limiter",
+  "path": "Audio Effects › Amplitude and Compression",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Stops the mix from going over a ceiling.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/hard-limiter",
+  "rows": [
+   {
+    "label": "Maximum Amplitude",
+    "kind": "slider",
+    "value": "-1.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Input Boost",
+    "kind": "slider",
+    "value": "0.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Look-ahead Time",
+    "kind": "value",
+    "value": "7 ms",
+    "indent": false
+   },
+   {
+    "label": "Release Time",
+    "kind": "value",
+    "value": "100 ms",
+    "indent": false
+   },
+   {
+    "label": "Link Channels",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   }
+  ],
+  "engine": "afx.hard_limiter"
+ },
+ {
+  "slug": "horizontal-flip",
+  "name": "Horizontal Flip",
+  "path": "Video Effects › Transform",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Mirrors the clip left to right. It has no settings.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/horizontal-flip",
+  "rows": [
+   {
+    "label": "This effect has no settings.",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   }
+  ],
+  "engine": "fx.transform.flip"
+ },
+ {
+  "slug": "invert",
+  "name": "Invert",
+  "path": "Video Effects › Channel",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Flips the colour or brightness of a channel.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/invert",
+  "rows": [
+   {
+    "label": "Channel",
+    "kind": "choice",
+    "value": "RGB",
+    "indent": false
+   },
+   {
+    "label": "Blend With Original",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   }
+  ],
+  "engine": "fx.channel.invert"
+ },
+ {
+  "slug": "iris-round",
+  "name": "Iris Round",
+  "path": "Video Transitions › Iris",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "The next clip opens from a circle.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/iris-round",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Center",
+    "kind": "value",
+    "value": "960.0 540.0",
+    "indent": false
+   },
+   {
+    "label": "Border Width",
+    "kind": "value",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Border Colour",
+    "kind": "value",
+    "value": "#FFFFFF",
+    "indent": false
+   }
+  ],
+  "engine": "transition.iris_round"
+ },
+ {
+  "slug": "lens-distortion",
+  "name": "Lens Distortion",
+  "path": "Video Effects › Distort",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Adds or removes barrel and pincushion bend.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/lens-distortion",
+  "rows": [
+   {
+    "label": "Curvature",
+    "kind": "slider",
+    "value": "-20",
+    "indent": false
+   },
+   {
+    "label": "Vertical Decentering",
+    "kind": "slider",
+    "value": "0",
+    "indent": false
+   },
+   {
+    "label": "Horizontal Decentering",
+    "kind": "slider",
+    "value": "0",
+    "indent": false
+   },
+   {
+    "label": "Vertical Prism FX",
+    "kind": "slider",
+    "value": "0",
+    "indent": false
+   },
+   {
+    "label": "Horizontal Prism FX",
+    "kind": "slider",
+    "value": "0",
+    "indent": false
+   },
+   {
+    "label": "Fill Alpha",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Fill Colour",
+    "kind": "value",
+    "value": "#FFFFFF",
+    "indent": false
+   }
+  ],
+  "engine": "fx.distort.lens_distortion"
+ },
+ {
+  "slug": "lens-flare",
+  "name": "Lens Flare",
+  "path": "Video Effects › Generate",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "A bright lens flare with rings and streaks.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/lens-flare",
+  "rows": [
+   {
+    "label": "Flare Center",
+    "kind": "value",
+    "value": "1380.0 260.0",
+    "indent": false
+   },
+   {
+    "label": "Flare Brightness",
+    "kind": "slider",
+    "value": "120 %",
+    "indent": false
+   },
+   {
+    "label": "Lens Type",
+    "kind": "choice",
+    "value": "50-300mm Zoom",
+    "indent": false
+   },
+   {
+    "label": "Blend With Original",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   }
+  ],
+  "engine": "fx.generate.lens_flare"
+ },
+ {
+  "slug": "levels",
+  "name": "Levels",
+  "path": "Video Effects › Adjust",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Sets black, white and gamma points for each channel.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/levels",
+  "rows": [
+   {
+    "label": "Channel",
+    "kind": "choice",
+    "value": "RGB",
+    "indent": false
+   },
+   {
+    "label": "Black Input Level",
+    "kind": "value",
+    "value": "12",
+    "indent": false
+   },
+   {
+    "label": "White Input Level",
+    "kind": "value",
+    "value": "240",
+    "indent": false
+   },
+   {
+    "label": "Black Output Level",
+    "kind": "value",
+    "value": "0",
+    "indent": false
+   },
+   {
+    "label": "White Output Level",
+    "kind": "value",
+    "value": "255",
+    "indent": false
+   },
+   {
+    "label": "Gamma",
+    "kind": "slider",
+    "value": "100",
+    "indent": false
+   }
+  ],
+  "engine": "fx.adjust.levels"
+ },
+ {
+  "slug": "light-cuts-slash",
+  "name": "Light Cuts Slash",
+  "path": "Video Transitions › Light Cuts",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "The FilmDraft signature: two slanted amber cuts sweep across and reveal the next clip.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/light-cuts-slash",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Angle",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Slash Count",
+    "kind": "slider",
+    "value": "2",
+    "indent": false
+   },
+   {
+    "label": "Slash Width",
+    "kind": "slider",
+    "value": "28 %",
+    "indent": false
+   },
+   {
+    "label": "Edge Glow",
+    "kind": "slider",
+    "value": "40 %",
+    "indent": false
+   },
+   {
+    "label": "Colour",
+    "kind": "value",
+    "value": "#F0A34A",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "linear-wipe",
+  "name": "Linear Wipe",
+  "path": "Video Effects › Transition",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Wipes the clip away along a straight edge.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/linear-wipe",
+  "rows": [
+   {
+    "label": "Transition Completion",
+    "kind": "slider",
+    "value": "40 %",
+    "indent": false
+   },
+   {
+    "label": "Wipe Angle",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Feather",
+    "kind": "slider",
+    "value": "20.0",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "luma-key",
+  "name": "Luma Key",
+  "path": "Video Effects › Keying",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Makes dark or bright parts transparent.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/luma-key",
+  "rows": [
+   {
+    "label": "Threshold",
+    "kind": "slider",
+    "value": "50.0 %",
+    "indent": false
+   },
+   {
+    "label": "Cutoff",
+    "kind": "slider",
+    "value": "10.0 %",
+    "indent": false
+   }
+  ],
+  "engine": "fx.keying.luma_key"
+ },
+ {
+  "slug": "lumetri-color",
+  "name": "Lumetri Color",
+  "path": "Video Effects › Color Correction",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "The full grading tool: basic correction, creative looks, curves, colour wheels, HSL and vignette.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/lumetri-color",
+  "rows": [
+   {
+    "label": "Basic Correction",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Input LUT",
+    "kind": "choice",
+    "value": "None",
+    "indent": false
+   },
+   {
+    "label": "Temperature",
+    "kind": "slider",
+    "value": "6.2",
+    "indent": false
+   },
+   {
+    "label": "Tint",
+    "kind": "slider",
+    "value": "-1.4",
+    "indent": false
+   },
+   {
+    "label": "Exposure",
+    "kind": "slider",
+    "value": "0.3",
+    "indent": false
+   },
+   {
+    "label": "Contrast",
+    "kind": "slider",
+    "value": "12.0",
+    "indent": false
+   },
+   {
+    "label": "Highlights",
+    "kind": "slider",
+    "value": "-18.0",
+    "indent": false
+   },
+   {
+    "label": "Shadows",
+    "kind": "slider",
+    "value": "10.0",
+    "indent": false
+   },
+   {
+    "label": "Whites",
+    "kind": "slider",
+    "value": "4.0",
+    "indent": false
+   },
+   {
+    "label": "Blacks",
+    "kind": "slider",
+    "value": "-6.0",
+    "indent": false
+   },
+   {
+    "label": "Saturation",
+    "kind": "slider",
+    "value": "108.0",
+    "indent": false
+   },
+   {
+    "label": "Creative",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Look",
+    "kind": "choice",
+    "value": "Nile Warm",
+    "indent": false
+   },
+   {
+    "label": "Intensity",
+    "kind": "slider",
+    "value": "70.0",
+    "indent": false
+   },
+   {
+    "label": "Curves",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Color Wheels & Match",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Shadows",
+    "kind": "value",
+    "value": "Midtones Highlights",
+    "indent": true
+   },
+   {
+    "label": "HSL Secondary",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Vignette",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Amount",
+    "kind": "slider",
+    "value": "-1.2",
+    "indent": false
+   }
+  ],
+  "engine": "fx.color.lumetri_basic"
+ },
+ {
+  "slug": "median",
+  "name": "Median",
+  "path": "Video Effects › Noise & Grain",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Smooths noise and gives a painted look at high values.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/median",
+  "rows": [
+   {
+    "label": "Radius",
+    "kind": "slider",
+    "value": "4",
+    "indent": false
+   },
+   {
+    "label": "Operate on Alpha Channel",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "mirror",
+  "name": "Mirror",
+  "path": "Video Effects › Distort",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Reflects the image across a line.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/mirror",
+  "rows": [
+   {
+    "label": "Reflection Center",
+    "kind": "value",
+    "value": "960.0 540.0",
+    "indent": false
+   },
+   {
+    "label": "Reflection Angle",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": "fx.distort.mirror"
+ },
+ {
+  "slug": "morph-cut",
+  "name": "Morph Cut",
+  "path": "Video Transitions › Dissolve",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Hides a jump cut in an interview by blending faces.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/morph-cut",
+  "rows": [
+   {
+    "label": "Analysing in background · 68 %",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "mosaic",
+  "name": "Mosaic",
+  "path": "Video Effects › Stylize",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Breaks the image into blocks, for hiding faces or plates.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/mosaic",
+  "rows": [
+   {
+    "label": "Horizontal Blocks",
+    "kind": "slider",
+    "value": "24",
+    "indent": false
+   },
+   {
+    "label": "Vertical Blocks",
+    "kind": "slider",
+    "value": "14",
+    "indent": false
+   },
+   {
+    "label": "Sharp Colours",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": "fx.stylize.mosaic"
+ },
+ {
+  "slug": "multiband-compressor",
+  "name": "Multiband Compressor",
+  "path": "Audio Effects › Amplitude and Compression",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Compresses four frequency bands separately.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/multiband-compressor",
+  "rows": [
+   {
+    "label": "Presets",
+    "kind": "choice",
+    "value": "Broadcast",
+    "indent": false
+   },
+   {
+    "label": "Band 1 · 0–120 Hz",
+    "kind": "value",
+    "value": "-24 dB · 2:1",
+    "indent": false
+   },
+   {
+    "label": "Band 2 · 120 Hz–2 kHz",
+    "kind": "value",
+    "value": "-20 dB · 3:1",
+    "indent": false
+   },
+   {
+    "label": "Band 3 · 2–10 kHz",
+    "kind": "value",
+    "value": "-22 dB · 3:1",
+    "indent": false
+   },
+   {
+    "label": "Band 4 · 10 kHz +",
+    "kind": "value",
+    "value": "-26 dB · 2:1",
+    "indent": false
+   },
+   {
+    "label": "Output Gain",
+    "kind": "slider",
+    "value": "0.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Limiter",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Brickwall Limiter",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "noise",
+  "name": "Noise",
+  "path": "Video Effects › Noise & Grain",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Adds random pixel noise.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/noise",
+  "rows": [
+   {
+    "label": "Amount of Noise",
+    "kind": "slider",
+    "value": "20.0 %",
+    "indent": false
+   },
+   {
+    "label": "Use Colour Noise",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Clip Result Values",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   }
+  ],
+  "engine": "fx.noise.noise"
+ },
+ {
+  "slug": "object-mask",
+  "name": "Object Mask",
+  "path": "Video Effects › Keying",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "New in 2027. Click a person or object once; the mask follows it through the shot.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/object-mask",
+  "rows": [
+   {
+    "label": "Object",
+    "kind": "choice",
+    "value": "Person 1 · Karim",
+    "indent": false
+   },
+   {
+    "label": "Select object",
+    "kind": "value",
+    "value": "",
+    "indent": true
+   },
+   {
+    "label": "Track",
+    "kind": "choice",
+    "value": "Forward and Back",
+    "indent": false
+   },
+   {
+    "label": "Tracked 412 of 412 frames",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Mask Feather",
+    "kind": "slider",
+    "value": "10.0",
+    "indent": false
+   },
+   {
+    "label": "Mask Expansion",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Mask Opacity",
+    "kind": "slider",
+    "value": "100.0 %",
+    "indent": false
+   },
+   {
+    "label": "Inverted",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "offset",
+  "name": "Offset",
+  "path": "Video Effects › Distort",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Slides the image and wraps it around the edges.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/offset",
+  "rows": [
+   {
+    "label": "Shift Center To",
+    "kind": "value",
+    "value": "1300.0 540.0",
+    "indent": false
+   },
+   {
+    "label": "Blend With Original",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   }
+  ],
+  "engine": "fx.distort.offset"
+ },
+ {
+  "slug": "parametric-eq",
+  "name": "Parametric Equalizer",
+  "path": "Audio Effects › Filter and EQ",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Shapes the tone with a low shelf, five bands and a high shelf.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/parametric-eq",
+  "rows": [
+   {
+    "label": "Presets",
+    "kind": "choice",
+    "value": "Vocal Presence",
+    "indent": false
+   },
+   {
+    "label": "Bands",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Low Shelf",
+    "kind": "value",
+    "value": "80 Hz · -2.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Band 1",
+    "kind": "value",
+    "value": "200 Hz · -1.5 dB · Q 1.0",
+    "indent": false
+   },
+   {
+    "label": "Band 2",
+    "kind": "value",
+    "value": "800 Hz · 0.0 dB · Q 1.0",
+    "indent": false
+   },
+   {
+    "label": "Band 3",
+    "kind": "value",
+    "value": "3.2 kHz · +3.0 dB · Q 1.4",
+    "indent": false
+   },
+   {
+    "label": "Band 4",
+    "kind": "value",
+    "value": "6 kHz · +1.0 dB · Q 2.0",
+    "indent": false
+   },
+   {
+    "label": "High Shelf",
+    "kind": "value",
+    "value": "12 kHz · +1.5 dB",
+    "indent": false
+   },
+   {
+    "label": "Master Gain",
+    "kind": "slider",
+    "value": "0.0 dB",
+    "indent": false
+   },
+   {
+    "label": "Constant Q",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   }
+  ],
+  "engine": "afx.parametric_eq"
+ },
+ {
+  "slug": "pitch-shifter",
+  "name": "Pitch Shifter",
+  "path": "Audio Effects › Time and Pitch",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Raises or lowers pitch without changing speed.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/pitch-shifter",
+  "rows": [
+   {
+    "label": "Semi-tones",
+    "kind": "slider",
+    "value": "0",
+    "indent": false
+   },
+   {
+    "label": "Cents",
+    "kind": "slider",
+    "value": "0",
+    "indent": false
+   },
+   {
+    "label": "Ratio",
+    "kind": "value",
+    "value": "1.000",
+    "indent": false
+   },
+   {
+    "label": "Precision",
+    "kind": "choice",
+    "value": "High precision",
+    "indent": false
+   },
+   {
+    "label": "Pitch Settings",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Use Appropriate Defaults",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   }
+  ],
+  "engine": "afx.pitch_shifter"
+ },
+ {
+  "slug": "posterize-time",
+  "name": "Posterize Time",
+  "path": "Video Effects › Time",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Plays the clip at a lower frame rate, for a stepped look.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/posterize-time",
+  "rows": [
+   {
+    "label": "Frame Rate",
+    "kind": "slider",
+    "value": "12.00",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "posterize",
+  "name": "Posterize",
+  "path": "Video Effects › Stylize",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Cuts each channel to a few levels.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/posterize",
+  "rows": [
+   {
+    "label": "Level",
+    "kind": "slider",
+    "value": "6",
+    "indent": false
+   }
+  ],
+  "engine": "fx.stylize.posterize"
+ },
+ {
+  "slug": "proc-amp",
+  "name": "ProcAmp",
+  "path": "Video Effects › Adjust",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Broadcast-style brightness, contrast, hue and saturation in one place.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/proc-amp",
+  "rows": [
+   {
+    "label": "Brightness",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Contrast",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Hue",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Saturation",
+    "kind": "slider",
+    "value": "140.0",
+    "indent": false
+   },
+   {
+    "label": "Split Screen",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Split Percent",
+    "kind": "slider",
+    "value": "50.0 %",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "push",
+  "name": "Push",
+  "path": "Video Transitions › Slide",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "The next clip pushes the current one off screen.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/push",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Direction",
+    "kind": "choice",
+    "value": "West to East",
+    "indent": false
+   }
+  ],
+  "engine": "transition.push"
+ },
+ {
+  "slug": "radial-wipe",
+  "name": "Radial Wipe",
+  "path": "Video Effects › Transition",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Wipes the clip away like a clock hand.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/radial-wipe",
+  "rows": [
+   {
+    "label": "Transition Completion",
+    "kind": "slider",
+    "value": "30 %",
+    "indent": false
+   },
+   {
+    "label": "Start Angle",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Wipe Center",
+    "kind": "value",
+    "value": "960.0 540.0",
+    "indent": false
+   },
+   {
+    "label": "Wipe",
+    "kind": "choice",
+    "value": "Clockwise",
+    "indent": false
+   },
+   {
+    "label": "Feather",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "replicate",
+  "name": "Replicate",
+  "path": "Video Effects › Stylize",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Tiles copies of the image in a grid.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/replicate",
+  "rows": [
+   {
+    "label": "Count",
+    "kind": "slider",
+    "value": "2",
+    "indent": false
+   }
+  ],
+  "engine": "fx.stylize.replicate"
+ },
+ {
+  "slug": "sharpen",
+  "name": "Sharpen",
+  "path": "Video Effects › Blur & Sharpen",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Raises contrast at edges so detail reads crisper.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/sharpen",
+  "rows": [
+   {
+    "label": "Sharpen Amount",
+    "kind": "slider",
+    "value": "40",
+    "indent": false
+   }
+  ],
+  "engine": "fx.blur.sharpen"
+ },
+ {
+  "slug": "slide",
+  "name": "Slide",
+  "path": "Video Transitions › Slide",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "The next clip slides over the current one.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/slide",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Direction",
+    "kind": "choice",
+    "value": "West to East",
+    "indent": false
+   },
+   {
+    "label": "Border Width",
+    "kind": "value",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Border Colour",
+    "kind": "value",
+    "value": "#FFFFFF",
+    "indent": false
+   }
+  ],
+  "engine": "transition.slide"
+ },
+ {
+  "slug": "strobe-light",
+  "name": "Strobe Light",
+  "path": "Video Effects › Stylize",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Flashes a colour or blanks the clip at an interval.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/strobe-light",
+  "rows": [
+   {
+    "label": "Strobe Colour",
+    "kind": "value",
+    "value": "#FFFFFF",
+    "indent": false
+   },
+   {
+    "label": "Blend With Original",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   },
+   {
+    "label": "Strobe Duration (secs)",
+    "kind": "value",
+    "value": "0.10",
+    "indent": false
+   },
+   {
+    "label": "Strobe Period (secs)",
+    "kind": "value",
+    "value": "1.00",
+    "indent": false
+   },
+   {
+    "label": "Random Strobe Probability",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   },
+   {
+    "label": "Strobe",
+    "kind": "choice",
+    "value": "Operates on Colour Only",
+    "indent": false
+   },
+   {
+    "label": "Strobe Operator",
+    "kind": "choice",
+    "value": "Copy",
+    "indent": false
+   }
+  ],
+  "engine": "fx.stylize.strobe_light"
+ },
+ {
+  "slug": "studio-reverb",
+  "name": "Studio Reverb",
+  "path": "Audio Effects › Reverb",
+  "section": "AUDIO",
+  "badges": {
+   "GPU accelerated": false,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Places the sound in a room or hall.",
+  "apply": "Drag onto an audio clip, or onto a track in the Audio Track Mixer.",
+  "icon": "effects/studio-reverb",
+  "rows": [
+   {
+    "label": "Presets",
+    "kind": "choice",
+    "value": "Room Presence",
+    "indent": false
+   },
+   {
+    "label": "Room Size",
+    "kind": "slider",
+    "value": "50",
+    "indent": false
+   },
+   {
+    "label": "Decay",
+    "kind": "value",
+    "value": "1200 ms",
+    "indent": false
+   },
+   {
+    "label": "Early Reflections",
+    "kind": "slider",
+    "value": "30 %",
+    "indent": false
+   },
+   {
+    "label": "Width",
+    "kind": "slider",
+    "value": "100 %",
+    "indent": false
+   },
+   {
+    "label": "High Frequency Cut",
+    "kind": "value",
+    "value": "6000 Hz",
+    "indent": false
+   },
+   {
+    "label": "Low Frequency Cut",
+    "kind": "value",
+    "value": "100 Hz",
+    "indent": false
+   },
+   {
+    "label": "Damping",
+    "kind": "slider",
+    "value": "50 %",
+    "indent": false
+   },
+   {
+    "label": "Diffusion",
+    "kind": "slider",
+    "value": "70 %",
+    "indent": false
+   },
+   {
+    "label": "Dry",
+    "kind": "slider",
+    "value": "90 %",
+    "indent": false
+   },
+   {
+    "label": "Wet",
+    "kind": "slider",
+    "value": "30 %",
+    "indent": false
+   }
+  ],
+  "engine": "afx.studio_reverb"
+ },
+ {
+  "slug": "timecode-fx",
+  "name": "Timecode",
+  "path": "Video Effects › Video",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Burns the timecode into the picture for review copies.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/timecode-fx",
+  "rows": [
+   {
+    "label": "Position",
+    "kind": "value",
+    "value": "960.0 980.0",
+    "indent": false
+   },
+   {
+    "label": "Size",
+    "kind": "slider",
+    "value": "15.0 %",
+    "indent": false
+   },
+   {
+    "label": "Opacity",
+    "kind": "slider",
+    "value": "60.0 %",
+    "indent": false
+   },
+   {
+    "label": "Field Symbol",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Format",
+    "kind": "choice",
+    "value": "SMPTE",
+    "indent": false
+   },
+   {
+    "label": "Timecode Source",
+    "kind": "choice",
+    "value": "Media",
+    "indent": false
+   },
+   {
+    "label": "Time Display",
+    "kind": "choice",
+    "value": "25",
+    "indent": false
+   },
+   {
+    "label": "Offset",
+    "kind": "value",
+    "value": "0",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "tint",
+  "name": "Tint",
+  "path": "Video Effects › Color Correction",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Maps darks and lights to two colours.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/tint",
+  "rows": [
+   {
+    "label": "Map Black To",
+    "kind": "value",
+    "value": "#1C1206",
+    "indent": false
+   },
+   {
+    "label": "Map White To",
+    "kind": "value",
+    "value": "#F0A34A",
+    "indent": false
+   },
+   {
+    "label": "Amount to Tint",
+    "kind": "slider",
+    "value": "100.0 %",
+    "indent": false
+   }
+  ],
+  "engine": "fx.color.tint"
+ },
+ {
+  "slug": "track-matte-key",
+  "name": "Track Matte Key",
+  "path": "Video Effects › Keying",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Uses another track as a matte, for text and shape reveals.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/track-matte-key",
+  "rows": [
+   {
+    "label": "Matte",
+    "kind": "choice",
+    "value": "Video 3",
+    "indent": false
+   },
+   {
+    "label": "Composite Using",
+    "kind": "choice",
+    "value": "Matte Alpha",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "transform-fx",
+  "name": "Transform",
+  "path": "Video Effects › Distort",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Position, scale, skew and rotation with its own motion blur.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/transform-fx",
+  "rows": [
+   {
+    "label": "Anchor Point",
+    "kind": "value",
+    "value": "960.0 540.0",
+    "indent": false
+   },
+   {
+    "label": "Position",
+    "kind": "value",
+    "value": "1010.0 560.0",
+    "indent": false
+   },
+   {
+    "label": "Uniform Scale",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Scale",
+    "kind": "slider",
+    "value": "86.0",
+    "indent": false
+   },
+   {
+    "label": "Skew",
+    "kind": "value",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Skew Axis",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Rotation",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Opacity",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Use Composition’s Shutter Angle",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Shutter Angle",
+    "kind": "value",
+    "value": "0.00",
+    "indent": false
+   }
+  ],
+  "engine": "filter.transform"
+ },
+ {
+  "slug": "ultra-key",
+  "name": "Ultra Key",
+  "path": "Video Effects › Keying",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Removes a green or blue screen with fine matte control.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/ultra-key",
+  "rows": [
+   {
+    "label": "Output",
+    "kind": "choice",
+    "value": "Composite",
+    "indent": false
+   },
+   {
+    "label": "Setting",
+    "kind": "choice",
+    "value": "Default",
+    "indent": false
+   },
+   {
+    "label": "Key Colour",
+    "kind": "value",
+    "value": "#1F9E78",
+    "indent": false
+   },
+   {
+    "label": "Matte Generation",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Transparency",
+    "kind": "slider",
+    "value": "45.0",
+    "indent": false
+   },
+   {
+    "label": "Highlight",
+    "kind": "slider",
+    "value": "10.0",
+    "indent": false
+   },
+   {
+    "label": "Shadow",
+    "kind": "slider",
+    "value": "50.0",
+    "indent": false
+   },
+   {
+    "label": "Tolerance",
+    "kind": "slider",
+    "value": "50.0",
+    "indent": false
+   },
+   {
+    "label": "Pedestal",
+    "kind": "slider",
+    "value": "10.0",
+    "indent": false
+   },
+   {
+    "label": "Matte Cleanup",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Choke",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Soften",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Contrast",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Mid Point",
+    "kind": "slider",
+    "value": "50.0",
+    "indent": false
+   },
+   {
+    "label": "Spill Suppression",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Desaturate",
+    "kind": "slider",
+    "value": "25.0",
+    "indent": false
+   },
+   {
+    "label": "Range",
+    "kind": "slider",
+    "value": "50.0",
+    "indent": false
+   },
+   {
+    "label": "Spill",
+    "kind": "slider",
+    "value": "50.0",
+    "indent": false
+   },
+   {
+    "label": "Luma",
+    "kind": "slider",
+    "value": "50.0",
+    "indent": false
+   },
+   {
+    "label": "Colour Correction",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Saturation",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Hue",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Luminance",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   }
+  ],
+  "engine": "fx.keying.chroma_key"
+ },
+ {
+  "slug": "unsharp-mask",
+  "name": "Unsharp Mask",
+  "path": "Video Effects › Blur & Sharpen",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "Sharpens with control over radius and threshold.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/unsharp-mask",
+  "rows": [
+   {
+    "label": "Amount",
+    "kind": "slider",
+    "value": "80.0",
+    "indent": false
+   },
+   {
+    "label": "Radius",
+    "kind": "slider",
+    "value": "2.0",
+    "indent": false
+   },
+   {
+    "label": "Threshold",
+    "kind": "slider",
+    "value": "4",
+    "indent": false
+   }
+  ],
+  "engine": "fx.blur.unsharp_mask"
+ },
+ {
+  "slug": "vertical-flip",
+  "name": "Vertical Flip",
+  "path": "Video Effects › Transform",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": true
+  },
+  "description": "Turns the clip upside down. It has no settings.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/vertical-flip",
+  "rows": [
+   {
+    "label": "This effect has no settings.",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   }
+  ],
+  "engine": "fx.transform.flip"
+ },
+ {
+  "slug": "warp-stabilizer",
+  "name": "Warp Stabilizer",
+  "path": "Video Effects › Distort",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Analyses the shot in the background and removes shake.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/warp-stabilizer",
+  "rows": [
+   {
+    "label": "Analyze",
+    "kind": "value",
+    "value": "",
+    "indent": true
+   },
+   {
+    "label": "Analysing in background (step 1 of 2) · 42 %",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Stabilization",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Result",
+    "kind": "choice",
+    "value": "Smooth Motion",
+    "indent": false
+   },
+   {
+    "label": "Smoothness",
+    "kind": "slider",
+    "value": "50 %",
+    "indent": false
+   },
+   {
+    "label": "Method",
+    "kind": "choice",
+    "value": "Subspace Warp",
+    "indent": false
+   },
+   {
+    "label": "Preserve Scale",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Framing",
+    "kind": "choice",
+    "value": "Stabilize, Crop, Auto-scale",
+    "indent": false
+   },
+   {
+    "label": "Auto-scale",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Maximum Scale",
+    "kind": "slider",
+    "value": "115 %",
+    "indent": false
+   },
+   {
+    "label": "Action-Safe Margin",
+    "kind": "slider",
+    "value": "0 %",
+    "indent": false
+   },
+   {
+    "label": "Advanced",
+    "kind": "value",
+    "value": "",
+    "indent": false
+   },
+   {
+    "label": "Detailed Analysis",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Rolling Shutter Ripple",
+    "kind": "choice",
+    "value": "Automatic Reduction",
+    "indent": false
+   }
+  ],
+  "engine": null
+ },
+ {
+  "slug": "wave-warp",
+  "name": "Wave Warp",
+  "path": "Video Effects › Distort",
+  "section": "VIDEO",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": false,
+   "YUV": false
+  },
+  "description": "Ripples the image in moving waves.",
+  "apply": "Drag onto a clip, or double-click it with clips selected.",
+  "icon": "effects/wave-warp",
+  "rows": [
+   {
+    "label": "Wave Type",
+    "kind": "choice",
+    "value": "Sine",
+    "indent": false
+   },
+   {
+    "label": "Wave Height",
+    "kind": "slider",
+    "value": "10",
+    "indent": false
+   },
+   {
+    "label": "Wave Width",
+    "kind": "slider",
+    "value": "40",
+    "indent": false
+   },
+   {
+    "label": "Direction",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Wave Speed",
+    "kind": "slider",
+    "value": "1.0",
+    "indent": false
+   },
+   {
+    "label": "Pinning",
+    "kind": "choice",
+    "value": "None",
+    "indent": false
+   },
+   {
+    "label": "Phase",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Antialiasing",
+    "kind": "choice",
+    "value": "Medium",
+    "indent": false
+   }
+  ],
+  "engine": "fx.distort.wave_warp"
+ },
+ {
+  "slug": "wipe",
+  "name": "Wipe",
+  "path": "Video Transitions › Wipe",
+  "section": "VIDEO TRANSITION",
+  "badges": {
+   "GPU accelerated": true,
+   "32-bit colour": true,
+   "YUV": false
+  },
+  "description": "A hard or soft edge wipes across to the next clip.",
+  "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
+  "icon": "effects/wipe",
+  "rows": [
+   {
+    "label": "Duration",
+    "kind": "value",
+    "value": "00:00:01:00",
+    "indent": false
+   },
+   {
+    "label": "Alignment",
+    "kind": "choice",
+    "value": "Center at Cut",
+    "indent": false
+   },
+   {
+    "label": "Start",
+    "kind": "slider",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "End",
+    "kind": "slider",
+    "value": "100.0",
+    "indent": false
+   },
+   {
+    "label": "Show Actual Sources",
+    "kind": "checkbox",
+    "value": "on",
+    "indent": false
+   },
+   {
+    "label": "Reverse",
+    "kind": "checkbox",
+    "value": "off",
+    "indent": false
+   },
+   {
+    "label": "Direction",
+    "kind": "choice",
+    "value": "West to East",
+    "indent": false
+   },
+   {
+    "label": "Border Width",
+    "kind": "value",
+    "value": "0.0",
+    "indent": false
+   },
+   {
+    "label": "Border Colour",
+    "kind": "value",
+    "value": "#FFFFFF",
+    "indent": false
+   }
+  ],
+  "engine": "transition.wipe"
+ }
+]

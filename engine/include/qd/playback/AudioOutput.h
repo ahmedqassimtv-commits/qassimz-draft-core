@@ -38,6 +38,8 @@ struct AudioOutputStats {
     uint64_t framesWritten = 0; // sample frames handed to the device
     uint64_t reopenings = 0;    // times the stream was opened again (device lost or default changed)
     std::string lastError;      // the last device error, if any
+    // Audio meters: the peak (0..1, linear) of each channel in the last period handed to the device.
+    std::vector<float> peak;
     // What the device stream is made of (diagnostics for the sync measurement).
     int mixRate = 0;              // the rate Windows mixes this device at
     double bufferMs = 0;          // our stream's buffer
