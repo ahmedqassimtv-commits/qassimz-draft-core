@@ -101,16 +101,16 @@ AOTEST(tone_detector_finds_only_the_tone_it_was_given) {
     AOCHECK(tonePower(silence, 48000, 1000) == 0.0);
 }
 
-// Step C: the picture is within 20 ms (half a frame at 25 fps) of what is heard. Clicks are played through the
-// default output and heard back with the recording device's timestamps.
-AOTEST(audio_and_picture_stay_in_sync_on_this_device) {
-#if defined(_WIN32)
-    // Sync follows Windows the Adobe way: the latency the device reports (IAudioClock) plus the user's own offset
-    // (PlaybackEngine::setUserAudioOffset). Measuring clicks through the speakers depends on the room (another
-    // program playing, which device is the default), so it is not a pass/fail test here: the run script measures
-    // it with the internal tool (qdraft-cli avsync, loopback and microphone) and logs the numbers.
-    std::printf("  measured by qdraft-cli avsync in the run script, not here\n");
-#else
-    AOCHECK(!measureOutputSync(0.1).ok());  // Windows only: a clear error elsewhere
-#endif
+// measureOutputSync drives the WASAPI output and records it back through the capture device. There is no such
+// device off Windows and the function says so, which is what this asserts.
+//
+// The sync measurement itself is deliberately not a test: it plays clicks through the default output and hears them
+// back, so the room, the default device and whatever else is playing all decide the number. It lives in
+// `qdraft-cli avsync` (apps/qdraft_cli/main.cpp) and what it prints is recorded in the run, not asserted here. A
+// test that printed a line and asserted nothing used to sit here under the name
+// audio_and_picture_stay_in_sync_on_this_device; it could not fail, so it was not evidence.
+#if !defined(_WIN32)
+AOTEST(measure_output_sync_is_windows_only) {
+    AOCHECK(!measureOutputSync(0.1).ok());
 }
+#endif
