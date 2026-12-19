@@ -110,7 +110,16 @@ class GateTest(unittest.TestCase):
         self.assertEqual(self.run_gate(only_a, changed=None), 1,
                          "with no changed list, a suite that did not run at all is a failure")
 
-    # 6. The generator writes one suite per line, so two lanes never edit the same line.
+    # 6. An empty or partial file can never merge: a suite this change touches that is not pinned is a failure,
+    #    on a pull request exactly as on main.
+    def test_a_touched_suite_that_is_not_pinned_fails_on_a_pull_request(self):
+        self.write({"qd: test_a.cpp": {"linux": 10}})
+        mine = self.measured({"qd: test_a.cpp": 10, "qd: test_new.cpp": 5})
+        self.assertEqual(self.run_gate(mine, changed=["tests/test_a.cpp", "tests/test_new.cpp"]), 1,
+                         "a new suite must be pinned in the same pull request that adds it")
+        self.assertEqual(self.run_gate(self.measured({"qd: test_a.cpp": 10}), changed=["tests/test_a.cpp"]), 0)
+
+    # 7. The generator writes one suite per line, so two lanes never edit the same line.
     def test_update_writes_one_suite_per_line(self):
         old = count_gate.sys.argv
         count_gate.sys.argv = ["count_gate.py", "--platform", "linux", "--kind", "qd-tests",
