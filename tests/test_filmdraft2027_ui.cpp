@@ -624,3 +624,62 @@ FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
     ed.openInSourceForTests(0);  // the double-click
     FCHECK(qd::gpu::synchronousDeviceCreations() == before);
 }
+
+// The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
+// panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
+FTEST(filmdraft2027_project_panel_list_and_states) {
+    const auto dir = freshDir("fd2027_projlist");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    // A new project has no media and no bins: the panel shows board States' empty tile (no rows at all).
+    FCHECK(ed.projectListRows().empty());
+    // Two real files - 8 kHz for 1 s and 48 kHz for 2 s, 16-bit mono PCM - imported with a bin.
+    auto wav = [&](const char* name, int rate, double seconds) {
+        const fs::path p = fs::path(dir) / name;
+        const int n = int(rate * seconds);
+        std::ofstream f(p, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4);
+        u32(36 + n * 2);
+        f.write("WAVEfmt ", 8);
+        u32(16);
+        u16(1);
+        u16(1);
+        u32(rate);
+        u32(rate * 2);
+        u16(2);
+        u16(16);
+        f.write("data", 4);
+        u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(0);
+        return p.generic_string();
+    };
+    const std::string a = wav("short.wav", 8000, 1.0), b = wav("long.wav", 48000, 2.0);
+    FCHECK(ed.runCheckScript("[[\"media.newBin\",{}],[\"media.import\",{\"files\":[\"" + a + "\",\"" + b + "\"]}]]").empty());
+    // The bin is a row of its own and the two items follow, sorted by Name (the panel's first header).
+    auto rows = ed.projectListRows();
+    FCHECK(rows.size() == 3);
+    FCHECK(rows[0] == "0|bin|Bin|||||");
+    FCHECK(rows[1].rfind("0|item|long.wav|48000 Hz|00:00:00:00|00:00:02:00||", 0) == 0);
+    FCHECK(rows[2].rfind("0|item|short.wav|8000 Hz|00:00:00:00|00:00:01:00||", 0) == 0);
+    // The Media duration header sorts both ways; the name breaks a tie.
+    ed.projectSort(3, false);
+    rows = ed.projectListRows();
+    FCHECK(rows[1].find("|long.wav|") != std::string::npos);
+    ed.projectSort(3, true);
+    rows = ed.projectListRows();
+    FCHECK(rows[1].find("|short.wav|") != std::string::npos);
+    // Searching filters across every bin; a search that matches nothing leaves the panel with no rows
+    // (board States' "No results for ..."), while the project still holds its media.
+    ed.projectSearch("long");
+    rows = ed.projectListRows();
+    FCHECK(rows.size() == 1 && rows[0].find("|long.wav|") != std::string::npos);
+    ed.projectSearch("zzz");
+    FCHECK(ed.projectListRows().empty());
+    ed.projectSearch("");
+    FCHECK(ed.projectListRows().size() == 3);
+}

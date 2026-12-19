@@ -409,7 +409,16 @@ void Editor::refresh() {
     take(tl.at("videoTracks"), true);
     take(tl.at("audioTracks"), false);
     m_media.clear();
+    m_bins.clear();
     const Json panel = parse(qd_panel_json(m_project));
+    // The bins first (board ProjectList shows them as rows with their items under them).
+    for (const Json& it : panel.at("bins").isArray() ? panel.at("bins").asArray() : Json::Array{}) {
+        BinView b;
+        b.id = idOf(it.at("id"));
+        b.name = it.at("name").asString();
+        b.parent = idOf(it.at("parent"));
+        m_bins.push_back(std::move(b));
+    }
     for (const Json& it : panel.at("items").isArray() ? panel.at("items").asArray() : Json::Array{}) {
         if (it.at("kind").isString() && it.at("kind").asString() == "bin") continue;
         MediaView m;
@@ -421,6 +430,13 @@ void Editor::refresh() {
         m.hasVideo = it.at("hasVideo").asBool() || m.still;
         m.hasAudio = it.at("hasAudio").asBool();
         m.label = int(it.at("label").asInt());
+        m.bin = idOf(it.at("bin"));
+        m.fps = it.at("fps").asNumber();
+        m.width = int(it.at("width").asInt());
+        m.height = int(it.at("height").asInt());
+        m.sampleRate = int(it.at("sampleRate").asInt());
+        m.videoCodec = it.at("videoCodec").isString() ? it.at("videoCodec").asString() : std::string();
+        m.audioCodec = it.at("audioCodec").isString() ? it.at("audioCodec").asString() : std::string();
         const Json& on = it.at("online");
         m.online = on.isNumber() ? on.asNumber() != 0 : on.asBool(true);
         m_media.push_back(m);
@@ -641,6 +657,15 @@ void Editor::openInSource(int index) {
     const MediaView m = m_media[std::size_t(index)];
     closeSource();
     qd_media_info info{};
+    if (!m.online) {
+        // Board States: the Source monitor shows Media Offline, the file's name and where it was, and Link Media…
+        m_src.path = m.path;
+        m_src.name = m.name;
+        m_src.offline = true;
+        m_sourceActive = true;
+        m_host.invalidate();
+        return;
+    }
     if (!qd_media_probe(m.path.c_str(), &info)) {
         m_host.ask("Source", "The file cannot be read:\n" + lastError(), 1);
         return;
