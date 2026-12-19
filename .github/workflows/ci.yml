@@ -104,6 +104,12 @@ jobs:
         run: |
           python3 tools/ci/check_register_ids.py --self-test
           python3 tools/ci/check_register_ids.py
+      # The GPL encoder process lives in encoder-gpl/ and is started over a pipe. This proves from the build files
+      # that the engine neither builds, links nor includes it, instead of taking the separation on trust.
+      - name: Encoder boundary (the engine never links the GPL process)
+        run: |
+          python3 tools/ci/check_encoder_boundary.py --self-test
+          python3 tools/ci/check_encoder_boundary.py
       - name: Standard headers (MSVC brings none in through others)
         run: python3 tools/ci/check_includes.py
       - name: Every CI job bounded
