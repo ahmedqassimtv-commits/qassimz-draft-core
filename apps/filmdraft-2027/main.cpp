@@ -457,8 +457,11 @@ int AppShell::run() {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
-    g_watchdogStop.store(true, std::memory_order_relaxed);
+    // The watchdog is stopped after the editor is destroyed, not before: shutdown is where a hang hid - the picture
+    // was saved, the window closed, and the process never exited, with no dump to read because the watchdog had been
+    // disarmed on this very line. Whatever blocks in the editor's destruction now leaves a dump that names it.
     m_editor.reset();
+    g_watchdogStop.store(true, std::memory_order_relaxed);
     return m_exitCode;
 }
 
