@@ -67,6 +67,9 @@ Editor::~Editor() {
 bool Editor::load(std::string& error) {
     loadPrefs();
     loadShortcuts();
+    // First run: until the board FirstRun's Workspace step has been finished on this computer.
+    m_firstRun = prefString("General", "First run", "") != "done";
+    m_firstRunTips = prefBool("General", "Show tool tips", true);
     auto menus = MenuSet::load(m_paths.menus);
     if (!menus) {
         error = menus.error().message;

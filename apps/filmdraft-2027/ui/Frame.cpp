@@ -39,6 +39,13 @@ void Editor::paint(Canvas& c, float width, float height) {
         return;
     }
     c.clear(T(C::pasteboard));
+    if (m_firstRun) {  // board FirstRun, before anything else (FirstRun.cpp)
+        paintFirstRun(width, height);
+        paintTooltip(width, height);
+        m_hits.swap(m_nextHits);
+        m_c = nullptr;
+        return;
+    }
     paintMenuBar(width);
     if (m_home) {
         paintHome(width, height);

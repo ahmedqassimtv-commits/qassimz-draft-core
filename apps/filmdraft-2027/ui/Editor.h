@@ -145,6 +145,10 @@ public:
     // The menu-bar title under (x, y) (design px), or -1: the host slides an open menu to it.
     int barTitleAt(float x, float y) const;
     const std::string& projectName() const { return m_projectName; }
+    // First run (board FirstRun): shown once, before Home, until it is finished (tests drive it directly).
+    bool firstRunShown() const { return m_firstRun; }
+    void firstRunChoose(int i) { m_firstRunWorkspace = i; }
+    void firstRunFinish(bool skip) { finishFirstRun(skip); }
     // The Project panel as the tests see it (board ProjectList): one line per row,
     // "depth|bin|name|frameRate|mediaStart|mediaDuration|videoInfo|codec", and the header that was clicked.
     std::vector<std::string> projectListRows();
@@ -337,6 +341,13 @@ private:
 
     // ---- frame (Frame.cpp)
     void paintHome(float w, float h);
+    // FirstRun.cpp: the one step of board FirstRun that is drawn (Workspace), and the end of it.
+    void paintFirstRun(float w, float h);
+    void finishFirstRun(bool skipped);
+    bool m_firstRun = false;
+    int m_firstRunWorkspace = 0;
+    bool m_firstRunTips = true;
+    std::shared_ptr<draftui::Board> m_firstRunBoard;
     void paintMenuBar(float w);
     void paintHeader(float w);
     void paintWorkspace(const Rect& area);
