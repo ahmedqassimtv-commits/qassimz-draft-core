@@ -30,6 +30,7 @@
 #include "qd/project/Package.h"
 #include "qd/project/Recovery.h"
 #include "qd/media/ExportFormats.h"
+#include "qd/media/ImageSequence.h"
 #include "qd/media/MediaSandbox.h"
 #include "qd/plugins/Aex.h"
 #include "qd/plugins/Plugins.h"
@@ -1273,6 +1274,32 @@ int qd_export_audio(qd_project* p, qd_id seq, const char* path, const char* form
     if (progress) o.onProgress = [=](double v) { progress(v, user); };
     auto r = p->renderer->exportSequence(*s, path, o);
     return r ? 1 : fail(r);
+}
+
+int qd_export_image_sequence(qd_project* p, qd_id seq, const char* dir, const char* name, const char* format,
+                             int start_number, int digits, double from, double to, int bit_depth,
+                             qd_progress_fn progress, void* user) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!dir || !*dir) return fail("no folder for the frames");
+    const std::string id = format && *format ? format : "png";
+    const ExportFormat* f = findSequenceExportFormat(id);
+    if (!f) return fail("unknown image sequence format '" + id + "' (png, tiff, jpeg, exr)");
+    if (!f->available) return fail(f->label + " cannot be written here: " + f->reason);
+    ImageSequenceSettings settings;
+    settings.directory = dir;
+    settings.baseName = name && *name ? name : "frame";
+    settings.extension = "." + f->extension;
+    settings.startNumber = start_number > 0 ? start_number : 1;
+    settings.digits = digits > 0 ? digits : 4;
+    settings.bitDepth = bit_depth == 16 ? 16 : 8;
+    Renderer::ExportOptions o;
+    o.rangeStart = secs(from);
+    if (to > from) o.rangeEnd = secs(to);
+    if (progress) o.onProgress = [=](double v) { progress(v, user); };
+    auto r = p->renderer->exportImageSequence(*s, settings, o);
+    if (!r) return fail(r);
+    return static_cast<int>(p->renderer->lastExportStats().frames);
 }
 
 void qd_set_hardware_decoding(int mode) {
