@@ -438,3 +438,96 @@ PTEST(multicam_switch_angle_cuts_and_shows_one_angle) {
     PCHECK(centre(3.0)[2] < 50 || centre(3.0)[0] > 200);
     qd_project_free(p);
 }
+
+// Frame Hold Options (board ClipDialogs): the nested clip shows red for its first second and blue after; held
+// at 0.5 s it stays red at 1.5 s, saved and loaded with the project; released, blue comes back.
+PTEST(frame_hold_options_hold_one_frame_for_the_whole_clip) {
+    namespace fs = std::filesystem;
+    qd_project* p = qd_project_new("Hold");
+    const qd_id inner = qd_sequence_add(p, "Inner", 64, 36, 25, 1);
+    const qd_id iv = qd_track_add(p, inner, QD_TRACK_VIDEO);
+    auto solid = [](const char* rgba) {
+        return std::string(R"({"nodes":[{"type":"source.solid","id":"7","params":{"color":{"value":)") + rgba + R"(}}}],"connections":[],"output":"7"})";
+    };
+    PCHECK(qd_clip_add_generator(p, inner, iv, solid("[1,0,0,1]").c_str(), 0.0, 1.0, "Red") != 0);
+    PCHECK(qd_clip_add_generator(p, inner, iv, solid("[0,0,1,1]").c_str(), 1.0, 1.0, "Blue") != 0);
+    const qd_id outer = qd_sequence_add(p, "Outer", 64, 36, 25, 1);
+    const qd_id ov = qd_track_add(p, outer, QD_TRACK_VIDEO);
+    const qd_id nested = qd_clip_add_nested(p, outer, ov, inner, 0.0);
+    PCHECK(nested != 0);
+    std::vector<std::uint8_t> px(64 * 36 * 4);
+    int w = 0, h = 0;
+    auto centre = [&](qd_project* q, double t) {
+        PCHECK(qd_render_frame(q, outer, t, 1.0f, px.data(), 64 * 4, &w, &h) == 1);
+        return std::array<int, 3>{px[(18 * 64 + 32) * 4], px[(18 * 64 + 32) * 4 + 1], px[(18 * 64 + 32) * 4 + 2]};
+    };
+    PCHECK(centre(p, 1.5)[2] > 200);                                 // blue before the hold
+    PCHECK(qd_clip_set_frame_hold(p, outer, nested, 1, 0.5, 0) == 1);
+    PCHECK(centre(p, 1.5)[0] > 200 && centre(p, 1.5)[2] < 50);      // red: held
+    PCHECK(qd_clip_set_frame_hold(p, outer, nested, 1, 5.0, 0) == 0);  // not in the clip
+    const fs::path file = fs::temp_directory_path() / "qd_frame_hold.fdproj";
+    PCHECK(qd_project_save(p, file.string().c_str(), QD_DOC_MOVIE, 0) == 1);
+    if (qd_project* back = qd_project_open(file.string().c_str())) {
+        PCHECK(centre(back, 1.5)[0] > 200);                          // the hold is saved with the project
+        qd_project_free(back);
+    } else {
+        PCHECK(false);
+    }
+    PCHECK(qd_clip_set_frame_hold(p, outer, nested, 0, 0, 0) == 1);
+    PCHECK(centre(p, 1.5)[2] > 200);                                 // released
+    PCHECK(qd_undo(p) == 1 && centre(p, 1.5)[0] > 200);              // one undo step brings the hold back
+    qd_project_free(p);
+}
+
+// Synchronize (board ClipDialogs): by clip end, by clip marker, and by sound - the second WAV has the same
+// clicks 370 ms later, so it moves 370 ms earlier than the reference.
+PTEST(synchronize_lines_clips_up_by_ends_markers_and_sound) {
+    namespace fs = std::filesystem;
+    const fs::path a = fs::temp_directory_path() / "qd_sync_a.wav", b = fs::temp_directory_path() / "qd_sync_b.wav";
+    auto wav = [](const fs::path& path, int delayMs) {  // 4 s, 8 kHz mono: five clicks of noise at uneven times
+        const int rate = 8000, n = 4 * rate;
+        std::vector<std::int16_t> s(std::size_t(n), 0);
+        unsigned seed = 7;
+        for (int at : {300, 900, 1650, 2100, 3050}) {
+            const int from = (at + delayMs) * rate / 1000;
+            for (int i = 0; i < 400 && from + i < n; ++i) {
+                seed = seed * 1103515245u + 12345u;
+                s[std::size_t(from + i)] = std::int16_t(int((seed >> 16) % 20000) - 10000);
+            }
+        }
+        std::ofstream f(path, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+        f.write("data", 4); u32(n * 2);
+        f.write(reinterpret_cast<const char*>(s.data()), std::streamsize(s.size() * 2));
+    };
+    wav(a, 0);
+    wav(b, 370);
+    qd_project* p = qd_project_new("Sync");
+    const qd_id seq = qd_sequence_add(p, "S", 320, 180, 25, 1);
+    const qd_id a1 = qd_track_add(p, seq, QD_TRACK_AUDIO), a2 = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id ca = qd_clip_add_media(p, seq, a1, a.string().c_str(), 2.0, 0.0, 0.0);
+    const qd_id cb = qd_clip_add_media(p, seq, a2, b.string().c_str(), 2.0, 0.0, 3.0);
+    PCHECK(ca && cb);
+    auto startOf = [&](qd_id c) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" +
+                              std::to_string(c) + "\",\"time\":0}}";
+        auto r = Json::parse(qd_bridge_call(p, q.c_str(), "project.read"));
+        return r ? r.value().at("result").at("start").asNumber() : -1.0;
+    };
+    const qd_id both[] = {ca, cb};
+    PCHECK(qd_clips_synchronize(p, seq, both, 1, 0) == 0);     // one clip is not enough
+    PCHECK(qd_clips_synchronize(p, seq, both, 2, 1) == 1);     // ends: B (3 s) ends where A (4 s) ends
+    PCHECK(std::abs(startOf(cb) - 3.0) < 1e-6);
+    PCHECK(qd_clips_synchronize(p, seq, both, 2, 2) == 0);     // no clip markers yet
+    PCHECK(qd_marker_add(p, seq, ca, R"({"time":1.0})") != 0);
+    PCHECK(qd_marker_add(p, seq, cb, R"({"time":0.5})") != 0);
+    PCHECK(qd_clips_synchronize(p, seq, both, 2, 2) == 1);     // markers: B's 0.5 s on A's 1.0 s
+    PCHECK(std::abs(startOf(cb) - 2.5) < 1e-6);
+    PCHECK(qd_clips_synchronize(p, seq, both, 2, 3) == 1);     // sound
+    PCHECK(std::abs(startOf(cb) - (2.0 - 0.37)) < 0.005);
+    PCHECK(std::abs(startOf(ca) - 2.0) < 1e-9);                // the reference stays
+    PCHECK(qd_undo(p) == 1 && std::abs(startOf(cb) - 2.5) < 1e-6);
+    qd_project_free(p);
+}

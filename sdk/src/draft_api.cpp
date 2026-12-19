@@ -610,6 +610,22 @@ int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* tracks, int 
     return r ? 1 : fail(r);
 }
 
+int qd_clips_synchronize(qd_project* p, qd_id seq, const qd_id* clips, int count, int by) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!clips || count < 2) return fail("select two or more clips to synchronize");
+    if (by < 0 || by > 3) return fail("unknown synchronize point");
+    auto r = p->editor->synchronize(*s, std::vector<ObjectId>(clips, clips + count), static_cast<Editor::SyncPoint>(by));
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_set_frame_hold(qd_project* p, qd_id seq, qd_id clip, int on, double at, int hold_filters) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->setFrameHold(*s, clip, on != 0, secs(at), hold_filters != 0);
+    return r ? 1 : fail(r);
+}
+
 int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
@@ -2000,6 +2016,12 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         j["start"] = c->start.toDouble(); j["duration"] = c->duration.toDouble(); j["sourceIn"] = c->sourceIn.toDouble();
         j["enabled"] = c->enabled; j["speed"] = c->speed.toDouble(); j["reverse"] = c->reverse;
         j["frameInterpolation"] = c->frameInterpolation == FrameInterpolation::Blending ? 1 : c->frameInterpolation == FrameInterpolation::OpticalFlow ? 2 : 0;
+        if (c->frameHold) {
+            Json h = Json::object();
+            h["source"] = c->frameHold->toDouble();
+            h["filters"] = c->holdFilters;
+            j["frameHold"] = std::move(h);
+        }
         j["useVideo"] = c->useVideo; j["useAudio"] = c->useAudio;
         auto vec = [](Vec2 v) { Json o = Json::array(); o.push(double(v.x)); o.push(double(v.y)); return o; };
         Json mo = Json::object();
