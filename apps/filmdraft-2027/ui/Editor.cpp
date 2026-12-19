@@ -762,7 +762,6 @@ void Editor::exportMedia() {
 namespace {
 // Window menu rows -> panel ids of the engine's workspace.
 const std::map<std::string, std::string, std::less<>> kPanelOf{
-    {"Audio Clip Effect Editor", "audio_clip_effect_editor"}, {"Audio Track Effect Editor", "audio_track_effect_editor"},
     {"Audio Clip Mixer", "audio_clip_mixer"}, {"Audio Track Mixer", "audio_mixer"}, {"Capture", "capture"},
     {"Effect Controls", "effect_controls"}, {"Effects", "effects"}, {"Essential Graphics", "essential_graphics"},
     {"Essential Sound", "essential_sound"}, {"Events", "events"}, {"History", "history"}, {"Info", "info"},
