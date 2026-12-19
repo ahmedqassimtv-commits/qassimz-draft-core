@@ -149,6 +149,14 @@ public:
     std::vector<std::string> textLayerTexts();
     bool trimModeOn() const { return m_trim.active; }  // tests
     qd_project* projectForTests() const { return m_project; }
+    // Hooks for the tests: the same entry points the mouse uses, without a window.
+    void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
+    std::vector<std::string> mediaPathsForTests() const {
+        std::vector<std::string> o;
+        for (const auto& m : m_media) o.push_back(m.path);
+        return o;
+    }
+    void openInSourceForTests(int i) { openInSource(i); }
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
     std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }

@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "qd/gpu/Gpu.h"
 #include "Editor.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
@@ -569,4 +570,22 @@ FTEST(filmdraft2027_a_render_never_creates_the_graphics_device) {
     FCHECK(r == 0 || r == 1);
     if (r == 0) FCHECK(std::string(qd_last_error()).find("graphics device") != std::string::npos);
     qd_project_free(p);
+}
+
+FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
+    // The user's freeze, in one contract. A double-click on a project item opens the clip in the Source monitor, and that
+    // path builds a project, a playback and renderers - the place the crash report and the CI hang both point at. It must
+    // return without the calling thread ever creating a graphics device: creation belongs to the worker (qd_gpu_prepare),
+    // and the interface thread must never wait for a driver inside a click or a paint.
+    FakeHost host(freshDir("fd2027_click_gpu"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    ed.importFilesForTests({media});
+    FCHECK(!ed.mediaPathsForTests().empty());
+    const int before = qd::gpu::synchronousDeviceCreations();
+    ed.openInSourceForTests(0);  // the double-click
+    FCHECK(qd::gpu::synchronousDeviceCreations() == before);
 }

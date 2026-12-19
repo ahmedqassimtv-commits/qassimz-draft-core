@@ -104,6 +104,9 @@ DevicePtr defaultDevice();
 // The shared device only if it has already been created. Never creates one, so a caller that must not block on a
 // driver - the interface thread, inside a paint - can ask whether the GPU is ready and carry on without it.
 DevicePtr defaultDeviceIfReady();
+// How many times this process has created a device on a caller's thread by asking for one (defaultDevice). It exists so
+// a test can prove that a path which must not block - opening a clip, painting a frame - never does it. Diagnostic only.
+int synchronousDeviceCreations();
 void setDefaultDevice(DevicePtr d);
 
 } // namespace qd::gpu
