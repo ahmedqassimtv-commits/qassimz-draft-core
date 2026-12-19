@@ -70,6 +70,22 @@ PTEST(workspace_presets_layout_and_docking) {
 }
 
 // Board "Docking": minimum sizes, gaps, the drop zones and their previews, the outer edge, resizing.
+// The workspaces of the header (boards Color, Audio, Captions) put their panels where the boards draw them.
+PTEST(workspace_presets_follow_their_boards) {
+    auto at = [](const ws::Workspace& w, const char* panel) {
+        for (const auto& pr : w.layout(1432, 822, ws::kGutter)) if (pr.panel == panel) return pr.rect;
+        return ws::Rect{};
+    };
+    auto color = ws::preset("effect", "Color").value();
+    PCHECK(std::abs(at(color, "scopes").w - 330) <= 1 && std::abs(at(color, "program").w - 764) <= 1);
+    PCHECK(std::abs(at(color, "lumetri_color").w - 330) <= 1 && at(color, "lumetri_color").h == 822);
+    auto audio = ws::preset("effect", "Audio").value();
+    PCHECK(std::abs(at(audio, "audio_mixer").w - 536) <= 1 && std::abs(at(audio, "audio_meters").w - 44) <= 1);
+    PCHECK(std::abs(at(audio, "essential_sound").w - 320) <= 1);
+    auto captions = ws::preset("effect", "Captions and Graphics").value();
+    PCHECK(std::abs(at(captions, "text").w - 380) <= 1 && at(captions, "timeline").w == 1432);
+}
+
 PTEST(workspace_follows_the_docking_board) {
     auto w = ws::preset("effect", "Editing").value();
     // A frame too narrow for the ratios: every group still gets its minimum (Timeline 480, Project 220, Tools 36).
@@ -276,6 +292,40 @@ PTEST(bridge_clip_get_for_properties) {
 }
 
 // qd_media_waveform: the timeline's audio clips draw the file's real sound.
+// The Audio Track Mixer and Essential Sound read and set through the C API what the timeline holds.
+PTEST(track_levels_and_clip_audio_effects) {
+    qd_project* p = qd_project_new("Mixer");
+    const qd_id seq = qd_sequence_add(p, "Sequence 01", 1920, 1080, 25, 1);
+    const qd_id a1 = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    PCHECK(qd_track_set_level(p, seq, a1, "volume", -6.5) == 1);
+    PCHECK(qd_track_set_level(p, seq, a1, "pan", 2.0) == 1);  // held to the right end
+    PCHECK(qd_track_set_level(p, seq, a1, "nonsense", 1) == 0);
+    PCHECK(qd_track_set(p, seq, a1, "solo", 1) == 1);
+    const std::string tl = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+    auto r = Json::parse(qd_bridge_call(p, tl.c_str(), "project.read"));
+    PCHECK(r.ok());
+    if (r) {
+        const Json& t = r.value().at("result").at("audioTracks").asArray()[0];
+        PCHECK(std::abs(t.at("volumeDb").asNumber() + 6.5) < 1e-6 && t.at("pan").asNumber() == 1.0 && t.at("solo").asBool());
+    }
+    const qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id clip = qd_clip_add_generator(p, seq, v1, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                             0.0, 2.0, "Matte");
+    const qd_id fx = qd_audio_effect_add(p, seq, v1, clip, "afx.highpass");
+    PCHECK(fx != 0);
+    PCHECK(qd_audio_effect_set(p, seq, v1, clip, fx, "frequency", 120.0, -1) == 1);
+    const std::string cg = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" +
+                           std::to_string(clip) + "\",\"time\":0}}";
+    auto c = Json::parse(qd_bridge_call(p, cg.c_str(), "project.read"));
+    PCHECK(c.ok());
+    if (c) {
+        const Json& afx = c.value().at("result").at("audioEffects");
+        PCHECK(afx.size() == 1 && afx.asArray()[0].at("type").asString() == "afx.highpass" &&
+               std::abs(afx.asArray()[0].at("params").at("frequency").asNumber() - 120.0) < 1e-3);
+    }
+    qd_project_free(p);
+}
+
 PTEST(media_waveform_peaks) {
     namespace fs = std::filesystem;
     const fs::path wav = fs::temp_directory_path() / "qd_waveform_test.wav";

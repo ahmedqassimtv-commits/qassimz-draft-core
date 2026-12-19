@@ -7,6 +7,7 @@
 // panel groups (board "Docking") with their tabs, drag and drop, gaps and maximize — and the panels themselves.
 #include <atomic>
 #include <cstdint>
+#include <chrono>
 #include <functional>
 #include <map>
 #include <memory>
@@ -17,6 +18,7 @@
 #include <thread>
 #include <vector>
 
+#include "draftui/Board.h"
 #include "draftui/Canvas.h"
 #include "draftui/Menu.h"
 #include "qassimz/draft.h"
@@ -55,13 +57,16 @@ public:
     virtual std::vector<std::string> openFiles(const std::string& title, const std::vector<FileType>& types, bool many) = 0;
     virtual std::string saveFile(const std::string& title, const std::vector<FileType>& types, const std::string& ext,
                                  const std::string& name) = 0;
-    // 0 = first button (OK / Yes), 1 = second (No), 2 = Cancel.
-    virtual int ask(const std::string& title, const std::string& text, int buttons /* 1 OK, 2 Yes No, 3 Yes No Cancel */) = 0;
+    // 0 = first button (OK / Yes), 1 = second (No), 2 = Cancel. `labels` names them (Yes, No, Cancel order).
+    virtual int ask(const std::string& title, const std::string& text, int buttons /* 1 OK, 2 Yes No, 3 Yes No Cancel */,
+                    const std::vector<std::string>& labels = {}) = 0;
     virtual void about() = 0;                        // board "About"
     virtual void post(std::function<void()> fn) = 0; // runs fn on the interface thread
     virtual void quit() = 0;
     virtual void reveal(const std::string& path) = 0;  // shows the file in Explorer
     virtual std::string settingsDir() = 0;            // %LOCALAPPDATA%/FilmDraft Pro (UTF-8)
+    virtual std::string chooseFolder(const std::string& title, const std::string& start) = 0;
+    virtual std::string documentsDir() = 0;
 };
 
 struct Paths {
@@ -86,6 +91,9 @@ public:
 
     // screens and projects
     bool newProject();
+    // The device run's check (FILMDRAFT_SCRIPT): steps project.create {name, location}, media.import {files},
+    // media.newBin, sequence.fromMedia, project.save. Returns "" or what failed.
+    std::string runCheckScript(const std::string& stepsJson);
     bool openProject(const std::string& path);
     bool canClose();  // asks to save changes
     void dropFiles(const std::vector<std::string>& paths, float x, float y);
@@ -99,6 +107,8 @@ public:
     void wheel(float x, float y, float notches, unsigned mods);
     bool key(int vk, unsigned mods);
     void tick();  // ~60 Hz: playback, meters
+    // A typed character (UTF-32) for the text field being edited; false when no field takes it.
+    bool character(std::uint32_t cp);
     void command(const std::string& cmd);
 
     // Export progress / end, thumbnails ready (posted from worker threads through Host::post).
@@ -118,6 +128,25 @@ public:
     // The menu-bar title under (x, y) (design px), or -1: the host slides an open menu to it.
     int barTitleAt(float x, float y) const;
     const std::string& projectName() const { return m_projectName; }
+    std::string dialogOpen() const { return m_dialog ? m_dialog->kind : std::string(); }
+    std::vector<std::string> textLayerTexts();
+    std::string fxDescription(const std::string& type) {  // tests
+        const qd::Json* s = fxSpec(type);
+        return s ? s->at("description").asString() : std::string();
+    }
+    std::vector<std::string> paletteLabels(const std::string& q) {  // what the command palette finds (tests)
+        std::vector<std::string> out;
+        for (const auto& p : paletteItems(q)) out.push_back(p.section + ":" + p.label);
+        return out;
+    }
+    std::vector<std::string> eventTitles() const {  // the Events panel, newest first (tests)
+        std::vector<std::string> out;
+        for (const auto& e : m_events) out.push_back(e.title);
+        return out;
+    }
+    // The controls a Preferences page board makes, as "kind:label" (tests).
+    std::vector<std::string> prefsPageControls(const std::string& page);  // the sequence's text layers' words, in time order (tests)
+    std::pair<int, int> sequenceSize() const { return {m_seqW, m_seqH}; }
 
 private:
     friend struct Ui;
@@ -127,6 +156,8 @@ private:
         Cursor cursor = Cursor::Arrow;
         std::function<void(const Mouse&)> down, dbl, right;
         std::function<void(float notches, unsigned mods)> wheel;
+        // Tooltip (board Tooltips): title, keys, a line of description, why it is disabled (amber)
+        std::string tip, tipKeys, tipBody, tipWhy;
     };
     struct Drag {
         std::function<void(const Mouse&)> move;
@@ -149,6 +180,7 @@ private:
         qd_id id = 0;
         std::string label;
         bool video = true, muted = false, locked = false, solo = false, target = false;
+        double volumeDb = 0, pan = 0;  // Audio Track Mixer
         float y = 0, h = 0;  // in the timeline's track area
     };
     struct ClipView {
@@ -214,6 +246,77 @@ private:
 
     // ---- panels (Panels.cpp)
     void paintPanel(const std::string& id, const Rect& body);
+    // Color and Audio workspaces (ColorAudio.cpp)
+    void paintLumetri(const Rect& b);
+    void paintScopes(const Rect& b);
+    void paintAudioMixer(const Rect& b);
+    void paintEssentialSound(const Rect& b);
+    // Captions and Graphics workspace (Graphics.cpp)
+    struct TextLayer {
+        qd_id clip = 0, node = 0;
+        double start = 0, duration = 0;
+        std::string text, track;
+    };
+    std::vector<TextLayer> textLayers();
+    void paintTextPanel(const Rect& b, bool captions);
+    void paintEssentialGraphics(const Rect& b);
+    void addTextLayer(const std::string& text, bool caption);
+    void sliderRow(const std::string& id, const Rect& row, const char* label, double value, double lo, double hi, const std::string& shown,
+                   std::function<void(double)> set, std::function<void()> done, bool enabled, float trackX, float trackW);
+    qd_id clipEffect(const std::string& type, bool create);
+    double effectParam(const std::string& type, const std::string& key, double fallback) const;
+    void reloadClip();
+    void autoSave();
+    // Shortcuts.cpp
+    std::vector<std::pair<std::string, std::string>> m_keys, m_keysBefore;  // command, key
+    std::string m_kbKey, m_kbAssign, m_kbCommand;
+    unsigned m_kbMods = 0;
+    float m_kbScroll = 0;
+    std::shared_ptr<draftui::Board> m_kbBoard;
+    std::string shortcutFile() const;
+    void loadShortcuts();
+    void saveShortcuts();
+    std::string shortcutOf(const std::string& command) const;
+    std::string commandOfKey(const std::string& keyCombo) const;
+    bool runShortcut(const std::string& cmd);
+    bool shortcutKey(int vk, unsigned mods);
+    void openShortcuts();
+    bool shortcutsDialogKey(int vk, unsigned mods);
+    void paintShortcuts(const Rect& card);
+    // Tooltips.cpp
+    void paintTooltip(float w, float h);
+    std::chrono::steady_clock::time_point m_hoverSince{};
+    bool m_tipShown = false;
+    // Palette.cpp
+    struct PaletteItem {
+        std::string section, label, where, shortcut, command;
+    };
+    std::vector<PaletteItem> paletteItems(const std::string& query);
+    void openPalette();
+    void runPaletteItem(const PaletteItem& p);
+    bool paletteKey(int vk, unsigned mods);
+    void paintPalette(float w, float h);
+    int m_paletteIndex = 0;
+    bool m_paletteShortcuts = false;
+    // MorePanels.cpp
+    struct EventItem {
+        std::string title, detail, time;
+    };
+    std::vector<EventItem> m_events;
+    void logEvent(const std::string& title, const std::string& detail);
+    void paintAudioClipMixer(const Rect& b);
+    void paintTimecode(const Rect& b);
+    void paintProgress(const Rect& b);
+    void paintEvents(const Rect& b);
+    const qd::Json* fxSpec(const std::string& type);
+    std::map<std::string, qd::Json> m_fxSpecs;
+    bool m_fxSpecsLoaded = false;
+    void applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track);
+    std::string m_fxSearch, m_fxSelected;
+    unsigned m_fxFilter = 0;
+    std::set<std::string> m_fxOpen{"Video Effects"};
+    float m_fxScroll = 0;
+    std::chrono::steady_clock::time_point m_lastAutoSave{};
     void paintMonitor(bool program, const Rect& b);
     void paintProject(const Rect& b);
     void paintTimeline(const Rect& b);
@@ -225,6 +328,63 @@ private:
     void paintMetadata(const Rect& b);
     void paintMediaBrowser(const Rect& b);
     void searchField(const std::string& id, const Rect& r, std::string_view placeholder);
+    void searchField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder);  // one you type in
+
+    // ---- dialogs drawn in the window from their boards (Dialogs.cpp)
+    struct Dialog {
+        std::string kind;  // "new-project", "new-sequence", "preferences"
+        float w = 560, h = 550;
+        std::map<std::string, std::string> text;  // text fields by id
+        std::map<std::string, bool> flag;         // checkboxes by id
+        std::map<std::string, int> choice;        // dropdowns / lists by id
+        std::string page;                          // Preferences: the page shown
+        std::function<void()> primary;             // what Enter does (the amber button)
+        std::string title;                         // "edit-text": the card's title
+        std::function<void(const std::string&)> onText;  // "edit-text": what OK does with the text
+    };
+    void askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done);
+    void acceptDialog();  // the amber button / Enter
+    void acceptNewProject();
+    void acceptNewSequence();
+    bool dialogKey(int vk, unsigned mods);
+    void openDialog(const std::string& kind);
+    void paintDialog(float w, float h);
+    void paintNewProject(const Rect& card);
+    void paintNewSequence(const Rect& card);
+    void paintPreferences(const Rect& card);
+    Rect dialogFrame(const Rect& card, const std::string& title);
+    void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
+    void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});
+    void checkBox(const std::string& id, float x, float y, bool& value, std::string_view label, bool enabled = true,
+                  std::function<void(bool)> changed = {});
+    void choiceField(const std::string& id, const Rect& r, const std::vector<std::string>& options, int& value,
+                     std::function<void(int)> changed = {});
+    // Preferences pages from their boards (PrefsPages.cpp)
+    struct PrefPage {
+        bool loaded = false;
+        std::shared_ptr<std::vector<struct PrefWidget>> widgets;
+    };
+    void paintPrefsPage(const Rect& card, const std::string& page);
+    std::string prefKey(const std::string& page, const std::string& label) const;
+    std::string liveText(const std::string& page, const std::string& s);
+    void loadPrefs();
+    void savePrefs();
+    std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
+    bool prefBool(const std::string& page, const std::string& label, bool fallback) const;
+    std::vector<std::string> prefChoices(const std::string& page, const std::string& label, const std::string& boardValue);
+    std::string prefDefault(const std::string& page, const std::string& label, const std::string& boardValue);
+    std::map<std::string, PrefPage> m_prefBoards;
+    qd::Json m_prefs, m_prefsBefore;
+    void createSequence(const std::string& name, int w, int h, int fpsNum, int fpsDen);
+
+    // ---- the Import and Export pages (Modes.cpp)
+    void paintImportPage(const Rect& area);
+    void paintExportPage(const Rect& area);
+    void importChosen();
+    void sequenceFromFiles(const std::vector<std::string>& paths, const std::string& name);
+    void exportFromPage();
+    void toggleSwitch(const std::string& id, float x, float y, bool& value, bool enabled = true);
+    void askProbe(const std::string& path);
     void paintTools(const Rect& b);
     void paintMeters(const Rect& b);
     void paintEffects(const Rect& b);
@@ -322,6 +482,13 @@ private:
     std::vector<std::uint8_t> m_frame;
     int m_frameW = 0, m_frameH = 0;
     long long m_frameIndex = -2;
+    int m_scopeKind = 0, m_scopeW = 0, m_scopeH = 0, m_soundKind = 0;
+    long long m_scopeKey = -1;
+    std::vector<std::uint8_t> m_scope;
+    double m_lastLufs = -100;
+    std::string m_transcriptSearch;
+    float m_textScroll = 0;
+    bool m_graphicsEdit = false;
     std::vector<float> m_peaks{0, 0}, m_peakHold{0, 0};
     SourceMonitor m_src;
     bool m_sourceActive = false;  // keys go to Source (last clicked monitor)
@@ -343,12 +510,26 @@ private:
     std::mutex m_thumbMutex;
     std::vector<std::thread> m_threads;
 
+    std::optional<Dialog> m_dialog;
+    std::string m_editId;  // the text field being typed in
+    std::size_t m_caret = 0;
+    std::string* m_editText = nullptr;
+
     // Info / Metadata: what each file is (probed once)
     struct Probe {
         bool done = false, ok = false;
         qd_media_info info{};
     };
     std::map<std::string, Probe> m_probe;
+    std::set<std::string> m_probeAsked;
+    // Import / Export pages
+    std::string m_mode = "edit";  // the header's mode tab: import, edit, export
+    std::string m_importDir;
+    float m_importScroll = 0;
+    std::set<std::string> m_importChosen;
+    std::map<std::string, bool> m_importFlags, m_exportFlags;
+    std::map<std::string, std::string> m_importText, m_exportText;
+    std::map<std::string, int> m_exportChoice;
     // Media Browser
     std::string m_browseDir;
     float m_browseScroll = 0;

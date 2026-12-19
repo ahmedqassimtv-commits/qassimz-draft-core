@@ -2,6 +2,7 @@
 // C-MonitorFooter, C-TrackHeader, C-Ruler, C-Clip, C-Slider, C-ToolButton, C-MeterScroll) at their real size:
 // every panel takes the size its group has, nothing is scaled, nothing is sample data.
 #include <algorithm>
+#include <map>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
@@ -55,7 +56,18 @@ void Editor::paintPanel(const std::string& id, const Rect& b) {
     else if (id == "audio_meters") paintMeters(b);
     else if (id == "effects") paintEffects(b);
     else if (id == "markers") paintMarkers(b);
+    else if (id == "lumetri_color") paintLumetri(b);
+    else if (id == "scopes") paintScopes(b);
+    else if (id == "audio_mixer") paintAudioMixer(b);
+    else if (id == "essential_sound") paintEssentialSound(b);
+    else if (id == "text") paintTextPanel(b, false);
+    else if (id == "captions") paintTextPanel(b, true);
+    else if (id == "essential_graphics" || id == "graphics") paintEssentialGraphics(b);
     else if (id == "history") paintHistory(b);
+    else if (id == "audio_clip_mixer") paintAudioClipMixer(b);
+    else if (id == "timecode") paintTimecode(b);
+    else if (id == "progress") paintProgress(b);
+    else if (id == "events") paintEvents(b);
     else if (id == "info") paintInfo(b);
     else if (id == "metadata") paintMetadata(b);
     else if (id == "media_browser") paintMediaBrowser(b);
@@ -322,7 +334,7 @@ void Editor::paintProject(const Rect& b) {
                         if (qd_snap(m_project, m_seq, at, 8 / m_pxPerSec, m_position, 0, &s) == 1) at = s;
                     }
                     qd_id ids[8];
-                    const double out = md.duration > 0 ? md.duration : 5.0;
+                    const double out = md.duration > 0 ? md.duration : std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
                     if (qd_edit_overwrite(m_project, m_seq, md.path.c_str(), 0, out, at, md.hasVideo ? v : 0, md.hasAudio ? a : 0, ids, 8) < 0)
                         m_host.ask("Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
                     edited();
@@ -703,6 +715,13 @@ void Editor::trackMenu(std::size_t, float x, float y) {
 
 // ---------------------------------------------------------------- Properties (Main): the selected clip
 void Editor::paintProperties(const Rect& b) {
+    // A text layer's properties are its text (board Captions: the Properties tab shows the caption's style).
+    if (m_clipInfo.isObject() && m_clipInfo.at("generator").isArray())
+        for (const auto& n : m_clipInfo.at("generator").asArray())
+            if (n.at("type").asString() == "fx.generate.text") {
+                paintEssentialGraphics(b);
+                return;
+            }
     if (m_clipInfo.isNull() || !m_clipInfo.isObject()) {
         text(m_project ? "Select a clip in the Timeline to see its properties" : "", {b.x + 10, b.y + b.h / 2 - 8, b.w - 20, 16}, 12,
              C::textOff, 400, 1);
@@ -892,7 +911,22 @@ void Editor::paintTools(const Rect& b) {
         else if (hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));
         icon(t.icon, {r.x + 6, r.y + 6, 16, 16}, on ? C::onAccent : C::text);
         if (t.more) m_c->fillPolygon({{r.x + 27, r.y + 23}, {r.x + 27, r.y + 26}, {r.x + 24, r.y + 26}}, T(on ? C::onAccent : C::text));
-        hit(r, id).down = [this, tid = std::string(t.id)](const Mouse&) { m_tool = tid; };
+        auto& th = hit(r, id);
+        th.down = [this, tid = std::string(t.id)](const Mouse&) { m_tool = tid; };
+        static const std::map<std::string, std::pair<const char*, const char*>> names = {
+            {"select", {"Selection Tool", ""}},
+            {"track", {"Track Select Forward Tool", "Selects a clip and everything after it on the track."}},
+            {"ripple", {"Ripple Edit Tool", "Trims a clip and moves everything after it to close or open the gap."}},
+            {"blade", {"Razor Tool", "Cuts a clip in two where you click."}},
+            {"slip", {"Slip Tool", "Changes which part of the source a clip shows, keeping its place and length."}},
+            {"pen", {"Pen Tool", "Adds and moves keyframes on a clip's lines."}},
+            {"hand", {"Hand Tool", "Drags the timeline's view."}},
+            {"type", {"Type Tool", "Adds text in the Program monitor."}}};
+        if (auto n = names.find(t.id); n != names.end()) {
+            th.tip = n->second.first;
+            th.tipKeys = shortcutOf(n->second.first);
+            th.tipBody = n->second.second;
+        }
         y += 30;
         if (y + 28 > b.bottom()) break;
     }
@@ -927,40 +961,4 @@ void Editor::paintMeters(const Rect& b) {
 }
 
 // ---------------------------------------------------------------- Effects: the engine's effects by category
-void Editor::paintEffects(const Rect& b) {
-    static Json types = Json::parse(qd_node_types_json()).value();
-    const Rect field{b.x + 8, b.y + 6, b.w - 16, 24};
-    m_c->fillRoundRect(field, 4, T(C::field));
-    m_c->strokeRoundRect(field, 4, 1, T(C::fieldRing));
-    icon("search", {field.x + 8, field.y + 6, 13, 13}, C::textFaint);
-    text("Search", {field.x + 27, field.y + 5, field.w - 34, 14}, 12, C::textFaint);
-    std::map<std::string, std::vector<const Json*>> byCat;
-    if (types.isArray())
-        for (const auto& t : types.asArray())
-            if (t.at("category").asString() != "Generate") byCat[t.at("category").asString()].push_back(&t);
-    float y = b.y + 38;
-    m_c->pushClip({b.x, y, b.w, b.bottom() - y});
-    for (const auto& [cat, list] : byCat) {
-        icon("folder", {b.x + 10, y + 4, 14, 14}, C::textMuted);
-        text(cat, {b.x + 30, y + 4, b.w - 40, 14}, 12, C::textStrong, 600);
-        y += 22;
-        for (const Json* t : list) {
-            const std::string id = "fx:" + t->at("type").asString();
-            if (hot(id)) m_c->fillRoundRect({b.x + 4, y, b.w - 8, 22}, 3, T(C::hoverFill));
-            icon("fx", {b.x + 26, y + 4, 14, 14}, C::textMuted);
-            text(t->at("name").asString(), {b.x + 46, y + 4, b.w - 56, 14}, 12, C::text);
-            auto& h = hit({b.x + 4, y, b.w - 8, 22}, id);
-            h.dbl = [this, type = t->at("type").asString()](const Mouse&) {
-                for (qd_id c : m_selected) qd_effect_add(m_project, m_seq, c, type.c_str());
-                if (!m_selected.empty()) edited();
-            };
-            y += 22;
-            if (y > b.bottom()) break;
-        }
-        y += 4;
-        if (y > b.bottom()) break;
-    }
-    m_c->popClip();
-}
-
 }  // namespace fd

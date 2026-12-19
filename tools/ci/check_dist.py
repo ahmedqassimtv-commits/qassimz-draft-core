@@ -61,6 +61,7 @@ def main(argv: list) -> int:
                                  ("icons", "the icon set"), ("menus", "the menus")):
                 need(app / folder, what)
             need(app / "menus" / "menus.json", "the menus made from the boards")
+            need(app / "fx" / "fx_specs.json", "the effects read from the FX boards")
             for ext in ("fdproj", "fdkeys", "fdpreset", "fdfx", "fdfxp", "fdlook", "fdgt"):
                 need(app / "filetypes" / f"{ext}.ico", f"the .{ext} icon")
 

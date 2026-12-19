@@ -3,6 +3,7 @@
 // workspaces), and the workspace: the engine's panel groups with their tabs (C-Tabs, C-Panel), the 4 px gaps that
 // resize them, drag and drop of panels onto groups and edges (Docking), and ` to maximize a group.
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <ctime>
@@ -37,11 +38,19 @@ void Editor::paint(Canvas& c, float width, float height) {
         paintHome(width, height);
     } else {
         paintHeader(width);
-        m_area = {S::frameMargin, S::menuBar + S::header + S::frameMargin, width - 2 * S::frameMargin,
-                  height - S::menuBar - S::header - 2 * S::frameMargin};
-        relayout();
-        paintWorkspace(m_area);
+        if (m_mode == "import") {
+            paintImportPage({0, S::menuBar + S::header, width, height - S::menuBar - S::header});
+        } else if (m_mode == "export") {
+            paintExportPage({0, S::menuBar + S::header, width, height - S::menuBar - S::header});
+        } else {
+            m_area = {S::frameMargin, S::menuBar + S::header + S::frameMargin, width - 2 * S::frameMargin,
+                      height - S::menuBar - S::header - 2 * S::frameMargin};
+            relayout();
+            paintWorkspace(m_area);
+        }
     }
+    paintDialog(width, height);
+    paintTooltip(width, height);
     m_hits.swap(m_nextHits);
     m_c = nullptr;
 }
@@ -111,17 +120,20 @@ std::vector<MenuItem> Editor::barItems(int index) {
         it.shortcut = std::move(shortcut);
         return it;
     };
-    if (auto* n = sub("New")) n->items = {row("Project…", "Project…", "Ctrl+Alt+N")};
+    if (auto* n = sub("New")) n->items = {row("Project…", "Project…", "Ctrl+Alt+N"), row("Sequence…", "Sequence…", "Ctrl+N")};
     if (auto* r = sub("Open Recent")) {
         r->items.clear();
         for (const auto& p : recent()) r->items.push_back(row(u8name(p, true), "open:" + p));
     }
     if (auto* e = sub("Export")) e->items = {row("Media…", "Media…", "Ctrl+M")};
+    // Graphics and Titles > New Layer and Sequence > Captions: the layers the Text generator makes.
+    if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T")};
+    if (auto* c = sub("Captions")) c->items = {row("Add Caption", "layer:caption")};
     if (auto* p = sub("Preferences")) {
-        MenuItem appearance = row("Appearance", "");
-        appearance.submenu = true;
-        appearance.items = {row("Amber", "theme:amber"), row("Dark", "theme:dark"), row("Light", "theme:light")};
-        p->items = {appearance};
+        p->items.clear();
+        for (const char* page : {"General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Capture", "Collaboration", "Graphics",
+                                 "Labels", "Media", "Media Cache", "Memory", "Playback", "Timeline", "Trim", "Transcription"})
+            p->items.push_back(row(std::string(page) + "…", std::string("prefs:") + page));
     }
     if (auto* q = sub("Playback Resolution"))
         q->items = {row("Full", "quality:1"), row("1/2", "quality:0.5"), row("1/4", "quality:0.25")};
@@ -158,6 +170,10 @@ void Editor::bind(std::vector<MenuItem>& items) {
         }
         it.enabled = enabled(it.command);
         it.checked = checked(it.command);
+        // the shortcut shown is the one the keyboard really has (Keyboard Shortcuts can change it)
+        if (const std::string k = shortcutOf(it.label); !k.empty()) it.shortcut = k;
+        else if (!it.shortcut.empty() && !commandOfKey(it.shortcut).empty() && commandOfKey(it.shortcut) != it.label)
+            it.shortcut.clear();
     }
 }
 
@@ -170,14 +186,19 @@ void Editor::paintHeader(float w) {
     // Import / Edit / Export (C-Tabs: mode tabs 13 px, the active one semibold with a 2 px amber underline).
     float x = 54;
     for (const char* mode : {"Import", "Edit", "Export"}) {
-        const bool active = std::string_view(mode) == "Edit";
+        std::string key = mode;
+        key[0] = char(std::tolower(static_cast<unsigned char>(key[0])));
+        const bool active = m_mode == key;
         const float tw = measure(mode, 13, active ? 600 : 400);
         const std::string id = std::string("mode:") + mode;
         text(mode, {x, y0 + 12, tw + 2, 15}, 13, active || hot(id) ? C::textStrong : C::textMuted, active ? 600 : 400);
         if (active) m_c->fillRect({x - 3, y0 + 36, tw + 6, 2}, T(C::accent));
         auto& ht = hit({x - 8, y0 + 4, tw + 16, 32}, id);
-        if (std::string_view(mode) == "Import") ht.down = [this](const Mouse&) { importDialog(); };
-        if (std::string_view(mode) == "Export") ht.down = [this](const Mouse&) { exportMedia(); };
+        ht.down = [this, key](const Mouse&) {
+            m_mode = key;
+            m_editId.clear();
+            m_editText = nullptr;
+        };
         x += tw + 20;
     }
     // The project's name and whether it is saved, centred.
@@ -193,7 +214,7 @@ void Editor::paintHeader(float w) {
     for (const char* ic : icons) {
         const std::string id = std::string("hdr:") + ic;
         std::function<void()> act;
-        if (std::string_view(ic) == "export") act = [this] { exportMedia(); };
+        if (std::string_view(ic) == "export") act = [this] { m_mode = "export"; };
         iconButton(id, ic, {ix - 6, y0 + 6, 28, 28}, 16, C::text, act);
         ix -= 36;
     }
@@ -279,7 +300,7 @@ void Editor::paintHome(float w, float h) {
     m_c->fillRoundRect(newR, 16, T(hot("home:new") ? rgb(0xF5B366) : C::accent));
     icon("plus", {newR.x + 16, newR.y + 9, 14, 14}, C::onAccent);
     text("New project", {newR.x + 36, newR.y + 8, nw - 40, 15}, 13, C::onAccent, 600);
-    hit(newR, "home:new").down = [this](const Mouse&) { newProject(); };
+    hit(newR, "home:new").down = [this](const Mouse&) { openDialog("new-project"); };
     m_c->fillRoundRect(openR, 16, T(hot("home:open") ? C::controlRaised : C::control));
     text("Open project", {openR.x + 16, openR.y + 9, ow - 20, 15}, 13, C::textStrong);
     hit(openR, "home:open").down = [this](const Mouse&) { openDialog(); };

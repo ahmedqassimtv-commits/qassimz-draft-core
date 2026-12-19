@@ -490,6 +490,7 @@ const std::vector<PanelType>& panelTypes() {
         {"metadata", "Metadata", "native", 220, 160, {"effect"}},          {"events", "Events", "native", 200, 120, {"effect"}},
         {"progress", "Progress", "native", 200, 120, {"effect"}},          {"text", "Text", "native", 260, 200, {"effect"}},
         {"timecode", "Timecode", "native", 200, 80, {"effect"}},           {"capture", "Capture", "native", 320, 220, {"effect"}},
+        {"captions", "Captions", "native", 260, 200, {"effect"}},          {"graphics", "Graphics", "native", 260, 200, {"effect"}},
         {"graph_editor", "Graph Editor", "native", 400, 200, {"effect", "motion"}},
         {"storyboard", "Storyboard", "native", 400, 160, {"effect"}},     {"clip_inspector", "Clip Inspector", "native", 260, 200, {"effect"}},
         {"export_presets", "Export Presets", "native", 220, 200, {"effect", "motion", "sound"}},
@@ -518,7 +519,7 @@ const PanelType* findPanelType(const std::string& id) {
 }
 
 std::vector<std::string> presetNames(const std::string& app) {
-    if (app == "effect") return {"Assembly", "Editing", "Color", "Effects", "Audio", "Export"};
+    if (app == "effect") return {"Editing", "Color", "Audio", "Captions and Graphics", "Assembly", "Effects", "Export"};
     if (app == "motion") return {"Standard", "Animation", "Effects"};
     if (app == "foto") return {"Essentials", "Painting", "Photography"};
     if (app == "sound") return {"Default", "Mixing", "Restoration"};
@@ -544,17 +545,26 @@ Result<Workspace> preset(const std::string& app, const std::string& name) {
                 split(true, {220, 1400, 300}, kids(stack({"project"}), stack({"media_browser"}), stack({"clip_inspector"}))),
                 stack({"storyboard", "timeline"})));
         } else if (name == "Color") {
-            w.root = split(false, {0.62f, 0.38f}, kids(
-                split(true, {260, 1300, 360}, kids(stack({"lut_library"}), stack({"program"}), stack({"lumetri_color"}))),
-                split(true, {0.45f, 0.55f}, kids(stack({"scopes"}), stack({"timeline"})))));
+            // Board "Color": Lumetri Scopes 330 | Program 764 over the timeline (470 / 348), Lumetri Color 330.
+            w.root = split(true, {1098, 330}, kids(
+                split(false, {470, 348}, kids(split(true, {330, 764}, kids(stack({"scopes"}), stack({"program"}))), stack({"timeline"}))),
+                stack({"lumetri_color", "properties"})));
         } else if (name == "Effects") {
             w.root = split(false, {0.55f, 0.45f}, kids(
                 split(true, {260, 1320, 340}, kids(stack({"effects", "project"}), stack({"program"}), stack({"effect_controls"}))),
                 split(true, {0.5f, 0.5f}, kids(stack({"graph_editor"}), stack({"timeline"})))));
         } else if (name == "Audio") {
-            w.root = split(false, {0.66f, 0.34f}, kids(
-                split(true, {1540, 380}, kids(stack({"timeline"}), stack({"essential_sound", "effect_controls"}))),
-                split(true, {1872, 48}, kids(stack({"audio_mixer"}), stack({"audio_meters"})))));
+            // Board "Audio": the mixers 536 | Program 520 over the timeline (380 / 438), Audio Meters 44, Essential Sound 320.
+            w.root = split(true, {1060, 44, 320}, kids(
+                split(false, {380, 438}, kids(split(true, {536, 520}, kids(stack({"audio_mixer", "audio_clip_mixer"}), stack({"program"}))),
+                                              stack({"timeline"}))),
+                stack({"audio_meters"}), stack({"essential_sound", "properties"})));
+        } else if (name == "Captions and Graphics") {
+            // Board "Captions": Text 380 | Program 724 | Properties 320 over the timeline across the frame (440 / 378).
+            w.root = split(false, {440, 378}, kids(
+                split(true, {380, 724, 320}, kids(stack({"text", "captions", "graphics"}), stack({"program"}),
+                                                  stack({"properties", "essential_graphics"}))),
+                stack({"timeline"})));
         } else if (name == "Export") {
             w.root = split(true, {260, 1280, 380}, kids(stack({"export_presets"}),
                 split(false, {0.78f, 0.22f}, kids(stack({"export_preview"}), stack({"render_queue"}))), stack({"export_settings"})));

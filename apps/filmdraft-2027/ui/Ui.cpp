@@ -34,7 +34,11 @@ void Editor::icon(std::string_view name, const Rect& r, Color c) {
 }
 
 Editor::Hit& Editor::hit(const Rect& r, std::string id, Cursor cursor) {
-    m_nextHits.push_back({r, std::move(id), cursor, {}, {}, {}, {}});
+    Hit h;
+    h.r = r;
+    h.id = std::move(id);
+    h.cursor = cursor;
+    m_nextHits.push_back(std::move(h));
     return m_nextHits.back();
 }
 

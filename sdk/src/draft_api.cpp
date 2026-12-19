@@ -530,6 +530,20 @@ int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, double t
     return r ? 1 : fail(r);
 }
 
+int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->modifyClip(*s, clip, "Pan", [=](Clip& c) { c.pan = float(std::clamp(pan, -1.0, 1.0)); });
+    return r ? 1 : fail(r);
+}
+
+int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->modifyClip(*s, clip, enabled ? "Enable" : "Disable", [=](Clip& c) { c.enabled = enabled != 0; });
+    return r ? 1 : fail(r);
+}
+
 int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
@@ -559,19 +573,43 @@ int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect) {
     return r ? 1 : fail(r);
 }
 
+} // extern "C"
+namespace {
+// An effect of the clip, or a node of its generator graph (a Text layer), by id.
+Node* clipNode(Clip& c, qd_id id) {
+    for (auto& e : c.effects)
+        if (e->id() == id) return e.get();
+    if (c.generator)
+        if (NodePtr n = c.generator->find(id)) return n.get();
+    return nullptr;
+}
+}  // namespace
+extern "C" {
+
+int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* name) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    Clip* c = clipOf(p, *s, clip);
+    if (!c || !clipNode(*c, effect)) return c ? fail("effect not found") : 0;
+    const std::string n = name ? name : "";
+    auto r = p->editor->modifyClip(*s, clip, "Effect name", [=](Clip& cl) {
+        if (Node* e = clipNode(cl, effect)) e->setName(n);
+    });
+    return r ? 1 : fail(r);
+}
+
 int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
     const std::string key = param ? param : "", val = value ? value : "";
     Clip* c = clipOf(p, *s, clip);
     if (!c) return 0;
-    const Node* fx = nullptr;
-    for (auto& e : c->effects) if (e->id() == effect) fx = e.get();
+    const Node* fx = clipNode(*c, effect);
     if (!fx) return fail("effect not found");
     const Param* prm = fx->findParam(key);
     if (!prm || prm->type != Param::Type::String) return fail("effect has no text parameter '" + key + "'");
     auto r = p->editor->modifyClip(*s, clip, "Effect: " + key, [=](Clip& cl) {
-        for (auto& e : cl.effects) if (e->id() == effect) e->setString(key, val);
+        if (Node* e = clipNode(cl, effect)) e->setString(key, val);
     });
     return r ? 1 : fail(r);
 }
@@ -834,8 +872,7 @@ int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char
     std::string key = param ? param : "";
     Clip* c = clipOf(p, *s, clip);
     if (!c) return 0;
-    Node* fx = nullptr;
-    for (auto& e : c->effects) if (e->id() == effect) fx = e.get();
+    Node* fx = clipNode(*c, effect);
     if (!fx) return fail("effect not found");
     const Param* prm = fx->findParam(key);
     if (!prm) return fail("effect has no parameter '" + key + "'");
@@ -843,8 +880,7 @@ int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char
     if (count < need) return fail("parameter '" + key + "' needs " + std::to_string(need) + " values");
     std::vector<double> vals(v, v + count);
     auto r = p->editor->modifyClip(*s, clip, "Effect: " + key, [=](Clip& cl) {
-        for (auto& e : cl.effects) {
-            if (e->id() != effect) continue;
+        if (Node* e = clipNode(cl, effect)) {
             Param& pr = e->param(key);
             bool kf = time >= 0;
             switch (pr.type) {
@@ -1653,6 +1689,7 @@ Json timelineJson(const Sequence& s) {
         for (const auto& t : list) {
             Json tj = Json::object();
             tj["id"] = Json(t->id); tj["name"] = t->name; tj["muted"] = t->muted; tj["locked"] = t->locked;
+            tj["solo"] = t->solo; tj["volumeDb"] = double(t->volumeDb); tj["pan"] = double(t->pan);
             Json cs = Json::array();
             for (const auto& c : t->clips) {
                 Json cj = Json::object();
@@ -1834,8 +1871,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         j["motion"] = std::move(mo);
         j["volumeDb"] = double(c->volumeDb.valueAt(local));
         j["pan"] = double(c->pan);
-        Json fx = Json::array();
-        for (const auto& e : c->effects) {
+        auto nodeJson = [&](const NodePtr& e) {
             Json ej = Json::object();
             ej["id"] = Json(e->id()); ej["type"] = e->typeName();
             ej["name"] = e->typeName();
@@ -1879,9 +1915,27 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
                 ps.push(std::move(pj));
             }
             ej["params"] = std::move(ps);
-            fx.push(std::move(ej));
-        }
+            return ej;
+        };
+        Json fx = Json::array();
+        for (const auto& e : c->effects) fx.push(nodeJson(e));
         j["effects"] = std::move(fx);
+        // A generator clip's nodes (a Text layer's text, font, fill...): Essential Graphics edits them.
+        Json gen = Json::array();
+        if (c->generator)
+            for (const auto& [nid, n] : c->generator->nodes()) gen.push(nodeJson(n));
+        j["generator"] = std::move(gen);
+        // Clip audio effects (Essential Sound, Audio Clip Effect Editor): type and parameter values.
+        Json afx = Json::array();
+        for (const auto& e : c->audioEffects) {
+            Json ej = Json::object();
+            ej["id"] = Json(e->id()); ej["type"] = e->type(); ej["enabled"] = e->enabled();
+            Json ps = Json::object();
+            for (const auto& [key, prm] : e->params()) ps[key] = double(prm.value.valueAt(local));
+            ej["params"] = std::move(ps);
+            afx.push(std::move(ej));
+        }
+        j["audioEffects"] = std::move(afx);
         return result(j);
     }
     // History panel: the steps (oldest first) and how many are done; "history.goto" undoes / redoes to a step.
@@ -2055,6 +2109,20 @@ void qd_export_use_previews(qd_project* p, int on) {
 }
 
 // ---------------------------------------------------------------- tracks and Premiere-style editing
+int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value) {
+    auto s = seqOf(p, seq);
+    if (!s || !prop) return 0;
+    std::unique_lock guard(p->project->lock);
+    TrackPtr t = s->findTrack(track);
+    if (!t) return fail("track not found");
+    const std::string k = prop;
+    if (k == "volume") t->volumeDb = float(std::clamp(value, -96.0, 15.0));
+    else if (k == "pan") t->pan = float(std::clamp(value, -1.0, 1.0));
+    else return fail("unknown track level: " + k);
+    s->touch();
+    return 1;
+}
+
 int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int value) {
     auto s = seqOf(p, seq);
     if (!s || !prop) return 0;

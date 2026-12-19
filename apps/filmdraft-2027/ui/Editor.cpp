@@ -2,6 +2,8 @@
 #include "Editor.h"
 
 #include <algorithm>
+#include <ctime>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -60,6 +62,8 @@ Editor::~Editor() {
 }
 
 bool Editor::load(std::string& error) {
+    loadPrefs();
+    loadShortcuts();
     auto menus = MenuSet::load(m_paths.menus);
     if (!menus) {
         error = menus.error().message;
@@ -250,7 +254,8 @@ bool Editor::openProject(const std::string& path) {
 
 bool Editor::canClose() {
     if (!m_dirty || !m_project) return true;
-    const int r = m_host.ask("FilmDraft Pro", "Save changes to \"" + m_projectName + "\" before closing it?", 3);
+    const int r = m_host.ask("Save changes?", "Save changes to \"" + m_projectName + "\" before closing?\nUnsaved changes will be lost.", 3,
+                             {"Save", "Don't Save", "Cancel"});
     if (r == 2) return false;
     if (r == 0) {
         save(false);
@@ -330,9 +335,12 @@ void Editor::refresh() {
             t.label = (video ? "V" : "A") + std::to_string(i + 1);
             t.muted = a[i].at("muted").asBool();
             t.locked = a[i].at("locked").asBool();
+            if (a[i].at("solo").isBool()) t.solo = a[i].at("solo").asBool();
+            if (a[i].at("volumeDb").isNumber()) t.volumeDb = a[i].at("volumeDb").asNumber();
+            if (a[i].at("pan").isNumber()) t.pan = a[i].at("pan").asNumber();
             t.target = i == 0;  // V1 and A1 are the targets of a new sequence (Premiere)
             for (const auto& b : before)
-                if (b.id == t.id) { t.target = b.target; t.solo = b.solo; }
+                if (b.id == t.id) t.target = b.target;
             m_tracks.push_back(t);
             for (const Json& c : a[i].at("clips").isArray() ? a[i].at("clips").asArray() : Json::Array{}) {
                 ClipView v;
@@ -382,6 +390,35 @@ void Editor::refresh() {
         m_clipInfo = parse(qd_bridge_call(m_project, q.c_str(), "project.read")).at("result");
     }
     m_host.invalidate();
+}
+
+// Preferences > Auto Save: every N minutes a dated copy of a changed project in the Auto Save folder, keeping the
+// newest "Keep versions"; with "also saves the current project", the project file is saved too.
+void Editor::autoSave() {
+    const auto now = std::chrono::steady_clock::now();
+    if (m_lastAutoSave.time_since_epoch().count() == 0) m_lastAutoSave = now;
+    if (!m_project || !m_dirty || m_exporting || !prefBool("Auto Save", "Automatically save projects", true)) return;
+    const double minutes = std::max(1.0, std::atof(prefString("Auto Save", "Save every", "10").c_str()));
+    if (now - m_lastAutoSave < std::chrono::duration<double>(minutes * 60)) return;
+    m_lastAutoSave = now;
+    const std::string folder = prefString("Auto Save", "Location",
+                                          u8str(u8path(m_host.documentsDir()) / "FilmDraft Pro" / "Auto Save"));
+    std::error_code ec;
+    std::filesystem::create_directories(u8path(folder), ec);
+    const std::time_t t = std::time(nullptr);
+    char stamp[32];
+    std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", std::localtime(&t));
+    const std::string base = m_projectName.empty() ? "Untitled" : m_projectName;
+    const std::string path = u8str(u8path(folder) / (base + "-auto-" + stamp + ".fdproj"));
+    if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) return;
+    // keep the newest versions of this project
+    const int keep = std::max(1, std::atoi(prefString("Auto Save", "Keep versions", "20").c_str()));
+    std::vector<std::filesystem::path> mine;
+    for (const auto& e : std::filesystem::directory_iterator(u8path(folder), ec))
+        if (u8str(e.path().filename()).rfind(base + "-auto-", 0) == 0 && e.path().extension() == ".fdproj") mine.push_back(e.path());
+    std::sort(mine.begin(), mine.end());
+    for (std::size_t i = 0; i + std::size_t(keep) < mine.size(); ++i) std::filesystem::remove(mine[i], ec);
+    if (prefBool("Auto Save", "Auto Save also saves the current project", false) && !m_projectPath.empty()) save(false);
 }
 
 void Editor::edited() {
@@ -488,8 +525,21 @@ void Editor::importFiles(const std::vector<std::string>& paths) {
     const Json r = parse(qd_media_import(m_project, ptrs.data(), int(ptrs.size()), 0));
     std::string failed;
     for (const Json& f : r.at("failed").isArray() ? r.at("failed").asArray() : Json::Array{})
+    {
         failed += "\n" + f.at("path").asString() + ": " + f.at("reason").asString();
+        logEvent("Media not imported", u8str(u8path(f.at("path").asString()).filename()) + " · " + f.at("reason").asString());
+    }
     if (!failed.empty()) m_host.ask("Import", "Some files were not imported:" + failed, 1);
+    // A picture whose rate is not the sequence's (Events: "Frame rate mismatch").
+    if (m_seq)
+        for (const auto& p : paths) {
+            qd_media_info info{};
+            if (qd_media_probe(p.c_str(), &info) == 1 && info.has_video && info.fps > 0 && std::abs(info.fps - m_fps) > 0.01) {
+                char msg[160];
+                std::snprintf(msg, sizeof msg, " is %.2f fps in a %.2f fps sequence", info.fps, m_fps);
+                logEvent("Frame rate mismatch", u8str(u8path(p).filename()) + msg);
+            }
+        }
     edited();
 }
 
@@ -652,6 +702,7 @@ void Editor::exportMedia() {
             if (m_exportThread.joinable()) m_exportThread.join();
             m_exporting = false;
             m_host.invalidate();
+            logEvent(err.empty() ? "Export finished" : "Export failed", err.empty() ? u8str(u8path(path).filename()) : err);
             if (!err.empty()) m_host.ask("Export", "The export failed:\n" + err, 1);
             else if (m_host.ask("Export", "Exported:\n" + path + "\n\nShow it in its folder?", 2) == 0) m_host.reveal(path);
         });
@@ -676,13 +727,15 @@ bool Editor::enabled(const std::string& cmd) const {
     const bool p = m_project != nullptr, idle = !m_exporting;
     static const std::set<std::string, std::less<>> always{"Open Project…", "Project…", "Exit", "About FilmDraft Pro…",
                                                            "Maximize Frame", "Copy System Info"};
-    if (always.count(cmd) || cmd.rfind("open:", 0) == 0 || cmd.rfind("theme:", 0) == 0 || cmd.rfind("workspace:", 0) == 0 ||
+    if (always.count(cmd) || cmd == "Sequence…" || cmd.rfind("prefs:", 0) == 0 || cmd.rfind("open:", 0) == 0 || cmd.rfind("theme:", 0) == 0 || cmd.rfind("workspace:", 0) == 0 ||
         cmd.rfind("quality:", 0) == 0 || cmd.rfind("label:", 0) == 0)
         return true;
     if (kPanelOf.count(cmd)) return true;
     if (!p) return false;
     if (cmd == "Save" || cmd == "Save As…" || cmd == "Save a Copy…" || cmd == "Import…" || cmd == "Close Project") return idle;
     if (cmd == "Revert") return idle && !m_projectPath.empty() && m_dirty;
+    if (cmd == "layer:text" || cmd == "layer:caption") return m_seq != 0;
+    if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts" || cmd == "Command Palette…") return true;
     if (cmd == "Media…") return idle && m_duration > 0;
     if (cmd == "Undo" || cmd == "Redo") return idle;
     if (cmd == "Clear" || cmd == "Ripple Delete" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" ||
@@ -729,6 +782,15 @@ void Editor::command(const std::string& cmd) {
     if (cmd.rfind("open:", 0) == 0) { openProject(cmd.substr(5)); return; }
     if (cmd.rfind("theme:", 0) == 0) { setTheme(cmd.substr(6)); return; }
     if (cmd.rfind("workspace:", 0) == 0) { switchWorkspace(cmd.substr(10)); return; }
+    if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts") { openShortcuts(); return; }
+    if (cmd == "Command Palette…") { openPalette(); return; }
+    if (cmd == "layer:text" || cmd == "layer:caption") {
+        const bool caption = cmd == "layer:caption";
+        askText(caption ? "New Caption" : "New Text", caption ? "" : "Title", [this, caption](const std::string& t) {
+            if (!t.empty()) addTextLayer(t, caption);
+        });
+        return;
+    }
     if (cmd.rfind("quality:", 0) == 0) {
         m_quality = std::stof(cmd.substr(8));
         if (m_pb) qd_playback_set_quality(m_pb, m_quality);
@@ -751,7 +813,9 @@ void Editor::command(const std::string& cmd) {
         m_host.invalidate();
         return;
     }
-    if (cmd == "Project…") { newProject(); return; }
+    if (cmd == "Project…") { openDialog("new-project"); return; }
+    if (cmd == "Sequence…") { openDialog("new-sequence"); return; }
+    if (cmd.rfind("prefs:", 0) == 0) { openDialog("preferences"); m_dialog->page = cmd.substr(6); return; }
     if (cmd == "Open Project…") { openDialog(); return; }
     if (cmd == "Close Project") {
         if (canClose()) {
@@ -781,7 +845,7 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Import…") { importDialog(); return; }
-    if (cmd == "Media…") { exportMedia(); return; }
+    if (cmd == "Media…") { m_mode = "export"; m_host.invalidate(); return; }
     if (cmd == "Exit") { m_host.quit(); return; }
     if (cmd == "Undo") { undo(false); return; }
     if (cmd == "Redo") { undo(true); return; }
@@ -909,7 +973,13 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
         if (dbl && it->dbl) fn = it->dbl;
         else if (it->down) fn = it->down;
     }
+    const std::string editing = m_editId;
     if (fn) fn(m_mouse);
+    // A click anywhere but the field being typed in ends the typing.
+    if (!editing.empty() && m_editId == editing && m_pressed != editing) {
+        m_editId.clear();
+        m_editText = nullptr;
+    }
     m_host.invalidate();
 }
 
@@ -932,8 +1002,14 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
         }
     m_host.setCursor(cursor);
     if (over != m_hover) {
+        // moving between neighbouring controls keeps a shown tooltip at once (board Tooltips: 0 ms)
+        const bool keep = m_tipShown && !over.empty();
         m_hover = over;
+        m_hoverSince = keep ? std::chrono::steady_clock::now() - std::chrono::milliseconds(600) : std::chrono::steady_clock::now();
+        m_tipShown = keep;
         m_host.invalidate();
+    } else if (over == "tl:clips") {
+        m_host.invalidate();  // the clip under the pointer changes inside one area
     }
 }
 
@@ -953,6 +1029,7 @@ void Editor::mouseUp(float x, float y, int) {
 
 void Editor::mouseLeave() {
     m_mouseIn = false;
+    m_tipShown = false;
     if (!m_hover.empty()) {
         m_hover.clear();
         m_host.invalidate();
@@ -970,68 +1047,19 @@ void Editor::wheel(float x, float y, float notches, unsigned mods) {
 }
 
 bool Editor::key(int vk, unsigned mods) {
-    const bool ctrl = mods & ModCtrl, shift = mods & ModShift, alt = mods & ModAlt;
-    if (ctrl) {
-        switch (vk) {
-        case 'N': if (alt) { newProject(); return true; } break;
-        case 'O': command("Open Project…"); return true;
-        case 'S': command(alt ? "Save a Copy…" : shift ? "Save As…" : "Save"); return true;
-        case 'I': command("Import…"); return true;
-        case 'M': command("Media…"); return true;
-        case 'Z': undo(shift); return true;
-        case 'Y': undo(true); return true;
-        case 'K': if (shift) command("Add Edit to All Tracks"); else split(); return true;
-        case 'Q': m_host.quit(); return true;
-        case 'A': command(shift ? "Deselect All" : "Select All"); return true;
-        case 'L': command("Unlink"); return true;
-        case 'W': if (shift) command("Close Project"); else command("Close Panel"); return true;
-        }
-        if (shift && vk == 'I') { command("Clear In"); return true; }
-        if (shift && vk == 'O') { command("Clear Out"); return true; }
-        if (shift && vk == 'X') { command("Clear In and Out"); return true; }
-        if (shift && vk == 'M') { command("Go to Previous Marker"); return true; }
-        return false;
-    }
-    if (m_home) return false;
-    switch (vk) {
-    case KeySpace: togglePlay(); return true;
-    case 'K': shuttle(0); return true;
-    case 'L': shuttle(1.0); return true;
-    case 'J': shuttle(-1.0); return true;
-    case KeyLeft: step(shift ? -5 : -1); return true;
-    case KeyRight: step(shift ? 5 : 1); return true;
-    case KeyHome: if (m_sourceActive) sourceSeek(0); else seek(0); return true;
-    case KeyEnd: if (m_sourceActive) sourceSeek(m_src.duration); else seek(m_duration); return true;
-    case KeyDelete: removeSelected(shift); return true;
-    case KeyBack: removeSelected(false); return true;
-    case 'C': m_tool = "blade"; m_host.invalidate(); return true;
-    case 'V': m_tool = "select"; m_host.invalidate(); return true;
-    case 'A': m_tool = "track"; m_host.invalidate(); return true;
-    case 'B': m_tool = "ripple"; m_host.invalidate(); return true;
-    case 'Y': m_tool = "slip"; m_host.invalidate(); return true;
-    case 'P': m_tool = "pen"; m_host.invalidate(); return true;
-    case 'H': m_tool = "hand"; m_host.invalidate(); return true;
-    case 'T': m_tool = "type"; m_host.invalidate(); return true;
-    case 'I': command(shift ? "Go to In" : "Mark In"); return true;
-    case 'O': command(shift ? "Go to Out" : "Mark Out"); return true;
-    case 'X': command("Mark Clip"); return true;
-    case 'M': command(shift ? "Go to Next Marker" : "Add Marker"); return true;
-    case 'S': command("Snap in Timeline"); return true;
-    case 'F': command("Match Frame"); return true;
-    case KeyComma: command("Insert"); return true;
-    case KeyPeriod: command("Overwrite"); return true;
-    case KeySemicolon: command("Lift"); return true;
-    case KeyQuote: command("Extract"); return true;
-    case KeyPlus: command("Zoom In"); return true;
-    case KeyMinus: command("Zoom Out"); return true;
-    case KeyBackslash: zoomToSequence(); return true;
-    case KeyBacktick: command("Maximize Frame"); return true;
-    case KeyF1: m_host.about(); return true;
-    }
-    return false;
+    if (m_dialog && m_dialog->kind == "shortcuts" && shortcutsDialogKey(vk, mods)) return true;
+    if (paletteKey(vk, mods)) return true;
+    if (m_dialog || (!m_editId.empty() && m_editText)) return dialogKey(vk, mods);
+    // every other key is the keyboard shortcuts table (Shortcuts.cpp)
+    return shortcutKey(vk, mods);
 }
 
 void Editor::tick() {
+    autoSave();
+    if (!m_hover.empty() && !m_tipShown && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {
+        m_tipShown = true;
+        m_host.invalidate();
+    }
     bool repaint = false;
     if (m_pb) {
         const double p = qd_playback_position(m_pb);
@@ -1039,7 +1067,11 @@ void Editor::tick() {
         const long long idx = qd_playback_frame(m_pb, nullptr, 0, &fw, &fh);
         if (p != m_position || idx != m_frameIndex) {
             m_position = p;
-            if (qd_playback_is_playing(m_pb) && timeToX(m_position) > m_tlArea.right() - 20) m_scrollSec = m_position - 20 / m_pxPerSec;
+            // Preferences › Timeline › Playback auto-scrolling: Page Scroll (default), Smooth Scroll, No Scroll
+            const std::string scroll = prefString("Timeline", "Playback auto-scrolling", "Page Scroll");
+            if (qd_playback_is_playing(m_pb) && scroll == "Smooth Scroll") m_scrollSec = std::max(0.0, m_position - m_tlArea.w / 2 / m_pxPerSec);
+            else if (qd_playback_is_playing(m_pb) && scroll == "Page Scroll" && timeToX(m_position) > m_tlArea.right() - 20)
+                m_scrollSec = m_position - 20 / m_pxPerSec;
             repaint = true;
         }
     }

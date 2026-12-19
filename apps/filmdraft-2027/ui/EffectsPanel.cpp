@@ -1,0 +1,216 @@
+// FilmDraft Pro 2027 - the Effects panel (board FxPanel): search, the GPU / 32-bit / YUV / favourites filters, the
+// folders of the engine's effects (Audio Effects and Video Effects by category, the transitions, Lumetri Presets),
+// each effect with its icon and badges; double-click applies to the selected clips, dragging onto a clip applies to
+// it, dragging a transition onto a clip sets its transition.
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+
+#include "Editor.h"
+#include "Style.h"
+
+namespace fd {
+using namespace draftui;
+using qd::Json;
+
+namespace {
+bool inside(const Rect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.right() && y < r.bottom(); }
+
+std::string slug(const std::string& name) {
+    std::string out;
+    for (unsigned char c : name) {
+        if (std::isalnum(c)) out += char(std::tolower(c));
+        else if ((c == ' ' || c == '-' || c == '/') && !out.empty() && out.back() != '-') out += '-';
+    }
+    while (!out.empty() && out.back() == '-') out.pop_back();
+    return out;
+}
+
+bool matches(const std::string& name, const std::string& search) {
+    if (search.empty()) return true;
+    std::string a = name, b = search;
+    std::transform(a.begin(), a.end(), a.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    std::transform(b.begin(), b.end(), b.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return a.find(b) != std::string::npos;
+}
+}  // namespace
+
+// The FX-* boards read into one file: description, icon and Folder › Category of each effect, by engine type.
+const Json* Editor::fxSpec(const std::string& type) {
+    if (!m_fxSpecsLoaded) {
+        m_fxSpecsLoaded = true;
+        std::ifstream in(std::filesystem::path(m_paths.boards).parent_path() / "fx" / "fx_specs.json", std::ios::binary);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        if (auto j = Json::parse(ss.str()); j && j.value().isArray())
+            for (const auto& s : j.value().asArray())
+                if (s.at("engine").isString()) m_fxSpecs[s.at("engine").asString()] = s;
+    }
+    const auto it = m_fxSpecs.find(type);
+    return it == m_fxSpecs.end() ? nullptr : &it->second;
+}
+
+void Editor::paintEffects(const Rect& b) {
+    static const Json catalog = [] {
+        auto r = Json::parse(qd_bridge_call(nullptr, "{\"id\":1,\"method\":\"effects.list\",\"params\":{}}", "project.read"));
+        return r && r.value().at("result").isObject() ? r.value().at("result") : Json::object();
+    }();
+    // search and filters
+    searchField("fx:search", {b.x + 8, b.y + 8, std::max(80.f, b.w - 128), 24}, m_fxSearch, "Search effects");
+    const char* filters[] = {"effects/fx-gpu", "effects/fx32", "effects/fx-yuv", "effects/fx-star"};
+    const char* tips[] = {"Accelerated effects", "32-bit colour effects", "YUV effects", "Favourites"};
+    for (int i = 0; i < 4; ++i) {
+        const Rect r{b.right() - 114 + float(i) * 28, b.y + 9, 22, 22};
+        const bool on = m_fxFilter & (1u << i);
+        if (on) m_c->fillRoundRect(r, 3, T(C::accentSoft));
+        else m_c->strokeRoundRect(r, 3, 1, T(C::pillRing));
+        icon(filters[i], {r.x + 4, r.y + 4, 13, 13}, on ? C::accent : C::textMuted);
+        hit(r, std::string("fx:filter:") + tips[i], Cursor::Hand).down = [this, i](const Mouse&) { m_fxFilter ^= 1u << i; };
+    }
+    m_c->fillRect({b.x, b.y + 40, b.w, 1}, T(C::barBorder));
+    // the tree: folders -> categories -> effects
+    struct Item {
+        std::string type, name, kind;  // kind: video, audio, transition
+        bool gpu = false;
+    };
+    std::map<std::string, std::map<std::string, std::vector<Item>>> tree;  // folder -> category -> items
+    const bool wantGpu = m_fxFilter & 1u, wantYuv = m_fxFilter & 4u, wantFav = m_fxFilter & 8u;
+    auto favourite = [this](const std::string& type) { return prefBool("Effects", "favourite:" + type, false); };
+    auto add = [&](const std::string& folder, const std::string& cat, Item it) {
+        if (!matches(it.name, m_fxSearch) || (wantGpu && !it.gpu) || wantYuv || (wantFav && !favourite(it.type))) return;
+        tree[folder][cat].push_back(std::move(it));
+    };
+    if (catalog.at("video").isArray())
+        for (const auto& e : catalog.at("video").asArray()) {
+            const std::string kind = e.at("kind").isString() ? e.at("kind").asString() : "";
+            if (kind == "generator") continue;
+            Item it{e.at("type").asString(), e.at("name").asString(), kind == "transition" ? "transition" : "video",
+                    e.at("gpu").isBool() && e.at("gpu").asBool()};
+            add(kind == "transition" ? "Video Transitions" : "Video Effects", kind == "transition" ? "" : e.at("category").asString(), it);
+        }
+    if (catalog.at("audio").isArray())
+        for (const auto& e : catalog.at("audio").asArray())
+            add("Audio Effects", e.at("category").asString(), Item{e.at("type").asString(), e.at("name").asString(), "audio", false});
+    m_c->pushClip({b.x, b.y + 41, b.w, b.h - 41});
+    float y = b.y + 49 - m_fxScroll;
+    const bool searching = !m_fxSearch.empty() || m_fxFilter;
+    auto row = [&](float indent, const std::string& key, const std::string& label, bool folder, std::size_t count) {
+        const bool open = searching || m_fxOpen.count(key);
+        const std::string id = "fx:row:" + key;
+        if (hot(id)) m_c->fillRect({b.x, y - 2, b.w, 22}, T(C::hoverFill));
+        icon(open ? "chevron-down" : "chevron-right", {b.x + 8 + indent, y + 2, 10, 10}, C::textMuted);
+        icon(folder ? "folder" : "folder", {b.x + 24 + indent, y + 1, 13, 13}, C::textMuted);
+        text(label, {b.x + 43 + indent, y, b.w - 80 - indent, 14}, 12, C::text);
+        if (count) text(std::to_string(count), {b.right() - 40, y + 1, 30, 13}, 10.5f, C::textOff, 400, 2);
+        hit({b.x, y - 2, b.w, 22}, id, Cursor::Hand).down = [this, key, open](const Mouse&) {
+            if (open) m_fxOpen.erase(key);
+            else m_fxOpen.insert(key);
+        };
+        y += 22;
+        return open;
+    };
+    auto effect = [&](float indent, const Item& it) {
+        const std::string id = "fx:" + it.type;
+        const bool sel = m_fxSelected == it.type;
+        if (sel) m_c->fillRect({b.x, y - 3, b.w, 22}, T(C::accent));
+        else if (hot(id)) m_c->fillRect({b.x, y - 3, b.w, 22}, T(C::hoverFill));
+        const Json* spec = fxSpec(it.type);
+        const std::string s = spec ? spec->at("slug").asString() : slug(it.name);
+        std::error_code ec;
+        const bool own = std::filesystem::exists(std::filesystem::path(m_paths.icons) / "effects" / (s + ".svg"), ec);
+        const std::string ic = own ? "effects/" + s : it.kind == "audio" ? "effects/fx-audio" : it.kind == "transition" ? "effects/fx-transition" : "effects/fx-video";
+        icon(ic, {b.x + 54 + indent - 28, y, 13, 13}, sel ? C::onAccent : C::textMuted);
+        text(it.name, {b.x + 73 + indent - 28, y - 1, b.w - 170 - indent, 14}, 12, sel ? C::onAccent : C::text);
+        if (it.kind != "audio") {  // badges: accelerated, 32-bit (the engine works in float), YUV
+            if (it.gpu) icon("effects/fx-gpu", {b.right() - 76, y, 13, 13}, sel ? C::onAccent : C::accent);
+            icon("effects/fx32", {b.right() - 52, y, 13, 13}, sel ? C::onAccent : C::accent);
+        }
+        if (favourite(it.type)) icon("effects/fx-star", {b.right() - 28, y, 13, 13}, sel ? C::onAccent : C::accent);
+        auto& h = hit({b.x, y - 3, b.w, 22}, id, Cursor::Hand);
+        h.tip = it.name;
+        if (spec && !spec->at("description").asString().empty()) h.tipBody = spec->at("description").asString();
+        else if (it.kind != "audio") h.tipBody = std::string(it.gpu ? "GPU accelerated · " : "") + "32-bit";
+        const Item item = it;
+        h.down = [this, item](const Mouse& m0) {
+            m_fxSelected = item.type;
+            startDrag([this, m0](const Mouse& mm) {
+                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_dragPanel = "effect";
+            },
+                      [this, item](const Mouse& mm) {
+                          if (m_dragPanel != "effect") return;
+                          m_dragPanel.clear();
+                          if (!inside(m_tlArea, mm.x, mm.y)) return;
+                          const double at = xToTime(mm.x);
+                          for (const auto& c : m_clips) {
+                              const TrackView& t = m_tracks[c.track];
+                              const float ty = m_tlArea.y + t.y - m_trackScroll;
+                              if (mm.y < ty || mm.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
+                              applyEffect(item.type, item.kind, c.id, t.id);
+                              return;
+                          }
+                      },
+                      Cursor::Arrow);
+        };
+        h.dbl = [this, item](const Mouse&) {
+            for (qd_id c : m_selected) {
+                qd_id track = 0;
+                for (const auto& cv : m_clips)
+                    if (cv.id == c) track = m_tracks[cv.track].id;
+                applyEffect(item.type, item.kind, c, track);
+            }
+        };
+        h.right = [this, item, favourite](const Mouse& m) {
+            MenuItem fav;
+            fav.label = favourite(item.type) ? "Remove from Favourites" : "Add to Favourites";
+            fav.command = "fav";
+            const std::string c = menu({fav}, m.x, m.y);
+            if (c == "fav") {
+                m_prefs[prefKey("Effects", "favourite:" + item.type)] = !favourite(item.type);
+                savePrefs();
+            }
+        };
+        y += 22;
+    };
+    // the folders in the board's order; Presets and Lumetri Presets hold the presets saved on this computer
+    for (const char* folder : {"Presets", "Lumetri Presets", "Audio Effects", "Audio Transitions", "Video Effects", "Video Transitions"}) {
+        const auto f = tree.find(folder);
+        if (searching && f == tree.end()) continue;
+        std::size_t n = 0;
+        if (f != tree.end())
+            for (const auto& [c, l] : f->second) n += l.size();
+        if (!row(0, folder, folder, true, 0) || f == tree.end()) continue;
+        for (const auto& [cat, list] : f->second) {
+            if (cat.empty()) {
+                for (const auto& it : list) effect(14, it);
+                continue;
+            }
+            if (!row(14, std::string(folder) + "/" + cat, cat, true, list.size())) continue;
+            for (const auto& it : list) effect(28, it);
+        }
+    }
+    m_c->popClip();
+    const float content = y + m_fxScroll - (b.y + 49);
+    hit({b.x, b.y + 41, b.w, b.h - 41}, "fx:scroll").wheel = [this, content, b](float notches, unsigned) {
+        m_fxScroll = std::clamp(m_fxScroll - notches * 44, 0.f, std::max(0.f, content - (b.h - 49)));
+    };
+}
+
+void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track) {
+    if (!m_project || !clip) return;
+    int ok = 0;
+    if (kind == "audio") ok = qd_audio_effect_add(m_project, m_seq, track, clip, type.c_str()) != 0;
+    else if (kind == "transition")  // Preferences › Timeline › Video transition (default 1 s)
+        ok = qd_clip_set_transition(m_project, m_seq, clip, type.c_str(),
+                                    std::max(0.04, std::atof(prefString("Timeline", "Video transition", "1.00").c_str())));
+    else ok = qd_effect_add(m_project, m_seq, clip, type.c_str()) != 0;
+    if (!ok) m_host.ask("Effects", std::string("The effect was not applied:\n") + qd_last_error(), 1);
+    m_selected = {clip};
+    edited();
+}
+
+}  // namespace fd
