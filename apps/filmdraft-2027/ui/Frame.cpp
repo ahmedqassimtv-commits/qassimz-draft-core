@@ -66,8 +66,17 @@ void Editor::paintMenuBar(float w) {
     m_c->fillRect({0, 0, w, S::menuBar - 1}, T(C::bar));
     m_c->fillRect({0, S::menuBar - 1, w, 1}, T(C::barBorder));
     m_barTitles.clear();
+    // The menus that do not fit fold into "»" (board Responsive: below 1100 px the bar wraps its last menus).
+    const int total = int(std::size(kBarTitles));
+    auto endX = [&](int count) {
+        float e = kBarFirstX;
+        for (int i = 0; i < count; ++i) e += measure(kBarTitles[i], 12) + 18;
+        return e;
+    };
+    int shown = total;
+    while (shown > 0 && endX(shown) > w - 8) --shown;
     float x = kBarFirstX;
-    for (int i = 0; i < int(std::size(kBarTitles)); ++i) {
+    for (int i = 0; i < shown; ++i) {
         const float tw = measure(kBarTitles[i], 12);
         const Rect pill{x - 7, 2, tw + 14, 24};
         const std::string id = std::string("bar:") + kBarTitles[i];
@@ -78,6 +87,26 @@ void Editor::paintMenuBar(float w) {
         auto& ht = hit(pill, id);
         ht.down = [this, i](const Mouse&) { openBarMenu(i); };
         x += tw + 18;
+    }
+    if (shown < total) {
+        const std::string oid = "bar:more";
+        const Rect pill{x - 7, 2, 26, 24};
+        if (hot(oid)) m_c->fillRoundRect(pill, 3, T(C::controlRaised));
+        text("»", {x, 4, 22, 18}, 15, hot(oid) ? C::white : C::text);
+        auto& ht = hit(pill, oid);
+        ht.down = [this, shown, x](const Mouse&) {
+            std::vector<MenuItem> items;
+            for (int i = shown; i < int(std::size(kBarTitles)); ++i) {
+                MenuItem it;
+                it.label = kBarTitles[i];
+                it.submenu = true;
+                it.items = barItems(i);
+                items.push_back(it);
+            }
+            const std::string c = menu(items, x - 7, S::menuBar - 1);
+            if (!c.empty()) command(c);
+        };
+        x += 36;
     }
     // The project and where it is (right edge), as on the board.
     if (m_project) {
@@ -393,9 +422,9 @@ std::vector<Editor::GroupInfo> Editor::groups() const {
 
 std::string Editor::panelTitle(const std::string& id) const {
     if (id == "source") return m_src.name.empty() ? "Source: (no clips)" : "Source: " + m_src.name;
-    if (id == "program") return "Program: " + m_seqName;
+    if (id == "program") return m_seq ? "Program: " + m_seqName : std::string("Program: (no sequences)");
     if (id == "project") return "Project: " + m_projectName;
-    if (id == "timeline") return m_seqName;
+    if (id == "timeline") return m_seq ? m_seqName : std::string("Timeline: (no sequences)");
     for (const auto& g : m_groups)
         for (std::size_t i = 0; i < g.panels.size(); ++i)
             if (g.panels[i] == id) return g.titles[i];

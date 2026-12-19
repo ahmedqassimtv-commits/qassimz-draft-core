@@ -145,6 +145,11 @@ public:
     // The menu-bar title under (x, y) (design px), or -1: the host slides an open menu to it.
     int barTitleAt(float x, float y) const;
     const std::string& projectName() const { return m_projectName; }
+    // The Project panel as the tests see it (board ProjectList): one line per row,
+    // "depth|bin|name|frameRate|mediaStart|mediaDuration|videoInfo|codec", and the header that was clicked.
+    std::vector<std::string> projectListRows();
+    void projectSort(int column, bool up) { m_sortColumn = column; m_sortUp = up; }
+    void projectSearch(const std::string& q) { m_search = q; }
     std::string dialogOpen() const { return m_dialog ? m_dialog->kind : std::string(); }
     std::vector<std::string> textLayerTexts();
     bool trimModeOn() const { return m_trim.active; }  // tests
@@ -278,6 +283,26 @@ private:
         double duration = 0;
         bool hasVideo = false, hasAudio = false, online = true, still = false;
         int label = 0;
+        // board ProjectList's columns, as qd_panel_json reports them (no extra probing)
+        qd_id bin = 0;
+        double fps = 0;
+        int width = 0, height = 0, sampleRate = 0;
+        std::string videoCodec, audioCodec;
+    };
+    struct BinView {
+        qd_id id = 0, parent = 0;
+        std::string name;
+    };
+    // One row of the Project panel's list view (board ProjectList): a bin, or an item with its six columns.
+    struct ProjectRow {
+        int depth = 0;
+        bool bin = false;
+        qd_id id = 0;
+        int item = -1;  // index into m_media
+        std::string name, rate, start, duration, video, codec;
+        bool offline = false;
+        double rateNum = 0, seconds = 0;
+        long long pixels = 0;
     };
     struct Thumb {
         std::vector<std::uint8_t> px;
@@ -294,6 +319,7 @@ private:
         int w = 0, h = 0;
         long long index = -2;
         bool hasVideo = false, hasAudio = false;
+        bool offline = false;  // the project's media is not on this computer (board States: Media Offline)
     };
 
     // ---- drawing helpers (Ui.cpp)
@@ -566,6 +592,16 @@ private:
     std::chrono::steady_clock::time_point m_lastAutoSave{};
     void paintMonitor(bool program, const Rect& b);
     void paintProject(const Rect& b);
+    // Project panel: the list view of board ProjectList and the states of board States.
+    std::vector<ProjectRow> projectRows();
+    void paintProjectList(const Rect& area, const std::vector<ProjectRow>& rows);
+    void paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& rows);
+    void paintProjectEmpty(const Rect& area);
+    void paintProjectNoResults(const Rect& area);
+    std::vector<BinView> m_bins;
+    std::set<qd_id> m_collapsedBins;
+    int m_sortColumn = 0;  // ProjectList's headers: 0 Name, 1 Frame rate, 2 Media start, 3 Media duration, 4 Video info, 5 Codec
+    bool m_sortUp = true;
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
     void paintEffectControls(const Rect& b);
