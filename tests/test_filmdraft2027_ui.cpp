@@ -2,6 +2,7 @@
 // engine's (board "Main" / "Docking"), and on Windows the frame is drawn at the board's own sizes: no logo in the
 // menu bar, the panel groups where the board has them, panels docked by dragging a tab.
 #include <algorithm>
+#include <iterator>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -14,6 +15,7 @@
 
 #include "qd/gpu/Gpu.h"
 #include "Editor.h"
+#include "Version.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
 void qdTestCheck(bool ok, const char* expr, const char* file, int line);
@@ -710,4 +712,20 @@ FTEST(filmdraft2027_project_panel_list_and_states) {
     FCHECK(ed.projectListRows().empty());
     ed.projectSearch("");
     FCHECK(ed.projectListRows().size() == 3);
+}
+
+FTEST(filmdraft2027_version_is_one_string) {
+    // The splash board draws the product version; the About dialog, the system-info text, the account client and the
+    // installer all read ui/Version.h. This fails the moment one of them drifts again.
+    const std::string version = FILMDRAFT_VERSION;
+    FCHECK(version == "27.0.1");
+    const fs::path root = FILMDRAFT_SOURCE_DIR;
+    std::ifstream splash(root / "draftui" / "boards" / "Splash.json");
+    FCHECK(splash.good());
+    const std::string board((std::istreambuf_iterator<char>(splash)), std::istreambuf_iterator<char>());
+    FCHECK(board.find("\"Version " + version + "\"") != std::string::npos);
+    std::ifstream iss(root / "installer" / "QassimzDraft.iss");
+    FCHECK(iss.good());
+    const std::string setup((std::istreambuf_iterator<char>(iss)), std::istreambuf_iterator<char>());
+    FCHECK(setup.find("#define AppVersion   \"" + version + "\"") != std::string::npos);
 }

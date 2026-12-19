@@ -10,6 +10,9 @@ target_link_libraries(filmdraft2027_ui PUBLIC draftui QassimzDraftCore)
 option(QD_REQUIRE_SIGN_IN "FilmDraft Pro opens only signed in (release builds)" OFF)
 set(QD_ACCOUNT_SERVER "" CACHE STRING "The EffectDraft account server (https://...), empty until it exists")
 target_compile_definitions(filmdraft2027_ui PRIVATE QD_ACCOUNT_SERVER="${QD_ACCOUNT_SERVER}")
+# ui/Version.h is the one copy of the product version. The tests read the splash board and the installer script from
+# the source tree to prove the three agree, so the interface carries the path to it.
+target_compile_definitions(filmdraft2027_ui PUBLIC FILMDRAFT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 if(QD_REQUIRE_SIGN_IN)
   target_compile_definitions(filmdraft2027_ui PRIVATE QD_REQUIRE_SIGN_IN=1)
 endif()
