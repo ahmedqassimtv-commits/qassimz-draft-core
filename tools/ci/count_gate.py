@@ -85,17 +85,24 @@ def load_expected():
 
 def suite_source(key):
     """The file a suite's checks live in, for deciding whether a pull request's diff covers it."""
-    name = key.split(": ", 1)[1]
-    if key.startswith("qd: "):
-        return name
-    return "qcore"  # a gtest suite: its cases live under qcore, so any qcore change covers it
+    return key.split(": ", 1)[1] if key.startswith("qd: ") else ""
 
 
 def in_scope(key, changed):
+    """A suite is in scope when the diff touches the file it lives in.
+
+    A qd-tests suite is one source file, matched by name. A gtest suite lives somewhere under qcore, and a change
+    there is only a reason to check it when the change is code or a test: every engine change is required to add an
+    entry to qcore/docs/ENGINE_CHANGE_REGISTER.md, and a docs edit must not drag all 303 gtest suites into a gate
+    that never runs them (run 50512514602: 304 suites wrong, 303 of them gtest, from one docs line).
+    """
     if not changed:
         return True
+    if key.startswith("gtest: "):
+        return any(c.startswith("qcore/") and not c.startswith("qcore/docs/") and not c.endswith(".md")
+                   for c in changed)
     src = suite_source(key)
-    return any(c == src or c.endswith("/" + src) or src in c for c in changed)
+    return any(c == src or c.endswith("/" + src) for c in changed)
 
 
 def update(platform, measured):
