@@ -481,23 +481,45 @@ jobs:
           $env:FILMDRAFT_WATCHDOG = "8"
           $env:FILMDRAFT_SHOT = "$PWD\app-click.png"
           if (Test-Path app-click.png) { Remove-Item app-click.png }
-          $p = Start-Process -FilePath $exe.FullName -PassThru
+          $dump = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\hang.dmp'
+          Remove-Item $dump, "$dump.txt" -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput app-click.log -RedirectStandardError app-click.err
           if (-not $p.WaitForExit(90000)) {
             $p.Kill()
-            Write-Error 'HANG: the program did not return within 90 s of clicking a project item'
+            Write-Host 'HANG: the program did not return within 90 s of clicking a project item'
+            if (Test-Path $dump) { Copy-Item $dump "$PWD\hang.dmp" -Force; if (Test-Path "$dump.txt") { Copy-Item "$dump.txt" "$PWD\hang.dmp.txt" -Force } }
+            Get-Content app-click.log, app-click.err -ErrorAction SilentlyContinue | Write-Host
             exit 1
           }
           if ($p.ExitCode -ne 0) { Write-Error "the click run exited with $($p.ExitCode)"; exit 1 }
           if (-not (Test-Path app-click.png)) { Write-Error 'the click run saved no picture'; exit 1 }
           Write-Host 'clicking a project item returned'
-      - name: Keep the click picture
+      # Everything the click step produced, whether it hung or returned: the picture at the moment of the click, the
+      # program's own output, the script it ran, and - when the stall watchdog fired - the minidump that names the
+      # function the interface thread was stuck in. The artifact says which step it came from.
+      - name: Keep the click step's picture, log and dump
+        if: always()
+        shell: pwsh
+        run: |
+          $dump = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\hang.dmp'
+          if (Test-Path $dump) {
+            Copy-Item $dump "$PWD\hang.dmp" -Force
+            if (Test-Path "$dump.txt") { Copy-Item "$dump.txt" "$PWD\hang.dmp.txt" -Force }
+          }
+          if (Test-Path hang.dmp) { Write-Host "watchdog dump: $((Get-Item hang.dmp).Length) bytes" }
+          else { Write-Host 'no watchdog dump: the interface thread never stalled long enough, or the run did not hang' }
+      - name: Upload the click step's picture, log and dump
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: filmdraft2027-click
+          name: filmdraft2027-click-step
           path: |
             app-click.png
+            app-click.log
+            app-click.err
             hang-script.json
+            hang.dmp
+            hang.dmp.txt
           if-no-files-found: warn
       - name: Keep the window picture
         if: always()
