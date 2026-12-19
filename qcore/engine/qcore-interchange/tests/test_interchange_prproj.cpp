@@ -867,7 +867,7 @@ TEST(PrprojFreshWrite, CarriesWhatPremiereNeedsToOpenIt) {
   track v1{.kind = track_kind::video, .index = 0, .name = "V1", .clips = {}, .transitions = {}, .id = "V1"};
   clip_item shot_video{.id = "c1", .name = "Shot", .media_id = "media-1", .start_ticks = 0,
                        .end_ticks = 254016000000LL, .in_ticks = 0, .out_ticks = 254016000000LL,
-                       .effects = {}, .color_preset_json = {}, .link_group = 7};
+                       .effects = {}, .color_preset_json = {}, .link_group = 7, .motion = {}};
   v1.clips.push_back(shot_video);
   clip_item voice_on_video = shot_video;  // a file with no video placed on a video track
   voice_on_video.id = "c2";
