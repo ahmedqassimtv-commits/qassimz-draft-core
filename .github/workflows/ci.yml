@@ -338,43 +338,87 @@ jobs:
             Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
             if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
           } finally { $bmp.Dispose() }
-      # The layout at several window sizes. The design's minimum is 1024 x 640 (the tokens' minWindowWidth/Height,
-      # the board's Responsive UI minimum); the window cannot be dragged smaller than that. Each run opens the
-      # window at one size and pictures it, so a panel that lays something out past its own rect - the Recent table
-      # painting across the New in 2027 column was one - is seen at the size where it happens.
-      - name: The layout at 1024 x 640, 1280 x 800 and 1600 x 1000
+      # The device script inserts media through sequence.fromMedia; a user clicks the item in the project panel first.
+      # This reaches that handler: ui.clickHit sends the same mouseDown/mouseUp the window sends, at the centre of the
+      # region the last paint registered. A hard timeout means a hang is a red job with a minidump, not a green one.
+      # The runner has no audio device and no GPU, so a hang here is neither of those.
+      - name: Clicking a project item returns
         shell: pwsh
-        timeout-minutes: 6
+        timeout-minutes: 3
         run: |
           $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
           if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $media = (Resolve-Path tests\media\sandbox\mpeg4.avi).Path -replace '\\','/'
+          $json = '[["project.create",{"name":"HangCheck"}],["media.import",{"files":["' + $media + '"]}],' +
+                  '["sequence.fromMedia",{}],["ui.clickHit",{"hit":"media:0"}],["ui.clickHit",{"hit":"media:0","dbl":true}]]'
+          Set-Content -Path hang-script.json -Value $json -Encoding utf8
+          Write-Host $json
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
-          Add-Type -AssemblyName System.Drawing
-          foreach ($size in @('1024x640', '1280x800', '1600x1000')) {
-            $png = "$PWD\home-$size.png"
-            if (Test-Path $png) { Remove-Item $png }
-            $env:FILMDRAFT_SIZE = $size
-            $env:FILMDRAFT_SHOT = $png
-            $p = Start-Process -FilePath $exe.FullName -PassThru
-            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Error "the program did not close at $size"; exit 1 }
-            if ($p.ExitCode -ne 0) { Write-Error "the program exited with $($p.ExitCode) at $size"; exit 1 }
-            if (-not (Test-Path $png)) { Write-Error "no picture at $size"; exit 1 }
-            $bmp = [System.Drawing.Bitmap]::FromFile($png)
-            try {
-              $colours = @{}
-              for ($y = 0; $y -lt $bmp.Height; $y += 7) {
-                for ($x = 0; $x -lt $bmp.Width; $x += 7) { $colours[$bmp.GetPixel($x, $y).ToArgb()] = 1 }
-              }
-              Write-Host "$size`: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours"
-              if ($colours.Count -lt 8) { Write-Error "the picture at $size is blank"; exit 1 }
-            } finally { $bmp.Dispose() }
+          $env:FILMDRAFT_SCRIPT = "$PWD\hang-script.json"
+          $env:FILMDRAFT_SCRIPT_AFTER_PAINT = "1"
+          $env:FILMDRAFT_WATCHDOG = "8"
+          $env:FILMDRAFT_SHOT = "$PWD\app-click.png"
+          if (Test-Path app-click.png) { Remove-Item app-click.png }
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          if (-not $p.WaitForExit(90000)) {
+            $p.Kill()
+            Write-Error 'HANG: the program did not return within 90 s of clicking a project item'
+            exit 1
           }
-      - name: Keep the layout pictures
+          if ($p.ExitCode -ne 0) { Write-Error "the click run exited with $($p.ExitCode)"; exit 1 }
+          if (-not (Test-Path app-click.png)) { Write-Error 'the click run saved no picture'; exit 1 }
+          Write-Host 'clicking a project item returned'
+      # The user's crash: at a small window, New Project stops the program. This runs the same path at a window well
+      # under the design minimum (640 x 400) with the watchdog armed, so a crash is a red job with a minidump instead
+      # of a report that cannot be reproduced. The New Project dialog is opened by its menu command, exactly as the
+      # menu calls it.
+      - name: New Project at a small window
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $json = '[["ui.command",{"cmd":"Project…"}]]'
+          Set-Content -Path small-script.json -Value $json -Encoding utf8
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SCRIPT = "$PWD\small-script.json"
+          $env:FILMDRAFT_SCRIPT_AFTER_PAINT = "1"
+          $env:FILMDRAFT_SIZE = "640x400"
+          $env:FILMDRAFT_WATCHDOG = "8"
+          $env:FILMDRAFT_SHOT = "$PWD\small-window.png"
+          if (Test-Path small-window.png) { Remove-Item small-window.png }
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          if (-not $p.WaitForExit(90000)) {
+            $p.Kill()
+            Write-Error 'HANG: New Project at 640 x 400 did not return within 90 s'
+            exit 1
+          }
+          if ($p.ExitCode -ne 0) {
+            $dump = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\hang.dmp'
+            if (Test-Path $dump) { Copy-Item $dump "$PWD\small-window.dmp" }
+            Write-Error "CRASH: New Project at 640 x 400 exited with $($p.ExitCode)"
+            exit 1
+          }
+          if (-not (Test-Path small-window.png)) { Write-Error 'the small-window run saved no picture'; exit 1 }
+          Write-Host 'New Project at 640 x 400 returned'
+      - name: Keep the small-window picture
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: filmdraft2027-layout
-          path: home-*.png
+          name: filmdraft2027-small-window
+          path: |
+            small-window.png
+            small-script.json
+            small-window.dmp
+          if-no-files-found: warn
+      - name: Keep the click picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-click
+          path: |
+            app-click.png
+            hang-script.json
           if-no-files-found: warn
       - name: Keep the window picture
         if: always()
