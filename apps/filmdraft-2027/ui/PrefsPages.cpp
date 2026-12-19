@@ -371,7 +371,12 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         text("There is no board for this page", {card.x + 206, card.y + 88, 400, 14}, 12, C::textOff);
         return;
     }
-    auto at = [&](const Rect& r) { return Rect{r.x + ox, r.y + oy, r.w, r.h}; };
+    // Appearance: the theme row the design has no slot for sits under the THEME header, so the rows below it move down
+    // by one row on this page only. Nothing else on the page moves.
+    const float themeShift = page == "Appearance" ? 31.f : 0.f;
+    auto at = [&](const Rect& r) {
+        return Rect{r.x + ox, r.y + oy + (r.y >= 227 ? themeShift : 0.f), r.w, r.h};
+    };
     m_c->pushClip(card);  // a page draws inside its card, never over the dialog's edge
     Dialog& d = *m_dialog;
     (void)d;
@@ -382,6 +387,32 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         case PrefWidget::Header: text(w.label, {r.x, r.y, 400, 13}, 11, C::textFaint, 600); break;
         case PrefWidget::Text: text(liveText(page, w.label), {r.x, r.y, card.right() - 16 - r.x, w.size + 3}, w.size, w.colour, w.weight); break;
         case PrefWidget::Choice: {
+            if (page == "Appearance" && w.label == "Accent colour") {
+                // The theme selector: the colour sets in the tokens file. It changes colours only - the board's
+                // metrics are the same for every set - and the choice is kept (Editor::setTheme writes theme.txt).
+                const Rect tr{w.r.x + ox, 227 + oy, w.r.w, 14};  // the free slot: unshifted, above the Accent row
+                text("Theme", {card.x + 206, tr.y + 1, tr.x - card.x - 212, 14}, 12, C::textMuted);
+                static const char* kNames[] = {"Dark", "Light"};
+                static const char* kIds[] = {"dark", "light"};
+                float sx = tr.x;
+                for (int i = 0; i < 2; ++i) {
+                    const float wSeg = 74;
+                    const bool on = m_theme == kIds[i];
+                    m_c->fillRoundRect({sx, tr.y - 4, wSeg, 22}, 4, T(on ? C::accent : C::control));
+                    text(kNames[i], {sx, tr.y + 1, wSeg, 14}, 11.5f, on ? C::onAccent : C::text, on ? 600 : 400, 1);
+                    hit({sx, tr.y - 4, wSeg, 22}, std::string("pref:theme:") + kIds[i], Cursor::Hand).down =
+                        [this, id = std::string(kIds[i])](const Mouse&) { setTheme(id); };
+                    sx += wSeg + 6;
+                }
+                break;
+            }
+            if (page == "Appearance" && w.label == "Accent colour") {
+                // The board says "Light Cuts amber (fixed)": a fixed value is written as one, not offered as a choice
+                // that would store a setting nothing reads.
+                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
+                text(w.value, {r.x, r.y + 5, card.right() - 16 - r.x, 14}, 12, C::text);
+                break;
+            }
             const std::string why = prefWhyNot(key);
             const std::string def = prefDefault(page, w.label, w.value);
             if (!why.empty()) {
@@ -440,27 +471,6 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             break;
         }
         case PrefWidget::Slider: {
-            if (page == "Appearance" && w.label == "Brightness") {
-                // Brightness: the three colour themes of the tokens file, darkest to lightest.
-                static const char* themes[] = {"amber", "dark", "light"};
-                static const char* names[] = {"Dark", "Dark blue", "Light"};
-                int at = 0;
-                for (int i = 0; i < 3; ++i)
-                    if (m_theme == themes[i]) at = i;
-                text(w.label, {card.x + 206, r.y - 5, r.x - card.x - 212, 14}, 12, C::textMuted);
-                m_c->fillRoundRect(r, 2, T(C::sliderTrack));
-                m_c->fillRoundRect({r.x, r.y, r.w * at / 2.f, 4}, 2, T(C::accent));
-                m_c->fillRoundRect({r.x + r.w * at / 2.f - 7, r.y - 5, 14, 14}, 7, T(C::textStrong));
-                text(names[at], {r.right() + 8, r.y - 5, card.right() - 16 - r.right() - 8, 13}, 11, C::accent, 400, 2);
-                hit({r.x - 8, r.y - 8, r.w + 16, 20}, "pref:brightness", Cursor::Hand).down = [this, r](const Mouse& m) {
-                    auto pick = [this, r](const Mouse& mm) {
-                        setTheme(themes[int(std::lround(std::clamp((mm.x - r.x) / r.w, 0.f, 1.f) * 2))]);
-                    };
-                    pick(m);
-                    startDrag(pick, nullptr, Cursor::Hand);
-                };
-                break;
-            }
             text(w.label, {card.x + 206, r.y - 5, r.x - card.x - 212, 14}, 12, C::textMuted);
             const double v = m_prefs.contains(key) && m_prefs.at(key).isNumber() ? m_prefs.at(key).asNumber() : w.amount;
             m_c->fillRoundRect(r, 2, T(C::sliderTrack));
