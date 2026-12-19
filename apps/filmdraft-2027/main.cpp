@@ -419,11 +419,11 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     if (const std::wstring script = envVar(L"FILMDRAFT_SCRIPT"); !script.empty()) {
         std::ifstream in(std::filesystem::path(script), std::ios::binary);
         const std::string steps((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        const std::string script = steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps;
+        const std::string text = steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps;
         // The mouse steps need the regions a paint registers, so with FILMDRAFT_SCRIPT_AFTER_PAINT the script waits
         // for the first frame instead of running before the window is shown.
-        if (envVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) m_checkError = m_editor->runCheckScript(script);
-        else m_scriptAfterPaint = script;
+        if (envVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) m_checkError = m_editor->runCheckScript(text);
+        else m_scriptAfterPaint = text;
     }
     if (const std::wstring shot = envVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
         splashStep("Ready", 1.0f);
