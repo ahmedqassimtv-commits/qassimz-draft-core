@@ -176,6 +176,25 @@ void Editor::bind(std::vector<MenuItem>& items) {
     for (auto& it : items) {
         if (it.separator) continue;
         if (it.command.empty()) it.command = it.label;
+        if (it.submenu && it.items.empty()) {  // submenus whose rows depend on the project (Premiere's)
+            auto row = [](const std::string& label) {
+                MenuItem m;
+                m.label = label;
+                return m;
+            };
+            if (it.label == "Replace With Clip")
+                it.items = {row("From Source Monitor"), row("From Source Monitor, Match Frame"), row("From Bin")};
+            else if (it.label == "Multi-Camera") {
+                it.items = {row("Multi-Camera View")};
+                const auto angles = cameraAngles();
+                if (!angles.empty()) {
+                    MenuItem sep;
+                    sep.separator = true;
+                    it.items.push_back(sep);
+                }
+                for (std::size_t i = 0; i < angles.size(); ++i) it.items.push_back(row("Select Camera " + std::to_string(i + 1)));
+            }
+        }
         if (it.submenu) {
             bind(it.items);
             it.enabled = std::any_of(it.items.begin(), it.items.end(), [](const MenuItem& s) { return !s.separator && s.enabled; });

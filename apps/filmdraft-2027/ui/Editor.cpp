@@ -54,6 +54,8 @@ const std::vector<FileType> kOpenTypes{{"Projects", "*.fdproj;*.qdmovie;*.prproj
 Editor::Editor(Host& host, Paths paths) : m_host(host), m_paths(std::move(paths)) {}
 
 Editor::~Editor() {
+    if (!m_dirty) endRecovery();  // nothing unsaved: no snapshot to offer next time (CrashRecovery.cpp)
+    if (m_recoveryOn) qd_recovery_close();
     if (m_exportThread.joinable()) m_exportThread.join();
     for (auto& t : m_threads)
         if (t.joinable()) t.join();
@@ -94,6 +96,7 @@ bool Editor::load(std::string& error) {
         m_workspace["layout"] = r.at("result").at("layout");
     }
     m_layoutDirty = true;
+    openRecovery();
     return true;
 }
 
@@ -193,6 +196,7 @@ std::string Editor::projectFileName() const {
 
 bool Editor::newProject() {
     if (!canClose()) return false;
+    endRecovery();
     closeSource();
     stopPlayback();
     if (m_project) qd_project_free(m_project);
@@ -207,6 +211,7 @@ bool Editor::newProject() {
     m_projectPath.clear();
     m_projectName = "Untitled";
     m_dirty = false;
+    startRecovery({});
     m_selected.clear();
     m_selectedMedia = -1;
     m_scrollSec = 0;
@@ -229,6 +234,13 @@ bool Editor::openProject(const std::string& path) {
         m_host.ask("Open Project", "The project could not be opened:\n" + lastError(), 1);
         return false;
     }
+    if (native) rememberRecent(path);
+    return adoptProject(p, native ? path : std::string(), u8str(u8path(path).stem()), !native, {});
+}
+
+// The project `p` becomes the open one (opened, imported or restored after a crash).
+bool Editor::adoptProject(qd_project* p, const std::string& path, const std::string& name, bool dirty, const std::string& recoveryKey) {
+    endRecovery();
     closeSource();
     stopPlayback();
     if (m_project) qd_project_free(m_project);
@@ -239,10 +251,10 @@ bool Editor::openProject(const std::string& path) {
         for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
         for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
     }
-    m_projectPath = native ? path : std::string();
-    m_projectName = u8str(u8path(path).stem());
-    if (native) rememberRecent(path);
-    m_dirty = !native;
+    m_projectPath = path;
+    m_projectName = name;
+    m_dirty = dirty;
+    startRecovery(recoveryKey);
     m_selected.clear();
     m_selectedMedia = -1;
     m_in = m_out = -1;
@@ -250,7 +262,31 @@ bool Editor::openProject(const std::string& path) {
     refresh();
     startPlayback();
     zoomToSequence();
+    if (std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return !m.online; })) openLinkMedia();  // board Relink
     return true;
+}
+
+// Replace With Clip (board ReplaceEdit-ColorMatte): the selected clip keeps its place, length and effects and
+// takes another source - the Source monitor's clip from its In point (or, with Match Frame, the frame at the
+// Source playhead lined up with the Program playhead), or the item selected in the Project panel.
+void Editor::replaceSelected(const std::string& how) {
+    if (m_selected.size() != 1) return;
+    const qd_id clip = *m_selected.begin();
+    std::string path;
+    double in = 0;
+    if (how == "From Bin") {
+        if (m_selectedMedia < 0 || std::size_t(m_selectedMedia) >= m_media.size()) return;
+        path = m_media[std::size_t(m_selectedMedia)].path;
+    } else {
+        path = m_src.path;
+        in = m_src.in >= 0 ? m_src.in : 0;
+        if (how == "From Source Monitor, Match Frame")
+            for (const auto& c : m_clips)
+                if (c.id == clip) in = std::max(0.0, m_src.position - (m_position - c.start));
+    }
+    if (path.empty()) return;
+    if (qd_clip_replace_source(m_project, m_seq, clip, path.c_str(), in) != 1) m_host.ask("Replace With Clip", lastError(), 1);
+    edited();
 }
 
 bool Editor::canClose() {
@@ -262,6 +298,7 @@ bool Editor::canClose() {
         save(false);
         return !m_dirty;
     }
+    endRecovery();  // Don't Save: the changes are given up, so no snapshot of them is kept
     return true;
 }
 
@@ -288,6 +325,7 @@ void Editor::save(bool as) {
     qd_project_set_name(m_project, m_projectName.c_str());
     rememberRecent(path);
     m_dirty = false;
+    savedForRecovery();  // the file now holds everything (CrashRecovery.cpp)
     m_host.invalidate();
 }
 
@@ -321,6 +359,10 @@ void Editor::refresh() {
         m_seqName = s.at("name").isString() ? s.at("name").asString() : m_seqName;
     }
     m_duration = qd_sequence_duration(m_project, m_seq);
+    {
+        const Json proxies = parse(qd_proxies_settings_json(m_project));
+        m_proxiesOn = proxies.at("enabled").isBool() && proxies.at("enabled").asBool();
+    }
     std::vector<TrackView> before = m_tracks;
     m_tracks.clear();
     m_clips.clear();
@@ -354,6 +396,10 @@ void Editor::refresh() {
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
                 v.track = m_tracks.size() - 1;
                 v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
+                v.enabled = !c.at("enabled").isBool() || c.at("enabled").asBool();
+                v.speed = c.at("speed").asNumber(1.0);
+                v.reverse = c.at("reverse").isBool() && c.at("reverse").asBool();
+                v.remapped = c.at("timeRemapped").isBool() && c.at("timeRemapped").asBool();
                 m_clips.push_back(v);
             }
         }
@@ -424,6 +470,8 @@ void Editor::autoSave() {
 
 void Editor::edited() {
     m_dirty = true;
+    ++m_changesSinceSave;
+    m_snapshotDue = std::chrono::steady_clock::now();
     refresh();
     if (m_pb) qd_playback_seek(m_pb, m_position);  // the picture under the playhead may have changed
 }
@@ -738,12 +786,22 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "layer:text" || cmd == "layer:caption") return m_seq != 0;
     if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts" || cmd == "Command Palette…") return true;
     if (cmd == "account:sign-in" || cmd == "account:sign-out") return true;
+    if (cmd == "Trim Edit" || cmd == "Multi-Camera View") return m_seq != 0;
+    if (cmd.rfind("Select Camera ", 0) == 0) return m_multicam.on;
     if (cmd == "Media…") return idle && m_duration > 0;
     if (cmd == "Undo" || cmd == "Redo") return idle;
     if (cmd == "Clear" || cmd == "Ripple Delete" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" ||
         cmd == "Cut" || cmd == "Rename…")
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
+    if (cmd == "Audio Gain…") return idle && !m_selected.empty();
+    if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame") return idle && m_selected.size() == 1 && !m_src.path.empty();
+    if (cmd == "From Bin") return idle && m_selected.size() == 1 && m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size();
+    if (cmd == "Link Media…") return std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return !m.online; });
+    if (cmd == "Speed/Duration…")  // the engine times media, linked and nested clips (not generators)
+        return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) { return m_selected.count(c.id) && c.kind != "generator"; });
+    if (cmd == "Create Proxies…") return std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return m.hasVideo && !m.still; });
+    if (cmd == "export-frame" || cmd == "Export Frame") return m_seq != 0;
     if (cmd == "Insert" || cmd == "Overwrite") return idle && !m_src.path.empty();
     if (cmd == "Add Edit" || cmd == "Add Edit to All Tracks") return idle && !m_clips.empty();
     if (cmd == "Lift" || cmd == "Extract") return idle && m_in >= 0 && m_out > m_in;
@@ -759,6 +817,8 @@ bool Editor::enabled(const std::string& cmd) const {
 
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "Multi-Camera View") return m_multicam.on;
+    if (cmd.rfind("Select Camera ", 0) == 0) return activeAngle() + 1 == std::atoi(cmd.c_str() + 14);
     if (cmd == "Linked Selection") return m_linked;
     if (cmd.rfind("theme:", 0) == 0) return cmd.substr(6) == m_theme;
     if (cmd.rfind("workspace:", 0) == 0) return cmd.substr(10) == m_workspaceName;
@@ -786,6 +846,9 @@ void Editor::command(const std::string& cmd) {
     if (cmd.rfind("workspace:", 0) == 0) { switchWorkspace(cmd.substr(10)); return; }
     if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts") { openShortcuts(); return; }
     if (cmd == "Command Palette…") { openPalette(); return; }
+    if (cmd == "Trim Edit") { toggleTrimMode(); return; }
+    if (cmd == "Multi-Camera View") { m_multicam.on = !m_multicam.on; m_multicam.renderedAt = -1; m_host.invalidate(); return; }
+    if (cmd.rfind("Select Camera ", 0) == 0) { switchCamera(std::atoi(cmd.c_str() + 14) - 1); return; }
     if (cmd == "account:sign-out") { signOut(); return; }
     if (cmd == "account:sign-in") {  // a development build shows the release build's screen on demand
         m_requireSignIn = true;
@@ -866,12 +929,13 @@ void Editor::command(const std::string& cmd) {
         if (qd_clips_unlink(m_project, m_seq, ids.data(), int(ids.size())) >= 0) edited();
         return;
     }
-    if (cmd == "Nest…") {
-        std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
-        if (qd_clips_nest(m_project, m_seq, ids.data(), int(ids.size()), nullptr)) edited();
-        else m_host.ask("Nest", lastError(), 1);
-        return;
-    }
+    if (cmd == "Nest…") { openClipDialog("nest"); return; }
+    if (cmd == "Link Media…") { openLinkMedia(); return; }
+    if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame" || cmd == "From Bin") { replaceSelected(cmd); return; }
+    if (cmd == "Speed/Duration…") { openClipDialog("speed"); return; }
+    if (cmd == "Audio Gain…") { openClipDialog("gain"); return; }
+    if (cmd == "Create Proxies…") { openClipDialog("proxies"); return; }
+    if (cmd == "export-frame" || cmd == "Export Frame") { openClipDialog("export-frame"); return; }
     if (cmd == "Insert") { edit(true); return; }
     if (cmd == "Overwrite") { edit(false); return; }
     if (cmd == "Add Edit") { split(); return; }
@@ -1069,12 +1133,14 @@ bool Editor::key(int vk, unsigned mods) {
     if (m_dialog && m_dialog->kind == "shortcuts" && shortcutsDialogKey(vk, mods)) return true;
     if (paletteKey(vk, mods)) return true;
     if (m_dialog || (!m_editId.empty() && m_editText)) return dialogKey(vk, mods);
+    if (m_trim.active && vk == KeyEscape) { toggleTrimMode(); return true; }
     // every other key is the keyboard shortcuts table (Shortcuts.cpp)
     return shortcutKey(vk, mods);
 }
 
 void Editor::tick() {
     autoSave();
+    keepRecoveryCopy();
     if (!m_hover.empty() && !m_tipShown && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {
         m_tipShown = true;
         m_host.invalidate();

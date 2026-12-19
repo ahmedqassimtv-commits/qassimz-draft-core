@@ -2,6 +2,8 @@
 // engine's (board "Main" / "Docking"), and on Windows the frame is drawn at the board's own sizes: no logo in the
 // menu bar, the panel groups where the board has them, panels docked by dragging a tab.
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -169,6 +171,139 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
     FCHECK(ed.key('P', fd::ModCtrl | fd::ModAlt));
     FCHECK(!row(ed.barItems(3), "Snap in Timeline")->checked);
     FCHECK(row(ed.barItems(3), "Snap in Timeline")->shortcut == "Ctrl+Alt+P");
+    // Trim Edit (board TrimMode), Shift+T: with no edit between two clips there is nothing to trim
+    FCHECK(ed.key('T', fd::ModShift));
+    FCHECK(!ed.trimModeOn());
+    {   // two clips meeting at 2 s on a new video track: Trim Edit finds the edit; ripple and roll move it
+        qd_project* p = ed.projectForTests();
+        const qd_id seq = ed.sequenceForTests(), v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+        const char* g = R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})";
+        const qd_id a = qd_clip_add_generator(p, seq, v, g, 0.0, 2.0, "A");
+        const qd_id b = qd_clip_add_generator(p, seq, v, g, 2.0, 2.0, "B");
+        FCHECK(a && b);
+        ed.refreshForTests();
+        ed.command("Trim Edit");
+        FCHECK(ed.trimModeOn());
+        ed.trimForTests(-5, 0);  // ripple the outgoing clip 5 frames shorter
+        FCHECK(ed.trimShiftForTests().first == -5);
+        FCHECK(ed.key(fd::KeyEscape, 0) && !ed.trimModeOn());
+        // Multi-Camera View (board Multicam), key 0: the video tracks with clips are the angles; key 2 at the
+        // playhead cuts and shows angle 2 from there
+        const qd_id v2 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+        FCHECK(qd_clip_add_generator(p, seq, v2, g, 0.0, 4.0, "Karim") != 0);
+        ed.refreshForTests();
+        FCHECK(!ed.key('2', 0));  // no camera keys outside the view
+        FCHECK(ed.key('0', 0) && ed.multicamOn());
+        FCHECK(ed.key('2', 0));
+        FCHECK(ed.activeAngleForTests() == 1);
+        FCHECK(ed.key('1', 0) && ed.activeAngleForTests() == 0);
+        FCHECK(ed.key('0', 0) && !ed.multicamOn());
+        // Nested Sequence Name (board ClipDialogs): the name typed is the new sequence's
+        ed.selectForTests({a});
+        ed.command("Nest…");
+        FCHECK(ed.dialogOpen() == "nest");
+        (*ed.dialogTextForTests())["name"] = "Market scene";
+        FCHECK(ed.acceptClipDialogForTests());
+        FCHECK(std::string(qd_project_info_json(p)).find("Market scene") != std::string::npos);
+        // the nested clip that took A's place (start 0 on track v)
+        qd_id nested = 0;
+        {
+            const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+            const auto tl = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+            for (const auto& t : tl.at("videoTracks").asArray())
+                for (const auto& c : t.at("clips").asArray())
+                    if (c.at("kind").asString() == "nested") nested = c.at("id").isString() ? std::stoull(c.at("id").asString()) : qd_id(c.at("id").asNumber());
+        }
+        FCHECK(nested != 0);
+        const auto clipGet = [&](qd_id c) {
+            const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" +
+                                  std::to_string(c) + "\",\"time\":0}}";
+            return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+        };
+        // Clip Speed / Duration: 50 % (ripple on, so B moves along)
+        ed.selectForTests({nested});
+        ed.command("Speed/Duration…");
+        FCHECK(ed.dialogOpen() == "speed");
+        (*ed.dialogTextForTests())["speed"] = "50";
+        FCHECK(ed.acceptClipDialogForTests() && ed.dialogOpen().empty());
+        FCHECK(std::abs(clipGet(nested).at("speed").asNumber() - 0.5) < 1e-9);
+        // Audio Gain: adjust by +3 dB (the board's choice)
+        ed.command("Audio Gain…");
+        FCHECK(ed.dialogOpen() == "gain" && (*ed.dialogChoiceForTests())["mode"] == 1);
+        FCHECK(ed.acceptClipDialogForTests());
+        FCHECK(std::abs(clipGet(nested).at("volumeDb").asNumber() - 3.0) < 1e-6);
+        // Audio Gain › Normalize max peak to -3 dB on a WAV whose peak is half scale (-6 dB): +3 dB
+        namespace fs = std::filesystem;
+        const fs::path d1 = fs::path(dir) / "card_a", d2 = fs::path(dir) / "found";
+        fs::create_directories(d1);
+        fs::create_directories(d2);
+        const fs::path wav = d1 / "VO_Take1.wav";
+        {
+            const int rate = 8000, n = rate;
+            std::ofstream f(wav, std::ios::binary);
+            auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+            auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+            f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+            f.write("data", 4); u32(n * 2);
+            for (int i = 0; i < n; ++i) u16(std::uint16_t(std::int16_t(16384 * std::sin(2 * 3.14159265 * 440 * i / rate))));
+        }
+        const qd_id a1 = qd_track_add(p, seq, QD_TRACK_AUDIO);
+        const char* wp[] = {nullptr};
+        const std::string ws = wav.string();
+        wp[0] = ws.c_str();
+        (void)qd_media_import(p, wp, 1, 0);
+        const qd_id vo = qd_clip_add_media(p, seq, a1, ws.c_str(), 10.0, 0.0, 0.0);
+        FCHECK(vo != 0);
+        ed.refreshForTests();
+        ed.selectForTests({vo});
+        ed.command("Audio Gain…");
+        FCHECK(ed.dialogOpen() == "gain");
+        (*ed.dialogChoiceForTests())["mode"] = 2;
+        FCHECK(ed.acceptClipDialogForTests());
+        FCHECK(std::abs(clipGet(vo).at("volumeDb").asNumber() - 3.0) < 0.1);
+        // Link Media (board Relink): the file found in another folder by name and extension, then relinked
+        fs::copy_file(wav, d2 / "VO_Take1.wav");
+        ed.setLinkRowForTests("VO_Take1.wav", ws);
+        const std::string match = ed.linkMatchForTests(d2.string(), ws);
+        FCHECK(fs::path(match).filename() == "VO_Take1.wav" && fs::path(match).parent_path() == d2);
+        FCHECK(ed.relinkForTests(0, match));
+        FCHECK(clipGet(vo).at("media").asString() == match);
+        // Replace With Clip › From Bin (board ReplaceEdit-ColorMatte): same place and length, another source
+        const std::string take2 = (d2 / "VO_Take2.wav").string();
+        fs::copy_file(wav, take2);
+        wp[0] = take2.c_str();
+        (void)qd_media_import(p, wp, 1, 0);
+        ed.refreshForTests();
+        ed.selectForTests({vo});
+        FCHECK(ed.selectMediaForTests(take2));
+        const double before = clipGet(vo).at("duration").asNumber();
+        ed.command("From Bin");
+        FCHECK(clipGet(vo).at("media").asString() == take2 && clipGet(vo).at("duration").asNumber() == before);
+    }
+    // The Button Editor (board Monitor): drag Clear In into the Program bar, drag Lift out; Cancel puts it back,
+    // OK keeps it in preferences.json
+    {
+        const auto bar = ed.barForTests(true);
+        FCHECK(bar.size() == 12 && bar.front() == "Add Marker" && bar.back() == "compare");
+        ed.openButtonEditorForTests(true);
+        FCHECK(ed.buttonEditorOpen());
+        ed.dragButtonForTests("Clear In", -1, 0, 0);  // dropped away from the bar: nothing added
+        FCHECK(ed.barForTests(true).size() == 12);
+        const std::size_t lift = std::size_t(std::find(bar.begin(), bar.end(), "Lift") - bar.begin());
+        ed.dragButtonForTests("Lift", int(lift), -1000, -1000);  // dragged out of the bar: removed
+        FCHECK(ed.barForTests(true).size() == 11);
+        ed.closeButtonEditorForTests(false);
+        FCHECK(ed.barForTests(true).size() == 12 && !ed.buttonEditorOpen());
+        ed.openButtonEditorForTests(true);
+        ed.dragButtonForTests("Lift", int(lift), -1000, -1000);
+        ed.closeButtonEditorForTests(true);
+        FCHECK(ed.barForTests(true).size() == 11);
+        FakeHost host2(dir);
+        fd::Editor again(host2, paths());
+        FCHECK(again.load(err));
+        const auto kept = again.barForTests(true);
+        FCHECK(kept.size() == 11 && std::find(kept.begin(), kept.end(), "Lift") == kept.end());
+    }
     ed.command("Keyboard Shortcuts…");
     FCHECK(ed.dialogOpen() == "shortcuts");
     FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
@@ -188,6 +323,48 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
 
 // Sign-in (board Account-SignIn-Licence, docs/ACCOUNT_API.md): the release build shows only the sign-in screen
 // until a session the account server signed is held; the password is sent once and never kept.
+void run_crash_recovery_case();
+
+// Crash recovery (board CrashRecovery) on the engine's recovery service: an edit is snapshotted, the snapshot is
+// offered as "Recovered state" (here the dialog is shown for this run's own record, since a crash needs another
+// process) and opening it brings the project back unsaved; saving closes the record.
+FTEST(filmdraft2027_crash_recovery_offers_the_recovered_state) {
+    {
+        run_crash_recovery_case();
+    }
+    // the editor closed the process's recovery folder on exit, so another can be opened (qd_recovery_close)
+    const std::string other = freshDir("fd2027_crash_other");
+    FCHECK(qd_recovery_open(other.c_str()) == 1);
+    qd_recovery_close();
+}
+
+void run_crash_recovery_case() {
+    FakeHost host(freshDir("fd2027_crash"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    FCHECK(!ed.snapshotForTests());  // nothing unsaved yet
+    qd_project* p = ed.projectForTests();
+    const qd_id v = qd_track_add(p, ed.sequenceForTests(), QD_TRACK_VIDEO);
+    FCHECK(qd_clip_add_generator(p, ed.sequenceForTests(), v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                 0.0, 2.0, "Matte") != 0);
+    ed.command("Select All");  // any edit through the editor marks the project changed
+    ed.refreshForTests();
+    ed.editedForTests();
+    FCHECK(ed.snapshotForTests());
+    qd::Json left = qd::Json::object();
+    left["key"] = ed.recoveryKeyForTests();
+    left["name"] = "Untitled";
+    left["project"] = "";
+    left["time"] = 1.7e12;
+    ed.openCrashRecoveryForTests(left);
+    FCHECK(ed.dialogOpen() == "crash" && ed.recoverVersionsForTests() >= 1);
+    FCHECK(ed.key(fd::KeyEnter, 0));
+    FCHECK(ed.dialogOpen().empty() && ed.projectForTests() != nullptr && ed.projectForTests() != p);
+    FCHECK(qd_sequence_duration(ed.projectForTests(), ed.sequenceForTests()) > 1.9);  // the clip came back
+}
+
 FTEST(filmdraft2027_sign_in_screen_and_server_replies) {
     FakeHost host(freshDir("fd2027_account"));
     fd::Editor ed(host, paths());
@@ -313,5 +490,14 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(canvas.end().ok());
     const auto scopes = at("scopes");
     FCHECK(scopes.w > 200 && canvas.pixel(int(scopes.x + 10), int(scopes.y + 60)) == draftui::rgb(0x000000));
+    // The Reference Monitor (board ReferenceMonitor): opened from the Window menu, its picture area is #111111 and
+    // it starts on its own playhead, showing the composite picture.
+    ed.command("Reference Monitor");
+    canvas.begin();
+    ed.paint(canvas, 1440, 900);
+    FCHECK(canvas.end().ok());
+    const auto ref = at("reference_monitor");
+    FCHECK(ref.w > 100 && ref.h > 100);
+    FCHECK(ed.referenceForTests().gang == 0 && ed.referenceForTests().view == 0);
 }
 #endif

@@ -8,6 +8,8 @@
 #include <atomic>
 #include <cstdint>
 #include <chrono>
+#include <ctime>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -78,6 +80,8 @@ public:
     virtual void quit() = 0;
     virtual void reveal(const std::string& path) = 0;  // shows the file in Explorer
     virtual std::string settingsDir() = 0;            // %LOCALAPPDATA%/FilmDraft Pro (UTF-8)
+    // Where unsaved work is kept for crash recovery (one folder per process; the engine opens it once).
+    virtual std::string recoveryDir() { return settingsDir() + "/Recovery"; }
     virtual std::string chooseFolder(const std::string& title, const std::string& start) = 0;
     virtual std::string documentsDir() = 0;
 };
@@ -143,6 +147,56 @@ public:
     const std::string& projectName() const { return m_projectName; }
     std::string dialogOpen() const { return m_dialog ? m_dialog->kind : std::string(); }
     std::vector<std::string> textLayerTexts();
+    bool trimModeOn() const { return m_trim.active; }  // tests
+    qd_project* projectForTests() const { return m_project; }
+    qd_id sequenceForTests() const { return m_seq; }
+    void refreshForTests() { refresh(); }
+    std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }
+    void trimForTests(int frames, int side) { trimBy(frames, side); }
+    const auto& referenceForTests() const { return m_ref; }
+    bool multicamOn() const { return m_multicam.on; }
+    void selectForTests(std::set<qd_id> clips) { m_selected = std::move(clips); }
+    bool selectMediaForTests(const std::string& path) {
+        for (std::size_t i = 0; i < m_media.size(); ++i)
+            if (m_media[i].path == path) { m_selectedMedia = int(i); return true; }
+        return false;
+    }
+    std::map<std::string, std::string>* dialogTextForTests() { return m_dialog ? &m_dialog->text : nullptr; }
+    std::map<std::string, int>* dialogChoiceForTests() { return m_dialog ? &m_dialog->choice : nullptr; }
+    bool acceptClipDialogForTests() { return acceptClipDialog(); }
+    std::size_t linkRowsForTests() const { return m_link.rows.size(); }
+    std::size_t recoverVersionsForTests() const { return m_recover.size(); }
+    void openCrashRecoveryForTests(const qd::Json& left) { openCrashRecovery(left); }
+    bool snapshotForTests() {
+        m_snapshotDue = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+        const long long before = m_changesInSnapshot;
+        keepRecoveryCopy();
+        return m_changesInSnapshot != before;
+    }
+    const std::string& recoveryKeyForTests() const { return m_recoveryKey; }
+    void editedForTests() { edited(); }
+    void setLinkRowForTests(const std::string& name, const std::string& path) {
+        m_link = LinkState{};
+        m_link.rows.push_back({name, path, false, {}});
+        Dialog d;
+        d.kind = "link-media";
+        d.flag["name"] = d.flag["ext"] = d.flag["auto"] = true;
+        m_dialog = d;
+    }
+    bool relinkForTests(std::size_t row, const std::string& file) { return relinkRow(row, file); }
+    std::string linkMatchForTests(const std::string& dir, const std::string& path) const { return linkMatch(dir, path); }
+    std::vector<std::string> barForTests(bool program) { return monitorBar(program); }
+    bool buttonEditorOpen() const { return m_btnEdit.open; }
+    void openButtonEditorForTests(bool program) { openButtonEditor(program); }
+    void dragButtonForTests(const std::string& cmd, int fromBar, float x, float y) {
+        m_btnEdit.dragging = cmd;
+        m_btnEdit.dragFromBar = fromBar;
+        dropMonitorButton(x, y);
+    }
+    std::pair<draftui::Rect, std::vector<float>> barGeometryForTests() const { return {m_btnEdit.barRect, m_btnEdit.barCentres}; }
+    void closeButtonEditorForTests(bool keep) { closeButtonEditor(keep); }
+    int activeAngleForTests() const { return activeAngle(); }
+    double positionForTests() const { return m_position; }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
     int accountGate() const { return m_gate; }
@@ -214,6 +268,9 @@ private:
         std::string media;
         std::size_t track = 0;
         bool fx = false;
+        bool enabled = true;
+        double speed = 1;                      // board ClipTypes: "[150 %]", "[-100 %]" when reversed
+        bool reverse = false, remapped = false;
     };
     struct MediaView {
         qd_id id = 0;
@@ -314,6 +371,149 @@ private:
     void checkIn();
     void signOut();
     void paintSignIn(float w, float h);
+    // Effect Controls keyframes (board Keyframes)
+    struct KeyframeCopy {
+        bool valid = false;
+        qd_id effect = 0;
+        std::string prop;
+        int kind = 0;
+        std::vector<double> values;
+    };
+    KeyframeCopy m_kfCopy;
+    std::string m_kfSelected;
+    void keyframeMenu(qd_id clip, qd_id fx, const std::string& prop, double clipStart, double k, int kind, float x, float y);
+    // proxies being played (board ClipTypes' PROXY badge): refreshed with the timeline
+    bool m_proxiesOn = false;
+    bool proxyFor(const std::string& media) const {
+        const char* s = m_project ? qd_proxy_for(m_project, media.c_str()) : nullptr;
+        return s && *s;
+    }
+    void replaceSelected(const std::string& how);  // Replace With Clip › From Source Monitor / From Bin
+    // CrashRecovery.cpp (board CrashRecovery), on the engine's recovery service
+    struct RecoverVersion {
+        std::string title, when, note, path;  // path "" = the recovered snapshot
+    };
+    std::vector<RecoverVersion> m_recover;
+    bool m_recoveryOn = false;
+    std::string m_recoveryKey, m_crashKey;
+    long long m_changesSinceSave = 0, m_changesInSnapshot = 0;
+    std::chrono::steady_clock::time_point m_snapshotDue{};
+    std::string autoSaveFolder() const;
+    void openRecovery();
+    void startRecovery(const std::string& key);
+    void endRecovery();
+    void savedForRecovery();
+    void keepRecoveryCopy();
+    void openCrashRecovery(const qd::Json& left);
+    void paintCrashRecovery(const Rect& card);
+    void keepRecoveredInAutoSave();
+    void acceptCrashRecovery();
+    bool adoptProject(qd_project* p, const std::string& path, const std::string& name, bool dirty, const std::string& recoveryKey);
+    // LinkMedia.cpp (board Relink)
+    struct LinkRow {
+        std::string name, path;
+        bool found = false;
+        std::string now;  // where it was found
+    };
+    struct LinkState {
+        std::vector<LinkRow> rows;
+        std::size_t current = 0;
+        int scroll = 0;
+    };
+    LinkState m_link;
+    void openLinkMedia();
+    void paintLinkMedia(const Rect& card);
+    std::string linkMatch(const std::filesystem::path& dir, const std::string& path) const;
+    bool relinkRow(std::size_t row, const std::string& file);
+    void locateLinkRow();
+    void nextLinkRow();
+    void finishLinkMedia();
+    // ClipDialogs.cpp (boards ClipDialogs, ClipDialogs2)
+    void openClipDialog(const std::string& kind);  // "speed", "gain", "nest", "proxies", "export-frame"
+    void paintClipDialog(const Rect& card);
+    bool acceptClipDialog();
+    void radio(const std::string& id, float x, float y, bool on, std::string_view label, std::function<void()> pick);
+    qd::Json clipState(qd_id clip) const;  // clip.get at the playhead
+    double clipPeakDb(qd_id clip) const;
+    // MonitorButtons.cpp (board Monitor): the monitors' button bars and the Button Editor
+    struct MonitorButton {
+        const char* icon;
+        std::string cmd;
+    };
+    struct MonitorBar {
+        bool loaded = false;
+        std::vector<std::string> buttons;
+    };
+    struct ButtonEditorState {
+        bool open = false, program = true;
+        std::vector<std::string> before;  // the bar when the editor opened (Cancel)
+        std::string dragging;             // the button being dragged
+        int dragFromBar = -1;             // its place in the bar, when dragged from there
+        struct { float x = 0, y = 0; } dragAt;
+        Rect barRect{};
+        std::vector<float> barCentres;    // where the bar's buttons are, for a drop
+    };
+    MonitorBar m_bars[2];  // 0 Source, 1 Program
+    ButtonEditorState m_btnEdit;
+    static const std::vector<MonitorButton>& monitorButtons();
+    static const MonitorButton* monitorButton(const std::string& cmd);
+    static std::string monitorButtonTip(const std::string& cmd);
+    static std::vector<std::string> defaultBar(bool program);
+    std::vector<std::string>& monitorBar(bool program);
+    bool monitorButtonEnabled(const std::string& cmd) const;
+    void pressMonitorButton(bool program, const std::string& cmd);
+    void openButtonEditor(bool program);
+    void closeButtonEditor(bool keep);
+    std::size_t barSlot(float x) const;
+    void paintButtonEditor(const Rect& pic);
+    void dropMonitorButton(float x, float y);
+    // Multicam.cpp (board Multicam): Multi-Camera View in the Program monitor
+    struct MulticamState {
+        bool on = false;
+        long long renderedAt = -1;
+        struct Frame {
+            std::vector<std::uint8_t> px;
+            int w = 0, h = 0;
+        };
+        std::vector<Frame> frames;
+    };
+    MulticamState m_multicam;
+    std::vector<std::size_t> cameraAngles() const;  // m_tracks indexes of the angles, V1 first
+    int activeAngle() const;                         // the angle the program shows at the playhead, or -1
+    bool switchCamera(int index);
+    void paintMulticam(const Rect& b);
+    // ReferenceMonitor.cpp (board ReferenceMonitor)
+    struct RefImage {
+        std::vector<std::uint8_t> px;
+        int w = 0, h = 0;
+        bool square = false;
+    };
+    struct ReferenceState {
+        int gang = 0, view = 0;  // gang 1 Program, 2 Source; view 0 composite, 1 alpha, 2 all scopes, 3 vector, 4 wave, 5 parade
+        bool transport = true;
+        float quality = 1.f;
+        double time = 0;
+        long long renderedAt = -1;
+        std::vector<RefImage> images;
+    };
+    ReferenceState m_ref;
+    void paintReferenceMonitor(const Rect& b);
+    void referenceMenu(float x, float y);
+    // TrimMode.cpp (board TrimMode)
+    struct TrimState {
+        bool active = false, roll = false;
+        qd_id out = 0, in = 0;      // the outgoing and incoming clips
+        double edit = 0;            // the edit's time
+        int shiftOut = 0, shiftIn = 0, side = 0, dragBase = 0;
+        std::vector<std::uint8_t> outPx, inPx;
+        int outW = 0, outH = 0, inW = 0, inH = 0;
+        double outAt = -1, inAt = -1;
+    };
+    TrimState m_trim;
+    bool findTrimEdit();
+    void toggleTrimMode();
+    void trimBy(int frames, int side);
+    void paintTrimMode(const Rect& b);
     // Shortcuts.cpp
     std::vector<std::pair<std::string, std::string>> m_keys, m_keysBefore;  // command, key
     std::string m_kbKey, m_kbAssign, m_kbCommand;
