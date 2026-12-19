@@ -153,6 +153,7 @@ public:
     // The menu-bar title under (x, y) (design px), or -1: the host slides an open menu to it.
     int barTitleAt(float x, float y) const;
     // Whether a menu bar title exists right now: on Home (no project) only File, View, Window and Help do.
+    bool menuBarShown() const;
     bool barTitleShown(int index) const;
     const std::string& projectName() const { return m_projectName; }
     // The Project panel as the tests see it (board ProjectList): one line per row,
