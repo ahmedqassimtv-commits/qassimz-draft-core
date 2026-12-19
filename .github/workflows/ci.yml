@@ -423,6 +423,17 @@ jobs:
       # developer hook: draw the window, save it as PNG, close, and exit 0 only if the picture was saved. The PNG is
       # then opened and checked for real content - a blank frame is the failure this exists to catch, and the
       # program's exit code alone cannot tell the two apart.
+      # The .pdb of this exact build, kept with the run. A user's minidump names a module and an offset; without the
+      # symbols of that build the offset cannot become a function name, and the crash can only be guessed at.
+      - name: Keep the program's symbols
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-symbols
+          path: |
+            build/windows-release/**/FilmDraftPro2027.pdb
+            build/windows-release/**/FilmDraftPro2027.exe
+          if-no-files-found: warn
       - name: The program starts, draws its window and closes
         shell: pwsh
         timeout-minutes: 2
@@ -449,6 +460,87 @@ jobs:
             Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
             if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
           } finally { $bmp.Dispose() }
+      # The device script inserts media through sequence.fromMedia; a user clicks the item in the project panel first.
+      # This reaches that handler: ui.clickHit sends the same mouseDown/mouseUp the window sends, at the centre of the
+      # region the last paint registered. A hard timeout means a hang is a red job with a minidump, not a green one.
+      # The runner has no audio device and no GPU, so a hang here is neither of those.
+      - name: Clicking a project item returns
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $media = (Resolve-Path tests\media\sandbox\mpeg4.avi).Path -replace '\\','/'
+          $json = '[["project.create",{"name":"HangCheck"}],["media.import",{"files":["' + $media + '"]}],' +
+                  '["sequence.fromMedia",{}],["ui.clickHit",{"hit":"media:0"}],["ui.clickHit",{"hit":"media:0","dbl":true}]]'
+          Set-Content -Path hang-script.json -Value $json -Encoding utf8
+          Write-Host $json
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SCRIPT = "$PWD\hang-script.json"
+          $env:FILMDRAFT_SCRIPT_AFTER_PAINT = "1"
+          $env:FILMDRAFT_WATCHDOG = "8"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$PWD\script-trace.txt"
+          $env:FILMDRAFT_SHOT = "$PWD\app-click.png"
+          if (Test-Path app-click.png) { Remove-Item app-click.png }
+          $dump = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\hang.dmp'
+          Remove-Item $dump, "$dump.txt" -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput app-click.log -RedirectStandardError app-click.err
+          # Everything the program said is printed whatever the exit path is. It used to be printed only when the run
+          # hung, so the one line that named a failure - the step the script stopped on, the id it could not find - was
+          # invisible on a non-zero exit, and the job went red with the cause sitting unread in app-click.log.
+          $failed = $false
+          try {
+            if (-not $p.WaitForExit(90000)) {
+              $p.Kill()
+              Write-Host 'HANG: the program did not return within 90 s of clicking a project item'
+              if (Test-Path $dump) { Copy-Item $dump "$PWD\hang.dmp" -Force; if (Test-Path "$dump.txt") { Copy-Item "$dump.txt" "$PWD\hang.dmp.txt" -Force } }
+              $failed = $true
+            } elseif ($p.ExitCode -ne 0) {
+              Write-Host "the click run exited with $($p.ExitCode)"
+              if (Test-Path app-click.png.error.txt) { Write-Host "the script's own reason:"; Get-Content app-click.png.error.txt | Write-Host }
+              $failed = $true
+            } elseif (-not (Test-Path app-click.png)) {
+              Write-Host 'the click run saved no picture'
+              $failed = $true
+            }
+          } finally {
+            Write-Host '--- app-click.log'
+            Get-Content app-click.log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- app-click.err'
+            Get-Content app-click.err -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- script-trace.txt'
+            Get-Content script-trace.txt -ErrorAction SilentlyContinue | Write-Host
+          }
+          if ($failed) { Write-Error 'the click step failed; the program output above says why'; exit 1 }
+          Write-Host 'clicking a project item returned'
+      # Everything the click step produced, whether it hung or returned: the picture at the moment of the click, the
+      # program's own output, the script it ran, and - when the stall watchdog fired - the minidump that names the
+      # function the interface thread was stuck in. The artifact says which step it came from.
+      - name: Keep the click step's picture, log and dump
+        if: always()
+        shell: pwsh
+        run: |
+          $dump = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\hang.dmp'
+          if (Test-Path $dump) {
+            Copy-Item $dump "$PWD\hang.dmp" -Force
+            if (Test-Path "$dump.txt") { Copy-Item "$dump.txt" "$PWD\hang.dmp.txt" -Force }
+          }
+          if (Test-Path hang.dmp) { Write-Host "watchdog dump: $((Get-Item hang.dmp).Length) bytes" }
+          else { Write-Host 'no watchdog dump: the interface thread never stalled long enough, or the run did not hang' }
+      - name: Upload the click step's picture, log and dump
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-click-step
+          path: |
+            app-click.png
+            app-click.log
+            app-click.err
+            script-trace.txt
+            hang-script.json
+            hang.dmp
+            hang.dmp.txt
+          if-no-files-found: warn
       - name: Keep the window picture
         if: always()
         uses: actions/upload-artifact@v4
