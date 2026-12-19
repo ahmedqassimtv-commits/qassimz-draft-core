@@ -1,5 +1,9 @@
 // Platform tests: workspace docking, web panel manifests, hub/updater logic.
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cmath>
+#include <vector>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -30,10 +34,19 @@ PTEST(workspace_presets_layout_and_docking) {
         }
 
     auto w = ws::preset("effect", "Editing").value();
-    // Editing: the timeline spans the bottom row, ~48% of the height, as in the tokens file.
-    ws::Rect tl{};
-    for (const auto& pr : w.layout(1920, 1080)) if (pr.panel == "timeline") tl = pr.rect;
-    PCHECK(tl.y > 500 && tl.h > 450 && tl.w > 1700);
+    // Editing is the board "Main": its panels fill 1432 x 822 (from 4,74 to 1436,896) with 4 px gaps, and the
+    // groups land where the board draws them (Source 562 wide, Program 562, Properties 300; Timeline 980).
+    ws::Rect tl{}, src{}, prog{}, props{}, proj{};
+    for (const auto& pr : w.layout(1432, 822, ws::kGutter)) {
+        if (pr.panel == "timeline") tl = pr.rect;
+        if (pr.panel == "source") src = pr.rect;
+        if (pr.panel == "program") prog = pr.rect;
+        if (pr.panel == "properties") props = pr.rect;
+        if (pr.panel == "project") proj = pr.rect;
+    }
+    PCHECK(std::abs(src.w - 562) <= 1 && std::abs(prog.w - 562) <= 1 && std::abs(props.w - 300) <= 1);
+    PCHECK(std::abs(tl.w - 980) <= 1 && std::abs(proj.w - 360) <= 1 && std::abs(src.h - 392) <= 1 && std::abs(tl.h - 426) <= 1);
+    PCHECK(prog.x == src.x + src.w + ws::kGutter && tl.y == src.y + src.h + ws::kGutter);
 
     // Drag "history" (not open) onto the right edge of the program monitor -> new split.
     std::string programStack;
@@ -51,9 +64,85 @@ PTEST(workspace_presets_layout_and_docking) {
     auto rects = w.layout(1920, 1080);
     const auto& r = rects.front().rect;
     auto c = w.dropTargetAt(1920, 1080, r.x + r.w / 2, r.y + r.h / 2);
-    auto l = w.dropTargetAt(1920, 1080, r.x + 3, r.y + r.h / 2);
+    auto l = w.dropTargetAt(1920, 1080, r.x + 20, r.y + r.h / 2);  // inside the frame's 14 px outer band
     PCHECK(c && c->zone == ws::DockZone::Center);
     PCHECK(l && l->zone == ws::DockZone::Left);
+}
+
+// Board "Docking": minimum sizes, gaps, the drop zones and their previews, the outer edge, resizing.
+// The workspaces of the header (boards Color, Audio, Captions) put their panels where the boards draw them.
+PTEST(workspace_presets_follow_their_boards) {
+    auto at = [](const ws::Workspace& w, const char* panel) {
+        for (const auto& pr : w.layout(1432, 822, ws::kGutter)) if (pr.panel == panel) return pr.rect;
+        return ws::Rect{};
+    };
+    auto color = ws::preset("effect", "Color").value();
+    PCHECK(std::abs(at(color, "scopes").w - 330) <= 1 && std::abs(at(color, "program").w - 764) <= 1);
+    PCHECK(std::abs(at(color, "lumetri_color").w - 330) <= 1 && at(color, "lumetri_color").h == 822);
+    auto audio = ws::preset("effect", "Audio").value();
+    PCHECK(std::abs(at(audio, "audio_mixer").w - 536) <= 1 && std::abs(at(audio, "audio_meters").w - 44) <= 1);
+    PCHECK(std::abs(at(audio, "essential_sound").w - 320) <= 1);
+    auto captions = ws::preset("effect", "Captions and Graphics").value();
+    PCHECK(std::abs(at(captions, "text").w - 380) <= 1 && at(captions, "timeline").w == 1432);
+}
+
+PTEST(workspace_follows_the_docking_board) {
+    auto w = ws::preset("effect", "Editing").value();
+    // A frame too narrow for the ratios: every group still gets its minimum (Timeline 480, Project 220, Tools 36).
+    for (const auto& pr : w.layout(1100, 700, ws::kGutter)) {
+        const ws::PanelType* t = ws::findPanelType(pr.panel);
+        PCHECK(t != nullptr);
+        if (t && pr.visible) PCHECK(pr.rect.w >= t->minWidth && pr.rect.h >= t->minHeight);
+    }
+    // Gaps: 4 px bands between neighbours (2 in the monitors row, 3 in the timeline row, 1 between the rows).
+    const auto gaps = w.gaps(1440, 830, ws::kGutter);
+    PCHECK(gaps.size() == 6);
+    for (const auto& g : gaps) PCHECK((g.horizontal ? g.rect.w : g.rect.h) == ws::kGutter);
+
+    // Drop zones of the Program group: the centre previews a centred 44 % box (a tab), the left 26 % a band.
+    ws::Rect prog{};
+    for (const auto& pr : w.layout(1440, 830, ws::kGutter)) if (pr.panel == "program") prog = pr.rect;
+    auto centre = w.dropTargetAt(1440, 830, prog.x + prog.w / 2, prog.y + prog.h / 2, ws::kGutter);
+    PCHECK(centre && centre->zone == ws::DockZone::Center);
+    PCHECK(centre && std::abs(centre->highlight.w - int(prog.w * ws::kCentrePreview)) <= 1);
+    auto left = w.dropTargetAt(1440, 830, prog.x + 20, prog.y + prog.h / 2, ws::kGutter);
+    PCHECK(left && left->zone == ws::DockZone::Left && std::abs(left->highlight.w - int(prog.w * ws::kEdgeZoneX)) <= 1);
+    auto top = w.dropTargetAt(1440, 830, prog.x + prog.w / 2, prog.y + 20, ws::kGutter);
+    PCHECK(top && top->zone == ws::DockZone::Top);
+    // The frame's outer edge: across the whole height.
+    auto outer = w.dropTargetAt(1440, 830, 3, 400, ws::kGutter);
+    PCHECK(outer && outer->zone == ws::DockZone::OuterLeft && outer->highlight.h == 830);
+    PCHECK(w.dock("effects", "", ws::DockZone::OuterLeft));
+    ws::Rect fx{};
+    for (const auto& pr : w.layout(1440, 830, ws::kGutter)) if (pr.panel == "effects") fx = pr.rect;
+    PCHECK(fx.x == 0 && fx.h == 830);
+
+    // Resizing: the gap follows the pointer, but no neighbour goes under its minimum; double-click equalizes.
+    auto e = ws::preset("effect", "Editing").value();
+    const auto g0 = e.gaps(1440, 830, ws::kGutter);
+    const ws::Gap* row = nullptr;
+    for (const auto& g : g0) if (g.horizontal && g.splitPath == "0" && g.index == 0) row = &g;  // Source | Program
+    PCHECK(row != nullptr);
+    if (row) {
+        PCHECK(e.resizeTo(row->splitPath, 0, 700, 1440, 830, ws::kGutter));
+        ws::Rect s1{};
+        for (const auto& pr : e.layout(1440, 830, ws::kGutter)) if (pr.panel == "source") s1 = pr.rect;
+        PCHECK(std::abs(s1.w - 700) <= 1);
+        PCHECK(e.resizeTo(row->splitPath, 0, 50, 1440, 830, ws::kGutter));  // far left: Source stops at 360
+        for (const auto& pr : e.layout(1440, 830, ws::kGutter)) if (pr.panel == "source") s1 = pr.rect;
+        PCHECK(s1.w == 360);  // Effect Controls, a tab of that group, needs 360
+        PCHECK(e.equalize(row->splitPath, 0));
+        ws::Rect s2{}, p2{};
+        for (const auto& pr : e.layout(1440, 830, ws::kGutter)) {
+            if (pr.panel == "source") s2 = pr.rect;
+            if (pr.panel == "program") p2 = pr.rect;
+        }
+        PCHECK(std::abs(s2.w - p2.w) <= 1);
+    }
+    // Tabs: reorder, open next to another panel, close.
+    PCHECK(e.moveTab("metadata", 0) && e.toJson().dump(0).find("\"stack\":[\"metadata\"") != std::string::npos);
+    PCHECK(e.open("info", "timeline") && e.contains("info"));
+    PCHECK(e.close("info") && !e.contains("info"));
 }
 
 PTEST(web_panel_manifest) {
@@ -110,7 +199,8 @@ PTEST(hub_suite_registry_comes_from_the_validated_manifest) {
     const hub::AppInfo* film = hub::findApp("filmdraft-pro");
     PCHECK(space && space->wave == 0 && space->status == "active" && space->adobeEquivalent == "Creative Cloud Desktop");
     PCHECK(film && film->name == "FilmDraft Pro" && film->wave == 1 && film->status == "active");
-    PCHECK(film && !film->extensions.empty() && film->extensions.front() == ".qdmovie");
+    PCHECK(film && !film->extensions.empty() && film->extensions.front() == ".fdproj" &&
+           std::find(film->extensions.begin(), film->extensions.end(), ".qdmovie") != film->extensions.end());
     PCHECK(film && film->executable == "FilmDraft Pro/FilmDraftPro.exe" && film->adobeEquivalent == "Adobe Premiere Pro");
     for (const char* planned : {"motion-draft-pro", "foto-draft", "sound-draft"}) {
         const hub::AppInfo* a = hub::findApp(planned);
@@ -127,4 +217,135 @@ PTEST(hub_suite_registry_comes_from_the_validated_manifest) {
     PCHECK(!hub::appFolders("/suite", "../other").ok());
     PCHECK(!hub::appFolders("/suite", "FilmDraft").ok());
     PCHECK(!hub::appFolders("", "filmdraft-pro").ok());
+}
+
+// The workspace through the C API, as FilmDraft Pro 2027 uses it: the caller keeps the JSON and sends it back.
+#include "qassimz/draft.h"
+PTEST(workspace_bridge_methods) {
+    auto call = [](const std::string& method, const std::string& params) {
+        const std::string req = "{\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}";
+        auto r = Json::parse(qd_bridge_call(nullptr, req.c_str(), ""));
+        return r ? r.value().at("result") : Json();
+    };
+    const Json first = call("workspace.layout", R"({"app":"effect","name":"Editing","width":1432,"height":822,"gutter":4})");
+    PCHECK(first.at("rects").size() == 16 && first.at("gaps").size() == 6);
+    bool titled = false;
+    for (const auto& r : first.at("rects").asArray()) if (r.at("panel").asString() == "program") titled = r.at("title").asString() == "Program";
+    PCHECK(titled);
+    Json ws = Json::object();
+    ws["name"] = first.at("name");
+    ws["layout"] = first.at("layout");
+    const std::string wsText = ws.dump(0);
+    // Where a tab dropped on Program's left edge goes, then the drop.
+    const Json drop = call("workspace.dropTarget", "{\"workspace\":" + wsText + R"(,"x":600,"y":200,"width":1432,"height":822,"gutter":4})");
+    PCHECK(drop.at("zone").asString() == "left");
+    const Json docked = call("workspace.dock", "{\"workspace\":" + wsText + ",\"panel\":\"history\",\"stack\":\"" +
+                                                   drop.at("stack").asString() + R"(","zone":"left","width":1432,"height":822,"gutter":4})");
+    PCHECK(docked.at("gaps").size() == 7);
+    const Json closed = call("workspace.close", "{\"workspace\":" + wsText + R"(,"panel":"metadata","width":1432,"height":822,"gutter":4})");
+    PCHECK(closed.at("rects").size() == 15);
+    const Json panels = call("workspace.panels", R"({"app":"effect"})");
+    PCHECK(panels.isArray() && panels.size() >= 30);
+}
+
+// clip.get: what Properties shows for the selected clip (motion at the playhead, opacity, blend, volume, effects).
+PTEST(bridge_clip_get_for_properties) {
+    qd_project* p = qd_project_new("Props");
+    const qd_id seq = qd_sequence_add(p, "Sequence 01", 1920, 1080, 25, 1);
+    const qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id clip = qd_clip_add_generator(p, seq, v1, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                             2.0, 4.0, "Matte");
+    PCHECK(clip != 0);
+    PCHECK(qd_clip_set_motion(p, seq, clip, "scale", 1.12, 1.12, -1, 0) == 1);
+    PCHECK(qd_clip_set_motion(p, seq, clip, "opacity", 0.0, 0, 0.0, 0) == 1);  // keyframes 0 % at 0 s ...
+    PCHECK(qd_clip_set_motion(p, seq, clip, "opacity", 1.0, 0, 2.0, 0) == 1);  // ... 100 % at 2 s (clip time)
+    PCHECK(qd_clip_set_blend(p, seq, clip, "screen") == 1);
+    const std::string req = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                            "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":3.0}}";
+    auto r = Json::parse(qd_bridge_call(p, req.c_str(), "project.read"));
+    PCHECK(r.ok());
+    if (r) {
+        const Json& c = r.value().at("result");
+        PCHECK(c.at("name").asString() == "Matte" && c.at("start").asNumber() == 2.0 && c.at("duration").asNumber() == 4.0);
+        PCHECK(std::abs(c.at("motion").at("scale").asArray()[0].asNumber() - 1.12) < 1e-6);
+        PCHECK(std::abs(c.at("motion").at("opacity").asNumber() - 0.5) < 1e-3);  // 1 s into the 2 s ramp
+        PCHECK(c.at("motion").at("blend").asString() == "screen");
+        PCHECK(c.at("motion").at("animated").size() == 1);
+        PCHECK(c.at("keyframes").at("opacity").size() == 2 && c.at("keyframes").at("opacity").asArray()[1].asNumber() == 2.0);
+    }
+    // The stopwatch off: no keyframes left, the property holds the first keyframe's value (0 %).
+    PCHECK(qd_clip_clear_keyframes(p, seq, clip, 0, "opacity") == 1);
+    auto r2 = Json::parse(qd_bridge_call(p, req.c_str(), "project.read"));
+    PCHECK(r2.ok() && r2.value().at("result").at("keyframes").at("opacity").size() == 0 &&
+           std::abs(r2.value().at("result").at("motion").at("opacity").asNumber()) < 1e-6);
+    PCHECK(qd_clip_clear_keyframes(p, seq, clip, 0, "nonsense") == 0);
+    // History: the steps by name, how many are done; going back to a step undoes the later ones.
+    auto hist = [&](const std::string& method, const std::string& params) {
+        const std::string q = "{\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}";
+        return Json::parse(qd_bridge_call(p, q.c_str(), "project.read,project.write")).value().at("result");
+    };
+    const Json h1 = hist("history.list", "{}");
+    PCHECK(h1.at("steps").size() >= 5 && h1.at("done").asInt() == int64_t(h1.at("steps").size()));
+    const Json h2 = hist("history.goto", "{\"done\":1}");
+    PCHECK(h2.at("done").asInt() == 1 && h2.at("steps").size() == h1.at("steps").size());
+    qd_project_free(p);
+}
+
+// qd_media_waveform: the timeline's audio clips draw the file's real sound.
+// The Audio Track Mixer and Essential Sound read and set through the C API what the timeline holds.
+PTEST(track_levels_and_clip_audio_effects) {
+    qd_project* p = qd_project_new("Mixer");
+    const qd_id seq = qd_sequence_add(p, "Sequence 01", 1920, 1080, 25, 1);
+    const qd_id a1 = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    PCHECK(qd_track_set_level(p, seq, a1, "volume", -6.5) == 1);
+    PCHECK(qd_track_set_level(p, seq, a1, "pan", 2.0) == 1);  // held to the right end
+    PCHECK(qd_track_set_level(p, seq, a1, "nonsense", 1) == 0);
+    PCHECK(qd_track_set(p, seq, a1, "solo", 1) == 1);
+    const std::string tl = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+    auto r = Json::parse(qd_bridge_call(p, tl.c_str(), "project.read"));
+    PCHECK(r.ok());
+    if (r) {
+        const Json& t = r.value().at("result").at("audioTracks").asArray()[0];
+        PCHECK(std::abs(t.at("volumeDb").asNumber() + 6.5) < 1e-6 && t.at("pan").asNumber() == 1.0 && t.at("solo").asBool());
+    }
+    const qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id clip = qd_clip_add_generator(p, seq, v1, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                             0.0, 2.0, "Matte");
+    const qd_id fx = qd_audio_effect_add(p, seq, v1, clip, "afx.highpass");
+    PCHECK(fx != 0);
+    PCHECK(qd_audio_effect_set(p, seq, v1, clip, fx, "frequency", 120.0, -1) == 1);
+    const std::string cg = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" +
+                           std::to_string(clip) + "\",\"time\":0}}";
+    auto c = Json::parse(qd_bridge_call(p, cg.c_str(), "project.read"));
+    PCHECK(c.ok());
+    if (c) {
+        const Json& afx = c.value().at("result").at("audioEffects");
+        PCHECK(afx.size() == 1 && afx.asArray()[0].at("type").asString() == "afx.highpass" &&
+               std::abs(afx.asArray()[0].at("params").at("frequency").asNumber() - 120.0) < 1e-3);
+    }
+    qd_project_free(p);
+}
+
+PTEST(media_waveform_peaks) {
+    namespace fs = std::filesystem;
+    const fs::path wav = fs::temp_directory_path() / "qd_waveform_test.wav";
+    {   // 1 s of a 440 Hz tone at half scale, then 1 s of silence: 16-bit mono 8 kHz PCM.
+        const int rate = 8000, n = 2 * rate;
+        std::ofstream f(wav, std::ios::binary);
+        auto u32 = [&](uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+        f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(uint16_t(int16_t(i < rate ? 16383 * std::sin(2 * 3.14159265 * 440 * i / rate) : 0)));
+    }
+    const std::string path = wav.string();
+    const int count = qd_media_waveform(path.c_str(), 10, nullptr, 0);
+    PCHECK(count == 20);
+    std::vector<float> peaks(std::size_t(std::max(count, 0)));
+    PCHECK(qd_media_waveform(path.c_str(), 10, peaks.data(), count) == count);
+    if (count == 20) {
+        PCHECK(peaks[3] > 0.45f && peaks[3] < 0.55f);  // the tone
+        PCHECK(peaks[15] < 0.01f);                      // the silence
+    }
+    PCHECK(qd_media_waveform("no-such-file.wav", 10, nullptr, 0) == 0);
 }

@@ -1,0 +1,79 @@
+{
+ "fdproj": {
+  "board": "FileIcons",
+  "design_px": [
+   178,
+   182
+  ],
+  "captured_px": [
+   416,
+   548
+  ]
+ },
+ "fdkeys": {
+  "board": "FileIcons",
+  "design_px": [
+   88,
+   88
+  ],
+  "captured_px": [
+   238,
+   319
+  ]
+ },
+ "fdpreset": {
+  "board": "FileIcons",
+  "design_px": [
+   88,
+   88
+  ],
+  "captured_px": [
+   238,
+   319
+  ]
+ },
+ "fdfx": {
+  "board": "FxFileIcons",
+  "design_px": [
+   68,
+   72
+  ],
+  "captured_px": [
+   146,
+   190
+  ]
+ },
+ "fdfxp": {
+  "board": "FxFileIcons",
+  "design_px": [
+   68,
+   72
+  ],
+  "captured_px": [
+   146,
+   190
+  ]
+ },
+ "fdlook": {
+  "board": "FxFileIcons",
+  "design_px": [
+   68,
+   72
+  ],
+  "captured_px": [
+   146,
+   190
+  ]
+ },
+ "fdgt": {
+  "board": "FxFileIcons",
+  "design_px": [
+   68,
+   72
+  ],
+  "captured_px": [
+   146,
+   190
+  ]
+ }
+}

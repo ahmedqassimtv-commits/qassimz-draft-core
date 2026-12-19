@@ -50,7 +50,65 @@ std::vector<std::unique_ptr<Node>> kids(T&&... n) {
 
 std::string childPath(const std::string& p, size_t i) { return p.empty() ? std::to_string(i) : p + "/" + std::to_string(i); }
 
-void layoutRec(const Node& n, Rect r, int gutter, const std::string& path, std::vector<PanelRect>& out) {
+// The smallest width / height a node can take: a stack the largest minimum of its panels, a split the sum of its
+// children along its axis (plus gutters) and their largest minimum across it.
+std::pair<int, int> minSize(const Node& n, int gutter) {
+    if (n.type == Node::Type::Stack) {
+        int w = 0, h = 0;
+        for (const auto& p : n.panels) {
+            const PanelType* t = findPanelType(p);
+            w = std::max(w, t ? t->minWidth : 120);
+            h = std::max(h, t ? t->minHeight : 80);
+        }
+        return {w, h};
+    }
+    int along = 0, across = 0;
+    for (const auto& c : n.children) {
+        const auto [w, h] = minSize(*c, gutter);
+        along += n.horizontal ? w : h;
+        across = std::max(across, n.horizontal ? h : w);
+    }
+    along += gutter * std::max(0, int(n.children.size()) - 1);
+    return n.horizontal ? std::pair{along, across} : std::pair{across, along};
+}
+
+// Each child's length along a split of `total` px: its ratio, then raised to its minimum, the space taken from the
+// children that have room above theirs (in proportion to that room). When the minimums do not fit at all, the
+// ratios alone decide.
+std::vector<int> childLengths(const Node& n, int total, int gutter) {
+    const size_t count = n.children.size();
+    std::vector<double> len(count), mins(count);
+    double minSum = 0;
+    for (size_t i = 0; i < count; ++i) {
+        len[i] = total * double(n.ratios[i]);
+        const auto [w, h] = minSize(*n.children[i], gutter);
+        mins[i] = n.horizontal ? w : h;
+        minSum += mins[i];
+    }
+    if (minSum <= total) {
+        for (int pass = 0; pass < 8; ++pass) {
+            double need = 0, room = 0;
+            for (size_t i = 0; i < count; ++i) {
+                if (len[i] < mins[i]) need += mins[i] - len[i];
+                else room += len[i] - mins[i];
+            }
+            if (need <= 1e-6 || room <= 1e-6) break;
+            const double k = std::min(1.0, need / room);
+            for (size_t i = 0; i < count; ++i) {
+                if (len[i] < mins[i]) len[i] = mins[i];
+                else len[i] -= (len[i] - mins[i]) * k;
+            }
+        }
+    }
+    std::vector<int> out(count);
+    int used = 0;
+    for (size_t i = 0; i + 1 < count; ++i) { out[i] = int(std::lround(len[i])); used += out[i]; }
+    if (count) out[count - 1] = total - used;
+    return out;
+}
+
+void layoutRec(const Node& n, Rect r, int gutter, const std::string& path, std::vector<PanelRect>& out,
+               std::vector<Gap>* gaps = nullptr) {
     if (n.type == Node::Type::Stack) {
         for (size_t i = 0; i < n.panels.size(); ++i)
             out.push_back({n.panels[i], r, static_cast<int>(i) == n.active, path});
@@ -58,14 +116,33 @@ void layoutRec(const Node& n, Rect r, int gutter, const std::string& path, std::
     }
     const int count = static_cast<int>(n.children.size());
     const int total = (n.horizontal ? r.w : r.h) - gutter * std::max(0, count - 1);
+    const std::vector<int> sizes = childLengths(n, std::max(0, total), gutter);
     int pos = n.horizontal ? r.x : r.y;
     for (int i = 0; i < count; ++i) {
-        int size = (i == count - 1) ? (n.horizontal ? r.x + r.w : r.y + r.h) - pos
-                                    : static_cast<int>(std::lround(total * n.ratios[static_cast<size_t>(i)]));
+        const int size = sizes[static_cast<size_t>(i)];
         Rect cr = n.horizontal ? Rect{pos, r.y, size, r.h} : Rect{r.x, pos, r.w, size};
-        layoutRec(*n.children[static_cast<size_t>(i)], cr, gutter, childPath(path, static_cast<size_t>(i)), out);
+        layoutRec(*n.children[static_cast<size_t>(i)], cr, gutter, childPath(path, static_cast<size_t>(i)), out, gaps);
+        pos += size;
+        if (gaps && i + 1 < count)
+            gaps->push_back({path, i, n.horizontal, n.horizontal ? Rect{pos, r.y, gutter, r.h} : Rect{r.x, pos, r.w, gutter}});
+        pos += gutter;
+    }
+}
+
+// The rectangle `target` gets when `n` is laid out in `r`.
+bool rectOf(const Node& n, const Node* target, Rect r, int gutter, Rect& out) {
+    if (&n == target) { out = r; return true; }
+    if (n.type == Node::Type::Stack) return false;
+    const int count = static_cast<int>(n.children.size());
+    const std::vector<int> sizes = childLengths(n, std::max(0, (n.horizontal ? r.w : r.h) - gutter * (count - 1)), gutter);
+    int pos = n.horizontal ? r.x : r.y;
+    for (int i = 0; i < count; ++i) {
+        const int size = sizes[static_cast<size_t>(i)];
+        const Rect cr = n.horizontal ? Rect{pos, r.y, size, r.h} : Rect{r.x, pos, r.w, size};
+        if (rectOf(*n.children[static_cast<size_t>(i)], target, cr, gutter, out)) return true;
         pos += size + gutter;
     }
+    return false;
 }
 
 bool removePanel(Node& n, const std::string& panel) {
@@ -164,6 +241,13 @@ std::vector<PanelRect> Workspace::layout(int width, int height, int gutter) cons
     return out;
 }
 
+std::vector<Gap> Workspace::gaps(int width, int height, int gutter) const {
+    std::vector<PanelRect> rects;
+    std::vector<Gap> out;
+    if (root) layoutRec(*root, {0, 0, width, height}, gutter, "", rects, &out);
+    return out;
+}
+
 Node* Workspace::nodeAt(const std::string& path) const {
     Node* n = root.get();
     if (!n) return nullptr;
@@ -178,20 +262,30 @@ Node* Workspace::nodeAt(const std::string& path) const {
     return n;
 }
 
-std::optional<DropTarget> Workspace::dropTargetAt(int width, int height, int x, int y) const {
-    for (const auto& pr : layout(width, height)) {
+std::optional<DropTarget> Workspace::dropTargetAt(int width, int height, int x, int y, int gutter) const {
+    if (x < 0 || y < 0 || x >= width || y >= height) return std::nullopt;
+    // The frame's outer edge: docks across the whole width or height (a band of kOuterBand px is previewed).
+    if (x < kOuterBand) return DropTarget{"", DockZone::OuterLeft, {0, 0, kOuterBand, height}};
+    if (x >= width - kOuterBand) return DropTarget{"", DockZone::OuterRight, {width - kOuterBand, 0, kOuterBand, height}};
+    if (y < kOuterBand) return DropTarget{"", DockZone::OuterTop, {0, 0, width, kOuterBand}};
+    if (y >= height - kOuterBand) return DropTarget{"", DockZone::OuterBottom, {0, height - kOuterBand, width, kOuterBand}};
+    for (const auto& pr : layout(width, height, gutter)) {
         if (!pr.visible) continue;
         const Rect& r = pr.rect;
         if (x < r.x || y < r.y || x >= r.x + r.w || y >= r.y + r.h) continue;
-        float u = (x - r.x) / float(std::max(1, r.w)), v = (y - r.y) / float(std::max(1, r.h));
+        const float u = (x - r.x) / float(std::max(1, r.w)), v = (y - r.y) / float(std::max(1, r.h));
+        const int ew = int(std::lround(r.w * kEdgeZoneX)), eh = int(std::lround(r.h * kEdgeZoneY));
+        // An edge zone splits the group on that side; the nearest edge wins where two zones meet.
+        const float dl = u / kEdgeZoneX, dr = (1 - u) / kEdgeZoneX, dt = v / kEdgeZoneY, db = (1 - v) / kEdgeZoneY;
+        const float m = std::min({dl, dr, dt, db});
         DropTarget t{pr.stackPath, DockZone::Center, r};
-        // Center 40% box = add as tab; otherwise the nearest edge splits the stack.
-        if (u > 0.3f && u < 0.7f && v > 0.3f && v < 0.7f) return t;
-        float dl = u, dr = 1 - u, dt = v, db = 1 - v, m = std::min({dl, dr, dt, db});
-        if (m == dl) { t.zone = DockZone::Left; t.highlight = {r.x, r.y, r.w / 2, r.h}; }
-        else if (m == dr) { t.zone = DockZone::Right; t.highlight = {r.x + r.w / 2, r.y, r.w - r.w / 2, r.h}; }
-        else if (m == dt) { t.zone = DockZone::Top; t.highlight = {r.x, r.y, r.w, r.h / 2}; }
-        else { t.zone = DockZone::Bottom; t.highlight = {r.x, r.y + r.h / 2, r.w, r.h - r.h / 2}; }
+        if (m >= 1) {  // the centre: a tab in this group
+            const int cw = int(std::lround(r.w * kCentrePreview)), ch = int(std::lround(r.h * kCentrePreview));
+            t.highlight = {r.x + (r.w - cw) / 2, r.y + (r.h - ch) / 2, cw, ch};
+        } else if (m == dl) { t.zone = DockZone::Left; t.highlight = {r.x, r.y, ew, r.h}; }
+        else if (m == dr) { t.zone = DockZone::Right; t.highlight = {r.x + r.w - ew, r.y, ew, r.h}; }
+        else if (m == dt) { t.zone = DockZone::Top; t.highlight = {r.x, r.y, r.w, eh}; }
+        else { t.zone = DockZone::Bottom; t.highlight = {r.x, r.y + r.h - eh, r.w, eh}; }
         return t;
     }
     return std::nullopt;
@@ -203,6 +297,25 @@ bool Workspace::contains(const std::string& panel) const {
 }
 
 bool Workspace::dock(const std::string& panel, const std::string& stackPath, DockZone zone) {
+    if (zone == DockZone::OuterLeft || zone == DockZone::OuterRight || zone == DockZone::OuterTop || zone == DockZone::OuterBottom) {
+        if (!root) return false;
+        removePanel(*root, panel);
+        collapse(root);
+        if (!root || (root->type == Node::Type::Stack && root->panels.empty())) {
+            root = stack({panel});
+            return true;
+        }
+        const bool horizontal = zone == DockZone::OuterLeft || zone == DockZone::OuterRight;
+        const bool before = zone == DockZone::OuterLeft || zone == DockZone::OuterTop;
+        // The new group takes the share its minimum size asks for in a 1920 x 1080 frame (at least 20 %).
+        const PanelType* t = findPanelType(panel);
+        const float share = std::clamp((horizontal ? (t ? t->minWidth : 240) / 1920.0f : (t ? t->minHeight : 160) / 1080.0f), 0.2f, 0.5f);
+        std::unique_ptr<Node> old = std::move(root);
+        root = before ? split(horizontal, {share, 1 - share}, kids(stack({panel}), std::move(old)))
+                      : split(horizontal, {1 - share, share}, kids(std::move(old), stack({panel})));
+        collapse(root);
+        return true;
+    }
     Node* target = nodeAt(stackPath);
     if (!target || target->type != Node::Type::Stack) return false;
     if (zone == DockZone::Center && std::find(target->panels.begin(), target->panels.end(), panel) != target->panels.end()) {
@@ -269,6 +382,72 @@ bool Workspace::resize(const std::string& splitPath, int index, float ratio) {
     return true;
 }
 
+bool Workspace::open(const std::string& panel, const std::string& near) {
+    if (!root) {
+        root = stack({panel});
+        return true;
+    }
+    if (contains(panel)) return activate(panel);
+    // The stack that holds `near`, else the largest stack in a 1920 x 1080 frame.
+    std::string path;
+    int bestArea = -1;
+    for (const auto& pr : layout(1920, 1080)) {
+        if (!near.empty() && pr.panel == near) { path = pr.stackPath; break; }
+        if (pr.visible && pr.rect.w * pr.rect.h > bestArea) { bestArea = pr.rect.w * pr.rect.h; path = pr.stackPath; }
+    }
+    Node* target = nodeAt(path);
+    if (!target || target->type != Node::Type::Stack) return false;
+    target->panels.push_back(panel);
+    target->active = static_cast<int>(target->panels.size()) - 1;
+    return true;
+}
+
+bool Workspace::moveTab(const std::string& panel, int index) {
+    std::function<bool(Node&)> rec = [&](Node& n) {
+        if (n.type == Node::Type::Stack) {
+            auto it = std::find(n.panels.begin(), n.panels.end(), panel);
+            if (it == n.panels.end()) return false;
+            n.panels.erase(it);
+            const int at = std::clamp(index, 0, static_cast<int>(n.panels.size()));
+            n.panels.insert(n.panels.begin() + at, panel);
+            n.active = at;
+            return true;
+        }
+        for (auto& c : n.children) if (rec(*c)) return true;
+        return false;
+    };
+    return root && rec(*root);
+}
+
+bool Workspace::resizeTo(const std::string& splitPath, int index, int position, int width, int height, int gutter) {
+    Node* n = nodeAt(splitPath);
+    if (!n || n->type != Node::Type::Split || index < 0 || index + 1 >= static_cast<int>(n->children.size())) return false;
+    Rect area{};
+    if (!rectOf(*root, n, {0, 0, width, height}, gutter, area)) return false;
+    const int count = static_cast<int>(n->children.size());
+    const std::vector<int> lens = childLengths(*n, std::max(0, (n->horizontal ? area.w : area.h) - gutter * (count - 1)), gutter);
+    int start = n->horizontal ? area.x : area.y;
+    for (int i = 0; i < index; ++i) start += lens[static_cast<size_t>(i)] + gutter;
+    const int span = lens[static_cast<size_t>(index)] + lens[static_cast<size_t>(index) + 1];  // both children together
+    if (span <= 0) return false;
+    const auto [aw, ah] = minSize(*n->children[static_cast<size_t>(index)], gutter);
+    const auto [bw, bh] = minSize(*n->children[static_cast<size_t>(index) + 1], gutter);
+    const int minA = std::min(n->horizontal ? aw : ah, span), minB = n->horizontal ? bw : bh;
+    const int lenA = std::clamp(position - start, minA, std::max(minA, span - minB));
+    const float pair = n->ratios[static_cast<size_t>(index)] + n->ratios[static_cast<size_t>(index) + 1];
+    n->ratios[static_cast<size_t>(index)] = pair * float(lenA) / float(span);
+    n->ratios[static_cast<size_t>(index) + 1] = pair - n->ratios[static_cast<size_t>(index)];
+    return true;
+}
+
+bool Workspace::equalize(const std::string& splitPath, int index) {
+    Node* n = nodeAt(splitPath);
+    if (!n || n->type != Node::Type::Split || index < 0 || index + 1 >= static_cast<int>(n->children.size())) return false;
+    const float half = (n->ratios[static_cast<size_t>(index)] + n->ratios[static_cast<size_t>(index) + 1]) / 2;
+    n->ratios[static_cast<size_t>(index)] = n->ratios[static_cast<size_t>(index) + 1] = half;
+    return true;
+}
+
 Json Workspace::toJson() const {
     Json j = Json::object();
     j["name"] = name;
@@ -288,21 +467,30 @@ Result<Workspace> Workspace::fromJson(const Json& j) {
 // ---------------------------------------------------------------- catalogue & presets
 const std::vector<PanelType>& panelTypes() {
     static const std::vector<PanelType> types = {
-        // shared
+        // shared (minimum sizes: board "Docking", table MINIMUM PANEL SIZES)
         {"project", "Project", "native", 220, 160, {}},          {"media_browser", "Media Browser", "native", 220, 160, {}},
-        {"effects", "Effects", "native", 220, 160, {}},          {"history", "History", "native", 200, 120, {}},
-        {"info", "Info", "native", 200, 100, {}},                {"markers", "Markers", "native", 220, 120, {}},
+        {"effects", "Effects", "native", 220, 200, {}},          {"history", "History", "native", 200, 120, {}},
+        {"info", "Info", "native", 200, 120, {}},                {"markers", "Markers", "native", 200, 120, {}},
         {"libraries", "Libraries", "web", 240, 200, {}},         {"learn", "Learn", "web", 260, 200, {}},
         {"home", "Home", "web", 600, 400, {}},
-        // FilmDraft Pro (editing)
-        {"source", "Source Monitor", "native", 320, 200, {"effect"}},     {"program", "Program Monitor", "native", 320, 200, {"effect"}},
-        {"timeline", "Timeline", "native", 400, 140, {"effect", "motion"}}, {"tools", "Tools", "native", 40, 120, {"effect", "foto"}},
-        {"audio_meters", "Audio Meters", "native", 48, 120, {"effect", "sound"}},
-        {"effect_controls", "Effect Controls", "native", 280, 200, {"effect", "motion"}},
-        {"lumetri_color", "Lumetri Color", "native", 300, 300, {"effect"}}, {"lut_library", "LUT Library", "native", 220, 200, {"effect"}},
-        {"scopes", "Lumetri Scopes", "native", 300, 200, {"effect"}},       {"essential_graphics", "Essential Graphics", "web", 280, 300, {"effect"}},
-        {"essential_sound", "Essential Sound", "web", 280, 300, {"effect", "sound"}},
-        {"audio_mixer", "Audio Track Mixer", "native", 300, 200, {"effect", "sound"}},
+        // FilmDraft Pro (editing): the panels of its Window menu
+        {"source", "Source", "native", 320, 220, {"effect"}},     {"program", "Program", "native", 320, 220, {"effect"}},
+        {"reference_monitor", "Reference Monitor", "native", 320, 220, {"effect"}},
+        {"timeline", "Timeline", "native", 480, 160, {"effect", "motion"}}, {"tools", "Tools", "native", 36, 120, {"effect", "foto"}},
+        {"audio_meters", "Audio Meters", "native", 36, 120, {"effect", "sound"}},
+        {"effect_controls", "Effect Controls", "native", 360, 200, {"effect", "motion"}},
+        {"properties", "Properties", "native", 260, 240, {"effect", "foto"}},
+        {"lumetri_color", "Lumetri Color", "native", 260, 240, {"effect"}}, {"lut_library", "LUT Library", "native", 220, 200, {"effect"}},
+        {"scopes", "Lumetri Scopes", "native", 300, 200, {"effect"}},       {"essential_graphics", "Essential Graphics", "native", 260, 240, {"effect"}},
+        {"essential_sound", "Essential Sound", "native", 220, 200, {"effect", "sound"}},
+        {"audio_mixer", "Audio Track Mixer", "native", 240, 220, {"effect", "sound"}},
+        {"audio_clip_mixer", "Audio Clip Mixer", "native", 240, 220, {"effect"}},
+        {"audio_clip_effect_editor", "Audio Clip Effect Editor", "native", 240, 200, {"effect"}},
+        {"audio_track_effect_editor", "Audio Track Effect Editor", "native", 240, 200, {"effect"}},
+        {"metadata", "Metadata", "native", 220, 160, {"effect"}},          {"events", "Events", "native", 200, 120, {"effect"}},
+        {"progress", "Progress", "native", 200, 120, {"effect"}},          {"text", "Text", "native", 260, 200, {"effect"}},
+        {"timecode", "Timecode", "native", 200, 80, {"effect"}},           {"capture", "Capture", "native", 320, 220, {"effect"}},
+        {"captions", "Captions", "native", 260, 200, {"effect"}},          {"graphics", "Graphics", "native", 260, 200, {"effect"}},
         {"graph_editor", "Graph Editor", "native", 400, 200, {"effect", "motion"}},
         {"storyboard", "Storyboard", "native", 400, 160, {"effect"}},     {"clip_inspector", "Clip Inspector", "native", 260, 200, {"effect"}},
         {"export_presets", "Export Presets", "native", 220, 200, {"effect", "motion", "sound"}},
@@ -314,7 +502,7 @@ const std::vector<PanelType>& panelTypes() {
         {"align", "Align", "native", 200, 100, {"motion", "foto"}},
         // Foto Draft
         {"canvas", "Canvas", "native", 320, 200, {"foto"}},              {"layers", "Layers", "native", 220, 200, {"foto"}},
-        {"properties", "Properties", "native", 240, 200, {"foto"}},       {"adjustments", "Adjustments", "native", 220, 160, {"foto"}},
+        {"adjustments", "Adjustments", "native", 220, 160, {"foto"}},
         {"brushes", "Brushes", "native", 220, 160, {"foto"}},             {"color_picker", "Color", "native", 220, 160, {"foto"}},
         {"navigator", "Navigator", "native", 200, 140, {"foto"}},
         // Sound Draft
@@ -325,8 +513,13 @@ const std::vector<PanelType>& panelTypes() {
     return types;
 }
 
+const PanelType* findPanelType(const std::string& id) {
+    for (const auto& t : panelTypes()) if (t.id == id) return &t;
+    return nullptr;
+}
+
 std::vector<std::string> presetNames(const std::string& app) {
-    if (app == "effect") return {"Assembly", "Editing", "Color", "Effects", "Audio", "Export"};
+    if (app == "effect") return {"Editing", "Color", "Audio", "Captions and Graphics", "Assembly", "Effects", "Export"};
     if (app == "motion") return {"Standard", "Animation", "Effects"};
     if (app == "foto") return {"Essentials", "Painting", "Photography"};
     if (app == "sound") return {"Default", "Mixing", "Restoration"};
@@ -339,26 +532,39 @@ Result<Workspace> preset(const std::string& app, const std::string& name) {
     // Ratios come from the md_tokens workspaceLayout values (designed at 1920 x 1080).
     if (app == "effect") {
         if (name == "Editing") {
-            w.root = split(false, {0.52f, 0.48f}, kids(
-                split(true, {280, 640, 640, 320}, kids(stack({"project", "media_browser", "effects", "libraries"}), stack({"source"}),
-                                                       stack({"program"}), stack({"effect_controls", "lumetri_color", "essential_graphics", "markers"}))),
-                split(true, {40, 1832, 48}, kids(stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
+            // Board "Main": the monitors row 392 px over the timeline row 426 px; Source 562 | Program 562 |
+            // Properties 300 above Project 360 | Tools 36 | Timeline 980 | Audio Meters 44.
+            w.root = split(false, {392, 426}, kids(
+                split(true, {562, 562, 300}, kids(stack({"source", "effect_controls", "audio_clip_mixer", "metadata"}),
+                                                  stack({"program"}),
+                                                  stack({"properties", "essential_graphics", "lumetri_color"}))),
+                split(true, {360, 36, 980, 44}, kids(stack({"project", "media_browser", "effects", "markers", "history"}),
+                                                     stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
         } else if (name == "Assembly") {
             w.root = split(false, {0.78f, 0.22f}, kids(
                 split(true, {220, 1400, 300}, kids(stack({"project"}), stack({"media_browser"}), stack({"clip_inspector"}))),
                 stack({"storyboard", "timeline"})));
         } else if (name == "Color") {
-            w.root = split(false, {0.62f, 0.38f}, kids(
-                split(true, {260, 1300, 360}, kids(stack({"lut_library"}), stack({"program"}), stack({"lumetri_color"}))),
-                split(true, {0.45f, 0.55f}, kids(stack({"scopes"}), stack({"timeline"})))));
+            // Board "Color": Lumetri Scopes 330 | Program 764 over the timeline (470 / 348), Lumetri Color 330.
+            w.root = split(true, {1098, 330}, kids(
+                split(false, {470, 348}, kids(split(true, {330, 764}, kids(stack({"scopes"}), stack({"program"}))), stack({"timeline"}))),
+                stack({"lumetri_color", "properties"})));
         } else if (name == "Effects") {
             w.root = split(false, {0.55f, 0.45f}, kids(
                 split(true, {260, 1320, 340}, kids(stack({"effects", "project"}), stack({"program"}), stack({"effect_controls"}))),
                 split(true, {0.5f, 0.5f}, kids(stack({"graph_editor"}), stack({"timeline"})))));
         } else if (name == "Audio") {
-            w.root = split(false, {0.66f, 0.34f}, kids(
-                split(true, {1540, 380}, kids(stack({"timeline"}), stack({"essential_sound", "effect_controls"}))),
-                split(true, {1872, 48}, kids(stack({"audio_mixer"}), stack({"audio_meters"})))));
+            // Board "Audio": the mixers 536 | Program 520 over the timeline (380 / 438), Audio Meters 44, Essential Sound 320.
+            w.root = split(true, {1060, 44, 320}, kids(
+                split(false, {380, 438}, kids(split(true, {536, 520}, kids(stack({"audio_mixer", "audio_clip_mixer"}), stack({"program"}))),
+                                              stack({"timeline"}))),
+                stack({"audio_meters"}), stack({"essential_sound", "properties"})));
+        } else if (name == "Captions and Graphics") {
+            // Board "Captions": Text 380 | Program 724 | Properties 320 over the timeline across the frame (440 / 378).
+            w.root = split(false, {440, 378}, kids(
+                split(true, {380, 724, 320}, kids(stack({"text", "captions", "graphics"}), stack({"program"}),
+                                                  stack({"properties", "essential_graphics"}))),
+                stack({"timeline"})));
         } else if (name == "Export") {
             w.root = split(true, {260, 1280, 380}, kids(stack({"export_presets"}),
                 split(false, {0.78f, 0.22f}, kids(stack({"export_preview"}), stack({"render_queue"}))), stack({"export_settings"})));

@@ -1,0 +1,78 @@
+// FilmDraft Pro 2027 - drawing helpers: text in ZT Nature, the design's SVG icons, hit areas and their hover,
+// buttons and dropdowns as on the boards (C-Button, C-Field, C-ToolButton).
+#include "Editor.h"
+#include "Style.h"
+
+namespace fd {
+using namespace draftui;
+
+Color Editor::T(Color c) const { return m_colors ? m_colors(c) : c; }
+
+void Editor::text(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
+    if (!m_c || s.empty()) return;
+    TextStyle t;
+    t.family = mono ? Fonts::numbers : Fonts::ui;
+    t.size = size;
+    t.color = T(c);
+    t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
+    t.align = align == 1 ? Align::Center : align == 2 ? Align::Trailing : Align::Leading;
+    t.ellipsis = true;
+    (void)m_c->text(s, r, t);
+}
+
+float Editor::measure(std::string_view s, float size, int weight, bool mono) {
+    if (!m_c) return 0;
+    TextStyle t;
+    t.family = mono ? Fonts::numbers : Fonts::ui;
+    t.size = size;
+    t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
+    return m_c->measureText(s, t);
+}
+
+void Editor::icon(std::string_view name, const Rect& r, Color c) {
+    if (m_c) m_c->drawSvg(m_paths.icons + "/" + std::string(name) + ".svg", r, T(c));
+}
+
+Editor::Hit& Editor::hit(const Rect& r, std::string id, Cursor cursor) {
+    Hit h;
+    h.r = r;
+    h.id = std::move(id);
+    h.cursor = cursor;
+    m_nextHits.push_back(std::move(h));
+    return m_nextHits.back();
+}
+
+bool Editor::iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, Color c,
+                        std::function<void()> action, bool on, Color onFill) {
+    const bool h = hot(id);
+    if (on && onFill.a()) m_c->fillRoundRect(r, 3, T(onFill));
+    else if (h) m_c->fillRoundRect(r, 3, T(C::hoverFill));
+    const float ix = r.x + (r.w - iconSize) / 2, iy = r.y + (r.h - iconSize) / 2;
+    icon(iconName, {ix, iy, iconSize, iconSize}, h && !on ? C::textStrong : c);
+    auto& ht = hit(r, id, Cursor::Arrow);
+    ht.down = [action = std::move(action)](const Mouse&) { if (action) action(); };
+    return h;
+}
+
+void Editor::dropdown(const std::string& id, const Rect& r, std::string_view label, std::function<void()> open) {
+    // Board Main (monitor footers): 20 high, radius 4, #2A2A2A, 1 px #FFFFFF1A, text 11 at 8, chevron 10 at the end.
+    const bool h = hot(id);
+    m_c->fillRoundRect(r, 4, T(h ? C::control : C::pill));
+    m_c->strokeRoundRect(r, 4, 1, T(h ? C::fieldRing : C::pillRing));
+    text(label, {r.x + 8, r.y, r.w - 26, r.h}, 11, C::text);
+    icon("chevron-down", {r.right() - 18, r.y + (r.h - 10) / 2, 10, 10}, C::textMuted);
+    auto& ht = hit(r, id);
+    ht.down = [open = std::move(open)](const Mouse&) { if (open) open(); };
+}
+
+void Editor::startDrag(std::function<void(const Mouse&)> move, std::function<void(const Mouse&)> up, Cursor cursor) {
+    m_drag = Drag{std::move(move), std::move(up), cursor};
+    m_host.capture(true);
+    m_host.setCursor(cursor);
+}
+
+std::string Editor::menu(const std::vector<draftui::MenuItem>& items, float x, float y) {
+    return m_host.popupMenu(items, x, y, -1);
+}
+
+}  // namespace fd

@@ -57,7 +57,7 @@ struct Fonts {
 
 // Type sizes (design px).
 struct TypeSize {
-    static constexpr float small = 11, ui = 12, modeTab = 13, body = 14, title = 18, heading = 22;
+    static constexpr float caption = 11, ui = 12, modeTab = 13, body = 14, title = 18, heading = 22;
     static constexpr float timecodeMonitor = 12, timecodeTimeline = 15, timecodeTable = 11, timecodePanel = 44;
 };
 

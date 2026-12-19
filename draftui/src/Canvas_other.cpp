@@ -11,6 +11,18 @@ Canvas::~Canvas() = default;
 qd::Result<std::unique_ptr<Canvas>> Canvas::create(int, int, Scale) {
     return qd::makeError("draftui: the canvas needs Windows (Direct2D and DirectWrite)");
 }
+qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void*, Scale) {
+    return qd::makeError("draftui: the canvas needs Windows (Direct2D and DirectWrite)");
+}
+void Canvas::resize(int, int) {}
+void Canvas::setScale(Scale) {}
+void Canvas::drawImage(const std::uint8_t*, int, int, int, const Rect&) {}
+void Canvas::fillPolygon(const std::vector<Point>&, Color) {}
+void Canvas::drawImageFile(const std::string&, const Rect&, float) {}
+void Canvas::line(Point, Point, float, Color) {}
+bool Canvas::drawSvg(const std::string&, const Rect&, Color) { return false; }
+void Canvas::pushClip(const Rect&) {}
+void Canvas::popClip() {}
 qd::Result<void> Canvas::loadFonts(const std::string&) { return qd::makeError("draftui: Windows only"); }
 bool Canvas::hasFont(std::string_view) const { return false; }
 void Canvas::begin() {}
