@@ -1535,43 +1535,45 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
     FCHECK(!plain.rtlLayout());
     FCHECK(plain.shownForTests("Welcome back") == "Welcome back");
 
-    // The mirrored screen itself. The gap between two panel groups is 4 px of pasteboard; on the left-to-right board
-    // it sits between Source and Program at 566..570, and a mirrored screen has to put the same gap at 870..874.
-    auto gapsOnRow = [](draftui::Canvas* c, fd::Editor& e, float y) {
-        std::vector<int> runs;
-        if (!c) return runs;
-        c->begin();
-        e.paint(*c, 1440, 900);
-        if (!c->end().ok()) return runs;
-        int run = 0;
-        for (int x = 0; x < 1440; ++x) {
-            const auto p = c->pixel(x, int(y));
-            const bool gap = p.r() == 0x11 && p.g() == 0x11 && p.b() == 0x11;
-            if (gap) ++run;
-            else if (run) {
-                if (run == 4) runs.push_back(x - 4);
-                run = 0;
-            }
-        }
-        return runs;
-    };
+    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
+    // structural mark: it is the same width on both boards, it carries no text, and a mirrored screen has to put it
+    // exactly as far from the right edge as it sits from the left edge here.
 #ifdef _WIN32
-    // One canvas, painted twice: the two screens are compared, not shown together. The canvas is Direct2D, so this
-    // half of the test is the Windows one, like the frame test above; the strings above are checked on every platform.
+    auto groupRect = [](fd::Editor& e, const std::string& panel) {
+        for (const auto& g : e.groups())
+            for (const auto& p : g.panels)
+                if (p == panel) return g.r;
+        return draftui::Rect{};
+    };
+    const auto project = groupRect(ed, "project");
+    FCHECK(project.w > 100);
     auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
     const bool haveCanvas = canvas.ok();
     FCHECK(haveCanvas);
-    if (haveCanvas) {
+    if (haveCanvas && project.w > 100) {
         FCHECK(canvas.value()->loadFonts(QD_DRAFTUI_FONTS).ok());
-        const auto rtlGaps = gapsOnRow(canvas.value().get(), ed, 200);
-        const auto ltrGaps = gapsOnRow(canvas.value().get(), plain, 200);
-        // Every left-to-right gap has a mirrored partner: x -> 1440 - x - 4.
-        bool mirrored = !ltrGaps.empty();
-        for (int x : ltrGaps) {
-            const int want = 1440 - x - 4;
-            if (std::find(rtlGaps.begin(), rtlGaps.end(), want) == rtlGaps.end()) mirrored = false;
+        auto paint = [&](fd::Editor& e) {
+            canvas.value()->begin();
+            e.paint(*canvas.value(), 1440, 900);
+            return canvas.value()->end().ok();
+        };
+        auto pasteboard = [&](int x, int y) {
+            const auto p = canvas.value()->pixel(x, y);
+            return p.r() == 0x11 && p.g() == 0x11 && p.b() == 0x11;
+        };
+        // Two rows well inside the group, away from its tab row and its footer.
+        const int ys[] = {int(project.y + project.h / 2), int(project.y + project.h / 3)};
+        FCHECK(paint(plain));
+        for (int y : ys) {
+            FCHECK(pasteboard(int(project.right()) + 1, y));  // the gap is on the group's right, left to right
+            FCHECK(!pasteboard(int(project.x) + 6, y));       // and the group itself is not pasteboard
         }
-        FCHECK(mirrored);
+        FCHECK(paint(ed));
+        for (int y : ys) {
+            // The same gap, mirrored: as far from the right edge as it was from the left.
+            FCHECK(pasteboard(1440 - 1 - (int(project.right()) + 1), y));
+            FCHECK(!pasteboard(1440 - 1 - (int(project.x) + 6), y));
+        }
     }
 #endif
 }
