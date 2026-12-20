@@ -39,10 +39,13 @@ void Editor::paint(Canvas& c, float width, float height) {
         return;
     }
     c.clear(T(C::pasteboard));
-    paintMenuBar(width);
     if (m_home) {
+        // Home has no menu bar at all: New project and Open project are buttons on the screen, so there is nothing for a
+        // menu strip to add. The bar belongs to the workspace, not to every screen.
+        m_barTitles.clear();
         paintHome(width, height);
     } else {
+        paintMenuBar(width);
         paintHeader(width);
         if (m_mode == "import") {
             paintImportPage({0, S::menuBar + S::header, width, height - S::menuBar - S::header});
@@ -77,6 +80,7 @@ void Editor::paintMenuBar(float w) {
     while (shown > 0 && endX(shown) > w - 8) --shown;
     float x = kBarFirstX;
     for (int i = 0; i < shown; ++i) {
+        if (!barTitleShown(i)) continue;  // on Home only File, View, Window and Help exist
         const float tw = measure(kBarTitles[i], 12);
         const Rect pill{x - 7, 2, tw + 14, 24};
         const std::string id = std::string("bar:") + kBarTitles[i];
@@ -116,6 +120,15 @@ void Editor::paintMenuBar(float w) {
     }
 }
 
+// The menu bar exists only in the workspace. Home and every other pre-project screen have no strip at all - Home carries
+// New project and Open project as buttons - so this is a property of the screen, not a list of which menus to keep.
+bool Editor::menuBarShown() const { return !m_home; }
+
+bool Editor::barTitleShown(int index) const {
+    const int n = int(std::size(kBarTitles));
+    return menuBarShown() && index >= 0 && index < n;
+}
+
 int Editor::barTitleAt(float x, float y) const {
     for (const auto& [r, i] : m_barTitles)
         if (x >= r.x && y >= r.y && x < r.right() && y < r.bottom()) return i;
@@ -131,8 +144,15 @@ void Editor::openBarMenu(int index) {
         const Rect pill = m_barTitles[std::size_t(i)].first;
         const std::string r = m_host.popupMenu(items, pill.x, S::menuBar - 1, i);
         if (!r.empty() && r[0] == '\x01') { i = std::stoi(r.substr(1)); continue; }
-        if (r == "\x02+1") { i = (i + 1) % int(std::size(kBarTitles)); continue; }
-        if (r == "\x02-1") { i = (i + int(std::size(kBarTitles)) - 1) % int(std::size(kBarTitles)); continue; }
+        // Left and right walk the menus that exist right now, not the ones the board draws.
+        if (r == "\x02+1" || r == "\x02-1") {
+            const int n = int(std::size(kBarTitles)), step = r == "\x02+1" ? 1 : -1;
+            for (int k = 1; k <= n; ++k) {
+                const int cand = ((i + step * k) % n + n) % n;
+                if (barTitleShown(cand)) { i = cand; break; }
+            }
+            continue;
+        }
         m_openBar = -1;
         m_host.invalidate();
         command(r);
@@ -311,7 +331,7 @@ void Editor::paintHeader(float w) {
 
 // ---------------------------------------------------------------- Home (board "Home")
 void Editor::paintHome(float w, float h) {
-    const float top = S::menuBar;
+    const float top = menuBarShown() ? S::menuBar : 0.0f;  // no strip above Home, so the screen starts at the top
     // Sidebar 220 wide.
     m_c->fillRect({0, top, 220, h - top}, T(C::bar));
     m_c->fillRect({219, top, 1, h - top}, T(C::barBorder));
