@@ -10,6 +10,7 @@
 #include "qd/perf/Profile.h"
 #include "qd/project/AutoProxy.h"
 #include "qd/render/Renderer.h"
+#include "qassimz/draft.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -353,4 +354,66 @@ XTEST(proxy_manual_requests_format_and_cancel) {
         XCHECK(e.path().filename().string().find(".part") == std::string::npos);
     XCHECK(svc.request(other, true));           // still alive
     XCHECK(svc.waitIdle(60000) && !project->media.proxyFor(other).empty());
+}
+
+// An H.265 proxy is offered exactly where this machine can write one, and the answer is the export rows' own: one
+// function answers both, so a person cannot be told one thing by the preset list and another by the export page.
+XTEST(hevc_proxy_preset_is_offered_exactly_where_it_can_be_written) {
+    const ProxyPreset* preset = findProxyPreset("hevc-720");
+    XCHECK(preset != nullptr);
+    if (!preset) return;
+    XCHECK(preset->format.codec == "hevc");
+
+    bool hardware = false;
+    const std::string why = proxyCodecUnavailable("hevc", &hardware);
+
+    // The export row for the same coding says the same thing.
+    const Json formats = Json::parse(qd_export_formats_json()).value();
+    bool rowAvailable = false;
+    std::string rowReason;
+    for (const auto& g : formats.at("groups").asArray())
+        for (const auto& f : g.at("formats").asArray())
+            if (f.at("id").asString() == "hevc-mp4") {
+                rowAvailable = f.at("available").asBool();
+                rowReason = f.at("reason").asString();
+            }
+    if (rowAvailable != why.empty() || rowReason != why)
+        std::printf("  export row says available=%d \"%s\", proxy says \"%s\"\n", int(rowAvailable),
+                    rowReason.c_str(), why.c_str());
+    XCHECK(rowAvailable == why.empty());
+    XCHECK(rowReason == why);
+
+    // And the preset list a panel reads says it too.
+    const Json presets = Json::parse(qd_proxy_presets_json()).value();
+    bool seen = false;
+    for (const auto& o : presets.asArray())
+        if (o.at("id").asString() == "hevc-720") {
+            seen = true;
+            XCHECK(o.at("available").asBool() == why.empty());
+            XCHECK(o.at("reason").asString() == why);
+        }
+    XCHECK(seen);
+
+    const std::string src = clip("hevc_proxy_src.avi", 320, 180, 10);
+    XCHECK(!src.empty());
+    if (src.empty()) return;
+    const ProxyFormat format{720, "hevc"};
+    const std::string target = proxyPathFor(src, dir().string(), format);
+    std::error_code ec;
+    fs::remove(target, ec);
+    auto made = createProxy(src, dir().string(), format);
+    if (!why.empty()) {
+        // Refused before a file is made, with the reason a person can act on.
+        XCHECK(!made);
+        if (!made) XCHECK(made.error().message.find(why) != std::string::npos);
+        XCHECK(!fs::exists(target));
+    } else {
+        XCHECK(made.ok());
+        if (made.ok()) {
+            MediaPool pool;
+            auto info = pool.probe(made.value());
+            XCHECK(info.ok());
+            if (info.ok()) XCHECK(info.value().videoCodec.find("hevc") != std::string::npos);
+        }
+    }
 }

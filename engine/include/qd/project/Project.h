@@ -50,6 +50,9 @@ private:
 //   "h264"   H.264 .mp4, short GOP (keyframe every half second); on the GPU encoder when there is one. Smallest.
 //   "prores" ProRes 422 Proxy .mov (all intra frames): bigger files, the lightest to decode and scrub.
 //   "dnxhr"  DNxHR LB .mov (all intra frames): like ProRes Proxy, common in Avid/Resolve workflows.
+//   "hevc"   H.265 .mp4: the same size as H.264 at half the bitrate, for a machine that decodes it. Offered only
+//            where this build can actually encode H.265 here - a hardware encoder that opened, or the separate GPL
+//            encoder process - because its software encoder (libx265) is GPL and a closed build may not carry it.
 struct ProxyFormat {
     int height = 540;            // frame height; the width keeps the source's aspect ratio
     std::string codec = "h264";
@@ -64,6 +67,9 @@ struct ProxyPreset {
 const std::vector<ProxyPreset>& proxyPresets();
 const ProxyPreset* findProxyPreset(const std::string& id);
 bool validProxyCodec(const std::string& codec);
+// Why this machine cannot write a proxy in `codec` ("" when it can), and whether it would use a hardware encoder.
+// The same sentence the export matrix gives for that coding: one function answers for both.
+std::string proxyCodecUnavailable(const std::string& codec, bool* hardware);
 
 // Transcodes `source` to a proxy in `outDir`. Returns the proxy path.
 // Written as <name>.part.<ext> and renamed when complete, so a cancelled or crashed job never leaves a
