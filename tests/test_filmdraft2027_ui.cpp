@@ -328,6 +328,22 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         const double before = clipGet(vo).at("duration").asNumber();
         ed.command("From Bin");
         FCHECK(clipGet(vo).at("media").asString() == take2 && clipGet(vo).at("duration").asNumber() == before);
+    // Sequence > Render In to Out and Render Selection: both need something to render, and both hand the work to a
+    // worker rather than blocking the interface while frames are stored.
+    {
+        ed.setInOutForTests(-1, -1);
+        FCHECK(!ed.enabledForTests("Render In to Out"));
+        ed.setInOutForTests(0.0, 1.0);
+        FCHECK(ed.enabledForTests("Render In to Out"));
+        ed.command("Render In to Out");
+        for (int i = 0; i < 200 && ed.rendering(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        FCHECK(!ed.rendering());
+        ed.selectForTests({vo});
+        FCHECK(ed.enabledForTests("Render Selection"));
+        ed.command("Render Selection");
+        for (int i = 0; i < 200 && ed.rendering(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        FCHECK(!ed.rendering());
+    }
     // Sequence > Delete Render Files In to Out: it needs an In and an Out, and it removes stored frames without
     // touching the sequence itself. Render Audio is refused with a reason instead of wired to the picture render.
     {

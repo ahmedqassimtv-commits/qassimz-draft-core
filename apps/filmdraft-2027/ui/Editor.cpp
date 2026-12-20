@@ -761,6 +761,37 @@ void Editor::addMarker() {
     edited();
 }
 
+// Sequence > Render In to Out and Render Selection: qd_render_previews blocks until every frame is stored, so it
+// runs on a worker with the same progress report the export uses; the interface stays live and the render bar fills
+// in as it goes.
+void Editor::renderPreviews(double from, double to) {
+    if (m_rendering || !m_project || to <= from) return;
+    m_rendering = true;
+    m_renderProgress = 0.f;
+    if (m_renderThread.joinable()) m_renderThread.join();
+    m_renderThread = std::thread([this, from, to] {
+        struct Ctx { Editor* e; };
+        Ctx ctx{this};
+        (void)qd_render_previews(m_project, m_seq, from, to, 0,
+                                 [](double p, void* user) {
+                                     auto* e = static_cast<Ctx*>(user)->e;
+                                     e->m_host.post([e, p] {
+                                         e->m_renderProgress = float(p);
+                                         e->m_host.invalidate();
+                                     });
+                                 },
+                                 &ctx);
+        m_host.post([this] {
+            // A host that runs the post inline would be joining this very thread: only join from another one.
+            if (m_renderThread.joinable() && m_renderThread.get_id() != std::this_thread::get_id())
+                m_renderThread.join();
+            m_rendering = false;
+            m_renderProgress = 1.f;
+            m_host.invalidate();
+        });
+    });
+}
+
 // Sequence > Delete Render Files In to Out: the stored frames over In to Out, gone. The render bar on the ruler is
 // what shows them, so it is repainted.
 void Editor::deleteRenderFilesInToOut() {
@@ -927,6 +958,7 @@ namespace {
 const std::map<std::string, std::string, std::less<>>& notPossible() {
     static const std::map<std::string, std::string, std::less<>> t{
         {"Render Audio", "the render cache holds picture frames; there is no separate audio render"},
+        {"Render Effects In to Out", "the render pass stores only the frames that need it; there is no separate effects-only pass"},
         {"Capture…", "capturing from a device is not in the engine yet"},
         {"Batch Capture…", "capturing from a device is not in the engine yet"},
         {"Import from Media Browser", "there is no media browser to import from yet"},
@@ -970,9 +1002,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Rename…", "not wired yet: the engine renames bins, not clips"},
         {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
         {"Create Multi-Camera Source Sequence…", "not wired yet: qd_sequence_switch_angle carries the angles"},
-        {"Render Effects In to Out", "not wired yet: qd_render_previews"},
-        {"Render In to Out", "not wired yet: qd_render_previews"},
-        {"Render Selection", "not wired yet: qd_render_previews"},
         {"Selection Follows Playhead", "not wired yet: the program's own setting"},
         {"Show Through Edits", "not wired yet: the program's own view setting"},
         {"Normalize Mix Track…", "not wired yet: qd_sequence_measure_loudness and qd_track_set_level"},
@@ -1040,7 +1069,8 @@ std::string Editor::disabledReason(const std::string& cmd) const {
         return "select a clip first";
     if (cmd == "Audio Gain…") return "select a clip first";
     if (cmd == "Enable" || cmd == "Duplicate") return "select a clip first";
-    if (cmd == "Delete Render Files In to Out") return "set In and Out points first";
+    if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out") return "set In and Out points first";
+    if (cmd == "Render Selection") return "select a clip first";
     if (cmd == "Extend Selected Edit to Playhead") return "select a clip that ends before the playhead";
     if (cmd == "Apply Video Transition") return "select a video clip first";
     if (cmd == "Apply Audio Transition") return "select an audio clip first";
@@ -1073,7 +1103,9 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
     if (cmd == "Enable" || cmd == "Duplicate") return idle && !m_selected.empty();
-    if (cmd == "Delete Render Files In to Out") return idle && m_in >= 0 && m_out > m_in;
+    if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out")
+        return idle && !m_rendering && m_in >= 0 && m_out > m_in;
+    if (cmd == "Render Selection") return idle && !m_rendering && !m_selected.empty();
     if (cmd == "Extend Selected Edit to Playhead") {
         return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) {
                    return m_selected.count(c.id) && m_position > c.start + c.duration + 1e-9;
@@ -1313,6 +1345,17 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Duplicate") { duplicateSelected(); return; }
     if (cmd == "Delete Render Files In to Out") { deleteRenderFilesInToOut(); return; }
+    if (cmd == "Render In to Out") { renderPreviews(m_in, m_out); return; }
+    if (cmd == "Render Selection") {
+        double from = -1, to = -1;
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id)) {
+                if (from < 0 || c.start < from) from = c.start;
+                if (to < 0 || c.start + c.duration > to) to = c.start + c.duration;
+            }
+        renderPreviews(from, to);
+        return;
+    }
     if (cmd == "Extend Selected Edit to Playhead") { extendEditToPlayhead(); return; }
     if (cmd == "Apply Video Transition") { applyTransition(true); return; }
     if (cmd == "Apply Audio Transition") { applyTransition(false); return; }
