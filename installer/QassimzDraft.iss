@@ -13,11 +13,17 @@
 ;      qassimz-ipc-worker.exe        <- isolated decoder for untrusted files (AppContainer)
 ;      worker-codecs\                <- its codec DLLs, each pinned by SHA-256
 ;      qd-aex-host.exe               <- Adobe effect host, when the build had the After Effects SDK
+;      draft-gpl-encoder.exe         <- the separate GPL encoder (H.264/H.265 with a real quality setting).
+;                                       It sits beside the program because that is where the engine looks for it;
+;                                       the engine starts it and never links it. Absent on a release that cannot
+;                                       carry it, and then the export rows say why (encoder-gpl/BUILD.md).
 ;      vulkan-1.dll is NOT shipped   <- comes with the graphics driver
 ;    Common\
 ;      ui\splash, ui\tokens          <- start-up screen and design tokens
 ;      Panels\                       <- built-in panels
 ;      licenses\<component>.txt      <- every third-party licence in the build
+;      licenses\encoder-gpl\        <- that program's licence, build instructions, and the source of the exact
+;                                       build shipped (GPL-2.0 section 3; see encoder-gpl/BUILD.md)
 ;  %APPDATA% / %LOCALAPPDATA%\FilmDraft Pro\  <- settings, caches, plug-ins, crash reports (never Program Files)
 ;
 ;  Motion Draft Pro, Foto Draft, Sound Draft and the Draft Space hub get their folders and components here when

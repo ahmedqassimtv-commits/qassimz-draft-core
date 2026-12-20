@@ -238,6 +238,7 @@ public:
     }
     std::map<std::string, std::string>* dialogTextForTests() { return m_dialog ? &m_dialog->text : nullptr; }
     std::map<std::string, int>* dialogChoiceForTests() { return m_dialog ? &m_dialog->choice : nullptr; }
+    std::map<std::string, bool>* dialogFlagsForTests() { return m_dialog ? &m_dialog->flag : nullptr; }
     bool acceptClipDialogForTests() { return acceptClipDialog(); }
     std::size_t linkRowsForTests() const { return m_link.rows.size(); }
     std::size_t recoverVersionsForTests() const { return m_recover.size(); }
