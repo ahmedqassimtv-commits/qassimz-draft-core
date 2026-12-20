@@ -54,6 +54,29 @@ bool renderFramePPM(qd_project* p, qd_id seq, double t, const std::string& path,
     return writePPM(path, buf, w, h);
 }
 
+// A frame decoded out of a media file, through the engine's own reader: an exported file is opened the way an
+// import opens it, put on a track at 0 and rendered, so what comes back is the picture the engine reads out of that
+// file and not a second decoder. The acceptance run compares it with the sequence's own render.
+bool mediaFramePPM(const std::string& file, double t, const std::string& path) {
+    qd_media_info info{};
+    if (!check(qd_media_probe(file.c_str(), &info), "probe")) return false;
+    if (!info.has_video || info.width <= 0 || info.height <= 0) {
+        std::printf("%s has no picture to read\n", file.c_str());
+        return false;
+    }
+    qd_project* p = qd_project_new("frame");
+    if (!p) { std::printf("no project\n"); return false; }
+    const int num = info.fps > 0 ? int(std::lround(info.fps * 1000)) : 25000;
+    const qd_id seq = qd_sequence_add(p, "frame", info.width, info.height, num, 1000);
+    const qd_id v = seq ? qd_track_add(p, seq, QD_TRACK_VIDEO) : 0;
+    qd_id ids[4] = {};
+    const bool placed = seq && v && qd_edit_overwrite(p, seq, file.c_str(), 0, info.duration, 0.0, v, 0, ids, 4) > 0;
+    const bool ok = placed && renderFramePPM(p, seq, t, path);
+    if (!placed) std::printf("the file was not placed: %s\n", qd_last_error());
+    qd_project_free(p);
+    return ok;
+}
+
 bool renderTimelinePPM(qd_project* p, qd_id seq, double playhead, qd_id selected, const std::string& path) {
     qd_timeline_view v{1600, 360, 0.0, 150.0, playhead, selected};
     std::vector<uint8_t> buf(static_cast<size_t>(v.width) * v.height * 4);
@@ -282,6 +305,7 @@ void usage() {
     std::printf(
         "qdraft-cli  (%s)\n"
         "  probe  <media>\n"
+        "  media-frame <media> <seconds> <out.ppm>   one frame decoded out of a file\n"
         "  demo   <outdir> <clipA> <clipB> [music]\n"
         "  frame  <project.qdmovie> <seconds> <out.ppm>\n"
         "  export <project.qdmovie> <out.mp4>\n"
@@ -316,6 +340,7 @@ int main(int argc, char** argv) {
                     i.audio_codec);
         return 0;
     }
+    if (cmd == "media-frame" && argc >= 5) return mediaFramePPM(argv[2], std::atof(argv[3]), argv[4]) ? 0 : 1;
     if (cmd == "demo" && argc >= 5) return demo(argv[2], argv[3], argv[4], argc >= 6 ? argv[5] : "");
     if ((cmd == "frame" && argc >= 5) || (cmd == "export" && argc >= 4)) {
         qd_project* p = qd_project_open(argv[2]);
