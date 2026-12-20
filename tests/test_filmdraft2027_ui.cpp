@@ -1403,7 +1403,8 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     // Which entry is the track the clip is on: the sequence already has audio tracks of its own, so the index is
     // looked up by id rather than assumed.
     const auto trackIndex = [&]() {
-        const auto& arr = audioTracks().asArray();
+        const qd::Json tracks = audioTracks();  // held, not bound to a temporary's array
+        const auto& arr = tracks.asArray();
         for (std::size_t i = 0; i < arr.size(); ++i) {
             const qd::Json& id = arr.at(i).at("id");
             const qd_id got = id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber());
