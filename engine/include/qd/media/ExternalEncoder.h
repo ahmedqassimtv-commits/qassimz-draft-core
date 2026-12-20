@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core (Qassimz Draft) - the separate GPL encoder process.
+// Draft Core (EffectDraft Space) - the separate GPL encoder process.
 //
 // The engine never links libx264 or libx265 (docs/adr/ADR-001-codec-boundary.md). Where software H.264 or H.265
 // with a real quality setting is wanted, the engine starts `draft-gpl-encoder` - a separate program whose source

@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - stable object identifiers (survive save/load, used by undo commands).
+// Draft Core engine (EffectDraft Space) - stable object identifiers (survive save/load, used by undo commands).
 #include <atomic>
 #include <cstdint>
 #include <random>

@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - lightweight thread-safe logging
+// Draft Core engine (EffectDraft Space) - lightweight thread-safe logging
 #include <format>
 #include <string>
 #include <string_view>
