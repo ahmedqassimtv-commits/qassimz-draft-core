@@ -244,13 +244,10 @@ qassimz-draft-core/
 
 | البرنامج | الامتداد | الحالة |
 |---|---|---|
-| FilmDraft Pro 2027 | **`.fdproj`** | الصيغة الحالية، وبيحفظ بيها |
-| FilmDraft Pro (قديم) | `.qdmovie` | بيفتحها، عشان المشاريع القديمة ما تضيعش |
+| FilmDraft Pro 2027 | **`.fdproj`** | الصيغة الحالية، ومعاها `.fdkeys` · `.fdpreset` · `.fdfx` · `.fdfxp` · `.fdlook` · `.fdgt` (من التصميم) |
 | MotionDraft Pro 2027 | **`.mdproj`** | المشروع (من تصميم البرنامج) |
 | MotionDraft Pro 2027 | `.mdfx` · `.mdpreset` · `.mdtpl` · `.mdgt` | حزمة إفكتات · Animation preset · قالب مشروع · Motion Graphics Template بيفتح جوه FilmDraft Pro |
-| FotoDraft | `.qdphoto` | محجوزة |
-| AudioDraft | `.qdsound` | محجوزة |
-| أي برنامج | `.qdraft` | ملف عام |
+| FotoDraft · AudioDraft · وباقي البرامج | `.ftproj` · `.auproj` · ... | حرفين للبرنامج + نوع الملف. السجل الكامل في [docs/FILE_TYPES.md](docs/FILE_TYPES.md). والصيغ القديمة بحرف Q (`.qd...`) اتلغت |
 
 **ليه كده؟** الملف حاوية ZIP، زي فكرة `.docx`. جواه `manifest.json` و`project.json` وصورة مصغّرة، والوسائط لو اتجمّعت.
 - **الحفظ ذري:** بيتكتب في ملف مؤقت، وبعدين بيتعمله rename. فلو الكهربا قطعت وانت بتحفظ، الملف ما يبوظش.
@@ -416,14 +413,14 @@ ctest --test-dir build/qcore
 
 ```bash
 ./build/qdraft-cli gpu                                         # كروت الشاشة المتاحة
-./build/qdraft-cli demo out/ clipA.mp4 clipB.mp4 music.m4a     # مشروع كامل ← صور + تايم لاين + .qdmovie + mp4
-./build/qdraft-cli backend gpu out/demo.qdmovie 3.5            # رندر فريم على الـ GPU
+./build/qdraft-cli demo out/ clipA.mp4 clipB.mp4 music.m4a     # مشروع كامل ← صور + تايم لاين + .fdproj + mp4
+./build/qdraft-cli backend gpu out/demo.fdproj 3.5            # رندر فريم على الـ GPU
 ./build/qdraft-cli bridge '{"id":1,"method":"effects.list"}'   # ما تراه واجهة HTML
 ./build/qdraft-cli psd design.psd flat.ppm
 ./build/qdraft-cli convert edit_from_premiere.xml edit.fcpxml   # من Premiere إلى Final Cut (أو .edl / .otio)
-./build/qdraft-cli import edit.fcpxml edit.qdmovie              # استيراد مع تقرير بما لم يُنقل
-./build/qdraft-cli still out/demo.qdmovie 3.0 frame.exr         # فريم بـ PNG 16 بت / EXR / PSD / JPEG / WebP / TIFF
-./build/qdraft-cli play out/demo.qdmovie 0.25 4 cpu              # قياس التشغيل الفوري: فريمات معروضة / واقعة / تقطيع صوت
+./build/qdraft-cli import edit.fcpxml edit.fdproj              # استيراد مع تقرير بما لم يُنقل
+./build/qdraft-cli still out/demo.fdproj 3.0 frame.exr         # فريم بـ PNG 16 بت / EXR / PSD / JPEG / WebP / TIFF
+./build/qdraft-cli play out/demo.fdproj 0.25 4 cpu              # قياس التشغيل الفوري: فريمات معروضة / واقعة / تقطيع صوت
 ```
 
 ---
@@ -439,7 +436,7 @@ ctest --test-dir build/qcore
 | [docs/ADOBE_COMPATIBILITY.md](docs/ADOBE_COMPATIBILITY.md) | فتح ملفات Adobe: الممكن والمستحيل |
 | [docs/UI_DESIGN.md](docs/UI_DESIGN.md) | تصميم الواجهة |
 | [docs/EFFECTS_LIBRARY.md](docs/EFFECTS_LIBRARY.md) و[docs/FX_COVERAGE.md](docs/FX_COVERAGE.md) | المؤثرات الموجودة والناقصة (مولّدين من الكود) |
-| [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) | صيغة ملفات المشاريع |
+| [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) و[docs/FILE_TYPES.md](docs/FILE_TYPES.md) | صيغة ملفات المشاريع، وسجل كل الامتدادات |
 | [docs/HUB_AND_INSTALLER.md](docs/HUB_AND_INSTALLER.md) | EffectDraft Suite والتحديثات والمثبّت |
 | [docs/ACCOUNT_API.md](docs/ACCOUNT_API.md) | تسجيل الدخول والجلسات |
 | [docs/PLAYBACK_OUTPUT.md](docs/PLAYBACK_OUTPUT.md) | إخراج الصورة والصوت |

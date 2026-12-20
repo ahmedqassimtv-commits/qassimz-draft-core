@@ -25,10 +25,10 @@
 | البرنامج | الدور | اللون | الصيغة |
 |---|---|---|---|
 | **EffectDraft Space** | البرنامج الرئيسي (بديل Creative Cloud) | `#4069FD` + `#14B8A6` | — |
-| **FilmDraft Pro** | مونتاج (بديل Premiere) | `#4069FD` | `.qdmovie` |
-| **MotionDraft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) | `#9B5CF6` | `.qdmotion` |
-| **FotoDraft** | تصميم وتعديل صور (بديل Photoshop) | `#14B8A6` | `.qdphoto` |
-| **AudioDraft** | صوت ومكساج (بديل Audition) | `#2D9D78` | `.qdsound` |
+| **FilmDraft Pro** | مونتاج (بديل Premiere) | `#4069FD` | `.fdproj` |
+| **MotionDraft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) | `#9B5CF6` | `.mdproj` |
+| **FotoDraft** | تصميم وتعديل صور (بديل Photoshop) | `#14B8A6` | `.ftproj` |
+| **AudioDraft** | صوت ومكساج (بديل Audition) | `#2D9D78` | `.auproj` |
 
 > الرموز الحالية في الافتتاحية مؤقتة وهندسية. الشعار النهائي يُصمَّم كمرحلة مستقلة.
 
