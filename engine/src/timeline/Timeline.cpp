@@ -271,6 +271,8 @@ Json Clip::toJson() const {
         j["useAudio"] = useAudio;
     } else if (generator) {
         j["generator"] = generator->toJson();
+        if (!templateId.empty()) j["templateId"] = templateId;
+        if (templateState.isObject()) j["templateState"] = templateState;
     }
     if (speed != Rational(1)) j["speed"] = timeToJson(speed);
     if (reverse) j["reverse"] = true;
@@ -343,6 +345,8 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         if (!g) return g.error();
         c->generator = std::make_shared<NodeGraph>(std::move(g.value()));
     }
+    c->templateId = j.at("templateId").asString();
+    if (j.contains("templateState") && j.at("templateState").isObject()) c->templateState = j.at("templateState");
     const Json& m = j.at("motion");
     if (m.isObject()) {
         c->motion.position.fromJson(m.at("position"));
