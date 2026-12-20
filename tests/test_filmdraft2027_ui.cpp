@@ -1050,3 +1050,52 @@ FTEST(filmdraft2027_motion_settles_instead_of_jumping) {
     unsetenv("FILMDRAFT_REDUCED_MOTION");
 #endif
 }
+
+FTEST(filmdraft2027_add_tracks_asks_for_both_counts_and_adds_them) {
+    // Sequence > Add Tracks: the two numbers the board's dialog asks for, added to the open sequence. The dialog opens
+    // from the menu command, OK adds exactly what was typed, and Cancel adds nothing.
+    FakeHost host(freshDir("fd2027_addtracks"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    const auto tracks = [&](int& video, int& audio) {
+        const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+        const auto tl = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+        video = int(tl.at("videoTracks").asArray().size());
+        audio = int(tl.at("audioTracks").asArray().size());
+    };
+    int v0 = 0, a0 = 0;
+    tracks(v0, a0);
+    FCHECK(ed.enabledForTests("Add Tracks…"));
+    ed.command("Add Tracks…");
+    FCHECK(ed.dialogOpen() == "add-tracks");
+    FCHECK((*ed.dialogTextForTests())["video"] == "1" && (*ed.dialogTextForTests())["audio"] == "1");
+    // Escape leaves the focused field first, as it does in every dialog here; the second Escape closes it
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen() == "add-tracks");
+    // Cancel adds nothing
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
+    int v1 = 0, a1 = 0;
+    tracks(v1, a1);
+    FCHECK(v1 == v0 && a1 == a0);
+    // OK adds exactly what was typed
+    ed.command("Add Tracks…");
+    FCHECK(ed.dialogOpen() == "add-tracks");
+    (*ed.dialogTextForTests())["video"] = "2";
+    (*ed.dialogTextForTests())["audio"] = "1";
+    FCHECK(ed.key(fd::KeyEnter, 0) && ed.dialogOpen().empty());
+    int v2 = 0, a2 = 0;
+    tracks(v2, a2);
+    FCHECK(v2 == v0 + 2 && a2 == a0 + 1);
+    // 0 and 0 adds nothing and leaves the sequence alone
+    ed.command("Add Tracks…");
+    (*ed.dialogTextForTests())["video"] = "0";
+    (*ed.dialogTextForTests())["audio"] = "0";
+    FCHECK(ed.key(fd::KeyEnter, 0) && ed.dialogOpen().empty());
+    int v3 = 0, a3 = 0;
+    tracks(v3, a3);
+    FCHECK(v3 == v2 && a3 == a2);
+}
