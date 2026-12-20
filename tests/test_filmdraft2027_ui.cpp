@@ -1534,6 +1534,8 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
     FCHECK(!plain.arabicUi());
     FCHECK(!plain.rtlLayout());
     FCHECK(plain.shownForTests("Welcome back") == "Welcome back");
+    // A project, so the two screens below are the same workspace and not Home against the workspace.
+    FCHECK(plain.newProject());
 
     // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
     // structural mark: it is the same width on both boards, it carries no text, and a mirrored screen has to put it
