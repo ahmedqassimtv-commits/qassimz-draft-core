@@ -380,9 +380,14 @@ void Editor::paintHome(float w, float h) {
     const float x0 = 252, x1 = rx - 32;
     text("Welcome back", {x0, top + 28, 400, 30}, 25, C::textStrong, 700);
     text("Pick up where you left off, or start something new.", {x0, top + 62, 500, 15}, 13, C::textMuted);
-    // Buttons, right-aligned to the column: Open project (#2C2C2C), New project (amber), radius 16.
+    // Buttons, right-aligned to the column, below the heading and its line: Open project (#2C2C2C), New project
+    // (amber), radius 16. The board draws them on the heading's own band, which works at its 1440 width where the text
+    // column ends at 544 and the buttons start at 804; in a narrower window the right-aligned buttons landed on top of
+    // the heading and covered the line under it. The heading and its line get the width to themselves, and the buttons
+    // sit under them at every size.
     const float ow = measure("Open project", 13) + 32, nw = measure("New project", 13, 600) + 52;
-    const Rect openR{x1 - ow, top + 46, ow, 32}, newR{openR.x - 8 - nw, top + 46, nw, 32};
+    const float by = top + 92;  // under the line at top + 62, which is 15 px tall
+    const Rect openR{x1 - ow, by, ow, 32}, newR{openR.x - 8 - nw, by, nw, 32};
     m_c->fillRoundRect(newR, 16, T(hot("home:new") ? rgb(0xF5B366) : C::accent));
     icon("plus", {newR.x + 16, newR.y + 9, 14, 14}, C::onAccent);
     text("New project", {newR.x + 36, newR.y + 8, nw - 40, 15}, 13, C::onAccent, 600);
@@ -390,13 +395,18 @@ void Editor::paintHome(float w, float h) {
     m_c->fillRoundRect(openR, 16, T(hot("home:open") ? C::controlRaised : C::control));
     text("Open project", {openR.x + 16, openR.y + 9, ow - 20, 15}, 13, C::textStrong);
     hit(openR, "home:open").down = [this](const Mouse&) { openDialog(); };
-    // Recent: header row and the projects opened on this computer.
-    text("Recent", {x0, top + 103, 200, 17}, 14, C::textStrong, 600);
-    text("Name", {x0 + 112, top + 147, 200, 14}, 11.5f, C::textFaint);
-    text("Last opened", {x0 + 522, top + 147, 120, 14}, 11.5f, C::textFaint);
-    text("Size", {x1 - 80, top + 147, 70, 14}, 11.5f, C::textFaint, 400, 2);
+    // Recent: header row and the projects opened on this computer. Everything below the buttons moves down with them.
+    text("Recent", {x0, top + 142, 200, 17}, 14, C::textStrong, 600);
+    // The columns are the board's, measured for its 796 px column. A narrower window cannot hold them at those
+    // offsets - "Last opened" was drawn at x0 + 522, which is inside the "New in 2027" column as soon as the window is
+    // less than about 1300 px wide - so a column that does not fit is dropped rather than drawn over its neighbour.
+    const float colW = x1 - x0;
+    const bool showLast = colW >= 620, showSize = colW >= 420;
+    text("Name", {x0 + 112, top + 186, 200, 14}, 11.5f, C::textFaint);
+    if (showLast) text("Last opened", {x0 + 522, top + 186, 120, 14}, 11.5f, C::textFaint);
+    if (showSize) text("Size", {x1 - 80, top + 186, 70, 14}, 11.5f, C::textFaint, 400, 2);
     const auto list = recent();
-    float ry = top + 184;
+    float ry = top + 223;
     for (std::size_t i = 0; i < list.size() && ry + 60 < h; ++i) {
         const std::string& p = list[i];
         const auto fp = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(p.data()), p.size()));
@@ -407,8 +417,9 @@ void Editor::paintHome(float w, float h) {
         if (hot(id)) m_c->fillRoundRect(row, 6, T(C::control));
         m_c->fillRoundRect({x0 + 10, ry + 5, 88, 50}, 4, T(C::field));
         icon("film", {x0 + 44, ry + 20, 20, 20}, C::textFaint);
-        text(u8name(p, true), {x0 + 112, ry + 14, 400, 15}, 13, exists ? C::textStrong : C::textOff);
-        text(u8name(p, false), {x0 + 112, ry + 31, 400, 14}, 11.5f, C::textFaint);
+        const float nameW = std::max(80.0f, (showLast ? 390.0f : colW - 122.0f));
+        text(u8name(p, true), {x0 + 112, ry + 14, nameW, 15}, 13, exists ? C::textStrong : C::textOff);
+        text(u8name(p, false), {x0 + 112, ry + 31, nameW, 14}, 11.5f, C::textFaint);
         if (exists) {
             const auto when = std::filesystem::last_write_time(fp, ec);
             const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(when);
@@ -421,20 +432,20 @@ void Editor::paintHome(float w, float h) {
             localtime_r(&tt, &tmv);
 #endif
             std::strftime(buf, sizeof buf, "%d %b %Y, %H:%M", &tmv);
-            text(buf, {x0 + 522, ry + 23, 200, 14}, 12, C::textMuted);
+            if (showLast) text(buf, {x0 + 522, ry + 23, 200, 14}, 12, C::textMuted);
             const double mb = double(std::filesystem::file_size(fp, ec)) / (1024.0 * 1024.0);
             char sz[32];
             if (mb >= 1024) std::snprintf(sz, sizeof sz, "%.1f GB", mb / 1024);
             else if (mb >= 1) std::snprintf(sz, sizeof sz, "%.0f MB", mb);
             else std::snprintf(sz, sizeof sz, "%.0f KB", mb * 1024);
-            text(sz, {x1 - 120, ry + 23, 110, 13}, 11, C::textMuted, 400, 2);
+            if (showSize) text(sz, {x1 - 120, ry + 23, 110, 13}, 11, C::textMuted, 400, 2);
         } else {
-            text("Missing", {x0 + 522, ry + 23, 200, 14}, 12, C::textOff);
+            if (showLast) text("Missing", {x0 + 522, ry + 23, 200, 14}, 12, C::textOff);
         }
         hit(row, id).down = [this, p](const Mouse&) { openProject(p); };
         ry += 62;
     }
-    if (list.empty()) text("No projects yet: start with New project, or open one.", {x0, top + 190, 500, 16}, 13, C::textFaint);
+    if (list.empty()) text("No projects yet: start with New project, or open one.", {x0, top + 229, 500, 16}, 13, C::textFaint);
 }
 
 // ---------------------------------------------------------------- workspace
