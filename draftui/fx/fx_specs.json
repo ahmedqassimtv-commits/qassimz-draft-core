@@ -156,7 +156,7 @@
     "indent": true
    }
   ],
-  "engine": null
+  "engine": "fx.transform.auto_reframe"
  },
  {
   "slug": "basic3d",
@@ -1430,7 +1430,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.time.echo"
  },
  {
   "slug": "emboss",
@@ -2623,7 +2623,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "transition.morph_cut"
  },
  {
   "slug": "mosaic",
@@ -2823,7 +2823,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.keying.object_mask"
  },
  {
   "slug": "offset",
@@ -3972,7 +3972,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.distort.warp_stabilizer"
  },
  {
   "slug": "wave-warp",

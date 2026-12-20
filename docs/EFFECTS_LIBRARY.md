@@ -2,11 +2,11 @@
 
 > هذا الملف يُولَّد تلقائياً من المحرك نفسه: `python3 tools/gen_effects_doc.py build/qdraft-cli`
 
-- مؤثرات فيديو: **67**
-- انتقالات: **13**
+- مؤثرات فيديو: **71**
+- انتقالات: **14**
 - مولّدات وعُقد تركيب: **7**
 - مؤثرات صوت: **29**
-- تعمل على كرت الشاشة (GPU): **81**، والباقي على المعالج (CPU) بنتائج مطابقة
+- تعمل على كرت الشاشة (GPU): **86**، والباقي على المعالج (CPU) بنتائج مطابقة
 
 عمود "يقابل في أدوبي" هو ما يستخدمه مستورد ملفات بريمير وأفتر إفكتس لتحويل المؤثر تلقائياً إلى مقابله عندنا.
 
@@ -51,6 +51,7 @@
 | Twirl | `fx.distort.twirl` | Twirl | ✅ |
 | Wave Warp | `fx.distort.wave_warp` | Wave Warp | ✅ |
 | Spherize | `fx.distort.spherize` | Spherize | ✅ |
+| Warp Stabilizer | `fx.distort.warp_stabilizer` | Warp Stabilizer | ✅ |
 
 ### Basic
 
@@ -117,6 +118,7 @@
 |---|---|---|---|
 | Crop | `fx.transform.crop` | Crop | ✅ |
 | Flip | `fx.transform.flip` | Horizontal Flip | ✅ |
+| Auto Reframe | `fx.transform.auto_reframe` | Auto Reframe | ✅ |
 
 ### Keying
 
@@ -125,6 +127,7 @@
 | Chroma Key | `fx.keying.chroma_key` | Ultra Key | ✅ |
 | Luma Key | `fx.keying.luma_key` | Luma Key | ✅ |
 | Track Matte Key | `fx.keying.track_matte_key` | Track Matte Key | ✅ |
+| Object Mask | `fx.keying.object_mask` | Object Mask | ✅ |
 
 ### Noise & Grain
 
@@ -156,6 +159,7 @@
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Posterize Time | `fx.time.posterize_time` | Posterize Time | ✅ |
+| Echo | `fx.time.echo` | Echo | ✅ |
 
 ### Video
 
@@ -171,6 +175,7 @@
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Cross Dissolve | `transition.dissolve` | Cross Dissolve | ✅ |
+| Morph Cut | `transition.morph_cut` | Morph Cut | ✅ |
 | Dip to Black | `transition.dip_black` | Dip to Black | ✅ |
 | Dip to White | `transition.dip_white` | Dip to White | ✅ |
 | Additive Dissolve | `transition.additive_dissolve` | Additive Dissolve | ✅ |

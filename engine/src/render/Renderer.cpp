@@ -276,6 +276,33 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
     const int ch = std::max(1, static_cast<int>(seq.height * quality));
 
     // Effects chain, evaluated in clip-local time on the source image.
+    auto populateTemporalExternals = [&](const Node& fx, RenderContext& ctx) {
+        if (fx.typeName() == "fx.time.echo") {
+            const int nEcho = std::clamp(static_cast<int>(std::lround(fx.getFloat("num_echoes", ctx.time))), 0, 16);
+            const double echoSec = static_cast<double>(fx.getFloat("echo_time", ctx.time));
+            const int64_t echoMicro = std::llround(echoSec * 1000000.0);
+            const Time maxT = std::max(clip.start, clip.end() - seq.frameRate.frameDuration());
+            for (int k = 1; k <= nEcho; ++k) {
+                const Time et = t + Rational(echoMicro * k, 1000000);
+                if (et < clip.start || et > maxT) continue;
+                if (auto er = clipSource(seq, clip, et, quality); er && er.value())
+                    ctx.externals["echo_" + std::to_string(k)] = er.value();
+            }
+        } else if (fx.typeName() == "fx.distort.warp_stabilizer") {
+            const Time fd = seq.frameRate.frameDuration();
+            const Time maxT = std::max(clip.start, clip.end() - fd);
+            const Time tp = std::clamp(t - fd, clip.start, maxT);
+            const Time tn = std::clamp(t + fd, clip.start, maxT);
+            if (auto pr = clipSource(seq, clip, tp, quality); pr && pr.value()) ctx.externals["stab_prev"] = pr.value();
+            if (auto nr = clipSource(seq, clip, tn, quality); nr && nr.value()) ctx.externals["stab_next"] = nr.value();
+        }
+    };
+    auto clearTemporalExternals = [](RenderContext& ctx) {
+        for (int k = 1; k <= 16; ++k) ctx.externals.erase("echo_" + std::to_string(k));
+        ctx.externals.erase("stab_prev");
+        ctx.externals.erase("stab_next");
+    };
+
     if (!clip.effects.empty()) {
         RenderContext ctx;
         ctx.time = clip.localTime(sampleT);
@@ -306,9 +333,11 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
                     }
                 }
             }
+            populateTemporalExternals(*fx, ctx);
             ConstImagePtr in[1] = {src};
             ImagePtr out = fx->process(ctx, in);
             ctx.externals.erase("track_matte");
+            clearTemporalExternals(ctx);
             if (out) src = out;
         }
     }
@@ -401,6 +430,23 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                         }
                     }
                 }
+            } else if (fx->typeName() == "fx.time.echo") {
+                const int nEcho = std::clamp(static_cast<int>(std::lround(fx->getFloat("num_echoes", ctx.time))), 0, 16);
+                const int64_t echoMicro = std::llround(static_cast<double>(fx->getFloat("echo_time", ctx.time)) * 1000000.0);
+                const Time maxT = std::max(clip.start, clip.end() - seq.frameRate.frameDuration());
+                for (int k = 1; k <= nEcho; ++k) {
+                    const Time et = t + Rational(echoMicro * k, 1000000);
+                    if (et < clip.start || et > maxT) continue;
+                    if (auto er = clipSource(seq, clip, et, quality); er && er.value())
+                        ctx.externals["echo_" + std::to_string(k)] = er.value();
+                }
+            } else if (fx->typeName() == "fx.distort.warp_stabilizer") {
+                const Time fd = seq.frameRate.frameDuration();
+                const Time maxT = std::max(clip.start, clip.end() - fd);
+                const Time tp = std::clamp(t - fd, clip.start, maxT);
+                const Time tn = std::clamp(t + fd, clip.start, maxT);
+                if (auto pr = clipSource(seq, clip, tp, quality); pr && pr.value()) ctx.externals["stab_prev"] = pr.value();
+                if (auto nr = clipSource(seq, clip, tn, quality); nr && nr.value()) ctx.externals["stab_next"] = nr.value();
             }
             gpu::TexturePtr next;
             if (fx->supportsGpu()) {
@@ -419,6 +465,9 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                 if (ImagePtr out = fx->process(ctx, in)) next = dev.upload(*out);
                 ctx.externals.erase("track_matte");
             }
+            for (int k = 1; k <= 16; ++k) ctx.externals.erase("echo_" + std::to_string(k));
+            ctx.externals.erase("stab_prev");
+            ctx.externals.erase("stab_next");
             if (next) cur = next;
         }
     }
