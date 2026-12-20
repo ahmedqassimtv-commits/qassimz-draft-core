@@ -202,6 +202,9 @@ std::wstring envVar(const wchar_t* name) {
     return n > 0 && n < 2048 ? std::wstring(buf, n) : std::wstring();
 }
 
+// The end of a scripted run (defined below, beside wWinMain): declared here because the shell's start-up path uses it.
+[[noreturn]] void endScriptedRun(int code);
+
 class AppShell final : public fd::Host {
 public:
     bool init(HINSTANCE inst, const std::wstring& openPath);
@@ -496,7 +499,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
             // it from outside waited for a process that would never end.
             if (envVar(L"FILMDRAFT_SHOT").empty()) {
                 m_exitCode = m_checkError.empty() ? 0 : 2;
-                quit();
+                endScriptedRun(m_exitCode);
             }
         } else {
             m_scriptAfterPaint = text;
@@ -1050,7 +1053,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             } else {
                 // No picture to take: the script was the job, so the program ends here with its answer.
                 m_exitCode = m_checkError.empty() ? 0 : 2;
-                quit();
+                endScriptedRun(m_exitCode);
             }
             return 0;
         }
@@ -1183,6 +1186,15 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(m_hwnd, m, w, l);
 }
 }  // namespace
+
+// The end of a scripted run (FILMDRAFT_SCRIPT with no picture to take). It does not go through WM_CLOSE: closing the
+// window asks the editor whether it may close, and a scripted run has unsaved edits by design, so that question turned
+// into a dialog nobody could answer and the process never ended. The run's answer is the exit code, and std::exit
+// flushes the log and the trace the driver reads before the process goes.
+[[noreturn]] void endScriptedRun(int code) {
+    std::fflush(nullptr);
+    std::exit(code);
+}
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
