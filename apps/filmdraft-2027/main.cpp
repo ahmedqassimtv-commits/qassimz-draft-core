@@ -202,8 +202,14 @@ std::wstring envVar(const wchar_t* name) {
     return n > 0 && n < 2048 ? std::wstring(buf, n) : std::wstring();
 }
 
-// The end of a scripted run (defined below, beside wWinMain): declared here because the shell's start-up path uses it.
-[[noreturn]] void endScriptedRun(int code);
+// The end of a scripted run (FILMDRAFT_SCRIPT with no picture to take). It does not go through WM_CLOSE: closing the
+// window asks the editor whether it may close, and a scripted run has unsaved edits by design, so that question turned
+// into a dialog nobody could answer and the process never ended. The run's answer is the exit code, and std::exit
+// flushes the log and the trace the driver reads before the process goes.
+[[noreturn]] void endScriptedRun(int code) {
+    std::fflush(nullptr);
+    std::exit(code);
+}
 
 class AppShell final : public fd::Host {
 public:
@@ -1186,15 +1192,6 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     return DefWindowProcW(m_hwnd, m, w, l);
 }
 }  // namespace
-
-// The end of a scripted run (FILMDRAFT_SCRIPT with no picture to take). It does not go through WM_CLOSE: closing the
-// window asks the editor whether it may close, and a scripted run has unsaved edits by design, so that question turned
-// into a dialog nobody could answer and the process never ended. The run's answer is the exit code, and std::exit
-// flushes the log and the trace the driver reads before the process goes.
-[[noreturn]] void endScriptedRun(int code) {
-    std::fflush(nullptr);
-    std::exit(code);
-}
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
