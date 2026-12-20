@@ -752,6 +752,29 @@ FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
 
 // The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
 // panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
+// Appearance > Interface font / Numbers font: the families in the fonts folder are the choices, the default is the
+// designs' Barlow and Azeret Mono, a saved choice applies when the preferences load, and a name that is not in the
+// folder falls back to the default instead of drawing in some other font.
+FTEST(filmdraft2027_interface_font_is_a_setting) {
+    const auto dir = freshDir("fd2027_uifont");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const auto choices = ed.interfaceFontChoicesForTests();
+    FCHECK(std::find(choices.begin(), choices.end(), "Barlow") != choices.end());
+    FCHECK(std::find(choices.begin(), choices.end(), "ZT Nature") != choices.end());
+    FCHECK(draftui::Fonts::ui() == "Barlow" && draftui::Fonts::numbers() == "Azeret Mono");
+    auto write = [&](const std::string& body) { std::ofstream(fs::path(dir) / "preferences.json", std::ios::binary) << body; };
+    write(R"({"Appearance/Interface font":"ZT Nature","Appearance/Numbers font":"Barlow"})");
+    ed.reloadPrefsForTests();
+    FCHECK(draftui::Fonts::ui() == "ZT Nature" && draftui::Fonts::numbers() == "Barlow");
+    write(R"({"Appearance/Interface font":"No Such Font"})");
+    ed.reloadPrefsForTests();
+    FCHECK(draftui::Fonts::ui() == "Barlow" && draftui::Fonts::numbers() == "Azeret Mono");
+    draftui::Fonts::reset();
+}
+
 FTEST(filmdraft2027_project_panel_list_and_states) {
     const auto dir = freshDir("fd2027_projlist");
     FakeHost host(dir);

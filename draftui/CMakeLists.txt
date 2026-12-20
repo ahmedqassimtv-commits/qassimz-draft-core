@@ -4,6 +4,7 @@ add_library(draftui STATIC
   src/Controls.cpp
   src/Board.cpp
   src/Theme.cpp
+  src/Fonts.cpp
   src/Menu.cpp
   $<IF:$<BOOL:${WIN32}>,src/Canvas_win.cpp,src/Canvas_other.cpp>
   $<IF:$<BOOL:${WIN32}>,src/Menu_win.cpp,src/Menu_other.cpp>)
@@ -18,5 +19,5 @@ if(MSVC)
 else()
   target_compile_options(draftui PRIVATE -Wall -Wextra)
 endif()
-# The interface fonts (ZT Nature, Vazirmatn) with their licences, for tests and for the installed programs.
+# The interface fonts (Barlow, Azeret Mono, Vazirmatn, and ZT Nature as a choice) with their licences, for tests and for the installed programs.
 set(DRAFTUI_FONTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/fonts CACHE INTERNAL "DraftUI fonts")
