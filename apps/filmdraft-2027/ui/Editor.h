@@ -27,6 +27,11 @@
 #include "qd/core/Json.h"
 
 namespace fd {
+
+// A preference control is either wired to something that reads it, or it states why it cannot be used (PrefsPages.cpp).
+// Empty means wired. prefWired is the same question the other way round, for the test that keeps it that way.
+const char* prefWhyNot(const std::string& key);
+bool prefReadByCode(const std::string& key);
 using draftui::Canvas;
 using draftui::Color;
 using draftui::Rect;
@@ -112,6 +117,9 @@ public:
 
     bool load(std::string& error);  // menus, tokens, workspace, recent projects
     void setTheme(const std::string& name);
+    // The colour a board colour becomes under the current theme: what the test reads to prove a theme really changed
+    // the colours rather than only the stored name.
+    Color themeColor(Color board) const { return T(board); }
     const std::string& theme() const { return m_theme; }
 
     // screens and projects
@@ -268,7 +276,8 @@ public:
         return out;
     }
     // The controls a Preferences page board makes, as "kind:label" (tests).
-    std::vector<std::string> prefsPageControls(const std::string& page);  // the sequence's text layers' words, in time order (tests)
+    std::vector<std::string> prefsPageControls(const std::string& page);
+    const char* prefPageWhy(const std::string& page);  // "" when the page can change something (Dialogs.cpp)  // the sequence's text layers' words, in time order (tests)
     std::pair<int, int> sequenceSize() const { return {m_seqW, m_seqH}; }
 
 private:
