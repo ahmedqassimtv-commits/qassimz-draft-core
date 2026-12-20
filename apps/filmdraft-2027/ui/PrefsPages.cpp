@@ -188,7 +188,7 @@ std::string Editor::liveText(const std::string& page, const std::string& s) {
     if (page == "Memory") {
         const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
         if (s.rfind("Installed RAM", 0) == 0) return "Installed RAM " + gb(total);
-        if (s.rfind("FilmDraft Pro and other EffectDraft apps", 0) == 0) return "FilmDraft Pro and other EffectDraft apps " + gb(std::max(0.0, total - reserved));
+        if (s.rfind("FilmDraft Pro and other Draft Space apps", 0) == 0) return "FilmDraft Pro and other Draft Space apps " + gb(std::max(0.0, total - reserved));
         if (s.rfind("Other apps", 0) == 0) return "Other apps " + gb(reserved);
     }
     if (page == "Media Cache" && s.rfind("Using ", 0) == 0) {
@@ -579,7 +579,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             };
             break;
         }
-        case PrefWidget::Bar: {  // Memory: the part of this computer's RAM the EffectDraft apps may use
+        case PrefWidget::Bar: {  // Memory: the part of this computer's RAM the Draft Space apps may use
             const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
             const double k = total > 0 ? std::clamp((total - reserved) / total, 0.0, 1.0) : w.amount;
             m_c->fillRect(r, T(C::sliderTrack));
