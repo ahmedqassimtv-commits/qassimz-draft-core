@@ -230,6 +230,10 @@ const std::vector<ExportFormat>& videoExportFormats() {
                 f.audioOptions = {{"libopus", "Opus 192 kbit/s"}};
             } else if (c == "mov" || c == "mxf" || c == "avi") {
                 f.audioOptions = {{"pcm_s16le", "PCM 16-bit"}, {"aac", "AAC 192 kbit/s"}};
+            } else if (c == "mp4") {
+                // MP4 takes Opus as well as AAC (FFmpeg's muxer accepts it; the QuickTime muxer does not - "opus
+                // only supported in MP4" - which is why MOV keeps AAC and PCM and gains nothing here).
+                f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}};
             } else {
                 f.audioOptions = {{"aac", "AAC 192 kbit/s"}};
             }

@@ -199,6 +199,53 @@ MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
     MXCHECK(written > 0);
 }
 
+// Every sound a row offers is a sound this build can really write into that container. The row test above writes each
+// row once, with its default sound; this one writes each row once per option, because an option in the page that no
+// test has written is the same claim as a format that no test has written. It is what makes adding Opus to the MP4
+// rows a fact rather than an intention.
+MXTEST(export_matrix_every_sound_a_row_offers_is_written) {
+    if (!mediaBackendAvailable()) return;
+    Strip clip;
+    int written = 0;
+    for (const ExportFormat& f : videoExportFormats()) {
+        if (!f.available || f.audioOptions.empty()) continue;
+        for (const ExportAudioOption& a : f.audioOptions) {
+            const std::string path = (dir() / ("sound_" + f.id + "_" + a.codec + "." + f.extension)).string();
+            std::error_code ec;
+            fs::remove(path, ec);
+            Renderer r(*clip.project);
+            Renderer::ExportOptions eo;
+            eo.encode.videoCodec = f.codec;
+            eo.encode.container = f.container;
+            eo.encode.profile = f.profile;
+            eo.encode.audioCodec = a.codec;
+            eo.encode.withAudio = true;
+            eo.encode.hardware = HardwareMode::Off;
+            eo.rangeEnd = Rational(1, 1);
+            auto res = r.exportSequence(*clip.seq, path, eo);
+            if (!res) std::printf("  %s with %s: %s\n", f.id.c_str(), a.codec.c_str(), res.error().message.c_str());
+            MXCHECK(res.ok());
+            if (!res) continue;
+            ++written;
+            auto reader = openMediaReader(path);
+            MXCHECK(reader.ok());
+            if (!reader) continue;
+            const MediaInfo& i = reader.value()->info();
+            MXCHECK(i.hasAudio);
+            const std::string got = i.audioCodec.substr(0, i.audioCodec.find(" ("));
+            // The reader names the decoder: an Opus stream reads back as "opus", PCM as its own sample format.
+            const bool matches = a.codec == "aac"     ? got == "aac"
+                                 : a.codec == "libopus" ? got == "opus" || got == "libopus"
+                                 : a.codec == "pcm_s16le" ? got == "pcm_s16le" || got.rfind("pcm_", 0) == 0
+                                                         : got == a.codec;
+            if (!matches) std::printf("  %s with %s read back as %s\n", f.id.c_str(), a.codec.c_str(), got.c_str());
+            MXCHECK(matches);
+            fs::remove(path, ec);
+        }
+    }
+    MXCHECK(written > 0);
+}
+
 MXTEST(export_matrix_a_still_row_writes_the_extension_it_names) {
     if (!mediaBackendAvailable()) return;
     Strip clip;
