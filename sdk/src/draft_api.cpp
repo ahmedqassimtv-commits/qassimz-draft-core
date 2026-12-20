@@ -522,6 +522,20 @@ qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const char* g
     return r ? r.value()->id : fail(r);
 }
 
+qd_id qd_clip_add_copy(qd_project* p, qd_id from_seq, qd_id clip, qd_id to_seq, qd_id track, double start,
+                       double duration) {
+    auto from = seqOf(p, from_seq);
+    if (!from) return 0;
+    Clip* source = clipOf(p, *from, clip);
+    if (!source) return 0;
+    const Clip copy = *source;  // held by value: the copy is made from this, not from a pointer into the sequence
+    auto to = seqOf(p, to_seq);
+    if (!to) return 0;
+    auto r = p->editor->addClipCopy(*to, track, copy, secs(start),
+                                    duration > 0 ? std::optional<Time>(secs(duration)) : std::nullopt);
+    return r ? r.value()->id : fail(r);
+}
+
 int qd_clip_remove(qd_project* p, qd_id seq, qd_id clip) {
     auto s = seqOf(p, seq);
     if (!s) return 0;

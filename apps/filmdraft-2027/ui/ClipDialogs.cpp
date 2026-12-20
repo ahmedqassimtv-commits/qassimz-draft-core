@@ -109,60 +109,35 @@ void Editor::createMulticam(const std::string& sequenceName) {
     const std::string name = sequenceName.empty()
                                  ? (tl.at("name").isString() ? tl.at("name").asString() : std::string("Sequence")) + " Multicam"
                                  : sequenceName;
-    struct Angle {
-        bool generator = false;
-        std::string path;
-        Json graph;
-        double sourceIn = 0, duration = 0;
-        std::string clipName;
-    };
-    std::vector<Angle> angles;
+    // An angle is the clip the user cut: it is copied into the new sequence, so its own source, effects and speed
+    // come with it. Nothing here reads the clip's kind, which is why a generated angle works as well as footage.
+    std::vector<std::pair<qd_id, double>> angles;  // the clip, and its length
     for (qd_id c : m_selected) {
         const Json st = clipState(c);
         if (!st.isObject()) return;
-        const std::string kind = st.at("kind").isString() ? st.at("kind").asString() : "";
-        Angle a;
-        a.clipName = st.at("name").isString() ? st.at("name").asString() : std::string();
-        a.sourceIn = st.at("sourceIn").isNumber() ? st.at("sourceIn").asNumber() : 0.0;
-        a.duration = st.at("duration").isNumber() ? st.at("duration").asNumber() : 0.0;
-        if (kind == "media") {
-            a.path = st.at("media").isString() ? st.at("media").asString() : std::string();
-            if (a.path.empty()) return;
-        } else if (kind == "generator" && st.at("generator").isObject()) {
-            a.generator = true;
-            a.graph = st.at("generator");
-        } else {
-            m_host.ask("Create Multi-Camera Source Sequence",
-                       "Only media and generated clips can be angles. Nested and linked clips have to be rendered first.", 1);
-            return;
-        }
-        if (a.duration <= 0) return;
-        angles.push_back(std::move(a));
+        const double length = st.at("duration").asNumber(0.0);
+        if (length <= 0) return;
+        angles.push_back({c, length});
     }
-    double shortest = angles.front().duration;
-    for (const auto& a : angles) shortest = std::min(shortest, a.duration);
+    double shortest = angles.front().second;
+    for (const auto& a : angles) shortest = std::min(shortest, a.second);
     createSequence(name, w, h, int(std::llround(fps * 1000)), 1000);
     if (m_seq == source) return;  // the new sequence did not open
+    const qd_id made = m_seq;
     // Exactly one video track per angle: add what is missing, take away what is spare.
     std::vector<qd_id> videoTracks;
-    const auto tracksJson = Json::parse(qd_sequence_tracks_json(m_project, m_seq));
+    const auto tracksJson = Json::parse(qd_sequence_tracks_json(m_project, made));
     if (tracksJson && tracksJson.value().isArray())
         for (const Json& t : tracksJson.value().asArray())
             if (t.at("kind").asString() == "video") {
                 const Json& id = t.at("id");
                 videoTracks.push_back(id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber()));
             }
-    while (videoTracks.size() < angles.size()) videoTracks.push_back(qd_track_add(m_project, m_seq, QD_TRACK_VIDEO));
-    for (std::size_t i = angles.size(); i < videoTracks.size(); ++i) qd_track_remove(m_project, m_seq, videoTracks[i]);
+    while (videoTracks.size() < angles.size()) videoTracks.push_back(qd_track_add(m_project, made, QD_TRACK_VIDEO));
+    for (std::size_t i = angles.size(); i < videoTracks.size(); ++i) qd_track_remove(m_project, made, videoTracks[i]);
     videoTracks.resize(angles.size());
-    for (std::size_t i = 0; i < angles.size(); ++i) {
-        if (angles[i].generator) {
-            const std::string graph = angles[i].graph.dump(0);
-            qd_clip_add_generator(m_project, m_seq, videoTracks[i], graph.c_str(), 0.0, shortest, angles[i].clipName.c_str());
-        } else {
-            qd_clip_add_media(m_project, m_seq, videoTracks[i], angles[i].path.c_str(), 0.0, angles[i].sourceIn, shortest);
-        }
-    }
+    for (std::size_t i = 0; i < angles.size(); ++i)
+        qd_clip_add_copy(m_project, source, angles[i].first, made, videoTracks[i], 0.0, shortest);
     m_multicam.renderedAt = -1;
     edited();
 }

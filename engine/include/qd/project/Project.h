@@ -232,6 +232,10 @@ public:
                                  Time sourceIn = {}, std::optional<Time> duration = std::nullopt);
     Result<ClipPtr> addGeneratorClip(Sequence& seq, ObjectId trackId, std::shared_ptr<NodeGraph> graph,
                                      Time start, Time duration, const std::string& name = "Generator");
+    // A copy of a clip onto another sequence's track: the same clip, its source, its effects and its speed, so a
+    // multicam angle is the clip the user cut and not a re-import of the file it came from.
+    Result<ClipPtr> addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,
+                                std::optional<Time> duration = std::nullopt);
     // Draft Link: place a live sequence/composition from another document on a track.
     Result<ClipPtr> addLinkedClip(Sequence& seq, ObjectId trackId, const std::string& documentPath,
                                   ObjectId linkedSequence, Time start, std::optional<Time> duration = std::nullopt);

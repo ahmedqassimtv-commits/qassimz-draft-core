@@ -174,6 +174,10 @@ QD_API qd_id qd_clip_add_media(qd_project* p, qd_id seq, qd_id track, const char
                                double start, double source_in, double duration /* <=0: whole file */);
 QD_API qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const char* graph_json,
                                    double start, double duration, const char* name);
+/* A copy of a clip onto another sequence's track: the same clip, its source, its effects and its speed. duration
+   <= 0 keeps the source clip's own length. 0 with lastError() when the source clip or the track is not there. */
+QD_API qd_id qd_clip_add_copy(qd_project* p, qd_id from_seq, qd_id clip, qd_id to_seq, qd_id track, double start,
+                              double duration);
 QD_API int qd_clip_remove(qd_project* p, qd_id seq, qd_id clip);
 QD_API int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double new_start, qd_id new_track /* 0 = same */);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);

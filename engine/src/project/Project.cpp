@@ -475,6 +475,35 @@ Result<ClipPtr> Editor::addGeneratorClip(Sequence& seq, ObjectId trackId, std::s
     return track->findClip(clip->id);
 }
 
+Result<ClipPtr> Editor::addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,
+                                   std::optional<Time> duration) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track) return makeError("track not found");
+    if (track->locked) return makeError("track is locked");
+    auto copied = Clip::fromJson(source.toJson());
+    if (!copied) return copied.error();
+    ClipPtr clip = copied.value();
+    clip->id = generateId();
+    clip->linkGroup = 0;  // a link group is the clips of one sequence: the copy is not part of that group
+    clip->start = start;
+    if (duration) clip->duration = *duration;
+    if (clip->duration <= Time{}) return makeError("clip has no duration");
+    // A track carries one medium: the copy keeps the half the target track can play.
+    if (track->type == TrackType::Audio) clip->useVideo = false;
+    if (track->type == TrackType::Video) clip->useAudio = false;
+    if (track->overlaps(clip->start, clip->end())) return makeError("clip overlaps an existing clip");
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Copy Clip", seq, std::vector<TrackPtr>{track}, [=, &seq]() -> Result<void> {
+        auto again = Clip::fromJson(clip->toJson());
+        if (!again) return again.error();
+        track->clips.push_back(again.value());
+        track->sortClips();
+        seq.touch();
+        return {};
+    });
+    if (auto r = m_history.push(std::move(cmd)); !r) return r.error();
+    return track->findClip(clip->id);
+}
+
 Result<ClipPtr> Editor::addLinkedClip(Sequence& seq, ObjectId trackId, const std::string& path, ObjectId linkedSeq,
                                       Time start, std::optional<Time> duration) {
     TrackPtr track = seq.findTrack(trackId);
