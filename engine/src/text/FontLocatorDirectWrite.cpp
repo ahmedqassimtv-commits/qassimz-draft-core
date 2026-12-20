@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - font lookup through DirectWrite (Windows 8.1+).
+// Draft Core engine (EffectDraft Suite) - font lookup through DirectWrite (Windows 8.1+).
 #include "FontLocator.h"
 
 #ifndef NOMINMAX

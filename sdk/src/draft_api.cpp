@@ -1,4 +1,4 @@
-// EffectDraft Space - C ABI implementation. The only translation unit whose symbols are exported.
+// EffectDraft Suite - C ABI implementation. The only translation unit whose symbols are exported.
 #include "qassimz/draft.h"
 
 #include <algorithm>
@@ -150,7 +150,7 @@ TimelineViewState toState(const qd_timeline_view* v) {
 
 extern "C" {
 
-const char* qd_version(void) { return "EffectDraft Space / Draft Core 0.4.0"; }
+const char* qd_version(void) { return "EffectDraft Suite / Draft Core 0.4.0"; }
 const char* qd_last_error(void) { return g_error.c_str(); }
 
 const char* qd_node_types_json(void) {
