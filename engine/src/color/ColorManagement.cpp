@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - colour management implementation.
+// Draft Core engine (EffectDraft Space) - colour management implementation.
 #include "qd/color/ColorManagement.h"
 
 #include <algorithm>
