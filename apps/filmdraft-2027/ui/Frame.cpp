@@ -382,7 +382,12 @@ void Editor::paintHeader(float w) {
     const std::string name = m_projectName, state = m_exporting ? "Exporting " + std::to_string(int(m_exportProgress * 100)) + " %"
                                                     : m_dirty ? "Not saved" : "Saved";
     const float nw = measure(name, 13, 600), sw = measure(state, 12);
-    const float leftBound = x + 12, rightBound = wx + 30 - 12;
+    // The bar reads as three separate things: the modes, the project's name, the workspaces. The board defines no gap of
+    // its own between those three groups, so the gap it does define - the one between two tabs, S::tabGap - is used on
+    // both sides of the name. The name's box is inside those gaps, so shortening it with an ellipsis can never eat into
+    // them: the pill and the workspaces keep their distance whatever the window is.
+    const float barGap = S::tabGap;
+    const float leftBound = x + barGap, rightBound = wx + 30 - barGap;
     const float span = rightBound - leftBound;
     if (span > 60) {
         const float need = nw + 6 + sw;
