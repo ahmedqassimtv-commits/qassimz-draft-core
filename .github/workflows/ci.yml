@@ -463,7 +463,6 @@ jobs:
             Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
             if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
           } finally { $bmp.Dispose() }
-<<<<<<< HEAD
       # The device script inserts media through sequence.fromMedia; a user clicks the item in the project panel first.
       # This reaches that handler: ui.clickHit sends the same mouseDown/mouseUp the window sends, at the centre of the
       # region the last paint registered. A hard timeout means a hang is a red job with a minidump, not a green one.
@@ -551,18 +550,10 @@ jobs:
       - name: The Source monitor and the Reference Monitor open in their own places
         shell: pwsh
         timeout-minutes: 3
-=======
-      # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
-      # pictured at the same size and compared: the light picture must not still be dark anywhere.
-      - name: Home in the dark and light themes
-        shell: pwsh
-        timeout-minutes: 4
->>>>>>> 6dcc63a (test(ci): picture Home in both themes and prove the light one is actually lighter)
         run: |
           $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
           if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
-<<<<<<< HEAD
           $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
           $steps = @(
             @('project.create', @{ name = 'Panels' }),
@@ -598,7 +589,16 @@ jobs:
             panels.png
             panels.log
             panels.err
-=======
+          if-no-files-found: warn
+      # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
+      # pictured at the same size and compared: the light picture must not still be dark anywhere.
+      - name: Home in the dark and light themes
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
           Add-Type -AssemblyName System.Drawing
           $means = @{}
           foreach ($theme in @('dark', 'light')) {
@@ -631,7 +631,6 @@ jobs:
         with:
           name: filmdraft2027-themes
           path: home-theme-*.png
->>>>>>> 6dcc63a (test(ci): picture Home in both themes and prove the light one is actually lighter)
           if-no-files-found: warn
       - name: Keep the window picture
         if: always()
