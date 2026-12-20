@@ -178,6 +178,7 @@ public:
     const auto& markersForTests() const { return m_markers; }
     bool enabledForTests(const std::string& cmd) const { return enabled(cmd); }
     float qualityForTests() const { return m_quality; }
+    std::size_t clipCountForTests() const { return m_clips.size(); }
     bool clipEnabledForTests(qd_id clip) const {
         for (const auto& c : m_clips)
             if (c.id == clip) return c.enabled;
@@ -743,6 +744,8 @@ private:
     void askThumb(const MediaView& m);
     void markIn(bool program, bool out);
     void addMarker();
+    void duplicateSelected();      // a copy of each selected clip, after it on its own track
+    void extendEditToPlayhead();   // the selected clips' out edge, out to the playhead
     void applyTransition(bool video);  // the cross dissolve at the in point, on the selection's clips of that kind
     bool anySelectedOnTrack(bool video) const;
     void markSelection();      // a marker spanning In to Out
