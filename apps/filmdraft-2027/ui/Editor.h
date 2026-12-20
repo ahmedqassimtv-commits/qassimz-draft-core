@@ -794,6 +794,10 @@ private:
     void loadPrefs();
     void savePrefs();
     std::set<std::string> m_dismissedNews;  // the "New in 2027" cards this computer has put away
+    // A card that is on its way out: when it started closing and how tall it was, so the cards under it can close
+    // the gap by sliding rather than jumping. It leaves this map when its motion has finished.
+    struct NewsClosing { std::chrono::steady_clock::time_point start; float height; };
+    std::map<std::string, NewsClosing> m_newsClosing;
     bool m_arabic = false, m_rtl = false;  // interface language is Arabic / the layout is mirrored
     bool m_arabicFont = true;              // Arabic in Vazirmatn rather than the interface font (the board's default)
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;

@@ -126,6 +126,10 @@ bool Editor::homeNewsColumnShown() const {
 
 void Editor::dismissNews(const std::string& id) {
     if (!m_dismissedNews.insert(id).second) return;
+    // The card closes and then collapses, and the cards under it slide up over the same 160 ms. Nothing about the
+    // dismissal is instant unless the person asked for reduced motion, in which case progress() is 1 at once.
+    m_newsClosing[id] = {std::chrono::steady_clock::now(), 0.0f};
+    animatingFor(motion::closeMs * 2);
     std::error_code ec;
     std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
     std::ofstream out(u8path(m_host.settingsDir()) / "home-news.txt", std::ios::trunc);
