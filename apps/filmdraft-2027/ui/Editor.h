@@ -205,6 +205,12 @@ public:
     bool pressControl(const std::string& id);
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
+    // A Slip or Slide drag of `delta` seconds on a clip, through the same path the mouse takes.
+    const std::string& toolForTests() const { return m_tool; }
+    bool toolDragForTests(const std::string& tool, qd_id clip, double delta) {
+        m_tool = tool;
+        return toolDragClip(clip, delta);
+    }
     // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare
     // workspace.open does not). Returns false when no menu row names that panel.
     bool openPanelById(const std::string& id);
@@ -795,6 +801,7 @@ private:
     // [from, to) of the gap on `track` that contains `at`; false when `at` is on a clip or after the last one.
     bool gapAt(qd_id track, double at, double& from, double& to) const;
     bool selectGap(qd_id track, double at);
+    bool toolDragClip(qd_id clip, double delta);  // end of a Slip / Slide drag
     void trackMenu(std::size_t track, float x, float y);
     void projectItemMenu(int item, float x, float y);
     double timeToX(double t) const { return m_tlArea.x + (t - m_scrollSec) * m_pxPerSec; }
