@@ -309,6 +309,43 @@ void Editor::paintDialog(float w, float h) {
     }
 }
 
+// Sequence > Make Subsequence: a new sequence holding the open sequence's marked range as one nested clip, with the
+// same frame size and rate. Premiere's rule: there is no subsequence until an in and an out are marked.
+void Editor::makeSubsequence() {
+    if (!m_project || m_seq == 0) return;
+    if (m_in < 0 || m_out <= m_in) return;
+    const qd_id source = m_seq;
+    const double in = m_in;
+    const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(source) + "\"}}";
+    const auto r = Json::parse(qd_bridge_call(m_project, req.c_str(), "project.read"));
+    if (!r || !r.value().at("result").isObject()) return;
+    const Json& tl = r.value().at("result");
+    const int w = int(tl.at("width").asNumber(1920)), h = int(tl.at("height").asNumber(1080));
+    const double fps = tl.at("fps").asNumber(25.0);
+    const std::string name = (tl.at("name").isString() ? tl.at("name").asString() : std::string("Sequence")) + " Subsequence";
+    const double full = qd_sequence_duration(m_project, source);
+    if (!(full > in)) return;
+    const double span = std::min(m_out - in, full - in);
+    createSequence(name, w, h, int(std::llround(fps * 1000)), 1000);
+    if (m_seq == source) return;  // the new sequence did not open, so there is nothing to fill
+    qd_id v1 = 0;
+    for (const Json& t : Json::parse(qd_sequence_tracks_json(m_project, m_seq)).value().asArray())
+        if (v1 == 0 && t.at("kind").asString() == "video") {
+            const Json& id = t.at("id");
+            v1 = id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber());
+        }
+    if (v1 == 0) return;
+    const qd_id nested = qd_clip_add_nested(m_project, m_seq, v1, source, 0.0);
+    if (!nested) return;
+    // Trim the head away (that sets the nested clip's in-point), slide it to 0, then cut the tail: the clip is the
+    // marked range and it starts where the new sequence starts.
+    if (!qd_clip_trim(m_project, m_seq, nested, in, full - in)) return;
+    if (!qd_clip_move(m_project, m_seq, nested, 0.0, 0)) return;
+    if (!qd_clip_trim(m_project, m_seq, nested, 0.0, span)) return;
+    m_selected = {nested};
+    edited();
+}
+
 // Sequence > Add Tracks: the two numbers Premiere asks for, and nothing else.
 void Editor::askAddTracks() {
     Dialog d;
