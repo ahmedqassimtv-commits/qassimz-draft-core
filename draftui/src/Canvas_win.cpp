@@ -464,22 +464,27 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     const std::wstring w = widen(utf8);
     // Arabic typography, in the one place every screen draws text through: Vazirmatn puts the hamza, the shadda, the
     // madda and the dots outside the Latin line box, and this canvas clips text to its box, so a box sized from the
-    // Latin metrics cut them off. The box grows by the same amount at the top and the bottom, which leaves the text
-    // where it was and only moves the clip - so a screen written for the Latin metrics cannot cut Arabic.
-    Rect padded = box;
+    // Latin metrics cut them off.
+    //
+    // Only the clip grows, never the box the text is laid out and drawn in. Moving the box would move the text: the
+    // layout starts at the box's own top, so a box that grew upwards would carry every Arabic label that much higher
+    // than the board puts it. The clip is the only thing standing between a mark and the edge, so the clip is the
+    // only thing that changes - the text stays exactly where the screen asked for it, and the marks above and below
+    // its line box are drawn instead of being cut.
+    const D2D1_RECT_F px = m->pixelRect(box);
+    D2D1_RECT_F clip = px;
     if (hasArabicScript(utf8)) {
         const float pad = std::max(3.0f, style.size * 0.28f);
-        padded.y -= pad;
-        padded.h += 2 * pad;
+        clip.top -= pad;
+        clip.bottom += pad;
     }
-    const D2D1_RECT_F px = m->pixelRect(padded);
     ComPtr<IDWriteTextLayout> layout;
     h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), px.right - px.left,
                                     px.bottom - px.top, &layout);
     if (FAILED(h)) return qd::makeError(hr("draftui: text layout", h));
     auto b = m->brush(st.color);
     if (!b) return qd::makeError("draftui: text brush");
-    m->target->PushAxisAlignedClip(px, D2D1_ANTIALIAS_MODE_ALIASED);
+    m->target->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
     // No NO_SNAP: that option puts every stem on a fractional pixel, which blurs text at any scale. Letting Direct2D
     // snap the glyphs to the device pixel grid is what makes it read as crisp at 100 %, 125 % and 150 %.
     m->target->DrawTextLayout(D2D1::Point2F(px.left, px.top), layout.Get(), b.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
