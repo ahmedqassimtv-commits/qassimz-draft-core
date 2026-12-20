@@ -7,8 +7,9 @@ packs and what the program needs to start on a clean machine.
 Always: the engine in the app folder, Common\\ui (splash, tokens), Common\\Panels.
 --windows: FFmpeg DLLs beside the engine, the isolated worker with its pinned codecs and pin list, a licence
            file per third-party component including FFmpeg's, and no test framework DLL shipped.
---with-app: FilmDraftPro(.exe), Qt's licence and, on Windows, the Qt runtime windeployqt put beside it (without the
-            QML debugging plugins) and the Visual C++ runtime installer the setup runs.
+--with-app: FilmDraft Pro 2027 (FilmDraftPro2027.exe), the fonts, boards, tokens, icons and menus it draws with, the
+            file types' icons and, on Windows, the Visual C++ runtime installer the setup runs. The frozen Qt program
+            (FilmDraftPro.exe) is not part of a release: shipping it fails the gate.
 """
 import sys
 from pathlib import Path
@@ -46,17 +47,10 @@ def main(argv: list) -> int:
         if shipped_tests:
             problems.append("test framework DLLs shipped: " + ", ".join(shipped_tests))
     if with_app:
-        need(app / ("FilmDraftPro.exe" if windows else "FilmDraftPro"), "FilmDraft Pro")
+        # FilmDraft Pro 2027 (DraftUI): the program, what it draws with, and the file types' icons.
         if windows:
-            need(app / "Qt6Core.dll", "the Qt runtime (windeployqt)")
-            need(app / "qml", "the Qt Quick modules (windeployqt)")
-            need(app / "vc_redist.x64.exe", "the Visual C++ runtime installer (the setup runs it)")
-            if (app / "qmltooling").exists():
-                problems.append("Qt's QML debugging plugins shipped: qmltooling")
-        need(dist / "Common" / "licenses" / "qt.txt", "Qt's licence (LGPL-3.0)")
-        if windows:
-            # FilmDraft Pro 2027 (DraftUI): the program, what it draws with, and the file types' icons.
             need(app / "FilmDraftPro2027.exe", "FilmDraft Pro 2027")
+            need(app / "vc_redist.x64.exe", "the Visual C++ runtime installer (the setup runs it)")
             for folder, what in (("fonts", "the interface fonts"), ("boards", "the design boards"), ("tokens", "the design tokens"),
                                  ("icons", "the icon set"), ("menus", "the menus")):
                 need(app / folder, what)
@@ -64,6 +58,9 @@ def main(argv: list) -> int:
             need(app / "fx" / "fx_specs.json", "the effects read from the FX boards")
             for ext in ("fdproj", "fdkeys", "fdpreset", "fdfx", "fdfxp", "fdlook", "fdgt"):
                 need(app / "filetypes" / f"{ext}.ico", f"the .{ext} icon")
+        # The frozen Qt program was replaced by FilmDraft Pro 2027 and is not shipped any more (tag qt-frozen-reference).
+        if (app / "FilmDraftPro.exe").exists():
+            problems.append("the frozen Qt program is shipped: FilmDraftPro.exe")
 
     for p in problems:
         print(f"install layout: {p}", file=sys.stderr)
