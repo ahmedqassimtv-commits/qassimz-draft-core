@@ -91,11 +91,22 @@ jobs:
           Write-Host "encoder-gpl-source.zip: $size bytes"
           if ($size -lt 1000) { Write-Error "the source archive is empty"; exit 1 }
 
+      # The installer is the thing the user downloads: it is compiled here, from the tree the steps above staged, by
+      # the same script the pull-request job runs, so a release cannot ship a setup that was never built.
+      - name: Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Compile the setup
+        shell: pwsh
+        run: pwsh tools/release/build-setup.ps1 -Dist dist
+
       - name: Keep the staged release
         uses: actions/upload-artifact@v4
         with:
           name: effect-draft-${{ inputs.version }}-windows-x64
-          path: dist
+          path: |
+            dist
+            installer/Output/*.exe
           if-no-files-found: error
 
       - name: Save built libraries
