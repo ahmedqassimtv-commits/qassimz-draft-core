@@ -207,6 +207,7 @@ qassimz-draft-core/
 │   ├── qdraft_cli/             أداة سطر الأوامر (للتطوير)
 │   └── qd-aex-host/            مضيف إفكتات After Effects
 ├── encoder-gpl/                عملية الترميز GPL المنفصلة
+├── design/                     تصميمات واجهات MotionDraft Pro وEffectDraft Suite (المرجع) · README.md
 ├── legacy/                     كود قديم مستني ينتقل جوه المحرك (مش بيتبني) · PORTING.md
 ├── ui/tokens/                  الثيمات
 ├── tests/ · fuzz/              qd-tests · أهداف libFuzzer
@@ -227,7 +228,8 @@ qassimz-draft-core/
 |---|---|---|
 | FilmDraft Pro 2027 | **`.fdproj`** | الصيغة الحالية، وبيحفظ بيها |
 | FilmDraft Pro (قديم) | `.qdmovie` | بيفتحها، عشان المشاريع القديمة ما تضيعش |
-| MotionDraft Pro | `.qdmotion` | محجوزة لما البرنامج يتبني |
+| MotionDraft Pro 2027 | **`.mdproj`** | المشروع (من تصميم البرنامج) |
+| MotionDraft Pro 2027 | `.mdfx` · `.mdpreset` · `.mdtpl` · `.mdgt` | حزمة إفكتات · Animation preset · قالب مشروع · Motion Graphics Template بيفتح جوه FilmDraft Pro |
 | FotoDraft | `.qdphoto` | محجوزة |
 | AudioDraft | `.qdsound` | محجوزة |
 | أي برنامج | `.qdraft` | ملف عام |
@@ -279,11 +281,14 @@ qassimz-draft-core/
 
 **طابور التصدير:** بيصدّر في الخلفية من نسخة ثابتة من المشروع، فتقدر تكمّل مونتاج وهو شغال. وفيه نسبة تقدم، ووقت متبقي، وإيقاف مؤقت، وإلغاء، وإعادة محاولة. وده نفس الأساس اللي DraftEncoder هيتبني عليه.
 
-### MotionDraft Pro: الصيغ (البرنامج لسه ما اتبنتش)
+### MotionDraft Pro: الصيغ (التصميم جاهز، والبرنامج لسه ما اتبنتش)
 
 | | الخطة |
 |---|---|
-| ملف المشروع | `.qdmotion` (نفس حاوية ZIP) |
+| ملف المشروع | `.mdproj` (نفس حاوية ZIP)، ومعاه `.mdfx` و`.mdpreset` و`.mdtpl` و`.mdgt`، وشكل أيقوناتهم في التصميم |
+| الواجهة | التصميم كامل في `design/motiondraft-pro-2027/` (341 لوحة): ماجنتا `#D65BFF`، وخط Barlow للواجهة، وAzeret Mono للأرقام، وVazirmatn للعربي. والترتيب نفس ترتيب After Effects |
+| Essential Graphics | Export Motion Graphics Template بيحفظ `.mdgt` وFilmDraft Pro بيفتحه |
+| Render Queue | بيرندر جوه البرنامج، أو Queue in DraftEncoder بيبعته لطابور التصدير |
 | جوه FilmDraft Pro | **Draft Link**: تركيبة MotionDraft تتحط في تايم لاين FilmDraft من غير تصدير، زي Dynamic Link عند Adobe. وده موجود في المحرك |
 | التصدير | نفس مصفوفة FilmDraft بالظبط، لأنه نفس المحرك. ومعاها ProRes 4444 وصور بقناة شفافية للموشن |
 | إفكتات After Effects | `qd-aex-host` بيشغّل إضافات `.aex` في عملية منفصلة. بيتبني بس لو الـ AE SDK موجود، ومحتاج مراجعة رخصة |
