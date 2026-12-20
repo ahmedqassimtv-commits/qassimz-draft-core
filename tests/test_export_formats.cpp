@@ -328,15 +328,19 @@ MXTEST(export_fit_plan_keeps_the_aspect_and_pads_and_never_crops) {
             for (int tw : {720, 1920}) {
                 for (int th : {480, 576, 1080}) {
                     const ExportFit f = planExportFit(sw, sh, tw, th);
-                    const double want = double(sw) / double(sh);
-                    const double got = double(f.contentWidth) / double(f.contentHeight);
+                    // The picture is the source scaled by one factor, rounded to whole pixels: each side within a
+                    // pixel of the exact size. A ratio compared to two decimals would fail on extreme shapes - a
+                    // 1920x180 source rounds 67.5 rows to 68, which is 0.7% of a 10.6:1 aspect and no error at all.
+                    const double wantW = double(sw) * f.scale;
+                    const double wantH = double(sh) * f.scale;
                     const bool ok = f.contentWidth <= f.width && f.contentHeight <= f.height && f.offsetX >= 0 &&
                                     f.offsetY >= 0 && f.contentWidth >= 1 && f.contentHeight >= 1 &&
-                                    std::abs(got - want) < 0.02;
+                                    std::abs(double(f.contentWidth) - wantW) <= 1.0 &&
+                                    std::abs(double(f.contentHeight) - wantH) <= 1.0;
                     if (!ok) {
                         if (broken == 0)
-                            std::printf("  %dx%d into %dx%d gave %dx%d at %d,%d (aspect %.3f against %.3f)\n", sw, sh,
-                                        tw, th, f.contentWidth, f.contentHeight, f.offsetX, f.offsetY, got, want);
+                            std::printf("  %dx%d into %dx%d gave %dx%d at %d,%d (wanted %.1fx%.1f)\n", sw, sh, tw, th,
+                                        f.contentWidth, f.contentHeight, f.offsetX, f.offsetY, wantW, wantH);
                         ++broken;
                     }
                 }
@@ -440,18 +444,32 @@ MXTEST(export_matrix_a_dv_row_scales_a_small_sequence_and_pads_it_with_bars) {
         MXCHECK(dark(top));
         MXCHECK(dark(bottom));
     }
-    // The picture is not cropped: its left and right edges reach the frame's edges, and they are the ramp's own
-    // colours (dark blue on the left, bright yellow on the right), not black.
+    // Padded, not cropped. The bars are exactly where the plan put them and the picture spans the frame's full width:
+    // had the picture been scaled up to fill the frame and cut to fit, there would be no bars at all, and had it been
+    // squeezed into a column the width would be short. The strip's gradient runs vertically (the node's own default),
+    // so the left and right edges carry the same colour - the proof has to come from the rows.
     const int mid = fit.offsetY + fit.contentHeight / 2;
-    const Color left = img.pixel(6, mid);
-    const Color right = img.pixel(713, mid);
-    if (left.r + left.g + left.b < 0.15f)
-        std::printf("  left edge of the picture is black: %.3f %.3f %.3f\n", left.r, left.g, left.b);
-    if (right.r + right.g + right.b < 0.3f)
-        std::printf("  right edge of the picture is black: %.3f %.3f %.3f\n", right.r, right.g, right.b);
-    MXCHECK(left.r + left.g + left.b > 0.15f);
-    MXCHECK(right.r + right.g + right.b > 0.3f);
-    MXCHECK(right.r > left.r);  // the ramp still runs the way it ran in the sequence
+    for (int x : {6, 360, 713}) {
+        const Color inside = img.pixel(x, mid);
+        const Color abovePicture = img.pixel(x, fit.offsetY - 2);
+        const Color belowPicture = img.pixel(x, fit.offsetY + fit.contentHeight + 1);
+        if (inside.r + inside.g + inside.b < 0.1f)
+            std::printf("  row %d, x=%d is black: %.3f %.3f %.3f\n", mid, x, inside.r, inside.g, inside.b);
+        MXCHECK(inside.r + inside.g + inside.b > 0.1f);  // the picture is there, edge to edge
+        MXCHECK(dark(abovePicture) && dark(belowPicture));  // and the bar starts one row past it, on both sides
+    }
+    // The ramp's own ends survived: dark at the top of the picture, bright at the bottom, the whole source height
+    // inside those 405 rows. A vertical crop would have lost one of them.
+    auto luma = [](const Color& c) { return c.r * 0.2126f + c.g * 0.7152f + c.b * 0.0722f; };
+    const Color top = img.pixel(360, fit.offsetY + 2);
+    const Color bottom = img.pixel(360, fit.offsetY + fit.contentHeight - 3);
+    // Which end is which does not matter here, only that both ends are inside the picture: the ramp spans seven to
+    // one in brightness from one end to the other, and losing either end would flatten it.
+    const float brighter = std::max(luma(top), luma(bottom));
+    const float darker = std::min(luma(top), luma(bottom));
+    if (!(brighter > darker * 2.0f))
+        std::printf("  ramp ends: one %.3f, the other %.3f\n", luma(top), luma(bottom));
+    MXCHECK(brighter > darker * 2.0f);
     fs::remove(path, ec);
 }
 
