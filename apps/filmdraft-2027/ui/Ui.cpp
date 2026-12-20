@@ -21,9 +21,12 @@ void Editor::text(std::string_view s, const Rect& r, float size, Color c, int we
     t.color = T(c);
     t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
     t.align = align == 1 ? Align::Center : align == 2 ? Align::Trailing : Align::Leading;
-    t.ellipsis = true;
-    // The room Arabic needs above and below its letters is given by the canvas itself (Canvas::text), so every screen,
-    // dialog, menu and tooltip gets it without asking.
+    // No trimming sign here, on purpose. Trimming was on for every string in the interface, and a trimming sign trims
+    // the line to its box in both directions: 224 of the slots this function is called with are shorter than the line
+    // the font draws, so those strings ended in a dot-dot-dot instead of being shown. A caller that really wants
+    // trimming asks for it on its own TextStyle; everything else overflows its slot visibly, which is a layout bug to
+    // see and fix rather than text silently eaten. The canvas gives the line the room the font asks for (Canvas::text).
+
     (void)m_c->text(shown, r, t);
 }
 
