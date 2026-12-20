@@ -121,7 +121,6 @@ qassimz-draft-core/
 │   ├── include/qassimz/draft.h C API
 │   └── src/draft_api.cpp       تنفيذه + جسر JSON
 ├── apps/
-│   ├── filmdraft-pro/          FilmDraft Pro (Qt 6 / QML)، بيكلم المحرك عن طريق الـ C API بس
 │   └── qdraft_cli/             أداة سطر الأوامر
 ├── ui/                         ✅ يُشحن: الافتتاحية واللوحات و tokens التصميم (md_tokens.json)
 ├── tests/                      qd-tests (فحوصات المحرك) + tests/media (فيديوهات اختبار صغيرة معمولة بإيدينا)

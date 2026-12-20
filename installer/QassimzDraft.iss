@@ -7,7 +7,7 @@
 ;
 ;  C:\Program Files\Effect Draft\
 ;    FilmDraft Pro\
-;      FilmDraftPro.exe              <- the app (Qt Quick), with the Qt runtime windeployqt put beside it
+;      FilmDraftPro2027.exe          <- the app (FilmDraft Pro 2027, drawn by DraftUI)
 ;      QassimzDraftCore.dll          <- the closed-source engine (C API only)
 ;      avcodec-*.dll avformat-*.dll  <- FFmpeg, LGPL, dynamically linked (licences in Common\licenses)
 ;      qassimz-ipc-worker.exe        <- isolated decoder for untrusted files (AppContainer)
@@ -50,8 +50,8 @@ SolidCompression=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
-SetupIconFile=..\apps\filmdraft-pro\assets\brand\filmdraftpro.ico
-UninstallDisplayIcon={app}\FilmDraft Pro\FilmDraftPro.exe
+SetupIconFile=..\apps\filmdraft-2027\assets\filmdraftpro.ico
+UninstallDisplayIcon={app}\FilmDraft Pro\FilmDraftPro2027.exe
 MinVersion=10.0.17763
 ; Code signing (owner decision: certificate and keys): SignTool=effectdraftsign $f
 
@@ -69,7 +69,6 @@ Source: "{#DistDir}\FilmDraft Pro\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: d
 Source: "{#DistDir}\Common\*";        DestDir: "{app}\Common";        Components: filmdraft; Flags: ignoreversion recursesubdirs
 
 [Icons]
-Name: "{group}\FilmDraft Pro"; Filename: "{app}\FilmDraft Pro\FilmDraftPro.exe"; Components: filmdraft
 Name: "{group}\FilmDraft Pro 2027"; Filename: "{app}\FilmDraft Pro\FilmDraftPro2027.exe"; Components: filmdraft
 Name: "{group}\Third-party licences"; Filename: "{app}\Common\licenses"; Components: filmdraft
 
@@ -105,7 +104,7 @@ Root: HKCR; Subkey: ".prproj\OpenWithProgids"; ValueType: string; ValueData: "";
 
 [Run]
 Filename: "{tmp}\vc_redist.x64.exe"; Parameters: "/install /quiet /norestart"; StatusMsg: "Installing the Visual C++ runtime..."; Check: VCRuntimeMissing; Flags: waituntilterminated
-Filename: "{app}\FilmDraft Pro\FilmDraftPro.exe"; Description: "Open FilmDraft Pro"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\FilmDraft Pro\FilmDraftPro2027.exe"; Description: "Open FilmDraft Pro 2027"; Flags: nowait postinstall skipifsilent
 
 [Code]
 // The Visual C++ 2015-2022 x64 runtime registers itself here; 14.40 or later is what the MSVC 14.4x build needs.
