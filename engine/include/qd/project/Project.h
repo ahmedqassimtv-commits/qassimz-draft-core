@@ -232,6 +232,10 @@ public:
                                  Time sourceIn = {}, std::optional<Time> duration = std::nullopt);
     Result<ClipPtr> addGeneratorClip(Sequence& seq, ObjectId trackId, std::shared_ptr<NodeGraph> graph,
                                      Time start, Time duration, const std::string& name = "Generator");
+    // Adjustment layer: no picture of its own. Its effect chain is applied to the composite of the video tracks
+    // below it, inside its own time range, so one clip grades everything underneath it.
+    Result<ClipPtr> addAdjustmentClip(Sequence& seq, ObjectId trackId, Time start, Time duration,
+                                      const std::string& name = "Adjustment Layer");
     // A copy of a clip onto another sequence's track: the same clip, its source, its effects and its speed, so a
     // multicam angle is the clip the user cut and not a re-import of the file it came from.
     Result<ClipPtr> addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,

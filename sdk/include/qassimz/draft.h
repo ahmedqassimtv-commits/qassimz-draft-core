@@ -178,6 +178,11 @@ QD_API qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const 
    <= 0 keeps the source clip's own length. 0 with lastError() when the source clip or the track is not there. */
 QD_API qd_id qd_clip_add_copy(qd_project* p, qd_id from_seq, qd_id clip, qd_id to_seq, qd_id track, double start,
                               double duration);
+/* Adjustment layer: an empty clip whose effects apply to the composite of the video tracks below it, inside its own
+   time range. Add effects to it with qd_effect_add as on any clip. 0 with lastError() on a non-video track, an
+   overlap, or a duration <= 0. */
+QD_API qd_id qd_clip_add_adjustment(qd_project* p, qd_id seq, qd_id track, double start, double duration,
+                                    const char* name);
 QD_API int qd_clip_remove(qd_project* p, qd_id seq, qd_id clip);
 QD_API int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double new_start, qd_id new_track /* 0 = same */);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);

@@ -249,7 +249,11 @@ Json Clip::toJson() const {
     Json j = Json::object();
     j["id"] = Json(id);
     j["name"] = name;
-    j["kind"] = kind == Kind::Media ? "media" : kind == Kind::Linked ? "linked" : kind == Kind::Nested ? "nested" : "generator";
+    j["kind"] = kind == Kind::Media       ? "media"
+              : kind == Kind::Linked      ? "linked"
+              : kind == Kind::Nested      ? "nested"
+              : kind == Kind::Adjustment  ? "adjustment"
+                                          : "generator";
     j["start"] = timeToJson(start);
     j["duration"] = timeToJson(duration);
     j["sourceIn"] = timeToJson(sourceIn);
@@ -310,10 +314,11 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->id = j.at("id").asU64(c->id);
     c->name = j.at("name").asString();
     const std::string kindStr = j.at("kind").asString();
-    c->kind = kindStr == "generator" ? Kind::Generator
-              : kindStr == "linked"  ? Kind::Linked
-              : kindStr == "nested"  ? Kind::Nested
-                                     : Kind::Media;
+    c->kind = kindStr == "generator"  ? Kind::Generator
+              : kindStr == "linked"   ? Kind::Linked
+              : kindStr == "nested"   ? Kind::Nested
+              : kindStr == "adjustment" ? Kind::Adjustment
+                                      : Kind::Media;
     c->nestedSequence = j.at("nestedSequence").asU64();
     c->linkGroup = j.at("link").asU64();
     if (auto ms = markersFromJson(j.at("markers")); ms) c->markers = ms.value();

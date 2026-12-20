@@ -475,6 +475,31 @@ Result<ClipPtr> Editor::addGeneratorClip(Sequence& seq, ObjectId trackId, std::s
     return track->findClip(clip->id);
 }
 
+Result<ClipPtr> Editor::addAdjustmentClip(Sequence& seq, ObjectId trackId, Time start, Time duration,
+                                         const std::string& clipName) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track || track->type != TrackType::Video) return makeError("video track not found");
+    if (track->locked) return makeError("track is locked");
+    if (duration <= Time{}) return makeError("clip has no duration");
+    if (track->overlaps(start, start + duration)) return makeError("clip overlaps an existing clip");
+    auto clip = std::make_shared<Clip>();
+    clip->kind = Clip::Kind::Adjustment;
+    clip->name = clipName.empty() ? "Adjustment Layer" : clipName;
+    clip->start = start;
+    clip->duration = duration;
+    clip->useAudio = false;  // it has nothing of its own to play; its effects are picture only
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Add Adjustment Layer", seq, std::vector<TrackPtr>{track}, [=, &seq]() -> Result<void> {
+        auto copy = Clip::fromJson(clip->toJson());
+        if (!copy) return copy.error();
+        track->clips.push_back(copy.value());
+        track->sortClips();
+        seq.touch();
+        return {};
+    });
+    if (auto r = m_history.push(std::move(cmd)); !r) return r.error();
+    return track->findClip(clip->id);
+}
+
 Result<ClipPtr> Editor::addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,
                                    std::optional<Time> duration) {
     TrackPtr track = seq.findTrack(trackId);
