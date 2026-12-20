@@ -29,8 +29,13 @@ def specs():
         section = next((t['s'] for t in texts if t['x'] > 480 and t.get('weight') == 600 and t.get('size') == 10.5), '')
         # Effect Controls rows: labels at x ~526, values / controls from x 684
         rows = []
+        # A section heading ("Basic Correction", "Curves") is drawn at 522 and semibold; a parameter row at 526 and
+        # regular. A heading is not a parameter and must never be read as one: it is a label over the rows under it.
         labels = sorted([t for t in texts if 515 <= t['x'] <= 540 and t['y'] > 205], key=lambda t: t['y'])
         for lab in labels:
+            if lab.get('weight') == 600:
+                rows.append({'label': lab['s'], 'kind': 'heading', 'value': '', 'indent': False})
+                continue
             y = lab['y']
             same = [t for t in texts if t['x'] >= 680 and abs(t['y'] - y) < 3]
             ctl = [x for x in boxes if x['x'] >= 680 and y - 8 <= x['y'] <= y + 10]
