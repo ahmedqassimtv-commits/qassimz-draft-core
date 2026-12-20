@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - video effects library.
+// Draft Core engine (EffectDraft Space) - video effects library.
 // Categories mirror a professional NLE Effects panel. Every effect has a CPU reference
 // implementation; effects built on PixelOpNode also run on the GPU with identical results.
 #include <deque>
@@ -2060,7 +2060,7 @@ void registerVideoEffects(NodeRegistry& r) {
     r.add("fx.generate.grid", "Grid", "Generate", make<GridFx>(), "Grid");
     r.add("fx.generate.ramp", "Ramp", "Generate", make<RampFx>(), "Ramp");
     r.add("fx.generate.lens_flare", "Lens Flare", "Generate", make<LensFlareFx>(), "Lens Flare");
-    // Batch 1 missing FilmDraft effects
+    // Batch 1 missing FilmDraft Pro effects
     r.add("fx.image.gamma_correction", "Gamma Correction", "Image Control", make<GammaCorrectionFx>(), "Gamma Correction");
     r.add("fx.adjust.extract", "Extract", "Adjust", make<ExtractFx>(), "Extract");
     r.add("fx.adjust.proc_amp", "ProcAmp", "Adjust", make<ProcAmpFx>(), "ProcAmp");

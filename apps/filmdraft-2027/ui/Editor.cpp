@@ -48,7 +48,7 @@ std::string readFile(const std::string& path) {
 }
 }  // namespace
 
-const std::vector<FileType> kProjectTypes{{"FilmDraft Pro project", "*.fdproj"}, {"Earlier FilmDraft project", "*.qdmovie"}};
+const std::vector<FileType> kProjectTypes{{"FilmDraft Pro project", "*.fdproj"}, {"Earlier FilmDraft Pro project", "*.qdmovie"}};
 const std::vector<FileType> kOpenTypes{{"Projects", "*.fdproj;*.qdmovie;*.prproj;*.xml;*.fcpxml;*.edl;*.otio"},
                                        {"FilmDraft Pro project", "*.fdproj"}, {"Premiere Pro project", "*.prproj"},
                                        {"Edit lists (XML, FCPXML, EDL, OTIO)", "*.xml;*.fcpxml;*.edl;*.otio"}};
@@ -231,7 +231,7 @@ bool Editor::newProject() {
 
 bool Editor::openProject(const std::string& path) {
     if (!canClose()) return false;
-    // A FilmDraft project opens; a Premiere project or an edit list (XML, FCPXML, EDL, OTIO) is imported into a new,
+    // A FilmDraft Pro project opens; a Premiere project or an edit list (XML, FCPXML, EDL, OTIO) is imported into a new,
     // untitled one.
     std::string ext = u8str(u8path(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
@@ -1073,6 +1073,7 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Copy") return "select a clip first";
     if (cmd == "Create Multi-Camera Source Sequence…") return "select two or more clips first";
     if (cmd == "Normalize Mix Track…") return "select a clip on an audio track first";
+    if (cmd == "Auto Ducking…") return "select a clip on an audio track first";
     if (cmd == "Paste Attributes…")
         return !m_attrClip.filled ? "copy a clip first"
              : m_attrClip.sequence != m_seq ? "copy a clip in this sequence first"
@@ -1117,6 +1118,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Copy") return idle && !m_selected.empty();
     if (cmd == "Create Multi-Camera Source Sequence…") return idle && m_selected.size() >= 2;
     if (cmd == "Normalize Mix Track…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
+    if (cmd == "Auto Ducking…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
     if (cmd == "Paste Attributes…")
         return idle && !m_selected.empty() && m_attrClip.filled && m_attrClip.sequence == m_seq;
     if (cmd == "Remove Attributes…") return idle && !m_selected.empty();
@@ -1295,6 +1297,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Copy") { copyAttributes(); return; }
     if (cmd == "Create Multi-Camera Source Sequence…") { openClipDialog("multicam"); return; }
     if (cmd == "Normalize Mix Track…") { openClipDialog("normalize-track"); return; }
+    if (cmd == "Auto Ducking…") { openClipDialog("auto-duck"); return; }
     if (cmd == "Paste Attributes…") { openClipDialog("paste-attrs"); return; }
     if (cmd == "Nest…") { openClipDialog("nest"); return; }
     if (cmd == "Remove Attributes…") { openClipDialog("remove-attrs"); return; }

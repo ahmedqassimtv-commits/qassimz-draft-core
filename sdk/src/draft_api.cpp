@@ -1,4 +1,4 @@
-// Qassimz Draft - C ABI implementation. The only translation unit whose symbols are exported.
+// EffectDraft Space - C ABI implementation. The only translation unit whose symbols are exported.
 #include "qassimz/draft.h"
 
 #include <algorithm>
@@ -150,7 +150,7 @@ TimelineViewState toState(const qd_timeline_view* v) {
 
 extern "C" {
 
-const char* qd_version(void) { return "Qassimz Draft / Draft Core 0.4.0"; }
+const char* qd_version(void) { return "EffectDraft Space / Draft Core 0.4.0"; }
 const char* qd_last_error(void) { return g_error.c_str(); }
 
 const char* qd_node_types_json(void) {
@@ -2069,6 +2069,30 @@ int qd_sequence_measure_loudness(qd_project* p, qd_id seq, double start, double 
     out->max_short_term = r.value().maxShortTerm;
     out->seconds = r.value().seconds;
     return 1;
+}
+
+const char* qd_sequence_loudness_envelope_json(qd_project* p, qd_id seq, double start, double end, double hop) {
+    auto s = seqOf(p, seq);
+    if (!s) return nullptr;
+    const double step = hop > 0 ? hop : 0.05;
+    const double stop = end > start ? end : s->duration().toDouble();
+    auto r = measureEnvelope(*p->renderer, *s, secs(start), secs(stop), secs(step));
+    if (!r) {
+        g_error = r.error().message;
+        return nullptr;
+    }
+    Json j = Json::object();
+    j["hop"] = r.value().hop;
+    j["from"] = r.value().from;
+    j["to"] = stop;
+    Json values = Json::array();
+    for (double lufs : r.value().lufs) {
+        if (std::isfinite(lufs)) values.push(lufs);
+        else values.push(nullptr);  // a hop where nothing was playing
+    }
+    j["lufs"] = std::move(values);
+    g_scratch = j.dump(0);
+    return g_scratch.c_str();
 }
 
 // ---------------------------------------------------------------- JSON bridge

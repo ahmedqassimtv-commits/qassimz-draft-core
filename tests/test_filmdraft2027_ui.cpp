@@ -1430,6 +1430,68 @@ FTEST(filmdraft2027_effect_controls_rows_come_from_the_board) {
     FCHECK(loose[0] == "live:0" && loose[1] == "live:1");
 }
 
+FTEST(filmdraft2027_auto_ducking_ducks_under_the_other_tracks) {
+    // Clip > Audio Options > Auto Ducking: the selected clip goes down while the other audio tracks are talking and
+    // comes back to its own level when they stop. The ducking is written as volume keyframes, so Effect Controls
+    // shows it, and the tracks it muted to measure the others are unmuted again.
+    FakeHost host(freshDir("fd2027_duck"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    const std::filesystem::path wav = std::filesystem::path(host.dir) / "tone2s.wav";
+    {
+        const int rate = 8000, n = 2 * rate;  // two seconds, so there is a tail after the voice that is silent
+        std::ofstream f(wav, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+        f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(std::uint16_t(std::int16_t(8192 * std::sin(2 * 3.14159265 * 440 * i / rate))));
+    }
+    const std::string ws = wav.string();
+    const char* wp[] = {ws.c_str()};
+    FCHECK(qd_media_import(p, wp, 1, 0) != nullptr);
+    const qd_id musicTrack = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id voiceTrack = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id music = qd_clip_add_media(p, seq, musicTrack, ws.c_str(), 0.0, 0.0, 2.0);
+    const qd_id voice = qd_clip_add_media(p, seq, voiceTrack, ws.c_str(), 0.3, 0.0, 0.4);  // the key: 0.3 s to 0.7 s
+    FCHECK(music != 0 && voice != 0);
+    ed.refreshForTests();
+    ed.selectForTests({music});
+    FCHECK(ed.enabledForTests("Auto Ducking…"));
+    ed.command("Auto Ducking…");
+    FCHECK(ed.dialogOpen() == "auto-duck");
+    (*ed.dialogTextForTests())["level"] = "-18.0";
+    (*ed.dialogTextForTests())["under"] = "-40.0";
+    (*ed.dialogTextForTests())["fade"] = "0.1";
+    FCHECK(ed.acceptClipDialogForTests() && ed.dialogOpen().empty());
+    const auto clipAt = [&](qd_id c, double t) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                              "\",\"clip\":\"" + std::to_string(c) + "\",\"time\":" + std::to_string(t) + "}}";
+        const auto r = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read"));
+        return r ? r.value().at("result") : qd::Json::object();
+    };
+    // Before the voice: the clip's own level. While it talks: the ducking level. After it: back to its own level.
+    FCHECK(std::fabs(clipAt(music, 0.1).at("volumeDb").asNumber(99)) < 0.5);
+    FCHECK(std::fabs(clipAt(music, 0.55).at("volumeDb").asNumber(99) - (-18.0)) < 1.0);
+    FCHECK(std::fabs(clipAt(music, 1.5).at("volumeDb").asNumber(99)) < 0.5);
+    // It is keyframes, not a static change: Effect Controls can show and edit them.
+    const qd::Json keys = clipAt(music, 0.0).at("keyframes").at("volume");
+    FCHECK(keys.isArray() && keys.asArray().size() >= 3);
+    // Measuring the other tracks muted this one for a moment; both are unmuted again.
+    const auto audioTracks = [&]() {
+        const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+        const auto r = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read"));
+        return r ? r.value().at("result").at("audioTracks") : qd::Json::array();
+    };
+    const qd::Json tracks = audioTracks();
+    for (std::size_t i = 0; i < tracks.asArray().size(); ++i) FCHECK(!tracks.asArray().at(i).at("muted").asBool());
+}
+
 FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     // Clip > Audio Options > Normalize Mix Track: the selected track's own mix is measured (other audio tracks muted
     // for that moment and put back), and the track is moved by the difference to the target.

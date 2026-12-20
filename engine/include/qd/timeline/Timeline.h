@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - editing data model (Premiere-style NLE timeline).
+// Draft Core engine (EffectDraft Space) - editing data model (Premiere-style NLE timeline).
 //
 //   Project
 //     └─ Sequence (resolution, frame rate, audio format)

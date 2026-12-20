@@ -1,8 +1,8 @@
 /*
- * Qassimz Draft - Draft Core engine public API (C ABI)
+ * EffectDraft Space - Draft Core engine public API (C ABI)
  * ----------------------------------------------------
- * This header + the QassimzDraftCore shared library (.dll / .dylib / .so) is everything
- * an app (FilmDraft Pro, Motion Draft Pro, Foto Draft, Sound Draft, Draft Space, plug-ins...) needs. The engine source
+ * This header + the EffectDraftCore shared library (.dll / .dylib / .so) is everything
+ * an app (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft, AudioDraft, the hub, plug-ins...) needs. The engine source
  * is never shipped. A C ABI is used on purpose: it is stable across compilers and
  * versions, and can be called from C++, Swift, C#, Rust or Python.
  *
@@ -124,7 +124,7 @@ typedef struct qd_sandbox_frame {
     const unsigned char* png;   /* PNG bytes; valid until the next qd_sandbox_first_frame on this thread */
     int png_size;
 } qd_sandbox_frame;
-/* ---- Sign-in (docs/ACCOUNT_API.md). FilmDraft Pro is free; an EffectDraft account opens it. ----
+/* ---- Sign-in (docs/ACCOUNT_API.md). FilmDraft Pro 2027 is free; a signed-in account opens it. ----
  * qd_account_device_id: this computer's id as the account server sees it (a hash of the machine's id, 64 hex).
  * qd_account_session_json: checks a session the server sent (its JSON and base64 Ed25519 signature): signed by
  *   the account server, for this computer. Returns {"ok":true,"user","email","name","issued","banned"} or
@@ -423,7 +423,7 @@ QD_API int qd_media_waveform(const char* path, int points_per_second, float* pea
 QD_API int qd_media_thumbnail(const char* path, double time, int max_w, int max_h,
                               uint8_t* rgba, int stride, int* out_w, int* out_h);
 
-/* ---- design tokens (the Movie Draft design system, built into the engine)
+/* ---- design tokens (the FilmDraft Pro design system, built into the engine)
  * Every token of a theme ("dark", "light", "wireframe") as one flat JSON object {name: value}, with references
  * resolved: colours (#RRGGBB), sizes ("12px"), numbers. NULL with qd_last_error() for an unknown theme.
  * qd_ui_token_themes_json: ["dark","light","wireframe"]. */
@@ -568,7 +568,7 @@ QD_API qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id cl
 QD_API int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect,
                                const char* param, double value, double time);
 
-/* ---- Draft Link: live clip from another Qassimz Draft document (.qdmotion in .qdmovie...) */
+/* ---- Draft Link: live clip from another EffectDraft Space document (.qdmotion in .qdmovie...) */
 QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const char* document_path,
                                 qd_id linked_sequence /* 0 = first */, double start);
 
@@ -608,6 +608,9 @@ typedef struct qd_loudness {
 } qd_loudness;
 /* Loudness of the mix over [start, end); end <= start measures to the end of the sequence. */
 QD_API int qd_sequence_measure_loudness(qd_project* p, qd_id seq, double start, double end, qd_loudness* out);
+/* Momentary loudness (400 ms window) at each hop across [start, end), for ducking: {"hop":0.05,"from":2.0,
+   "lufs":[...]}. A null entry is a hop where nothing was playing. hop <= 0 asks for 0.05 s. */
+QD_API const char* qd_sequence_loudness_envelope_json(qd_project* p, qd_id seq, double start, double end, double hop);
 
 /* ---- JSON bridge for HTML interfaces (home screen, splash, web panels, the hub)
  * request:  {"id": 7, "method": "timeline.get", "params": {...}}
