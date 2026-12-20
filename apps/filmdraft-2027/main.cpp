@@ -98,32 +98,6 @@ void startWatchdog(std::wstring dumpPath, int seconds) {
     }).detach();
 }
 
-// Writes 32-bit BGR pixels as a PNG (defined below the picture functions that use it).
-static bool encodePng(void* bits, int w, int h, const std::wstring& path);
-
-// The device run's pictures (FILMDRAFT_SHOT, FILMDRAFT_SPLASH_SHOT): a window as it is on screen, saved as PNG.
-bool saveWindowPng(HWND hwnd, const std::wstring& path) {
-    RECT rc{};
-    GetWindowRect(hwnd, &rc);
-    const int w = rc.right - rc.left, h = rc.bottom - rc.top;
-    if (w <= 0 || h <= 0) return false;
-    HDC screen = GetDC(nullptr);
-    HDC mem = CreateCompatibleDC(screen);
-    BITMAPINFO bi{};
-    bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
-    void* bits = nullptr;
-    HBITMAP bmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    HGDIOBJ old = SelectObject(mem, bmp);
-    if (!PrintWindow(hwnd, mem, 2 /* PW_RENDERFULLCONTENT: the GPU-drawn content too */))
-        BitBlt(mem, 0, 0, w, h, screen, rc.left, rc.top, SRCCOPY);
-    SelectObject(mem, old);
-    const bool ok = encodePng(bits, w, h, path);
-    DeleteObject(bmp);
-    DeleteDC(mem);
-    ReleaseDC(nullptr, screen);
-    return ok;
-}
-
 // Writes 32-bit BGR pixels as a PNG. The pixels as a WIC bitmap: WriteSource converts them to whatever the PNG encoder
 // takes (writing them raw gave a striped picture when the encoder chose another format).
 static bool encodePng(void* bits, int w, int h, const std::wstring& path) {
