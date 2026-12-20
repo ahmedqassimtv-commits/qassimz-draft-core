@@ -345,6 +345,31 @@ private:
     TrackPtr m_track;
 };
 
+// Removing a track is AddTrackCommand's mirror: undo puts the same track back where it was, so the clips on it (if
+// any survived the emptiness rule) come back with it.
+class RemoveTrackCommand final : public Command {
+public:
+    RemoveTrackCommand(Sequence& seq, TrackPtr t, std::size_t index) : m_seq(seq), m_track(std::move(t)), m_index(index) {}
+    std::string name() const override { return "Remove Track"; }
+    Result<void> redo() override {
+        auto& list = m_track->type == TrackType::Video ? m_seq.videoTracks : m_seq.audioTracks;
+        if (m_index < list.size() && list[m_index] == m_track) list.erase(list.begin() + std::ptrdiff_t(m_index));
+        else std::erase(list, m_track);
+        m_seq.touch();
+        return {};
+    }
+    void undo() override {
+        auto& list = m_track->type == TrackType::Video ? m_seq.videoTracks : m_seq.audioTracks;
+        list.insert(list.begin() + std::ptrdiff_t(std::min(m_index, list.size())), m_track);
+        m_seq.touch();
+    }
+
+private:
+    Sequence& m_seq;
+    TrackPtr m_track;
+    std::size_t m_index;
+};
+
 // A track edit that also adds a sequence to the project (Nest). Undo removes both.
 class AddSequenceCommand final : public Command {
 public:
@@ -381,6 +406,19 @@ Result<TrackPtr> Editor::addTrack(Sequence& seq, TrackType type, const std::stri
     t->name = trackName.empty() ? (type == TrackType::Video ? "V" : "A") + std::to_string(n) : trackName;
     if (auto r = m_history.push(std::make_unique<AddTrackCommand>(seq, t)); !r) return r.error();
     return t;
+}
+
+Result<void> Editor::removeTrack(Sequence& seq, ObjectId trackId) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track) return makeError("track not found");
+    // A track that still holds clips is not removed: the caller moves or deletes them first. This is what keeps a
+    // multicam sequence from silently losing an angle that has already been cut.
+    if (!track->clips.empty()) return makeError("track is not empty");
+    const auto& same = track->type == TrackType::Video ? seq.videoTracks : seq.audioTracks;
+    const auto it = std::find(same.begin(), same.end(), track);
+    const std::size_t index = std::size_t(it - same.begin());
+    if (auto r = m_history.push(std::make_unique<RemoveTrackCommand>(seq, track, index)); !r) return r.error();
+    return {};
 }
 
 Result<ClipPtr> Editor::addMediaClip(Sequence& seq, ObjectId trackId, const std::string& path, Time start,
@@ -429,6 +467,35 @@ Result<ClipPtr> Editor::addGeneratorClip(Sequence& seq, ObjectId trackId, std::s
         auto copy = Clip::fromJson(clip->toJson());
         if (!copy) return copy.error();
         track->clips.push_back(copy.value());
+        track->sortClips();
+        seq.touch();
+        return {};
+    });
+    if (auto r = m_history.push(std::move(cmd)); !r) return r.error();
+    return track->findClip(clip->id);
+}
+
+Result<ClipPtr> Editor::addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,
+                                   std::optional<Time> duration) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track) return makeError("track not found");
+    if (track->locked) return makeError("track is locked");
+    auto copied = Clip::fromJson(source.toJson());
+    if (!copied) return copied.error();
+    ClipPtr clip = copied.value();
+    clip->id = generateId();
+    clip->linkGroup = 0;  // a link group is the clips of one sequence: the copy is not part of that group
+    clip->start = start;
+    if (duration) clip->duration = *duration;
+    if (clip->duration <= Time{}) return makeError("clip has no duration");
+    // A track carries one medium: the copy keeps the half the target track can play.
+    if (track->type == TrackType::Audio) clip->useVideo = false;
+    if (track->type == TrackType::Video) clip->useAudio = false;
+    if (track->overlaps(clip->start, clip->end())) return makeError("clip overlaps an existing clip");
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Copy Clip", seq, std::vector<TrackPtr>{track}, [=, &seq]() -> Result<void> {
+        auto again = Clip::fromJson(clip->toJson());
+        if (!again) return again.error();
+        track->clips.push_back(again.value());
         track->sortClips();
         seq.touch();
         return {};
