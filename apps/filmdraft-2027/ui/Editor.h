@@ -420,6 +420,10 @@ private:
     void text(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
     float measure(std::string_view s, float size, int weight = 400, bool mono = false);
     void icon(std::string_view name, const Rect& r, Color c);
+    // An icon drawn beside a label is centred on the label's ink, never on the row or the button it sits in: the
+    // label's ink is centred in its own text box (Canvas::text), so the label's centre is that box's centre, and the
+    // icon is placed on that same line. One rule, one place - every control that draws a mark beside a label uses it.
+    void iconOnLabel(std::string_view name, float x, const Rect& labelBox, float size, Color c);
     bool hot(const std::string& id) const { return m_hover == id; }
     Hit& hit(const Rect& r, std::string id, Cursor cursor = Cursor::Arrow);
     bool iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, Color c,

@@ -38,6 +38,12 @@ float Editor::measure(std::string_view s, float size, int weight, bool mono) {
     return m_c->measureText(shown, t);
 }
 
+void Editor::iconOnLabel(std::string_view name, float x, const Rect& labelBox, float size, Color c) {
+    // The label's ink centre is the centre of the box it was given, because Canvas::text centres the ink in that box.
+    const float centre = labelBox.y + labelBox.h / 2.0f;
+    icon(name, {x, centre - size / 2.0f, size, size}, c);
+}
+
 void Editor::icon(std::string_view name, const Rect& r, Color c) {
     if (m_c) m_c->drawSvg(m_paths.icons + "/" + std::string(name) + ".svg", r, T(c));
 }

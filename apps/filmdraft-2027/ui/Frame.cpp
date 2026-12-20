@@ -400,8 +400,9 @@ void Editor::paintHome(float w, float h) {
         const bool active = std::string_view(n.label) == "Home";
         const std::string id = std::string("nav:") + n.label;
         if (active || hot(id)) m_c->fillRoundRect({12, y, 195, 32}, 6, T(active ? C::control : C::hoverFill));
-        icon(n.icon, {22, y + 8, 16, 16}, active ? C::textStrong : C::textMuted);
-        text(n.label, {48, y + 8, 150, 15}, 13, active ? C::textStrong : C::textMuted, active ? 600 : 400);
+        const Rect navLabel{48, y + 8, 150, 15};
+        iconOnLabel(n.icon, 22, navLabel, 16, active ? C::textStrong : C::textMuted);
+        text(n.label, navLabel, 13, active ? C::textStrong : C::textMuted, active ? 600 : 400);
         hit({12, y, 195, 32}, id);
         y += 36;
     }
@@ -427,8 +428,9 @@ void Editor::paintHome(float w, float h) {
         m_c->fillRoundRect(card, 8, T(rgb(0x222222)));
         m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
         m_c->fillRoundRect({card.x + 12, card.y + 12, 32, 32}, 6, T(rgba(0xF0A34A26)));
-        icon(n.icon, {card.x + 20, card.y + 20, 16, 16}, C::accent);
-        text(n.title, {card.x + 54, card.y + 12, 240, 15}, 13, C::textStrong, 600);
+        const Rect cardTitle{card.x + 54, card.y + 12, 240, 15};
+        iconOnLabel(n.icon, card.x + 20, cardTitle, 16, C::accent);
+        text(n.title, cardTitle, 13, C::textStrong, 600);
         TextStyle body;
         body.size = 12;
         body.color = T(C::textMuted);
@@ -458,8 +460,9 @@ void Editor::paintHome(float w, float h) {
     const float by = top + 92;  // under the line at top + 62, which is 15 px tall
     const Rect openR{x1 - ow, by, ow, 32}, newR{openR.x - 8 - nw, by, nw, 32};
     m_c->fillRoundRect(newR, 16, T(hot("home:new") ? rgb(0xF5B366) : C::accent));
-    icon("plus", {newR.x + 16, newR.y + 9, 14, 14}, C::onAccent);
-    text("New project", {newR.x + 36, newR.y + 8, nw - 40, 15}, 13, C::onAccent, 600);
+    const Rect newLabel{newR.x + 36, newR.y + 8, nw - 40, 15};
+    iconOnLabel("plus", newR.x + 16, newLabel, 14, C::onAccent);
+    text("New project", newLabel, 13, C::onAccent, 600);
     hit(newR, "home:new").down = [this](const Mouse&) { openDialog("new-project"); };
     m_c->fillRoundRect(openR, 16, T(hot("home:open") ? C::controlRaised : C::control));
     text("Open project", {openR.x + 16, openR.y + 9, ow - 20, 15}, 13, C::textStrong);
@@ -626,12 +629,13 @@ void Editor::paintGroup(const Group& g) {
             continue;
         }
         const std::string id = "tab:" + p;
-        if (isTimeline) icon("close", {x, r.y + 10, 10, 10}, C::textMuted);
-        text(title, {x + lead, r.y + S::tabTextY, tw + 1, 14}, 12, active || hot(id) ? C::textStrong : C::textMuted);
+        const Rect tabLabel{x + lead, r.y + S::tabTextY, tw + 1, 14};
+        if (isTimeline) iconOnLabel("close", x, tabLabel, 10, C::textMuted);
+        text(title, tabLabel, 12, active || hot(id) ? C::textStrong : C::textMuted);
         if (active) {
             m_c->fillRect({x, r.y + S::tabUnderlineY, lead + tw, 1}, T(C::accent));
             const Rect mr{x + lead + tw + 6, r.y + 8, S::tabMenuIcon, S::tabMenuIcon};
-            icon("menu", mr, hot("tabmenu:" + p) ? C::textStrong : C::textMuted);
+            iconOnLabel("menu", mr.x, tabLabel, S::tabMenuIcon, hot("tabmenu:" + p) ? C::textStrong : C::textMuted);
             auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);
             mh.down = [this, p, mr](const Mouse&) { panelMenu(p, mr.x, mr.bottom() + 4); };
         }
