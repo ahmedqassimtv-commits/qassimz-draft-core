@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - audio effects library.
+// Draft Core engine (EffectDraft Space) - audio effects library.
 #include "qd/audio/AudioEffects.h"
 
 #include <algorithm>

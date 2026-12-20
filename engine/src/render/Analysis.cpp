@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - sequence analysis (see Analysis.h).
+// Draft Core engine (EffectDraft Space) - sequence analysis (see Analysis.h).
 #include "qd/render/Analysis.h"
 
 #include <algorithm>

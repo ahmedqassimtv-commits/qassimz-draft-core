@@ -1,4 +1,4 @@
-// Qassimz Draft - C ABI implementation. The only translation unit whose symbols are exported.
+// EffectDraft Space - C ABI implementation. The only translation unit whose symbols are exported.
 #include "qassimz/draft.h"
 
 #include <algorithm>
@@ -150,7 +150,7 @@ TimelineViewState toState(const qd_timeline_view* v) {
 
 extern "C" {
 
-const char* qd_version(void) { return "Qassimz Draft / Draft Core 0.4.0"; }
+const char* qd_version(void) { return "EffectDraft Space / Draft Core 0.4.0"; }
 const char* qd_last_error(void) { return g_error.c_str(); }
 
 const char* qd_node_types_json(void) {
@@ -1723,6 +1723,13 @@ const char* qd_proxy_presets_json(void) {
             o["name"] = pr.name;
             o["codec"] = pr.format.codec;
             o["height"] = double(pr.format.height);
+            // Offered only where this machine can write it, with the reason when it cannot: the same sentence the
+            // export row for that coding shows, because it comes from the same function.
+            bool hardware = false;
+            const std::string why = proxyCodecUnavailable(pr.format.codec, &hardware);
+            o["available"] = why.empty();
+            o["hardware"] = hardware;
+            if (!why.empty()) o["reason"] = why;
             arr.push(std::move(o));
         }
         return arr.dump();
