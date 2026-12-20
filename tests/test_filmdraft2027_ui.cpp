@@ -1021,9 +1021,17 @@ FTEST(filmdraft2027_motion_settles_instead_of_jumping) {
     const float half = fd::progress(now - std::chrono::milliseconds(80), fd::motion::openMs);
     FCHECK(half > 0.2f && half < 0.8f);                        // half way through, a real intermediate frame
     // Reduced motion: every duration is zero, so nothing animates for a person who asked for none.
+#ifdef _WIN32
+    _putenv_s("FILMDRAFT_REDUCED_MOTION", "1");
+#else
     setenv("FILMDRAFT_REDUCED_MOTION", "1", 1);
+#endif
     FCHECK(fd::reducedMotion());
     FCHECK(fd::progress(now, fd::motion::openMs) == 1.0f);
+#ifdef _WIN32
+    _putenv_s("FILMDRAFT_REDUCED_MOTION", "");
+#else
     unsetenv("FILMDRAFT_REDUCED_MOTION");
+#endif
     FCHECK(!fd::reducedMotion());
 }
