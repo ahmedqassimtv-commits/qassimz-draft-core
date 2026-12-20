@@ -22,7 +22,17 @@ void Editor::text(std::string_view s, const Rect& r, float size, Color c, int we
     t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
     t.align = align == 1 ? Align::Center : align == 2 ? Align::Trailing : Align::Leading;
     t.ellipsis = true;
-    (void)m_c->text(shown, r, t);
+    // Arabic needs more room above and below than the Latin box the boards give a label: Vazirmatn's hamza, its
+    // madda and the dots under the letters sit outside the Latin line box, and the canvas clips text to its box, so a
+    // 15 px box for 13 px type cut them off. The box grows by the same amount at the top and the bottom, which leaves
+    // the text where it was and only moves the clip.
+    Rect box = r;
+    if (ar) {
+        const float pad = std::max(3.0f, size * 0.28f);
+        box.y -= pad;
+        box.h += 2 * pad;
+    }
+    (void)m_c->text(shown, box, t);
 }
 
 float Editor::measure(std::string_view s, float size, int weight, bool mono) {
