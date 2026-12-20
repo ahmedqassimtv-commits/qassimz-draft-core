@@ -120,7 +120,7 @@ ETEST(sequence_renders_identically_on_cpu_and_gpu) {
 ETEST(draft_link_is_live_across_documents) {
     namespace fs = std::filesystem;
     const std::string motionPath = (fs::temp_directory_path() / "qd_link_test.qdmotion").string();
-    // "Motion Draft Pro" document: one composition with a solid.
+    // "MotionDraft Pro" document: one composition with a solid.
     auto motion = std::make_shared<Project>();
     Editor me(motion);
     auto comp = motion->addSequence("Title Comp", 64, 36, FrameRate{Rational(25)});
