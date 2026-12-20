@@ -124,7 +124,7 @@ typedef struct qd_sandbox_frame {
     const unsigned char* png;   /* PNG bytes; valid until the next qd_sandbox_first_frame on this thread */
     int png_size;
 } qd_sandbox_frame;
-/* ---- Sign-in (docs/ACCOUNT_API.md). FilmDraft Pro is free; a Qassimz account opens it. ----
+/* ---- Sign-in (docs/ACCOUNT_API.md). FilmDraft Pro is free; an EffectDraft account opens it. ----
  * qd_account_device_id: this computer's id as the account server sees it (a hash of the machine's id, 64 hex).
  * qd_account_session_json: checks a session the server sent (its JSON and base64 Ed25519 signature): signed by
  *   the account server, for this computer. Returns {"ok":true,"user","email","name","issued","banned"} or
