@@ -10,7 +10,7 @@
 
 ## Core Ecosystem Pillars (Adobe-Class Integration)
 
-- **QASSIMZ Live Link (Dynamic Link equivalent):** Cross-app live composition/asset linking over `qcore-ipc` so FilmCraft, EffectDraft, AudioDraft, PhotoDraft, VectorDraft, and PageDraft share live assets without intermediate exports.
+- **QASSIMZ Live Link (Dynamic Link equivalent):** Cross-app live composition/asset linking over `qcore-ipc` so FilmDraft Pro, MotionDraft Pro, AudioDraft, FotoDraft, VectorDraft and LayoutDraft share live assets without intermediate exports.
 - **QASSIMZ Libraries (`qcore-assets`):** Shared swatches, text styles, components, brushes, LUTs, and linked graphics updated across all applications ("edit once, update everywhere").
 - **Unified Extensibility Platform (`qcore-plugin` — UXP-class):** Sandboxed manifest-driven plugins supporting both **Commands** (one-shot menu actions) and **Panels** (dockable workspace UI) plus hybrid C++ native plugins, governed by explicit filesystem/network/host permissions.
 - **Unified Color & Font Services:** Suite-wide ICC/OCIO color pipeline (`qcore-color`) and instant font activation (`fontdraft` + `qcore-fonts`).

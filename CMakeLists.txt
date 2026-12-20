@@ -108,7 +108,7 @@ if(QD_WITH_FFMPEG)
     target_compile_definitions(qd_core PUBLIC QD_HAS_FFMPEG=1)
     if(QD_DEVELOPMENT_GPL_ENCODERS)
       target_compile_definitions(qd_core PUBLIC QD_DEVELOPMENT_GPL_ENCODERS=1)
-      message(WARNING "Effect Draft: GPL encoders allowed by default (QD_DEVELOPMENT_GPL_ENCODERS) - development build, not for release")
+      message(WARNING "FilmDraft Pro: GPL encoders allowed by default (QD_DEVELOPMENT_GPL_ENCODERS) - development build, not for release")
     endif()
     message(STATUS "Qassimz Draft: FFmpeg backend enabled (libavcodec ${QD_LIBAV_libavcodec_VERSION})")
   else()
@@ -255,7 +255,7 @@ if(WIN32 AND QD_AE_SDK_DIR AND EXISTS "${QD_AE_SDK_DIR}/Headers/AE_Effect.h")
   set_target_properties(qd-aex-test-resizer PROPERTIES PREFIX "" OUTPUT_NAME "Resizer" SUFFIX ".aex"
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins)
   set(QD_HAS_AEX_HOST ON)
-  message(STATUS "Effect Draft: Adobe effect host built against ${QD_AE_SDK_DIR}")
+  message(STATUS "FilmDraft Pro: Adobe effect host built against ${QD_AE_SDK_DIR}")
 endif()
 
 # The isolated worker and its pinned codec runtime are staged beside the programs that start it (the

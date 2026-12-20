@@ -2,7 +2,7 @@
  * Qassimz Draft - Draft Core engine public API (C ABI)
  * ----------------------------------------------------
  * This header + the QassimzDraftCore shared library (.dll / .dylib / .so) is everything
- * an app (FilmDraft Pro, Motion Draft Pro, Foto Draft, Sound Draft, Draft Space, plug-ins...) needs. The engine source
+ * an app (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft, AudioDraft, the hub, plug-ins...) needs. The engine source
  * is never shipped. A C ABI is used on purpose: it is stable across compilers and
  * versions, and can be called from C++, Swift, C#, Rust or Python.
  *
@@ -419,7 +419,7 @@ QD_API int qd_media_waveform(const char* path, int points_per_second, float* pea
 QD_API int qd_media_thumbnail(const char* path, double time, int max_w, int max_h,
                               uint8_t* rgba, int stride, int* out_w, int* out_h);
 
-/* ---- design tokens (the Movie Draft design system, built into the engine)
+/* ---- design tokens (the FilmDraft Pro design system, built into the engine)
  * Every token of a theme ("dark", "light", "wireframe") as one flat JSON object {name: value}, with references
  * resolved: colours (#RRGGBB), sizes ("12px"), numbers. NULL with qd_last_error() for an unknown theme.
  * qd_ui_token_themes_json: ["dark","light","wireframe"]. */

@@ -1,5 +1,10 @@
 # EffectDraft account server: what FilmDraft Pro 2027 asks of it
 
+> **About the name.** The account service is still called the EffectDraft account in this document and in the
+> code. EffectDraft is an older product name: the program that uses this account is FilmDraft Pro 2027, and the
+> account brand itself has not been renamed yet. The settled program names, and every old name they replace, are
+> in [README.md](../README.md) ("أسماء البرامج").
+
 This document describes the optional EffectDraft sign-in integration for FilmDraft Pro 2027 (`QD_REQUIRE_SIGN_IN=ON`). This is the contract the app is written
 against (`apps/filmdraft-2027/ui/AccountUi.cpp`, `engine/src/account/Account.cpp`); a server that answers it makes
 sign-in, check-in, bans and the cloud work with no change in the app.

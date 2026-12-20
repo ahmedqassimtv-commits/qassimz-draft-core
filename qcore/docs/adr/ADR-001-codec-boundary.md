@@ -41,7 +41,7 @@ These come from ORDER 65 §5.5, §6 Stage G and §7, not from new design:
 
 ## Consequences if rejected
 
-Stage G has no route to real video, and everything that depends on it (playback, preview, FilmCraft) stays blocked. The alternatives ORDER 65 names as change triggers are a delivery format FFmpeg cannot encode at the required quality, or a licence review that rejects LGPL dynamic linking.
+Stage G has no route to real video, and everything that depends on it (playback, preview, FilmCraft, now FilmDraft Pro 2027) stays blocked. The alternatives ORDER 65 names as change triggers are a delivery format FFmpeg cannot encode at the required quality, or a licence review that rejects LGPL dynamic linking.
 
 ---
 
@@ -66,7 +66,7 @@ what changed is a fact about the product, not a correction of the earlier record
   fails the build if one of them comes back.
 - The link stays **dynamic**. The LGPL position depends on it: the libraries
   travel as separate DLLs and stay replaceable.
-- `qassimz-core` and Movie Draft stay closed source. The repository stays public
+- `qassimz-core` and Movie Draft (now FilmDraft Pro 2027) stay closed source. The repository stays public
   until shipping, with no open-source licence (`All Rights Reserved`).
 - x264 and x265 arrive at E5 as a separate hidden encoder process driven over
   pipes, not linked into the engine.

@@ -27,10 +27,10 @@ CONFIG = {
 
 APPS = [
     # slug, monogram, colour, name, (ar tagline, en tagline), status
-    ("effect-draft-pro", "Ep", "#4069FD", "Effect Draft Pro", ("مونتاج الفيديو الاحترافي", "Professional video editing"), "soon"),
-    ("motion-draft-pro", "Mp", "#9B5CF6", "Motion Draft Pro", ("موشن جرافيك ومؤثرات بصرية", "Motion graphics and visual effects"), "planned"),
-    ("foto-draft", "Fd", "#14B8A6", "Foto Draft", ("تصميم وتعديل الصور", "Photo editing and design"), "planned"),
-    ("sound-draft", "Sd", "#2D9D78", "Sound Draft", ("تسجيل ومكساج الصوت", "Audio editing and mixing"), "planned"),
+    ("effect-draft-pro", "Ep", "#4069FD", "FilmDraft Pro", ("مونتاج الفيديو الاحترافي", "Professional video editing"), "soon"),
+    ("motion-draft-pro", "Mp", "#9B5CF6", "MotionDraft Pro", ("موشن جرافيك ومؤثرات بصرية", "Motion graphics and visual effects"), "planned"),
+    ("foto-draft", "Fd", "#14B8A6", "FotoDraft", ("تصميم وتعديل الصور", "Photo editing and design"), "planned"),
+    ("sound-draft", "Sd", "#2D9D78", "AudioDraft", ("تسجيل ومكساج الصوت", "Audio editing and mixing"), "planned"),
 ]
 
 T = {
@@ -56,7 +56,7 @@ T = {
   "stats": [("64+", "مؤثر وانتقال"), ("29", "مؤثر صوت"), ("4", "صيغ تبادل مع البرامج التانية"), ("918", "اختبار آلي ناجح")],
   "hub_title": "برنامج Qassimz Draft: مكان واحد لكل حاجة",
   "hub_lead": "ثبّت البرامج، حدّثها، افتح مشاريعك الأخيرة، وزامن خطوطك ومكتباتك — زي Creative Cloud بالظبط، بس أخف.",
-  "cta_title": "كن من أول المستخدمين", "cta_lead": "النسخة التجريبية من Effect Draft Pro لويندوز جاية. سيب إيميلك وهنبعتلك أول ما تنزل.",
+  "cta_title": "كن من أول المستخدمين", "cta_lead": "النسخة التجريبية من FilmDraft Pro لويندوز جاية. سيب إيميلك وهنبعتلك أول ما تنزل.",
   "waitlist": "سجّل اهتمامك",
   "plans_title": "خطط بسيطة", "plans_lead": "ادفع شهرياً أو سنوياً، وألغِ في أي وقت.",
   "monthly": "شهري", "yearly": "سنوي", "announce": "يُعلن عند الإطلاق", "per_month": "/ شهرياً",
@@ -137,7 +137,7 @@ T = {
   "stats": [("64+", "effects and transitions"), ("29", "audio effects"), ("4", "interchange formats"), ("918", "automated checks passing")],
   "hub_title": "Qassimz Draft: one place for everything",
   "hub_lead": "Install and update the apps, reopen recent projects, and sync your fonts and libraries — like Creative Cloud, only lighter.",
-  "cta_title": "Be among the first", "cta_lead": "The Effect Draft Pro beta for Windows is on its way. Leave your email and we'll tell you when it lands.",
+  "cta_title": "Be among the first", "cta_lead": "The FilmDraft Pro beta for Windows is on its way. Leave your email and we'll tell you when it lands.",
   "waitlist": "Register interest",
   "plans_title": "Simple plans", "plans_lead": "Pay monthly or yearly, cancel any time.",
   "monthly": "Monthly", "yearly": "Yearly", "announce": "Announced at launch", "per_month": "/ month",
@@ -218,9 +218,9 @@ APP_DETAIL = {
          [("PSD", "Layered read and write."), ("Colour", "ICC, 16-bit and EXR."), ("Blend modes", "Multiply, Screen, Overlay and more.")])},
  "sound-draft": {
   "ar": ("صوت نضيف", "مكساج، EQ، Compressor، Reverb، وتغيير الطبقة.",
-         [("29 مؤثر", "EQ و Compressor و Limiter و Gate و DeEsser وغيرهم."), ("مكساج", "مسارات، Solo، Pan، و Master."), ("Edit in Sound Draft", "من المونتاج للصوت والعكس.")]),
+         [("29 مؤثر", "EQ و Compressor و Limiter و Gate و DeEsser وغيرهم."), ("مكساج", "مسارات، Solo، Pan، و Master."), ("Edit in AudioDraft", "من المونتاج للصوت والعكس.")]),
   "en": ("Clean sound", "Mixing, EQ, compression, reverb and pitch shifting.",
-         [("29 effects", "EQ, compressor, limiter, gate, de-esser and more."), ("Mixing", "Tracks, solo, pan and master."), ("Edit in Sound Draft", "From your edit to audio and back.")])},
+         [("29 effects", "EQ, compressor, limiter, gate, de-esser and more."), ("Mixing", "Tracks, solo, pan and master."), ("Edit in AudioDraft", "From your edit to audio and back.")])},
 }
 
 LICENSES = [("FFmpeg", "LGPL 2.1"), ("FriBidi", "LGPL 2.1"), ("HarfBuzz", "MIT"), ("FreeType", "FreeType License"), ("fontconfig", "MIT"),
@@ -307,7 +307,7 @@ def app_cards(lang):
 def window_mock():
     clip = lambda w, c: f'<div class="clip" style="flex:{w};background:{c}"></div>'
     gap = lambda w: f'<div style="flex:{w}"></div>'
-    return f"""<div class="window" aria-hidden="true"><div class="win-bar"><i></i><i></i><i></i><span>Effect Draft Pro — Main Edit</span></div>
+    return f"""<div class="window" aria-hidden="true"><div class="win-bar"><i></i><i></i><i></i><span>FilmDraft Pro — Main Edit</span></div>
 <div class="win-body">
 <div class="pane bins"><div class="pane-t">Project</div><div></div><div></div><div></div><div></div><div></div></div>
 <div class="pane monitor"><div class="frame"><b>قاسمز درافت — Draft Core</b></div></div>
@@ -400,7 +400,7 @@ def build_plans(lang):
         cards += (f'<div class="plan{" featured" if key == "all" else ""}">' + (f'<span class="badge">{e(badge)}</span>' if badge else "") +
                   f'<h3>{e(name)}</h3>{price_text(lang, key)}<ul>{lis}</ul>'
                   f'<a class="btn {"btn-primary" if key == "all" else "btn-ghost"}" href="{page_path(lang,"signin")}">{e(t["choose"])}</a></div>')
-    rows_ar = [("Effect Draft Pro", 1, 1, 1, 1), ("Motion / Foto / Sound", 0, 1, 1, 1), ("Draft Link", 0, 1, 1, 1), ("Draft Review", 0, 1, 0, 1),
+    rows_ar = [("FilmDraft Pro", 1, 1, 1, 1), ("Motion / Foto / Audio", 0, 1, 1, 1), ("Draft Link", 0, 1, 1, 1), ("Draft Review", 0, 1, 0, 1),
                ("لوحة إدارة" if lang == "ar" else "Admin console", 0, 0, 0, 1)]
     hdr = "".join(f"<th>{e(p[1])}</th>" for p in t["plans"])
     trs = "".join(f"<tr><td>{e(r[0])}</td>" + "".join(f'<td class="{"yes" if v else "no"}">{"✓" if v else "—"}</td>' for v in r[1:]) + "</tr>" for r in rows_ar)

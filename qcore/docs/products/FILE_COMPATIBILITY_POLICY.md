@@ -11,11 +11,11 @@
 
 | Domain | Primary Apps | Target Interchange Formats |
 |---|---|---|
-| Raster & Photography | PhotoDraft, LightDraft | PNG, JPEG, TIFF, WebP, PSD, PSB, DNG/RAW |
-| Vector & UI | VectorDraft, UIDraft | SVG, PDF, AI (PDF-compatible stream), EPS |
-| Video & Motion | FilmCraft, EffectDraft, MediaDraft | MP4, MOV, MXF, H.264, H.265, PRPROJ, OTIO, XML, EDL |
-| Audio | AudioDraft, FilmCraft | WAV, FLAC, MP3, AAC, OMF/AAF |
-| Publishing & Documents | PageDraft, DocDraft | PDF (PDF/A, PDF/X), IDML, EPUB |
+| Raster & Photography | FotoDraft, LightDraft | PNG, JPEG, TIFF, WebP, PSD, PSB, DNG/RAW |
+| Vector & UI | VectorDraft, InterfaceDraft | SVG, PDF, AI (PDF-compatible stream), EPS |
+| Video & Motion | FilmDraft Pro, MotionDraft Pro, DraftEncoder | MP4, MOV, MXF, H.264, H.265, PRPROJ, OTIO, XML, EDL |
+| Audio | AudioDraft, FilmDraft Pro | WAV, FLAC, MP3, AAC, OMF/AAF |
+| Publishing & Documents | LayoutDraft, PDFDraft | PDF (PDF/A, PDF/X), IDML, EPUB |
 | Typography | FontDraft (Suite-wide) | OTF, TTF, WOFF, WOFF2, Variable Fonts |
 
 ## Definition of Done for Any Format Parser/Exporter

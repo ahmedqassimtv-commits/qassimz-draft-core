@@ -621,7 +621,7 @@ HWND hiddenWindow() {
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.lpszClassName = L"QdAexHostWindow";
         RegisterClassW(&wc);
-        gHiddenWindow = CreateWindowExW(0, wc.lpszClassName, L"Effect Draft", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64,
+        gHiddenWindow = CreateWindowExW(0, wc.lpszClassName, L"FilmDraft Pro", WS_OVERLAPPEDWINDOW, 0, 0, 64, 64,
                                         nullptr, nullptr, wc.hInstance, nullptr);
     }
     return gHiddenWindow;

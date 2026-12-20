@@ -1,7 +1,9 @@
-# Qassimz Draft / Draft Core — notes for working in this repo
+# FilmDraft Pro 2027 / Draft Core: notes for working in this repo
 
-Closed-source C++20 engine for the Qassimz Draft suite (Effect Draft Pro, Motion Draft Pro, Foto Draft,
-Sound Draft, and the Qassimz Draft hub app). The owner writes in Egyptian Arabic; reply in Arabic.
+Closed-source C++20 engine for the FilmDraft Pro family (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft,
+AudioDraft and the other Draft programs listed in README.md), and the hub app that installs them. The settled
+names, and the old names they replace, are in README.md ("أسماء البرامج"). The owner writes in Egyptian Arabic;
+reply in Arabic.
 
 ## Build and test
 ```bash
@@ -43,6 +45,10 @@ with characterization tests for legacy code. Project skills live in `.claude/ski
   `qassimz-core` is a source, not a second engine to keep alive.
 - Never copy code from third-party projects whose licence does not allow it; never use Adobe logos/assets.
 - Licences: FFmpeg and FriBidi are LGPL → dynamic linking only; libx264 is GPL → not for commercial builds.
+- Names: the settled display names are in README.md ("أسماء البرامج"), and the program this repo builds is
+  FilmDraft Pro 2027. Display names change; identifiers do not. Folder and file names, CMake targets, app ids,
+  ProgIDs, file extensions, executable names and register row ids keep their old spelling even where it contains
+  an old product name (for example `apps/filmdraft-2027`, `filmcraft` in the catalog, `md_tokens.json`).
 
 ## Workflow
 Work on a branch per task, keep `qd-tests` and the qcore suites green, pin test counts in

@@ -2258,7 +2258,7 @@
    "32-bit colour": true,
    "YUV": true
   },
-  "description": "The FilmDraft signature: two slanted amber cuts sweep across and reveal the next clip.",
+  "description": "The FilmDraft Pro signature: two slanted amber cuts sweep across and reveal the next clip.",
   "apply": "Drag onto a cut, or select a cut and press Ctrl+D for the default.",
   "icon": "effects/light-cuts-slash",
   "rows": [

@@ -45,7 +45,7 @@ Forecloses: a v1 backend, revocation, staged rollout and gating, and public GitH
 
 His earlier words, unchanged: the GitHub repo stays his for editing and pushing updates, and the programs ship through the app and the website (5 Dec 2026, 18:00–18:04).
 
-Consequence for names: catalog app IDs stay the technical IDs already in `config/apps.manifest.json` (`qassimz-draft`, `photodraft`, `fontdraft`, `filmcraft` and the rest), because installed copies read them. Display names follow his identity work, so `photodraft` shows as FotoDraft and `filmcraft` shows as MovieDraft when that lands. That is his rule from 6 Dec 2026, 18:19, applied here, not a new one.
+Consequence for names: catalog app IDs stay the technical IDs already in `config/apps.manifest.json` (`qassimz-draft`, `photodraft`, `fontdraft`, `filmcraft` and the rest), because installed copies read them. Display names follow his identity work, so `photodraft` shows as FotoDraft and `filmcraft` shows as MovieDraft (now FilmDraft Pro 2027) when that lands. That is his rule from 6 Dec 2026, 18:19, applied here, not a new one.
 
 ## D2. No accounts and no sign-in; Draft is local and offline-first
 
@@ -75,7 +75,7 @@ Forecloses: MSIX, which waits on a certificate (6 Dec 2026), and a first install
 
 Draft runs on Win32 and WebView2, so Windows is the only target: no macOS code, no Metal or CoreAudio path, and no Mac machine in the requirements. Nothing in Draft's own logic assumes Windows where not assuming it costs little, so the door stays open.
 
-Reasoning: his instruction at 04:10 on 12 Dec 2026, that macOS leaves v1 scope entirely and Windows goes first until the engine and MovieDraft work, produce and export. Draft sits on the Windows host, so a Mac Draft cannot exist before a Mac host does.
+Reasoning: his instruction at 04:10 on 12 Dec 2026, that macOS leaves v1 scope entirely and Windows goes first until the engine and MovieDraft (now FilmDraft Pro 2027) work, produce and export. Draft sits on the Windows host, so a Mac Draft cannot exist before a Mac host does.
 
 Forecloses: a Mac release of Draft in v1, and any promise of one on the site or in the catalog.
 
@@ -107,11 +107,11 @@ Forecloses: installing for every user of a machine without choosing it, and writ
 
 His earlier decision, unchanged: the install location stays the user's choice (6 Dec 2026).
 
-## D7. The first first-party add-on is VOX FX, in MovieDraft; Draft ships the surface and no add-ons of its own
+## D7. The first first-party add-on is VOX FX, in MovieDraft (now FilmDraft Pro 2027); Draft ships the surface and no add-ons of its own
 
 **Decided 2026-12-12.**
 
-Draft's first release carries the add-ons surface: what is installed per app, enable, disable, remove. It ships no add-ons of its own. The first first-party add-on is VOX FX, delivered as a plugin package for MovieDraft after the Extension Host design is written and approved. No public SDK and no third-party submission in v1.
+Draft's first release carries the add-ons surface: what is installed per app, enable, disable, remove. It ships no add-ons of its own. The first first-party add-on is VOX FX, delivered as a plugin package for MovieDraft (now FilmDraft Pro 2027) after the Extension Host design is written and approved. No public SDK and no third-party submission in v1.
 
 Delivery follows D1: an add-on package is a static file fetched over HTTPS like any other package and listed in the same signed catalog, so no add-on needs a backend or an account in v1.
 
@@ -139,7 +139,7 @@ What closing them means: every screen in phases 1 to 8 takes its look from O1 an
 
 ## What this file does not change
 
-His sentence, as he wrote it on 12 Dec 2026 at 23:26: "وطبعاً ده توثيق خطة بس — مفيش أي تنفيذ لكود Draft قبل ما نخلص أولوية المحرك وMovie Draft v1." This is documentation of a plan only, and no Draft code is written before the engine and MovieDraft v1 priority are done.
+His sentence, as he wrote it on 12 Dec 2026 at 23:26: "وطبعاً ده توثيق خطة بس — مفيش أي تنفيذ لكود Draft قبل ما نخلص أولوية المحرك وMovie Draft v1." This is documentation of a plan only, and no Draft code is written before the engine and MovieDraft (now FilmDraft Pro 2027) v1 priority are done.
 
 - The engine rule: the engine closes before any app starts. Nothing here starts Draft.
 - Where the code goes: `apps/<name>/` beside `engine/` in `qassimz-core`, the shape he accepted on 11 Dec 2026, 19:22. Draft's own work lands in `apps/qassimz-draft/`, and this file changes no engine code.
