@@ -1804,3 +1804,36 @@ FTEST(filmdraft2027_export_queue_rows_say_what_each_job_needs) {
     FCHECK(fd::exportQueueRows(R"({"running":false,"paused":false,"jobs":[]})", nullptr).empty());
     FCHECK(fd::exportQueueRows("not json", nullptr).empty());
 }
+
+// Home's "New in 2027" column (owner, 20 December): each card is put away on its own, the dismissal survives a
+// restart, and the column goes with the last card so the Recent table keeps the whole width. The board draws no close
+// control on these cards, so the control is the one the board already uses to close a panel tab.
+FTEST(filmdraft2027_home_news_cards_are_dismissed_one_by_one) {
+    const auto dir = freshDir("fd2027_news");
+    {
+        FakeHost host(dir);
+        fd::Editor ed(host, paths());
+        std::string err;
+        FCHECK(ed.load(err));
+        FCHECK(ed.homeNewsColumnShown());
+        ed.dismissNews("object-mask");
+        FCHECK(ed.newsDismissed("object-mask"));
+        FCHECK(ed.homeNewsColumnShown());  // three cards are still there, so the column stays
+        ed.dismissNews("enhance-speech");
+        ed.dismissNews("text-based-editing");
+        FCHECK(ed.homeNewsColumnShown());
+        ed.dismissNews("auto-reframe");
+        FCHECK(!ed.homeNewsColumnShown());  // the last card takes the column with it
+        ed.dismissNews("object-mask");      // dismissing again changes nothing and does not throw
+        FCHECK(!ed.homeNewsColumnShown());
+    }
+    // A restart remembers every card that was put away, and nothing else.
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(!ed.homeNewsColumnShown());
+    FCHECK(ed.newsDismissed("object-mask") && ed.newsDismissed("enhance-speech") && ed.newsDismissed("text-based-editing") &&
+           ed.newsDismissed("auto-reframe"));
+    FCHECK(!ed.newsDismissed("a-card-that-does-not-exist"));
+}

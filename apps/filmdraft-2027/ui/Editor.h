@@ -122,6 +122,14 @@ public:
 
     bool load(std::string& error);  // menus, tokens, workspace, recent projects
     void setTheme(const std::string& name);
+    // Home's "New in 2027" column: the owner asked for each card to be dismissible on its own, for the dismissal
+    // to survive a restart, and for the column to go - with the Recent table taking its width - when the last card
+    // is dismissed. The board draws no close control on these cards, so the control is the one the board already
+    // uses to close a panel tab: a bare 10 px close glyph in the muted colour, with no background of its own.
+    bool newsDismissed(const std::string& id) const { return m_dismissedNews.count(id) != 0; }
+    void dismissNews(const std::string& id);
+    bool homeNewsColumnShown() const;
+
     // The colour a board colour becomes under the current theme: what the test reads to prove a theme really changed
     // the colours rather than only the stored name.
     Color themeColor(Color board) const { return T(board); }
@@ -780,6 +788,7 @@ private:
     std::string liveText(const std::string& page, const std::string& s);
     void loadPrefs();
     void savePrefs();
+    std::set<std::string> m_dismissedNews;  // the "New in 2027" cards this computer has put away
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
     bool prefBool(const std::string& page, const std::string& label, bool fallback) const;
     std::vector<std::string> prefChoices(const std::string& page, const std::string& label, const std::string& boardValue);
