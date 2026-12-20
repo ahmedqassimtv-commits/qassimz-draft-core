@@ -675,8 +675,25 @@ jobs:
               Get-Content "$PWD\$name.err" -ErrorAction SilentlyContinue | Write-Host
             }
           }
-          # The settings are put back to nothing, so the steps after this one are not Arabic by accident.
+          # The same two screens in English at the smallest window and at a common laptop size: the owner reports the
+          # layout running together when the window is small, and the Arabic labels are not the only ones that can
+          # collide. Removing the preferences file is what makes the program start in English again.
           Remove-Item $prefs -ErrorAction SilentlyContinue
+          $env:FILMDRAFT_SHOT_SCALE = '1.0'
+          foreach ($size in @('1024x640', '1366x768')) {
+            foreach ($shot in $shots) {
+              $env:FILMDRAFT_SHOT_SIZE = $size
+              $name = "en-$($shot.name)-$size"
+              $png = "$PWD\$name.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_SHOT = $png
+              if ($shot.script) { $env:FILMDRAFT_SCRIPT = "$PWD\rtl-steps.json" } else { Remove-Item Env:FILMDRAFT_SCRIPT -ErrorAction SilentlyContinue }
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$PWD\$name.log" -RedirectStandardError "$PWD\$name.err"
+              if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "HANG: $name did not close within 120 s"; $failed = $true }
+              elseif (-not (Test-Path $png)) { Write-Host "$name`: the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+            }
+          }
           if ($failed) { Write-Error 'the Arabic pictures were not produced; the program output above says why'; exit 1 }
       - name: Keep the Arabic pictures
         if: always()
@@ -687,6 +704,9 @@ jobs:
             rtl-*.png
             rtl-*.log
             rtl-*.err
+            en-*.png
+            en-*.log
+            en-*.err
           if-no-files-found: warn
       # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
       # pictured at the same size and compared: the light picture must not still be dark anywhere.
