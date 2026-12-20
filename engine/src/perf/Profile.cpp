@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - adaptive performance profile.
+// Draft Core engine (EffectDraft Suite) - adaptive performance profile.
 #include "qd/perf/Profile.h"
 
 #include <algorithm>

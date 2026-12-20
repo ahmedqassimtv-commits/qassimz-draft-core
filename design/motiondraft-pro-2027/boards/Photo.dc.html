@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Photo</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>body{margin:0}</style>
+</helmet>
+<div style="position: relative; width: 100%; aspect-ratio: {{ratio}}; overflow: hidden; background: #000000; line-height: 0">
+<img src="{{src}}" alt="{{alt}}" loading="eager" decoding="async" style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; filter: {{filter}}">
+<sc-if value="{{isTitle}}" hint-placeholder-val="{{ false }}">
+<svg viewBox="0 0 640 360" width="100%" height="100%" preserveAspectRatio="xMidYMid slice" style="position: absolute; inset: 0; display: block">
+<defs><linearGradient id="tt-sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#000000" stop-opacity=".35"></stop><stop offset="100%" stop-color="#000000" stop-opacity=".7"></stop></linearGradient></defs>
+<rect width="640" height="360" fill="url(#tt-sh)"></rect>
+<rect x="250" y="196" width="140" height="2" fill="#F0A34A"></rect>
+<text x="320" y="176" text-anchor="middle" fill="#f2f2f2" font-family="Barlow, Vazirmatn, system-ui, sans-serif" font-size="52" font-weight="600" letter-spacing="12">THE NILE</text>
+<text x="320" y="226" text-anchor="middle" fill="#d8d8d8" font-family="Barlow, Vazirmatn, system-ui, sans-serif" font-size="15" letter-spacing="5">A RIVER OF STORIES</text>
+</svg>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"scene": {"editor": "enum", "options": ["felucca", "drone", "market", "village", "desert", "night", "interview", "interior", "cafe", "river", "title"], "default": "felucca"}, "filter": {"editor": "text", "default": "none"}, "ratio": {"editor": "text", "default": "3 / 2"}, "$preview": {"width": 600, "height": 400}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const s = this.props.scene ?? 'felucca';
+    const alt = {"felucca": "A felucca on the Nile at sunset", "drone": "Aerial view of the Nile through the city", "market": "A market stall with produce", "village": "A painted Nubian house", "desert": "Sand dunes at sunrise", "night": "The city by the river at night", "interview": "A man speaking to camera, medium shot", "interior": "A Nubian house interior in sunlight", "cafe": "Men sitting outside a traditional cafe", "river": "Boats on the Nile in daylight", "title": "Opening title: The Nile"}[s] ?? '';
+    const file = s === 'title' ? 'desert' : (alt ? s : 'felucca');
+    const f = this.props.filter ?? 'none';
+    const SRC = {"felucca": "/_blob/5c989dd92bd2450452219b1631159f76", "drone": "/_blob/3860020616628a16f1ec768efe6b3d06", "market": "/_blob/347df77b9f3abcbea8b689ea1a56fb59", "village": "/_blob/6dae8bded86afa7ab9ef0473c014944d", "desert": "/_blob/f7b0ba0a078c4a120169702c811186b3", "night": "/_blob/640600f6337aa54d3d427219b11e0edd", "interview": "/_blob/7aac304c3ddd021145cb7343f7938de6", "interior": "/_blob/5231f6d618d8e8ffec8cd328f260934d", "cafe": "/_blob/4f9d289a7200bb929f437f4784d272d7", "river": "/_blob/67a37d9af8fc3d9c207279c9ca59d7dc"};
+    return { src: SRC[file], alt, isTitle: s === 'title', filter: s === 'title' ? 'brightness(.62) saturate(.8) ' + (f === 'none' ? '' : f) : f, ratio: this.props.ratio ?? '3 / 2' };
+  }
+}
+</script>
+</body>
+</html>
