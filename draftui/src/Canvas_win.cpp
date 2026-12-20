@@ -472,22 +472,40 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     // only thing that changes - the text stays exactly where the screen asked for it, and the marks above and below
     // its line box are drawn instead of being cut.
     const D2D1_RECT_F px = m->pixelRect(box);
-    D2D1_RECT_F clip = px;
+    // A single line is centred vertically in the box the screen passed, and that box is a layout slot in design pixels,
+    // not the height this font needs: a 13 px slot holding a 15.5 px line overflows both sides, and the clip cut the
+    // overflow. The box the text is laid out in is therefore taken from the font's own line spacing whenever that is
+    // taller, grown by the same amount above and below so the line keeps the centre the screen asked for. That makes
+    // the box a property of the font and the line, never of the window: every size and every scale gives the same
+    // whole letters.
+    D2D1_RECT_F box2 = px;
+    float lineSpacing = 0;
+    {
+        FLOAT spacing = 0, baseline = 0;
+        DWRITE_LINE_SPACING_METHOD method = DWRITE_LINE_SPACING_METHOD_DEFAULT;
+        if (SUCCEEDED(format->GetLineSpacing(&method, &spacing, &baseline)) && spacing > 0) lineSpacing = float(spacing);
+    }
+    if (!st.wrap && lineSpacing > box2.bottom - box2.top) {
+        const float grow = (lineSpacing - (box2.bottom - box2.top)) / 2.0f;
+        box2.top -= grow;
+        box2.bottom += grow;
+    }
+    D2D1_RECT_F clip = box2;
     if (hasArabicScript(utf8)) {
         const float pad = std::max(3.0f, style.size * 0.28f);
         clip.top -= pad;
         clip.bottom += pad;
     }
     ComPtr<IDWriteTextLayout> layout;
-    h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), px.right - px.left,
-                                    px.bottom - px.top, &layout);
+    h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), box2.right - box2.left,
+                                    box2.bottom - box2.top, &layout);
     if (FAILED(h)) return qd::makeError(hr("draftui: text layout", h));
     auto b = m->brush(st.color);
     if (!b) return qd::makeError("draftui: text brush");
     m->target->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
     // No NO_SNAP: that option puts every stem on a fractional pixel, which blurs text at any scale. Letting Direct2D
     // snap the glyphs to the device pixel grid is what makes it read as crisp at 100 %, 125 % and 150 %.
-    m->target->DrawTextLayout(D2D1::Point2F(px.left, px.top), layout.Get(), b.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
+    m->target->DrawTextLayout(D2D1::Point2F(box2.left, box2.top), layout.Get(), b.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
     m->target->PopAxisAlignedClip();
     return {};
 }
