@@ -733,6 +733,9 @@ private:
     void createMulticam(const std::string& name);  // Sequence > Create Multi-Camera: one video track per selected clip
     std::string timelineName() const;              // the open sequence's name
     qd_id m_multicamSource = 0;                    // the sequence the multicam dialog was opened from
+    double measureTrackLufs(qd_id track, bool& ok);  // one audio track's own mix, other tracks muted for it
+    qd_id trackOfClip(qd_id clip) const;  // the audio track a clip sits on, or 0 when it is not on one
+    void normalizeMixTrack();  // Clip > Audio Options > Normalize Mix Track
     void makeSubsequence();   // Sequence > Make Subsequence: the marked range as its own sequence
     void askAddTracks();      // Sequence > Add Tracks: how many video and how many audio
     void acceptAddTracks();

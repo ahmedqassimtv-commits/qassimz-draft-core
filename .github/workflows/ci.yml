@@ -258,7 +258,7 @@ jobs:
       - name: Configure
         run: >
           CC=clang-18 CXX=clang++-18 cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQD_FUZZERS=ON
-          -DQD_WITH_GPU=OFF -DQD_QCORE_TESTS=OFF -DQD_BUILD_TESTS=OFF -DQD_BUILD_FILMDRAFT=OFF -DQD_BUILD_APPS=OFF
+          -DQD_WITH_GPU=OFF -DQD_QCORE_TESTS=OFF -DQD_BUILD_TESTS=OFF -DQD_BUILD_APPS=OFF
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           "-DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link,address,undefined" "-DCMAKE_C_FLAGS=-fsanitize=fuzzer-no-link,address,undefined"
       - name: Build
@@ -362,11 +362,11 @@ jobs:
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      # GPU off: the runner has no Vulkan SDK or GPU. FilmDraft Pro (Qt) is not built here either. What this job
+      # GPU off: the runner has no Vulkan SDK or GPU. What this job
       # proves is that every Windows source (the _WIN32 code of the engine and of the qcore modules: transport,
       # process hardening, DPAPI, Authenticode, the isolated worker) compiles and its tests pass on Windows.
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_BUILD_FILMDRAFT=OFF
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
       - name: Build
         run: cmake --build --preset windows-release
       # The header is the promise; the DLL is what the app links against. A function declared QD_API that the
@@ -720,7 +720,7 @@ jobs:
 
   # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
   # shader or GPU-path change could reach main without MSVC ever compiling it. This job compiles it and runs the same
-  # tests. The FilmDraft app is not built here: it needs Qt 6, which vcpkg.json does not carry yet.
+  # tests.
   windows-gpu:
     name: Windows build + tests (MSVC, Vulkan on)
     runs-on: windows-2025
@@ -758,7 +758,7 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON -DQD_BUILD_FILMDRAFT=OFF 2>&1 | Tee-Object -FilePath configure-gpu.txt
+          cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON 2>&1 | Tee-Object -FilePath configure-gpu.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # QD_WITH_GPU=ON only asks for the backend: when the Vulkan SDK or glslangValidator is missing, CMake warns and
       # quietly turns it off, and this job would then be green while compiling none of the GPU path - the exact thing

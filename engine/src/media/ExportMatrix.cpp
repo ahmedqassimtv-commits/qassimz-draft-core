@@ -61,6 +61,15 @@ const VideoRow kVideo[] = {
     {"dnxhr-mov", "DNxHR · QuickTime", "mov", "dnxhd", "dnxhr_hq", "pcm_s16le", "PCM 16-bit", "mov",
      "dnxhr_lb,dnxhr_sq,dnxhr_hq,dnxhr_hqx,dnxhr_444"},
     {"mpeg4-avi", "MPEG-4 Part 2 · AVI", "avi", "mpeg4", "", "pcm_s16le", "PCM 16-bit", "avi", ""},
+    // AV1 was offered in MP4 and Matroska only. WebM takes it too, with Opus, and its own muxer refuses anything
+    // else - the row carries that sound and no other.
+    {"av1-webm", "AV1 · WebM", "webm", "av1", "", "libopus", "Opus 192 kbit/s", "webm", ""},
+    // CineForm: an editing coding, wavelet, intra-only, and one of the few that opens in After Effects and Resolve
+    // without a licence. FFmpeg's own encoder, so it is in every build.
+    {"cineform-mov", "CineForm · QuickTime", "mov", "cfhd", "", "pcm_s16le", "PCM 16-bit", "mov", ""},
+    // Animated stills. No sound in either container, so the row carries none and the page offers none.
+    {"gif", "GIF · animated", "gif", "gif", "", "", "", "gif", ""},
+    {"apng", "APNG · animated PNG", "apng", "apng", "", "", "", "png", ""},
 };
 
 struct StillRow {
@@ -213,7 +222,9 @@ const std::vector<ExportFormat>& videoExportFormats() {
             // What each container really takes. MP4 and the Apple/MPEG containers: AAC. MOV, MXF and AVI: PCM.
             // Matroska: AAC or Opus. WebM: Opus only.
             const std::string c = r.container;
-            if (c == "matroska") {
+            if (c == "gif" || c == "apng") {
+                f.audioOptions = {};  // neither container has a sound stream at all
+            } else if (c == "matroska") {
                 f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}};
             } else if (c == "webm") {
                 f.audioOptions = {{"libopus", "Opus 192 kbit/s"}};

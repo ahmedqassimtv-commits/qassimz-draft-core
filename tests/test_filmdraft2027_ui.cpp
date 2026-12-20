@@ -1416,3 +1416,79 @@ FTEST(filmdraft2027_effect_controls_rows_come_from_the_board) {
     const auto loose = fd::effectRowPlan(*blur, {"blurriness", "BLUR-DIMENSIONS"});
     FCHECK(loose[0] == "live:0" && loose[1] == "live:1");
 }
+
+FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
+    // Clip > Audio Options > Normalize Mix Track: the selected track's own mix is measured (other audio tracks muted
+    // for that moment and put back), and the track is moved by the difference to the target.
+    namespace fs = std::filesystem;
+    const auto dir = freshDir("fd2027_normalize");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    const fs::path wav = fs::path(dir) / "tone.wav";
+    {
+        const int rate = 8000, n = rate;
+        std::ofstream f(wav, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+        f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(std::uint16_t(std::int16_t(8192 * std::sin(2 * 3.14159265 * 440 * i / rate))));
+    }
+    const std::string ws = wav.string();
+    const char* wp[] = {ws.c_str()};
+    FCHECK(qd_media_import(p, wp, 1, 0) != nullptr);
+    const qd_id a1 = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id a2 = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id clip = qd_clip_add_media(p, seq, a1, ws.c_str(), 0.0, 0.0, 0.0);  // start 0, source in 0, whole file
+    FCHECK(clip != 0);
+    ed.refreshForTests();
+    ed.selectForTests({clip});
+    FCHECK(ed.enabledForTests("Normalize Mix Track…"));
+    const auto audioTracks = [&]() {
+        const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("audioTracks");
+    };
+    // Which entry is the track the clip is on: the sequence already has audio tracks of its own, so the index is
+    // looked up by id rather than assumed.
+    const auto trackIndex = [&]() {
+        const qd::Json tracks = audioTracks();  // held, not bound to a temporary's array
+        const auto& arr = tracks.asArray();
+        for (std::size_t i = 0; i < arr.size(); ++i) {
+            const qd::Json& id = arr.at(i).at("id");
+            const qd_id got = id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber());
+            if (got == a1) return i;
+        }
+        return std::size_t(0);
+    };
+    const std::size_t onTrack = trackIndex();
+    const double before = audioTracks().asArray().at(onTrack).at("volumeDb").asNumber();
+    FCHECK(std::fabs(before) < 1e-6);
+    ed.command("Normalize Mix Track…");
+    FCHECK(ed.dialogOpen() == "normalize-track");
+    const double measured = std::atof((*ed.dialogTextForTests())["measured"].c_str());
+    FCHECK(measured < 0.0 && measured > -60.0);
+    (*ed.dialogTextForTests())["target"] = "-20.0";
+    FCHECK(ed.acceptClipDialogForTests() && ed.dialogOpen().empty());
+    const auto after = audioTracks();
+    const double moved = after.asArray().at(onTrack).at("volumeDb").asNumber();
+    FCHECK(std::fabs(moved - (-20.0 - measured)) < 0.6);
+    // Every other audio track is back exactly as it was: unmuted, untouched.
+    for (std::size_t i = 0; i < after.asArray().size(); ++i) {
+        if (i == onTrack) continue;
+        FCHECK(!after.asArray().at(i).at("muted").asBool());
+        FCHECK(std::fabs(after.asArray().at(i).at("volumeDb").asNumber()) < 1e-6);
+    }
+    FCHECK(a2 != 0);
+    // Measuring again now reads the target: the move was real, not a bookkeeping change.
+    ed.command("Normalize Mix Track…");
+    FCHECK(ed.dialogOpen() == "normalize-track");
+    const double again = std::atof((*ed.dialogTextForTests())["measured"].c_str());
+    FCHECK(std::fabs(again - -20.0) < 0.6);
+    ed.acceptClipDialogForTests();
+}
