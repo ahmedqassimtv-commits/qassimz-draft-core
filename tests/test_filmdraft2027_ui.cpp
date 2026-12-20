@@ -1394,3 +1394,25 @@ FTEST(filmdraft2027_multicam_sequence_has_one_track_per_angle) {
     FCHECK(ed.key('1', 0));
     FCHECK(ed.activeAngleForTests() == 0);
 }
+
+// Effect Controls draws each effect's rows from its board (fx_specs.json): the board's order, and a row the engine
+// does not implement stays visible and disabled instead of disappearing.
+FTEST(filmdraft2027_effect_controls_rows_come_from_the_board) {
+    FakeHost host(freshDir("fd2027_ec_rows"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const qd::Json* blur = ed.effectSpec("filter.blur");
+    FCHECK(blur != nullptr && blur->at("rows").isArray() && blur->at("rows").size() == 3);
+    // The board's three rows, in its order: two the engine has, one it does not (Repeat Edge Pixels).
+    const auto plan = fd::effectRowPlan(*blur, {"Blurriness", "Blur Dimensions"});
+    FCHECK(plan.size() == 3);
+    FCHECK(plan[0] == "live:0" && plan[1] == "live:1");
+    FCHECK(plan[2] == "board:Repeat Edge Pixels");
+    // An engine parameter the board does not name is still drawn, after the board's rows.
+    const auto more = fd::effectRowPlan(*blur, {"Blurriness", "Something the board never names"});
+    FCHECK(more.size() == 4 && more.back() == "live:1");
+    // A row label the engine writes differently still matches (case and punctuation are ignored).
+    const auto loose = fd::effectRowPlan(*blur, {"blurriness", "BLUR-DIMENSIONS"});
+    FCHECK(loose[0] == "live:0" && loose[1] == "live:1");
+}
