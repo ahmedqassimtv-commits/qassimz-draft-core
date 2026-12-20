@@ -102,6 +102,11 @@ void Editor::openClipDialog(const std::string& kind) {
         m_editId = "dlg:name";
         m_editText = nullptr;
         m_caret = d.text["name"].size();
+    } else if (kind == "remove-attrs") {
+        if (sel.empty()) return;
+        d.w = 380;
+        d.h = 330;
+        for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects"}) d.flag[k] = false;
     } else if (kind == "proxies") {
         std::vector<std::string> paths;
         for (const auto& m : m_media)
@@ -184,6 +189,15 @@ void Editor::paintClipDialog(const Rect& card) {
         const std::size_t n = m_selected.size();
         text("The " + std::to_string(n) + (n == 1 ? " selected clip becomes" : " selected clips become") + " one clip that opens as its own sequence.",
              {card.x + 16, card.y + 88, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "remove-attrs") {
+        dialogFrame(card, "Remove Attributes");
+        text("Attributes", {card.x + 16, card.y + 56, 200, 13}, 11, C::textFaint, 600);
+        static const std::pair<const char*, const char*> kRows[] = {{"motion", "Motion"}, {"opacity", "Opacity"},
+            {"effects", "Video Effects"}, {"timeremap", "Time Remapping"}, {"volume", "Volume"}, {"audioeffects", "Audio Effects"}};
+        for (int i = 0; i < 6; ++i)
+            checkBox(std::string("ra:") + kRows[i].first, card.x + 16, card.y + 78 + float(i) * 28, d.flag[kRows[i].first], kRows[i].second);
+        text("Each one goes back to its default on every selected clip.", {card.x + 16, card.y + 250, card.w - 32, 14}, 11.5f,
+             C::textFaint);
     } else if (d.kind == "proxies") {
         dialogFrame(card, "Create Proxies");
         // the engine's proxy presets, grouped by codec (FORMAT) - qd_proxy_presets_json
@@ -266,6 +280,18 @@ bool Editor::acceptClipDialog() {
                 ok = false;
                 if (why.empty()) why = lastError();
             }
+        }
+    } else if (d.kind == "remove-attrs") {
+        unsigned what = 0;
+        for (auto [key, bit] : {std::pair<const char*, unsigned>{"motion", 1}, {"opacity", 2}, {"effects", 4},
+                                {"timeremap", 8}, {"volume", 16}, {"audioeffects", 32}})
+            if (d.flag.count(key) && d.flag.at(key)) what |= bit;
+        if (what == 0) {
+            ok = false;
+            why = "Choose at least one attribute to remove.";
+        } else {
+            ok = qd_clips_remove_attributes(m_project, m_seq, sel.data(), int(sel.size()), what) == 1;
+            if (!ok) why = lastError();
         }
     } else if (d.kind == "nest") {
         const std::string name = d.text.at("name");
