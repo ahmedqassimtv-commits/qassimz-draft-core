@@ -733,6 +733,23 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             float g1 = audio::dbToGain(clip->volumeDb.valueAt(clip->localTime(oe)));
             AudioBuffer slice(static_cast<size_t>(i1 - i0), fmt.channels);
             audio::mixInto(slice, buf.value(), g0, g1, clip->pan);
+            // Audio transition-in envelope (Constant Gain / Constant Power / Exponential Fade).
+            if (clip->transitionIn && clip->transitionIn->duration > Rational(0) &&
+                clip->transitionIn->type.rfind("atrans.", 0) == 0) {
+                const double td = clip->transitionIn->duration.toDouble();
+                const double osSec = (os - clip->start).toDouble();
+                if (osSec < td) {
+                    float* sd = slice.data();
+                    const double invSr = 1.0 / static_cast<double>(fmt.sampleRate);
+                    for (size_t k = 0; k < slice.frames(); ++k) {
+                        const double ltSec = osSec + static_cast<double>(k) * invSr;
+                        if (ltSec >= td) break;
+                        float outG = 1.0f, inG = 1.0f;
+                        audioTransitionGains(clip->transitionIn->type, static_cast<float>(ltSec / td), outG, inG);
+                        for (int c = 0; c < fmt.channels; ++c) sd[k * fmt.channels + c] *= inG;
+                    }
+                }
+            }
             float* d = bus.data() + i0 * fmt.channels;
             for (size_t k = 0; k < slice.samples().size(); ++k) d[k] += slice.samples()[k];
             hasSignal = true;

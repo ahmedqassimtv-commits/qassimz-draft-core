@@ -642,7 +642,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "atrans.constant_gain"
  },
  {
   "slug": "constant-power",
@@ -671,7 +671,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "atrans.constant_power"
  },
  {
   "slug": "corner-pin",
@@ -1012,7 +1012,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "afx.denoise"
  },
  {
   "slug": "de-reverb",
@@ -1053,7 +1053,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "afx.dereverb"
  },
  {
   "slug": "delay",
@@ -1383,7 +1383,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "afx.dynamics"
  },
  {
   "slug": "echo",
@@ -1518,7 +1518,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "afx.enhance_speech"
  },
  {
   "slug": "exponential-fade",
@@ -1547,7 +1547,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "atrans.exponential_fade"
  },
  {
   "slug": "extract",
@@ -2723,7 +2723,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "afx.multiband_compressor"
  },
  {
   "slug": "noise",
