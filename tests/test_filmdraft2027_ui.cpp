@@ -937,6 +937,19 @@ FTEST(filmdraft2027_version_is_one_string) {
     FCHECK(iss.good());
     const std::string setup((std::istreambuf_iterator<char>(iss)), std::istreambuf_iterator<char>());
     FCHECK(setup.find("#define AppVersion   \"" + version + "\"") != std::string::npos);
+    // The version resource is generated from the same header, so the file in the tree must hold no version of its
+    // own - it names the placeholders instead. A literal in it would be the second copy, and it is the copy Explorer
+    // shows under Properties > Details, so it is the one that would go stale with nothing failing.
+    std::ifstream rc(root / "apps" / "filmdraft-2027" / "FilmDraftPro2027.rc.in");
+    FCHECK(rc.good());
+    const std::string resource((std::istreambuf_iterator<char>(rc)), std::istreambuf_iterator<char>());
+    FCHECK(resource.find("\"CompanyName\", \"EffectDraft\"") != std::string::npos);
+    FCHECK(resource.find("\"ProductName\", \"FilmDraft Pro 2027\"") != std::string::npos);
+    FCHECK(resource.find("\"FileDescription\", \"FilmDraft Pro 2027\"") != std::string::npos);
+    FCHECK(resource.find("\"LegalCopyright\", \"Copyright (c) 2026 EffectDraft\"") != std::string::npos);
+    FCHECK(resource.find("@FILMDRAFT_VERSION_STRING@") != std::string::npos);
+    FCHECK(resource.find("@FILMDRAFT_VERSION_MAJOR@") != std::string::npos);
+    FCHECK(resource.find(version) == std::string::npos);
 }
 
 FTEST(filmdraft2027_home_has_no_menu_bar) {

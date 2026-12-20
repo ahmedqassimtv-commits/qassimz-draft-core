@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core (EffectDraft Space) - the export formats the engine offers, and which of them this build and this machine
+// Draft Core (EffectDraft Suite) - the export formats the engine offers, and which of them this build and this machine
 // can really write. The program lists exactly this: a format that cannot run is reported with the reason, never
 // offered and then failed.
 #include <string>
