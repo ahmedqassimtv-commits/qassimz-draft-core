@@ -260,6 +260,13 @@ TRTEST(transcribe_whisper_engine_runs_on_arabic_fixture) {
         opts["expectedSha256"] = modelHash.value();
         opts["language"] = "ar";
         opts["useGpu"] = true;
+#if defined(__SANITIZE_THREAD__)
+        // Under ThreadSanitizer, ggml runs on one thread. Its CPU thread pool hands work between threads with
+        // atomic fences, which ThreadSanitizer does not model, so with several threads it reports a race between
+        // two ggml workers (CI run on #172, both stacks inside ggml, created by the transcription worker). Our own
+        // job thread, its status and its cancel flag still run concurrently with this test thread and stay checked.
+        opts["threads"] = 1;
+#endif
         qd_id jid = qd_transcribe_start(nullptr, opts.dump(0).c_str());
         TRCHECK(jid != 0);
         TRCHECK(qd_transcribe_wait(jid, 60000) == 1);
