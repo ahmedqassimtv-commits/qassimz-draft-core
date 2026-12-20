@@ -86,6 +86,13 @@ void Editor::copyAttributes() {
 
 // One audio track's own mix. qd_sequence_measure_loudness measures the whole sequence, so every other audio track is
 // muted for the measurement and put back exactly as it was: a normalize must not leave the mix changed.
+// The audio track a clip sits on, or 0 when the clip is not on an audio track (or is not in the view yet).
+qd_id Editor::trackOfClip(qd_id clip) const {
+    for (const auto& c : m_clips)
+        if (c.id == clip && c.track < m_tracks.size() && !m_tracks[c.track].video) return m_tracks[c.track].id;
+    return 0;
+}
+
 double Editor::measureTrackLufs(qd_id track, bool& ok) {
     ok = false;
     if (!m_project || m_seq == 0) return 0;
