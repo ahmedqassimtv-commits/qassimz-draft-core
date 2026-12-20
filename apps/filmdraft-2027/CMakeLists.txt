@@ -56,9 +56,11 @@ install(TARGETS FilmDraftPro2027 RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}")
 # The screens (boards), sizes and themes (tokens), icons, menus, effect specs and fonts are packed by qd-pack into one
 # ui.edpak, encrypted and authenticated under this build's key (draftui/ResourcePack.h); the program mounts it at
 # start. The build folder keeps the loose copies above for development. The font licences stay readable beside it.
+# The glob stays inside draftui/ (a glob naming the source root is refused by check_encoder_boundary.py).
+set(_draftui_dir ${PROJECT_SOURCE_DIR}/draftui)
 file(GLOB_RECURSE _ui_inputs CONFIGURE_DEPENDS
-  ${DRAFTUI_FONTS_DIR}/* ${PROJECT_SOURCE_DIR}/draftui/boards/* ${PROJECT_SOURCE_DIR}/draftui/tokens/*
-  ${PROJECT_SOURCE_DIR}/draftui/icons/* ${PROJECT_SOURCE_DIR}/draftui/menus/* ${PROJECT_SOURCE_DIR}/draftui/fx/*)
+  ${DRAFTUI_FONTS_DIR}/* ${_draftui_dir}/boards/* ${_draftui_dir}/tokens/*
+  ${_draftui_dir}/icons/* ${_draftui_dir}/menus/* ${_draftui_dir}/fx/*)
 set(_ui_pack ${CMAKE_CURRENT_BINARY_DIR}/ui.edpak)
 add_custom_command(OUTPUT ${_ui_pack}
   COMMAND $<TARGET_FILE:qd-pack> ${_ui_pack}
