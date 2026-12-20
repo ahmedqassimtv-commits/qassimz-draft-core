@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - video effects library.
+// Draft Core engine (EffectDraft Space) - video effects library.
 // Categories mirror a professional NLE Effects panel. Every effect has a CPU reference
 // implementation; effects built on PixelOpNode also run on the GPU with identical results.
 #include <deque>
@@ -1641,6 +1641,371 @@ private:
     }
 };
 
+// ================================================================ missing FX batch 1 (CPU + GPU)
+gpu::TexturePtr fxMissing1Kernel(gpu::Device& dev, gpu::Texture& src, int mode, int extra,
+                                 std::initializer_list<float> params, gpu::Texture* extraTex = nullptr) {
+    struct {
+        int w, h, mode, extra;
+        float p[24];
+    } pc{src.width(), src.height(), mode, extra, {}};
+    std::copy(params.begin(), params.end(), pc.p);
+    auto out = dev.create(src.width(), src.height());
+    std::vector<gpu::Texture*> tex{out.get(), &src};
+    if (extraTex) tex.push_back(extraTex);
+    dev.dispatch({"fx_missing1", tex, &pc, sizeof(pc), {}, (src.width() + 15) / 16, (src.height() + 15) / 16});
+    return out;
+}
+
+float wrapPositive(float x, float period) {
+    float r = x - period * std::floor(x / period);
+    if (r < 0.0f) r += period;
+    if (r >= period) r = 0.0f;
+    return r;
+}
+
+class LinearWipeFx final : public Node {
+public:
+    LinearWipeFx() : Node("fx.transition.linear_wipe", 1) {
+        addFloat("completion", "Transition Completion", 0.0f, 0.0f, 100.0f);
+        addFloat("angle", "Wipe Angle", 90.0f, -360.0f, 360.0f);
+        addFloat("feather", "Feather", 0.0f, 0.0f, 500.0f);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const float comp = clamp01(getFloat("completion", ctx.time) / 100.0f);
+        if (comp <= 0.0f) return copyOf(in[0]);
+        const Image& src = *in[0];
+        const int w = src.width(), h = src.height();
+        if (comp >= 1.0f) return std::make_shared<Image>(w, h);
+
+        const float rad = degToRad(getFloat("angle", ctx.time));
+        const float dx = std::sin(rad), dy = -std::cos(rad);
+        const float feather = std::max(0.0f, px("feather", ctx));
+        const float halfSpan = 0.5f * (std::fabs(dx) * static_cast<float>(w) + std::fabs(dy) * static_cast<float>(h));
+        const float edge = lerp(-halfSpan - feather * 0.5f, halfSpan + feather * 0.5f, comp);
+
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        const float hw = static_cast<float>(w) * 0.5f;
+        const float hh = static_cast<float>(h) * 0.5f;
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y) {
+                const float ry = static_cast<float>(y) + 0.5f - hh;
+                for (int x = 0; x < w; ++x) {
+                    const float rx = static_cast<float>(x) + 0.5f - hw;
+                    const float proj = rx * dx + ry * dy;
+                    const float sd = proj - edge;
+                    const float keep = feather <= 1e-4f ? (sd >= 0.0f ? 1.0f : 0.0f) : clamp01(sd / feather + 0.5f);
+                    out->setPixel(x, static_cast<int>(y), src.pixel(x, static_cast<int>(y)) * keep);
+                }
+            }
+        });
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        const float comp = clamp01(getFloat("completion", ctx.time) / 100.0f);
+        if (comp <= 0.0f) return dev.copy(*in[0]);
+        const int w = in[0]->width(), h = in[0]->height();
+        if (comp >= 1.0f) {
+            auto out = dev.create(w, h);
+            dev.fill(*out, {0, 0, 0, 0});
+            return out;
+        }
+        const float rad = degToRad(getFloat("angle", ctx.time));
+        const float dx = std::sin(rad), dy = -std::cos(rad);
+        const float feather = std::max(0.0f, px("feather", ctx));
+        const float halfSpan = 0.5f * (std::fabs(dx) * static_cast<float>(w) + std::fabs(dy) * static_cast<float>(h));
+        const float edge = lerp(-halfSpan - feather * 0.5f, halfSpan + feather * 0.5f, comp);
+        return fxMissing1Kernel(dev, *in[0], 0, 0, {dx, dy, edge, feather});
+    }
+};
+
+class RadialWipeFx final : public Node {
+public:
+    RadialWipeFx() : Node("fx.transition.radial_wipe", 1) {
+        addFloat("completion", "Transition Completion", 0.0f, 0.0f, 100.0f);
+        addFloat("start_angle", "Start Angle", 0.0f, -360.0f, 360.0f);
+        addVec2("center", "Wipe Center", {960.0f, 540.0f});
+        addChoice("wipe", "Wipe", {"Clockwise", "Counterclockwise", "Both"}, 0);
+        addFloat("feather", "Feather", 0.0f, 0.0f, 500.0f);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const float comp = clamp01(getFloat("completion", ctx.time) / 100.0f);
+        if (comp <= 0.0f) return copyOf(in[0]);
+        const Image& src = *in[0];
+        const int w = src.width(), h = src.height();
+        if (comp >= 1.0f) return std::make_shared<Image>(w, h);
+
+        const Vec2 c = pxv("center", ctx);
+        const float startRad = degToRad(getFloat("start_angle", ctx.time));
+        const int mode = std::clamp(static_cast<int>(std::lround(getFloat("wipe", ctx.time))), 0, 2);
+        const float feather = std::max(0.0f, px("feather", ctx));
+        const float twoPi = 2.0f * kPi;
+        const float sweep = (mode == 2) ? (comp * kPi) : (comp * twoPi);
+
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y) {
+                const float dy = static_cast<float>(y) + 0.5f - c.y;
+                for (int x = 0; x < w; ++x) {
+                    const float dx = static_cast<float>(x) + 0.5f - c.x;
+                    const float r = std::sqrt(dx * dx + dy * dy);
+                    const float ang = r > 1e-6f ? std::atan2(dx, -dy) : 0.0f;
+                    float rel = 0.0f;
+                    if (mode == 0) {
+                        rel = wrapPositive(ang - startRad, twoPi);
+                    } else if (mode == 1) {
+                        rel = wrapPositive(startRad - ang, twoPi);
+                    } else {
+                        const float diff = wrapPositive(ang - startRad + kPi, twoPi);
+                        rel = std::fabs(diff - kPi);
+                    }
+                    float keep = 1.0f;
+                    if (feather <= 1e-4f) {
+                        keep = (rel >= sweep) ? 1.0f : 0.0f;
+                    } else {
+                        const float arcDist = (rel - sweep) * r;
+                        keep = clamp01(arcDist / feather + 0.5f);
+                    }
+                    out->setPixel(x, static_cast<int>(y), src.pixel(x, static_cast<int>(y)) * keep);
+                }
+            }
+        });
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        const float comp = clamp01(getFloat("completion", ctx.time) / 100.0f);
+        if (comp <= 0.0f) return dev.copy(*in[0]);
+        const int w = in[0]->width(), h = in[0]->height();
+        if (comp >= 1.0f) {
+            auto out = dev.create(w, h);
+            dev.fill(*out, {0, 0, 0, 0});
+            return out;
+        }
+        const Vec2 c = pxv("center", ctx);
+        const float startRad = degToRad(getFloat("start_angle", ctx.time));
+        const int mode = std::clamp(static_cast<int>(std::lround(getFloat("wipe", ctx.time))), 0, 2);
+        const float feather = std::max(0.0f, px("feather", ctx));
+        const float sweep = (mode == 2) ? (comp * kPi) : (comp * 2.0f * kPi);
+        return fxMissing1Kernel(dev, *in[0], 1, mode, {c.x, c.y, startRad, sweep, feather});
+    }
+};
+
+class Basic3DFx final : public Node {
+public:
+    Basic3DFx() : Node("fx.perspective.basic_3d", 1) {
+        addFloat("swivel", "Swivel", 0.0f, -360.0f, 360.0f);
+        addFloat("tilt", "Tilt", 0.0f, -360.0f, 360.0f);
+        addFloat("distance", "Distance to Image", 0.0f, -100.0f, 100.0f);
+        addBool("specular", "Show Specular Highlight", false);
+        addBool("wireframe", "Draw Preview Wireframe", false);
+    }
+
+    struct Basis {
+        float ux, uy, uz;
+        float vx, vy, vz;
+        float nx, ny, nz;
+        float focal;
+        float zCenter;
+        bool specular;
+        bool wireframe;
+    };
+
+    Basis computeBasis(Time t, int w, int h) const {
+        const float sw = degToRad(getFloat("swivel", t));
+        const float ti = degToRad(getFloat("tilt", t));
+        const float cs = std::cos(sw), ss = std::sin(sw);
+        const float ct = std::cos(ti), st = std::sin(ti);
+        // R = Rx(tilt) * Ry(swivel)
+        // U = R * (1, 0, 0)
+        // V = R * (0, 1, 0)
+        // N = R * (0, 0, -1)
+        Basis b{};
+        b.ux = cs;
+        b.uy = st * ss;
+        b.uz = -ct * ss;
+        b.vx = 0.0f;
+        b.vy = ct;
+        b.vz = st;
+        b.nx = -ss;
+        b.ny = st * cs;
+        b.nz = -ct * cs;
+        b.focal = static_cast<float>(std::max(w, h));
+        const float dist = getFloat("distance", t);
+        b.zCenter = std::max(b.focal * 0.05f, b.focal * (1.0f + dist / 100.0f));
+        b.specular = getFloat("specular", t) > 0.5f;
+        b.wireframe = getFloat("wireframe", t) > 0.5f;
+        return b;
+    }
+
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const Image& src = *in[0];
+        const int w = src.width(), h = src.height();
+        const Basis b = computeBasis(ctx.time, w, h);
+        const float W = static_cast<float>(w), H = static_cast<float>(h);
+        const float p0dotN = b.zCenter * b.nz;
+        // Pre-normalized light vector matching shader
+        const float lLen = std::sqrt(0.35f * 0.35f + 0.45f * 0.45f + 0.82f * 0.82f);
+        const float lx = -0.35f / lLen, ly = -0.45f / lLen, lz = -0.82f / lLen;
+        const float invDiag = 1.0f / std::sqrt(W * W + H * H);
+        const float lw = std::max(1.0f, 0.008f * std::max(W, H));
+
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y) {
+                const float dy = static_cast<float>(y) + 0.5f - H * 0.5f;
+                for (int x = 0; x < w; ++x) {
+                    const float dx = static_cast<float>(x) + 0.5f - W * 0.5f;
+                    const float dz = b.focal;
+                    const float denom = dx * b.nx + dy * b.ny + dz * b.nz;
+                    if (std::fabs(denom) < 1e-6f) {
+                        out->setPixel(x, static_cast<int>(y), {0, 0, 0, 0});
+                        continue;
+                    }
+                    const float tHit = p0dotN / denom;
+                    if (tHit <= 0.0f) {
+                        out->setPixel(x, static_cast<int>(y), {0, 0, 0, 0});
+                        continue;
+                    }
+                    const float hx = dx * tHit, hy = dy * tHit, hz = dz * tHit;
+                    const float rx = hx, ry = hy, rz = hz - b.zCenter;
+                    const float u = rx * b.ux + ry * b.uy + rz * b.uz + W * 0.5f;
+                    const float v = rx * b.vx + ry * b.vy + rz * b.vz + H * 0.5f;
+                    if (u < 0.0f || u > W || v < 0.0f || v > H) {
+                        out->setPixel(x, static_cast<int>(y), {0, 0, 0, 0});
+                        continue;
+                    }
+                    if (b.wireframe) {
+                        const float edgeDist = std::min(std::min(u, W - u), std::min(v, H - v));
+                        const float diag1 = std::fabs(u * H - v * W) * invDiag;
+                        const float diag2 = std::fabs(u * H - (H - v) * W) * invDiag;
+                        const float dLine = std::min(edgeDist, std::min(diag1, diag2));
+                        const float a = clamp01(1.0f - std::max(0.0f, dLine - lw * 0.5f));
+                        out->setPixel(x, static_cast<int>(y), {a, a, a, a});
+                        continue;
+                    }
+                    Color c = src.sample(u, v);
+                    if (b.specular && c.a > 1e-6f) {
+                        const float vLen = std::sqrt(hx * hx + hy * hy + hz * hz);
+                        const float vx = -hx / vLen, vy = -hy / vLen, vz = -hz / vLen;
+                        const float sign = (b.nx * vx + b.ny * vy + b.nz * vz) >= 0.0f ? 1.0f : -1.0f;
+                        const float nfx = b.nx * sign, nfy = b.ny * sign, nfz = b.nz * sign;
+                        const float hvx = lx + vx, hvy = ly + vy, hvz = lz + vz;
+                        const float hLen = std::sqrt(hvx * hvx + hvy * hvy + hvz * hvz);
+                        const float ndh = hLen > 1e-6f ? std::max(0.0f, (nfx * hvx + nfy * hvy + nfz * hvz) / hLen) : 0.0f;
+                        const float spec = std::pow(ndh, 32.0f) * 0.55f;
+                        c.r += spec * c.a;
+                        c.g += spec * c.a;
+                        c.b += spec * c.a;
+                    }
+                    out->setPixel(x, static_cast<int>(y), c);
+                }
+            }
+        });
+        return out;
+    }
+
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        const Basis b = computeBasis(ctx.time, in[0]->width(), in[0]->height());
+        return fxMissing1Kernel(dev, *in[0], 2, 0,
+                                {b.ux, b.uy, b.uz, b.vx, b.vy, b.vz, b.nx, b.ny, b.nz, b.focal, b.zCenter,
+                                 b.specular ? 1.0f : 0.0f, b.wireframe ? 1.0f : 0.0f});
+    }
+};
+
+class TrackMatteKeyFx final : public Node {
+public:
+    TrackMatteKeyFx() : Node("fx.keying.track_matte_key", 1) {
+        addChoice("matte", "Matte",
+                  {"None", "Video 1", "Video 2", "Video 3", "Video 4", "Video 5", "Video 6", "Video 7", "Video 8"}, 0);
+        addChoice("composite_using", "Composite Using", {"Matte Alpha", "Matte Luma"}, 0);
+        addBool("reverse", "Reverse", false);
+    }
+
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        const auto it = ctx.externals.find("track_matte");
+        if (it == ctx.externals.end() || !it->second) return copyOf(in[0]);
+
+        const Image& src = *in[0];
+        const Image& matte = *it->second;
+        const int w = src.width(), h = src.height();
+        const int mw = matte.width(), mh = matte.height();
+        const bool useLuma = static_cast<int>(std::lround(getFloat("composite_using", ctx.time))) == 1;
+        const bool reverse = getFloat("reverse", ctx.time) > 0.5f;
+        const bool same = (mw == w && mh == h);
+
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const Color sp = src.pixel(x, static_cast<int>(y));
+                    const Color mp = same
+                                         ? matte.pixel(x, static_cast<int>(y))
+                                         : matte.sample((static_cast<float>(x) + 0.5f) * static_cast<float>(mw) / static_cast<float>(w),
+                                                        (static_cast<float>(y) + 0.5f) * static_cast<float>(mh) / static_cast<float>(h));
+                    float m = 0.0f;
+                    if (useLuma) {
+                        if (mp.a > 1e-6f) {
+                            const float r = linearToSrgb(mp.r / mp.a);
+                            const float g = linearToSrgb(mp.g / mp.a);
+                            const float b = linearToSrgb(mp.b / mp.a);
+                            m = clamp01((0.2126f * r + 0.7152f * g + 0.0722f * b) * mp.a);
+                        }
+                    } else {
+                        m = clamp01(mp.a);
+                    }
+                    if (reverse) m = 1.0f - m;
+                    out->setPixel(x, static_cast<int>(y), sp * m);
+                }
+        });
+        return out;
+    }
+
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        gpu::Texture* matteTex = nullptr;
+        gpu::TexturePtr uploaded;
+        if (in.size() >= 2 && in[1]) {
+            matteTex = in[1];
+        } else {
+            const auto it = ctx.externals.find("track_matte");
+            if (it != ctx.externals.end() && it->second) {
+                uploaded = dev.upload(*it->second);
+                matteTex = uploaded.get();
+            }
+        }
+        if (!matteTex) return dev.copy(*in[0]);
+        const float useLuma = static_cast<int>(std::lround(getFloat("composite_using", ctx.time))) == 1 ? 1.0f : 0.0f;
+        const float reverse = getFloat("reverse", ctx.time) > 0.5f ? 1.0f : 0.0f;
+        return fxMissing1Kernel(dev, *in[0], 3, 0,
+                                {static_cast<float>(matteTex->width()), static_cast<float>(matteTex->height()), useLuma, reverse},
+                                matteTex);
+    }
+};
+
+class PosterizeTimeFx final : public Node {
+public:
+    PosterizeTimeFx() : Node("fx.time.posterize_time", 1) {
+        addFloat("frame_rate", "Frame Rate", 12.0f, 0.1f, 120.0f);
+    }
+    // Time quantization happens in Renderer before clipSource is sampled; when evaluated as a standalone node
+    // on an already-sampled frame, it passes the frame through unchanged.
+    ImagePtr process(const RenderContext&, std::span<const ConstImagePtr> in) override { return copyOf(in[0]); }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext&, std::span<gpu::Texture* const> in) override {
+        return in[0] ? dev.copy(*in[0]) : nullptr;
+    }
+};
+
 template <typename T> NodeRegistry::Factory make() { return [] { return std::make_shared<T>(); }; }
 
 } // namespace
@@ -1695,7 +2060,7 @@ void registerVideoEffects(NodeRegistry& r) {
     r.add("fx.generate.grid", "Grid", "Generate", make<GridFx>(), "Grid");
     r.add("fx.generate.ramp", "Ramp", "Generate", make<RampFx>(), "Ramp");
     r.add("fx.generate.lens_flare", "Lens Flare", "Generate", make<LensFlareFx>(), "Lens Flare");
-    // Batch 1 missing FilmDraft effects
+    // Batch 1 missing FilmDraft Pro effects
     r.add("fx.image.gamma_correction", "Gamma Correction", "Image Control", make<GammaCorrectionFx>(), "Gamma Correction");
     r.add("fx.adjust.extract", "Extract", "Adjust", make<ExtractFx>(), "Extract");
     r.add("fx.adjust.proc_amp", "ProcAmp", "Adjust", make<ProcAmpFx>(), "ProcAmp");
@@ -1706,6 +2071,12 @@ void registerVideoEffects(NodeRegistry& r) {
     r.add("fx.blur.camera_blur", "Camera Blur", "Blur & Sharpen", make<CameraBlurFx>(), "Camera Blur");
     r.add("fx.noise.median", "Median", "Noise & Grain", make<MedianFx>(), "Median");
     r.add("fx.noise.film_grain", "Film Grain", "Noise & Grain", make<FilmGrainFx>(), "Film Grain");
+    // Missing FX batch 1
+    r.add("fx.transition.linear_wipe", "Linear Wipe", "Transition", make<LinearWipeFx>(), "Linear Wipe");
+    r.add("fx.transition.radial_wipe", "Radial Wipe", "Transition", make<RadialWipeFx>(), "Radial Wipe");
+    r.add("fx.perspective.basic_3d", "Basic 3D", "Perspective", make<Basic3DFx>(), "Basic 3D");
+    r.add("fx.keying.track_matte_key", "Track Matte Key", "Keying", make<TrackMatteKeyFx>(), "Track Matte Key");
+    r.add("fx.time.posterize_time", "Posterize Time", "Time", make<PosterizeTimeFx>(), "Posterize Time");
 }
 
 } // namespace qd

@@ -68,6 +68,23 @@ class GateTest(unittest.TestCase):
         finally:
             count_gate.sys.argv = old
 
+    # A pull request with thousands of changed paths hands them over in a file; the gate reads the same list.
+    def test_changed_paths_from_a_file_equal_the_arguments(self):
+        self.write({"qd: test_a.cpp": {"linux": 10}})
+        mine = self.measured({"qd: test_a.cpp": 10})
+        lst = self.dir / "changed.txt"
+        lst.write_text("tests/test_a.cpp\n" + "".join(f"design/x/{i}.png\n" for i in range(5000)))
+        argv = ["count_gate.py", "--platform", "linux", "--kind", "qd-tests", "--output", str(mine), "--changed-file", str(lst)]
+        old = count_gate.sys.argv
+        count_gate.sys.argv = argv
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                by_file = count_gate.main()
+        finally:
+            count_gate.sys.argv = old
+        self.assertEqual(by_file, 0)
+        self.assertEqual(by_file, self.run_gate(mine, changed=["tests/test_a.cpp"]))
+
     # 1. The thrash itself: a merge in another lane moves another suite's line, and this branch's suite is untouched.
     def test_a_merge_elsewhere_does_not_invalidate_this_branch(self):
         mine = self.measured({"qd: test_a.cpp": 10})
