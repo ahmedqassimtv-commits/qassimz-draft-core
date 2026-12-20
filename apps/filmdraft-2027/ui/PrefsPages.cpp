@@ -206,6 +206,9 @@ std::string Editor::liveText(const std::string& page, const std::string& s) {
     return s;
 }
 
+// The key a control's value is stored under: page/label, exactly as the board writes the row.
+std::string Editor::prefKey(const std::string& page, const std::string& label) const { return page + "/" + label; }
+
 // A preference control is either read by the program, or it states why it cannot be used. Nothing on a Preferences
 // page is left looking live and doing nothing: the user found the whole Text section of Graphics inert.
 namespace {
