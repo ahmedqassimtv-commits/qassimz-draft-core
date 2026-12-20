@@ -1067,6 +1067,15 @@ bool Editor::checked(const std::string& cmd) const {
     return false;
 }
 
+bool Editor::openPanelById(const std::string& id) {
+    for (const auto& [label, panel] : kPanelOf)
+        if (panel == id) {
+            command(label);
+            return true;
+        }
+    return false;
+}
+
 void Editor::command(const std::string& cmd) {
     if (cmd.empty()) return;
     if (cmd.rfind("open:", 0) == 0) { openProject(cmd.substr(5)); return; }

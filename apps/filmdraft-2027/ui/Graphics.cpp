@@ -518,8 +518,10 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             // A panel from the Window menu: opened where the layout puts it, and shown.
             const std::string panel = str("panel");
             if (panel.empty()) return "panel.open: no panel";
-            workspaceCall("workspace.open", "\"panel\":\"" + panel + "\"");
-            workspaceCall("workspace.activate", "\"panel\":\"" + panel + "\"");
+            // Through the Window menu's own command, not straight into the workspace: the menu is what supplies the
+            // placement hint for a panel the board does not draw, so a step that called workspace.open itself put the
+            // panel somewhere no user would see it - and the picture then proved nothing about where it lands.
+            if (!openPanelById(panel)) return "panel.open: no Window menu row for " + panel;
         } else if (name == "project.save") {
             if (m_projectPath.empty()) return "project.save: no location";
             save(false);
