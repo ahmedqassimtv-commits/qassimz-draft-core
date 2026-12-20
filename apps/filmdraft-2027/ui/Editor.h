@@ -116,6 +116,11 @@ struct Mouse {
     unsigned mods = 0;
 };
 
+// The rows Effect Controls draws for one effect: the effect's board supplies the rows and their order, the engine
+// supplies the parameters. "live:<index>" is a row the engine drives; "board:<label>" is a row it has nothing behind,
+// which is drawn disabled with its reason rather than hidden. Declared here so a test can hold it to that.
+std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);
+
 class Editor {
 public:
     Editor(Host& host, Paths paths);

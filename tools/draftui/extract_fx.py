@@ -58,7 +58,41 @@ def norm(s):
 ALIASES = {'DeHum': 'Hum Remover', 'Horizontal Flip': 'Flip', 'Vertical Flip': 'Flip', 'Colour Balance (RGB)': 'Color Balance'}
 
 
+def check():
+    """The committed table against the boards, row for row. A board that changes and a table that does not is a
+    program that draws a row the board no longer has - or misses one it gained - and nothing else would say so."""
+    fresh = specs()
+    path = os.path.join(ROOT, 'draftui', 'fx', 'fx_specs.json')
+    try:
+        have = json.load(open(path, encoding='utf-8'))
+    except OSError as e:
+        print(f'fx table: cannot read {path}: {e}')
+        return 1
+    # The engine mapping is not on the boards: it comes from effects.list, which this check does not read. Everything
+    # the boards own - the name, the folder, the badges, the description and every row - is compared.
+    for s in have:
+        s.pop('engine', None)
+    if fresh == have:
+        print(f'fx table: {len(fresh)} effects and {sum(len(s["rows"]) for s in fresh)} rows match the boards')
+        return 0
+    by = {s['slug']: s for s in have}
+    for s in fresh:
+        was = by.pop(s['slug'], None)
+        if was is None:
+            print(f'fx table: {s["slug"]} is on a board and not in the table')
+        elif was != s:
+            for key in s:
+                if was.get(key) != s[key]:
+                    print(f'fx table: {s["slug"]}.{key}: table {was.get(key)!r} / boards {s[key]!r}')
+    for slug in by:
+        print(f'fx table: {slug} is in the table and on no board')
+    print('fx table: run python3 tools/draftui/extract_fx.py <effects_list.json> to write it again')
+    return 1
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == '--check':
+        return check()
     data = specs()
     os.makedirs(os.path.join(ROOT, 'draftui', 'fx'), exist_ok=True)
     engine = None
@@ -93,4 +127,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main() or 0)

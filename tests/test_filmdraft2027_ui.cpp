@@ -1614,6 +1614,46 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     ed.acceptClipDialogForTests();
 }
 
+// The FX table (draftui/fx/fx_specs.json, extracted from the 83 FX-* boards) is what Effect Controls draws every
+// effect's rows from. Two things are held here: the table is complete and regular, and a board row the engine has no
+// parameter for ends up as a disabled row rather than disappearing. tools/draftui/extract_fx.py --check holds the
+// table to the boards themselves, in the gates job.
+FTEST(filmdraft2027_effect_table_is_complete_and_a_row_without_an_engine_parameter_stays) {
+    const auto p = paths();
+    const std::string file = (std::filesystem::path(p.boards).parent_path() / "fx" / "fx_specs.json").string();
+    const std::string text = [&] {
+        std::ifstream in(std::filesystem::u8path(file), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }();
+    FCHECK(!text.empty());
+    const auto specs = qd::Json::parse(text);
+    FCHECK(!(!specs));  // parsed: the table is JSON the program can read
+    const auto& list = specs.value();
+    FCHECK(list.isArray());
+    FCHECK(list.asArray().size() == 83);  // one per FX board, no more and no fewer
+    std::size_t rows = 0;
+    for (const auto& s : list.asArray()) {
+        FCHECK(!s.at("name").asString().empty());
+        FCHECK(!s.at("path").asString().empty());     // "Video Effects › Adjust"
+        FCHECK(s.at("rows").isArray());
+        for (const auto& r : s.at("rows").asArray()) {
+            ++rows;
+            FCHECK(!r.at("label").asString().empty());
+            const std::string kind = r.at("kind").asString();
+            FCHECK(kind == "slider" || kind == "choice" || kind == "checkbox" || kind == "value");
+        }
+    }
+    FCHECK(rows == 450);  // the boards' own row count; the gates job fails if the boards move and this does not
+    // The plan: a board row the engine names is live, a board row it does not name stays, disabled, after the live ones.
+    const auto spec = qd::Json::parse(R"({"rows":[{"label":"Brightness"},{"label":"Sparkle"}]})");
+    FCHECK(!(!spec));
+    const auto plan = fd::effectRowPlan(spec.value(), {"Brightness", "Opacity"});
+    FCHECK(plan.size() == 3);
+    FCHECK(plan[0] == "live:0");        // Brightness: the board's row, driven by the engine
+    FCHECK(plan[1] == "board:Sparkle");  // the engine has nothing behind it: drawn, disabled, with its reason
+    FCHECK(plan[2] == "live:1");         // and nothing the engine has is dropped for not being on the board
+}
+
 // Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, its strings taken from the mirrored boards, and the
 // layout mirrored as one piece while the parts that carry time keep their own direction.
 FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
