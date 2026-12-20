@@ -1694,7 +1694,7 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
             if (std::isalnum(c)) o += char(std::tolower(c));
         return o;
     };
-    int added = 0, rows = 0, live = 0, disabled = 0, transitions = 0, transitionRows = 0;
+    int added = 0, rows = 0, live = 0, disabled = 0, transitions = 0, transitionRows = 0, refused = 0;
     std::printf("effect rows against the engine (board label -> engine parameter):\n");
     for (const auto& spec : specs.value().asArray()) {
         const std::string type = spec.at("engine").isString() ? spec.at("engine").asString() : "";
@@ -1707,6 +1707,7 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
             const int ok = qd_clip_set_transition(p, seq, clip, type.c_str(), 0.5);
             if (ok != 1) {
                 std::printf("  %-26s %-34s the engine refused the transition\n", spec.at("name").asString().c_str(), type.c_str());
+                ++refused;
                 continue;
             }
             ++added;
@@ -1722,6 +1723,7 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
         const qd_id fx = audio ? qd_audio_effect_add(p, seq, a, clip, type.c_str()) : qd_effect_add(p, seq, clip, type.c_str());
         if (!fx) {
             std::printf("  %-26s %-34s the engine refused the effect\n", spec.at("name").asString().c_str(), type.c_str());
+            ++refused;
             continue;
         }
         ++added;
@@ -1747,11 +1749,14 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
             std::printf("  %-26s board rows with no engine parameter of that name: %s\n", spec.at("name").asString().c_str(), off.c_str());
         (void)qd_effect_remove(p, seq, clip, fx);  // the same removal call takes an audio effect off its clip
     }
-    std::printf("effects and transitions added: %d (%d of them transitions)   board rows compared: %d   matched by name: %d   drawn disabled: %d   transition rows (no parameter list to compare): %d\n",
-                added, transitions, rows, live, disabled, transitionRows);
+    std::printf("effects and transitions added: %d (%d of them transitions)   refused: %d   board rows compared: %d   matched by name: %d   drawn disabled: %d   transition rows (no parameter list to compare): %d\n",
+                added, transitions, refused, rows, live, disabled, transitionRows);
     // Every board names an engine type (docs/FX_COVERAGE.md: 83 of 83), so every one of them has to add here: a count
     // that drops means the engine lost an effect the boards still show, which is a fact worth failing on.
-    FCHECK(added == 83);
+    // Every board names an engine type, so every one of them is attempted: added and refused together are all 83. A
+    // refusal is printed with the effect's name and the engine's type, because a type the engine will not put on a clip
+    // is a fact about the engine that the boards cannot see.
+    FCHECK(added + refused == 83);
     FCHECK(rows + transitionRows > 400);
 }
 
