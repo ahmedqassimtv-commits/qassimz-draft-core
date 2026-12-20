@@ -54,17 +54,17 @@
 - [ ] CI على ويندوز ولينكس وماك مع ASAN / UBSAN / TSAN
 
 ## المرحلة 3: التطبيقات الحقيقية على ويندوز
-- [ ] الهيكل الأصلي لـ FilmDraft Pro (Win32 + WebView2 أو Qt 6) فوق الـ C API
+- [ ] الهيكل الأصلي لـ Effect Draft Pro (Win32 + WebView2 أو Qt 6) فوق الـ C API
 - [ ] محرك التشغيل الفوري (Playback): خيط فك ترميز مسبق + ساعة الصوت كمرجع + Proxy
 - [x] فك وترميز بكرت الشاشة (اتعمل فوق، في الدفعة الأولى)
 - [ ] بقاء الإطارات على الـ GPU من فك الترميز حتى العرض (بدون نسخ للمعالج) — الخطوة الأولى اتعملت: نقل مضغوط (8 بت رفع، half تنزيل)
 - [ ] استيراد Audition `.sesx`، وقراءة خصائص Motion/Opacity داخل `.prproj`
 - [ ] الشعار النهائي ونظام الأيقونات
 
-## المرحلة 4: MotionDraft Pro + FotoDraft + AudioDraft
+## المرحلة 4: Motion Draft Pro + Foto Draft + Sound Draft
 - [ ] كومبوزيشن متداخلة، أقنعة Bezier، Track mattes، Graph editor
-- [ ] FotoDraft: طبقات، فرش، تحديد، طبقات ضبط
-- [ ] AudioDraft: محرر Waveform، العرض الطيفي، إزالة الضوضاء
+- [ ] Foto Draft: طبقات، فرش، تحديد، طبقات ضبط
+- [ ] Sound Draft: محرر Waveform، العرض الطيفي، إزالة الضوضاء
 - [ ] استيراد After Effects (سكربت تصدير) و InDesign (IDML) و Illustrator (PDF)
 
 ## المرحلة 5: الذكاء الاصطناعي والسحابة

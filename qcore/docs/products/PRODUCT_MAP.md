@@ -22,7 +22,7 @@ manifest read. It keeps its spelling even where it contains an older product nam
 | `assetdraft` | AssetDraft | Adobe Bridge | Universal asset browser, XMP metadata, contact sheets, review | Wave 2 |
 | `filmcraft` | FilmDraft Pro | Adobe Premiere Pro | Non-linear video editing (NLE), timeline, tracks, export | Wave 2 |
 | `audiodraft` | AudioDraft | Adobe Audition | Waveform & multitrack audio editing, mixing, restoration | Wave 2 |
-| `effectdraft` | MotionDraft Pro | Adobe After Effects | Motion graphics, VFX compositing, keyframe animation | Wave 3 |
+| `effectdraft` | EffectDraft | Adobe After Effects | Motion graphics, VFX compositing, keyframe animation | Wave 3 |
 | `lightdraft` | LightDraft (not in the settled 19) | Adobe Lightroom Classic | Photo catalog, RAW development, non-destructive color grading | Wave 3 |
 | `pagedraft` | LayoutDraft | Adobe InDesign | Multi-page layout, publishing, typography, print PDF | Wave 4 |
 | `docdraft` | PDFDraft | Adobe Acrobat Pro | PDF creation, editing, forms, redaction, signing, security | Wave 4 |

@@ -14,7 +14,7 @@ flowchart TB
         Hub["Draft Space<br/>(Suite Manager)"]
         W1["Wave 1: FotoDraft · VectorDraft · FontDraft"]
         W2["Wave 2: FilmDraft Pro · AudioDraft · DraftEncoder · AssetDraft"]
-        W3["Wave 3: MotionDraft Pro · LightDraft"]
+        W3["Wave 3: EffectDraft · LightDraft"]
         W4["Wave 4: LayoutDraft · PDFDraft · InterfaceDraft"]
     end
 
@@ -80,7 +80,7 @@ flowchart TB
 | **AssetDraft** (`assetdraft`) | Adobe Bridge | Universal asset browser, XMP metadata, review | Wave 2 | L0 (Planned) |
 | **FilmDraft Pro** (`filmcraft`) | Adobe Premiere Pro | Non-linear video editing (NLE), timeline, export | Wave 2 | L0 (Planned) |
 | **AudioDraft** (`audiodraft`) | Adobe Audition | Waveform & multitrack audio editing, DSP, mixing | Wave 2 | L0 (Planned) |
-| **MotionDraft Pro** (`effectdraft`) | Adobe After Effects | Motion graphics, VFX compositing, keyframes | Wave 3 | L0 (Planned) |
+| **EffectDraft** (`effectdraft`) | Adobe After Effects | Motion graphics, VFX compositing, keyframes | Wave 3 | L0 (Planned) |
 | **LightDraft** (`lightdraft`) | Adobe Lightroom Classic | Photo catalog, RAW development, non-destructive grading | Wave 3 | L0 (Planned) |
 | **LayoutDraft** (`pagedraft`) | Adobe InDesign | Multi-page layout, publishing, print PDF | Wave 4 | L0 (Planned) |
 | **PDFDraft** (`docdraft`) | Adobe Acrobat Pro | PDF creation, editing, forms, redaction, signing | Wave 4 | L0 (Planned) |

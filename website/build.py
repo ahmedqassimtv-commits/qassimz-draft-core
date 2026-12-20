@@ -27,10 +27,10 @@ CONFIG = {
 
 APPS = [
     # slug, monogram, colour, name, (ar tagline, en tagline), status
-    ("effect-draft-pro", "Ep", "#4069FD", "FilmDraft Pro", ("مونتاج الفيديو الاحترافي", "Professional video editing"), "soon"),
-    ("motion-draft-pro", "Mp", "#9B5CF6", "MotionDraft Pro", ("موشن جرافيك ومؤثرات بصرية", "Motion graphics and visual effects"), "planned"),
-    ("foto-draft", "Fd", "#14B8A6", "FotoDraft", ("تصميم وتعديل الصور", "Photo editing and design"), "planned"),
-    ("sound-draft", "Sd", "#2D9D78", "AudioDraft", ("تسجيل ومكساج الصوت", "Audio editing and mixing"), "planned"),
+    ("effect-draft-pro", "Ep", "#4069FD", "Effect Draft Pro", ("مونتاج الفيديو الاحترافي", "Professional video editing"), "soon"),
+    ("motion-draft-pro", "Mp", "#9B5CF6", "Motion Draft Pro", ("موشن جرافيك ومؤثرات بصرية", "Motion graphics and visual effects"), "planned"),
+    ("foto-draft", "Fd", "#14B8A6", "Foto Draft", ("تصميم وتعديل الصور", "Photo editing and design"), "planned"),
+    ("sound-draft", "Sd", "#2D9D78", "Sound Draft", ("تسجيل ومكساج الصوت", "Audio editing and mixing"), "planned"),
 ]
 
 T = {
@@ -43,7 +43,7 @@ T = {
   "hero_title": "برامج إبداع عربية<br>بمستوى عالمي.",
   "hero_lead": "مونتاج، موشن، صور، وصوت — أربعة برامج فوق محرك واحد سريع، بتشتغل على أي كرت شاشة، وبتفهم العربي من أول حرف.",
   "hero_cta2": "شوف البرامج",
-  "apps_title": "عيلة برامج واحدة", "apps_lead": "كل برنامج بيفتح شغل التاني جوّاه، والكل بيتحدث من مكان واحد: Draft Space.",
+  "apps_title": "عيلة برامج واحدة", "apps_lead": "كل برنامج بيفتح شغل التاني جوّاه، والكل بيتحدث من مكان واحد: Qassimz Draft.",
   "feat_title": "مبني من الأول صح",
   "features": [
     ("GPU", "أي كرت شاشة", "رندر على Vulkan لـ NVIDIA و AMD و Intel و Apple، والنتيجة مطابقة للمعالج بكسل ببكسل."),
@@ -54,9 +54,9 @@ T = {
     ("FX", "مكتبة مؤثرات", "47 مؤثر فيديو، 11 انتقال، 29 مؤثر صوت، وأسماؤها متربطة بمؤثرات أدوبي علشان مشاريعك تتنقل."),
   ],
   "stats": [("64+", "مؤثر وانتقال"), ("29", "مؤثر صوت"), ("4", "صيغ تبادل مع البرامج التانية"), ("918", "اختبار آلي ناجح")],
-  "hub_title": "برنامج Draft Space: مكان واحد لكل حاجة",
+  "hub_title": "برنامج Qassimz Draft: مكان واحد لكل حاجة",
   "hub_lead": "ثبّت البرامج، حدّثها، افتح مشاريعك الأخيرة، وزامن خطوطك ومكتباتك — زي Creative Cloud بالظبط، بس أخف.",
-  "cta_title": "كن من أول المستخدمين", "cta_lead": "النسخة التجريبية من FilmDraft Pro لويندوز جاية. سيب إيميلك وهنبعتلك أول ما تنزل.",
+  "cta_title": "كن من أول المستخدمين", "cta_lead": "النسخة التجريبية من Effect Draft Pro لويندوز جاية. سيب إيميلك وهنبعتلك أول ما تنزل.",
   "waitlist": "سجّل اهتمامك",
   "plans_title": "خطط بسيطة", "plans_lead": "ادفع شهرياً أو سنوياً، وألغِ في أي وقت.",
   "monthly": "شهري", "yearly": "سنوي", "announce": "يُعلن عند الإطلاق", "per_month": "/ شهرياً",
@@ -67,14 +67,14 @@ T = {
     ("teams", "الشركات والفرق", "", ["كل البرامج لكل عضو", "لوحة إدارة التراخيص", "فواتير مركزية", "دعم بأولوية"]),
   ],
   "compare": "مقارنة الخطط", "choose": "اختار الخطة",
-  "dl_title": "حمّل Draft Space", "dl_lead": "البرنامج الرئيسي بيثبّت ويحدّث كل البرامج. حمّله مرة واحدة واختار منه اللي محتاجه.",
+  "dl_title": "حمّل Qassimz Draft", "dl_lead": "البرنامج الرئيسي بيثبّت ويحدّث كل البرامج. حمّله مرة واحدة واختار منه اللي محتاجه.",
   "win": "ويندوز 10 / 11 (64-بت)", "mac": "macOS 13 أو أحدث (Apple Silicon و Intel)",
   "req_title": "متطلبات التشغيل",
   "reqs": [("المعالج", "Intel أو AMD بدعم AVX2 · Apple M1 أو أحدث"), ("الذاكرة", "16 جيجا (8 حد أدنى)، 32 لمونتاج 4K"),
            ("كرت الشاشة", "أي كرت يدعم Vulkan 1.1 (NVIDIA و AMD و Intel)، و4 جيجا ذاكرة للـ 4K"), ("التخزين", "8 جيجا للتثبيت + SSD للوسائط")],
   "support_title": "مركز المساعدة", "support_lead": "شروحات، حلول مشاكل، وتواصل مع الفريق.",
   "help": [("ابدأ هنا", "أول مشروع مونتاج في 10 دقايق"), ("نقل مشاريعك", "من Premiere و Final Cut و DaVinci"), ("الحساب والفواتير", "الاشتراك، الإلغاء، الاسترداد"),
-           ("التثبيت والتحديث", "مشاكل التحميل وتشغيل Draft Space"), ("الأداء وكروت الشاشة", "اختيار الكرت والرندر على GPU"), ("النصوص العربية", "الخطوط، الاتجاه، التشكيل")],
+           ("التثبيت والتحديث", "مشاكل التحميل وتشغيل Qassimz Draft"), ("الأداء وكروت الشاشة", "اختيار الكرت والرندر على GPU"), ("النصوص العربية", "الخطوط، الاتجاه، التشكيل")],
   "contact_title": "محتاج حد يرد عليك؟", "contact_lead": "ابعتلنا وهنرد خلال يومين عمل.",
   "dev_title": "للمطورين", "dev_lead": "ابني إضافات ولوحات بـ HTML و JavaScript، أو مؤثرات بـ C++ و GLSL.",
   "dev_items": [("لوحات HTML", "panel.json + صلاحيات + جسر JSON للمحرك"), ("Draft Core SDK", "C API ثابتة، 50+ دالة"), ("مؤثرات GPU", "شيدرات GLSL تتحول لـ SPIR-V"), ("Draft Exchange", "متجر الإضافات (قريباً)")],
@@ -107,16 +107,16 @@ T = {
               "تقدر تطلب نسخة من بياناتك أو حذفها بالكامل من صفحة الحساب أو بالتواصل معانا."],
   "terms": ["الترخيص شخصي وغير قابل للنقل، ومرتبط بحسابك.", "الاشتراك بيتجدد تلقائياً، وتقدر تلغيه في أي وقت ويفضل شغال لآخر الفترة المدفوعة.",
             "ممنوع الهندسة العكسية للمحرك أو إعادة توزيعه.", "المحتوى اللي بتعمله ملكك بالكامل."],
-  "lic_lead": "Draft Space بيستخدم المكتبات المفتوحة دي، كل واحدة برخصتها:",
+  "lic_lead": "Qassimz Draft بيستخدم المكتبات المفتوحة دي، كل واحدة برخصتها:",
   "footer_tag": "برامج إبداع احترافية بمحرك عربي.",
   "foot_cols": [("البرامج", "products"), ("الشركة", "about"), ("الدعم", "support"), ("قانوني", "legal")],
   "rights": "© {y} Qassimz. جميع الحقوق محفوظة.", "made": "صُنع في مصر",
   "titles": {"index": "برامج إبداع احترافية", "products": "البرامج", "plans": "الأسعار والخطط", "download": "التحميل", "support": "الدعم",
              "developers": "للمطورين", "blog": "الأخبار", "about": "عن المشروع", "signin": "تسجيل الدخول", "account": "حسابي",
-             "privacy": "سياسة الخصوصية", "terms": "شروط الاستخدام", "licenses": "التراخيص", "qassimz-draft": "Draft Space"},
+             "privacy": "سياسة الخصوصية", "terms": "شروط الاستخدام", "licenses": "التراخيص", "qassimz-draft": "Qassimz Draft"},
  },
  "en": {
-  "dir": "ltr", "other": "ar", "other_label": "العربية", "name": "Draft Space",
+  "dir": "ltr", "other": "ar", "other_label": "العربية", "name": "Qassimz Draft",
   "nav": [("products", "Products"), ("plans", "Plans"), ("download", "Download"), ("support", "Support"), ("developers", "Developers"), ("blog", "News")],
   "signin": "Sign in", "get": "Download free", "learn": "Learn more", "menu": "Menu",
   "soon": "Coming soon", "planned": "Planned", "live": "Available",
@@ -124,7 +124,7 @@ T = {
   "hero_title": "Creative software<br>built for everyone.",
   "hero_lead": "Video, motion, photo and audio — four apps on one fast engine that runs on any GPU and handles Arabic from the first letter.",
   "hero_cta2": "See the apps",
-  "apps_title": "One family of apps", "apps_lead": "Every app opens the others' work inside it, and they all update from one place: Draft Space.",
+  "apps_title": "One family of apps", "apps_lead": "Every app opens the others' work inside it, and they all update from one place: Qassimz Draft.",
   "feat_title": "Built right from the start",
   "features": [
     ("GPU", "Any graphics card", "Vulkan rendering on NVIDIA, AMD, Intel and Apple, matching the CPU result pixel for pixel."),
@@ -135,9 +135,9 @@ T = {
     ("FX", "An effects library", "47 video effects, 11 transitions and 29 audio effects, mapped to Adobe effect names so projects move across."),
   ],
   "stats": [("64+", "effects and transitions"), ("29", "audio effects"), ("4", "interchange formats"), ("918", "automated checks passing")],
-  "hub_title": "Draft Space: one place for everything",
+  "hub_title": "Qassimz Draft: one place for everything",
   "hub_lead": "Install and update the apps, reopen recent projects, and sync your fonts and libraries — like Creative Cloud, only lighter.",
-  "cta_title": "Be among the first", "cta_lead": "The FilmDraft Pro beta for Windows is on its way. Leave your email and we'll tell you when it lands.",
+  "cta_title": "Be among the first", "cta_lead": "The Effect Draft Pro beta for Windows is on its way. Leave your email and we'll tell you when it lands.",
   "waitlist": "Register interest",
   "plans_title": "Simple plans", "plans_lead": "Pay monthly or yearly, cancel any time.",
   "monthly": "Monthly", "yearly": "Yearly", "announce": "Announced at launch", "per_month": "/ month",
@@ -148,14 +148,14 @@ T = {
     ("teams", "Business & teams", "", ["All apps for every seat", "Licence admin console", "Central billing", "Priority support"]),
   ],
   "compare": "Compare plans", "choose": "Choose plan",
-  "dl_title": "Download Draft Space", "dl_lead": "The main app installs and updates every app. Download it once and pick what you need.",
+  "dl_title": "Download Qassimz Draft", "dl_lead": "The main app installs and updates every app. Download it once and pick what you need.",
   "win": "Windows 10 / 11 (64-bit)", "mac": "macOS 13 or later (Apple silicon and Intel)",
   "req_title": "System requirements",
   "reqs": [("Processor", "Intel or AMD with AVX2 · Apple M1 or later"), ("Memory", "16 GB (8 GB minimum), 32 GB for 4K"),
            ("Graphics", "Any Vulkan 1.1 GPU (NVIDIA, AMD, Intel), 4 GB VRAM for 4K"), ("Storage", "8 GB to install + SSD for media")],
   "support_title": "Help centre", "support_lead": "Guides, troubleshooting and a way to reach the team.",
   "help": [("Get started", "Your first edit in 10 minutes"), ("Move your projects", "From Premiere, Final Cut and DaVinci"), ("Account & billing", "Subscriptions, cancelling, refunds"),
-           ("Install & update", "Download issues and Draft Space"), ("Performance & GPUs", "Choosing a card and GPU rendering"), ("Arabic text", "Fonts, direction, diacritics")],
+           ("Install & update", "Download issues and Qassimz Draft"), ("Performance & GPUs", "Choosing a card and GPU rendering"), ("Arabic text", "Fonts, direction, diacritics")],
   "contact_title": "Need a person?", "contact_lead": "Write to us and we'll reply within two working days.",
   "dev_title": "Developers", "dev_lead": "Build panels and plug-ins with HTML and JavaScript, or effects in C++ and GLSL.",
   "dev_items": [("HTML panels", "panel.json + permissions + a JSON bridge to the engine"), ("Draft Core SDK", "A stable C API, 50+ functions"), ("GPU effects", "GLSL shaders compiled to SPIR-V"), ("Draft Exchange", "Plug-in marketplace (coming soon)")],
@@ -172,8 +172,8 @@ T = {
      ["Vulkan compute matching the CPU pixel for pixel.", "Audio mixing with tracks and inserts.", "Workspaces and docking inside the engine."]),
   ],
   "read": "Read", "back_blog": "All news",
-  "about_title": "About Draft Space",
-  "about": ["Draft Space builds professional creative software from scratch on its own C++ engine — starting in the Arab world and built to compete globally.",
+  "about_title": "About Qassimz Draft",
+  "about": ["Qassimz Draft builds professional creative software from scratch on its own C++ engine — starting in the Arab world and built to compete globally.",
             "One engine runs every app: the same timeline, effects and colour. That's why a project moves between editing, motion and audio without exporting.",
             "The code is closed source. We use open libraries under licences that allow commercial use, all listed on the licences page."],
   "signin_title": "Sign in with Qassimz ID", "email": "Email", "password": "Password", "continue": "Continue",
@@ -188,13 +188,13 @@ T = {
               "You can request a copy of your data, or its full deletion, from your account page or by contacting us."],
   "terms": ["Your licence is personal, non-transferable and tied to your account.", "Subscriptions renew automatically; cancel any time and keep access until the end of the paid period.",
             "Reverse engineering or redistributing the engine is not allowed.", "What you create is entirely yours."],
-  "lic_lead": "Draft Space uses these open libraries, each under its own licence:",
+  "lic_lead": "Qassimz Draft uses these open libraries, each under its own licence:",
   "footer_tag": "Professional creative software on an Arabic-first engine.",
   "foot_cols": [("Products", "products"), ("Company", "about"), ("Support", "support"), ("Legal", "legal")],
   "rights": "© {y} Qassimz. All rights reserved.", "made": "Made in Egypt",
   "titles": {"index": "Professional creative software", "products": "Products", "plans": "Plans and pricing", "download": "Download", "support": "Support",
              "developers": "Developers", "blog": "News", "about": "About", "signin": "Sign in", "account": "My account",
-             "privacy": "Privacy policy", "terms": "Terms of use", "licenses": "Licences", "qassimz-draft": "Draft Space"},
+             "privacy": "Privacy policy", "terms": "Terms of use", "licenses": "Licences", "qassimz-draft": "Qassimz Draft"},
  },
 }
 
@@ -218,9 +218,9 @@ APP_DETAIL = {
          [("PSD", "Layered read and write."), ("Colour", "ICC, 16-bit and EXR."), ("Blend modes", "Multiply, Screen, Overlay and more.")])},
  "sound-draft": {
   "ar": ("صوت نضيف", "مكساج، EQ، Compressor، Reverb، وتغيير الطبقة.",
-         [("29 مؤثر", "EQ و Compressor و Limiter و Gate و DeEsser وغيرهم."), ("مكساج", "مسارات، Solo، Pan، و Master."), ("Edit in AudioDraft", "من المونتاج للصوت والعكس.")]),
+         [("29 مؤثر", "EQ و Compressor و Limiter و Gate و DeEsser وغيرهم."), ("مكساج", "مسارات، Solo، Pan، و Master."), ("Edit in Sound Draft", "من المونتاج للصوت والعكس.")]),
   "en": ("Clean sound", "Mixing, EQ, compression, reverb and pitch shifting.",
-         [("29 effects", "EQ, compressor, limiter, gate, de-esser and more."), ("Mixing", "Tracks, solo, pan and master."), ("Edit in AudioDraft", "From your edit to audio and back.")])},
+         [("29 effects", "EQ, compressor, limiter, gate, de-esser and more."), ("Mixing", "Tracks, solo, pan and master."), ("Edit in Sound Draft", "From your edit to audio and back.")])},
 }
 
 LICENSES = [("FFmpeg", "LGPL 2.1"), ("FriBidi", "LGPL 2.1"), ("HarfBuzz", "MIT"), ("FreeType", "FreeType License"), ("fontconfig", "MIT"),
@@ -244,7 +244,7 @@ def layout(lang, slug, title, body, desc=""):
     other = t["other"]
     nav = "".join(f'<a href="{page_path(lang, s)}"{" aria-current=page" if s == slug else ""}>{e(lbl)}</a>' for s, lbl in t["nav"])
     foot_links = {
-        "products": [(a[3], a[0]) for a in APPS] + [("Draft Space", "qassimz-draft")],
+        "products": [(a[3], a[0]) for a in APPS] + [("Qassimz Draft", "qassimz-draft")],
         "about": [(t["titles"]["about"], "about"), (t["titles"]["blog"], "blog"), (t["titles"]["developers"], "developers")],
         "support": [(t["titles"]["support"], "support"), (t["titles"]["download"], "download"), (t["titles"]["account"], "account")],
         "legal": [(t["legal_privacy"], "privacy"), (t["legal_terms"], "terms"), (t["legal_licenses"], "licenses")],
@@ -307,7 +307,7 @@ def app_cards(lang):
 def window_mock():
     clip = lambda w, c: f'<div class="clip" style="flex:{w};background:{c}"></div>'
     gap = lambda w: f'<div style="flex:{w}"></div>'
-    return f"""<div class="window" aria-hidden="true"><div class="win-bar"><i></i><i></i><i></i><span>FilmDraft Pro — Main Edit</span></div>
+    return f"""<div class="window" aria-hidden="true"><div class="win-bar"><i></i><i></i><i></i><span>Effect Draft Pro — Main Edit</span></div>
 <div class="win-body">
 <div class="pane bins"><div class="pane-t">Project</div><div></div><div></div><div></div><div></div><div></div></div>
 <div class="pane monitor"><div class="frame"><b>قاسمز درافت — Draft Core</b></div></div>
@@ -348,7 +348,7 @@ def hub_mock(lang):
     rows = "".join(f'<div style="display:flex;align-items:center;gap:14px;padding:12px 0;border-bottom:1px solid var(--line)">{icon(m, c)}'
                    f'<div style="flex:1"><b>{n}</b><div class="tiny">{e(tg[0 if lang=="ar" else 1])}</div></div>{status_badge(lang, s)}</div>'
                    for _, m, c, n, tg, s in APPS)
-    return f'<div class="pane-t" style="margin-bottom:4px">Draft Space</div>{rows}'
+    return f'<div class="pane-t" style="margin-bottom:4px">Qassimz Draft</div>{rows}'
 
 
 def build_products(lang):
@@ -379,7 +379,7 @@ def build_hub(lang):
 <div><span class="app-icon" style="background:#e8e8e8;color:#0b0b0d" aria-hidden="true">Qd</span><h1>{e(t['hub_title'])}</h1><p class="lead">{e(t['hub_lead'])}</p>
 <div class="cta"><a class="btn btn-primary" href="{page_path(lang,'download')}">{e(t['get'])}</a></div></div>
 <div class="card">{hub_mock(lang)}</div></div></section>"""
-    return layout(lang, "qassimz-draft", "Draft Space", body, t["hub_lead"])
+    return layout(lang, "qassimz-draft", "Qassimz Draft", body, t["hub_lead"])
 
 
 def price_text(lang, key):
@@ -400,7 +400,7 @@ def build_plans(lang):
         cards += (f'<div class="plan{" featured" if key == "all" else ""}">' + (f'<span class="badge">{e(badge)}</span>' if badge else "") +
                   f'<h3>{e(name)}</h3>{price_text(lang, key)}<ul>{lis}</ul>'
                   f'<a class="btn {"btn-primary" if key == "all" else "btn-ghost"}" href="{page_path(lang,"signin")}">{e(t["choose"])}</a></div>')
-    rows_ar = [("FilmDraft Pro", 1, 1, 1, 1), ("Motion / Foto / Audio", 0, 1, 1, 1), ("Draft Link", 0, 1, 1, 1), ("Draft Review", 0, 1, 0, 1),
+    rows_ar = [("Effect Draft Pro", 1, 1, 1, 1), ("Motion / Foto / Sound", 0, 1, 1, 1), ("Draft Link", 0, 1, 1, 1), ("Draft Review", 0, 1, 0, 1),
                ("لوحة إدارة" if lang == "ar" else "Admin console", 0, 0, 0, 1)]
     hdr = "".join(f"<th>{e(p[1])}</th>" for p in t["plans"])
     trs = "".join(f"<tr><td>{e(r[0])}</td>" + "".join(f'<td class="{"yes" if v else "no"}">{"✓" if v else "—"}</td>' for v in r[1:]) + "</tr>" for r in rows_ar)
@@ -433,7 +433,7 @@ def build_download(lang):
 <div class="tile"><h3>macOS</h3><p>{e(t['mac'])}</p><div class="cta">{dl_button(lang,'mac','macOS')}</div></div>
 </div></div></section>
 <section><div class="wrap"><h2>{e(t['req_title'])}</h2><div class="tbl"><table><tbody>{reqs}</tbody></table></div>
-<p class="tiny" style="margin-top:14px">Draft Space {CONFIG['version']} · Draft Core</p></div></section>"""
+<p class="tiny" style="margin-top:14px">Qassimz Draft {CONFIG['version']} · Draft Core</p></div></section>"""
     return layout(lang, "download", t["titles"]["download"], body, t["dl_lead"])
 
 
@@ -518,7 +518,7 @@ def build_legal(lang, kind):
 
 FAVICON = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#ececf1"/><text x="32" y="42" font-family="monospace" font-weight="700" font-size="26" text-anchor="middle" fill="#0b0b0d">Qd</text></svg>"""
 
-ROOT_INDEX = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Draft Space</title>
+ROOT_INDEX = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Qassimz Draft</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="alternate" hreflang="ar" href="/ar/"><link rel="alternate" hreflang="en" href="/en/">
 <script>var l=(navigator.languages&&navigator.languages[0]||navigator.language||'en').toLowerCase();location.replace(l.indexOf('ar')===0?'/ar/':'/en/');</script>

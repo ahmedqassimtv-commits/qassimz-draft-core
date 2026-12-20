@@ -234,7 +234,7 @@ std::vector<MenuItem> Editor::barItems(int index) {
     if (auto* e = sub("Export")) e->items = {row("Media…", "Media…", "Ctrl+M")};
     // Graphics and Titles > New Layer and Sequence > Captions: the layers the Text generator makes.
     if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T")};
-    // Help: the Qassimz account (sign-in; the boards' Help menu has no row for it)
+    // Help: the EffectDraft account (sign-in; the boards' Help menu has no row for it)
     if (index == int(m_menus.menuBar.size()) - 1) {
         draftui::MenuItem sep;
         sep.separator = true;

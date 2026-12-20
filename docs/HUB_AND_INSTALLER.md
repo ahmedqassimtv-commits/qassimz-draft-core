@@ -1,12 +1,12 @@
-# برنامج Draft Space الرئيسي، والتحديثات، والمثبّت
+# برنامج Qassimz Draft الرئيسي، والتحديثات، والمثبّت
 
 ## الدور
 
-برنامج **Draft Space** هو بديل Creative Cloud: يثبّت البرامج ويحدّثها ويشغّلها، ويعرض الملفات الحديثة والإضافات والدروس.
+برنامج **Qassimz Draft** هو بديل Creative Cloud: يثبّت البرامج ويحدّثها ويشغّلها، ويعرض الملفات الحديثة والإضافات والدروس.
 
 | الجزء | التقنية |
 |---|---|
-| الواجهة | HTML في WebView2 (التصميم في canvas التصميم: "Draft Space · App manager") |
+| الواجهة | HTML في WebView2 (التصميم في canvas التصميم: "Qassimz Draft · App manager") |
 | المنطق الموثوق | داخل المحرك: `engine/src/hub/Hub.cpp` (الإصدارات، خطة التحديث، SHA-256) |
 | الاتصال بينهما | `qd_bridge_call` (`hub.apps`) و `qd_hub_plan` و `qd_sha256_file` |
 
@@ -45,7 +45,26 @@ qd_hub_plan(installed, feed, "stable", "foto-draft,sound-draft")
 
 ## المثبّت (ويندوز)
 
-`installer/QassimzDraft.iss` يغلّف نسخة ويندوز من **FilmDraft Pro 2027**. الملف التنفيذي لسه اسمه `FilmDraftPro2027.exe`. لوحات DraftUI وخطوطها وأيقوناتها بتتوزع معاه، وملفات الواجهة المشتركة والتراخيص تحت `Common`. قائمة عائلة البرامج في [README](../README.md) خطة منتجات، مش قائمة برامج المثبّت.
+`installer/QassimzDraft.iss` (Inno Setup 6):
+
+```
+C:\Program Files\Qassimz\
+  Qassimz Draft\QassimzDraft.exe     ← البرنامج الرئيسي
+  Common\
+    QassimzDraftCore.dll             ← المحرك المغلق، مشترك بين كل البرامج
+    ffmpeg\*.dll                     ← LGPL، مربوط ديناميكياً
+    ui\splash\index.html             ← الافتتاحية (مستقلة)
+    ui\tokens\md_tokens.json         ← الثيمات
+    Panels\                          ← لوحات HTML المدمجة
+    Plug-ins\                        ← إضافات المؤثرات
+  Effect Draft Pro\  Motion Draft Pro\  Foto Draft\  Sound Draft\
+%APPDATA%\Qassimz\                   ← إعدادات المستخدم ومساحات العمل والكاش
+```
+
+- يختار المستخدم البرامج التي يريد تثبيتها، والمحرك والبرنامج الرئيسي إلزاميان.
+- يسجّل صيغكم الخاصة (`.qdmovie` `.qdmotion` `.qdphoto` `.qdsound`) لتفتح ببرنامجها.
+- صيغ أدوبي (`.psd` و`.prproj`) تُضاف في قائمة "فتح باستخدام" فقط، ولا نأخذ البرنامج الافتراضي من المستخدم.
+- يثبّت WebView2 تلقائياً إذا لم يكن موجوداً.
 
 ## الافتتاحية (Splash)
 
