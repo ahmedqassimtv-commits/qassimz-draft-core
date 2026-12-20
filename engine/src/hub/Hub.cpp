@@ -121,7 +121,7 @@ Result<AppFolders> appFolders(const std::string& suiteRoot, const std::string& a
 
 // ---------------------------------------------------------------- feed & plan
 Result<std::vector<Release>> parseFeed(const Json& feed) {
-    if (feed.at("format").asString() != "qassimz-draft-feed") return makeError("not a EffectDraft Space update feed");
+    if (feed.at("format").asString() != "qassimz-draft-feed") return makeError("not an EffectDraft Space update feed");
     std::vector<Release> out;
     for (const auto& r : feed.at("releases").asArray()) {
         Release rel;

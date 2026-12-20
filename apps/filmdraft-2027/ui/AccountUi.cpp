@@ -1,5 +1,5 @@
 // FilmDraft Pro 2027 - sign-in (board Account-SignIn-Licence, its sign-in card; the app is free, so the licence and
-// trial cards are not used). The release build opens only signed in to a EffectDraft account; the session the
+// trial cards are not used). The release build opens only signed in to an EffectDraft account; the session the
 // account server signs is kept for this Windows user, checked at every launch, and refreshed with the server when
 // it can be reached - after 7 days without it (counted from the server's time; a clock set back neither locks nor
 // adds days) the app asks to connect. A ban the server sends closes the app on
