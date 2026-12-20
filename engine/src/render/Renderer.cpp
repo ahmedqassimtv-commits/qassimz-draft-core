@@ -390,13 +390,36 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                                                Time t, float quality) {
     int aw = 0, ah = 0;
     const Time sampleT = posterizedTimelineTime(seq, clip, t);
-    auto srcR = clipSource(seq, clip, sampleT, quality, &aw, &ah);
-    if (!srcR) return srcR.error();
-    if (!srcR.value()) return gpu::TexturePtr{};
-    gpu::TexturePtr cur = dev.uploadImage(*srcR.value());  // 8-bit sources go up as 8-bit
-    const int baseW = srcR.value()->width(), baseH = srcR.value()->height();  // fit by the source (see clipImage)
     const int cw = std::max(1, static_cast<int>(seq.width * quality));
     const int ch = std::max(1, static_cast<int>(seq.height * quality));
+    gpu::TexturePtr cur;
+    int baseW = 0, baseH = 0;
+    if (clip.kind == Clip::Kind::Generator) {
+        if (!clip.generator) return gpu::TexturePtr{};
+        RenderContext ctx;
+        ctx.time = clip.localTime(sampleT);
+        ctx.rate = seq.frameRate;
+        ctx.width = seq.width;
+        ctx.height = seq.height;
+        ctx.quality = quality;
+        aw = seq.width;
+        ah = seq.height;
+        cur = clip.generator->evaluateGpu(dev, ctx);
+        if (!cur) return gpu::TexturePtr{};
+        if (cur->width() != cw || cur->height() != ch) {
+            Image img = ops::resize(dev.download(*cur), cw, ch);
+            cur = dev.upload(img);
+        }
+        baseW = cur->width();
+        baseH = cur->height();
+    } else {
+        auto srcR = clipSource(seq, clip, sampleT, quality, &aw, &ah);
+        if (!srcR) return srcR.error();
+        if (!srcR.value()) return gpu::TexturePtr{};
+        cur = dev.uploadImage(*srcR.value());  // 8-bit sources go up as 8-bit
+        baseW = srcR.value()->width();
+        baseH = srcR.value()->height();  // fit by the source (see clipImage)
+    }
 
     if (!clip.effects.empty()) {
         RenderContext ctx;
@@ -733,6 +756,23 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             float g1 = audio::dbToGain(clip->volumeDb.valueAt(clip->localTime(oe)));
             AudioBuffer slice(static_cast<size_t>(i1 - i0), fmt.channels);
             audio::mixInto(slice, buf.value(), g0, g1, clip->pan);
+            // Audio transition-in envelope (Constant Gain / Constant Power / Exponential Fade).
+            if (clip->transitionIn && clip->transitionIn->duration > Rational(0) &&
+                clip->transitionIn->type.rfind("atrans.", 0) == 0) {
+                const double td = clip->transitionIn->duration.toDouble();
+                const double osSec = (os - clip->start).toDouble();
+                if (osSec < td) {
+                    float* sd = slice.data();
+                    const double invSr = 1.0 / static_cast<double>(fmt.sampleRate);
+                    for (size_t k = 0; k < slice.frames(); ++k) {
+                        const double ltSec = osSec + static_cast<double>(k) * invSr;
+                        if (ltSec >= td) break;
+                        float outG = 1.0f, inG = 1.0f;
+                        audioTransitionGains(clip->transitionIn->type, static_cast<float>(ltSec / td), outG, inG);
+                        for (int c = 0; c < fmt.channels; ++c) sd[k * fmt.channels + c] *= inG;
+                    }
+                }
+            }
             float* d = bus.data() + i0 * fmt.channels;
             for (size_t k = 0; k < slice.samples().size(); ++k) d[k] += slice.samples()[k];
             hasSignal = true;

@@ -238,6 +238,11 @@ public:
                                  Time sourceIn = {}, std::optional<Time> duration = std::nullopt);
     Result<ClipPtr> addGeneratorClip(Sequence& seq, ObjectId trackId, std::shared_ptr<NodeGraph> graph,
                                      Time start, Time duration, const std::string& name = "Generator");
+    // Essential Graphics template clip: instantiates a GraphicsTemplate with editable slots (undoable).
+    Result<ClipPtr> addTemplateClip(Sequence& seq, ObjectId trackId, const std::string& templateIdOrJson,
+                                    const Json& overrides, Time start, double duration = 0.0);
+    // Updates one or more editable slots on an existing template clip (undoable; refuses overlap on grow).
+    Result<void> updateTemplateClipSlots(Sequence& seq, ObjectId clipId, const Json& overrides);
     // A copy of a clip onto another sequence's track: the same clip, its source, its effects and its speed, so a
     // multicam angle is the clip the user cut and not a re-import of the file it came from.
     Result<ClipPtr> addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,

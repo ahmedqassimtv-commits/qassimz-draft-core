@@ -2,8 +2,8 @@
 
 Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and the engine's `effects.list`.
 
-- In the engine: **75** of 83
-- Not in the engine yet: **8**
+- In the engine: **83** of 83
+- Not in the engine yet: **0**
 
 ## In the engine
 
@@ -23,19 +23,26 @@ Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and
 | Clip Name (Video Effects › Video) | `fx.video.clip_name` | Position, Alignment, Size, Opacity, Display |
 | Colour Balance (RGB) (Video Effects › Color Correction) | `fx.color.color_balance` | Red, Green, Blue |
 | Colour Pass (Video Effects › Color Correction) | `fx.color.color_pass` | Colour, Similarity, Reverse |
+| Constant Gain (Audio Transitions › Crossfade) | `atrans.constant_gain` | Duration, Alignment |
+| Constant Power (Audio Transitions › Crossfade) | `atrans.constant_power` | Duration, Alignment |
 | Corner Pin (Video Effects › Distort) | `fx.perspective.corner_pin` | Upper Left, Upper Right, Lower Left, Lower Right |
 | Crop (Video Effects › Transform) | `fx.transform.crop` | Left, Top, Right, Bottom, Zoom, Feather Edges |
 | Cross Dissolve (Video Transitions › Dissolve) | `transition.dissolve` | Duration, Alignment, Start, End, Show Actual Sources, Reverse, Anti-aliasing Quality |
 | Cross Zoom (Video Transitions › Zoom) | `transition.cross_zoom` | Duration, Alignment, Start, End, Show Actual Sources, Reverse, Center, Zoom |
 | DeEsser (Audio Effects › Amplitude and Compression) | `afx.deesser` | Mode, Threshold, Center Frequency, Bandwidth, Output |
 | DeHum (Audio Effects › Noise Reduction › Restoration) | `afx.hum_remover` | Frequency, Number of harmonics, Gain |
+| DeNoise (Audio Effects › Noise Reduction › Restoration) | `afx.denoise` | Amount, Processing focus, Gain, Output noise only |
+| DeReverb (Audio Effects › Noise Reduction › Restoration) | `afx.dereverb` | Amount, Processing focus, Gain, Auto gain |
 | Delay (Audio Effects › Delay and Echo) | `afx.delay` | Delay Time, Feedback, Mix |
 | Dip to Black (Video Transitions › Dissolve) | `transition.dip_black` | Duration, Alignment, Start, End, Show Actual Sources, Reverse |
 | Dip to White (Video Transitions › Dissolve) | `transition.dip_white` | Duration, Alignment, Start, End, Show Actual Sources, Reverse |
 | Directional Blur (Video Effects › Blur & Sharpen) | `fx.blur.directional` | Direction, Blur Length |
 | Drop Shadow (Video Effects › Perspective) | `fx.perspective.drop_shadow` | Shadow Colour, Opacity, Direction, Distance, Softness, Shadow Only |
+| Dynamics (Audio Effects › Amplitude and Compression) | `afx.dynamics` | AutoGate, Enabled, Threshold, Compressor, Enabled, Threshold, Ratio, Attack, Release, Auto, Makeup, Limiter, Enabled, Threshold, Soft Clip |
 | Echo (Video Effects › Time) | `fx.time.echo` | Echo Time (seconds), Number of Echoes, Starting Intensity, Decay, Echo Operator |
 | Emboss (Video Effects › Stylize) | `fx.stylize.emboss` | Direction, Relief, Contrast, Blend With Original |
+| Enhance Speech (Audio Effects › Noise Reduction › Restoration) | `afx.enhance_speech` | Enhance, Enhanced on this computer · 1 min 40 s, Mix Amount, Reduce background, Keep breaths |
+| Exponential Fade (Audio Transitions › Crossfade) | `atrans.exponential_fade` | Duration, Alignment |
 | Extract (Video Effects › Adjust) | `fx.adjust.extract` | Black Input Level, White Input Level, Softness, Invert |
 | Film Dissolve (Video Transitions › Dissolve) | `transition.film_dissolve` | Duration, Alignment, Start, End, Show Actual Sources, Reverse |
 | Film Grain (Video Effects › Noise & Grain) | `fx.noise.film_grain` | Amount, Size, Softness, Saturation |
@@ -59,6 +66,7 @@ Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and
 | Mirror (Video Effects › Distort) | `fx.distort.mirror` | Reflection Center, Reflection Angle |
 | Morph Cut (Video Transitions › Dissolve) | `transition.morph_cut` | Analysing in background · 68 %, Duration, Alignment |
 | Mosaic (Video Effects › Stylize) | `fx.stylize.mosaic` | Horizontal Blocks, Vertical Blocks, Sharp Colours |
+| Multiband Compressor (Audio Effects › Amplitude and Compression) | `afx.multiband_compressor` | Presets, Band 1 · 0–120 Hz, Band 2 · 120 Hz–2 kHz, Band 3 · 2–10 kHz, Band 4 · 10 kHz +, Output Gain, Limiter, Brickwall Limiter |
 | Noise (Video Effects › Noise & Grain) | `fx.noise.noise` | Amount of Noise, Use Colour Noise, Clip Result Values |
 | Object Mask (Video Effects › Keying) | `fx.keying.object_mask` | Object, Select object, Track, Tracked 412 of 412 frames, Mask Feather, Mask Expansion, Mask Opacity, Inverted |
 | Offset (Video Effects › Distort) | `fx.distort.offset` | Shift Center To, Blend With Original |
@@ -89,11 +97,3 @@ Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and
 
 | Board | Folder | Board rows |
 |---|---|---|
-| Constant Gain | Audio Transitions › Crossfade | Duration, Alignment |
-| Constant Power | Audio Transitions › Crossfade | Duration, Alignment |
-| DeNoise | Audio Effects › Noise Reduction › Restoration | Amount, Processing focus, Gain, Output noise only |
-| DeReverb | Audio Effects › Noise Reduction › Restoration | Amount, Processing focus, Gain, Auto gain |
-| Dynamics | Audio Effects › Amplitude and Compression | AutoGate, Enabled, Threshold, Compressor, Enabled, Threshold, Ratio, Attack, Release, Auto, Makeup, Limiter, Enabled, Threshold, Soft Clip |
-| Enhance Speech | Audio Effects › Noise Reduction › Restoration | Enhance, Enhanced on this computer · 1 min 40 s, Mix Amount, Reduce background, Keep breaths |
-| Exponential Fade | Audio Transitions › Crossfade | Duration, Alignment |
-| Multiband Compressor | Audio Effects › Amplitude and Compression | Presets, Band 1 · 0–120 Hz, Band 2 · 120 Hz–2 kHz, Band 3 · 2–10 kHz, Band 4 · 10 kHz +, Output Gain, Limiter, Brickwall Limiter |
