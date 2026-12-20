@@ -24,6 +24,10 @@ constexpr Color kLine = rgba(0xFFFFFF14), kTick = rgba(0xFFFFFF40);
 // engine has no parameter for stays visible and disabled (the owner's rule: a control with nothing behind it says so,
 // it is not hidden). Engine parameters the board does not name follow, so nothing the engine has disappears either.
 // Returns "live:<index into engineLabels>" or "board:<the board's row label>", in drawing order.
+// FxNames.cpp: the board's name for a parameter and the engine's name for the same one, generated from the audit's
+// own output. A pair here is a fact about the two vocabularies, not a guess about the parameter.
+const char* fxEngineName(const std::string& type, const std::string& board);
+
 std::vector<std::string> effectRowPlan(const Json& spec, const std::vector<std::string>& engineLabels) {
     auto norm = [](std::string s) {
         std::string o;
@@ -33,8 +37,24 @@ std::vector<std::string> effectRowPlan(const Json& spec, const std::vector<std::
     };
     std::vector<bool> used(engineLabels.size(), false);
     std::vector<std::string> plan;
+    const std::string type = spec.at("engine").isString() ? spec.at("engine").asString() : std::string();
     for (const auto& row : spec.at("rows").isArray() ? spec.at("rows").asArray() : Json::Array{}) {
-        const std::string want = norm(row.at("label").asString());
+        const std::string label = row.at("label").asString();
+        // The table first: the two sides often name the same parameter differently ("Black Input Level" and "Input
+        // Black"), and a pair there says which engine parameter this board row is. Without one, the exact match below
+        // is the only thing that can decide, and a row that still does not match is drawn disabled with its reason.
+        bool planned = false;
+        if (const char* mapped = fxEngineName(type, label)) {
+            for (std::size_t i = 0; i < engineLabels.size(); ++i)
+                if (!used[i] && engineLabels[i] == mapped) {
+                    used[i] = true;
+                    plan.push_back("live:" + std::to_string(i));
+                    planned = true;
+                    break;
+                }
+        }
+        if (planned) continue;
+        const std::string want = norm(label);
         int match = -1;
         for (std::size_t i = 0; i < engineLabels.size(); ++i)
             if (!used[i] && norm(engineLabels[i]) == want) {
