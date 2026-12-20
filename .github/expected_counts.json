@@ -323,7 +323,7 @@
     "qd: test_export_formats.cpp": {"asan": 376, "tsan": 360, "windows": 363, "linux": 376},
     "qd: test_export_image_sequence.cpp": {"asan": 35, "tsan": 35, "windows": 35, "linux": 35},
     "qd: test_external_encoder.cpp": {"linux": 41, "tsan": 41, "asan": 41, "windows": 41},
-    "qd: test_filmdraft2027_ui.cpp": {"linux": 664, "asan": 664, "tsan": 664, "windows": 686},
+    "qd: test_filmdraft2027_ui.cpp": {"linux": 676, "asan": 676, "tsan": 676, "windows": 698},
     "qd: test_fuzz_regressions.cpp": {"asan": 17, "tsan": 17, "windows": 17, "linux": 17},
     "qd: test_gpu.cpp": {"linux": 14},
     "qd: test_gpu_transfers.cpp": {"asan": 4, "tsan": 4, "windows": 4, "linux": 9},
