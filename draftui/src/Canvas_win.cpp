@@ -80,23 +80,9 @@ struct Canvas::Impl {
         if (!b) target->CreateSolidColorBrush(toD2D(c), &b);
         return b;
     }
-    bool mirror = false;  // right-to-left layout: setMirror
-    float designWidth() const { return scale.factor() > 0 ? float(width) / scale.factor() : float(width); }
-    // A design-px x mirrored about the middle. Left-to-right is the identity, so nothing pays for the switch.
-    float mx(float x) const { return mirror ? designWidth() - x : x; }
-    // Mirroring happens on the snapped device rectangle, not on the design rectangle: snapping first and mirroring
-    // after keeps every edge on the same whole pixel it lands on when the layout is not mirrored. Mirroring the design
-    // rectangle first leaves a half-pixel whenever the design width does not divide the device width, and a text box
-    // that starts on a half pixel is drawn with soft glyphs - which is what made the Arabic look blurred next to the
-    // English on the same screen.
-    PixelRect mirrorPixels(PixelRect p) const {
-        if (!mirror) return p;
-        p.x = width - (p.x + p.w);
-        return p;
-    }
     ComPtr<IDWriteTextFormat> format(const TextStyle& style);
     D2D1_RECT_F pixelRect(const Rect& r) const {
-        const PixelRect p = mirrorPixels(scale.snap(r));
+        const PixelRect p = scale.snap(r);
         return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
     }
 };
@@ -171,9 +157,6 @@ void Canvas::setScale(Scale scale) {
     m->formats.clear();
 }
 
-void Canvas::setMirror(bool on) { m->mirror = on; }
-bool Canvas::mirror() const { return m->mirror; }
-
 void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
     if (!rgba || width <= 0 || height <= 0) return;
     m->frame.resize(std::size_t(width) * std::size_t(height) * 4);
@@ -226,9 +209,8 @@ void Canvas::fillPolygon(const std::vector<Point>& points, Color c) {
     ComPtr<ID2D1GeometrySink> sink;
     if (FAILED(path->Open(&sink))) return;
     const float f = m->scale.factor();
-    sink->BeginFigure(D2D1::Point2F(m->mx(points[0].x) * f, points[0].y * f), D2D1_FIGURE_BEGIN_FILLED);
-    for (std::size_t i = 1; i < points.size(); ++i)
-        sink->AddLine(D2D1::Point2F(m->mx(points[i].x) * f, points[i].y * f));
+    sink->BeginFigure(D2D1::Point2F(points[0].x * f, points[0].y * f), D2D1_FIGURE_BEGIN_FILLED);
+    for (std::size_t i = 1; i < points.size(); ++i) sink->AddLine(D2D1::Point2F(points[i].x * f, points[i].y * f));
     sink->EndFigure(D2D1_FIGURE_END_CLOSED);
     if (FAILED(sink->Close())) return;
     if (auto b = m->brush(c)) m->target->FillGeometry(path.Get(), b.Get());
@@ -236,8 +218,7 @@ void Canvas::fillPolygon(const std::vector<Point>& points, Color c) {
 
 void Canvas::line(Point a, Point b, float width, Color c) {
     const int w = m->scale.stroke(width);
-    const int x0 = m->scale.edge(m->mx(a.x)), y0 = m->scale.edge(a.y);
-    const int x1 = m->scale.edge(m->mx(b.x)), y1 = m->scale.edge(b.y);
+    const int x0 = m->scale.edge(a.x), y0 = m->scale.edge(a.y), x1 = m->scale.edge(b.x), y1 = m->scale.edge(b.y);
     auto br = m->brush(c);
     if (!br) return;
     if (x0 == x1)
@@ -254,7 +235,7 @@ bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
         m->target.As(&m->dc5);
     }
     if (!m->dc5) return false;
-    const PixelRect p = m->mirrorPixels(m->scale.snap(r));
+    const PixelRect p = m->scale.snap(r);
     if (p.w <= 0 || p.h <= 0) return false;
     char key[64];
     std::snprintf(key, sizeof key, "|%08X|%dx%d", unsigned(c.rgba), p.w, p.h);
@@ -375,7 +356,7 @@ void Canvas::fillRoundRect(const Rect& r, float radius, Color c) {
 
 void Canvas::strokeRect(const Rect& r, float width, Color c) {
     // Four filled bands of whole pixels: a frame stays sharp at every scale (a centred stroke would blur).
-    const PixelRect p = m->mirrorPixels(m->scale.snap(r));
+    const PixelRect p = m->scale.snap(r);
     const int s = std::min({m->scale.stroke(width), p.w / 2, p.h / 2});
     if (s <= 0) return;
     auto b = m->brush(c);
@@ -428,63 +409,19 @@ ComPtr<IDWriteTextFormat> Canvas::Impl::format(const TextStyle& style) {
     return f;
 }
 
-namespace {
-// True when a string holds a letter the Arabic script uses. Numbers, file paths and media names are Latin.
-bool hasArabicScript(std::string_view s) {
-    for (std::size_t i = 0; i < s.size();) {
-        const unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c < 0x80) { ++i; continue; }
-        unsigned cp = 0;
-        int n = 0;
-        if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 1; }
-        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 2; }
-        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; n = 3; }
-        else { ++i; continue; }
-        if (i + std::size_t(n) >= s.size()) break;
-        for (int k = 1; k <= n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i + std::size_t(k)]) & 0x3F);
-        i += std::size_t(n) + 1;
-        if ((cp >= 0x0600 && cp <= 0x06FF) || (cp >= 0x0750 && cp <= 0x077F) || (cp >= 0xFB50 && cp <= 0xFDFF) ||
-            (cp >= 0xFE70 && cp <= 0xFEFF))
-            return true;
-    }
-    return false;
-}
-}  // namespace
-
 qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const TextStyle& style) {
-    TextStyle st = style;
-    // The box is mirrored by pixelRect; the alignment has to follow it, or a left-aligned label would sit at the
-    // right edge of its mirrored box and read backwards.
-    if (m->mirror) st.align = style.align == Align::Leading ? Align::Trailing
-                             : style.align == Align::Trailing ? Align::Leading
-                                                              : Align::Center;
-    ComPtr<IDWriteTextFormat> format = m->format(st);
+    ComPtr<IDWriteTextFormat> format = m->format(style);
     if (!format) return qd::makeError("draftui: text format");
     HRESULT h = S_OK;
     const std::wstring w = widen(utf8);
-    // Arabic typography, in the one place every screen draws text through: Vazirmatn puts the hamza, the shadda, the
-    // madda and the dots outside the Latin line box, and this canvas clips text to its box, so a box sized from the
-    // Latin metrics cut them off.
-    //
-    // Only the clip grows, never the box the text is laid out and drawn in. Moving the box would move the text: the
-    // layout starts at the box's own top, so a box that grew upwards would carry every Arabic label that much higher
-    // than the board puts it. The clip is the only thing standing between a mark and the edge, so the clip is the
-    // only thing that changes - the text stays exactly where the screen asked for it, and the marks above and below
-    // its line box are drawn instead of being cut.
     const D2D1_RECT_F px = m->pixelRect(box);
-    D2D1_RECT_F clip = px;
-    if (hasArabicScript(utf8)) {
-        const float pad = std::max(3.0f, style.size * 0.28f);
-        clip.top -= pad;
-        clip.bottom += pad;
-    }
     ComPtr<IDWriteTextLayout> layout;
     h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), px.right - px.left,
                                     px.bottom - px.top, &layout);
     if (FAILED(h)) return qd::makeError(hr("draftui: text layout", h));
-    auto b = m->brush(st.color);
+    auto b = m->brush(style.color);
     if (!b) return qd::makeError("draftui: text brush");
-    m->target->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+    m->target->PushAxisAlignedClip(px, D2D1_ANTIALIAS_MODE_ALIASED);
     // No NO_SNAP: that option puts every stem on a fractional pixel, which blurs text at any scale. Letting Direct2D
     // snap the glyphs to the device pixel grid is what makes it read as crisp at 100 %, 125 % and 150 %.
     m->target->DrawTextLayout(D2D1::Point2F(px.left, px.top), layout.Get(), b.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
@@ -524,9 +461,8 @@ void Canvas::polyline(const std::vector<Point>& points, float width, Color c) {
     ComPtr<ID2D1GeometrySink> sink;
     if (FAILED(path->Open(&sink))) return;
     const float f = m->scale.factor();
-    sink->BeginFigure(D2D1::Point2F(m->mx(points[0].x) * f, points[0].y * f), D2D1_FIGURE_BEGIN_HOLLOW);
-    for (std::size_t i = 1; i < points.size(); ++i)
-        sink->AddLine(D2D1::Point2F(m->mx(points[i].x) * f, points[i].y * f));
+    sink->BeginFigure(D2D1::Point2F(points[0].x * f, points[0].y * f), D2D1_FIGURE_BEGIN_HOLLOW);
+    for (std::size_t i = 1; i < points.size(); ++i) sink->AddLine(D2D1::Point2F(points[i].x * f, points[i].y * f));
     sink->EndFigure(D2D1_FIGURE_END_OPEN);
     if (FAILED(sink->Close())) return;
     ComPtr<ID2D1StrokeStyle> round;
