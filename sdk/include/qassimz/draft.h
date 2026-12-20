@@ -163,6 +163,9 @@ QD_API const char* qd_sequence_tracks_json(qd_project* p, qd_id seq);
 QD_API qd_id qd_track_add(qd_project* p, qd_id seq, int track_type);
 /* Track switches: prop = "muted" (video eye / audio mute), "solo", "locked", "syncLocked". Returns 1 or 0. */
 QD_API int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int value);
+/* Removes an empty track. A track that still holds clips is refused ("track is not empty") rather than removed with
+ * them: move or delete the clips first. Undoable, and undo puts the track back where it was. */
+QD_API int qd_track_remove(qd_project* p, qd_id seq, qd_id track);
 /* Audio Track Mixer: "volume" (dB, -96..15) or "pan" (-1 left .. 1 right) of a track. */
 QD_API int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value);
 

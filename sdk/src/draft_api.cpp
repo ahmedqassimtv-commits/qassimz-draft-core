@@ -2491,6 +2491,14 @@ void qd_export_use_previews(qd_project* p, int on) {
 }
 
 // ---------------------------------------------------------------- tracks and Premiere-style editing
+int qd_track_remove(qd_project* p, qd_id seq, qd_id track) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    std::unique_lock guard(p->project->lock);
+    auto r = p->editor->removeTrack(*s, track);
+    return r ? 1 : fail(r);
+}
+
 int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value) {
     auto s = seqOf(p, seq);
     if (!s || !prop) return 0;

@@ -226,6 +226,7 @@ public:
 
     // Tracks
     Result<TrackPtr> addTrack(Sequence& seq, TrackType type, const std::string& name = {});
+    Result<void> removeTrack(Sequence& seq, ObjectId trackId);  // refuses a track that still holds clips
     // Clips
     Result<ClipPtr> addMediaClip(Sequence& seq, ObjectId trackId, const std::string& path, Time start,
                                  Time sourceIn = {}, std::optional<Time> duration = std::nullopt);
