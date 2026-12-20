@@ -588,12 +588,20 @@ void Editor::paintPreferences(const Rect& card) {
     m_c->fillRect({card.x + 190, card.y + 41, 1, card.h - 90}, T(C::fieldRing));
     float y = card.y + 51;
     for (const char* p : pages) {
-        const bool on = d.page == p;
+        // Every page stays in the list. One that cannot change the program yet is greyed, cannot be opened, and says
+        // why on hover (Editor::prefPageWhy); it opens by itself once one of its settings reaches something.
+        const std::string why = prefPageWhy(p);
+        const bool on = d.page == p && why.empty();
         const std::string id = std::string("pref:page:") + p;
         if (on) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::control));
-        else if (hot(id)) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::hoverFill));
-        text(p, {card.x + 18, y + 6, 160, 14}, 12, on ? C::textStrong : C::textMuted);
-        hit({card.x + 8, y, 173, 26}, id).down = [this, page = std::string(p)](const Mouse&) { m_dialog->page = page; };
+        else if (why.empty() && hot(id)) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::hoverFill));
+        text(p, {card.x + 18, y + 6, 160, 14}, 12, on ? C::textStrong : why.empty() ? C::textMuted : C::textOff);
+        auto& h = hit({card.x + 8, y, 173, 26}, id);
+        if (why.empty()) h.down = [this, page = std::string(p)](const Mouse&) { m_dialog->page = page; };
+        else {
+            h.tip = p;
+            h.tipWhy = why;
+        }
         y += 27;
     }
     paintPrefsPage(card, d.page);
