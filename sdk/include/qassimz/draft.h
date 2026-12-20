@@ -1,15 +1,8 @@
 /*
-<<<<<<< HEAD
- * Draft Core engine public API (C ABI)
- * ----------------------------------------------------
- * This header + the QassimzDraftCore shared library (.dll / .dylib / .so) is everything
- * an app (the suite's programs, Draft Space, plug-ins...) needs. The engine source
-=======
  * EffectDraft Space - Draft Core engine public API (C ABI)
  * ----------------------------------------------------
  * This header + the EffectDraftCore shared library (.dll / .dylib / .so) is everything
  * an app (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft, AudioDraft, the hub, plug-ins...) needs. The engine source
->>>>>>> origin/main
  * is never shipped. A C ABI is used on purpose: it is stable across compilers and
  * versions, and can be called from C++, Swift, C#, Rust or Python.
  *
@@ -575,11 +568,7 @@ QD_API qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id cl
 QD_API int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect,
                                const char* param, double value, double time);
 
-<<<<<<< HEAD
-/* ---- Draft Link: live clip from another Draft Core document (.qdmotion in .qdmovie...) */
-=======
 /* ---- Draft Link: live clip from another EffectDraft Space document (.qdmotion in .qdmovie...) */
->>>>>>> origin/main
 QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const char* document_path,
                                 qd_id linked_sequence /* 0 = first */, double start);
 

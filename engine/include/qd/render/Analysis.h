@@ -1,9 +1,5 @@
 #pragma once
-<<<<<<< HEAD
-// Draft Core engine - analysis of a sequence: scopes of a frame, loudness of a range.
-=======
 // Draft Core engine (EffectDraft Space) - analysis of a sequence: scopes of a frame, loudness of a range.
->>>>>>> origin/main
 #include <atomic>
 #include <functional>
 #include <optional>
