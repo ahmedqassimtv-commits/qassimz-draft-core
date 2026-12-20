@@ -1,24 +1,24 @@
-# بنية أدوبي كاملة ← نظيرها في Qassimz Draft
+# بنية أدوبي كاملة ← نظيرها في EffectDraft
 
 الهدف: نفس هيكل أدوبي بالظبط، مكوّن قصاد مكوّن، بأسمائنا وكودنا (من غير نسخ أي كود أو شعار من أدوبي).
 الحالة: ✅ موجود ويعمل · 🟡 موجود جزئياً · ⬜ لسه.
 
 ## 1. البرامج نفسها
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | EffectDraft | الحالة |
 |---|---|---|
-| Creative Cloud Desktop | **Qassimz Draft** (البرنامج الرئيسي) | 🟡 المنطق في المحرك (Hub) + التصميم. التطبيق نفسه لسه |
-| Premiere Pro | **Effect Draft Pro** | 🟡 المحرك كامل؛ الواجهة الأصلية لسه |
-| After Effects | **Motion Draft Pro** | ⬜ (يستخدم نفس المحرك) |
-| Photoshop | **Foto Draft** | ⬜ (قراءة/كتابة PSD جاهزة) |
-| Audition | **Sound Draft** | ⬜ (مكتبة الصوت جاهزة) |
+| Creative Cloud Desktop | **EffectDraft Space** (البرنامج الرئيسي) | 🟡 المنطق في المحرك (Hub) + التصميم. التطبيق نفسه لسه |
+| Premiere Pro | **FilmDraft Pro** | 🟡 المحرك كامل؛ الواجهة الأصلية لسه |
+| After Effects | **MotionDraft Pro** | ⬜ (يستخدم نفس المحرك) |
+| Photoshop | **FotoDraft** | ⬜ (قراءة/كتابة PSD جاهزة) |
+| Audition | **AudioDraft** | ⬜ (مكتبة الصوت جاهزة) |
 | Media Encoder | **Draft Encoder**: طابور رندر منفصل يشتغل من غير واجهة | ⬜ (التصدير موجود في المحرك) |
-| Bridge | **Draft Bridge**: متصفح ملفات وبيانات وصفية وتقييم | ⬜ |
+| Bridge | **AssetDraft**: متصفح ملفات وبيانات وصفية وتقييم | ⬜ |
 | Character Animator / Illustrator / InDesign | خارج المرحلة الأولى | — |
 
 ## 2. الطبقات المشتركة داخل كل برنامج (DVA عند أدوبي)
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | EffectDraft | الحالة |
 |---|---|---|
 | dvacore (زمن، خيوط، ملفات) | `qd/core` | ✅ |
 | dvamediatypes / Mercury Playback Engine | `qd/render` + `qd/gpu` (Vulkan) | ✅ رندر · ⬜ تشغيل فوري |
@@ -30,16 +30,16 @@
 
 ## 3. الربط بين البرامج
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | EffectDraft | الحالة |
 |---|---|---|
 | Dynamic Link (AE يشتغل frame server لـ Premiere، و AELib بيرندر جوه Premiere) | **Draft Link**: المحرك نفسه يرندر مستند Motion جوه Effect، من غير ما البرنامج التاني يكون مفتوح | ✅ (أبسط من أدوبي: محرك واحد مش اتنين) |
 | Send to Media Encoder | Send to Draft Encoder | ⬜ |
-| Edit in Audition / Edit in Photoshop | Edit in Sound Draft / Foto Draft (Draft Link لنفس الملف) | ⬜ |
+| Edit in Audition / Edit in Photoshop | Edit in AudioDraft / FotoDraft (Draft Link لنفس الملف) | ⬜ |
 | Productions (مشاريع مشتركة) | مشاريع متعددة الملفات بنفس الـ MediaPool | ⬜ |
 
 ## 4. خدمات الخلفية (Creative Cloud services)
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | EffectDraft | الحالة |
 |---|---|---|
 | Adobe Desktop Service / Core Service (تثبيت وتحديث) | **qd-service**: تحميل، تحقق SHA-256، تثبيت، رجوع لإصدار سابق | 🟡 خطة التحديث + SHA-256 في المحرك · ⬜ الخدمة نفسها |
 | Content Synchronizer (CoreSync) | **qd-sync**: مزامنة الملفات مع السحابة | ⬜ |
@@ -53,13 +53,13 @@
 
 ## 5. الحساب والتراخيص والسحابة
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | EffectDraft | الحالة |
 |---|---|---|
-| Adobe ID / IMS (OAuth) | **Qassimz ID**: تسجيل دخول OAuth 2.0 + PKCE على `draft.qassimz.com` | 🟡 صفحات الموقع · ⬜ السيرفر |
+| Adobe ID / IMS (OAuth) | **EffectDraft ID**: تسجيل دخول OAuth 2.0 + PKCE على `effectdraft.com` | 🟡 صفحات الموقع · ⬜ السيرفر |
 | Licensing / Activation | ترخيص موقّع (Ed25519) يتجدد كل فترة، ويشتغل أوفلاين لمدة | ⬜ |
 | Plans & billing | خطط: برنامج واحد / كل البرامج / طلاب / شركات | 🟡 صفحة الأسعار · ⬜ الدفع |
 | Admin Console (للشركات) | لوحة إدارة فرق وتوزيع تراخيص | ⬜ |
-| Creative Cloud storage | Qassimz Cloud | ⬜ |
+| Creative Cloud storage | EffectDraft Cloud | ⬜ |
 | Adobe Fonts | خطوط مجانية مرخّصة (Noto، IBM Plex، خطوط عربية OFL) تتزامن من البرنامج الرئيسي | ⬜ |
 | Adobe Stock | — لاحقاً | — |
 | Frame.io (مراجعة وتعليقات) | **Draft Review**: رابط مراجعة بتعليقات على التايم لاين | ⬜ |
@@ -67,18 +67,18 @@
 
 ## 6. الإضافات والمطورين
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | EffectDraft | الحالة |
 |---|---|---|
 | UXP (HTML/JS لوحات) | لوحات HTML بـ `panel.json` + صلاحيات + `qd_bridge_call` | ✅ |
 | CEP (قديم) | — لا نحتاجه | — |
 | ExtendScript / scripting | JavaScript عبر نفس الجسر | ⬜ |
 | C++ Effects SDK | Draft Core SDK (مؤثرات C++ و GLSL) | ⬜ |
 | Adobe Exchange (متجر الإضافات) | **Draft Exchange** على الموقع | ⬜ |
-| Developer console | `draft.qassimz.com/developers` | 🟡 صفحة في الموقع |
+| Developer console | `effectdraft.com/developers` | 🟡 صفحة في الموقع |
 
-## 7. الموقع (adobe.com ← draft.qassimz.com)
+## 7. الموقع (adobe.com ← effectdraft.com)
 
-| adobe.com | draft.qassimz.com | الحالة |
+| adobe.com | effectdraft.com | الحالة |
 |---|---|---|
 | الرئيسية + صفحة لكل برنامج | ✅ | ✅ |
 | الأسعار والخطط | ✅ | ✅ (واجهة؛ الدفع محتاج سيرفر) |
@@ -90,9 +90,9 @@
 
 ## ترتيب البناء المقترح
 
-1. **Qassimz ID + التراخيص** (السيرفر): بدونهم مفيش بيع.
-2. **qd-service + تطبيق Qassimz Draft**: التحميل والتحديث الحقيقي.
-3. **Effect Draft Pro** (الهيكل الأصلي + التشغيل الفوري).
+1. **EffectDraft ID + التراخيص** (السيرفر): بدونهم مفيش بيع.
+2. **qd-service + تطبيق EffectDraft Space**: التحميل والتحديث الحقيقي.
+3. **FilmDraft Pro** (الهيكل الأصلي + التشغيل الفوري).
 4. **Draft Encoder** (سهل: المحرك فيه التصدير بالفعل).
 5. **Draft Libraries + Fonts + Sync**.
-6. Motion Draft Pro ← Foto Draft ← Sound Draft ← Draft Bridge ← Draft Review.
+6. MotionDraft Pro ← FotoDraft ← AudioDraft ← AssetDraft ← Draft Review.
