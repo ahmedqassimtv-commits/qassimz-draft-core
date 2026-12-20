@@ -24,7 +24,8 @@
 | الغلطات اللي حصلت | `docs/mistakes.md` |
 | تغييرات المحرك | `qcore/docs/ENGINE_CHANGE_REGISTER.md` (أرقام REG) |
 | الموقع | `README-DEPLOY.md` و`DOWNLOADS-R2.md` و`BILLING-PADDLE.md` و`SUBDOMAINS.md` في `Effectdraft-website-` |
-| الخطة الكبيرة والمقارنة بـ Adobe | مستند «خطة محركات EffectDraft» على claude.ai |
+| المحرك الواحد، والخريطة، والمقارنة بـ Adobe | `docs/ONE_ENGINE.md` |
+| الخطة الكبيرة | مستند «خطة محركات EffectDraft» على claude.ai |
 
 **قاعدة:** أي كلام بيوصل للمالك أو بيتكتب في الموقع لازم يكون مبني على الكود أو على مصدر اتفتح. لو حاجة ما اتثبتتش، تتقال إنها ما اتثبتتش.
 
