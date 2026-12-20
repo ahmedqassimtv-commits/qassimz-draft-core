@@ -195,6 +195,11 @@ bool Editor::autoDuck(double level, double under, double fade, std::string& why)
         if (t.video || t.id == track || t.muted) continue;
         if (qd_track_set(m_project, m_seq, t.id, "muted", 1) == 1) silenced.push_back(t.id);
     }
+    std::fprintf(stderr, "[duck] track=%llu muted=%zu:", (unsigned long long)track, silenced.size());
+    for (qd_id id : silenced) std::fprintf(stderr, " %llu", (unsigned long long)id);
+    std::fprintf(stderr, " | view:");
+    for (const auto& t : m_tracks) std::fprintf(stderr, " %llu%s%s", (unsigned long long)t.id, t.video ? "v" : "a", t.muted ? "M" : "");
+    std::fprintf(stderr, "\n");
     const std::string envJson = qd_sequence_loudness_envelope_json(m_project, m_seq, start, start + duration, 0.05);
     for (qd_id id : silenced) qd_track_set(m_project, m_seq, id, "muted", 0);
     const auto env = Json::parse(envJson);
@@ -221,27 +226,56 @@ bool Editor::autoDuck(double level, double under, double fade, std::string& why)
         std::fprintf(stderr, "[duck]   i=%zu at=%.3f lufs=%s\n", i, from + hop * double(i + 1) - start,
                      v.isNumber() ? std::to_string(v.asNumber()).c_str() : "null");
     }
-    // The keyframes: the clip's own level, then a step at each change of state, each step faded by `fade`.
-    auto setLevel = [&](double db, double at) {
-        return qd_clip_set_volume(m_project, m_seq, clip, std::clamp(db, -96.0, 15.0), std::max(0.0, at)) == 1;
+    // The keyframes. A volume property interpolates between neighbouring keyframes, so a level that has to hold needs
+    // a keyframe at both ends of the hold: one at the start of the run, one where the fade to the next level begins.
+    // Consecutive readings of the same state are one run; a run shorter than the fade is not a duck, so it is dropped.
+    struct Run {
+        double from = 0, to = 0, level = 0;
     };
-    if (!setLevel(base, 0.0)) { why = lastError(); return false; }
-    double current = base;
-    double lastAt = 0.0;
+    std::vector<Run> runs;
     for (std::size_t i = 0; i < n; ++i) {
         const double at = from + hop * double(i + 1) - start;  // clip-local time of this reading
-        if (at <= lastAt) continue;
-        if (at >= duration) break;
-        const double want = ducked[i] ? level : base;
-        if (std::fabs(want - current) < 0.05) continue;
-        if (fade > 0 && at - fade > lastAt) { if (!setLevel(current, at - fade)) { why = lastError(); return false; } lastAt = at - fade; }
-        if (!setLevel(want, at)) { why = lastError(); return false; }
-        lastAt = at;
-        current = want;
+        if (at <= 0 || at >= duration) continue;
+        const double lv = ducked[i] ? level : base;
+        if (!runs.empty() && std::fabs(runs.back().level - lv) < 0.05) {
+            runs.back().to = at;
+            continue;
+        }
+        runs.push_back({at, at, lv});
     }
-    if (std::fabs(current - base) >= 0.05 && duration - fade > lastAt) {
-        if (!setLevel(base, duration - fade)) { why = lastError(); return false; }
+    const double minRun = std::max(fade, hop * 2);
+    std::vector<Run> kept;
+    for (const Run& r : runs) {
+        if (r.to - r.from < minRun && !kept.empty() && std::fabs(kept.back().level - r.level) > 0.05) continue;
+        if (!kept.empty() && std::fabs(kept.back().level - r.level) < 0.05) {
+            kept.back().to = r.to;
+            continue;
+        }
+        kept.push_back(r);
     }
+    if (kept.empty()) { why = "Nothing on the other audio tracks was above " + fixed1(under) + " LUFS for long enough to duck under."; return false; }
+    if (kept.front().from > 0) kept.insert(kept.begin(), {0.0, kept.front().from, base});
+    if (kept.back().to < duration) kept.push_back({kept.back().to, duration, base});
+    std::vector<std::pair<double, double>> keys;  // (clip-local time, level), ascending
+    auto addKey = [&](double at, double db) {
+        at = std::clamp(at, 0.0, duration);
+        if (!keys.empty() && at < keys.back().first) at = keys.back().first;
+        if (!keys.empty() && std::fabs(keys.back().first - at) < 1e-6) { keys.back().second = db; return; }
+        keys.push_back({at, db});
+    };
+    for (std::size_t k = 0; k < kept.size(); ++k) {
+        const Run& r = kept[k];
+        const double before = k == 0 ? r.level : kept[k - 1].level;
+        if (std::fabs(r.level - before) > 0.05) {
+            addKey(r.from - fade, before);
+            addKey(r.from, r.level);
+        } else if (k == 0) {
+            addKey(0.0, r.level);
+        }
+        addKey(r.to - (k + 1 < kept.size() ? fade : 0.0), r.level);
+    }
+    for (const auto& [at, db] : keys)
+        if (qd_clip_set_volume(m_project, m_seq, clip, std::clamp(db, -96.0, 15.0), at) != 1) { why = lastError(); return false; }
     {
         const Json after = clipState(clip);
         const Json& ks = after.at("keyframes").at("volume");
