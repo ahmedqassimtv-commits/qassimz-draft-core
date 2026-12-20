@@ -516,10 +516,12 @@ std::vector<Editor::GroupInfo> Editor::groups() const {
 }
 
 std::string Editor::panelTitle(const std::string& id) const {
-    if (id == "source") return m_src.name.empty() ? "Source: (no clips)" : "Source: " + m_src.name;
-    if (id == "program") return m_seq ? "Program: " + m_seqName : std::string("Program: (no sequences)");
-    if (id == "project") return "Project: " + m_projectName;
-    if (id == "timeline") return m_seq ? m_seqName : std::string("Timeline: (no sequences)");
+    if (id == "source") return m_src.name.empty() ? shownText("Source: ") + shownText("(no clips)")
+                                                  : shownText("Source: ") + m_src.name;
+    if (id == "program")
+        return m_seq ? shownText("Program: ") + m_seqName : shownText("Program: ") + shownText("(no sequences)");
+    if (id == "project") return shownText("Project: ") + m_projectName;
+    if (id == "timeline") return m_seq ? m_seqName : shownText("Timeline: ") + shownText("(no sequences)");
     for (const auto& g : m_groups)
         for (std::size_t i = 0; i < g.panels.size(); ++i)
             if (g.panels[i] == id) return g.titles[i];

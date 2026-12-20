@@ -283,6 +283,10 @@ public:
     // switches, as they are on the boards: Preferences › Appearance has Interface language and Right-to-left panel
     // layout separately.
     bool arabicUi() const { return m_arabic; }
+    // A piece of a composed label - a panel title, the reference line - in the interface language. Text built by
+    // joining pieces cannot match a whole-string entry in the table, so each piece goes through here before it is
+    // joined.
+    std::string shownText(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
     bool rtlLayout() const { return m_rtl; }
     // What a string is drawn as, by the same rule text() uses.
     std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }

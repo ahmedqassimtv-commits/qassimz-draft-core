@@ -83,6 +83,12 @@ constexpr Pair kStrings[] = {
     {"Double-click a clip in Project to open it here", "انقر مرتين على مقطع في المشروع ليفتح هنا"},
     {"Select a clip in the Timeline to see its properties", "اختر مقطعًا من الخط الزمني لعرض خصائصه"},
     {"Select a clip in the Timeline to see its effects", "اختر مقطعًا من الخط الزمني لعرض مؤثراته"},
+    // The board writes these prefixes on the mirrored panels ("المصدر: Felucca_Wide.mov", "البرنامج: Episode 3").
+    {"Source: ", "المصدر: "},
+    {"Program: ", "البرنامج: "},
+    {"Project: ", "المشروع: "},
+    {"Timeline: ", "الخط الزمني: "},
+    {"Reference: ", "المرجع: "},
     {"Reference Monitor", "الشاشة المرجعية"},
     {"This panel is coming next", "هذه اللوحة قادمة لاحقًا"},
     {"No media in this folder", "لا توجد وسائط في هذا المجلد"},

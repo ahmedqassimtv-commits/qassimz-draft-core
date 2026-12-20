@@ -113,7 +113,7 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     std::string shown = source ? m_src.name : m_seqName;
     for (const auto& c : m_clips)
         if (!source && c.track < m_tracks.size() && m_tracks[c.track].video && time >= c.start && time < c.start + c.duration) shown += " · " + c.name;
-    const std::string label = "Reference: " + shown + " · " + tc(time);
+    const std::string label = shownText("Reference: ") + shown + " · " + tc(time);
     const float lw = std::min(pic.w - 32, measure(label, 11) + 16);
     m_c->fillRoundRect({pic.x + 16, pic.bottom() - 39, lw, 23}, 3, rgba(0x000000B3));
     text(label, {pic.x + 24, pic.bottom() - 34, lw - 16, 13}, 11, C::text);

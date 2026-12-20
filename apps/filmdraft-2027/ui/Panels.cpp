@@ -294,8 +294,16 @@ void Editor::paintProject(const Rect& b) {
         text("No project open", {b.x, b.y + b.h / 2 - 8, b.w, 16}, 12, C::textOff, 400, 1);
         return;
     }
-    text(projectFileName() + " · " + std::to_string(m_media.size()) + (m_media.size() == 1 ? " item" : " items"),
-         {b.x + 8, b.y + 37, b.w - 16, 13}, 11, C::textFaint);
+    // The count is composed, so it is worded here rather than looked up whole: Arabic counts 1, 2, 3 to 10 and 11 up
+    // differently, and one table entry could only ever be right for one of them.
+    const std::size_t nMedia = m_media.size();
+    const std::string mediaCount =
+        !m_arabic ? std::to_string(nMedia) + (nMedia == 1 ? " item" : " items")
+      : nMedia == 1 ? std::string("عنصر واحد")
+      : nMedia == 2 ? std::string("عنصران")
+      : (nMedia >= 3 && nMedia <= 10) ? std::to_string(nMedia) + " عناصر"
+                                      : std::to_string(nMedia) + " عنصرًا";
+    text(projectFileName() + " · " + mediaCount, {b.x + 8, b.y + 37, b.w - 16, 13}, 11, C::textFaint);
     // "1 of 34 items selected", right-aligned on the same line (board ProjectList).
     if (m_selectedMedia >= 0)
         text("1 of " + std::to_string(m_media.size()) + " items selected", {b.x + 8, b.y + 37, b.w - 16, 13}, 11, C::textFaint, 400, 2);
