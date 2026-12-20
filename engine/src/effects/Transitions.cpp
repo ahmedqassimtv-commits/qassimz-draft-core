@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - video transitions.
+// Draft Core engine (EffectDraft Space) - video transitions.
 // Every transition is a 2-input node (A = outgoing, B = incoming) with a "progress" param 0..1.
 #include <algorithm>
 #include <cmath>
@@ -221,6 +221,132 @@ public:
     }
 };
 
+class FilmDissolveNode final : public TransitionNode {
+public:
+    FilmDissolveNode() : TransitionNode("transition.film_dissolve") {
+        addFloat("start", "Start", 0.0f, 0.0f, 100.0f);
+        addFloat("end", "End", 100.0f, 0.0f, 100.0f);
+        addBool("reverse", "Reverse", false);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        auto [a, b] = inputs(ctx, in);
+        const float u = effectiveProgress(ctx.time);
+        return std::make_shared<Image>(ops::mix(a, b, u));
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!sameSize(in[0], in[1])) return nullptr;
+        return dev.mix(*in[0], *in[1], effectiveProgress(ctx.time));
+    }
+
+private:
+    float effectiveProgress(Time t) const {
+        const float s = clamp01(getFloat("start", t) / 100.0f);
+        const float e = clamp01(getFloat("end", t) / 100.0f);
+        const bool rev = getFloat("reverse", t) > 0.5f;
+        const float p = rev ? (1.0f - progress(t)) : progress(t);
+        return clamp01(lerp(s, e, p));
+    }
+};
+
+class LightCutsSlashNode final : public TransitionNode {
+public:
+    LightCutsSlashNode() : TransitionNode("transition.light_cuts_slash") {
+        addFloat("start", "Start", 0.0f, 0.0f, 100.0f);
+        addFloat("end", "End", 100.0f, 0.0f, 100.0f);
+        addBool("reverse", "Reverse", false);
+        addFloat("angle", "Angle", 25.0f, -180.0f, 180.0f);
+        addFloat("slash_count", "Slash Count", 2.0f, 1.0f, 8.0f);
+        addFloat("slash_width", "Slash Width", 28.0f, 1.0f, 100.0f);
+        addFloat("edge_glow", "Edge Glow", 40.0f, 0.0f, 100.0f);
+        addColor("color", "Colour", {240.0f / 255.0f, 163.0f / 255.0f, 74.0f / 255.0f, 1.0f});
+    }
+
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        auto [a, b] = inputs(ctx, in);
+        const float t = effectiveProgress(ctx.time);
+        if (t <= 1e-5f) return std::make_shared<Image>(a);
+        if (t >= 1.0f - 1e-5f) return std::make_shared<Image>(b);
+
+        const int w = a.width(), h = a.height();
+        const float W = static_cast<float>(w), H = static_cast<float>(h);
+        const float rad = degToRad(getFloat("angle", ctx.time));
+        const float dx = std::cos(rad), dy = std::sin(rad);
+        const float halfSpan = std::max(1e-4f, 0.5f * (std::fabs(dx) * W + std::fabs(dy) * H));
+        const float sw = std::max(0.01f, clamp01(getFloat("slash_width", ctx.time) / 100.0f) * 0.25f);
+        const int count = std::clamp(static_cast<int>(std::floor(getFloat("slash_count", ctx.time) + 0.5f)), 1, 8);
+        const float edgeGlow = clamp01(getFloat("edge_glow", ctx.time) / 100.0f);
+        const Color c = getColor("color", ctx.time);
+        const float lr = srgbToLinear(c.r), lg = srgbToLinear(c.g), lb = srgbToLinear(c.b);
+
+        const float ease = t * t * (3.0f - 2.0f * t);
+        const float front = lerp(-sw, 1.0f + sw, ease);
+        const float feather = std::max(0.004f, sw * 0.12f);
+        const float env = std::sin(kPi * t);
+        const float spacing = sw * 0.85f;
+        const float coreDenom = std::max(1e-5f, (sw * 0.22f) * (sw * 0.22f));
+        const float haloDenom = std::max(1e-5f, (sw * 0.65f) * (sw * 0.65f));
+
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        for (int y = 0; y < h; ++y) {
+            const float ry = static_cast<float>(y) + 0.5f - H * 0.5f;
+            for (int x = 0; x < w; ++x) {
+                const float rx = static_cast<float>(x) + 0.5f - W * 0.5f;
+                const float u = (rx * dx + ry * dy) / (2.0f * halfSpan) + 0.5f;
+                const float reveal = clamp01((front - u) / feather + 0.5f);
+                Color o = lerp(a.pixel(x, y), b.pixel(x, y), reveal);
+                float glow = 0.0f;
+                for (int k = 0; k < count; ++k) {
+                    const float offset = (static_cast<float>(k) - static_cast<float>(count - 1) * 0.5f) * spacing;
+                    const float d = std::fabs(u - (front + offset));
+                    const float core = std::exp(-(d * d) / coreDenom);
+                    const float halo = std::exp(-(d * d) / haloDenom) * edgeGlow;
+                    glow += (core * 0.85f + halo * 0.65f);
+                }
+                glow = std::min(glow * env, 2.0f);
+                const float alpha = std::max(o.a, clamp01(glow * 0.5f));
+                o.r += lr * glow * alpha;
+                o.g += lg * glow * alpha;
+                o.b += lb * glow * alpha;
+                o.a = alpha;
+                out->setPixel(x, y, o);
+            }
+        }
+        return out;
+    }
+
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!sameSize(in[0], in[1])) return nullptr;
+        const float t = effectiveProgress(ctx.time);
+        const float rad = degToRad(getFloat("angle", ctx.time));
+        const float dx = std::cos(rad), dy = std::sin(rad);
+        const float sw = std::max(0.01f, clamp01(getFloat("slash_width", ctx.time) / 100.0f) * 0.25f);
+        const float count = static_cast<float>(std::clamp(static_cast<int>(std::floor(getFloat("slash_count", ctx.time) + 0.5f)), 1, 8));
+        const float edgeGlow = clamp01(getFloat("edge_glow", ctx.time) / 100.0f);
+        const Color c = getColor("color", ctx.time);
+        const float lr = srgbToLinear(c.r), lg = srgbToLinear(c.g), lb = srgbToLinear(c.b);
+
+        struct {
+            int w, h, mode, extra;
+            float p[24];
+        } pc{in[0]->width(), in[0]->height(), 4, 0, {t, dx, dy, count, sw, edgeGlow, lr, lg, lb}};
+        auto out = dev.create(in[0]->width(), in[0]->height());
+        dev.dispatch({"fx_missing1", {out.get(), in[0], in[1]}, &pc, sizeof(pc), {},
+                      (in[0]->width() + 15) / 16, (in[0]->height() + 15) / 16});
+        return out;
+    }
+
+private:
+    float effectiveProgress(Time t) const {
+        const float s = clamp01(getFloat("start", t) / 100.0f);
+        const float e = clamp01(getFloat("end", t) / 100.0f);
+        const bool rev = getFloat("reverse", t) > 0.5f;
+        const float p = rev ? (1.0f - progress(t)) : progress(t);
+        return clamp01(lerp(s, e, p));
+    }
+};
+
 template <typename T> NodeRegistry::Factory make() { return [] { return std::make_shared<T>(); }; }
 
 } // namespace
@@ -232,6 +358,8 @@ void registerTransitions(NodeRegistry& r) {
           "Dip to White", "transition");
     r.add("transition.additive_dissolve", "Additive Dissolve", "Dissolve", make<AdditiveDissolveNode>(), "Additive Dissolve", "transition");
     r.add("transition.cross_dissolve_gamma", "Cross Dissolve (Display)", "Dissolve", make<GammaDissolveNode>(), "", "transition");
+    r.add("transition.film_dissolve", "Film Dissolve", "Dissolve", make<FilmDissolveNode>(), "Film Dissolve", "transition");
+    r.add("transition.light_cuts_slash", "Light Cuts Slash", "Light Cuts", make<LightCutsSlashNode>(), "Light Cuts Slash", "transition");
     r.add("transition.push", "Push", "Slide", [] { return std::make_shared<MoveNode>("transition.push", true); }, "Push", "transition");
     r.add("transition.slide", "Slide", "Slide", [] { return std::make_shared<MoveNode>("transition.slide", false); }, "Slide", "transition");
     r.add("transition.iris_round", "Iris Round", "Iris", make<IrisRoundNode>(), "Iris Round", "transition");

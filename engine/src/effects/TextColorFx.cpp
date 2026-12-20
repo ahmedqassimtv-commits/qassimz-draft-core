@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - text title generator and colour-space effects.
+// Draft Core engine (EffectDraft Space) - text title generator and colour-space effects.
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -19,7 +19,7 @@ constexpr int kWeights[] = {300, 400, 500, 600, 700, 900};
 class TextNode final : public Node {
 public:
     TextNode() : Node("fx.generate.text", 1) {
-        addString("text", "Text", "Qassimz Draft");
+        addString("text", "Text", "FilmDraft Pro 2027");
         addString("font", "Font", "Noto Sans Arabic");
         addChoice("weight", "Weight", {"Light", "Regular", "Medium", "SemiBold", "Bold", "Black"}, 1);
         addFloat("size", "Font Size", 96, 4, 600);
@@ -43,10 +43,37 @@ public:
 
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         ImagePtr out = in[0] ? std::make_shared<Image>(*in[0]) : std::make_shared<Image>(ctx.outWidth(), ctx.outHeight());
+        if (!ensureRasterized(ctx)) return out;
+        const Time t = ctx.time;
+        const Vec2 c(m_image->width() * 0.5f, m_image->height() * 0.5f);
+        const float s = getFloat("scale", t);
+        const Mat3 xf = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", t))) *
+                        Mat3::scale({s, s}) * Mat3::translate(c * -1.0f);
+        ops::composite(*out, *m_image, xf, getFloat("opacity", t));
+        return out;
+    }
+
+    bool supportsGpu() const override { return true; }
+
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        gpu::TexturePtr out = in[0] ? dev.copy(*in[0]) : dev.create(ctx.outWidth(), ctx.outHeight());
+        if (!ensureRasterized(ctx)) return out;
+        const Time t = ctx.time;
+        const Vec2 c(m_image->width() * 0.5f, m_image->height() * 0.5f);
+        const float s = getFloat("scale", t);
+        const Mat3 xf = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", t))) *
+                        Mat3::scale({s, s}) * Mat3::translate(c * -1.0f);
+        auto glyphTex = dev.upload(*m_image);
+        dev.composite(*out, *glyphTex, xf, getFloat("opacity", t), BlendMode::Normal);
+        return out;
+    }
+
+private:
+    bool ensureRasterized(const RenderContext& ctx) {
         const Time t = ctx.time;
         text::TextStyle st;
         st.text = getString("text");
-        if (st.text.empty()) return out;
+        if (st.text.empty()) return false;
         st.family = getString("font");
         st.weight = kWeights[std::clamp(int(std::lround(getFloat("weight", t))), 0, 5)];
         st.size = px("size", ctx);
@@ -76,20 +103,14 @@ public:
             auto r = text::render(st);
             if (!r) {
                 QD_WARN("text: {}", r.error().message);
-                return out;
+                return false;
             }
             m_image = std::make_shared<Image>(std::move(r.value()));
             m_key = key.str();
         }
-        const Vec2 c(m_image->width() * 0.5f, m_image->height() * 0.5f);
-        const float s = getFloat("scale", t);
-        const Mat3 xf = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", t))) *
-                        Mat3::scale({s, s}) * Mat3::translate(c * -1.0f);
-        ops::composite(*out, *m_image, xf, getFloat("opacity", t));
-        return out;
+        return static_cast<bool>(m_image);
     }
 
-private:
     std::string m_key;
     std::shared_ptr<Image> m_image;
 };

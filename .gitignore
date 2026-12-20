@@ -1,7 +1,6 @@
 # build output
 build/
 build-*/
-website/dist/
 *.tmp
 
 # media and generated files

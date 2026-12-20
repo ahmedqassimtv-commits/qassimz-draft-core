@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - Vulkan compute backend.
+// Draft Core engine (EffectDraft Space) - Vulkan compute backend.
 // Works on every vendor with a Vulkan 1.1 driver (NVIDIA, AMD, Intel, Qualcomm, ARM),
 // on macOS/iOS through MoltenVK, and on machines without a GPU through lavapipe/SwiftShader.
 #include <vulkan/vulkan.h>
@@ -39,7 +39,7 @@ struct Instance {
     bool ok = false;
     Instance() {
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        app.pApplicationName = "Qassimz Draft";
+        app.pApplicationName = "FilmDraft Pro 2027";
         app.pEngineName = "Draft Core";
         app.apiVersion = VK_API_VERSION_1_1;
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};

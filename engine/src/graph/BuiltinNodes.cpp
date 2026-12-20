@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - built-in nodes: generators, filters, compositing and transitions.
+// Draft Core engine (EffectDraft Space) - built-in nodes: generators, filters, compositing and transitions.
 #include <algorithm>
 #include <cmath>
 
@@ -81,10 +81,15 @@ public:
     }
     bool supportsGpu() const override { return true; }
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
-        if (!in[0]) return nullptr;
+        gpu::TexturePtr empty;
+        gpu::Texture* src = in[0];
+        if (!src) {
+            empty = dev.create(ctx.outWidth(), ctx.outHeight());
+            src = empty.get();
+        }
         Vec2 c = pxv("center", ctx);
         Color col = getColor("color", ctx.time);
-        return generateKernel(dev, *in[0], 6, {c.x, c.y, px("radius", ctx), col.r, col.g, col.b, col.a});
+        return generateKernel(dev, *src, 6, {c.x, c.y, px("radius", ctx), col.r, col.g, col.b, col.a});
     }
 };
 
@@ -102,10 +107,15 @@ public:
     }
     bool supportsGpu() const override { return true; }
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
-        if (!in[0]) return nullptr;
+        gpu::TexturePtr empty;
+        gpu::Texture* src = in[0];
+        if (!src) {
+            empty = dev.create(ctx.outWidth(), ctx.outHeight());
+            src = empty.get();
+        }
         Vec2 p = pxv("position", ctx), s = pxv("size", ctx);
         Color col = getColor("color", ctx.time);
-        return generateKernel(dev, *in[0], 7, {p.x, p.y, s.x, s.y, col.r, col.g, col.b, col.a});
+        return generateKernel(dev, *src, 7, {p.x, p.y, s.x, s.y, col.r, col.g, col.b, col.a});
     }
 };
 
