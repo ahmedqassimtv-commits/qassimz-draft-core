@@ -205,6 +205,9 @@ public:
     const auto& markersForTests() const { return m_markers; }
     bool enabledForTests(const std::string& cmd) const { return enabled(cmd); }
     std::string disabledReasonForTests(const std::string& cmd) const { return disabledReason(cmd); }
+    bool clipboardFilledForTests() const { return m_attrClip.filled; }
+    qd_id clipboardClipForTests() const { return m_attrClip.clip; }
+    qd_id clipboardSequenceForTests() const { return m_attrClip.sequence; }
     float qualityForTests() const { return m_quality; }
     std::size_t clipCountForTests() const { return m_clips.size(); }
     bool clipEnabledForTests(qd_id clip) const {
@@ -697,6 +700,18 @@ private:
         std::chrono::steady_clock::time_point openedAt{};  // the fade-in (Motion.h)
     };
     void askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done);
+    // Copy fills this and nothing else reads it: the last copied clip's attributes as the engine reports them
+    // (clip.get), plus where they came from. Paste Attributes is the only command that uses it, and a project close
+    // empties it, because an attribute set from a project you closed is not something to paste into the next one.
+    struct AttrClipboard {
+        bool filled = false;
+        qd_id sequence = 0;
+        qd_id clip = 0;
+        std::string name;
+        qd::Json attrs;
+    };
+    AttrClipboard m_attrClip;
+    void copyAttributes();    // Edit > Copy: the selected clip's attributes into the clipboard
     void makeSubsequence();   // Sequence > Make Subsequence: the marked range as its own sequence
     void askAddTracks();      // Sequence > Add Tracks: how many video and how many audio
     void acceptAddTracks();

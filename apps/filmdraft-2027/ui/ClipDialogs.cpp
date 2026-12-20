@@ -68,6 +68,22 @@ void Editor::radio(const std::string& id, float x, float y, bool on, std::string
     hit({x, y - 3, 22 + measure(label, 12), 20}, id).down = [pick = std::move(pick)](const Mouse&) { if (pick) pick(); };
 }
 
+// Edit > Copy: Premiere's Copy is what Paste Attributes pastes from, so this keeps the selected clip's attributes as
+// the engine reports them. It is deliberately not a clip on the clipboard: nothing here pastes a clip, and the
+// whole-clip clipboard (Cut/Paste) is a separate piece of work.
+void Editor::copyAttributes() {
+    if (!m_project || m_seq == 0 || m_selected.empty()) return;
+    const qd_id clip = *m_selected.begin();  // with several selected, the first, as Premiere copies the topmost
+    const Json st = clipState(clip);
+    if (!st.isObject()) return;
+    m_attrClip.filled = true;
+    m_attrClip.sequence = m_seq;
+    m_attrClip.clip = clip;
+    m_attrClip.name = st.at("name").isString() ? st.at("name").asString() : std::string();
+    m_attrClip.attrs = st;
+    m_host.invalidate();
+}
+
 void Editor::openClipDialog(const std::string& kind) {
     Dialog d;
     d.kind = kind;

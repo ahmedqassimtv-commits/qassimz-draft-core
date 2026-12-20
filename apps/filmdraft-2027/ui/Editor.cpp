@@ -995,7 +995,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Refresh All Projects", "not wired yet: qd_project_open re-reads it"},
         {"Save All", "not wired yet: qd_project_save saves the open project"},
         {"Cut", "not wired yet: the program has no clipboard (the engine splits and removes clips)"},
-        {"Copy", "not wired yet: the program has no clipboard"},
         {"Paste", "not wired yet: the program has no clipboard"},
         {"Paste Insert", "not wired yet: the program has no clipboard"},
         {"Paste Attributes…", "not wired yet: qd_clips_paste_attributes"},
@@ -1070,6 +1069,7 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Enable" || cmd == "Duplicate") return "select a clip first";
     if (cmd == "Add Tracks…") return "open a sequence first";
     if (cmd == "Make Subsequence") return m_seq == 0 ? "open a sequence first" : "mark an in and an out first";
+    if (cmd == "Copy") return "select a clip first";
     if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out") return "set In and Out points first";
     if (cmd == "Render Selection") return "select a clip first";
     if (cmd == "Extend Selected Edit to Playhead") return "select a clip that ends before the playhead";
@@ -1106,6 +1106,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Enable" || cmd == "Duplicate") return idle && !m_selected.empty();
     if (cmd == "Add Tracks…") return idle && m_seq != 0;
     if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
+    if (cmd == "Copy") return idle && !m_selected.empty();
     if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out")
         return idle && !m_rendering && m_in >= 0 && m_out > m_in;
     if (cmd == "Render Selection") return idle && !m_rendering && !m_selected.empty();
@@ -1242,6 +1243,7 @@ void Editor::command(const std::string& cmd) {
             stopPlayback();
             if (m_project) qd_project_free(m_project);
             m_project = nullptr;
+            m_attrClip = AttrClipboard{};  // attributes of a closed project are not pasted into the next one
             m_dirty = false;
             m_home = true;
             m_host.invalidate();
@@ -1277,6 +1279,7 @@ void Editor::command(const std::string& cmd) {
         if (qd_clips_unlink(m_project, m_seq, ids.data(), int(ids.size())) >= 0) edited();
         return;
     }
+    if (cmd == "Copy") { copyAttributes(); return; }
     if (cmd == "Nest…") { openClipDialog("nest"); return; }
     if (cmd == "Link Media…") { openLinkMedia(); return; }
     if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame" || cmd == "From Bin") { replaceSelected(cmd); return; }
