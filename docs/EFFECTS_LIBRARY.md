@@ -5,7 +5,7 @@
 - مؤثرات فيديو: **71**
 - انتقالات: **14**
 - مولّدات وعُقد تركيب: **7**
-- مؤثرات صوت: **29**
+- مؤثرات صوت: **37**
 - تعمل على كرت الشاشة (GPU): **86**، والباقي على المعالج (CPU) بنتائج مطابقة
 
 عمود "يقابل في أدوبي" هو ما يستخدمه مستورد ملفات بريمير وأفتر إفكتس لتحويل المؤثر تلقائياً إلى مقابله عندنا.
@@ -252,6 +252,8 @@
 | Hard Limiter | `afx.hard_limiter` | Hard Limiter |
 | Noise Gate | `afx.noise_gate` | Dynamics (Gate) |
 | DeEsser | `afx.deesser` | DeEsser |
+| Dynamics | `afx.dynamics` | Dynamics |
+| Multiband Compressor | `afx.multiband_compressor` | Multiband Compressor |
 
 ### Delay and Echo
 
@@ -285,6 +287,9 @@
 | المؤثر | المعرّف (type) | يقابل في أدوبي |
 |---|---|---|
 | Hum Remover | `afx.hum_remover` | DeHummer |
+| DeNoise | `afx.denoise` | DeNoise |
+| DeReverb | `afx.dereverb` | DeReverb |
+| Enhance Speech | `afx.enhance_speech` | Enhance Speech |
 
 ### Reverb
 
@@ -315,3 +320,11 @@
 | المؤثر | المعرّف (type) | يقابل في أدوبي |
 |---|---|---|
 | Pitch Shifter | `afx.pitch_shifter` | Pitch Shifter |
+
+### Crossfade
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي |
+|---|---|---|
+| Constant Gain | `atrans.constant_gain` | Constant Gain |
+| Constant Power | `atrans.constant_power` | Constant Power |
+| Exponential Fade | `atrans.exponential_fade` | Exponential Fade |
