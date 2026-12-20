@@ -84,11 +84,19 @@ struct Canvas::Impl {
     float designWidth() const { return scale.factor() > 0 ? float(width) / scale.factor() : float(width); }
     // A design-px x mirrored about the middle. Left-to-right is the identity, so nothing pays for the switch.
     float mx(float x) const { return mirror ? designWidth() - x : x; }
+    // Mirroring happens on the snapped device rectangle, not on the design rectangle: snapping first and mirroring
+    // after keeps every edge on the same whole pixel it lands on when the layout is not mirrored. Mirroring the design
+    // rectangle first leaves a half-pixel whenever the design width does not divide the device width, and a text box
+    // that starts on a half pixel is drawn with soft glyphs - which is what made the Arabic look blurred next to the
+    // English on the same screen.
+    PixelRect mirrorPixels(PixelRect p) const {
+        if (!mirror) return p;
+        p.x = width - (p.x + p.w);
+        return p;
+    }
     ComPtr<IDWriteTextFormat> format(const TextStyle& style);
     D2D1_RECT_F pixelRect(const Rect& r) const {
-        Rect m = r;
-        if (mirror) m.x = designWidth() - r.x - r.w;
-        const PixelRect p = scale.snap(m);
+        const PixelRect p = mirrorPixels(scale.snap(r));
         return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
     }
 };
@@ -246,7 +254,7 @@ bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
         m->target.As(&m->dc5);
     }
     if (!m->dc5) return false;
-    const PixelRect p = m->scale.snap(r);
+    const PixelRect p = m->mirrorPixels(m->scale.snap(r));
     if (p.w <= 0 || p.h <= 0) return false;
     char key[64];
     std::snprintf(key, sizeof key, "|%08X|%dx%d", unsigned(c.rgba), p.w, p.h);
@@ -367,7 +375,7 @@ void Canvas::fillRoundRect(const Rect& r, float radius, Color c) {
 
 void Canvas::strokeRect(const Rect& r, float width, Color c) {
     // Four filled bands of whole pixels: a frame stays sharp at every scale (a centred stroke would blur).
-    const PixelRect p = m->scale.snap(r);
+    const PixelRect p = m->mirrorPixels(m->scale.snap(r));
     const int s = std::min({m->scale.stroke(width), p.w / 2, p.h / 2});
     if (s <= 0) return;
     auto b = m->brush(c);

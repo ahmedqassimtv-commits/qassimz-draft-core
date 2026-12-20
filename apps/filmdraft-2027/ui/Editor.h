@@ -821,6 +821,16 @@ private:
     void undo(bool redo);
     void importDialog();
     void importFiles(const std::vector<std::string>& paths);
+    // ---- the isolated media checker (board Progress; issue #75). Windows only in effect: elsewhere the engine says
+    // UNAVAILABLE and the files are read in-process as they always were, with one line in the log saying so.
+    void startSandbox();                        // once per process, on a thread of its own: the call waits up to 20 s
+    void checkThenImport(const std::vector<std::string>& paths);  // the checker's verdict first, then the import
+    void drainSandbox();                        // the interface thread: verdicts in, accepted files imported
+    bool sandboxBusy() const { return m_sandboxBusy; }
+    std::size_t sandboxTotal() const { return m_sandboxTotal; }
+    std::size_t sandboxFinished() const { return m_sandboxFinished; }
+    const std::string& sandboxCurrent() const { return m_sandboxCurrent; }
+    int sandboxState() const { return m_sandboxState; }  // 0 not started, 1 running, 2 unavailable
     void openInSource(int media);
     void closeSource();
     void sourceSeek(double t);
@@ -982,6 +992,21 @@ private:
 
     // export
     std::thread m_exportThread;
+    // The isolated media checker: one thread for start, one for the files being checked, and the verdicts the
+    // interface thread drains. Nothing here is touched from two threads without m_sandboxLock.
+    std::thread m_sandboxStart;
+    std::thread m_sandboxThread;
+    std::mutex m_sandboxLock;
+    struct SandboxVerdict {
+        std::string path, reason;
+        int verdict = 4;  // qd_sandbox_verdict
+    };
+    std::vector<SandboxVerdict> m_sandboxDone;
+    std::atomic<int> m_sandboxState{0};
+    std::atomic<std::size_t> m_sandboxTotal{0}, m_sandboxFinished{0};
+    std::atomic<bool> m_sandboxBusy{false};
+    std::string m_sandboxCurrent;  // the file being checked, for the progress row
+    std::string m_sandboxWhy;      // the last refusal, for the log
     std::thread m_renderThread;
     std::atomic<bool> m_rendering{false};
     std::atomic<float> m_renderProgress{0.f};

@@ -634,6 +634,9 @@ jobs:
             @('sequence.fromMedia', @{})
           ) | ConvertTo-Json -Depth 5 -Compress
           Set-Content -Path rtl-steps.json -Value $steps -Encoding utf8
+          # At the board's own size: the board is 1440 x 900 and the layout is measured there, so a picture taken at
+          # whatever width the runner's window has would not be comparable with it.
+          $env:FILMDRAFT_SHOT_SIZE = '1440x900'
           $failed = $false
           foreach ($shot in @(@{ name = 'rtl-home'; script = $false }, @{ name = 'rtl-workspace'; script = $true })) {
             $png = "$PWD\$($shot.name).png"
