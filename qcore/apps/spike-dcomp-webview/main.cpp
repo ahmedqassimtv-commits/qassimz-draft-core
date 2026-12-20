@@ -69,7 +69,7 @@ const char* kHtml =
     "#stage{position:absolute;left:160px;top:140px;width:640px;height:360px;"
     "background:#000;border:2px solid #2b6cb0}"
     "h1{margin:24px;font-size:20px}p{margin:24px}"
-    "</style></head><body><h1>FilmCraft spike: D3D inside WebView2</h1>"
+    "</style></head><body><h1>FilmDraft Pro spike: D3D inside WebView2</h1>"
     "<p>The rectangle below is reserved by CSS; the animated content is a "
     "Direct3D visual composited into it.</p>"
     "<div id='stage'></div></body></html>";
