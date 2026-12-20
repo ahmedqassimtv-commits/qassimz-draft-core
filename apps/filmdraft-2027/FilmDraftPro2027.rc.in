@@ -5,6 +5,12 @@
 // is the one copy of the product version. Nothing here holds a number on purpose: a literal would be the second
 // copy that drifts from the About dialog and the splash, which filmdraft2027_version_is_one_string fails on. The
 // same test reads this file and fails if a version appears in it.
+//
+// Two rules this file follows, the same ones the tree's other resource file (qcore/apps/qassimz-host) records:
+// ASCII only, because the resource compiler reads it in the system codepage; and no manifest embedded here - the
+// manifest is listed as a source in CMakeLists.txt and reaches the linker as /MANIFESTINPUT, and embedding it here
+// as well produces a duplicate MANIFEST resource (CVT1100 / LNK1123). The values are the numbers from winver.h
+// rather than its names, so this file needs no header from the Windows SDK.
 1 ICON "@FILMDRAFT_APP_ICON@"
 
 1 VERSIONINFO
@@ -12,8 +18,8 @@
  PRODUCTVERSION @FILMDRAFT_VERSION_MAJOR@,@FILMDRAFT_VERSION_MINOR@,@FILMDRAFT_VERSION_PATCH@,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
- FILEOS VOS_NT_WINDOWS32
- FILETYPE VFT_APP
+ FILEOS 0x40004L
+ FILETYPE 0x1L
  FILESUBTYPE 0x0L
 BEGIN
   BLOCK "StringFileInfo"
