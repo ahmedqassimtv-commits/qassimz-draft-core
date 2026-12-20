@@ -32,7 +32,7 @@ def main(argv: list) -> int:
         if not list(folder.glob(pattern)):
             problems.append(f"missing {what}: {folder.name}/{pattern}")
 
-    need_glob(app, "QassimzDraftCore.dll" if windows else "libQassimzDraftCore.so*", "the engine")
+    need_glob(app, "EffectDraftCore.dll" if windows else "libEffectDraftCore.so*", "the engine")
     need(dist / "Common" / "ui" / "splash", "the start-up screen")
     need(dist / "Common" / "ui" / "tokens", "the design tokens")
     need(dist / "Common" / "Panels", "the built-in panels")

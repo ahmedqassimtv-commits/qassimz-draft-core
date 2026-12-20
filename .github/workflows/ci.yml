@@ -376,8 +376,8 @@ jobs:
       - name: Exports (every QD_API in the header is in the DLL)
         shell: pwsh
         run: |
-          $dll = Get-ChildItem -Path build/windows-release -Recurse -Filter QassimzDraftCore.dll | Select-Object -First 1
-          if (-not $dll) { Write-Error 'QassimzDraftCore.dll was not built'; exit 1 }
+          $dll = Get-ChildItem -Path build/windows-release -Recurse -Filter EffectDraftCore.dll | Select-Object -First 1
+          if (-not $dll) { Write-Error 'EffectDraftCore.dll was not built'; exit 1 }
           dumpbin /nologo /exports $dll.FullName | Out-File -Encoding utf8 exports.txt
           python tools/ci/check_exports.py --header sdk/include/qassimz/draft.h --dumpbin exports.txt
           exit $LASTEXITCODE
