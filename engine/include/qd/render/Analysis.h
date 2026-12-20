@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - analysis of a sequence: scopes of a frame, loudness of a range.
+// Draft Core engine - analysis of a sequence: scopes of a frame, loudness of a range.
 #include <atomic>
 #include <functional>
 #include <optional>

@@ -649,7 +649,7 @@ bool Editor::acceptClipDialog() {
     m_editId.clear();
     m_editText = nullptr;
     if (d.kind != "proxies" && d.kind != "export-frame" && !sel.empty()) edited();
-    if (!ok) m_host.ask(d.kind == "export-frame" ? "Export Frame" : "FilmDraft Pro", why.empty() ? "That did not work." : why, 1);
+    if (!ok) m_host.ask(d.kind == "export-frame" ? "Export Frame" : "FilmDraft Pro 2027", why.empty() ? "That did not work." : why, 1);
     m_host.invalidate();
     return ok;
 }

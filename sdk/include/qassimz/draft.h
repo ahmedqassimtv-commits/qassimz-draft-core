@@ -1,8 +1,8 @@
 /*
- * Qassimz Draft - Draft Core engine public API (C ABI)
+ * Draft Core engine public API (C ABI)
  * ----------------------------------------------------
  * This header + the QassimzDraftCore shared library (.dll / .dylib / .so) is everything
- * an app (FilmDraft Pro, Motion Draft Pro, Foto Draft, Sound Draft, Draft Space, plug-ins...) needs. The engine source
+ * an app (the suite's programs, Draft Space, plug-ins...) needs. The engine source
  * is never shipped. A C ABI is used on purpose: it is stable across compilers and
  * versions, and can be called from C++, Swift, C#, Rust or Python.
  *
@@ -124,7 +124,7 @@ typedef struct qd_sandbox_frame {
     const unsigned char* png;   /* PNG bytes; valid until the next qd_sandbox_first_frame on this thread */
     int png_size;
 } qd_sandbox_frame;
-/* ---- Sign-in (docs/ACCOUNT_API.md). FilmDraft Pro is free; an EffectDraft account opens it. ----
+/* ---- Sign-in (docs/ACCOUNT_API.md). FilmDraft Pro 2027 is free; a signed-in account opens it. ----
  * qd_account_device_id: this computer's id as the account server sees it (a hash of the machine's id, 64 hex).
  * qd_account_session_json: checks a session the server sent (its JSON and base64 Ed25519 signature): signed by
  *   the account server, for this computer. Returns {"ok":true,"user","email","name","issued","banned"} or
@@ -542,7 +542,7 @@ QD_API qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id cl
 QD_API int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect,
                                const char* param, double value, double time);
 
-/* ---- Draft Link: live clip from another Qassimz Draft document (.qdmotion in .qdmovie...) */
+/* ---- Draft Link: live clip from another Draft Core document (.qdmotion in .qdmovie...) */
 QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const char* document_path,
                                 qd_id linked_sequence /* 0 = first */, double start);
 
