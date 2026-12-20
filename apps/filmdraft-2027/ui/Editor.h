@@ -188,6 +188,7 @@ public:
         return o;
     }
     void openInSourceForTests(int i) { openInSource(i); }
+    void applyRenderBackend();  // the Graphics page's renderer choice, to the engine
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
     // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare

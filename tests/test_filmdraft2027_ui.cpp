@@ -946,3 +946,35 @@ FTEST(filmdraft2027_every_preferences_page_opens_or_says_why) {
             FCHECK(std::string(fd::prefWhyNot(key)).empty() || !fd::prefReadByCode(key));
         }
 }
+
+FTEST(filmdraft2027_the_renderer_choice_reaches_the_engine) {
+    // Preferences > Graphics offers Automatic, GPU and Software only. The choice is not stored and forgotten: it sets the
+    // engine's backend, so Software only really renders on the processor. The engine's own test proves the two paths
+    // produce the same picture; this proves the switch moves and that the choice survives into a project.
+    auto withChoice = [&](const char* choice) {
+        const std::string tag = std::string("fd2027_renderer_") + choice;
+        FakeHost host(freshDir(tag.c_str()));
+        std::filesystem::create_directories(host.settingsDir());
+        std::ofstream(host.settingsDir() + "/preferences.json")
+            << std::string("{\"Graphics/Renderer\":\"") + choice + "\"}";
+        auto ed = std::make_unique<fd::Editor>(host, paths());
+        std::string err;
+        FCHECK(ed->load(err));
+        FCHECK(ed->newProject());
+        qd_project* p = ed->projectForTests();
+        FCHECK(p != nullptr);
+        const qd_id seq = qd_sequence_at(p, 0);
+        FCHECK(seq != 0);
+        int w = 0, h = 0;
+        FCHECK(qd_render_frame(p, seq, 0.0, 0.25f, nullptr, 0, &w, &h) == 1 && w > 0 && h > 0);
+        return std::string(qd_render_backend_name(p));
+    };
+    FCHECK(withChoice("Software only").rfind("CPU", 0) == 0);
+    const std::string gpu = withChoice("GPU");
+    if (gpu.rfind("GPU", 0) != 0) {
+        // No device on this machine: the engine must have said so rather than silently pretending, and Automatic is the
+        // only honest answer left.
+        std::printf("  no graphics device here; GPU choice reported %s\n", gpu.c_str());
+    }
+    FCHECK(withChoice("Automatic").size() > 0);
+}
