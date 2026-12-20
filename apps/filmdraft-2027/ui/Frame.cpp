@@ -81,6 +81,34 @@ void Editor::paint(Canvas& c, float width, float height) {
 }
 
 // ---------------------------------------------------------------- menu bar
+bool Editor::pressControl(const std::string& id) {
+    for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it)
+        if (it->id == id && it->down) {
+            const auto fn = it->down;  // copied: the handler repaints, which rebuilds the hit list
+            m_pressed = id;
+            m_host.invalidate();
+            fn(m_mouse);
+            m_pressed.clear();
+            return true;
+        }
+    // Which controls the last paint actually registered: a picture step that names the wrong one says so, with the list,
+    // instead of silently taking a picture of a closed menu.
+    std::fprintf(stderr, "pressControl: no control \"%s\". Registered:", id.c_str());
+    for (const auto& h : m_hits) std::fprintf(stderr, " %s", h.id.c_str());
+    std::fprintf(stderr, "\n");
+    return false;
+}
+
+bool Editor::controlPoint(const std::string& id, float* x, float* y) const {
+    for (const auto& h : m_hits)
+        if (h.id == id) {
+            if (x) *x = h.r.x + h.r.w * 0.5f;
+            if (y) *y = h.r.y + h.r.h * 0.5f;
+            return true;
+        }
+    return false;
+}
+
 void Editor::paintMenuBar(float w) {
     m_c->fillRect({0, 0, w, S::menuBar - 1}, T(C::bar));
     m_c->fillRect({0, S::menuBar - 1, w, 1}, T(C::barBorder));
