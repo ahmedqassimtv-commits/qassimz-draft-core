@@ -1338,7 +1338,7 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     FCHECK(qd_media_import(p, wp, 1, 0) != nullptr);
     const qd_id a1 = qd_track_add(p, seq, QD_TRACK_AUDIO);
     const qd_id a2 = qd_track_add(p, seq, QD_TRACK_AUDIO);
-    const qd_id clip = qd_clip_add_media(p, seq, a1, ws.c_str(), 0.0, 1.0, 0.0);
+    const qd_id clip = qd_clip_add_media(p, seq, a1, ws.c_str(), 0.0, 0.0, 0.0);  // start 0, source in 0, whole file
     FCHECK(clip != 0);
     ed.refreshForTests();
     ed.selectForTests({clip});
