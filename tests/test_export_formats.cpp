@@ -144,6 +144,29 @@ bool runsUnderThreadSanitizer(const ExportFormat& f) {
     return true;
 }
 
+// The guard above is a decision, and a decision nobody checks drifts. This test is the check: it walks the matrix and
+// asserts, row by row, that the guard skips exactly the H.265 rows and nothing else - so if someone removes the skip
+// the TSan job goes red here rather than as an unexplained race in another lane's run, and if someone widens the skip
+// to a coding it was never meant to cover, this fails too. It encodes nothing, so it is safe under every sanitizer.
+MXTEST(export_matrix_the_guard_skips_the_h265_rows_and_nothing_else) {
+    [[maybe_unused]] int skipped = 0;
+    for (const ExportFormat& f : videoExportFormats()) {
+        const bool runs = runsUnderThreadSanitizer(f);
+        const bool shouldSkip = f.codec == "hevc";
+#if defined(__SANITIZE_THREAD__)
+        MXCHECK(runs == !shouldSkip);
+        if (!runs) ++skipped;
+#else
+        MXCHECK(runs);  // no sanitizer: nothing is skipped, whatever the coding
+        (void)shouldSkip;
+#endif
+    }
+#if defined(__SANITIZE_THREAD__)
+    // The matrix has two H.265 rows; if that ever changes, this says so instead of quietly moving a count.
+    MXCHECK(skipped == 2);
+#endif
+}
+
 // The rule that matters: every row offered is a row that writes and reads back. One check per row for being
 // offered, then the file itself for the ones this machine can write.
 MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
