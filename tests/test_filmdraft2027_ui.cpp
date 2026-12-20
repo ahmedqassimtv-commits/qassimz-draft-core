@@ -1001,4 +1001,52 @@ FTEST(filmdraft2027_a_playback_resolution_renders_at_that_size) {
         FCHECK(std::string(fd::qualityLabel(quality)) == want);
     }
     FCHECK(std::string(fd::qualityLabel(1.0f)) == "Full");
+
+}
+
+FTEST(filmdraft2027_motion_settles_instead_of_jumping) {
+    // The interface had no motion at all: every change happened in one step, and the window only repainted when a
+    // message arrived. One set of values, one ease, and a progress that really passes through the middle - so a change
+    // is drawn as intermediate frames rather than as a jump.
+    FCHECK(fd::motion::pressMs == 0.0f);                      // a press is the finger, not a transition
+    FCHECK(fd::motion::hoverMs > 0.0f && fd::motion::openMs > fd::motion::hoverMs);
+    FCHECK(fd::easeOut(0.0f) == 0.0f && fd::easeOut(1.0f) == 1.0f);
+    const float quarter = fd::easeOut(0.25f), mid = fd::easeOut(0.5f), three = fd::easeOut(0.75f);
+    FCHECK(mid > 0.5f && mid < 1.0f);                          // ease-out: past half way at half time
+    FCHECK(quarter > 0.0f && quarter < mid && mid < three && three < 1.0f);  // intermediate, and in order
+    FCHECK(quarter > (three - mid));                           // fast at the start, settling at the end
+    const auto now = std::chrono::steady_clock::now();
+    FCHECK(fd::progress(now, 0.0f) == 1.0f);                   // no duration: finished at once
+    // The timing curve is checked with animation forced on, because a machine whose Windows settings turn animations
+    // off would otherwise answer 1.0 to every call and the curve could only be tested on some machines. The CI runner
+    // is one of those: its SPI_GETCLIENTAREAANIMATION says no, which is why this check used to fail there and nowhere.
+#ifdef _WIN32
+    _putenv_s("FILMDRAFT_REDUCED_MOTION", "0");
+#else
+    setenv("FILMDRAFT_REDUCED_MOTION", "0", 1);
+#endif
+    FCHECK(!fd::reducedMotion());
+    FCHECK(fd::progress(now + std::chrono::milliseconds(100), fd::motion::openMs) == 0.0f);  // not started yet
+    const float half = fd::progress(now - std::chrono::milliseconds(80), fd::motion::openMs);
+    FCHECK(half > 0.2f && half < 0.8f);                        // half way through, a real intermediate frame
+    // Reduced motion: every duration is zero, so nothing animates for a person who asked for none.
+#ifdef _WIN32
+    _putenv_s("FILMDRAFT_REDUCED_MOTION", "1");
+#else
+    setenv("FILMDRAFT_REDUCED_MOTION", "1", 1);
+#endif
+    FCHECK(fd::reducedMotion());
+    FCHECK(fd::progress(now, fd::motion::openMs) == 1.0f);
+    // Back to the override rather than unset: what the machine's own setting says is not this test's business.
+#ifdef _WIN32
+    _putenv_s("FILMDRAFT_REDUCED_MOTION", "0");
+#else
+    setenv("FILMDRAFT_REDUCED_MOTION", "0", 1);
+#endif
+    FCHECK(!fd::reducedMotion());
+#ifdef _WIN32
+    _putenv_s("FILMDRAFT_REDUCED_MOTION", "");
+#else
+    unsetenv("FILMDRAFT_REDUCED_MOTION");
+#endif
 }

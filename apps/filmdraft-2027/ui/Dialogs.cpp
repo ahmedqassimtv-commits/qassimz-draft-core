@@ -212,6 +212,8 @@ std::vector<std::string> sequencePresetNames() {
 void Editor::openDialog(const std::string& kind) {
     Dialog d;
     d.kind = kind;
+    d.openedAt = std::chrono::steady_clock::now();  // the dialog fades in over motion::openMs
+    animatingFor(motion::openMs);
     if (kind == "new-project") {
         d.w = 560;
         d.h = 550;
