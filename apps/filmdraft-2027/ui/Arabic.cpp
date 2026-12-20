@@ -802,7 +802,6 @@ constexpr Pair kStrings[] = {
     {"SemiBold", "نصف عريض"},
     {"Send a crash report to EffectDraft (no media or project files)", "إرسال تقرير عن العطل إلى EffectDraft (دون وسائط أو ملفات مشاريع)"},
     {"Sequence ", "تسلسل "},
-    {"Sequence 01", "تسلسل 01"},
     {"Sequence markers", "علامات التسلسل"},
     {"Sequence name", "اسم التسلسل"},
     {"Set gain to", "ضبط الكسب على"},
