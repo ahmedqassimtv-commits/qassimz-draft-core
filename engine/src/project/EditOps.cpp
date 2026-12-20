@@ -727,6 +727,25 @@ Result<void> Editor::replaceClipSource(Sequence& seq, ObjectId clipId, const std
 Result<size_t> Editor::relinkMedia(const std::string& oldPath, const std::string& newPath) {
     auto info = m_project->media.probe(newPath);
     if (!info) return info.error();
+    // The new file has to be able to stand in for the old one before anything is rebound: it must carry the stream the
+    // track plays, and it must be long enough for the part of the clip the timeline uses. Refusing here keeps the
+    // project exactly as it was, which is better than binding a file that will render black or fall short.
+    const MediaInfo& ni = info.value();
+    for (const auto& seqPtr : m_project->sequences) {
+        const Sequence& seq = *seqPtr;
+        for (const auto& t : allTracks(seq))
+            for (const auto& c : t->clips) {
+                if (c->kind != Clip::Kind::Media || c->mediaPath != oldPath) continue;
+                const bool video = t->type == TrackType::Video;
+                if (video && !ni.hasVideo) return makeError("the new file has no video, and " + c->name + " plays video");
+                if (!video && !ni.hasAudio) return makeError("the new file has no sound, and " + c->name + " plays sound");
+                if (ni.isStill || ni.duration <= Time{}) continue;  // a still has no length of its own
+                const Time used = c->sourceIn + c->duration * c->speed;
+                if (used > ni.duration)
+                    return makeError("the new file is " + std::to_string(ni.duration.toDouble()) + " s long and " + c->name +
+                                     " needs " + std::to_string(used.toDouble()) + " s of it");
+            }
+    }
     size_t changed = 0;
     for (const auto& seqPtr : m_project->sequences) {
         Sequence& seq = *seqPtr;

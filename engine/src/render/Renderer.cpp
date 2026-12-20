@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "qd/audio/TimeRemap.h"
+#include "qd/image/BitmapFont.h"
 #include "qd/image/FrameInterp.h"
 #include "qd/core/Log.h"
 #include "qd/perf/Profile.h"
@@ -179,6 +180,24 @@ Result<ConstImagePtr> Renderer::interpolatedSource(const Clip& clip, Time ts, co
     return ConstImagePtr(std::make_shared<Image>(interp::warpInBetween(*a.value(), *b.value(), *flow, t)));
 }
 
+namespace {
+// The frame a media clip shows when its file is not on this computer. Drawn by the renderer itself, so the preview,
+// the reference monitor and the export all show the same thing, and a project with one missing file still renders
+// and still exports. The words and the clip's own name are there so nobody has to guess which file is missing.
+ConstImagePtr offlineFrame(int w, int h, const std::string& name) {
+    const int width = std::max(1, w), height = std::max(1, h);
+    auto img = std::make_shared<Image>(width, height, Color(0.09f, 0.09f, 0.11f, 1.0f));
+    const Color text(0.86f, 0.55f, 0.29f, 1.0f);  // the amber the program uses for something the user must look at
+    const int scale = std::max(1, std::min(width, height) / 160);
+    const int titleY = height / 2 - 10 * scale;
+    font::drawText(*img, std::max(4, width / 2 - int(13 * 6.5 * scale)), titleY, "Media Offline", scale, text);
+    if (!name.empty())
+        font::drawText(*img, std::max(4, width / 2 - int(name.size() * 3.5 * scale)), titleY + 22 * scale, name,
+                       std::max(1, scale - 1), Color(0.78f, 0.78f, 0.82f, 1.0f));
+    return img;
+}
+}  // namespace
+
 Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip, Time t, float quality, int* authorW,
                                            int* authorH) {
     const int w = std::max(1, static_cast<int>(seq.width * quality));
@@ -234,7 +253,13 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
                                   [&](Time at) { return renderFrame(*ns, at, nrs); });
     }
     auto reader = mediaReader(clip.mediaPath);
-    if (!reader) return reader.error();
+    if (!reader) {
+        std::error_code ec;
+        const bool missing = !clip.mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip.mediaPath), ec);
+        if (!missing) return reader.error();  // a file that is there and cannot be read is a real error, not offline
+        setAuthor(seq.width, seq.height);
+        return offlineFrame(w, h, clip.name);
+    }
     if (!reader.value()->info().hasVideo) return ConstImagePtr{};
     MediaReader* rd = reader.value();
     const MediaInfo& info = rd->info();
@@ -743,7 +768,12 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             if (i1 <= i0) continue;
             if (clip->kind == Clip::Kind::Media) {
                 auto reader = mediaReader(clip->mediaPath);
-                if (!reader) return reader.error();
+                if (!reader) {
+                    std::error_code ec;
+                    const bool missing = !clip->mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip->mediaPath), ec);
+                    if (!missing) return reader.error();
+                    continue;  // an offline clip plays nothing, so the rest of the mix still exports
+                }
                 if (!reader.value()->info().hasAudio) continue;
             }
             auto buf = clipAudio(*clip, os, static_cast<size_t>(i1 - i0), fmt);
