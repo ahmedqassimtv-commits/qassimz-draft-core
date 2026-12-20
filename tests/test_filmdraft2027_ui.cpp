@@ -1224,3 +1224,35 @@ FTEST(filmdraft2027_remove_attributes_resets_only_what_was_ticked) {
     FCHECK(afterMotion.at("motion").dump(0) == clipGet(plain).at("motion").dump(0));
     FCHECK(afterMotion.at("motion").dump(0) != before.at("motion").dump(0));
 }
+
+FTEST(filmdraft2027_copy_fills_the_attribute_clipboard_and_a_close_empties_it) {
+    // Edit > Copy is what Paste Attributes pastes from, so it keeps the selected clip's attributes as the engine
+    // reports them. It is greyed with a reason when nothing is selected, and a project close empties it: an
+    // attribute set from a project you closed is not something to paste into the next one.
+    FakeHost host(freshDir("fd2027_copy"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    const qd_id v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id clip = qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                             0.0, 4.0, "Matte");
+    FCHECK(clip != 0);
+    ed.refreshForTests();
+    ed.selectForTests({});
+    FCHECK(!ed.enabledForTests("Copy"));
+    FCHECK(ed.disabledReasonForTests("Copy") == "select a clip first");
+    FCHECK(!ed.clipboardFilledForTests());
+    ed.selectForTests({clip});
+    FCHECK(ed.enabledForTests("Copy"));
+    ed.command("Copy");
+    FCHECK(ed.clipboardFilledForTests());
+    FCHECK(ed.clipboardClipForTests() == clip);
+    FCHECK(ed.clipboardSequenceForTests() == seq);
+    // Closing the project empties it.
+    ed.command("Close Project");
+    FCHECK(!ed.clipboardFilledForTests());
+    FCHECK(ed.clipboardClipForTests() == 0);
+}
