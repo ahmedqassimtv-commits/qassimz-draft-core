@@ -328,6 +328,17 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         const double before = clipGet(vo).at("duration").asNumber();
         ed.command("From Bin");
         FCHECK(clipGet(vo).at("media").asString() == take2 && clipGet(vo).at("duration").asNumber() == before);
+    // Sequence > Delete Render Files In to Out: it needs an In and an Out, and it removes stored frames without
+    // touching the sequence itself. Render Audio is refused with a reason instead of wired to the picture render.
+    {
+        ed.setInOutForTests(-1, -1);
+        FCHECK(!ed.enabledForTests("Delete Render Files In to Out"));
+        ed.setInOutForTests(0.0, 1.0);
+        FCHECK(ed.enabledForTests("Delete Render Files In to Out"));
+        const std::size_t clips = ed.clipCountForTests();
+        ed.command("Delete Render Files In to Out");
+        FCHECK(ed.clipCountForTests() == clips);
+    }
     // Edit > Duplicate and Clip > Extend Selected Edit to Playhead.
     {
         const std::size_t before = ed.clipCountForTests();
