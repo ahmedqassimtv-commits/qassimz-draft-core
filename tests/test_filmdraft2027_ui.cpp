@@ -1539,40 +1539,48 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
     // structural mark: it is the same width on both boards, it carries no text, and a mirrored screen has to put it
     // exactly as far from the right edge as it sits from the left edge here.
 #ifdef _WIN32
-    auto groupRect = [](fd::Editor& e, const std::string& panel) {
-        for (const auto& g : e.groups())
-            for (const auto& p : g.panels)
-                if (p == panel) return g.r;
-        return draftui::Rect{};
-    };
-    const auto project = groupRect(ed, "project");
-    FCHECK(project.w > 100);
+    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
+    // structural mark: the same width on both boards, no text in it, and a mirrored screen has to put it exactly as
+    // far from the right edge as it sits from the left edge here. The panels are laid out by a paint, so both screens
+    // are painted once before their rectangles are read.
     auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
     const bool haveCanvas = canvas.ok();
     FCHECK(haveCanvas);
-    if (haveCanvas && project.w > 100) {
+    if (haveCanvas) {
         FCHECK(canvas.value()->loadFonts(QD_DRAFTUI_FONTS).ok());
         auto paint = [&](fd::Editor& e) {
             canvas.value()->begin();
             e.paint(*canvas.value(), 1440, 900);
             return canvas.value()->end().ok();
         };
+        auto groupRect = [](fd::Editor& e, const std::string& panel) {
+            for (const auto& g : e.groups())
+                for (const auto& p : g.panels)
+                    if (p == panel) return g.r;
+            return draftui::Rect{};
+        };
+        FCHECK(paint(plain));
+        FCHECK(paint(ed));
+        const auto project = groupRect(plain, "project");
+        FCHECK(project.w > 100);
         auto pasteboard = [&](int x, int y) {
             const auto p = canvas.value()->pixel(x, y);
             return p.r() == 0x11 && p.g() == 0x11 && p.b() == 0x11;
         };
-        // Two rows well inside the group, away from its tab row and its footer.
-        const int ys[] = {int(project.y + project.h / 2), int(project.y + project.h / 3)};
-        FCHECK(paint(plain));
-        for (int y : ys) {
-            FCHECK(pasteboard(int(project.right()) + 1, y));  // the gap is on the group's right, left to right
-            FCHECK(!pasteboard(int(project.x) + 6, y));       // and the group itself is not pasteboard
-        }
-        FCHECK(paint(ed));
-        for (int y : ys) {
-            // The same gap, mirrored: as far from the right edge as it was from the left.
-            FCHECK(pasteboard(1440 - 1 - (int(project.right()) + 1), y));
-            FCHECK(!pasteboard(1440 - 1 - (int(project.x) + 6), y));
+        if (project.w > 100) {
+            // Two rows well inside the group, away from its tab row and its footer.
+            const int ys[] = {int(project.y + project.h / 2), int(project.y + project.h / 3)};
+            FCHECK(paint(plain));
+            for (int y : ys) {
+                FCHECK(pasteboard(int(project.right()) + 1, y));  // the gap sits on the group's right, left to right
+                FCHECK(!pasteboard(int(project.x) + 6, y));       // and the group itself is not pasteboard
+            }
+            FCHECK(paint(ed));
+            for (int y : ys) {
+                // The same gap, mirrored: as far from the right edge as it was from the left.
+                FCHECK(pasteboard(1440 - 1 - (int(project.right()) + 1), y));
+                FCHECK(!pasteboard(1440 - 1 - (int(project.x) + 6), y));
+            }
         }
     }
 #endif
