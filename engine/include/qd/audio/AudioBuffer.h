@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - audio buffers and mixing.
+// Draft Core engine (EffectDraft Suite) - audio buffers and mixing.
 // Engine-wide audio format: 32-bit float, interleaved, 48 kHz, stereo (configurable).
 #include <cstddef>
 #include <vector>

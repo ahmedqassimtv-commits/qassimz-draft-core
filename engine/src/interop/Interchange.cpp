@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - interchange: FCP7 XML, FCPXML, CMX 3600 EDL, OTIO, .prproj.
+// Draft Core engine (EffectDraft Suite) - interchange: FCP7 XML, FCPXML, CMX 3600 EDL, OTIO, .prproj.
 #include "qd/interop/Interchange.h"
 
 #include <algorithm>

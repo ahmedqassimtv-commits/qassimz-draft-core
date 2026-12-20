@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ruler, playhead and markers · component</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&amp;family=Azeret+Mono:wght@400;500&amp;family=Vazirmatn:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#111111}
+button{font-family:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #D65BFF;outline-offset:1px}
+.ib:hover{background:#2c2c2c !important;color:#f2f2f2 !important}
+.lk:hover{color:#f2f2f2 !important}
+.mono{font-family:"Azeret Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 1200px; height: 330px; padding: 24px 28px; display: flex; flex-direction: column; gap: 18px; background: #161616; color: #dbdbdb; font-family: 'Barlow', 'Vazirmatn', system-ui, sans-serif; font-size: 12px; line-height: 16px; overflow: hidden">
+<div style="display: flex; align-items: baseline; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #ffffff14"><h1 style="margin: 0; font-size: 18px; line-height: 22px; font-weight: 700; color: #f2f2f2">Ruler, playhead and markers</h1><span class="mono" style="font-size: 11px; color: #D65BFF">TimeRuler.qml · Current-time indicator.qml · Marker.qml</span><span class="nw" style="margin-left: auto; font-size: 11.5px; color: #8a8a8a">Ruler 54 · playhead slanted like the logo cuts · marker 8 × 9</span></div>
+<div style="display: flex; flex-direction: column; gap: 8px"><span style="font-size: 11px; color: #8a8a8a">Ruler · 48 s visible, label every 5 s, work area bar under it</span>
+<div style="position: relative; height: 54px; border-radius: 4px; background: #1e1e1e; overflow: hidden">
+<sc-for list="{{ticks}}" as="k" hint-placeholder-count="10"><span style="{{k.style}}"></span><sc-if value="{{k.label}}" hint-placeholder-val="{{ false }}"><span class="mono" style="position: absolute; top: 18px; left: {{k.left}}; margin-left: 3px; font-size: 9.5px; line-height: 10px; color: #afafaf; white-space: nowrap">{{k.label}}</span></sc-if></sc-for>
+<span style="position: absolute; top: 4px; left: 8.3%; width: 8px; height: 9px; margin-left: -4px; background: #e8a13f; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span>
+<span style="position: absolute; top: 4px; left: 44.8%; width: 8px; height: 9px; margin-left: -4px; background: #9a7fd6; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span>
+<span style="position: absolute; bottom: 0; height: 3px; left: 0; width: 100%; background: #D65BFF"></span>
+<span style="position: absolute; top: 38px; left: 40.4%; width: 11px; height: 16px; margin-left: -5.5px; background: #D65BFF; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span>
+</div></div>
+<div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 24px"><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Current-time indicator head</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="width: 11px; height: 14px; background: #D65BFF; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span><span style="width: 1px; height: 40px; background: #D65BFF"></span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Marker · colours</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="width: 8px; height: 9px; background: #e8a13f; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span><span style="width: 8px; height: 9px; background: #9a7fd6; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span><span style="width: 8px; height: 9px; background: #1f9e78; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span><span style="width: 8px; height: 9px; background: #c9567e; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span><span style="width: 8px; height: 9px; background: #2f86cf; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span><span style="width: 8px; height: 9px; background: #dbdbdb; clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%)"></span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">In / Out range</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="width: 140px; height: 6px; background: #D65BFF66"></span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Work area</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="width: 140px; height: 3px; background: #D65BFF"></span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Timecode</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span class="mono" style="font-size: 15px; color: #D65BFF">0:00:03:12</span></div></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":330}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const DUR = 48, P = (t) => (t / DUR * 100).toFixed(3) + '%'; const ticks = [];
+    for (let t = 0; t <= DUR; t++) { const major = t % 5 === 0; ticks.push({ left: P(t), label: major && t < DUR ? '00:00:' + String(t).padStart(2, '0') + ':00' : '', style: 'position: absolute; bottom: 3px; left: ' + P(t) + '; width: 1px; height: ' + (major ? '9px' : '4px') + '; background: ' + (major ? '#ffffff66' : '#ffffff33') }); }
+    return { ticks };
+  }
+}
+</script>
+</body>
+</html>
