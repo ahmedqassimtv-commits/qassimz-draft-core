@@ -6,7 +6,7 @@ namespace qd::hub::detail {
 
 extern const char* const kSuiteManifest = R"({
   "schemaVersion": "1.0.0",
-  "suiteName": "FilmDraft Pro",
+  "suiteName": "Draft Space",
   "apps": [
     {
       "id": "draft-space",
@@ -22,7 +22,7 @@ extern const char* const kSuiteManifest = R"({
     },
     {
       "id": "filmdraft-pro",
-      "displayName": "FilmDraft Pro",
+      "displayName": "FilmDraft Pro 2027",
       "adobeEquivalent": "Adobe Premiere Pro",
       "category": "creative",
       "wave": 1,

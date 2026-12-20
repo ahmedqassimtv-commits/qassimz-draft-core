@@ -39,7 +39,7 @@ struct Instance {
     bool ok = false;
     Instance() {
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        app.pApplicationName = "Draft Space";
+        app.pApplicationName = "FilmDraft Pro 2027";
         app.pEngineName = "Draft Core";
         app.apiVersion = VK_API_VERSION_1_1;
         VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
