@@ -527,6 +527,13 @@ qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const char* g
     return r ? r.value()->id : fail(r);
 }
 
+qd_id qd_clip_add_adjustment(qd_project* p, qd_id seq, qd_id track, double start, double duration, const char* name) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->addAdjustmentClip(*s, track, secs(start), secs(duration), name ? name : "Adjustment Layer");
+    return r ? r.value()->id : fail(r);
+}
+
 qd_id qd_clip_add_copy(qd_project* p, qd_id from_seq, qd_id clip, qd_id to_seq, qd_id track, double start,
                        double duration) {
     auto from = seqOf(p, from_seq);
@@ -2177,8 +2184,11 @@ Json timelineJson(const Sequence& s) {
                 Json cj = Json::object();
                 cj["id"] = Json(c->id); cj["name"] = c->name; cj["start"] = c->start.toDouble(); cj["duration"] = c->duration.toDouble();
                 cj["sourceIn"] = c->sourceIn.toDouble(); cj["media"] = c->mediaPath;
-                cj["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked"
-                           : c->kind == Clip::Kind::Nested ? "nested" : "generator";
+                cj["kind"] = c->kind == Clip::Kind::Media        ? "media"
+                           : c->kind == Clip::Kind::Linked       ? "linked"
+                           : c->kind == Clip::Kind::Nested       ? "nested"
+                           : c->kind == Clip::Kind::Adjustment   ? "adjustment"
+                                                                 : "generator";
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
@@ -2325,8 +2335,11 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         const Time local = c->localTime(secs(a.at("time").asNumber(c->start.toDouble())));
         Json j = Json::object();
         j["id"] = Json(c->id); j["name"] = c->name; j["media"] = c->mediaPath;
-        j["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked"
-                  : c->kind == Clip::Kind::Nested ? "nested" : "generator";
+        j["kind"] = c->kind == Clip::Kind::Media       ? "media"
+                  : c->kind == Clip::Kind::Linked      ? "linked"
+                  : c->kind == Clip::Kind::Nested      ? "nested"
+                  : c->kind == Clip::Kind::Adjustment  ? "adjustment"
+                                                       : "generator";
         j["start"] = c->start.toDouble(); j["duration"] = c->duration.toDouble(); j["sourceIn"] = c->sourceIn.toDouble();
         j["enabled"] = c->enabled; j["speed"] = c->speed.toDouble(); j["reverse"] = c->reverse;
         j["frameInterpolation"] = c->frameInterpolation == FrameInterpolation::Blending ? 1 : c->frameInterpolation == FrameInterpolation::OpticalFlow ? 2 : 0;
