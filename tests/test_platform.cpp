@@ -229,7 +229,7 @@ PTEST(hub_suite_registry_comes_from_the_validated_manifest) {
     PCHECK(film && film->name == "FilmDraft Pro" && film->wave == 1 && film->status == "active");
     PCHECK(film && !film->extensions.empty() && film->extensions.front() == ".fdproj" &&
            std::find(film->extensions.begin(), film->extensions.end(), ".qdmovie") != film->extensions.end());
-    PCHECK(film && film->executable == "FilmDraft Pro/FilmDraftPro.exe" && film->adobeEquivalent == "Adobe Premiere Pro");
+    PCHECK(film && film->executable == "FilmDraft Pro/FilmDraftPro2027.exe" && film->adobeEquivalent == "Adobe Premiere Pro");
     for (const char* planned : {"motion-draft-pro", "foto-draft", "sound-draft"}) {
         const hub::AppInfo* a = hub::findApp(planned);
         PCHECK(a && a->status == "planned" && a->wave == 2 && !a->role.empty() && !a->accent.empty());
