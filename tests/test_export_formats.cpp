@@ -1,12 +1,14 @@
 // The export matrix (order 6.3): every row the program can offer is a row this build and this machine can write,
 // proven here by writing the file and reading it back. A row that cannot run says why and writes nothing.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <string>
 #include <vector>
 
+#include "qd/media/ExportFit.h"
 #include "qd/media/ExportFormats.h"
 #include "qd/media/Media.h"
 #include "qd/render/Renderer.h"
@@ -188,6 +190,11 @@ MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
         eo.encode.audioCodec = f.audioCodec;
         eo.encode.withAudio = !f.audioCodec.empty();
         eo.encode.hardware = HardwareMode::Off;
+        // What qd_export_run passes for this row: a format that is also a shape (DV, XDCAM HD) writes its own frame
+        // size, and the picture is fitted into it.
+        eo.encode.requiredWidth = f.width;
+        eo.encode.requiredHeight = f.height;
+        eo.encode.pixelFormat = f.pixelFormat;
         auto res = r.exportSequence(*clip.seq, path, eo);
         if (!res) std::printf("  %s: %s\n", f.id.c_str(), res.error().message.c_str());
         MXCHECK(res.ok());
@@ -202,7 +209,9 @@ MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
             if (!codecMatches(i.videoCodec, f.codec))
                 std::printf("  %s: wrote %s, read back as %s\n", f.id.c_str(), f.codec.c_str(), i.videoCodec.c_str());
             MXCHECK(codecMatches(i.videoCodec, f.codec));
-            MXCHECK(i.width == 320 && i.height == 180);
+            // The row's size when it requires one, the sequence's own when it does not.
+            MXCHECK(i.width == (f.width > 0 ? f.width : 320));
+            MXCHECK(i.height == (f.height > 0 ? f.height : 180));
             MXCHECK(f.audioCodec.empty() ? !i.hasAudio : i.hasAudio);
             auto frame = reader.value()->videoFrame(Rational(0));
             if (!frame) std::printf("  %s: frame did not decode: %s\n", f.id.c_str(), frame.error().message.c_str());
@@ -254,6 +263,9 @@ MXTEST(export_matrix_every_sound_a_row_offers_is_written) {
             eo.encode.audioCodec = a.codec;
             eo.encode.withAudio = true;
             eo.encode.hardware = HardwareMode::Off;
+            eo.encode.requiredWidth = f.width;
+            eo.encode.requiredHeight = f.height;
+            eo.encode.pixelFormat = f.pixelFormat;
             eo.rangeEnd = Rational(1, 1);
             auto res = r.exportSequence(*clip.seq, path, eo);
             if (!res) std::printf("  %s with %s: %s\n", f.id.c_str(), a.codec.c_str(), res.error().message.c_str());
@@ -277,6 +289,170 @@ MXTEST(export_matrix_every_sound_a_row_offers_is_written) {
         }
     }
     MXCHECK(written > 0);
+}
+
+// A row that is a shape as well as a coding (DV is 720x480 or 720x576, XDCAM HD is 1920x1080) has to fit a sequence
+// of another size into it. The rule is scale to fit, keep the aspect, black where the picture does not reach, and
+// never crop: cutting the edges off someone's picture to fill a frame is the failure this test exists to prevent.
+// It is pure arithmetic, so it is checked exactly rather than through a file.
+MXTEST(export_fit_plan_keeps_the_aspect_and_pads_and_never_crops) {
+    // The case the parent asked for by name: a 320x180 sequence into a DV row. 720/320 = 2.25 and 480/180 = 2.667, so
+    // the width decides: the picture becomes 720x405 and the bars are above and below it.
+    const ExportFit small = planExportFit(320, 180, 720, 480);
+    MXCHECK(small.scaled);
+    MXCHECK(small.width == 720 && small.height == 480);
+    MXCHECK(small.contentWidth == 720 && small.contentHeight == 405);
+    MXCHECK(small.offsetX == 0);
+    MXCHECK(small.offsetY == 37);
+    // 1080p into DV: the height decides this time, and the bars are on the sides.
+    const ExportFit big = planExportFit(1920, 1080, 720, 480);
+    MXCHECK(big.scaled);
+    MXCHECK(big.contentWidth == 720 && big.contentHeight == 405);
+    MXCHECK(big.offsetY == 37 && big.offsetX == 0);
+    // A portrait sequence into a landscape frame: bars on the sides, and still nothing cut off.
+    const ExportFit portrait = planExportFit(1080, 1920, 720, 480);
+    MXCHECK(portrait.scaled);
+    MXCHECK(portrait.contentWidth == 270 && portrait.contentHeight == 480);
+    MXCHECK(portrait.offsetX == 225 && portrait.offsetY == 0);
+    // The sequence's own size is never scaled, and a row that requires no size never scales anything.
+    const ExportFit same = planExportFit(720, 480, 720, 480);
+    MXCHECK(!same.scaled && same.contentWidth == 720 && same.contentHeight == 480 && same.offsetX == 0 && same.offsetY == 0);
+    const ExportFit free = planExportFit(320, 180, 0, 0);
+    MXCHECK(!free.scaled && free.width == 320 && free.height == 180);
+    // Whatever the shapes, the picture fits inside the frame and the bars are never negative - the arithmetic that
+    // would mean a crop if it ever went the other way. One check for the whole sweep, with the first shape that broke
+    // it printed, so a failure names the case instead of only a line number in a nested loop.
+    int broken = 0;
+    for (int sw : {320, 640, 1280, 1920, 3840, 1080, 720}) {
+        for (int sh : {180, 240, 360, 480, 720, 1080, 1920, 576}) {
+            for (int tw : {720, 1920}) {
+                for (int th : {480, 576, 1080}) {
+                    const ExportFit f = planExportFit(sw, sh, tw, th);
+                    const double want = double(sw) / double(sh);
+                    const double got = double(f.contentWidth) / double(f.contentHeight);
+                    const bool ok = f.contentWidth <= f.width && f.contentHeight <= f.height && f.offsetX >= 0 &&
+                                    f.offsetY >= 0 && f.contentWidth >= 1 && f.contentHeight >= 1 &&
+                                    std::abs(got - want) < 0.02;
+                    if (!ok) {
+                        if (broken == 0)
+                            std::printf("  %dx%d into %dx%d gave %dx%d at %d,%d (aspect %.3f against %.3f)\n", sw, sh,
+                                        tw, th, f.contentWidth, f.contentHeight, f.offsetX, f.offsetY, got, want);
+                        ++broken;
+                    }
+                }
+            }
+        }
+    }
+    MXCHECK(broken == 0);
+}
+
+// The plan is arithmetic; this is the picture. A frame fitted into a bigger one keeps its own edges (the leftmost and
+// rightmost columns of the source are still the leftmost and rightmost columns of the picture, which is what "not
+// cropped" means) and the space around it is opaque black.
+MXTEST(export_fit_frame_paints_black_bars_and_keeps_the_edges_uncut) {
+    Image src(320, 180, Color(0.0f, 0.5f, 0.0f, 1.0f));  // green field
+    for (int y = 0; y < 180; ++y) {
+        src.setPixel(0, y, Color(1.0f, 0.0f, 0.0f, 1.0f));    // red left edge
+        src.setPixel(319, y, Color(0.0f, 0.0f, 1.0f, 1.0f));  // blue right edge
+    }
+    const ExportFit fit = planExportFit(320, 180, 720, 480);
+    const Image out = fitExportFrame(src, fit);
+    MXCHECK(out.width() == 720 && out.height() == 480);
+    // The bars: every row above and below the picture is black, and opaque.
+    auto isBlack = [](const Color& c) { return c.r < 0.02f && c.g < 0.02f && c.b < 0.02f; };
+    for (int x : {0, 360, 719}) {
+        MXCHECK(isBlack(out.pixel(x, 0)));
+        MXCHECK(isBlack(out.pixel(x, fit.offsetY - 1)));
+        MXCHECK(isBlack(out.pixel(x, fit.offsetY + fit.contentHeight)));
+        MXCHECK(isBlack(out.pixel(x, 479)));
+    }
+    MXCHECK(out.pixel(0, 0).a > 0.99f);  // a bar is black, not transparent
+    // The picture itself: its own edges, at the frame's edges, at the middle row.
+    const int mid = fit.offsetY + fit.contentHeight / 2;
+    const Color left = out.pixel(0, mid);
+    const Color right = out.pixel(719, mid);
+    const Color middle = out.pixel(360, mid);
+    if (!(left.r > 0.5f && left.b < 0.2f)) std::printf("  left edge: %.3f %.3f %.3f\n", left.r, left.g, left.b);
+    if (!(right.b > 0.5f && right.r < 0.2f)) std::printf("  right edge: %.3f %.3f %.3f\n", right.r, right.g, right.b);
+    MXCHECK(left.r > 0.5f && left.b < 0.2f);
+    MXCHECK(right.b > 0.5f && right.r < 0.2f);
+    MXCHECK(middle.g > 0.3f);
+    // Nothing outside the picture, nothing cut off: the picture fills the frame's width exactly.
+    MXCHECK(fit.contentWidth == 720);
+}
+
+// The test the sized rows were asked for by name: a 320x180 sequence exported through the DV row must produce a
+// 720x480 file - not a 320x180 file called DV - with black bars above and below, and with the picture's own edges
+// still at the frame's edges, which is the proof that it was padded rather than cropped.
+MXTEST(export_matrix_a_dv_row_scales_a_small_sequence_and_pads_it_with_bars) {
+    if (!mediaBackendAvailable()) return;
+    const ExportFormat* dv = findVideoExportFormat("dv-avi");
+    MXCHECK(dv != nullptr);
+    if (!dv) return;
+    if (!dv->available) {
+        std::printf("  dv-avi is not available here: %s\n", dv->reason.c_str());
+        return;
+    }
+    MXCHECK(dv->width == 720 && dv->height == 480);
+    Strip clip;  // 320x180, a ramp from dark blue to bright yellow
+    const std::string path = (dir() / "dv_fit.avi").string();
+    std::error_code ec;
+    fs::remove(path, ec);
+    Renderer r(*clip.project);
+    Renderer::ExportOptions eo;
+    eo.encode.videoCodec = dv->codec;
+    eo.encode.container = dv->container;
+    eo.encode.audioCodec = dv->audioCodec;
+    eo.encode.withAudio = true;
+    eo.encode.hardware = HardwareMode::Off;
+    eo.encode.requiredWidth = dv->width;
+    eo.encode.requiredHeight = dv->height;
+    eo.encode.pixelFormat = dv->pixelFormat;
+    eo.rangeEnd = Rational(1, 1);
+    auto res = r.exportSequence(*clip.seq, path, eo);
+    if (!res) std::printf("  dv-avi: %s\n", res.error().message.c_str());
+    MXCHECK(res.ok());
+    if (!res) return;
+    auto reader = openMediaReader(path);
+    MXCHECK(reader.ok());
+    if (!reader) return;
+    const MediaInfo& i = reader.value()->info();
+    // The file is the format's size, whatever the sequence was.
+    if (i.width != 720 || i.height != 480)
+        std::printf("  dv-avi wrote %dx%d for a 320x180 sequence\n", i.width, i.height);
+    MXCHECK(i.width == 720 && i.height == 480);
+    MXCHECK(codecMatches(i.videoCodec, "dvvideo"));
+    MXCHECK(i.hasAudio);
+    auto frame = reader.value()->videoFrame(Rational(0));
+    MXCHECK(frame.ok());
+    if (!frame) return;
+    const Image& img = *frame.value();
+    MXCHECK(img.width() == 720 && img.height() == 480);
+    const ExportFit fit = planExportFit(320, 180, 720, 480);
+    // The bars. DV is lossy, so "black" means what a lossy coder leaves of black, not an exact zero.
+    auto dark = [](const Color& c) { return c.r < 0.08f && c.g < 0.08f && c.b < 0.08f; };
+    for (int x : {8, 360, 711}) {
+        const Color top = img.pixel(x, 2);
+        const Color bottom = img.pixel(x, 477);
+        if (!dark(top) || !dark(bottom))
+            std::printf("  bar at x=%d: top %.3f %.3f %.3f, bottom %.3f %.3f %.3f\n", x, top.r, top.g, top.b,
+                        bottom.r, bottom.g, bottom.b);
+        MXCHECK(dark(top));
+        MXCHECK(dark(bottom));
+    }
+    // The picture is not cropped: its left and right edges reach the frame's edges, and they are the ramp's own
+    // colours (dark blue on the left, bright yellow on the right), not black.
+    const int mid = fit.offsetY + fit.contentHeight / 2;
+    const Color left = img.pixel(6, mid);
+    const Color right = img.pixel(713, mid);
+    if (left.r + left.g + left.b < 0.15f)
+        std::printf("  left edge of the picture is black: %.3f %.3f %.3f\n", left.r, left.g, left.b);
+    if (right.r + right.g + right.b < 0.3f)
+        std::printf("  right edge of the picture is black: %.3f %.3f %.3f\n", right.r, right.g, right.b);
+    MXCHECK(left.r + left.g + left.b > 0.15f);
+    MXCHECK(right.r + right.g + right.b > 0.3f);
+    MXCHECK(right.r > left.r);  // the ramp still runs the way it ran in the sequence
+    fs::remove(path, ec);
 }
 
 MXTEST(export_matrix_a_still_row_writes_the_extension_it_names) {

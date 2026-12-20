@@ -146,7 +146,10 @@ public:
             ctx->framerate = fps;
             ctx->pix_fmt = ffhw::encoderInputFormat(codec, s);
             if (ctx->pix_fmt == AV_PIX_FMT_NONE) {
-                tried += cand.name + " (no " + std::to_string(s.bitDepth) + "-bit input format) ";
+                tried += cand.name +
+                         (s.pixelFormat.empty()
+                              ? std::string(" (no ") + std::to_string(s.bitDepth) + "-bit input format) "
+                              : std::string(" (no ") + s.pixelFormat + " input format) ");
                 avcodec_free_context(&ctx);
                 continue;
             }

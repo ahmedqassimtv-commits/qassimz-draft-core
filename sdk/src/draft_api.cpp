@@ -1577,6 +1577,12 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     // Video: the container, the coding and the sound the row names.
     eo.encode.videoCodec = f->codec;
     eo.encode.container = f->container;
+    // A format that is also a shape (DV, XDCAM HD): the file is written at the row's frame size, and the renderer
+    // fits the picture into it - scaled to fit, black bars, never cropped. 0 for every other row, which then writes
+    // the sequence's own size exactly as before.
+    eo.encode.requiredWidth = f->width;
+    eo.encode.requiredHeight = f->height;
+    eo.encode.pixelFormat = f->pixelFormat;
     eo.encode.profile = o->profile && *o->profile ? o->profile : f->profile;
     eo.encode.audioCodec = audioCodec.empty() ? f->audioCodec : audioCodec;
     eo.encode.withAudio = !eo.encode.audioCodec.empty();

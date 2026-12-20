@@ -46,6 +46,15 @@ struct ExportFormat {
     // encoders write. When the program is not installed the row is unavailable with the reason, never quietly
     // written by OpenH264 under a quality control that would do nothing.
     bool externalEncoder = false;
+    // The frame size this row requires, and 0 when it takes the sequence's own. A format that is a shape as well as
+    // a coding says so here: DV is 720x480 (NTSC) or 720x576 (PAL), XDCAM HD is 1920x1080. Choosing such a row for a
+    // sequence of another size scales the picture to fit inside it, keeping the aspect and filling the rest with
+    // black - never cropped - and the page says the output size and that it will be scaled (ExportFit.h holds the
+    // rule, and planExportFit is what a test checks).
+    int width = 0, height = 0;
+    // The pixel format the encoder must be given, by FFmpeg name; "" for the encoder's own choice. NTSC DV is 4:1:1
+    // (yuv411p) and PAL DV is 4:2:0, and dvvideo will not open at 720x480 on yuv420p at all.
+    std::string pixelFormat;
 };
 
 // The audio-only formats: MP3, WAV, M4A, FLAC, Opus, AIFF - in the order the program lists them.

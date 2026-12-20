@@ -405,6 +405,9 @@ void ExportQueue::runJob(size_t /*index*/, const Entry& snap) {
                 } else {
                     eo.encode.videoCodec = f->codec;
                     eo.encode.container = f->container;
+                    eo.encode.requiredWidth = f->width;   // a row that is also a shape (DV, XDCAM HD)
+                    eo.encode.requiredHeight = f->height;
+                    eo.encode.pixelFormat = f->pixelFormat;
                     eo.encode.profile = snap.req.profile.empty() ? f->profile : snap.req.profile;
                     eo.encode.audioCodec = snap.req.audioCodec.empty() ? f->audioCodec : snap.req.audioCodec;
                     eo.encode.withAudio = !eo.encode.audioCodec.empty();

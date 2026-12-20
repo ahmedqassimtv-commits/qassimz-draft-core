@@ -136,6 +136,16 @@ enum class EncodeRange { Limited, Full };
 
 struct EncodeSettings {
     int width = 1920, height = 1080;
+    // The frame size the format requires, when it requires one: a DV file is 720x480 or 720x576 and an XDCAM HD
+    // file is 1920x1080, whatever the sequence is. 0 means "the sequence's own size". When one is set and differs
+    // from the sequence, the renderer scales the picture to fit inside it, keeping the aspect and filling the rest
+    // with black - it never crops - and the file is written at this size. See ExportFit.h for the rule.
+    int requiredWidth = 0, requiredHeight = 0;
+    // The pixel format the encoder must be given, by FFmpeg name ("yuv411p", "yuv422p"); "" = the encoder's own
+    // choice, which is right for most codings. DV is the reason this exists: NTSC DV is 4:1:1 and PAL DV is 4:2:0,
+    // and dvvideo refuses to open at 720x480 unless it is handed yuv411p (measured: "Found no DV profile for
+    // 720x480 yuv420p"). A format that needs a specific chroma layout says so instead of hoping for the default.
+    std::string pixelFormat;
     FrameRate frameRate;
     // A codec family ("h264", "hevc", "av1": the best encoder available is picked, GPU first when
     // `hardware` is Auto) or an exact FFmpeg encoder name ("libx264", "h264_nvenc", "mpeg4"...).

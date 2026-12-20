@@ -364,6 +364,8 @@ const std::vector<Editor::ExportRow>& Editor::exportRows() {
                 r.hardware = f.at("hardware").asBool();
                 r.qualityControl = f.at("qualityControl").asBool();
                 r.qualityReason = f.at("qualityReason").asString();
+                r.width = int(f.at("width").asInt());
+                r.height = int(f.at("height").asInt());
                 for (const auto& a : f.at("audioOptions").asArray()) r.audioOptions.push_back({a.at("codec").asString(), a.at("label").asString()});
                 rows.push_back(std::move(r));
             }
@@ -464,9 +466,17 @@ void Editor::paintExportPage(const Rect& a) {
         std::string ext;
         for (const auto& r : rows)
             if (r.id == id) ext = r.extension;
-        if (!ext.empty())
-            text("Writes " + (m_exportText["name"].empty() ? m_projectName : m_exportText["name"]) + "." + ext,
-                 {fx, ry, fw, 13}, 11, C::textMuted);
+        if (!ext.empty()) {
+            std::string writes = "Writes " + (m_exportText["name"].empty() ? m_projectName : m_exportText["name"]) + "." + ext;
+            if (row && row->width > 0 && row->height > 0) {
+                // What the file will be, and what happens to the picture to make it that: the row's own frame size,
+                // with the sequence scaled to fit inside it. Said before the export, not discovered after it.
+                const bool fitted = row->width != m_seqW || row->height != m_seqH;
+                writes += " at " + std::to_string(row->width) + " × " + std::to_string(row->height);
+                if (fitted) writes += " (scaled to fit, black bars)";
+            }
+            text(writes, {fx, ry, fw, 13}, 11, C::textMuted);
+        }
         ry += 15;
         std::string names, firstReason;
         int missing = 0;
@@ -493,9 +503,23 @@ void Editor::paintExportPage(const Rect& a) {
     // The picture is the sequence's: the engine renders it and writes it at the size and rate the sequence has, so
     // these two say what that is instead of offering a choice that would reach nothing.
     label("Frame size");
-    char fsz[64];
-    std::snprintf(fsz, sizeof fsz, "%d × %d (the sequence's)", m_seqW, m_seqH);
-    fixedField(ry, fsz, "written at the sequence's size");
+    char fsz[128];
+    if (row && row->width > 0 && row->height > 0) {
+        // The format decides the size; the sequence only decides what the picture inside it looks like. Said in the
+        // field itself, with the consequence underneath, so nobody exports a 320x180 sequence to DV and finds out
+        // afterwards that it was scaled.
+        std::snprintf(fsz, sizeof fsz, "%d × %d (this format's)", row->width, row->height);
+        char why[160];
+        if (row->width == m_seqW && row->height == m_seqH)
+            std::snprintf(why, sizeof why, "the sequence is already this size");
+        else
+            std::snprintf(why, sizeof why, "the sequence's %d × %d is scaled to fit, with black bars, not cropped",
+                          m_seqW, m_seqH);
+        fixedField(ry, fsz, why);
+    } else {
+        std::snprintf(fsz, sizeof fsz, "%d × %d (the sequence's)", m_seqW, m_seqH);
+        fixedField(ry, fsz, "written at the sequence's size");
+    }
     ry += 40;
     label("Frame rate");
     char fr[64];
