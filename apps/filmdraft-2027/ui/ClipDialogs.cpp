@@ -35,6 +35,16 @@ std::string tcText(double seconds, double fps) {
 }
 }  // namespace
 
+// The open sequence's name, as the engine reports it.
+std::string Editor::timelineName() const {
+    if (!m_project || m_seq == 0) return {};
+    const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\"}}";
+    const auto r = Json::parse(qd_bridge_call(m_project, req.c_str(), "project.read"));
+    if (!r || !r.value().at("result").isObject()) return {};
+    const Json& n = r.value().at("result").at("name");
+    return n.isString() ? n.asString() : std::string();
+}
+
 Json Editor::clipState(qd_id clip) const {
     const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
                           std::to_string(clip) + "\",\"time\":" + std::to_string(m_position) + "}}";
@@ -84,6 +94,79 @@ void Editor::copyAttributes() {
     m_host.invalidate();
 }
 
+// Sequence > Create Multi-Camera Source Sequence: one video track per selected clip, every angle at 0 and the same
+// length, so the multicam view's keys can switch between them. The engine gains qd_track_remove for exactly this:
+// a sequence must end up with one video track per angle, not three with two of them empty.
+void Editor::createMulticam(const std::string& sequenceName) {
+    if (!m_project || m_seq == 0 || m_selected.size() < 2) return;
+    const qd_id source = m_seq;
+    const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(source) + "\"}}";
+    const auto r = Json::parse(qd_bridge_call(m_project, req.c_str(), "project.read"));
+    if (!r || !r.value().at("result").isObject()) return;
+    const Json& tl = r.value().at("result");
+    const int w = int(tl.at("width").asNumber(1920)), h = int(tl.at("height").asNumber(1080));
+    const double fps = tl.at("fps").asNumber(25.0);
+    const std::string name = sequenceName.empty()
+                                 ? (tl.at("name").isString() ? tl.at("name").asString() : std::string("Sequence")) + " Multicam"
+                                 : sequenceName;
+    // An angle is the clip the user cut: it is copied into the new sequence, so its own source, effects and speed
+    // come with it. Nothing here reads the clip's kind, which is why a generated angle works as well as footage.
+    std::vector<std::pair<qd_id, double>> angles;  // the clip, and its length
+    for (qd_id c : m_selected) {
+        const Json st = clipState(c);
+        if (!st.isObject()) return;
+        const double length = st.at("duration").asNumber(0.0);
+        if (length <= 0) return;
+        angles.push_back({c, length});
+    }
+    double shortest = angles.front().second;
+    for (const auto& a : angles) shortest = std::min(shortest, a.second);
+    createSequence(name, w, h, int(std::llround(fps * 1000)), 1000);
+    if (m_seq == source) return;  // the new sequence did not open
+    const qd_id made = m_seq;
+    // Exactly one video track per angle: add what is missing, take away what is spare.
+    std::vector<qd_id> videoTracks;
+    const auto tracksJson = Json::parse(qd_sequence_tracks_json(m_project, made));
+    if (tracksJson && tracksJson.value().isArray())
+        for (const Json& t : tracksJson.value().asArray())
+            if (t.at("kind").asString() == "video") {
+                const Json& id = t.at("id");
+                videoTracks.push_back(id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber()));
+            }
+    while (videoTracks.size() < angles.size()) videoTracks.push_back(qd_track_add(m_project, made, QD_TRACK_VIDEO));
+    for (std::size_t i = angles.size(); i < videoTracks.size(); ++i) qd_track_remove(m_project, made, videoTracks[i]);
+    videoTracks.resize(angles.size());
+    for (std::size_t i = 0; i < angles.size(); ++i)
+        qd_clip_add_copy(m_project, source, angles[i].first, made, videoTracks[i], 0.0, shortest);
+    m_multicam.renderedAt = -1;
+    edited();
+}
+
+// One audio track's own mix. qd_sequence_measure_loudness measures the whole sequence, so every other audio track is
+// muted for the measurement and put back exactly as it was: a normalize must not leave the mix changed.
+// The audio track a clip sits on, or 0 when the clip is not on an audio track (or is not in the view yet).
+qd_id Editor::trackOfClip(qd_id clip) const {
+    for (const auto& c : m_clips)
+        if (c.id == clip && c.track < m_tracks.size() && !m_tracks[c.track].video) return m_tracks[c.track].id;
+    return 0;
+}
+
+double Editor::measureTrackLufs(qd_id track, bool& ok) {
+    ok = false;
+    if (!m_project || m_seq == 0) return 0;
+    std::vector<qd_id> silenced;  // the tracks this measurement muted, to be put back unmuted
+    for (const auto& t : m_tracks) {
+        if (t.video || t.id == track || t.muted) continue;
+        if (qd_track_set(m_project, m_seq, t.id, "muted", 1) == 1) silenced.push_back(t.id);
+    }
+    qd_loudness l{};
+    const int r = qd_sequence_measure_loudness(m_project, m_seq, m_in >= 0 ? m_in : 0.0, m_out > m_in ? m_out : 0.0, &l);
+    for (qd_id id : silenced) qd_track_set(m_project, m_seq, id, "muted", 0);
+    if (!r) return 0;
+    ok = true;
+    return l.integrated;
+}
+
 void Editor::openClipDialog(const std::string& kind) {
     Dialog d;
     d.kind = kind;
@@ -118,6 +201,26 @@ void Editor::openClipDialog(const std::string& kind) {
         m_editId = "dlg:name";
         m_editText = nullptr;
         m_caret = d.text["name"].size();
+    } else if (kind == "multicam") {
+        if (m_selected.size() < 2) return;
+        m_multicamSource = m_seq;
+        d.w = 400;
+        d.h = 190;
+        const std::string seqName = timelineName();
+        d.text["name"] = (seqName.empty() ? std::string("Sequence") : seqName) + " Multicam";
+        m_editId = "mc:name";
+        m_editText = nullptr;
+        m_caret = d.text["name"].size();
+    } else if (kind == "normalize-track") {
+        if (sel.empty()) return;
+        bool ok = false;
+        const double measured = measureTrackLufs(trackOfClip(sel.front()), ok);
+        if (!ok) return;
+        d.w = 380;
+        d.h = 210;
+        d.text["target"] = "-23.0";
+        d.text["measured"] = fixed1(measured);
+        d.text["track"] = std::to_string(trackOfClip(sel.front()));  // ids are 64-bit: d.choice holds ints
     } else if (kind == "paste-attrs") {
         if (sel.empty() || !m_attrClip.filled) return;
         d.w = 380;
@@ -211,6 +314,24 @@ void Editor::paintClipDialog(const Rect& card) {
         const std::size_t n = m_selected.size();
         text("The " + std::to_string(n) + (n == 1 ? " selected clip becomes" : " selected clips become") + " one clip that opens as its own sequence.",
              {card.x + 16, card.y + 88, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "multicam") {
+        dialogFrame(card, "Create Multi-Camera Source Sequence");
+        text("Name", {card.x + 16, card.y + 60, 50, 14}, 12, C::textMuted);
+        textField("mc:name", {card.x + 74, card.y + 55, card.w - 90, 24}, d.text["name"]);
+        text("Each selected clip becomes one angle: " + std::to_string(m_selected.size()) + " video tracks, all starting at",
+             {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("0 and cut to the shortest of them, so switching angles never shows black.",
+             {card.x + 16, card.y + 108, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "normalize-track") {
+        dialogFrame(card, "Normalize Mix Track");
+        text("Target loudness", {card.x + 16, card.y + 60, 120, 14}, 12, C::textMuted);
+        textField("nt:target", {card.x + 140, card.y + 55, 80, 24}, d.text["target"]);
+        text("LUFS", {card.x + 228, card.y + 60, 40, 14}, 12, C::textMuted);
+        text("Measured now: " + d.text["measured"] + " LUFS", {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("The selected track's own mix is measured with the other audio tracks muted for the moment it takes, then",
+             {card.x + 16, card.y + 116, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("the track is moved by the difference. Nothing else on the sequence changes.", {card.x + 16, card.y + 132, card.w - 32, 14},
+             11.5f, C::textFaint);
     } else if (d.kind == "paste-attrs") {
         dialogFrame(card, "Paste Attributes");
         text("From " + (m_attrClip.name.empty() ? std::string("the copied clip") : m_attrClip.name),
@@ -312,6 +433,34 @@ bool Editor::acceptClipDialog() {
                 ok = false;
                 if (why.empty()) why = lastError();
             }
+        }
+    } else if (d.kind == "multicam") {
+        const std::string name = d.text.at("name");
+        m_dialog.reset();  // the new sequence opens under it, so the dialog goes first
+        m_editId.clear();
+        m_editText = nullptr;
+        createMulticam(name);
+        ok = m_seq != 0 && m_seq != m_multicamSource;
+        if (!ok) why = lastError().empty() ? "The multicam sequence was not made." : lastError();
+        m_host.invalidate();
+        return ok;
+    } else if (d.kind == "normalize-track") {
+        const qd_id track = std::strtoull(d.text.at("track").c_str(), nullptr, 10);
+        const double target = std::atof(d.text.at("target").c_str());
+        // The measurement was taken when the dialog opened and is shown in it: measuring again here would mute the
+        // other tracks a second time for no reason, and the number the user is looking at is the one to move from.
+        const double now = std::atof(d.text.at("measured").c_str());
+        if (!std::isfinite(target) || target < -60.0 || target > 0.0) {
+            ok = false;
+            why = "The target must be between -60 and 0 LUFS.";
+        } else {
+            double current = 0;
+            for (const auto& t : m_tracks)
+                if (!t.video && t.id == track) current = t.volumeDb;
+            const double delta = target - now;
+            ok = std::fabs(delta) < 0.05 ? true
+                                         : qd_track_set_level(m_project, m_seq, track, "volume", std::clamp(current + delta, -96.0, 15.0)) == 1;
+            if (!ok) why = lastError();
         }
     } else if (d.kind == "paste-attrs") {
         unsigned what = 0;

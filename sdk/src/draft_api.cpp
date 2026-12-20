@@ -522,6 +522,20 @@ qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const char* g
     return r ? r.value()->id : fail(r);
 }
 
+qd_id qd_clip_add_copy(qd_project* p, qd_id from_seq, qd_id clip, qd_id to_seq, qd_id track, double start,
+                       double duration) {
+    auto from = seqOf(p, from_seq);
+    if (!from) return 0;
+    Clip* source = clipOf(p, *from, clip);
+    if (!source) return 0;
+    const Clip copy = *source;  // held by value: the copy is made from this, not from a pointer into the sequence
+    auto to = seqOf(p, to_seq);
+    if (!to) return 0;
+    auto r = p->editor->addClipCopy(*to, track, copy, secs(start),
+                                    duration > 0 ? std::optional<Time>(secs(duration)) : std::nullopt);
+    return r ? r.value()->id : fail(r);
+}
+
 int qd_clip_remove(qd_project* p, qd_id seq, qd_id clip) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
@@ -2491,6 +2505,16 @@ void qd_export_use_previews(qd_project* p, int on) {
 }
 
 // ---------------------------------------------------------------- tracks and Premiere-style editing
+int qd_track_remove(qd_project* p, qd_id seq, qd_id track) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    // No lock here on purpose: removeTrack goes through the editor's undo stack, which takes the project lock itself,
+    // and holding it here as well is a deadlock on the same thread ("Resource deadlock avoided"). Every other clip
+    // and track mutator in this file is unlocked for the same reason.
+    auto r = p->editor->removeTrack(*s, track);
+    return r ? 1 : fail(r);
+}
+
 int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value) {
     auto s = seqOf(p, seq);
     if (!s || !prop) return 0;

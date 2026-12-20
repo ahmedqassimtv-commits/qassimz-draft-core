@@ -474,3 +474,38 @@ PTEST(multicam_switch_angle_cuts_and_shows_one_angle) {
     }
     qd_project_free(p);
 }
+
+PTEST(track_remove_takes_an_empty_track_and_refuses_a_full_one) {
+    // qd_track_remove exists so a sequence can be built with exactly the tracks it needs (a multicam sequence has one
+    // video track per angle). It refuses a track that still holds clips rather than removing them with it, and undo
+    // puts the track back.
+    qd_project* p = qd_project_new("Tracks");
+    const qd_id seq = qd_sequence_add(p, "Sequence 01", 1920, 1080, 25, 1);
+    PCHECK(seq != 0);
+    const qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id v2 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    PCHECK(v1 != 0 && v2 != 0);
+    const qd_id clip = qd_clip_add_generator(p, seq, v1, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                             0.0, 2.0, "Matte");
+    PCHECK(clip != 0);
+    const auto trackCount = [&](const char* key) {
+        auto r = Json::parse(qd_sequence_tracks_json(p, seq));
+        int n = 0;
+        if (r)
+            for (const Json& t : r.value().asArray())
+                if (t.at("kind").asString() == key) ++n;
+        return n;
+    };
+    const int videosBefore = trackCount("video");
+    // The empty one goes.
+    PCHECK(qd_track_remove(p, seq, v2) == 1);
+    PCHECK(trackCount("video") == videosBefore - 1);
+    // The one with a clip on it does not, and says why.
+    PCHECK(qd_track_remove(p, seq, v1) == 0);
+    PCHECK(std::string(qd_last_error()).find("not empty") != std::string::npos);
+    PCHECK(trackCount("video") == videosBefore - 1);
+    // Undo puts it back where it was.
+    PCHECK(qd_undo(p) == 1);
+    PCHECK(trackCount("video") == videosBefore);
+    qd_project_free(p);
+}

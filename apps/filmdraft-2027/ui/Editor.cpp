@@ -1004,10 +1004,8 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Paste Insert", "not wired yet: the program has no clipboard"},
         {"Rename…", "not wired yet: the engine renames bins, not clips"},
         {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
-        {"Create Multi-Camera Source Sequence…", "not wired yet: qd_sequence_switch_angle carries the angles"},
         {"Selection Follows Playhead", "not wired yet: the program's own setting"},
         {"Show Through Edits", "not wired yet: the program's own view setting"},
-        {"Normalize Mix Track…", "not wired yet: qd_sequence_measure_loudness and qd_track_set_level"},
         {"Ripple Sequence Markers", "not wired yet: qd_marker_update moves them one by one"},
         {"Show Rulers", "not wired yet: the program has no rulers"},
         {"Show Guides", "not wired yet: the program has no guides"},
@@ -1073,6 +1071,8 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Add Tracks…") return "open a sequence first";
     if (cmd == "Make Subsequence") return m_seq == 0 ? "open a sequence first" : "mark an in and an out first";
     if (cmd == "Copy") return "select a clip first";
+    if (cmd == "Create Multi-Camera Source Sequence…") return "select two or more clips first";
+    if (cmd == "Normalize Mix Track…") return "select a clip on an audio track first";
     if (cmd == "Paste Attributes…")
         return !m_attrClip.filled ? "copy a clip first"
              : m_attrClip.sequence != m_seq ? "copy a clip in this sequence first"
@@ -1115,6 +1115,8 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Add Tracks…") return idle && m_seq != 0;
     if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
     if (cmd == "Copy") return idle && !m_selected.empty();
+    if (cmd == "Create Multi-Camera Source Sequence…") return idle && m_selected.size() >= 2;
+    if (cmd == "Normalize Mix Track…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
     if (cmd == "Paste Attributes…")
         return idle && !m_selected.empty() && m_attrClip.filled && m_attrClip.sequence == m_seq;
     if (cmd == "Remove Attributes…") return idle && !m_selected.empty();
@@ -1291,6 +1293,8 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Copy") { copyAttributes(); return; }
+    if (cmd == "Create Multi-Camera Source Sequence…") { openClipDialog("multicam"); return; }
+    if (cmd == "Normalize Mix Track…") { openClipDialog("normalize-track"); return; }
     if (cmd == "Paste Attributes…") { openClipDialog("paste-attrs"); return; }
     if (cmd == "Nest…") { openClipDialog("nest"); return; }
     if (cmd == "Remove Attributes…") { openClipDialog("remove-attrs"); return; }
