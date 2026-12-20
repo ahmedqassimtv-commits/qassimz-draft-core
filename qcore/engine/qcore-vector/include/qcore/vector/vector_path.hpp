@@ -1,5 +1,5 @@
 // qcore::vector — Illustrator/AGM-class 2D Bezier vector path model (Stage A).
-// Shared by VectorDraft, UIDraft, PhotoDraft (Shape Layers), and EffectDraft.
+// Shared by VectorDraft, InterfaceDraft, FotoDraft (Shape Layers), and EffectDraft.
 // Pure C++20; zero vendor dependencies.
 #pragma once
 

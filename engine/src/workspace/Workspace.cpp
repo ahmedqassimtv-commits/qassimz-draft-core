@@ -524,16 +524,16 @@ const std::vector<PanelType>& panelTypes() {
         {"export_presets", "Export Presets", "native", 220, 200, {"effect", "motion", "sound"}},
         {"export_settings", "Export Settings", "native", 320, 300, {"effect", "motion", "sound"}},
         {"render_queue", "Render Queue", "native", 400, 140, {"effect", "motion"}}, {"export_preview", "Export Preview", "native", 320, 200, {"effect", "motion"}},
-        // Motion Draft Pro
+        // MotionDraft Pro
         {"composition", "Composition", "native", 320, 200, {"motion"}},   {"layer_timeline", "Layers", "native", 400, 160, {"motion"}},
         {"effects_presets", "Effects & Presets", "native", 220, 200, {"motion"}}, {"character", "Character", "native", 220, 200, {"motion", "foto"}},
         {"align", "Align", "native", 200, 100, {"motion", "foto"}},
-        // Foto Draft
+        // FotoDraft
         {"canvas", "Canvas", "native", 320, 200, {"foto"}},              {"layers", "Layers", "native", 220, 200, {"foto"}},
         {"adjustments", "Adjustments", "native", 220, 160, {"foto"}},
         {"brushes", "Brushes", "native", 220, 160, {"foto"}},             {"color_picker", "Color", "native", 220, 160, {"foto"}},
         {"navigator", "Navigator", "native", 200, 140, {"foto"}},
-        // Sound Draft
+        // AudioDraft
         {"files", "Files", "native", 220, 160, {"sound"}},               {"multitrack", "Multitrack Editor", "native", 400, 200, {"sound"}},
         {"waveform", "Waveform Editor", "native", 400, 200, {"sound"}},   {"spectral", "Spectral Display", "native", 400, 160, {"sound"}},
         {"effects_rack", "Effects Rack", "native", 260, 240, {"sound"}},  {"mixer", "Mixer", "native", 400, 200, {"sound"}},
