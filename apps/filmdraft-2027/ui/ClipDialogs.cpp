@@ -84,6 +84,31 @@ void Editor::copyAttributes() {
     m_host.invalidate();
 }
 
+// One audio track's own mix. qd_sequence_measure_loudness measures the whole sequence, so every other audio track is
+// muted for the measurement and put back exactly as it was: a normalize must not leave the mix changed.
+// The audio track a clip sits on, or 0 when the clip is not on an audio track (or is not in the view yet).
+qd_id Editor::trackOfClip(qd_id clip) const {
+    for (const auto& c : m_clips)
+        if (c.id == clip && c.track < m_tracks.size() && !m_tracks[c.track].video) return m_tracks[c.track].id;
+    return 0;
+}
+
+double Editor::measureTrackLufs(qd_id track, bool& ok) {
+    ok = false;
+    if (!m_project || m_seq == 0) return 0;
+    std::vector<qd_id> silenced;  // the tracks this measurement muted, to be put back unmuted
+    for (const auto& t : m_tracks) {
+        if (t.video || t.id == track || t.muted) continue;
+        if (qd_track_set(m_project, m_seq, t.id, "muted", 1) == 1) silenced.push_back(t.id);
+    }
+    qd_loudness l{};
+    const int r = qd_sequence_measure_loudness(m_project, m_seq, m_in >= 0 ? m_in : 0.0, m_out > m_in ? m_out : 0.0, &l);
+    for (qd_id id : silenced) qd_track_set(m_project, m_seq, id, "muted", 0);
+    if (!r) return 0;
+    ok = true;
+    return l.integrated;
+}
+
 void Editor::openClipDialog(const std::string& kind) {
     Dialog d;
     d.kind = kind;
@@ -118,6 +143,16 @@ void Editor::openClipDialog(const std::string& kind) {
         m_editId = "dlg:name";
         m_editText = nullptr;
         m_caret = d.text["name"].size();
+    } else if (kind == "normalize-track") {
+        if (sel.empty()) return;
+        bool ok = false;
+        const double measured = measureTrackLufs(trackOfClip(sel.front()), ok);
+        if (!ok) return;
+        d.w = 380;
+        d.h = 210;
+        d.text["target"] = "-23.0";
+        d.text["measured"] = fixed1(measured);
+        d.text["track"] = std::to_string(trackOfClip(sel.front()));  // ids are 64-bit: d.choice holds ints
     } else if (kind == "paste-attrs") {
         if (sel.empty() || !m_attrClip.filled) return;
         d.w = 380;
@@ -211,6 +246,16 @@ void Editor::paintClipDialog(const Rect& card) {
         const std::size_t n = m_selected.size();
         text("The " + std::to_string(n) + (n == 1 ? " selected clip becomes" : " selected clips become") + " one clip that opens as its own sequence.",
              {card.x + 16, card.y + 88, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "normalize-track") {
+        dialogFrame(card, "Normalize Mix Track");
+        text("Target loudness", {card.x + 16, card.y + 60, 120, 14}, 12, C::textMuted);
+        textField("nt:target", {card.x + 140, card.y + 55, 80, 24}, d.text["target"]);
+        text("LUFS", {card.x + 228, card.y + 60, 40, 14}, 12, C::textMuted);
+        text("Measured now: " + d.text["measured"] + " LUFS", {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("The selected track's own mix is measured with the other audio tracks muted for the moment it takes, then",
+             {card.x + 16, card.y + 116, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("the track is moved by the difference. Nothing else on the sequence changes.", {card.x + 16, card.y + 132, card.w - 32, 14},
+             11.5f, C::textFaint);
     } else if (d.kind == "paste-attrs") {
         dialogFrame(card, "Paste Attributes");
         text("From " + (m_attrClip.name.empty() ? std::string("the copied clip") : m_attrClip.name),
@@ -312,6 +357,24 @@ bool Editor::acceptClipDialog() {
                 ok = false;
                 if (why.empty()) why = lastError();
             }
+        }
+    } else if (d.kind == "normalize-track") {
+        const qd_id track = std::strtoull(d.text.at("track").c_str(), nullptr, 10);
+        const double target = std::atof(d.text.at("target").c_str());
+        // The measurement was taken when the dialog opened and is shown in it: measuring again here would mute the
+        // other tracks a second time for no reason, and the number the user is looking at is the one to move from.
+        const double now = std::atof(d.text.at("measured").c_str());
+        if (!std::isfinite(target) || target < -60.0 || target > 0.0) {
+            ok = false;
+            why = "The target must be between -60 and 0 LUFS.";
+        } else {
+            double current = 0;
+            for (const auto& t : m_tracks)
+                if (!t.video && t.id == track) current = t.volumeDb;
+            const double delta = target - now;
+            ok = std::fabs(delta) < 0.05 ? true
+                                         : qd_track_set_level(m_project, m_seq, track, "volume", std::clamp(current + delta, -96.0, 15.0)) == 1;
+            if (!ok) why = lastError();
         }
     } else if (d.kind == "paste-attrs") {
         unsigned what = 0;
