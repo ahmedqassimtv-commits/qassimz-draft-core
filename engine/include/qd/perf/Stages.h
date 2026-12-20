@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - where frame time goes (decode, conversion, GPU transfers, GPU work).
+// Draft Core engine (EffectDraft Space) - where frame time goes (decode, conversion, GPU transfers, GPU work).
 // Off by default (one relaxed atomic load per stage); qd-bench turns it on to report a breakdown.
 #include <array>
 #include <atomic>

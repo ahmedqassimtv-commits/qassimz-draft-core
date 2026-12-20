@@ -653,7 +653,7 @@ void Editor::paintNewSequence(const Rect& card) {
     y += 34;
     section("PREVIEWS");
     label("Preview format");
-    choiceField("ns:preview", {fx, y, fw, 24}, {"FilmDraft render cache"}, d.choice["preview"]);
+    choiceField("ns:preview", {fx, y, fw, 24}, {"FilmDraft Pro render cache"}, d.choice["preview"]);
     y += 32;
     checkBox("ns:bitdepth", lx, y + 4, d.flag["bitdepth"], "Maximum bit depth", false);
     y += 30;

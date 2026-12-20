@@ -342,7 +342,7 @@
     "qd: test_plugin_discovery.cpp": {"asan": 1, "tsan": 1, "windows": 1, "linux": 1},
     "qd: test_plugins.cpp": {"asan": 34, "tsan": 34, "windows": 34, "linux": 34},
     "qd: test_preview.cpp": {"asan": 266, "tsan": 266, "windows": 266, "linux": 266},
-    "qd: test_project_panel.cpp": {"asan": 91, "tsan": 91, "windows": 91, "linux": 91},
+    "qd: test_project_panel.cpp": {"asan": 125, "tsan": 125, "windows": 125, "linux": 125},
     "qd: test_recovery.cpp": {"asan": 68, "tsan": 68, "windows": 69, "linux": 68},
     "qd: test_render_cache.cpp": {"asan": 77, "tsan": 77, "windows": 77, "linux": 77},
     "qd: test_sandbox.cpp": {"asan": 11, "tsan": 11, "windows": 51, "linux": 11},
