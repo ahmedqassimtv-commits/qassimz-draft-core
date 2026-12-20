@@ -16,7 +16,7 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
 | له كود في ريبو منفصل، ومفيش برنامج | **MotionDraft Pro** (مكتبة `vfx_core_lib` على المعالج بس)، **FotoDraft** (مكتبة `ps_engine`) |
 | اسم وخطة، ومفيش كود | AudioDraft، DraftEncoder، VectorDraft، DrawDraft، LayoutDraft، InterfaceDraft، ColorDraft، AssetDraft، ModelDraft، TextureDraft، MaterialDraft، SceneDraft، CharacterDraft، DocumentDraft، PDFDraft، QuickDraft |
 
-**Draft Space** هو البرنامج اللي هيثبّت البرامج ويحدّثها ويفتحها (منطقه موجود في المحرك تحت `engine/hub`، والبرنامج نفسه لسه).
+**EffectDraft Space** هو البرنامج اللي هيثبّت البرامج ويحدّثها ويفتحها (منطقه موجود في المحرك تحت `engine/hub`، والبرنامج نفسه لسه).
 
 ---
 
@@ -177,7 +177,7 @@ ctest --test-dir build/qcore
 | [docs/UI_DESIGN.md](docs/UI_DESIGN.md) | تصميم الواجهة |
 | [docs/EFFECTS_LIBRARY.md](docs/EFFECTS_LIBRARY.md) و[docs/FX_COVERAGE.md](docs/FX_COVERAGE.md) | المؤثرات الموجودة والناقصة (مولّدين من الكود) |
 | [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) | صيغة ملفات المشاريع |
-| [docs/HUB_AND_INSTALLER.md](docs/HUB_AND_INSTALLER.md) | Draft Space والتحديثات والمثبّت |
+| [docs/HUB_AND_INSTALLER.md](docs/HUB_AND_INSTALLER.md) | EffectDraft Space والتحديثات والمثبّت |
 | [docs/ACCOUNT_API.md](docs/ACCOUNT_API.md) | تسجيل الدخول والجلسات |
 | [docs/PLAYBACK_OUTPUT.md](docs/PLAYBACK_OUTPUT.md) | إخراج الصورة والصوت |
 | [docs/CI.md](docs/CI.md) | الـ CI وبوابة الأعداد |

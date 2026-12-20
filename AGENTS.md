@@ -10,9 +10,9 @@
 
 - **EffectDraft:** اسم الشركة والبراند، وصاحب حقوق النشر. الموقع الوحيد: effectdraft.com.
 - **Draft Core:** المحرك. المكتبة المشحونة اسمها `EffectDraftCore.dll` (على `main` لسه `QassimzDraftCore` لحد ما #151 يندمج).
-- **Draft Space:** البرنامج اللي بيثبّت البرامج ويحدّثها ويفتحها.
+- **EffectDraft Space:** البرنامج اللي بيثبّت البرامج ويحدّثها ويفتحها.
 - **البرامج الـ 19:** FilmDraft Pro، MotionDraft Pro، FotoDraft، AudioDraft، DraftEncoder، VectorDraft، DrawDraft، LayoutDraft، InterfaceDraft، ColorDraft، AssetDraft، ModelDraft، TextureDraft، MaterialDraft، SceneDraft، CharacterDraft، DocumentDraft، PDFDraft، QuickDraft. البرنامج المبني منهم: **FilmDraft Pro 2027**.
-- **أسماء ملغية في أي نص يقراه إنسان:** Qassimz Draft وQASSIMZ كاسم شركة أو منتج، وEffect Draft Pro، وMotion Draft Pro، وFoto Draft، وSound Draft، وMovie Draft، وFilmCraft، وPhotoDraft، وdraft.qassimz.com.
+- **أسماء ملغية في أي نص يقراه إنسان:** Qassimz Draft وQASSIMZ كاسم شركة أو منتج، وEffect Draft Pro، وMotion Draft Pro، وFoto Draft، وSound Draft، وMovie Draft، وFilmCraft، وPhotoDraft، وdraft.qassimz.com، وDraft Space وEffectDraft Suite (الاسم المعتمد EffectDraft Space).
 - **المعرّفات التقنية ما بتتغيرش**، لأن نسخ متثبتة بتقراها: أسماء الملفات التنفيذية (`FilmDraftPro2027.exe`)، أهداف CMake، الـ namespaces (`qd`، `qcore`)، مسار `sdk/include/qassimz/`، `qassimz-ipc-worker`، App IDs في الكتالوج، ProgIDs في الريجستري، امتدادات الملفات، أرقام REG، أسماء الاختبارات، الـ salt بتاع device id، ومسارات التثبيت اللي الـ hub بيدوّر عليها. المرجع: `qcore/docs/products/PRODUCT_MAP.md`.
 
 ## 2. خريطة الريبو

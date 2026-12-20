@@ -39,7 +39,7 @@
 - [ ] **ColorDraft:** نموذج باليتة، مولّد ثيمات، تصدير CSS وJSON وASE.
 - [ ] **AudioDraft:** دالة تسجيل `qd_audio_capture` على WASAPI، عرض طيفي، مكساج.
 - [ ] **QuickDraft:** قوالب جرافيك في المحرك (زي MOGRT) فوق graph وanim وtext.
-- [ ] **Draft Space:** البرنامج نفسه فوق منطق `engine/hub`، بكتالوج تحديثات موقّع.
+- [ ] **EffectDraft Space:** البرنامج نفسه فوق منطق `engine/hub`، بكتالوج تحديثات موقّع.
 
 ## المرحلة 3: توحيد المكتبات المنفصلة
 
