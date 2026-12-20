@@ -205,6 +205,12 @@ public:
     bool pressControl(const std::string& id);
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
+    // A Slip or Slide drag of `delta` seconds on a clip, through the same path the mouse takes.
+    const std::string& toolForTests() const { return m_tool; }
+    bool toolDragForTests(const std::string& tool, qd_id clip, double delta) {
+        m_tool = tool;
+        return toolDragClip(clip, delta);
+    }
     // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare
     // workspace.open does not). Returns false when no menu row names that panel.
     bool openPanelById(const std::string& id);
@@ -736,6 +742,7 @@ private:
     double measureTrackLufs(qd_id track, bool& ok);  // one audio track's own mix, other tracks muted for it
     qd_id trackOfClip(qd_id clip) const;  // the audio track a clip sits on, or 0 when it is not on one
     void normalizeMixTrack();  // Clip > Audio Options > Normalize Mix Track
+    bool autoDuck(double level, double under, double fade, std::string& why);  // Clip > Audio Options > Auto Ducking
     void makeSubsequence();   // Sequence > Make Subsequence: the marked range as its own sequence
     void askAddTracks();      // Sequence > Add Tracks: how many video and how many audio
     void acceptAddTracks();
@@ -787,6 +794,7 @@ private:
     void paintEmpty(const Rect& b, std::string_view title);
     void timelineDown(const Mouse& m, const Rect& tracks, bool dbl);
     void clipMenu(qd_id clip, float x, float y);
+    bool toolDragClip(qd_id clip, double delta);  // end of a Slip / Slide drag
     void trackMenu(std::size_t track, float x, float y);
     void projectItemMenu(int item, float x, float y);
     double timeToX(double t) const { return m_tlArea.x + (t - m_scrollSec) * m_pxPerSec; }

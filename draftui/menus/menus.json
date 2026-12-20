@@ -430,6 +430,9 @@
      "label": "Normalize Mix Track…"
     },
     {
+     "label": "Auto Ducking…"
+    },
+    {
      "label": "Make Subsequence",
      "shortcut": "Shift+U"
     },

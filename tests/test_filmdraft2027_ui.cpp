@@ -752,6 +752,65 @@ FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
 
 // The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
 // panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
+// The Slip (Y) and Slide (U) tools: a drag on a clip changes the source under it (Slip) or moves it between its
+// neighbours, which give and take the same length (Slide). Before this, a drag with either tool moved the clip.
+FTEST(filmdraft2027_slip_and_slide_tools_edit_the_clip) {
+    const auto dir = freshDir("fd2027_slipslide");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    // a 10 s silent 48 kHz mono WAV, so every clip has source on both sides of what it shows
+    const fs::path wavPath = fs::path(dir) / "ten.wav";
+    {
+        const int n = 48000 * 10;
+        std::ofstream f(wavPath, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(48000); u32(96000);
+        u16(2); u16(16); f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(0);
+    }
+    const std::string w = wavPath.generic_string();
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = ed.sequenceForTests(), t = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id a = qd_clip_add_media(p, seq, t, w.c_str(), 0.0, 2.0, 2.0);
+    const qd_id b = qd_clip_add_media(p, seq, t, w.c_str(), 2.0, 2.0, 2.0);
+    const qd_id c = qd_clip_add_media(p, seq, t, w.c_str(), 4.0, 2.0, 2.0);
+    FCHECK(a && b && c);
+    ed.refreshForTests();
+    const auto get = [&](qd_id id) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                              "\",\"clip\":\"" + std::to_string(id) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    const auto near = [](double x, double y) { return std::fabs(x - y) < 1e-6; };
+    // the shortcuts choose the tools
+    FCHECK(ed.key('Y', 0) && ed.toolForTests() == "slip");
+    FCHECK(ed.key('U', 0) && ed.toolForTests() == "slide");
+    // Slip right by 0.5 s: B stays at 2 s for 2 s and shows the half second before what it showed
+    FCHECK(ed.toolDragForTests("slip", b, 0.5));
+    FCHECK(near(get(b).at("start").asNumber(), 2.0) && near(get(b).at("duration").asNumber(), 2.0));
+    FCHECK(near(get(b).at("sourceIn").asNumber(), 1.5));
+    FCHECK(near(get(a).at("duration").asNumber(), 2.0) && near(get(c).at("start").asNumber(), 4.0));
+    // Slide right by 0.5 s: B moves to 2.5 s, A grows by 0.5 s, C starts 0.5 s later and is 0.5 s shorter,
+    // and B still shows the same source
+    FCHECK(ed.toolDragForTests("slide", b, 0.5));
+    FCHECK(near(get(b).at("start").asNumber(), 2.5) && near(get(b).at("sourceIn").asNumber(), 1.5));
+    FCHECK(near(get(a).at("duration").asNumber(), 2.5));
+    FCHECK(near(get(c).at("start").asNumber(), 4.5) && near(get(c).at("duration").asNumber(), 1.5));
+    FCHECK(near(get(c).at("sourceIn").asNumber(), 2.5));
+    // each drag is one undo step
+    ed.command("Undo");
+    FCHECK(near(get(b).at("start").asNumber(), 2.0) && near(get(a).at("duration").asNumber(), 2.0));
+    ed.command("Undo");
+    FCHECK(near(get(b).at("sourceIn").asNumber(), 2.0));
+    // another tool does nothing through this path
+    FCHECK(!ed.toolDragForTests("select", b, 0.5));
+    FCHECK(near(get(b).at("start").asNumber(), 2.0));
+}
+
 FTEST(filmdraft2027_project_panel_list_and_states) {
     const auto dir = freshDir("fd2027_projlist");
     FakeHost host(dir);
@@ -1415,6 +1474,68 @@ FTEST(filmdraft2027_effect_controls_rows_come_from_the_board) {
     // A row label the engine writes differently still matches (case and punctuation are ignored).
     const auto loose = fd::effectRowPlan(*blur, {"blurriness", "BLUR-DIMENSIONS"});
     FCHECK(loose[0] == "live:0" && loose[1] == "live:1");
+}
+
+FTEST(filmdraft2027_auto_ducking_ducks_under_the_other_tracks) {
+    // Clip > Audio Options > Auto Ducking: the selected clip goes down while the other audio tracks are talking and
+    // comes back to its own level when they stop. The ducking is written as volume keyframes, so Effect Controls
+    // shows it, and the tracks it muted to measure the others are unmuted again.
+    FakeHost host(freshDir("fd2027_duck"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    const std::filesystem::path wav = std::filesystem::path(host.dir) / "tone2s.wav";
+    {
+        const int rate = 8000, n = 2 * rate;  // two seconds, so there is a tail after the voice that is silent
+        std::ofstream f(wav, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16);
+        f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(std::uint16_t(std::int16_t(8192 * std::sin(2 * 3.14159265 * 440 * i / rate))));
+    }
+    const std::string ws = wav.string();
+    const char* wp[] = {ws.c_str()};
+    FCHECK(qd_media_import(p, wp, 1, 0) != nullptr);
+    const qd_id musicTrack = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id voiceTrack = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id music = qd_clip_add_media(p, seq, musicTrack, ws.c_str(), 0.0, 0.0, 2.0);
+    const qd_id voice = qd_clip_add_media(p, seq, voiceTrack, ws.c_str(), 0.3, 0.0, 0.4);  // the key: 0.3 s to 0.7 s
+    FCHECK(music != 0 && voice != 0);
+    ed.refreshForTests();
+    ed.selectForTests({music});
+    FCHECK(ed.enabledForTests("Auto Ducking…"));
+    ed.command("Auto Ducking…");
+    FCHECK(ed.dialogOpen() == "auto-duck");
+    (*ed.dialogTextForTests())["level"] = "-18.0";
+    (*ed.dialogTextForTests())["under"] = "-40.0";
+    (*ed.dialogTextForTests())["fade"] = "0.1";
+    FCHECK(ed.acceptClipDialogForTests() && ed.dialogOpen().empty());
+    const auto clipAt = [&](qd_id c, double t) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                              "\",\"clip\":\"" + std::to_string(c) + "\",\"time\":" + std::to_string(t) + "}}";
+        const auto r = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read"));
+        return r ? r.value().at("result") : qd::Json::object();
+    };
+    // Before the voice: the clip's own level. While it talks: the ducking level. After it: back to its own level.
+    FCHECK(std::fabs(clipAt(music, 0.1).at("volumeDb").asNumber(99)) < 0.5);
+    FCHECK(std::fabs(clipAt(music, 0.55).at("volumeDb").asNumber(99) - (-18.0)) < 1.0);
+    FCHECK(std::fabs(clipAt(music, 1.5).at("volumeDb").asNumber(99)) < 0.5);
+    // It is keyframes, not a static change: Effect Controls can show and edit them.
+    const qd::Json keys = clipAt(music, 0.0).at("keyframes").at("volume");
+    FCHECK(keys.isArray() && keys.asArray().size() >= 3);
+    // Measuring the other tracks muted this one for a moment; both are unmuted again.
+    const auto audioTracks = [&]() {
+        const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+        const auto r = qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read"));
+        return r ? r.value().at("result").at("audioTracks") : qd::Json::array();
+    };
+    const qd::Json tracks = audioTracks();
+    for (std::size_t i = 0; i < tracks.asArray().size(); ++i) FCHECK(!tracks.asArray().at(i).at("muted").asBool());
 }
 
 FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
