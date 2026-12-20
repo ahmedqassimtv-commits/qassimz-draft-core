@@ -601,6 +601,26 @@ QD_API const char* qd_hub_plan(const char* installed_json, const char* feed_json
                                const char* wanted_csv);
 QD_API int qd_sha256_file(const char* path, char out_hex[65]);
 
+/* ---- graphics templates (Essential Graphics: JSON + assets over graph/anim/text, Arabic RTL-ready) */
+/* JSON array of the 10 built-in templates (metadata + editable slots). */
+QD_API const char* qd_template_list_json(void);
+/* Full JSON of a built-in template by id (or NULL; see qd_last_error). */
+QD_API const char* qd_template_get_json(const char* template_id);
+/* Load and validate a template JSON file from disk (resolves relative assets safely; returns normalized JSON or NULL). */
+QD_API const char* qd_template_load_json(const char* path);
+/* Validate and atomically save a template JSON document to disk (1 ok, 0 error). */
+QD_API int qd_template_save(const char* template_json, const char* path);
+/* Place a template on a video track as an editable generator clip (undoable).
+ * template_id_or_json: built-in id (e.g. "builtin.lower_third"), raw JSON, or file path.
+ * overrides_json: optional JSON object mapping slot id -> value (NULL or "" uses defaults).
+ * duration: <= 0 uses the template's defaultDuration (or overrides.duration). Returns new clip id or 0. */
+QD_API qd_id qd_template_add_clip(qd_project* p, qd_id seq, qd_id track, const char* template_id_or_json,
+                                  const char* overrides_json, double start, double duration);
+/* Current template metadata, slot definitions, and slot values for a template clip (or NULL). */
+QD_API const char* qd_template_clip_slots_json(qd_project* p, qd_id seq, qd_id clip);
+/* Update editable slots on an existing template clip without opening MotionDraft (undoable; 1 ok, 0 error). */
+QD_API int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char* overrides_json);
+
 #ifdef __cplusplus
 }
 #endif
