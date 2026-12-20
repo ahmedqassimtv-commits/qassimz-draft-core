@@ -656,6 +656,10 @@ jobs:
             foreach ($s in $variants) {
               $env:FILMDRAFT_SHOT_SCALE = $s.scale
               $env:FILMDRAFT_SHOT_SIZE = $s.size
+              # Every shot starts clean. A run that is killed, or one that opens a project and exits, leaves a recovery
+              # snapshot, and the next launch puts the crash-recovery dialog over the picture - which is exactly what
+              # happened to the whole workspace sweep the first time it ran.
+              Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
               $name = "$($shot.name)$($s.tag)"
               $png = "$PWD\$name.png"
               Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
