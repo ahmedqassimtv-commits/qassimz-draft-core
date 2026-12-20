@@ -392,8 +392,9 @@ void Editor::paintHeader(float w) {
     if (span > 60) {
         const float need = nw + 6 + sw;
         const float nameW = std::min(nw, span);
-        float cx = std::round((w - need) / 2);
-        cx = std::clamp(cx, leftBound, std::max(leftBound, rightBound - std::min(need, span)));
+        // Centred in the gap the bar gives it, not on the window: the window's centre is where the modes are at a
+        // narrow width, which is what drew the name across them.
+        const float cx = leftBound + std::max(0.0f, (span - std::min(need, span)) / 2.0f);
         text(name, {cx, y0 + 12, nameW + 2, 15}, 13, C::textStrong, 600);
         if (need <= span) text(state, {cx + nameW + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
     }

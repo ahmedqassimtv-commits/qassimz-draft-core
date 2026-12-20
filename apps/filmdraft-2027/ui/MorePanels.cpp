@@ -163,7 +163,7 @@ void Editor::paintTimecode(const Rect& b) {
     float y = b.y + 111;
     for (const auto& [label, value] : rows) {
         text(label, {b.x + 14, y, 180, 14}, 11.5f, C::textFaint);
-        text(value, {b.x + 209, y, b.w - 223, 14}, 12, C::text, 400, 0, true);
+        text(value, {b.x + 209, y, S::fit(b.w - 223), 14}, 12, C::text, 400, 0, true);
         y += 22;
     }
 }
