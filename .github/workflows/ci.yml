@@ -718,6 +718,28 @@ jobs:
             app-about.png
           if-no-files-found: warn
 
+      # The setup had never been through iscc: no job compiled it, so a file the install no longer produces, or a
+      # path that moved, could only be found by the first person who downloaded the setup. This stages the tree the
+      # setup packs, checks it against the install gate, and compiles it. iscc returns 0 for warnings, so the script
+      # fails on any error line it prints as well as on a non-zero exit.
+      - name: Install the app into a dist
+        shell: pwsh
+        run: cmake --install build/windows-release --prefix dist
+      - name: Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Compile the setup from that dist
+        shell: pwsh
+        run: pwsh tools/release/build-setup.ps1 -Dist dist
+      - name: Keep the setup's log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-log
+          path: |
+            ${{ runner.temp }}/iscc-setup.log
+          if-no-files-found: warn
+
   # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
   # shader or GPU-path change could reach main without MSVC ever compiling it. This job compiles it and runs the same
   # tests.
