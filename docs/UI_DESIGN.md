@@ -27,8 +27,8 @@
 | **EffectDraft Space** | البرنامج الرئيسي (بديل Creative Cloud) | `#4069FD` + `#14B8A6` | — |
 | **FilmDraft Pro** | مونتاج (بديل Premiere) | `#4069FD` | `.fdproj` |
 | **MotionDraft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) | `#9B5CF6` | `.mdproj` |
-| **FotoDraft** | تصميم وتعديل صور (بديل Photoshop) | `#14B8A6` | `.ftproj` |
-| **AudioDraft** | صوت ومكساج (بديل Audition) | `#2D9D78` | `.auproj` |
+| **FotoDraft** | تصميم وتعديل صور (بديل Photoshop) | `#14B8A6` | `.ftd` |
+| **AudioDraft** | صوت ومكساج (بديل Audition) | `#2D9D78` | `.ausess` |
 
 > الرموز الحالية في الافتتاحية مؤقتة وهندسية. الشعار النهائي يُصمَّم كمرحلة مستقلة.
 

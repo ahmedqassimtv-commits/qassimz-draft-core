@@ -247,7 +247,7 @@ qassimz-draft-core/
 | FilmDraft Pro 2027 | **`.fdproj`** | الصيغة الحالية، ومعاها `.fdkeys` · `.fdpreset` · `.fdfx` · `.fdfxp` · `.fdlook` · `.fdgt` (من التصميم) |
 | MotionDraft Pro 2027 | **`.mdproj`** | المشروع (من تصميم البرنامج) |
 | MotionDraft Pro 2027 | `.mdfx` · `.mdpreset` · `.mdtpl` · `.mdgt` | حزمة إفكتات · Animation preset · قالب مشروع · Motion Graphics Template بيفتح جوه FilmDraft Pro |
-| FotoDraft · AudioDraft · وباقي البرامج | `.ftproj` · `.auproj` · ... | حرفين للبرنامج + نوع الملف. السجل الكامل في [docs/FILE_TYPES.md](docs/FILE_TYPES.md). والصيغ القديمة بحرف Q (`.qd...`) اتلغت |
+| FotoDraft · AudioDraft · وباقي البرامج | `.ftd` · `.ausess` · ... | نفس طريقة Adobe بأسامينا: كل برنامج ليه توأم من Adobe وصيغه على منطقه. السجل الكامل في [docs/FILE_TYPES.md](docs/FILE_TYPES.md). والصيغ القديمة بحرف Q (`.qd...`) اتلغت |
 
 **ليه كده؟** الملف حاوية ZIP، زي فكرة `.docx`. جواه `manifest.json` و`project.json` وصورة مصغّرة، والوسائط لو اتجمّعت.
 - **الحفظ ذري:** بيتكتب في ملف مؤقت، وبعدين بيتعمله rename. فلو الكهربا قطعت وانت بتحفظ، الملف ما يبوظش.

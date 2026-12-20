@@ -2,38 +2,39 @@
 
 قرار المالك (20 ديسمبر 2026). **ده المرجع الوحيد** لأي امتداد ملف في أي برنامج. أي امتداد جديد بيتضاف هنا الأول.
 
-## القاعدة
+## القاعدة: نفس طريقة Adobe، بأسامينا
 
-**حرفين للبرنامج + نوع الملف**، وكل البرامج على نفس الوزن: `.fdproj` و`.mdproj` و`.ftproj`...
+قرار المالك (20 ديسمبر 2026): كل برنامج من بتوعنا ليه توأم من Adobe، وصيغه ماشية بنفس منطق صيغ التوأم ده، بس بأسامينا. **الجدول اللي تحت هو الأصل اللي بنشتغل عليه.**
 
-- **الحرفين** ثابتين لكل برنامج، ومفيش برنامجين بنفس الحرفين.
-- **النوع** كلمة واحدة بتتكرر بنفس المعنى في كل البرامج: `proj` مشروع، `keys` اختصارات، `preset` إعداد جاهز، `fx` حزمة إفكتات، `fxp` إعداد إفكت، `look` لون، `gt` قالب جرافيك، `tpl` قالب، `brush` فرش.
-- **الحرف Q من Qassimz ملغي.** أي امتداد بيبدأ بـ `qd` (`.qdmovie` و`.qdmotion` و`.qdphoto` و`.qdsound` و`.qdraft`) اتشال، وكمان النوع الداخلي `application/x-qassimz-draft`. وفي QuickDraft، الـ Q جاية من كلمة Quick نفسها، ومسموح بيها.
-- **التصميم بيكسب:** صيغ FilmDraft Pro وMotionDraft Pro جاية من ملفات تصميمهم بالحرف، وما بتتغيرش. ولما تصميم أي برنامج تاني ييجي، صيغه بتحل محل الاقتراح اللي تحت.
+- **برامج الوقت** (فيديو وموشن وأنيميشن) مشروعها بينتهي بـ `proj`، زي `.prproj` بتاع Premiere.
+- **برامج التصميم والمستندات** ملفها «مستند» قصير (حرفين + `d`)، زي `.psd` و`.indd`. وقالبها نفس الحرفين + `t`، زي `.indt` و`.ait`.
+- **كل برنامج ليه حرفين ما بيتكرروش.** وما بناخدش أي صيغة Adobe بالحرف (مثلاً CharacterDraft بقى `cr` عشان ما يطلعش `.chproj`، اللي هي صيغة Character Animator).
+- **حرف Q بتاع Qassimz ملغي:** `.qdmovie` و`.qdmotion` و`.qdphoto` و`.qdsound` و`.qdraft` اتشالوا، ومعاهم `application/x-qassimz-draft`. أما الـ Q في QuickDraft فجاية من كلمة Quick نفسها.
+- **FilmDraft Pro وMotionDraft Pro** صيغهم جاية من تصميمهم بالحرف.
 
-## صيغ كل برنامج
+## صيغ كل برنامج، وتوأمه من Adobe
 
-| البرنامج | الحرفين | المشروع | ملفات تانية | المصدر |
+| التوأم من Adobe | صيغ Adobe | برنامجنا | الحرفين | صيغنا (الأصل) |
 |---|---|---|---|---|
-| **FilmDraft Pro** | `fd` | `.fdproj` | `.fdkeys` اختصارات · `.fdpreset` إعداد تصدير · `.fdfx` حزمة إفكتات · `.fdfxp` إعداد إفكت · `.fdlook` لون · `.fdgt` قالب جرافيك | التصميم (لوحات FileIcons وFxFileIcons) |
-| **MotionDraft Pro** | `md` | `.mdproj` | `.mdfx` حزمة إفكتات · `.mdpreset` حركة جاهزة · `.mdtpl` قالب مشروع · `.mdgt` قالب جرافيك (بيفتح في FilmDraft Pro) | التصميم (`design/motiondraft-pro-2027`) |
-| FotoDraft | `ft` | `.ftproj` | `.ftbrush` فرش · `.ftaction` أوامر متسجلة · `.ftlook` لون | اقتراح |
-| AudioDraft | `au` | `.auproj` | `.aupreset` إعداد صوت · `.aufx` إفكتات صوت | اقتراح |
-| DraftEncoder | `de` | — | `.depreset` إعداد تصدير · `.dequeue` طابور | اقتراح |
-| VectorDraft | `vr` | `.vrproj` | `.vrbrush` · `.vrswatch` ألوان | اقتراح |
-| DrawDraft | `dw` | `.dwproj` | `.dwbrush` | اقتراح |
-| LayoutDraft | `ly` | `.lyproj` | `.lytpl` قالب صفحات | اقتراح |
-| InterfaceDraft | `ix` | `.ixproj` | `.ixkit` مكونات | اقتراح |
-| ColorDraft | `co` | `.copal` لوحة ألوان | `.colook` | اقتراح |
-| AssetDraft | `as` | `.ascat` كتالوج | — | اقتراح |
-| ModelDraft | `ml` | `.mlproj` | — | اقتراح |
-| TextureDraft | `tx` | `.txproj` | `.txmat` | اقتراح |
-| MaterialDraft | `mt` | `.mtmat` خامة | `.mtlib` مكتبة خامات | اقتراح |
-| SceneDraft | `sc` | `.scproj` | — | اقتراح |
-| CharacterDraft | `ch` | `.chproj` | `.chrig` هيكل الشخصية | اقتراح |
-| DocumentDraft | `dc` | `.dcdoc` | `.dctpl` | اقتراح |
-| PDFDraft | `pf` | بيشتغل على `.pdf` نفسه | `.pfaction` | اقتراح |
-| QuickDraft | `qk` | `.qkproj` | `.qktpl` | اقتراح |
+| Premiere Pro | `.prproj` · `.kys` · `.epr` · `.prfpset` · `.look` · `.mogrt` | **FilmDraft Pro** | `fd` | `.fdproj` مشروع · `.fdkeys` اختصارات · `.fdpreset` إعداد تصدير · `.fdfxp` إعداد إفكت · `.fdlook` لون · `.fdgt` قالب جرافيك · `.fdfx` حزمة إفكتات *(من التصميم)* |
+| After Effects | `.aep` · `.aet` · `.ffx` · `.mogrt` | **MotionDraft Pro** | `md` | `.mdproj` مشروع · `.mdtpl` قالب مشروع · `.mdpreset` حركة جاهزة · `.mdgt` قالب جرافيك (بيفتح في FilmDraft) · `.mdfx` حزمة إفكتات *(من التصميم)* |
+| Photoshop | `.psd` · `.psb` · `.atn` · `.abr` · `.asl` · `.grd` · `.pat` | **FotoDraft** | `ft` | `.ftd` مستند · `.ftb` مستند كبير · `.ftaction` أوامر متسجلة · `.ftbrush` فرش · `.ftstyle` ستايلات طبقات · `.ftgrad` تدرّجات · `.ftpat` باترن |
+| Illustrator | `.ai` · `.ait` | **VectorDraft** | `vr` | `.vrd` مستند · `.vrt` قالب |
+| Fresco | `.fresco` | **DrawDraft** | `dw` | `.dwd` مستند · `.dwbrush` فرش |
+| InDesign | `.indd` · `.indt` · `.idml` · `.indl` · `.indb` | **LayoutDraft** | `ly` | `.lyd` مستند · `.lyt` قالب · `.lyml` تبادل · `.lylib` مكتبة · `.lybook` كتاب |
+| XD | `.xd` | **InterfaceDraft** | `ix` | `.ixd` مستند · `.ixkit` مكوّنات |
+| Audition | `.sesx` · `.ses` | **AudioDraft** | `au` | `.ausess` جلسة · `.aupreset` إعداد صوت |
+| Media Encoder | `.epr` | **DraftEncoder** | `de` | `.depreset` إعداد تصدير · `.dequeue` طابور |
+| Lightroom | `.lrcat` | **AssetDraft** | `as` | `.ascat` كتالوج · `.aspreset` إعداد |
+| Adobe Color | `.ase` | **ColorDraft** | `co` | `.copal` لوحة ألوان · `.edswatch` ألوان مشتركة بين كل البرامج |
+| Substance 3D Painter | `.spp` | **TextureDraft** | `tx` | `.txproj` مشروع |
+| Substance 3D Designer | `.sbs` · `.sbsar` | **MaterialDraft** | `mt` | `.mtgraph` جراف · `.mtmat` خامة |
+| Substance 3D Stager | `.ssg` | **SceneDraft** | `sc` | `.scproj` مشروع |
+| Substance 3D Modeler | *(لسه ما اتأكدش)* | **ModelDraft** | `ml` | `.mlproj` مشروع |
+| Character Animator | `.chproj` · `.puppet` | **CharacterDraft** | `cr` | `.crproj` مشروع · `.crpuppet` شخصية |
+| InCopy | `.icml` | **DocumentDraft** | `dc` | `.dcd` مستند · `.dct` قالب |
+| Acrobat | `.pdf` · `.sequ` | **PDFDraft** | `pf` | بيشتغل على `.pdf` نفسه · `.pfaction` أوامر |
+| Express | *(على الويب)* | **QuickDraft** | `qk` | `.qkproj` مشروع · `.qktpl` قالب |
 
 ## ملفات مشتركة بين كل البرامج (`ed` = EffectDraft)
 
@@ -41,7 +42,8 @@
 |---|---|
 | `.edtheme` | ثيم: ألوان وسطوع وخط ومقاس (انظر `DRAFTUI_CUSTOMIZATION.md`) |
 | `.edworkspace` | ترتيب اللوحات |
-| `.edkeys` | مجموعة اختصارات لكل البرامج مرة واحدة. والـ `.fdkeys` و`.mdkeys` لكل برنامج لوحده |
+| `.edkeys` | مجموعة اختصارات لكل البرامج مرة واحدة. والـ `.fdkeys` لكل برنامج لوحده |
+| `.edswatch` | ألوان مشتركة بين كل البرامج (توأم `.ase`) |
 | `.edlib` | مكتبة ألوان وخطوط وأصول مشتركة |
 | `.edpak` | ملف الواجهة المقفول جوه البرنامج. داخلي، والمستخدم ما بيتعاملش معاه |
 
