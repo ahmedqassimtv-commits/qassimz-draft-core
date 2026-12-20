@@ -1,0 +1,133 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Draft Core - Missing FX batch 2 compute kernels.
+// GPU mirror of EchoFx, AutoReframeFx, ObjectMaskFx, and WarpStabilizerFx
+// in engine/src/effects/VideoEffectsBatch2.cpp. Keep CPU and GPU paths in sync.
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+
+layout(push_constant) uniform P {
+    int w, h, mode, extra;
+    float p[24];
+} pc;
+
+vec4 fetch1(int x, int y) {
+    if (x < 0 || y < 0 || x >= pc.w || y >= pc.h) return vec4(0.0);
+    return load1(y * pc.w + x);
+}
+
+vec4 fetch1Clamped(int x, int y) {
+    return load1(clamp(y, 0, pc.h - 1) * pc.w + clamp(x, 0, pc.w - 1));
+}
+
+vec4 sample1Bilinear(vec2 q, bool clampEdge) {
+    if (clampEdge) {
+        vec2 cq = vec2(clamp(q.x, 0.5, float(pc.w) - 0.5), clamp(q.y, 0.5, float(pc.h) - 0.5));
+        vec2 f = cq - 0.5;
+        ivec2 i0 = ivec2(floor(f));
+        vec2 t = f - vec2(i0);
+        return mix(mix(fetch1Clamped(i0.x, i0.y), fetch1Clamped(i0.x + 1, i0.y), t.x),
+                   mix(fetch1Clamped(i0.x, i0.y + 1), fetch1Clamped(i0.x + 1, i0.y + 1), t.x), t.y);
+    }
+    vec2 f = q - 0.5;
+    ivec2 i0 = ivec2(floor(f));
+    vec2 t = f - vec2(i0);
+    return mix(mix(fetch1(i0.x, i0.y), fetch1(i0.x + 1, i0.y), t.x),
+               mix(fetch1(i0.x, i0.y + 1), fetch1(i0.x + 1, i0.y + 1), t.x), t.y);
+}
+
+float toEnc1(float v) { return v <= 0.0 ? 0.0 : (v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055); }
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    int idx = pos.y * pc.w + pos.x;
+
+    if (pc.mode == 0) {
+        // Echo combine: binding 1 = accumulator, binding 2 = echo frame, p[0] = weight, extra = operator (0..6)
+        vec4 acc = load1(idx);
+        vec4 s = load2(idx) * pc.p[0];
+        vec4 o = acc;
+        if (pc.extra == 0) { // Add
+            o = vec4(acc.rgb + s.rgb, clamp(acc.a + s.a, 0.0, 1.0));
+        } else if (pc.extra == 1) { // Maximum
+            o = max(acc, s);
+        } else if (pc.extra == 2) { // Minimum
+            o = min(acc, s);
+        } else if (pc.extra == 3) { // Screen
+            vec4 ca = clamp(acc, 0.0, 1.0);
+            vec4 cs = clamp(s, 0.0, 1.0);
+            o = ca + cs - ca * cs;
+        } else if (pc.extra == 4) { // Composite in Back
+            o = acc + s * (1.0 - clamp(acc.a, 0.0, 1.0));
+        } else if (pc.extra == 5) { // Composite in Front
+            o = s + acc * (1.0 - clamp(s.a, 0.0, 1.0));
+        } else { // Blend (weights pre-normalized by caller)
+            o = acc + s;
+        }
+        store0(idx, o);
+        return;
+    }
+
+    if (pc.mode == 1) {
+        // Scale premultiplied RGBA (Echo initial frame)
+        vec4 c = load1(idx) * pc.p[0];
+        c.a = clamp(c.a, 0.0, 1.0);
+        store0(idx, c);
+        return;
+    }
+
+    if (pc.mode == 2) {
+        // Inverse affine warp with optional output crop mask and edge clamp (Auto Reframe & Warp Stabilizer)
+        // p[0..5] = inv affine (sx = p0*x + p1*y + p2, sy = p3*x + p4*y + p5)
+        // p[6..9] = crop rect [x0, y0, x1, y1] (active when p[8] > p[6])
+        // extra: 0 = transparent outside, 1 = clamp edges
+        float x = float(pos.x) + 0.5;
+        float y = float(pos.y) + 0.5;
+        if (pc.p[8] > pc.p[6]) {
+            if (x < pc.p[6] || x > pc.p[8] || y < pc.p[7] || y > pc.p[9]) {
+                store0(idx, vec4(0.0));
+                return;
+            }
+        }
+        vec2 q = vec2(pc.p[0] * x + pc.p[1] * y + pc.p[2],
+                      pc.p[3] * x + pc.p[4] * y + pc.p[5]);
+        if (pc.extra == 0 && (q.x < 0.0 || q.x > float(pc.w) || q.y < 0.0 || q.y > float(pc.h))) {
+            store0(idx, vec4(0.0));
+            return;
+        }
+        store0(idx, sample1Bilinear(q, pc.extra != 0));
+        return;
+    }
+
+    if (pc.mode == 3) {
+        // Object Mask pass 1: foreground vs background color + spatial likelihood
+        // p[0..2]=fg sRGB, p[3..5]=bg sRGB, p[6]=cx, p[7]=cy, p[8]=radius, p[9]=softWidth, p[10]=expansionBias
+        vec4 sp = load1(idx);
+        if (sp.a <= 1e-6) { store0(idx, vec4(0.0)); return; }
+        vec3 lin = sp.rgb / sp.a;
+        vec3 enc = vec3(toEnc1(lin.r), toEnc1(lin.g), toEnc1(lin.b));
+        float dFg = length(enc - vec3(pc.p[0], pc.p[1], pc.p[2]));
+        float dBg = length(enc - vec3(pc.p[3], pc.p[4], pc.p[5]));
+        vec2 dp = (vec2(pos) + 0.5) - vec2(pc.p[6], pc.p[7]);
+        float rNorm = length(dp) / max(1.0, pc.p[8]);
+        // Positive score favors foreground; spatial term gently prefers subject near seed
+        float score = (dBg - dFg) + (0.45 - 0.55 * rNorm) + pc.p[10];
+        float m = clamp(score / max(0.05, pc.p[9]) + 0.5, 0.0, 1.0);
+        store0(idx, vec4(m, m, m, m));
+        return;
+    }
+
+    if (pc.mode == 4) {
+        // Object Mask pass 2: apply blurred mask (binding 2) to src (binding 1)
+        // p[0] = inverted (>0.5), p[1] = opacity (0..1)
+        vec4 src = load1(idx);
+        float m = clamp(load2(idx).a, 0.0, 1.0);
+        if (pc.p[0] > 0.5) m = 1.0 - m;
+        float k = mix(1.0, m, clamp(pc.p[1], 0.0, 1.0));
+        store0(idx, src * k);
+        return;
+    }
+
+    store0(idx, load1(idx));
+}

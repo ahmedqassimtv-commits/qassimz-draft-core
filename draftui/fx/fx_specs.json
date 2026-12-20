@@ -156,7 +156,7 @@
     "indent": true
    }
   ],
-  "engine": null
+  "engine": "fx.transform.auto_reframe"
  },
  {
   "slug": "basic3d",
@@ -203,7 +203,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.perspective.basic_3d"
  },
  {
   "slug": "bevel-alpha",
@@ -244,7 +244,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.perspective.bevel_alpha"
  },
  {
   "slug": "black-white",
@@ -319,7 +319,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.blur.camera_blur"
  },
  {
   "slug": "change-to-color",
@@ -378,7 +378,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.color.change_to_color"
  },
  {
   "slug": "channel-mixer",
@@ -543,7 +543,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.video.clip_name"
  },
  {
   "slug": "color-balance",
@@ -613,7 +613,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.color.color_pass"
  },
  {
   "slug": "constant-gain",
@@ -1276,7 +1276,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.perspective.drop_shadow"
  },
  {
   "slug": "dynamics",
@@ -1430,7 +1430,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.time.echo"
  },
  {
   "slug": "emboss",
@@ -1588,7 +1588,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.adjust.extract"
  },
  {
   "slug": "film-dissolve",
@@ -1641,7 +1641,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "transition.film_dissolve"
  },
  {
   "slug": "film-grain",
@@ -1682,7 +1682,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.noise.film_grain"
  },
  {
   "slug": "find-edges",
@@ -1829,7 +1829,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.image.gamma_correction"
  },
  {
   "slug": "gaussian-blur",
@@ -2329,7 +2329,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "transition.light_cuts_slash"
  },
  {
   "slug": "linear-wipe",
@@ -2364,7 +2364,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.transition.linear_wipe"
  },
  {
   "slug": "luma-key",
@@ -2559,7 +2559,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.noise.median"
  },
  {
   "slug": "mirror",
@@ -2623,7 +2623,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "transition.morph_cut"
  },
  {
   "slug": "mosaic",
@@ -2823,7 +2823,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.keying.object_mask"
  },
  {
   "slug": "offset",
@@ -3005,7 +3005,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.time.posterize_time"
  },
  {
   "slug": "posterize",
@@ -3081,7 +3081,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.adjust.proc_amp"
  },
  {
   "slug": "push",
@@ -3187,7 +3187,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.transition.radial_wipe"
  },
  {
   "slug": "replicate",
@@ -3511,7 +3511,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.video.timecode"
  },
  {
   "slug": "tint",
@@ -3581,7 +3581,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.keying.track_matte_key"
  },
  {
   "slug": "transform-fx",
@@ -3972,7 +3972,7 @@
     "indent": false
    }
   ],
-  "engine": null
+  "engine": "fx.distort.warp_stabilizer"
  },
  {
   "slug": "wave-warp",
