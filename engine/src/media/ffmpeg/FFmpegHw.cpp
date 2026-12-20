@@ -188,6 +188,15 @@ std::vector<EncoderChoice> encoderCandidates(const EncodeSettings& s) {
 
 AVPixelFormat encoderInputFormat(const AVCodec* codec, const EncodeSettings& s) {
     const std::string name = codec->name;
+    // A format that needs a particular chroma layout says which one (NTSC DV is 4:1:1 and will not open on yuv420p at
+    // all). It is honoured only when this encoder really has it: handing an encoder a format it does not support is
+    // the same lie as calling an 8-bit stream 10-bit, so an unsupported one is refused by name rather than replaced.
+    if (!s.pixelFormat.empty()) {
+        const AVPixelFormat want = av_get_pix_fmt(s.pixelFormat.c_str());
+        if (want == AV_PIX_FMT_NONE) return AV_PIX_FMT_NONE;
+        const auto fmts = supportedPixFmts(codec);
+        return std::find(fmts.begin(), fmts.end(), want) != fmts.end() ? want : AV_PIX_FMT_NONE;
+    }
     if (name == "prores_ks" || name == "prores_aw")
         return s.profile == "4444" || s.profile == "4444xq" ? AV_PIX_FMT_YUV444P10LE : AV_PIX_FMT_YUV422P10LE;
     if (name == "dnxhd") {
@@ -279,6 +288,15 @@ void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSet
         av_opt_set_int(p, "crf", int(std::lround(double(q) * 63.0 / 51.0)), 0);
         av_opt_set(p, "b", "0", 0);  // constant quality, no target rate
         enc->bit_rate = 0;
+    } else if (name == "mpeg2video") {
+        // MPEG-2 in an MXF is a broadcast format with a rate of its own: XDCAM HD 422 is 50 Mbit/s at 1080 and
+        // XDCAM EX is 35 Mbit/s at 720. The program's quality control still moves inside that, halving every six
+        // steps around its default, so the setting reaches the file instead of being replaced by a constant.
+        const double base = s.height >= 1080 ? 50'000'000.0 : s.height >= 720 ? 35'000'000.0 : 15'000'000.0;
+        const double scale = std::pow(2.0, (20.0 - double(q)) / 6.0);
+        enc->bit_rate = static_cast<int64_t>(std::clamp(base * scale, 1'000'000.0, 100'000'000.0));
+        enc->rc_max_rate = enc->bit_rate;
+        enc->rc_buffer_size = static_cast<int>(enc->bit_rate);
     } else if (name == "prores_ks") {
         av_opt_set(p, "profile", s.profile.empty() ? "hq" : s.profile.c_str(), 0);
         enc->thread_type = FF_THREAD_SLICE;  // no frame delay: smart rendering mixes copied frames in order

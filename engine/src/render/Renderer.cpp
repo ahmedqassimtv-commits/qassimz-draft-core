@@ -11,6 +11,7 @@
 
 #include "qd/audio/TimeRemap.h"
 #include "qd/image/FrameInterp.h"
+#include "qd/media/ExportFit.h"
 #include "qd/core/Log.h"
 #include "qd/perf/Profile.h"
 #include "qd/perf/Stages.h"
@@ -866,10 +867,14 @@ Result<void> Renderer::exportImageSequence(const Sequence& seq, const ImageSeque
 Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts) {
     if (opts.encode.audioOnly) return exportAudioOnly(seq, path, opts);
     EncodeSettings es = opts.encode;
-    es.width = seq.width;
-    es.height = seq.height;
+    // A format that requires its own frame size (DV is 720x480 or 720x576, XDCAM HD is 1920x1080): the file is
+    // written at that size, and the picture is fitted into it - scaled to fit, keeping its aspect, black where it
+    // does not reach, never cropped. Any other format writes the sequence's own size, untouched.
+    es.width = opts.encode.requiredWidth > 0 ? opts.encode.requiredWidth : seq.width;
+    es.height = opts.encode.requiredHeight > 0 ? opts.encode.requiredHeight : seq.height;
     es.frameRate = seq.frameRate;
     es.audioFormat = seq.audioFormat;
+    const ExportFit fit = planExportFit(seq.width, seq.height, es.width, es.height);
     auto writerR = createMediaWriter(path, es);
     if (!writerR) return writerR.error();
     auto& writer = *writerR.value();
@@ -902,7 +907,9 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     std::vector<Copy> plan;
     std::map<std::string, std::unique_ptr<MediaReader>> copyReaders;  // own readers: used by this thread only
     const CompressedFormat outFormat = writer.videoFormat();
-    if (opts.smartRender && outFormat.intraOnly) {
+    // A copied packet carries the source's frame size, so a fitted export renders every frame: smart rendering
+    // would write a 720x480 stream with 1920x1080 packets inside it.
+    if (opts.smartRender && outFormat.intraOnly && !fit.scaled) {
         plan.resize(size_t(std::max<int64_t>(0, f1 - f0)));
         std::map<std::string, bool> usable;
         for (int64_t f = f0; f < f1; ++f) {
@@ -1007,6 +1014,9 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
         if (!copied) {
             if (!img.value()) img = renderFrame(seq, t, {});  // planned as a copy but the copy failed
             if (!img) return img.error();
+            // Fit before writing: the writer refuses a frame that is not the file's size, which is what keeps a
+            // scaled export from silently writing the sequence's size into a format that requires another.
+            if (fit.scaled) img = ConstImagePtr(std::make_shared<Image>(fitExportFrame(*img.value(), fit)));
             if (auto r = writer.writeVideo(*img.value()); !r) return r;
         }
         ++m_exportStats.frames;

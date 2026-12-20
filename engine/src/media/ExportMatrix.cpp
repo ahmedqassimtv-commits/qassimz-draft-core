@@ -36,40 +36,64 @@ struct VideoRow {
     const char* audioLabel;
     const char* extension;
     const char* profiles;  // comma separated alternatives, "" when the coding has one form
+    // The frame size the format requires, and the chroma layout its encoder needs. 0x0 means the sequence's own
+    // size; a size here means the picture is fitted into it (scaled to fit, black bars, never cropped).
+    int width;
+    int height;
+    const char* pixelFormat;  // "" = the encoder's own choice
+    // The sound codings this row takes, comma separated, when the container would accept more than the format does
+    // (a DV AVI carries PCM, never AAC). "" = whatever the container takes.
+    const char* audioAllowed;
 };
+
+// Every row above takes the sequence's own frame size and the encoder's own chroma layout.
+constexpr int kSequenceSize = 0;
 
 // The video matrix. Every container takes the sound it actually accepts: MXF and AVI take PCM, WebM takes Opus,
 // MP4 and the rest take AAC. A container given a coding it refuses fails at write header, which is why each row
 // names its own audio.
 const VideoRow kVideo[] = {
-    {"h264-mp4", "H.264 · MP4", "mp4", "h264", "", "aac", "AAC 192 kbit/s", "mp4", ""},
-    {"h264-mov", "H.264 · QuickTime", "mov", "h264", "", "pcm_s16le", "PCM 16-bit", "mov", ""},
-    {"h264-mkv", "H.264 · Matroska", "matroska", "h264", "", "aac", "AAC 192 kbit/s", "mkv", ""},
-    {"h264-ts", "H.264 · MPEG-TS", "mpegts", "h264", "", "aac", "AAC 192 kbit/s", "ts", ""},
-    {"h264-m4v", "H.264 · Apple M4V", "ipod", "h264", "", "aac", "AAC 192 kbit/s", "m4v", ""},
-    {"h264-avi", "H.264 · AVI", "avi", "h264", "", "pcm_s16le", "PCM 16-bit", "avi", ""},
-    {"hevc-mp4", "H.265 (HEVC) · MP4", "mp4", "hevc", "", "aac", "AAC 192 kbit/s", "mp4", ""},
-    {"hevc-mkv", "H.265 (HEVC) · Matroska", "matroska", "hevc", "", "aac", "AAC 192 kbit/s", "mkv", ""},
-    {"av1-mp4", "AV1 · MP4", "mp4", "av1", "", "aac", "AAC 192 kbit/s", "mp4", ""},
-    {"av1-mkv", "AV1 · Matroska", "matroska", "av1", "", "aac", "AAC 192 kbit/s", "mkv", ""},
-    {"vp9-webm", "VP9 · WebM", "webm", "libvpx-vp9", "", "libopus", "Opus 192 kbit/s", "webm", ""},
-    {"vp9-mkv", "VP9 · Matroska", "matroska", "libvpx-vp9", "", "libopus", "Opus 192 kbit/s", "mkv", ""},
+    {"h264-mp4", "H.264 · MP4", "mp4", "h264", "", "aac", "AAC 192 kbit/s", "mp4", "", kSequenceSize, kSequenceSize, "", ""},
+    {"h264-mov", "H.264 · QuickTime", "mov", "h264", "", "pcm_s16le", "PCM 16-bit", "mov", "", kSequenceSize, kSequenceSize, "", ""},
+    {"h264-mkv", "H.264 · Matroska", "matroska", "h264", "", "aac", "AAC 192 kbit/s", "mkv", "", kSequenceSize, kSequenceSize, "", ""},
+    {"h264-ts", "H.264 · MPEG-TS", "mpegts", "h264", "", "aac", "AAC 192 kbit/s", "ts", "", kSequenceSize, kSequenceSize, "", ""},
+    {"h264-m4v", "H.264 · Apple M4V", "ipod", "h264", "", "aac", "AAC 192 kbit/s", "m4v", "", kSequenceSize, kSequenceSize, "", ""},
+    {"h264-avi", "H.264 · AVI", "avi", "h264", "", "pcm_s16le", "PCM 16-bit", "avi", "", kSequenceSize, kSequenceSize, "", ""},
+    {"hevc-mp4", "H.265 (HEVC) · MP4", "mp4", "hevc", "", "aac", "AAC 192 kbit/s", "mp4", "", kSequenceSize, kSequenceSize, "", ""},
+    {"hevc-mkv", "H.265 (HEVC) · Matroska", "matroska", "hevc", "", "aac", "AAC 192 kbit/s", "mkv", "", kSequenceSize, kSequenceSize, "", ""},
+    {"av1-mp4", "AV1 · MP4", "mp4", "av1", "", "aac", "AAC 192 kbit/s", "mp4", "", kSequenceSize, kSequenceSize, "", ""},
+    {"av1-mkv", "AV1 · Matroska", "matroska", "av1", "", "aac", "AAC 192 kbit/s", "mkv", "", kSequenceSize, kSequenceSize, "", ""},
+    {"vp9-webm", "VP9 · WebM", "webm", "libvpx-vp9", "", "libopus", "Opus 192 kbit/s", "webm", "", kSequenceSize, kSequenceSize, "", ""},
+    {"vp9-mkv", "VP9 · Matroska", "matroska", "libvpx-vp9", "", "libopus", "Opus 192 kbit/s", "mkv", "", kSequenceSize, kSequenceSize, "", ""},
     {"prores-mov", "ProRes 422 · QuickTime", "mov", "prores_ks", "hq", "pcm_s16le", "PCM 16-bit", "mov",
-     "proxy,lt,standard,hq,4444,4444xq"},
+     "proxy,lt,standard,hq,4444,4444xq", kSequenceSize, kSequenceSize, "", ""},
     {"dnxhr-mxf", "DNxHR · MXF", "mxf", "dnxhd", "dnxhr_hq", "pcm_s16le", "PCM 16-bit", "mxf",
-     "dnxhr_lb,dnxhr_sq,dnxhr_hq,dnxhr_hqx,dnxhr_444"},
+     "dnxhr_lb,dnxhr_sq,dnxhr_hq,dnxhr_hqx,dnxhr_444", kSequenceSize, kSequenceSize, "", ""},
     {"dnxhr-mov", "DNxHR · QuickTime", "mov", "dnxhd", "dnxhr_hq", "pcm_s16le", "PCM 16-bit", "mov",
-     "dnxhr_lb,dnxhr_sq,dnxhr_hq,dnxhr_hqx,dnxhr_444"},
-    {"mpeg4-avi", "MPEG-4 Part 2 · AVI", "avi", "mpeg4", "", "pcm_s16le", "PCM 16-bit", "avi", ""},
+     "dnxhr_lb,dnxhr_sq,dnxhr_hq,dnxhr_hqx,dnxhr_444", kSequenceSize, kSequenceSize, "", ""},
+    {"mpeg4-avi", "MPEG-4 Part 2 · AVI", "avi", "mpeg4", "", "pcm_s16le", "PCM 16-bit", "avi", "", kSequenceSize, kSequenceSize, "", ""},
     // AV1 was offered in MP4 and Matroska only. WebM takes it too, with Opus, and its own muxer refuses anything
     // else - the row carries that sound and no other.
-    {"av1-webm", "AV1 · WebM", "webm", "av1", "", "libopus", "Opus 192 kbit/s", "webm", ""},
+    {"av1-webm", "AV1 · WebM", "webm", "av1", "", "libopus", "Opus 192 kbit/s", "webm", "", kSequenceSize, kSequenceSize, "", ""},
     // CineForm: an editing coding, wavelet, intra-only, and one of the few that opens in After Effects and Resolve
     // without a licence. FFmpeg's own encoder, so it is in every build.
-    {"cineform-mov", "CineForm · QuickTime", "mov", "cfhd", "", "pcm_s16le", "PCM 16-bit", "mov", ""},
+    {"cineform-mov", "CineForm · QuickTime", "mov", "cfhd", "", "pcm_s16le", "PCM 16-bit", "mov", "", kSequenceSize, kSequenceSize, "", ""},
     // Animated stills. No sound in either container, so the row carries none and the page offers none.
-    {"gif", "GIF · animated", "gif", "gif", "", "", "", "gif", ""},
-    {"apng", "APNG · animated PNG", "apng", "apng", "", "", "", "png", ""},
+    {"gif", "GIF · animated", "gif", "gif", "", "", "", "gif", "", kSequenceSize, kSequenceSize, "", ""},
+    {"apng", "APNG · animated PNG", "apng", "apng", "", "", "", "png", "", kSequenceSize, kSequenceSize, "", ""},
+    // Formats that are a shape as well as a coding. DV is 720x480 on NTSC and 720x576 on PAL, and its encoder refuses
+    // any other size; NTSC DV is 4:1:1 and PAL DV is 4:2:0, so the chroma layout is part of the row (dvvideo will not
+    // open 720x480 on yuv420p at all - "Found no DV profile for 720x480 yuv420p"). A sequence of another size is
+    // scaled to fit inside the row's size with black bars, never cropped, and the page says so. DV is a fixed-rate
+    // format (25 Mbit/s), so the quality control has nothing to do and the row says that rather than drawing it.
+    {"dv-avi", "DV (720 × 480) · AVI", "avi", "dvvideo", "", "pcm_s16le", "PCM 16-bit", "avi", "", 720, 480,
+     "yuv411p", "pcm_s16le"},
+    {"dv-pal-avi", "DV (720 × 576) · AVI", "avi", "dvvideo", "", "pcm_s16le", "PCM 16-bit", "avi", "", 720, 576,
+     "yuv420p", "pcm_s16le"},
+    // XDCAM HD 422: MPEG-2 4:2:2 at 1920x1080 in MXF, the shape broadcast decks and Avid take. 4:2:2 is the profile,
+    // not a preference: yuv420p would write a Main-profile file under the name of an XDCAM one.
+    {"xdcamhd-mxf", "XDCAM HD 422 (1920 × 1080) · MXF", "mxf", "mpeg2video", "", "pcm_s16le", "PCM 16-bit", "mxf", "",
+     1920, 1080, "yuv422p", ""},
 };
 
 struct StillRow {
@@ -194,6 +218,11 @@ void qualitySupport(ExportFormat& f) {
     std::string software;
     for (const auto& c : ffhw::encoderCandidates(s))
         if (!c.hardware) { software = c.name; break; }
+    if (software == "dvvideo") {
+        f.qualityControl = false;
+        f.qualityReason = "DV is a fixed-rate format (25 Mbit/s): every export writes the same bits, so the quality "
+                          "control would change nothing in the file";
+    }
     if (software == "libopenh264") {
         f.qualityControl = false;
         f.qualityReason = "this build's software H.264 encoder (OpenH264) has no quality setting: it encodes at a "
@@ -219,6 +248,9 @@ const std::vector<ExportFormat>& videoExportFormats() {
             f.profiles = split(r.profiles);
             f.audioCodec = r.audio;
             f.audioLabel = r.audioLabel;
+            f.width = r.width;
+            f.height = r.height;
+            f.pixelFormat = r.pixelFormat;
             // What each container really takes. MP4 and the Apple/MPEG containers: AAC. MOV, MXF and AVI: PCM.
             // Matroska: AAC or Opus. WebM: Opus only.
             const std::string c = r.container;
@@ -241,6 +273,17 @@ const std::vector<ExportFormat>& videoExportFormats() {
                 f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}};
             } else {
                 f.audioOptions = {{"aac", "AAC 192 kbit/s"}};
+            }
+            // A format that takes one kind of sound whatever its container does says so here: a DV AVI carries PCM,
+            // and offering it AAC because AVI can hold AAC would write a file no DV deck plays.
+            if (r.audioAllowed && *r.audioAllowed) {
+                const std::vector<std::string> allowed = split(r.audioAllowed);
+                f.audioOptions.erase(std::remove_if(f.audioOptions.begin(), f.audioOptions.end(),
+                                                    [&](const ExportAudioOption& o) {
+                                                        return std::find(allowed.begin(), allowed.end(), o.codec) ==
+                                                               allowed.end();
+                                                    }),
+                                     f.audioOptions.end());
             }
             // Only what this build can actually encode is offered.
             f.audioOptions.erase(std::remove_if(f.audioOptions.begin(), f.audioOptions.end(),
@@ -364,6 +407,10 @@ std::string exportFormatsJson() {
             o["qualityControl"] = f.qualityControl;
             o["qualityReason"] = f.qualityReason;
             o["externalEncoder"] = f.externalEncoder;  // the picture is written by the separate GPL process
+            // The frame size this row requires (0 = the sequence's own). The page shows it and says that another
+            // sequence size is scaled to fit inside it, so nobody has to guess what the file will be.
+            o["width"] = f.width;
+            o["height"] = f.height;
             formats.push(std::move(o));
         }
         group["formats"] = std::move(formats);

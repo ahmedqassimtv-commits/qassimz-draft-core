@@ -957,6 +957,9 @@ private:
         // Whether this format's encoder has a quality setting at all, and the sentence to show when it has none.
         bool qualityControl = true;
         std::string qualityReason;
+        // The frame size this format requires (DV is 720x480 or 720x576, XDCAM HD is 1920x1080); 0 = the sequence's
+        // own. When it differs from the sequence the picture is scaled to fit with black bars and the page says so.
+        int width = 0, height = 0;
     };
     const std::vector<ExportRow>& exportRows();
     // The format the page last showed: when it changes, the settings that belong to the old one are reset to the new
