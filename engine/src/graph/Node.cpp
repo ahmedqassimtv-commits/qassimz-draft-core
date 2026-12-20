@@ -6,6 +6,7 @@ namespace qd {
 
 void registerBuiltinNodes(NodeRegistry& reg);  // BuiltinNodes.cpp
 void registerVideoEffects(NodeRegistry& reg);  // effects/VideoEffects.cpp
+void registerVideoEffectsBatch2(NodeRegistry& reg);  // effects/VideoEffectsBatch2.cpp
 void registerTransitions(NodeRegistry& reg);   // effects/Transitions.cpp
 void registerTextColorEffects(NodeRegistry& reg);  // effects/TextColorFx.cpp
 
@@ -117,6 +118,7 @@ NodeRegistry& NodeRegistry::instance() {
 NodeRegistry::NodeRegistry() {
     registerBuiltinNodes(*this);
     registerVideoEffects(*this);
+    registerVideoEffectsBatch2(*this);
     registerTransitions(*this);
     registerTextColorEffects(*this);
 }
