@@ -4,7 +4,9 @@
 
 ## قرار الواجهة الواحدة (20 ديسمبر 2026)
 
-**البرنامج الرسمي هو FilmDraft 2027 على DraftUI (`apps/filmdraft-2027` + `draftui/`)، وتطبيق Qt/QML (`apps/filmdraft-pro`) مجمّد كمرجع ومش بيتشحن.** التفاصيل والأدلة في [README](../README.md) تحت عنوان "قرار الواجهة الواحدة". يعني "المرحلة 3" تحت بتتكلم عن برنامج واحد بس، والـ Qt مش نسخة تانية بتتبني بالتوازي.
+**البرنامج الرسمي هو FilmDraft 2027 على DraftUI (`apps/filmdraft-2027` + `draftui/`)، وتطبيق Qt/QML (`apps/filmdraft-pro`) مجمّد كمرجع ومش المنتج المقصود (وضع المثبّت الحالي موضح في README).** التفاصيل والأدلة في [README](../README.md) تحت عنوان "قرار الواجهة الواحدة". يعني "المرحلة 3" تحت بتتكلم عن برنامج واحد بس، والـ Qt مش نسخة تانية بتتبني بالتوازي.
+
+الحالة بتفرّق بين كود موجود، مسار موصول بالبرنامج، واختبار على جهاز استخدام فعلي. نجاح [CI](../.github/workflows/ci.yml) مش بديل عن تجربة كاملة على أجهزة وملفات كاميرا مختلفة.
 
 ## المرحلة 1: النواة ✅
 المحرك، التايم لاين، الرندر على المعالج، FFmpeg، الصيغة الخاصة، استيراد PSD، الـ C API.
@@ -13,7 +15,7 @@
 ## المرحلة 2: GPU والمكتبات والمنصة ✅ (الإصدار 0.2)
 > الدليل: `tests/test_gpu.cpp` · `tests/test_effects.cpp` · [EFFECTS_LIBRARY.md](EFFECTS_LIBRARY.md) (مولّد من المحرك) · `tests/test_platform.cpp` · `engine/src/hub/` · `engine/src/workspace/Workspace.cpp` · `installer/QassimzDraft.iss`.
 - [x] رندر على كرت الشاشة عبر Vulkan (NVIDIA / AMD / Intel / Apple عبر MoltenVK)، مطابق للمعالج بكسل ببكسل
-- [x] مكتبة مؤثرات فيديو: 47 مؤثر + 11 انتقال + 6 مولّدات، و 27 منها على GPU، مع ربط بأسماء أدوبي
+- [x] سجل مؤثرات وانتقالات ومولّدات؛ `tests/test_effects.cpp` واختبارات GPU في [CI](../.github/workflows/ci.yml). الكتالوج القديم مش دليل على العدد الحالي.
 - [x] مكتبة مؤثرات صوت (29) + مكساج بمسارات وإدخالات (inserts) + Solo/Mute
 - [x] Draft Link: مشروع داخل مشروع حي بين البرامج
 - [x] مساحات العمل والـ docking داخل المحرك (16 مساحة جاهزة من md_tokens: 7 للـ effect و3 للـ motion و3 للـ foto و3 للـ sound، `engine/src/workspace/Workspace.cpp:549`)
@@ -42,7 +44,7 @@
 - [x] Time remapping بكيفريمات (ثابت، Ramp، تجميد، عكسي، وصيغة After Effects)، وFrame Hold، والصوت بيتبع المنحنى؛ وفريمات بينية بـ Frame Blending وOptical Flow
 - [x] Optical Flow على كرت الشاشة (الـ warp على الكرت، وحساب الحركة بيتشال لكل فريمين ويتعاد استخدامه في الحركة البطيئة)
 - [x] قارئ الصوت: نفس المدى بيتفك لنفس العينات مهما كان الـ seek اللي قبله (بداية الملف بتتفتح من جديد بدل الـ seek علشان الـ priming بتاع AAC)
-- [x] Scopes (Waveform / RGB Parade / Vectorscope / Histogram) بأرقام وصور جاهزة + عداد LUFS حسب BS.1770-4 / EBU R128 (Momentary، Short-term، Integrated، LRA، True peak)، مباشر أثناء التشغيل وتحليل كامل قبل التسليم
+- [x] Scopes (Waveform / RGB Parade / Vectorscope / Histogram) بأرقام وصور جاهزة + عداد LUFS بمقاييس BS.1770-4 / EBU R128 (Momentary، Short-term، Integrated، LRA، True peak)، مباشر أثناء التشغيل وتحليل كامل قبل التسليم
 - [x] فك وترميز بكرت الشاشة: فك بـ D3D11VA / DXVA2 / NVDEC / VAAPI / VideoToolbox، وترميز بـ NVENC / AMF / QuickSync / Media Foundation / VideoToolbox، وبيختار اللي شغّال على الجهاز ويرجع للمعالج لوحده
 
 ## المحرك: الأداء والتكيّف ✅ (0.5) — قياسات جهاز التطوير: i5-6500 + RX 580
@@ -53,7 +55,6 @@
 - [x] ذاكرة الفريمات: تخصيص بدون تصفير وإعادة استخدام (تحويل UHD من 90 لـ 15 مللي ثانية)
 - [x] تشغيل وتصدير بأكتر من خيط رندر بالتوازي
 - [x] بروكسي تلقائي وزي بريمير: H.264 / ProRes Proxy / DNxHR LB بدقة 540–1080، إنشاء للمحدد، إلغاء، Attach/Detach بفحص التطابق
-- [x] 27 من 64 عقدة على الكرت (warp، انتقالات، stylize، مولّدات)، والباقي على المعالج بنفس النتيجة؛ العدد من سجل المحرك نفسه في [EFFECTS_LIBRARY.md](EFFECTS_LIBRARY.md) المولّد بـ `tools/gen_effects_doc.py`
 - [x] كاش الريندر على الهارد زي بريمير: شريط أحمر/أصفر/أخضر، Render In to Out (16.6 → 18 فريم/ث)، الأخضر بيتعرض 40 فريم/ث، النقل والـ ripple بيحتفظوا بالريندر
 - [x] Smart Rendering لـ ProRes و DNxHR: الفريمات اللي ما اتلمستش بتتنسخ (7078 فريم/ث بدل 4.5)
 - [x] نقل مضغوط مع الكرت: الرفع 8 بت والتنزيل half float (رندر 1080p على الكرت من 25.8 لـ 37.7 فريم/ث)
@@ -62,16 +63,16 @@
 
 ## الدفعة 2: الصلابة
 - [x] عملية منفصلة (sandbox worker) لفك الملفات غير الموثوقة: `qcore/apps/qassimz-ipc-worker` + `engine/src/media/MediaSandbox.cpp` + `qd_sandbox_*` في الـ C API، واختبارات في `tests/test_sandbox.cpp`، والـ CI بيبنيها ويشغّلها على ويندوز. **اللي لسه ناقص:** تطبيق 2027 ما بيناديش الـ sandbox في مسار الاستيراد، فالميزة موجودة ومتوصّلة في تطبيق Qt بس.
-- [x] Fuzzing لكل القرّاء: `fuzz/` فيه 10 أهداف (PSD، prproj، FCP7، FCPXML، OTIO، JSON، EDL، framecodec، package، cube)، ووظيفة `fuzz` في `.github/workflows/ci.yml` بتشغّل كل واحد 60 ثانية تحت ASan+UBSan على كل PR.
+- [x] Fuzzing لعشرة أهداف محددة: `fuzz/` فيه 10 أهداف (PSD، prproj، FCP7، FCPXML، OTIO، JSON، EDL، framecodec، package، cube)، ووظيفة `fuzz` في `.github/workflows/ci.yml` بتشغّل كل واحد 60 ثانية تحت ASan+UBSan على كل PR.
 - [x] CI على ويندوز ولينكس مع ASAN / UBSAN / TSAN: وظايف `linux` و`windows` و`windows-gpu` و`asan` و`tsan` و`qcore-tsan` و`fuzz` في `.github/workflows/ci.yml` (9 وظايف مع `gates` و`record-counts`).
 - [ ] CI على ماك: مفيش أي وظيفة على macOS في الـ workflows، فالبند ده لسه مفتوح (وماك خارج v1 بقرار المالك).
 
-## المرحلة 3: التطبيقات الحقيقية على ويندوز
+## المرحلة 3: FilmDraft 2027 على ويندوز
 - [x] الهيكل الأصلي لـ FilmDraft فوق الـ C API: Win32 + Direct2D + DirectWrite على DraftUI (`apps/filmdraft-2027`، أول التزام `fcfb776` في 18 ديسمبر 2026، و301 لوحة في `draftui/boards`). مفيش WebView2 ولا Qt في البرنامج ده.
 - [x] محرك التشغيل الفوري (Playback): خيط فك ترميز مسبق + ساعة الصوت كمرجع + Proxy (اتعمل في 0.4 فوق، `engine/src/playback/`، `tests/test_playback.cpp`)
 - [x] فك وترميز بكرت الشاشة (اتعمل فوق، في الدفعة الأولى)
 - [ ] بقاء الإطارات على الـ GPU من فك الترميز حتى العرض (بدون نسخ للمعالج) — الخطوة الأولى اتعملت: نقل مضغوط (8 بت رفع، half تنزيل)
-- [x] قراءة وكتابة Motion/Opacity في `.prproj` (`engine/src/interop/Interchange.cpp:1923` للقراءة و`:2453` للكتابة)، وكل حاجة الكاتب ما يقدرش ينقلها بيقول اسمها بدل ما تضيع
+- [x] قراءة وكتابة Motion/Opacity في `.prproj` (PR #85، `engine/src/interop/Interchange.cpp`)، وكل حاجة الكاتب ما يقدرش ينقلها بيقول اسمها بدل ما تضيع
 - [ ] استيراد Audition `.sesx` (مفيش قارئ ليه في الشجرة؛ `sesx` مذكور في `engine/src/hub/Hub.cpp` كربط نوع ملف بس)
 - [ ] الشعار النهائي: الأيقونات موجودة (106 أيقونة SVG في `draftui/icons` وأيقونات أنواع الملفات في `installer/icons`)، والشعار نفسه قرار تصميم لسه مفتوح
 
