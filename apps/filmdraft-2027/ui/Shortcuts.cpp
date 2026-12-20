@@ -93,6 +93,58 @@ std::string combo(const std::string& key, unsigned mods) {
 std::string modsPrefix(unsigned mods) { return combo("", mods); }
 }  // namespace
 
+// Two different commands on one key is the mistake the board's own keys are checked for: the default set is the
+// keys a person already knows from Premiere, and a duplicate would make one of the two unreachable with no sign of
+// which. Two rows naming the SAME command are aliases of that command (Redo on Ctrl+Shift+Z and Ctrl+Y, Clear on
+// Delete and Backspace), not a conflict. The key is compared with its modifiers in one order, so "Ctrl+Shift+Z" and
+// "Shift+Ctrl+Z" are the same key here, and case is ignored.
+namespace {
+std::string normalizedKey(const std::string& key) {
+    std::vector<std::string> parts;
+    std::string part;
+    for (const char c : key) {
+        if (c == '+') {
+            parts.push_back(part);
+            part.clear();
+        } else {
+            part += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+    }
+    parts.push_back(part);
+    for (auto& p : parts) {
+        const std::string::size_type a = p.find_first_not_of(' ');
+        const std::string::size_type b = p.find_last_not_of(' ');
+        p = a == std::string::npos ? std::string() : p.substr(a, b - a + 1);
+    }
+    if (parts.size() > 1) std::sort(parts.begin(), parts.end() - 1);  // modifiers, then the key itself
+    std::string out;
+    for (const auto& p : parts) {
+        if (p.empty()) continue;
+        if (!out.empty()) out += '+';
+        out += p;
+    }
+    return out;
+}
+}  // namespace
+
+std::vector<std::string> shortcutConflicts(const std::vector<std::pair<std::string, std::string>>& keys) {
+    std::vector<std::string> conflicts;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        if (keys[i].second.empty()) continue;
+        for (std::size_t j = i + 1; j < keys.size(); ++j) {
+            if (keys[j].second.empty() || keys[j].first == keys[i].first) continue;
+            if (normalizedKey(keys[i].second) == normalizedKey(keys[j].second)) {
+                conflicts.push_back(keys[i].second + ": " + keys[i].first + " / " + keys[j].first);
+            }
+        }
+    }
+    return conflicts;
+}
+
+std::vector<std::string> defaultShortcutConflicts() { return shortcutConflicts(defaultKeys()); }
+
+std::vector<std::pair<std::string, std::string>> premiereDefaultKeys() { return defaultKeys(); }
+
 std::string Editor::shortcutFile() const {
     return (std::filesystem::path(m_host.settingsDir()) / "Keyboard Shortcuts" / "Custom.fdkeys").string();
 }

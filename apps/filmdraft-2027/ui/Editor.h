@@ -979,4 +979,11 @@ private:
 // Effect Controls row order for one effect (EffectControls.cpp): the board's rows first, engine parameters after.
 std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);
 
+// The default keyboard set (Shortcuts.cpp): the keys Premiere has, as command -> key. Every pair of DIFFERENT
+// commands that share one key is a conflict, because one of the two would be unreachable with nothing saying which;
+// two rows for the same command are that command's aliases and are not a conflict.
+std::vector<std::pair<std::string, std::string>> premiereDefaultKeys();
+std::vector<std::string> shortcutConflicts(const std::vector<std::pair<std::string, std::string>>& keys);
+std::vector<std::string> defaultShortcutConflicts();
+
 }  // namespace fd

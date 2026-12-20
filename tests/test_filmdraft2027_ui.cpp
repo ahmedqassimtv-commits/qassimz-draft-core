@@ -1554,3 +1554,24 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     FCHECK(std::fabs(again - -20.0) < 0.6);
     ed.acceptClipDialogForTests();
 }
+
+// The default keyboard set is the one a person already knows from Premiere, and no two DIFFERENT commands may sit on
+// one key: a duplicate makes one of them unreachable and nothing says which. Two rows for the same command are that
+// command's aliases (Redo on Ctrl+Shift+Z and Ctrl+Y, Clear on Delete and Backspace) and are allowed.
+FTEST(filmdraft2027_no_two_default_shortcuts_share_a_key) {
+    const auto keys = fd::premiereDefaultKeys();
+    FCHECK(keys.size() > 50);  // the set is the board's, not a handful of keys
+    FCHECK(fd::defaultShortcutConflicts().empty());
+
+    // The check itself has to catch a duplicate, or an empty answer proves nothing.
+    const std::vector<std::pair<std::string, std::string>> planted = {
+        {"Play-Stop Toggle", "Space"}, {"Add Marker", "M"}, {"Mark Clip", "Space"}};
+    const auto found = fd::shortcutConflicts(planted);
+    FCHECK(found.size() == 1);
+    if (!found.empty()) FCHECK(found[0].find("Mark Clip") != std::string::npos && found[0].find("Add Marker") == std::string::npos);
+    // The same command twice is its aliases, not a conflict; and a key with no key ("") is not a conflict either.
+    FCHECK(fd::shortcutConflicts({{"Clear", "Delete"}, {"Clear", "Backspace"}, {"Clear", "Delete"}}).empty());
+    FCHECK(fd::shortcutConflicts({{"A", ""}, {"B", ""}}).empty());
+    // Modifiers in another order are the same key.
+    FCHECK(fd::shortcutConflicts({{"A", "Ctrl+Shift+Z"}, {"B", "shift+ctrl+z"}}).size() == 1);
+}
