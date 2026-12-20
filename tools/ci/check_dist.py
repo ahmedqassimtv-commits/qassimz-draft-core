@@ -4,7 +4,7 @@ packs and what the program needs to start on a clean machine.
 
     check_dist.py <dist> [--windows] [--with-app]
 
-Always: the engine in the app folder, Common\\ui (splash, tokens), Common\\Panels.
+Always: the engine beside the program at the install root, Common\\ui (splash, tokens), Common\\Panels.
 --windows: FFmpeg DLLs beside the engine, the isolated worker with its pinned codecs and pin list, a licence
            file per third-party component including FFmpeg's, and no test framework DLL shipped.
 --with-app: FilmDraft Pro 2027 (FilmDraftPro2027.exe), the fonts, boards, tokens, icons and menus it draws with, the
@@ -21,7 +21,7 @@ def main(argv: list) -> int:
         return 2
     dist = Path(argv[0])
     windows, with_app = "--windows" in argv, "--with-app" in argv
-    app = dist / "FilmDraft Pro"
+    app = dist  # the install prefix is the program's own folder
     problems = []
 
     def need(path: Path, what: str):
