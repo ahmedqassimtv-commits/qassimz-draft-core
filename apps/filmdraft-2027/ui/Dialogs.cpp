@@ -328,12 +328,15 @@ void Editor::makeSubsequence() {
     const double span = std::min(m_out - in, full - in);
     createSequence(name, w, h, int(std::llround(fps * 1000)), 1000);
     if (m_seq == source) return;  // the new sequence did not open, so there is nothing to fill
+    // The parse result is held in a named variable on purpose: iterating a temporary's array reads freed memory.
     qd_id v1 = 0;
-    for (const Json& t : Json::parse(qd_sequence_tracks_json(m_project, m_seq)).value().asArray())
-        if (v1 == 0 && t.at("kind").asString() == "video") {
-            const Json& id = t.at("id");
-            v1 = id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber());
-        }
+    const auto tracksJson = Json::parse(qd_sequence_tracks_json(m_project, m_seq));
+    if (tracksJson && tracksJson.value().isArray())
+        for (const Json& t : tracksJson.value().asArray())
+            if (v1 == 0 && t.at("kind").asString() == "video") {
+                const Json& id = t.at("id");
+                v1 = id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber());
+            }
     if (v1 == 0) return;
     const qd_id nested = qd_clip_add_nested(m_project, m_seq, v1, source, 0.0);
     if (!nested) return;

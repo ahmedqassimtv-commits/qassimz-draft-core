@@ -1145,15 +1145,6 @@ FTEST(filmdraft2027_make_subsequence_holds_the_marked_range) {
     const qd::Json tl = timelineOf(made);
     FCHECK(tl.at("name").asString() == sourceName + " Subsequence");
     FCHECK(int(tl.at("width").asNumber()) == int(timelineOf(seq).at("width").asNumber()));
-    // What the engine says about nesting this sequence at all, printed so a failure names its own cause.
-    const qd_id probe = qd_sequence_add(p, "Probe", 1920, 1080, 25, 1);
-    const qd_id probeTrack = qd_track_add(p, probe, QD_TRACK_VIDEO);
-    const qd_id probeClip = qd_clip_add_nested(p, probe, probeTrack, seq, 0.0);
-    std::printf("  probe: seq=%llu track=%llu nested=%llu err=%s\n", (unsigned long long)probe,
-                (unsigned long long)probeTrack, (unsigned long long)probeClip, qd_last_error());
-    for (const auto& t : tl.at("videoTracks").asArray())
-        std::printf("  new sequence track id=%s kind=%s clips=%zu\n",
-                    t.at("id").isString() ? "str" : "num", t.at("kind").asString().c_str(), t.at("clips").asArray().size());
     const auto& videoTracks = tl.at("videoTracks").asArray();
     FCHECK(!videoTracks.empty());
     const std::size_t clipCount = videoTracks.empty() ? 0 : videoTracks.at(0).at("clips").asArray().size();
