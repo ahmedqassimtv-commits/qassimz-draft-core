@@ -255,7 +255,10 @@ EXT_TEST(external_encoder_the_row_says_who_writes_it) {
         for (const ExportFormat& f : videoExportFormats()) {
             EXT_CHECK(!f.externalEncoder);
             EXT_CHECK(f.qualityControl == f.qualityReason.empty());
-            if (!f.available && !f.reason.empty() && f.codec == "hevc")
+            // Where the reason blames the GPL software encoder, it must name the separate program the encoder
+            // lives in - that is the sentence a person reads instead of a menu entry that fails. A row that is
+            // unavailable because a hardware encoder did not open says that instead, and is left alone.
+            if (!f.available && f.codec == "hevc" && f.reason.find("is GPL") != std::string::npos)
                 EXT_CHECK(f.reason.find("separate encoder program") != std::string::npos);
         }
         const ExportFormat* h264 = findExportFormat("h264-mp4");
