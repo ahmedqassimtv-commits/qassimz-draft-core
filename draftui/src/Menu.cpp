@@ -1,4 +1,5 @@
 // DraftUI - menus: the data from menus.json, their layout and drawing (boards C-Menu, MenuBarAll, ContextMenus).
+#include "draftui/Assets.h"
 #include "draftui/Menu.h"
 
 #include <algorithm>
@@ -58,11 +59,9 @@ TextStyle shortcutStyle(Color c) {
 }  // namespace
 
 qd::Result<MenuSet> MenuSet::load(const std::string& path) {
-    std::ifstream in{std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size()))};
-    if (!in) return qd::makeError("draftui: menus file missing: " + path);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    auto j = qd::Json::parse(ss.str());
+    const auto text = assets::readText(path);
+    if (!text) return qd::makeError("draftui: menus file missing: " + path);
+    auto j = qd::Json::parse(*text);
     if (!j) return qd::makeError("draftui: menus file unreadable: " + j.error().message);
     MenuSet set;
     set.menuBar = menusFrom(j.value().at("menuBar"));

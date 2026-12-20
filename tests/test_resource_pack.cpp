@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "draftui/Assets.h"
 #include "draftui/ResourcePack.h"
 
 using namespace draftui;
@@ -104,4 +105,36 @@ RPTEST(resource_pack_refuses_a_changed_pack_or_another_key) {
     RPCHECK(!ResourcePack::open(d / "missing.edpak", key).ok());
     // a name used twice is refused when writing
     RPCHECK(!writeResourcePack(d / "dup.edpak", {{"a.json", d / "a.json"}, {"a.json", d / "b.json"}}, key).ok());
+}
+
+// The program mounts its pack over its own folder: the same paths it used for the loose files now read from the
+// pack, and a path outside the folder still reads from disk.
+RPTEST(resource_pack_mounted_over_the_program_folder) {
+    const fs::path d = scratch("qd_edpak_mount");
+    put(d / "src/boards/Main.json", "board");
+    put(d / "src/boards/assets/x.png", "png");
+    put(d / "src/fonts/A.ttf", "font a");
+    put(d / "outside.txt", "on disk");
+    RPCHECK(writeResourcePack(d / "app/ui.edpak",
+                              {{"boards/Main.json", d / "src/boards/Main.json"},
+                               {"boards/assets/x.png", d / "src/boards/assets/x.png"},
+                               {"fonts/A.ttf", d / "src/fonts/A.ttf"}},
+                              builtInPackKey())
+                .ok());
+    const std::string app = (d / "app").generic_string();
+    // nothing mounted: the program folder has no loose files, so nothing reads
+    assets::unmount();
+    RPCHECK(!assets::exists(app + "/boards/Main.json"));
+    RPCHECK(assets::mount(d / "app/ui.edpak", d / "app").ok() && assets::mounted());
+    RPCHECK(assets::readText(app + "/boards/Main.json").value_or("") == "board");
+    RPCHECK(assets::exists(app + "/boards/assets/x.png") && !assets::exists(app + "/boards/None.json"));
+    RPCHECK((assets::filesIn(app + "/boards") == std::vector<std::string>{app + "/boards/Main.json"}));
+    RPCHECK((assets::filesIn(app + "/fonts") == std::vector<std::string>{app + "/fonts/A.ttf"}));
+    RPCHECK(assets::readText((d / "outside.txt").generic_string()).value_or("") == "on disk");
+    // a damaged pack does not mount, and the mount in place stays
+    put(d / "bad.edpak", "EDPK garbage");
+    RPCHECK(!assets::mount(d / "bad.edpak", d / "app").ok());
+    RPCHECK(assets::readText(app + "/boards/Main.json").value_or("") == "board");
+    assets::unmount();
+    RPCHECK(!assets::mounted());
 }

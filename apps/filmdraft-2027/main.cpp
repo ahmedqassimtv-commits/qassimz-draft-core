@@ -32,6 +32,7 @@
 #include <iterator>
 #include <cstdio>
 
+#include "draftui/Assets.h"
 #include "Editor.h"
 #include "Version.h"
 #include "draftui/Board.h"
@@ -415,6 +416,16 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     wchar_t exe[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
     const std::filesystem::path dir = std::filesystem::path(std::wstring(exe, n)).parent_path();
+    // An installed program carries its interface sealed in ui.edpak (owner: nothing of the interface is a loose file
+    // the user can open). A pack that does not open is refused, never drawn around: the program stops and says so.
+    // A development build has no pack and reads the folders beside the executable.
+    if (const auto pack = dir / L"ui.edpak"; std::filesystem::exists(pack)) {
+        if (auto r = draftui::assets::mount(pack, dir); !r) {
+            MessageBoxW(nullptr, wide("The program's interface file is damaged or was changed. Reinstall FilmDraft Pro.\n\n" + r.error().message).c_str(),
+                        L"FilmDraft Pro", MB_ICONERROR);
+            return false;
+        }
+    }
     m_paths.fonts = utf8((dir / L"fonts").wstring());
     m_paths.boards = utf8((dir / L"boards").wstring());
     m_paths.icons = utf8((dir / L"icons").wstring());
