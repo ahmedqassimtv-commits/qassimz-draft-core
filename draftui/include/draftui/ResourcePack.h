@@ -15,6 +15,7 @@
 // Development builds read the loose folders as before; a release build reads the pack. Licence texts that must stay
 // readable (OFL, LGPL, GPL) are installed beside the pack, not only inside it.
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <string>
