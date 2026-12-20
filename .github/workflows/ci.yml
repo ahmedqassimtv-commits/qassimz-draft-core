@@ -634,18 +634,25 @@ jobs:
             @('sequence.fromMedia', @{})
           ) | ConvertTo-Json -Depth 5 -Compress
           Set-Content -Path rtl-steps.json -Value $steps -Encoding utf8
-          # At the board's own size: the board is 1440 x 900 and the layout is measured there, so a picture taken at
-          # whatever width the runner's window has would not be comparable with it.
-          $env:FILMDRAFT_SHOT_SIZE = '1440x900'
           $failed = $false
-          # Each screen at 100 %, 125 % and 150 %. Arabic letters carry marks above and below the Latin line box, and a
-          # box that has room for them at 100 % can cut them at 125 %, where the box and the glyphs round to different
-          # device pixels. One scale cannot stand for the others, so all three are taken and compared.
-          $scales = @(@{ tag = ''; value = '1.0' }, @{ tag = '-125'; value = '1.25' }, @{ tag = '-150'; value = '1.5' })
+          # Each screen at the board's size, at 125 % and 150 %, and at the window sizes people actually run: the owner
+          # is at 100 % and still sees letters cut, so the variable is the size, not the scale. Arabic letters carry
+          # marks above and below the Latin line box, and a box that has room for them at one size can lose a row at
+          # another. Every combination is taken and measured, not one of them.
+          $variants = @(
+            @{ tag = ''; size = '1440x900'; scale = '1.0' },
+            @{ tag = '-125'; size = '1440x900'; scale = '1.25' },
+            @{ tag = '-150'; size = '1440x900'; scale = '1.5' },
+            @{ tag = '-1280x720'; size = '1280x720'; scale = '1.0' },
+            @{ tag = '-1366x768'; size = '1366x768'; scale = '1.0' },
+            @{ tag = '-1536x864'; size = '1536x864'; scale = '1.0' },
+            @{ tag = '-1920x1080'; size = '1920x1080'; scale = '1.0' }
+          )
           $shots = @(@{ name = 'rtl-home'; script = $false }, @{ name = 'rtl-workspace'; script = $true })
           foreach ($shot in $shots) {
-            foreach ($s in $scales) {
-              $env:FILMDRAFT_SHOT_SCALE = $s.value
+            foreach ($s in $variants) {
+              $env:FILMDRAFT_SHOT_SCALE = $s.scale
+              $env:FILMDRAFT_SHOT_SIZE = $s.size
               $name = "$($shot.name)$($s.tag)"
               $png = "$PWD\$name.png"
               Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
@@ -670,12 +677,7 @@ jobs:
         with:
           name: filmdraft2027-rtl
           path: |
-            rtl-home.png
-            rtl-workspace.png
-            rtl-home-125.png
-            rtl-workspace-125.png
-            rtl-home-150.png
-            rtl-workspace-150.png
+            rtl-*.png
             rtl-*.log
             rtl-*.err
           if-no-files-found: warn
