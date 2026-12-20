@@ -124,7 +124,7 @@ typedef struct qd_sandbox_frame {
     const unsigned char* png;   /* PNG bytes; valid until the next qd_sandbox_first_frame on this thread */
     int png_size;
 } qd_sandbox_frame;
-/* ---- Sign-in (docs/ACCOUNT_API.md). FilmDraft Pro is free; an EffectDraft account opens it. ----
+/* ---- Sign-in (docs/ACCOUNT_API.md). FilmDraft Pro 2027 is free; a signed-in account opens it. ----
  * qd_account_device_id: this computer's id as the account server sees it (a hash of the machine's id, 64 hex).
  * qd_account_session_json: checks a session the server sent (its JSON and base64 Ed25519 signature): signed by
  *   the account server, for this computer. Returns {"ok":true,"user","email","name","issued","banned"} or
@@ -613,6 +613,9 @@ typedef struct qd_loudness {
 } qd_loudness;
 /* Loudness of the mix over [start, end); end <= start measures to the end of the sequence. */
 QD_API int qd_sequence_measure_loudness(qd_project* p, qd_id seq, double start, double end, qd_loudness* out);
+/* Momentary loudness (400 ms window) at each hop across [start, end), for ducking: {"hop":0.05,"from":2.0,
+   "lufs":[...]}. A null entry is a hop where nothing was playing. hop <= 0 asks for 0.05 s. */
+QD_API const char* qd_sequence_loudness_envelope_json(qd_project* p, qd_id seq, double start, double end, double hop);
 
 /* ---- JSON bridge for HTML interfaces (home screen, splash, web panels, the hub)
  * request:  {"id": 7, "method": "timeline.get", "params": {...}}
