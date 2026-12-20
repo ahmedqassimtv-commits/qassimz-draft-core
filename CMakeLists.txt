@@ -295,12 +295,13 @@ if(QD_FUZZERS)
 endif()
 
 # ---------------------------------------------------------------- install: cmake --install <build> --prefix dist
-# The layout installer/QassimzDraft.iss packs. Each app folder holds everything the program loads when it starts
-# (Windows looks for DLLs beside the program first): the engine (QassimzDraftCore), the third-party DLLs vcpkg
-# put beside the programs (FFmpeg and its LGPL codecs, FreeType, HarfBuzz...), the isolated decode worker with its
-# pinned codecs, and the Adobe effect host when it was built. Common\ holds what every app only reads: the
-# splash, design tokens and panels, and the licences of every third-party component.
-set(QD_INSTALL_APP_DIR "FilmDraft Pro" CACHE STRING "App folder the engine is installed into")
+# The layout installer/QassimzDraft.iss packs. The install prefix is the program's own folder, so everything the
+# program loads when it starts sits beside it (Windows looks for DLLs beside the program first): the engine
+# (QassimzDraftCore), the third-party DLLs vcpkg put beside the programs (FFmpeg and its LGPL codecs, FreeType,
+# HarfBuzz...), the isolated decode worker with its pinned codecs, and the Adobe effect host when it was built.
+# The program is installed into C:\Program Files\FilmDraft Pro 2027\, not into a folder inside it. Common\ holds
+# what every app only reads: the splash, design tokens and panels, and the licences of every third-party component.
+set(QD_INSTALL_APP_DIR "." CACHE STRING "Folder the engine is installed into, relative to the install prefix")
 install(TARGETS QassimzDraftCore RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}" LIBRARY DESTINATION "${QD_INSTALL_APP_DIR}")
 install(DIRECTORY ui/splash ui/tokens DESTINATION Common/ui)
 install(DIRECTORY ui/panels/ DESTINATION Common/Panels)

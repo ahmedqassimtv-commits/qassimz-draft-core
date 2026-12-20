@@ -72,7 +72,7 @@ jobs:
       - name: The staged process answers the probe the engine uses
         shell: pwsh
         run: |
-          $exe = "dist\FilmDraft Pro\draft-gpl-encoder.exe"
+          $exe = "dist\draft-gpl-encoder.exe"
           if (-not (Test-Path $exe)) { Write-Error "the encoder process was not staged"; exit 1 }
           $probe = & $exe --probe
           Write-Host $probe
