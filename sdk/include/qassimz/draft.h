@@ -273,8 +273,12 @@ QD_API int qd_proxies_auto(qd_project* p, const char* out_dir);
  *   "manual": false}] */
 QD_API const char* qd_proxies_status_json(qd_project* p);
 /* Proxy presets (Premiere's ingest presets): [{"id": "h264-720", "name": "H.264 720p", "codec": "h264",
- * "height": 720}, ...]. Codecs: "h264" (.mp4, smallest, GPU encoder when there is one), "prores" (ProRes Proxy
- * .mov) and "dnxhr" (DNxHR LB .mov): all-intra, bigger, the lightest to scrub. */
+ * "height": 720, "available": true, "hardware": false}, ...]. Codecs: "h264" (.mp4, smallest, GPU encoder when
+ * there is one), "hevc" (.mp4, the same size at half the bitrate; offered only where this build can encode H.265
+ * here - a hardware encoder that opened or the separate GPL encoder process, never libx265 in a closed build),
+ * "prores" (ProRes Proxy .mov) and "dnxhr" (DNxHR LB .mov): all-intra, bigger, the lightest to scrub. A preset this
+ * machine cannot write carries "available": false and the reason in words under "reason", which is the same
+ * sentence the export row for that coding shows because both ask one function. */
 QD_API const char* qd_proxy_presets_json(void);
 /* Settings of the project's proxy service. preset_id: one of qd_proxy_presets_json, or "auto" (H.264 at the
  * size the performance profile picks). automatic: 1 = make proxies for heavy media by themselves (as

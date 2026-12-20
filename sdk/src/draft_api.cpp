@@ -1730,6 +1730,13 @@ const char* qd_proxy_presets_json(void) {
             o["name"] = pr.name;
             o["codec"] = pr.format.codec;
             o["height"] = double(pr.format.height);
+            // Offered only where this machine can write it, with the reason when it cannot: the same sentence the
+            // export row for that coding shows, because it comes from the same function.
+            bool hardware = false;
+            const std::string why = proxyCodecUnavailable(pr.format.codec, &hardware);
+            o["available"] = why.empty();
+            o["hardware"] = hardware;
+            if (!why.empty()) o["reason"] = why;
             arr.push(std::move(o));
         }
         return arr.dump();
