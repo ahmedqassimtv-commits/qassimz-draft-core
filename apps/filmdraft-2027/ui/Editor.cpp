@@ -761,6 +761,26 @@ void Editor::addMarker() {
     edited();
 }
 
+bool Editor::anySelectedOnTrack(bool video) const {
+    for (const auto& c : m_clips)
+        if (m_selected.count(c.id) && c.track < m_tracks.size() && m_tracks[c.track].video == video) return true;
+    return false;
+}
+
+// Clip > Apply Video/Audio Transition: the cross dissolve the engine ships, at each selected clip's in point. A clip
+// shorter than the default takes half of itself, so the transition always fits inside the clip it belongs to.
+void Editor::applyTransition(bool video) {
+    if (!m_project || m_selected.empty()) return;
+    bool any = false;
+    for (const auto& c : m_clips) {
+        if (!m_selected.count(c.id) || c.track >= m_tracks.size() || m_tracks[c.track].video != video) continue;
+        const double len = std::min(1.0, c.duration * 0.5);
+        if (len <= 0) continue;
+        if (qd_clip_set_transition(m_project, m_seq, c.id, "transition.dissolve", len) == 1) any = true;
+    }
+    if (any) edited();
+}
+
 // A marker over the selection, In to Out on the sequence (Premiere's Mark Selection): it keeps its range through
 // an edit before it, where a point marker at the same place would not.
 void Editor::markSelection() {
@@ -919,9 +939,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Render Audio", "not wired yet: qd_render_cache_configure"},
         {"Delete Render Files In to Out", "not wired yet: qd_render_cache_delete"},
         {"Extend Selected Edit to Playhead", "not wired yet: qd_clip_trim"},
-        {"Apply Video Transition", "not wired yet: qd_clip_set_transition"},
-        {"Apply Audio Transition", "not wired yet: qd_clip_set_transition"},
-        {"Apply Default Transitions to Selection", "not wired yet: qd_clip_set_transition"},
         {"Selection Follows Playhead", "not wired yet: the program's own setting"},
         {"Show Through Edits", "not wired yet: the program's own view setting"},
         {"Normalize Mix Track…", "not wired yet: qd_sequence_measure_loudness and qd_track_set_level"},
@@ -989,6 +1006,9 @@ std::string Editor::disabledReason(const std::string& cmd) const {
         return "select a clip first";
     if (cmd == "Audio Gain…") return "select a clip first";
     if (cmd == "Enable") return "select a clip first";
+    if (cmd == "Apply Video Transition") return "select a video clip first";
+    if (cmd == "Apply Audio Transition") return "select an audio clip first";
+    if (cmd == "Apply Default Transitions to Selection") return "select a clip first";
     if (cmd == "Reverse Match Frame") return "open a clip in the Source Monitor first";
     return {};  // nothing known: the test fails on this rather than the row staying silent
 }
@@ -1017,6 +1037,9 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
     if (cmd == "Enable") return idle && !m_selected.empty();
+    if (cmd == "Apply Video Transition") return idle && anySelectedOnTrack(true);
+    if (cmd == "Apply Audio Transition") return idle && anySelectedOnTrack(false);
+    if (cmd == "Apply Default Transitions to Selection") return idle && !m_selected.empty();
     if (cmd == "Reverse Match Frame") return idle && !m_src.path.empty();
     if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame") return idle && m_selected.size() == 1 && !m_src.path.empty();
     if (cmd == "From Bin") return idle && m_selected.size() == 1 && m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size();
@@ -1226,6 +1249,9 @@ void Editor::command(const std::string& cmd) {
         m_host.invalidate();
         return;
     }
+    if (cmd == "Apply Video Transition") { applyTransition(true); return; }
+    if (cmd == "Apply Audio Transition") { applyTransition(false); return; }
+    if (cmd == "Apply Default Transitions to Selection") { applyTransition(true); applyTransition(false); return; }
     if (cmd == "Enable") {  // Clip > Enable: off when every selected clip is on, on when any of them is off
         if (m_selected.empty()) return;
         bool all = true;

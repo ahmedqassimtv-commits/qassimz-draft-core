@@ -743,6 +743,8 @@ private:
     void askThumb(const MediaView& m);
     void markIn(bool program, bool out);
     void addMarker();
+    void applyTransition(bool video);  // the cross dissolve at the in point, on the selection's clips of that kind
+    bool anySelectedOnTrack(bool video) const;
     void markSelection();      // a marker spanning In to Out
     void clearSelectedMarker();
     void editSelectedMarker(); // the comment, in the text dialog
