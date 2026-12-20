@@ -189,19 +189,14 @@ bool Editor::autoDuck(double level, double under, double fade, std::string& why)
         why = "This clip's volume is already keyframed: clear its volume keyframes first, so this does not write over them.";
         return false;
     }
-    // The key: every other audio track, measured with this one muted for the moment it takes.
-    std::vector<qd_id> silenced;
-    for (const auto& t : m_tracks) {
-        if (t.video || t.id == track || t.muted) continue;
-        if (qd_track_set(m_project, m_seq, t.id, "muted", 1) == 1) silenced.push_back(t.id);
-    }
-    std::fprintf(stderr, "[duck] track=%llu muted=%zu:", (unsigned long long)track, silenced.size());
-    for (qd_id id : silenced) std::fprintf(stderr, " %llu", (unsigned long long)id);
-    std::fprintf(stderr, " | view:");
-    for (const auto& t : m_tracks) std::fprintf(stderr, " %llu%s%s", (unsigned long long)t.id, t.video ? "v" : "a", t.muted ? "M" : "");
-    std::fprintf(stderr, "\n");
+    // The key is what the *other* audio tracks play, so this track is the one muted for the measurement: the
+    // opposite of Normalize Mix Track, which measures this track and mutes the rest.
+    bool wasMuted = false;
+    for (const auto& t : m_tracks)
+        if (!t.video && t.id == track) wasMuted = t.muted;
+    if (!wasMuted && qd_track_set(m_project, m_seq, track, "muted", 1) != 1) { why = lastError(); return false; }
     const std::string envJson = qd_sequence_loudness_envelope_json(m_project, m_seq, start, start + duration, 0.05);
-    for (qd_id id : silenced) qd_track_set(m_project, m_seq, id, "muted", 0);
+    if (!wasMuted) qd_track_set(m_project, m_seq, track, "muted", 0);
     const auto env = Json::parse(envJson);
     if (!env || !env.value().at("lufs").isArray()) { why = lastError().empty() ? "The other tracks could not be measured." : lastError(); return false; }
     const Json& lufs = env.value().at("lufs");
@@ -217,14 +212,6 @@ bool Editor::autoDuck(double level, double under, double fade, std::string& why)
     if (ducks == 0) {
         why = "Nothing on the other audio tracks went above " + fixed1(under) + " LUFS: there is nothing to duck under.";
         return false;
-    }
-    // DIAGNOSTIC (temporary): the numbers behind a ducking, so a red run names its cause instead of guessing.
-    std::fprintf(stderr, "[duck] start=%.3f dur=%.3f base=%.2f from=%.3f hop=%.3f n=%zu ducks=%zu level=%.2f under=%.2f fade=%.2f\n",
-                 start, duration, base, from, hop, n, ducks, level, under, fade);
-    for (std::size_t i = 0; i < n && i < 24; ++i) {
-        const Json& v = lufs.asArray().at(i);
-        std::fprintf(stderr, "[duck]   i=%zu at=%.3f lufs=%s\n", i, from + hop * double(i + 1) - start,
-                     v.isNumber() ? std::to_string(v.asNumber()).c_str() : "null");
     }
     // The keyframes. A volume property interpolates between neighbouring keyframes, so a level that has to hold needs
     // a keyframe at both ends of the hold: one at the start of the run, one where the fade to the next level begins.
@@ -276,21 +263,6 @@ bool Editor::autoDuck(double level, double under, double fade, std::string& why)
     }
     for (const auto& [at, db] : keys)
         if (qd_clip_set_volume(m_project, m_seq, clip, std::clamp(db, -96.0, 15.0), at) != 1) { why = lastError(); return false; }
-    {
-        const Json after = clipState(clip);
-        const Json& ks = after.at("keyframes").at("volume");
-        std::fprintf(stderr, "[duck] wrote %zu keyframes:", ks.isArray() ? ks.asArray().size() : 0);
-        if (ks.isArray())
-            for (std::size_t i = 0; i < ks.asArray().size(); ++i) std::fprintf(stderr, " %.3f", ks.asArray().at(i).asNumber());
-        std::fprintf(stderr, "\n");
-        for (double t : {0.1, 0.55, 1.5}) {
-            const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) +
-                                  "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":" + std::to_string(t) + "}}";
-            const auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
-            std::fprintf(stderr, "[duck]   read t=%.2f volumeDb=%s\n", t,
-                         r ? std::to_string(r.value().at("result").at("volumeDb").asNumber(-999)).c_str() : "parse-failed");
-        }
-    }
     edited();
     return true;
 }
