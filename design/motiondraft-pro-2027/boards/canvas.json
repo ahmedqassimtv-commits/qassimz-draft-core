@@ -1,0 +1,3162 @@
+{
+ "v": 3,
+ "attachments": {},
+ "boards": {
+  "Splash.dc.html": {
+   "h": 440,
+   "page": "opening",
+   "title": "Opening screen",
+   "w": 720,
+   "x": 0,
+   "y": 0
+  },
+  "Home.dc.html": {
+   "h": 900,
+   "page": "opening",
+   "title": "Home",
+   "w": 1440,
+   "x": 800,
+   "y": 0
+  },
+  "FirstRun.dc.html": {
+   "h": 660,
+   "page": "opening",
+   "title": "First run · setup on first launch, step 2 of 4: pick a workspace",
+   "w": 1200,
+   "x": 2320,
+   "y": 0
+  },
+  "About.dc.html": {
+   "h": 400,
+   "page": "opening",
+   "title": "About MotionDraft Pro",
+   "w": 760,
+   "x": 3600,
+   "y": 0
+  },
+  "Account-SignIn-Licence.dc.html": {
+   "h": 600,
+   "page": "opening",
+   "title": "Account · sign in, activate a computer (3 of 3 used), trial ended",
+   "w": 1400,
+   "x": 0,
+   "y": 980
+  },
+  "FileIcons.dc.html": {
+   "h": 900,
+   "page": "opening",
+   "title": ".mdproj project file icons",
+   "w": 1440,
+   "x": 1480,
+   "y": 980
+  },
+  "FxFileIcons.dc.html": {
+   "h": 900,
+   "page": "opening",
+   "title": "Effect and template files · .mdfx .mdpreset .mdtpl .mdgt",
+   "w": 1440,
+   "x": 3000,
+   "y": 980
+  },
+  "Main.dc.html": {
+   "h": 900,
+   "page": "workspaces",
+   "title": "Default workspace · composition, timeline, Properties",
+   "w": 1440,
+   "x": 0,
+   "y": 0
+  },
+  "Animation.dc.html": {
+   "h": 900,
+   "page": "workspaces",
+   "title": "Animation workspace · Graph Editor (speed graph) with easy ease",
+   "w": 1440,
+   "x": 1520,
+   "y": 0
+  },
+  "Effects.dc.html": {
+   "h": 900,
+   "page": "workspaces",
+   "title": "Effects workspace · Effect Controls, Effects & Presets, effects on an adjustment layer",
+   "w": 1440,
+   "x": 3040,
+   "y": 0
+  },
+  "Tracking.dc.html": {
+   "h": 900,
+   "page": "workspaces",
+   "title": "Motion Tracking workspace · tracking a point on the felucca sail",
+   "w": 1440,
+   "x": 0,
+   "y": 980
+  },
+  "Text.dc.html": {
+   "h": 900,
+   "page": "workspaces",
+   "title": "Text workspace · editing a title, Character and Paragraph, a text animator",
+   "w": 1440,
+   "x": 1520,
+   "y": 980
+  },
+  "Render.dc.html": {
+   "h": 900,
+   "page": "workspaces",
+   "title": "Render workspace · Render Queue rendering one comp, one queued",
+   "w": 1440,
+   "x": 3040,
+   "y": 980
+  },
+  "EssentialGraphics.dc.html": {
+   "h": 900,
+   "page": "workspaces",
+   "title": "Essential Graphics · building a Motion Graphics Template for FilmDraft Pro",
+   "w": 1440,
+   "x": 0,
+   "y": 1960
+  },
+  "Progress.dc.html": {
+   "h": 700,
+   "page": "panels",
+   "title": "Progress panel · background tasks: proxies, Roto Brush, Content-Aware Fill, renders",
+   "w": 940,
+   "x": 0,
+   "y": 0
+  },
+  "EffectControls.dc.html": {
+   "h": 760,
+   "page": "panels",
+   "title": "Effect Controls panel · effects, curves, levels, menu and states",
+   "w": 1120,
+   "x": 1020,
+   "y": 0
+  },
+  "EffectsPresets.dc.html": {
+   "h": 760,
+   "page": "panels",
+   "title": "Effects & Presets panel · categories, search, panel menu",
+   "w": 1000,
+   "x": 2220,
+   "y": 0
+  },
+  "ProjectList.dc.html": {
+   "h": 450,
+   "page": "panels",
+   "title": "Project panel · list with every column, proxy and missing footage",
+   "w": 1140,
+   "x": 3300,
+   "y": 0
+  },
+  "CompViews.dc.html": {
+   "h": 620,
+   "page": "panels",
+   "title": "Composition panel · 4 views, 3D gizmo, region of interest, transparency",
+   "w": 1260,
+   "x": 0,
+   "y": 840
+  },
+  "LayerPanel.dc.html": {
+   "h": 480,
+   "page": "panels",
+   "title": "Layer panel · masks and Roto Brush",
+   "w": 1300,
+   "x": 1340,
+   "y": 840
+  },
+  "CharParaAlign.dc.html": {
+   "h": 480,
+   "page": "panels",
+   "title": "Character, Paragraph and Align panels",
+   "w": 1000,
+   "x": 2720,
+   "y": 840
+  },
+  "InfoAudioPreview.dc.html": {
+   "h": 530,
+   "page": "panels",
+   "title": "Info, Audio and Preview panels",
+   "w": 1000,
+   "x": 0,
+   "y": 1540
+  },
+  "TrackerPanel.dc.html": {
+   "h": 530,
+   "page": "panels",
+   "title": "Tracker panel, Warp Stabilizer and a track point",
+   "w": 1300,
+   "x": 1080,
+   "y": 1540
+  },
+  "ContentAwareFill.dc.html": {
+   "h": 520,
+   "page": "panels",
+   "title": "Content-Aware Fill panel",
+   "w": 380,
+   "x": 2460,
+   "y": 1540
+  },
+  "MotionTools.dc.html": {
+   "h": 400,
+   "page": "panels",
+   "title": "Wiggler, Smoother, Motion Sketch and Mask Interpolation",
+   "w": 1330,
+   "x": 2920,
+   "y": 1540
+  },
+  "PaintBrushes.dc.html": {
+   "h": 440,
+   "page": "panels",
+   "title": "Paint and Brushes panels",
+   "w": 700,
+   "x": 0,
+   "y": 2150
+  },
+  "PropertiesPanel.dc.html": {
+   "h": 620,
+   "page": "panels",
+   "title": "Properties panel · text, shape, camera and footage layers",
+   "w": 1300,
+   "x": 780,
+   "y": 2150
+  },
+  "Flowchart.dc.html": {
+   "h": 370,
+   "page": "panels",
+   "title": "Composition Flowchart and Mini-Flowchart",
+   "w": 1180,
+   "x": 2160,
+   "y": 2150
+  },
+  "Libraries.dc.html": {
+   "h": 580,
+   "page": "panels",
+   "title": "Libraries panel",
+   "w": 360,
+   "x": 3420,
+   "y": 2150
+  },
+  "Shortcuts.dc.html": {
+   "h": 860,
+   "page": "settings",
+   "title": "Keyboard Shortcuts · the After Effects key map",
+   "w": 1520,
+   "x": 0,
+   "y": 0
+  },
+  "CrashRecovery.dc.html": {
+   "h": 600,
+   "page": "dialogs",
+   "title": "Crash recovery · pick the recovered state, the auto-save or the last saved version",
+   "w": 900,
+   "x": 0,
+   "y": 0
+  },
+  "ExportQueue.dc.html": {
+   "h": 560,
+   "page": "dialogs",
+   "title": "Render notifications and queue status",
+   "w": 1060,
+   "x": 980,
+   "y": 0
+  },
+  "CompSettings.dc.html": {
+   "h": 640,
+   "page": "dialogs",
+   "title": "Composition Settings · Basic, Advanced and 3D Renderer",
+   "w": 1440,
+   "x": 2120,
+   "y": 0
+  },
+  "SolidCamLight.dc.html": {
+   "h": 640,
+   "page": "dialogs",
+   "title": "Solid, Camera and Light settings",
+   "w": 1440,
+   "x": 0,
+   "y": 720
+  },
+  "LayerDialogs.dc.html": {
+   "h": 460,
+   "page": "dialogs",
+   "title": "Layer dialogs · Pre-compose, Time Stretch, Auto-Orientation, Layer Settings",
+   "w": 1500,
+   "x": 1520,
+   "y": 720
+  },
+  "KeyframeDialogs.dc.html": {
+   "h": 460,
+   "page": "dialogs",
+   "title": "Keyframe dialogs · Velocity, Interpolation, Sequence Layers, Keyframe Assistant",
+   "w": 1500,
+   "x": 3100,
+   "y": 720
+  },
+  "InterpretFootage.dc.html": {
+   "h": 640,
+   "page": "dialogs",
+   "title": "Interpret Footage · Main Options and Color",
+   "w": 1000,
+   "x": 0,
+   "y": 1440
+  },
+  "ProjectSettings.dc.html": {
+   "h": 600,
+   "page": "dialogs",
+   "title": "Project Settings · rendering, colour and expressions",
+   "w": 1160,
+   "x": 1080,
+   "y": 1440
+  },
+  "RenderOutput.dc.html": {
+   "h": 680,
+   "page": "dialogs",
+   "title": "Render Settings and Output Module Settings",
+   "w": 1060,
+   "x": 2320,
+   "y": 1440
+  },
+  "CollectFiles.dc.html": {
+   "h": 520,
+   "page": "dialogs",
+   "title": "Collect Files and missing footage",
+   "w": 960,
+   "x": 3460,
+   "y": 1440
+  },
+  "SaveAlerts.dc.html": {
+   "h": 420,
+   "page": "dialogs",
+   "title": "Save changes, Increment and Save, opening a template",
+   "w": 1020,
+   "x": 0,
+   "y": 2200
+  },
+  "ImportFile.dc.html": {
+   "h": 480,
+   "page": "dialogs",
+   "title": "Import File · footage, a layered PSD and an image sequence",
+   "w": 1140,
+   "x": 1100,
+   "y": 2200
+  },
+  "Prefs-General.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · General",
+   "w": 1000,
+   "x": 0,
+   "y": 0
+  },
+  "Prefs-Previews.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Previews",
+   "w": 1000,
+   "x": 1080,
+   "y": 0
+  },
+  "Prefs-Display.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Display",
+   "w": 1000,
+   "x": 2160,
+   "y": 0
+  },
+  "Prefs-Import.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Import",
+   "w": 1000,
+   "x": 3240,
+   "y": 0
+  },
+  "Prefs-Output.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Output",
+   "w": 1000,
+   "x": 0,
+   "y": 780
+  },
+  "Prefs-GridsAndGuides.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Grids & Guides",
+   "w": 1000,
+   "x": 1080,
+   "y": 780
+  },
+  "Prefs-Labels.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Labels",
+   "w": 1000,
+   "x": 2160,
+   "y": 780
+  },
+  "Prefs-MediaAndDiskCache.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Media & Disk Cache",
+   "w": 1000,
+   "x": 3240,
+   "y": 780
+  },
+  "Prefs-VideoPreview.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Video Preview",
+   "w": 1000,
+   "x": 0,
+   "y": 1560
+  },
+  "Prefs-Appearance.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Appearance",
+   "w": 1000,
+   "x": 1080,
+   "y": 1560
+  },
+  "Prefs-NewProject.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · New Project",
+   "w": 1000,
+   "x": 2160,
+   "y": 1560
+  },
+  "Prefs-AutoSave.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Auto-Save",
+   "w": 1000,
+   "x": 3240,
+   "y": 1560
+  },
+  "Prefs-MemoryAndPerformance.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Memory & Performance",
+   "w": 1000,
+   "x": 0,
+   "y": 2340
+  },
+  "Prefs-AudioHardware.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Audio Hardware",
+   "w": 1000,
+   "x": 1080,
+   "y": 2340
+  },
+  "Prefs-AudioOutputMapping.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Audio Output Mapping",
+   "w": 1000,
+   "x": 2160,
+   "y": 2340
+  },
+  "Prefs-Type.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Type",
+   "w": 1000,
+   "x": 3240,
+   "y": 2340
+  },
+  "Prefs-ScriptingAndExpressions.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Scripting & Expressions",
+   "w": 1000,
+   "x": 0,
+   "y": 3120
+  },
+  "Prefs-ThreeD.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · 3D",
+   "w": 1000,
+   "x": 1080,
+   "y": 3120
+  },
+  "Prefs-Notifications.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Notifications",
+   "w": 1000,
+   "x": 2160,
+   "y": 3120
+  },
+  "Prefs-StartupAndRepair.dc.html": {
+   "h": 700,
+   "page": "preferences",
+   "title": "Preferences · Startup & Repair",
+   "w": 1000,
+   "x": 3240,
+   "y": 3120
+  },
+  "MenuBarAll.dc.html": {
+   "h": 1060,
+   "page": "menus",
+   "title": "Menu bar · every menu, with Layer › New and File › New open",
+   "w": 3260,
+   "x": 0,
+   "y": 0
+  },
+  "ContextMenus.dc.html": {
+   "h": 640,
+   "page": "menus",
+   "title": "Right-click menus · layer, keyframe, property, viewer, project item",
+   "w": 1460,
+   "x": 0,
+   "y": 1140
+  },
+  "States.dc.html": {
+   "h": 640,
+   "page": "states",
+   "title": "Empty, offline and loading states",
+   "w": 1380,
+   "x": 0,
+   "y": 0
+  },
+  "TimelineStates.dc.html": {
+   "h": 620,
+   "page": "states",
+   "title": "Timeline interactions · drag, trim, parent, keyframes, work area, solo, expression error, stretch, markers",
+   "w": 1420,
+   "x": 1460,
+   "y": 0
+  },
+  "ShapeTools.dc.html": {
+   "h": 900,
+   "page": "states",
+   "title": "Shape tools · drawing a lower-third box, shape contents and the Add menu",
+   "w": 1440,
+   "x": 2960,
+   "y": 0
+  },
+  "CommandPalette.dc.html": {
+   "h": 900,
+   "page": "states",
+   "title": "Command palette (Ctrl + K) · effects, commands, panels and help in one search (new in 2027)",
+   "w": 1440,
+   "x": 0,
+   "y": 980
+  },
+  "FxInstall.dc.html": {
+   "h": 620,
+   "page": "fx-inside",
+   "title": "Installing an effects pack · confirm, progress, done, error",
+   "w": 1700,
+   "x": 0,
+   "y": 0
+  },
+  "FxManager.dc.html": {
+   "h": 780,
+   "page": "fx-inside",
+   "title": "Effects Manager · installed packs, update, disable, uninstall",
+   "w": 1300,
+   "x": 1780,
+   "y": 0
+  },
+  "FxMissing.dc.html": {
+   "h": 400,
+   "page": "fx-inside",
+   "title": "Missing effects on open",
+   "w": 640,
+   "x": 3160,
+   "y": 0
+  },
+  "FxStates.dc.html": {
+   "h": 640,
+   "page": "fx-inside",
+   "title": "Applied effects · the stack in the timeline and Effect Controls, saving a preset",
+   "w": 1340,
+   "x": 0,
+   "y": 860
+  },
+  "FxLibrary.dc.html": {
+   "h": 880,
+   "page": "fx-inside",
+   "title": "Effects Library · browse effects with live previews on the selected layer",
+   "w": 1440,
+   "x": 1420,
+   "y": 860
+  },
+  "FxPanel.dc.html": {
+   "h": 900,
+   "page": "fx-inside",
+   "title": "Effects & Presets panel · categories open, every effect with its badges",
+   "w": 420,
+   "x": 2940,
+   "y": 860
+  },
+  "Presets.dc.html": {
+   "h": 560,
+   "page": "fx-inside",
+   "title": "Animation presets · text presets previewing on hover",
+   "w": 1300,
+   "x": 0,
+   "y": 1840
+  },
+  "FX-camera-blur.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Camera Lens Blur",
+   "w": 1000,
+   "x": 0,
+   "y": 0
+  },
+  "FX-directional-blur.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Directional Blur",
+   "w": 1000,
+   "x": 1080,
+   "y": 0
+  },
+  "FX-fast-box-blur.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Fast Box Blur",
+   "w": 1000,
+   "x": 2160,
+   "y": 0
+  },
+  "FX-gaussian-blur.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Gaussian Blur",
+   "w": 1000,
+   "x": 3240,
+   "y": 0
+  },
+  "FX-radial-blur.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Radial Blur",
+   "w": 1000,
+   "x": 0,
+   "y": 640
+  },
+  "FX-sharpen.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Sharpen",
+   "w": 1000,
+   "x": 1080,
+   "y": 640
+  },
+  "FX-unsharp-mask.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Unsharp Mask",
+   "w": 1000,
+   "x": 2160,
+   "y": 640
+  },
+  "FX-invert.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Invert",
+   "w": 1000,
+   "x": 3240,
+   "y": 640
+  },
+  "FX-minimax.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Minimax",
+   "w": 1000,
+   "x": 0,
+   "y": 1280
+  },
+  "FX-set-matte.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Set Matte",
+   "w": 1000,
+   "x": 1080,
+   "y": 1280
+  },
+  "FX-black-white.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Black & White",
+   "w": 1000,
+   "x": 2160,
+   "y": 1280
+  },
+  "FX-brightness-contrast.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Brightness & Contrast",
+   "w": 1000,
+   "x": 3240,
+   "y": 1280
+  },
+  "FX-change-to-color.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Change to Color",
+   "w": 1000,
+   "x": 0,
+   "y": 1920
+  },
+  "FX-color-balance.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Color Balance",
+   "w": 1000,
+   "x": 1080,
+   "y": 1920
+  },
+  "FX-colorama.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Colorama",
+   "w": 1000,
+   "x": 2160,
+   "y": 1920
+  },
+  "FX-curves.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Curves",
+   "w": 1000,
+   "x": 3240,
+   "y": 1920
+  },
+  "FX-exposure.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Exposure",
+   "w": 1000,
+   "x": 0,
+   "y": 2560
+  },
+  "FX-hue-saturation.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Hue/Saturation",
+   "w": 1000,
+   "x": 1080,
+   "y": 2560
+  },
+  "FX-color-pass.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Leave Color",
+   "w": 1000,
+   "x": 2160,
+   "y": 2560
+  },
+  "FX-levels.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Levels",
+   "w": 1000,
+   "x": 3240,
+   "y": 2560
+  },
+  "FX-lumetri-color.dc.html": {
+   "h": 1008,
+   "page": "fx-video",
+   "title": "Lumetri Color",
+   "w": 1000,
+   "x": 0,
+   "y": 3200
+  },
+  "FX-photo-filter.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Photo Filter",
+   "w": 1000,
+   "x": 1080,
+   "y": 3200
+  },
+  "FX-tint.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Tint",
+   "w": 1000,
+   "x": 2160,
+   "y": 3200
+  },
+  "FX-tritone.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Tritone",
+   "w": 1000,
+   "x": 3240,
+   "y": 3200
+  },
+  "FX-vibrance.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Vibrance",
+   "w": 1000,
+   "x": 0,
+   "y": 4288
+  },
+  "FX-bulge.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Bulge",
+   "w": 1000,
+   "x": 1080,
+   "y": 4288
+  },
+  "FX-corner-pin.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Corner Pin",
+   "w": 1000,
+   "x": 2160,
+   "y": 4288
+  },
+  "FX-displacement-map.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Displacement Map",
+   "w": 1000,
+   "x": 3240,
+   "y": 4288
+  },
+  "FX-mesh-warp.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Mesh Warp",
+   "w": 1000,
+   "x": 0,
+   "y": 4928
+  },
+  "FX-mirror.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Mirror",
+   "w": 1000,
+   "x": 1080,
+   "y": 4928
+  },
+  "FX-offset.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Offset",
+   "w": 1000,
+   "x": 2160,
+   "y": 4928
+  },
+  "FX-lens-distortion.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Optics Compensation",
+   "w": 1000,
+   "x": 3240,
+   "y": 4928
+  },
+  "FX-polar-coordinates.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Polar Coordinates",
+   "w": 1000,
+   "x": 0,
+   "y": 5568
+  },
+  "FX-transform-fx.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Transform",
+   "w": 1000,
+   "x": 1080,
+   "y": 5568
+  },
+  "FX-turbulent-displace.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Turbulent Displace",
+   "w": 1000,
+   "x": 2160,
+   "y": 5568
+  },
+  "FX-twirl.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Twirl",
+   "w": 1000,
+   "x": 3240,
+   "y": 5568
+  },
+  "FX-warp-stabilizer.dc.html": {
+   "h": 650,
+   "page": "fx-video",
+   "title": "Warp Stabilizer",
+   "w": 1000,
+   "x": 0,
+   "y": 6208
+  },
+  "FX-wave-warp.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Wave Warp",
+   "w": 1000,
+   "x": 1080,
+   "y": 6208
+  },
+  "FX-four-color-gradient.dc.html": {
+   "h": 614,
+   "page": "fx-video",
+   "title": "4-Color Gradient",
+   "w": 1000,
+   "x": 2160,
+   "y": 6208
+  },
+  "FX-audio-spectrum.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Audio Spectrum",
+   "w": 1000,
+   "x": 3240,
+   "y": 6208
+  },
+  "FX-audio-waveform.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Audio Waveform",
+   "w": 1000,
+   "x": 0,
+   "y": 6938
+  },
+  "FX-beam.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Beam",
+   "w": 1000,
+   "x": 1080,
+   "y": 6938
+  },
+  "FX-cell-pattern.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Cell Pattern",
+   "w": 1000,
+   "x": 2160,
+   "y": 6938
+  },
+  "FX-checkerboard.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Checkerboard",
+   "w": 1000,
+   "x": 3240,
+   "y": 6938
+  },
+  "FX-circle-fx.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Circle",
+   "w": 1000,
+   "x": 0,
+   "y": 7578
+  },
+  "FX-fill.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Fill",
+   "w": 1000,
+   "x": 1080,
+   "y": 7578
+  },
+  "FX-gradient.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Gradient Ramp",
+   "w": 1000,
+   "x": 2160,
+   "y": 7578
+  },
+  "FX-grid.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Grid",
+   "w": 1000,
+   "x": 3240,
+   "y": 7578
+  },
+  "FX-lens-flare.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Lens Flare",
+   "w": 1000,
+   "x": 0,
+   "y": 8218
+  },
+  "FX-stroke.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Stroke",
+   "w": 1000,
+   "x": 1080,
+   "y": 8218
+  },
+  "FX-write-on.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Write-on",
+   "w": 1000,
+   "x": 2160,
+   "y": 8218
+  },
+  "FX-spill-suppressor.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Advanced Spill Suppressor",
+   "w": 1000,
+   "x": 3240,
+   "y": 8218
+  },
+  "FX-extract.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Extract",
+   "w": 1000,
+   "x": 0,
+   "y": 8858
+  },
+  "FX-key-cleaner.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Key Cleaner",
+   "w": 1000,
+   "x": 1080,
+   "y": 8858
+  },
+  "FX-linear-color-key.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Linear Color Key",
+   "w": 1000,
+   "x": 2160,
+   "y": 8858
+  },
+  "FX-screen-key.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Screen Key",
+   "w": 1000,
+   "x": 3240,
+   "y": 8858
+  },
+  "FX-matte-choker.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Matte Choker",
+   "w": 1000,
+   "x": 0,
+   "y": 9498
+  },
+  "FX-refine-soft-matte.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Refine Soft Matte",
+   "w": 1000,
+   "x": 1080,
+   "y": 9498
+  },
+  "FX-simple-choker.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Simple Choker",
+   "w": 1000,
+   "x": 2160,
+   "y": 9498
+  },
+  "FX-film-grain.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Add Grain",
+   "w": 1000,
+   "x": 3240,
+   "y": 9498
+  },
+  "FX-fractal-noise.dc.html": {
+   "h": 614,
+   "page": "fx-video",
+   "title": "Fractal Noise",
+   "w": 1000,
+   "x": 0,
+   "y": 10138
+  },
+  "FX-median.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Median",
+   "w": 1000,
+   "x": 1080,
+   "y": 10138
+  },
+  "FX-noise.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Noise",
+   "w": 1000,
+   "x": 2160,
+   "y": 10138
+  },
+  "FX-remove-grain.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Remove Grain",
+   "w": 1000,
+   "x": 3240,
+   "y": 10138
+  },
+  "FX-bevel-alpha.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Bevel Alpha",
+   "w": 1000,
+   "x": 0,
+   "y": 10832
+  },
+  "FX-drop-shadow.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Drop Shadow",
+   "w": 1000,
+   "x": 1080,
+   "y": 10832
+  },
+  "FX-radial-shadow.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Radial Shadow",
+   "w": 1000,
+   "x": 2160,
+   "y": 10832
+  },
+  "FX-card-dance.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Card Dance",
+   "w": 1000,
+   "x": 3240,
+   "y": 10832
+  },
+  "FX-caustics.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Caustics",
+   "w": 1000,
+   "x": 0,
+   "y": 11472
+  },
+  "FX-particle-playground.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Particle Playground",
+   "w": 1000,
+   "x": 1080,
+   "y": 11472
+  },
+  "FX-shatter.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Shatter",
+   "w": 1000,
+   "x": 2160,
+   "y": 11472
+  },
+  "FX-wave-world.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Wave World",
+   "w": 1000,
+   "x": 3240,
+   "y": 11472
+  },
+  "FX-cartoon.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Cartoon",
+   "w": 1000,
+   "x": 0,
+   "y": 12112
+  },
+  "FX-emboss.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Emboss",
+   "w": 1000,
+   "x": 1080,
+   "y": 12112
+  },
+  "FX-find-edges.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Find Edges",
+   "w": 1000,
+   "x": 2160,
+   "y": 12112
+  },
+  "FX-glow.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Glow",
+   "w": 1000,
+   "x": 3240,
+   "y": 12112
+  },
+  "FX-mosaic.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Mosaic",
+   "w": 1000,
+   "x": 0,
+   "y": 12752
+  },
+  "FX-motion-tile.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Motion Tile",
+   "w": 1000,
+   "x": 1080,
+   "y": 12752
+  },
+  "FX-posterize.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Posterize",
+   "w": 1000,
+   "x": 2160,
+   "y": 12752
+  },
+  "FX-roughen-edges.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Roughen Edges",
+   "w": 1000,
+   "x": 3240,
+   "y": 12752
+  },
+  "FX-scatter.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Scatter",
+   "w": 1000,
+   "x": 0,
+   "y": 13392
+  },
+  "FX-strobe-light.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Strobe Light",
+   "w": 1000,
+   "x": 1080,
+   "y": 13392
+  },
+  "FX-texturize.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Texturize",
+   "w": 1000,
+   "x": 2160,
+   "y": 13392
+  },
+  "FX-numbers.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Numbers",
+   "w": 1000,
+   "x": 3240,
+   "y": 13392
+  },
+  "FX-timecode-fx.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Timecode",
+   "w": 1000,
+   "x": 0,
+   "y": 14032
+  },
+  "FX-echo.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Echo",
+   "w": 1000,
+   "x": 1080,
+   "y": 14032
+  },
+  "FX-pixel-motion-blur.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Pixel Motion Blur",
+   "w": 1000,
+   "x": 2160,
+   "y": 14032
+  },
+  "FX-posterize-time.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Posterize Time",
+   "w": 1000,
+   "x": 3240,
+   "y": 14032
+  },
+  "FX-time-displacement.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Time Displacement",
+   "w": 1000,
+   "x": 0,
+   "y": 14672
+  },
+  "FX-timewarp.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Timewarp",
+   "w": 1000,
+   "x": 1080,
+   "y": 14672
+  },
+  "FX-block-dissolve.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Block Dissolve",
+   "w": 1000,
+   "x": 2160,
+   "y": 14672
+  },
+  "FX-card-wipe.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Card Wipe",
+   "w": 1000,
+   "x": 3240,
+   "y": 14672
+  },
+  "FX-gradient-wipe.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Gradient Wipe",
+   "w": 1000,
+   "x": 0,
+   "y": 15312
+  },
+  "FX-iris-wipe.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Iris Wipe",
+   "w": 1000,
+   "x": 1080,
+   "y": 15312
+  },
+  "FX-linear-wipe.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Linear Wipe",
+   "w": 1000,
+   "x": 2160,
+   "y": 15312
+  },
+  "FX-radial-wipe.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Radial Wipe",
+   "w": 1000,
+   "x": 3240,
+   "y": 15312
+  },
+  "FX-venetian-blinds.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Venetian Blinds",
+   "w": 1000,
+   "x": 0,
+   "y": 15952
+  },
+  "FX-apply-color-lut.dc.html": {
+   "h": 560,
+   "page": "fx-video",
+   "title": "Apply Color LUT",
+   "w": 1000,
+   "x": 1080,
+   "y": 15952
+  },
+  "FX-backwards.dc.html": {
+   "h": 520,
+   "page": "fx-audio",
+   "title": "Backwards",
+   "w": 1000,
+   "x": 0,
+   "y": 0
+  },
+  "FX-bass-treble.dc.html": {
+   "h": 520,
+   "page": "fx-audio",
+   "title": "Bass & Treble",
+   "w": 1000,
+   "x": 1080,
+   "y": 0
+  },
+  "FX-delay.dc.html": {
+   "h": 520,
+   "page": "fx-audio",
+   "title": "Delay",
+   "w": 1000,
+   "x": 2160,
+   "y": 0
+  },
+  "FX-flange-chorus.dc.html": {
+   "h": 520,
+   "page": "fx-audio",
+   "title": "Flange & Chorus",
+   "w": 1000,
+   "x": 3240,
+   "y": 0
+  },
+  "FX-high-low-pass.dc.html": {
+   "h": 520,
+   "page": "fx-audio",
+   "title": "High-Low Pass",
+   "w": 1000,
+   "x": 0,
+   "y": 600
+  },
+  "FX-modulator.dc.html": {
+   "h": 520,
+   "page": "fx-audio",
+   "title": "Modulator",
+   "w": 1000,
+   "x": 1080,
+   "y": 600
+  },
+  "FX-parametric-eq.dc.html": {
+   "h": 672,
+   "page": "fx-audio",
+   "title": "Parametric EQ",
+   "w": 1000,
+   "x": 2160,
+   "y": 600
+  },
+  "FX-reverb.dc.html": {
+   "h": 520,
+   "page": "fx-audio",
+   "title": "Reverb",
+   "w": 1000,
+   "x": 3240,
+   "y": 600
+  },
+  "FX-stereo-mixer.dc.html": {
+   "h": 520,
+   "page": "fx-audio",
+   "title": "Stereo Mixer",
+   "w": 1000,
+   "x": 0,
+   "y": 1352
+  },
+  "FX-tone.dc.html": {
+   "h": 520,
+   "page": "fx-audio",
+   "title": "Tone",
+   "w": 1000,
+   "x": 1080,
+   "y": 1352
+  },
+  "FX-angle-control.dc.html": {
+   "h": 600,
+   "page": "fx-audio",
+   "title": "Angle Control",
+   "w": 1000,
+   "x": 2160,
+   "y": 1352
+  },
+  "FX-checkbox-control.dc.html": {
+   "h": 600,
+   "page": "fx-audio",
+   "title": "Checkbox Control",
+   "w": 1000,
+   "x": 3240,
+   "y": 1352
+  },
+  "FX-color-control.dc.html": {
+   "h": 600,
+   "page": "fx-audio",
+   "title": "Color Control",
+   "w": 1000,
+   "x": 0,
+   "y": 2032
+  },
+  "FX-dropdown-control.dc.html": {
+   "h": 600,
+   "page": "fx-audio",
+   "title": "Dropdown Menu Control",
+   "w": 1000,
+   "x": 1080,
+   "y": 2032
+  },
+  "FX-layer-control.dc.html": {
+   "h": 600,
+   "page": "fx-audio",
+   "title": "Layer Control",
+   "w": 1000,
+   "x": 2160,
+   "y": 2032
+  },
+  "FX-point-control.dc.html": {
+   "h": 600,
+   "page": "fx-audio",
+   "title": "Point Control",
+   "w": 1000,
+   "x": 3240,
+   "y": 2032
+  },
+  "FX-slider-control.dc.html": {
+   "h": 600,
+   "page": "fx-audio",
+   "title": "Slider Control",
+   "w": 1000,
+   "x": 0,
+   "y": 2712
+  },
+  "Tooltips.dc.html": {
+   "h": 280,
+   "page": "more",
+   "title": "Tooltips · simple, shortcut, description, disabled reason, hover info",
+   "w": 1560,
+   "x": 0,
+   "y": 0
+  },
+  "Docking.dc.html": {
+   "h": 650,
+   "page": "more",
+   "title": "Panel docking · drop zones, floating, resize, maximize, minimum sizes",
+   "w": 1560,
+   "x": 1640,
+   "y": 0
+  },
+  "Responsive.dc.html": {
+   "h": 600,
+   "page": "more",
+   "title": "Window sizes · compact, standard, wide, scaling rules",
+   "w": 1560,
+   "x": 0,
+   "y": 730
+  },
+  "Motion.dc.html": {
+   "h": 900,
+   "page": "more",
+   "title": "Motion spec · durations and easing",
+   "w": 1200,
+   "x": 1640,
+   "y": 730
+  },
+  "Keyframes.dc.html": {
+   "h": 520,
+   "page": "more",
+   "title": "Keyframes · interpolation types, states and the motion path",
+   "w": 1080,
+   "x": 2920,
+   "y": 730
+  },
+  "GraphEditorDetail.dc.html": {
+   "h": 340,
+   "page": "more",
+   "title": "Graph Editor · speed graph and value graph with bezier handles",
+   "w": 1340,
+   "x": 0,
+   "y": 1710
+  },
+  "Expressions.dc.html": {
+   "h": 660,
+   "page": "more",
+   "title": "Expressions · editor, language menu and error",
+   "w": 1300,
+   "x": 1420,
+   "y": 1710
+  },
+  "LayerTypes.dc.html": {
+   "h": 520,
+   "page": "more",
+   "title": "Layer types · every kind of layer and Layer › New",
+   "w": 1300,
+   "x": 2800,
+   "y": 1710
+  },
+  "ThreeD.dc.html": {
+   "h": 320,
+   "page": "more",
+   "title": "3D · gizmo for move, rotate, scale, camera tools, axis modes, lights",
+   "w": 1340,
+   "x": 0,
+   "y": 2450
+  },
+  "MasksMattes.dc.html": {
+   "h": 470,
+   "page": "more",
+   "title": "Masks and track mattes",
+   "w": 700,
+   "x": 1420,
+   "y": 2450
+  },
+  "RotoPuppet.dc.html": {
+   "h": 300,
+   "page": "more",
+   "title": "Roto Brush, Refine Edge and the Puppet tool",
+   "w": 1340,
+   "x": 2200,
+   "y": 2450
+  },
+  "Scopes.dc.html": {
+   "h": 940,
+   "page": "more",
+   "title": "Lumetri Scopes · parade, waveform, histogram and vectorscope computed from a real frame",
+   "w": 1600,
+   "x": 0,
+   "y": 3000
+  },
+  "RTL-Rules.dc.html": {
+   "h": 560,
+   "page": "themes",
+   "title": "Arabic and right-to-left rules",
+   "w": 900,
+   "x": 0,
+   "y": 0
+  },
+  "C-TokensLight.dc.html": {
+   "h": 700,
+   "page": "themes",
+   "title": "Light theme tokens",
+   "w": 900,
+   "x": 980,
+   "y": 0
+  },
+  "Light-Main.dc.html": {
+   "h": 900,
+   "page": "themes",
+   "title": "Light theme · Default workspace",
+   "w": 1440,
+   "x": 1960,
+   "y": 0
+  },
+  "Light-Home.dc.html": {
+   "h": 900,
+   "page": "themes",
+   "title": "Light theme · Home",
+   "w": 1440,
+   "x": 0,
+   "y": 980
+  },
+  "RTL-Main.dc.html": {
+   "h": 900,
+   "page": "themes",
+   "title": "Arabic · right to left · Default workspace",
+   "w": 1440,
+   "x": 1520,
+   "y": 980
+  },
+  "RTL-Home.dc.html": {
+   "h": 900,
+   "page": "themes",
+   "title": "Arabic · right to left · Home",
+   "w": 1440,
+   "x": 3040,
+   "y": 980
+  },
+  "C-Tokens.dc.html": {
+   "h": 640,
+   "page": "components",
+   "title": "Colours, type and sizes",
+   "w": 1200,
+   "x": 0,
+   "y": 0
+  },
+  "C-Logo.dc.html": {
+   "h": 380,
+   "page": "components",
+   "title": "Logo in the app",
+   "w": 1000,
+   "x": 1280,
+   "y": 0
+  },
+  "C-Button.dc.html": {
+   "h": 440,
+   "page": "components",
+   "title": "Button",
+   "w": 1000,
+   "x": 2360,
+   "y": 0
+  },
+  "C-Field.dc.html": {
+   "h": 440,
+   "page": "components",
+   "title": "Field and Dropdown",
+   "w": 1200,
+   "x": 0,
+   "y": 720
+  },
+  "C-Key.dc.html": {
+   "h": 220,
+   "page": "components",
+   "title": "Keyboard key",
+   "w": 1000,
+   "x": 1280,
+   "y": 720
+  },
+  "C-Menu.dc.html": {
+   "h": 520,
+   "page": "components",
+   "title": "Menu bar and menu",
+   "w": 900,
+   "x": 2360,
+   "y": 720
+  },
+  "C-Panel.dc.html": {
+   "h": 340,
+   "page": "components",
+   "title": "Panel frame",
+   "w": 1100,
+   "x": 3340,
+   "y": 720
+  },
+  "C-Slider.dc.html": {
+   "h": 360,
+   "page": "components",
+   "title": "Slider and property row",
+   "w": 1100,
+   "x": 0,
+   "y": 1320
+  },
+  "C-Tabs.dc.html": {
+   "h": 360,
+   "page": "components",
+   "title": "Tabs",
+   "w": 1200,
+   "x": 1180,
+   "y": 1320
+  },
+  "C-Toggle.dc.html": {
+   "h": 340,
+   "page": "components",
+   "title": "Checkbox, Switch, Radio",
+   "w": 1000,
+   "x": 2460,
+   "y": 1320
+  },
+  "C-ToolButton.dc.html": {
+   "h": 380,
+   "page": "components",
+   "title": "Tool button and tools panel",
+   "w": 1000,
+   "x": 3540,
+   "y": 1320
+  },
+  "C-LabelColors.dc.html": {
+   "h": 440,
+   "page": "components",
+   "title": "Label colours",
+   "w": 1200,
+   "x": 0,
+   "y": 1780
+  },
+  "C-MeterScroll.dc.html": {
+   "h": 360,
+   "page": "components",
+   "title": "Audio meter and scrollbars",
+   "w": 1100,
+   "x": 1280,
+   "y": 1780
+  },
+  "C-Ruler.dc.html": {
+   "h": 330,
+   "page": "components",
+   "title": "Time ruler, current-time indicator and markers",
+   "w": 1200,
+   "x": 2460,
+   "y": 1780
+  },
+  "C-LayerRow.dc.html": {
+   "h": 440,
+   "page": "components",
+   "title": "Layer row and layer bar",
+   "w": 1200,
+   "x": 0,
+   "y": 2300
+  },
+  "C-Switches.dc.html": {
+   "h": 470,
+   "page": "components",
+   "title": "Layer switches",
+   "w": 1200,
+   "x": 1280,
+   "y": 2300
+  },
+  "C-Keyframe.dc.html": {
+   "h": 440,
+   "page": "components",
+   "title": "Keyframe glyphs",
+   "w": 1000,
+   "x": 2560,
+   "y": 2300
+  },
+  "C-ViewerFooter.dc.html": {
+   "h": 470,
+   "page": "components",
+   "title": "Composition panel footer",
+   "w": 1000,
+   "x": 0,
+   "y": 2850
+  },
+  "C-Transport.dc.html": {
+   "h": 380,
+   "page": "components",
+   "title": "Preview controls",
+   "w": 1000,
+   "x": 1080,
+   "y": 2850
+  },
+  "Icon-adj-layer.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "adj-layer",
+   "w": 360,
+   "x": 0,
+   "y": 0
+  },
+  "Icon-align.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "align",
+   "w": 360,
+   "x": 400,
+   "y": 0
+  },
+  "Icon-anchor.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "anchor",
+   "w": 360,
+   "x": 800,
+   "y": 0
+  },
+  "Icon-bell.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "bell",
+   "w": 360,
+   "x": 1200,
+   "y": 0
+  },
+  "Icon-blade.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "blade",
+   "w": 360,
+   "x": 1600,
+   "y": 0
+  },
+  "Icon-brush.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "brush",
+   "w": 360,
+   "x": 2000,
+   "y": 0
+  },
+  "Icon-camera.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "camera",
+   "w": 360,
+   "x": 0,
+   "y": 240
+  },
+  "Icon-channels.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "channels",
+   "w": 360,
+   "x": 400,
+   "y": 240
+  },
+  "Icon-check.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "check",
+   "w": 360,
+   "x": 800,
+   "y": 240
+  },
+  "Icon-chevron-down.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "chevron-down",
+   "w": 360,
+   "x": 1200,
+   "y": 240
+  },
+  "Icon-chevron-left.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "chevron-left",
+   "w": 360,
+   "x": 1600,
+   "y": 240
+  },
+  "Icon-chevron-right.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "chevron-right",
+   "w": 360,
+   "x": 2000,
+   "y": 240
+  },
+  "Icon-clock.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "clock",
+   "w": 360,
+   "x": 0,
+   "y": 480
+  },
+  "Icon-close.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "close",
+   "w": 360,
+   "x": 400,
+   "y": 480
+  },
+  "Icon-cloud.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "cloud",
+   "w": 360,
+   "x": 800,
+   "y": 480
+  },
+  "Icon-cloud-sync.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "cloud-sync",
+   "w": 360,
+   "x": 1200,
+   "y": 480
+  },
+  "Icon-collapse.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "collapse",
+   "w": 360,
+   "x": 1600,
+   "y": 480
+  },
+  "Icon-cube.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "cube",
+   "w": 360,
+   "x": 2000,
+   "y": 480
+  },
+  "Icon-dolly.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "dolly",
+   "w": 360,
+   "x": 0,
+   "y": 720
+  },
+  "Icon-dot.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "dot",
+   "w": 360,
+   "x": 400,
+   "y": 720
+  },
+  "Icon-ease.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "ease",
+   "w": 360,
+   "x": 800,
+   "y": 720
+  },
+  "Icon-ease-in.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "ease-in",
+   "w": 360,
+   "x": 1200,
+   "y": 720
+  },
+  "Icon-ease-out.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "ease-out",
+   "w": 360,
+   "x": 1600,
+   "y": 720
+  },
+  "Icon-effect-sw.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "effect-sw",
+   "w": 360,
+   "x": 2000,
+   "y": 720
+  },
+  "Icon-ellipse.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "ellipse",
+   "w": 360,
+   "x": 0,
+   "y": 960
+  },
+  "Icon-eraser.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "eraser",
+   "w": 360,
+   "x": 400,
+   "y": 960
+  },
+  "Icon-export.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "export",
+   "w": 360,
+   "x": 800,
+   "y": 960
+  },
+  "Icon-eye.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "eye",
+   "w": 360,
+   "x": 1200,
+   "y": 960
+  },
+  "Icon-eyedropper.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "eyedropper",
+   "w": 360,
+   "x": 1600,
+   "y": 960
+  },
+  "Icon-fill.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "fill",
+   "w": 360,
+   "x": 2000,
+   "y": 960
+  },
+  "Icon-film.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "film",
+   "w": 360,
+   "x": 0,
+   "y": 1200
+  },
+  "Icon-fit.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "fit",
+   "w": 360,
+   "x": 400,
+   "y": 1200
+  },
+  "Icon-folder.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "folder",
+   "w": 360,
+   "x": 800,
+   "y": 1200
+  },
+  "Icon-folder-plus.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "folder-plus",
+   "w": 360,
+   "x": 1200,
+   "y": 1200
+  },
+  "Icon-frame-blend.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "frame-blend",
+   "w": 360,
+   "x": 1600,
+   "y": 1200
+  },
+  "Icon-fx.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "fx",
+   "w": 360,
+   "x": 2000,
+   "y": 1200
+  },
+  "Icon-go-in.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "go-in",
+   "w": 360,
+   "x": 0,
+   "y": 1440
+  },
+  "Icon-go-out.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "go-out",
+   "w": 360,
+   "x": 400,
+   "y": 1440
+  },
+  "Icon-graph-ed.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "graph-ed",
+   "w": 360,
+   "x": 800,
+   "y": 1440
+  },
+  "Icon-grid.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "grid",
+   "w": 360,
+   "x": 1200,
+   "y": 1440
+  },
+  "Icon-guides.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "guides",
+   "w": 360,
+   "x": 1600,
+   "y": 1440
+  },
+  "Icon-hand.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "hand",
+   "w": 360,
+   "x": 2000,
+   "y": 1440
+  },
+  "Icon-hold.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "hold",
+   "w": 360,
+   "x": 0,
+   "y": 1680
+  },
+  "Icon-home.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "home",
+   "w": 360,
+   "x": 400,
+   "y": 1680
+  },
+  "Icon-image.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "image",
+   "w": 360,
+   "x": 800,
+   "y": 1680
+  },
+  "Icon-import.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "import",
+   "w": 360,
+   "x": 1200,
+   "y": 1680
+  },
+  "Icon-info.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "info",
+   "w": 360,
+   "x": 1600,
+   "y": 1680
+  },
+  "Icon-key-f.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "key-f",
+   "w": 360,
+   "x": 2000,
+   "y": 1680
+  },
+  "Icon-keyframe.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "keyframe",
+   "w": 360,
+   "x": 0,
+   "y": 1920
+  },
+  "Icon-label.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "label",
+   "w": 360,
+   "x": 400,
+   "y": 1920
+  },
+  "Icon-layers.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "layers",
+   "w": 360,
+   "x": 800,
+   "y": 1920
+  },
+  "Icon-light-obj.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "light-obj",
+   "w": 360,
+   "x": 1200,
+   "y": 1920
+  },
+  "Icon-linear.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "linear",
+   "w": 360,
+   "x": 1600,
+   "y": 1920
+  },
+  "Icon-link.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "link",
+   "w": 360,
+   "x": 2000,
+   "y": 1920
+  },
+  "Icon-lock.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "lock",
+   "w": 360,
+   "x": 0,
+   "y": 2160
+  },
+  "Icon-loop.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "loop",
+   "w": 360,
+   "x": 400,
+   "y": 2160
+  },
+  "Icon-mask.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "mask",
+   "w": 360,
+   "x": 800,
+   "y": 2160
+  },
+  "Icon-menu.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "menu",
+   "w": 360,
+   "x": 1200,
+   "y": 2160
+  },
+  "Icon-meter.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "meter",
+   "w": 360,
+   "x": 1600,
+   "y": 2160
+  },
+  "Icon-minus.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "minus",
+   "w": 360,
+   "x": 2000,
+   "y": 2160
+  },
+  "Icon-monitor.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "monitor",
+   "w": 360,
+   "x": 0,
+   "y": 2400
+  },
+  "Icon-more.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "more",
+   "w": 360,
+   "x": 400,
+   "y": 2400
+  },
+  "Icon-motion-blur.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "motion-blur",
+   "w": 360,
+   "x": 800,
+   "y": 2400
+  },
+  "Icon-nodes.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "nodes",
+   "w": 360,
+   "x": 1200,
+   "y": 2400
+  },
+  "Icon-null-obj.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "null-obj",
+   "w": 360,
+   "x": 1600,
+   "y": 2400
+  },
+  "Icon-obj-mask.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "obj-mask",
+   "w": 360,
+   "x": 2000,
+   "y": 2400
+  },
+  "Icon-orbit.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "orbit",
+   "w": 360,
+   "x": 0,
+   "y": 2640
+  },
+  "Icon-pan-cam.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "pan-cam",
+   "w": 360,
+   "x": 400,
+   "y": 2640
+  },
+  "Icon-panel.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "panel",
+   "w": 360,
+   "x": 800,
+   "y": 2640
+  },
+  "Icon-pause.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "pause",
+   "w": 360,
+   "x": 1200,
+   "y": 2640
+  },
+  "Icon-pen.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "pen",
+   "w": 360,
+   "x": 1600,
+   "y": 2640
+  },
+  "Icon-pickwhip.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "pickwhip",
+   "w": 360,
+   "x": 2000,
+   "y": 2640
+  },
+  "Icon-play.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "play",
+   "w": 360,
+   "x": 0,
+   "y": 2880
+  },
+  "Icon-plus.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "plus",
+   "w": 360,
+   "x": 400,
+   "y": 2880
+  },
+  "Icon-precomp.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "precomp",
+   "w": 360,
+   "x": 800,
+   "y": 2880
+  },
+  "Icon-proxy.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "proxy",
+   "w": 360,
+   "x": 1200,
+   "y": 2880
+  },
+  "Icon-puppet.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "puppet",
+   "w": 360,
+   "x": 1600,
+   "y": 2880
+  },
+  "Icon-quality.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "quality",
+   "w": 360,
+   "x": 2000,
+   "y": 2880
+  },
+  "Icon-rate.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "rate",
+   "w": 360,
+   "x": 0,
+   "y": 3120
+  },
+  "Icon-rect.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "rect",
+   "w": 360,
+   "x": 400,
+   "y": 3120
+  },
+  "Icon-reframe.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "reframe",
+   "w": 360,
+   "x": 800,
+   "y": 3120
+  },
+  "Icon-render.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "render",
+   "w": 360,
+   "x": 1200,
+   "y": 3120
+  },
+  "Icon-review.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "review",
+   "w": 360,
+   "x": 1600,
+   "y": 3120
+  },
+  "Icon-ripple.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "ripple",
+   "w": 360,
+   "x": 2000,
+   "y": 3120
+  },
+  "Icon-roll.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "roll",
+   "w": 360,
+   "x": 0,
+   "y": 3360
+  },
+  "Icon-roto.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "roto",
+   "w": 360,
+   "x": 400,
+   "y": 3360
+  },
+  "Icon-rulers.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "rulers",
+   "w": 360,
+   "x": 800,
+   "y": 3360
+  },
+  "Icon-search.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "search",
+   "w": 360,
+   "x": 1200,
+   "y": 3360
+  },
+  "Icon-select.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "select",
+   "w": 360,
+   "x": 1600,
+   "y": 3360
+  },
+  "Icon-shy.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "shy",
+   "w": 360,
+   "x": 2000,
+   "y": 3360
+  },
+  "Icon-slip.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "slip",
+   "w": 360,
+   "x": 0,
+   "y": 3600
+  },
+  "Icon-snap.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "snap",
+   "w": 360,
+   "x": 400,
+   "y": 3600
+  },
+  "Icon-solid.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "solid",
+   "w": 360,
+   "x": 800,
+   "y": 3600
+  },
+  "Icon-sparkle.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "sparkle",
+   "w": 360,
+   "x": 1200,
+   "y": 3600
+  },
+  "Icon-speaker.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "speaker",
+   "w": 360,
+   "x": 1600,
+   "y": 3600
+  },
+  "Icon-stamp.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "stamp",
+   "w": 360,
+   "x": 2000,
+   "y": 3600
+  },
+  "Icon-star.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "star",
+   "w": 360,
+   "x": 0,
+   "y": 3840
+  },
+  "Icon-step-back.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "step-back",
+   "w": 360,
+   "x": 400,
+   "y": 3840
+  },
+  "Icon-step-fwd.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "step-fwd",
+   "w": 360,
+   "x": 800,
+   "y": 3840
+  },
+  "Icon-stopwatch.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "stopwatch",
+   "w": 360,
+   "x": 1200,
+   "y": 3840
+  },
+  "Icon-track-fwd.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "track-fwd",
+   "w": 360,
+   "x": 1600,
+   "y": 3840
+  },
+  "Icon-transcript.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "transcript",
+   "w": 360,
+   "x": 2000,
+   "y": 3840
+  },
+  "Icon-transform.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "transform",
+   "w": 360,
+   "x": 0,
+   "y": 4080
+  },
+  "Icon-trash.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "trash",
+   "w": 360,
+   "x": 400,
+   "y": 4080
+  },
+  "Icon-type.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "type",
+   "w": 360,
+   "x": 800,
+   "y": 4080
+  },
+  "Icon-undo.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "undo",
+   "w": 360,
+   "x": 1200,
+   "y": 4080
+  },
+  "Icon-voice-iso.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "voice-iso",
+   "w": 360,
+   "x": 1600,
+   "y": 4080
+  },
+  "Icon-warn.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "warn",
+   "w": 360,
+   "x": 2000,
+   "y": 4080
+  },
+  "Icon-wave.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "wave",
+   "w": 360,
+   "x": 0,
+   "y": 4320
+  },
+  "Icon-wave-audio.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "wave-audio",
+   "w": 360,
+   "x": 400,
+   "y": 4320
+  },
+  "Icon-wrench2.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "wrench2",
+   "w": 360,
+   "x": 800,
+   "y": 4320
+  },
+  "Icon-zoom.dc.html": {
+   "h": 200,
+   "page": "icons",
+   "title": "zoom",
+   "w": 360,
+   "x": 1200,
+   "y": 4320
+  },
+  "Icon.dc.html": {
+   "h": 40,
+   "page": "library",
+   "title": "Icon (component)",
+   "w": 40,
+   "x": 0,
+   "y": 0
+  },
+  "Photo.dc.html": {
+   "h": 400,
+   "page": "library",
+   "title": "Photo (component · frame)",
+   "w": 600,
+   "x": 120,
+   "y": 0
+  }
+ },
+ "createdOnFiles": {
+  "at": "2026-12-17T12:00:00Z",
+  "v": 1
+ },
+ "designSystems": [
+  {
+   "artifact": "https://claude.ai/artifact/HQobdg1NSHDpCpLbWu5HUP",
+   "copiedAt": "2026-12-17T12:00:00Z",
+   "namespace": "effectdraft",
+   "title": "EffectDraft",
+   "version": null
+  }
+ ],
+ "launch": {
+  "page": "workspaces",
+  "view": "canvas"
+ },
+ "notes": {},
+ "order": [
+  "Splash.dc.html",
+  "Home.dc.html",
+  "FirstRun.dc.html",
+  "About.dc.html",
+  "Account-SignIn-Licence.dc.html",
+  "FileIcons.dc.html",
+  "FxFileIcons.dc.html",
+  "Main.dc.html",
+  "Animation.dc.html",
+  "Effects.dc.html",
+  "Tracking.dc.html",
+  "Text.dc.html",
+  "Render.dc.html",
+  "EssentialGraphics.dc.html",
+  "Progress.dc.html",
+  "EffectControls.dc.html",
+  "EffectsPresets.dc.html",
+  "ProjectList.dc.html",
+  "CompViews.dc.html",
+  "LayerPanel.dc.html",
+  "CharParaAlign.dc.html",
+  "InfoAudioPreview.dc.html",
+  "TrackerPanel.dc.html",
+  "ContentAwareFill.dc.html",
+  "MotionTools.dc.html",
+  "PaintBrushes.dc.html",
+  "PropertiesPanel.dc.html",
+  "Flowchart.dc.html",
+  "Libraries.dc.html",
+  "Shortcuts.dc.html",
+  "CrashRecovery.dc.html",
+  "ExportQueue.dc.html",
+  "CompSettings.dc.html",
+  "SolidCamLight.dc.html",
+  "LayerDialogs.dc.html",
+  "KeyframeDialogs.dc.html",
+  "InterpretFootage.dc.html",
+  "ProjectSettings.dc.html",
+  "RenderOutput.dc.html",
+  "CollectFiles.dc.html",
+  "SaveAlerts.dc.html",
+  "ImportFile.dc.html",
+  "Prefs-General.dc.html",
+  "Prefs-Previews.dc.html",
+  "Prefs-Display.dc.html",
+  "Prefs-Import.dc.html",
+  "Prefs-Output.dc.html",
+  "Prefs-GridsAndGuides.dc.html",
+  "Prefs-Labels.dc.html",
+  "Prefs-MediaAndDiskCache.dc.html",
+  "Prefs-VideoPreview.dc.html",
+  "Prefs-Appearance.dc.html",
+  "Prefs-NewProject.dc.html",
+  "Prefs-AutoSave.dc.html",
+  "Prefs-MemoryAndPerformance.dc.html",
+  "Prefs-AudioHardware.dc.html",
+  "Prefs-AudioOutputMapping.dc.html",
+  "Prefs-Type.dc.html",
+  "Prefs-ScriptingAndExpressions.dc.html",
+  "Prefs-ThreeD.dc.html",
+  "Prefs-Notifications.dc.html",
+  "Prefs-StartupAndRepair.dc.html",
+  "MenuBarAll.dc.html",
+  "ContextMenus.dc.html",
+  "States.dc.html",
+  "TimelineStates.dc.html",
+  "ShapeTools.dc.html",
+  "CommandPalette.dc.html",
+  "FxInstall.dc.html",
+  "FxManager.dc.html",
+  "FxMissing.dc.html",
+  "FxStates.dc.html",
+  "FxLibrary.dc.html",
+  "FxPanel.dc.html",
+  "Presets.dc.html",
+  "FX-camera-blur.dc.html",
+  "FX-directional-blur.dc.html",
+  "FX-fast-box-blur.dc.html",
+  "FX-gaussian-blur.dc.html",
+  "FX-radial-blur.dc.html",
+  "FX-sharpen.dc.html",
+  "FX-unsharp-mask.dc.html",
+  "FX-invert.dc.html",
+  "FX-minimax.dc.html",
+  "FX-set-matte.dc.html",
+  "FX-black-white.dc.html",
+  "FX-brightness-contrast.dc.html",
+  "FX-change-to-color.dc.html",
+  "FX-color-balance.dc.html",
+  "FX-colorama.dc.html",
+  "FX-curves.dc.html",
+  "FX-exposure.dc.html",
+  "FX-hue-saturation.dc.html",
+  "FX-color-pass.dc.html",
+  "FX-levels.dc.html",
+  "FX-lumetri-color.dc.html",
+  "FX-photo-filter.dc.html",
+  "FX-tint.dc.html",
+  "FX-tritone.dc.html",
+  "FX-vibrance.dc.html",
+  "FX-bulge.dc.html",
+  "FX-corner-pin.dc.html",
+  "FX-displacement-map.dc.html",
+  "FX-mesh-warp.dc.html",
+  "FX-mirror.dc.html",
+  "FX-offset.dc.html",
+  "FX-lens-distortion.dc.html",
+  "FX-polar-coordinates.dc.html",
+  "FX-transform-fx.dc.html",
+  "FX-turbulent-displace.dc.html",
+  "FX-twirl.dc.html",
+  "FX-warp-stabilizer.dc.html",
+  "FX-wave-warp.dc.html",
+  "FX-four-color-gradient.dc.html",
+  "FX-audio-spectrum.dc.html",
+  "FX-audio-waveform.dc.html",
+  "FX-beam.dc.html",
+  "FX-cell-pattern.dc.html",
+  "FX-checkerboard.dc.html",
+  "FX-circle-fx.dc.html",
+  "FX-fill.dc.html",
+  "FX-gradient.dc.html",
+  "FX-grid.dc.html",
+  "FX-lens-flare.dc.html",
+  "FX-stroke.dc.html",
+  "FX-write-on.dc.html",
+  "FX-spill-suppressor.dc.html",
+  "FX-extract.dc.html",
+  "FX-key-cleaner.dc.html",
+  "FX-linear-color-key.dc.html",
+  "FX-screen-key.dc.html",
+  "FX-matte-choker.dc.html",
+  "FX-refine-soft-matte.dc.html",
+  "FX-simple-choker.dc.html",
+  "FX-film-grain.dc.html",
+  "FX-fractal-noise.dc.html",
+  "FX-median.dc.html",
+  "FX-noise.dc.html",
+  "FX-remove-grain.dc.html",
+  "FX-bevel-alpha.dc.html",
+  "FX-drop-shadow.dc.html",
+  "FX-radial-shadow.dc.html",
+  "FX-card-dance.dc.html",
+  "FX-caustics.dc.html",
+  "FX-particle-playground.dc.html",
+  "FX-shatter.dc.html",
+  "FX-wave-world.dc.html",
+  "FX-cartoon.dc.html",
+  "FX-emboss.dc.html",
+  "FX-find-edges.dc.html",
+  "FX-glow.dc.html",
+  "FX-mosaic.dc.html",
+  "FX-motion-tile.dc.html",
+  "FX-posterize.dc.html",
+  "FX-roughen-edges.dc.html",
+  "FX-scatter.dc.html",
+  "FX-strobe-light.dc.html",
+  "FX-texturize.dc.html",
+  "FX-numbers.dc.html",
+  "FX-timecode-fx.dc.html",
+  "FX-echo.dc.html",
+  "FX-pixel-motion-blur.dc.html",
+  "FX-posterize-time.dc.html",
+  "FX-time-displacement.dc.html",
+  "FX-timewarp.dc.html",
+  "FX-block-dissolve.dc.html",
+  "FX-card-wipe.dc.html",
+  "FX-gradient-wipe.dc.html",
+  "FX-iris-wipe.dc.html",
+  "FX-linear-wipe.dc.html",
+  "FX-radial-wipe.dc.html",
+  "FX-venetian-blinds.dc.html",
+  "FX-apply-color-lut.dc.html",
+  "FX-backwards.dc.html",
+  "FX-bass-treble.dc.html",
+  "FX-delay.dc.html",
+  "FX-flange-chorus.dc.html",
+  "FX-high-low-pass.dc.html",
+  "FX-modulator.dc.html",
+  "FX-parametric-eq.dc.html",
+  "FX-reverb.dc.html",
+  "FX-stereo-mixer.dc.html",
+  "FX-tone.dc.html",
+  "FX-angle-control.dc.html",
+  "FX-checkbox-control.dc.html",
+  "FX-color-control.dc.html",
+  "FX-dropdown-control.dc.html",
+  "FX-layer-control.dc.html",
+  "FX-point-control.dc.html",
+  "FX-slider-control.dc.html",
+  "Tooltips.dc.html",
+  "Docking.dc.html",
+  "Responsive.dc.html",
+  "Motion.dc.html",
+  "Keyframes.dc.html",
+  "GraphEditorDetail.dc.html",
+  "Expressions.dc.html",
+  "LayerTypes.dc.html",
+  "ThreeD.dc.html",
+  "MasksMattes.dc.html",
+  "RotoPuppet.dc.html",
+  "Scopes.dc.html",
+  "RTL-Rules.dc.html",
+  "C-TokensLight.dc.html",
+  "Light-Main.dc.html",
+  "Light-Home.dc.html",
+  "RTL-Main.dc.html",
+  "RTL-Home.dc.html",
+  "C-Tokens.dc.html",
+  "C-Logo.dc.html",
+  "C-Button.dc.html",
+  "C-Field.dc.html",
+  "C-Key.dc.html",
+  "C-Menu.dc.html",
+  "C-Panel.dc.html",
+  "C-Slider.dc.html",
+  "C-Tabs.dc.html",
+  "C-Toggle.dc.html",
+  "C-ToolButton.dc.html",
+  "C-LabelColors.dc.html",
+  "C-MeterScroll.dc.html",
+  "C-Ruler.dc.html",
+  "C-LayerRow.dc.html",
+  "C-Switches.dc.html",
+  "C-Keyframe.dc.html",
+  "C-ViewerFooter.dc.html",
+  "C-Transport.dc.html",
+  "Icon-adj-layer.dc.html",
+  "Icon-align.dc.html",
+  "Icon-anchor.dc.html",
+  "Icon-bell.dc.html",
+  "Icon-blade.dc.html",
+  "Icon-brush.dc.html",
+  "Icon-camera.dc.html",
+  "Icon-channels.dc.html",
+  "Icon-check.dc.html",
+  "Icon-chevron-down.dc.html",
+  "Icon-chevron-left.dc.html",
+  "Icon-chevron-right.dc.html",
+  "Icon-clock.dc.html",
+  "Icon-close.dc.html",
+  "Icon-cloud.dc.html",
+  "Icon-cloud-sync.dc.html",
+  "Icon-collapse.dc.html",
+  "Icon-cube.dc.html",
+  "Icon-dolly.dc.html",
+  "Icon-dot.dc.html",
+  "Icon-ease.dc.html",
+  "Icon-ease-in.dc.html",
+  "Icon-ease-out.dc.html",
+  "Icon-effect-sw.dc.html",
+  "Icon-ellipse.dc.html",
+  "Icon-eraser.dc.html",
+  "Icon-export.dc.html",
+  "Icon-eye.dc.html",
+  "Icon-eyedropper.dc.html",
+  "Icon-fill.dc.html",
+  "Icon-film.dc.html",
+  "Icon-fit.dc.html",
+  "Icon-folder.dc.html",
+  "Icon-folder-plus.dc.html",
+  "Icon-frame-blend.dc.html",
+  "Icon-fx.dc.html",
+  "Icon-go-in.dc.html",
+  "Icon-go-out.dc.html",
+  "Icon-graph-ed.dc.html",
+  "Icon-grid.dc.html",
+  "Icon-guides.dc.html",
+  "Icon-hand.dc.html",
+  "Icon-hold.dc.html",
+  "Icon-home.dc.html",
+  "Icon-image.dc.html",
+  "Icon-import.dc.html",
+  "Icon-info.dc.html",
+  "Icon-key-f.dc.html",
+  "Icon-keyframe.dc.html",
+  "Icon-label.dc.html",
+  "Icon-layers.dc.html",
+  "Icon-light-obj.dc.html",
+  "Icon-linear.dc.html",
+  "Icon-link.dc.html",
+  "Icon-lock.dc.html",
+  "Icon-loop.dc.html",
+  "Icon-mask.dc.html",
+  "Icon-menu.dc.html",
+  "Icon-meter.dc.html",
+  "Icon-minus.dc.html",
+  "Icon-monitor.dc.html",
+  "Icon-more.dc.html",
+  "Icon-motion-blur.dc.html",
+  "Icon-nodes.dc.html",
+  "Icon-null-obj.dc.html",
+  "Icon-obj-mask.dc.html",
+  "Icon-orbit.dc.html",
+  "Icon-pan-cam.dc.html",
+  "Icon-panel.dc.html",
+  "Icon-pause.dc.html",
+  "Icon-pen.dc.html",
+  "Icon-pickwhip.dc.html",
+  "Icon-play.dc.html",
+  "Icon-plus.dc.html",
+  "Icon-precomp.dc.html",
+  "Icon-proxy.dc.html",
+  "Icon-puppet.dc.html",
+  "Icon-quality.dc.html",
+  "Icon-rate.dc.html",
+  "Icon-rect.dc.html",
+  "Icon-reframe.dc.html",
+  "Icon-render.dc.html",
+  "Icon-review.dc.html",
+  "Icon-ripple.dc.html",
+  "Icon-roll.dc.html",
+  "Icon-roto.dc.html",
+  "Icon-rulers.dc.html",
+  "Icon-search.dc.html",
+  "Icon-select.dc.html",
+  "Icon-shy.dc.html",
+  "Icon-slip.dc.html",
+  "Icon-snap.dc.html",
+  "Icon-solid.dc.html",
+  "Icon-sparkle.dc.html",
+  "Icon-speaker.dc.html",
+  "Icon-stamp.dc.html",
+  "Icon-star.dc.html",
+  "Icon-step-back.dc.html",
+  "Icon-step-fwd.dc.html",
+  "Icon-stopwatch.dc.html",
+  "Icon-track-fwd.dc.html",
+  "Icon-transcript.dc.html",
+  "Icon-transform.dc.html",
+  "Icon-trash.dc.html",
+  "Icon-type.dc.html",
+  "Icon-undo.dc.html",
+  "Icon-voice-iso.dc.html",
+  "Icon-warn.dc.html",
+  "Icon-wave.dc.html",
+  "Icon-wave-audio.dc.html",
+  "Icon-wrench2.dc.html",
+  "Icon-zoom.dc.html",
+  "Icon.dc.html",
+  "Photo.dc.html"
+ ],
+ "pages": [
+  {
+   "id": "opening",
+   "name": "Opening · splash, file icons, Home"
+  },
+  {
+   "id": "workspaces",
+   "name": "Workspaces · Default, Animation, Effects, Motion Tracking, Text, Render, Essential Graphics"
+  },
+  {
+   "id": "panels",
+   "name": "Panels · every panel"
+  },
+  {
+   "id": "settings",
+   "name": "Settings · keyboard shortcuts"
+  },
+  {
+   "id": "dialogs",
+   "name": "Dialogs · composition, layers, keyframes, footage, project, render, save"
+  },
+  {
+   "id": "preferences",
+   "name": "Preferences · all 20 pages"
+  },
+  {
+   "id": "menus",
+   "name": "Menus · menu bar and right-click menus"
+  },
+  {
+   "id": "states",
+   "name": "States · timeline interactions, shapes, command palette, empty and loading"
+  },
+  {
+   "id": "fx-inside",
+   "name": "Effects · inside the app: library, panel, presets, manager, install, applied stack"
+  },
+  {
+   "id": "fx-video",
+   "name": "Effects · every video effect, one board each (98)"
+  },
+  {
+   "id": "fx-audio",
+   "name": "Effects · audio effects and expression controls, one board each (17)"
+  },
+  {
+   "id": "more",
+   "name": "Details · keyframes, graph editor, expressions, layer types, 3D, masks, roto, docking, sizes, motion, tooltips, scopes"
+  },
+  {
+   "id": "themes",
+   "name": "Themes · light theme and Arabic right-to-left"
+  },
+  {
+   "id": "components",
+   "name": "Components · one board per QML component, with states"
+  },
+  {
+   "id": "icons",
+   "name": "Icons · each icon alone, 5 sizes and 6 states (112)"
+  },
+  {
+   "id": "library",
+   "name": "Library · Icon and Photo building blocks"
+  }
+ ],
+ "title": "MotionDraft Pro 2027"
+}

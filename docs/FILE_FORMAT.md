@@ -4,11 +4,14 @@
 
 | البرنامج | الامتداد | النوع في manifest |
 |---|---|---|
-| FilmDraft Pro (مونتاج) | `.qdmovie` | `movie` |
-| MotionDraft Pro (موشن جرافيك) | `.qdmotion` | `motion` |
+| FilmDraft Pro 2027 (مونتاج) | `.fdproj` (والقديم `.qdmovie` بيتفتح) | `movie` |
+| MotionDraft Pro 2027 (موشن جرافيك): مشروع | `.mdproj` | `motion` |
+| MotionDraft Pro: حزمة إفكتات / Animation preset / قالب مشروع / Motion Graphics Template | `.mdfx` / `.mdpreset` / `.mdtpl` / `.mdgt` | — |
 | FotoDraft (تصميم صور) | `.qdphoto` | `photo` |
 | AudioDraft (صوت) | `.qdsound` | `sound` |
 | عام / أي برنامج | `.qdraft` | `generic` |
+
+الامتدادات بتاعة MotionDraft جاية من تصميمه (`design/motiondraft-pro-2027/HANDOFF.md`)، وشكل أيقوناتها في `FileIcons` و`FxFileIcons`. و`.qdphoto` و`.qdsound` لسه هتتراجع لما تصميم FotoDraft وAudioDraft ييجي.
 
 ## البنية
 
