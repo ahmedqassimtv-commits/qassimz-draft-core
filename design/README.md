@@ -26,7 +26,7 @@
 | MotionDraft Pro 2027 | **Barlow** | **Azeret Mono** | **Vazirmatn** | — |
 | EffectDraft Suite 2027 | **Barlow** (أرقام متساوية العرض، ومن غير أي خط Mono) | Barlow | **Vazirmatn** | **Geist SemiBold** |
 
-Barlow وAzeret Mono وGeist وVazirmatn كلهم رخصة **SIL OFL**: ينفع يتشحنوا مع برنامج تجاري، بشرط ملف الرخصة يطلع معاهم. ولما يتضافوا لـ `draftui/fonts/`، كل خط بيدخل ومعاه ملف الـ OFL بتاعه.
+Barlow وAzeret Mono وGeist وVazirmatn كلهم رخصة **SIL OFL**: ينفع يتشحنوا مع برنامج تجاري، بشرط ملف الرخصة يطلع معاهم. **الملفات نفسها موجودة** في `draftui/app-fonts/motiondraft-pro/` و`draftui/app-fonts/effectdraft-suite/`، بنفس العائلات والأوزان اللي في التصميم بالظبط، ومعاها رخصها وبصماتها (انظر `draftui/app-fonts/README.md`).
 
 ## الهوية
 
