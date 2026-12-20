@@ -85,6 +85,15 @@ void Editor::paintEmpty(const Rect& b, std::string_view) {
 }
 
 // ---------------------------------------------------------------- Source / Program (Main, C-Transport, C-MonitorFooter)
+const char* qualityLabel(float quality) {
+    // Exact halves, quarters, eighths and sixteenths of the frame.
+    if (quality >= 0.99f) return "Full";
+    if (quality >= 0.49f) return "1/2";
+    if (quality >= 0.24f) return "1/4";
+    if (quality >= 0.124f) return "1/8";
+    return "1/16";
+}
+
 void Editor::paintMonitor(bool program, const Rect& b) {
     if (program && m_trim.active) {  // Trim Mode takes the Program monitor's picture (TrimMode.cpp)
         paintTrimMode(b);
@@ -163,11 +172,15 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         }
         menu(items, b.x + 88, y1 + 26);
     });
-    const std::string q = program ? (m_quality >= 0.99f ? "Full" : m_quality >= 0.49f ? "1/2" : "1/4") : "1/2";
+    const std::string q = program ? qualityLabel(m_quality) : "1/2";
     dropdown(side + ":quality", {b.right() - (program ? 166 : 160), y1 + 4, program ? 45.f : 46.f, 20}, q, [this, program, b, y1] {
         if (!program) return;
         std::vector<MenuItem> items;
-        for (auto [label, cmd] : {std::pair{"Full", "quality:1"}, std::pair{"1/2", "quality:0.5"}, std::pair{"1/4", "quality:0.25"}}) {
+        // The resolutions the engine can render at. The playback quality is a multiplier on the frame's size, so 1/8
+        // and 1/16 are real sizes the engine renders, not labels: a render at 0.125 comes back one eighth as wide.
+        for (auto [label, cmd] : {std::pair{"Full", "quality:1"}, std::pair{"1/2", "quality:0.5"},
+                                  std::pair{"1/4", "quality:0.25"}, std::pair{"1/8", "quality:0.125"},
+                                  std::pair{"1/16", "quality:0.0625"}}) {
             MenuItem it;
             it.label = label;
             it.command = cmd;

@@ -36,6 +36,10 @@ using draftui::Canvas;
 using draftui::Color;
 using draftui::Rect;
 
+// The name of a playback resolution: the Program monitor, the Source monitor and the Reference Monitor show it the same
+// way, and every resolution the engine can render is named rather than rounded to one of three (Panels.cpp).
+const char* qualityLabel(float quality);
+
 enum class Cursor { Arrow, Hand, SizeWE, SizeNS, Move, IBeam, Blade, No };
 
 enum Mod : unsigned { ModShift = 1, ModCtrl = 2, ModAlt = 4 };
