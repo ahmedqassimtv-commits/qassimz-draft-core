@@ -375,6 +375,9 @@ bool Editor::acceptClipDialog() {
             ok = std::fabs(delta) < 0.05 ? true
                                          : qd_track_set_level(m_project, m_seq, track, "volume", std::clamp(current + delta, -96.0, 15.0)) == 1;
             if (!ok) why = lastError();
+            // Named on stderr as well as in the dialog: a silent refusal here is what made this take three runs to see.
+            if (!ok) std::fprintf(stderr, "normalize mix track: %s (track %llu, target %.2f, measured %.2f, current %.2f)\n",
+                                  why.c_str(), (unsigned long long)track, target, now, current);
         }
     } else if (d.kind == "paste-attrs") {
         unsigned what = 0;
