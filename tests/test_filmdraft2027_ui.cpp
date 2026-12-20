@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <functional>
 #include <string>
 #include <vector>
@@ -1255,4 +1256,109 @@ FTEST(filmdraft2027_copy_fills_the_attribute_clipboard_and_a_close_empties_it) {
     ed.command("Close Project");
     FCHECK(!ed.clipboardFilledForTests());
     FCHECK(ed.clipboardClipForTests() == 0);
+}
+
+FTEST(filmdraft2027_paste_attributes_carries_the_copied_clip_attributes) {
+    // Edit > Paste Attributes: the attributes Copy put on the clipboard arrive on every selected clip, through the
+    // engine's own mask. With nothing copied the command is greyed and says so.
+    FakeHost host(freshDir("fd2027_pasteattrs"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    const auto clipGet = [&](qd_id c) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" +
+                              std::to_string(c) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    const qd_id v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id from = qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                             0.0, 4.0, "Source");
+    const qd_id to = qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"8"}],"connections":[],"output":"8"})",
+                                           4.0, 4.0, "Target");
+    FCHECK(from != 0 && to != 0);
+    FCHECK(qd_effect_add(p, seq, from, "filter.blur") != 0);
+    FCHECK(qd_clip_set_volume(p, seq, from, -9.0, -1) == 1);
+    FCHECK(qd_clip_set_motion(p, seq, from, "scale", 2.0, 2.0, -1, 0) == 1);
+    ed.refreshForTests();
+    // Nothing copied: greyed, with the reason.
+    ed.selectForTests({to});
+    FCHECK(!ed.enabledForTests("Paste Attributes…"));
+    FCHECK(ed.disabledReasonForTests("Paste Attributes…") == "copy a clip first");
+    // Copy the source, paste onto the target.
+    ed.selectForTests({from});
+    ed.command("Copy");
+    FCHECK(ed.clipboardFilledForTests());
+    ed.selectForTests({to});
+    FCHECK(ed.enabledForTests("Paste Attributes…"));
+    const qd::Json beforeTo = clipGet(to);
+    FCHECK(beforeTo.at("effects").asArray().empty());
+    FCHECK(std::fabs(beforeTo.at("volumeDb").asNumber()) < 1e-6);
+    ed.command("Paste Attributes…");
+    FCHECK(ed.dialogOpen() == "paste-attrs");
+    FCHECK(ed.acceptClipDialogForTests() && ed.dialogOpen().empty());
+    const qd::Json afterTo = clipGet(to);
+    const qd::Json fromNow = clipGet(from);
+    FCHECK(afterTo.at("effects").asArray().size() == 1);
+    FCHECK(std::fabs(afterTo.at("volumeDb").asNumber() - -9.0) < 1e-6);
+    FCHECK(afterTo.at("motion").dump(0) == fromNow.at("motion").dump(0));
+    // The target keeps its own source and length: attributes were pasted, not the clip.
+    FCHECK(std::fabs(afterTo.at("start").asNumber() - 4.0) < 1e-6);
+    FCHECK(std::fabs(afterTo.at("duration").asNumber() - 4.0) < 1e-6);
+    FCHECK(afterTo.at("name").asString() == "Target");
+}
+
+// First run (board FirstRun): its drawn Workspace step is shown once per computer, and Continue records the choice.
+FTEST(filmdraft2027_first_run_is_the_workspace_step) {
+    const auto dir = freshDir("fd2027_firstrun");
+    {
+        FakeHost host(dir);
+        fd::Editor ed(host, paths());
+        std::string err;
+        FCHECK(ed.load(err));
+        FCHECK(ed.firstRunShown());  // a fresh settings folder: the step is shown before Home
+        ed.firstRunChoose(2);        // Audio
+        ed.firstRunFinish(false);
+        FCHECK(!ed.firstRunShown());
+    }
+    {  // what was recorded: the step is done and the tips setting is kept
+        std::ifstream in(fs::path(dir) / "preferences.json");
+        std::stringstream ss;
+        ss << in.rdbuf();
+        auto prefs = qd::Json::parse(ss.str());
+        FCHECK(prefs && prefs.value().at("General/First run").asString() == "done");
+        FCHECK(prefs.value().at("General/Show tool tips").isBool());
+    }
+    {  // the next launch goes straight to Home
+        FakeHost host(dir);
+        fd::Editor ed(host, paths());
+        std::string err;
+        FCHECK(ed.load(err));
+        FCHECK(!ed.firstRunShown());
+    }
+}
+
+// Effect Controls draws each effect's rows from its board (fx_specs.json): the board's order, and a row the engine
+// does not implement stays visible and disabled instead of disappearing.
+FTEST(filmdraft2027_effect_controls_rows_come_from_the_board) {
+    FakeHost host(freshDir("fd2027_ec_rows"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const qd::Json* blur = ed.effectSpec("filter.blur");
+    FCHECK(blur != nullptr && blur->at("rows").isArray() && blur->at("rows").size() == 3);
+    // The board's three rows, in its order: two the engine has, one it does not (Repeat Edge Pixels).
+    const auto plan = fd::effectRowPlan(*blur, {"Blurriness", "Blur Dimensions"});
+    FCHECK(plan.size() == 3);
+    FCHECK(plan[0] == "live:0" && plan[1] == "live:1");
+    FCHECK(plan[2] == "board:Repeat Edge Pixels");
+    // An engine parameter the board does not name is still drawn, after the board's rows.
+    const auto more = fd::effectRowPlan(*blur, {"Blurriness", "Something the board never names"});
+    FCHECK(more.size() == 4 && more.back() == "live:1");
+    // A row label the engine writes differently still matches (case and punctuation are ignored).
+    const auto loose = fd::effectRowPlan(*blur, {"blurriness", "BLUR-DIMENSIONS"});
+    FCHECK(loose[0] == "live:0" && loose[1] == "live:1");
 }

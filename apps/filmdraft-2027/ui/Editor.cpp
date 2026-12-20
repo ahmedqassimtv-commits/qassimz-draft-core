@@ -69,6 +69,9 @@ Editor::~Editor() {
 bool Editor::load(std::string& error) {
     loadPrefs();
     loadShortcuts();
+    // First run: until the board FirstRun's Workspace step has been finished on this computer.
+    m_firstRun = prefString("General", "First run", "") != "done";
+    m_firstRunTips = prefBool("General", "Show tool tips", true);
     auto menus = MenuSet::load(m_paths.menus);
     if (!menus) {
         error = menus.error().message;
@@ -220,6 +223,7 @@ bool Editor::newProject() {
     m_in = m_out = -1;
     m_home = false;
     applyRenderBackend();  // Preferences > Graphics: the renderer chosen there applies to the project that just opened
+    m_firstRun = false;  // a project means first run is behind us (board FirstRun)
     refresh();
     startPlayback();
     return true;
@@ -262,6 +266,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     m_selectedMedia = -1;
     m_in = m_out = -1;
     m_home = false;
+    m_firstRun = false;  // a project means first run is behind us (board FirstRun)
     refresh();
     startPlayback();
     zoomToSequence();
@@ -997,7 +1002,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Cut", "not wired yet: the program has no clipboard (the engine splits and removes clips)"},
         {"Paste", "not wired yet: the program has no clipboard"},
         {"Paste Insert", "not wired yet: the program has no clipboard"},
-        {"Paste Attributes…", "not wired yet: qd_clips_paste_attributes"},
         {"Rename…", "not wired yet: the engine renames bins, not clips"},
         {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
         {"Create Multi-Camera Source Sequence…", "not wired yet: qd_sequence_switch_angle carries the angles"},
@@ -1069,6 +1073,10 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Add Tracks…") return "open a sequence first";
     if (cmd == "Make Subsequence") return m_seq == 0 ? "open a sequence first" : "mark an in and an out first";
     if (cmd == "Copy") return "select a clip first";
+    if (cmd == "Paste Attributes…")
+        return !m_attrClip.filled ? "copy a clip first"
+             : m_attrClip.sequence != m_seq ? "copy a clip in this sequence first"
+             : m_selected.empty() ? "select a clip first" : "";
     if (cmd == "Remove Attributes…") return "select a clip first";
     if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out") return "set In and Out points first";
     if (cmd == "Render Selection") return "select a clip first";
@@ -1107,6 +1115,8 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Add Tracks…") return idle && m_seq != 0;
     if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
     if (cmd == "Copy") return idle && !m_selected.empty();
+    if (cmd == "Paste Attributes…")
+        return idle && !m_selected.empty() && m_attrClip.filled && m_attrClip.sequence == m_seq;
     if (cmd == "Remove Attributes…") return idle && !m_selected.empty();
     if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out")
         return idle && !m_rendering && m_in >= 0 && m_out > m_in;
@@ -1281,6 +1291,7 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Copy") { copyAttributes(); return; }
+    if (cmd == "Paste Attributes…") { openClipDialog("paste-attrs"); return; }
     if (cmd == "Nest…") { openClipDialog("nest"); return; }
     if (cmd == "Remove Attributes…") { openClipDialog("remove-attrs"); return; }
     if (cmd == "Link Media…") { openLinkMedia(); return; }

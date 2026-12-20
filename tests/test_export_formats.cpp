@@ -83,6 +83,9 @@ bool codecMatches(const std::string& got, const std::string& wanted) {
     if (wanted == "h264") return name == "h264";
     if (wanted == "hevc") return name == "hevc";
     if (wanted == "av1") return name == "av1" || name == "libdav1d" || name == "libaom-av1";
+    // APNG is PNG with an animation chunk: the encoder is "apng", but what a reader opens is the PNG decoder, and it
+    // is right to call it png. The animation is proved by the file having more than one frame, not by its name.
+    if (wanted == "apng") return name == "png" || name == "apng";
     if (wanted == "libvpx-vp9") return name == "vp9" || name == "libvpx-vp9";
     if (wanted == "prores_ks") return name == "prores" || name == "prores_ks";
     if (wanted == "dnxhd") return name == "dnxhd";

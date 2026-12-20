@@ -7,7 +7,7 @@
 | البرنامج | الدور | الحالة |
 |---|---|---|
 | **Draft Space** | البرنامج الرئيسي: تثبيت وتحديث وتشغيل البرامج (بديل Creative Cloud) | منطق التحديث جاهز في المحرك، والواجهة لاحقًا |
-| **FilmDraft Pro** | مونتاج فيديو (بديل Premiere Pro) · `.qdmovie` | **FilmDraft 2027 على DraftUI** (`apps/filmdraft-2027`) هو البرنامج الرسمي. تطبيق Qt/QML القديم (`apps/filmdraft-pro`) مجمّد كمرجع، مش المنتج المقصود |
+| **FilmDraft Pro** | مونتاج فيديو (بديل Premiere Pro) · `.qdmovie` | **FilmDraft 2027 على DraftUI** (`apps/filmdraft-2027`) هو البرنامج الرسمي. تطبيق Qt/QML القديم محفوظ كمرجع في `qt-frozen-reference`، ومش موجود في بناء المنتج |
 | **Motion Draft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) · `.qdmotion` | بعد FilmDraft Pro |
 | **Foto Draft** | تصميم وتعديل صور (بديل Photoshop) · `.qdphoto` | بعد FilmDraft Pro |
 | **Sound Draft** | صوت ومكساج (بديل Audition) · `.qdsound` | بعد FilmDraft Pro |
@@ -18,14 +18,13 @@
 
 | | الواجهة الرسمية | المجمّدة |
 |---|---|---|
-| البرنامج | `apps/filmdraft-2027` على `draftui/` | `apps/filmdraft-pro` (Qt 6 / QML) |
+| البرنامج | `apps/filmdraft-2027` على `draftui/` | `apps/filmdraft-pro` عند الوسم `qt-frozen-reference` (Qt 6 / QML) |
 | التقنية | Win32 + Direct2D + DirectWrite، وبيتكلم مع المحرك عن طريق الـ C API بس | Qt 6 / QML |
 | الحالة | كل شغل الواجهة بيتعمل هنا | مرجع للسلوك والمقارنة، مفيش شغل ميزات |
 | الدليل | أول التزام `fcfb776` وأساس DraftUI `08711ec` (18 ديسمبر 2026)، و301 لوحة في `draftui/boards` | آخر تغيير فيه إصلاح `296a34e` (19 ديسمبر 2026) |
 
-- **ليه القرار ده:** الواجهة القديمة بتبعت **221 معرّف أمر** (`apps/filmdraft-pro/COMMANDS.md`): 7 منهم بيتعاملوا في الواجهة نفسها (Main.qml)، والباقي بيوصل لـ `FilmDraftEngine::execute`، و**30 بس** منهم بيتنفذوا فعلاً (اتنين منهم `dev.*` للاختبار). الباقي بيتسجل `not connected yet` في `src/DraftCoreEngine.cpp`، ومنهم كل `export.*`، يعني أوامر التصدير فيه مش موصولة. البرنامج الجديد هو اللي بيصدّر فعلاً وبيشتغل على نفس المحرك.
-- **التطبيق القديم لسه في الريبو** وبيتبني محلياً لو Qt 6.4+ موجودة (`QD_BUILD_FILMDRAFT`، الافتراضي `ON`). وظيفتا ويندوز في [CI](.github/workflows/ci.yml) بتعطّلوا البناء القديم صراحةً بـ `-DQD_BUILD_FILMDRAFT=OFF`.
-- **القرار لسه محتاج تنفيذ في المثبّت:** `installer/QassimzDraft.iss` (سطر 72–73) لسه فيه اختصارات للتطبيقين، وبينقل ملفات مجلد التوزيع حسب اللي اتبنى، و`tools/ci/check_dist.py --with-app` لسه بيتأكد إن الاتنين موجودين. حدف القديم من المثبّت شغل بناء، مش توثيق، ومحدش عمله لسه.
+- **ليه القرار ده:** الواجهة القديمة بتبعت **221 معرّف أمر** (`apps/filmdraft-pro/COMMANDS.md` عند وسم المرجع): 7 منهم بيتعاملوا في الواجهة نفسها (Main.qml)، والباقي بيوصل لـ `FilmDraftEngine::execute`، و**30 بس** منهم بيتنفذوا فعلاً (اتنين منهم `dev.*` للاختبار). الباقي بيتسجل `not connected yet` في `src/DraftCoreEngine.cpp`، ومنهم كل `export.*`، يعني أوامر التصدير فيه مش موصولة. البرنامج الجديد هو اللي بيصدّر فعلاً وبيشتغل على نفس المحرك.
+- **تنفيذ القرار:** PR #143 شال تطبيق Qt من شجرة `main` ومن البناء والمثبّت. المرجع لسه موجود عند الوسم `qt-frozen-reference` (`f921fcc`). فحص `tools/ci/check_dist.py --with-app` بيرفض الحزمة لو فيها `FilmDraftPro.exe` القديم.
 
 **Draft Core محرك واحد.** أقسام الأمان والعزل والتخزين والحفظ الآمن اللي اتبنت قبل كده في مشروع qassimz-core اتدمجت جواه بالكامل، ومكانها في فولدر `qcore/` عشان مصدرها وسجل تعديلاتها يفضلوا واضحين، لكنها جزء من نفس المحرك ونفس البناء ونفس الاختبارات.
 
@@ -87,7 +86,8 @@ flowchart TB
     DS -.-> API
     MO -.-> API
     HTML --> API
-    API --> TL & PRJ & PB & RN & WS & SBX
+    API --> TL & PRJ & PB & RN & WS
+    API -.-> SBX
     TL --> FX
     PB --> RN
     RN --> FX & GPU & MED & TXT
@@ -103,7 +103,7 @@ flowchart TB
     TL & PRJ & RN & MED & STO & SEC --> BASE
 
     classDef pending stroke-dasharray: 5 5
-    class CLR,AFT,DS,MO pending
+    class CLR,AFT,DS,MO,SBX pending
 ```
 
 ### مسار ملف من الاستيراد لحد التصدير
@@ -139,7 +139,6 @@ qassimz-draft-core/
 │   └── src/draft_api.cpp       تنفيذه + جسر JSON
 ├── apps/
 │   ├── filmdraft-2027/         ✅ FilmDraft 2027: البرنامج الرسمي على DraftUI (Win32 + Direct2D)، بيكلم المحرك عن طريق الـ C API بس
-│   ├── filmdraft-pro/          مرجع مجمّد: واجهة Qt 6 / QML القديمة، مفيش شغل ميزات فيها ومش جزء من المنتج المقصود
 │   ├── qdraft_cli/             أداة سطر الأوامر
 │   └── qd-aex-host/            مضيف إفكتات After Effects في عملية منفصلة (ويندوز، تجربة شخصية)
 ├── draftui/                    ✅ يُشحن: واجهة DraftUI — 301 لوحة (boards) و tokens والخطوط والأيقونات والمينو
@@ -162,7 +161,7 @@ qassimz-draft-core/
 |---|---|---|---|
 | 1 | نقل الـ 26 قسم باختباراتها + بوابة عدد الاختبارات | ✅ مدموجة | `qcore/engine/` فيه 26 مجلد `qcore-*`، وكل واحد معاه اختبارات CTest؛ البوابة `.github/expected_counts.json` + وظيفة `gates` في `.github/workflows/ci.yml` |
 | 2 | الحفظ الآمن، سجل الاسترجاع، تقارير الأعطال | ✅ مدموجة ومتوصلة | `engine/src/core/SafeFile.cpp` ← `qcore::storage::write_file_atomic` · `engine/src/project/Recovery.cpp` ← `qcore::storage::recovery_journal` · `sdk/src/draft_api.cpp` ← `qcore::diagnostics::install_crash_handler` · `tests/test_recovery.cpp` |
-| 3 | الفاحص المعزول (AppContainer، بصمة العامل والأكواد، سقف ذاكرة) لكل صيغ المونتاج | ⚠️ موجود ومتوصّل في تطبيق Qt بس | `engine/src/media/MediaSandbox.cpp` و`qd_sandbox_*` في `sdk/include/qassimz/draft.h` و`tests/test_sandbox.cpp`؛ اللي بيناديه: `apps/filmdraft-pro/src/DraftCoreEngine.cpp`. تطبيق 2027 (`apps/filmdraft-2027`) لسه ما بيناديش الـ sandbox، فالاستيراد فيه بيقرأ الملف في نفس العملية |
+| 3 | فحص أول فريم بعملية منفصلة على ويندوز | ⚠️ موجود في المحرك ولسه مش موصول باستيراد DraftUI | `engine/src/media/MediaSandbox.cpp` و`qd_sandbox_*` في `sdk/include/qassimz/draft.h`؛ `tests/test_sandbox.cpp` ووظيفة `windows` في [CI](.github/workflows/ci.yml) |
 | 4 | الصور (PNG و JPEG و TIFF و WebP و PSD و Krita و GIMP...) بالقرّاء المحصّنة، الاتجاه، 16 بت، XMP | ✅ مدموجة | `engine/src/media/StillImage.cpp` ← `qcore::image` و`qcore::metadata` · `tests/test_still_image.cpp` |
 | 5 | ملفات Premiere ‏(.prproj): القراءة بعد فحص الضغط والحجم، والكتابة، وأوقات دقيقة | ✅ مدموجة | `engine/src/interop/Interchange.cpp` ← `qcore::interchange::read_prproj` · `tests/test_interchange.cpp` |
 | 6 | الصوت والوسائط والنص والخطوط | ⏸️ مؤجلة | `qcore-audio` و`qcore-text` مفيش حاجة في الشجرة بتنادي عليهم، والمحرك عنده نسخته الكاملة في `engine/src/audio/` و`engine/src/text/`؛ `qcore-fonts` بيستخدمه برنامج FontDraft بس |
@@ -211,25 +210,6 @@ qassimz-draft-core/
 - **Proxy:** توليد نسخ صغيرة للتنقل السريع، والتبديل بينها وبين الأصل بزرار واحد.
 - **تصحيح دقة المعاينة:** المؤثرات بنص أو ربع الدقة بقت شكلها مطابق للتصدير بالظبط (كان فيه مؤثرات زي الـ Blur شكلها في المعاينة غير التصدير). اختبار بيمر على كل المؤثرات.
 - **السرعة:** المشروع التجريبي على المعالج بس (نواتين): ربع الدقة 18 مللي ثانية للفريم (لحظي على 30 فريم في الثانية من غير ما يقع ولا فريم)، ونص الدقة من 154 لـ 45 مللي ثانية. الـ Blur بقى أسرع بالاستفادة من تماثل الـ kernel وتعليمات SIMD، وتحويل ألوان sRGB بقى بجداول جاهزة خطؤها حوالي واحد على مليون.
-
----
-
-## حجم الكود
-
-حوالي **204 ألف سطر** (C++ و GLSL و QML)، منهم حوالي **55 ألف سطر اختبارات**. القياس على `main` في 20 ديسمبر 2026 بـ `find … | xargs wc -l`.
-
-| الجزء | الأسطر |
-|---|---|
-| محرك المونتاج (`engine/src` + `engine/include`): التايم لاين، المشروع، الرندر، المؤثرات، الوسائط، الصوت، التبادل، النص، الألوان، التشغيل | 28,436 |
-| شيدرات كارت الشاشة | 1,078 |
-| الواجهة العامة (C API + جسر JSON) | 3,377 |
-| FilmDraft 2027 + DraftUI (`apps/filmdraft-2027` + `draftui/src`) | 14,702 |
-| FilmDraft Pro القديم (Qt/QML، مجمّد) | 7,587 |
-| أداة سطر الأوامر | 472 |
-| فحوصات المحرك (`tests/`) | 10,486 |
-| أقسام المنصة (`qcore/engine`) بلا اختباراتها: الاستضافة 15.2 ألف، الصور 14.5، التبادل 7.9، التخزين 5.5، الأمان 5.3، وغيرهم | 72,361 |
-| اختبارات أقسام المنصة | 44,904 |
-| برامج المنصة (`qcore/apps`): الفاحص المعزول و FontDraft وغيرهما | 13,758 |
 
 ---
 
@@ -337,5 +317,5 @@ ctest --test-dir build/qcore
 - **Vulkan / MoltenVK:** Apache 2.0، بتسمح بالاستخدام التجاري المغلق.
 - **خطوط الواجهة:** Vazirmatn برخصة SIL Open Font، و**ZT Nature** ملفه المرفق بيقول "Free for commercial use" بس وهو readme مش نص رخصة — محتاج تأكيد من المسبك قبل الشحن. الاتنين في `draftui/fonts/` ومعاهم نصوصهم. (خطوط Noto في CI بتتثبت كملفات اختبار للمحرك، مش بتتشحن.)
 - **HarfBuzz** و **fontconfig** و **Little CMS**: MIT. **FreeType**: FreeType License (زي BSD). **FriBidi**: LGPL 2.1، ربط ديناميكي.
-- **Qt:** لو التطبيق القديم اتشحن في أي وقت، فهو LGPL 3 وبيحتاج نصوص الترخيص في `Common\licenses` (`installer/licenses/qt.txt`). القرار إنه مرجع، لكن لازم نفحص محتوى المثبّت الفعلي؛ وجوده في الحزمة يتحقق من الملفات، مش من القرار.
+- **Qt:** PR #143 شال التطبيق القديم من بناء المنتج والمثبّت؛ اتأكد من محتويات أي حزمة فعلية قبل التوزيع. الوسم `qt-frozen-reference` مرجع للكود القديم، مش نسخة توزيع.
 - **الأسماء والعلامات:** مفيش فحص علامات تجارية موثّق لأي اسم من أسماء البرامج، ولا في الشجرة ولا في السجل. البند مفتوح ومحتاج محامي قبل الإطلاق.

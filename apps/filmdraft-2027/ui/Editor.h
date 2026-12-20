@@ -176,6 +176,10 @@ public:
     bool menuBarShown() const;
     bool barTitleShown(int index) const;
     const std::string& projectName() const { return m_projectName; }
+    // First run (board FirstRun): shown once, before Home, until it is finished (tests drive it directly).
+    bool firstRunShown() const { return m_firstRun; }
+    void firstRunChoose(int i) { m_firstRunWorkspace = i; }
+    void firstRunFinish(bool skip) { finishFirstRun(skip); }
     // The Project panel as the tests see it (board ProjectList): one line per row,
     // "depth|bin|name|frameRate|mediaStart|mediaDuration|videoInfo|codec", and the header that was clicked.
     std::vector<std::string> projectListRows();
@@ -284,6 +288,7 @@ public:
         signIn();
         return m_signInError;
     }
+    const qd::Json* effectSpec(const std::string& type) { return fxSpec(type); }  // tests: the effect's board
     std::string fxDescription(const std::string& type) {  // tests
         const qd::Json* s = fxSpec(type);
         return s ? s->at("description").asString() : std::string();
@@ -409,6 +414,13 @@ private:
 
     // ---- frame (Frame.cpp)
     void paintHome(float w, float h);
+    // FirstRun.cpp: the one step of board FirstRun that is drawn (Workspace), and the end of it.
+    void paintFirstRun(float w, float h);
+    void finishFirstRun(bool skipped);
+    bool m_firstRun = false;
+    int m_firstRunWorkspace = 0;
+    bool m_firstRunTips = true;
+    std::shared_ptr<draftui::Board> m_firstRunBoard;
     void paintMenuBar(float w);
     void paintHeader(float w);
     void paintWorkspace(const Rect& area);
@@ -956,5 +968,8 @@ private:
     std::atomic<bool> m_exporting{false};
     double m_exportProgress = 0;
 };
+
+// Effect Controls row order for one effect (EffectControls.cpp): the board's rows first, engine parameters after.
+std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);
 
 }  // namespace fd

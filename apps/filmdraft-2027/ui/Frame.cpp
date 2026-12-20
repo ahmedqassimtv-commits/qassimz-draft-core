@@ -39,6 +39,13 @@ void Editor::paint(Canvas& c, float width, float height) {
         return;
     }
     c.clear(T(C::pasteboard));
+    if (m_firstRun) {  // board FirstRun, before anything else (FirstRun.cpp)
+        paintFirstRun(width, height);
+        paintTooltip(width, height);
+        m_hits.swap(m_nextHits);
+        m_c = nullptr;
+        return;
+    }
     if (m_home) {
         // Home has no menu bar at all: New project and Open project are buttons on the screen, so there is nothing for a
         // menu strip to add. The bar belongs to the workspace, not to every screen.

@@ -4,7 +4,7 @@
 
 ## قرار الواجهة الواحدة (20 ديسمبر 2026)
 
-**البرنامج الرسمي هو FilmDraft 2027 على DraftUI (`apps/filmdraft-2027` + `draftui/`)، وتطبيق Qt/QML (`apps/filmdraft-pro`) مجمّد كمرجع ومش المنتج المقصود (وضع المثبّت الحالي موضح في README).** التفاصيل والأدلة في [README](../README.md) تحت عنوان "قرار الواجهة الواحدة". يعني "المرحلة 3" تحت بتتكلم عن برنامج واحد بس، والـ Qt مش نسخة تانية بتتبني بالتوازي.
+**البرنامج الرسمي هو FilmDraft 2027 على DraftUI (`apps/filmdraft-2027` + `draftui/`)، وتطبيق Qt/QML القديم خارج شجرة `main` والبناء والمثبّت بعد PR #143؛ المرجع محفوظ عند `qt-frozen-reference`.** التفاصيل والأدلة في [README](../README.md) تحت عنوان "قرار الواجهة الواحدة". يعني "المرحلة 3" تحت بتتكلم عن برنامج واحد بس، والـ Qt مش نسخة تانية بتتبني بالتوازي.
 
 الحالة بتفرّق بين كود موجود، مسار موصول بالبرنامج، واختبار على جهاز استخدام فعلي. نجاح [CI](../.github/workflows/ci.yml) مش بديل عن تجربة كاملة على أجهزة وملفات كاميرا مختلفة.
 
@@ -62,7 +62,7 @@
 - [ ] تحويل YUV → RGB على الكرت، وبقاء الفريم على الكرت من فك الترميز للعرض (محتاج ربط D3D11/Vulkan لكل منصة)
 
 ## الدفعة 2: الصلابة
-- [x] عملية منفصلة (sandbox worker) لفك الملفات غير الموثوقة: `qcore/apps/qassimz-ipc-worker` + `engine/src/media/MediaSandbox.cpp` + `qd_sandbox_*` في الـ C API، واختبارات في `tests/test_sandbox.cpp`، والـ CI بيبنيها ويشغّلها على ويندوز. **اللي لسه ناقص:** تطبيق 2027 ما بيناديش الـ sandbox في مسار الاستيراد، فالميزة موجودة ومتوصّلة في تطبيق Qt بس.
+- [x] عملية منفصلة (sandbox worker) لفك الملفات غير الموثوقة: `qcore/apps/qassimz-ipc-worker` + `engine/src/media/MediaSandbox.cpp` + `qd_sandbox_*` في الـ C API، واختبارات في `tests/test_sandbox.cpp`، والـ CI بيبنيها ويشغّلها على ويندوز. **اللي لسه ناقص:** تطبيق 2027 ما بيناديش الـ sandbox في مسار الاستيراد، فوجود العامل واختباراته مش معناه إن استيراد البرنامج معزول.
 - [x] Fuzzing لعشرة أهداف محددة: `fuzz/` فيه 10 أهداف (PSD، prproj، FCP7، FCPXML، OTIO، JSON، EDL، framecodec، package، cube)، ووظيفة `fuzz` في `.github/workflows/ci.yml` بتشغّل كل واحد 60 ثانية تحت ASan+UBSan على كل PR.
 - [x] CI على ويندوز ولينكس مع ASAN / UBSAN / TSAN: وظايف `linux` و`windows` و`windows-gpu` و`asan` و`tsan` و`qcore-tsan` و`fuzz` في `.github/workflows/ci.yml` (9 وظايف مع `gates` و`record-counts`).
 - [ ] CI على ماك: مفيش أي وظيفة على macOS في الـ workflows، فالبند ده لسه مفتوح (وماك خارج v1 بقرار المالك).
@@ -74,6 +74,7 @@
 - [ ] بقاء الإطارات على الـ GPU من فك الترميز حتى العرض (بدون نسخ للمعالج) — الخطوة الأولى اتعملت: نقل مضغوط (8 بت رفع، half تنزيل)
 - [x] قراءة وكتابة Motion/Opacity في `.prproj` (PR #85، `engine/src/interop/Interchange.cpp`)، وكل حاجة الكاتب ما يقدرش ينقلها بيقول اسمها بدل ما تضيع
 - [ ] استيراد Audition `.sesx` (مفيش قارئ ليه في الشجرة؛ `sesx` مذكور في `engine/src/hub/Hub.cpp` كربط نوع ملف بس)
+- [x] مصفوفة التصدير فيها AV1/WebM مع Opus وCineForm/QuickTime وGIF وAPNG متحركين لما البناء يقدر يكتبهم (PR #138، `engine/src/media/ExportMatrix.cpp` واختبارات `tests/test_export_formats.cpp`).
 - [ ] الشعار النهائي: الأيقونات موجودة (106 أيقونة SVG في `draftui/icons` وأيقونات أنواع الملفات في `installer/icons`)، والشعار نفسه قرار تصميم لسه مفتوح
 
 ## المرحلة 4: Motion Draft Pro + Foto Draft + Sound Draft
