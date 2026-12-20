@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - what this computer has: CPU cores, memory, OS.
+// Draft Core engine (EffectDraft Suite) - what this computer has: CPU cores, memory, OS.
 // The GPU side comes from qd::gpu (Vulkan) and the media side from hardwareCapabilities().
 #include <cstdint>
 #include <string>

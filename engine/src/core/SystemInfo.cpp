@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - CPU / memory / OS discovery for Windows, Linux and macOS.
+// Draft Core engine (EffectDraft Suite) - CPU / memory / OS discovery for Windows, Linux and macOS.
 #include "qd/core/SystemInfo.h"
 
 #include <algorithm>

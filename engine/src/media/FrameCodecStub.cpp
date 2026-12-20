@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - frame codec when built without FFmpeg: nothing is stored.
+// Draft Core engine (EffectDraft Suite) - frame codec when built without FFmpeg: nothing is stored.
 #include "qd/media/FrameCodec.h"
 
 #include <cmath>

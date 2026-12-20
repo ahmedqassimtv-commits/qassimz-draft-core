@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - work-stealing-free but simple and robust thread pool.
+// Draft Core engine (EffectDraft Suite) - work-stealing-free but simple and robust thread pool.
 // Used for parallel pixel processing, background decoding and rendering.
 #include <atomic>
 #include <condition_variable>
