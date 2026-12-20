@@ -16,7 +16,7 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
 | له كود قديم مستني ينتقل جوه المحرك، ومفيش برنامج | **MotionDraft Pro** (`legacy/vfx_core_lib`)، **FotoDraft** (`legacy/ps_engine`). الريبوهات القديمة بتاعتهم اتمسحت، والكود هنا |
 | اسم وخطة، ومفيش كود | AudioDraft، DraftEncoder، VectorDraft، DrawDraft، LayoutDraft، InterfaceDraft، ColorDraft، AssetDraft، ModelDraft، TextureDraft، MaterialDraft، SceneDraft، CharacterDraft، DocumentDraft، PDFDraft، QuickDraft |
 
-**EffectDraft Space** هو البرنامج اللي هيثبّت البرامج ويحدّثها ويفتحها (منطقه موجود في المحرك تحت `engine/hub`، والبرنامج نفسه لسه).
+**EffectDraft Suite** هو البرنامج اللي هيثبّت البرامج ويحدّثها ويفتحها (منطقه موجود في المحرك تحت `engine/hub`، والبرنامج نفسه لسه).
 
 ---
 
@@ -24,7 +24,7 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
 
 | الرابط | إيه هو | الحالة |
 |---|---|---|
-| [effectdraft.com](https://effectdraft.com) | الموقع الرئيسي: البرامج، EffectDraft Space، Draft AI، الخطط، عربي وإنجليزي | شغال |
+| [effectdraft.com](https://effectdraft.com) | الموقع الرئيسي: البرامج، EffectDraft Suite، Draft AI، الخطط، عربي وإنجليزي | شغال |
 | [account.effectdraft.com](https://account.effectdraft.com/signin/) | الحساب وتسجيل الدخول، وده نفس الحساب اللي البرنامج بيفتح بيه | شغال |
 | [help.effectdraft.com](https://help.effectdraft.com) | مركز المساعدة: مقالات FilmDraft Pro، وبحث، وتقييم المقالات | شغال |
 | [developer.effectdraft.com](https://developer.effectdraft.com) | المطوّرين: الـ SDK، والإضافات، ولوحات HTML، والصيغ المفتوحة | شغال، والمحتوى بيفتح بعد الإطلاق |
@@ -68,7 +68,7 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
 flowchart TB
     subgraph L6["الطبقة 6: البرامج"]
         FD["FilmDraft Pro 2027<br/>مونتاج · مبني ودا اللي شغالين عليه"]
-        SP["EffectDraft Space<br/>تثبيت وتحديث وفتح البرامج<br/>(المنطق في engine/hub، البرنامج لسه)"]
+        SP["EffectDraft Suite<br/>تثبيت وتحديث وفتح البرامج<br/>(المنطق في engine/hub، البرنامج لسه)"]
         VID["MotionDraft Pro · AudioDraft · DraftEncoder · CharacterDraft<br/>(فيديو وصوت، لاحقًا)"]
         OTH["FotoDraft · DrawDraft · VectorDraft · InterfaceDraft · ColorDraft · QuickDraft<br/>LayoutDraft · DocumentDraft · PDFDraft · AssetDraft<br/>ModelDraft · TextureDraft · MaterialDraft · SceneDraft<br/>(لاحقًا)"]
         CLI["qdraft-cli<br/>أداة سطر الأوامر"]
@@ -422,7 +422,7 @@ ctest --test-dir build/qcore
 | [docs/UI_DESIGN.md](docs/UI_DESIGN.md) | تصميم الواجهة |
 | [docs/EFFECTS_LIBRARY.md](docs/EFFECTS_LIBRARY.md) و[docs/FX_COVERAGE.md](docs/FX_COVERAGE.md) | المؤثرات الموجودة والناقصة (مولّدين من الكود) |
 | [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) | صيغة ملفات المشاريع |
-| [docs/HUB_AND_INSTALLER.md](docs/HUB_AND_INSTALLER.md) | EffectDraft Space والتحديثات والمثبّت |
+| [docs/HUB_AND_INSTALLER.md](docs/HUB_AND_INSTALLER.md) | EffectDraft Suite والتحديثات والمثبّت |
 | [docs/ACCOUNT_API.md](docs/ACCOUNT_API.md) | تسجيل الدخول والجلسات |
 | [docs/PLAYBACK_OUTPUT.md](docs/PLAYBACK_OUTPUT.md) | إخراج الصورة والصوت |
 | [docs/CI.md](docs/CI.md) | الـ CI وبوابة الأعداد |
