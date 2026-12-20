@@ -228,8 +228,17 @@ const std::vector<ExportFormat>& videoExportFormats() {
                 f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}};
             } else if (c == "webm") {
                 f.audioOptions = {{"libopus", "Opus 192 kbit/s"}};
-            } else if (c == "mov" || c == "mxf" || c == "avi") {
+            } else if (c == "mxf") {
+                // MXF takes PCM and nothing else here: handed AAC, FFmpeg's muxer fails at write header ("Codec
+                // 'aac' is not supported by the bitstream filter 'pcm_rechunk'"). Measured by the sound-option test,
+                // which writes every sound a row offers - the row had been claiming AAC since the matrix was built.
+                f.audioOptions = {{"pcm_s16le", "PCM 16-bit"}};
+            } else if (c == "mov" || c == "avi") {
                 f.audioOptions = {{"pcm_s16le", "PCM 16-bit"}, {"aac", "AAC 192 kbit/s"}};
+            } else if (c == "mp4") {
+                // MP4 takes Opus as well as AAC (FFmpeg's muxer accepts it; the QuickTime muxer does not - "opus
+                // only supported in MP4" - which is why MOV keeps AAC and PCM and gains nothing here).
+                f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}};
             } else {
                 f.audioOptions = {{"aac", "AAC 192 kbit/s"}};
             }
