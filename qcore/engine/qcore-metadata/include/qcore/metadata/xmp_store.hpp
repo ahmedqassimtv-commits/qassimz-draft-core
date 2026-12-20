@@ -1,5 +1,5 @@
 // qcore::metadata — Adobe XMP-class unified asset metadata packet (Stage A).
-// Shared by AssetDraft, LightDraft, PhotoDraft, FilmCraft, AudioDraft, and
+// Shared by AssetDraft, LightDraft, FotoDraft, FilmDraft Pro, AudioDraft, and
 // PageDraft. Pure C++20; zero vendor dependencies.
 #pragma once
 

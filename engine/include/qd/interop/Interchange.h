@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - timeline interchange with other editors.
+// Draft Core engine (EffectDraft Space) - timeline interchange with other editors.
 //
 //   Format                         Import  Export  Used by
 //   Final Cut Pro 7 XML (xmeml)     yes     yes    Premiere Pro (File > Export > Final Cut Pro XML), Resolve, Avid

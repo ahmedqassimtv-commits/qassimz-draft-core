@@ -1,8 +1,8 @@
 /*
- * Qassimz Draft - Draft Core engine public API (C ABI)
+ * EffectDraft Space - Draft Core engine public API (C ABI)
  * ----------------------------------------------------
- * This header + the QassimzDraftCore shared library (.dll / .dylib / .so) is everything
- * an app (FilmDraft Pro, Motion Draft Pro, Foto Draft, Sound Draft, Draft Space, plug-ins...) needs. The engine source
+ * This header + the EffectDraftCore shared library (.dll / .dylib / .so) is everything
+ * an app (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft, AudioDraft, the hub, plug-ins...) needs. The engine source
  * is never shipped. A C ABI is used on purpose: it is stable across compilers and
  * versions, and can be called from C++, Swift, C#, Rust or Python.
  *
@@ -428,7 +428,7 @@ QD_API int qd_media_waveform(const char* path, int points_per_second, float* pea
 QD_API int qd_media_thumbnail(const char* path, double time, int max_w, int max_h,
                               uint8_t* rgba, int stride, int* out_w, int* out_h);
 
-/* ---- design tokens (the Movie Draft design system, built into the engine)
+/* ---- design tokens (the FilmDraft Pro design system, built into the engine)
  * Every token of a theme ("dark", "light", "wireframe") as one flat JSON object {name: value}, with references
  * resolved: colours (#RRGGBB), sizes ("12px"), numbers. NULL with qd_last_error() for an unknown theme.
  * qd_ui_token_themes_json: ["dark","light","wireframe"]. */
@@ -573,7 +573,7 @@ QD_API qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id cl
 QD_API int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect,
                                const char* param, double value, double time);
 
-/* ---- Draft Link: live clip from another Qassimz Draft document (.qdmotion in .qdmovie...) */
+/* ---- Draft Link: live clip from another EffectDraft Space document (.qdmotion in .qdmovie...) */
 QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const char* document_path,
                                 qd_id linked_sequence /* 0 = first */, double start);
 
