@@ -11,6 +11,7 @@
 #include <filesystem>
 
 #include "Editor.h"
+#include "Motion.h"
 #include "Style.h"
 
 namespace fd {
@@ -401,6 +402,15 @@ void Editor::paintHeader(float w) {
 }
 
 // ---------------------------------------------------------------- Home (board "Home")
+namespace {
+// A colour at a fraction of its own alpha, for a card that is on its way out. The theme is applied first, so a palette
+// colour still resolves in the light theme before it is faded.
+Color fadeColor(Color c, float a) {
+    const float al = std::clamp(float(c.a()) * std::clamp(a, 0.0f, 1.0f), 0.0f, 255.0f);
+    return {(c.rgba & 0xFFFFFF00u) | static_cast<std::uint32_t>(std::lround(al))};
+}
+}  // namespace
+
 void Editor::paintHome(float w, float h) {
     const float top = menuBarShown() ? S::menuBar : 0.0f;  // no strip above Home, so the screen starts at the top
     // Sidebar 220 wide.
@@ -422,43 +432,80 @@ void Editor::paintHome(float w, float h) {
         hit({12, y, 195, 32}, id);
         y += 36;
     }
-    // "New in 2027" column (360 wide on the right), the design's copy.
+    // "New in 2027" column (360 wide on the right), the design's copy. Each card can be put away on its own, and when
+    // the last one goes the column goes with it: the Recent table then keeps the whole width instead of stopping 32 px
+    // short of a column that is no longer drawn.
     // The column is 360 wide and the board measures it for a 1440 window. A narrow window keeps the table and drops the
     // column - the least important thing on this screen - rather than squeezing both until their text runs together.
-    const bool newsColumn = (w - 360 - 32 - 252) >= 520;
-    const float rx = newsColumn ? w - 360 : w;
-    if (newsColumn) {
-        m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
-        m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
-        text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
+    // Motion: a card that is put away fades out over the first half of 160 ms and then collapses over the second half,
+    // and the cards under it move up by the height it has left, so the gap closes rather than jumps. When the last card
+    // is the one leaving, the column's own width comes off on the same 160 ms and the table grows into it, because the
+    // table's right edge is worked out from the width the column currently has. Nothing here bounces or overshoots, and
+    // with reduced motion every one of these is finished on the first frame. A window too narrow for the column drops it
+    // at once: there is no card leaving in that case, and a 160 ms slide would be motion with nothing to explain.
+    const bool newsFits = (w - 360 - 32 - 252) >= 520;
+    const auto closeFor = std::chrono::milliseconds(static_cast<int>(motion::closeMs));
+    float newsColumnW = 360.0f;
+    if (!(newsFits && homeNewsColumnShown())) {
+        float left = 1.0f;  // how much of the last card is still standing
+        for (const auto& c : m_newsClosing) left = std::min(left, progress(c.second.start + closeFor, motion::closeMs));
+        newsColumnW = 360.0f * (1.0f - easeOut(left));
     }
-    struct News { const char* title; const char* body; const char* icon; float h; };
-    const News news[] = {{"Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76},
-                         {"Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76},
-                         {"Text-based editing", "Cut your video by editing its transcript.", "transcript", 59},
-                         {"Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76}};
+    const float rx = w - newsColumnW;
+    if (newsColumnW > 0.5f) {
+        const float a = std::clamp(newsColumnW / 360.0f, 0.0f, 1.0f);
+        m_c->fillRect({rx, top, newsColumnW, h - top}, fadeColor(T(rgb(0x161616)), a));
+        m_c->fillRect({rx, top, 1, h - top}, fadeColor(T(C::barBorder), a));
+        text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, fadeColor(T(C::textStrong), a), 600);
+    }
+    struct News { const char* id; const char* title; const char* body; const char* icon; float h; };
+    const News news[] = {{"object-mask", "Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76},
+                         {"enhance-speech", "Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76},
+                         {"text-based-editing", "Text-based editing", "Cut your video by editing its transcript.", "transcript", 59},
+                         {"auto-reframe", "Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76}};
     float ny = top + 54;
     for (const auto& n : news) {
-        if (!newsColumn) break;
-        const Rect card{rx + 25, ny, 311, n.h};
-        m_c->fillRoundRect(card, 8, T(rgb(0x222222)));
-        m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
-        m_c->fillRoundRect({card.x + 12, card.y + 12, 32, 32}, 6, T(rgba(0xF0A34A26)));
-        const Rect cardTitle{card.x + 54, card.y + 12, 240, 15};
-        iconOnLabel(n.icon, card.x + 20, cardTitle, 16, C::accent);
-        text(n.title, cardTitle, 13, C::textStrong, 600);
-        TextStyle body;
-        body.size = 12;
-        body.color = T(C::textMuted);
-        body.wrap = true;
-        body.lineHeight = 15.5f;
-        // In the Arabic interface this sentence has no Arabic on the board, so it is drawn as it is - and it is longer
-        // than the Arabic the box was drawn for. It ends in an ellipsis rather than being cut mid-word at the box's
-        // edge, so the picture says "there is more here" instead of showing half a letter.
-        if (m_arabic) body.ellipsis = true;
-        (void)m_c->text(m_arabic ? arabicShown(n.body) : std::string_view(n.body),
-                        {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
-        ny += n.h + 10;
+        if (!newsFits) break;
+        const auto closing = m_newsClosing.find(n.id);
+        if (closing == m_newsClosing.end() && newsDismissed(n.id)) continue;
+        // How far this card's own leaving has come: it fades over the first 160 ms and collapses over the second.
+        float alpha = 1.0f, left = 1.0f;
+        if (closing != m_newsClosing.end()) {
+            const auto start = closing->second.start;
+            alpha = 1.0f - easeOut(progress(start, motion::closeMs));
+            left = 1.0f - easeOut(progress(start + closeFor, motion::closeMs));
+            if (progress(start + closeFor, motion::closeMs) >= 1.0f) m_newsClosing.erase(closing);
+        }
+        const float cardH = n.h * left;
+        if (cardH > 0.5f) {
+            const Rect card{rx + 25, ny, 311, cardH};
+            m_c->fillRoundRect(card, 8, fadeColor(T(rgb(0x222222)), alpha));
+            m_c->strokeRoundRect(card, 8, 1, fadeColor(T(C::panelRing), alpha));
+            m_c->fillRoundRect({card.x + 12, card.y + 12, 32, 32}, 6, fadeColor(T(rgba(0xF0A34A26)), alpha));
+            const Rect cardTitle{card.x + 54, card.y + 12, card.w - 100, 15};
+            iconOnLabel(n.icon, card.x + 20, cardTitle, 16, fadeColor(T(C::accent), alpha));
+            text(n.title, cardTitle, 13, fadeColor(T(C::textStrong), alpha), 600);
+            TextStyle body;
+            body.size = 12;
+            body.color = fadeColor(T(C::textMuted), alpha);
+            body.wrap = true;
+            body.lineHeight = 15.5f;
+            // In the Arabic interface this sentence has no Arabic on the board, so it is drawn as it is - and it is
+            // longer than the Arabic the box was drawn for. It ends in an ellipsis rather than being cut mid-word at the
+            // box's edge, so the picture says "there is more here" instead of showing half a letter.
+            if (m_arabic) body.ellipsis = true;
+            (void)m_c->text(m_arabic ? arabicShown(n.body) : std::string_view(n.body),
+                            {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
+            // The control the board already uses to close a panel tab: a bare 10 px glyph, muted, with no background.
+            // Its hit area is 24 px so it can be hit, and it sits on the card's title line.
+            if (closing == m_newsClosing.end()) {
+                const std::string closeId = std::string("home:news:") + n.id;
+                const Rect closeR{card.right() - 34, card.y + 8, 24, 24};
+                icon("close", {closeR.x + 7, closeR.y + 7, 10, 10}, hot(closeId) ? C::text : fadeColor(T(C::textMuted), alpha));
+                hit(closeR, closeId).down = [this, id = std::string(n.id)](const Mouse&) { dismissNews(id); };
+            }
+        }
+        ny += cardH + 10;
     }
     // Main column: from 252 to 32 px before the right column.
     const float x0 = 252, x1 = rx - 32;

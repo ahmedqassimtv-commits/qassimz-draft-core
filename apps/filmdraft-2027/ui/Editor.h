@@ -125,6 +125,14 @@ public:
 
     bool load(std::string& error);  // menus, tokens, workspace, recent projects
     void setTheme(const std::string& name);
+    // Home's "New in 2027" column: the owner asked for each card to be dismissible on its own, for the dismissal
+    // to survive a restart, and for the column to go - with the Recent table taking its width - when the last card
+    // is dismissed. The board draws no close control on these cards, so the control is the one the board already
+    // uses to close a panel tab: a bare 10 px close glyph in the muted colour, with no background of its own.
+    bool newsDismissed(const std::string& id) const { return m_dismissedNews.count(id) != 0; }
+    void dismissNews(const std::string& id);
+    bool homeNewsColumnShown() const;
+
     // The colour a board colour becomes under the current theme: what the test reads to prove a theme really changed
     // the colours rather than only the stored name.
     Color themeColor(Color board) const { return T(board); }
@@ -792,6 +800,11 @@ private:
     std::string liveText(const std::string& page, const std::string& s);
     void loadPrefs();
     void savePrefs();
+    std::set<std::string> m_dismissedNews;  // the "New in 2027" cards this computer has put away
+    // A card that is on its way out: when it started closing and how tall it was, so the cards under it can close
+    // the gap by sliding rather than jumping. It leaves this map when its motion has finished.
+    struct NewsClosing { std::chrono::steady_clock::time_point start; float height; };
+    std::map<std::string, NewsClosing> m_newsClosing;
     bool m_arabic = false, m_rtl = false;  // interface language is Arabic / the layout is mirrored
     bool m_arabicFont = true;              // Arabic in Vazirmatn rather than the interface font (the board's default)
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
