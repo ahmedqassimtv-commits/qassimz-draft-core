@@ -551,6 +551,8 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             if (m_projectPath.empty()) return "project.save: no location";
             save(false);
             if (m_dirty) return "project.save: " + std::string(qd_last_error());
+        } else if (auto extra = runAcceptanceStep(name, prm); extra.has_value()) {
+            if (!extra->empty()) return *extra;
         } else {
             return "unknown step " + name;
         }

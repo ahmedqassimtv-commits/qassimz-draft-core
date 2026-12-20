@@ -132,6 +132,9 @@ public:
     // The device run's check (FILMDRAFT_SCRIPT): steps project.create {name, location}, media.import {files},
     // media.newBin, sequence.fromMedia, project.save. Returns "" or what failed.
     std::string runCheckScript(const std::string& stepsJson);
+    // The acceptance run's own steps (see AcceptanceScript.cpp): std::nullopt when the step is not one of them, an
+    // empty string when it ran, otherwise what failed.
+    std::optional<std::string> runAcceptanceStep(const std::string& name, const qd::Json& prm);
     bool openProject(const std::string& path);
     bool canClose();  // asks to save changes
     void dropFiles(const std::vector<std::string>& paths, float x, float y);

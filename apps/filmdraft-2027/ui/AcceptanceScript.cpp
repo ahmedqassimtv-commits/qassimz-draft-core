@@ -1,0 +1,210 @@
+// FilmDraft Pro 2027 - the acceptance run's own steps (FILMDRAFT_SCRIPT).
+//
+// The owner's measure of "the program is done" is a whole editing job that comes out the other end as files: a
+// project, three clips arranged and cut, a transition, two effects with a keyframe, an Arabic title, a normalized
+// audio track, saved, closed, opened again, and every row of the export matrix written. These steps drive that
+// scenario through the same handlers the window drives, so the run proves the handlers and not a second path that
+// only a test takes.
+//
+// They live here rather than in runCheckScript's own switch, which belongs to the device run: runCheckScript hands
+// every step it does not know to runAcceptanceStep, and a name this file does not know is still an unknown step.
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "Editor.h"
+
+namespace fd {
+namespace fs = std::filesystem;
+
+namespace {
+
+std::string strp(const qd::Json& prm, const char* k) {
+    return prm.isObject() && prm.at(k).isString() ? prm.at(k).asString() : std::string();
+}
+
+double nump(const qd::Json& prm, const char* k, double dflt) {
+    return prm.isObject() && prm.at(k).isNumber() ? prm.at(k).asNumber() : dflt;
+}
+
+// A path written with forward slashes in the manifest: the verifier reads it on Windows, where a backslash in a
+// tab-separated field is a character and in JSON an escape, and neither should have to think about it.
+std::string slashed(const fs::path& p) {
+    std::string s = p.string();
+    std::replace(s.begin(), s.end(), '\\', '/');
+    return s;
+}
+
+}  // namespace
+
+std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, const qd::Json& prm) {
+    auto selectedClip = [this]() -> qd_id { return m_selected.empty() ? qd_id(0) : *m_selected.begin(); };
+
+    if (name == "sequence.create") {
+        // A new sequence at the size and rate the job is delivered at: 1080p 25 here.
+        const std::string seqName = strp(prm, "name").empty() ? "Acceptance" : strp(prm, "name");
+        const int w = int(nump(prm, "width", 1920)), h = int(nump(prm, "height", 1080));
+        const int fps = int(nump(prm, "fps", 25));
+        if (w <= 0 || h <= 0 || fps <= 0) return "sequence.create: width, height and fps must be positive";
+        createSequence(seqName, w, h, fps, 1);
+        if (!m_seq) return "sequence.create: the sequence was not made: " + std::string(qd_last_error());
+    } else if (name == "playhead.set") {
+        if (!m_project) return "playhead.set: no project";
+        seek(nump(prm, "seconds", 0));
+    } else if (name == "clip.select") {
+        // By index into the timeline's own clip list, so a step names the clip the window shows.
+        const int idx = int(nump(prm, "index", -1));
+        if (idx < 0 || std::size_t(idx) >= m_clips.size()) return "clip.select: no clip at index " + std::to_string(idx);
+        m_selected = {m_clips[std::size_t(idx)].id};
+        seek(m_clips[std::size_t(idx)].start);
+    } else if (name == "clip.split") {
+        // Split at the playhead, on every unlocked track (Premiere's Ctrl+K with nothing selected).
+        if (!m_project) return "clip.split: no project";
+        seek(nump(prm, "at", m_position));
+        const std::size_t before = m_clips.size();
+        m_selected.clear();
+        split();
+        if (m_clips.size() == before) return "clip.split: nothing was cut at " + std::to_string(m_position);
+    } else if (name == "clip.trim") {
+        // A ripple trim on the selected clip's edge: side 1 the out point, 0 the in point.
+        const qd_id clip = selectedClip();
+        if (!clip) return "clip.trim: select a clip first";
+        const double frames = nump(prm, "frames", 0);
+        if (frames == 0) return "clip.trim: frames is 0";
+        const int edge = int(nump(prm, "side", 1));
+        if (qd_clip_ripple_trim(m_project, m_seq, clip, edge, frames / std::max(1.0, m_fps)) != 1)
+            return "clip.trim: " + std::string(qd_last_error());
+        edited();
+    } else if (name == "transition.add") {
+        // A transition on the selected clip's head, as the Effects panel's Video Transitions do.
+        const qd_id clip = selectedClip();
+        if (!clip) return "transition.add: select a clip first";
+        std::string type = strp(prm, "type");
+        if (type.empty()) type = "transition.dissolve";
+        double seconds = nump(prm, "seconds", 1.0);
+        for (const auto& c : m_clips) {
+            if (c.id != clip) continue;
+            seconds = std::min(seconds, c.duration * 0.5);  // a transition longer than the clip cannot play
+        }
+        if (seconds <= 0) return "transition.add: the clip is too short for a transition";
+        if (qd_clip_set_transition(m_project, m_seq, clip, type.c_str(), seconds) != 1)
+            return "transition.add: " + std::string(qd_last_error());
+        edited();
+    } else if (name == "effect.add") {
+        // An effect on the selected clip. With "param" and "at", the parameter gets a keyframe there: the run has to
+        // prove an animated effect and not only an effect.
+        const qd_id clip = selectedClip();
+        if (!clip) return "effect.add: select a clip first";
+        const std::string type = strp(prm, "type");
+        if (type.empty()) return "effect.add: no type";
+        const qd_id fx = qd_effect_add(m_project, m_seq, clip, type.c_str());
+        if (!fx) return "effect.add: " + type + ": " + std::string(qd_last_error());
+        const std::string param = strp(prm, "param");
+        if (!param.empty()) {
+            const double value[1] = {nump(prm, "value", 0)};
+            if (qd_effect_set(m_project, m_seq, clip, fx, param.c_str(), value, 1, nump(prm, "at", 0)) != 1)
+                return "effect.add: " + type + " " + param + ": " + std::string(qd_last_error());
+        }
+        m_selected = {clip};
+        edited();
+    } else if (name == "title.add") {
+        // A text layer with the job's Arabic title (lam-alef and digits): the same handler the Graphics and Titles
+        // menu calls.
+        const std::string text = strp(prm, "text");
+        if (text.empty()) return "title.add: no text";
+        addTextLayer(text, false);
+    } else if (name == "audio.normalize") {
+        // Normalize Mix Track: the track's own mix measured, then the level that puts it at the target.
+        const double target = nump(prm, "target", -23.0);
+        qd_id track = 0;
+        const qd_id clip = selectedClip();
+        for (const auto& c : m_clips)
+            if (c.id == clip) track = m_tracks[c.track].id;
+        if (!track) return "audio.normalize: select a clip on the track first";
+        bool ok = false;
+        const double measured = measureTrackLufs(track, ok);
+        if (!ok) return "audio.normalize: the track's loudness could not be measured";
+        const double gain = target - measured;
+        if (qd_track_set_level(m_project, m_seq, track, "volume", gain) != 1)
+            return "audio.normalize: " + std::string(qd_last_error());
+        std::fprintf(stderr, "audio.normalize: %.1f LUFS measured, %.1f dB to reach %.1f\n", measured, gain, target);
+        edited();
+    } else if (name == "project.close") {
+        // Save, then let the project go: the next step opens it from the file, which is what proves the document
+        // kept the job rather than the session's memory of it.
+        if (m_projectPath.empty()) return "project.close: no location to save to";
+        save(false);
+        if (m_dirty) return "project.close: " + std::string(qd_last_error());
+        newProject();
+        if (!m_projectPath.empty()) return "project.close: the project was not released";
+    } else if (name == "project.open") {
+        const std::string path = strp(prm, "path");
+        if (path.empty()) return "project.open: no path";
+        if (!openProject(path)) return "project.open: " + std::string(qd_last_error());
+    } else if (name == "export.frame") {
+        // A frame of the sequence as the engine renders it: the picture the exports are compared against.
+        const std::string path = strp(prm, "path");
+        if (path.empty()) return "export.frame: no path";
+        if (qd_frame_export_image(m_project, m_seq, nump(prm, "seconds", 0), path.c_str(), 8) != 1)
+            return "export.frame: " + std::string(qd_last_error());
+    } else if (name == "export.matrix") {
+        // Every row this machine can write, one file each, and a manifest the verifier reads: what was written, in
+        // which container, with which sound, and how long the sequence was.
+        const std::string dirText = strp(prm, "dir");
+        if (dirText.empty()) return "export.matrix: no dir";
+        const fs::path dir(dirText);
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        if (!fs::is_directory(dir, ec)) return "export.matrix: " + dirText + " is not a folder";
+        const std::string base = strp(prm, "name").empty() ? "acceptance" : strp(prm, "name");
+        std::string manifest = "format\tpath\tgroup\tsound\tduration\n";
+        int written = 0;
+        for (const auto& r : exportRows()) {
+            if (!r.available) {
+                std::fprintf(stderr, "export.matrix: %s skipped: %s\n", r.id.c_str(), r.reason.c_str());
+                continue;
+            }
+            const bool sequence = r.group == "sequence";
+            const fs::path target = sequence ? dir / (base + "_" + r.id) : dir / (base + "_" + r.id + "." + r.extension);
+            if (sequence) fs::create_directories(target, ec);
+            const std::string path = slashed(target);
+            const std::string sound = r.audioOptions.empty() ? std::string() : r.audioOptions.front().codec;
+            qd_export_options o{};
+            o.path = path.c_str();
+            o.name = base.c_str();
+            o.format = r.id.c_str();
+            o.profile = "";
+            o.crf = 20;
+            o.hardware = 1;
+            o.allow_gpl = 0;
+            o.from = 0;
+            o.to = 0;
+            o.start_number = 1;
+            o.digits = 4;
+            o.bit_depth = 0;
+            o.audio_codec = sound.c_str();
+            o.audio_bitrate = 192000;
+            char encoder[64] = {};
+            std::fprintf(stderr, "export.matrix: %s -> %s\n", r.id.c_str(), path.c_str());
+            if (qd_export_run(m_project, m_seq, &o, encoder, int(sizeof encoder), nullptr, nullptr) != 1)
+                return "export.matrix: " + r.id + ": " + std::string(qd_last_error());
+            manifest += r.id + "\t" + path + "\t" + r.group + "\t" + sound + "\t" + std::to_string(m_duration) + "\n";
+            ++written;
+        }
+        if (written == 0) return "export.matrix: this machine offers no export format it can write";
+        std::ofstream out(dir / (base + "_manifest.tsv"), std::ios::binary);
+        out << manifest;
+        if (!out) return "export.matrix: the manifest was not written";
+        std::fprintf(stderr, "export.matrix: %d rows written\n", written);
+    } else {
+        return std::nullopt;  // not one of these steps
+    }
+    return std::string();
+}
+
+}  // namespace fd
