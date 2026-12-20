@@ -1,4 +1,4 @@
-// Draft Core (Qassimz Draft) - the video and still export formats, and the whole list as the program shows it.
+// Draft Core (EffectDraft Space) - the video and still export formats, and the whole list as the program shows it.
 //
 // A row is here only if this build and this machine can write it: every row that is offered is written and read
 // back by tests/test_export_formats.cpp. A row that cannot run carries the reason, so the program says why instead
@@ -20,6 +20,7 @@ extern "C" {
 #include <libavformat/avformat.h>
 }
 #include "ffmpeg/FFmpegHw.h"
+#include "qd/media/EncoderAvailability.h"
 #include "qd/media/Media.h"
 #endif
 
@@ -157,6 +158,12 @@ std::string familyUnavailable(const std::string& family, bool* hardware) {
     return std::string("this build has no ") + family + " encoder";
 }
 
+// The same answer for anything outside this file that needs it (the proxy presets): one implementation, so the
+// sentence a person reads is the sentence the export row shows.
+std::string familyUnavailableReasonImpl(const std::string& family, bool* hardware) {
+    return familyUnavailable(family, hardware);
+}
+
 std::string rowUnavailable(const VideoRow& r, bool* hardware) {
     if (!haveMuxer(r.container)) return std::string("this build has no ") + r.container + " writer";
     const std::string codec = r.codec;
@@ -176,6 +183,15 @@ bool haveEncoder(const std::string&) { return false; }
 #endif
 
 } // namespace
+
+std::string familyUnavailableReason(const std::string& family, bool* hardware) {
+#ifdef QD_HAS_FFMPEG
+    return familyUnavailableReasonImpl(family, hardware);
+#else
+    if (hardware) *hardware = false;
+    return "this build has no media backend (FFmpeg)";
+#endif
+}
 
 #ifdef QD_HAS_FFMPEG
 // Which encoder this row will actually use with no GPU and no GPL encoders, and whether that encoder has a quality
@@ -228,8 +244,17 @@ const std::vector<ExportFormat>& videoExportFormats() {
                 f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}};
             } else if (c == "webm") {
                 f.audioOptions = {{"libopus", "Opus 192 kbit/s"}};
-            } else if (c == "mov" || c == "mxf" || c == "avi") {
+            } else if (c == "mxf") {
+                // MXF takes PCM and nothing else here: handed AAC, FFmpeg's muxer fails at write header ("Codec
+                // 'aac' is not supported by the bitstream filter 'pcm_rechunk'"). Measured by the sound-option test,
+                // which writes every sound a row offers - the row had been claiming AAC since the matrix was built.
+                f.audioOptions = {{"pcm_s16le", "PCM 16-bit"}};
+            } else if (c == "mov" || c == "avi") {
                 f.audioOptions = {{"pcm_s16le", "PCM 16-bit"}, {"aac", "AAC 192 kbit/s"}};
+            } else if (c == "mp4") {
+                // MP4 takes Opus as well as AAC (FFmpeg's muxer accepts it; the QuickTime muxer does not - "opus
+                // only supported in MP4" - which is why MOV keeps AAC and PCM and gains nothing here).
+                f.audioOptions = {{"aac", "AAC 192 kbit/s"}, {"libopus", "Opus 192 kbit/s"}};
             } else {
                 f.audioOptions = {{"aac", "AAC 192 kbit/s"}};
             }

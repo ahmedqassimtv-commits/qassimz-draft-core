@@ -11,6 +11,7 @@
 #include "qd/image/ImageOps.h"
 #include "qd/project/Package.h"
 #include "qd/project/Project.h"
+#include "qd/render/Renderer.h"
 
 using namespace qd;
 namespace fs = std::filesystem;
@@ -251,4 +252,140 @@ PTEST(design_tokens_from_engine) {
     const std::string l = qd_ui_tokens_json("light");
     PCHECK(l.find("\"color-gray-50\":\"#1B1B1B\"") == std::string::npos); // the light theme differs
     PCHECK(qd_ui_tokens_json("nope") == nullptr);
+}
+
+// A file that is not on this computer when the project opens leaves the clip exactly where it is, offline: the project
+// opens, the clip keeps its place and its in-point, and the render draws the offline card instead of failing, so a
+// preview and an export both still work with one file missing.
+PTEST(offline_media_opens_where_the_clip_was_and_renders_the_card) {
+    const auto src = panelClip("qd_panel_offline_src.mp4", 25);
+    PCHECK(!src.empty());
+    const fs::path dir = fs::temp_directory_path() / "qd_offline";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    const fs::path media = dir / "shot.mp4";
+    fs::copy_file(src, media, fs::copy_options::overwrite_existing, ec);
+    PCHECK(fs::exists(media));
+    const fs::path projectFile = dir / "offline.qdmovie";
+    fs::remove(projectFile, ec);
+    const std::string m = media.string();
+
+    ObjectId clipId = 0;
+    double start = 0, duration = 0, sourceIn = 0;
+    {
+        auto project = std::make_shared<Project>();
+        Editor ed(project);
+        auto seq = project->addSequence("Offline", 320, 180, FrameRate{Rational(25)});
+        PCHECK(seq != nullptr);
+        auto v1 = ed.addTrack(*seq, TrackType::Video);
+        PCHECK(v1.ok());
+        auto clip = ed.addMediaClip(*seq, v1.value()->id, m, Time(Rational(1, 2)), Time(Rational(1, 4)));
+        PCHECK(clip.ok());
+        if (clip.ok()) {
+            clipId = clip.value()->id;
+            start = clip.value()->start.toDouble();
+            duration = clip.value()->duration.toDouble();
+            sourceIn = clip.value()->sourceIn.toDouble();
+        }
+        PCHECK(savePackage(*project, projectFile.string(), PackageOptions{}).ok());
+    }
+    fs::remove(media, ec);
+    PCHECK(!fs::exists(media));
+
+    auto back = loadPackage(projectFile.string());
+    PCHECK(back.ok());
+    if (!back.ok()) return;
+    PCHECK(back.value()->sequences.size() == 1);
+    Sequence& seq = *back.value()->sequences.front();
+    const Clip* clip = nullptr;
+    for (const auto& t : seq.videoTracks)
+        for (const auto& c : t->clips) clip = c.get();
+    PCHECK(clip != nullptr);
+    if (!clip) return;
+    // The clip is where it was, with the same source in-point, and its file is simply not there.
+    PCHECK(clip->id == clipId && clip->mediaPath == m);
+    PCHECK(std::fabs(clip->start.toDouble() - start) < 1e-9);
+    PCHECK(std::fabs(clip->duration.toDouble() - duration) < 1e-9);
+    PCHECK(std::fabs(clip->sourceIn.toDouble() - sourceIn) < 1e-9);
+    PCHECK(!back.value()->media.probe(m).ok());  // offline, and the pool says so
+
+    // The frame is drawn, not refused, and it is not a black frame: the card carries the words and the clip's name.
+    Renderer r(*back.value());
+    auto img = r.renderFrame(seq, Time(Rational(1, 2)) + Time(Rational(1, 10)), {1.0f, RenderBackend::Cpu});
+    PCHECK(img.ok());
+    if (img.ok() && img.value()) {
+        int lit = 0;
+        for (int y = 0; y < img.value()->height(); ++y)
+            for (int x = 0; x < img.value()->width(); ++x) {
+                const Color c = img.value()->pixel(x, y);
+                if (c.r + c.g + c.b > 0.15f) ++lit;
+            }
+        PCHECK(lit > 40);
+    }
+    // And it exports: one missing file does not stop the file being written.
+    const fs::path out = dir / "offline_export.mp4";
+    fs::remove(out, ec);
+    Renderer::ExportOptions opts;
+    opts.encode.width = 320;
+    opts.encode.height = 180;
+    opts.encode.frameRate = FrameRate{Rational(25)};
+    opts.encode.videoCodec = "mpeg4";
+    opts.encode.hardware = HardwareMode::Off;
+    opts.encode.withAudio = false;
+    opts.smartRender = false;
+    PCHECK(r.exportSequence(seq, out.string(), opts).ok());
+    PCHECK(fs::exists(out) && fs::file_size(out, ec) > 0);
+}
+
+// Replace Footage: the new file has to be able to stand in for the old one. A file with no picture cannot take the
+// place of a clip that plays picture, and nothing is rebound when it is refused. When it is accepted the clip keeps its
+// place, its in-point and its effects, and undo puts the old file back.
+PTEST(relink_keeps_the_clip_and_refuses_a_file_that_cannot_stand_in) {
+    const auto a = panelClip("qd_panel_relink_a.mp4", 25);   // 1 s, picture and sound
+    const auto b = panelClip("qd_panel_relink_b.mp4", 50);   // 2 s
+    PCHECK(!a.empty() && !b.empty());
+    // An audio-only file, for the refusal: a video clip cannot play a file with no picture.
+    const fs::path wav = fs::temp_directory_path() / "qd_relink_tone.wav";
+    {
+        const int rate = 8000, n = rate;
+        std::ofstream f(wav, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2);
+        u16(2); u16(16);
+        f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(std::uint16_t(std::int16_t(4096 * std::sin(2 * 3.14159265 * 440 * i / rate))));
+    }
+
+    auto project = std::make_shared<Project>();
+    Editor ed(project);
+    auto seq = project->addSequence("Relink", 320, 180, FrameRate{Rational(25)});
+    PCHECK(seq != nullptr);
+    auto v1 = ed.addTrack(*seq, TrackType::Video);
+    PCHECK(v1.ok());
+    auto clipR = ed.addMediaClip(*seq, v1.value()->id, a, Time(Rational(0)), Time(Rational(1, 4)), Time(Rational(1, 2)));
+    PCHECK(clipR.ok());
+    if (!clipR.ok()) return;
+    const ObjectId clipId = clipR.value()->id;
+    PCHECK(ed.modifyClip(*seq, clipId, "Gain", [](Clip& c) { c.volumeDb.set(-6.0f); }).ok());
+
+    // A file with no picture is refused, and the clip still points at the old one.
+    PCHECK(!ed.relinkMedia(a, wav.string()).ok());
+    PCHECK(seq->findClip(clipId).second && seq->findClip(clipId).second->mediaPath == a);
+
+    // The right file is accepted: same clip, same place, same in-point, same gain.
+    auto relinked = ed.relinkMedia(a, b);
+    PCHECK(relinked.ok() && relinked.value() == 1);
+    const Clip* clip = seq->findClip(clipId).second.get();
+    PCHECK(clip != nullptr && clip->mediaPath == b);
+    if (clip) {
+        PCHECK(std::fabs(clip->start.toDouble()) < 1e-9);
+        PCHECK(std::fabs(clip->duration.toDouble() - 0.5) < 1e-6);
+        PCHECK(std::fabs(clip->sourceIn.toDouble() - 0.25) < 1e-6);
+        PCHECK(std::fabs(clip->volumeDb.valueAt(Time{}) - (-6.0f)) < 1e-3);
+    }
+    // Undo puts the old file back, in the same place.
+    PCHECK(ed.undo());
+    const Clip* undone = seq->findClip(clipId).second.get();
+    PCHECK(undone != nullptr && undone->mediaPath == a);
 }

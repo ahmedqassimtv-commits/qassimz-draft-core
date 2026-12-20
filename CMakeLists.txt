@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(QassimzDraft VERSION 0.4.0 LANGUAGES C CXX)
 
 # =====================================================================
-#  Qassimz Draft - Draft Core engine
+#  EffectDraft Space - Draft Core engine
 #
 #  qd_core          static, internal (C++ API)  -> never shipped
 #  EffectDraftCore  SHARED, closed binary       -> shipped in the app folder
@@ -108,11 +108,11 @@ if(QD_WITH_FFMPEG)
     target_compile_definitions(qd_core PUBLIC QD_HAS_FFMPEG=1)
     if(QD_DEVELOPMENT_GPL_ENCODERS)
       target_compile_definitions(qd_core PUBLIC QD_DEVELOPMENT_GPL_ENCODERS=1)
-      message(WARNING "Effect Draft: GPL encoders allowed by default (QD_DEVELOPMENT_GPL_ENCODERS) - development build, not for release")
+      message(WARNING "FilmDraft Pro: GPL encoders allowed by default (QD_DEVELOPMENT_GPL_ENCODERS) - development build, not for release")
     endif()
-    message(STATUS "Qassimz Draft: FFmpeg backend enabled (libavcodec ${QD_LIBAV_libavcodec_VERSION})")
+    message(STATUS "EffectDraft Space: FFmpeg backend enabled (libavcodec ${QD_LIBAV_libavcodec_VERSION})")
   else()
-    message(WARNING "Qassimz Draft: FFmpeg not found - building without video decode/encode")
+    message(WARNING "EffectDraft Space: FFmpeg not found - building without video decode/encode")
   endif()
 endif()
 
@@ -124,7 +124,7 @@ if(QD_WITH_GPU)
   if(Vulkan_FOUND AND GLSLANG_VALIDATOR)
     set(QD_GPU_ENABLED ON)
   else()
-    message(WARNING "Qassimz Draft: Vulkan SDK/glslangValidator not found - GPU backend disabled")
+    message(WARNING "EffectDraft Space: Vulkan SDK/glslangValidator not found - GPU backend disabled")
   endif()
 endif()
 
@@ -158,7 +158,7 @@ if(QD_GPU_ENABLED)
   add_dependencies(qd_core qd_shaders)
   target_link_libraries(qd_core PUBLIC Vulkan::Vulkan)
   target_compile_definitions(qd_core PUBLIC QD_HAS_GPU=1)
-  message(STATUS "Qassimz Draft: Vulkan GPU backend enabled")
+  message(STATUS "EffectDraft Space: Vulkan GPU backend enabled")
 else()
   target_sources(qd_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/src/gpu/GpuStub.cpp)
 endif()
@@ -255,7 +255,7 @@ if(WIN32 AND QD_AE_SDK_DIR AND EXISTS "${QD_AE_SDK_DIR}/Headers/AE_Effect.h")
   set_target_properties(qd-aex-test-resizer PROPERTIES PREFIX "" OUTPUT_NAME "Resizer" SUFFIX ".aex"
     LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/aex-test-plugins)
   set(QD_HAS_AEX_HOST ON)
-  message(STATUS "Effect Draft: Adobe effect host built against ${QD_AE_SDK_DIR}")
+  message(STATUS "FilmDraft Pro: Adobe effect host built against ${QD_AE_SDK_DIR}")
 endif()
 
 # The isolated worker and its pinned codec runtime are staged beside the programs that start it (the
@@ -300,7 +300,7 @@ endif()
 # (EffectDraftCore), the third-party DLLs vcpkg put beside the programs (FFmpeg and its LGPL codecs, FreeType,
 # HarfBuzz...), the isolated decode worker with its pinned codecs, and the Adobe effect host when it was built.
 # The program is installed into C:\Program Files\FilmDraft Pro 2027\, not into a folder inside it. Common\ holds
-# what every app only reads: the splash, design tokens and panels, and the licences of every third-party component.
+# what every app only reads: the design tokens and the licences of every third-party component.
 set(QD_INSTALL_APP_DIR "." CACHE STRING "Folder the engine is installed into, relative to the install prefix")
 install(TARGETS EffectDraftCore RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}" LIBRARY DESTINATION "${QD_INSTALL_APP_DIR}")
 install(DIRECTORY ui/splash ui/tokens DESTINATION Common/ui)

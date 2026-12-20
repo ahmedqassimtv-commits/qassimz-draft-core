@@ -124,6 +124,49 @@ MXTEST(export_matrix_lists_four_groups_in_the_order_the_program_shows_them) {
     MXCHECK(json.find("\"available\":false") != std::string::npos || json.find("\"available\":true") != std::string::npos);
 }
 
+// x265 runs its own worker pool with its own synchronisation, which ThreadSanitizer cannot see: it reports a race
+// inside the library and, because the job runs halt_on_error=1, the whole test binary dies and the run produces no
+// summary at all - so every count gate after it fails too (run 50499492420). Suppressing it is not possible: the
+// reported frame is ThreadSanitizer's own memset interceptor, not an x265 symbol. The H.265 rows are proven by the
+// Linux, ASAN and Windows jobs; here they are skipped, with a line saying why, rather than taking the run down.
+//
+// One function on purpose: every test that walks the matrix calls it, so a new test cannot forget the guard and turn
+// a library's own race into another lane's red run - which is what the sound test did when it was added without it.
+bool runsUnderThreadSanitizer(const ExportFormat& f) {
+#if defined(__SANITIZE_THREAD__)
+    if (f.codec == "hevc") {
+        std::printf("  %s: skipped under ThreadSanitizer (x265's own thread pool)\n", f.id.c_str());
+        return false;
+    }
+#else
+    (void)f;
+#endif
+    return true;
+}
+
+// The guard above is a decision, and a decision nobody checks drifts. This test is the check: it walks the matrix and
+// asserts, row by row, that the guard skips exactly the H.265 rows and nothing else - so if someone removes the skip
+// the TSan job goes red here rather than as an unexplained race in another lane's run, and if someone widens the skip
+// to a coding it was never meant to cover, this fails too. It encodes nothing, so it is safe under every sanitizer.
+MXTEST(export_matrix_the_guard_skips_the_h265_rows_and_nothing_else) {
+    [[maybe_unused]] int skipped = 0;
+    for (const ExportFormat& f : videoExportFormats()) {
+        const bool runs = runsUnderThreadSanitizer(f);
+        const bool shouldSkip = f.codec == "hevc";
+#if defined(__SANITIZE_THREAD__)
+        MXCHECK(runs == !shouldSkip);
+        if (!runs) ++skipped;
+#else
+        MXCHECK(runs);  // no sanitizer: nothing is skipped, whatever the coding
+        (void)shouldSkip;
+#endif
+    }
+#if defined(__SANITIZE_THREAD__)
+    // The matrix has two H.265 rows; if that ever changes, this says so instead of quietly moving a count.
+    MXCHECK(skipped == 2);
+#endif
+}
+
 // The rule that matters: every row offered is a row that writes and reads back. One check per row for being
 // offered, then the file itself for the ones this machine can write.
 MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
@@ -133,18 +176,7 @@ MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
     for (const ExportFormat& f : videoExportFormats()) {
         MXCHECK(f.available || !f.reason.empty());
         if (!f.available) continue;
-#if defined(__SANITIZE_THREAD__)
-        // x265 runs its own worker pool with its own synchronisation, which ThreadSanitizer cannot see: it reports a
-        // race inside the library and, because the job runs halt_on_error=1, the whole test binary dies and the run
-        // produces no summary at all - so every count gate after it fails too (run 50499492420). Suppressing it is
-        // not possible: the reported frame is ThreadSanitizer's own memset interceptor, not an x265 symbol. The H.265
-        // rows are proven by the Linux, ASAN and Windows jobs; here they are skipped, with a line saying why, rather
-        // than taking the run down.
-        if (f.codec == "hevc") {
-            std::printf("  %s: skipped under ThreadSanitizer (x265's own thread pool)\n", f.id.c_str());
-            continue;
-        }
-#endif
+        if (!runsUnderThreadSanitizer(f)) continue;
         const std::string path = (dir() / ("row." + f.extension)).string();
         std::error_code ec;
         fs::remove(path, ec);
@@ -194,6 +226,54 @@ MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
             MXCHECK(preader.ok());
             if (preader) MXCHECK(codecMatches(preader.value()->info().videoCodec, f.codec));
             fs::remove(ppath, ec);
+        }
+    }
+    MXCHECK(written > 0);
+}
+
+// Every sound a row offers is a sound this build can really write into that container. The row test above writes each
+// row once, with its default sound; this one writes each row once per option, because an option in the page that no
+// test has written is the same claim as a format that no test has written. It is what makes adding Opus to the MP4
+// rows a fact rather than an intention.
+MXTEST(export_matrix_every_sound_a_row_offers_is_written) {
+    if (!mediaBackendAvailable()) return;
+    Strip clip;
+    int written = 0;
+    for (const ExportFormat& f : videoExportFormats()) {
+        if (!f.available || f.audioOptions.empty()) continue;
+        if (!runsUnderThreadSanitizer(f)) continue;
+        for (const ExportAudioOption& a : f.audioOptions) {
+            const std::string path = (dir() / ("sound_" + f.id + "_" + a.codec + "." + f.extension)).string();
+            std::error_code ec;
+            fs::remove(path, ec);
+            Renderer r(*clip.project);
+            Renderer::ExportOptions eo;
+            eo.encode.videoCodec = f.codec;
+            eo.encode.container = f.container;
+            eo.encode.profile = f.profile;
+            eo.encode.audioCodec = a.codec;
+            eo.encode.withAudio = true;
+            eo.encode.hardware = HardwareMode::Off;
+            eo.rangeEnd = Rational(1, 1);
+            auto res = r.exportSequence(*clip.seq, path, eo);
+            if (!res) std::printf("  %s with %s: %s\n", f.id.c_str(), a.codec.c_str(), res.error().message.c_str());
+            MXCHECK(res.ok());
+            if (!res) continue;
+            ++written;
+            auto reader = openMediaReader(path);
+            MXCHECK(reader.ok());
+            if (!reader) continue;
+            const MediaInfo& i = reader.value()->info();
+            MXCHECK(i.hasAudio);
+            const std::string got = i.audioCodec.substr(0, i.audioCodec.find(" ("));
+            // The reader names the decoder: an Opus stream reads back as "opus", PCM as its own sample format.
+            const bool matches = a.codec == "aac"     ? got == "aac"
+                                 : a.codec == "libopus" ? got == "opus" || got == "libopus"
+                                 : a.codec == "pcm_s16le" ? got == "pcm_s16le" || got.rfind("pcm_", 0) == 0
+                                                         : got == a.codec;
+            if (!matches) std::printf("  %s with %s read back as %s\n", f.id.c_str(), a.codec.c_str(), got.c_str());
+            MXCHECK(matches);
+            fs::remove(path, ec);
         }
     }
     MXCHECK(written > 0);

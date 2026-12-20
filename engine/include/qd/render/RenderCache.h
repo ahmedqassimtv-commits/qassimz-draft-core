@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - disk render cache (Premiere's preview files and render bar).
+// Draft Core engine (EffectDraft Space) - disk render cache (Premiere's preview files and render bar).
 //
 // Frames are stored by content: the key of a frame is a signature of exactly what it shows (Renderer::
 // frameSignature: the visible clips, their effects and parameters, the time inside each clip, the source

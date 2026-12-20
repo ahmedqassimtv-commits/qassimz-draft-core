@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - real-time playback implementation.
+// Draft Core engine (EffectDraft Space) - real-time playback implementation.
 #include "qd/playback/Playback.h"
 
 #include <algorithm>

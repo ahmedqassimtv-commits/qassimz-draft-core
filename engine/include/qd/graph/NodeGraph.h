@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - directed acyclic node graph (compositions, After-Effects/Nuke style).
+// Draft Core engine (EffectDraft Space) - directed acyclic node graph (compositions, After-Effects/Nuke style).
 #include <map>
 #include <vector>
 
@@ -31,6 +31,9 @@ public:
     // Evaluate the output node at ctx.time. Each node is evaluated at most once per call.
     ConstImagePtr evaluate(const RenderContext& ctx) const;
     ConstImagePtr evaluateNode(ObjectId id, const RenderContext& ctx) const;
+    // GPU evaluation of the output node, falling back per-node to CPU+upload when a node has no GPU kernel.
+    gpu::TexturePtr evaluateGpu(gpu::Device& dev, const RenderContext& ctx) const;
+    gpu::TexturePtr evaluateNodeGpu(ObjectId id, gpu::Device& dev, const RenderContext& ctx) const;
 
     // Topological order of all nodes (inputs before consumers).
     std::vector<ObjectId> topologicalOrder() const;
@@ -42,6 +45,8 @@ private:
     ObjectId inputOf(ObjectId to, int input) const;
     bool reachable(ObjectId from, ObjectId target) const;
     ConstImagePtr eval(ObjectId id, const RenderContext& ctx, std::map<ObjectId, ConstImagePtr>& memo) const;
+    gpu::TexturePtr evalGpu(ObjectId id, gpu::Device& dev, const RenderContext& ctx,
+                            std::map<ObjectId, gpu::TexturePtr>& memo) const;
 
     std::map<ObjectId, NodePtr> m_nodes;
     std::vector<Connection> m_connections;

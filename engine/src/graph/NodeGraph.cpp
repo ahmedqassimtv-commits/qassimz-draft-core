@@ -2,6 +2,8 @@
 
 #include <set>
 
+#include "qd/gpu/Gpu.h"
+
 namespace qd {
 
 ObjectId NodeGraph::add(NodePtr node) {
@@ -73,11 +75,51 @@ ConstImagePtr NodeGraph::eval(ObjectId id, const RenderContext& ctx, std::map<Ob
     return result;
 }
 
+gpu::TexturePtr NodeGraph::evalGpu(ObjectId id, gpu::Device& dev, const RenderContext& ctx,
+                                   std::map<ObjectId, gpu::TexturePtr>& memo) const {
+    if (auto it = memo.find(id); it != memo.end()) return it->second;
+    NodePtr node = find(id);
+    if (!node) return nullptr;
+    std::vector<gpu::TexturePtr> ownedInputs(static_cast<size_t>(node->inputCount()));
+    std::vector<gpu::Texture*> rawInputs(static_cast<size_t>(node->inputCount()), nullptr);
+    for (int i = 0; i < node->inputCount(); ++i) {
+        ObjectId src = inputOf(id, i);
+        if (src) {
+            ownedInputs[static_cast<size_t>(i)] = evalGpu(src, dev, ctx, memo);
+            rawInputs[static_cast<size_t>(i)] = ownedInputs[static_cast<size_t>(i)].get();
+        }
+    }
+    gpu::TexturePtr result;
+    if (!node->enabled()) {
+        result = node->inputCount() > 0 ? ownedInputs[0] : nullptr;
+    } else {
+        if (node->supportsGpu()) result = node->processGpu(dev, ctx, rawInputs);
+        if (!result) {
+            std::vector<ConstImagePtr> cpuInputs(static_cast<size_t>(node->inputCount()));
+            for (int i = 0; i < node->inputCount(); ++i)
+                if (rawInputs[static_cast<size_t>(i)])
+                    cpuInputs[static_cast<size_t>(i)] = std::make_shared<Image>(dev.download(*rawInputs[static_cast<size_t>(i)]));
+            if (ImagePtr out = node->process(ctx, cpuInputs)) result = dev.upload(*out);
+        }
+    }
+    memo[id] = result;
+    return result;
+}
+
 ConstImagePtr NodeGraph::evaluate(const RenderContext& ctx) const { return evaluateNode(m_output, ctx); }
 
 ConstImagePtr NodeGraph::evaluateNode(ObjectId id, const RenderContext& ctx) const {
     std::map<ObjectId, ConstImagePtr> memo;
     return eval(id, ctx, memo);
+}
+
+gpu::TexturePtr NodeGraph::evaluateGpu(gpu::Device& dev, const RenderContext& ctx) const {
+    return evaluateNodeGpu(m_output, dev, ctx);
+}
+
+gpu::TexturePtr NodeGraph::evaluateNodeGpu(ObjectId id, gpu::Device& dev, const RenderContext& ctx) const {
+    std::map<ObjectId, gpu::TexturePtr> memo;
+    return evalGpu(id, dev, ctx, memo);
 }
 
 std::vector<ObjectId> NodeGraph::topologicalOrder() const {

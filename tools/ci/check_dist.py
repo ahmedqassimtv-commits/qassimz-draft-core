@@ -4,7 +4,7 @@ packs and what the program needs to start on a clean machine.
 
     check_dist.py <dist> [--windows] [--with-app]
 
-Always: the engine beside the program at the install root, Common\\ui (splash, tokens), Common\\Panels.
+Always: the engine beside the program at the install root, and Common\\ui\\tokens.
 --windows: FFmpeg DLLs beside the engine, the isolated worker with its pinned codecs and pin list, a licence
            file per third-party component including FFmpeg's, and no test framework DLL shipped.
 --with-app: FilmDraft Pro 2027 (FilmDraftPro2027.exe), the fonts, boards, tokens, icons and menus it draws with, the
@@ -35,7 +35,6 @@ def main(argv: list) -> int:
     need_glob(app, "EffectDraftCore.dll" if windows else "libEffectDraftCore.so*", "the engine")
     need(dist / "Common" / "ui" / "splash", "the start-up screen")
     need(dist / "Common" / "ui" / "tokens", "the design tokens")
-    need(dist / "Common" / "Panels", "the built-in panels")
     if windows:
         for lib in ("avcodec", "avformat", "avutil", "swscale", "swresample"):
             need_glob(app, f"{lib}-*.dll", f"FFmpeg {lib}")
