@@ -406,10 +406,15 @@ void Editor::paintHome(float w, float h) {
         y += 36;
     }
     // "New in 2027" column (360 wide on the right), the design's copy.
-    const float rx = w - 360;
-    m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
-    m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
-    text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
+    // The column is 360 wide and the board measures it for a 1440 window. A narrow window keeps the table and drops the
+    // column - the least important thing on this screen - rather than squeezing both until their text runs together.
+    const bool newsColumn = (w - 360 - 32 - 252) >= 520;
+    const float rx = newsColumn ? w - 360 : w;
+    if (newsColumn) {
+        m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
+        m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
+        text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
+    }
     struct News { const char* title; const char* body; const char* icon; float h; };
     const News news[] = {{"Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76},
                          {"Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76},
@@ -417,6 +422,7 @@ void Editor::paintHome(float w, float h) {
                          {"Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76}};
     float ny = top + 54;
     for (const auto& n : news) {
+        if (!newsColumn) break;
         const Rect card{rx + 25, ny, 311, n.h};
         m_c->fillRoundRect(card, 8, T(rgb(0x222222)));
         m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
@@ -438,8 +444,11 @@ void Editor::paintHome(float w, float h) {
     }
     // Main column: from 252 to 32 px before the right column.
     const float x0 = 252, x1 = rx - 32;
-    text("Welcome back", {x0, top + 28, 400, 30}, 25, C::textStrong, 700);
-    text("Pick up where you left off, or start something new.", {x0, top + 62, 500, 15}, 13, C::textMuted);
+    // A box is as wide as the room it has, never wider: the heading, its line and the empty-state sentence were
+    // measured on the board at 1440, and at 1024 those boxes ran into whatever sat beside them.
+    const float mainW = x1 - x0;
+    text("Welcome back", {x0, top + 28, std::min(400.f, mainW), 30}, 25, C::textStrong, 700);
+    text("Pick up where you left off, or start something new.", {x0, top + 62, std::min(500.f, mainW), 15}, 13, C::textMuted);
     // Buttons, right-aligned to the column, below the heading and its line: Open project (#2C2C2C), New project
     // (amber), radius 16. The board draws them on the heading's own band, which works at its 1440 width where the text
     // column ends at 544 and the buttons start at 804; in a narrower window the right-aligned buttons landed on top of
@@ -505,7 +514,8 @@ void Editor::paintHome(float w, float h) {
         hit(row, id).down = [this, p](const Mouse&) { openProject(p); };
         ry += 62;
     }
-    if (list.empty()) text("No projects yet: start with New project, or open one.", {x0, top + 229, 500, 16}, 13, C::textFaint);
+    if (list.empty())
+        text("No projects yet: start with New project, or open one.", {x0, top + 229, std::min(500.f, mainW), 16}, 13, C::textFaint);
 }
 
 // ---------------------------------------------------------------- workspace
