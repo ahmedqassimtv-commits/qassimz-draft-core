@@ -661,8 +661,14 @@ jobs:
           $env:FILMDRAFT_SCRIPT = "$PWD\menu-steps.json"
           $env:FILMDRAFT_SHOT = "$PWD\dropdown.png"
           $env:FILMDRAFT_SHOT_SCREEN = '1'
-          $env:FILMDRAFT_SHOT_MENU = 'pgm:quality'
+          # The Source monitor's own dropdown: it is visible in the Editing workspace whatever tabs the other panels
+          # have taken, and it offers the same Full / 1/2 / 1/4 / 1/8 / 1/16 list. pgm:quality exists only while the
+          # Program monitor is the drawn tab, which it is not once the Reference Monitor is beside it.
+          $env:FILMDRAFT_SHOT_MENU = 'src:quality'
           if (Test-Path dropdown.png) { Remove-Item dropdown.png }
+          # A clean start: an earlier step in this job leaves crash-recovery state behind, and the program then opens
+          # with its "closed unexpectedly" dialog over the workspace - which is what the last picture showed.
+          Remove-Item -Recurse -Force (Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\Recovery') -ErrorAction SilentlyContinue
           $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput dropdown.log -RedirectStandardError dropdown.err
           # Whatever the exit path, the program's own output is printed: a red job whose cause sits unread in
           # dropdown.log is the defect this step exists to avoid. The picture is uploaded either way (see the step
