@@ -35,6 +35,16 @@ std::string tcText(double seconds, double fps) {
 }
 }  // namespace
 
+// The open sequence's name, as the engine reports it.
+std::string Editor::timelineName() const {
+    if (!m_project || m_seq == 0) return {};
+    const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\"}}";
+    const auto r = Json::parse(qd_bridge_call(m_project, req.c_str(), "project.read"));
+    if (!r || !r.value().at("result").isObject()) return {};
+    const Json& n = r.value().at("result").at("name");
+    return n.isString() ? n.asString() : std::string();
+}
+
 Json Editor::clipState(qd_id clip) const {
     const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
                           std::to_string(clip) + "\",\"time\":" + std::to_string(m_position) + "}}";
@@ -84,6 +94,79 @@ void Editor::copyAttributes() {
     m_host.invalidate();
 }
 
+// Sequence > Create Multi-Camera Source Sequence: one video track per selected clip, every angle at 0 and the same
+// length, so the multicam view's keys can switch between them. The engine gains qd_track_remove for exactly this:
+// a sequence must end up with one video track per angle, not three with two of them empty.
+void Editor::createMulticam(const std::string& sequenceName) {
+    if (!m_project || m_seq == 0 || m_selected.size() < 2) return;
+    const qd_id source = m_seq;
+    const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(source) + "\"}}";
+    const auto r = Json::parse(qd_bridge_call(m_project, req.c_str(), "project.read"));
+    if (!r || !r.value().at("result").isObject()) return;
+    const Json& tl = r.value().at("result");
+    const int w = int(tl.at("width").asNumber(1920)), h = int(tl.at("height").asNumber(1080));
+    const double fps = tl.at("fps").asNumber(25.0);
+    const std::string name = sequenceName.empty()
+                                 ? (tl.at("name").isString() ? tl.at("name").asString() : std::string("Sequence")) + " Multicam"
+                                 : sequenceName;
+    struct Angle {
+        bool generator = false;
+        std::string path;
+        Json graph;
+        double sourceIn = 0, duration = 0;
+        std::string clipName;
+    };
+    std::vector<Angle> angles;
+    for (qd_id c : m_selected) {
+        const Json st = clipState(c);
+        if (!st.isObject()) return;
+        const std::string kind = st.at("kind").isString() ? st.at("kind").asString() : "";
+        Angle a;
+        a.clipName = st.at("name").isString() ? st.at("name").asString() : std::string();
+        a.sourceIn = st.at("sourceIn").isNumber() ? st.at("sourceIn").asNumber() : 0.0;
+        a.duration = st.at("duration").isNumber() ? st.at("duration").asNumber() : 0.0;
+        if (kind == "media") {
+            a.path = st.at("media").isString() ? st.at("media").asString() : std::string();
+            if (a.path.empty()) return;
+        } else if (kind == "generator" && st.at("generator").isObject()) {
+            a.generator = true;
+            a.graph = st.at("generator");
+        } else {
+            m_host.ask("Create Multi-Camera Source Sequence",
+                       "Only media and generated clips can be angles. Nested and linked clips have to be rendered first.", 1);
+            return;
+        }
+        if (a.duration <= 0) return;
+        angles.push_back(std::move(a));
+    }
+    double shortest = angles.front().duration;
+    for (const auto& a : angles) shortest = std::min(shortest, a.duration);
+    createSequence(name, w, h, int(std::llround(fps * 1000)), 1000);
+    if (m_seq == source) return;  // the new sequence did not open
+    // Exactly one video track per angle: add what is missing, take away what is spare.
+    std::vector<qd_id> videoTracks;
+    const auto tracksJson = Json::parse(qd_sequence_tracks_json(m_project, m_seq));
+    if (tracksJson && tracksJson.value().isArray())
+        for (const Json& t : tracksJson.value().asArray())
+            if (t.at("kind").asString() == "video") {
+                const Json& id = t.at("id");
+                videoTracks.push_back(id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber()));
+            }
+    while (videoTracks.size() < angles.size()) videoTracks.push_back(qd_track_add(m_project, m_seq, QD_TRACK_VIDEO));
+    for (std::size_t i = angles.size(); i < videoTracks.size(); ++i) qd_track_remove(m_project, m_seq, videoTracks[i]);
+    videoTracks.resize(angles.size());
+    for (std::size_t i = 0; i < angles.size(); ++i) {
+        if (angles[i].generator) {
+            const std::string graph = angles[i].graph.dump(0);
+            qd_clip_add_generator(m_project, m_seq, videoTracks[i], graph.c_str(), 0.0, shortest, angles[i].clipName.c_str());
+        } else {
+            qd_clip_add_media(m_project, m_seq, videoTracks[i], angles[i].path.c_str(), 0.0, angles[i].sourceIn, shortest);
+        }
+    }
+    m_multicam.renderedAt = -1;
+    edited();
+}
+
 void Editor::openClipDialog(const std::string& kind) {
     Dialog d;
     d.kind = kind;
@@ -116,6 +199,16 @@ void Editor::openClipDialog(const std::string& kind) {
         d.h = 182;
         d.text["name"] = "Nested Sequence " + std::to_string(int(std::count_if(m_media.begin(), m_media.end(), [](const MediaView&) { return true; })) + 1);
         m_editId = "dlg:name";
+        m_editText = nullptr;
+        m_caret = d.text["name"].size();
+    } else if (kind == "multicam") {
+        if (m_selected.size() < 2) return;
+        m_multicamSource = m_seq;
+        d.w = 400;
+        d.h = 190;
+        const std::string seqName = timelineName();
+        d.text["name"] = (seqName.empty() ? std::string("Sequence") : seqName) + " Multicam";
+        m_editId = "mc:name";
         m_editText = nullptr;
         m_caret = d.text["name"].size();
     } else if (kind == "paste-attrs") {
@@ -211,6 +304,14 @@ void Editor::paintClipDialog(const Rect& card) {
         const std::size_t n = m_selected.size();
         text("The " + std::to_string(n) + (n == 1 ? " selected clip becomes" : " selected clips become") + " one clip that opens as its own sequence.",
              {card.x + 16, card.y + 88, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "multicam") {
+        dialogFrame(card, "Create Multi-Camera Source Sequence");
+        text("Name", {card.x + 16, card.y + 60, 50, 14}, 12, C::textMuted);
+        textField("mc:name", {card.x + 74, card.y + 55, card.w - 90, 24}, d.text["name"]);
+        text("Each selected clip becomes one angle: " + std::to_string(m_selected.size()) + " video tracks, all starting at",
+             {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("0 and cut to the shortest of them, so switching angles never shows black.",
+             {card.x + 16, card.y + 108, card.w - 32, 14}, 11.5f, C::textFaint);
     } else if (d.kind == "paste-attrs") {
         dialogFrame(card, "Paste Attributes");
         text("From " + (m_attrClip.name.empty() ? std::string("the copied clip") : m_attrClip.name),
@@ -313,6 +414,16 @@ bool Editor::acceptClipDialog() {
                 if (why.empty()) why = lastError();
             }
         }
+    } else if (d.kind == "multicam") {
+        const std::string name = d.text.at("name");
+        m_dialog.reset();  // the new sequence opens under it, so the dialog goes first
+        m_editId.clear();
+        m_editText = nullptr;
+        createMulticam(name);
+        ok = m_seq != 0 && m_seq != m_multicamSource;
+        if (!ok) why = lastError().empty() ? "The multicam sequence was not made." : lastError();
+        m_host.invalidate();
+        return ok;
     } else if (d.kind == "paste-attrs") {
         unsigned what = 0;
         for (auto [key, bit] : {std::pair<const char*, unsigned>{"motion", 1}, {"opacity", 2}, {"effects", 4},
