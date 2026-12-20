@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - video scopes (see Scopes.h).
+// Draft Core engine (EffectDraft Suite) - video scopes (see Scopes.h).
 #include "qd/scopes/Scopes.h"
 
 #include <algorithm>

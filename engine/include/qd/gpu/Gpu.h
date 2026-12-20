@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - GPU compute abstraction.
+// Draft Core engine (EffectDraft Suite) - GPU compute abstraction.
 //
 // One code path for every GPU vendor:
 //   NVIDIA / AMD / Intel / Qualcomm  -> Vulkan 1.1+ (Windows, Linux, Android)

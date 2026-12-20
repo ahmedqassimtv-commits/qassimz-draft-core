@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - sequence renderer (video + audio) and exporter.
+// Draft Core engine (EffectDraft Suite) - sequence renderer (video + audio) and exporter.
 //
 // Render pipeline per frame:
 //   for each video track (V1 bottom -> Vn top):
