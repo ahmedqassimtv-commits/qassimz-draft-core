@@ -638,19 +638,28 @@ jobs:
           # whatever width the runner's window has would not be comparable with it.
           $env:FILMDRAFT_SHOT_SIZE = '1440x900'
           $failed = $false
-          foreach ($shot in @(@{ name = 'rtl-home'; script = $false }, @{ name = 'rtl-workspace'; script = $true })) {
-            $png = "$PWD\$($shot.name).png"
-            Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
-            $env:FILMDRAFT_SHOT = $png
-            if ($shot.script) { $env:FILMDRAFT_SCRIPT = "$PWD\rtl-steps.json" } else { Remove-Item Env:FILMDRAFT_SCRIPT -ErrorAction SilentlyContinue }
-            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$PWD\$($shot.name).log" -RedirectStandardError "$PWD\$($shot.name).err"
-            if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "HANG: $($shot.name) did not close within 120 s"; $failed = $true }
-            elseif (-not (Test-Path $png)) { Write-Host "$($shot.name): the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
-            elseif (Test-Path "$png.error.txt") { Write-Host "$($shot.name): the script gives its own reason:"; Get-Content "$png.error.txt" | Write-Host; $failed = $true }
-            Write-Host "--- $($shot.name).log"
-            Get-Content "$PWD\$($shot.name).log" -ErrorAction SilentlyContinue | Write-Host
-            Write-Host "--- $($shot.name).err"
-            Get-Content "$PWD\$($shot.name).err" -ErrorAction SilentlyContinue | Write-Host
+          # Each screen at 100 %, 125 % and 150 %. Arabic letters carry marks above and below the Latin line box, and a
+          # box that has room for them at 100 % can cut them at 125 %, where the box and the glyphs round to different
+          # device pixels. One scale cannot stand for the others, so all three are taken and compared.
+          $scales = @(@{ tag = ''; value = '1.0' }, @{ tag = '-125'; value = '1.25' }, @{ tag = '-150'; value = '1.5' })
+          $shots = @(@{ name = 'rtl-home'; script = $false }, @{ name = 'rtl-workspace'; script = $true })
+          foreach ($shot in $shots) {
+            foreach ($s in $scales) {
+              $env:FILMDRAFT_SHOT_SCALE = $s.value
+              $name = "$($shot.name)$($s.tag)"
+              $png = "$PWD\$name.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_SHOT = $png
+              if ($shot.script) { $env:FILMDRAFT_SCRIPT = "$PWD\rtl-steps.json" } else { Remove-Item Env:FILMDRAFT_SCRIPT -ErrorAction SilentlyContinue }
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$PWD\$name.log" -RedirectStandardError "$PWD\$name.err"
+              if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "HANG: $name did not close within 120 s"; $failed = $true }
+              elseif (-not (Test-Path $png)) { Write-Host "$name`: the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+              elseif (Test-Path "$png.error.txt") { Write-Host "$name`: the script gives its own reason:"; Get-Content "$png.error.txt" | Write-Host; $failed = $true }
+              Write-Host "--- $name.log"
+              Get-Content "$PWD\$name.log" -ErrorAction SilentlyContinue | Write-Host
+              Write-Host "--- $name.err"
+              Get-Content "$PWD\$name.err" -ErrorAction SilentlyContinue | Write-Host
+            }
           }
           # The settings are put back to nothing, so the steps after this one are not Arabic by accident.
           Remove-Item $prefs -ErrorAction SilentlyContinue
@@ -663,10 +672,12 @@ jobs:
           path: |
             rtl-home.png
             rtl-workspace.png
-            rtl-home.log
-            rtl-home.err
-            rtl-workspace.log
-            rtl-workspace.err
+            rtl-home-125.png
+            rtl-workspace-125.png
+            rtl-home-150.png
+            rtl-workspace-150.png
+            rtl-*.log
+            rtl-*.err
           if-no-files-found: warn
       # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
       # pictured at the same size and compared: the light picture must not still be dark anywhere.
