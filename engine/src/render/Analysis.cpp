@@ -66,4 +66,30 @@ Result<LoudnessReport> measureLoudness(Renderer& renderer, const Sequence& seq, 
     return r;
 }
 
+Result<LoudnessEnvelope> measureEnvelope(Renderer& renderer, const Sequence& seq, Time start, Time end, Time hop,
+                                         const std::atomic<bool>* cancel) {
+    if (end <= start) return makeError("empty range");
+    if (hop <= Time{}) return makeError("empty hop");
+    const AudioFormat fmt = seq.audioFormat;
+    audio::LoudnessMeter meter(fmt.sampleRate, fmt.channels);
+    // The momentary window is 400 ms: feed it the half second before the range first, so its first reading is a
+    // reading of what is playing rather than "not enough audio yet".
+    const Time warm = Time(Rational(1, 2));
+    const Time from = start > warm ? start - warm : Time{};
+    const int64_t hopFrames = std::max<int64_t>(1, static_cast<int64_t>((hop * Rational(fmt.sampleRate)).toDouble()));
+    const int64_t total = static_cast<int64_t>(((end - from) * Rational(fmt.sampleRate)).toDouble());
+    LoudnessEnvelope env;
+    env.hop = hop.toDouble();
+    env.from = start.toDouble();
+    for (int64_t done = 0; done < total; done += hopFrames) {
+        if (cancel && cancel->load()) return makeError("cancelled");
+        const size_t n = static_cast<size_t>(std::min(hopFrames, total - done));
+        auto a = renderer.renderAudio(seq, from + Rational(done, fmt.sampleRate), n);
+        if (!a) return a.error();
+        meter.add(a.value());
+        if (from + Rational(done + int64_t(n), fmt.sampleRate) > start) env.lufs.push_back(meter.momentary());
+    }
+    return env;
+}
+
 } // namespace qd

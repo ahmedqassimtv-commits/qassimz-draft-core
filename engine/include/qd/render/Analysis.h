@@ -35,4 +35,15 @@ Result<LoudnessReport> measureLoudness(Renderer& renderer, const Sequence& seq, 
                                        const std::function<void(double)>& onProgress = {},
                                        const std::atomic<bool>* cancel = nullptr);
 
+// Momentary loudness (400 ms window, ITU-R BS.1770-4) at each hop across [start, end), in LUFS. Ducking needs
+// to know when the key is talking, not one number for the whole programme. One pass over the mix; the 400 ms
+// window is warmed with the half second before `start`, so the first reading is a reading and not -inf.
+struct LoudnessEnvelope {
+    double hop = 0.1;          // seconds between readings
+    double from = 0;           // the first reading is at from + hop
+    std::vector<double> lufs;  // one per hop, -inf where there was no audio
+};
+Result<LoudnessEnvelope> measureEnvelope(Renderer& renderer, const Sequence& seq, Time start, Time end, Time hop,
+                                         const std::atomic<bool>* cancel = nullptr);
+
 } // namespace qd

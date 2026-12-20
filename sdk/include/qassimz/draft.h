@@ -582,6 +582,9 @@ typedef struct qd_loudness {
 } qd_loudness;
 /* Loudness of the mix over [start, end); end <= start measures to the end of the sequence. */
 QD_API int qd_sequence_measure_loudness(qd_project* p, qd_id seq, double start, double end, qd_loudness* out);
+/* Momentary loudness (400 ms window) at each hop across [start, end), for ducking: {"hop":0.05,"from":2.0,
+   "lufs":[...]}. A null entry is a hop where nothing was playing. hop <= 0 asks for 0.05 s. */
+QD_API const char* qd_sequence_loudness_envelope_json(qd_project* p, qd_id seq, double start, double end, double hop);
 
 /* ---- JSON bridge for HTML interfaces (home screen, splash, web panels, the hub)
  * request:  {"id": 7, "method": "timeline.get", "params": {...}}
