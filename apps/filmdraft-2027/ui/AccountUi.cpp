@@ -1,5 +1,5 @@
 // FilmDraft Pro 2027 - sign-in (board Account-SignIn-Licence, its sign-in card; the app is free, so the licence and
-// trial cards are not used). The release build opens only signed in to an EffectDraft account; the session the
+// trial cards are not used). The release build opens only signed in to a Qassimz account; the session the
 // account server signs is kept for this Windows user, checked at every launch, and refreshed with the server when
 // it can be reached - after 7 days without it (counted from the server's time; a clock set back neither locks nor
 // adds days) the app asks to connect. A ban the server sends closes the app on
@@ -132,7 +132,7 @@ void Editor::signIn() {
     m_signInError.clear();
     const std::string server = accountServer();
     if (server.empty()) {
-        m_signInError = "The EffectDraft account server is not set up in this build yet.";
+        m_signInError = "The Qassimz account server is not set up in this build yet.";
         return;
     }
     if (m_signInEmail.find('@') == std::string::npos || m_signInPassword.empty()) {
@@ -235,7 +235,7 @@ void Editor::paintSignIn(float w, float h) {
         st.color = T(C::textMuted);
         st.wrap = true;
         st.lineHeight = 16;
-        (void)m_c->text("The EffectDraft account used here was closed for breaking the terms of use, and this computer can no "
+        (void)m_c->text("The Qassimz account used here was closed for breaking the terms of use, and this computer can no "
                         "longer open FilmDraft Pro. Your project files stay on this computer.",
                         {x + 22, y + 94, 336, 70}, st);
         dialogButton("acct:quit", {card.right() - 79, card.bottom() - 37, 57, 24}, "Quit", true, [this] { m_host.quit(); });
@@ -249,7 +249,7 @@ void Editor::paintSignIn(float w, float h) {
     st.wrap = true;
     st.lineHeight = 16;
     (void)m_c->text(stale ? "FilmDraft Pro has not reached the account server for 7 days. Connect to the internet once to keep using it."
-                            : "Use your EffectDraft account. Your cloud projects, fonts and effects sync to this computer.",
+                            : "Use your Qassimz account. Your cloud projects, fonts and effects sync to this computer.",
                     {x + 22, y + 94, 336, 34}, st);
     if (stale) {
         dialogButton("acct:retry", {card.right() - 101, card.bottom() - 37, 79, 24}, "Try again", true, [this] { checkIn(); });

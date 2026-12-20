@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - tiny built-in 5x7 bitmap font for engine-drawn
+// Draft Core engine (Draft Space) - tiny built-in 5x7 bitmap font for engine-drawn
 // overlays (timecode, debug HUD, timeline labels). The real UI uses the platform text
 // stack (FreeType + HarfBuzz for Arabic shaping) - see docs/ARCHITECTURE.md.
 #include <string_view>

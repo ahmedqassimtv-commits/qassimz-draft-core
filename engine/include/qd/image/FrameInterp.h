@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - in-between frames for slow motion and frame-rate changes
+// Draft Core engine (Draft Space) - in-between frames for slow motion and frame-rate changes
 // (Premiere's Frame Blending and Optical Flow).
 #include <vector>
 

@@ -1,10 +1,10 @@
 {
   "schemaVersion": "1.0.0",
-  "suiteName": "QASSIMZ Draft",
+  "suiteName": "Draft Space",
   "apps": [
     {
       "id": "qassimz-draft",
-      "displayName": "QASSIMZ Draft",
+      "displayName": "Draft Space",
       "adobeEquivalent": "Creative Cloud Desktop",
       "category": "manager",
       "wave": 0,

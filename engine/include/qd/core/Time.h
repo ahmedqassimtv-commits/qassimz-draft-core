@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - exact rational time.
+// Draft Core engine (Draft Space) - exact rational time.
 // Video editing must never accumulate floating point drift (e.g. 29.97 fps = 30000/1001),
 // so all timeline positions are stored as exact rationals.
 #include <compare>

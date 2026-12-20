@@ -1,4 +1,4 @@
-// Draft Core (Qassimz Draft) - the writer that sends the picture through the separate GPL encoder process.
+// Draft Core (Draft Space) - the writer that sends the picture through the separate GPL encoder process.
 //
 // Why this file exists: on an LGPL build the software H.264 encoder is OpenH264, which has no quality setting, and
 // there is no software H.265 encoder at all. The codings with a real quality setting are x264 and x265, which are

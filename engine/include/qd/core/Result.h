@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - error handling without exceptions on hot paths
+// Draft Core engine (Draft Space) - error handling without exceptions on hot paths
 #include <cassert>
 #include <string>
 #include <utility>

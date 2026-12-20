@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - Premiere-style editing: linked clips, trim tools, ripple, three-point edits.
+// Draft Core engine (Draft Space) - Premiere-style editing: linked clips, trim tools, ripple, three-point edits.
 //
 // Every operation runs inside Editor::edit: it changes the live tracks, then the whole timeline is checked
 // (sorted, no overlaps, nothing before 0, no clip past its media). Anything wrong refuses the whole edit and

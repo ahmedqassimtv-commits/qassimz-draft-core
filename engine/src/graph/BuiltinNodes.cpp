@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - built-in nodes: generators, filters, compositing and transitions.
+// Draft Core engine (Draft Space) - built-in nodes: generators, filters, compositing and transitions.
 #include <algorithm>
 #include <cmath>
 

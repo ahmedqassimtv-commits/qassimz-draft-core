@@ -261,7 +261,7 @@ Result<ProjectPtr> loadPackage(const std::string& path) {
     auto& zip = zipR.value();
     const auto* mime = zip.find("mimetype");
     if (!mime || std::string(mime->begin(), mime->end()) != "application/x-qassimz-draft")
-        return makeError("not a Qassimz Draft document");
+        return makeError("not a Draft Space document");
     const auto* man = zip.find("manifest.json");
     if (!man) return makeError("package has no manifest");
     auto manifest = Json::parse(std::string(man->begin(), man->end()));

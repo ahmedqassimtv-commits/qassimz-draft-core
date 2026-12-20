@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - still-image export through FFmpeg's image encoders.
+// Draft Core engine (Draft Space) - still-image export through FFmpeg's image encoders.
 // The encoders emit complete files (PNG, JPEG, TIFF, WebP, OpenEXR), so one packet = one file.
 #include <algorithm>
 #include <cmath>

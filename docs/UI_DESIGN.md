@@ -14,7 +14,7 @@
 ## قرارنا
 
 1. **الأجزاء الثقيلة يرسمها المحرك أصلياً:** الشاشات (Program/Source)، والتايم لاين، والعدادات، والـ Waveforms، وذلك عبر `qd_render_frame` و `qd_render_timeline` و `qd_timeline_hit_test`.
-2. **الأجزاء الخفيفة HTML:** الافتتاحية، والصفحة الرئيسية، وبرنامج Qassimz Draft الرئيسي، واللوحات الإضافية (Essential Graphics، Libraries، Learn…). تُعرض في WebView2 على ويندوز و WKWebView على ماك.
+2. **الأجزاء الخفيفة HTML:** الافتتاحية، والصفحة الرئيسية، وبرنامج Draft Space الرئيسي، واللوحات الإضافية (Essential Graphics، Libraries، Learn…). تُعرض في WebView2 على ويندوز و WKWebView على ماك.
 3. **مساحات العمل يملكها المحرك:** الواجهة ترسم المستطيلات التي يحسبها المحرك، وتمرر السحب والإفلات، فيتصرف كل برنامج بنفس الطريقة تماماً.
 4. **كل الألوان والمقاسات من `md_tokens.json`:** ثلاثة ثيمات (darkest افتراضي، dark، light)، وألوان مقاطع التايم لاين، والمسافات، ومقاسات مساحات العمل.
 
@@ -22,7 +22,7 @@
 
 | البرنامج | الدور | اللون | الصيغة |
 |---|---|---|---|
-| **Qassimz Draft** | البرنامج الرئيسي (بديل Creative Cloud) | `#4069FD` + `#14B8A6` | — |
+| **Draft Space** | البرنامج الرئيسي (بديل Creative Cloud) | `#4069FD` + `#14B8A6` | — |
 | **FilmDraft Pro** | مونتاج (بديل Premiere) | `#4069FD` | `.qdmovie` |
 | **MotionDraft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) | `#9B5CF6` | `.qdmotion` |
 | **FotoDraft** | تصميم وتعديل صور (بديل Photoshop) | `#14B8A6` | `.qdphoto` |
@@ -48,9 +48,9 @@ tools 40px    | timeline 1830px                        | audio_meters 48px ← �
 
 ## التصاميم
 
-في canvas التصميم ("Qassimz Draft UI design"):
+في canvas التصميم ("Draft Space UI design"):
 1. **FilmDraft Pro – Editing workspace**: الواجهة الكاملة.
-2. **Qassimz Draft – App manager**: البرنامج الرئيسي.
+2. **Draft Space – App manager**: البرنامج الرئيسي.
 3. **Splash screen**: الافتتاحية، ولونها قابل للتغيير لكل برنامج.
 
 ## واجهة الافتتاحية واللوحات كملفات حقيقية

@@ -1,13 +1,13 @@
-# بنية أدوبي كاملة ← نظيرها في Qassimz Draft
+# بنية أدوبي كاملة ← نظيرها في Draft Space
 
 الهدف: نفس هيكل أدوبي بالظبط، مكوّن قصاد مكوّن، بأسمائنا وكودنا (من غير نسخ أي كود أو شعار من أدوبي).
 الحالة: ✅ موجود ويعمل · 🟡 موجود جزئياً · ⬜ لسه.
 
 ## 1. البرامج نفسها
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | Draft Space | الحالة |
 |---|---|---|
-| Creative Cloud Desktop | **Qassimz Draft** (البرنامج الرئيسي) | 🟡 المنطق في المحرك (Hub) + التصميم. التطبيق نفسه لسه |
+| Creative Cloud Desktop | **Draft Space** (البرنامج الرئيسي) | 🟡 المنطق في المحرك (Hub) + التصميم. التطبيق نفسه لسه |
 | Premiere Pro | **FilmDraft Pro** | 🟡 برنامج ويندوز على DraftUI قيد التطوير؛ ما نعتبرهوش إصدار جاهز |
 | After Effects | **MotionDraft Pro** | ⬜ مخطط |
 | Photoshop | **FotoDraft** | ⬜ (قراءة/كتابة PSD جاهزة) |
@@ -18,7 +18,7 @@
 
 ## 2. الطبقات المشتركة داخل كل برنامج (DVA عند أدوبي)
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | Draft Space | الحالة |
 |---|---|---|
 | dvacore (زمن، خيوط، ملفات) | `qd/core` | ✅ |
 | dvamediatypes / Mercury Playback Engine | `qd/render` + `qd/gpu` (Vulkan) | ✅ رندر · ⬜ تشغيل فوري |
@@ -30,7 +30,7 @@
 
 ## 3. الربط بين البرامج
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | Draft Space | الحالة |
 |---|---|---|
 | Dynamic Link (AE يشتغل frame server لـ Premiere، و AELib بيرندر جوه Premiere) | **Draft Link**: المحرك نفسه يرندر مرجع لمشروع تاني جوه FilmDraft Pro 2027، من غير ما البرنامج التاني يكون مفتوح | ✅ في المحرك؛ مش دليل إن تطبيق MotionDraft Pro موجود |
 | Send to Media Encoder | Send to DraftEncoder | ⬜ |
@@ -39,7 +39,7 @@
 
 ## 4. خدمات الخلفية (Creative Cloud services)
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | Draft Space | الحالة |
 |---|---|---|
 | Adobe Desktop Service / Core Service (تثبيت وتحديث) | **qd-service**: تحميل، تحقق SHA-256، تثبيت، رجوع لإصدار سابق | 🟡 خطة التحديث + SHA-256 في المحرك · ⬜ الخدمة نفسها |
 | Content Synchronizer (CoreSync) | **qd-sync**: مزامنة الملفات مع السحابة | ⬜ |
@@ -53,7 +53,7 @@
 
 ## 5. الحساب والتراخيص والسحابة
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | Draft Space | الحالة |
 |---|---|---|
 | Adobe ID / IMS (OAuth) | **Qassimz ID**: تسجيل دخول OAuth 2.0 + PKCE على `draft.qassimz.com` | 🟡 صفحات الموقع · ⬜ السيرفر |
 | Licensing / Activation | ترخيص موقّع (Ed25519) يتجدد كل فترة، ويشتغل أوفلاين لمدة | ⬜ |
@@ -67,7 +67,7 @@
 
 ## 6. الإضافات والمطورين
 
-| أدوبي | Qassimz Draft | الحالة |
+| أدوبي | Draft Space | الحالة |
 |---|---|---|
 | UXP (HTML/JS لوحات) | لوحات HTML بـ `panel.json` + صلاحيات + `qd_bridge_call` | ✅ |
 | CEP (قديم) | — لا نحتاجه | — |
@@ -91,7 +91,7 @@
 ## ترتيب البناء المقترح
 
 1. **Qassimz ID + التراخيص** (السيرفر): بدونهم مفيش بيع.
-2. **qd-service + تطبيق Qassimz Draft**: التحميل والتحديث الحقيقي.
+2. **qd-service + تطبيق Draft Space**: التحميل والتحديث الحقيقي.
 3. **FilmDraft Pro 2027** (الهيكل الأصلي + التشغيل الفوري).
 4. **DraftEncoder** (سهل: المحرك فيه التصدير بالفعل).
 5. **Draft Libraries + Fonts + Sync**.

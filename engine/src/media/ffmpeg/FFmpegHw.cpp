@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - FFmpeg hardware acceleration helpers (see FFmpegHw.h).
+// Draft Core engine (Draft Space) - FFmpeg hardware acceleration helpers (see FFmpegHw.h).
 #include "FFmpegHw.h"
 
 extern "C" {

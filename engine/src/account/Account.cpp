@@ -110,7 +110,7 @@ Result<Session> verifySession(const std::string& payloadJson, const std::string&
         std::uint64_t(s.issuedAt)};
     const auto ok = qcore::security::verify_session_payload(req, guard);
     if (!ok.has_value())
-        return makeError(qcore::security::is_session_key_configured() ? "the session was not signed by the EffectDraft account server"
+        return makeError(qcore::security::is_session_key_configured() ? "the session was not signed by the Qassimz account server"
                                                                       : "the account server is not set up in this build yet");
     auto me = deviceId();
     if (!me) return me.error();

@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - CPU reference implementation of the core image operations.
+// Draft Core engine (Draft Space) - CPU reference implementation of the core image operations.
 // Every operation here is multithreaded through the JobSystem. A GPU backend
 // (Vulkan/Metal/D3D12) can later implement the same interface 1:1 as shaders.
 #include <string>

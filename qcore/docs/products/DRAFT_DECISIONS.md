@@ -1,4 +1,6 @@
-# QASSIMZ Draft: the Phase 0 decisions
+# Draft Space: the Phase 0 decisions
+
+Recorded on 12 Dec 2026 under the name QASSIMZ Draft; the container is now called Draft Space.
 
 Decided 2026-12-12. Owner: Ahmed Mahrous. Revised 2026-12-12 after his correction of the split. This is a record of decisions taken: not a normative rule, and not a proposal.
 

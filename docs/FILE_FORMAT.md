@@ -1,4 +1,4 @@
-# صيغة ملفات Qassimz Draft
+# صيغة ملفات Draft Space
 
 ## الامتدادات
 

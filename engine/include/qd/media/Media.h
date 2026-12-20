@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - media I/O interfaces. Backends: FFmpeg (default). Other backends
+// Draft Core engine (Draft Space) - media I/O interfaces. Backends: FFmpeg (default). Other backends
 // (e.g. platform hardware decoders, RAW camera SDKs) implement the same interfaces.
 #include <memory>
 #include <optional>

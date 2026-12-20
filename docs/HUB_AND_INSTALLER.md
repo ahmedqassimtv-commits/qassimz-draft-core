@@ -1,12 +1,12 @@
-# برنامج Qassimz Draft الرئيسي، والتحديثات، والمثبّت
+# برنامج Draft Space الرئيسي، والتحديثات، والمثبّت
 
 ## الدور
 
-برنامج **Qassimz Draft** هو بديل Creative Cloud: يثبّت البرامج ويحدّثها ويشغّلها، ويعرض الملفات الحديثة والإضافات والدروس.
+برنامج **Draft Space** هو بديل Creative Cloud: يثبّت البرامج ويحدّثها ويشغّلها، ويعرض الملفات الحديثة والإضافات والدروس.
 
 | الجزء | التقنية |
 |---|---|
-| الواجهة | HTML في WebView2 (التصميم في canvas التصميم: "Qassimz Draft · App manager") |
+| الواجهة | HTML في WebView2 (التصميم في canvas التصميم: "Draft Space · App manager") |
 | المنطق الموثوق | داخل المحرك: `engine/src/hub/Hub.cpp` (الإصدارات، خطة التحديث، SHA-256) |
 | الاتصال بينهما | `qd_bridge_call` (`hub.apps`) و `qd_hub_plan` و `qd_sha256_file` |
 

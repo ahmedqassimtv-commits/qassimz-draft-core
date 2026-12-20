@@ -1,5 +1,5 @@
 #pragma once
-// FilmDraft Pro sign-in (docs/ACCOUNT_API.md). The app is free; an EffectDraft account is what opens it and what
+// FilmDraft Pro sign-in (docs/ACCOUNT_API.md). The app is free; a Qassimz account is what opens it and what
 // reaches the cloud (projects, fonts, effects). The account server issues a session signed with its own Ed25519
 // key (qcore::security::verify_session_payload); this module checks a session before every launch:
 //   - signed by the server (a session file cannot be written or edited by hand),

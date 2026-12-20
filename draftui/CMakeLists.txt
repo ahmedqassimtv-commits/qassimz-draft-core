@@ -1,4 +1,4 @@
-# DraftUI - the interface library of the FilmDraft Pro family programs (FilmDraft Pro 2027 first, then the hub and the
+# DraftUI - the interface library of the Draft programs (FilmDraft Pro 2027 first, then Draft Space and the
 # others): Win32 windows, Direct2D drawing, DirectWrite text, the FilmDraft Pro 2027 design tokens.
 add_library(draftui STATIC
   src/Controls.cpp

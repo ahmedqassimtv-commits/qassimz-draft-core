@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - font lookup through DirectWrite (Windows 8.1+).
+// Draft Core engine (Draft Space) - font lookup through DirectWrite (Windows 8.1+).
 #include "FontLocator.h"
 
 #ifndef NOMINMAX

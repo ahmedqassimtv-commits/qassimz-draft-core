@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - rendered frames as single ProRes frames (see FrameCodec.h).
+// Draft Core engine (Draft Space) - rendered frames as single ProRes frames (see FrameCodec.h).
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/imgutils.h>

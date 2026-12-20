@@ -1,59 +1,65 @@
 # FilmDraft Pro 2027 ومحرك Draft Core
 
-**Draft Core** محرك C++20 مغلق المصدر، وده الريبو اللي بيبني عليه **FilmDraft Pro 2027**: برنامج مونتاج الفيديو
-(بديل Premiere Pro) بواجهة DraftUI على ويندوز. عائلة البرامج كلها اسمها **FilmDraft Pro**، وFilmDraft Pro 2027
-أول برنامج فيها وهو اللي بيتبني من الريبو ده. باقي البرامج في الجدول مخططة، مش متوفرة، وكلها على نفس المحرك.
+**Draft Core** محرك C++20 مغلق المصدر. فوقه برنامج واحد بيثبّت ويحدّث ويفتح كل البرامج: **Draft Space**.
+والريبو ده بيبني **FilmDraft Pro 2027**، وهو برنامج مونتاج الفيديو (بديل Premiere Pro) بواجهة DraftUI على ويندوز.
+**FilmDraft Pro** هو برنامج المونتاج نفسه، والـ18 برنامج التانية في الجدول مخططة، مش متوفرة، وكلها على نفس المحرك.
 
 ## البرامج الـ19
 
-دي الأسماء المستقرة (قرار المالك، 20 ديسمبر 2026). العمود الأخير بيقول كل برنامج واقف فين.
+دي الأسماء المستقرة (قرار المالك، 20 ديسمبر 2026). كل برنامج في الجدول ضمن خطة **All Apps**.
 
-| # | البرنامج | بيعمل إيه | مقابل أدوبي | الحالة |
-|---|---|---|---|---|
-| 1 | **FilmDraft Pro** | مونتاج فيديو وتصدير · `.fdproj` (وبيقرا `.qdmovie` القديم) | Premiere Pro | **FilmDraft Pro 2027 بيتبني في الريبو ده** |
-| 2 | **MotionDraft Pro** | موشن جرافيك ومؤثرات · `.qdmotion` | After Effects | مخطط |
-| 3 | **FotoDraft** | تعديل وتركيب صور بطبقات · `.qdphoto` | Photoshop | مخطط |
-| 4 | **AudioDraft** | تسجيل ومكساج وإصلاح صوت · `.qdsound` | Audition | مخطط |
-| 5 | **DraftEncoder** | ترميز وتصدير بالدُفعة من غير واجهة | Media Encoder | مخطط |
-| 6 | **VectorDraft** | رسم وجرافيك متجهات | Illustrator | مخطط |
-| 7 | **DrawDraft** | رسم وتلوين | Fresco | مخطط |
-| 8 | **LayoutDraft** | تنسيق صفحات للطبع والرقمي | InDesign | مخطط |
-| 9 | **InterfaceDraft** | تصميم واجهات ونماذج تفاعلية | XD | مخطط |
-| 10 | **ColorDraft** | باليتات وثيمات وتدرجات لونية | Color | مخطط |
-| 11 | **AssetDraft** | متصفح الوسائط والبيانات الوصفية | Bridge | مخطط |
-| 12 | **ModelDraft** | نمذجة ونحت 3D | Substance 3D Modeler | مخطط |
-| 13 | **TextureDraft** | رسم تكستشر على موديلات 3D | Substance 3D Painter | مخطط |
-| 14 | **MaterialDraft** | بناء خامات 3D | Substance 3D Designer | مخطط |
-| 15 | **SceneDraft** | تجهيز ورندر مشاهد 3D | Substance 3D Stager | مخطط |
-| 16 | **CharacterDraft** | تحريك شخصيات بالوش والصوت | Character Animator | مخطط |
-| 17 | **DocumentDraft** | كتابة وتحرير تحريري | InCopy | مخطط |
-| 18 | **PDFDraft** | إنشاء وتعديل وتوقيع PDF | Acrobat Pro | مخطط |
-| 19 | **QuickDraft** | تصميمات سريعة وبوستات وفيديوهات قصيرة | Express | مخطط |
+| # | البرنامج | بيعمل إيه | الفئة | مقابل أدوبي | الحالة |
+|---|---|---|---|---|---|
+| 1 | **FilmDraft Pro** | Video editing and production · `.fdproj` (وبيقرا `.qdmovie` القديم) | Video and audio | Premiere Pro | **FilmDraft Pro 2027 بيتبني في الريبو ده** |
+| 2 | **MotionDraft Pro** | Motion graphics and visual effects · `.qdmotion` | Video and audio | After Effects | مخطط |
+| 3 | **FotoDraft** | Photo editing and compositing · `.qdphoto` | Photo | Photoshop | مخطط |
+| 4 | **AudioDraft** | Record, mix and repair audio · `.qdsound` | Video and audio | Audition | مخطط |
+| 5 | **DraftEncoder** | Encode and export media in batches | Video and audio | Media Encoder | مخطط |
+| 6 | **VectorDraft** | Vector graphics and illustration | Design | Illustrator | مخطط |
+| 7 | **DrawDraft** | Drawing and painting | Design | Fresco | مخطط |
+| 8 | **LayoutDraft** | Page layout for print and digital | Documents | InDesign | مخطط |
+| 9 | **InterfaceDraft** | UI design and prototyping | Design | XD | مخطط |
+| 10 | **ColorDraft** | Colour palettes, themes and gradients | Design | Color | مخطط |
+| 11 | **AssetDraft** | Browse and organise your media | Utilities | Bridge | مخطط |
+| 12 | **ModelDraft** | 3D modelling and sculpting | 3D | Substance 3D Modeler | مخطط |
+| 13 | **TextureDraft** | Paint textures on 3D models | 3D | Substance 3D Painter | مخطط |
+| 14 | **MaterialDraft** | Build materials for 3D | 3D | Substance 3D Designer | مخطط |
+| 15 | **SceneDraft** | Stage and render 3D scenes | 3D | Substance 3D Stager | مخطط |
+| 16 | **CharacterDraft** | Animate characters with your face and voice | Video and audio | Character Animator | مخطط |
+| 17 | **DocumentDraft** | Writing and editorial workflows | Documents | InCopy | مخطط |
+| 18 | **PDFDraft** | Create, edit and sign PDFs | Documents | Acrobat Pro | مخطط |
+| 19 | **QuickDraft** | Quick designs, social posts and short videos | | Express | مخطط |
 
 ## أسماء البرامج: القديم والجديد
 
 الأسماء القديمة لسه بتظهر في حاجتين بس، والاتنين مقصودين: سجل تاريخي مؤرخ (سجل تعديلات المحرك، الـ ADR، قرارات
-12 ديسمبر)، ومعرّف تقني بيقراه البناء أو نسخة متثبتة (اسم فولدر، هدف CMake، اسم ملف تنفيذي، معرّف برنامج في
-الكتالوج، امتداد ملف). أي مكان تاني، الاسم الجديد هو الصح. القاعدة اللي بتمشي عليها كل التعديلات دي:
-**الأسماء المعروضة بتتغير، والمعرّفات لأ.**
+12 ديسمبر)، ومعرّف تقني بيقراه البناء أو نسخة متثبتة (اسم فولدر أو ملف، هدف CMake، اسم الملف التنفيذي، معرّف
+برنامج في الكتالوج، ProgID، امتداد ملف، اسم اختبار). أي مكان تاني، الاسم الجديد هو الصح. القاعدة اللي بتمشي
+عليها كل التعديلات دي: **الأسماء اللي حد بيقراها بتتغير، والمعرّفات لأ.**
 
 | الاسم القديم | الاسم الحالي | فين لسه موجود |
 |---|---|---|
 | MovieDraft / Movie Draft | FilmDraft Pro 2027 | السجلات المؤرخة بس (سجل تعديلات المحرك، ADR-001، DRAFT_DECISIONS)، والاسم الجديد مكتوب جنبه |
 | FilmCraft / filmcraft | FilmDraft Pro 2027 | معرّف البرنامج `filmcraft` في الكتالوج والـ manifest، وملف `qcore/docs/FILMCRAFT_STAGE3_INVENTORY.md`، وصيغة `.fcproj` بتاعة مشروع خارجي اتنقلت منه (اسمه الحقيقي مش اسمنا) |
-| EffectDraft / Effect Draft | MotionDraft Pro (برنامج الموشن)؛ وFilmDraft Pro لما كان الاسم القديم لبرنامج المونتاج | معرّف `effectdraft`، واسم حساب البرامج (تحت) |
+| EffectDraft / Effect Draft | MotionDraft Pro (برنامج الموشن)؛ وFilmDraft Pro لما كان الاسم القديم لبرنامج المونتاج | معرّف `effectdraft`، ونص تاريخي في سجل التعديلات |
+| EffectDraft account | Qassimz account (حساب الشركة، مش حساب برنامج واحد) | نصوص تاريخية بس (`docs/ACCOUNT_API.md`)، وسلسلة سرّية واحدة في `engine/src/account/Account.cpp` بتتغيرش لأن معرّف الجهاز مبني عليها |
+| Qassimz Draft / QASSIMZ Draft | Draft Space (برنامج التثبيت والتحديث) | معرّف `qassimz-draft` في الكتالوج، وأسماء ملفات زي `QassimzDraft.iss` و`qassimz-draft-project` |
 | Sound Draft | AudioDraft | مفيش |
 | Foto Draft | FotoDraft | مفيش |
 | Motion Draft Pro | MotionDraft Pro | مفيش |
+| PhotoDraft | FotoDraft | معرّف `photodraft` |
+| MediaDraft | DraftEncoder | معرّف `mediadraft` |
+| PageDraft | LayoutDraft | معرّف `pagedraft` |
+| DocDraft | PDFDraft | معرّف `docdraft` |
+| UIDraft | InterfaceDraft | معرّف `uidraft` |
 | Draft Encoder | DraftEncoder | مفيش |
 | Draft Bridge | AssetDraft | مفيش |
 
-**أسماء لسه مفتوحة، واتسابت زي ما هي في التعديل ده:**
+**حاجات لسه مش من الـ19، واتسابت زي ما هي:**
 
-- **برنامج التثبيت والتحديث (الـ hub):** بيتكتب في الوثائق باسمين، `Qassimz Draft` و`Draft Space`، وهو مش من الـ19. محتاج قرار من المالك.
-- **حساب البرامج:** الحساب اللي بيفتح البرامج وبيربط السحابة اسمه لسه EffectDraft في الكود والوثائق (`docs/ACCOUNT_API.md`، `apps/filmdraft-2027/ui/AccountUi.cpp`، ورسايل في الواجهة). مش من الـ19، ومحتاج قرار: يبقى حساب FilmDraft Pro ولا حساب Qassimz.
 - **Draft Review:** برنامج مراجعة وتعليقات (بديل Frame.io) مذكور في الوثائق، ومش في الـ19.
 - **FontDraft وLightDraft:** لسه في `qcore/config/apps.manifest.json` و`qcore/docs/products/PRODUCT_MAP.md`، ومش في الـ19.
+
 
 **Draft Core محرك واحد.** أقسام الأمان والعزل والتخزين والحفظ الآمن اللي اتبنت قبل كده في مشروع qassimz-core اتدمجت جواه بالكامل، ومكانها في فولدر `qcore/` عشان مصدرها وسجل تعديلاتها يفضلوا واضحين، لكنها جزء من نفس المحرك ونفس البناء ونفس الاختبارات.
 
@@ -67,12 +73,12 @@
 flowchart TB
     subgraph L6["الطبقة 6: البرامج"]
         FD["FilmDraft Pro 2027<br/>DraftUI · Win32 + Direct2D"]
-        DS["برنامج التثبيت والتحديث<br/>(الاسم لسه مفتوح)"]
+        DS["Draft Space<br/>(برنامج التثبيت والتحديث)"]
         MO["MotionDraft Pro · FotoDraft · AudioDraft<br/>(لاحقًا)"]
         CLI["qdraft-cli<br/>أداة سطر الأوامر"]
     end
 
-    subgraph L5["الطبقة 5: الواجهة العامة الوحيدة · QassimzDraftCore.dll (مغلق)"]
+    subgraph L5["الطبقة 5: الواجهة العامة الوحيدة · DraftCore.dll (مغلق)"]
         API["C API: sdk/include/qassimz/draft.h<br/>رموز مخفية · جسر JSON للوحات HTML"]
         HTML["الافتتاحية واللوحات (HTML)<br/>manifest + صلاحيات"]
     end
@@ -215,7 +221,7 @@ qassimz-draft-core/
 - **مساحات العمل داخل المحرك:** 15 مساحة جاهزة من ملف الـ tokens، و docking بخمس مناطق إفلات، وحفظ واسترجاع.
 - **لوحات HTML** بنظام manifest وصلاحيات، و**جسر JSON** يكلّم المحرك.
 - **منطق البرنامج الرئيسي:** إصدارات، قنوات stable/beta، خطة تحديث، حظر الإصدار غير المتوافق، SHA-256.
-- **الافتتاحية + المثبّت + تصاميم الواجهات** (FilmDraft Pro 2027، برنامج التثبيت، الافتتاحية).
+- **الافتتاحية + المثبّت + تصاميم الواجهات** (FilmDraft Pro 2027، Draft Space، الافتتاحية).
 
 ### المرحلة 3: الدفعة الأولى (الصور، النص العربي، الألوان، التبادل مع البرامج الأخرى)
 - **الصور الثابتة:** فتح وتصدير PNG (8/16 بت) و JPEG و TIFF (8/16 بت) و WebP و OpenEXR (Float 32 بت خطي، يحفظ قيم HDR فوق 1.0). الصورة على التايم لاين = مقطع 5 ثوانٍ يتمدد لأي طول. ملفات الفيديو 10 بت تُقرأ بدقتها الكاملة.

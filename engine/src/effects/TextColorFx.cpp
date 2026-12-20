@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - text title generator and colour-space effects.
+// Draft Core engine (Draft Space) - text title generator and colour-space effects.
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -19,7 +19,7 @@ constexpr int kWeights[] = {300, 400, 500, 600, 700, 900};
 class TextNode final : public Node {
 public:
     TextNode() : Node("fx.generate.text", 1) {
-        addString("text", "Text", "Qassimz Draft");
+        addString("text", "Text", "Draft Space");
         addString("font", "Font", "Noto Sans Arabic");
         addChoice("weight", "Weight", {"Light", "Regular", "Medium", "SemiBold", "Bold", "Black"}, 1);
         addFloat("size", "Font Size", 96, 4, 600);

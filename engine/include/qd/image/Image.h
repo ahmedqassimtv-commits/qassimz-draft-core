@@ -1,6 +1,6 @@
 #pragma once
 #include <array>
-// Draft Core engine (Qassimz Draft) - image buffer.
+// Draft Core engine (Draft Space) - image buffer.
 // Internal working format: 32-bit float RGBA, linear light, premultiplied alpha.
 // This is the same convention used by professional compositors (Nuke, After Effects 32bpc):
 // blending and blurring in linear premultiplied space avoids dark fringes and banding.

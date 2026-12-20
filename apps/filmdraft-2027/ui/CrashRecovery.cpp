@@ -148,7 +148,7 @@ void Editor::paintCrashRecovery(const Rect& card) {
         h.down = [this, i](const Mouse&) { m_dialog->choice["pick"] = int(i); m_host.invalidate(); };
         h.dbl = [this, i](const Mouse&) { m_dialog->choice["pick"] = int(i); acceptCrashRecovery(); };
     }
-    checkBox("cr:report", card.x + 16, card.y + 346, d.flag["report"], "Send a crash report to EffectDraft (no media or project files)", false);
+    checkBox("cr:report", card.x + 16, card.y + 346, d.flag["report"], "Send a crash report to Qassimz (no media or project files)", false);
     checkBox("cr:safe", card.x + 16, card.y + 372, d.flag["safe"], "Open in safe mode, with third-party effects turned off", false);
     const std::string link = "Show Auto-Save folder";
     text(link, {card.x + 16, card.y + 394, measure(link, 12) + 2, 14}, 12, C::accent);
