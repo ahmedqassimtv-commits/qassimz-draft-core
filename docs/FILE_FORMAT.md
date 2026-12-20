@@ -4,21 +4,19 @@
 
 | البرنامج | الامتداد | النوع في manifest |
 |---|---|---|
-| FilmDraft Pro 2027 (مونتاج) | `.fdproj` (والقديم `.qdmovie` بيتفتح) | `movie` |
-| MotionDraft Pro 2027 (موشن جرافيك): مشروع | `.mdproj` | `motion` |
-| MotionDraft Pro: حزمة إفكتات / Animation preset / قالب مشروع / Motion Graphics Template | `.mdfx` / `.mdpreset` / `.mdtpl` / `.mdgt` | — |
-| FotoDraft (تصميم صور) | `.qdphoto` | `photo` |
-| AudioDraft (صوت) | `.qdsound` | `sound` |
-| عام / أي برنامج | `.qdraft` | `generic` |
+| FilmDraft Pro (مونتاج) | `.fdproj` | `movie` |
+| MotionDraft Pro (موشن جرافيك) | `.mdproj` | `motion` |
+| FotoDraft (تصميم صور) | `.ftd` | `photo` |
+| AudioDraft (صوت) | `.ausess` | `sound` |
 
-الامتدادات بتاعة MotionDraft جاية من تصميمه (`design/motiondraft-pro-2027/HANDOFF.md`)، وشكل أيقوناتها في `FileIcons` و`FxFileIcons`. و`.qdphoto` و`.qdsound` لسه هتتراجع لما تصميم FotoDraft وAudioDraft ييجي.
+كل الصيغ، وصيغ البرامج كلها، في [FILE_TYPES.md](FILE_TYPES.md). الصيغ القديمة اللي بتبدأ بـ `qd` اتلغت.
 
 ## البنية
 
 الملف حاوية ZIP (نفس فكرة ‎.docx‎ و‎.sketch‎)، وبداخله:
 
 ```
-mimetype         "application/x-qassimz-draft"   (أول ملف، بلا ضغط، لتعرّف النظام على النوع بسرعة)
+mimetype         "application/x-effectdraft-<البرنامج>"   (أول ملف، بلا ضغط، لتعرّف النظام على النوع بسرعة)
 manifest.json    إصدار الصيغة، النوع، البرنامج المُنشئ، تاريخ التعديل، هل الوسائط مُجمّعة
 project.json     نموذج المستند كاملاً: التسلسلات، المسارات، المقاطع، المؤثرات، الكيفريمات
 thumbnail.ppm    صورة مصغّرة لمتصفح الملفات وقائمة "الملفات الأخيرة"
@@ -57,4 +55,4 @@ media/...        (اختياري) الوسائط المُجمّعة عند "تج
 - **ZIP64** للمشاريع الأكبر من 4 جيجابايت مع الوسائط المُجمّعة.
 - **التشفير** الاختياري (AES-256) للمشاريع السرية.
 - **Delta saves:** حفظ التغييرات فقط، لحفظ تلقائي سريع جداً في المشاريع الضخمة.
-- صيغة صورة الطبقات (`.qdphoto`) تضيف `layers/<id>.qdimg` (بكسلات مضغوطة بلا فقد، مع tiles للصور الضخمة).
+- صيغة صورة الطبقات (`.ftd`) تضيف `layers/<id>.ftimg` (بكسلات مضغوطة بلا فقد، مع tiles للصور الضخمة).
