@@ -489,8 +489,18 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         const std::string text = steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps;
         // The mouse steps need the regions a paint registers, so with FILMDRAFT_SCRIPT_AFTER_PAINT the script waits
         // for the first frame instead of running before the window is shown.
-        if (envVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) m_checkError = m_editor->runCheckScript(text);
-        else m_scriptAfterPaint = text;
+        if (envVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) {
+            m_checkError = m_editor->runCheckScript(text);
+            // A script with no picture to take is the whole job: the program ends when its last step has run, with
+            // the script's own answer as the exit code. Without this the window stayed open and the run that drives
+            // it from outside waited for a process that would never end.
+            if (envVar(L"FILMDRAFT_SHOT").empty()) {
+                m_exitCode = m_checkError.empty() ? 0 : 2;
+                quit();
+            }
+        } else {
+            m_scriptAfterPaint = text;
+        }
     }
     if (const std::wstring shot = envVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
         splashStep("Ready", 1.0f);
@@ -1035,7 +1045,13 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             const std::string steps = m_scriptAfterPaint;
             m_scriptAfterPaint.clear();
             m_checkError = m_editor->runCheckScript(steps);
-            if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 800, nullptr);  // the picture is after the click
+            if (!m_shot.empty()) {
+                SetTimer(m_hwnd, kShotTimer, 800, nullptr);  // the picture is after the click
+            } else {
+                // No picture to take: the script was the job, so the program ends here with its answer.
+                m_exitCode = m_checkError.empty() ? 0 : 2;
+                quit();
+            }
             return 0;
         }
         if (w == kShotTimer) {
