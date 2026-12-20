@@ -1614,6 +1614,64 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     ed.acceptClipDialogForTests();
 }
 
+// Measured against drawn, for the strings that break: the width the program asks the canvas for, beside the width the
+// pixels actually take. A slot sized from a measurement that is short is a slot that trims or clips, so this is the
+// number that decides whether a box fits - and it is printed, so the CI log carries the table and not an opinion.
+FTEST(filmdraft2027_measured_width_is_the_drawn_width) {
+    auto canvas = draftui::Canvas::create(1440, 300, draftui::Scale(1.0f));
+    if (!canvas.ok()) {  // no Direct2D here (Linux): the number only exists where the program draws
+        std::printf("measured vs drawn: no canvas on this platform\n");
+        return;
+    }
+    auto* c = canvas.value().get();
+    if (!c->loadFonts(QD_DRAFTUI_FONTS).ok()) {
+        std::printf("measured vs drawn: no fonts at %s\n", QD_DRAFTUI_FONTS);
+        return;
+    }
+    struct Case {
+        const char* what;
+        const char* text;
+        float size;
+    };
+    const Case cases[] = {
+        {"pure Latin", "Sequence 01", 12},
+        {"pure Arabic", "\u0645\u0634\u0631\u0648\u0639", 12},                       // مشروع
+        {"mixed Arabic and Latin", "\u0627\u0644\u0645\u0631\u062c\u0639: Sequence 01 \u00b7 h264-4k.mp4", 11},
+        {"a timecode", "00:00:05:00", 12},
+        {"hamza and madda", "\u0623 \u0625 \u0622 \u0624 \u0626", 12},                // أ إ آ ؤ ئ
+        {"long enough to trim", "Select a person or object with one click and track it through the shot.", 12},
+    };
+    int failures = 0;
+    std::printf("measured vs drawn (design px, scale 1.0):\n");
+    for (const auto& k : cases) {
+        draftui::TextStyle st;
+        const bool arabic = fd::hasArabic(k.text);
+        st.family = arabic ? draftui::Fonts::arabic : draftui::Fonts::ui;
+        if (arabic) st.lineHeight = k.size + 2;  // what Editor::text asks for, so this measures what the screens draw
+        st.size = k.size;
+        st.color = draftui::rgb(0xFFFFFF);
+        const float measured = c->measureText(k.text, st);
+        c->begin();
+        c->clear(draftui::rgb(0x000000));
+        const float x0 = 20, y0 = 40;
+        (void)c->text(k.text, {x0, y0, 1400, k.size + 12}, st);
+        FCHECK(c->end().ok());
+        float last = -1;
+        for (int x = 0; x < 1440; ++x)
+            for (int y = 0; y < 300; ++y) {
+                const auto p = c->pixel(x, y);
+                if (p.r() || p.g() || p.b()) { last = float(x); break; }
+            }
+        const float drawn = last < 0 ? 0.0f : last - x0 + 1;  // ink runs to the far edge of the last lit pixel
+        const float delta = drawn - measured;
+        std::printf("  %-24s measured %7.2f  drawn %7.2f  delta %+6.2f  %s\n", k.what, double(measured), double(drawn),
+                    double(delta), k.text);
+        // Antialiasing puts the ink's last pixel up to a pixel past the advance; more than that is a real disagreement.
+        if (std::fabs(delta) > 2.0f) ++failures;
+    }
+    FCHECK(failures == 0);
+}
+
 // Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, its strings taken from the mirrored boards, and the
 // layout mirrored as one piece while the parts that carry time keep their own direction.
 FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
