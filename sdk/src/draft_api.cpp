@@ -2494,7 +2494,9 @@ void qd_export_use_previews(qd_project* p, int on) {
 int qd_track_remove(qd_project* p, qd_id seq, qd_id track) {
     auto s = seqOf(p, seq);
     if (!s) return 0;
-    std::unique_lock guard(p->project->lock);
+    // No lock here on purpose: removeTrack goes through the editor's undo stack, which takes the project lock itself,
+    // and holding it here as well is a deadlock on the same thread ("Resource deadlock avoided"). Every other clip
+    // and track mutator in this file is unlocked for the same reason.
     auto r = p->editor->removeTrack(*s, track);
     return r ? 1 : fail(r);
 }

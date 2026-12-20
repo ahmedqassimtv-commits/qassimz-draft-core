@@ -1383,6 +1383,7 @@ FTEST(filmdraft2027_multicam_sequence_has_one_track_per_angle) {
     for (const auto& t : videos) {
         const auto& clips = t.at("clips").asArray();
         FCHECK(clips.size() == 1);
+        if (clips.size() != 1) continue;  // a clean failure, not an out-of-range throw
         FCHECK(std::fabs(clips.at(0).at("start").asNumber()) < 1e-6);
         FCHECK(std::fabs(clips.at(0).at("duration").asNumber() - 2.0) < 1e-6);  // the shortest of 2 s and 3 s
     }
