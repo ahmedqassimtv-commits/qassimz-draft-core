@@ -116,6 +116,12 @@ jobs:
           python3 tools/ci/check_encoder_boundary.py
       - name: Standard headers (MSVC brings none in through others)
         run: python3 tools/ci/check_includes.py
+      # A merge that leaves a conflict marker in a source file stops every job with "version control conflict marker
+      # in file" - a red run for something the change never did. One second here, before anything is built.
+      - name: No conflict marker in any tracked source file
+        run: |
+          python3 tools/ci/check_conflict_markers.py --self-test
+          python3 tools/ci/check_conflict_markers.py
       - name: Every CI job bounded
         run: python3 qcore/.github/scripts/check_timeouts.py ci .github/workflows/ci.yml
       - name: qcore gates (suppressions, test seams, platform headers, error codes, Skia pin)

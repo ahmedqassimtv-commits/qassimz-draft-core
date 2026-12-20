@@ -226,7 +226,7 @@ PTEST(hub_suite_registry_comes_from_the_validated_manifest) {
     const hub::AppInfo* space = hub::findApp("draft-space");
     const hub::AppInfo* film = hub::findApp("filmdraft-pro");
     PCHECK(space && space->wave == 0 && space->status == "active" && space->adobeEquivalent == "Creative Cloud Desktop");
-    PCHECK(film && film->name == "FilmDraft Pro" && film->wave == 1 && film->status == "active");
+    PCHECK(film && film->name == "FilmDraft Pro 2027" && film->wave == 1 && film->status == "active");
     PCHECK(film && !film->extensions.empty() && film->extensions.front() == ".fdproj" &&
            std::find(film->extensions.begin(), film->extensions.end(), ".qdmovie") != film->extensions.end());
     PCHECK(film && film->executable == "FilmDraft Pro/FilmDraftPro2027.exe" && film->adobeEquivalent == "Adobe Premiere Pro");
