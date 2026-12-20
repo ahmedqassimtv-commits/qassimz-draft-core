@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - text engine.
+// Draft Core engine (EffectDraft Suite) - text engine.
 // Proper Arabic (and any script): FriBidi for the Unicode bidirectional algorithm (RTL/LTR mixing,
 // numbers inside Arabic), HarfBuzz for shaping (letter joining, ligatures like لا, marks/tashkeel,
 // kerning), FreeType for outlines with sub-pixel positioning, fontconfig to find fonts by family.
