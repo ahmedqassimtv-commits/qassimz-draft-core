@@ -139,6 +139,12 @@ public:
     // Export progress / end, thumbnails ready (posted from worker threads through Host::post).
     bool exporting() const { return m_exporting; }
     bool rendering() const { return m_rendering; }  // the preview render on its worker
+    // The same render call on this thread, for the suite: the worker is a wrapper around it, and a test that
+    // waited on a thread would be testing the scheduler as much as the render.
+    void renderNowForTests(double from, double to) {
+        if (!m_project || to <= from) return;
+        (void)qd_render_previews(m_project, m_seq, from, to, 0, nullptr, nullptr);
+    }
 
     // The rows of a menu-bar menu (0 File .. 8 Help) as they are shown: the board's rows, bound to commands,
     // enabled and checked from the program's state.
