@@ -1,11 +1,11 @@
 ; =====================================================================
-;  Effect Draft - Windows installer (Inno Setup 6.x)
+;  FilmDraft Pro 2027 - Windows installer (Inno Setup 6.x)
 ;  Build:  cmake --install build\windows-release --prefix dist
 ;          iscc installer\QassimzDraft.iss
 ;
 ;  Installed layout (one folder per app, Common for what every app only reads):
 ;
-;  C:\Program Files\Effect Draft\
+;  C:\Program Files\FilmDraft Pro 2027\
 ;    FilmDraft Pro\
 ;      FilmDraftPro2027.exe          <- the app (FilmDraft Pro 2027, drawn by DraftUI)
 ;      QassimzDraftCore.dll          <- the closed-source engine (C API only)
@@ -30,9 +30,9 @@
 ;  they exist: an installer that lists a missing folder does not build.
 ; =====================================================================
 
-#define AppName      "Effect Draft"
+#define AppName      "FilmDraft Pro 2027"
 #define AppVersion   "27.0.1"
-#define Publisher    "Effect Draft"
+#define Publisher    "FilmDraft Pro 2027"
 #define DistDir      "..\dist"
 
 [Setup]
@@ -41,10 +41,10 @@ AppName={#AppName}
 ChangesAssociations=yes
 AppVersion={#AppVersion}
 AppPublisher={#Publisher}
-DefaultDirName={autopf}\Effect Draft
-DefaultGroupName=Effect Draft
+DefaultDirName={autopf}\FilmDraft Pro 2027
+DefaultGroupName=FilmDraft Pro 2027
 DisableProgramGroupPage=yes
-OutputBaseFilename=EffectDraft-Setup-{#AppVersion}
+OutputBaseFilename=FilmDraftPro2027-Setup-{#AppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
