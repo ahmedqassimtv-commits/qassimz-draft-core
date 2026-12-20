@@ -111,7 +111,7 @@ void drawBoard(Canvas& canvas, const Board& board, float x, float y, float zoom,
         }
         case BoardItem::Kind::Text: {
             TextStyle s;
-            s.family = it.mono ? Fonts::numbers : Fonts::ui;
+            s.family = it.mono ? Fonts::numbers() : Fonts::ui();
             s.size = it.size * zoom;
             s.weight = weightOf(it.weight);
             s.color = tone(it.color, it.opacity);

@@ -214,6 +214,8 @@ public:
         m_tool = tool;
         return toolDragClip(clip, delta);
     }
+    void reloadPrefsForTests() { loadPrefs(); }
+    std::vector<std::string> interfaceFontChoicesForTests() const { return interfaceFontChoices(); }
     // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare
     // workspace.open does not). Returns false when no menu row names that panel.
     bool openPanelById(const std::string& id);
@@ -779,6 +781,8 @@ private:
     std::string prefKey(const std::string& page, const std::string& label) const;
     std::string liveText(const std::string& page, const std::string& s);
     void loadPrefs();
+    std::vector<std::string> interfaceFontChoices() const;
+    void applyInterfaceFonts();
     void savePrefs();
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
     bool prefBool(const std::string& page, const std::string& label, bool fallback) const;
