@@ -13,6 +13,10 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 #include "qd/media/ExportFormats.h"
 #include "qd/media/ExternalEncoder.h"
 #include "qd/media/Media.h"
@@ -281,4 +285,90 @@ EXT_TEST(external_encoder_the_row_says_who_writes_it) {
     if (h264) EXT_CHECK(h264->qualityReason.empty());
     const ExportFormat* hevc = findExportFormat("hevc-mp4");
     EXT_CHECK(hevc && hevc->available && hevc->externalEncoder && hevc->qualityControl);
+}
+
+// The installed layout, both halves on one head: the program sits beside the executable, the engine finds it there
+// with no environment variable set, and an H.264 export gets a quality setting that changes the file and keeps its
+// sound; remove the program and the rows grey with their reason and an export that asks for the process writes
+// nothing. This is the half a release depends on, and the half a missing file would break.
+EXT_TEST(external_encoder_is_found_beside_the_program) {
+    if (!processTestsAllowed()) {
+        std::printf("  external encoder: not started under ThreadSanitizer (x265's own thread pool), skipped\n");
+        return;
+    }
+    const std::string exe = standIn();
+    if (exe.empty()) {
+        std::printf("  external encoder: no stand-in built here, skipped\n");
+        return;
+    }
+#ifdef _WIN32
+    const char* kName = "draft-gpl-encoder.exe";
+#else
+    const char* kName = "draft-gpl-encoder";
+#endif
+    // The directory the running test binary is in - the same place the engine looks first.
+    std::error_code ec;
+#ifdef _WIN32
+    char self[MAX_PATH] = {0};
+    GetModuleFileNameA(nullptr, self, MAX_PATH);
+    const fs::path beside = fs::path(self).parent_path() / kName;
+#else
+    const fs::path beside = fs::read_symlink("/proc/self/exe", ec).parent_path() / kName;
+#endif
+    struct Removed {
+        fs::path path;
+        ~Removed() { std::error_code e; fs::remove(path, e); }
+    } cleanup{beside};
+
+    fs::copy_file(exe, beside, fs::copy_options::overwrite_existing, ec);
+    EXT_CHECK(!ec);
+    {
+        // No override: this is the search a shipped build does.
+        ScopedEncoderPath search{std::string()};
+        const ExternalEncoderProbe p = probeExternalEncoder();
+        EXT_CHECK(p.found);
+        EXT_CHECK(p.canEncode("h264"));
+        EXT_CHECK(p.path == beside.string());
+
+        const ExportFormat* h264 = findExportFormat("h264-mp4");
+        EXT_CHECK(h264 && h264->externalEncoder && h264->qualityControl && h264->qualityReason.empty());
+
+        auto sizeAt = [&](int crf) -> long long {
+            const std::string path = (dir() / ("beside-" + std::to_string(crf) + ".mp4")).string();
+            std::error_code e2;
+            fs::remove(path, e2);
+            auto w = createMediaWriter(path, settingsFor("h264", "mp4", crf, true));
+            if (!w) return -1;
+            for (int i = 0; i < 25; ++i) MUST(w.value()->writeVideo(ramp(320, 180, i)));
+            MUST(w.value()->writeAudio(tone(48000)));
+            MUST(w.value()->finish());
+            auto reader = openMediaReader(path);
+            if (!reader) return -1;
+            EXT_CHECK(reader.value()->info().hasVideo);
+            EXT_CHECK(reader.value()->info().hasAudio);
+            return static_cast<long long>(fs::file_size(path, e2));
+        };
+        const long long high = sizeAt(16);
+        const long long low = sizeAt(26);
+        std::printf("  beside the program: CRF 16 writes %lld bytes, CRF 26 writes %lld\n", high, low);
+        EXT_CHECK(high > 0 && low > 0);
+        EXT_CHECK(high > low);  // the quality setting reached the encoder and changed the file
+    }
+
+    // The other half: the same head, the program removed.
+    fs::remove(beside, ec);
+    {
+        ScopedEncoderPath search{std::string()};
+        const ExternalEncoderProbe p = probeExternalEncoder();
+        EXT_CHECK(!p.found);
+        const ExportFormat* h264 = findExportFormat("h264-mp4");
+        EXT_CHECK(h264 && !h264->externalEncoder);
+        EXT_CHECK(h264 && (h264->qualityControl == h264->qualityReason.empty()));
+        const std::string path = (dir() / "beside-removed.mp4").string();
+        std::error_code e2;
+        fs::remove(path, e2);
+        auto w = createMediaWriter(path, settingsFor("h264", "mp4", 20, true));
+        EXT_CHECK(!w.ok());
+        EXT_CHECK(!fs::exists(path));
+    }
 }
