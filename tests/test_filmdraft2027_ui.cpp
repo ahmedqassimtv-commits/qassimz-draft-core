@@ -338,11 +338,16 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
         const double s0 = clipGet(vo).at("start").asNumber(), d0 = clipGet(vo).at("duration").asNumber();
         // the copy sits directly after the original, the same length, and is what a second Duplicate would copy
         FCHECK(ed.enabledForTests("Extend Selected Edit to Playhead") == false);  // playhead is not past its end
+        // The engine will not stretch a clip past its media, and a clip made from the whole file has nothing left:
+        // cut the out point in first, so the extension has somewhere real to go.
+        FCHECK(qd_clip_trim(p, seq, vo, s0, d0 * 0.5) == 1);
+        ed.refreshForTests();
         ed.selectForTests({vo});
-        ed.seekForTests(s0 + d0 + 2.0);
+        ed.seekForTests(s0 + d0 * 0.75);
         FCHECK(ed.enabledForTests("Extend Selected Edit to Playhead"));
         ed.command("Extend Selected Edit to Playhead");
-        FCHECK(clipGet(vo).at("duration").asNumber() > d0 + 1e-6);
+        const double grown = clipGet(vo).at("duration").asNumber();
+        FCHECK(grown > d0 * 0.5 + 1e-6 && grown <= d0 + 1e-6);
     }
     // Clip > Apply Audio Transition, Apply Video Transition and Apply Default Transitions to Selection: the cross
     // dissolve the engine ships, at the clip's in point, on the clips of that kind in the selection and no others.
