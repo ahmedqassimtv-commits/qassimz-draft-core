@@ -25,9 +25,9 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
 ```
  FilmDraft Pro 2027 (apps/filmdraft-2027)       برامج العيلة الجاية
                 │                                        │
- DraftUI (draftui/): رسم بـ Direct2D وDirectWrite، 297 لوحة JSON مولّدة من التصميم
+ DraftUI (draftui/): رسم بـ Direct2D وDirectWrite، 301 لوحة JSON مولّدة من التصميم
                 │
- draft.h (sdk/): واجهة C واحدة، 191 دالة qd_*  ← العقد الوحيد بين أي برنامج والمحرك
+ draft.h (sdk/): واجهة C واحدة، 209 دالة qd_*  ← العقد الوحيد بين أي برنامج والمحرك
                 │
  QassimzDraftCore.dll — Draft Core المغلق
    engine/  : 22 وحدة (namespace qd): الوسائط والتصدير، التايم لاين، المشروع، الرندر، GPU، المؤثرات،
@@ -38,6 +38,104 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
                 qd-aex-host (إفكتات After Effects، بيتبني بس لو الـ AE SDK موجود)
                 │
  Windows: Direct2D · Vulkan compute · WASAPI · AppContainer
+```
+
+### البرامج بتتركّب إزاي على المحرك (بالطبقات)
+
+المخطط ده بيمشي من تحت لفوق. الصناديق اللي حدودها **متقطعة** لسه ما اتبنتش أو لسه ما اتوصلتش.
+وكل برنامج جديد بيتبني فوق نفس الطبقات دي، وما بيعملش محرك لوحده (التفاصيل في [docs/ONE_ENGINE.md](docs/ONE_ENGINE.md)).
+
+```mermaid
+flowchart TB
+    subgraph L6["الطبقة 6: البرامج"]
+        FD["FilmDraft Pro 2027<br/>مونتاج · مبني ودا اللي شغالين عليه"]
+        SP["EffectDraft Space<br/>تثبيت وتحديث وفتح البرامج<br/>(المنطق في engine/hub، البرنامج لسه)"]
+        VID["MotionDraft Pro · AudioDraft · DraftEncoder · CharacterDraft<br/>(فيديو وصوت، لاحقًا)"]
+        OTH["FotoDraft · DrawDraft · VectorDraft · InterfaceDraft · ColorDraft · QuickDraft<br/>LayoutDraft · DocumentDraft · PDFDraft · AssetDraft<br/>ModelDraft · TextureDraft · MaterialDraft · SceneDraft<br/>(لاحقًا)"]
+        CLI["qdraft-cli<br/>أداة سطر الأوامر"]
+    end
+
+    subgraph L5["الطبقة 5: الواجهة والرسم"]
+        UI["DraftUI · draftui/<br/>Direct2D · DirectWrite · 301 لوحة JSON · يمين لشمال"]
+        API["draft.h · sdk/<br/>209 دالة qd_* · جسر JSON للوحات HTML<br/>العقد الوحيد بين أي برنامج والمحرك"]
+    end
+
+    subgraph DLL["Draft Core · QassimzDraftCore.dll (هيبقى EffectDraftCore.dll) · مغلق"]
+        subgraph L4["الطبقة 4: محرك المونتاج · engine/ (namespace qd)"]
+            TL["التايم لاين والتعديل<br/>Editor · Undo · Ripple/Roll/Slip/Slide · Multicam · Keyframes"]
+            PRJ["المشروع<br/>Package · Draft Link · Proxy · الاسترجاع بعد الأعطال<br/>الملفات المفقودة وربطها من جديد"]
+            PB["التشغيل الفوري<br/>الصوت هو الساعة · J/K/L"]
+            RN["الرندر<br/>CPU ⇄ GPU متطابقين · Render Cache · Scopes"]
+            FX["المؤثرات<br/>Node Graph · 83 من 83 مؤثر وانتقال<br/>قوالب العناوين (10 قوالب)"]
+            AUD["الصوت<br/>مكساج · Loudness · مؤثرات · WASAPI<br/>تسجيل من المايك (PR 170)"]
+            TXT["النص العربي والألوان<br/>HarfBuzz · FriBidi · ACES · HDR · ICC"]
+            EXP["التصدير<br/>مصفوفة الصيغ · طابور تصدير في الخلفية<br/>H.265 بكرت الشاشة"]
+            INT["التبادل<br/>Premiere XML · FCPXML · EDL · OTIO · prproj · PSD"]
+            WS["مساحات العمل والحساب والـ hub<br/>Docking · md_tokens · Account"]
+        end
+        subgraph NEW["هيتبني جوه نفس المحرك"]
+            AI["ذكاء اصطناعي<br/>تفريغ الكلام عربي/إنجليزي (PR 172)<br/>أقنعة · تعبئة"]
+            TRK["تتبّع وتثبيت<br/>من legacy/vfx_core_lib"]
+            PNT["فرش رسم وتحديد<br/>من legacy/ps_engine"]
+            VEC["متجهات"]
+            PDF["صفحات وPDF"]
+            D3["ثلاثي الأبعاد"]
+        end
+    end
+
+    subgraph L3["الطبقة 3: الوسائط وكرت الشاشة والعمليات المنفصلة"]
+        MED["الوسائط<br/>FFmpeg LGPL (DLL) · فك وترميز · Smart Render"]
+        GPU["GPU<br/>Vulkan compute: كل الكروت"]
+        SBX["الفاحص المعزول<br/>MediaSandbox → qassimz-ipc-worker<br/>(لسه مش متوصل بالاستيراد، issue 75)"]
+        GPL["draft-gpl-encoder<br/>x264 · x265 · عملية منفصلة"]
+        AEX["qd-aex-host<br/>إفكتات After Effects · عملية منفصلة"]
+    end
+
+    subgraph L2["الطبقة 2: أقسام المنصة · qcore/ (namespace qcore)"]
+        SEC["الأمان<br/>Ed25519 · DPAPI · WinVerifyTrust · بصمة العامل والأكواد"]
+        IPC["الاتصال والعزل<br/>Named Pipes · AppContainer · Job"]
+        STO["التخزين<br/>حفظ ذري · سجل الاسترجاع · SQLite WAL"]
+        DIA["التشخيص<br/>تقارير الأعطال · السجلات"]
+        IMG["الصور<br/>قرّاء صيغ كتير · XMP · Vector"]
+        CLR["الألوان والبيانات<br/>qcore-color · qcore-metadata"]
+        MID["التبادل والمشروع والتراجع<br/>qcore-interchange · qcore-project · qcore-doc"]
+        AFT["الصوت والنص والخطوط<br/>qcore-audio · qcore-text · qcore-fonts"]
+        PLG["الإضافات والربط<br/>qcore-plugin (AEX) · Live Link"]
+    end
+
+    subgraph L1["الطبقة 1: الأساس"]
+        BASE["qd::core: Result · وقت كسري دقيق (Rational) · Jobs · JSON<br/>qcore-base · qcore-json"]
+    end
+
+    FD --> UI
+    SP -.-> UI
+    VID -.-> UI
+    OTH -.-> UI
+    UI --> API
+    CLI --> API
+    API --> TL & PRJ & PB & RN & EXP & WS & AUD
+    API -.-> AI & SBX
+    TL --> FX
+    PB --> RN
+    RN --> FX & GPU & MED & TXT
+    EXP --> MED & GPL
+    AUD --> MED
+    PRJ --> INT & STO
+    SBX -.-> IPC
+    IPC --> SEC
+    API --> DIA
+    TXT -.-> CLR
+    MED --> IMG
+    INT --> MID
+    FX -.-> AFT
+    FX --> AEX
+    PRJ --> PLG
+    VID -.-> TRK
+    OTH -.-> PNT & VEC & PDF & D3
+    TL & PRJ & RN & MED & STO & SEC --> BASE
+
+    classDef pending stroke-dasharray: 5 5
+    class SP,VID,OTH,AI,TRK,PNT,VEC,PDF,D3 pending
 ```
 
 التفاصيل في [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). الأسامي اللي فيها `Qassimz` في الملفات والأهداف والمسارات **معرّفات تقنية** وبتفضل زي ما هي (انظر AGENTS.md).
@@ -63,6 +161,40 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
 | `encoder-gpl/` | عملية الترميز GPL المنفصلة، برّه بناء المحرك |
 | `docs/` | التوثيق (الجدول تحت) |
 | `.claude/skills/` | مهارات الـ AI agents (مش كود المشروع) |
+
+والشكل الشجري للمجلدات المهمة:
+
+```
+qassimz-draft-core/
+├── CMakeLists.txt              البناء: المحرك + الـ DLL المغلق + البرنامج + الاختبارات + تغليف الفاحص المعزول
+├── engine/                     ⛔ لا يُشحن: المحرك (namespace qd)
+│   ├── include/qd/             core · image · anim · graph · effects · gpu · audio · media · timeline · project
+│   │                           render · playback · scopes · interop · color · text · workspace · hub · ui · perf
+│   │                           account · plugins
+│   ├── src/                    التنفيذ بنفس التقسيم + media/ffmpeg + gpu/VulkanDevice
+│   └── shaders/                شيدرات compute بـ GLSL ← SPIR-V مدمجة في الـ DLL
+├── qcore/                      ⛔ لا يُشحن: أقسام المنصة (namespace qcore)، جزء من نفس المحرك
+│   ├── engine/qcore-*/         26 قسم، كل قسم معاه اختباراته (Google Test)
+│   ├── apps/qassimz-ipc-worker الفاحص المعزول
+│   ├── docs/ENGINE_CHANGE_REGISTER.md   سجل كل تعديل في المحرك (أرقام REG)
+│   └── MERGED.md               إزاي اتدمجت
+├── sdk/                        ✅ الواجهة العامة الوحيدة
+│   ├── include/qassimz/draft.h C API
+│   ├── src/draft_api.cpp       التنفيذ + جسر JSON
+│   └── examples/panels/        مثال لوحة HTML
+├── draftui/                    مكتبة الرسم: boards · fonts · icons · menus · fx · tokens
+├── apps/
+│   ├── filmdraft-2027/         ✅ يُشحن: البرنامج (main.cpp + ui/)
+│   ├── qdraft_cli/             أداة سطر الأوامر (للتطوير)
+│   └── qd-aex-host/            مضيف إفكتات After Effects
+├── encoder-gpl/                عملية الترميز GPL المنفصلة
+├── legacy/                     كود قديم مستني ينتقل جوه المحرك (مش بيتبني) · PORTING.md
+├── ui/tokens/                  الثيمات
+├── tests/ · fuzz/              qd-tests · أهداف libFuzzer
+├── tools/                      البوابات (ci/) · استخراج اللوحات · الإصدار
+├── installer/                  المثبّت (Inno Setup)
+└── docs/                       التوثيق
+```
 
 ---
 
