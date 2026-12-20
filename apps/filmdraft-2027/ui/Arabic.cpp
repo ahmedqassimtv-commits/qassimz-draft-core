@@ -17,6 +17,50 @@ struct Pair {
     std::string_view en, ar;
 };
 // Read off boards RTL-Home and RTL-Main, pair by pair.
+// The owner's glossary (approved 20 December, page 1 of the string list): one Arabic word per concept, and every
+// other entry follows these. A term corrected here is corrected everywhere it is used, because the table is the only
+// place a word is decided.
+constexpr Pair kGlossary[] = {
+    {"Bin", "سلة"},
+    {"Track", "مسار"},
+    {"Marker", "علامة"},
+    {"Keyframe", "إطار مفتاحي"},
+    {"Timeline", "الخط الزمني"},
+    {"Playhead", "مؤشر التشغيل"},
+    {"Source Monitor", "شاشة المصدر"},
+    {"Program Monitor", "شاشة البرنامج"},
+    {"Reference Monitor", "الشاشة المرجعية"},
+    {"Panel", "لوحة"},
+    {"Workspace", "مساحة عمل"},
+    {"Proxy", "نسخة وكيلة"},
+    {"Cache", "ذاكرة مؤقتة"},
+    {"Render", "تصيير"},
+    {"Project", "مشروع"},
+    {"Media", "وسائط"},
+    {"Frame", "إطار"},
+    {"Caption", "ترجمة"},
+    {"Title", "عنوان"},
+    {"Graphic", "رسم"},
+    {"Transition", "انتقال"},
+    {"Effect", "مؤثر"},
+    {"Trim", "تشذيب"},
+    {"Ripple", "إزاحة"},
+    {"Roll", "تدوير"},
+    {"Slip", "انزلاق"},
+    {"Slide", "إزاحة أفقية"},
+    {"Nest", "تضمين"},
+    {"Subclip", "مقطع فرعي"},
+    {"Multicam", "متعدد الكاميرات"},
+    {"Adjustment Layer", "طبقة ضبط"},
+    {"Scope", "مقياس"},
+    {"Preset", "إعداد مسبق"},
+    {"Matte", "قناع"},
+    {"Mask", "قناع"},
+    {"Gain", "كسب"},
+    {"Loudness", "جهارة"},
+    {"Bitrate", "معدل البت"},
+};
+
 constexpr Pair kStrings[] = {
     {"Anchor", "نقطة الارتكاز"},
     {"Audio", "الصوت"},
@@ -137,6 +181,10 @@ constexpr Prefix kPrefixes[] = {
 // shows with a changing part in it ("Project: <name>") keeps the name in Latin and translates only the label, which
 // is how the board draws it; that case returns a joined string, so the result is a std::string either way.
 std::string arabicShown(std::string_view en) {
+    // The glossary is looked up first: it is the word the owner settled for the concept, so it wins over any other
+    // entry that happens to spell the same English word.
+    for (const auto& p : kGlossary)
+        if (p.en == en) return std::string(p.ar);
     for (const auto& p : kStrings)
         if (p.en == en) return std::string(p.ar);
     for (const auto& p : kPrefixes)
