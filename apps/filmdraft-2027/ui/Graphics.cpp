@@ -482,7 +482,7 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             std::vector<std::string> files;
             if (prm.isObject() && prm.at("files").isArray())
                 for (const auto& f : prm.at("files").asArray()) files.push_back(f.asString());
-            importFiles(files);
+            checkThenImport(files);
         } else if (name == "media.newBin") {
             if (!m_project || !qd_bin_add(m_project, nullptr, 0)) return "media.newBin: " + std::string(qd_last_error());
             edited();

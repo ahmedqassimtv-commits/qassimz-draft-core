@@ -512,7 +512,7 @@ bool Editor::acceptClipDialog() {
         const std::filesystem::path file = std::filesystem::path(d.text.at("path")) / (d.text.at("name") + kExt[std::clamp(d.choice.at("format"), 0, 5)]);
         ok = qd_export_frame(m_project, m_seq, m_position, file.string().c_str()) == 1;
         if (!ok) why = lastError();
-        else if (d.flag.at("import")) importFiles({file.string()});
+        else if (d.flag.at("import")) checkThenImport({file.string()});
     }
     m_dialog.reset();
     m_editId.clear();

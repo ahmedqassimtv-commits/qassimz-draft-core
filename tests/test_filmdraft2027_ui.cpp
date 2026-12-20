@@ -750,6 +750,24 @@ FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
     FCHECK(qd::gpu::synchronousDeviceCreations() == before);
 }
 
+// Issue #75, the interface half: an import goes through the isolated media checker, and every wait it needs happens on
+// a thread of its own. On this platform there is no worker, so the checker says so once and the file is imported exactly
+// as before - which is the contract that keeps a Linux build and a Windows machine without the worker working. What is
+// being checked here is that the path exists, that it ends, and that it does not read the file before asking.
+FTEST(filmdraft2027_import_goes_through_the_isolated_checker) {
+    FakeHost host(freshDir("fd2027_sandbox_import"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    ed.importThroughCheckerForTests({media});
+    // The import ran to the end: the checker reported, and the file it accepted is in the project.
+    FCHECK(ed.sandboxStateForTests() == 2);  // no worker here, and the program says so rather than pretending
+    FCHECK(!ed.sandboxBusyForTests());
+    FCHECK(!ed.mediaPathsForTests().empty());
+}
+
 // The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
 // panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
 FTEST(filmdraft2027_project_panel_list_and_states) {

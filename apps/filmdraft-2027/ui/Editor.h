@@ -194,6 +194,16 @@ public:
     qd_project* projectForTests() const { return m_project; }
     // Hooks for the tests: the same entry points the mouse uses, without a window.
     void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
+    // The import a person actually takes: the checker first, then the files it accepted. Every wait happens on a
+    // thread of its own, so the window keeps painting while a file is checked.
+    void importThroughCheckerForTests(const std::vector<std::string>& paths) {
+        checkThenImport(paths);
+        if (m_sandboxStart.joinable()) m_sandboxStart.join();
+        if (m_sandboxThread.joinable()) m_sandboxThread.join();
+        drainSandbox();
+    }
+    int sandboxStateForTests() const { return m_sandboxState; }
+    bool sandboxBusyForTests() const { return m_sandboxBusy; }
     std::vector<std::string> mediaPathsForTests() const {
         std::vector<std::string> o;
         for (const auto& m : m_media) o.push_back(m.path);
@@ -835,10 +845,12 @@ private:
     void checkThenImport(const std::vector<std::string>& paths);  // the checker's verdict first, then the import
     void drainSandbox();                        // the interface thread: verdicts in, accepted files imported
     bool sandboxBusy() const { return m_sandboxBusy; }
+    // 0 not started, 3 starting, 1 running, 2 unavailable (no worker on this platform, or it failed verification)
+    bool sandboxUnavailable() const { return m_sandboxState == 2; }
     std::size_t sandboxTotal() const { return m_sandboxTotal; }
     std::size_t sandboxFinished() const { return m_sandboxFinished; }
     const std::string& sandboxCurrent() const { return m_sandboxCurrent; }
-    int sandboxState() const { return m_sandboxState; }  // 0 not started, 1 running, 2 unavailable
+    int sandboxState() const { return m_sandboxState; }  // 0 not started, 3 starting, 1 running, 2 unavailable
     void openInSource(int media);
     void closeSource();
     void sourceSeek(double t);
@@ -1014,6 +1026,9 @@ private:
     std::atomic<std::size_t> m_sandboxTotal{0}, m_sandboxFinished{0};
     std::atomic<bool> m_sandboxBusy{false};
     std::string m_sandboxCurrent;  // the file being checked, for the progress row
+    bool m_sandboxSelectFirst = false;  // the next import was a drop: select the first file it brings in
+    std::size_t m_sandboxSelectFrom = 0;  // ... the index that first file lands at
+    bool m_sandboxLogged = false;         // the "read in-process" line is written once, not once per file
     std::string m_sandboxWhy;      // the last refusal, for the log
     std::thread m_renderThread;
     std::atomic<bool> m_rendering{false};
