@@ -20,6 +20,19 @@ over a pipe (encoder-gpl/PROTOCOL.md). This gate proves the separation from the 
 The engine is allowed to *name* the executable as a string, because starting a process is the whole point. What it may
 never do is build it, link it, or include it.
 
+## Why the mux step is not a link
+
+An export that carries sound takes two steps: the process writes the picture (it writes no sound, PROTOCOL.md
+version 1), and the engine encodes the sound with its own LGPL encoder and writes the final container, copying the
+video stream without decoding it. That step is what this gate would catch if it were a link, so it is worth being
+exact about why it is not one. The engine's process never loads the GPL program or any GPL library: no x264 or x265
+code runs inside it, no symbol from either is resolved, and the only thing that crosses the boundary is a finished
+file of bytes. Copying a stream out of a file is the same act as a person opening that file in a player - the GPL
+program's output is data, and GPL-2.0 section 2 obliges the distributor of *that program* to publish *its* source,
+which encoder-gpl/README.md records. What would be a link is: compiling its sources into the engine, linking its
+object files or a library built from them, or loading it as a shared object; none of those happen, and rules 1-3
+below fail the build if any of them starts to.
+
     python3 tools/ci/check_encoder_boundary.py [repo root]     exit 0 pass, 1 fail
     python3 tools/ci/check_encoder_boundary.py --self-test     plant one violation per rule and prove each fires
 """

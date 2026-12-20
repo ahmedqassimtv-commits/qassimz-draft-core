@@ -1563,6 +1563,9 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     eo.encode.withAudio = !eo.encode.audioCodec.empty();
     eo.encode.hardware = o->hardware ? HardwareMode::Auto : HardwareMode::Off;
     eo.encode.allowGpl = o->allow_gpl != 0;
+    // The row knows who writes it: the separate GPL encoder process (with a real quality setting) or this build's
+    // own encoder. Asking for the process and not getting it is an error, never a quiet switch to another encoder.
+    eo.encode.useExternalEncoder = f->externalEncoder;
     if (o->crf > 0) eo.encode.crf = o->crf;
     eo.onEncoder = [&](const std::string& name) { report(name); };
     auto r = p->renderer->exportSequence(*s, o->path, eo);
