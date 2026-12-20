@@ -72,6 +72,7 @@ void Editor::paintPanel(const std::string& id, const Rect& b) {
     else if (id == "timecode") paintTimecode(b);
     else if (id == "reference_monitor") paintReferenceMonitor(b);
     else if (id == "progress") paintProgress(b);
+    else if (id == "export_queue") paintExportQueue(b);
     else if (id == "events") paintEvents(b);
     else if (id == "info") paintInfo(b);
     else if (id == "metadata") paintMetadata(b);

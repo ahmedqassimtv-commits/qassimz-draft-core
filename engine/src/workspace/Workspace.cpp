@@ -516,7 +516,7 @@ const std::vector<PanelType>& panelTypes() {
         {"audio_clip_effect_editor", "Audio Clip Effect Editor", "native", 240, 200, {"effect"}},
         {"audio_track_effect_editor", "Audio Track Effect Editor", "native", 240, 200, {"effect"}},
         {"metadata", "Metadata", "native", 220, 160, {"effect"}},          {"events", "Events", "native", 200, 120, {"effect"}},
-        {"progress", "Progress", "native", 200, 120, {"effect"}},          {"text", "Text", "native", 260, 200, {"effect"}},
+        {"progress", "Progress", "native", 200, 120, {"effect"}}, {"export_queue", "Export Queue", "native", 300, 200, {"effect"}},          {"text", "Text", "native", 260, 200, {"effect"}},
         {"timecode", "Timecode", "native", 200, 80, {"effect"}},           {"capture", "Capture", "native", 320, 220, {"effect"}},
         {"captions", "Captions", "native", 260, 200, {"effect"}},          {"graphics", "Graphics", "native", 260, 200, {"effect"}},
         {"graph_editor", "Graph Editor", "native", 400, 200, {"effect", "motion"}},
