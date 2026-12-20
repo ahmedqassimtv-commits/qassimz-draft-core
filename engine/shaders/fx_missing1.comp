@@ -1,0 +1,199 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Draft Core - Missing FX batch 1 compute kernels.
+// GPU mirror of LinearWipeFx, RadialWipeFx, Basic3DFx, TrackMatteKeyFx (VideoEffects.cpp)
+// and LightCutsSlashNode (Transitions.cpp). Keep CPU and GPU paths in sync.
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+
+layout(push_constant) uniform P {
+    int w, h, mode, extra;
+    float p[24];
+} pc;
+
+const float PI = 3.14159265358979323846;
+const float TWO_PI = 6.28318530717958647692;
+
+vec4 fetch1(int x, int y) {
+    if (x < 0 || y < 0 || x >= pc.w || y >= pc.h) return vec4(0.0);
+    return load1(y * pc.w + x);
+}
+
+vec4 sample1Bilinear(vec2 q) {
+    vec2 f = q - 0.5;
+    ivec2 i0 = ivec2(floor(f));
+    vec2 t = f - vec2(i0);
+    return mix(mix(fetch1(i0.x, i0.y), fetch1(i0.x + 1, i0.y), t.x),
+               mix(fetch1(i0.x, i0.y + 1), fetch1(i0.x + 1, i0.y + 1), t.x), t.y);
+}
+
+vec4 fetch2(int x, int y, int mw, int mh) {
+    if (x < 0 || y < 0 || x >= mw || y >= mh) return vec4(0.0);
+    return load2(y * mw + x);
+}
+
+vec4 sample2Bilinear(vec2 q, int mw, int mh) {
+    vec2 f = q - 0.5;
+    ivec2 i0 = ivec2(floor(f));
+    vec2 t = f - vec2(i0);
+    return mix(mix(fetch2(i0.x, i0.y, mw, mh), fetch2(i0.x + 1, i0.y, mw, mh), t.x),
+               mix(fetch2(i0.x, i0.y + 1, mw, mh), fetch2(i0.x + 1, i0.y + 1, mw, mh), t.x), t.y);
+}
+
+float toEnc1(float v) { return v <= 0.0 ? 0.0 : (v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055); }
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    int idx = pos.y * pc.w + pos.x;
+    float W = float(pc.w), H = float(pc.h);
+
+    if (pc.mode == 0) {
+        // Linear Wipe: p[0]=dir.x, p[1]=dir.y, p[2]=edge, p[3]=feather
+        vec2 rel = (vec2(pos) + 0.5) - vec2(W * 0.5, H * 0.5);
+        float proj = rel.x * pc.p[0] + rel.y * pc.p[1];
+        float sd = proj - pc.p[2];
+        float keep = pc.p[3] <= 1e-4 ? (sd >= 0.0 ? 1.0 : 0.0) : clamp(sd / pc.p[3] + 0.5, 0.0, 1.0);
+        store0(idx, load1(idx) * keep);
+        return;
+    }
+
+    if (pc.mode == 1) {
+        // Radial Wipe: p[0]=cx, p[1]=cy, p[2]=startRad, p[3]=sweep, p[4]=feather, extra=wipeMode
+        vec2 d = (vec2(pos) + 0.5) - vec2(pc.p[0], pc.p[1]);
+        float r = length(d);
+        float ang = (r > 1e-6) ? atan(d.x, -d.y) : 0.0;
+        float rel = 0.0;
+        if (pc.extra == 0) {
+            rel = mod(ang - pc.p[2], TWO_PI);
+            if (rel < 0.0) rel += TWO_PI;
+        } else if (pc.extra == 1) {
+            rel = mod(pc.p[2] - ang, TWO_PI);
+            if (rel < 0.0) rel += TWO_PI;
+        } else {
+            float diff = mod(ang - pc.p[2] + PI, TWO_PI);
+            if (diff < 0.0) diff += TWO_PI;
+            rel = abs(diff - PI);
+        }
+        float f = pc.p[4];
+        float keep = 1.0;
+        if (f <= 1e-4) {
+            keep = (rel >= pc.p[3]) ? 1.0 : 0.0;
+        } else {
+            float arcDist = (rel - pc.p[3]) * r;
+            keep = clamp(arcDist / f + 0.5, 0.0, 1.0);
+        }
+        store0(idx, load1(idx) * keep);
+        return;
+    }
+
+    if (pc.mode == 2) {
+        // Basic 3D: p[0..2]=U, p[3..5]=V, p[6..8]=N, p[9]=focal, p[10]=zCenter, p[11]=specular, p[12]=wireframe
+        vec3 U = vec3(pc.p[0], pc.p[1], pc.p[2]);
+        vec3 V = vec3(pc.p[3], pc.p[4], pc.p[5]);
+        vec3 N = vec3(pc.p[6], pc.p[7], pc.p[8]);
+        float focal = pc.p[9];
+        float zCenter = pc.p[10];
+        vec3 D = vec3(float(pos.x) + 0.5 - W * 0.5, float(pos.y) + 0.5 - H * 0.5, focal);
+        float denom = dot(D, N);
+        if (abs(denom) < 1e-6) { store0(idx, vec4(0.0)); return; }
+        vec3 P0 = vec3(0.0, 0.0, zCenter);
+        float t = dot(P0, N) / denom;
+        if (t <= 0.0) { store0(idx, vec4(0.0)); return; }
+        vec3 hit = D * t;
+        vec3 rel = hit - P0;
+        float u = dot(rel, U) + W * 0.5;
+        float v = dot(rel, V) + H * 0.5;
+        if (u < 0.0 || u > W || v < 0.0 || v > H) { store0(idx, vec4(0.0)); return; }
+        if (pc.p[12] > 0.5) {
+            float lw = max(1.0, 0.008 * max(W, H));
+            float edgeDist = min(min(u, W - u), min(v, H - v));
+            float invDiag = 1.0 / sqrt(W * W + H * H);
+            float diag1 = abs(u * H - v * W) * invDiag;
+            float diag2 = abs(u * H - (H - v) * W) * invDiag;
+            float dLine = min(edgeDist, min(diag1, diag2));
+            float a = clamp(1.0 - max(0.0, dLine - lw * 0.5), 0.0, 1.0);
+            store0(idx, vec4(a, a, a, a));
+            return;
+        }
+        vec4 c = sample1Bilinear(vec2(u, v));
+        if (pc.p[11] > 0.5 && c.a > 1e-6) {
+            vec3 L = normalize(vec3(-0.35, -0.45, -0.82));
+            vec3 Vdir = normalize(-hit);
+            vec3 Nf = dot(N, Vdir) >= 0.0 ? N : -N;
+            vec3 Hv = normalize(L + Vdir);
+            float spec = pow(max(0.0, dot(Nf, Hv)), 32.0) * 0.55;
+            c.rgb += vec3(spec) * c.a;
+        }
+        store0(idx, c);
+        return;
+    }
+
+    if (pc.mode == 3) {
+        // Track Matte Key: p[0]=mw, p[1]=mh, p[2]=useLuma, p[3]=reverse
+        vec4 src = load1(idx);
+        int mw = int(pc.p[0]);
+        int mh = int(pc.p[1]);
+        vec4 mp;
+        if (mw == pc.w && mh == pc.h) {
+            mp = load2(idx);
+        } else {
+            vec2 q = vec2((float(pos.x) + 0.5) * float(mw) / W,
+                          (float(pos.y) + 0.5) * float(mh) / H);
+            mp = sample2Bilinear(q, mw, mh);
+        }
+        float m = 0.0;
+        if (pc.p[2] > 0.5) {
+            if (mp.a > 1e-6) {
+                vec3 rgb = mp.rgb / mp.a;
+                vec3 e = vec3(toEnc1(rgb.r), toEnc1(rgb.g), toEnc1(rgb.b));
+                m = clamp(luma709(e) * mp.a, 0.0, 1.0);
+            }
+        } else {
+            m = clamp(mp.a, 0.0, 1.0);
+        }
+        if (pc.p[3] > 0.5) m = 1.0 - m;
+        store0(idx, src * m);
+        return;
+    }
+
+    if (pc.mode == 4) {
+        // Light Cuts Slash transition:
+        // p[0]=t, p[1]=dir.x, p[2]=dir.y, p[3]=slashCount, p[4]=slashWidth, p[5]=edgeGlow, p[6..8]=linearRGB
+        vec4 a = load1(idx);
+        vec4 b = load2(idx);
+        float t = clamp(pc.p[0], 0.0, 1.0);
+        if (t <= 1e-5) { store0(idx, a); return; }
+        if (t >= 1.0 - 1e-5) { store0(idx, b); return; }
+        vec2 rel = (vec2(pos) + 0.5) - vec2(W * 0.5, H * 0.5);
+        vec2 dir = vec2(pc.p[1], pc.p[2]);
+        float halfSpan = max(1e-4, 0.5 * (abs(dir.x) * W + abs(dir.y) * H));
+        float u = (rel.x * dir.x + rel.y * dir.y) / (2.0 * halfSpan) + 0.5;
+        float sw = max(0.01, pc.p[4]);
+        int count = clamp(int(floor(pc.p[3] + 0.5)), 1, 8);
+        float ease = t * t * (3.0 - 2.0 * t);
+        float front = mix(-sw, 1.0 + sw, ease);
+        float feather = max(0.004, sw * 0.12);
+        float reveal = clamp((front - u) / feather + 0.5, 0.0, 1.0);
+        vec4 o = mix(a, b, reveal);
+        float env = sin(PI * t);
+        float glow = 0.0;
+        float spacing = sw * 0.85;
+        for (int k = 0; k < count; ++k) {
+            float offset = (float(k) - float(count - 1) * 0.5) * spacing;
+            float d = abs(u - (front + offset));
+            float core = exp(-(d * d) / max(1e-5, (sw * 0.22) * (sw * 0.22)));
+            float halo = exp(-(d * d) / max(1e-5, (sw * 0.65) * (sw * 0.65))) * pc.p[5];
+            glow += (core * 0.85 + halo * 0.65);
+        }
+        glow = min(glow * env, 2.0);
+        vec3 col = vec3(pc.p[6], pc.p[7], pc.p[8]);
+        float alpha = max(o.a, clamp(glow * 0.5, 0.0, 1.0));
+        o.rgb += col * glow * alpha;
+        o.a = alpha;
+        store0(idx, o);
+        return;
+    }
+
+    store0(idx, load1(idx));
+}
