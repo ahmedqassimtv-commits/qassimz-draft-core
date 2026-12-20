@@ -96,14 +96,14 @@ qd_id Editor::trackOfClip(qd_id clip) const {
 double Editor::measureTrackLufs(qd_id track, bool& ok) {
     ok = false;
     if (!m_project || m_seq == 0) return 0;
-    std::vector<std::pair<qd_id, bool>> changed;
+    std::vector<qd_id> silenced;  // the tracks this measurement muted, to be put back unmuted
     for (const auto& t : m_tracks) {
         if (t.video || t.id == track || t.muted) continue;
-        if (qd_track_set(m_project, m_seq, t.id, "muted", 1) == 1) changed.push_back({t.id, true});
+        if (qd_track_set(m_project, m_seq, t.id, "muted", 1) == 1) silenced.push_back(t.id);
     }
     qd_loudness l{};
     const int r = qd_sequence_measure_loudness(m_project, m_seq, m_in >= 0 ? m_in : 0.0, m_out > m_in ? m_out : 0.0, &l);
-    for (const auto& [id, wasMuted] : changed) qd_track_set(m_project, m_seq, id, "muted", wasMuted ? 1 : 0);
+    for (qd_id id : silenced) qd_track_set(m_project, m_seq, id, "muted", 0);
     if (!r) return 0;
     ok = true;
     return l.integrated;
