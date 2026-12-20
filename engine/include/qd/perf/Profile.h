@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - adaptive performance profile.
+// Draft Core engine (EffectDraft Space) - adaptive performance profile.
 //
 // The engine looks at the machine (cores, memory, GPU, hardware codecs) once and picks settings
 // that keep playback real-time on it, like an NLE choosing playback resolution and proxies for you:
