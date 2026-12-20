@@ -24,6 +24,7 @@ Thumbs.db
 
 # Authored test media (small, generated; see their READMEs)
 !tests/media/sandbox/*
+!tests/media/transcribe/*
 !qcore/apps/qassimz-host/tests/first_frame/first-frame-colors.mp4
 third_party/vcpkg/
 __pycache__/

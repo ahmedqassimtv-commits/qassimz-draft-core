@@ -28,6 +28,7 @@
 #include "qd/project/AutoProxy.h"
 #include "qd/text/GraphicsTemplate.h"
 #include "qd/text/Text.h"
+#include "qd/audio/Transcriber.h"
 #include "qd/playback/AudioOutput.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
@@ -2967,4 +2968,167 @@ int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char*
     auto r = p->editor->updateTemplateClipSlots(*s, clip, parsed.value());
     return r ? 1 : fail(r);
 }
+
+// ---------------------------------------------------------------- speech-to-text & subtitles
+namespace {
+
+SubtitleClipStyle parseSubtitleStyle(const char* options_json) {
+    SubtitleClipStyle st;
+    if (!options_json || !*options_json) return st;
+    auto parsed = Json::parse(options_json);
+    if (!parsed || !parsed.value().isObject()) return st;
+    const Json& j = parsed.value();
+    if (j.contains("font") && j.at("font").isString()) st.font = j.at("font").asString();
+    if (j.contains("fontSize") && j.at("fontSize").isNumber()) st.fontSize = static_cast<float>(j.at("fontSize").asNumber());
+    if (j.contains("maxCharsPerLine") && j.at("maxCharsPerLine").isNumber())
+        st.maxCharsPerLine = static_cast<int>(j.at("maxCharsPerLine").asInt());
+    if (j.contains("maxLines") && j.at("maxLines").isNumber()) st.maxLines = static_cast<int>(j.at("maxLines").asInt());
+    if (j.contains("language") && j.at("language").isString()) st.language = j.at("language").asString();
+    auto readColor = [&](const char* key, Color& dst) {
+        if (!j.contains(key) || !j.at(key).isArray()) return;
+        const auto& a = j.at(key).asArray();
+        if (a.size() >= 3) {
+            dst.r = static_cast<float>(a[0].asNumber());
+            dst.g = static_cast<float>(a[1].asNumber());
+            dst.b = static_cast<float>(a[2].asNumber());
+            dst.a = a.size() >= 4 ? static_cast<float>(a[3].asNumber()) : 1.0f;
+        }
+    };
+    readColor("textColor", st.textColor);
+    readColor("bgColor", st.bgColor);
+    return st;
+}
+
+} // namespace
+
+const char* qd_transcribe_models_json(void) {
+    g_scratch = whisperModelsJson().dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_transcribe_set_models_dir(const char* dir) {
+    setWhisperModelsDirectory(dir ? dir : "");
+    return 1;
+}
+
+int qd_transcribe_download_model(const char* model_id, int user_consent, qd_progress_fn progress, void* user) {
+    if (!model_id || !*model_id) return fail("model_id is empty");
+    std::function<void(double)> cb;
+    if (progress) cb = [=](double v) { progress(v, user); };
+    auto r = ensureWhisperModel(model_id, user_consent != 0, cb);
+    return r ? 1 : fail(r);
+}
+
+qd_id qd_transcribe_start(qd_project* p, const char* options_json) {
+    if (!options_json || !*options_json) return fail("options_json is empty");
+    auto parsed = Json::parse(options_json);
+    if (!parsed) return fail(parsed);
+    if (!parsed.value().isObject()) return fail("options_json must be a JSON object");
+    const Json& j = parsed.value();
+
+    TranscribeOptions opts;
+    if (j.contains("mediaPath") && j.at("mediaPath").isString()) opts.mediaPath = j.at("mediaPath").asString();
+    if (j.contains("from") && j.at("from").isNumber()) opts.fromSec = j.at("from").asNumber();
+    if (j.contains("to") && j.at("to").isNumber()) opts.toSec = j.at("to").asNumber();
+    if (j.contains("language") && j.at("language").isString()) opts.language = j.at("language").asString();
+    if (j.contains("model") && j.at("model").isString()) opts.modelId = j.at("model").asString();
+    if (j.contains("modelPath") && j.at("modelPath").isString()) opts.modelPath = j.at("modelPath").asString();
+    if (j.contains("expectedSha256") && j.at("expectedSha256").isString())
+        opts.expectedSha256 = j.at("expectedSha256").asString();
+    if (j.contains("allowDownload") && j.at("allowDownload").isBool()) opts.allowDownload = j.at("allowDownload").asBool();
+    if (j.contains("useGpu") && j.at("useGpu").isBool()) opts.useGpu = j.at("useGpu").asBool();
+    if (j.contains("translate") && j.at("translate").isBool()) opts.translateToEnglish = j.at("translate").asBool();
+    if (j.contains("maxCharsPerLine") && j.at("maxCharsPerLine").isNumber())
+        opts.maxCharsPerLine = static_cast<int>(j.at("maxCharsPerLine").asInt());
+    if (j.contains("maxLines") && j.at("maxLines").isNumber()) opts.maxLines = static_cast<int>(j.at("maxLines").asInt());
+    if (j.contains("rtlMarks") && j.at("rtlMarks").isBool()) opts.rtlMarks = j.at("rtlMarks").asBool();
+    if (j.contains("threads") && j.at("threads").isNumber()) opts.threads = static_cast<int>(j.at("threads").asInt());
+
+    if (opts.mediaPath.empty() && j.contains("sequence")) {
+        const qd_id seqId = j.at("sequence").asU64();
+        auto s = seqOf(p, seqId);
+        if (!s) return 0;
+        std::shared_lock pl(p->project->lock);
+        const double dur = std::max(0.0, s->duration().toDouble());
+        const double t0 = std::clamp(opts.fromSec, 0.0, dur);
+        const double t1 = (opts.toSec > t0) ? std::min(opts.toSec, dur) : dur;
+        const double span = t1 - t0;
+        if (span <= 0.0) return fail("sequence has no audio duration in requested range");
+        const size_t frames = static_cast<size_t>(std::ceil(span * 16000.0));
+        auto buf = p->renderer->renderAudio(*s, secs(t0), frames, AudioFormat{16000, 1});
+        if (!buf) return fail(buf);
+        opts.pcm16k = std::move(buf.value().samples());
+        opts.fromSec = t0;
+    }
+
+    auto r = globalTranscriber().start(std::move(opts));
+    return r ? r.value() : fail(r);
+}
+
+const char* qd_transcribe_status_json(qd_id job_id) {
+    auto r = globalTranscriber().status(job_id);
+    if (!r) {
+        fail(r);
+        return nullptr;
+    }
+    g_scratch = r.value().toJson().dump(0);
+    return g_scratch.c_str();
+}
+
+const char* qd_transcribe_result_srt(qd_id job_id) {
+    auto r = globalTranscriber().resultSrt(job_id);
+    if (!r) {
+        fail(r);
+        return nullptr;
+    }
+    g_scratch = r.value();
+    return g_scratch.c_str();
+}
+
+int qd_transcribe_cancel(qd_id job_id) {
+    auto r = globalTranscriber().cancel(job_id);
+    return r ? 1 : fail(r);
+}
+
+int qd_transcribe_wait(qd_id job_id, int timeout_ms) {
+    auto r = globalTranscriber().wait(job_id, timeout_ms);
+    if (!r) {
+        fail(r);
+        return -1;
+    }
+    return r.value() ? 1 : 0;
+}
+
+qd_id qd_subtitle_add_clip(qd_project* p, qd_id seq, qd_id track, const char* text, double start,
+                           double duration, const char* options_json) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!text || !*text) return fail("subtitle text is empty");
+    const SubtitleClipStyle style = parseSubtitleStyle(options_json);
+    auto r = addSubtitleClip(*p->editor, *s, track, text, secs(start), secs(duration), style);
+    return r ? r.value()->id : fail(r);
+}
+
+int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id job_id,
+                                    const char* options_json) {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    auto st = globalTranscriber().status(job_id);
+    if (!st) {
+        fail(st);
+        return -1;
+    }
+    if (st.value().state != TranscribeState::Done) {
+        fail("transcription job is not finished");
+        return -1;
+    }
+    const SubtitleClipStyle style = parseSubtitleStyle(options_json);
+    auto r = applySubtitlesToTimeline(*p->editor, *s, track, st.value().segments, style);
+    if (!r) {
+        fail(r);
+        return -1;
+    }
+    return static_cast<int>(r.value().size());
+}
+
 
