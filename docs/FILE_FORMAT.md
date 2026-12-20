@@ -4,10 +4,10 @@
 
 | البرنامج | الامتداد | النوع في manifest |
 |---|---|---|
-| Effect Draft Pro (مونتاج) | `.qdmovie` | `movie` |
-| Motion Draft Pro (موشن جرافيك) | `.qdmotion` | `motion` |
-| Foto Draft (تصميم صور) | `.qdphoto` | `photo` |
-| Sound Draft (صوت) | `.qdsound` | `sound` |
+| FilmDraft Pro (مونتاج) | `.qdmovie` | `movie` |
+| MotionDraft Pro (موشن جرافيك) | `.qdmotion` | `motion` |
+| FotoDraft (تصميم صور) | `.qdphoto` | `photo` |
+| AudioDraft (صوت) | `.qdsound` | `sound` |
 | عام / أي برنامج | `.qdraft` | `generic` |
 
 ## البنية
@@ -34,7 +34,7 @@ media/...        (اختياري) الوسائط المُجمّعة عند "تج
 
 ```json
 {
-  "format": "qassimz-draft-project", "version": 1, "name": "Effect Draft Pro demo",
+  "format": "qassimz-draft-project", "version": 1, "name": "FilmDraft Pro demo",
   "sequences": [{
     "name": "Main Edit", "width": 1280, "height": 720, "fps": [30, 1],
     "videoTracks": [{ "name": "V1", "clips": [{

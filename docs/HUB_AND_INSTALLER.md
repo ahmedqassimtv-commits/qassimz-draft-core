@@ -45,26 +45,7 @@ qd_hub_plan(installed, feed, "stable", "foto-draft,sound-draft")
 
 ## المثبّت (ويندوز)
 
-`installer/QassimzDraft.iss` (Inno Setup 6):
-
-```
-C:\Program Files\Qassimz\
-  Qassimz Draft\QassimzDraft.exe     ← البرنامج الرئيسي
-  Common\
-    QassimzDraftCore.dll             ← المحرك المغلق، مشترك بين كل البرامج
-    ffmpeg\*.dll                     ← LGPL، مربوط ديناميكياً
-    ui\splash\index.html             ← الافتتاحية (مستقلة)
-    ui\tokens\md_tokens.json         ← الثيمات
-    Panels\                          ← لوحات HTML المدمجة
-    Plug-ins\                        ← إضافات المؤثرات
-  Effect Draft Pro\  Motion Draft Pro\  Foto Draft\  Sound Draft\
-%APPDATA%\Qassimz\                   ← إعدادات المستخدم ومساحات العمل والكاش
-```
-
-- يختار المستخدم البرامج التي يريد تثبيتها، والمحرك والبرنامج الرئيسي إلزاميان.
-- يسجّل صيغكم الخاصة (`.qdmovie` `.qdmotion` `.qdphoto` `.qdsound`) لتفتح ببرنامجها.
-- صيغ أدوبي (`.psd` و`.prproj`) تُضاف في قائمة "فتح باستخدام" فقط، ولا نأخذ البرنامج الافتراضي من المستخدم.
-- يثبّت WebView2 تلقائياً إذا لم يكن موجوداً.
+`installer/QassimzDraft.iss` يغلّف نسخة ويندوز من **FilmDraft Pro 2027**. الملف التنفيذي لسه اسمه `FilmDraftPro2027.exe`. لوحات DraftUI وخطوطها وأيقوناتها بتتوزع معاه، وملفات الواجهة المشتركة والتراخيص تحت `Common`. قائمة عائلة البرامج في [README](../README.md) خطة منتجات، مش قائمة برامج المثبّت.
 
 ## الافتتاحية (Splash)
 

@@ -1,7 +1,6 @@
-# EffectDraft account server: what FilmDraft Pro asks of it
+# EffectDraft account server: what FilmDraft Pro 2027 asks of it
 
-FilmDraft Pro is free. An EffectDraft account is what opens it (release builds, `QD_REQUIRE_SIGN_IN=ON`) and what
-reaches the cloud: projects, fonts and effects the user keeps there. This is the contract the app is written
+This document describes the optional EffectDraft sign-in integration for FilmDraft Pro 2027 (`QD_REQUIRE_SIGN_IN=ON`). This is the contract the app is written
 against (`apps/filmdraft-2027/ui/AccountUi.cpp`, `engine/src/account/Account.cpp`); a server that answers it makes
 sign-in, check-in, bans and the cloud work with no change in the app.
 

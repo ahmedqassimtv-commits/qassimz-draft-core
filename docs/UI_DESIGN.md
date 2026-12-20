@@ -23,10 +23,10 @@
 | البرنامج | الدور | اللون | الصيغة |
 |---|---|---|---|
 | **Qassimz Draft** | البرنامج الرئيسي (بديل Creative Cloud) | `#4069FD` + `#14B8A6` | — |
-| **Effect Draft Pro** | مونتاج (بديل Premiere) | `#4069FD` | `.qdmovie` |
-| **Motion Draft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) | `#9B5CF6` | `.qdmotion` |
-| **Foto Draft** | تصميم وتعديل صور (بديل Photoshop) | `#14B8A6` | `.qdphoto` |
-| **Sound Draft** | صوت ومكساج (بديل Audition) | `#2D9D78` | `.qdsound` |
+| **FilmDraft Pro** | مونتاج (بديل Premiere) | `#4069FD` | `.qdmovie` |
+| **MotionDraft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) | `#9B5CF6` | `.qdmotion` |
+| **FotoDraft** | تصميم وتعديل صور (بديل Photoshop) | `#14B8A6` | `.qdphoto` |
+| **AudioDraft** | صوت ومكساج (بديل Audition) | `#2D9D78` | `.qdsound` |
 
 > الرموز الحالية في الافتتاحية مؤقتة وهندسية. الشعار النهائي يُصمَّم كمرحلة مستقلة.
 
@@ -34,10 +34,10 @@
 
 | البرنامج | مساحات العمل |
 |---|---|
-| Effect Draft Pro | Assembly، Editing، Color، Effects، Audio، Export |
-| Motion Draft Pro | Standard، Animation، Effects |
-| Foto Draft | Essentials، Painting، Photography |
-| Sound Draft | Default، Mixing، Restoration |
+| FilmDraft Pro | Assembly، Editing، Color، Effects، Audio، Export |
+| MotionDraft Pro | Standard، Animation، Effects |
+| FotoDraft | Essentials، Painting، Photography |
+| AudioDraft | Default، Mixing، Restoration |
 
 مثال: مساحة **Editing** على شاشة 1920×1080 كما يحسبها المحرك فعلياً:
 
@@ -49,7 +49,7 @@ tools 40px    | timeline 1830px                        | audio_meters 48px ← �
 ## التصاميم
 
 في canvas التصميم ("Qassimz Draft UI design"):
-1. **Effect Draft Pro – Editing workspace**: الواجهة الكاملة.
+1. **FilmDraft Pro – Editing workspace**: الواجهة الكاملة.
 2. **Qassimz Draft – App manager**: البرنامج الرئيسي.
 3. **Splash screen**: الافتتاحية، ولونها قابل للتغيير لكل برنامج.
 

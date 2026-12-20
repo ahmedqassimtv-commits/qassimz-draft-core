@@ -1,14 +1,32 @@
-# Effect Draft: محرك Draft Core
+# FilmDraft Pro 2027 ومحرك Draft Core
 
-منصة إبداعية متكاملة على طريقة أدوبي، شركتها **Effect Draft**، وكل برامجها مبنية على **محرك واحد بلغة C++20 مغلق المصدر: Draft Core**.
+**Draft Core** محرك C++20 مملوك لـ Qassimz، والريبو ده بيبني عليه FilmDraft Pro 2027. عائلة البرامج الأوسع لسه خطة.
 
-| البرنامج | الدور | الحالة |
+## برامج عائلة Draft
+
+الريبو ده بيبني **FilmDraft Pro 2027** على DraftUI. في قائمة العائلة، الاسم هو **FilmDraft Pro**. باقي البرامج في الجدول مخططة، مش برامج متوفرة دلوقتي. كل برنامج في الجدول ضمن خطة **All Apps**.
+
+| Program | What it does | Category |
 |---|---|---|
-| **Draft Space** | البرنامج الرئيسي: تثبيت وتحديث وتشغيل البرامج (بديل Creative Cloud) | منطق التحديث جاهز في المحرك، والواجهة لاحقًا |
-| **FilmDraft Pro** | مونتاج فيديو (بديل Premiere Pro) · `.qdmovie` | الواجهة (Qt/QML) متوصلة بالمحرك وشغّالة |
-| **Motion Draft Pro** | موشن جرافيك ومؤثرات (بديل After Effects) · `.qdmotion` | بعد FilmDraft Pro |
-| **Foto Draft** | تصميم وتعديل صور (بديل Photoshop) · `.qdphoto` | بعد FilmDraft Pro |
-| **Sound Draft** | صوت ومكساج (بديل Audition) · `.qdsound` | بعد FilmDraft Pro |
+| **FilmDraft Pro** | Video editing and production | Video and audio |
+| **MotionDraft Pro** | Motion graphics and visual effects | Video and audio |
+| **FotoDraft** | Photo editing and compositing | Photo |
+| **AudioDraft** | Record, mix and repair audio | Video and audio |
+| **DraftEncoder** | Encode and export media in batches | Video and audio |
+| **VectorDraft** | Vector graphics and illustration | Design |
+| **DrawDraft** | Drawing and painting | Design |
+| **LayoutDraft** | Page layout for print and digital | Documents |
+| **InterfaceDraft** | UI design and prototyping | Design |
+| **ColorDraft** | Colour palettes, themes and gradients | Design |
+| **AssetDraft** | Browse and organise your media | Utilities |
+| **ModelDraft** | 3D modelling and sculpting | 3D |
+| **TextureDraft** | Paint textures on 3D models | 3D |
+| **MaterialDraft** | Build materials for 3D | 3D |
+| **SceneDraft** | Stage and render 3D scenes | 3D |
+| **CharacterDraft** | Animate characters with your face and voice | Video and audio |
+| **DocumentDraft** | Writing and editorial workflows | Documents |
+| **PDFDraft** | Create, edit and sign PDFs | Documents |
+| **QuickDraft** | Quick designs, social posts and short videos | |
 
 **Draft Core محرك واحد.** أقسام الأمان والعزل والتخزين والحفظ الآمن اللي اتبنت قبل كده في مشروع qassimz-core اتدمجت جواه بالكامل، ومكانها في فولدر `qcore/` عشان مصدرها وسجل تعديلاتها يفضلوا واضحين، لكنها جزء من نفس المحرك ونفس البناء ونفس الاختبارات.
 
@@ -21,9 +39,9 @@
 ```mermaid
 flowchart TB
     subgraph L6["الطبقة 6: البرامج"]
-        FD["FilmDraft Pro<br/>Qt/QML · خط ZT Nature"]
+        FD["FilmDraft Pro 2027<br/>DraftUI · Win32 + Direct2D"]
         DS["Draft Space<br/>(البرنامج الرئيسي)"]
-        MO["Motion Draft Pro · Foto Draft · Sound Draft<br/>(لاحقًا)"]
+        MO["MotionDraft Pro · FotoDraft · AudioDraft<br/>(لاحقًا)"]
         CLI["qdraft-cli<br/>أداة سطر الأوامر"]
     end
 
@@ -121,6 +139,7 @@ qassimz-draft-core/
 │   ├── include/qassimz/draft.h C API
 │   └── src/draft_api.cpp       تنفيذه + جسر JSON
 ├── apps/
+│   ├── filmdraft-2027/         FilmDraft Pro 2027 على DraftUI، التطبيق اللي بيتبني من الريبو ده
 │   └── qdraft_cli/             أداة سطر الأوامر
 ├── ui/                         ✅ يُشحن: الافتتاحية واللوحات و tokens التصميم (md_tokens.json)
 ├── tests/                      qd-tests (فحوصات المحرك) + tests/media (فيديوهات اختبار صغيرة معمولة بإيدينا)
@@ -169,7 +188,7 @@ qassimz-draft-core/
 - **مساحات العمل داخل المحرك:** 15 مساحة جاهزة من ملف الـ tokens، و docking بخمس مناطق إفلات، وحفظ واسترجاع.
 - **لوحات HTML** بنظام manifest وصلاحيات، و**جسر JSON** يكلّم المحرك.
 - **منطق البرنامج الرئيسي:** إصدارات، قنوات stable/beta، خطة تحديث، حظر الإصدار غير المتوافق، SHA-256.
-- **الافتتاحية + المثبّت + تصاميم الواجهات** (FilmDraft Pro، Draft Space، الافتتاحية).
+- **الافتتاحية + المثبّت + تصاميم الواجهات** (FilmDraft Pro 2027، Draft Space، الافتتاحية).
 
 ### المرحلة 3: الدفعة الأولى (الصور، النص العربي، الألوان، التبادل مع البرامج الأخرى)
 - **الصور الثابتة:** فتح وتصدير PNG (8/16 بت) و JPEG و TIFF (8/16 بت) و WebP و OpenEXR (Float 32 بت خطي، يحفظ قيم HDR فوق 1.0). الصورة على التايم لاين = مقطع 5 ثوانٍ يتمدد لأي طول. ملفات الفيديو 10 بت تُقرأ بدقتها الكاملة.

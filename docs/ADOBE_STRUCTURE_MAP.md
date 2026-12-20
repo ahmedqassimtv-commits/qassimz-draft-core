@@ -8,12 +8,12 @@
 | أدوبي | Qassimz Draft | الحالة |
 |---|---|---|
 | Creative Cloud Desktop | **Qassimz Draft** (البرنامج الرئيسي) | 🟡 المنطق في المحرك (Hub) + التصميم. التطبيق نفسه لسه |
-| Premiere Pro | **Effect Draft Pro** | 🟡 المحرك كامل؛ الواجهة الأصلية لسه |
-| After Effects | **Motion Draft Pro** | ⬜ (يستخدم نفس المحرك) |
-| Photoshop | **Foto Draft** | ⬜ (قراءة/كتابة PSD جاهزة) |
-| Audition | **Sound Draft** | ⬜ (مكتبة الصوت جاهزة) |
-| Media Encoder | **Draft Encoder**: طابور رندر منفصل يشتغل من غير واجهة | ⬜ (التصدير موجود في المحرك) |
-| Bridge | **Draft Bridge**: متصفح ملفات وبيانات وصفية وتقييم | ⬜ |
+| Premiere Pro | **FilmDraft Pro** | 🟡 برنامج ويندوز على DraftUI قيد التطوير؛ ما نعتبرهوش إصدار جاهز |
+| After Effects | **MotionDraft Pro** | ⬜ مخطط |
+| Photoshop | **FotoDraft** | ⬜ (قراءة/كتابة PSD جاهزة) |
+| Audition | **AudioDraft** | ⬜ (مكتبة الصوت جاهزة) |
+| Media Encoder | **DraftEncoder**: طابور رندر منفصل يشتغل من غير واجهة | ⬜ (التصدير موجود في المحرك) |
+| Bridge | **AssetDraft**: متصفح ملفات وبيانات وصفية وتقييم | ⬜ |
 | Character Animator / Illustrator / InDesign | خارج المرحلة الأولى | — |
 
 ## 2. الطبقات المشتركة داخل كل برنامج (DVA عند أدوبي)
@@ -32,9 +32,9 @@
 
 | أدوبي | Qassimz Draft | الحالة |
 |---|---|---|
-| Dynamic Link (AE يشتغل frame server لـ Premiere، و AELib بيرندر جوه Premiere) | **Draft Link**: المحرك نفسه يرندر مستند Motion جوه Effect، من غير ما البرنامج التاني يكون مفتوح | ✅ (أبسط من أدوبي: محرك واحد مش اتنين) |
-| Send to Media Encoder | Send to Draft Encoder | ⬜ |
-| Edit in Audition / Edit in Photoshop | Edit in Sound Draft / Foto Draft (Draft Link لنفس الملف) | ⬜ |
+| Dynamic Link (AE يشتغل frame server لـ Premiere، و AELib بيرندر جوه Premiere) | **Draft Link**: المحرك نفسه يرندر مرجع لمشروع تاني جوه FilmDraft Pro 2027، من غير ما البرنامج التاني يكون مفتوح | ✅ في المحرك؛ مش دليل إن تطبيق MotionDraft Pro موجود |
+| Send to Media Encoder | Send to DraftEncoder | ⬜ |
+| Edit in Audition / Edit in Photoshop | Edit in AudioDraft / FotoDraft (Draft Link لنفس الملف) | ⬜ |
 | Productions (مشاريع مشتركة) | مشاريع متعددة الملفات بنفس الـ MediaPool | ⬜ |
 
 ## 4. خدمات الخلفية (Creative Cloud services)
@@ -92,7 +92,7 @@
 
 1. **Qassimz ID + التراخيص** (السيرفر): بدونهم مفيش بيع.
 2. **qd-service + تطبيق Qassimz Draft**: التحميل والتحديث الحقيقي.
-3. **Effect Draft Pro** (الهيكل الأصلي + التشغيل الفوري).
-4. **Draft Encoder** (سهل: المحرك فيه التصدير بالفعل).
+3. **FilmDraft Pro 2027** (الهيكل الأصلي + التشغيل الفوري).
+4. **DraftEncoder** (سهل: المحرك فيه التصدير بالفعل).
 5. **Draft Libraries + Fonts + Sync**.
-6. Motion Draft Pro ← Foto Draft ← Sound Draft ← Draft Bridge ← Draft Review.
+6. MotionDraft Pro ← FotoDraft ← AudioDraft ← AssetDraft ← Draft Review.
