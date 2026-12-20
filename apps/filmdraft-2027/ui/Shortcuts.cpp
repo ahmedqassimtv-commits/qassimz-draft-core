@@ -194,6 +194,7 @@ bool Editor::runShortcut(const std::string& cmd) {
     if (cmd == "Track Select Forward Tool") return tool("track");
     if (cmd == "Ripple Edit Tool") return tool("ripple");
     if (cmd == "Slip Tool") return tool("slip");
+    if (cmd == "Slide Tool") return tool("slide");
     if (cmd == "Pen Tool") return tool("pen");
     if (cmd == "Hand Tool") return tool("hand");
     if (cmd == "Type Tool") return tool("type");
