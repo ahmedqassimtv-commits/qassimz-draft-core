@@ -1,0 +1,55 @@
+# The GPL encoder process: built and proven, weekly and on demand.
+#
+# This is NOT a required check and it never runs on a pull request. Why: it needs an FFmpeg built with the GPL
+# encoders, and building one on every push costs minutes and bandwidth for a folder that changes a few times a year.
+# What protects main on every run is the boundary gate in ci.yml - tools/ci/check_encoder_boundary.py - which proves
+# from the build files that the engine neither builds, links nor includes this folder. This workflow is the other
+# half: it builds the process against a GPL FFmpeg and proves it still encodes H.264 and H.265 and still honours the
+# quality setting, which is the reason the process exists at all.
+name: encoder-gpl (manual + weekly; not a required check)
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'  # Mondays, 04:17 UTC
+
+jobs:
+  prove:
+    name: Build the GPL encoder process and prove both codings honour CRF
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # The distribution's FFmpeg is built with the GPL encoders enabled and carries libx264 and libx265, which is
+      # exactly what this process needs and exactly what the engine may never link.
+      - name: A GPL FFmpeg and its encoders
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build pkg-config python3 \
+            libavformat-dev libavcodec-dev libavutil-dev libswscale-dev libswresample-dev \
+            libx264-dev libx265-dev ffmpeg
+          ffmpeg -hide_banner -encoders 2>/dev/null | grep -E '^ V..... (libx264|libx265)'
+
+      - name: Build encoder-gpl (its own project, never part of the engine's)
+        run: |
+          cmake -S encoder-gpl -B build/encoder-gpl -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/encoder-gpl
+
+      - name: The boundary gate still passes on this tree
+        run: |
+          python3 tools/ci/check_encoder_boundary.py --self-test
+          python3 tools/ci/check_encoder_boundary.py
+
+      - name: Probe, then prove both codings honour the quality setting
+        run: python3 encoder-gpl/tests/prove-quality.py build/encoder-gpl/draft-gpl-encoder
+
+      - name: Keep the files the proof wrote, for a person to look at
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encoder-gpl-proof
+          path: |
+            build/encoder-gpl/draft-gpl-encoder
+          if-no-files-found: warn
