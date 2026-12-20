@@ -1,12 +1,12 @@
-# برنامج Qassimz Draft الرئيسي، والتحديثات، والمثبّت
+# برنامج Draft Space الرئيسي، والتحديثات، والمثبّت
 
 ## الدور
 
-برنامج **Qassimz Draft** هو بديل Creative Cloud: يثبّت البرامج ويحدّثها ويشغّلها، ويعرض الملفات الحديثة والإضافات والدروس.
+برنامج **Draft Space** هو بديل Creative Cloud: يثبّت البرامج ويحدّثها ويشغّلها، ويعرض الملفات الحديثة والإضافات والدروس.
 
 | الجزء | التقنية |
 |---|---|
-| الواجهة | HTML في WebView2 (التصميم في canvas التصميم: "Qassimz Draft · App manager") |
+| الواجهة | HTML في WebView2 (التصميم في canvas التصميم: "Draft Space · App manager") |
 | المنطق الموثوق | داخل المحرك: `engine/src/hub/Hub.cpp` (الإصدارات، خطة التحديث، SHA-256) |
 | الاتصال بينهما | `qd_bridge_call` (`hub.apps`) و `qd_hub_plan` و `qd_sha256_file` |
 
@@ -45,37 +45,33 @@ qd_hub_plan(installed, feed, "stable", "foto-draft,sound-draft")
 
 ## المثبّت (ويندوز)
 
-`installer/QassimzDraft.iss` (Inno Setup 6):
+`installer/QassimzDraft.iss` (Inno Setup 6) بيثبّت FilmDraft Pro 2027 في مجلده مباشرة:
 
 ```
-C:\Program Files\Qassimz\
-  Qassimz Draft\QassimzDraft.exe     ← البرنامج الرئيسي
-  Common\
-    QassimzDraftCore.dll             ← المحرك المغلق، مشترك بين كل البرامج
-    ffmpeg\*.dll                     ← LGPL، مربوط ديناميكياً
-    ui\splash\index.html             ← الافتتاحية (مستقلة)
-    ui\tokens\md_tokens.json         ← الثيمات
-    Panels\                          ← لوحات HTML المدمجة
-    Plug-ins\                        ← إضافات المؤثرات
-  Effect Draft Pro\  Motion Draft Pro\  Foto Draft\  Sound Draft\
-%APPDATA%\Qassimz\                   ← إعدادات المستخدم ومساحات العمل والكاش
+C:\Program Files\FilmDraft Pro 2027\
+  FilmDraftPro2027.exe              ← البرنامج (مرسوم بـ DraftUI)
+  QassimzDraftCore.dll              ← المحرك المغلق (واجهة C فقط)
+  avcodec-*.dll avformat-*.dll ...  ← FFmpeg، LGPL، مربوط ديناميكياً
+  qassimz-ipc-worker.exe            ← فك الترميز المعزول (AppContainer)
+  worker-codecs\                    ← أكواده، كل واحد مثبّت ببصمة SHA-256
+  draft-gpl-encoder.exe             ← عملية الترميز GPL المنفصلة، لو الإصدار شايلها
+  Common\ui\tokens\                 ← الثيمات
+  Common\licenses\                  ← رخصة كل مكوّن خارجي
+%APPDATA% و %LOCALAPPDATA%\FilmDraft Pro\  ← الإعدادات والكاش والإضافات وتقارير الأعطال
 ```
 
-- يختار المستخدم البرامج التي يريد تثبيتها، والمحرك والبرنامج الرئيسي إلزاميان.
-- يسجّل صيغكم الخاصة (`.qdmovie` `.qdmotion` `.qdphoto` `.qdsound`) لتفتح ببرنامجها.
+- مكوّن واحد إلزامي النهارده (FilmDraft Pro 2027 مع المحرك). كل برنامج تاني بياخد مجلده ومكوّنه لما يتبني، وDraft Space هو اللي هيثبّت ويحدّث الكل.
+- يسجّل صيغ المشاريع (`.fdproj` و`.qdmovie`) وغيرها بأيقوناتها، لتفتح في FilmDraft Pro 2027.
 - صيغ أدوبي (`.psd` و`.prproj`) تُضاف في قائمة "فتح باستخدام" فقط، ولا نأخذ البرنامج الافتراضي من المستخدم.
-- يثبّت WebView2 تلقائياً إذا لم يكن موجوداً.
+- يثبّت Visual C++ runtime لو ناقص.
 
 ## الافتتاحية (Splash)
 
-- `ui/splash/index.html`: ملف واحد لكل البرامج (`?app=effect|motion|foto|sound|hub`)، وكل برنامج بلونه.
-- البرنامج يعرضها في WebView بلا إطار أثناء تحميل المحرك، ويحدّث حالتها من C++:
-  `window.qdSplash.setStatus("Loading effects…", 0.42)`
-- عند فتحها في متصفح عادي تعرض محاكاة لخطوات التحميل للمعاينة.
+الافتتاحية لوحة DraftUI (`draftui/boards/Splash.json`) يرسمها البرنامج نفسه وهو بيحمّل المحرك، وبتقول الخطوة الحقيقية اللي بتتحمّل.
 
 ## عملية الترميز المنفصلة (GPL) في التثبيت
 
-يُثبَّت `draft-gpl-encoder.exe` **بجوار البرنامج** في `FilmDraft Pro\`، لأن هذا هو المكان الذي يبحث فيه المحرك عنه
+يُثبَّت `draft-gpl-encoder.exe` **بجوار البرنامج**، لأن هذا هو المكان الذي يبحث فيه المحرك عنه
 (ثم متغيّر `QD_GPL_ENCODER`، ثم `PATH`). هي عملية منفصلة: المحرك يشغّلها ويكتب الإطارات في أنبوب ويقرأ الملف النهائي،
 ولا يربطها ولا يضمّن شيئاً منها. ترخيصها GPL لأنها تستخدم x264 وx265، وترخيص المحرك LGPL، ولذلك لا تدخل رابطه أبداً؛
 البوابة `tools/ci/check_encoder_boundary.py` تثبت ذلك من ملفات البناء.
