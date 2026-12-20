@@ -2,8 +2,8 @@
 
 Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and the engine's `effects.list`.
 
-- In the engine: **70** of 83
-- Not in the engine yet: **13**
+- In the engine: **75** of 83
+- Not in the engine yet: **8**
 
 ## In the engine
 
@@ -11,6 +11,7 @@ Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and
 |---|---|---|
 | Additive Dissolve (Video Transitions › Dissolve) | `transition.additive_dissolve` | Duration, Alignment, Start, End, Show Actual Sources, Reverse |
 | Alpha Glow (Video Effects › Stylize) | `filter.glow` | Glow, Brightness, Start Colour, End Colour, Use End Colour, Fade Out |
+| Auto Reframe (Video Effects › Transform) | `fx.transform.auto_reframe` | Motion Preset, Aspect, Reframe Offset, Reframe Scale, Reframe Rotation, Analyze again |
 | Basic 3D (Video Effects › Perspective) | `fx.perspective.basic_3d` | Swivel, Tilt, Distance to Image, Show Specular Highlight, Draw Preview Wireframe |
 | Bevel Alpha (Video Effects › Perspective) | `fx.perspective.bevel_alpha` | Edge Thickness, Light Angle, Light Colour, Light Intensity |
 | Black & White (Video Effects › Image Control) | `fx.image.black_white` | This effect has no settings. Use Opacity and blend in Effect Controls to mix it. |
@@ -33,6 +34,7 @@ Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and
 | Dip to White (Video Transitions › Dissolve) | `transition.dip_white` | Duration, Alignment, Start, End, Show Actual Sources, Reverse |
 | Directional Blur (Video Effects › Blur & Sharpen) | `fx.blur.directional` | Direction, Blur Length |
 | Drop Shadow (Video Effects › Perspective) | `fx.perspective.drop_shadow` | Shadow Colour, Opacity, Direction, Distance, Softness, Shadow Only |
+| Echo (Video Effects › Time) | `fx.time.echo` | Echo Time (seconds), Number of Echoes, Starting Intensity, Decay, Echo Operator |
 | Emboss (Video Effects › Stylize) | `fx.stylize.emboss` | Direction, Relief, Contrast, Blend With Original |
 | Extract (Video Effects › Adjust) | `fx.adjust.extract` | Black Input Level, White Input Level, Softness, Invert |
 | Film Dissolve (Video Transitions › Dissolve) | `transition.film_dissolve` | Duration, Alignment, Start, End, Show Actual Sources, Reverse |
@@ -55,8 +57,10 @@ Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and
 | Lumetri Color (Video Effects › Color Correction) | `fx.color.lumetri_basic` | Basic Correction, Input LUT, Temperature, Tint, Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Saturation, Creative, Look, Intensity, Curves, Color Wheels & Match, Shadows, HSL Secondary, Vignette, Amount |
 | Median (Video Effects › Noise & Grain) | `fx.noise.median` | Radius, Operate on Alpha Channel |
 | Mirror (Video Effects › Distort) | `fx.distort.mirror` | Reflection Center, Reflection Angle |
+| Morph Cut (Video Transitions › Dissolve) | `transition.morph_cut` | Analysing in background · 68 %, Duration, Alignment |
 | Mosaic (Video Effects › Stylize) | `fx.stylize.mosaic` | Horizontal Blocks, Vertical Blocks, Sharp Colours |
 | Noise (Video Effects › Noise & Grain) | `fx.noise.noise` | Amount of Noise, Use Colour Noise, Clip Result Values |
+| Object Mask (Video Effects › Keying) | `fx.keying.object_mask` | Object, Select object, Track, Tracked 412 of 412 frames, Mask Feather, Mask Expansion, Mask Opacity, Inverted |
 | Offset (Video Effects › Distort) | `fx.distort.offset` | Shift Center To, Blend With Original |
 | Parametric Equalizer (Audio Effects › Filter and EQ) | `afx.parametric_eq` | Presets, Bands, Low Shelf, Band 1, Band 2, Band 3, Band 4, High Shelf, Master Gain, Constant Q |
 | Pitch Shifter (Audio Effects › Time and Pitch) | `afx.pitch_shifter` | Semi-tones, Cents, Ratio, Precision, Pitch Settings, Use Appropriate Defaults |
@@ -77,6 +81,7 @@ Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and
 | Ultra Key (Video Effects › Keying) | `fx.keying.chroma_key` | Output, Setting, Key Colour, Matte Generation, Transparency, Highlight, Shadow, Tolerance, Pedestal, Matte Cleanup, Choke, Soften, Contrast, Mid Point, Spill Suppression, Desaturate, Range, Spill, Luma, Colour Correction, Saturation, Hue, Luminance |
 | Unsharp Mask (Video Effects › Blur & Sharpen) | `fx.blur.unsharp_mask` | Amount, Radius, Threshold |
 | Vertical Flip (Video Effects › Transform) | `fx.transform.flip` | This effect has no settings. |
+| Warp Stabilizer (Video Effects › Distort) | `fx.distort.warp_stabilizer` | Analyze, Analysing in background (step 1 of 2) · 42 %, Stabilization, Result, Smoothness, Method, Preserve Scale, Framing, Auto-scale, Maximum Scale, Action-Safe Margin, Advanced, Detailed Analysis, Rolling Shutter Ripple |
 | Wave Warp (Video Effects › Distort) | `fx.distort.wave_warp` | Wave Type, Wave Height, Wave Width, Direction, Wave Speed, Pinning, Phase, Antialiasing |
 | Wipe (Video Transitions › Wipe) | `transition.wipe` | Duration, Alignment, Start, End, Show Actual Sources, Reverse, Direction, Border Width, Border Colour |
 
@@ -84,16 +89,11 @@ Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and
 
 | Board | Folder | Board rows |
 |---|---|---|
-| Auto Reframe | Video Effects › Transform | Motion Preset, Aspect, Reframe Offset, Reframe Scale, Reframe Rotation, Analyze again |
 | Constant Gain | Audio Transitions › Crossfade | Duration, Alignment |
 | Constant Power | Audio Transitions › Crossfade | Duration, Alignment |
 | DeNoise | Audio Effects › Noise Reduction › Restoration | Amount, Processing focus, Gain, Output noise only |
 | DeReverb | Audio Effects › Noise Reduction › Restoration | Amount, Processing focus, Gain, Auto gain |
 | Dynamics | Audio Effects › Amplitude and Compression | AutoGate, Enabled, Threshold, Compressor, Enabled, Threshold, Ratio, Attack, Release, Auto, Makeup, Limiter, Enabled, Threshold, Soft Clip |
-| Echo | Video Effects › Time | Echo Time (seconds), Number of Echoes, Starting Intensity, Decay, Echo Operator |
 | Enhance Speech | Audio Effects › Noise Reduction › Restoration | Enhance, Enhanced on this computer · 1 min 40 s, Mix Amount, Reduce background, Keep breaths |
 | Exponential Fade | Audio Transitions › Crossfade | Duration, Alignment |
-| Morph Cut | Video Transitions › Dissolve | Analysing in background · 68 %, Duration, Alignment |
 | Multiband Compressor | Audio Effects › Amplitude and Compression | Presets, Band 1 · 0–120 Hz, Band 2 · 120 Hz–2 kHz, Band 3 · 2–10 kHz, Band 4 · 10 kHz +, Output Gain, Limiter, Brickwall Limiter |
-| Object Mask | Video Effects › Keying | Object, Select object, Track, Tracked 412 of 412 frames, Mask Feather, Mask Expansion, Mask Opacity, Inverted |
-| Warp Stabilizer | Video Effects › Distort | Analyze, Analysing in background (step 1 of 2) · 42 %, Stabilization, Result, Smoothness, Method, Preserve Scale, Framing, Auto-scale, Maximum Scale, Action-Safe Margin, Advanced, Detailed Analysis, Rolling Shutter Ripple |
