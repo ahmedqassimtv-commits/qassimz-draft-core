@@ -428,6 +428,29 @@ ComPtr<IDWriteTextFormat> Canvas::Impl::format(const TextStyle& style) {
     return f;
 }
 
+namespace {
+// True when a string holds a letter the Arabic script uses. Numbers, file paths and media names are Latin.
+bool hasArabicScript(std::string_view s) {
+    for (std::size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x80) { ++i; continue; }
+        unsigned cp = 0;
+        int n = 0;
+        if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; n = 1; }
+        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; n = 2; }
+        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; n = 3; }
+        else { ++i; continue; }
+        if (i + std::size_t(n) >= s.size()) break;
+        for (int k = 1; k <= n; ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i + std::size_t(k)]) & 0x3F);
+        i += std::size_t(n) + 1;
+        if ((cp >= 0x0600 && cp <= 0x06FF) || (cp >= 0x0750 && cp <= 0x077F) || (cp >= 0xFB50 && cp <= 0xFDFF) ||
+            (cp >= 0xFE70 && cp <= 0xFEFF))
+            return true;
+    }
+    return false;
+}
+}  // namespace
+
 qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const TextStyle& style) {
     TextStyle st = style;
     // The box is mirrored by pixelRect; the alignment has to follow it, or a left-aligned label would sit at the
@@ -439,7 +462,17 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     if (!format) return qd::makeError("draftui: text format");
     HRESULT h = S_OK;
     const std::wstring w = widen(utf8);
-    const D2D1_RECT_F px = m->pixelRect(box);
+    // Arabic typography, in the one place every screen draws text through: Vazirmatn puts the hamza, the shadda, the
+    // madda and the dots outside the Latin line box, and this canvas clips text to its box, so a box sized from the
+    // Latin metrics cut them off. The box grows by the same amount at the top and the bottom, which leaves the text
+    // where it was and only moves the clip - so a screen written for the Latin metrics cannot cut Arabic.
+    Rect b = box;
+    if (hasArabicScript(utf8)) {
+        const float pad = std::max(3.0f, style.size * 0.28f);
+        b.y -= pad;
+        b.h += 2 * pad;
+    }
+    const D2D1_RECT_F px = m->pixelRect(b);
     ComPtr<IDWriteTextLayout> layout;
     h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), px.right - px.left,
                                     px.bottom - px.top, &layout);

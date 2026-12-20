@@ -432,11 +432,8 @@ void Editor::paintHome(float w, float h) {
         // than the Arabic the box was drawn for. It ends in an ellipsis rather than being cut mid-word at the box's
         // edge, so the picture says "there is more here" instead of showing half a letter.
         if (m_arabic) body.ellipsis = true;
-        // The card's sentence goes straight to the canvas, so it does not get the room the Arabic needs from
-        // Editor::text: the box grows here too, by the same amount top and bottom.
-        const float pad = m_arabic && hasArabic(arabicShown(n.body)) ? std::max(3.0f, 12 * 0.28f) : 0.0f;
         (void)m_c->text(m_arabic ? arabicShown(n.body) : std::string_view(n.body),
-                        {card.x + 54, card.y + 31 - pad, card.w - 70, card.h - 36 + 2 * pad}, body);
+                        {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
         ny += n.h + 10;
     }
     // Main column: from 252 to 32 px before the right column.
