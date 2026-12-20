@@ -738,6 +738,7 @@ private:
     double measureTrackLufs(qd_id track, bool& ok);  // one audio track's own mix, other tracks muted for it
     qd_id trackOfClip(qd_id clip) const;  // the audio track a clip sits on, or 0 when it is not on one
     void normalizeMixTrack();  // Clip > Audio Options > Normalize Mix Track
+    bool autoDuck(double level, double under, double fade, std::string& why);  // Clip > Audio Options > Auto Ducking
     void makeSubsequence();   // Sequence > Make Subsequence: the marked range as its own sequence
     void askAddTracks();      // Sequence > Add Tracks: how many video and how many audio
     void acceptAddTracks();

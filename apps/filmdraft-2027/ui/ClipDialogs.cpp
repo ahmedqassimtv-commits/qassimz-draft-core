@@ -167,6 +167,106 @@ double Editor::measureTrackLufs(qd_id track, bool& ok) {
     return l.integrated;
 }
 
+// Clip > Audio Options > Auto Ducking: while the other audio tracks are talking, this clip goes down to the level
+// the dialog asks for and comes back to its own level when they stop. The key is measured as momentary loudness
+// (400 ms window) across the clip, with this track muted for the moment it takes and unmuted straight after, the
+// same way Normalize Mix Track measures one track. The result is volume keyframes on the clip, so the ducking can
+// be seen and adjusted in Effect Controls instead of being a hidden switch.
+bool Editor::autoDuck(double level, double under, double fade, std::string& why) {
+    if (!m_project || m_seq == 0 || m_selected.empty()) { why = "select a clip on an audio track first"; return false; }
+    const qd_id clip = *m_selected.begin();
+    const qd_id track = trackOfClip(clip);
+    if (!track) { why = "select a clip on an audio track first"; return false; }
+    if (!std::isfinite(level) || level < -96.0 || level > 15.0) { why = "The ducking level must be between -96 and 15 dB."; return false; }
+    if (!std::isfinite(under) || under < -70.0 || under > 0.0) { why = "The threshold must be between -70 and 0 LUFS."; return false; }
+    if (!std::isfinite(fade) || fade < 0.0 || fade > 2.0) { why = "The fade must be between 0 and 2 seconds."; return false; }
+    const Json st = clipState(clip);
+    const double start = st.at("start").asNumber(0), duration = st.at("duration").asNumber(0);
+    const double base = st.at("volumeDb").asNumber(0);
+    if (duration <= 0) { why = "The clip has no length."; return false; }
+    const Json& existing = st.at("keyframes").at("volume");
+    if (existing.isArray() && !existing.asArray().empty()) {
+        why = "This clip's volume is already keyframed: clear its volume keyframes first, so this does not write over them.";
+        return false;
+    }
+    // The key is what the *other* audio tracks play, so this track is the one muted for the measurement: the
+    // opposite of Normalize Mix Track, which measures this track and mutes the rest.
+    bool wasMuted = false;
+    for (const auto& t : m_tracks)
+        if (!t.video && t.id == track) wasMuted = t.muted;
+    if (!wasMuted && qd_track_set(m_project, m_seq, track, "muted", 1) != 1) { why = lastError(); return false; }
+    const std::string envJson = qd_sequence_loudness_envelope_json(m_project, m_seq, start, start + duration, 0.05);
+    if (!wasMuted) qd_track_set(m_project, m_seq, track, "muted", 0);
+    const auto env = Json::parse(envJson);
+    if (!env || !env.value().at("lufs").isArray()) { why = lastError().empty() ? "The other tracks could not be measured." : lastError(); return false; }
+    const Json& lufs = env.value().at("lufs");
+    const double hop = env.value().at("hop").asNumber(0.05);
+    const double from = env.value().at("from").asNumber(start);
+    const std::size_t n = lufs.asArray().size();
+    std::vector<char> ducked(n, 0);
+    std::size_t ducks = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const Json& v = lufs.asArray().at(i);
+        if (v.isNumber() && v.asNumber() >= under) { ducked[i] = 1; ++ducks; }
+    }
+    if (ducks == 0) {
+        why = "Nothing on the other audio tracks went above " + fixed1(under) + " LUFS: there is nothing to duck under.";
+        return false;
+    }
+    // The keyframes. A volume property interpolates between neighbouring keyframes, so a level that has to hold needs
+    // a keyframe at both ends of the hold: one at the start of the run, one where the fade to the next level begins.
+    // Consecutive readings of the same state are one run; a run shorter than the fade is not a duck, so it is dropped.
+    struct Run {
+        double from = 0, to = 0, level = 0;
+    };
+    std::vector<Run> runs;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double at = from + hop * double(i + 1) - start;  // clip-local time of this reading
+        if (at <= 0 || at >= duration) continue;
+        const double lv = ducked[i] ? level : base;
+        if (!runs.empty() && std::fabs(runs.back().level - lv) < 0.05) {
+            runs.back().to = at;
+            continue;
+        }
+        runs.push_back({at, at, lv});
+    }
+    const double minRun = std::max(fade, hop * 2);
+    std::vector<Run> kept;
+    for (const Run& r : runs) {
+        if (r.to - r.from < minRun && !kept.empty() && std::fabs(kept.back().level - r.level) > 0.05) continue;
+        if (!kept.empty() && std::fabs(kept.back().level - r.level) < 0.05) {
+            kept.back().to = r.to;
+            continue;
+        }
+        kept.push_back(r);
+    }
+    if (kept.empty()) { why = "Nothing on the other audio tracks was above " + fixed1(under) + " LUFS for long enough to duck under."; return false; }
+    if (kept.front().from > 0) kept.insert(kept.begin(), {0.0, kept.front().from, base});
+    if (kept.back().to < duration) kept.push_back({kept.back().to, duration, base});
+    std::vector<std::pair<double, double>> keys;  // (clip-local time, level), ascending
+    auto addKey = [&](double at, double db) {
+        at = std::clamp(at, 0.0, duration);
+        if (!keys.empty() && at < keys.back().first) at = keys.back().first;
+        if (!keys.empty() && std::fabs(keys.back().first - at) < 1e-6) { keys.back().second = db; return; }
+        keys.push_back({at, db});
+    };
+    for (std::size_t k = 0; k < kept.size(); ++k) {
+        const Run& r = kept[k];
+        const double before = k == 0 ? r.level : kept[k - 1].level;
+        if (std::fabs(r.level - before) > 0.05) {
+            addKey(r.from - fade, before);
+            addKey(r.from, r.level);
+        } else if (k == 0) {
+            addKey(0.0, r.level);
+        }
+        addKey(r.to - (k + 1 < kept.size() ? fade : 0.0), r.level);
+    }
+    for (const auto& [at, db] : keys)
+        if (qd_clip_set_volume(m_project, m_seq, clip, std::clamp(db, -96.0, 15.0), at) != 1) { why = lastError(); return false; }
+    edited();
+    return true;
+}
+
 void Editor::openClipDialog(const std::string& kind) {
     Dialog d;
     d.kind = kind;
@@ -221,6 +321,13 @@ void Editor::openClipDialog(const std::string& kind) {
         d.text["target"] = "-23.0";
         d.text["measured"] = fixed1(measured);
         d.text["track"] = std::to_string(trackOfClip(sel.front()));  // ids are 64-bit: d.choice holds ints
+    } else if (kind == "auto-duck") {
+        if (sel.empty() || !trackOfClip(sel.front())) return;
+        d.w = 460;
+        d.h = 268;
+        d.text["level"] = "-15.0";   // where the clip goes while the other tracks are talking
+        d.text["under"] = "-40.0";   // what counts as talking: momentary loudness at or above this
+        d.text["fade"] = "0.15";
     } else if (kind == "paste-attrs") {
         if (sel.empty() || !m_attrClip.filled) return;
         d.w = 380;
@@ -331,6 +438,23 @@ void Editor::paintClipDialog(const Rect& card) {
         text("The selected track's own mix is measured with the other audio tracks muted for the moment it takes, then",
              {card.x + 16, card.y + 116, card.w - 32, 14}, 11.5f, C::textFaint);
         text("the track is moved by the difference. Nothing else on the sequence changes.", {card.x + 16, card.y + 132, card.w - 32, 14},
+             11.5f, C::textFaint);
+    } else if (d.kind == "auto-duck") {
+        dialogFrame(card, "Auto Ducking");
+        text("Duck to", {card.x + 16, card.y + 60, 90, 14}, 12, C::textMuted);
+        textField("ad:level", {card.x + 110, card.y + 55, 70, 24}, d.text["level"]);
+        text("dB while the other audio tracks are above", {card.x + 190, card.y + 60, 220, 14}, 11.5f, C::textFaint);
+        text("Under", {card.x + 16, card.y + 96, 90, 14}, 12, C::textMuted);
+        textField("ad:under", {card.x + 110, card.y + 91, 70, 24}, d.text["under"]);
+        text("LUFS, momentary", {card.x + 190, card.y + 96, 120, 14}, 11.5f, C::textFaint);
+        text("Fade", {card.x + 16, card.y + 132, 90, 14}, 12, C::textMuted);
+        textField("ad:fade", {card.x + 110, card.y + 127, 70, 24}, d.text["fade"]);
+        text("seconds on each step", {card.x + 190, card.y + 132, 160, 14}, 11.5f, C::textFaint);
+        text("Ducks under all the other audio tracks: the key is everything else playing, not a track you name.",
+             {card.x + 16, card.y + 168, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("They are measured with this one muted for the moment it takes, then unmuted. The clip gets volume",
+             {card.x + 16, card.y + 184, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("keyframes where they are talking and its own level where they are not.", {card.x + 16, card.y + 200, card.w - 32, 14},
              11.5f, C::textFaint);
     } else if (d.kind == "paste-attrs") {
         dialogFrame(card, "Paste Attributes");
@@ -473,6 +597,13 @@ bool Editor::acceptClipDialog() {
                                          : qd_track_set_level(m_project, m_seq, track, "volume", std::clamp(current + delta, -96.0, 15.0)) == 1;
             if (!ok) why = lastError();
         }
+    } else if (d.kind == "auto-duck") {
+        std::string reason;
+        if (!autoDuck(std::atof(d.text.at("level").c_str()), std::atof(d.text.at("under").c_str()),
+                      std::atof(d.text.at("fade").c_str()), reason)) {
+            ok = false;
+            why = reason.empty() ? "The ducking was not made." : reason;
+        }
     } else if (d.kind == "paste-attrs") {
         unsigned what = 0;
         for (auto [key, bit] : {std::pair<const char*, unsigned>{"motion", 1}, {"opacity", 2}, {"effects", 4},
@@ -529,7 +660,7 @@ bool Editor::acceptClipDialog() {
     m_editId.clear();
     m_editText = nullptr;
     if (d.kind != "proxies" && d.kind != "export-frame" && !sel.empty()) edited();
-    if (!ok) m_host.ask(d.kind == "export-frame" ? "Export Frame" : "FilmDraft Pro", why.empty() ? "That did not work." : why, 1);
+    if (!ok) m_host.ask(d.kind == "export-frame" ? "Export Frame" : "FilmDraft Pro 2027", why.empty() ? "That did not work." : why, 1);
     m_host.invalidate();
     return ok;
 }
