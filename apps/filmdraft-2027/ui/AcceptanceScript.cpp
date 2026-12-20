@@ -112,6 +112,38 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         }
         m_selected = {clip};
         edited();
+    } else if (name == "timeline.place") {
+        // The imported items on the timeline, end to end: picture on the first video track, its sound on the first
+        // audio track, the same overwrite edit a drop makes. The sequence keeps its own size and rate, which is what
+        // lets the job be delivered at 1080p 25 while the clips are whatever came in.
+        if (!m_project || !m_seq) return "timeline.place: no sequence";
+        qd_id video = 0, audio = 0;
+        for (const auto& t : m_tracks) {
+            if (t.video && !video) video = t.id;
+            if (!t.video && !audio) audio = t.id;
+        }
+        std::vector<std::string> paths;
+        if (prm.isObject() && prm.at("media").isArray())
+            for (const auto& i : prm.at("media").asArray()) {
+                const std::size_t idx = std::size_t(i.asNumber());
+                if (idx >= m_media.size()) return "timeline.place: no imported item at index " + std::to_string(idx);
+                paths.push_back(m_media[idx].path);
+            }
+        else
+            for (const auto& m : m_media) paths.push_back(m.path);
+        if (paths.empty()) return "timeline.place: nothing was imported";
+        double at = 0;
+        for (const auto& path : paths) {
+            qd_media_info info{};
+            if (qd_media_probe(path.c_str(), &info) != 1) return "timeline.place: " + path + ": " + std::string(qd_last_error());
+            const double len = info.duration > 0 ? info.duration : 5.0;
+            qd_id ids[8] = {};
+            const int made = qd_edit_overwrite(m_project, m_seq, path.c_str(), 0, len, at, info.has_video ? video : 0,
+                                               info.has_audio ? audio : 0, ids, 8);
+            if (made <= 0) return "timeline.place: " + path + ": " + std::string(qd_last_error());
+            at += len;
+        }
+        refresh();
     } else if (name == "title.add") {
         // A text layer with the job's Arabic title (lam-alef and digits): the same handler the Graphics and Titles
         // menu calls.
@@ -125,7 +157,10 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         const qd_id clip = selectedClip();
         for (const auto& c : m_clips)
             if (c.id == clip) track = m_tracks[c.track].id;
-        if (!track) return "audio.normalize: select a clip on the track first";
+        if (!track)  // nothing selected: the first audio track, which is the one an import lands on
+            for (const auto& t : m_tracks)
+                if (!t.video && !track) track = t.id;
+        if (!track) return "audio.normalize: no audio track";
         bool ok = false;
         const double measured = measureTrackLufs(track, ok);
         if (!ok) return "audio.normalize: the track's loudness could not be measured";
