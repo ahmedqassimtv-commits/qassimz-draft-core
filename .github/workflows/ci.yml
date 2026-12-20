@@ -544,6 +544,52 @@ jobs:
             hang.dmp
             hang.dmp.txt
           if-no-files-found: warn
+      # The panels' own picture: a clip opened in the Source monitor and the Reference Monitor opened from the Window
+      # menu. Both used to be docked into the largest stack - the timeline's - and showed up as tabs beside the sequence.
+      # The picture is the proof of where they land now, and it is kept as an artifact to be looked at.
+      - name: The Source monitor and the Reference Monitor open in their own places
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $steps = @(
+            @('project.create', @{ name = 'Panels' }),
+            @('media.import', @{ files = @($media) }),
+            @('media.open', @{ index = 0 }),
+            @('panel.open', @{ panel = 'reference_monitor' })
+          ) | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path panels-steps.json -Value $steps -Encoding utf8
+          $env:FILMDRAFT_SCRIPT = "$PWD\panels-steps.json"
+          $env:FILMDRAFT_SHOT = "$PWD\panels.png"
+          if (Test-Path panels.png) { Remove-Item panels.png }
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput panels.log -RedirectStandardError panels.err
+          # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
+          # panels.log is the defect the click step already had fixed.
+          $failed = $false
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host 'HANG: the program did not close within 90 s'; $failed = $true }
+            elseif (-not (Test-Path panels.png)) { Write-Host "the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+            elseif (Test-Path panels.png.error.txt) { Write-Host 'the script its own reason:'; Get-Content panels.png.error.txt | Write-Host; $failed = $true }
+          } finally {
+            Write-Host '--- panels.log'
+            Get-Content panels.log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- panels.err'
+            Get-Content panels.err -ErrorAction SilentlyContinue | Write-Host
+          }
+          if ($failed) { Write-Error 'the panels picture step failed; the program output above says why'; exit 1 }
+      - name: Keep the panels picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-panels
+          path: |
+            panels.png
+            panels.log
+            panels.err
+          if-no-files-found: warn
       - name: Keep the window picture
         if: always()
         uses: actions/upload-artifact@v4
