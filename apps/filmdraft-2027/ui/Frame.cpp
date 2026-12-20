@@ -422,29 +422,32 @@ void Editor::paintHome(float w, float h) {
         hit({12, y, 195, 32}, id);
         y += 36;
     }
-    // "New in 2027" column (360 wide on the right), the design's copy.
+    // "New in 2027" column (360 wide on the right), the design's copy. Each card can be put away on its own, and when
+    // the last one goes the column goes with it: the Recent table then keeps the whole width instead of stopping 32 px
+    // short of a column that is no longer drawn.
     // The column is 360 wide and the board measures it for a 1440 window. A narrow window keeps the table and drops the
     // column - the least important thing on this screen - rather than squeezing both until their text runs together.
-    const bool newsColumn = (w - 360 - 32 - 252) >= 520;
+    const bool newsColumn = (w - 360 - 32 - 252) >= 520 && homeNewsColumnShown();
     const float rx = newsColumn ? w - 360 : w;
     if (newsColumn) {
         m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
         m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
         text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
     }
-    struct News { const char* title; const char* body; const char* icon; float h; };
-    const News news[] = {{"Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76},
-                         {"Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76},
-                         {"Text-based editing", "Cut your video by editing its transcript.", "transcript", 59},
-                         {"Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76}};
+    struct News { const char* id; const char* title; const char* body; const char* icon; float h; };
+    const News news[] = {{"object-mask", "Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76},
+                         {"enhance-speech", "Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76},
+                         {"text-based-editing", "Text-based editing", "Cut your video by editing its transcript.", "transcript", 59},
+                         {"auto-reframe", "Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76}};
     float ny = top + 54;
     for (const auto& n : news) {
         if (!newsColumn) break;
+        if (newsDismissed(n.id)) continue;
         const Rect card{rx + 25, ny, 311, n.h};
         m_c->fillRoundRect(card, 8, T(rgb(0x222222)));
         m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
         m_c->fillRoundRect({card.x + 12, card.y + 12, 32, 32}, 6, T(rgba(0xF0A34A26)));
-        const Rect cardTitle{card.x + 54, card.y + 12, 240, 15};
+        const Rect cardTitle{card.x + 54, card.y + 12, card.w - 100, 15};
         iconOnLabel(n.icon, card.x + 20, cardTitle, 16, C::accent);
         text(n.title, cardTitle, 13, C::textStrong, 600);
         TextStyle body;
@@ -458,6 +461,12 @@ void Editor::paintHome(float w, float h) {
         if (m_arabic) body.ellipsis = true;
         (void)m_c->text(m_arabic ? arabicShown(n.body) : std::string_view(n.body),
                         {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
+        // The control the board already uses to close a panel tab: a bare 10 px glyph, muted, with no background. Its
+        // hit area is 24 px so it can be hit, and it sits on the card's title line.
+        const std::string closeId = std::string("home:news:") + n.id;
+        const Rect closeR{card.right() - 34, card.y + 8, 24, 24};
+        icon("close", {closeR.x + 7, closeR.y + 7, 10, 10}, hot(closeId) ? C::text : C::textMuted);
+        hit(closeR, closeId).down = [this, id = std::string(n.id)](const Mouse&) { dismissNews(id); };
         ny += n.h + 10;
     }
     // Main column: from 252 to 32 px before the right column.
