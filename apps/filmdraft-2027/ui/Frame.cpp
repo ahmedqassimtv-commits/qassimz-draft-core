@@ -342,13 +342,6 @@ void Editor::paintHeader(float w) {
         };
         x += tw + 20;
     }
-    // The project's name and whether it is saved, centred.
-    const std::string name = m_projectName, state = m_exporting ? "Exporting " + std::to_string(int(m_exportProgress * 100)) + " %"
-                                                    : m_dirty ? "Not saved" : "Saved";
-    const float nw = measure(name, 13, 600), sw = measure(state, 12);
-    const float cx = std::round((w - (nw + 6 + sw)) / 2);
-    text(name, {cx, y0 + 12, nw + 2, 15}, 13, C::textStrong, 600);
-    text(state, {cx + nw + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
     // Right: notifications, comments, export, search (36 apart), a divider, the workspaces and their menu.
     const char* icons[] = {"bell", "review", "export", "search"};
     float ix = w - 30;
@@ -381,6 +374,23 @@ void Editor::paintHeader(float w) {
         auto& ht = hit({tx - 8, y0 + 8, tw + 16, 24}, id);
         ht.down = [this, name = std::string(s)](const Mouse&) { switchWorkspace(name); };
         wx = tx - 18;
+    }
+    // The project's name and whether it is saved, centred in the room that is actually left between the modes on the
+    // left and the workspaces on the right. It used to be centred on the window, and at a narrow width it was drawn
+    // straight over the modes - "Aswan Diaries" printed across "Editing" and cutting "Color" to "d Color". A name that
+    // does not fit is shortened with an ellipsis, and the saved state is dropped before the name is.
+    const std::string name = m_projectName, state = m_exporting ? "Exporting " + std::to_string(int(m_exportProgress * 100)) + " %"
+                                                    : m_dirty ? "Not saved" : "Saved";
+    const float nw = measure(name, 13, 600), sw = measure(state, 12);
+    const float leftBound = x + 12, rightBound = wx + 30 - 12;
+    const float span = rightBound - leftBound;
+    if (span > 60) {
+        const float need = nw + 6 + sw;
+        const float nameW = std::min(nw, span);
+        float cx = std::round((w - need) / 2);
+        cx = std::clamp(cx, leftBound, std::max(leftBound, rightBound - std::min(need, span)));
+        text(name, {cx, y0 + 12, nameW + 2, 15}, 13, C::textStrong, 600);
+        if (need <= span) text(state, {cx + nameW + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
     }
 }
 
