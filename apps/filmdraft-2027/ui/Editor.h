@@ -204,6 +204,7 @@ public:
     const auto& referenceForTests() const { return m_ref; }
     const auto& markersForTests() const { return m_markers; }
     bool enabledForTests(const std::string& cmd) const { return enabled(cmd); }
+    std::string disabledReasonForTests(const std::string& cmd) const { return disabledReason(cmd); }
     float qualityForTests() const { return m_quality; }
     std::size_t clipCountForTests() const { return m_clips.size(); }
     bool clipEnabledForTests(qd_id clip) const {
@@ -696,6 +697,7 @@ private:
         std::chrono::steady_clock::time_point openedAt{};  // the fade-in (Motion.h)
     };
     void askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done);
+    void makeSubsequence();   // Sequence > Make Subsequence: the marked range as its own sequence
     void askAddTracks();      // Sequence > Add Tracks: how many video and how many audio
     void acceptAddTracks();
     void acceptDialog();  // the amber button / Enter

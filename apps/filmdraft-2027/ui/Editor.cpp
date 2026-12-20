@@ -1006,7 +1006,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Selection Follows Playhead", "not wired yet: the program's own setting"},
         {"Show Through Edits", "not wired yet: the program's own view setting"},
         {"Normalize Mix Track…", "not wired yet: qd_sequence_measure_loudness and qd_track_set_level"},
-        {"Make Subsequence", "not wired yet: qd_sequence_add"},
         {"Ripple Sequence Markers", "not wired yet: qd_marker_update moves them one by one"},
         {"Show Rulers", "not wired yet: the program has no rulers"},
         {"Show Guides", "not wired yet: the program has no guides"},
@@ -1070,6 +1069,7 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Audio Gain…") return "select a clip first";
     if (cmd == "Enable" || cmd == "Duplicate") return "select a clip first";
     if (cmd == "Add Tracks…") return "open a sequence first";
+    if (cmd == "Make Subsequence") return m_seq == 0 ? "open a sequence first" : "mark an in and an out first";
     if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out") return "set In and Out points first";
     if (cmd == "Render Selection") return "select a clip first";
     if (cmd == "Extend Selected Edit to Playhead") return "select a clip that ends before the playhead";
@@ -1105,6 +1105,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
     if (cmd == "Enable" || cmd == "Duplicate") return idle && !m_selected.empty();
     if (cmd == "Add Tracks…") return idle && m_seq != 0;
+    if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
     if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out")
         return idle && !m_rendering && m_in >= 0 && m_out > m_in;
     if (cmd == "Render Selection") return idle && !m_rendering && !m_selected.empty();
@@ -1345,6 +1346,7 @@ void Editor::command(const std::string& cmd) {
         m_host.invalidate();
         return;
     }
+    if (cmd == "Make Subsequence") { makeSubsequence(); return; }
     if (cmd == "Add Tracks…") { askAddTracks(); return; }
     if (cmd == "Duplicate") { duplicateSelected(); return; }
     if (cmd == "Delete Render Files In to Out") { deleteRenderFilesInToOut(); return; }

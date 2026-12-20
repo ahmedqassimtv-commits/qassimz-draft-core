@@ -1099,3 +1099,66 @@ FTEST(filmdraft2027_add_tracks_asks_for_both_counts_and_adds_them) {
     tracks(v3, a3);
     FCHECK(v3 == v2 && a3 == a2);
 }
+
+FTEST(filmdraft2027_make_subsequence_holds_the_marked_range) {
+    // Sequence > Make Subsequence: the marked range becomes a sequence of its own, and the clip in it starts at the
+    // marked in-point rather than at the head of the source. Two different pictures on the source track make the
+    // difference visible: the subsequence's first frame is the source's frame at the in-point, not at 0.
+    FakeHost host(freshDir("fd2027_subseq"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    const auto timelineOf = [&](qd_id s) {
+        const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(s) + "\"}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    const auto frame = [&](qd_id s, double t) {
+        int w = 0, h = 0;
+        if (qd_render_frame(p, s, t, 1.0f, nullptr, 0, &w, &h) != 1 || w <= 0) return std::vector<uint8_t>();
+        std::vector<uint8_t> px(std::size_t(w) * std::size_t(h) * 4);
+        if (qd_render_frame(p, s, t, 1.0f, px.data(), w * 4, &w, &h) != 1) return std::vector<uint8_t>();
+        return px;
+    };
+    const qd_id v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    // A flat matte from 0 to 2, then a gradient from 2 to 8: the picture at 2 is not the picture at 0.
+    FCHECK(qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                 0.0, 2.0, "Matte") != 0);
+    FCHECK(qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.gradient","id":"8"}],"connections":[],"output":"8"})",
+                                 2.0, 6.0, "Ramp") != 0);
+    ed.refreshForTests();
+    // Without a marked range the command is off and says what to do.
+    FCHECK(!ed.enabledForTests("Make Subsequence"));
+    FCHECK(ed.disabledReasonForTests("Make Subsequence") == "mark an in and an out first");
+    ed.setInOutForTests(2.0, 5.0);
+    FCHECK(ed.enabledForTests("Make Subsequence"));
+    const std::string sourceName = timelineOf(seq).at("name").asString();
+    const auto atIn = frame(seq, 2.0), atHead = frame(seq, 0.0);
+    FCHECK(!atIn.empty() && atIn.size() == atHead.size());
+    FCHECK(atIn != atHead);  // the two pictures really differ, or this test proves nothing
+    ed.command("Make Subsequence");
+    const qd_id made = ed.sequenceForTests();
+    FCHECK(made != 0 && made != seq);
+    const qd::Json tl = timelineOf(made);
+    FCHECK(tl.at("name").asString() == sourceName + " Subsequence");
+    FCHECK(int(tl.at("width").asNumber()) == int(timelineOf(seq).at("width").asNumber()));
+    const auto& videoTracks = tl.at("videoTracks").asArray();
+    FCHECK(!videoTracks.empty());
+    const std::size_t clipCount = videoTracks.empty() ? 0 : videoTracks.at(0).at("clips").asArray().size();
+    FCHECK(clipCount == 1);
+    if (clipCount != 1) return;
+    const qd::Json& c = videoTracks.at(0).at("clips").asArray().at(0);
+    FCHECK(c.at("kind").asString() == "nested");
+    FCHECK(std::fabs(c.at("start").asNumber()) < 1e-6);
+    FCHECK(std::fabs(c.at("duration").asNumber() - 3.0) < 1e-6);
+    FCHECK(std::fabs(c.at("sourceIn").asNumber() - 2.0) < 1e-6);
+    FCHECK(std::stoull(c.at("nestedSequence").isString() ? c.at("nestedSequence").asString()
+                                                        : std::to_string(c.at("nestedSequence").asNumber())) == seq);
+    // The proof in pixels: the subsequence's first frame is the source's frame at the in-point.
+    const auto first = frame(made, 0.0);
+    FCHECK(!first.empty() && first == atIn);
+    FCHECK(first != atHead);
+}
