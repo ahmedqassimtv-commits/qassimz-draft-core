@@ -26,6 +26,7 @@
 #include "qd/media/Media.h"
 #include "qd/perf/Profile.h"
 #include "qd/project/AutoProxy.h"
+#include "qd/text/GraphicsTemplate.h"
 #include "qd/text/Text.h"
 #include "qd/playback/AudioOutput.h"
 #include "qd/playback/Playback.h"
@@ -2802,5 +2803,91 @@ const char* qd_reverse_match_frame_json(qd_project* p, qd_id seq, const char* pa
     }
     out = arr.dump(0);
     return out.c_str();
+}
+
+const char* qd_template_list_json(void) {
+    Json arr = Json::array();
+    for (const auto& t : builtinGraphicsTemplates()) arr.push(t.metadataJson());
+    g_scratch = arr.dump(0);
+    return g_scratch.c_str();
+}
+
+const char* qd_template_get_json(const char* template_id) {
+    if (!template_id || !*template_id) {
+        fail("template_id is empty");
+        return nullptr;
+    }
+    const auto* t = findBuiltinGraphicsTemplate(template_id);
+    if (!t) {
+        fail(std::string("unknown graphics template: ") + template_id);
+        return nullptr;
+    }
+    g_scratch = t->toJson().dump(0);
+    return g_scratch.c_str();
+}
+
+const char* qd_template_load_json(const char* path) {
+    if (!path || !*path) {
+        fail("template path is empty");
+        return nullptr;
+    }
+    auto r = GraphicsTemplate::loadFromFile(path);
+    if (!r) {
+        fail(r);
+        return nullptr;
+    }
+    g_scratch = r.value().toJson().dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_template_save(const char* template_json, const char* path) {
+    if (!template_json || !path) return fail("template_json and path are required");
+    auto j = Json::parse(template_json);
+    if (!j) return fail(j);
+    auto t = GraphicsTemplate::fromJson(j.value());
+    if (!t) return fail(t);
+    auto r = t.value().saveToFile(path);
+    return r ? 1 : fail(r);
+}
+
+qd_id qd_template_add_clip(qd_project* p, qd_id seq, qd_id track, const char* template_id_or_json,
+                           const char* overrides_json, double start, double duration) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    Json ov = Json::object();
+    if (overrides_json && *overrides_json) {
+        auto parsed = Json::parse(overrides_json);
+        if (!parsed) return fail(parsed);
+        if (!parsed.value().isObject()) return fail("overrides_json must be a JSON object");
+        ov = std::move(parsed.value());
+    }
+    auto r = p->editor->addTemplateClip(*s, track, template_id_or_json ? template_id_or_json : "", ov, secs(start),
+                                        duration);
+    return r ? r.value()->id : fail(r);
+}
+
+const char* qd_template_clip_slots_json(qd_project* p, qd_id seq, qd_id clip) {
+    auto s = seqOf(p, seq);
+    if (!s) return nullptr;
+    std::shared_lock pl(p->project->lock);
+    Clip* c = clipOf(p, *s, clip);
+    if (!c) return nullptr;
+    if (!c->templateState.isObject()) {
+        fail("clip is not a graphics template");
+        return nullptr;
+    }
+    g_scratch = c->templateState.dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char* overrides_json) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!overrides_json || !*overrides_json) return fail("overrides_json is empty");
+    auto parsed = Json::parse(overrides_json);
+    if (!parsed) return fail(parsed);
+    if (!parsed.value().isObject()) return fail("overrides_json must be a JSON object");
+    auto r = p->editor->updateTemplateClipSlots(*s, clip, parsed.value());
+    return r ? 1 : fail(r);
 }
 
