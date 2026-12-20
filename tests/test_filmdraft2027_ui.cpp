@@ -1654,6 +1654,88 @@ FTEST(filmdraft2027_effect_table_is_complete_and_a_row_without_an_engine_paramet
     FCHECK(plan[2] == "live:1");         // and nothing the engine has is dropped for not being on the board
 }
 
+// The effects family, asked of the engine instead of guessed from its source: every effect type a board names is put
+// on a real clip, the engine is asked what parameters it has (clip.get), and that list is printed beside the board's
+// own rows. This is the table the mapping decision is made from; the panel matches by label, so a row whose wording
+// differs from the engine's is drawn disabled although the parameter is there.
+FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
+    FakeHost host(freshDir("fd2027_fxaudit"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    const qd_id v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id a = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    FCHECK(v != 0 && a != 0);
+    const qd_id vclip = qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                              0.0, 4.0, "Matte");
+    const qd_id aclip = qd_clip_add_generator(p, seq, a, R"({"nodes":[{"type":"source.silence","id":"8"}],"connections":[],"output":"8"})",
+                                              0.0, 4.0, "Silence");
+    FCHECK(vclip != 0 && aclip != 0);
+    auto clipGet = [&](qd_id c) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                              "\",\"clip\":\"" + std::to_string(c) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    // The table the panels draw from: each effect's board rows.
+    const auto boardPath = (std::filesystem::path(paths().boards).parent_path() / "fx" / "fx_specs.json").string();
+    const std::string text = [&] {
+        std::ifstream in(std::filesystem::u8path(boardPath), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }();
+    const auto specs = qd::Json::parse(text);
+    FCHECK(!(!specs));
+    auto norm = [](std::string s) {
+        std::string o;
+        for (unsigned char c : s)
+            if (std::isalnum(c)) o += char(std::tolower(c));
+        return o;
+    };
+    int added = 0, rows = 0, live = 0, disabled = 0;
+    std::printf("effect rows against the engine (board label -> engine parameter):\n");
+    for (const auto& spec : specs.value().asArray()) {
+        const std::string type = spec.at("engine").isString() ? spec.at("engine").asString() : "";
+        if (type.empty()) continue;
+        const bool audio = spec.at("path").asString().rfind("Audio", 0) == 0;
+        const qd_id clip = audio ? aclip : vclip;
+        const qd_id fx = audio ? qd_audio_effect_add(p, seq, a, clip, type.c_str()) : qd_effect_add(p, seq, clip, type.c_str());
+        if (!fx) {
+            std::printf("  %-26s %-34s the engine refused the effect\n", spec.at("name").asString().c_str(), type.c_str());
+            continue;
+        }
+        ++added;
+        std::vector<std::string> engineLabels;
+        const auto got = clipGet(clip);
+        for (const auto& e : got.at("effects").isArray() ? got.at("effects").asArray() : qd::Json::Array{})
+            if (e.at("id").asString() == std::to_string(fx))
+                for (const auto& pj : e.at("params").isArray() ? e.at("params").asArray() : qd::Json::Array{})
+                    engineLabels.push_back(pj.at("label").asString());
+        std::vector<bool> used(engineLabels.size(), false);
+        std::string off;
+        for (const auto& row : spec.at("rows").asArray()) {
+            if (row.at("kind").asString() == "heading") continue;  // a heading is not a parameter
+            ++rows;
+            const std::string want = norm(row.at("label").asString());
+            int hit = -1;
+            for (std::size_t i = 0; i < engineLabels.size(); ++i)
+                if (!used[i] && norm(engineLabels[i]) == want) { hit = int(i); break; }
+            if (hit >= 0) { used[std::size_t(hit)] = true; ++live; }
+            else { ++disabled; off += (off.empty() ? "" : " | ") + row.at("label").asString(); }
+        }
+        if (!off.empty())
+            std::printf("  %-26s board rows with no engine parameter of that name: %s\n", spec.at("name").asString().c_str(), off.c_str());
+        (void)qd_effect_remove(p, seq, clip, fx);  // the same removal call takes an audio effect off its clip
+    }
+    std::printf("effects added: %d   board rows: %d   matched by name: %d   drawn disabled: %d\n", added, rows, live, disabled);
+    // Every board names an engine type (docs/FX_COVERAGE.md: 83 of 83), so every one of them has to add here: a count
+    // that drops means the engine lost an effect the boards still show, which is a fact worth failing on.
+    FCHECK(added == 83);
+    FCHECK(rows > 400);
+}
+
 // Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, its strings taken from the mirrored boards, and the
 // layout mirrored as one piece while the parts that carry time keep their own direction.
 FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
