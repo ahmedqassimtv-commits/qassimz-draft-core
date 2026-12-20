@@ -361,12 +361,10 @@ bool Editor::acceptClipDialog() {
     } else if (d.kind == "normalize-track") {
         const qd_id track = qd_id(d.choice.at("track"));
         const double target = std::atof(d.text.at("target").c_str());
-        bool measuredOk = false;
-        const double now = measureTrackLufs(track, measuredOk);
-        if (!measuredOk) {
-            ok = false;
-            why = lastError();
-        } else if (!std::isfinite(target) || target < -60.0 || target > 0.0) {
+        // The measurement was taken when the dialog opened and is shown in it: measuring again here would mute the
+        // other tracks a second time for no reason, and the number the user is looking at is the one to move from.
+        const double now = std::atof(d.text.at("measured").c_str());
+        if (!std::isfinite(target) || target < -60.0 || target > 0.0) {
             ok = false;
             why = "The target must be between -60 and 0 LUFS.";
         } else {
