@@ -6,9 +6,13 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A pull request's older run is worth cancelling: the branch has moved and nobody wants the old answer. A run on
+# main is not: cancelling it also cancels the record job that writes the counts that run measured, so a merge landing
+# within twenty minutes of another leaves the file behind. On main the runs queue instead, and the record job always
+# gets its turn.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
