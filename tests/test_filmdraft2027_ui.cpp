@@ -1026,6 +1026,8 @@ FTEST(filmdraft2027_add_tracks_asks_for_both_counts_and_adds_them) {
     ed.command("Add Tracks…");
     FCHECK(ed.dialogOpen() == "add-tracks");
     FCHECK((*ed.dialogTextForTests())["video"] == "1" && (*ed.dialogTextForTests())["audio"] == "1");
+    // Escape leaves the focused field first, as it does in every dialog here; the second Escape closes it
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen() == "add-tracks");
     // Cancel adds nothing
     FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
     int v1 = 0, a1 = 0;
