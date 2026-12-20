@@ -194,6 +194,11 @@ public:
     }
     void openInSourceForTests(int i) { openInSource(i); }
     void applyRenderBackend();  // the Graphics page's renderer choice, to the engine
+    // The centre of a control as the last paint laid it out (design px): the picture hook clicks a control to open it.
+    bool controlPoint(const std::string& id, float* x, float* y) const;
+    // Press a control the way the mouse does - by running the handler the last paint registered for it - so a picture can
+    // show what it opens without depending on where the control happens to be on screen.
+    bool pressControl(const std::string& id);
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
     // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare
