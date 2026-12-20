@@ -466,13 +466,13 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     // madda and the dots outside the Latin line box, and this canvas clips text to its box, so a box sized from the
     // Latin metrics cut them off. The box grows by the same amount at the top and the bottom, which leaves the text
     // where it was and only moves the clip - so a screen written for the Latin metrics cannot cut Arabic.
-    Rect b = box;
+    Rect padded = box;
     if (hasArabicScript(utf8)) {
         const float pad = std::max(3.0f, style.size * 0.28f);
-        b.y -= pad;
-        b.h += 2 * pad;
+        padded.y -= pad;
+        padded.h += 2 * pad;
     }
-    const D2D1_RECT_F px = m->pixelRect(b);
+    const D2D1_RECT_F px = m->pixelRect(padded);
     ComPtr<IDWriteTextLayout> layout;
     h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), px.right - px.left,
                                     px.bottom - px.top, &layout);
