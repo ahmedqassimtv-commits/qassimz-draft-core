@@ -619,22 +619,30 @@ void Editor::paintExportPage(const Rect& a) {
     }
     const Rect ex{pv.right() - 105, fy + 17, 85, 32};
     const bool can = m_duration > 0 && !outs.empty();
+    // "Send to DraftEncoder" beside Export, at the board's own size and gap (160.6 wide, 16 between the two pills).
+    const Rect send{ex.x - 16 - 160.6f, fy + 17, 160.6f, 32};
+    m_c->fillRoundRect(send, 16, T(can ? (hot("exp:queue") ? C::control : rgb(0x2C2C2C)) : C::control));
+    text("Send to DraftEncoder", send, 13, can ? C::text : C::textOff, 400, 1);
+    if (can) hit(send, "exp:queue").down = [this](const Mouse&) { queueFromPage(); };
     m_c->fillRoundRect(ex, 16, T(can ? (hot("exp:go") ? rgb(0xF5B366) : C::accent) : C::control));
     text("Export", ex, 13, can ? C::onAccent : C::textOff, 600, 1);
     if (can) hit(ex, "exp:go").down = [this](const Mouse&) { exportFromPage(); };
 }
 
-void Editor::exportFromPage() {
-    if (m_exporting || !m_project) return;
-    // The format the page shows: the engine's list, filtered the same way the field filtered it.
+// The Export page's settings as one export request: the format the page shows, the quality, where it goes and the
+// sound. Both the Export button and the queue's "Send to DraftEncoder" build their job from this, so a queued export
+// writes exactly what pressing Export would have written.
+Editor::ExportRequest Editor::exportRequestFromPage() {
+    ExportRequest r;
+    if (!m_project) return r;
     const auto& rows = exportRows();
     std::vector<const ExportRow*> offered;
     for (std::size_t gi = 0; gi < std::size(kGroupOrder); ++gi)
-        for (const auto& r : rows)
-            if (r.available && r.group == kGroupOrder[gi]) offered.push_back(&r);
+        for (const auto& row : rows)
+            if (row.available && row.group == kGroupOrder[gi]) offered.push_back(&row);
     if (offered.empty()) {
         m_host.ask("Export", "This build has no export format it can write on this machine.", 1);
-        return;
+        return r;
     }
     const ExportRow& f = *offered[std::size_t(std::clamp(m_exportChoice["format"], 0, int(offered.size()) - 1))];
     const Quality& q = kQualities[std::size_t(std::clamp(m_exportChoice["quality"], 0, 2))];
@@ -642,38 +650,45 @@ void Editor::exportFromPage() {
     std::error_code ec;
     fs::create_directories(dir, ec);
     const std::string base = m_exportText["name"].empty() ? m_projectName : m_exportText["name"];
-    if (m_exportFlags["thumb"]) {
-        const std::string png = u8s(dir / (base + ".png"));
-        if (qd_frame_export_image(m_project, m_seq, m_position, png.c_str(), 8) != 1)
-            m_host.ask("Export", "The thumbnail was not written:\n" + std::string(qd_last_error()), 1);
-    }
-    if (!m_exportFlags["media"]) return;
-    // An image sequence writes a folder of frames; every other format writes one file.
     const bool sequence = f.group == "sequence";
-    const std::string path = sequence ? u8s(dir) : u8s(dir / (base + "." + f.extension));
-    if (!sequence && fs::exists(u8p(path), ec) &&
+    r.path = sequence ? u8s(dir) : u8s(dir / (base + "." + f.extension));
+    r.name = base;
+    r.format = f.id;
+    r.sequence = sequence;
+    r.crf = q.crf;
+    r.hardware = m_exportChoice["encoding"] == 0 ? 1 : 0;
+    for (const auto& row : rows) {
+        if (row.id != f.id) continue;
+        std::vector<std::string> codecs;
+        for (const auto& a : row.audioOptions) codecs.push_back(a.codec);
+        if (!codecs.empty())
+            r.audioCodec = codecs[std::size_t(std::clamp(m_exportChoice["aformat"], 0, int(codecs.size()) - 1))];
+    }
+    static const int kBitrates[] = {128000, 192000, 256000, 320000};
+    r.audioBitrate = kBitrates[std::size_t(std::clamp(m_exportChoice["abitrate"], 0, 3))];
+    const bool inOut = m_exportChoice["range"] == 1 && m_in >= 0 && m_out > m_in;
+    r.from = inOut ? m_in : 0.0;
+    r.to = inOut ? m_out : 0.0;
+    return r;
+}
+
+void Editor::exportFromPage() {
+    if (m_exporting || !m_project) return;
+    const ExportRequest req = exportRequestFromPage();
+    if (req.path.empty()) return;
+    const std::string path = req.path, name = req.name;
+    std::error_code ec;
+    if (!req.sequence && fs::exists(u8p(path), ec) &&
         m_host.ask("Export", "\"" + u8s(u8p(path).filename()) + "\" is already there. Replace it?", 2) != 0)
         return;
     if (m_pb) qd_playback_pause(m_pb);
     m_exporting = true;
     m_exportProgress = 0;
     if (m_exportThread.joinable()) m_exportThread.join();
-    const std::string id = f.id, name = base;
-    const int crf = q.crf, hardware = m_exportChoice["encoding"] == 0 ? 1 : 0;
-    // The sound the page shows: the coding the container takes, at the bit rate chosen.
-    std::string audioCodec;
-    for (const auto& r : rows) {
-        if (r.id != id) continue;
-        std::vector<std::string> codecs;
-        for (const auto& a : r.audioOptions) codecs.push_back(a.codec);
-        if (!codecs.empty())
-            audioCodec = codecs[std::size_t(std::clamp(m_exportChoice["aformat"], 0, int(codecs.size()) - 1))];
-    }
-    static const int kBitrates[] = {128000, 192000, 256000, 320000};
-    const int audioBitrate = kBitrates[std::size_t(std::clamp(m_exportChoice["abitrate"], 0, 3))];
-    const bool inOut = m_exportChoice["range"] == 1 && m_in >= 0 && m_out > m_in;
-    const double from = inOut ? m_in : 0.0;
-    const double to = inOut ? m_out : 0.0;
+    const int crf = req.crf, hardware = req.hardware;
+    const std::string id = req.format, audioCodec = req.audioCodec;
+    const int audioBitrate = req.audioBitrate;
+    const double from = req.from, to = req.to;
     m_exportThread = std::thread([this, path, name, id, crf, hardware, from, to, audioCodec, audioBitrate] {
         struct Ctx { Editor* e; };
         Ctx ctx{this};

@@ -282,6 +282,7 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "preferences") paintPreferences(card);
     else if (m_dialog->kind == "shortcuts") paintShortcuts(card);
     else if (m_dialog->kind == "link-media") paintLinkMedia(card);
+    else if (m_dialog->kind == "export-queue") paintExportQueue(card);
     else if (m_dialog->kind == "crash") paintCrashRecovery(card);
     else if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
              m_dialog->kind == "export-frame")

@@ -1614,6 +1614,22 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     ed.acceptClipDialogForTests();
 }
 
+// Board ExportQueue: the page's "Send to DraftEncoder" turns the page's own settings into one queue row - the file's
+// name, the format it will be written in, and where it goes - so a queued export writes what pressing Export would.
+FTEST(filmdraft2027_export_page_sends_its_settings_to_the_queue) {
+    FakeHost host(freshDir("fd2027_queue_row"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const auto job = ed.jobFromPageForTests();
+    FCHECK(!job.path.empty());
+    FCHECK(!job.name.empty());
+    FCHECK(!job.detail.empty());  // the format's own id, which is what the row's second line names
+    FCHECK(job.state == 0);       // waiting: nothing has been written yet
+    FCHECK(job.name.find('/') == std::string::npos);  // a row shows the file's name, not its folder
+}
+
 // Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, its strings taken from the mirrored boards, and the
 // layout mirrored as one piece while the parts that carry time keep their own direction.
 FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {

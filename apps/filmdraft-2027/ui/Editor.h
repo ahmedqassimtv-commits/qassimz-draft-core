@@ -194,6 +194,21 @@ public:
     qd_project* projectForTests() const { return m_project; }
     // Hooks for the tests: the same entry points the mouse uses, without a window.
     void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
+    // ---- the export queue's rows (board ExportQueue). One request is what the page would have written; one job is
+    // that request in the queue, with where it has got to.
+    struct ExportRequest {
+        std::string path, name, format, audioCodec;
+        int crf = 0, hardware = 1, audioBitrate = 192000;
+        double from = 0, to = 0;
+        bool sequence = false;  // the format writes a folder of frames rather than one file
+    };
+    struct ExportJob {
+        std::string name, detail, path, format, error;
+        int state = 0;  // 0 waiting, 1 exporting, 2 done, 3 failed
+        double progress = 0;
+        int seconds = 0;  // done: how long it took; exporting: how long is left
+        ExportRequest request;
+    };
     std::vector<std::string> mediaPathsForTests() const {
         std::vector<std::string> o;
         for (const auto& m : m_media) o.push_back(m.path);
@@ -570,6 +585,23 @@ private:
     // ClipDialogs.cpp (boards ClipDialogs, ClipDialogs2)
     void openClipDialog(const std::string& kind);  // "speed", "gain", "nest", "proxies", "export-frame"
     void paintClipDialog(const Rect& card);
+    // ---- the export queue (board ExportQueue). The engine writes one file per qd_export_run call, so the queue is the
+    // interface's own: the page's "Send to DraftEncoder" adds a job, and the jobs run one after another on a worker
+    // thread while editing continues - which is the promise the board's footer makes.
+    ExportRequest exportRequestFromPage();  // the Export page's settings, as one job (empty path: the page said why)
+    ExportJob jobFromPage();                 // that request as a queue row: the file's name, what it is, waiting
+    void queueFromPage();                   // the page's "Send to DraftEncoder"
+    void showExportQueue();
+    void queuePump();                       // the worker: one job at a time, while editing continues
+    void paintExportQueue(const Rect& card);
+    std::vector<ExportJob> m_queue;
+    std::thread m_queueThread;
+    std::mutex m_queueLock;
+    std::atomic<bool> m_queuePaused{false};
+
+public:
+    // What the page's "Send to DraftEncoder" would add, without adding it: the row's name, format and path.
+    ExportJob jobFromPageForTests() { return jobFromPage(); }
     bool acceptClipDialog();
     void radio(const std::string& id, float x, float y, bool on, std::string_view label, std::function<void()> pick);
     qd::Json clipState(qd_id clip) const;  // clip.get at the playhead
