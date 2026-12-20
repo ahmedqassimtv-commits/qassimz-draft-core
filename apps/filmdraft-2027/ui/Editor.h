@@ -750,6 +750,7 @@ private:
     void askThumb(const MediaView& m);
     void markIn(bool program, bool out);
     void addMarker();
+    void deleteRenderFilesInToOut();  // the stored frames over In to Out, gone
     void duplicateSelected();      // a copy of each selected clip, after it on its own track
     void extendEditToPlayhead();   // the selected clips' out edge, out to the playhead
     void applyTransition(bool video);  // the cross dissolve at the in point, on the selection's clips of that kind
