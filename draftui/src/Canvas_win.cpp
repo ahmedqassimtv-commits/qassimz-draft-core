@@ -483,8 +483,13 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
         DWRITE_LINE_SPACING_METHOD method = DWRITE_LINE_SPACING_METHOD_DEFAULT;
         if (SUCCEEDED(format->GetLineSpacing(&method, &spacing, &baseline)) && spacing > 0) lineSpacing = float(spacing);
     }
-    if (!st.wrap && lineSpacing > box2.bottom - box2.top) {
-        const float grow = (lineSpacing - (box2.bottom - box2.top)) / 2.0f;
+    // A single line gets the height its font asks for, plus one device pixel. The pixel is not decoration: a slot that
+    // is exactly the line's height came back trimmed by the rounding inside DirectWrite's layout, which is how a 13 px
+    // slot for 11 px text ended in a dot-dot-dot. The box grows around its own centre, so the line stays where the
+    // screen put it, and the ink is centred in it below.
+    if (!st.wrap && lineSpacing > 0 && lineSpacing + 1.0f > box2.bottom - box2.top) {
+        const float want = lineSpacing + 1.0f;
+        const float grow = (want - (box2.bottom - box2.top)) / 2.0f;
         box2.top -= grow;
         box2.bottom += grow;
     }
