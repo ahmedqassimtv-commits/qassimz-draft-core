@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MotionDraft Pro — Masks and track mattes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&amp;family=Azeret+Mono:wght@400;500&amp;family=Vazirmatn:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#111111}
+button{font-family:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #D65BFF;outline-offset:1px}
+.ib:hover{background:#2c2c2c !important;color:#f2f2f2 !important}
+.lk:hover{color:#f2f2f2 !important}
+.mono{font-family:"Azeret Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 700px; height: 470px; padding: 16px; display: flex; gap: 16px; background: #111111; color: #dbdbdb; font-family: 'Barlow', 'Vazirmatn', system-ui, sans-serif; font-size: 12px; line-height: 16px; overflow: hidden"><div style="display: flex; flex-direction: column; gap: 18px"><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; "><span style="font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #8a8a8a">Mask modes and feather</span><div style="display: flex; gap: 14px"><div style="display: flex; flex-direction: column; gap: 6px; align-items: center"><div style="position: relative; width: 150px; line-height: 0; border-radius: 3px; overflow: hidden; background: #000"><dc-import name="Photo" scene="village" ratio="16 / 9" filter="brightness(.9)" hint-size="100%,auto"></dc-import><div style="position: absolute; inset: 0; background: radial-gradient(ellipse 30% 38% at 50% 50%, transparent 98%, #000000 100%)"></div></div><span style="font-size: 11.5px; color: #dbdbdb">Add</span></div><div style="display: flex; flex-direction: column; gap: 6px; align-items: center"><div style="position: relative; width: 150px; line-height: 0; border-radius: 3px; overflow: hidden; background: #000"><dc-import name="Photo" scene="village" ratio="16 / 9" filter="brightness(.9)" hint-size="100%,auto"></dc-import><div style="position: absolute; inset: 0; background: radial-gradient(ellipse 30% 38% at 50% 50%, #000000 98%, transparent 100%)"></div></div><span style="font-size: 11.5px; color: #dbdbdb">Subtract</span></div><div style="display: flex; flex-direction: column; gap: 6px; align-items: center"><div style="position: relative; width: 150px; line-height: 0; border-radius: 3px; overflow: hidden; background: #000"><dc-import name="Photo" scene="village" ratio="16 / 9" filter="brightness(.9)" hint-size="100%,auto"></dc-import><div style="position: absolute; inset: 0; background: radial-gradient(ellipse 22% 30% at 46% 50%, transparent 98%, #000000 100%)"></div></div><span style="font-size: 11.5px; color: #dbdbdb">Intersect</span></div><div style="display: flex; flex-direction: column; gap: 6px; align-items: center"><div style="position: relative; width: 150px; line-height: 0; border-radius: 3px; overflow: hidden; background: #000"><dc-import name="Photo" scene="village" ratio="16 / 9" filter="brightness(.9)" hint-size="100%,auto"></dc-import><div style="position: absolute; inset: 0; background: radial-gradient(ellipse 34% 42% at 50% 50%, transparent 60%, #000000 100%)"></div></div><span style="font-size: 11.5px; color: #dbdbdb">Feather 40 px</span></div></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; "><span style="font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: #8a8a8a">Track matte · the felucca seen through the word</span><div style="display: flex; gap: 16px; align-items: center"><div style="position: relative; width: 300px; line-height: 0; border-radius: 3px; overflow: hidden; background: #000"><dc-import name="Photo" scene="felucca" ratio="16 / 9" filter="none" hint-size="100%,auto"></dc-import><svg viewBox="0 0 160 90" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><defs><mask id="tm1"><rect width="160" height="90" fill="#ffffff"></rect><text x="80" y="58" text-anchor="middle" font-family="Barlow" font-size="34" font-weight="700" letter-spacing="4" fill="#000000">NILE</text></mask></defs><rect width="160" height="90" fill="#111111" mask="url(#tm1)"></rect></svg></div>
+<div style="display: flex; flex-direction: column; gap: 8px; width: 330px"><div style="display: grid; grid-template-columns: 22px minmax(0, 1fr) 150px; gap: 8px; align-items: center; height: 26px; font-size: 12px"><span class="mono" style="color: #afafaf">1</span><span>Felucca_Wide.mov</span><span style="display: flex; gap: 4px; align-items: center"><dc-import name="Icon" glyph="pickwhip" size="12" hint-size="12px,12px"></dc-import><span style="height: 24px; padding: 0 8px; display: flex; align-items: center; gap: 6px; box-sizing: border-box; white-space: nowrap; overflow: hidden; border-radius: 4px; background: #111111; box-shadow: inset 0 0 0 1px #ffffff14; font-size: 12px; color: #dbdbdb; justify-content: space-between; height: 20px; font-size: 11px; flex: 1"><span class="nw">2. NILE</span><dc-import name="Icon" glyph="chevronDown" size="10" hint-size="10px,10px"></dc-import></span></span></div>
+<span style="font-size: 11.5px; color: #afafaf">The Track Matte column picks any layer, not just the one above. Its two buttons choose Alpha or Luma and Normal or Inverted.</span><div style="display: flex; gap: 4px"><button class="" style="height: 24px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px; font-size: 12px; white-space: nowrap; background: #D65BFF; color: #22082b; font-weight: 600">Alpha</button><button class="ib" style="height: 24px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px; font-size: 12px; white-space: nowrap; background: #2c2c2c; color: #f2f2f2">Luma</button><button class="ib" style="height: 24px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px; font-size: 12px; white-space: nowrap; background: #2c2c2c; color: #f2f2f2">Inverted</button></div></div></div></div></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":700,"height":470}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
