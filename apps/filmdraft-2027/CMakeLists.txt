@@ -24,13 +24,43 @@ else()
   target_compile_options(filmdraft2027_ui PRIVATE -Wall -Wextra)
 endif()
 
+# The version resource is generated, not written. ui/Version.h is the one copy of the product version; a second copy
+# in a resource script is exactly the drift filmdraft2027_version_is_one_string exists to catch, and it is the copy
+# Explorer shows, so it is the one a person reads. The parse and the generation sit above the Windows guard on
+# purpose: every configure, on every platform and in every job, fails here if ui/Version.h stops holding
+# FILMDRAFT_VERSION "major.minor.patch" or if its numbers stop agreeing with that string.
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/ui/Version.h FILMDRAFT_VERSION_DEFINES REGEX "^#define FILMDRAFT_VERSION")
+string(JOIN "\n" FILMDRAFT_VERSION_DEFINES_TEXT ${FILMDRAFT_VERSION_DEFINES})
+string(REGEX MATCH "FILMDRAFT_VERSION \"([0-9]+)\\.([0-9]+)\\.([0-9]+)\"" _fd_version "${FILMDRAFT_VERSION_DEFINES_TEXT}")
+if(NOT CMAKE_MATCH_1)
+  message(FATAL_ERROR "apps/filmdraft-2027/ui/Version.h has no FILMDRAFT_VERSION \"major.minor.patch\"")
+endif()
+set(FILMDRAFT_VERSION_MAJOR ${CMAKE_MATCH_1})
+set(FILMDRAFT_VERSION_MINOR ${CMAKE_MATCH_2})
+set(FILMDRAFT_VERSION_PATCH ${CMAKE_MATCH_3})
+set(FILMDRAFT_VERSION_STRING "${FILMDRAFT_VERSION_MAJOR}.${FILMDRAFT_VERSION_MINOR}.${FILMDRAFT_VERSION_PATCH}")
+foreach(_fd_part MAJOR MINOR PATCH)
+  string(REGEX MATCH "#define FILMDRAFT_VERSION_${_fd_part} +([0-9]+)" _fd_define "${FILMDRAFT_VERSION_DEFINES_TEXT}")
+  set(_fd_value "${CMAKE_MATCH_1}")
+  if(_fd_value STREQUAL "")
+    message(FATAL_ERROR "ui/Version.h has no FILMDRAFT_VERSION_${_fd_part}")
+  endif()
+  if(NOT _fd_value STREQUAL "${FILMDRAFT_VERSION_${_fd_part}}")
+    message(FATAL_ERROR "ui/Version.h disagrees with itself: FILMDRAFT_VERSION is ${FILMDRAFT_VERSION_STRING} but "
+                        "FILMDRAFT_VERSION_${_fd_part} is ${_fd_value}")
+  endif()
+endforeach()
+set(FILMDRAFT_APP_ICON ${CMAKE_CURRENT_SOURCE_DIR}/assets/filmdraftpro.ico)
+set(FILMDRAFT2027_RC ${CMAKE_CURRENT_BINARY_DIR}/FilmDraftPro2027.rc)
+configure_file(${CMAKE_CURRENT_SOURCE_DIR}/FilmDraftPro2027.rc.in ${FILMDRAFT2027_RC} @ONLY)
+
 if(NOT (WIN32 AND MSVC AND QD_BUILD_APPS))
   return()
 endif()
 
 add_executable(FilmDraftPro2027 WIN32
   main.cpp
-  FilmDraftPro2027.rc
+  ${FILMDRAFT2027_RC}
   ${PROJECT_SOURCE_DIR}/engine/src/core/Json.cpp
   ${PROJECT_SOURCE_DIR}/cmake/utf8.manifest)
 # Beside QassimzDraftCore.dll and the FFmpeg DLLs, so it starts straight from the build folder.
