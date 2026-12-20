@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Slider and property row · component</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&amp;family=Azeret+Mono:wght@400;500&amp;family=Vazirmatn:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#111111}
+button{font-family:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #D65BFF;outline-offset:1px}
+.ib:hover{background:#2c2c2c !important;color:#f2f2f2 !important}
+.lk:hover{color:#f2f2f2 !important}
+.mono{font-family:"Azeret Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 1100px; height: 360px; padding: 24px 28px; display: flex; flex-direction: column; gap: 18px; background: #161616; color: #dbdbdb; font-family: 'Barlow', 'Vazirmatn', system-ui, sans-serif; font-size: 12px; line-height: 16px; overflow: hidden">
+<div style="display: flex; align-items: baseline; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #ffffff14"><h1 style="margin: 0; font-size: 18px; line-height: 22px; font-weight: 700; color: #f2f2f2">Slider and property row</h1><span class="mono" style="font-size: 11px; color: #D65BFF">PropertyRow.qml · ScrubValue.qml · Section.qml</span><span class="nw" style="margin-left: auto; font-size: 11.5px; color: #8a8a8a">Row 24 · label 96 · value 84 · keyframe 14</span></div>
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 28px 40px">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Property row · default</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><div style="width: 100%"><div style="display: grid; grid-template-columns: 96px minmax(0, 1fr) 84px 14px; align-items: center; gap: 8px; height: 24px; font-size: 12px"><span class="nw" style="color: #afafaf">Scale</span><span style="position: relative; height: 2px; border-radius: 1px; background: #444444"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: 56%; background: #dbdbdb"></span><span style="position: absolute; top: -5px; left: 56%; width: 12px; height: 12px; margin-left: -6px; border-radius: 6px; background: #1b1b1b; box-shadow: inset 0 0 0 2px #dbdbdb"></span></span><span class="mono nw" style="text-align: right; font-size: 11px; color: #D65BFF; text-decoration: underline dotted #D65BFF80; text-underline-offset: 3px">112.0</span><span style="color: #6d6d6d; display: flex"><dc-import name="Icon" glyph="keyF" size="11" hint-size="11px,11px"></dc-import></span></div></div></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Property row · keyframed</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><div style="width: 100%"><div style="display: grid; grid-template-columns: 96px minmax(0, 1fr) 84px 14px; align-items: center; gap: 8px; height: 24px; font-size: 12px"><span class="nw" style="color: #afafaf">Scale</span><span style="position: relative; height: 2px; border-radius: 1px; background: #444444"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: 56%; background: #dbdbdb"></span><span style="position: absolute; top: -5px; left: 56%; width: 12px; height: 12px; margin-left: -6px; border-radius: 6px; background: #1b1b1b; box-shadow: inset 0 0 0 2px #dbdbdb"></span></span><span class="mono nw" style="text-align: right; font-size: 11px; color: #D65BFF; text-decoration: underline dotted #D65BFF80; text-underline-offset: 3px">112.0</span><span style="color: #D65BFF; display: flex"><dc-import name="Icon" glyph="keyF" size="11" hint-size="11px,11px"></dc-import></span></div></div></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Scrubby value · default</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span class="mono" style="font-size: 12px; color: #D65BFF; text-decoration: underline dotted #D65BFF80; text-underline-offset: 3px">112.0</span></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Scrubby value · hover (drag left / right)</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span class="mono" style="padding: 1px 4px; border-radius: 2px; background: #D65BFF26; font-size: 12px; color: #D65BFF; text-decoration: underline dotted #D65BFF80; text-underline-offset: 3px; cursor: ew-resize">112.0</span><dc-import name="Icon" glyph="chevronLeft" size="11" hint-size="11px,11px"></dc-import><dc-import name="Icon" glyph="chevronRight" size="11" hint-size="11px,11px"></dc-import></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Scrubby value · editing</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span class="mono" style="height: 24px; padding: 0 8px; display: flex; align-items: center; gap: 6px; box-sizing: border-box; white-space: nowrap; overflow: hidden; border-radius: 4px; background: #111111; box-shadow: inset 0 0 0 1px #ffffff14; font-size: 12px; color: #dbdbdb; width: 84px; justify-content: flex-end; box-shadow: inset 0 0 0 1.5px #D65BFF">112.0</span></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Section header</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><div style="width: 100%"><div style="display: flex; flex-direction: column; gap: 4px; padding: 6px 10px 8px; "><div style="display: flex; align-items: center; gap: 6px; height: 24px"><dc-import name="Icon" glyph="chevronDown" size="11" hint-size="11px,11px"></dc-import><span class="nw" style="font-size: 12px; font-weight: 600; color: #f2f2f2">Transform</span><div style="margin-left: auto; display: flex; align-items: center; gap: 6px"><span style="color: #8a8a8a; display: flex"><dc-import name="Icon" glyph="undo" size="12" hint-size="12px,12px"></dc-import></span></div></div></div></div></div></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1100,"height":360}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

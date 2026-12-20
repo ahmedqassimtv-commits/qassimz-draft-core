@@ -7,7 +7,7 @@
 
 | أدوبي | EffectDraft | الحالة |
 |---|---|---|
-| Creative Cloud Desktop | **EffectDraft Space** (البرنامج الرئيسي) | 🟡 المنطق في المحرك (Hub) + التصميم. التطبيق نفسه لسه |
+| Creative Cloud Desktop | **EffectDraft Suite** (البرنامج الرئيسي) | 🟡 المنطق في المحرك (Hub) + التصميم. التطبيق نفسه لسه |
 | Premiere Pro | **FilmDraft Pro** | 🟡 المحرك كامل؛ الواجهة الأصلية لسه |
 | After Effects | **MotionDraft Pro** | ⬜ (يستخدم نفس المحرك) |
 | Photoshop | **FotoDraft** | ⬜ (قراءة/كتابة PSD جاهزة) |
@@ -91,7 +91,7 @@
 ## ترتيب البناء المقترح
 
 1. **EffectDraft ID + التراخيص** (السيرفر): بدونهم مفيش بيع.
-2. **qd-service + تطبيق EffectDraft Space**: التحميل والتحديث الحقيقي.
+2. **qd-service + تطبيق EffectDraft Suite**: التحميل والتحديث الحقيقي.
 3. **FilmDraft Pro** (الهيكل الأصلي + التشغيل الفوري).
 4. **Draft Encoder** (سهل: المحرك فيه التصدير بالفعل).
 5. **Draft Libraries + Fonts + Sync**.
