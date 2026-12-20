@@ -137,11 +137,14 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     // ellipsis took the timecode instead of the name. The slack is what makes the measurement and the layout agree.
     const float lw = std::min(pic.w - 32, std::ceil(measure(label, 11)) + 32);
     m_c->fillRoundRect({pic.x + 16, pic.bottom() - 39, lw, 23}, 3, rgba(0x000000B3));
+    // No trimming sign on this line. The ellipsis flag installs one, and DirectWrite trims the line to the layout box
+    // in both directions, so a 13 px slot for 11 px text ends in "…" however wide the pill is - which is what took the
+    // frame number off the end of this label in every build since it was drawn. The slot is 15 px tall now, and a name
+    // that does not fit is shortened by the code above rather than by the engine.
     TextStyle labelStyle;
     labelStyle.size = 11;
     labelStyle.color = T(C::text);
-    labelStyle.ellipsis = true;
-    (void)m_c->text(label, {pic.x + 24, pic.bottom() - 34, lw - 16, 13}, labelStyle);
+    (void)m_c->text(label, {pic.x + 24, pic.bottom() - 35, lw - 16, 15}, labelStyle);
     auto& ph = hit(pic, "ref:pic");
     ph.right = [this](const Mouse& m) { referenceMenu(m.x, m.y); };
     // footer: timecode, Fit, resolution, settings, duration
