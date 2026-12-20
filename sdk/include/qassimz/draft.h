@@ -509,6 +509,28 @@ typedef struct qd_export_options {
 QD_API int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* encoder_out, int encoder_out_size,
                          qd_progress_fn progress, void* user);
 
+/* ---- background export queue (foundation for DraftEncoder and the Export Queue panel)
+ * Each queued job captures a snapshot of the project so editing continues safely while exports run
+ * sequentially in FIFO order on a background worker thread. */
+/* Enqueue an export job (returns job id, or 0 on validation error — see qd_last_error()). */
+QD_API qd_id qd_export_queue_add(qd_project* p, qd_id seq, const qd_export_options* o);
+/* JSON object: {"running","paused","activeJob","counts":{...},"jobs":[{"id","sequenceId","sequenceName",
+ * "path","format","formatLabel","encoder","width","height","state","progress","elapsedSeconds","etaSeconds",
+ * "outputBytes","completionOrder","error"}]}. */
+QD_API const char* qd_export_queue_list_json(qd_project* p);
+/* Cancel a waiting or exporting job (1 if canceled, 0 if unknown or already finished). */
+QD_API int qd_export_queue_cancel(qd_project* p, qd_id job);
+/* Start (or resume from pause) the background export worker (1 ok, 0 error). */
+QD_API int qd_export_queue_start(qd_project* p);
+/* Pause dispatching subsequent waiting jobs until qd_export_queue_start is called again. */
+QD_API int qd_export_queue_pause(qd_project* p);
+/* Re-queue a failed or canceled job back to waiting (1 if re-queued, 0 otherwise). */
+QD_API int qd_export_queue_retry(qd_project* p, qd_id job);
+/* Remove done, failed, and canceled jobs from the queue list; returns the count removed. */
+QD_API int qd_export_queue_clear_finished(qd_project* p);
+/* Wait until the queue is idle (no active job and either no waiting jobs or paused). Returns 1 if idle, 0 on timeout. */
+QD_API int qd_export_queue_wait(qd_project* p, int timeout_ms);
+
 /* ---- hardware acceleration */
 /* 1 = Auto (default): per kind of stream, whichever of the CPU and the GPU decoder measured faster on this
  * machine (see qd_decode_calibration_json); 2 = always try the GPU; 0 = always the CPU. Applies to files
