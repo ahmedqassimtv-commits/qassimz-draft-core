@@ -895,6 +895,12 @@ private:
     std::string m_focus = "timeline";  // the focused panel (amber ring on its group)
     std::string m_maximized;           // ` : the stack shown alone
     // panel drag and drop
+    // What is being carried. Only a panel in m_dragPanel is a panel: a clip dragged out of the Project panel and an
+    // effect dragged out of the Effects panel used to write their own names into m_dragPanel, which made the screen
+    // draw a panel ghost - the Media Browser's title following the pointer while a clip was being carried. The kind is
+    // recorded here so the ghost can only ever be a panel.
+    enum class Carried { None, Panel, Media, Effect };
+    Carried m_carried = Carried::None;
     std::string m_dragPanel;
     bool m_dragging = false;
     float m_dragX0 = 0, m_dragY0 = 0;

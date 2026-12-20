@@ -139,11 +139,11 @@ void Editor::paintEffects(const Rect& b) {
         h.down = [this, item](const Mouse& m0) {
             m_fxSelected = item.type;
             startDrag([this, m0](const Mouse& mm) {
-                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_dragPanel = "effect";
+                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Effect;
             },
                       [this, item](const Mouse& mm) {
-                          if (m_dragPanel != "effect") return;
-                          m_dragPanel.clear();
+                          if (m_carried != Carried::Effect) return;
+                          m_carried = Carried::None;
                           if (!inside(m_tlArea, mm.x, mm.y)) return;
                           const double at = xToTime(mm.x);
                           for (const auto& c : m_clips) {
