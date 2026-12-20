@@ -993,4 +993,14 @@ std::vector<std::pair<std::string, std::string>> premiereDefaultKeys();
 std::vector<std::string> shortcutConflicts(const std::vector<std::pair<std::string, std::string>>& keys);
 std::vector<std::string> defaultShortcutConflicts();
 
+// A shortcut set as one `.edkeys` file (docs/DRAFTUI_CUSTOMIZATION.md, item 6): the whole set, with its own format,
+// and refused when it puts two different commands on one key. Reading is validated; writing takes the set as it is.
+struct ShortcutSet {
+    std::string name;                                       // what the set is called ("FilmDraft Pro Default", "Premiere")
+    std::vector<std::pair<std::string, std::string>> keys;  // command -> key; a command repeats for its aliases
+    std::string path;                                       // the file it was read from ("" for a set not yet written)
+};
+bool writeShortcutSet(const std::string& path, const ShortcutSet& set, std::string* error);
+std::optional<ShortcutSet> readShortcutSet(const std::string& path, std::string* error);
+
 }  // namespace fd

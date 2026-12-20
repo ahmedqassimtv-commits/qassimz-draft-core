@@ -145,6 +145,93 @@ std::vector<std::string> defaultShortcutConflicts() { return shortcutConflicts(d
 
 std::vector<std::pair<std::string, std::string>> premiereDefaultKeys() { return defaultKeys(); }
 
+// A shortcut set as one file a person keeps or hands to someone else: `.edkeys` (docs/DRAFTUI_CUSTOMIZATION.md,
+// item 6 - save, import, export, and conflict detection). The file holds the WHOLE set, not the difference from this
+// build's defaults: a set is the thing being shared, and the defaults it was made against are not the receiver's.
+// It is the same JSON shape Custom.fdkeys uses, with its own `format` so the two cannot be confused, and a set that
+// puts two different commands on one key is refused when it is read - the receiver would get one of the two
+// unreachable and nothing would say which.
+bool writeShortcutSet(const std::string& path, const ShortcutSet& set, std::string* error) {
+    if (path.empty()) {
+        if (error) *error = "no file to write";
+        return false;
+    }
+    if (set.keys.empty()) {
+        if (error) *error = "the set has no keys";
+        return false;
+    }
+    Json keys = Json::object();
+    for (const auto& [command, key] : set.keys) {
+        if (command.empty() || key.empty()) continue;
+        if (!keys.contains(command)) keys[command] = Json::array();
+        Json& list = keys[command];
+        bool already = false;
+        for (const auto& k : list.asArray())
+            if (k.asString() == key) already = true;
+        if (!already) list.push(key);
+    }
+    Json root = Json::object();
+    root["format"] = "edkeys";
+    root["version"] = 1;
+    root["name"] = set.name.empty() ? "Shortcut Set" : set.name;
+    root["keys"] = std::move(keys);
+    std::ofstream out(std::filesystem::path(path), std::ios::binary);
+    if (!out) {
+        if (error) *error = "cannot write " + path;
+        return false;
+    }
+    out << root.dump(2) << "\n";
+    if (!out) {
+        if (error) *error = "cannot write " + path;
+        return false;
+    }
+    return true;
+}
+
+std::optional<ShortcutSet> readShortcutSet(const std::string& path, std::string* error) {
+    std::ifstream in(std::filesystem::path(path), std::ios::binary);
+    if (!in) {
+        if (error) *error = "cannot open " + path;
+        return std::nullopt;
+    }
+    std::stringstream ss;
+    ss << in.rdbuf();
+    auto parsed = Json::parse(ss.str());
+    if (!parsed || !parsed.value().isObject()) {
+        if (error) *error = path + " is not a shortcut set";
+        return std::nullopt;
+    }
+    const Json& root = parsed.value();
+    const std::string format = root.at("format").asString();
+    if (format != "edkeys") {
+        if (error) *error = path + " is not a shortcut set (its format is '" + format + "')";
+        return std::nullopt;
+    }
+    const int64_t version = root.at("version").asInt(1);
+    if (version > 1) {
+        if (error) *error = path + " comes from a newer build (shortcut set version " + std::to_string(version) + ")";
+        return std::nullopt;
+    }
+    if (!root.at("keys").isObject()) {
+        if (error) *error = path + " has no keys";
+        return std::nullopt;
+    }
+    ShortcutSet set;
+    set.path = path;
+    set.name = root.at("name").asString();
+    for (const auto& [command, list] : root.at("keys").asObject()) {
+        if (!list.isArray()) continue;
+        for (const auto& key : list.asArray())
+            if (key.isString() && !key.asString().empty()) set.keys.emplace_back(command, key.asString());
+    }
+    const std::vector<std::string> conflicts = shortcutConflicts(set.keys);
+    if (!conflicts.empty()) {
+        if (error) *error = path + " puts two commands on one key: " + conflicts.front();
+        return std::nullopt;
+    }
+    return set;
+}
+
 std::string Editor::shortcutFile() const {
     return (std::filesystem::path(m_host.settingsDir()) / "Keyboard Shortcuts" / "Custom.fdkeys").string();
 }
