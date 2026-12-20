@@ -50,13 +50,13 @@ jobs:
           # Per suite, not one total per platform: a merge in another lane changes other suites' lines and cannot
           # move this branch's, so two pull requests touching unrelated files both stay green through each other's
           # merges. On a pull request only the suites its own diff touches are checked; on main, every suite.
-          CHANGED=""
+          : > changed.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
-            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
           fi
-          python3 tools/ci/count_gate.py --platform linux --kind qd-tests --output qd-tests.txt --changed $CHANGED
-          python3 tools/ci/count_gate.py --platform linux --kind junit --output qcore-junit.xml --changed $CHANGED
+          python3 tools/ci/count_gate.py --platform linux --kind qd-tests --output qd-tests.txt --changed-file changed.txt
+          python3 tools/ci/count_gate.py --platform linux --kind junit --output qcore-junit.xml --changed-file changed.txt
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
       # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
       - name: Keep the counts this job measured
@@ -166,12 +166,12 @@ jobs:
           # Ubuntu 24.04 kernels use high mmap entropy that TSAN can't handle
           sudo sysctl vm.mmap_rnd_bits=28 || true
           TSAN_OPTIONS="halt_on_error=1 suppressions=$PWD/tests/tsan.supp" ./build-tsan/qd-tests | tee qd-tests-tsan.txt
-          CHANGED=""
+          : > changed.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
-            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
           fi
-          python3 tools/ci/count_gate.py --platform tsan --kind qd-tests --output qd-tests-tsan.txt --changed $CHANGED
+          python3 tools/ci/count_gate.py --platform tsan --kind qd-tests --output qd-tests-tsan.txt --changed-file changed.txt
 
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
       # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
@@ -218,12 +218,12 @@ jobs:
           # Memory errors, leaks (fontconfig's own global config suppressed, tests/lsan.supp) and undefined behaviour.
           ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp" \
           UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" ./build-asan/qd-tests | tee qd-tests-asan.txt
-          CHANGED=""
+          : > changed.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
-            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
           fi
-          python3 tools/ci/count_gate.py --platform asan --kind qd-tests --output qd-tests-asan.txt --changed $CHANGED
+          python3 tools/ci/count_gate.py --platform asan --kind qd-tests --output qd-tests-asan.txt --changed-file changed.txt
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
       # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
       - name: Keep the counts this job measured
@@ -315,12 +315,12 @@ jobs:
         run: |
           sudo sysctl vm.mmap_rnd_bits=28 || true
           TSAN_OPTIONS="halt_on_error=1" ctest --test-dir build-qtsan/qcore -j4 --timeout 300 --output-on-failure --output-junit $PWD/qcore-tsan-junit.xml
-          CHANGED=""
+          : > changed.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
-            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
           fi
-          python3 tools/ci/count_gate.py --platform tsan --kind junit --output qcore-tsan-junit.xml --changed $CHANGED
+          python3 tools/ci/count_gate.py --platform tsan --kind junit --output qcore-tsan-junit.xml --changed-file changed.txt
 
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
       # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
@@ -406,14 +406,14 @@ jobs:
         shell: pwsh
         run: |
           # pwsh takes a step's result from its last command only: each gate's exit code is checked on its own.
-          $changed = @()
+          Set-Content -Path changed.txt -Value "" -Encoding utf8
           if ("${{ github.event_name }}" -eq "pull_request") {
             git fetch --no-tags origin "${{ github.base_ref }}"
-            $changed = git diff --name-only "origin/${{ github.base_ref }}...HEAD"
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" | Set-Content -Path changed.txt -Encoding utf8
           }
-          python tools/ci/count_gate.py --platform windows --kind qd-tests --output qd-tests.txt --changed @changed
+          python tools/ci/count_gate.py --platform windows --kind qd-tests --output qd-tests.txt --changed-file changed.txt
           $qd = $LASTEXITCODE
-          python tools/ci/count_gate.py --platform windows --kind junit --output qcore-junit.xml --changed @changed
+          python tools/ci/count_gate.py --platform windows --kind junit --output qcore-junit.xml --changed-file changed.txt
           $qcore = $LASTEXITCODE
           if ($qd -ne 0 -or $qcore -ne 0) { exit 1 }
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
