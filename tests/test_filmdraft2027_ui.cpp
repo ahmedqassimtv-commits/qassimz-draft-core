@@ -799,3 +799,21 @@ FTEST(filmdraft2027_version_is_one_string) {
     const std::string setup((std::istreambuf_iterator<char>(iss)), std::istreambuf_iterator<char>());
     FCHECK(setup.find("#define AppVersion   \"" + version + "\"") != std::string::npos);
 }
+
+FTEST(filmdraft2027_home_has_no_menu_bar) {
+    // Home is a screen with no project, and it carries New project and Open project as buttons, so there is no menu strip
+    // there at all - not a shortened one. The bar is a property of the screen: it exists only in the workspace, and every
+    // one of its nine menus returns with the project.
+    FakeHost host(freshDir("fd2027_home_menus"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.home());
+    FCHECK(!ed.menuBarShown());
+    for (int i = 0; i < 9; ++i) FCHECK(!ed.barTitleShown(i));
+    // A project brings the whole bar back, by the same rule.
+    FCHECK(ed.newProject());
+    FCHECK(!ed.home());
+    FCHECK(ed.menuBarShown());
+    for (int i = 0; i < 9; ++i) FCHECK(ed.barTitleShown(i));
+}
