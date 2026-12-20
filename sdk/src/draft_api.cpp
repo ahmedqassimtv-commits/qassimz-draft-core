@@ -33,6 +33,7 @@
 #include "qd/project/Package.h"
 #include "qd/project/Recovery.h"
 #include "qd/media/ExportFormats.h"
+#include "qd/media/ExportQueue.h"
 #include "qd/media/ImageSequence.h"
 #include "qd/media/MediaSandbox.h"
 #include "qd/plugins/Aex.h"
@@ -89,6 +90,7 @@ struct qd_project {
     std::string scratch;
     std::string proxyPreset = "auto";       // qd_proxies_configure
     std::unique_ptr<ProxyService> proxies;  // automatic proxies (qd_proxies_auto); stops first on close
+    std::unique_ptr<ExportQueue> exportQueue; // background export queue; stops before project closes
 
     bool usePreviews = false;               // qd_export_use_previews
     std::atomic<bool> cancelPreviews{false};
@@ -101,6 +103,8 @@ struct qd_project {
         g_projects.insert(this);
     }
     ~qd_project() {
+        exportQueue.reset();
+        proxies.reset();
         std::lock_guard lk(g_cacheMutex);
         g_projects.erase(this);
     }
@@ -1592,6 +1596,79 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     eo.onEncoder = [&](const std::string& name) { report(name); };
     auto r = p->renderer->exportSequence(*s, o->path, eo);
     return r ? 1 : fail(r);
+}
+
+qd_id qd_export_queue_add(qd_project* p, qd_id seq, const qd_export_options* o) {
+    if (!p) return fail("null project");
+    if (!o) return fail("null export options");
+    if (!p->exportQueue) p->exportQueue = std::make_unique<ExportQueue>();
+    ExportJobRequest req;
+    req.sequenceId = seq;
+    req.path = o->path ? o->path : "";
+    req.name = o->name ? o->name : "";
+    req.format = o->format ? o->format : "";
+    req.profile = o->profile ? o->profile : "";
+    req.crf = o->crf;
+    req.hardware = o->hardware != 0;
+    req.allowGpl = o->allow_gpl != 0;
+    req.from = o->from;
+    req.to = o->to;
+    req.startNumber = o->start_number > 0 ? o->start_number : 1;
+    req.digits = o->digits > 0 ? o->digits : 4;
+    req.bitDepth = o->bit_depth == 16 ? 16 : 8;
+    req.audioCodec = o->audio_codec ? o->audio_codec : "";
+    req.audioBitrate = o->audio_bitrate;
+    req.usePreviews = p->usePreviews;
+    auto r = p->exportQueue->add(*p->project, req);
+    return r ? r.value() : fail(r);
+}
+
+const char* qd_export_queue_list_json(qd_project* p) {
+    if (!p) {
+        fail("null project");
+        return "{}";
+    }
+    if (!p->exportQueue) p->exportQueue = std::make_unique<ExportQueue>();
+    g_scratch = p->exportQueue->listJson().dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_export_queue_cancel(qd_project* p, qd_id job) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 0;
+    return p->exportQueue->cancel(job) ? 1 : 0;
+}
+
+int qd_export_queue_start(qd_project* p) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) p->exportQueue = std::make_unique<ExportQueue>();
+    p->exportQueue->start();
+    return 1;
+}
+
+int qd_export_queue_pause(qd_project* p) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 1;
+    p->exportQueue->pause();
+    return 1;
+}
+
+int qd_export_queue_retry(qd_project* p, qd_id job) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 0;
+    return p->exportQueue->retry(job) ? 1 : 0;
+}
+
+int qd_export_queue_clear_finished(qd_project* p) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 0;
+    return static_cast<int>(p->exportQueue->clearFinished());
+}
+
+int qd_export_queue_wait(qd_project* p, int timeout_ms) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 1;
+    return p->exportQueue->waitIdle(timeout_ms) ? 1 : 0;
 }
 
 void qd_set_hardware_decoding(int mode) {
