@@ -309,7 +309,7 @@
     "qd: test_audio.cpp": {"asan": 84, "tsan": 84, "windows": 84, "linux": 84},
     "qd: test_audio_output.cpp": {"asan": 7, "tsan": 7, "windows": 2, "linux": 7},
     "qd: test_audio_reader.cpp": {"asan": 9, "tsan": 9, "windows": 9, "linux": 9},
-    "qd: test_auto_proxy.cpp": {"asan": 94, "tsan": 94, "windows": 94, "linux": 94},
+    "qd: test_auto_proxy.cpp": {"asan": 118, "tsan": 118, "windows": 118, "linux": 118},
     "qd: test_batch1.cpp": {"asan": 194, "tsan": 194, "windows": 196, "linux": 194},
     "qd: test_draftui.cpp": {"asan": 40, "tsan": 40, "windows": 57, "linux": 40},
     "qd: test_draftui_board.cpp": {"asan": 10, "tsan": 10, "windows": 18, "linux": 10},
