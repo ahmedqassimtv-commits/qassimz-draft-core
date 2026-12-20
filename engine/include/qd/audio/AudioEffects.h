@@ -83,5 +83,7 @@ private:
 AudioEffectPtr audioEffectFromJson(const Json& j);
 // Apply a chain in order.
 void runAudioChain(const std::vector<AudioEffectPtr>& chain, AudioBuffer& buf, int sampleRate, int64_t startSample, Time localTime);
+// Compute outgoing/incoming gain curves for audio crossfade transitions (atrans.constant_gain, constant_power, exponential_fade).
+void audioTransitionGains(const std::string& type, float t, float& outGain, float& inGain);
 
 } // namespace qd

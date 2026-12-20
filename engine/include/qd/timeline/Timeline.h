@@ -107,6 +107,9 @@ public:
 
     // Generator clips (titles, shapes, solids, procedural backgrounds).
     std::shared_ptr<NodeGraph> generator;
+    // Optional Essential Graphics template metadata & slot state (preserves editable slots across save/load).
+    std::string templateId;
+    Json templateState;
 
     // Linked clips ("Draft Link", like Dynamic Link): a live reference to a sequence/composition
     // inside another document (.qdmotion inside .qdmovie and vice versa). Edits in the other app

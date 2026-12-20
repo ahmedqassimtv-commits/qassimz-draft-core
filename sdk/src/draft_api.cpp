@@ -26,12 +26,14 @@
 #include "qd/media/Media.h"
 #include "qd/perf/Profile.h"
 #include "qd/project/AutoProxy.h"
+#include "qd/text/GraphicsTemplate.h"
 #include "qd/text/Text.h"
 #include "qd/playback/AudioOutput.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
 #include "qd/project/Recovery.h"
 #include "qd/media/ExportFormats.h"
+#include "qd/media/ExportQueue.h"
 #include "qd/media/ImageSequence.h"
 #include "qd/media/MediaSandbox.h"
 #include "qd/plugins/Aex.h"
@@ -88,6 +90,7 @@ struct qd_project {
     std::string scratch;
     std::string proxyPreset = "auto";       // qd_proxies_configure
     std::unique_ptr<ProxyService> proxies;  // automatic proxies (qd_proxies_auto); stops first on close
+    std::unique_ptr<ExportQueue> exportQueue; // background export queue; stops before project closes
 
     bool usePreviews = false;               // qd_export_use_previews
     std::atomic<bool> cancelPreviews{false};
@@ -100,6 +103,8 @@ struct qd_project {
         g_projects.insert(this);
     }
     ~qd_project() {
+        exportQueue.reset();
+        proxies.reset();
         std::lock_guard lk(g_cacheMutex);
         g_projects.erase(this);
     }
@@ -1586,6 +1591,79 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     return r ? 1 : fail(r);
 }
 
+qd_id qd_export_queue_add(qd_project* p, qd_id seq, const qd_export_options* o) {
+    if (!p) return fail("null project");
+    if (!o) return fail("null export options");
+    if (!p->exportQueue) p->exportQueue = std::make_unique<ExportQueue>();
+    ExportJobRequest req;
+    req.sequenceId = seq;
+    req.path = o->path ? o->path : "";
+    req.name = o->name ? o->name : "";
+    req.format = o->format ? o->format : "";
+    req.profile = o->profile ? o->profile : "";
+    req.crf = o->crf;
+    req.hardware = o->hardware != 0;
+    req.allowGpl = o->allow_gpl != 0;
+    req.from = o->from;
+    req.to = o->to;
+    req.startNumber = o->start_number > 0 ? o->start_number : 1;
+    req.digits = o->digits > 0 ? o->digits : 4;
+    req.bitDepth = o->bit_depth == 16 ? 16 : 8;
+    req.audioCodec = o->audio_codec ? o->audio_codec : "";
+    req.audioBitrate = o->audio_bitrate;
+    req.usePreviews = p->usePreviews;
+    auto r = p->exportQueue->add(*p->project, req);
+    return r ? r.value() : fail(r);
+}
+
+const char* qd_export_queue_list_json(qd_project* p) {
+    if (!p) {
+        fail("null project");
+        return "{}";
+    }
+    if (!p->exportQueue) p->exportQueue = std::make_unique<ExportQueue>();
+    g_scratch = p->exportQueue->listJson().dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_export_queue_cancel(qd_project* p, qd_id job) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 0;
+    return p->exportQueue->cancel(job) ? 1 : 0;
+}
+
+int qd_export_queue_start(qd_project* p) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) p->exportQueue = std::make_unique<ExportQueue>();
+    p->exportQueue->start();
+    return 1;
+}
+
+int qd_export_queue_pause(qd_project* p) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 1;
+    p->exportQueue->pause();
+    return 1;
+}
+
+int qd_export_queue_retry(qd_project* p, qd_id job) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 0;
+    return p->exportQueue->retry(job) ? 1 : 0;
+}
+
+int qd_export_queue_clear_finished(qd_project* p) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 0;
+    return static_cast<int>(p->exportQueue->clearFinished());
+}
+
+int qd_export_queue_wait(qd_project* p, int timeout_ms) {
+    if (!p) return fail("null project");
+    if (!p->exportQueue) return 1;
+    return p->exportQueue->waitIdle(timeout_ms) ? 1 : 0;
+}
+
 void qd_set_hardware_decoding(int mode) {
     setHardwareDecoding(mode == 0 ? HardwareMode::Off : mode >= 2 ? HardwareMode::On : HardwareMode::Auto);
 }
@@ -1645,6 +1723,13 @@ const char* qd_proxy_presets_json(void) {
             o["name"] = pr.name;
             o["codec"] = pr.format.codec;
             o["height"] = double(pr.format.height);
+            // Offered only where this machine can write it, with the reason when it cannot: the same sentence the
+            // export row for that coding shows, because it comes from the same function.
+            bool hardware = false;
+            const std::string why = proxyCodecUnavailable(pr.format.codec, &hardware);
+            o["available"] = why.empty();
+            o["hardware"] = hardware;
+            if (!why.empty()) o["reason"] = why;
             arr.push(std::move(o));
         }
         return arr.dump();
@@ -2802,5 +2887,91 @@ const char* qd_reverse_match_frame_json(qd_project* p, qd_id seq, const char* pa
     }
     out = arr.dump(0);
     return out.c_str();
+}
+
+const char* qd_template_list_json(void) {
+    Json arr = Json::array();
+    for (const auto& t : builtinGraphicsTemplates()) arr.push(t.metadataJson());
+    g_scratch = arr.dump(0);
+    return g_scratch.c_str();
+}
+
+const char* qd_template_get_json(const char* template_id) {
+    if (!template_id || !*template_id) {
+        fail("template_id is empty");
+        return nullptr;
+    }
+    const auto* t = findBuiltinGraphicsTemplate(template_id);
+    if (!t) {
+        fail(std::string("unknown graphics template: ") + template_id);
+        return nullptr;
+    }
+    g_scratch = t->toJson().dump(0);
+    return g_scratch.c_str();
+}
+
+const char* qd_template_load_json(const char* path) {
+    if (!path || !*path) {
+        fail("template path is empty");
+        return nullptr;
+    }
+    auto r = GraphicsTemplate::loadFromFile(path);
+    if (!r) {
+        fail(r);
+        return nullptr;
+    }
+    g_scratch = r.value().toJson().dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_template_save(const char* template_json, const char* path) {
+    if (!template_json || !path) return fail("template_json and path are required");
+    auto j = Json::parse(template_json);
+    if (!j) return fail(j);
+    auto t = GraphicsTemplate::fromJson(j.value());
+    if (!t) return fail(t);
+    auto r = t.value().saveToFile(path);
+    return r ? 1 : fail(r);
+}
+
+qd_id qd_template_add_clip(qd_project* p, qd_id seq, qd_id track, const char* template_id_or_json,
+                           const char* overrides_json, double start, double duration) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    Json ov = Json::object();
+    if (overrides_json && *overrides_json) {
+        auto parsed = Json::parse(overrides_json);
+        if (!parsed) return fail(parsed);
+        if (!parsed.value().isObject()) return fail("overrides_json must be a JSON object");
+        ov = std::move(parsed.value());
+    }
+    auto r = p->editor->addTemplateClip(*s, track, template_id_or_json ? template_id_or_json : "", ov, secs(start),
+                                        duration);
+    return r ? r.value()->id : fail(r);
+}
+
+const char* qd_template_clip_slots_json(qd_project* p, qd_id seq, qd_id clip) {
+    auto s = seqOf(p, seq);
+    if (!s) return nullptr;
+    std::shared_lock pl(p->project->lock);
+    Clip* c = clipOf(p, *s, clip);
+    if (!c) return nullptr;
+    if (!c->templateState.isObject()) {
+        fail("clip is not a graphics template");
+        return nullptr;
+    }
+    g_scratch = c->templateState.dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char* overrides_json) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!overrides_json || !*overrides_json) return fail("overrides_json is empty");
+    auto parsed = Json::parse(overrides_json);
+    if (!parsed) return fail(parsed);
+    if (!parsed.value().isObject()) return fail("overrides_json must be a JSON object");
+    auto r = p->editor->updateTemplateClipSlots(*s, clip, parsed.value());
+    return r ? 1 : fail(r);
 }
 

@@ -268,8 +268,12 @@ QD_API int qd_proxies_auto(qd_project* p, const char* out_dir);
  *   "manual": false}] */
 QD_API const char* qd_proxies_status_json(qd_project* p);
 /* Proxy presets (Premiere's ingest presets): [{"id": "h264-720", "name": "H.264 720p", "codec": "h264",
- * "height": 720}, ...]. Codecs: "h264" (.mp4, smallest, GPU encoder when there is one), "prores" (ProRes Proxy
- * .mov) and "dnxhr" (DNxHR LB .mov): all-intra, bigger, the lightest to scrub. */
+ * "height": 720, "available": true, "hardware": false}, ...]. Codecs: "h264" (.mp4, smallest, GPU encoder when
+ * there is one), "hevc" (.mp4, the same size at half the bitrate; offered only where this build can encode H.265
+ * here - a hardware encoder that opened or the separate GPL encoder process, never libx265 in a closed build),
+ * "prores" (ProRes Proxy .mov) and "dnxhr" (DNxHR LB .mov): all-intra, bigger, the lightest to scrub. A preset this
+ * machine cannot write carries "available": false and the reason in words under "reason", which is the same
+ * sentence the export row for that coding shows because both ask one function. */
 QD_API const char* qd_proxy_presets_json(void);
 /* Settings of the project's proxy service. preset_id: one of qd_proxy_presets_json, or "auto" (H.264 at the
  * size the performance profile picks). automatic: 1 = make proxies for heavy media by themselves (as
@@ -504,6 +508,28 @@ typedef struct qd_export_options {
 QD_API int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* encoder_out, int encoder_out_size,
                          qd_progress_fn progress, void* user);
 
+/* ---- background export queue (foundation for DraftEncoder and the Export Queue panel)
+ * Each queued job captures a snapshot of the project so editing continues safely while exports run
+ * sequentially in FIFO order on a background worker thread. */
+/* Enqueue an export job (returns job id, or 0 on validation error — see qd_last_error()). */
+QD_API qd_id qd_export_queue_add(qd_project* p, qd_id seq, const qd_export_options* o);
+/* JSON object: {"running","paused","activeJob","counts":{...},"jobs":[{"id","sequenceId","sequenceName",
+ * "path","format","formatLabel","encoder","width","height","state","progress","elapsedSeconds","etaSeconds",
+ * "outputBytes","completionOrder","error"}]}. */
+QD_API const char* qd_export_queue_list_json(qd_project* p);
+/* Cancel a waiting or exporting job (1 if canceled, 0 if unknown or already finished). */
+QD_API int qd_export_queue_cancel(qd_project* p, qd_id job);
+/* Start (or resume from pause) the background export worker (1 ok, 0 error). */
+QD_API int qd_export_queue_start(qd_project* p);
+/* Pause dispatching subsequent waiting jobs until qd_export_queue_start is called again. */
+QD_API int qd_export_queue_pause(qd_project* p);
+/* Re-queue a failed or canceled job back to waiting (1 if re-queued, 0 otherwise). */
+QD_API int qd_export_queue_retry(qd_project* p, qd_id job);
+/* Remove done, failed, and canceled jobs from the queue list; returns the count removed. */
+QD_API int qd_export_queue_clear_finished(qd_project* p);
+/* Wait until the queue is idle (no active job and either no waiting jobs or paused). Returns 1 if idle, 0 on timeout. */
+QD_API int qd_export_queue_wait(qd_project* p, int timeout_ms);
+
 /* ---- hardware acceleration */
 /* 1 = Auto (default): per kind of stream, whichever of the CPU and the GPU decoder measured faster on this
  * machine (see qd_decode_calibration_json); 2 = always try the GPU; 0 = always the CPU. Applies to files
@@ -595,6 +621,26 @@ QD_API const char* qd_bridge_call(qd_project* p, const char* request_json, const
 QD_API const char* qd_hub_plan(const char* installed_json, const char* feed_json, const char* channel,
                                const char* wanted_csv);
 QD_API int qd_sha256_file(const char* path, char out_hex[65]);
+
+/* ---- graphics templates (Essential Graphics: JSON + assets over graph/anim/text, Arabic RTL-ready) */
+/* JSON array of the 10 built-in templates (metadata + editable slots). */
+QD_API const char* qd_template_list_json(void);
+/* Full JSON of a built-in template by id (or NULL; see qd_last_error). */
+QD_API const char* qd_template_get_json(const char* template_id);
+/* Load and validate a template JSON file from disk (resolves relative assets safely; returns normalized JSON or NULL). */
+QD_API const char* qd_template_load_json(const char* path);
+/* Validate and atomically save a template JSON document to disk (1 ok, 0 error). */
+QD_API int qd_template_save(const char* template_json, const char* path);
+/* Place a template on a video track as an editable generator clip (undoable).
+ * template_id_or_json: built-in id (e.g. "builtin.lower_third"), raw JSON, or file path.
+ * overrides_json: optional JSON object mapping slot id -> value (NULL or "" uses defaults).
+ * duration: <= 0 uses the template's defaultDuration (or overrides.duration). Returns new clip id or 0. */
+QD_API qd_id qd_template_add_clip(qd_project* p, qd_id seq, qd_id track, const char* template_id_or_json,
+                                  const char* overrides_json, double start, double duration);
+/* Current template metadata, slot definitions, and slot values for a template clip (or NULL). */
+QD_API const char* qd_template_clip_slots_json(qd_project* p, qd_id seq, qd_id clip);
+/* Update editable slots on an existing template clip without opening MotionDraft (undoable; 1 ok, 0 error). */
+QD_API int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char* overrides_json);
 
 #ifdef __cplusplus
 }

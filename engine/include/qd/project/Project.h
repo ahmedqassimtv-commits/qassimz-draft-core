@@ -50,6 +50,9 @@ private:
 //   "h264"   H.264 .mp4, short GOP (keyframe every half second); on the GPU encoder when there is one. Smallest.
 //   "prores" ProRes 422 Proxy .mov (all intra frames): bigger files, the lightest to decode and scrub.
 //   "dnxhr"  DNxHR LB .mov (all intra frames): like ProRes Proxy, common in Avid/Resolve workflows.
+//   "hevc"   H.265 .mp4: the same size as H.264 at half the bitrate, for a machine that decodes it. Offered only
+//            where this build can actually encode H.265 here - a hardware encoder that opened, or the separate GPL
+//            encoder process - because its software encoder (libx265) is GPL and a closed build may not carry it.
 struct ProxyFormat {
     int height = 540;            // frame height; the width keeps the source's aspect ratio
     std::string codec = "h264";
@@ -64,6 +67,9 @@ struct ProxyPreset {
 const std::vector<ProxyPreset>& proxyPresets();
 const ProxyPreset* findProxyPreset(const std::string& id);
 bool validProxyCodec(const std::string& codec);
+// Why this machine cannot write a proxy in `codec` ("" when it can), and whether it would use a hardware encoder.
+// The same sentence the export matrix gives for that coding: one function answers for both.
+std::string proxyCodecUnavailable(const std::string& codec, bool* hardware);
 
 // Transcodes `source` to a proxy in `outDir`. Returns the proxy path.
 // Written as <name>.part.<ext> and renamed when complete, so a cancelled or crashed job never leaves a
@@ -232,6 +238,11 @@ public:
                                  Time sourceIn = {}, std::optional<Time> duration = std::nullopt);
     Result<ClipPtr> addGeneratorClip(Sequence& seq, ObjectId trackId, std::shared_ptr<NodeGraph> graph,
                                      Time start, Time duration, const std::string& name = "Generator");
+    // Essential Graphics template clip: instantiates a GraphicsTemplate with editable slots (undoable).
+    Result<ClipPtr> addTemplateClip(Sequence& seq, ObjectId trackId, const std::string& templateIdOrJson,
+                                    const Json& overrides, Time start, double duration = 0.0);
+    // Updates one or more editable slots on an existing template clip (undoable; refuses overlap on grow).
+    Result<void> updateTemplateClipSlots(Sequence& seq, ObjectId clipId, const Json& overrides);
     // A copy of a clip onto another sequence's track: the same clip, its source, its effects and its speed, so a
     // multicam angle is the clip the user cut and not a re-import of the file it came from.
     Result<ClipPtr> addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,

@@ -2,12 +2,14 @@
 #include "qd/core/SafeFile.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 
 #include "qd/core/Log.h"
 #include "qd/project/Package.h"
 #include "qd/render/Renderer.h"
+#include "qd/text/GraphicsTemplate.h"
 
 #include <filesystem>
 
@@ -473,6 +475,73 @@ Result<ClipPtr> Editor::addGeneratorClip(Sequence& seq, ObjectId trackId, std::s
     });
     if (auto r = m_history.push(std::move(cmd)); !r) return r.error();
     return track->findClip(clip->id);
+}
+
+Result<ClipPtr> Editor::addTemplateClip(Sequence& seq, ObjectId trackId, const std::string& templateIdOrJson,
+                                        const Json& overrides, Time start, double duration) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track || track->type != TrackType::Video) return makeError("video track not found");
+    if (track->locked) return makeError("track is locked");
+    auto tpl = resolveGraphicsTemplate(templateIdOrJson);
+    if (!tpl) return tpl.error();
+    auto inst = tpl.value().instantiate(overrides, duration, seq.width, seq.height);
+    if (!inst) return inst.error();
+    const Time dur(static_cast<int64_t>(std::llround(inst.value().duration * 1000000.0)), 1000000);
+    if (dur <= Time{}) return makeError("template clip has no duration");
+    if (track->overlaps(start, start + dur)) return makeError("clip overlaps an existing clip");
+    auto clip = std::make_shared<Clip>();
+    clip->kind = Clip::Kind::Generator;
+    clip->name = tpl.value().name;
+    clip->generator = std::move(inst.value().graph);
+    clip->templateId = tpl.value().id;
+    clip->templateState = std::move(inst.value().state);
+    clip->start = start;
+    clip->duration = dur;
+    clip->useAudio = false;
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Add Graphics Template", seq, std::vector<TrackPtr>{track},
+                                                      [=, &seq]() -> Result<void> {
+                                                          auto copy = Clip::fromJson(clip->toJson());
+                                                          if (!copy) return copy.error();
+                                                          track->clips.push_back(copy.value());
+                                                          track->sortClips();
+                                                          seq.touch();
+                                                          return {};
+                                                      });
+    if (auto r = m_history.push(std::move(cmd)); !r) return r.error();
+    return track->findClip(clip->id);
+}
+
+Result<void> Editor::updateTemplateClipSlots(Sequence& seq, ObjectId clipId, const Json& overrides) {
+    auto [track, existing] = seq.findClip(clipId);
+    if (!track || !existing) return makeError("clip not found");
+    if (track->locked) return makeError("track is locked");
+    if (existing->kind != Clip::Kind::Generator || !existing->generator || !existing->templateState.isObject())
+        return makeError("clip is not a graphics template");
+
+    // Dry-run on a deep copy so a bad override or overlap leaves the timeline untouched.
+    auto probe = Clip::fromJson(existing->toJson());
+    if (!probe) return probe.error();
+    Time newDur = probe.value()->duration;
+    if (auto r = applyTemplateSlots(*probe.value()->generator, probe.value()->templateState, overrides, &newDur); !r)
+        return r.error();
+    if (newDur != probe.value()->duration) {
+        if (track->overlaps(probe.value()->start, probe.value()->start + newDur, clipId))
+            return makeError("new template duration overlaps an existing clip");
+        probe.value()->duration = newDur;
+    }
+    const Json updatedJson = probe.value()->toJson();
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Edit Graphics Template", seq, std::vector<TrackPtr>{track},
+                                                      [=, &seq]() -> Result<void> {
+                                                          auto c = track->findClip(clipId);
+                                                          if (!c) return makeError("clip not found");
+                                                          auto next = Clip::fromJson(updatedJson);
+                                                          if (!next) return next.error();
+                                                          *c = *next.value();
+                                                          track->sortClips();
+                                                          seq.touch();
+                                                          return {};
+                                                      });
+    return m_history.push(std::move(cmd));
 }
 
 Result<ClipPtr> Editor::addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,
