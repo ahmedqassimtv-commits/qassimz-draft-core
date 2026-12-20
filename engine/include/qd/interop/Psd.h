@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Draft Space) - Adobe Photoshop (.psd / .psb) import and export.
+// Draft Core engine (EffectDraft Space) - Adobe Photoshop (.psd / .psb) import and export.
 // Implemented from Adobe's public "Photoshop File Formats Specification".
 // Supported: RGB / Grayscale, 8 & 16 bit, raw / RLE (PackBits) / ZIP compression,
 // pixel layers with position, opacity, visibility, blend mode, Unicode (Arabic) names,

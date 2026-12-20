@@ -1,8 +1,8 @@
-# QASSIMZ Core & Draft Space Suite
+# QASSIMZ Core & EffectDraft Space Suite
 
 **Version:** `0.3.0` (`main`) · **Language:** Native C++20 · **Platform:** Windows (Win32 + WebView2) & Linux (headless engine CI) · **Build:** CMake + Ninja + vcpkg · **CI:** 18 required checks (test counts are pinned in `.github/scripts/expected_counts.json`)
 
-**QASSIMZ Core** is a hardened, native C++20 desktop platform and shared media engine powering **Draft Space** — a modular suite of standalone creative applications modeled on the workflow architecture of Adobe Creative Cloud (independent specialized apps, shared runtime & IPC worker, Live Link, shared libraries, unified plugin model, and suite manager).
+**QASSIMZ Core** is a hardened, native C++20 desktop platform and shared media engine powering **EffectDraft Space** — a modular suite of standalone creative applications modeled on the workflow architecture of Adobe Creative Cloud (independent specialized apps, shared runtime & IPC worker, Live Link, shared libraries, unified plugin model, and suite manager).
 
 ---
 
@@ -11,7 +11,7 @@
 ```mermaid
 flowchart TB
     subgraph L5["Layer 5: Standalone Applications (apps/)"]
-        Hub["Draft Space<br/>(Suite Manager)"]
+        Hub["EffectDraft Space<br/>(Suite Manager)"]
         W1["Wave 1: FotoDraft · VectorDraft · FontDraft"]
         W2["Wave 2: FilmDraft Pro · AudioDraft · DraftEncoder · AssetDraft"]
         W3["Wave 3: EffectDraft · LightDraft"]
@@ -72,7 +72,7 @@ flowchart TB
 
 | Application | Adobe Equivalent | Domain | Wave | Current Maturity |
 |---|---|---|---|---|
-| **Draft Space** (`qassimz-draft`) | Creative Cloud Desktop | Launcher, updates, licensing, fonts, plugins, assets | Wave 0 | L0 (Planned) |
+| **EffectDraft Space** (`qassimz-draft`) | Creative Cloud Desktop | Launcher, updates, licensing, fonts, plugins, assets | Wave 0 | L0 (Planned) |
 | **FotoDraft** (`photodraft`) | Adobe Photoshop | Raster imaging, layers, masks, retouching | Wave 1 | L0 (Planned) |
 | **VectorDraft** (`vectordraft`) | Adobe Illustrator | Vector paths, artboards, typography, SVG/PDF | Wave 1 | L0 (Planned) |
 | **FontDraft** (`fontdraft`) | Adobe Fonts | Local font indexing, preview, variable axes, activation | Wave 1 | **L1 (Active on `main`)** |

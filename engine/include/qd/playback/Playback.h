@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Draft Space) - real-time playback.
+// Draft Core engine (EffectDraft Space) - real-time playback.
 //
 //   ┌─────────────┐  frames ahead of the playhead  ┌──────────────┐
 //   │ video worker ├──┐                            │              │

@@ -1,4 +1,4 @@
-// Draft Core engine (Draft Space) - automatic proxies.
+// Draft Core engine (EffectDraft Space) - automatic proxies.
 #include "qd/project/AutoProxy.h"
 
 #include <chrono>

@@ -1,6 +1,6 @@
 # The Draft programs: product map
 
-**Draft Space** is the program that installs, updates and launches the apps. The apps are standalone creative
+**EffectDraft Space** is the program that installs, updates and launches the apps. The apps are standalone creative
 applications built on the shared **Draft Core** engine (`engine/qcore-*`), modeled on the modular architecture of
 Adobe Creative Cloud. The 19 settled names, with
 what each program does, are listed in the root [README](../../../README.md) ("أسماء البرامج"); this file maps them
@@ -14,7 +14,7 @@ manifest read. It keeps its spelling even where it contains an older product nam
 
 | App ID | Product Name | Adobe Equivalent | Primary Domain | Wave |
 |---|---|---|---|---|
-| `qassimz-draft` | Draft Space (the hub; its own name is still open) | Creative Cloud Desktop | Suite launcher, installer, updates, account, licensing, fonts, plugins, assets | Wave 0 |
+| `qassimz-draft` | EffectDraft Space (the hub; its own name is still open) | Creative Cloud Desktop | Suite launcher, installer, updates, account, licensing, fonts, plugins, assets | Wave 0 |
 | `photodraft` | FotoDraft | Adobe Photoshop | Raster imaging, layers, masks, retouching, compositing | Wave 1 |
 | `vectordraft` | VectorDraft | Adobe Illustrator | Vector illustration, paths, typography, logos, SVG/PDF | Wave 1 |
 | `fontdraft` | FontDraft (not in the settled 19) | Adobe Fonts / Manager | Font indexing, preview, variable axes, activation across suite | Wave 1 |

@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine - the logic behind Draft Space, the hub app (installs, updates and launches
+// Draft Core engine - the logic behind EffectDraft Space, the hub app (installs, updates and launches
 // every app, like a creative-cloud manager).
 //
 // The hub UI is HTML; this module does the trusted work: version maths, update plans,

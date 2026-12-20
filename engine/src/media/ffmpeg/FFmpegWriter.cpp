@@ -1,4 +1,4 @@
-// Draft Core engine (Draft Space) - FFmpeg encoding backend (export).
+// Draft Core engine (EffectDraft Space) - FFmpeg encoding backend (export).
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>

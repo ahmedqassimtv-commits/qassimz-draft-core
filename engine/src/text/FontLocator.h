@@ -1,4 +1,4 @@
-// Draft Core engine (Draft Space) - OS font lookup used by the text engine.
+// Draft Core engine (EffectDraft Space) - OS font lookup used by the text engine.
 // One implementation per platform: fontconfig (Linux/macOS) and DirectWrite (Windows).
 // Callers hold the text engine's lock; implementations need not be thread-safe.
 #pragma once

@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Draft Space) - compact storage for rendered frames (the disk render cache).
+// Draft Core engine (EffectDraft Space) - compact storage for rendered frames (the disk render cache).
 //
 // A rendered frame is kept as one ProRes 4444 frame (10-bit 4:4:4, plus alpha when it has transparency).
 // Pixels are stored sRGB-encoded with straight colour, like video, so the bits are spent where the eye sees

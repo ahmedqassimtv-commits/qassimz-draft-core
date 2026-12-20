@@ -1,4 +1,4 @@
-// Draft Core engine (Draft Space) - stage timing (see Stages.h).
+// Draft Core engine (EffectDraft Space) - stage timing (see Stages.h).
 #include "qd/perf/Stages.h"
 
 namespace qd::perf {

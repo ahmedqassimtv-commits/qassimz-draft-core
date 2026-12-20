@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(QassimzDraft VERSION 0.4.0 LANGUAGES C CXX)
 
 # =====================================================================
-#  Draft Space - Draft Core engine
+#  EffectDraft Space - Draft Core engine
 #
 #  qd_core      static, internal (C++ API)  -> never shipped
 #  QassimzDraftCore  SHARED, closed binary  -> shipped in the app folder
@@ -110,9 +110,9 @@ if(QD_WITH_FFMPEG)
       target_compile_definitions(qd_core PUBLIC QD_DEVELOPMENT_GPL_ENCODERS=1)
       message(WARNING "FilmDraft Pro: GPL encoders allowed by default (QD_DEVELOPMENT_GPL_ENCODERS) - development build, not for release")
     endif()
-    message(STATUS "Draft Space: FFmpeg backend enabled (libavcodec ${QD_LIBAV_libavcodec_VERSION})")
+    message(STATUS "EffectDraft Space: FFmpeg backend enabled (libavcodec ${QD_LIBAV_libavcodec_VERSION})")
   else()
-    message(WARNING "Draft Space: FFmpeg not found - building without video decode/encode")
+    message(WARNING "EffectDraft Space: FFmpeg not found - building without video decode/encode")
   endif()
 endif()
 
@@ -124,7 +124,7 @@ if(QD_WITH_GPU)
   if(Vulkan_FOUND AND GLSLANG_VALIDATOR)
     set(QD_GPU_ENABLED ON)
   else()
-    message(WARNING "Draft Space: Vulkan SDK/glslangValidator not found - GPU backend disabled")
+    message(WARNING "EffectDraft Space: Vulkan SDK/glslangValidator not found - GPU backend disabled")
   endif()
 endif()
 
@@ -158,7 +158,7 @@ if(QD_GPU_ENABLED)
   add_dependencies(qd_core qd_shaders)
   target_link_libraries(qd_core PUBLIC Vulkan::Vulkan)
   target_compile_definitions(qd_core PUBLIC QD_HAS_GPU=1)
-  message(STATUS "Draft Space: Vulkan GPU backend enabled")
+  message(STATUS "EffectDraft Space: Vulkan GPU backend enabled")
 else()
   target_sources(qd_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/src/gpu/GpuStub.cpp)
 endif()

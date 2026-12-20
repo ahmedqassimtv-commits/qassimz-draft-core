@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core (Draft Space) - image sequences: one still per frame, numbered, in a folder.
+// Draft Core (EffectDraft Space) - image sequences: one still per frame, numbered, in a folder.
 #include <cstdint>
 #include <string>
 #include <vector>

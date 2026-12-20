@@ -3,7 +3,7 @@
 #include <atomic>
 #include <functional>
 #include <shared_mutex>
-// Draft Core engine (Draft Space) - project, media pool, undo/redo and the Editor facade.
+// Draft Core engine (EffectDraft Space) - project, media pool, undo/redo and the Editor facade.
 // The UI never mutates the model directly: every edit goes through Editor, which records
 // an undoable Command. This is what makes unlimited undo/redo and autosave reliable.
 #include <functional>

@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Draft Space) - audio effects (clip, track and master).
+// Draft Core engine (EffectDraft Space) - audio effects (clip, track and master).
 // Processing is block based, 32-bit float. Effects keep internal state (filters, delay
 // lines, envelopes) across consecutive blocks and reset automatically after a seek.
 #include <functional>

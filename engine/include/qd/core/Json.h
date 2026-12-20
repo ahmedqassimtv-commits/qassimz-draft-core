@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Draft Space) - minimal dependency-free JSON value, parser and writer (for project files).
+// Draft Core engine (EffectDraft Space) - minimal dependency-free JSON value, parser and writer (for project files).
 #include <cstdint>
 #include <map>
 #include <memory>
