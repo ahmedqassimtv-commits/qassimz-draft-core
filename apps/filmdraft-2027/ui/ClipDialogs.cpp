@@ -213,6 +213,14 @@ bool Editor::autoDuck(double level, double under, double fade, std::string& why)
         why = "Nothing on the other audio tracks went above " + fixed1(under) + " LUFS: there is nothing to duck under.";
         return false;
     }
+    // DIAGNOSTIC (temporary): the numbers behind a ducking, so a red run names its cause instead of guessing.
+    std::fprintf(stderr, "[duck] start=%.3f dur=%.3f base=%.2f from=%.3f hop=%.3f n=%zu ducks=%zu level=%.2f under=%.2f fade=%.2f\n",
+                 start, duration, base, from, hop, n, ducks, level, under, fade);
+    for (std::size_t i = 0; i < n && i < 24; ++i) {
+        const Json& v = lufs.asArray().at(i);
+        std::fprintf(stderr, "[duck]   i=%zu at=%.3f lufs=%s\n", i, from + hop * double(i + 1) - start,
+                     v.isNumber() ? std::to_string(v.asNumber()).c_str() : "null");
+    }
     // The keyframes: the clip's own level, then a step at each change of state, each step faded by `fade`.
     auto setLevel = [&](double db, double at) {
         return qd_clip_set_volume(m_project, m_seq, clip, std::clamp(db, -96.0, 15.0), std::max(0.0, at)) == 1;
@@ -233,6 +241,21 @@ bool Editor::autoDuck(double level, double under, double fade, std::string& why)
     }
     if (std::fabs(current - base) >= 0.05 && duration - fade > lastAt) {
         if (!setLevel(base, duration - fade)) { why = lastError(); return false; }
+    }
+    {
+        const Json after = clipState(clip);
+        const Json& ks = after.at("keyframes").at("volume");
+        std::fprintf(stderr, "[duck] wrote %zu keyframes:", ks.isArray() ? ks.asArray().size() : 0);
+        if (ks.isArray())
+            for (std::size_t i = 0; i < ks.asArray().size(); ++i) std::fprintf(stderr, " %.3f", ks.asArray().at(i).asNumber());
+        std::fprintf(stderr, "\n");
+        for (double t : {0.1, 0.55, 1.5}) {
+            const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) +
+                                  "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":" + std::to_string(t) + "}}";
+            const auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
+            std::fprintf(stderr, "[duck]   read t=%.2f volumeDb=%s\n", t,
+                         r ? std::to_string(r.value().at("result").at("volumeDb").asNumber(-999)).c_str() : "parse-failed");
+        }
     }
     edited();
     return true;
