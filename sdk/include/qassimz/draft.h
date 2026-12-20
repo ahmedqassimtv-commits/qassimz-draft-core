@@ -638,6 +638,26 @@ QD_API const char* qd_template_clip_slots_json(qd_project* p, qd_id seq, qd_id c
 /* Update editable slots on an existing template clip without opening MotionDraft (undoable; 1 ok, 0 error). */
 QD_API int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char* overrides_json);
 
+/* ---- audio capture (WASAPI input on Windows + virtual test devices on Linux/CI) */
+typedef struct qd_audio_capture qd_audio_capture;
+/* JSON array of capture devices: [{"id","name","isDefault","isVirtual","sampleRate","channels"}]. */
+QD_API const char* qd_audio_capture_devices_json(void);
+/* Allocate/free an audio capture session handle. */
+QD_API qd_audio_capture* qd_audio_capture_create(void);
+QD_API void qd_audio_capture_free(qd_audio_capture* cap);
+/* Select input device by id (NULL or "" = default). Returns 1 on success, 0 on error (qd_last_error). */
+QD_API int qd_audio_capture_set_device(qd_audio_capture* cap, const char* device_id);
+/* Start capturing audio. wav_path NULL/"" runs monitor-only (live levels, no file); non-empty writes PCM-16 WAV.
+ * sample_rate <= 0 defaults to 48000; channels <= 0 defaults to 1. Returns 1 on success, 0 on error. */
+QD_API int qd_audio_capture_start(qd_audio_capture* cap, const char* wav_path, int sample_rate, int channels);
+/* Stop capturing and finalize the WAV header if recording. Returns 1 on success, 0 on error. */
+QD_API int qd_audio_capture_stop(qd_audio_capture* cap);
+/* Live instantaneous linear peak level (0..1) across channels while active (0 when stopped). */
+QD_API double qd_audio_capture_level(qd_audio_capture* cap);
+/* JSON object with live/final status: active, recording, isVirtual, deviceId, deviceName, outputPath,
+ * sampleRate, channels, durationSec, framesCaptured, peakLevel, rmsLevel, peakDb, rmsDb, channelPeaks, lastError. */
+QD_API const char* qd_audio_capture_status_json(qd_audio_capture* cap);
+
 #ifdef __cplusplus
 }
 #endif
