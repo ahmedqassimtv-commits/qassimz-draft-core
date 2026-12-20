@@ -13,10 +13,29 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
 | الحالة | البرامج |
 |---|---|
 | مبني وشغّال على Windows | **FilmDraft Pro 2027**: مونتاج وإنتاج فيديو |
-| له كود في ريبو منفصل، ومفيش برنامج | **MotionDraft Pro** (مكتبة `vfx_core_lib` على المعالج بس)، **FotoDraft** (مكتبة `ps_engine`) |
+| له كود قديم مستني ينتقل جوه المحرك، ومفيش برنامج | **MotionDraft Pro** (`legacy/vfx_core_lib`)، **FotoDraft** (`legacy/ps_engine`). الريبوهات القديمة بتاعتهم اتمسحت، والكود هنا |
 | اسم وخطة، ومفيش كود | AudioDraft، DraftEncoder، VectorDraft، DrawDraft، LayoutDraft، InterfaceDraft، ColorDraft، AssetDraft، ModelDraft، TextureDraft، MaterialDraft، SceneDraft، CharacterDraft، DocumentDraft، PDFDraft، QuickDraft |
 
 **EffectDraft Space** هو البرنامج اللي هيثبّت البرامج ويحدّثها ويفتحها (منطقه موجود في المحرك تحت `engine/hub`، والبرنامج نفسه لسه).
+
+---
+
+## الموقع والروابط
+
+| الرابط | إيه هو | الحالة |
+|---|---|---|
+| [effectdraft.com](https://effectdraft.com) | الموقع الرئيسي: البرامج، EffectDraft Space، Draft AI، الخطط، عربي وإنجليزي | شغال |
+| [account.effectdraft.com](https://account.effectdraft.com/signin/) | الحساب وتسجيل الدخول، وده نفس الحساب اللي البرنامج بيفتح بيه | شغال |
+| [help.effectdraft.com](https://help.effectdraft.com) | مركز المساعدة: مقالات FilmDraft Pro، وبحث، وتقييم المقالات | شغال |
+| [developer.effectdraft.com](https://developer.effectdraft.com) | المطوّرين: الـ SDK، والإضافات، ولوحات HTML، والصيغ المفتوحة | شغال، والمحتوى بيفتح بعد الإطلاق |
+| [blog.effectdraft.com](https://blog.effectdraft.com) | الأخبار وملاحظات التطوير بتواريخها | شغال |
+| [status.effectdraft.com](https://status.effectdraft.com) | حالة الخدمات من فحوصات كل 5 دقايق | شغال. الدفع «لسه ما اتفعّلش» |
+| [fonts.effectdraft.com](https://fonts.effectdraft.com) | مكتبة الخطوط Draft Fonts | شغال |
+| [community.effectdraft.com](https://community.effectdraft.com) و[exchange.effectdraft.com](https://exchange.effectdraft.com) | المنتدى، ومتجر الإضافات (الشراء بيفتح بعدين) | شغال |
+
+- الموقع في ريبو منفصل (`Effectdraft-website-`): Cloudflare Worker ومعاه D1 وR2، والإيميل بـ Resend، والخط العربي Thmanyah.
+- **الدفع لسه مقفول:** Paddle رفض الحساب، والطعن متبعت. لحد ما يتحل، زرار الاشتراك بيرجّع «billing not configured».
+- النشر يدوي من حساب Cloudflare بتاع المالك (`npm run deploy`).
 
 ---
 
@@ -198,23 +217,112 @@ qassimz-draft-core/
 
 ---
 
+## الصيغ
+
+كل صيغة في الجداول دي موجودة **لأن فيه اختبار بيكتبها ويقراها تاني**. صف التصدير اللي مش هينفع على جهاز معيّن بيظهر رمادي وبيقول السبب، بدل ما يقع في النص. والمصدر في الكود: `engine/src/media/ExportMatrix.cpp` و`AudioExport.cpp` و`ImageSequence.cpp`.
+
+### ملفات المشاريع
+
+| البرنامج | الامتداد | الحالة |
+|---|---|---|
+| FilmDraft Pro 2027 | **`.fdproj`** | الصيغة الحالية، وبيحفظ بيها |
+| FilmDraft Pro (قديم) | `.qdmovie` | بيفتحها، عشان المشاريع القديمة ما تضيعش |
+| MotionDraft Pro | `.qdmotion` | محجوزة لما البرنامج يتبني |
+| FotoDraft | `.qdphoto` | محجوزة |
+| AudioDraft | `.qdsound` | محجوزة |
+| أي برنامج | `.qdraft` | ملف عام |
+
+**ليه كده؟** الملف حاوية ZIP، زي فكرة `.docx`. جواه `manifest.json` و`project.json` وصورة مصغّرة، والوسائط لو اتجمّعت.
+- **الحفظ ذري:** بيتكتب في ملف مؤقت، وبعدين بيتعمله rename. فلو الكهربا قطعت وانت بتحفظ، الملف ما يبوظش.
+- **الوقت كسور دقيقة** مش أرقام عشرية، فمفيش فريم بيزحف مع الوقت.
+- **الإصدار القديم بيفتح ملف أحدث:** بيتجاهل اللي مش فاهمه، ومش بيمسحه.
+
+التفاصيل في [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md).
+
+### FilmDraft Pro: الاستيراد
+
+| النوع | الصيغ |
+|---|---|
+| فيديو | MP4، MOV، MKV، AVI، MXF، WebM، M4V، MTS |
+| صوت | WAV، MP3، AAC، M4A، FLAC، AIF/AIFF |
+| صور | PNG، JPG/JPEG، TIFF، PSD بطبقاته، OpenEXR، WebP |
+| مشاريع من برامج تانية | Premiere `.prproj`، Premiere/FCP7 XML، FCPXML، EDL، OpenTimelineIO `.otio` |
+
+فك الترميز بيتعمل بـ FFmpeg، ومعاه dav1d لـ AV1. وفيه فاحص معزول للملفات اللي جاية من برّه (AppContainer)، بس لسه ما اتوصلش بالاستيراد (#75).
+
+### FilmDraft Pro: التصدير (فيديو)
+
+| الصف | الترميز · الحاوية | الصوت | ليه موجود |
+|---|---|---|---|
+| H.264 · MP4 / MOV / MKV / TS / M4V / AVI | H.264 | AAC أو PCM | أكتر صيغة بتشتغل في كل حتة: يوتيوب، والسوشيال، والموبايلات |
+| H.265 (HEVC) · MP4 / MKV | H.265 | AAC | نفس الجودة بنص الحجم تقريباً، ومناسبة لـ 4K. وبتمشي على كرت الشاشة (NVENC/AMF/QSV) أو عملية الترميز المنفصلة |
+| AV1 · MP4 / MKV / WebM | AV1 | AAC أو Opus | الصيغة المفتوحة الأحدث ومن غير رسوم. بتشتغل على كرت الشاشة، أو SVT-AV1 على المعالج |
+| VP9 · WebM / MKV | VP9 | Opus | للويب، ومفتوحة |
+| ProRes 422 HQ · MOV | ProRes | PCM | للمونتاج الاحترافي وتسليم الماستر. والتصدير الذكي بينسخ الفريمات اللي ما اتلمستش من غير ما يعيد ترميزها |
+| DNxHR HQ · MXF / MOV | DNxHR | PCM | للتسليم في البث والمونتاج الاحترافي |
+| CineForm · MOV | CineForm | PCM | ترميز وسيط خفيف للمونتاج |
+| MPEG-4 Part 2 · AVI | MPEG-4 | PCM | للأجهزة والبرامج القديمة |
+| GIF، APNG | صورة متحركة | — | للسوشيال وصفحات الويب |
+| صفوف بمقاس ثابت: DV، XDCAM HD 422 | حسب الصيغة | — | قيد المراجعة (#179). بتصغّر الصورة لحد ما تدخل، وبتحط أسود على الأطراف، ومش بتقص |
+
+**ليه H.264 وH.265 ليهم عملية منفصلة؟** أحسن مرمّزات ليهم (x264 وx265) رخصتها GPL، والرخصة دي تمنع إننا نربطها بمحرك مقفول. عشان كده بيشتغلوا في برنامج لوحده اسمه `draft-gpl-encoder.exe`، والمحرك بيشغّله وما بيربطوش، وسورسه بيطلع معاه.
+ومن غيره، H.264 بيتعمل بـ OpenH264 أو بكرت الشاشة، بس من غير تحكم حقيقي في الجودة.
+
+### FilmDraft Pro: تصدير صوت بس، وتسلسل صور، وصورة واحدة
+
+| النوع | الصيغ |
+|---|---|
+| صوت بس | MP3 320، WAV 16-bit، M4A (AAC)، FLAC، Opus، AIFF |
+| تسلسل صور مترقّم | PNG (8/16-bit)، TIFF (8/16-bit)، JPEG، OpenEXR (32-bit float) |
+| صورة واحدة | PNG، JPEG، TIFF، OpenEXR، WebP، PSD |
+| تبادل المونتاج | Premiere `.prproj`، XML، FCPXML، EDL، OTIO |
+
+**طابور التصدير:** بيصدّر في الخلفية من نسخة ثابتة من المشروع، فتقدر تكمّل مونتاج وهو شغال. وفيه نسبة تقدم، ووقت متبقي، وإيقاف مؤقت، وإلغاء، وإعادة محاولة. وده نفس الأساس اللي DraftEncoder هيتبني عليه.
+
+### MotionDraft Pro: الصيغ (البرنامج لسه ما اتبنتش)
+
+| | الخطة |
+|---|---|
+| ملف المشروع | `.qdmotion` (نفس حاوية ZIP) |
+| جوه FilmDraft Pro | **Draft Link**: تركيبة MotionDraft تتحط في تايم لاين FilmDraft من غير تصدير، زي Dynamic Link عند Adobe. وده موجود في المحرك |
+| التصدير | نفس مصفوفة FilmDraft بالظبط، لأنه نفس المحرك. ومعاها ProRes 4444 وصور بقناة شفافية للموشن |
+| إفكتات After Effects | `qd-aex-host` بيشغّل إضافات `.aex` في عملية منفصلة. بيتبني بس لو الـ AE SDK موجود، ومحتاج مراجعة رخصة |
+| الأساس | `legacy/vfx_core_lib`: التتبّع، والتثبيت، وعزل الخلفية الخضرا، والجزيئات. هتنتقل جوه المحرك على GPU (انظر `legacy/PORTING.md`) |
+
+---
+
 ## اللي اتعمل
 
-- **المحرك:** مشروع بتراجع كامل وحفظ ذري واسترجاع بعد الأعطال، تايم لاين بزمن كسري دقيق، رندر على المعالج وعلى Vulkan بنتيجة واحدة، 47 مؤثر فيديو و11 انتقال و6 مولّدات و29 مؤثر صوت، Loudness على BS.1770، scopes، ACES وHDR (PQ وHLG) وICC وLUT، تشكيل عربي بـ HarfBuzz وFriBidi، تشغيل فوري بصوت WASAPI بيقود الساعة، بروكسي، كاش رندر على القرص.
+- **المحرك:** مشروع بتراجع كامل وحفظ ذري واسترجاع بعد الأعطال، تايم لاين بزمن كسري دقيق، رندر على المعالج وعلى Vulkan بنتيجة واحدة، كل المؤثرات والانتقالات في قايمة Premiere موجودة (83 من 83، `docs/FX_COVERAGE.md`)، وقوالب عناوين جاهزة (10 قوالب بالعربي والإنجليزي)، Loudness على BS.1770، scopes، ACES وHDR (PQ وHLG) وICC وLUT، تشكيل عربي بـ HarfBuzz وFriBidi، تشغيل فوري بصوت WASAPI بيقود الساعة، بروكسي، كاش رندر على القرص.
 - **التبادل:** Premiere XML وFCPXML وEDL وOpenTimelineIO واستيراد `.prproj` وPSD بطبقاته، و36 صيغة تصدير كل واحدة باختبار.
 - **الأمان:** فاحص ملفات معزول في AppContainer ببصمات مثبتة، و10 أهداف fuzzing، وASan وUBSan وTSan في CI.
 - **البرنامج:** FilmDraft Pro 2027 على DraftUI: Home وFirst run وEffect Controls وMulticam وTrim وRender In to Out وNormalize Mix Track وAdd Tracks وMake Subsequence وCopy/Paste Attributes وغيرهم (كل PR مكتوب في `docs/RELEASE_NOTES.md` ووصفه على GitHub).
 - **التسليم:** مثبّت باسم FilmDraft Pro 2027 بيتصرّف على كل PR، وعملية الترميز GPL بتطلع مع الإصدار ومعاها سورسها.
-- **ديسمبر 20:** Qt خرج من البناء (#143)، والـ hub بيفتح البرنامج الصح (#144)، والمثبّت اتظبط (#146، #148). والريبو اتنضف: الموقع القديم وفولدرات مش مستخدمة اتشالوا.
+- **ديسمبر 20:** Qt خرج من البناء (#143)، والـ hub بيفتح البرنامج الصح (#144)، والمثبّت اتظبط (#146، #148). والريبو اتنضف. واتضاف: طابور التصدير (#165)، والملفات المفقودة وربطها من جديد (#161)، وتصدير H.265 بكرت الشاشة (#169).
+
+## وصلنا لفين: التسلسل
+
+| التاريخ | اللي حصل |
+|---|---|
+| 13 ديسمبر 2026 | أول نسخة من Draft Core: المحرك، والـ C API، والاختبارات. وفي نفس اليوم: كرت الشاشة، والبروكسي، وكاش الرندر، والتصدير الذكي، وأدوات المونتاج (Ripple وRoll وSlip وSlide)، وتغيير السرعة، والـ scopes. 22 PR |
+| 14 ديسمبر | أول واجهة لـ FilmDraft Pro (Qt) على المحرك الحقيقي |
+| 15 ديسمبر | دمج `qassimz-core` كله جوه المحرك (26 قسم)، والحفظ الآمن، واسترجاع الشغل بعد الأعطال، والفاحص المعزول |
+| 16 ديسمبر | الصور، وملفات Premiere، وإضافات المؤثرات، وإفكتات After Effects (تجربة)، وCI على Windows، وبوابات الرخص |
+| 17 ديسمبر | الصوت بيطلع من السماعات (WASAPI)، ومزامنة الصوت مع الصورة، ومثبّت بيتبني، وfuzzing لكل قارئ ملفات. **effectdraft.com اتنشر** |
+| 18 ديسمبر | بداية DraftUI، مكتبة الواجهة بتاعتنا اللي هتطلّعنا من Qt |
+| 19 ديسمبر | FilmDraft Pro 2027 على DraftUI بمساحة Editing شغالة، وتسجيل الدخول بحساب EffectDraft، ومصفوفة التصدير كاملة بالاختبارات، وكل زرار معطّل بيقول السبب |
+| 20 ديسمبر | Qt خرج خالص. وعملية الترميز GPL المنفصلة، والمؤثرات بقت 83 من 83، وقوالب العناوين، وطابور التصدير، والملفات المفقودة، وH.265 بكرت الشاشة. والاسم بقى EffectDraft، والريبو اتنضف، والكود القديم اتنقل لـ `legacy/` |
+
+لحد النهارده اتدمج **حوالي 150 PR** (146 في 8 أيام)، وكل واحد عدّى على 8 وظايف CI: Linux، وWindows مرتين، وASan، وTSan مرتين، وfuzzing، والبوابات.
 
 ## اللي فاضل وهيتعمل
 
 التفاصيل والترتيب في [docs/ROADMAP.md](docs/ROADMAP.md). باختصار:
 
 1. **قبل أي إصدار:** التراخيص (مصدر FFmpeg وx264 وx265، EULA، ملف الإشعارات)، شهادة توقيع الكود، مراجعة قانونية لبراءات H.264 وHEVC وAAC وOpenH264 ورخصة خط ZT Nature، واسم المكتبة `EffectDraftCore.dll`.
-2. **إكمال FilmDraft Pro 2027:** توصيل الفاحص المعزول بالاستيراد (#75)، Offline media وLink Media، Adjustment layers، الـ 32 مؤثر الناقصين، الأوامر والشاشات اللي لسه، العربي كامل (#145).
+2. **إكمال FilmDraft Pro 2027:** توصيل الفاحص المعزول بالاستيراد (#75)، وAdjustment layers (#166)، واختبار القبول (#167)، وتسجيل الصوت (#170)، والتفريغ العربي (#172)، والعربي كامل (#145)، والأوامر اللي لسه ما اتوصلتش بالواجهة (الجرد في #155).
 3. **برامج على المحرك الحالي:** DraftEncoder وAssetDraft وColorDraft وAudioDraft.
-4. **دمج المكتبات المنفصلة:** `vfx_core_lib` و`ps_engine` جوه Draft Core على GPU، ثم MotionDraft Pro وFotoDraft وDrawDraft.
+4. **نقل الكود القديم:** `legacy/vfx_core_lib` و`legacy/ps_engine` جوه Draft Core على GPU (`legacy/PORTING.md`)، وبعدهم MotionDraft Pro وFotoDraft وDrawDraft.
 5. **محركات جديدة:** المتجهات، تخطيط الصفحات وPDF، الذكاء الاصطناعي على الجهاز، ثم 3D.
 6. **المنصة:** الحسابات، التحديثات، السحابة، الخطوط، المراجعة، وsdk للإضافات.
 
@@ -320,11 +428,57 @@ ctest --test-dir build/qcore
 
 ---
 
-## التراخيص
+## المكتبات والتراخيص
 
-- الكود ملك **EffectDraft**، برنامج خاص ومغلق المصدر (انظر [LICENSE](LICENSE)).
-- **LGPL، مربوطة ديناميكياً بس:** FFmpeg وFriBidi. المرمّزات اللي جوه FFmpeg: LAME (LGPL)، وOpenH264 وlibvpx وSVT-AV1 وdav1d وOpus وVorbis (رخص من نوع BSD)، ومرمّزات كروت الشاشة AMF وNVENC وQSV بتتحمّل وقت التشغيل.
-- **GPL، في عملية منفصلة بس:** `draft-gpl-encoder` (FFmpeg GPL وx264 وx265)، ومصدره بيطلع معاه. بوابة `check_encoder_boundary.py` بتمنع أي ربط ليه في المحرك.
-- **رخص مفتوحة تسمح بالاستخدام المغلق:** FreeType، HarfBuzz، Little CMS، zlib، libpng، Expat، ICU، SQLite، libsodium، WebView2 SDK، Vulkan.
-- **الخطوط:** Vazirmatn (OFL). ZT Nature: لسه مستني رخصة مكتوبة من Zelowtype.
-- كل رخصة بتتنسخ لـ `Common\licenses` في التثبيت. البنود المفتوحة (OpenH264، HEVC وAAC، توقيع الكود، العلامة التجارية) محتاجة مراجعة قانونية قبل البيع.
+### الكود بتاعنا
+**EffectDraft** هي صاحبة الكود، وهو برنامج خاص ومغلق المصدر. ممنوع نسخه أو نشره من غير إذن مكتوب (انظر [LICENSE](LICENSE)).
+
+### المكتبات اللي بنستخدمها
+
+| المكتبة | بتعمل إيه عندنا | الرخصة | إزاي مربوطة |
+|---|---|---|---|
+| **FFmpeg** (avcodec، avformat، swscale، swresample، avfilter، avdevice) | فك وترميز كل الفيديو والصوت | LGPL 2.1+ | **DLL منفصلة بس** |
+| **FriBidi** | اتجاه النص العربي | LGPL 2.1+ | **DLL منفصلة بس** |
+| LAME (جوه FFmpeg) | MP3 | LGPL | جوه DLL بتاعة FFmpeg |
+| OpenH264 | H.264 من غير GPL | BSD-2 (وبراءة الاختراع ليها شرط، شوف تحت) | جوه DLL بتاعة FFmpeg |
+| libvpx، SVT-AV1، dav1d، Opus، Vorbis، libwebp | VP9، وAV1، وOpus، وVorbis، وWebP | BSD | جوه DLL بتاعة FFmpeg |
+| AMF، NVENC، Intel VPL | الترميز على كروت AMD وNVIDIA وIntel | MIT | بيتحمّلوا وقت التشغيل |
+| HarfBuzz | تشكيل الحروف العربية | MIT | DLL |
+| FreeType | رسم الخطوط | FreeType License | DLL |
+| Little CMS | إدارة الألوان (ICC) | MIT | DLL |
+| ICU | النصوص والأبجدية | Unicode License | DLL |
+| libsodium | التوقيع والتشفير | ISC | DLL |
+| SQLite | قواعد البيانات الداخلية | Public domain | DLL |
+| zlib، libpng، Expat | ضغط، وPNG، وXML | zlib / libpng / MIT | DLL |
+| Vulkan loader | كرت الشاشة | Apache 2.0 | DLL |
+| WebView2 SDK | لوحات HTML جوه البرنامج | رخصة Microsoft | DLL |
+| whisper.cpp (قيد المراجعة #172) | تفريغ الكلام عربي وإنجليزي | MIT | ثابتة. والموديلات **مش** في المثبّت، وبتتنزل بموافقة المستخدم |
+| **x264، x265، FFmpeg بنسخة GPL** | H.264 وH.265 بجودة حقيقية | **GPL 2** | **عملية منفصلة بس** (`draft-gpl-encoder.exe`)، وسورسها بيطلع معاها |
+| GoogleTest | الاختبارات بس | BSD-3 | مش بيتشحن |
+
+### الخطوط
+
+| الخط | فين | الرخصة |
+|---|---|---|
+| Vazirmatn | البرنامج | SIL OFL |
+| ZT Nature | البرنامج | ⚠️ لسه مستني رخصة مكتوبة من Zelowtype قبل البيع |
+| Thmanyah (ثمانية) | الموقع | حسب ملف الرخص في ريبو الموقع |
+
+### القواعد اللي بتحمينا (والبوابات اللي بتفرضها)
+
+1. **LGPL = ربط ديناميكي بس.** FFmpeg وFriBidi DLL منفصلة، والمستخدم يقدر يبدّلها. `check_linked_ffmpeg.py` و`check_ffmpeg_licence.py` بيمنعوا أي feature بتاعة GPL.
+2. **GPL = عملية منفصلة بس.** `check_encoder_boundary.py` بيفشّل البناء لو المحرك اتربط بـ x264 أو x265.
+3. **كل رخصة بتتنسخ** لـ `Common\licenses` في التثبيت.
+4. **مفيش كود منقول** من مشروع رخصته ما تسمحش، ومفيش أي أصول أو شعارات من Adobe.
+
+### البنود المفتوحة (قرار المالك، مش قرار agent)
+
+| البند | ليه مهم |
+|---|---|
+| براءات H.264 وHEVC وAAC | الترميز ممكن يحتاج رخصة براءة اختراع حسب البلد وطريقة البيع |
+| OpenH264 | رخصة Cisco للبراءة بتغطي النسخة اللي Cisco بتبنيها بس، وإحنا بنبنيها من السورس |
+| ZT Nature | محتاجة رخصة مكتوبة |
+| After Effects SDK | محتاج مراجعة قبل شحن `qd-aex-host` |
+| شهادة توقيع الكود | من غيرها Windows بيحذّر المستخدم وهو بيثبّت |
+| مصدر FFmpeg وFriBidi وx264 وx265 مع كل إصدار، وEULA في المثبّت | شغال عليها في فرع `legal/licence-compliance` |
+| العلامة التجارية «EffectDraft» | تسجيل الاسم |
