@@ -1400,7 +1400,19 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
         const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
         return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("audioTracks");
     };
-    const double before = audioTracks().asArray().at(0).at("volumeDb").asNumber();
+    // Which entry is the track the clip is on: the sequence already has audio tracks of its own, so the index is
+    // looked up by id rather than assumed.
+    const auto trackIndex = [&]() {
+        const auto& arr = audioTracks().asArray();
+        for (std::size_t i = 0; i < arr.size(); ++i) {
+            const qd::Json& id = arr.at(i).at("id");
+            const qd_id got = id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber());
+            if (got == a1) return i;
+        }
+        return std::size_t(0);
+    };
+    const std::size_t onTrack = trackIndex();
+    const double before = audioTracks().asArray().at(onTrack).at("volumeDb").asNumber();
     FCHECK(std::fabs(before) < 1e-6);
     ed.command("Normalize Mix Track…");
     FCHECK(ed.dialogOpen() == "normalize-track");
@@ -1409,12 +1421,14 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     (*ed.dialogTextForTests())["target"] = "-20.0";
     FCHECK(ed.acceptClipDialogForTests() && ed.dialogOpen().empty());
     const auto after = audioTracks();
-    const double moved = after.asArray().at(0).at("volumeDb").asNumber();
+    const double moved = after.asArray().at(onTrack).at("volumeDb").asNumber();
     FCHECK(std::fabs(moved - (-20.0 - measured)) < 0.6);
-    // The other audio track is back exactly as it was: unmuted, untouched.
-    FCHECK(after.asArray().at(1).at("id").isNumber() || after.asArray().at(1).at("id").isString());
-    FCHECK(!after.asArray().at(1).at("muted").asBool());
-    FCHECK(std::fabs(after.asArray().at(1).at("volumeDb").asNumber()) < 1e-6);
+    // Every other audio track is back exactly as it was: unmuted, untouched.
+    for (std::size_t i = 0; i < after.asArray().size(); ++i) {
+        if (i == onTrack) continue;
+        FCHECK(!after.asArray().at(i).at("muted").asBool());
+        FCHECK(std::fabs(after.asArray().at(i).at("volumeDb").asNumber()) < 1e-6);
+    }
     FCHECK(a2 != 0);
     // Measuring again now reads the target: the move was real, not a bookkeeping change.
     ed.command("Normalize Mix Track…");

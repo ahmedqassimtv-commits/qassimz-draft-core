@@ -152,7 +152,7 @@ void Editor::openClipDialog(const std::string& kind) {
         d.h = 210;
         d.text["target"] = "-23.0";
         d.text["measured"] = fixed1(measured);
-        d.choice["track"] = int(trackOfClip(sel.front()));
+        d.text["track"] = std::to_string(trackOfClip(sel.front()));  // ids are 64-bit: d.choice holds ints
     } else if (kind == "paste-attrs") {
         if (sel.empty() || !m_attrClip.filled) return;
         d.w = 380;
@@ -359,7 +359,7 @@ bool Editor::acceptClipDialog() {
             }
         }
     } else if (d.kind == "normalize-track") {
-        const qd_id track = qd_id(d.choice.at("track"));
+        const qd_id track = std::strtoull(d.text.at("track").c_str(), nullptr, 10);
         const double target = std::atof(d.text.at("target").c_str());
         // The measurement was taken when the dialog opened and is shown in it: measuring again here would mute the
         // other tracks a second time for no reason, and the number the user is looking at is the one to move from.
@@ -375,9 +375,6 @@ bool Editor::acceptClipDialog() {
             ok = std::fabs(delta) < 0.05 ? true
                                          : qd_track_set_level(m_project, m_seq, track, "volume", std::clamp(current + delta, -96.0, 15.0)) == 1;
             if (!ok) why = lastError();
-            // Named on stderr as well as in the dialog: a silent refusal here is what made this take three runs to see.
-            if (!ok) std::fprintf(stderr, "normalize mix track: %s (track %llu, target %.2f, measured %.2f, current %.2f)\n",
-                                  why.c_str(), (unsigned long long)track, target, now, current);
         }
     } else if (d.kind == "paste-attrs") {
         unsigned what = 0;
