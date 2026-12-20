@@ -118,6 +118,12 @@ void Editor::openClipDialog(const std::string& kind) {
         m_editId = "dlg:name";
         m_editText = nullptr;
         m_caret = d.text["name"].size();
+    } else if (kind == "paste-attrs") {
+        if (sel.empty() || !m_attrClip.filled) return;
+        d.w = 380;
+        d.h = 330;
+        // Everything the clipboard carries is pasted unless it is unticked: that is what Paste Attributes is for.
+        for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects"}) d.flag[k] = true;
     } else if (kind == "remove-attrs") {
         if (sel.empty()) return;
         d.w = 380;
@@ -205,6 +211,16 @@ void Editor::paintClipDialog(const Rect& card) {
         const std::size_t n = m_selected.size();
         text("The " + std::to_string(n) + (n == 1 ? " selected clip becomes" : " selected clips become") + " one clip that opens as its own sequence.",
              {card.x + 16, card.y + 88, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "paste-attrs") {
+        dialogFrame(card, "Paste Attributes");
+        text("From " + (m_attrClip.name.empty() ? std::string("the copied clip") : m_attrClip.name),
+             {card.x + 16, card.y + 52, card.w - 32, 14}, 11.5f, C::textMuted);
+        static const std::pair<const char*, const char*> kPRows[] = {{"motion", "Motion"}, {"opacity", "Opacity"},
+            {"effects", "Video Effects"}, {"timeremap", "Time Remapping"}, {"volume", "Volume"}, {"audioeffects", "Audio Effects"}};
+        for (int i = 0; i < 6; ++i)
+            checkBox(std::string("pa:") + kPRows[i].first, card.x + 16, card.y + 78 + float(i) * 28, d.flag[kPRows[i].first], kPRows[i].second);
+        text("Untick what should not be pasted onto the selected clips.", {card.x + 16, card.y + 250, card.w - 32, 14}, 11.5f,
+             C::textFaint);
     } else if (d.kind == "remove-attrs") {
         dialogFrame(card, "Remove Attributes");
         text("Attributes", {card.x + 16, card.y + 56, 200, 13}, 11, C::textFaint, 600);
@@ -296,6 +312,21 @@ bool Editor::acceptClipDialog() {
                 ok = false;
                 if (why.empty()) why = lastError();
             }
+        }
+    } else if (d.kind == "paste-attrs") {
+        unsigned what = 0;
+        for (auto [key, bit] : {std::pair<const char*, unsigned>{"motion", 1}, {"opacity", 2}, {"effects", 4},
+                                {"timeremap", 8}, {"volume", 16}, {"audioeffects", 32}})
+            if (d.flag.count(key) && d.flag.at(key)) what |= bit;
+        if (what == 0) {
+            ok = false;
+            why = "Choose at least one attribute to paste.";
+        } else if (!m_attrClip.filled || m_attrClip.sequence != m_seq) {
+            ok = false;
+            why = "Copy a clip in this sequence first.";
+        } else {
+            ok = qd_clips_paste_attributes(m_project, m_seq, m_attrClip.clip, sel.data(), int(sel.size()), what) == 1;
+            if (!ok) why = lastError();
         }
     } else if (d.kind == "remove-attrs") {
         unsigned what = 0;
