@@ -428,7 +428,12 @@ void Editor::paintHome(float w, float h) {
         body.color = T(C::textMuted);
         body.wrap = true;
         body.lineHeight = 15.5f;
-        (void)m_c->text(n.body, {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
+        // In the Arabic interface this sentence has no Arabic on the board, so it is drawn as it is - and it is longer
+        // than the Arabic the box was drawn for. It ends in an ellipsis rather than being cut mid-word at the box's
+        // edge, so the picture says "there is more here" instead of showing half a letter.
+        if (m_arabic) body.ellipsis = true;
+        (void)m_c->text(m_arabic ? arabicShown(n.body) : std::string_view(n.body),
+                        {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
         ny += n.h + 10;
     }
     // Main column: from 252 to 32 px before the right column.

@@ -619,6 +619,10 @@ jobs:
           $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
           New-Item -ItemType Directory -Force -Path $settings | Out-Null
           $prefs = Join-Path $settings 'preferences.json'
+          # A clean start: the steps before this one start and kill the program, and a killed program leaves a
+          # recovery snapshot that would put the crash-recovery dialog over the picture. What is pictured has to be
+          # the screen, not a dialog a previous step caused.
+          Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
           # First run done, so the program opens on Home; Arabic strings; the layout mirrored; Vazirmatn on.
           $arabic = [char]0x0627 + [char]0x0644 + [char]0x0639 + [char]0x0631 + [char]0x0628 + [char]0x064A + [char]0x0629
           $json = '{"General/First run":"done","Appearance/Interface language":"' + $arabic + '","Appearance/Right-to-left panel layout":true,"Appearance/Use Vazirmatn for Arabic text":true}'
