@@ -1075,6 +1075,9 @@ bool Editor::selectGap(qd_id track, double at) {
     m_selected.clear();
     m_gap = {track, at};
     m_host.invalidate();
+    return true;
+}
+
 // The end of a Slip or Slide drag. `delta` is how far the pointer moved on the timeline, in seconds. Slip, as in
 // Premiere: dragging right shows earlier source frames, so the clip's source In moves the other way.
 bool Editor::toolDragClip(qd_id id, double delta) {
