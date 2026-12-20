@@ -117,7 +117,7 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     // being read, so what is given up is the tail of a long file name, ended in an ellipsis rather than cut at the edge.
     const std::string head = shownText("Reference: ");
     const std::string tail = " · " + tc(time);
-    const float room = pic.w - 32 - 20;
+    const float room = pic.w - 32 - 32;
     // `shown` shortened to the longest whole characters that fit, with an ellipsis, so a long name is cut between
     // letters rather than at the box's edge: half a glyph is what the board never draws.
     std::string mid = shown;
@@ -132,8 +132,10 @@ void Editor::paintReferenceMonitor(const Rect& b) {
         mid += "\u2026";
     }
     const std::string label = head + mid + tail;
-    // The pill is 20 wider than the text (10 px each side), so the engine's own rounding cannot clip the last glyph.
-    const float lw = std::min(pic.w - 32, std::ceil(measure(label, 11)) + 20);
+    // The pill is 32 wider than the text (16 px each side). The label mixes Arabic and Latin, and the engine measures
+    // the mixed string a little shorter than it lays it out - measured exactly, the last glyph was still cut and the
+    // ellipsis took the timecode instead of the name. The slack is what makes the measurement and the layout agree.
+    const float lw = std::min(pic.w - 32, std::ceil(measure(label, 11)) + 32);
     m_c->fillRoundRect({pic.x + 16, pic.bottom() - 39, lw, 23}, 3, rgba(0x000000B3));
     TextStyle labelStyle;
     labelStyle.size = 11;
