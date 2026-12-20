@@ -35,6 +35,32 @@ PTEST(workspace_presets_layout_and_docking) {
             PCHECK(again.ok() && again.value().layout(1920, 1080).size() == w.value().layout(1920, 1080).size());
         }
 
+    {
+        // Opening a panel puts it where the board puts it. Every panel opened from the Window menu used to land in the
+        // largest stack, which is the timeline's, so a Reference Monitor or a clip turned up as a tab beside the
+        // sequence. A panel the board does not place still falls back to the largest stack.
+        auto e = ws::preset("effect", "Editing").value();
+        auto stackOf = [](ws::Workspace& x, const std::string& panel) {
+            std::string path;
+            for (const auto& pr : x.layout(1920, 1080))
+                if (pr.panel == panel) path = pr.stackPath;
+            return path;
+        };
+        const std::string srcHome = stackOf(e, "source"), progHome = stackOf(e, "program");
+        const std::string tlHome = stackOf(e, "timeline"), propsHome = stackOf(e, "properties");
+        PCHECK(!srcHome.empty() && !tlHome.empty() && srcHome != tlHome);
+        PCHECK(e.close("source") && !e.contains("source"));
+        PCHECK(e.open("source") && stackOf(e, "source") == srcHome);
+        // The board does not draw the Reference Monitor in this layout, so it goes where the program asks - beside the
+        // Program monitor - and never into the timeline's tabs, which is where it used to land.
+        PCHECK(e.open("reference_monitor", "program") && stackOf(e, "reference_monitor") == progHome);
+        PCHECK(stackOf(e, "reference_monitor") != tlHome);
+        // A hidden panel opens as its own stack's visible tab.
+        PCHECK(e.close("properties") && e.open("properties") && stackOf(e, "properties") == propsHome);
+        // A panel the board does not place has no home, so it goes to the largest stack rather than nowhere.
+        PCHECK(e.open("nowhere_panel") && e.contains("nowhere_panel"));
+    }
+
     auto w = ws::preset("effect", "Editing").value();
     // Editing is the board "Main": its panels fill 1432 x 822 (from 4,74 to 1436,896) with 4 px gaps, and the
     // groups land where the board draws them (Source 562 wide, Program 562, Properties 300; Timeline 980).

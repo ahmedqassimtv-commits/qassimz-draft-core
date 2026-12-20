@@ -172,6 +172,9 @@ public:
     void openInSourceForTests(int i) { openInSource(i); }
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
+    // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare
+    // workspace.open does not). Returns false when no menu row names that panel.
+    bool openPanelById(const std::string& id);
     std::pair<int, int> trimShiftForTests() const { return {m_trim.shiftOut, m_trim.shiftIn}; }
     void trimForTests(int frames, int side) { trimBy(frames, side); }
     const auto& referenceForTests() const { return m_ref; }

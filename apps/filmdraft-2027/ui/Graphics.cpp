@@ -505,6 +505,23 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             scriptTrace("clickHit %s: down returned", prefix.c_str());
             mouseUp(cx, cy, 0);
             scriptTrace("clickHit %s: up returned", prefix.c_str());
+        } else if (name == "media.open") {
+            // A file into the Source monitor, as double-clicking it in the Media Browser does.
+            const std::string want = str("path");
+            int idx = -1;
+            for (int i = 0; i < int(m_media.size()) && idx < 0; ++i)
+                if (want.empty() ? i == int(prm.isObject() ? prm.at("index").asInt() : 0) : m_media[std::size_t(i)].path == want)
+                    idx = i;
+            if (idx < 0) return "media.open: no such item";
+            openInSource(idx);
+        } else if (name == "panel.open") {
+            // A panel from the Window menu: opened where the layout puts it, and shown.
+            const std::string panel = str("panel");
+            if (panel.empty()) return "panel.open: no panel";
+            // Through the Window menu's own command, not straight into the workspace: the menu is what supplies the
+            // placement hint for a panel the board does not draw, so a step that called workspace.open itself put the
+            // panel somewhere no user would see it - and the picture then proved nothing about where it lands.
+            if (!openPanelById(panel)) return "panel.open: no Window menu row for " + panel;
         } else if (name == "project.save") {
             if (m_projectPath.empty()) return "project.save: no location";
             save(false);
