@@ -72,6 +72,33 @@ struct NestScope {
     ~NestScope() { --t_nestDepth; }
 };
 
+constexpr int kMaxMatteDepth = 4;
+thread_local int t_matteDepth = 0;
+struct MatteScope {
+    MatteScope() { ++t_matteDepth; }
+    ~MatteScope() { --t_matteDepth; }
+};
+
+// If the clip has an enabled Posterize Time effect, snap timeline time `t` onto the requested frame-rate grid
+// using exact Rational arithmetic so the clip holds each frame cleanly with no floating-point drift.
+Time posterizedTimelineTime(const Sequence& seq, const Clip& clip, Time t) {
+    Time lt = clip.localTime(t);
+    bool changed = false;
+    for (const auto& fx : clip.effects) {
+        if (!fx || !fx->enabled() || fx->typeName() != "fx.time.posterize_time") continue;
+        const float fps = std::clamp(fx->getFloat("frame_rate", lt), 0.1f, 120.0f);
+        const int64_t fpsMilli = std::max<int64_t>(100, std::llround(static_cast<double>(fps) * 1000.0));
+        const Rational stepDur(1000, fpsMilli);
+        const Rational idxR = lt / stepDur;
+        const int64_t idx = idxR.num >= 0 ? (idxR.num / idxR.den) : ((idxR.num - idxR.den + 1) / idxR.den);
+        lt = stepDur * Rational(idx);
+        changed = true;
+    }
+    if (!changed) return t;
+    const Time maxT = std::max(clip.start, clip.end() - seq.frameRate.frameDuration());
+    return std::clamp(clip.start + lt, clip.start, maxT);
+}
+
 uint64_t hashKey(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     uint64_t h = 1469598103934665603ull;
     for (uint64_t v : {a, b, c, d}) { h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2); }
@@ -237,18 +264,21 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
 Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t,
                                           float quality) {
     int aw = 0, ah = 0;
-    auto srcR = clipSource(seq, clip, t, quality, &aw, &ah);
+    const Time sampleT = posterizedTimelineTime(seq, clip, t);
+    auto srcR = clipSource(seq, clip, sampleT, quality, &aw, &ah);
     if (!srcR) return srcR;
     ConstImagePtr src = srcR.value();
     if (!src) return src;
     // The clip is fitted to the frame by its source size. An effect may return a larger image, grown evenly on every
     // side (a glow spilling past the edge): the fit stays that of the source and the centre stays the centre.
     const int baseW = src->width(), baseH = src->height();
+    const int cw = std::max(1, static_cast<int>(seq.width * quality));
+    const int ch = std::max(1, static_cast<int>(seq.height * quality));
 
     // Effects chain, evaluated in clip-local time on the source image.
     if (!clip.effects.empty()) {
         RenderContext ctx;
-        ctx.time = clip.localTime(t);
+        ctx.time = clip.localTime(sampleT);
         ctx.rate = seq.frameRate;
         ctx.width = aw;
         ctx.height = ah;
@@ -257,19 +287,33 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.sequenceName = seq.name;
         ctx.mediaFileName = std::filesystem::path(clip.mediaPath).filename().string();
         ctx.sequenceTime = t;
-        ctx.mediaTime = clip.sourceTime(t);
+        ctx.mediaTime = clip.sourceTime(sampleT);
         for (const auto& fx : clip.effects) {
             if (!fx->enabled()) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, src->width(), src->height());
+            if (fx->typeName() == "fx.keying.track_matte_key") {
+                const int matteIdx = static_cast<int>(std::lround(fx->getFloat("matte", ctx.time)));
+                if (matteIdx >= 1 && static_cast<size_t>(matteIdx) <= seq.videoTracks.size() && t_matteDepth < kMaxMatteDepth) {
+                    const Track& mTrack = *seq.videoTracks[static_cast<size_t>(matteIdx - 1)];
+                    if (&mTrack != &track) {
+                        ConstImagePtr matteImg;
+                        if (ClipPtr mClip = mTrack.clipAt(t); mClip && mClip->enabled && mClip->useVideo) {
+                            MatteScope guard;
+                            if (auto mr = clipImage(seq, mTrack, *mClip, t, quality); mr && mr.value()) matteImg = mr.value();
+                        }
+                        if (!matteImg) matteImg = std::make_shared<Image>(cw, ch);
+                        ctx.externals["track_matte"] = matteImg;
+                    }
+                }
+            }
             ConstImagePtr in[1] = {src};
             ImagePtr out = fx->process(ctx, in);
+            ctx.externals.erase("track_matte");
             if (out) src = out;
         }
     }
 
     // Place on a canvas with the clip's motion (fit-to-frame + user transform).
-    const int cw = std::max(1, static_cast<int>(seq.width * quality));
-    const int ch = std::max(1, static_cast<int>(seq.height * quality));
     const Time lt = clip.localTime(t);
     auto layer = std::make_shared<Image>(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
@@ -316,15 +360,18 @@ gpu::DevicePtr Renderer::gpuDevice() {
 Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Clip& clip,
                                                Time t, float quality) {
     int aw = 0, ah = 0;
-    auto srcR = clipSource(seq, clip, t, quality, &aw, &ah);
+    const Time sampleT = posterizedTimelineTime(seq, clip, t);
+    auto srcR = clipSource(seq, clip, sampleT, quality, &aw, &ah);
     if (!srcR) return srcR.error();
     if (!srcR.value()) return gpu::TexturePtr{};
     gpu::TexturePtr cur = dev.uploadImage(*srcR.value());  // 8-bit sources go up as 8-bit
     const int baseW = srcR.value()->width(), baseH = srcR.value()->height();  // fit by the source (see clipImage)
+    const int cw = std::max(1, static_cast<int>(seq.width * quality));
+    const int ch = std::max(1, static_cast<int>(seq.height * quality));
 
     if (!clip.effects.empty()) {
         RenderContext ctx;
-        ctx.time = clip.localTime(t);
+        ctx.time = clip.localTime(sampleT);
         ctx.rate = seq.frameRate;
         ctx.width = aw;
         ctx.height = ah;
@@ -333,26 +380,49 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         ctx.sequenceName = seq.name;
         ctx.mediaFileName = std::filesystem::path(clip.mediaPath).filename().string();
         ctx.sequenceTime = t;
-        ctx.mediaTime = clip.sourceTime(t);
+        ctx.mediaTime = clip.sourceTime(sampleT);
         for (const auto& fx : clip.effects) {
             if (!fx->enabled()) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, cur->width(), cur->height());
+            gpu::TexturePtr matteTex;
+            if (fx->typeName() == "fx.keying.track_matte_key") {
+                const int matteIdx = static_cast<int>(std::lround(fx->getFloat("matte", ctx.time)));
+                if (matteIdx >= 1 && static_cast<size_t>(matteIdx) <= seq.videoTracks.size() && t_matteDepth < kMaxMatteDepth) {
+                    const Track& mTrack = *seq.videoTracks[static_cast<size_t>(matteIdx - 1)];
+                    if (&mTrack != &track) {
+                        if (ClipPtr mClip = mTrack.clipAt(t); mClip && mClip->enabled && mClip->useVideo) {
+                            MatteScope guard;
+                            if (auto mr = clipLayerGpu(dev, seq, mTrack, *mClip, t, quality); mr && mr.value())
+                                matteTex = mr.value();
+                        }
+                        if (!matteTex) {
+                            matteTex = dev.create(cw, ch);
+                            dev.fill(*matteTex, {0, 0, 0, 0});
+                        }
+                    }
+                }
+            }
             gpu::TexturePtr next;
             if (fx->supportsGpu()) {
-                gpu::Texture* in[1] = {cur.get()};
-                next = fx->processGpu(dev, ctx, in);
+                if (matteTex) {
+                    gpu::Texture* in[2] = {cur.get(), matteTex.get()};
+                    next = fx->processGpu(dev, ctx, in);
+                } else {
+                    gpu::Texture* in[1] = {cur.get()};
+                    next = fx->processGpu(dev, ctx, in);
+                }
             }
             if (!next) { // CPU fallback for effects without a GPU kernel (identical result, slower)
                 ConstImagePtr img = std::make_shared<Image>(dev.download(*cur));
+                if (matteTex) ctx.externals["track_matte"] = std::make_shared<Image>(dev.download(*matteTex));
                 ConstImagePtr in[1] = {img};
                 if (ImagePtr out = fx->process(ctx, in)) next = dev.upload(*out);
+                ctx.externals.erase("track_matte");
             }
             if (next) cur = next;
         }
     }
 
-    const int cw = std::max(1, static_cast<int>(seq.width * quality));
-    const int ch = std::max(1, static_cast<int>(seq.height * quality));
     const Time lt = clip.localTime(t);
     auto layer = dev.create(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
