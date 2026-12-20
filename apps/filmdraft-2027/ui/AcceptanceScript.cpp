@@ -112,6 +112,30 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         }
         m_selected = {clip};
         edited();
+    } else if (name == "media.importChecked") {
+        // The import the acceptance run uses. The device run's media.import reports a failure by opening a dialog, and
+        // a dialog nobody can click is a run that hangs until its timeout: this one writes each file's outcome to the
+        // log the verifier keeps and returns the failure to the script, which stops at the step that failed.
+        if (!m_project) return "media.importChecked: no project";
+        std::vector<std::string> files;
+        if (prm.isObject() && prm.at("files").isArray())
+            for (const auto& f : prm.at("files").asArray()) files.push_back(f.asString());
+        if (files.empty()) return "media.importChecked: no files";
+        std::vector<const char*> ptrs;
+        for (const auto& f : files) ptrs.push_back(f.c_str());
+        const qd::Json imported = qd::Json::parse(qd_media_import(m_project, ptrs.data(), int(ptrs.size()), 0)).value();
+        std::string failed;
+        const qd::Json& failures = imported.at("failed");
+        if (failures.isArray())
+            for (const auto& f : failures.asArray()) {
+                std::fprintf(stderr, "media.importChecked: %s: %s\n", f.at("path").asString().c_str(),
+                             f.at("reason").asString().c_str());
+                failed += (failed.empty() ? "" : "; ") + f.at("path").asString() + ": " + f.at("reason").asString();
+            }
+        std::fprintf(stderr, "media.importChecked: %d of %d imported\n", int(files.size()) - (failures.isArray() ? int(failures.asArray().size()) : 0),
+                     int(files.size()));
+        if (!failed.empty()) return "media.importChecked: " + failed;
+        refresh();
     } else if (name == "timeline.place") {
         // The imported items on the timeline, end to end: picture on the first video track, its sound on the first
         // audio track, the same overwrite edit a drop makes. The sequence keeps its own size and rate, which is what

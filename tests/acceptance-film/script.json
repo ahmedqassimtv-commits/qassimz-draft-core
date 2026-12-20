@@ -1,7 +1,7 @@
 [
   ["project.create", {"name": "Acceptance", "location": "{OUT}"}],
   ["sequence.create", {"name": "Acceptance 1080p25", "width": 1920, "height": 1080, "fps": 25}],
-  ["media.import", {"files": ["{MEDIA}/clip-a.mp4", "{MEDIA}/clip-b.mp4", "{MEDIA}/clip-c.mp4"]}],
+  ["media.importChecked", {"files": ["{MEDIA}/clip-a.mp4", "{MEDIA}/clip-b.mp4", "{MEDIA}/clip-c.mp4"]}],
   ["timeline.place", {"media": [0, 1, 2]}],
   ["clip.split", {"at": 2.0}],
   ["clip.select", {"index": 0}],
