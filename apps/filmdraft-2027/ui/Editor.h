@@ -690,6 +690,8 @@ private:
         std::function<void(const std::string&)> onText;  // "edit-text": what OK does with the text
     };
     void askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done);
+    void askAddTracks();      // Sequence > Add Tracks: how many video and how many audio
+    void acceptAddTracks();
     void acceptDialog();  // the amber button / Enter
     void acceptNewProject();
     void acceptNewSequence();

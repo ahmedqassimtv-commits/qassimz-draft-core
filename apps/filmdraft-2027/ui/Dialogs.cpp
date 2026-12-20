@@ -284,6 +284,18 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
              m_dialog->kind == "export-frame")
         paintClipDialog(card);
+    else if (m_dialog->kind == "add-tracks") {
+        Dialog& d = *m_dialog;
+        const Rect body = dialogFrame(card, "Add Tracks");
+        text("Video tracks", {body.x + 16, body.y + 18, 130, 14}, 12, C::textMuted);
+        textField("at:video", {body.x + 150, body.y + 12, 70, 24}, d.text["video"]);
+        text("Audio tracks", {body.x + 16, body.y + 50, 130, 14}, 12, C::textMuted);
+        textField("at:audio", {body.x + 150, body.y + 44, 70, 24}, d.text["audio"]);
+        const float by = card.bottom() - 37;
+        dialogButton("at:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
+        d.primary = [this] { acceptDialog(); };
+        dialogButton("at:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+    }
     else if (m_dialog->kind == "edit-text") {
         Dialog& d = *m_dialog;
         const Rect body = dialogFrame(card, d.title);
@@ -293,6 +305,35 @@ void Editor::paintDialog(float w, float h) {
         d.primary = [this] { acceptDialog(); };
         dialogButton("et:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
     }
+}
+
+// Sequence > Add Tracks: the two numbers Premiere asks for, and nothing else.
+void Editor::askAddTracks() {
+    Dialog d;
+    d.kind = "add-tracks";
+    d.w = 300;
+    d.h = 150;
+    d.title = "Add Tracks";
+    d.text["video"] = "1";
+    d.text["audio"] = "1";
+    m_dialog = d;
+    m_editId = "at:video";
+    m_editText = nullptr;
+    m_caret = 1;
+    m_host.invalidate();
+}
+
+void Editor::acceptAddTracks() {
+    if (!m_dialog || !m_project) return;
+    const int video = std::clamp(std::atoi(m_dialog->text["video"].c_str()), 0, 32);
+    const int audio = std::clamp(std::atoi(m_dialog->text["audio"].c_str()), 0, 32);
+    m_dialog.reset();
+    m_editId.clear();
+    m_editText = nullptr;
+    if (video == 0 && audio == 0) return;
+    for (int i = 0; i < video; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
+    for (int i = 0; i < audio; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
+    edited();
 }
 
 void Editor::askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done) {
@@ -446,6 +487,11 @@ void Editor::acceptDialog() {
     }
     if (m_dialog->kind == "link-media") {
         locateLinkRow();
+        return;
+    }
+    if (m_dialog->kind == "add-tracks") {
+        acceptAddTracks();
+        m_host.invalidate();
         return;
     }
     if (m_dialog->kind == "new-project") acceptNewProject();
