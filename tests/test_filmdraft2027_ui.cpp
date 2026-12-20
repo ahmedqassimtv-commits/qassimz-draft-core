@@ -1162,3 +1162,65 @@ FTEST(filmdraft2027_make_subsequence_holds_the_marked_range) {
     FCHECK(!first.empty() && first == atIn);
     FCHECK(first != atHead);
 }
+
+FTEST(filmdraft2027_remove_attributes_resets_only_what_was_ticked) {
+    // Clip > Remove Attributes: the dialog's six rows are the engine's own attribute groups, and only the ticked
+    // ones go back to their defaults on every selected clip. What was not ticked keeps its value.
+    FakeHost host(freshDir("fd2027_removeattrs"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    const auto clipGet = [&](qd_id c) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" +
+                              std::to_string(c) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    const qd_id v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id g = 0;
+    const qd_id clip = qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                             0.0, 4.0, "Matte");
+    (void)g;
+    FCHECK(clip != 0);
+    // Give it attributes to lose: an effect, a scale, and a volume.
+    FCHECK(qd_effect_add(p, seq, clip, "filter.blur") != 0);
+    FCHECK(qd_clip_set_motion(p, seq, clip, "scale", 1.5, 1.5, -1, 0) == 1);
+    FCHECK(qd_clip_set_volume(p, seq, clip, -12.0, -1) == 1);
+    ed.refreshForTests();
+    ed.selectForTests({clip});
+    const qd::Json before = clipGet(clip);
+    FCHECK(before.at("effects").asArray().size() == 1);
+    FCHECK(std::fabs(before.at("volumeDb").asNumber() - -12.0) < 1e-6);
+    FCHECK(ed.enabledForTests("Remove Attributes…"));
+    ed.command("Remove Attributes…");
+    FCHECK(ed.dialogOpen() == "remove-attrs");
+    // Nothing ticked: the dialog refuses and changes nothing.
+    FCHECK(!ed.acceptClipDialogForTests());
+    FCHECK(clipGet(clip).at("effects").asArray().size() == 1);
+    // Effects and volume only: the effect goes, the volume goes back to 0 dB, and the scale is untouched.
+    ed.command("Remove Attributes…");
+    FCHECK(ed.dialogOpen() == "remove-attrs");
+    (*ed.dialogFlagsForTests())["effects"] = true;
+    (*ed.dialogFlagsForTests())["volume"] = true;
+    FCHECK(ed.acceptClipDialogForTests() && ed.dialogOpen().empty());
+    const qd::Json after = clipGet(clip);
+    FCHECK(after.at("effects").asArray().empty());
+    FCHECK(std::fabs(after.at("volumeDb").asNumber()) < 1e-6);
+    // The scale was not ticked, so the whole motion block is untouched.
+    FCHECK(after.at("motion").dump(0) == before.at("motion").dump(0));
+    // Tick Motion on its own: the motion block becomes a fresh clip's motion block.
+    const qd_id plain = qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"9"}],"connections":[],"output":"9"})",
+                                              4.0, 2.0, "Plain");
+    FCHECK(plain != 0);
+    ed.refreshForTests();
+    ed.selectForTests({clip});
+    ed.command("Remove Attributes…");
+    (*ed.dialogFlagsForTests())["motion"] = true;
+    FCHECK(ed.acceptClipDialogForTests() && ed.dialogOpen().empty());
+    const qd::Json afterMotion = clipGet(clip);
+    FCHECK(afterMotion.at("motion").dump(0) == clipGet(plain).at("motion").dump(0));
+    FCHECK(afterMotion.at("motion").dump(0) != before.at("motion").dump(0));
+}

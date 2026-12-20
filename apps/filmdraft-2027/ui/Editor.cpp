@@ -999,7 +999,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Paste", "not wired yet: the program has no clipboard"},
         {"Paste Insert", "not wired yet: the program has no clipboard"},
         {"Paste Attributes…", "not wired yet: qd_clips_paste_attributes"},
-        {"Remove Attributes…", "not wired yet: qd_clips_remove_attributes"},
         {"Rename…", "not wired yet: the engine renames bins, not clips"},
         {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
         {"Create Multi-Camera Source Sequence…", "not wired yet: qd_sequence_switch_angle carries the angles"},
@@ -1070,6 +1069,7 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Enable" || cmd == "Duplicate") return "select a clip first";
     if (cmd == "Add Tracks…") return "open a sequence first";
     if (cmd == "Make Subsequence") return m_seq == 0 ? "open a sequence first" : "mark an in and an out first";
+    if (cmd == "Remove Attributes…") return "select a clip first";
     if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out") return "set In and Out points first";
     if (cmd == "Render Selection") return "select a clip first";
     if (cmd == "Extend Selected Edit to Playhead") return "select a clip that ends before the playhead";
@@ -1106,6 +1106,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Enable" || cmd == "Duplicate") return idle && !m_selected.empty();
     if (cmd == "Add Tracks…") return idle && m_seq != 0;
     if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
+    if (cmd == "Remove Attributes…") return idle && !m_selected.empty();
     if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out")
         return idle && !m_rendering && m_in >= 0 && m_out > m_in;
     if (cmd == "Render Selection") return idle && !m_rendering && !m_selected.empty();
@@ -1278,6 +1279,7 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Nest…") { openClipDialog("nest"); return; }
+    if (cmd == "Remove Attributes…") { openClipDialog("remove-attrs"); return; }
     if (cmd == "Link Media…") { openLinkMedia(); return; }
     if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame" || cmd == "From Bin") { replaceSelected(cmd); return; }
     if (cmd == "Speed/Duration…") { openClipDialog("speed"); return; }
