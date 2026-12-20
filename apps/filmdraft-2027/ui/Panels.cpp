@@ -50,7 +50,19 @@ Color waveColor(Color clip) {
 }
 }  // namespace
 
-void Editor::paintPanel(const std::string& id, const Rect& b) {
+void Editor::paintPanel(const std::string& id, const Rect& bIn) {
+    // Board RTL-Rules: "Time: timeline, ruler, playhead, clips, keyframes, scrub bars, transport buttons, monitor
+    // footer, timecodes" stay left to right. The panel itself still takes its mirrored place in the workspace; what it
+    // draws inside keeps its own direction, so the ruler starts at the panel's left edge and the playhead still runs
+    // left to right. Mirroring is switched off around the panel and its box is mirrored by hand, which is the same
+    // thing QML does with LayoutMirroring.enabled: false on the part that holds the time.
+    const bool keepsDirection = id == "timeline" || id == "program" || id == "source" || id == "reference_monitor" ||
+                                id == "timecode";
+    Rect b = bIn;
+    if (m_rtl && keepsDirection) {
+        b.x = m_w - bIn.x - bIn.w;
+        if (m_c) m_c->setMirror(false);
+    }
     if (id == "program" || id == "source") paintMonitor(id == "program", b);
     else if (id == "project") paintProject(b);
     else if (id == "timeline") paintTimeline(b);
@@ -77,6 +89,7 @@ void Editor::paintPanel(const std::string& id, const Rect& b) {
     else if (id == "metadata") paintMetadata(b);
     else if (id == "media_browser") paintMediaBrowser(b);
     else paintEmpty(b, panelTitle(id));
+    if (m_rtl && keepsDirection && m_c) m_c->setMirror(true);
 }
 
 void Editor::paintEmpty(const Rect& b, std::string_view) {

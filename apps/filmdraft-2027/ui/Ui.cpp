@@ -10,23 +10,30 @@ Color Editor::T(Color c) const { return m_colors ? m_colors(c) : c; }
 
 void Editor::text(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
     if (!m_c || s.empty()) return;
+    // Arabic interface: the boards' own wording, in the Arabic font, with the board's +2 px for Arabic body text.
+    // A string the mirrored boards do not show keeps its English and its font, so nothing is invented here.
+    const std::string shown = m_arabic ? arabicShown(s) : std::string(s);
+    const bool ar = m_arabic && hasArabic(shown);
     TextStyle t;
-    t.family = mono ? Fonts::numbers : Fonts::ui;
+    t.family = ar && m_arabicFont ? Fonts::arabic : (mono ? Fonts::numbers : Fonts::ui);
+    if (ar) t.lineHeight = size + 2;
     t.size = size;
     t.color = T(c);
     t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
     t.align = align == 1 ? Align::Center : align == 2 ? Align::Trailing : Align::Leading;
     t.ellipsis = true;
-    (void)m_c->text(s, r, t);
+    (void)m_c->text(shown, r, t);
 }
 
 float Editor::measure(std::string_view s, float size, int weight, bool mono) {
     if (!m_c) return 0;
+    const std::string shown = m_arabic ? arabicShown(s) : std::string(s);
+    const bool ar = m_arabic && hasArabic(shown);
     TextStyle t;
-    t.family = mono ? Fonts::numbers : Fonts::ui;
+    t.family = ar && m_arabicFont ? Fonts::arabic : (mono ? Fonts::numbers : Fonts::ui);
     t.size = size;
     t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
-    return m_c->measureText(s, t);
+    return m_c->measureText(shown, t);
 }
 
 void Editor::icon(std::string_view name, const Rect& r, Color c) {

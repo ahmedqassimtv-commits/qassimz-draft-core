@@ -32,6 +32,9 @@ namespace fd {
 // A preference control is either wired to something that reads it, or it states why it cannot be used (PrefsPages.cpp).
 // Empty means wired. prefWired is the same question the other way round, for the test that keeps it that way.
 const char* prefWhyNot(const std::string& key);
+// Arabic interface (Arabic.cpp): the boards' own strings, and whether a string needs the Arabic font.
+std::string arabicShown(std::string_view en);
+bool hasArabic(std::string_view s);
 bool prefReadByCode(const std::string& key);
 using draftui::Canvas;
 using draftui::Color;
@@ -276,6 +279,13 @@ public:
     std::pair<draftui::Rect, std::vector<float>> barGeometryForTests() const { return {m_btnEdit.barRect, m_btnEdit.barCentres}; }
     void closeButtonEditorForTests(bool keep) { closeButtonEditor(keep); }
     int activeAngleForTests() const { return activeAngle(); }
+    // ---- right to left (boards RTL-Home, RTL-Main, RTL-Rules). Arabic strings and the mirrored layout are two
+    // switches, as they are on the boards: Preferences › Appearance has Interface language and Right-to-left panel
+    // layout separately.
+    bool arabicUi() const { return m_arabic; }
+    bool rtlLayout() const { return m_rtl; }
+    // What a string is drawn as, by the same rule text() uses.
+    std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
     double positionForTests() const { return m_position; }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
@@ -398,6 +408,8 @@ private:
         bool hasVideo = false, hasAudio = false;
         bool offline = false;  // the project's media is not on this computer (board States: Media Offline)
     };
+
+    void applyLanguage();  // reads the two switches from the preferences; paint() calls it every frame
 
     // ---- drawing helpers (Ui.cpp)
     Color T(Color c) const;
@@ -765,6 +777,8 @@ private:
     std::string liveText(const std::string& page, const std::string& s);
     void loadPrefs();
     void savePrefs();
+    bool m_arabic = false, m_rtl = false;  // interface language is Arabic / the layout is mirrored
+    bool m_arabicFont = true;              // Arabic in Vazirmatn rather than the interface font (the board's default)
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
     bool prefBool(const std::string& page, const std::string& label, bool fallback) const;
     std::vector<std::string> prefChoices(const std::string& page, const std::string& label, const std::string& boardValue);

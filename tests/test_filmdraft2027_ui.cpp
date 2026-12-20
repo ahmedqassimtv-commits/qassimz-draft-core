@@ -1492,3 +1492,86 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     FCHECK(std::fabs(again - -20.0) < 0.6);
     ed.acceptClipDialogForTests();
 }
+
+// Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, its strings taken from the mirrored boards, and the
+// layout mirrored as one piece while the parts that carry time keep their own direction.
+FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
+    // Preferences > Appearance, exactly as the board draws the page: Interface language is Arabic, and the
+    // Right-to-left panel layout is ticked. Written as bytes so the source stays readable on any editor.
+    const std::string arabic = "\xd8\xa7\xd9\x84\xd8\xb9\xd8\xb1\xd8\xa8\xd9\x8a\xd8\xa9";  // العربية
+    const auto dir = freshDir("fd2027_rtl");
+    {
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir + "/preferences.json")
+            << std::string("{\"Appearance/Interface language\":\"") + arabic +
+                   "\",\"Appearance/Right-to-left panel layout\":true}";
+    }
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    FCHECK(ed.arabicUi());
+    FCHECK(ed.rtlLayout());
+    // The words the mirrored boards draw, not words of our own.
+    FCHECK(ed.shownForTests("Welcome back") == "\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd9\x8b\xd8\xa7\x20\xd8\xa8\xd8\xb9\xd9\x88\xd8\xaf\xd8\xaa\xd9\x83");  // the board's own words
+    FCHECK(ed.shownForTests("New project") == "\xd9\x85\xd8\xb4\xd8\xb1\xd9\x88\xd8\xb9\x20\xd8\xac\xd8\xaf\xd9\x8a\xd8\xaf");
+    FCHECK(ed.shownForTests("Home") == "\xd8\xa7\xd9\x84\xd8\xb1\xd8\xa6\xd9\x8a\xd8\xb3\xd9\x8a\xd8\xa9");
+    // A media name, a path and a number stay as written: the board draws them in Latin.
+    FCHECK(ed.shownForTests("Interview_Karim.mov") == "Interview_Karim.mov");
+    FCHECK(ed.shownForTests("/Projects/Aswan_Diaries") == "/Projects/Aswan_Diaries");
+    FCHECK(ed.shownForTests("4.8 GB") == "4.8 GB");
+    // A label with a changing part in it: the label is Arabic and the name keeps its own script, as on the board.
+    FCHECK(ed.shownForTests("Project: Aswan Diaries") == "\xd8\xa7\xd9\x84\xd9\x85\xd8\xb4\xd8\xb1\xd9\x88\xd8\xb9\x3a\x20" "Aswan Diaries");  // المشروع: Aswan Diaries
+    FCHECK(fd::hasArabic(ed.shownForTests("Welcome back")));
+    FCHECK(!fd::hasArabic("Interview_Karim.mov"));
+
+    // The same editor with nothing set: English, and not a single string moved.
+    const auto plainDir = freshDir("fd2027_rtl_off");
+    FakeHost plainHost(plainDir);
+    fd::Editor plain(plainHost, paths());
+    FCHECK(plain.load(err));
+    FCHECK(!plain.arabicUi());
+    FCHECK(!plain.rtlLayout());
+    FCHECK(plain.shownForTests("Welcome back") == "Welcome back");
+
+    // The mirrored screen itself. The gap between two panel groups is 4 px of pasteboard; on the left-to-right board
+    // it sits between Source and Program at 566..570, and a mirrored screen has to put the same gap at 870..874.
+    auto gapsOnRow = [](draftui::Canvas* c, fd::Editor& e, float y) {
+        std::vector<int> runs;
+        if (!c) return runs;
+        c->begin();
+        e.paint(*c, 1440, 900);
+        if (!c->end().ok()) return runs;
+        int run = 0;
+        for (int x = 0; x < 1440; ++x) {
+            const auto p = c->pixel(x, int(y));
+            const bool gap = p.r() == 0x11 && p.g() == 0x11 && p.b() == 0x11;
+            if (gap) ++run;
+            else if (run) {
+                if (run == 4) runs.push_back(x - 4);
+                run = 0;
+            }
+        }
+        return runs;
+    };
+#ifdef _WIN32
+    // One canvas, painted twice: the two screens are compared, not shown together. The canvas is Direct2D, so this
+    // half of the test is the Windows one, like the frame test above; the strings above are checked on every platform.
+    auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
+    const bool haveCanvas = canvas.ok();
+    FCHECK(haveCanvas);
+    if (haveCanvas) {
+        FCHECK(canvas.value()->loadFonts(QD_DRAFTUI_FONTS).ok());
+        const auto rtlGaps = gapsOnRow(canvas.value().get(), ed, 200);
+        const auto ltrGaps = gapsOnRow(canvas.value().get(), plain, 200);
+        // Every left-to-right gap has a mirrored partner: x -> 1440 - x - 4.
+        bool mirrored = !ltrGaps.empty();
+        for (int x : ltrGaps) {
+            const int want = 1440 - x - 4;
+            if (std::find(rtlGaps.begin(), rtlGaps.end(), want) == rtlGaps.end()) mirrored = false;
+        }
+        FCHECK(mirrored);
+    }
+#endif
+}

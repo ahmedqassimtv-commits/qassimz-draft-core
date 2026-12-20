@@ -232,7 +232,10 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Graphics/Renderer",
     "Graphics/Default font",
     "Graphics/Default size",
-    "Graphics/Paragraph direction"};
+    "Graphics/Paragraph direction",
+    "Appearance/Interface language",
+    "Appearance/Right-to-left panel layout",
+    "Appearance/Use Vazirmatn for Arabic text"};
 
 // Controls that cannot work, with the reason shown on hover. Key: page/label, exactly as the board writes the row.
 const std::map<std::string, const char*, std::less<>> kWhyNot{
@@ -279,6 +282,15 @@ void Editor::applyRenderBackend() {
     if (!m_project) return;
     const std::string v = prefString("Graphics", "Renderer", "Automatic");
     qd_render_set_backend(m_project, v == "Software only" ? 1 : v == "GPU" ? 2 : 0);
+}
+
+// The two switches the boards put on Preferences > Appearance (board Prefs-Appearance), read the same way the pages
+// write them: Interface language picks the Arabic strings, Right-to-left panel layout mirrors the screens, and Use
+// Vazirmatn for Arabic text picks the Arabic font over the interface font.
+void Editor::applyLanguage() {
+    m_arabic = prefString("Appearance", "Interface language", "English") == "العربية";
+    m_rtl = prefBool("Appearance", "Right-to-left panel layout", false);
+    m_arabicFont = prefBool("Appearance", "Use Vazirmatn for Arabic text", true);
 }
 
 void Editor::loadPrefs() {
@@ -337,6 +349,7 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
     else if (label == "Playback auto-scrolling") o = {"Page Scroll", "Smooth Scroll", "No Scroll"};
     else if (label == "Mouse scrolling") o = {"Horizontal", "Vertical"};
     else if (label == "Interface scale") o = {"100 % (medium)", "System (Windows display scale)"};
+    else if (label == "Interface language") o = {"English", "العربية"};
     else if (label == "Language" && page == "Transcription") o = {"Auto detect · English, Arabic", "English", "Arabic"};
     else if (page == "Labels") {  // the label names, as typed on this page
         for (int i = 0; i < 16; ++i) {

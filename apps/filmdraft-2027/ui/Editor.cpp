@@ -68,6 +68,7 @@ Editor::~Editor() {
 
 bool Editor::load(std::string& error) {
     loadPrefs();
+    applyLanguage();  // Arabic strings and the mirrored layout, from Preferences > Appearance
     loadShortcuts();
     // First run: until the board FirstRun's Workspace step has been finished on this computer.
     m_firstRun = prefString("General", "First run", "") != "done";

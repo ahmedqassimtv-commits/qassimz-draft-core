@@ -603,6 +603,64 @@ jobs:
             panels.log
             panels.err
           if-no-files-found: warn
+      # Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, pictured. Two switches on Preferences >
+      # Appearance decide it - Interface language and Right-to-left panel layout - so the settings are written before
+      # the program starts, the way a user who chose Arabic would have them. The Home picture is the opening screen;
+      # the workspace picture opens a project and puts a clip on the timeline first, because the rule that matters most
+      # there is that the timeline, the ruler, the transport and the monitor footer still read left to right inside a
+      # mirrored window. Both are kept as artifacts and looked at; a picture is the only proof of a layout.
+      - name: The Arabic Home and workspace, mirrored
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          $prefs = Join-Path $settings 'preferences.json'
+          # First run done, so the program opens on Home; Arabic strings; the layout mirrored; Vazirmatn on.
+          $arabic = [char]0x0627 + [char]0x0644 + [char]0x0639 + [char]0x0631 + [char]0x0628 + [char]0x064A + [char]0x0629
+          $json = '{"General/First run":"done","Appearance/Interface language":"' + $arabic + '","Appearance/Right-to-left panel layout":true,"Appearance/Use Vazirmatn for Arabic text":true}'
+          Set-Content -Path $prefs -Value $json -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $steps = @(
+            @('project.create', @{ name = 'Aswan Diaries' }),
+            @('media.import', @{ files = @($media) }),
+            @('sequence.fromMedia', @{})
+          ) | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path rtl-steps.json -Value $steps -Encoding utf8
+          $failed = $false
+          foreach ($shot in @(@{ name = 'rtl-home'; script = $false }, @{ name = 'rtl-workspace'; script = $true })) {
+            $png = "$PWD\$($shot.name).png"
+            Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+            $env:FILMDRAFT_SHOT = $png
+            if ($shot.script) { $env:FILMDRAFT_SCRIPT = "$PWD\rtl-steps.json" } else { Remove-Item Env:FILMDRAFT_SCRIPT -ErrorAction SilentlyContinue }
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$PWD\$($shot.name).log" -RedirectStandardError "$PWD\$($shot.name).err"
+            if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "HANG: $($shot.name) did not close within 120 s"; $failed = $true }
+            elseif (-not (Test-Path $png)) { Write-Host "$($shot.name): the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+            elseif (Test-Path "$png.error.txt") { Write-Host "$($shot.name): the script gives its own reason:"; Get-Content "$png.error.txt" | Write-Host; $failed = $true }
+            Write-Host "--- $($shot.name).log"
+            Get-Content "$PWD\$($shot.name).log" -ErrorAction SilentlyContinue | Write-Host
+            Write-Host "--- $($shot.name).err"
+            Get-Content "$PWD\$($shot.name).err" -ErrorAction SilentlyContinue | Write-Host
+          }
+          # The settings are put back to nothing, so the steps after this one are not Arabic by accident.
+          Remove-Item $prefs -ErrorAction SilentlyContinue
+          if ($failed) { Write-Error 'the Arabic pictures were not produced; the program output above says why'; exit 1 }
+      - name: Keep the Arabic pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-rtl
+          path: |
+            rtl-home.png
+            rtl-workspace.png
+            rtl-home.log
+            rtl-home.err
+            rtl-workspace.log
+            rtl-workspace.err
+          if-no-files-found: warn
       # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
       # pictured at the same size and compared: the light picture must not still be dark anywhere.
       - name: Home in the dark and light themes

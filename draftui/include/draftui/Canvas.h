@@ -49,6 +49,14 @@ public:
     void begin();
     qd::Result<void> end();  // finishes drawing; pixel() reads what was drawn
 
+    // Right-to-left layout (board RTL-Rules): every rectangle and point is mirrored about the canvas's middle, and
+    // text alignment swaps Leading and Trailing, so a screen written left to right is drawn right to left without a
+    // second copy of it. Images keep their pixels and only their box moves: a face is never mirrored. The parts that
+    // stay left to right by rule (time, the timeline, the ruler, the transport, numbers) turn it off around
+    // themselves, the way QML does with LayoutMirroring.enabled: false.
+    void setMirror(bool on);
+    bool mirror() const;
+
     void clear(Color c);
     void fillRect(const Rect& r, Color c);
     void fillRoundRect(const Rect& r, float radius, Color c);

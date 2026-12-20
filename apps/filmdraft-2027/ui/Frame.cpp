@@ -33,6 +33,10 @@ void Editor::paint(Canvas& c, float width, float height) {
     m_w = width;
     m_h = height;
     m_nextHits.clear();
+    // Board RTL-Rules: the layout mirrors as one piece. Read here rather than on every preference change, so the
+    // screen follows the two switches the moment they are ticked, and there is no path that forgets to re-read them.
+    applyLanguage();
+    c.setMirror(m_rtl);
     if (signInShown()) {  // the release build opens only signed in (AccountUi.cpp)
         paintSignIn(width, height);
         m_hits.swap(m_nextHits);

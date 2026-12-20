@@ -80,9 +80,15 @@ struct Canvas::Impl {
         if (!b) target->CreateSolidColorBrush(toD2D(c), &b);
         return b;
     }
+    bool mirror = false;  // right-to-left layout: setMirror
+    float designWidth() const { return scale.factor() > 0 ? float(width) / scale.factor() : float(width); }
+    // A design-px x mirrored about the middle. Left-to-right is the identity, so nothing pays for the switch.
+    float mx(float x) const { return mirror ? designWidth() - x : x; }
     ComPtr<IDWriteTextFormat> format(const TextStyle& style);
     D2D1_RECT_F pixelRect(const Rect& r) const {
-        const PixelRect p = scale.snap(r);
+        Rect m = r;
+        if (mirror) m.x = designWidth() - r.x - r.w;
+        const PixelRect p = scale.snap(m);
         return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
     }
 };
@@ -157,6 +163,9 @@ void Canvas::setScale(Scale scale) {
     m->formats.clear();
 }
 
+void Canvas::setMirror(bool on) { m->mirror = on; }
+bool Canvas::mirror() const { return m->mirror; }
+
 void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
     if (!rgba || width <= 0 || height <= 0) return;
     m->frame.resize(std::size_t(width) * std::size_t(height) * 4);
@@ -209,8 +218,9 @@ void Canvas::fillPolygon(const std::vector<Point>& points, Color c) {
     ComPtr<ID2D1GeometrySink> sink;
     if (FAILED(path->Open(&sink))) return;
     const float f = m->scale.factor();
-    sink->BeginFigure(D2D1::Point2F(points[0].x * f, points[0].y * f), D2D1_FIGURE_BEGIN_FILLED);
-    for (std::size_t i = 1; i < points.size(); ++i) sink->AddLine(D2D1::Point2F(points[i].x * f, points[i].y * f));
+    sink->BeginFigure(D2D1::Point2F(m->mx(points[0].x) * f, points[0].y * f), D2D1_FIGURE_BEGIN_FILLED);
+    for (std::size_t i = 1; i < points.size(); ++i)
+        sink->AddLine(D2D1::Point2F(m->mx(points[i].x) * f, points[i].y * f));
     sink->EndFigure(D2D1_FIGURE_END_CLOSED);
     if (FAILED(sink->Close())) return;
     if (auto b = m->brush(c)) m->target->FillGeometry(path.Get(), b.Get());
@@ -218,7 +228,8 @@ void Canvas::fillPolygon(const std::vector<Point>& points, Color c) {
 
 void Canvas::line(Point a, Point b, float width, Color c) {
     const int w = m->scale.stroke(width);
-    const int x0 = m->scale.edge(a.x), y0 = m->scale.edge(a.y), x1 = m->scale.edge(b.x), y1 = m->scale.edge(b.y);
+    const int x0 = m->scale.edge(m->mx(a.x)), y0 = m->scale.edge(a.y);
+    const int x1 = m->scale.edge(m->mx(b.x)), y1 = m->scale.edge(b.y);
     auto br = m->brush(c);
     if (!br) return;
     if (x0 == x1)
@@ -410,7 +421,13 @@ ComPtr<IDWriteTextFormat> Canvas::Impl::format(const TextStyle& style) {
 }
 
 qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const TextStyle& style) {
-    ComPtr<IDWriteTextFormat> format = m->format(style);
+    TextStyle st = style;
+    // The box is mirrored by pixelRect; the alignment has to follow it, or a left-aligned label would sit at the
+    // right edge of its mirrored box and read backwards.
+    if (m->mirror) st.align = style.align == Align::Leading ? Align::Trailing
+                             : style.align == Align::Trailing ? Align::Leading
+                                                              : Align::Center;
+    ComPtr<IDWriteTextFormat> format = m->format(st);
     if (!format) return qd::makeError("draftui: text format");
     HRESULT h = S_OK;
     const std::wstring w = widen(utf8);
@@ -419,7 +436,7 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), px.right - px.left,
                                     px.bottom - px.top, &layout);
     if (FAILED(h)) return qd::makeError(hr("draftui: text layout", h));
-    auto b = m->brush(style.color);
+    auto b = m->brush(st.color);
     if (!b) return qd::makeError("draftui: text brush");
     m->target->PushAxisAlignedClip(px, D2D1_ANTIALIAS_MODE_ALIASED);
     // No NO_SNAP: that option puts every stem on a fractional pixel, which blurs text at any scale. Letting Direct2D
@@ -461,8 +478,9 @@ void Canvas::polyline(const std::vector<Point>& points, float width, Color c) {
     ComPtr<ID2D1GeometrySink> sink;
     if (FAILED(path->Open(&sink))) return;
     const float f = m->scale.factor();
-    sink->BeginFigure(D2D1::Point2F(points[0].x * f, points[0].y * f), D2D1_FIGURE_BEGIN_HOLLOW);
-    for (std::size_t i = 1; i < points.size(); ++i) sink->AddLine(D2D1::Point2F(points[i].x * f, points[i].y * f));
+    sink->BeginFigure(D2D1::Point2F(m->mx(points[0].x) * f, points[0].y * f), D2D1_FIGURE_BEGIN_HOLLOW);
+    for (std::size_t i = 1; i < points.size(); ++i)
+        sink->AddLine(D2D1::Point2F(m->mx(points[i].x) * f, points[i].y * f));
     sink->EndFigure(D2D1_FIGURE_END_OPEN);
     if (FAILED(sink->Close())) return;
     ComPtr<ID2D1StrokeStyle> round;
