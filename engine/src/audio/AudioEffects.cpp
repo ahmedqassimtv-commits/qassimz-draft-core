@@ -656,6 +656,8 @@ AudioEffectRegistry& AudioEffectRegistry::instance() {
     return r;
 }
 
+void registerAudioEffectsBatch3(AudioEffectRegistry& reg);
+
 AudioEffectRegistry::AudioEffectRegistry() {
     auto A = [this](std::string t, std::string n, std::string cat, std::string adobe, std::function<AudioEffectPtr()> f) {
         add({std::move(t), std::move(n), std::move(cat), std::move(adobe), std::move(f)});
@@ -692,6 +694,7 @@ AudioEffectRegistry::AudioEffectRegistry() {
     A("afx.fill_right", "Fill Right with Left", st, "Fill Right with Left", [] { return std::make_shared<ChannelOpsFx>("afx.fill_right", ChannelOpsFx::FillRight); });
     A("afx.mono", "Mono Mix", st, "", [] { return std::make_shared<ChannelOpsFx>("afx.mono", ChannelOpsFx::Mono); });
     A("afx.pitch_shifter", "Pitch Shifter", tp, "Pitch Shifter", mk<PitchShiftFx>());
+    registerAudioEffectsBatch3(*this);
 }
 
 AudioEffectPtr AudioEffectRegistry::create(const std::string& type) const {
