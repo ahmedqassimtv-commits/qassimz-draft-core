@@ -761,6 +761,35 @@ void Editor::addMarker() {
     edited();
 }
 
+// Edit > Duplicate: a copy of each selected clip, directly after it on its own track, with the same source range.
+void Editor::duplicateSelected() {
+    if (!m_project) return;
+    std::set<qd_id> made;
+    const std::vector<ClipView> clips = m_clips;  // adding changes m_clips
+    for (const auto& c : clips) {
+        if (!m_selected.count(c.id) || c.track >= m_tracks.size() || c.kind != "media" || c.media.empty()) continue;
+        const qd_id id = qd_clip_add_media(m_project, m_seq, m_tracks[c.track].id, c.media.c_str(),
+                                           c.start + c.duration, c.sourceIn, c.duration);
+        if (id) made.insert(id);
+    }
+    if (made.empty()) return;
+    m_selected = made;  // the copies are what a second Duplicate would copy
+    edited();
+}
+
+// Clip > Extend Selected Edit to Playhead: the out edge of each selected clip, out to the playhead. A clip that
+// already reaches past it is left alone, so the command never shortens anything.
+void Editor::extendEditToPlayhead() {
+    if (!m_project) return;
+    bool any = false;
+    for (const auto& c : m_clips) {
+        if (!m_selected.count(c.id)) continue;
+        if (m_position <= c.start + c.duration + 1e-9) continue;
+        if (qd_clip_trim(m_project, m_seq, c.id, c.start, m_position - c.start) == 1) any = true;
+    }
+    if (any) edited();
+}
+
 bool Editor::anySelectedOnTrack(bool video) const {
     for (const auto& c : m_clips)
         if (m_selected.count(c.id) && c.track < m_tracks.size() && m_tracks[c.track].video == video) return true;
@@ -929,7 +958,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Paste Insert", "not wired yet: the program has no clipboard"},
         {"Paste Attributes…", "not wired yet: qd_clips_paste_attributes"},
         {"Remove Attributes…", "not wired yet: qd_clips_remove_attributes"},
-        {"Duplicate", "not wired yet: qd_clip_add_media adds the copy"},
         {"Rename…", "not wired yet: the engine renames bins, not clips"},
         {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
         {"Create Multi-Camera Source Sequence…", "not wired yet: qd_sequence_switch_angle carries the angles"},
@@ -938,7 +966,6 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Render Selection", "not wired yet: qd_render_previews"},
         {"Render Audio", "not wired yet: qd_render_cache_configure"},
         {"Delete Render Files In to Out", "not wired yet: qd_render_cache_delete"},
-        {"Extend Selected Edit to Playhead", "not wired yet: qd_clip_trim"},
         {"Selection Follows Playhead", "not wired yet: the program's own setting"},
         {"Show Through Edits", "not wired yet: the program's own view setting"},
         {"Normalize Mix Track…", "not wired yet: qd_sequence_measure_loudness and qd_track_set_level"},
@@ -1005,7 +1032,8 @@ std::string Editor::disabledReason(const std::string& cmd) const {
         cmd == "Cut" || cmd == "Rename…")
         return "select a clip first";
     if (cmd == "Audio Gain…") return "select a clip first";
-    if (cmd == "Enable") return "select a clip first";
+    if (cmd == "Enable" || cmd == "Duplicate") return "select a clip first";
+    if (cmd == "Extend Selected Edit to Playhead") return "select a clip that ends before the playhead";
     if (cmd == "Apply Video Transition") return "select a video clip first";
     if (cmd == "Apply Audio Transition") return "select an audio clip first";
     if (cmd == "Apply Default Transitions to Selection") return "select a clip first";
@@ -1036,7 +1064,12 @@ bool Editor::enabled(const std::string& cmd) const {
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
-    if (cmd == "Enable") return idle && !m_selected.empty();
+    if (cmd == "Enable" || cmd == "Duplicate") return idle && !m_selected.empty();
+    if (cmd == "Extend Selected Edit to Playhead") {
+        return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) {
+                   return m_selected.count(c.id) && m_position > c.start + c.duration + 1e-9;
+               });
+    }
     if (cmd == "Apply Video Transition") return idle && anySelectedOnTrack(true);
     if (cmd == "Apply Audio Transition") return idle && anySelectedOnTrack(false);
     if (cmd == "Apply Default Transitions to Selection") return idle && !m_selected.empty();
@@ -1269,6 +1302,8 @@ void Editor::command(const std::string& cmd) {
         m_host.invalidate();
         return;
     }
+    if (cmd == "Duplicate") { duplicateSelected(); return; }
+    if (cmd == "Extend Selected Edit to Playhead") { extendEditToPlayhead(); return; }
     if (cmd == "Apply Video Transition") { applyTransition(true); return; }
     if (cmd == "Apply Audio Transition") { applyTransition(false); return; }
     if (cmd == "Apply Default Transitions to Selection") { applyTransition(true); applyTransition(false); return; }
