@@ -1,3 +1,4 @@
+#include "qd/media/ExternalEncoder.h"
 #include "qd/media/Media.h"
 #include "qd/media/StillImage.h"
 
@@ -252,6 +253,9 @@ Result<std::unique_ptr<MediaReader>> openMediaReader(const std::string& path) {
 Result<std::unique_ptr<MediaWriter>> createMediaWriter(const std::string& path, const EncodeSettings& settings) {
 #ifdef QD_HAS_FFMPEG
     Error err;
+    // A caller that asked for the separate encoder process gets that process or an error: falling back to another
+    // encoder here would write a file under a name whose quality setting then does nothing.
+    if (settings.useExternalEncoder) return createExternalEncoderWriter(path, settings, err);
     auto w = createFFmpegWriter(path, settings, err);
     if (!w) return err;
     return w;

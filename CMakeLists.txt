@@ -358,6 +358,17 @@ if(QD_BUILD_TESTS)
   add_executable(qd-tests ${QD_TEST_SOURCES})
   # QassimzDraftCore: the C API tests call the shipped library, exactly as the apps do.
   target_link_libraries(qd-tests PRIVATE qd_core QassimzDraftCore draftui filmdraft2027_ui)
+  # A stand-in for the separate GPL encoder process, built only for the tests. CI has no GPL FFmpeg, so encoder-gpl/
+  # cannot be built there; this program speaks the same protocol with whatever x264/x265 the test build has, so the
+  # engine's side of the pipe is proven end to end. It is written in tests/tools/stand_in_encoder.cpp, not copied
+  # from encoder-gpl/ - that folder is GPL and nothing from it may be compiled into this build.
+  set(QD_STAND_IN_ENCODER "")
+  if(QD_HAS_FFMPEG AND QD_DEVELOPMENT_GPL_ENCODERS)
+    add_executable(qd-stand-in-encoder ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/stand_in_encoder.cpp)
+    target_link_libraries(qd-stand-in-encoder PRIVATE qd_core)
+    set(QD_STAND_IN_ENCODER "$<TARGET_FILE:qd-stand-in-encoder>")
+  endif()
+  target_compile_definitions(qd-tests PRIVATE QD_STAND_IN_ENCODER="${QD_STAND_IN_ENCODER}")
   target_compile_definitions(qd-tests PRIVATE QD_FILMDRAFT2027_MENUS="${CMAKE_CURRENT_SOURCE_DIR}/draftui/menus/menus.json"
     QD_FILMDRAFT2027_TOKENS="${CMAKE_CURRENT_SOURCE_DIR}/draftui/tokens/md_tokens.json")
   target_compile_definitions(qd-tests PRIVATE QD_DRAFTUI_FONTS="${DRAFTUI_FONTS_DIR}")

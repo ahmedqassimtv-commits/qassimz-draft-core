@@ -5,6 +5,8 @@
 // of offering a choice that fails at the muxer.
 #include "qd/media/ExportFormats.h"
 
+#include "qd/media/ExternalEncoder.h"
+
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -104,6 +106,13 @@ bool haveEncoder(const std::string& name) { return avcodec_find_encoder_by_name(
 // Why this build cannot encode a codec family here ("" when it can). The three answers a person can act on:
 // nothing in the build, only hardware and none of it opened, or fine.
 std::string familyUnavailable(const std::string& family, bool* hardware) {
+    // The separate GPL encoder process is where software H.264 with a real quality setting, and software H.265 at
+    // all, come from on an LGPL build. It is a program the engine starts, not an encoder in this build's link graph,
+    // so it is asked before the build is asked.
+    if (externalEncoderAvailableFor(family)) {
+        if (hardware) *hardware = false;
+        return {};
+    }
     EncodeSettings s;
     s.videoCodec = family;
     s.hardware = HardwareMode::Auto;
@@ -127,9 +136,15 @@ std::string familyUnavailable(const std::string& family, bool* hardware) {
     const char* gpl = family == "h264" ? "libx264" : family == "hevc" ? "libx265" : "";
     if (hardwareInBuild)
         return "needs a hardware encoder on this machine: the GPU encoder is in this build but did not open here";
-    if (*gpl)
-        return std::string("this build has no ") + family +
-               " encoder: the software one (" + gpl + ") is GPL and this build is LGPL, and no GPU encoder is in it";
+    if (*gpl) {
+        // The honest sentence: the coding exists, its software encoder is a separate program, and that program is
+        // what is missing - not the coding, and not a GPU.
+        const std::string probe = probeExternalEncoder().error;
+        return std::string("this build has no ") + family + " encoder: the software one (" + gpl +
+               ") is GPL and lives in the separate encoder program, which is not available here" +
+               (probe.empty() ? std::string() : " (" + probe + ")") +
+               ", and no GPU encoder is in it";
+    }
     return std::string("this build has no ") + family + " encoder";
 }
 
@@ -221,6 +236,13 @@ const std::vector<ExportFormat>& videoExportFormats() {
             f.reason = rowUnavailable(r, &f.hardware);
             f.available = f.reason.empty();
             qualitySupport(f);
+            // Which encoder will write this row, and therefore whether its quality control does anything: the
+            // separate process (x264/x265, a real CRF) when it is here, otherwise whatever this build has.
+            if (f.available && isFamily(f.codec) && externalEncoderAvailableFor(f.codec)) {
+                f.externalEncoder = true;
+                f.qualityControl = true;   // x264 and x265 take a quality number; that is the whole point of it
+                f.qualityReason.clear();
+            }
             out.push_back(std::move(f));
         }
         return out;
@@ -321,6 +343,7 @@ std::string exportFormatsJson() {
             o["reason"] = f.reason;
             o["qualityControl"] = f.qualityControl;
             o["qualityReason"] = f.qualityReason;
+            o["externalEncoder"] = f.externalEncoder;  // the picture is written by the separate GPL process
             formats.push(std::move(o));
         }
         group["formats"] = std::move(formats);

@@ -41,6 +41,11 @@ struct ExportFormat {
     // qualityReason instead of offering a control that does nothing.
     bool qualityControl = true;
     std::string qualityReason;
+    // This row's picture is written by the separate GPL encoder process (encoder-gpl/): that is where software
+    // H.264 and H.265 with a real quality setting come from on an LGPL build. False for every row the engine's own
+    // encoders write. When the program is not installed the row is unavailable with the reason, never quietly
+    // written by OpenH264 under a quality control that would do nothing.
+    bool externalEncoder = false;
 };
 
 // The audio-only formats: MP3, WAV, M4A, FLAC, Opus, AIFF - in the order the program lists them.
