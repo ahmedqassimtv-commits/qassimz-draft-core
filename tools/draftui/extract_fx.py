@@ -36,6 +36,12 @@ def specs():
             if lab.get('weight') == 600:
                 rows.append({'label': lab['s'], 'kind': 'heading', 'value': '', 'indent': False})
                 continue
+            # A sentence is a note, not a parameter: "This effect has no settings. Use Opacity and blend in Effect
+            # Controls to mix it." is the board telling the reader something, and it must not become a disabled control.
+            words = lab['s'].split()
+            if len(words) > 3 and lab['s'].rstrip().endswith(('.', '\u2026')):
+                rows.append({'label': lab['s'], 'kind': 'note', 'value': '', 'indent': False})
+                continue
             y = lab['y']
             same = [t for t in texts if t['x'] >= 680 and abs(t['y'] - y) < 3]
             ctl = [x for x in boxes if x['x'] >= 680 and y - 8 <= x['y'] <= y + 10]

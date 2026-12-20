@@ -1715,7 +1715,8 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
             // A transition's parameters are the clip's edge rather than a list on the effect, so its rows are counted
             // and reported apart instead of being compared with a list the engine does not give it.
             for (const auto& row : spec.at("rows").asArray()) {
-                if (row.at("kind").asString() == "heading") continue;
+                const std::string kind = row.at("kind").asString();
+                if (kind == "heading" || kind == "note") continue;
                 ++transitionRows;
             }
             continue;
@@ -1736,7 +1737,8 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
         std::vector<bool> used(engineLabels.size(), false);
         std::string off;
         for (const auto& row : spec.at("rows").asArray()) {
-            if (row.at("kind").asString() == "heading") continue;  // a heading is not a parameter
+            const std::string kind = row.at("kind").asString();
+            if (kind == "heading" || kind == "note") continue;  // a heading or a sentence is not a parameter
             ++rows;
             const std::string want = norm(row.at("label").asString());
             int hit = -1;

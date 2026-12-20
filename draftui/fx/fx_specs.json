@@ -262,7 +262,7 @@
   "rows": [
    {
     "label": "This effect has no settings. Use Opacity and blend in Effect Controls to mix it.",
-    "kind": "value",
+    "kind": "note",
     "value": "",
     "indent": false
    }
@@ -1988,7 +1988,7 @@
   "rows": [
    {
     "label": "This effect has no settings.",
-    "kind": "value",
+    "kind": "note",
     "value": "",
     "indent": false
    }
@@ -3866,7 +3866,7 @@
   "rows": [
    {
     "label": "This effect has no settings.",
-    "kind": "value",
+    "kind": "note",
     "value": "",
     "indent": false
    }
