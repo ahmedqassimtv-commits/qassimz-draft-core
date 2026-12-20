@@ -303,8 +303,7 @@ endif()
 # what every app only reads: the design tokens and the licences of every third-party component.
 set(QD_INSTALL_APP_DIR "." CACHE STRING "Folder the engine is installed into, relative to the install prefix")
 install(TARGETS EffectDraftCore RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}" LIBRARY DESTINATION "${QD_INSTALL_APP_DIR}")
-install(DIRECTORY ui/splash ui/tokens DESTINATION Common/ui)
-install(DIRECTORY ui/panels/ DESTINATION Common/Panels)
+install(DIRECTORY ui/tokens DESTINATION Common/ui)
 if(WIN32)
   # Runtime DLLs beside the programs, except the test frameworks (never shipped).
   install(CODE "

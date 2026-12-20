@@ -33,7 +33,6 @@ def main(argv: list) -> int:
             problems.append(f"missing {what}: {folder.name}/{pattern}")
 
     need_glob(app, "EffectDraftCore.dll" if windows else "libEffectDraftCore.so*", "the engine")
-    need(dist / "Common" / "ui" / "splash", "the start-up screen")
     need(dist / "Common" / "ui" / "tokens", "the design tokens")
     if windows:
         for lib in ("avcodec", "avformat", "avutil", "swscale", "swresample"):
