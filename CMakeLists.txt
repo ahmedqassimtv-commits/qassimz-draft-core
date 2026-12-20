@@ -375,11 +375,10 @@ endif()
 # (QassimzDraftCore), the third-party DLLs vcpkg put beside the programs (FFmpeg and its LGPL codecs, FreeType,
 # HarfBuzz...), the isolated decode worker with its pinned codecs, and the Adobe effect host when it was built.
 # The program is installed into C:\Program Files\FilmDraft Pro 2027\, not into a folder inside it. Common\ holds
-# what every app only reads: the splash, design tokens and panels, and the licences of every third-party component.
+# what every app only reads: the design tokens and the licences of every third-party component.
 set(QD_INSTALL_APP_DIR "." CACHE STRING "Folder the engine is installed into, relative to the install prefix")
 install(TARGETS QassimzDraftCore RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}" LIBRARY DESTINATION "${QD_INSTALL_APP_DIR}")
-install(DIRECTORY ui/splash ui/tokens DESTINATION Common/ui)
-install(DIRECTORY ui/panels/ DESTINATION Common/Panels)
+install(DIRECTORY ui/tokens DESTINATION Common/ui)
 if(QD_WHISPER_LICENSE_FILE)
   install(FILES "${QD_WHISPER_LICENSE_FILE}" DESTINATION Common/licenses RENAME whisper-cpp.txt)
 endif()
