@@ -227,7 +227,14 @@ XTEST(auto_proxy_cancel_leaves_no_file) {
 
 XTEST(proxy_presets_and_paths) {
     const auto& ps = proxyPresets();
-    XCHECK(ps.size() == 9);
+    // Every coding at every height, and no other: the count comes from the codings the engine accepts rather than a
+    // number, so adding one (H.265) does not silently pass with a preset missing.
+    int heightsPerCodec = 0;
+    for (const auto& pr : ps)
+        if (pr.format.codec == "h264") ++heightsPerCodec;
+    XCHECK(heightsPerCodec == 3);
+    XCHECK(int(ps.size()) == heightsPerCodec * 4);  // h264, hevc, prores, dnxhr
+    for (const auto& pr : ps) XCHECK(validProxyCodec(pr.format.codec));
     const ProxyPreset* p = findProxyPreset("prores-720");
     XCHECK(p && p->format.codec == "prores" && p->format.height == 720 && p->name == "ProRes Proxy 720p");
     XCHECK(!findProxyPreset("nope"));
