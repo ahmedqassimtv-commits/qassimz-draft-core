@@ -16,7 +16,7 @@ param(
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $encoder = Join-Path $repo "encoder-gpl"
-$appDir = Join-Path $Dist "FilmDraft Pro"
+$appDir = $Dist   # the install prefix is the program's own folder
 $licenceDir = Join-Path $Dist "Common\licenses\encoder-gpl"
 
 if (-not (Test-Path $appDir)) { throw "the app is not installed into $appDir - run cmake --install first" }
