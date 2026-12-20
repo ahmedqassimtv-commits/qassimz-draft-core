@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 // Draft Core engine - sequence analysis (see Analysis.h).
+=======
+// Draft Core engine (EffectDraft Space) - sequence analysis (see Analysis.h).
+>>>>>>> origin/main
 #include "qd/render/Analysis.h"
 
 #include <algorithm>

@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - FFmpeg decoding backend.
+// Draft Core engine (EffectDraft Space) - FFmpeg decoding backend.
 // Each stream (video / audio) owns its own demuxer so they can seek independently,
 // which is how professional NLEs keep scrubbing and audio playback decoupled.
 extern "C" {

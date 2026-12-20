@@ -48,7 +48,7 @@ std::string readFile(const std::string& path) {
 }
 }  // namespace
 
-const std::vector<FileType> kProjectTypes{{"FilmDraft Pro project", "*.fdproj"}, {"Earlier FilmDraft project", "*.qdmovie"}};
+const std::vector<FileType> kProjectTypes{{"FilmDraft Pro project", "*.fdproj"}, {"Earlier FilmDraft Pro project", "*.qdmovie"}};
 const std::vector<FileType> kOpenTypes{{"Projects", "*.fdproj;*.qdmovie;*.prproj;*.xml;*.fcpxml;*.edl;*.otio"},
                                        {"FilmDraft Pro project", "*.fdproj"}, {"Premiere Pro project", "*.prproj"},
                                        {"Edit lists (XML, FCPXML, EDL, OTIO)", "*.xml;*.fcpxml;*.edl;*.otio"}};
@@ -231,7 +231,7 @@ bool Editor::newProject() {
 
 bool Editor::openProject(const std::string& path) {
     if (!canClose()) return false;
-    // A FilmDraft project opens; a Premiere project or an edit list (XML, FCPXML, EDL, OTIO) is imported into a new,
+    // A FilmDraft Pro project opens; a Premiere project or an edit list (XML, FCPXML, EDL, OTIO) is imported into a new,
     // untitled one.
     std::string ext = u8str(u8path(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });

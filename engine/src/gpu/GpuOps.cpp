@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - backend-independent GPU operations.
+// Draft Core engine (EffectDraft Space) - backend-independent GPU operations.
 // Every function mirrors the CPU reference in ImageOps.cpp.
 #include <atomic>
 #include <algorithm>

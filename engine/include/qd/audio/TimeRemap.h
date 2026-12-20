@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - audio for clips with speed / reverse.
+// Draft Core engine (EffectDraft Space) - audio for clips with speed / reverse.
 //
 // Stateless by design: the samples produced for a clip-local output range depend only on that
 // range, never on what was rendered before, so playback, scrubbing and export (which all ask for

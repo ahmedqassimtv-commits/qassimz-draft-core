@@ -479,20 +479,31 @@ void Editor::paintClipDialog(const Rect& card) {
         dialogFrame(card, "Create Proxies");
         // the engine's proxy presets, grouped by codec (FORMAT) - qd_proxy_presets_json
         const Json presets = Json::parse(qd_proxy_presets_json()).value();
-        const std::vector<std::pair<std::string, std::string>> formats{{"h264", "H.264"}, {"prores", "ProRes"}, {"dnxhr", "DNxHR"}};
+        const std::vector<std::pair<std::string, std::string>> formats{{"h264", "H.264"}, {"hevc", "H.265"}, {"prores", "ProRes"}, {"dnxhr", "DNxHR"}};
         text("FORMAT", {card.x + 16, card.y + 62, 100, 13}, 11, C::textFaint, 600);
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < int(formats.size()); ++i)
             radio("dlg:fmt" + std::to_string(i), card.x + 16, card.y + 86 + float(i) * 24, d.choice["format"] == i, formats[std::size_t(i)].second,
                   [this, i] { m_dialog->choice["format"] = i; m_dialog->choice["preset"] = 0; });
         std::vector<std::string> names, ids;
+        std::string unavailable;  // why this coding cannot be written here, when it cannot
         for (const Json& p : presets.isArray() ? presets.asArray() : Json::Array{})
             if (p.at("codec").asString() == formats[std::size_t(d.choice["format"])].first) {
+                // A coding this machine cannot encode here is not offered: the row would write nothing. The reason
+                // is the export page's own sentence, because both ask one function in the engine.
+                if (!p.at("available").asBool()) {
+                    if (unavailable.empty()) unavailable = p.at("reason").asString();
+                    continue;
+                }
                 names.push_back(p.at("name").asString());
                 ids.push_back(p.at("id").asString());
             }
         d.text["presetId"] = ids.empty() ? std::string() : ids[std::size_t(std::clamp(d.choice["preset"], 0, int(ids.size()) - 1))];
         text("Preset", {card.x + 16, card.y + 162, 70, 14}, 12, C::textMuted);
-        choiceField("dlg:preset", {card.x + 94, card.y + 157, 270, 24}, names, d.choice["preset"]);
+        if (names.empty())
+            text(unavailable.empty() ? "No proxy preset for this format" : unavailable, {card.x + 94, card.y + 157, 270, 40}, 11,
+                 C::textFaint);
+        else
+            choiceField("dlg:preset", {card.x + 94, card.y + 157, 270, 24}, names, d.choice["preset"]);
         text("DESTINATION", {card.x + 16, card.y + 196, 150, 13}, 11, C::textFaint, 600);
         radio("dlg:dest0", card.x + 16, card.y + 220, d.choice["dest"] == 0, "Next to original media, in Proxies folder",
               [this] { m_dialog->choice["dest"] = 0; });
