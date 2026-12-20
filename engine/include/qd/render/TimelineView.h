@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - timeline panel rendering + hit testing.
+// Draft Core engine - timeline panel rendering + hit testing.
 // The engine owns timeline drawing (like the program monitor) so every app built on
 // the engine shows identical, GPU-friendly timelines. The UI only forwards input
 // events and calls hitTest() to know what is under the mouse.

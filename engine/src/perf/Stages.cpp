@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - stage timing (see Stages.h).
+// Draft Core engine - stage timing (see Stages.h).
 #include "qd/perf/Stages.h"
 
 namespace qd::perf {

@@ -1,4 +1,4 @@
-// Draft Core (Qassimz Draft) - the video and still export formats, and the whole list as the program shows it.
+// Draft Core - the video and still export formats, and the whole list as the program shows it.
 //
 // A row is here only if this build and this machine can write it: every row that is offered is written and read
 // back by tests/test_export_formats.cpp. A row that cannot run carries the reason, so the program says why instead

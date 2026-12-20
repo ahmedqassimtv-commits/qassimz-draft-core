@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine - the logic behind Draft Space, Effect Draft's hub app (installs, updates and launches
+// Draft Core engine - the logic behind Draft Space, EffectDraft's hub app (installs, updates and launches
 // every app, like a creative-cloud manager).
 //
 // The hub UI is HTML; this module does the trusted work: version maths, update plans,
@@ -35,7 +35,7 @@ struct AppInfo {
     std::string maturity;         // "L0".."L5"
     int wave = 0;                 // build order: 0 = the hub, 1 = first creative app, ...
 };
-// The Effect Draft family, from the suite manifest (engine/src/hub/SuiteManifest.cpp) as qcore::app validates it.
+// The EffectDraft family, from the suite manifest (engine/src/hub/SuiteManifest.cpp) as qcore::app validates it.
 const std::vector<AppInfo>& apps();
 const AppInfo* findApp(const std::string& id);
 // The suite manifest as stored (qcore::app manifest format, schema 1.0.0).

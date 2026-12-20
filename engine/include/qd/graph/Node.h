@@ -1,6 +1,6 @@
 #pragma once
 #include <algorithm>
-// Draft Core engine (Qassimz Draft) - processing nodes.
+// Draft Core engine - processing nodes.
 // A Node is the universal unit of image processing: effects on a clip, layers in a
 // composition, and filters in the photo editor are all Nodes. Clip effect stacks are
 // simply chains of single-input nodes; compositions are full graphs (NodeGraph).

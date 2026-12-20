@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - automatic proxies.
+// Draft Core engine - automatic proxies.
 //
 // Media heavier than the machine plays comfortably (the performance profile decides: e.g. above 1440p on a
 // mid machine) gets a small H.264 proxy made in the background, one file at a time, on the GPU encoder when

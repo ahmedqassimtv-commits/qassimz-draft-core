@@ -1,4 +1,4 @@
-// Draft Core (Qassimz Draft) - image sequences: numbered stills in a folder.
+// Draft Core - image sequences: numbered stills in a folder.
 #include "qd/media/ImageSequence.h"
 
 #include <algorithm>

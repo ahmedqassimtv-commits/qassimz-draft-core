@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - directed acyclic node graph (compositions, After-Effects/Nuke style).
+// Draft Core engine - directed acyclic node graph (compositions, After-Effects/Nuke style).
 #include <map>
 #include <vector>
 

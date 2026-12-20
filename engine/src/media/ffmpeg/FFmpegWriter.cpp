@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - FFmpeg encoding backend (export).
+// Draft Core engine - FFmpeg encoding backend (export).
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>

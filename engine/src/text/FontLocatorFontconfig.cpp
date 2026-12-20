@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - font lookup through fontconfig (Linux, macOS).
+// Draft Core engine - font lookup through fontconfig (Linux, macOS).
 #include "FontLocator.h"
 
 #include <fontconfig/fontconfig.h>

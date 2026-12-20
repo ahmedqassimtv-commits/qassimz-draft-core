@@ -1,4 +1,4 @@
-// Draft Core (Qassimz Draft) - the audio-only export formats, and whether this build can write each of them.
+// Draft Core - the audio-only export formats, and whether this build can write each of them.
 #include "qd/media/ExportFormats.h"
 
 #include <algorithm>

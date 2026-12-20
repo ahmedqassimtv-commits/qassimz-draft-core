@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - proxy generation.
+// Draft Core engine - proxy generation.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

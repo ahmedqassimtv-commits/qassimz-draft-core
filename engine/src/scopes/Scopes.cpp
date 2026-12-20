@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - video scopes (see Scopes.h).
+// Draft Core engine - video scopes (see Scopes.h).
 #include "qd/scopes/Scopes.h"
 
 #include <algorithm>

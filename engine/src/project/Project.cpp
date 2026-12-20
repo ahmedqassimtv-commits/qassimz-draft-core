@@ -191,7 +191,7 @@ Result<void> Project::save(const std::string& path) const {
 }
 
 Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {
-    if (j.at("format").asString() != "qassimz-draft-project") return makeError("not a Qassimz Draft project");
+    if (j.at("format").asString() != "qassimz-draft-project") return makeError("not a Draft Core project");
     auto p = std::make_shared<Project>();
     p->name = j.at("name").asString();
     for (const auto& sj : j.at("sequences").asArray()) {

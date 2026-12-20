@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - CPU / memory / OS discovery for Windows, Linux and macOS.
+// Draft Core engine - CPU / memory / OS discovery for Windows, Linux and macOS.
 #include "qd/core/SystemInfo.h"
 
 #include <algorithm>

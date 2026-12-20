@@ -1,4 +1,4 @@
-// Draft Core (Qassimz Draft) - finding the separate GPL encoder process and asking it what it can do.
+// Draft Core - finding the separate GPL encoder process and asking it what it can do.
 //
 // The engine names the executable as a string and starts it; it never builds it, links it or includes anything
 // from it (tools/ci/check_encoder_boundary.py enforces that from the build files). The probe is one run of

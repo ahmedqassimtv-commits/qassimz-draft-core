@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - disk render cache and preview rendering.
+// Draft Core engine - disk render cache and preview rendering.
 #include "qd/render/RenderCache.h"
 
 #include <algorithm>

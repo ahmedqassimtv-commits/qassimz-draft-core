@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - XML DOM implementation.
+// Draft Core engine - XML DOM implementation.
 #include "qd/interop/Xml.h"
 
 #include <cstring>

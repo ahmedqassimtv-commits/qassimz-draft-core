@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - GPU compute abstraction.
+// Draft Core engine - GPU compute abstraction.
 //
 // One code path for every GPU vendor:
 //   NVIDIA / AMD / Intel / Qualcomm  -> Vulkan 1.1+ (Windows, Linux, Android)

@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core (Qassimz Draft) - image sequences: one still per frame, numbered, in a folder.
+// Draft Core - image sequences: one still per frame, numbered, in a folder.
 #include <cstdint>
 #include <string>
 #include <vector>

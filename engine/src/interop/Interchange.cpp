@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - interchange: FCP7 XML, FCPXML, CMX 3600 EDL, OTIO, .prproj.
+// Draft Core engine - interchange: FCP7 XML, FCPXML, CMX 3600 EDL, OTIO, .prproj.
 #include "qd/interop/Interchange.h"
 
 #include <algorithm>
@@ -689,7 +689,7 @@ void xmemlFilters(Element& item, const Clip& c, const Sequence& seq, Rational fp
             Element& fx = filter.add("effect");
             fx.addText("name", an ? *an : n->typeName());
             fx.addText("effectid", an ? *an : n->typeName());
-            fx.addText("effectcategory", "Qassimz Draft");
+            fx.addText("effectcategory", "FilmDraft Pro 2027");
             fx.addText("effecttype", "filter");
             fx.addText("mediatype", "video");
             for (const auto& [key, p] : n->params())
@@ -1199,7 +1199,7 @@ std::string exportFcpxml(const Sequence& seq) {
         res.add("effect").set("id", titleId).set("name", "Basic Title")
             .set("uid", ".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti");
 
-    Element& sq = root.add("library").add("event").set("name", "Qassimz Draft").add("project").set("name", seq.name)
+    Element& sq = root.add("library").add("event").set("name", "FilmDraft Pro 2027").add("project").set("name", seq.name)
                       .add("sequence");
     sq.set("format", "r1").set("duration", fcpTimeStr(seq.duration())).set("tcStart", "0s").set("tcFormat", "NDF")
         .set("audioLayout", "stereo").set("audioRate", "48k");
