@@ -146,6 +146,13 @@ public:
 
     // Export progress / end, thumbnails ready (posted from worker threads through Host::post).
     bool exporting() const { return m_exporting; }
+    bool rendering() const { return m_rendering; }  // the preview render on its worker
+    // The same render call on this thread, for the suite: the worker is a wrapper around it, and a test that
+    // waited on a thread would be testing the scheduler as much as the render.
+    void renderNowForTests(double from, double to) {
+        if (!m_project || to <= from) return;
+        (void)qd_render_previews(m_project, m_seq, from, to, 0, nullptr, nullptr);
+    }
 
     // The rows of a menu-bar menu (0 File .. 8 Help) as they are shown: the board's rows, bound to commands,
     // enabled and checked from the program's state.
@@ -760,6 +767,8 @@ private:
     void markIn(bool program, bool out);
     void addMarker();
     void deleteRenderFilesInToOut();  // the stored frames over In to Out, gone
+    void renderPreviews(double from, double to);  // render and store what does not play, on a worker
+    float renderProgress() const { return m_renderProgress; }
     void duplicateSelected();      // a copy of each selected clip, after it on its own track
     void extendEditToPlayhead();   // the selected clips' out edge, out to the playhead
     void applyTransition(bool video);  // the cross dissolve at the in point, on the selection's clips of that kind
@@ -905,6 +914,9 @@ private:
 
     // export
     std::thread m_exportThread;
+    std::thread m_renderThread;
+    std::atomic<bool> m_rendering{false};
+    std::atomic<float> m_renderProgress{0.f};
     std::atomic<bool> m_exporting{false};
     double m_exportProgress = 0;
 };
