@@ -324,7 +324,7 @@
     "qd: test_export_image_sequence.cpp": {"asan": 35, "tsan": 35, "windows": 35, "linux": 35},
     "qd: test_export_queue.cpp": {"linux": 67, "tsan": 67, "asan": 67, "windows": 67},
     "qd: test_external_encoder.cpp": {"linux": 49, "tsan": 49, "asan": 49, "windows": 49},
-    "qd: test_filmdraft2027_ui.cpp": {"linux": 791, "asan": 791, "tsan": 791, "windows": 813},
+    "qd: test_filmdraft2027_ui.cpp": {"linux": 799, "asan": 799, "tsan": 799, "windows": 821},
     "qd: test_fuzz_regressions.cpp": {"asan": 17, "tsan": 17, "windows": 17, "linux": 17},
     "qd: test_fx_missing1.cpp": {"linux": 86, "tsan": 67, "asan": 67, "windows": 67},
     "qd: test_fx_missing2.cpp": {"linux": 53, "tsan": 41, "asan": 41, "windows": 41},

@@ -238,6 +238,10 @@ public:
                                  Time sourceIn = {}, std::optional<Time> duration = std::nullopt);
     Result<ClipPtr> addGeneratorClip(Sequence& seq, ObjectId trackId, std::shared_ptr<NodeGraph> graph,
                                      Time start, Time duration, const std::string& name = "Generator");
+    // Adjustment layer: no picture of its own. Its effect chain is applied to the composite of the video tracks
+    // below it, inside its own time range, so one clip grades everything underneath it.
+    Result<ClipPtr> addAdjustmentClip(Sequence& seq, ObjectId trackId, Time start, Time duration,
+                                      const std::string& name = "Adjustment Layer");
     // Essential Graphics template clip: instantiates a GraphicsTemplate with editable slots (undoable).
     Result<ClipPtr> addTemplateClip(Sequence& seq, ObjectId trackId, const std::string& templateIdOrJson,
                                     const Json& overrides, Time start, double duration = 0.0);
