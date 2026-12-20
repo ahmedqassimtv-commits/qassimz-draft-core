@@ -1747,8 +1747,23 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
             if (hit >= 0) { used[std::size_t(hit)] = true; ++live; }
             else { ++disabled; off += (off.empty() ? "" : " | ") + row.at("label").asString(); }
         }
-        if (!off.empty())
+        if (!off.empty()) {
             std::printf("  %-26s board rows with no engine parameter of that name: %s\n", spec.at("name").asString().c_str(), off.c_str());
+            // The mapping table is built from these lines and from nothing else: the effect's type, the board's label,
+            // and every label the engine actually gave this effect in this run.
+            std::string all;
+            for (const auto& l : engineLabels) all += (all.empty() ? "" : " ; ") + l;
+            for (const auto& row : spec.at("rows").asArray()) {
+                const std::string kind = row.at("kind").asString();
+                if (kind == "heading" || kind == "note") continue;
+                const std::string want = norm(row.at("label").asString());
+                bool matched = false;
+                for (const auto& l : engineLabels)
+                    if (norm(l) == want) { matched = true; break; }
+                if (!matched)
+                    std::printf("FXMAP\t%s\t%s\t%s\n", type.c_str(), row.at("label").asString().c_str(), all.c_str());
+            }
+        }
         (void)qd_effect_remove(p, seq, clip, fx);  // the same removal call takes an audio effect off its clip
     }
     std::printf("effects and transitions added: %d (%d of them transitions)   refused: %d   board rows compared: %d   matched by name: %d   drawn disabled: %d   transition rows (no parameter list to compare): %d\n",
