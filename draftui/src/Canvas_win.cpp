@@ -462,22 +462,20 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     if (!format) return qd::makeError("draftui: text format");
     HRESULT h = S_OK;
     const std::wstring w = widen(utf8);
-    // Arabic typography, in the one place every screen draws text through: Vazirmatn puts the hamza, the shadda, the
-    // madda and the dots outside the Latin line box, and this canvas clips text to its box, so a box sized from the
-    // Latin metrics cut them off.
+    // Text is never clipped to its own box. A box is a layout slot a screen measured for the Latin metrics, and a
+    // letter whose marks or descenders fall outside that slot must be seen overflowing it, never silently cut: a box
+    // that is too small is a layout bug to look at, and a clipped letter is one nobody can see. The only clip that
+    // applies is the one the caller has already pushed around the surface it is drawing into - a panel, a dialog, a
+    // row - which is where a boundary actually belongs.
     //
-    // Only the clip grows, never the box the text is laid out and drawn in. Moving the box would move the text: the
-    // layout starts at the box's own top, so a box that grew upwards would carry every Arabic label that much higher
-    // than the board puts it. The clip is the only thing standing between a mark and the edge, so the clip is the
-    // only thing that changes - the text stays exactly where the screen asked for it, and the marks above and below
-    // its line box are drawn instead of being cut.
+    // Two things follow from that and are done here, in the one place every screen draws text through:
+    //  - a single line is laid out in the height its font asks for when that is taller than the slot, so the layout
+    //    never drops part of a line, and
+    //  - the ink is centred in the slot the screen asked for, using the metrics DirectWrite reports for this exact
+    //    string, rather than the line box being centred and the ink landing wherever the font's ascent and descent
+    //    put it. Vazirmatn's are not symmetric the way the Latin font's are, which is why Arabic sat low in its
+    //    buttons.
     const D2D1_RECT_F px = m->pixelRect(box);
-    // A single line is centred vertically in the box the screen passed, and that box is a layout slot in design pixels,
-    // not the height this font needs: a 13 px slot holding a 15.5 px line overflows both sides, and the clip cut the
-    // overflow. The box the text is laid out in is therefore taken from the font's own line spacing whenever that is
-    // taller, grown by the same amount above and below so the line keeps the centre the screen asked for. That makes
-    // the box a property of the font and the line, never of the window: every size and every scale gives the same
-    // whole letters.
     D2D1_RECT_F box2 = px;
     float lineSpacing = 0;
     {
@@ -490,23 +488,26 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
         box2.top -= grow;
         box2.bottom += grow;
     }
-    D2D1_RECT_F clip = box2;
-    if (hasArabicScript(utf8)) {
-        const float pad = std::max(3.0f, style.size * 0.28f);
-        clip.top -= pad;
-        clip.bottom += pad;
-    }
     ComPtr<IDWriteTextLayout> layout;
     h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), box2.right - box2.left,
                                     box2.bottom - box2.top, &layout);
     if (FAILED(h)) return qd::makeError(hr("draftui: text layout", h));
     auto b = m->brush(st.color);
     if (!b) return qd::makeError("draftui: text brush");
-    m->target->PushAxisAlignedClip(clip, D2D1_ANTIALIAS_MODE_ALIASED);
+    // Where the ink actually sits in the layout, from the layout's own metrics, and how far to move it so its centre
+    // lands on the centre of the slot. A wrapped paragraph keeps its top, because the slot decides how many lines fit.
+    float dy = 0.0f;
+    if (!st.wrap) {
+        DWRITE_TEXT_METRICS metrics{};
+        if (SUCCEEDED(layout->GetMetrics(&metrics)) && metrics.height > 0) {
+            const float inkCentre = metrics.top + metrics.height / 2.0f;
+            const float slotCentre = (px.bottom - px.top) / 2.0f;
+            dy = slotCentre - inkCentre;
+        }
+    }
     // No NO_SNAP: that option puts every stem on a fractional pixel, which blurs text at any scale. Letting Direct2D
     // snap the glyphs to the device pixel grid is what makes it read as crisp at 100 %, 125 % and 150 %.
-    m->target->DrawTextLayout(D2D1::Point2F(box2.left, box2.top), layout.Get(), b.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
-    m->target->PopAxisAlignedClip();
+    m->target->DrawTextLayout(D2D1::Point2F(box2.left, box2.top + dy), layout.Get(), b.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
     return {};
 }
 
