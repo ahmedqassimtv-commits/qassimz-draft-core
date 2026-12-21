@@ -1,0 +1,226 @@
+// Draft Core engine (EffectDraft Suite) - the Linear technical overlay.
+//
+// One detection pass per frame, then the overlay is drawn into the output extent only. The algorithms are the
+// vendored ones (engine/third_party/linear); everything in this file is the host adapter: engine pixels in,
+// engine pixels out, and the two-pass contract around them.
+#include "qd/fx/LinearOverlay.h"
+
+#include <algorithm>
+#include <cmath>
+#include <exception>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "linear/Detection.h"
+#include "linear/Graphics.h"
+#include "linear/Mask.h"
+#include "linear/Regions.h"
+#include "linear/Tracking.h"
+
+namespace qd::fx {
+namespace {
+
+// Parameter order is the order render() receives values in, and the order the panel draws them in.
+enum ParameterIndex : std::size_t {
+    kTargetRed = 0,
+    kTargetGreen,
+    kTargetBlue,
+    kThreshold,
+    kMinimumArea,
+    kLabelScale,
+    kParameterCount,
+};
+
+constexpr double kDefaults[kParameterCount] = {0.95, 0.22, 0.18, 0.18, 240.0, 2.0};
+
+EffectDescriptor descriptorOfLinearOverlay() {
+    EffectDescriptor d;
+    d.id = "fx.linear.overlay";
+    d.name = "Linear Overlay";
+    d.category = "Technical";
+    d.version = "1.0.0";
+    d.parameters = {
+        {"targetRed", "Target Red", "", 0.0, 1.0, kDefaults[kTargetRed]},
+        {"targetGreen", "Target Green", "", 0.0, 1.0, kDefaults[kTargetGreen]},
+        {"targetBlue", "Target Blue", "", 0.0, 1.0, kDefaults[kTargetBlue]},
+        {"threshold", "Colour Threshold", "", 0.0, 1.0, kDefaults[kThreshold]},
+        {"minimumArea", "Minimum Area", "px", 1.0, 200000.0, kDefaults[kMinimumArea]},
+        {"labelScale", "Label Size", "", 1.0, 6.0, kDefaults[kLabelScale]},
+    };
+    return d;
+}
+
+double parameter(const RenderRequest& request, std::size_t index) {
+    if (request.parameters == nullptr || index >= request.parameterCount) return kDefaults[index];
+    const double value = request.parameters[index];
+    return std::isfinite(value) ? value : kDefaults[index];
+}
+
+// The engine keeps linear premultiplied float pixels; the vendored detector compares colours the way a host hands
+// them over (sRGB-encoded, straight alpha), and its Lab conversion expects exactly that.
+linear::Image analysisImage(const SourceFrame& source) {
+    const int width = source.width();
+    const int height = source.height();
+    linear::Image image(width, height, {0.0F, 0.0F, 0.0F, 0.0F});
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const Color pixel = source.at(x, y);
+            const float alpha = std::clamp(pixel.a, 0.0F, 1.0F);
+            linear::Color encoded{};
+            if (alpha > 0.0F) {
+                encoded = {linearToSrgb(std::clamp(pixel.r / alpha, 0.0F, 1.0F)),
+                           linearToSrgb(std::clamp(pixel.g / alpha, 0.0F, 1.0F)),
+                           linearToSrgb(std::clamp(pixel.b / alpha, 0.0F, 1.0F)), alpha};
+            }
+            image.at(x, y) = encoded;
+        }
+    }
+    return image;
+}
+
+Color toLinearPremultiplied(linear::Color encoded) {
+    const float alpha = std::clamp(encoded.a, 0.0F, 1.0F);
+    return {srgbToLinear(std::clamp(encoded.r, 0.0F, 1.0F)) * alpha,
+            srgbToLinear(std::clamp(encoded.g, 0.0F, 1.0F)) * alpha,
+            srgbToLinear(std::clamp(encoded.b, 0.0F, 1.0F)) * alpha, alpha};
+}
+
+class LinearOverlay final : public Effect {
+public:
+    [[nodiscard]] EffectDescriptor describe() const override { return descriptorOfLinearOverlay(); }
+
+    // Detection is full-frame by nature: the mask is a colour comparison over every pixel, and a region that
+    // crosses the requested rect would be measured differently if it were cropped, so the effect always asks for
+    // the whole frame and says so through its dependency. The drawing is not full-frame: the output is clipped to
+    // what the host asked for, and only that extent is written.
+    [[nodiscard]] Result<PreRenderAnswer> preRender(const PreRenderRequest& request) const override {
+        if (request.frame.empty()) return makeError("Linear Overlay: the frame has no size");
+        PreRenderAnswer answer;
+        answer.input = request.frame;
+        answer.output = intersect(request.requested, request.frame);
+        answer.dependency = ContentDependency::WholeFrame;
+        answer.note = "detection compares every pixel of the frame, so the input is the whole frame; the output is "
+                      "the requested rect clipped to the frame";
+        return answer;
+    }
+
+    Result<void> render(const RenderRequest& request) override {
+        if (!request.source.valid()) return makeError("Linear Overlay: no source frame");
+        if (!request.target.valid()) return makeError("Linear Overlay: no target frame");
+        const PixelRect sourceRect = request.source.rect();
+        const PixelRect targetRect = request.target.rect();
+        if (!contains(sourceRect, targetRect)) {
+            return makeError("Linear Overlay: the target rect is not inside the source rect the pre-render asked for");
+        }
+
+        try {
+            const linear::Image analysis = analysisImage(request.source);
+
+            linear::ColorDetectionSettings detection;
+            detection.target = {static_cast<float>(parameter(request, kTargetRed)),
+                                static_cast<float>(parameter(request, kTargetGreen)),
+                                static_cast<float>(parameter(request, kTargetBlue)), 1.0F};
+            detection.colorSpace = linear::ColorSpace::Lab;
+            detection.threshold = static_cast<float>(parameter(request, kThreshold));
+            detection.softness = 0.05F;
+            detection.preBlurRadius = 0;
+            detection.postBlurRadius = 0;
+            detection.morphologyRadius = 1;
+            const linear::Mask mask = linear::detectColor(analysis, detection);
+
+            linear::RegionFilter filter;
+            filter.minimumArea = static_cast<std::size_t>(std::max(1.0, parameter(request, kMinimumArea)));
+            filter.maximumRegions = 64;
+            filter.threshold = 0.5F;
+            std::vector<linear::Region> regions = linear::connectedComponents(mask, &analysis, filter);
+
+            // One frame, one deterministic pass: identical frames give identical track ids, which is what makes a
+            // label mean the same thing on every render of the same clip.
+            linear::TrackingSettings tracking;
+            std::vector<linear::FrameRegions> window;
+            window.push_back({0, regions});
+            regions = linear::trackFrameWindow(std::move(window), tracking).front().regions;
+
+            // Everything below is in the target's own coordinates.
+            const float shiftX = static_cast<float>(sourceRect.x - targetRect.x);
+            const float shiftY = static_cast<float>(sourceRect.y - targetRect.y);
+            for (linear::Region& region : regions) {
+                region.bounds.x += shiftX;
+                region.bounds.y += shiftY;
+                region.centroid.x += shiftX;
+                region.centroid.y += shiftY;
+                region.weightedCentroid.x += shiftX;
+                region.weightedCentroid.y += shiftY;
+            }
+            regions.erase(std::remove_if(regions.begin(), regions.end(),
+                                         [&](const linear::Region& region) {
+                                             return region.bounds.x + region.bounds.width <= 0.0F ||
+                                                    region.bounds.y + region.bounds.height <= 0.0F ||
+                                                    region.bounds.x >= static_cast<float>(targetRect.width) ||
+                                                    region.bounds.y >= static_cast<float>(targetRect.height);
+                                         }),
+                          regions.end());
+
+            linear::Image extent(targetRect.width, targetRect.height, {0.0F, 0.0F, 0.0F, 1.0F});
+            linear::Mask extentMask(targetRect.width, targetRect.height, 0.0F);
+            for (int y = 0; y < targetRect.height; ++y) {
+                for (int x = 0; x < targetRect.width; ++x) {
+                    extent.at(x, y) = analysis.at(x + targetRect.x - sourceRect.x, y + targetRect.y - sourceRect.y);
+                    extentMask.at(x, y) = mask.at(x + targetRect.x - sourceRect.x, y + targetRect.y - sourceRect.y);
+                }
+            }
+
+            const linear::Image drawn = linear::renderOverlay(std::move(extent), extentMask, regions,
+                                                              styleOf(request), linear::OutputMode::SourceAndOverlay);
+
+            for (int y = 0; y < targetRect.height; ++y) {
+                for (int x = 0; x < targetRect.width; ++x) {
+                    request.target.set(x, y, toLinearPremultiplied(drawn.at(x, y)));
+                }
+            }
+            return {};
+        } catch (const std::exception& error) {
+            return makeError(std::string("Linear Overlay: ") + error.what());
+        }
+    }
+
+private:
+    static linear::OverlayStyle styleOf(const RenderRequest& request) {
+        linear::OverlayStyle style;
+        style.boxesEnabled = true;
+        style.boxShape = linear::BoxShape::CornerBrackets;
+        style.boxColor = {0.0F, 1.0F, 0.75F, 0.9F};
+        style.strokeWidth = 2.0F;
+        style.padding = 6.0F;
+        style.markersEnabled = true;
+        style.markerShape = linear::MarkerShape::Ring;
+        style.markerColor = {0.0F, 1.0F, 0.75F, 0.9F};
+        style.markerSize = 8.0F;
+        style.connectionsEnabled = true;
+        style.topology = linear::ConnectionTopology::NearestNeighbor;
+        style.maximumConnections = 24;
+        style.connectionRadius = 260.0F;
+        style.connectionColor = {0.35F, 0.95F, 1.0F, 0.55F};
+        style.connectionWidth = 1.5F;
+        style.labelMode = linear::LabelMode::NodeId;
+        style.maximumLabels = 24;
+        style.labelLeaders = true;
+        style.labelLeaderColor = {0.0F, 1.0F, 0.75F, 0.75F};
+        style.labelStyle.scale = static_cast<int>(std::lround(std::clamp(parameter(request, kLabelScale), 1.0, 6.0)));
+        style.labelStyle.padding = 4;
+        style.labelStyle.foreground = {0.85F, 1.0F, 0.9F, 1.0F};
+        style.labelStyle.background = {0.02F, 0.08F, 0.07F, 0.78F};
+        style.labelStyle.backgroundEnabled = true;
+        style.labelStyle.border = {0.0F, 1.0F, 0.75F, 0.55F};
+        style.labelStyle.borderThickness = 1;
+        style.globalOpacity = 1.0F;
+        return style;
+    }
+};
+
+} // namespace
+
+EffectPtr createLinearOverlay() { return std::make_unique<LinearOverlay>(); }
+
+} // namespace qd::fx

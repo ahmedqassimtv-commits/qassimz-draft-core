@@ -65,6 +65,11 @@ target_sources(qd_core PRIVATE ${QD_TOKENS_CPP})
 target_include_directories(qd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/engine/include)
 target_link_libraries(qd_core PUBLIC Threads::Threads ZLIB::ZLIB)
 
+# Vendored third-party effect cores, each its own target so vendored code is compiled exactly as upstream wrote it
+# and never mixed into the engine's own sources. First: shazeus/linear's MIT core (engine/third_party/linear).
+add_subdirectory(engine/third_party/linear)
+target_link_libraries(qd_core PRIVATE qd_linear_core)
+
 # On Windows the libraries come from vcpkg (vcpkg.json), which also provides pkgconf as a host tool.
 # pkgconf is a host tool: it sits under the host triplet, which may differ from the target triplet
 # (x64-windows-release builds), so look in every installed triplet.

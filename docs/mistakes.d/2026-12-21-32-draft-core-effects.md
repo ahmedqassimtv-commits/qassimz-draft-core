@@ -1,0 +1,1 @@
+| 2026-12-21 | draft-core (effects) | The Linear port's test file used `std::function` without including `<functional>`; it built on Linux because libstdc++ pulls the header in through another one. | One MSVC job would have failed on a file that looked green everywhere else. | tests/test_fx_linear.cpp includes `<functional>`; the file was compiled on its own before the push. |
