@@ -80,7 +80,7 @@ ETEST(edit_move_onto_a_neighbour_overwrites_exactly_what_it_covers) {
     const ObjectId aid = a.value()->id, bid = b.value()->id, wid = witness.value()->id;
     const Time movedIn = b.value()->sourceIn, movedLen = b.value()->duration;
 
-    ECHECK(tl.ed.moveOverwrite(*tl.seq, bid, T(1, 2)).ok());
+    ECHECK(tl.ed.moveOverwrite(*tl.seq, bid, T(1, 2), tl.v1->id).ok());  // 0 means "the track it is on"; V1 is the target
 
     // The moved clip: the start that was asked for, and its own in-point and length untouched.
     auto moved = tl.seq->findClip(bid).second;
