@@ -1,0 +1,406 @@
+# The review pictures - a branch-only workflow.
+#
+# It builds the program on a Windows runner, then launches it once per screen and keeps the picture the program itself
+# takes (FILMDRAFT_SHOT). Every file is published as an asset of the rolling prerelease "ui-review", so the pictures can
+# be looked at without an authenticated artifact download. Nothing here touches main, and it is not a pull request.
+#
+# Two script steps the review needs - a real play across a cut, and one clip own gain - are added to this branch copy
+# of apps/filmdraft-2027/ui/AcceptanceScript.cpp before the build. They are review-only.
+name: ui-review
+
+on:
+  push:
+    branches: ['ui-review/**']
+    paths:
+      - '.github/workflows/ui-review.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ui-review
+  cancel-in-progress: true
+
+jobs:
+  shots:
+    name: the program own pictures (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: The two script steps this review needs (this branch only)
+        shell: pwsh
+        run: |
+          $path = 'apps/filmdraft-2027/ui/AcceptanceScript.cpp'
+          $text = Get-Content -Raw $path
+          $anchorLine = '        return std::nullopt;  // not one of these steps'
+          $idx = $text.IndexOf($anchorLine)
+          if ($idx -lt 0) { Write-Error 'the line the two review steps go before is not in AcceptanceScript.cpp; not building a program that lacks them'; exit 1 }
+          $nl = [char]10
+          if ($text.IndexOf([char]13) -ge 0) { $nl = [char]13 + [char]10 }
+          $open = $text.LastIndexOf('    } else {', $idx)
+          if ($open -lt 0) { Write-Error 'the else that opens the last branch is not there'; exit 1 }
+          $steps = @(
+            '    } else if (name == "playback.play") {'
+            '        // A real play across the edit, on the engine own clock: playback starts at "from", runs for "seconds", and'
+            '        // the frame at the playhead is pulled every 40 ms. The line on stderr says where it started, where it got to'
+            '        // and how many frames it decoded, so a run that did not play says so instead of looking like one that did.'
+            '        // The playhead is then left at "to", which is why the picture after this step is a frame inside the cut.'
+            '        if (!m_project || !m_seq) return "playback.play: no sequence";'
+            '        startPlayback();'
+            '        if (!m_pb) return "playback.play: " + std::string(qd_last_error());'
+            '        const double playFrom = nump(prm, "from", 0);'
+            '        const double playSeconds = nump(prm, "seconds", 1);'
+            '        seek(playFrom);'
+            '        qd_playback_play(m_pb, 1.0);'
+            '        long long decoded = 0, last = -1;'
+            '        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(int(playSeconds * 1000));'
+            '        while (std::chrono::steady_clock::now() < until) {'
+            '            std::this_thread::sleep_for(std::chrono::milliseconds(40));'
+            '            int fw = 0, fh = 0;'
+            '            const long long idx = qd_playback_frame(m_pb, nullptr, 0, &fw, &fh);'
+            '            if (idx >= 0 && idx != last) { last = idx; ++decoded; }'
+            '        }'
+            '        const double reached = qd_playback_position(m_pb);'
+            '        qd_playback_pause(m_pb);'
+            '        std::fprintf(stderr, "playback.play: %.2f -> %.2f s, %lld frames decoded\n", playFrom, reached, decoded);'
+            '        seek(nump(prm, "to", reached));'
+            '        if (decoded == 0)'
+            '            return "playback.play: the clock reached " + std::to_string(reached) + " s but no frame was decoded";'
+            '    } else if (name == "audio.clipGain") {'
+            '        // One clip own level: the call the Effect Controls volume row makes. Not a track normalize - the clip keeps'
+            '        // its gain and the track level stays where it was.'
+            '        qd_id clip = selectedClip();'
+            '        const int idx = int(nump(prm, "index", -1));'
+            '        if (idx >= 0) {'
+            '            if (std::size_t(idx) >= m_clips.size()) return "audio.clipGain: no clip at index " + std::to_string(idx);'
+            '            clip = m_clips[std::size_t(idx)].id;'
+            '        }'
+            '        if (!clip) return "audio.clipGain: select a clip first";'
+            '        const double db = nump(prm, "db", 0);'
+            '        if (qd_clip_set_volume(m_project, m_seq, clip, db, -1) != 1) return "audio.clipGain: " + std::string(qd_last_error());'
+            '        m_selected = {clip};'
+            '        std::fprintf(stderr, "audio.clipGain: clip %d set to %.1f dB\n", idx, db);'
+            '        edited();'
+          ) -join $nl
+          $text = $text.Substring(0, $open) + $steps + $nl + $text.Substring($open)
+          Set-Content -Path $path -Value $text -NoNewline -Encoding utf8
+          Write-Host 'added playback.play and audio.clipGain to this branch copy of the program'
+
+
+      - name: Configure
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+
+      - name: Build the program
+        run: cmake --build --preset windows-release --target FilmDraftPro2027
+
+      - name: Take the pictures, a phase at a time
+        shell: pwsh
+        timeout-minutes: 120
+        run: |
+
+          $ErrorActionPreference = 'Continue'
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+
+          $out = Join-Path $PWD 'ui-review'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $failedFile = Join-Path $out 'failed.txt'
+          if (Test-Path $failedFile) { Remove-Item $failedFile }
+          $failed = @()
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          $media = (Resolve-Path 'tests/media/acceptance').Path
+
+          # What every workspace and edit shot starts from: a project at the job own size and rate, three clips imported, the
+          # three of them end to end on the timeline, and the first clip selected so the panels that draw the selection have
+          # something to draw.
+          $setupJson = '[["project.create",{"name":"Review","location":"{OUT}"}],["sequence.create",{"name":"Review 1080p25","width":1920,"height":1080,"fps":25}],["media.importChecked",{"files":["{MEDIA}/clip-a.mp4","{MEDIA}/clip-b.mp4","{MEDIA}/clip-c.mp4"]}],["timeline.place",{"media":[0,1,2]}],["clip.select",{"index":0}]]'
+
+          # The window is created maximised; the narrow pictures are made by putting it back to a width from outside, the way a
+          # person makes a window narrow. No program code is touched for that.
+          $win = @(
+            'using System;',
+            'using System.Runtime.InteropServices;',
+            'public class ReviewWindow {',
+            '  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);',
+            '  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool repaint);',
+            '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, ref Rect r);',
+            '  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }',
+            '}'
+          ) -join ([char]10)
+          Add-Type -TypeDefinition $win
+
+          $shots = @(
+            @{ n='01-first-run'; p='A'; fresh=$true }
+            @{ n='02-home-dark'; p='A' }
+            @{ n='03-home-light'; p='A'; t='light' }
+            @{ n='04-splash'; p='A'; splash=$true }
+            @{ n='05-about'; p='A'; about=$true }
+            @{ n='06-edit-dark'; p='A'; setup=$true }
+            @{ n='07-edit-light'; p='A'; t='light'; setup=$true }
+            @{ n='08-import-page'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"mode:Import"}]]' }
+            @{ n='09-export-page'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"mode:Export"}]]' }
+            @{ n='10-color-dark'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"ws:Color"}]]' }
+            @{ n='11-audio-dark'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"ws:Audio"}]]' }
+            @{ n='12-captions-dark'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"ws:Captions and Graphics"}]]' }
+            @{ n='13-new-project-dialog'; p='A'; after=$true; s='[["ui.clickHit",{"hit":"home:new"}]]' }
+            @{ n='14-quality-dropdown'; p='A'; setup=$true; menu='src:quality' }
+            @{ n='15-panel-effects'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:effects"}]]' }
+            @{ n='16-panel-markers'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:markers"}]]' }
+            @{ n='17-panel-history'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:history"}]]' }
+            @{ n='18-panel-media-browser'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:media_browser"}]]' }
+            @{ n='19-panel-metadata'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:metadata"}]]' }
+            @{ n='20-panel-lumetri'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:lumetri_color"}]]' }
+            @{ n='21-panel-essential-graphics'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:essential_graphics"}]]' }
+            @{ n='22-panel-audio-clip-mixer'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:audio_clip_mixer"}]]' }
+            @{ n='23-panel-reference-monitor'; p='B'; setup=$true; s='[["panel.open",{"panel":"reference_monitor"}]]' }
+            @{ n='24-panel-scopes'; p='B'; setup=$true; s='[["panel.open",{"panel":"scopes"}]]' }
+            @{ n='25-panel-audio-mixer'; p='B'; setup=$true; s='[["panel.open",{"panel":"audio_mixer"}]]' }
+            @{ n='26-panel-essential-sound'; p='B'; setup=$true; s='[["panel.open",{"panel":"essential_sound"}]]' }
+            @{ n='27-panel-text'; p='B'; setup=$true; s='[["panel.open",{"panel":"text"}]]' }
+            @{ n='28-panel-timecode'; p='B'; setup=$true; s='[["panel.open",{"panel":"timecode"}]]' }
+            @{ n='29-panel-progress'; p='B'; setup=$true; s='[["panel.open",{"panel":"progress"}]]' }
+            @{ n='30-panel-export-queue'; p='B'; setup=$true; s='[["panel.open",{"panel":"export_queue"}]]' }
+            @{ n='31-panel-events'; p='B'; setup=$true; s='[["panel.open",{"panel":"events"}]]' }
+            @{ n='32-panel-info'; p='B'; setup=$true; s='[["panel.open",{"panel":"info"}]]' }
+            @{ n='33-placeholder-capture'; p='B'; setup=$true; s='[["panel.open",{"panel":"capture"}]]' }
+            @{ n='34-placeholder-audio-clip-effect-editor'; p='B'; setup=$true; s='[["panel.open",{"panel":"audio_clip_effect_editor"}]]' }
+            @{ n='35-placeholder-audio-track-effect-editor'; p='B'; setup=$true; s='[["panel.open",{"panel":"audio_track_effect_editor"}]]' }
+            @{ n='36-effect-controls-keyframed'; p='B'; setup=$true; after=$true; s='[["clip.select",{"index":1}],["effect.add",{"type":"fx.color.lumetri_basic","param":"exposure","at":0.5,"value":0.8}],["ui.clickHit",{"hit":"tab:effect_controls"}]]' }
+            @{ n='37-project-grid'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"prj:grid"}]]' }
+            @{ n='40-edit-1-imported'; p='C'; s='[["project.create",{"name":"Edit","location":"{OUT}"}],["media.importChecked",{"files":["{MEDIA}/clip-a.mp4","{MEDIA}/clip-b.mp4","{MEDIA}/clip-c.mp4"]}]]' }
+            @{ n='41-edit-2-placed'; p='C'; setup=$true }
+            @{ n='42-edit-3-cut'; p='C'; setup=$true; s='[["playhead.set",{"seconds":1.5}],["clip.split",{"at":1.5}]]' }
+            @{ n='43-edit-4-trimmed'; p='C'; setup=$true; s='[["clip.select",{"index":0}],["clip.trim",{"frames":12,"side":1}]]' }
+            @{ n='44-edit-5-transition'; p='C'; setup=$true; s='[["clip.select",{"index":1}],["transition.add",{"type":"transition.dissolve","seconds":1.0}],["playhead.set",{"seconds":3.0}]]' }
+            @{ n='45-edit-6-effects'; p='C'; setup=$true; after=$true; s='[["clip.select",{"index":2}],["effect.add",{"type":"filter.blur"}],["effect.add",{"type":"fx.color.lumetri_basic","param":"exposure","at":0.5,"value":0.8}],["ui.clickHit",{"hit":"tab:effect_controls"}]]' }
+            @{ n='46-edit-7-title'; p='C'; setup=$true; s='[["title.add",{"text":"اختبار المراجعة 2027"}]]' }
+            @{ n='47-edit-8-audio'; p='C'; setup=$true; after=$true; s='[["audio.clipGain",{"index":1,"db":-6.0}],["audio.normalize",{"target":-23.0}],["ui.clickHit",{"hit":"tab:audio_clip_mixer"}]]' }
+            @{ n='48-edit-9-playing'; p='C'; setup=$true; s='[["clip.select",{"index":1}],["transition.add",{"type":"transition.dissolve","seconds":1.0}],["playback.play",{"from":2.2,"seconds":2.0,"to":3.4}]]' }
+            @{ n='49-edit-10-saved-reopened'; p='C'; setup=$true; s='[["clip.select",{"index":1}],["transition.add",{"type":"transition.dissolve","seconds":1.0}],["audio.clipGain",{"index":1,"db":-6.0}],["project.save",{}],["project.close",{}],["project.open",{"path":"{OUT}/Review.fdproj"}]]' }
+            @{ n='50-edit-11-export-page'; p='C'; setup=$true; after=$true; s='[["clip.select",{"index":1}],["transition.add",{"type":"transition.dissolve","seconds":1.0}],["ui.clickHit",{"hit":"mode:Export"}]]' }
+            @{ n='60-medium-edit'; p='D'; setup=$true; w=1440; h=900 }
+            @{ n='61-medium-color'; p='D'; setup=$true; after=$true; w=1440; h=900; s='[["ui.clickHit",{"hit":"ws:Color"}]]' }
+            @{ n='62-medium-export-page'; p='D'; setup=$true; after=$true; w=1440; h=900; s='[["ui.clickHit",{"hit":"mode:Export"}]]' }
+            @{ n='63-medium-project'; p='D'; setup=$true; w=1440; h=900 }
+            @{ n='64-narrow-edit'; p='D'; setup=$true; w=1024; h=640 }
+            @{ n='65-narrow-color'; p='D'; setup=$true; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"ws:Color"}]]' }
+            @{ n='66-narrow-audio'; p='D'; setup=$true; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"ws:Audio"}]]' }
+            @{ n='67-narrow-captions'; p='D'; setup=$true; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"ws:Captions and Graphics"}]]' }
+            @{ n='68-narrow-export-page'; p='D'; setup=$true; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"mode:Export"}]]' }
+            @{ n='69-narrow-project'; p='D'; setup=$true; w=1024; h=640 }
+            @{ n='70-narrow-new-project-dialog'; p='D'; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"home:new"}]]' }
+            @{ n='71-narrow-quality-dropdown'; p='D'; setup=$true; menu='src:quality'; w=1024; h=640 }
+            @{ n='80-sweep-1280'; p='D'; setup=$true; w=1280; h=800 }
+            @{ n='80-sweep-1180'; p='D'; setup=$true; w=1180; h=800 }
+            @{ n='80-sweep-1100'; p='D'; setup=$true; w=1100; h=800 }
+            @{ n='80-sweep-1048'; p='D'; setup=$true; w=1048; h=800 }
+            @{ n='80-sweep-1024'; p='D'; setup=$true; w=1024; h=800 }
+          )
+
+          function Publish-Shots {
+            try {
+              gh release view ui-review 2>$null | Out-Null
+              if ($LASTEXITCODE -ne 0) {
+                gh release create ui-review --prerelease --title 'FilmDraft Pro 2027 - UI review pictures' --notes 'Taken by the program itself on the Windows runner, one launch per screen. Rolling: every run replaces these assets.'
+              }
+              $files = Get-ChildItem $out -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.png', '.log', '.err', '.txt', '.json' }
+              if ($files) { gh release upload ui-review $files.FullName --clobber }
+              # Everything, logs and step files included, as one zip: a picture that never came back is only explainable with the
+              # program own output beside it, and a failed screen must not be able to hide that evidence.
+              $zip = Join-Path $PWD 'ui-review-output.zip'
+              if (Test-Path $zip) { Remove-Item $zip }
+              Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -ErrorAction SilentlyContinue
+              if (Test-Path $zip) { gh release upload ui-review $zip --clobber }
+            } catch {
+              Write-Host "    publish threw: $($_.Exception.Message)"
+            }
+          }
+
+          foreach ($phase in @('A', 'B', 'C', 'D')) {
+            Write-Host "########## phase $phase"
+            foreach ($sh in $shots) {
+              if ($sh.p -ne $phase) { continue }
+              Write-Host "=== $($sh.n)"
+              try {
+                # A known profile every time: first run finished (except for the first-run picture), no crash-recovery folder
+                # and no workspace layout left over from the screen before it.
+                if ($sh.fresh) {
+                  Remove-Item -Recurse -Force $settings -ErrorAction SilentlyContinue
+                } else {
+                  New-Item -ItemType Directory -Force $settings | Out-Null
+                  Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8
+                }
+                Remove-Item -Recurse -Force (Join-Path $settings 'Recovery') -ErrorAction SilentlyContinue
+                Remove-Item -Recurse -Force (Join-Path $settings 'Workspaces') -ErrorAction SilentlyContinue
+                $projDir = Join-Path $out (Join-Path 'projects' $sh.n)
+                New-Item -ItemType Directory -Force $projDir | Out-Null
+
+                $png = Join-Path $out "$($sh.n).png"
+                $log = Join-Path $out "$($sh.n).log"
+                $err = Join-Path $out "$($sh.n).err"
+                $report = Join-Path $out "$($sh.n)-report.txt"
+                Remove-Item $png, "$png.error.txt", $log, $err, $report -ErrorAction SilentlyContinue
+
+                $env:FILMDRAFT_THEME = if ($sh.t) { $sh.t } else { 'dark' }
+                $env:FILMDRAFT_SHOT = ''
+                $env:FILMDRAFT_SCRIPT = ''
+                $env:FILMDRAFT_SCRIPT_AFTER_PAINT = ''
+                $env:FILMDRAFT_SHOT_MENU = ''
+                $env:FILMDRAFT_CLICK = ''
+                $env:FILMDRAFT_SPLASH_SHOT = ''
+                $env:FILMDRAFT_ABOUT_SHOT = ''
+                if ($sh.splash) {
+                  $env:FILMDRAFT_SPLASH_SHOT = $png
+                } else {
+                  $env:FILMDRAFT_SHOT = $png
+                  if ($sh.about) { $env:FILMDRAFT_ABOUT_SHOT = (Join-Path $out "$($sh.n)-dialog.png") }
+                  if ($sh.menu) { $env:FILMDRAFT_SHOT_MENU = $sh.menu }
+                  if ($sh.click) { $env:FILMDRAFT_CLICK = $sh.click }
+                }
+
+                # The steps as one JSON array: the setup and the screen own steps, joined by hand so a single-step script does
+                # not come out as a bare string.
+                $stepsText = ''
+                if ($sh.setup) { $stepsText = $setupJson }
+                if ($sh.s) {
+                  if ($stepsText) {
+                    # One outer bracket off each side, not Trim: Trim eats the inner array's own closer as well and welds the last
+                    # setup step to the first screen step, which the program then refuses as "the steps are not a JSON array" -
+                    # that is what made 45 screens in the first run come back as the Home screen.
+                    $a = $stepsText.Substring(1, $stepsText.Length - 2)
+                    $b = $sh.s.Substring(1, $sh.s.Length - 2)
+                    $stepsText = '[' + $a + ',' + $b + ']'
+                  } else { $stepsText = $sh.s }
+                }
+                if ($stepsText) {
+                  $stepsText = $stepsText.Replace('{MEDIA}', $media.Replace('\', '/')).Replace('{OUT}', $projDir.Replace('\', '/'))
+                  $stepsFile = Join-Path $out "$($sh.n)-steps.json"
+                  Set-Content -Path $stepsFile -Value $stepsText -Encoding utf8
+                  Write-Host "    steps: $stepsText"
+                  $env:FILMDRAFT_SCRIPT = $stepsFile
+                  if ($sh.after) { $env:FILMDRAFT_SCRIPT_AFTER_PAINT = '1' }
+                }
+
+                $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
+
+                # Every screen is taken at a normal desktop size unless the list says otherwise: the runner own desktop is
+                # 1024x768, so a maximised window here is 1040x736 and that is not what "full window size" means.
+                $w = [int]$sh.w
+                $h = [int]$sh.h
+                if ($w -le 0) { $w = 1600 }
+                if ($h -le 0) { $h = 900 }
+                # The window is resized from outside, repeatedly, until the picture is taken. One MoveWindow is not enough: the
+                # program itself calls ShowWindow(SW_SHOWMAXIMIZED) after its own start-up work, which lands after the first
+                # resize and puts the window back to the runner desktop (that is why the first run's pictures all came back
+                # 1040x736 while asking for 1600x900). Holding the size for the three seconds the shot timer runs wins that.
+                if (-not $sh.splash) {
+                  $hwnd = 0
+                  $deadline = (Get-Date).AddSeconds(3)
+                  while ((Get-Date) -lt $deadline) {
+                    if ($hwnd -eq 0) { $p.Refresh(); $hwnd = $p.MainWindowHandle }
+                    if ($hwnd -ne 0) {
+                      [ReviewWindow]::ShowWindow($hwnd, 9) | Out-Null
+                      [ReviewWindow]::MoveWindow($hwnd, 0, 0, $w, $h, $true) | Out-Null
+                    }
+                    Start-Sleep -Milliseconds 120
+                  }
+                  if ($hwnd -eq 0) {
+                    Write-Host "    no window handle: could not resize to ${w}x${h}"
+                  } else {
+                    $r = New-Object ReviewWindow+Rect
+                    [ReviewWindow]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+                    Write-Host "    window rect now $($r.Right - $r.Left)x$($r.Bottom - $r.Top) (asked ${w}x${h})"
+                  }
+                }
+
+                if (-not $p.WaitForExit(180000)) {
+                  $p.Kill()
+                  Write-Host '    HANG: the program did not close in 180 s'
+                  Add-Content -Path $report -Value 'hang: no exit within 180 s'
+                  $failed += $sh.n
+                  continue
+                }
+                Write-Host "    exit $($p.ExitCode)"
+                Add-Content -Path $report -Value "screen: $($sh.n)"
+                Add-Content -Path $report -Value "launched: yes"
+                Add-Content -Path $report -Value "exit: $($p.ExitCode)"
+                Add-Content -Path $report -Value "size asked: ${w}x${h}"
+                Add-Content -Path $report -Value "picture: $(if (Test-Path $png) { 'yes ' + (Get-Item $png).Length + ' bytes' } else { 'NO' })"
+                Add-Content -Path $report -Value "step error: $(if (Test-Path "$png.error.txt") { (Get-Content -Raw "$png.error.txt").Trim() } else { 'none' })"
+                Add-Content -Path $report -Value '--- stderr, last 20 lines'
+                if (Test-Path $err) { Get-Content $err | Select-Object -Last 20 | ForEach-Object { Write-Host "    err: $_"; Add-Content -Path $report -Value "err: $_" } }
+                Add-Content -Path $report -Value '--- stdout, last 20 lines'
+                if (Test-Path $log) { Get-Content $log | Select-Object -Last 20 | ForEach-Object { Write-Host "    log: $_"; Add-Content -Path $report -Value "log: $_" } }
+                if (Test-Path "$png.error.txt") {
+                  Get-Content "$png.error.txt" | ForEach-Object { Write-Host "    step: $_" }
+                  $failed += $sh.n
+                  continue
+                }
+                if (-not (Test-Path $png)) {
+                  Write-Host '    NO PICTURE'
+                  $failed += $sh.n
+                  continue
+                }
+                Write-Host "    picture: $((Get-Item $png).Length) bytes"
+              } catch {
+                Write-Host "    THREW: $($_.Exception.Message)"
+                Add-Content -Path (Join-Path $out "$($sh.n)-report.txt") -Value "threw: $($_.Exception.Message)"
+                $failed += $sh.n
+              }
+            }
+            Publish-Shots
+          }
+
+          if ($failed.Count -gt 0) {
+            $failed | Set-Content -Path $failedFile
+            Write-Host "screens that did not come back clean: $($failed -join ', ')"
+          } else {
+            Write-Host 'every screen produced a picture and reported no failed step'
+          }
+
+
+      - name: Keep the pictures as an artifact too
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-review
+          path: ui-review/**
+          if-no-files-found: warn
+
+      - name: Any screen that did not come back clean
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path ui-review/failed.txt) {
+            Write-Host 'these screens did not produce a clean picture:'
+            Get-Content ui-review/failed.txt
+            exit 1
+          }
+          Write-Host 'every screen produced a picture and reported no failed step'
