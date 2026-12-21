@@ -132,7 +132,7 @@ jobs:
 
           # What every workspace and edit shot starts from: a project at the job own size and rate, three clips imported, and
           # the three of them end to end on the timeline.
-          $setupJson = '[["project.create",{"name":"Review","location":"{OUT}"}],["sequence.create",{"name":"Review 1080p25","width":1920,"height":1080,"fps":25}],["media.importChecked",{"files":["{MEDIA}/clip-a.mp4","{MEDIA}/clip-b.mp4","{MEDIA}/clip-c.mp4"]}],["timeline.place",{"media":[0,1,2]}]]'
+          $setupJson = '[["project.create",{"name":"Review","location":"{OUT}"}],["sequence.create",{"name":"Review 1080p25","width":1920,"height":1080,"fps":25}],["media.importChecked",{"files":["{MEDIA}/clip-a.mp4","{MEDIA}/clip-b.mp4","{MEDIA}/clip-c.mp4"]}],["timeline.place",{"media":[0,1,2]}],["clip.select",{"index":0}]]'
 
           # The window is created maximised; the narrow pictures are made by putting it back to a width from outside, the way a
           # person makes a window narrow. No program code is touched for that.
