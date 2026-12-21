@@ -287,6 +287,21 @@ void Editor::loadPrefs() {
     ss << in.rdbuf();
     auto j = Json::parse(ss.str());
     m_prefs = j && j.value().isObject() ? j.value() : Json::object();
+    applyInterfaceFonts();
+}
+
+// Appearance > Interface font / Numbers font: any family in the fonts folder (so a font an update adds there can
+// be chosen); a name that is not there, or no setting, is the design's own: Barlow and Azeret Mono.
+std::vector<std::string> Editor::interfaceFontChoices() const { return draftui::fontFamiliesIn(m_paths.fonts); }
+
+void Editor::applyInterfaceFonts() {
+    const auto have = interfaceFontChoices();
+    auto pick = [&](const std::string& label) {
+        const std::string want = prefString("Appearance", label, "");
+        return std::find(have.begin(), have.end(), want) != have.end() ? want : std::string();
+    };
+    draftui::Fonts::set(pick("Interface font"), pick("Numbers font"));
+    m_host.invalidate();
 }
 
 void Editor::savePrefs() {
@@ -328,7 +343,11 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
     else if (label == "I/O buffer size") o = {"128 samples", "256 samples", "512 samples", "1024 samples", "2048 samples"};
     else if (label == "Sample rate") o = {"44100 Hz", "48000 Hz", "96000 Hz"};
     else if (label == "Review links") o = {"Expire after 7 days", "Expire after 14 days", "Expire after 30 days", "Never expire"};
-    else if (label == "Default font") o = {boardValue, "ZT Nature", "Vazirmatn"};
+    else if (label == "Default font" || label == "Interface font" || label == "Numbers font") {
+        o = {boardValue};
+        for (const auto& f : interfaceFontChoices())
+            if (f != boardValue) o.push_back(f);
+    }
     else if (label == "Paragraph direction") o = {"Automatic", "Right-to-left", "Left-to-right"};
     else if (label == "Indeterminate media timebase") o = {"23.976 fps", "24.00 fps", "25.00 fps", "29.97 fps", "30.00 fps", "50.00 fps", "59.94 fps", "60.00 fps"};
     else if (label == "Timecode") o = {"Use media source", "Generate from 00:00:00:00"};
