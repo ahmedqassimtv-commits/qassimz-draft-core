@@ -168,8 +168,9 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // Each monitor's picture rectangle, printed when asked, so a check can crop the seam between two of them instead
     // of guessing where the boundary is: the gap the owner keeps rejecting is the one between these rectangles.
     if (std::getenv("FILMDRAFT_LOG_PANELS"))
-        std::fprintf(stderr, "panel picture: %s %g,%g %gx%g\n", side.c_str(), double(pic.x), double(pic.y),
-                     double(pic.w), double(pic.h));
+        std::fprintf(stderr, "panel picture: %s %g,%g %gx%g gap=%g gutter=%02X%02X%02X\n", side.c_str(), double(pic.x),
+                     double(pic.y), double(pic.w), double(pic.h), double(S::panelGutter), int(gutter().r()), int(gutter().g()),
+                     int(gutter().b()));
     auto& ph = hit(pic, side + ":pic");
     ph.down = [this, program](const Mouse&) { m_sourceActive = !program; m_focus = program ? "program" : "source"; };
     ph.dbl = [this, program](const Mouse&) { m_sourceActive = !program; togglePlay(); };

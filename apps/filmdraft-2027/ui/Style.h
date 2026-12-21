@@ -12,6 +12,15 @@ using draftui::rgba;
 
 struct C {  // colours (boards)
     static constexpr Color pasteboard = rgb(0x111111), bar = rgb(0x1B1B1B), panel = rgb(0x1E1E1E);
+    // The window's own gap, between panels, is not the picture's margin. Both were #111111, so the space around a
+    // monitor's picture and the space between two panels were the same emptiness and the eye joined the panels into one
+    // surface whatever the gap's width. The letterbox stays #111111 because it belongs to the picture; the gap is the
+    // window showing through and is darker than everything it separates: panel #1E1E1E, letterbox #111111, this #050505.
+    static constexpr Color gutter = rgb(0x050505);
+    // The light theme needs the same relationship, not the same number: its pasteboard is #FFFFFF and its panels #F5F5F5,
+    // so a near-black gap would be a hole. This is two steps of the light ramp below the panel - darker than the panel
+    // and darker than the picture's white margin, which is the whole point of the value.
+    static constexpr Color gutterLight = rgb(0xDCDCDC);
     // The panel ring is the divider's own value, white at 12 %, not the boards' 4 %: at 4 % the ring over a #1E1E1E
     // panel is #272727 against the #111111 gutter - 8 levels of 255 - and beside a monitor whose letterbox is also
     // #111111 the separation disappears completely. The geometry is unchanged: the gutter is still the layout's 4 px

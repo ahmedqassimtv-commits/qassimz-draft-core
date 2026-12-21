@@ -42,7 +42,7 @@ void Editor::paint(Canvas& c, float width, float height) {
         m_hits.swap(m_nextHits);
         return;
     }
-    c.clear(T(C::pasteboard));
+    c.clear(gutter());  // the window's gap, darker than the panels and than a picture's letterbox
     if (m_firstRun) {  // board FirstRun, before anything else (FirstRun.cpp)
         paintFirstRun(width, height);
         paintTooltip(width, height);
