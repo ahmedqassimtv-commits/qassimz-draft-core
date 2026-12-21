@@ -159,12 +159,18 @@ public:
     mutable std::shared_mutex lock;
     LinkedDocuments linked;
     int linkDepth = 0; // guards against A links B links A
+    // The sequence the person was last working in, saved with the file so it opens where they left it. 0 means
+    // nothing was recorded: a file written before this was saved, or a project nobody has switched in yet.
+    ObjectId activeSequence = 0;
     // Disk render cache (preview files): renderers read green frames from it. Not saved with the project;
     // null = off. Usually one RenderCache shared by every open project.
     std::shared_ptr<RenderCache> renderCache;
 
     SequencePtr addSequence(const std::string& name, int width, int height, FrameRate rate);
     SequencePtr findSequence(ObjectId id) const;
+    // Index of the sequence to open: the recorded one when the file still has it, else the first sequence that
+    // holds a clip, else the first. -1 for a project with no sequence at all.
+    int sequenceToOpen() const;
     // True if `outer` shows `target` through nested clips (directly or deeper). Used to refuse cycles.
     bool sequenceUses(const Sequence& outer, ObjectId target) const;
 

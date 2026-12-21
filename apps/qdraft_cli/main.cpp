@@ -198,7 +198,7 @@ int demo(const std::string& outDir, const std::string& clipA, const std::string&
     qd_project_free(p);
     qd_project* q = qd_project_open(doc.c_str());
     if (!q) { std::fprintf(stderr, "reopen failed: %s\n", qd_last_error()); return 1; }
-    qd_id seq2 = qd_sequence_at(q, 0);
+    qd_id seq2 = qd_project_active_sequence(q);
     std::printf("reopened %s: duration %.2fs\n", doc.c_str(), qd_sequence_duration(q, seq2));
     int ok = check(qd_export(q, seq2, (outDir + "/demo.mp4").c_str(), 20, progressBar, nullptr), "export");
 
@@ -320,7 +320,7 @@ int main(int argc, char** argv) {
     if ((cmd == "frame" && argc >= 5) || (cmd == "export" && argc >= 4)) {
         qd_project* p = qd_project_open(argv[2]);
         if (!p) { std::fprintf(stderr, "error: %s\n", qd_last_error()); return 1; }
-        qd_id seq = qd_sequence_at(p, 0);
+        qd_id seq = qd_project_active_sequence(p);
         int ok = cmd == "frame" ? renderFramePPM(p, seq, std::atof(argv[3]), argv[4])
                                 : check(qd_export(p, seq, argv[3], 20, progressBar, nullptr), "export");
         qd_project_free(p);
@@ -337,7 +337,7 @@ int main(int argc, char** argv) {
     if (cmd == "timeline" && argc >= 5) {
         qd_project* p = qd_project_open(argv[2]);
         if (!p) { std::fprintf(stderr, "error: %s\n", qd_last_error()); return 1; }
-        int ok = renderTimelinePPM(p, qd_sequence_at(p, 0), std::atof(argv[3]), 0, argv[4]);
+        int ok = renderTimelinePPM(p, qd_project_active_sequence(p), std::atof(argv[3]), 0, argv[4]);
         qd_project_free(p);
         return ok ? 0 : 1;
     }
@@ -352,7 +352,7 @@ int main(int argc, char** argv) {
     if (cmd == "convert" && argc >= 4) {  // convert <in> <out>: any interchange format to any other
         qd_project* p = qd_project_import(argv[2]);
         if (!check(p != nullptr, "import")) { std::printf("%s\n", qd_import_report_json()); return 1; }
-        const bool ok = check(qd_sequence_export_interchange(p, qd_sequence_at(p, 0), argv[3]), "export");
+        const bool ok = check(qd_sequence_export_interchange(p, qd_project_active_sequence(p), argv[3]), "export");
         std::printf("%s\n", qd_import_report_json());
         qd_project_free(p);
         return ok ? 0 : 1;
@@ -360,7 +360,7 @@ int main(int argc, char** argv) {
     if (cmd == "still" && argc >= 5) {  // still <project> <time> <out.png|jpg|tif|webp|exr|psd>
         qd_project* p = qd_project_open(argv[2]);
         if (!check(p != nullptr, "open")) return 1;
-        const bool ok = check(qd_frame_export_image(p, qd_sequence_at(p, 0), std::atof(argv[3]), argv[4], 16), "still");
+        const bool ok = check(qd_frame_export_image(p, qd_project_active_sequence(p), std::atof(argv[3]), argv[4], 16), "still");
         qd_project_free(p);
         return ok ? 0 : 1;
     }
@@ -370,7 +370,7 @@ int main(int argc, char** argv) {
         const float q = argc >= 4 ? float(std::atof(argv[3])) : 0.5f;
         const double secsToPlay = argc >= 5 ? std::atof(argv[4]) : 4.0;
         if (argc >= 6) qd_render_set_backend(p, std::string(argv[5]) == "cpu" ? 1 : std::string(argv[5]) == "gpu" ? 2 : 0);
-        qd_playback* pb = qd_playback_create(p, qd_sequence_at(p, 0), q);
+        qd_playback* pb = qd_playback_create(p, qd_project_active_sequence(p), q);
         qd_playback_seek(pb, 0);
         std::this_thread::sleep_for(std::chrono::milliseconds(300));  // let it pre-roll, like pressing play after parking
         qd_playback_play(pb, 1.0);
@@ -409,7 +409,7 @@ int main(int argc, char** argv) {
     if (cmd == "render" && argc >= 3) {
         qd_project* p = qd_project_open(argv[2]);
         if (!p) { std::fprintf(stderr, "error: %s\n", qd_last_error()); return 1; }
-        const qd_id seq = qd_sequence_at(p, 0);
+        const qd_id seq = qd_project_active_sequence(p);
         const double from = argc >= 4 ? std::atof(argv[3]) : 0, to = argc >= 5 ? std::atof(argv[4]) : -1;
         const std::string m = argc >= 6 ? argv[5] : "yellow";
         std::printf("bar before: %s\n", qd_render_bar_json(p, seq, from, to));
@@ -462,7 +462,7 @@ int main(int argc, char** argv) {
         qd_project* p = qd_project_open(argv[3]);
         if (!p) { std::fprintf(stderr, "error: %s\n", qd_last_error()); return 1; }
         qd_render_set_backend(p, std::string(argv[2]) == "gpu" ? 2 : 1);
-        int ok = renderFramePPM(p, qd_sequence_at(p, 0), std::atof(argv[4]), std::string("frame_") + argv[2] + ".ppm");
+        int ok = renderFramePPM(p, qd_project_active_sequence(p), std::atof(argv[4]), std::string("frame_") + argv[2] + ".ppm");
         std::printf("rendered on %s\n", qd_render_backend_name(p));
         qd_project_free(p);
         return ok ? 0 : 1;

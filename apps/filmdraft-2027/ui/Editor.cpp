@@ -252,7 +252,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     stopPlayback();
     if (m_project) qd_project_free(m_project);
     m_project = p;
-    m_seq = qd_sequence_at(m_project, 0);
+    m_seq = qd_project_active_sequence(m_project);
     if (!m_seq) {
         m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
         for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
@@ -324,6 +324,7 @@ void Editor::save(bool as) {
         path = m_host.saveFile(as ? "Save Project As" : "Save Project", {kProjectTypes.front()}, "fdproj", m_projectName);
         if (path.empty()) return;
     }
+    if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
     if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) {
         m_host.ask("Save", "The project was not saved:\n" + lastError(), 1);
         return;
@@ -481,6 +482,7 @@ void Editor::autoSave() {
     std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", std::localtime(&t));
     const std::string base = m_projectName.empty() ? "Untitled" : m_projectName;
     const std::string path = u8str(u8path(folder) / (base + "-auto-" + stamp + ".fdproj"));
+    if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
     if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) return;
     // keep the newest versions of this project
     const int keep = std::max(1, std::atoi(prefString("Auto Save", "Keep versions", "20").c_str()));
@@ -1280,6 +1282,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Save As…") { save(true); return; }
     if (cmd == "Save a Copy…") {
         const std::string path = m_host.saveFile("Save a Copy", {kProjectTypes.front()}, "fdproj", m_projectName + " copy");
+        if (!path.empty() && m_seq) qd_project_set_active_sequence(m_project, m_seq);
         if (!path.empty() && qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1)
             m_host.ask("Save a Copy", "The copy was not saved:\n" + lastError(), 1);
         return;
