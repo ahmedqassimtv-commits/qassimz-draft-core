@@ -482,9 +482,26 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     wc.lpszClassName = L"FilmDraftPro2027";
     RegisterClassExW(&wc);
+    // The window's client area, in device pixels. It used to be a fixed 1440x900, which meant a CI runner with a
+    // 1024x768 desktop clamped it to whatever fitted and no picture could be taken at the program's own minimum, so the
+    // narrow end of every screen went unchecked. FILMDRAFT_SIZE=1024x640 asks for that minimum: the number is the area
+    // the interface draws in, and AdjustWindowRectEx adds the border and the title bar around it.
+    int windowW = 1440, windowH = 900;
+    const std::wstring asked = envVar(L"FILMDRAFT_SIZE");
+    if (const std::wstring::size_type x = asked.find(L'x'); x != std::wstring::npos) {
+        const long w = std::wcstol(asked.c_str(), nullptr, 10);
+        const long h = std::wcstol(asked.c_str() + x + 1, nullptr, 10);
+        if (w >= 320 && h >= 240) {
+            RECT frame{0, 0, w, h};
+            if (AdjustWindowRectEx(&frame, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_ACCEPTFILES)) {
+                windowW = frame.right - frame.left;
+                windowH = frame.bottom - frame.top;
+            }
+        }
+    }
     // The title bar carries the logo and the name (Windows draws them), as in Adobe's programs.
     m_hwnd = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FilmDraft Pro", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                             1440, 900, nullptr, nullptr, inst, nullptr);
+                             windowW, windowH, nullptr, nullptr, inst, nullptr);
     if (!m_hwnd) return false;
     // A dark title bar to match the interface (Windows 10 20H1+ / 11).
     const BOOL dark = TRUE;

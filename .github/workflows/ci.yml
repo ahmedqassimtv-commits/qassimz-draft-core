@@ -484,6 +484,56 @@ jobs:
             Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
             if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
           } finally { $bmp.Dispose() }
+      # The program at its own minimum: a 1024x640 client area, the size the owner's gate asks for. The window used to
+      # be created at a fixed 1440x900, so a runner with a 1024x768 desktop clamped it to whatever fitted and no picture
+      # existed at the minimum - the narrow end of every screen went unchecked.
+      - name: The window at the program's minimum size
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $media = (Resolve-Path tests\media\sandbox\mpeg4.avi).Path -replace '\\','/'
+          $json = '[["project.create",{"name":"Minimum"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}]]'
+          Set-Content -Path min-steps.json -Value $json -Encoding utf8
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SCRIPT = "$PWD\min-steps.json"
+          $env:FILMDRAFT_SIZE = '1024x640'
+          $env:FILMDRAFT_SHOT = "$PWD\app-min.png"
+          if (Test-Path app-min.png) { Remove-Item app-min.png }
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput app-min.log -RedirectStandardError app-min.err
+          $failed = $false
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host 'HANG: the minimum-size run did not close within 90 s'; $failed = $true }
+            elseif (-not (Test-Path app-min.png)) { Write-Host "the minimum-size run exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+          } finally {
+            Write-Host '--- app-min.log'
+            Get-Content app-min.log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- app-min.err'
+            Get-Content app-min.err -ErrorAction SilentlyContinue | Write-Host
+          }
+          if ($failed) { Write-Error 'the minimum-size run failed; the program output above says why'; exit 1 }
+          Add-Type -AssemblyName System.Drawing
+          $bmp = [System.Drawing.Bitmap]::FromFile("$PWD\app-min.png")
+          try {
+            Write-Host "minimum-size picture: $($bmp.Width)x$($bmp.Height)"
+            # The picture is the window, frame included. What is checked is that the window really is at the minimum and
+            # not clamped by the desktop: never smaller than the minimum area, and taller than it only by a title bar
+            # and a border.
+            if ($bmp.Width -lt 1024 -or $bmp.Height -lt 640) { Write-Error "the window drew at $($bmp.Width)x$($bmp.Height), smaller than the program's own minimum"; exit 1 }
+            if ($bmp.Width -gt 1080 -or $bmp.Height -gt 700) { Write-Error "the window drew at $($bmp.Width)x$($bmp.Height): FILMDRAFT_SIZE did not take, so this is not the minimum"; exit 1 }
+          } finally { $bmp.Dispose() }
+      - name: Keep the minimum-size picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-min-size
+          path: |
+            app-min.png
+            app-min.log
+            app-min.err
+            min-steps.json
+          if-no-files-found: warn
       # A menu is its own window, so a picture of the playback-resolution dropdown open needs the screen, not the
       # window. The picture is the check the product owner asked for: menus and dropdowns must size to their contents.
       - name: Clicking a project item returns
