@@ -32,3 +32,13 @@ gtest: VideoFrame | qcore-video is out of the build (stage 3, 21 Dec 2026); noth
 gtest: VideoPool | qcore-video is out of the build (stage 3, 21 Dec 2026); nothing linked it
 gtest: VideoPoolThreads | qcore-video is out of the build (stage 3, 21 Dec 2026); nothing linked it
 gtest: VideoScheduler | qcore-video is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: CodecFfmpeg | qcore-codec is out of the build (stage 3, 21 Dec 2026); the decoder test went with it
+gtest: qcore-audio-tests-pdb-file-exists | qcore-audio's test program is no longer built (stage 3, 21 Dec 2026), so there is no pdb to look for
+gtest: qcore-codec-tests-pdb-file-exists | qcore-codec's test program is no longer built (stage 3, 21 Dec 2026), so there is no pdb to look for
+gtest: qcore-doc-tests-pdb-file-exists | qcore-doc's test program is no longer built (stage 3, 21 Dec 2026), so there is no pdb to look for
+gtest: qcore-gpu-tests-pdb-file-exists | qcore-gpu's test program is no longer built (stage 3, 21 Dec 2026), so there is no pdb to look for
+gtest: qcore-livelink-tests-pdb-file-exists | qcore-livelink's test program is no longer built (stage 3, 21 Dec 2026), so there is no pdb to look for
+gtest: qcore-render-tests-pdb-file-exists | qcore-render's test program is no longer built (stage 3, 21 Dec 2026), so there is no pdb to look for
+gtest: qcore-text-tests-pdb-file-exists | qcore-text's test program is no longer built (stage 3, 21 Dec 2026), so there is no pdb to look for
+gtest: qcore-vector-tests-pdb-file-exists | qcore-vector's test program is no longer built (stage 3, 21 Dec 2026), so there is no pdb to look for
+gtest: qcore-video-tests-pdb-file-exists | qcore-video's test program is no longer built (stage 3, 21 Dec 2026), so there is no pdb to look for
