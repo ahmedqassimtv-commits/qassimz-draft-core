@@ -323,8 +323,12 @@ void Editor::paintEffectControls(const Rect& b) {
                     text(rowRef.label, {b.x + 40, y + 5, 110, 14}, 12, C::textOff);
                     text(rowRef.value.empty() ? std::string("-") : rowRef.value, {b.x + 156, y + 5, S::fit(split - b.x - 170), 14}, 11,
                          C::textOff);
+                    // The reason says what is true rather than what is convenient. "The engine does not implement this
+                    // parameter" is wrong for most of these rows: the engine's effect of that name exists and carries
+                    // different parameters, and the board's effect of that name carries these. The person reading it
+                    // needs to know the two are not the same effect, not that the program is broken.
                     hit({b.x + 32, y, b.w - 32, 24}, "ec:missing:" + fx.at("id").asString() + rowRef.label).tipWhy =
-                        "The engine does not implement this parameter yet.";
+                        "The engine's effect of this name carries different parameters, so this row has nothing behind it yet.";
                     m_c->fillRect({split, y, 1, 24}, T(kLine));
                     y += 24;
                     continue;
