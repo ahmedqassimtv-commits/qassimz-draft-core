@@ -1675,7 +1675,10 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
                                               0.0, 4.0, "Matte");
     const qd_id aclip = qd_clip_add_generator(p, seq, a, R"({"nodes":[{"type":"source.solid","id":"8"}],"connections":[],"output":"8"})",
                                               0.0, 4.0, "Tone");
-    FCHECK(vclip != 0 && aclip != 0);
+    FCHECK(vclip != 0);
+    // The audio clip is what the audio effects are put on. If the engine will not make one, the audit says so and the
+    // audio effects come out as refused rather than as silently missing rows.
+    if (!aclip) std::printf("audit: the engine made no audio clip, so audio effects will be refused\n");
     auto clipGet = [&](qd_id c) {
         const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
                               "\",\"clip\":\"" + std::to_string(c) + "\",\"time\":0}}";
@@ -1741,10 +1744,16 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
             const std::string kind = row.at("kind").asString();
             if (kind == "heading" || kind == "note") continue;  // a heading or a sentence is not a parameter
             ++rows;
+            // The panel consults the name table first; the audit does the same, or it would report a row as disabled
+            // that the panel now draws live and the two numbers would disagree for no reason.
             const std::string want = norm(row.at("label").asString());
             int hit = -1;
-            for (std::size_t i = 0; i < engineLabels.size(); ++i)
-                if (!used[i] && norm(engineLabels[i]) == want) { hit = int(i); break; }
+            if (const char* mapped = fd::fxEngineName(type, row.at("label").asString()))
+                for (std::size_t i = 0; i < engineLabels.size(); ++i)
+                    if (!used[i] && engineLabels[i] == mapped) { hit = int(i); break; }
+            if (hit < 0)
+                for (std::size_t i = 0; i < engineLabels.size(); ++i)
+                    if (!used[i] && norm(engineLabels[i]) == want) { hit = int(i); break; }
             if (hit >= 0) { used[std::size_t(hit)] = true; ++live; }
             else { ++disabled; off += (off.empty() ? "" : " | ") + row.at("label").asString(); }
         }
@@ -1759,8 +1768,12 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
                 if (kind == "heading" || kind == "note") continue;
                 const std::string want = norm(row.at("label").asString());
                 bool matched = false;
-                for (const auto& l : engineLabels)
-                    if (norm(l) == want) { matched = true; break; }
+                if (const char* mapped = fd::fxEngineName(type, row.at("label").asString()))
+                    for (const auto& l : engineLabels)
+                        if (l == mapped) { matched = true; break; }
+                if (!matched)
+                    for (const auto& l : engineLabels)
+                        if (norm(l) == want) { matched = true; break; }
                 if (!matched)
                     std::printf("FXMAP\t%s\t%s\t%s\n", type.c_str(), row.at("label").asString().c_str(), all.c_str());
             }

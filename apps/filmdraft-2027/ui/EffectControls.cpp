@@ -24,10 +24,6 @@ constexpr Color kLine = rgba(0xFFFFFF14), kTick = rgba(0xFFFFFF40);
 // engine has no parameter for stays visible and disabled (the owner's rule: a control with nothing behind it says so,
 // it is not hidden). Engine parameters the board does not name follow, so nothing the engine has disappears either.
 // Returns "live:<index into engineLabels>" or "board:<the board's row label>", in drawing order.
-// FxNames.cpp: the board's name for a parameter and the engine's name for the same one, generated from the audit's
-// own output. A pair here is a fact about the two vocabularies, not a guess about the parameter.
-const char* fxEngineName(const std::string& type, const std::string& board);
-
 std::vector<std::string> effectRowPlan(const Json& spec, const std::vector<std::string>& engineLabels) {
     auto norm = [](std::string s) {
         std::string o;
