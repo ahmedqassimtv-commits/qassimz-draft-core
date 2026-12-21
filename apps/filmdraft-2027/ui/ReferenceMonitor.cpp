@@ -119,13 +119,14 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     text(label, {pic.x + 24, pic.bottom() - 34, lw - 16, 13}, 11, C::text);
     auto& ph = hit(pic, "ref:pic");
     ph.right = [this](const Mouse& m) { referenceMenu(m.x, m.y); };
-    // footer: timecode, Fit, resolution, settings, duration
+    // footer: timecode, Fit, resolution, settings, duration. The two fields hold 00:00:00:00 in the numeric face,
+    // the same 25 px wider as the program and source monitors' fields, with the controls beside them moved to match.
     const float y1 = pic.bottom();
-    text(tc(time), {b.x + 10, y1 + 7, 80, 14}, 12, C::accent, 400, 0, true);
-    dropdown("ref:fit", {b.x + 91, y1 + 4, 43, 20}, "Fit", nullptr);
+    text(tc(time), {b.x + 10, y1 + 7, 105, 14}, 12, C::accent, 400, 0, true);
+    dropdown("ref:fit", {b.x + 116, y1 + 4, 43, 20}, "Fit", nullptr);
     const char* res = fd::qualityLabel(m_ref.quality);
-    dropdown("ref:res", {b.right() - 167, y1 + 4, 46, 20}, res, [this, b, y1] { referenceMenu(b.right() - 167, y1 + 26); });
-    text(tc(dur), {b.right() - 82, y1 + 7, 74, 14}, 12, C::text, 400, 2, true);
+    dropdown("ref:res", {b.right() - 192, y1 + 4, 46, 20}, res, [this, b, y1] { referenceMenu(b.right() - 192, y1 + 26); });
+    text(tc(dur), {b.right() - 107, y1 + 7, 99, 14}, 12, C::text, 400, 2, true);
     // the scrub bar (its own playhead when not ganged)
     const Rect bar{b.x + 10, y1 + 30, b.w - 20, 12};
     m_c->fillRect({bar.x, bar.y + 4, bar.w, 2}, T(C::sliderTrack));
