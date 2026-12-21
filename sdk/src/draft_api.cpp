@@ -477,6 +477,20 @@ qd_id qd_sequence_at(qd_project* p, int index) {
     return p->project->sequences[static_cast<size_t>(index)]->id;
 }
 
+qd_id qd_project_active_sequence(qd_project* p) {
+    if (!p) return fail("null project");
+    const int index = p->project->sequenceToOpen();
+    if (index < 0) return fail("the project has no sequence");
+    return p->project->sequences[static_cast<size_t>(index)]->id;
+}
+
+int qd_project_set_active_sequence(qd_project* p, qd_id seq) {
+    if (!p || !seq) return fail("null project or sequence");
+    if (!p->project->findSequence(seq)) return fail("no such sequence");
+    p->project->activeSequence = seq;
+    return 1;
+}
+
 const char* qd_sequence_tracks_json(qd_project* p, qd_id seq) {
     Json arr = Json::array();
     if (auto s = seqOf(p, seq)) {
