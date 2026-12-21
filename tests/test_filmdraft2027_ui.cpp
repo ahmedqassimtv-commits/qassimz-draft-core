@@ -55,7 +55,11 @@ struct FakeHost : fd::Host {
     void capture(bool) override {}
     std::vector<std::string> openFiles(const std::string&, const std::vector<fd::FileType>&, bool) override { return {}; }
     std::string saveFile(const std::string&, const std::vector<fd::FileType>&, const std::string&, const std::string&) override { return {}; }
-    int ask(const std::string&, const std::string&, int, const std::vector<std::string>&) override { return 1; }
+    std::vector<std::string> asks;  // every dialog the interface put in front of the person, in order
+    int ask(const std::string& title, const std::string& message, int, const std::vector<std::string>&) override {
+        asks.push_back(title + ": " + message);
+        return 1;
+    }
     void about() override {}
     void post(std::function<void()> fn) override { fn(); }
     void quit() override {}
@@ -722,6 +726,19 @@ FTEST(filmdraft2027_audio_device_answering_late_is_disposed_by_the_opener) {
     gaveUp.gaveUp = true;  // the wait is over: play silently
     FCHECK(fd::audioSlotDeliversAfterTheEditorLetGo(gaveUp, fake));
     FCHECK(gaveUp.out == nullptr);
+}
+
+FTEST(filmdraft2027_scrub_moves_a_number_by_dragging) {
+    // Premiere's convention: a number can be scrubbed. Drag right to increase, left to decrease; Shift is fine, Ctrl or
+    // Alt is coarse; the value stays inside its range and keeps the decimals the field had. Typing is unaffected - the
+    // scrub only starts once the pointer has moved, which the field's own handler enforces.
+    FCHECK(fd::scrubValueForTest("50", 10, 1, 0, 0, 100) == "60");
+    FCHECK(fd::scrubValueForTest("50", -10, 1, 0, 0, 100) == "40");
+    FCHECK(fd::scrubValueForTest("50", 10, 1, fd::ModShift, 0, 100) == "51");
+    FCHECK(fd::scrubValueForTest("50", 10, 1, fd::ModCtrl, 0, 100) == "100");
+    FCHECK(fd::scrubValueForTest("50", -100, 1, 0, 0, 100) == "0");
+    FCHECK(fd::scrubValueForTest("1.50", 10, 0.1, 0, 0, 10) == "2.50");
+    FCHECK(fd::scrubValueForTest("0.00", 0, 1, 0, 0, 10) == "0.00");
 }
 
 FTEST(filmdraft2027_a_render_never_creates_the_graphics_device) {
@@ -1884,4 +1901,34 @@ FTEST(filmdraft2027_home_news_cards_are_dismissed_one_by_one) {
     FCHECK(ed.newsDismissed("object-mask") && ed.newsDismissed("enhance-speech") && ed.newsDismissed("text-based-editing") &&
            ed.newsDismissed("auto-reframe"));
     FCHECK(!ed.newsDismissed("a-card-that-does-not-exist"));
+}
+
+// Group 4: every document the interface owns is written in one step through the engine, so a crash or a full disk
+// leaves the old file or the new one, and a write that cannot happen is said out loud instead of being dropped.
+FTEST(filmdraft2027_a_card_put_away_is_written_in_one_step) {
+    const std::string dir = freshDir("fd2027_news_write_ok");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    ed.dismissNews("object-mask");
+    FCHECK(host.asks.empty());
+    std::ifstream in(fs::path(dir) / "home-news.txt");
+    std::string line;
+    std::getline(in, line);
+    FCHECK(line == "object-mask");
+}
+
+FTEST(filmdraft2027_a_card_that_cannot_be_put_away_is_reported_once) {
+    const std::string dir = freshDir("fd2027_news_write_fail");
+    // The file the interface writes is a directory here, so the write cannot happen at all.
+    std::filesystem::create_directories(fs::path(dir) / "home-news.txt");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    ed.dismissNews("object-mask");
+    FCHECK(host.asks.size() == 1);
+    FCHECK(host.asks[0].find("home-news.txt") != std::string::npos);
+    // A second card writes the same file: one dialog for one broken file, not one per click.
+    ed.dismissNews("enhance-speech");
+    FCHECK(host.asks.size() == 1);
+    // The cards are still put away for this session: the interface does not pretend the write worked.
+    FCHECK(ed.newsDismissed("object-mask") && ed.newsDismissed("enhance-speech"));
 }

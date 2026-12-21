@@ -776,6 +776,10 @@ private:
     Rect dialogFrame(const Rect& card, const std::string& title);
     void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});
+    // A numeric field: the same field, plus a scrub. Press and drag left or right and the number moves; press and let
+    // go still types, and a field being typed in never scrubs. One rule for every number in the program.
+    void numericField(const std::string& id, const Rect& r, std::string& value, double step, double min, double max,
+                      std::function<void()> changed);
     void checkBox(const std::string& id, float x, float y, bool& value, std::string_view label, bool enabled = true,
                   std::function<void(bool)> changed = {});
     void choiceField(const std::string& id, const Rect& r, const std::vector<std::string>& options, int& value,
@@ -793,6 +797,7 @@ private:
     void applyInterfaceFonts();
     void savePrefs();
     std::set<std::string> m_dismissedNews;  // the "New in 2027" cards this computer has put away
+    std::set<std::string> m_writeWarned;    // the interface documents already reported as unsaveable this session
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
     bool prefBool(const std::string& page, const std::string& label, bool fallback) const;
     std::vector<std::string> prefChoices(const std::string& page, const std::string& label, const std::string& boardValue);
@@ -849,6 +854,12 @@ private:
     void exportMedia();
     void openDialog();
     void save(bool as);
+    // Every document the interface owns (preferences, theme, recent list, workspaces, shortcut sets, the account
+    // record) is written through the engine's crash-safe writer: one step, never half a file, and a failure is said
+    // once per path rather than dropped on the floor.
+    bool writeOwned(const std::string& path, const std::string& text, const char* what);
+    bool writeOwned(const std::filesystem::path& path, const std::string& text, const char* what);
+    void reportWriteFailure(const std::string& path, const char* what);
     void rememberRecent(const std::string& path);
     std::vector<std::string> recent() const;
     void askThumb(const MediaView& m);
@@ -929,8 +940,7 @@ public:
 
 private:
     std::string m_projectPath, m_projectName = "Untitled", m_seqName = "Sequence 01";
-    bool m_dirty = false;
-    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
+    bool m_dirty = false;    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
     int m_seqW = 1920, m_seqH = 1080;
     float m_quality = 0.5f;  // Program playback resolution: 1/2 (Premiere's default)
     std::vector<TrackView> m_tracks;
@@ -1033,6 +1043,10 @@ private:
 // What the audio opener does when the device answers, with the slot's lock held: hand the handle over, or close it
 // itself because the editor let go (or gave up waiting). True means the caller must close the handle it was given.
 bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_output* out);
+
+// The value a scrub lands on, for the test: the field's own text moved by dx at step per pixel, fine with Shift,
+// coarse with Ctrl or Alt, held inside min..max, in the field's own number of decimals.
+std::string scrubValueForTest(const std::string& start, float dx, double step, unsigned mods, double min, double max);
 
 // Effect Controls row order for one effect (EffectControls.cpp): the board's rows first, engine parameters after.
 std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);

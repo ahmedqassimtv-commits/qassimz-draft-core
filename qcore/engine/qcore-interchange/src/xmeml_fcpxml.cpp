@@ -13,6 +13,7 @@
 
 #include "qcore/interchange/errors.hpp"
 #include "qcore/interchange/xml_dom.hpp"
+#include "qcore/base/input_limits.hpp"
 
 namespace qcore::interchange {
 namespace {
@@ -446,6 +447,14 @@ qcore::result<std::string> write_xmeml(const timeline_project& project) {
 }
 
 qcore::result<timeline_project> read_fcpxml(std::string_view xml) {
+  // The reader is a door of its own: a caller that read the file itself still cannot hand this one a document the
+  // rest of the program would refuse.
+  if (xml.size() > qcore::base::kMaxInterchangeBytes) {
+    return qcore::result<timeline_project>::err(errors::make_error(
+        errors::kMalformedXml, "fcpxml document is " + std::to_string(xml.size()) +
+                                   " bytes; the largest input this reader takes is " +
+                                   std::to_string(qcore::base::kMaxInterchangeBytes) + " bytes"));
+  }
   const auto parsed = parse_xml(xml);
   if (!parsed.has_value()) {
     return qcore::result<timeline_project>::err(parsed.error());
