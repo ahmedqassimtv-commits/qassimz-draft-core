@@ -431,7 +431,10 @@ jobs:
       # proves is that every Windows source (the _WIN32 code of the engine and of the qcore modules: transport,
       # process hardening, DPAPI, Authenticode, the isolated worker) compiles and its tests pass on Windows.
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+        # QD_UI_TEST_SEAMS compiles the acceptance hooks every picture step below drives (FILMDRAFT_SHOT,
+        # FILMDRAFT_SCRIPT, FILMDRAFT_CLICK and the rest). It is OFF by default, so a build that ships carries no
+        # environment variable that can steer the interface; this job is the only place it is turned on.
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release
       # The header is the promise; the DLL is what the app links against. A function declared QD_API that the

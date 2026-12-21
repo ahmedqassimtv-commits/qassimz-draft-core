@@ -121,14 +121,17 @@ void Editor::paintButtonEditor(float w, float h) {
     // clamped to the window - not to the panel - so a narrow panel cannot cut it. It may overlap panels it does not
     // belong to, which is what a popup does.
     Rect pic = m_btnEdit.anchor;
-    // A test seam, not a feature: FILMDRAFT_CARD_ANCHOR=x,y,w,h moves the anchor the card is placed over, so a check
-    // can put it at the bottom-right of the window and see the card clamped inside the window instead of hanging over
-    // its edge. The board's Editing layout keeps the monitor it opens from in the top half, so at no supported size
-    // does the real anchor make the clamp bite - and an unexercised clamp is not evidence.
+#if defined(QD_UI_TEST_SEAMS)
+    // A test seam, and only in a build that compiles one (QD_UI_TEST_SEAMS, off in anything that ships):
+    // FILMDRAFT_CARD_ANCHOR=x,y,w,h moves the anchor the card is placed over, so a check can put it at the bottom-right
+    // of the window and see the card clamped inside the window instead of hanging over its edge. The board's Editing
+    // layout keeps the monitor it opens from in the top half, so at no supported size does the real anchor make the
+    // clamp bite - and an unexercised clamp is not evidence.
     if (const char* a = std::getenv("FILMDRAFT_CARD_ANCHOR")) {
         float ax = 0, ay = 0, aw = 0, ah = 0;
         if (std::sscanf(a, "%f,%f,%f,%f", &ax, &ay, &aw, &ah) == 4) pic = Rect{ax, ay, aw, ah};
     }
+#endif
     const float cardW = std::min(476.f, std::max(200.f, w - 16)), cardH = std::min(228.f, std::max(160.f, h - 16));
     const Rect card{std::round(std::clamp(pic.x + (pic.w - cardW) / 2, 8.f, std::max(8.f, w - cardW - 8))),
                     std::round(std::clamp(pic.y + std::max(8.f, (pic.h - cardH) / 2), 8.f, std::max(8.f, h - cardH - 8))),

@@ -9,6 +9,13 @@ target_link_libraries(filmdraft2027_ui PUBLIC draftui EffectDraftCore)
 # Sign-in (ui/AccountUi.cpp, docs/ACCOUNT_API.md): the release build opens only signed in to the account server.
 option(QD_REQUIRE_SIGN_IN "FilmDraft Pro opens only signed in (release builds)" OFF)
 set(QD_ACCOUNT_SERVER "" CACHE STRING "The Draft Space account server (https://...), empty until it exists")
+# The acceptance hooks the picture checks drive: FILMDRAFT_SHOT, FILMDRAFT_SCRIPT, FILMDRAFT_CLICK and the rest. Off
+# by default, so a build that ships has no environment variable that can steer the interface. The picture steps run a
+# build configured with this on, which is the only difference between that build and the shipped one.
+option(QD_UI_TEST_SEAMS "Compile the acceptance hooks the picture checks drive (never in a shipped build)" OFF)
+if(QD_UI_TEST_SEAMS)
+  target_compile_definitions(filmdraft2027_ui PUBLIC QD_UI_TEST_SEAMS=1)
+endif()
 target_compile_definitions(filmdraft2027_ui PRIVATE QD_ACCOUNT_SERVER="${QD_ACCOUNT_SERVER}")
 # ui/Version.h is the one copy of the product version. The tests read the splash board and the installer script from
 # the source tree to prove the three agree, so the interface carries the path to it.
