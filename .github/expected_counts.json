@@ -307,6 +307,7 @@
     "gtest: spike-dcomp-webview": {"windows": 1},
     "qd: test_aex.cpp": {"asan": 1, "tsan": 1, "linux": 1},
     "qd: test_audio.cpp": {"asan": 84, "tsan": 84, "windows": 84, "linux": 84},
+    "qd: test_audio_capture.cpp": {"linux": 64, "tsan": 64, "asan": 64, "windows": 64},
     "qd: test_audio_output.cpp": {"asan": 7, "tsan": 7, "windows": 2, "linux": 7},
     "qd: test_audio_reader.cpp": {"asan": 9, "tsan": 9, "windows": 9, "linux": 9},
     "qd: test_auto_proxy.cpp": {"asan": 118, "tsan": 118, "windows": 118, "linux": 118},
