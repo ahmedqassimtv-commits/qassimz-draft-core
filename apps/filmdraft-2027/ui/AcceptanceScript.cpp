@@ -45,6 +45,9 @@ std::string slashed(const fs::path& p) {
 std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, const qd::Json& prm) {
     auto selectedClip = [this]() -> qd_id { return m_selected.empty() ? qd_id(0) : *m_selected.begin(); };
 
+    // The effects sweep lives in its own file: it is a survey of the whole catalog rather than a step of the job.
+    if (name == "effects.sweep") return runEffectsSweep(prm);
+
     if (name == "sequence.create") {
         // A new sequence at the size and rate the job is delivered at: 1080p 25 here.
         const std::string seqName = strp(prm, "name").empty() ? "Acceptance" : strp(prm, "name");

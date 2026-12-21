@@ -1179,6 +1179,56 @@ jobs:
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
           python tools/ci/acceptance_film.py --app $exe.FullName --cli $cli.FullName --out acceptance-out
           if ($LASTEXITCODE -ne 0) { Write-Error 'the acceptance run failed: the table above says which rows and why'; exit 1 }
+      # The board names every effect and every one of its parameters; the engine has its own name for each. This step
+      # asks the program for both sides of that: every effect in the catalog is put on a real clip, the clip is read
+      # back through clip.get - the call the Effect Controls panel makes - and one line per parameter is written. The
+      # app fails the step when an effect reports no parameters or cannot be swept at all, so a table with a hole in it
+      # cannot pass as a table.
+      - name: The effects sweep - every effect in the catalog, and the parameters it reports
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'effects-sweep'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $dir = $out -replace '\\','/'
+          $media = (Resolve-Path tests\media\acceptance\clip-a.mp4).Path -replace '\\','/'
+          $json = '[["project.create",{"name":"EffectsSweep","location":"' + $dir + '"]],' +
+                  '["sequence.create",{"name":"Sweep","width":1920,"height":1080,"fps":25}],' +
+                  '["media.importChecked",{"files":["' + $media + '"]}],' +
+                  '["timeline.place",{"media":[0]}],' +
+                  '["effects.sweep",{"out":"' + $dir + '/effects.tsv"}]]'
+          Set-Content -Path "$out\script.json" -Value $json -Encoding utf8
+          Write-Host $json
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SCRIPT = "$out\script.json"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$out\trace.txt"
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$out\app.log" -RedirectStandardError "$out\app.err"
+          $failed = $false
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host 'HANG: the sweep did not return within 10 minutes'; $failed = $true }
+          Get-Content "$out\app.log" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$out\app.err" -ErrorAction SilentlyContinue | Write-Host
+          if (-not $failed -and $p.ExitCode -ne 0) { Write-Host "the sweep exited with $($p.ExitCode)"; $failed = $true }
+          if (-not (Test-Path "$out\effects.tsv")) { Write-Host 'the sweep wrote no table'; $failed = $true }
+          else {
+            $rows = @(Get-Content "$out\effects.tsv" | Select-Object -Skip 1)
+            $kinds = @($rows | ForEach-Object { ($_ -split "`t")[0] } | Sort-Object -Unique)
+            Write-Host "$($rows.Count) parameter rows from kinds: $($kinds -join ', ')"
+            if ($rows.Count -lt 1) { Write-Host 'the sweep table has no parameter rows'; $failed = $true }
+          }
+          if ($failed) { Write-Error 'the effects sweep failed: the lines above name the effects that did not report'; exit 1 }
+      - name: The effects table
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: effects-sweep
+          path: |
+            effects-sweep/effects.tsv
+            effects-sweep/app.log
+            effects-sweep/app.err
+            effects-sweep/trace.txt
+          if-no-files-found: warn
       - name: What the run said and what it measured
         if: always()
         uses: actions/upload-artifact@v4
