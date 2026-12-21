@@ -350,6 +350,7 @@
     "qd: test_scopes_loudness.cpp": {"asan": 60, "tsan": 60, "windows": 60, "linux": 60},
     "qd: test_smart_render.cpp": {"asan": 39, "tsan": 39, "windows": 39, "linux": 39},
     "qd: test_still_image.cpp": {"asan": 44, "tsan": 44, "windows": 44, "linux": 44},
-    "qd: test_time_remap.cpp": {"asan": 73, "tsan": 73, "windows": 73, "linux": 77}
+    "qd: test_time_remap.cpp": {"asan": 73, "tsan": 73, "windows": 73, "linux": 77},
+    "qd: test_transcribe.cpp": {"linux": 119, "tsan": 117, "asan": 117, "windows": 117}
   }
 }
