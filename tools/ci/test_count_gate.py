@@ -262,6 +262,28 @@ class GateTest(unittest.TestCase):
         self.assertIn('"qd: test_b.cpp": {"linux": 20}', self.expected.read_text())
         self.assertEqual(json.loads(self.expected.read_text())["suites"]["qd: test_a.cpp"]["linux"], 10)
 
+    # 8. A suite that no longer runs is a failure, unless its removal is recorded with a reason - the same shape as
+    # the workflow removals file, so a module can be taken out of the build without editing the counts by hand.
+    def test_a_suite_that_no_longer_runs_fails_unless_its_removal_is_recorded(self):
+        removals = self.dir / "suite_removals.txt"
+        old = count_gate.REMOVALS
+        count_gate.REMOVALS = removals
+        try:
+            measured = count_gate.read_qd_tests(str(self.measured({"qd: test_b.cpp": 20})))
+            self.assertEqual(count_gate.check("linux", measured, ["tests/test_a.cpp"], "qd-tests"), 1)
+
+            # A line with no reason records nothing.
+            removals.write_text('qd: test_a.cpp |\n')
+            self.assertEqual(count_gate.check("linux", measured, ["tests/test_a.cpp"], "qd-tests"), 1)
+
+            removals.write_text('qd: test_a.cpp | the module it tests is out of the build\n')
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(count_gate.check("linux", measured, ["tests/test_a.cpp"], "qd-tests"), 0)
+            self.assertIn("its removal is recorded", buf.getvalue())
+        finally:
+            count_gate.REMOVALS = old
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

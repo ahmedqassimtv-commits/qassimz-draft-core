@@ -1,0 +1,34 @@
+# Suites taken out of the build on purpose, one per line: <suite> | <reason>.
+# A suite listed here with a reason is allowed to be absent from a run; a suite that stops running without a line
+# here is still a failure, because that is what a deleted test looks like.
+#
+# Stage 3 of the owner's programme, 21 Dec 2026: nine qcore modules nothing linked came out of the build - audio,
+# codec, doc, gpu, livelink, render, text, vector, video. Each was proved unlinked first: the only reference to its
+# target anywhere in the repository, outside its own folder, was its add_subdirectory line. Their sources stay in
+# the tree, so their tests still exist; they simply no longer run, because the code they test is no longer built.
+# fonts is not here: qcore/apps/fontdraft links it, so it stays in the build and its suites still run.
+gtest: AudioBuffer | qcore-audio is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: AudioMeter | qcore-audio is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: AudioMixer | qcore-audio is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: AudioSample | qcore-audio is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: CodecStream | qcore-codec is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: DocCommands | qcore-doc is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: DocStack | qcore-doc is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: DocStackProperty | qcore-doc is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: DocTimelineEdit | qcore-doc is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: GpuDevice | qcore-gpu is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: LiveLinkSession | qcore-livelink is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: RenderGraph | qcore-render is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: TextErrors | qcore-text is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: TextGlyph | qcore-text is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: TextLine | qcore-text is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: TextShape | qcore-text is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: TextShapedRun | qcore-text is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: TextStyle | qcore-text is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: VectorPath | qcore-vector is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: VideoBackend | qcore-video is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: VideoCache | qcore-video is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: VideoFrame | qcore-video is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: VideoPool | qcore-video is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: VideoPoolThreads | qcore-video is out of the build (stage 3, 21 Dec 2026); nothing linked it
+gtest: VideoScheduler | qcore-video is out of the build (stage 3, 21 Dec 2026); nothing linked it
