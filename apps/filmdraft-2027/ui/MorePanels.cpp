@@ -2,6 +2,8 @@
 // audio track: pan, mute, solo, level), Timecode (the playhead large, the sequence's duration, In to Out, source
 // timecode, frame), Progress (what is running: the export, proxies being made) and Events (what happened: imports
 // that failed, frame rate mismatches, exports).
+#include <filesystem>
+#include <fstream>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -41,6 +43,21 @@ void Editor::logEvent(const std::string& title, const std::string& detail) {
     std::strftime(hm, sizeof hm, "%H:%M", std::localtime(&t));
     m_events.insert(m_events.begin(), EventItem{title, detail, hm});
     if (m_events.size() > 200) m_events.pop_back();
+    // The Events panel is a window on the last 200 things that happened, and a message that only exists there leaves
+    // no trace once it scrolls away or the program closes - which is why a refusal could be seen on screen and then
+    // be impossible to read afterwards. Every event also goes to a file, one line each, appended.
+    {
+        static const std::filesystem::path log = std::filesystem::u8path(m_host.settingsDir()) / "events.log";
+        static bool folderMade = false;
+        if (!folderMade) {
+            std::error_code ec;
+            std::filesystem::create_directories(log.parent_path(), ec);
+            folderMade = true;
+        }
+        char stamp[32];
+        std::strftime(stamp, sizeof stamp, "%Y-%m-%d %H:%M:%S", std::localtime(&t));
+        std::ofstream(log, std::ios::app) << stamp << '\t' << title << '\t' << detail << '\n';
+    }
     m_host.invalidate();
 }
 
