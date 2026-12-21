@@ -371,6 +371,8 @@ public:
 private:
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
     static LRESULT CALLBACK splashProc(HWND h, UINT m, WPARAM w, LPARAM l);
+    // The body, in a member so it can reach the class's own paint; the procedure above is the guarded entry point.
+    static LRESULT CALLBACK splashProcInner(HWND h, UINT m, WPARAM w, LPARAM l);
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
     void showSplash(HINSTANCE inst);
     void splashStep(const char* text, float progress);
@@ -488,11 +490,10 @@ void AppShell::paintSplash() {
     (void)m_splashCanvas->end();
 }
 
-static LRESULT CALLBACK splashProcBody(HWND h, UINT m, WPARAM w, LPARAM l);
 LRESULT CALLBACK AppShell::splashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    return guardedProc("splash", m, [&] { return splashProcBody(h, m, w, l); });
+    return guardedProc("splash", m, [&] { return splashProcInner(h, m, w, l); });
 }
-LRESULT CALLBACK splashProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
+LRESULT CALLBACK AppShell::splashProcInner(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_PAINT && g_shell) {
         PAINTSTRUCT ps;
         BeginPaint(h, &ps);
