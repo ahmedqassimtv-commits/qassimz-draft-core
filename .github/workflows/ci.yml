@@ -1049,14 +1049,17 @@ jobs:
               if (-not (Test-Path $png)) { Write-Host "$theme $suffix exited with $($p.ExitCode) and saved no picture"; $failed = $true; continue }
               $line = Get-Content $errLog -ErrorAction SilentlyContinue | Select-String 'button editor card:' | Select-Object -Last 1
               if (-not $line) { Write-Host "$theme $suffix`: the Button Editor never painted (no card line)"; $failed = $true; continue }
-              $m = [regex]::Match($line.ToString(), 'card: ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) over the monitor picture ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+)')
+              $m = [regex]::Match($line.ToString(), 'card: ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) over the monitor picture ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) in a ([0-9.]+)x([0-9.]+) canvas')
               if (-not $m.Success) { Write-Host "$theme $suffix`: the card line could not be read: $line"; $failed = $true; continue }
               $cx = [double]$m.Groups[1].Value; $cy = [double]$m.Groups[2].Value
               $cw = [double]$m.Groups[3].Value; $ch = [double]$m.Groups[4].Value
               $pw = [double]$m.Groups[7].Value; $ph = [double]$m.Groups[8].Value
               Write-Host "$theme $suffix`: the card is $($cw)x$($ch) at ($cx,$cy); the monitor's picture is $($pw)x$($ph); the window is $($winW)x$($winH)"
               if ($cw -lt 300 -or $ch -lt 150) { Write-Host "$theme $suffix`: the card is too small to be the Button Editor"; $failed = $true }
-              if ($cx -lt 0 -or $cy -lt 0 -or ($cx + $cw) -gt ($winW + 1) -or ($cy + $ch) -gt ($winH + 1)) { Write-Host "$theme $suffix`: the card is outside the window"; $failed = $true }
+              # The canvas is the window's client area, which is a border narrower than the window: the card is clamped
+              # to the canvas, so that is what its edges are measured against.
+              $cw2 = [double]$m.Groups[9].Value; $ch2 = [double]$m.Groups[10].Value
+              if ($cx -lt 0 -or $cy -lt 0 -or ($cx + $cw) -gt ($cw2 + 1) -or ($cy + $ch) -gt ($ch2 + 1)) { Write-Host "$theme $suffix`: the card is outside the window's client area ($($cw2)x$($ch2))"; $failed = $true }
               if ($case.edge) {
                 # Where the card would sit with no clamp at all, from the same anchor: if that is inside the window,
                 # this picture cannot show the clamp working and the case is worthless.
@@ -1064,8 +1067,8 @@ jobs:
                 $naiveY = ($winH - 50) + (20 - $ch) / 2
                 Write-Host "$theme $suffix`: unclamped the card would sit at ($naiveX,$naiveY) - $([math]::Round($naiveX + $cw - $winW,1)) px past the right edge and $([math]::Round($naiveY + $ch - $winH,1)) px past the bottom"
                 if (($naiveX + $cw) -le $winW -and ($naiveY + $ch) -le $winH) { Write-Host "$theme $suffix`: the anchor does not force the card past the window edge, so this picture proves nothing about the clamp"; $failed = $true }
-                if ([math]::Abs(($cx + $cw) - ($winW - 8)) -gt 1 -or [math]::Abs(($cy + $ch) - ($winH - 8)) -gt 1) {
-                  Write-Host "$theme $suffix`: the card ends at ($($cx + $cw),$($cy + $ch)) and the clamp should hold it 8 px inside ($($winW - 8),$($winH - 8))"
+                if ([math]::Abs(($cx + $cw) - ($cw2 - 8)) -gt 1 -or [math]::Abs(($cy + $ch) - ($ch2 - 8)) -gt 1) {
+                  Write-Host "$theme $suffix`: the card ends at ($($cx + $cw),$($cy + $ch)) and the clamp should hold it 8 px inside the client area ($($cw2 - 8),$($ch2 - 8))"
                   $failed = $true
                 }
               }

@@ -141,8 +141,10 @@ void Editor::paintButtonEditor(float w, float h) {
     // The card's own rectangle, printed when asked: the check that a popup is not cut to the panel that opened it is
     // that the card is free to be wider than that panel, and a picture alone cannot say which rectangle was used.
     if (std::getenv("FILMDRAFT_LOG_CARD"))
-        std::fprintf(stderr, "button editor card: %g,%g %gx%g over the monitor picture %g,%g %gx%g\n", double(card.x),
-                     double(card.y), double(card.w), double(card.h), double(pic.x), double(pic.y), double(pic.w), double(pic.h));
+        std::fprintf(stderr,
+                     "button editor card: %g,%g %gx%g over the monitor picture %g,%g %gx%g in a %gx%g canvas\n",
+                     double(card.x), double(card.y), double(card.w), double(card.h), double(pic.x), double(pic.y),
+                     double(pic.w), double(pic.h), double(w), double(h));
     auto& blocker = hit(card, "be:card");  // clicks on the card do not reach the picture under it
     blocker.down = [](const Mouse&) {};
     text("Button Editor", {card.x + 12, card.y + 11, 200, 14}, 12, C::textStrong);
