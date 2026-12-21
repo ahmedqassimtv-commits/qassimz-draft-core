@@ -22,6 +22,7 @@
 #include "qd/graph/NodeGraph.h"
 #include "qd/interop/Xml.h"
 #include "qd/media/Media.h"
+#include "qcore/base/input_limits.hpp"
 #include "qcore/interchange/formats.hpp"
 
 namespace qd::interchange {
@@ -75,11 +76,6 @@ Rational fromSeconds(double s, Rational fps) {  // snapped to the frame grid
     if (!std::isfinite(s) || std::fabs(s) > kMaxImportNumber || fps.num <= 0) return Rational(0);
     const Rational fd = fps.inverse();
     return Rational(int64_t(std::llround(s / fd.toDouble()))) * fd;
-}
-
-std::string readText(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
 // UTF-8 std::string <-> fs::path without going through the Windows ANSI code page.
@@ -2557,7 +2553,11 @@ Result<ProjectPtr> importFile(const std::string& path, ImportReport* report, For
     if (format == Format::PremiereProject) return importPrprojFile(path, rep);
     std::error_code ec;
     if (!fs::exists(utf8Path(path), ec)) return makeError("file not found: " + path);
-    const std::string text = readText(path);
+    // The door: one limit for every interchange file, checked against the file's own size before anything is read.
+    std::string text;
+    std::string readError;
+    if (!qcore::base::read_file_whole(path, qcore::base::kMaxInterchangeBytes, text, readError))
+        return makeError(readError);
     if (format == Format::FCP7Xml) {
         if (text.find("<fcpxml") != std::string::npos) return importFcpxml(text, base, rep);
         return importFcp7Xml(text, base, rep);

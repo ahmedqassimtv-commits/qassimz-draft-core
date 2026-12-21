@@ -3,6 +3,7 @@
 #include <exception>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <stdexcept>
@@ -14,10 +15,12 @@
 #include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
 #include "qd/graph/NodeGraph.h"
+#include "qd/interop/Xml.h"
 #include "qd/media/Media.h"
 #include "qd/project/Package.h"
 #include "qd/render/Renderer.h"
 #include "qd/render/TimelineView.h"
+#include "qcore/base/input_limits.hpp"
 
 using namespace qd;
 
@@ -254,8 +257,53 @@ TEST(timeline_hit_test) {
     CHECK(img.ok() && img.value().width() == st.width);
 }
 
-void qdTestRegister(const char* name, std::function<void()> fn) { registry().emplace_back(name, std::move(fn)); }
-void qdTestCheck(bool ok, const char* expr, const char* file, int line) {
+// Group 3: every input has a limit, and it is one policy for every door. These three tests are that policy's own
+// proof: a file over the limit is refused whole, an XML document nested past the limit is refused instead of
+// overflowing the stack, and a media path that is a URL is refused instead of being fetched.
+TEST(input_limits_refuse_a_file_over_the_limit_whole) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "qd_input_limits_test";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    const std::string small = (dir / "small.txt").string();
+    const std::string big = (dir / "big.txt").string();
+    { std::ofstream f(small); f << "0123456789"; }
+    { std::ofstream f(big); f << std::string(4096, 'x'); }
+
+    std::string out, error;
+    CHECK(qcore::base::read_file_whole(small, 1024, out, error));
+    CHECK(out.size() == 10 && error.empty());
+
+    out = "untouched";
+    CHECK(!qcore::base::read_file_whole(big, 1024, out, error));
+    CHECK(out == "untouched");  // refused before anything was read into it
+    CHECK(error.find("4096") != std::string::npos && error.find("1024") != std::string::npos);
+    std::filesystem::remove_all(dir);
+}
+
+TEST(xml_refuses_a_document_nested_past_the_limit) {
+    std::string deep, shallow;
+    for (int i = 0; i < qcore::base::kMaxXmlDepth + 2; ++i) deep += "<a>";
+    for (int i = 0; i < qcore::base::kMaxXmlDepth + 2; ++i) deep += "</a>";
+    const auto refused = xml::parse(deep);
+    CHECK(!refused.ok());
+    CHECK(refused.error().message.find("nested deeper") != std::string::npos);
+
+    // The limit is not in the way of a real document: twenty levels, as deep as an FCPXML goes, still parses.
+    for (int i = 0; i < 20; ++i) shallow += "<a>";
+    for (int i = 0; i < 20; ++i) shallow += "</a>";
+    CHECK(xml::parse(shallow).ok());
+}
+
+TEST(media_reader_refuses_a_path_that_is_a_url) {
+    CHECK(qcore::base::is_local_path("C:\\clips\\shot 01.mov"));
+    CHECK(qcore::base::is_local_path("/home/me/clip.mov"));
+    CHECK(qcore::base::is_local_path("clip 01:02:03.mov"));  // a colon inside a name is not a scheme
+    CHECK(qcore::base::is_local_path("file:///C:/clips/shot.mov"));
+    CHECK(!qcore::base::is_local_path("http://example.invalid/clip.mov"));
+    CHECK(!qcore::base::is_local_path("concat:a.mov|b.mov"));
+}
+
+void qdTestRegister(const char* name, std::function<void()> fn) { registry().emplace_back(name, std::move(fn)); }void qdTestCheck(bool ok, const char* expr, const char* file, int line) {
     ++g_checks;
     ++g_perFile()[suiteOf(file)];
     if (!ok) { ++g_failed; std::printf("  FAIL %s:%d: %s\n", file, line, expr); }
