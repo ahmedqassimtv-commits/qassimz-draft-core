@@ -83,6 +83,12 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
                      container ? 1 : 0, m_pressed.empty() ? "-" : m_pressed.c_str(), rx, ry, rw, rh);
     } else if (name == "ui.release") {
         mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
+    } else if (name == "ui.hits") {
+        // What the last paint put on screen, as data: id, rectangle and whether it is a container. A picture check that
+        // has to press something asks this instead of carrying a coordinate that stops being right when a layout moves.
+        for (const auto& h : hitsForTests())
+            std::fprintf(stderr, "ui.hit: %s %g,%g %gx%g container=%d\n", h.id.c_str(), double(h.r.x), double(h.r.y),
+                         double(h.r.w), double(h.r.h), h.container ? 1 : 0);
     } else if (name == "playhead.set") {
         if (!m_project) return "playhead.set: no project";
         seek(nump(prm, "seconds", 0));

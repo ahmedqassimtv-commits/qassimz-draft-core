@@ -281,6 +281,8 @@ public:
         }
         return false;
     }
+    // Every hit the last paint registered, for a check that has to know what is on screen rather than guess.
+    const auto& hitsForTests() const { return m_hits; }
     // The rectangle of the top-most hit at a point. A picture check uses it to say the pressed look stayed inside the
     // control the press landed on, instead of somewhere else on the same screen.
     bool hitRectAtForTests(float x, float y, float* rx, float* ry, float* rw, float* rh) const {

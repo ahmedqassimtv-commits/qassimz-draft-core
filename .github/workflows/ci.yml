@@ -1075,7 +1075,9 @@ jobs:
               # first run of this step produced two identical pictures and passed.
               # The press step goes after the project steps: one script for the held run, the project alone for the
               # released one, so the two pictures are the same screen with and without a finger on it.
-              $press = '["ui.press",{"container":1}]'
+              # The dump goes in the same script as the press: the log then says what was on screen and where the press
+              # landed, so a press that finds nothing can be fixed from one run instead of another guess.
+              $press = '["ui.hits",{}],["ui.press",{"container":1}]'
               $steps = $json.Substring(0, $json.Length - 1) + ',' + $press + ']'
               Set-Content -Path press-steps.json -Value $steps -Encoding utf8
               foreach ($state in @('held', 'released')) {
