@@ -592,14 +592,14 @@ void Editor::paintGroup(const Group& g) {
     // Tools and Audio Meters are slim strips without tabs (board Main: #1B1B1B, radius 6).
     if (tools) {
         m_c->fillRoundRect(r, S::smallPanelRadius, T(C::bar));
-        m_c->strokeRoundRect(r, S::smallPanelRadius, 1, T(C::panelRing));
+        m_c->strokeRoundRect(r, S::smallPanelRadius, 1, T(C::panelEdge));
         m_c->pushClip(r);
         paintPanel(g.panels[0], r);
         m_c->popClip();
         return;
     }
     m_c->fillRoundRect(r, S::panelRadius, T(C::panel));
-    m_c->strokeRoundRect(r, S::panelRadius, 1, T(C::panelRing));
+    m_c->strokeRoundRect(r, S::panelRadius, 1, T(C::panelEdge));
     // Tabs (C-Tabs): 12 px, 16 apart from 10; the active one #F2F2F2 with the ≡ menu and a 1 px amber underline.
     m_c->pushClip({r.x, r.y, r.w, S::tabRow});
     float x = r.x + S::tabX;
