@@ -7,7 +7,7 @@ packs and what the program needs to start on a clean machine.
 Always: the engine beside the program at the install root, and Common\\ui\\tokens.
 --windows: FFmpeg DLLs beside the engine, the isolated worker with its pinned codecs and pin list, a licence
            file per third-party component including FFmpeg's, and no test framework DLL shipped.
---with-app: FilmDraft Pro 2027 (FilmDraftPro2027.exe), the fonts, boards, tokens, icons and menus it draws with, the
+--with-app: FilmDraft Pro 2027 (FilmDraftPro2027.exe), its sealed interface ui.edpak (no loose fonts, boards, tokens, icons or menus), the
             file types' icons and, on Windows, the Visual C++ runtime installer the setup runs. The frozen Qt program
             (FilmDraftPro.exe) is not part of a release: shipping it fails the gate.
 """
@@ -49,11 +49,13 @@ def main(argv: list) -> int:
         if windows:
             need(app / "FilmDraftPro2027.exe", "FilmDraft Pro 2027")
             need(app / "vc_redist.x64.exe", "the Visual C++ runtime installer (the setup runs it)")
-            for folder, what in (("fonts", "the interface fonts"), ("boards", "the design boards"), ("tokens", "the design tokens"),
-                                 ("icons", "the icon set"), ("menus", "the menus")):
-                need(app / folder, what)
-            need(app / "menus" / "menus.json", "the menus made from the boards")
-            need(app / "fx" / "fx_specs.json", "the effects read from the FX boards")
+            # The interface is sealed in ui.edpak (fonts, boards, tokens, icons, menus, effect specs); none of it
+            # may be shipped as loose files the user can open (owner, 20 Dec 2026). Font licences stay readable.
+            need(app / "ui.edpak", "the sealed interface (ui.edpak)")
+            for folder in ("fonts", "boards", "tokens", "icons", "menus", "fx"):
+                if (app / folder).exists():
+                    problems.append(f"loose interface folder shipped: {folder}/ (it belongs inside ui.edpak)")
+            need_glob(app / "licenses" / "fonts", "OFL-*.txt", "the font licences")
             for ext in ("fdproj", "fdkeys", "fdpreset", "fdfx", "fdfxp", "fdlook", "fdgt"):
                 need(app / "filetypes" / f"{ext}.ico", f"the .{ext} icon")
         # The frozen Qt program was replaced by FilmDraft Pro 2027 and is not shipped any more (tag qt-frozen-reference).

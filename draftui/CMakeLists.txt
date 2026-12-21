@@ -4,6 +4,8 @@ add_library(draftui STATIC
   src/Controls.cpp
   src/Board.cpp
   src/Theme.cpp
+  src/ResourcePack.cpp
+  src/Assets.cpp
   src/Menu.cpp
   $<IF:$<BOOL:${WIN32}>,src/Canvas_win.cpp,src/Canvas_other.cpp>
   $<IF:$<BOOL:${WIN32}>,src/Menu_win.cpp,src/Menu_other.cpp>)
@@ -20,3 +22,58 @@ else()
 endif()
 # The interface fonts (ZT Nature, Vazirmatn) with their licences, for tests and for the installed programs.
 set(DRAFTUI_FONTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/fonts CACHE INTERNAL "DraftUI fonts")
+
+# --- The sealed resource pack (.edpak) -----------------------------------------------------------------------------
+# The key: a release build passes the secret as -DQD_EDPAK_KEY=<64 hex digits> (or the EDPAK_KEY environment
+# variable); any other build uses a development key, so a development pack never opens in a release program.
+# The key is stored masked with bytes drawn at configure time, so it is not one readable run in the binary.
+set(QD_EDPAK_KEY "$ENV{EDPAK_KEY}" CACHE STRING "Resource pack key, 64 hex digits (release builds); empty = development key")
+if(QD_EDPAK_KEY STREQUAL "")
+  string(SHA256 _edpak_key "EffectDraft DraftUI development resource pack key")
+else()
+  string(TOLOWER "${QD_EDPAK_KEY}" _edpak_key)
+  if(NOT _edpak_key MATCHES "^[0-9a-f]+$")
+    message(FATAL_ERROR "QD_EDPAK_KEY must be 64 hex digits")
+  endif()
+  string(LENGTH "${_edpak_key}" _edpak_len)
+  if(NOT _edpak_len EQUAL 64)
+    message(FATAL_ERROR "QD_EDPAK_KEY must be 64 hex digits")
+  endif()
+endif()
+# The mask is drawn once from a seed taken from the key, so the same key always gives the same header (no rebuild
+# on every configure).
+string(SUBSTRING "${_edpak_key}" 0 7 _seedhex)
+math(EXPR _seed "0x${_seedhex}")
+string(RANDOM LENGTH 64 ALPHABET 0123456789abcdef RANDOM_SEED ${_seed} _maskhex)
+set(_masked "")
+set(_mask "")
+foreach(i RANGE 0 31)
+  math(EXPR _at "${i} * 2")
+  string(SUBSTRING "${_edpak_key}" ${_at} 2 _hex)
+  math(EXPR _byte "0x${_hex}")
+  string(SUBSTRING "${_maskhex}" ${_at} 2 _mhex)
+  math(EXPR _m "0x${_mhex}")
+  math(EXPR _x "${_byte} ^ ${_m}")
+  list(APPEND _masked "${_x}")
+  list(APPEND _mask "${_m}")
+endforeach()
+string(REPLACE ";" "," _masked "${_masked}")
+string(REPLACE ";" "," _mask "${_mask}")
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/generated/edpak_key.h.in
+  "#pragma once\n#define QD_EDPAK_KEY_MASKED ${_masked}\n#define QD_EDPAK_KEY_MASK ${_mask}\n")
+configure_file(${CMAKE_CURRENT_BINARY_DIR}/generated/edpak_key.h.in ${CMAKE_CURRENT_BINARY_DIR}/generated/edpak_key.h COPYONLY)
+target_include_directories(draftui PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+if(WIN32)
+  if(NOT TARGET unofficial-sodium::sodium)
+    find_package(unofficial-sodium CONFIG REQUIRED)
+  endif()
+  target_link_libraries(draftui PRIVATE unofficial-sodium::sodium)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(DRAFTUI_SODIUM REQUIRED IMPORTED_TARGET libsodium)
+  target_link_libraries(draftui PRIVATE PkgConfig::DRAFTUI_SODIUM)
+endif()
+
+# qd-pack: seals interface folders into an .edpak (used by a release's install step).
+add_executable(qd-pack tools/qd_pack.cpp)
+target_link_libraries(qd-pack PRIVATE draftui)

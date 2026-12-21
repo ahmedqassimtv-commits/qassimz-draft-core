@@ -157,6 +157,12 @@ QD_API const char* qd_adobe_effects_status_json(void);       /* {"effects":[{pat
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);
+/* The sequence to open a project on: the one the file recorded, else the first sequence that holds a clip, else
+ * the first. A file written before this was recorded has no such record, so it opens on its work instead of on the
+ * empty default sequence. 0 when the project has no sequence at all. */
+QD_API qd_id qd_project_active_sequence(qd_project* p);
+/* Record `seq` as the sequence the next save should open on. 1, or 0 with qd_last_error() for an id not in p. */
+QD_API int qd_project_set_active_sequence(qd_project* p, qd_id seq);
 QD_API double qd_sequence_duration(qd_project* p, qd_id seq);
 /* The sequence's tracks, top to bottom per kind: [{"id","kind":"video"|"audio","name","muted","locked"}] */
 QD_API const char* qd_sequence_tracks_json(qd_project* p, qd_id seq);
