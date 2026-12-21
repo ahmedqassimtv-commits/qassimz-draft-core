@@ -1,4 +1,4 @@
-// Draft Core (EffectDraft Space) - image sequences: numbered stills in a folder.
+// Draft Core (EffectDraft Suite) - image sequences: numbered stills in a folder.
 #include "qd/media/ImageSequence.h"
 
 #include <algorithm>

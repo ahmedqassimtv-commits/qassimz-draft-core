@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - small math library for 2D compositing.
+// Draft Core engine (EffectDraft Suite) - small math library for 2D compositing.
 #include <algorithm>
 #include <cmath>
 

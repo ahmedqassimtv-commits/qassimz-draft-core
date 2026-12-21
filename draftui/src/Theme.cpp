@@ -1,4 +1,5 @@
 // DraftUI - themes and sizes from md_tokens.json (see Theme.h).
+#include "draftui/Assets.h"
 #include "draftui/Theme.h"
 
 #include <algorithm>
@@ -34,11 +35,9 @@ Color parseHexColor(std::string_view s, bool* ok) {
 }
 
 qd::Result<ThemeTokens> ThemeTokens::load(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return qd::makeError("draftui: no tokens file at " + path);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    auto parsed = qd::Json::parse(ss.str());
+    const auto text = assets::readText(path);
+    if (!text) return qd::makeError("draftui: no tokens file at " + path);
+    auto parsed = qd::Json::parse(*text);
     if (!parsed) return qd::makeError("draftui: the tokens file does not parse: " + parsed.error().message);
     const qd::Json& j = parsed.value();
     ThemeTokens t;

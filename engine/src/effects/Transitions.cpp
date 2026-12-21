@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - video transitions.
+// Draft Core engine (EffectDraft Suite) - video transitions.
 // Every transition is a 2-input node (A = outgoing, B = incoming) with a "progress" param 0..1.
 #include <algorithm>
 #include <cmath>

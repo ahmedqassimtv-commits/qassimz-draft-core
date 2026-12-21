@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - rendered frames as single ProRes frames (see FrameCodec.h).
+// Draft Core engine (EffectDraft Suite) - rendered frames as single ProRes frames (see FrameCodec.h).
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/imgutils.h>
