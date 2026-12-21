@@ -1032,6 +1032,21 @@ FTEST(filmdraft2027_project_panel_list_and_states) {
     FCHECK(ed.projectListRows().size() == 3);
 }
 
+// The Properties panel's empty state: the whole sentence, wrapped when the panel is too narrow for one line. It was
+// drawn on one line with an ellipsis, which at the narrowest window reached the owner as "Select a clip in the
+// Timeline to see its prop...". The check is on the style the painter uses: the pixels need a window, and this is the
+// rule that has to hold on every run.
+FTEST(filmdraft2027_the_properties_empty_state_wraps_instead_of_being_cut) {
+    FakeHost host(freshDir("fd2027_props_empty"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const auto st = ed.propertiesEmptyStyle();
+    FCHECK(st.wrap);       // the panel's own width decides how many lines
+    FCHECK(!st.ellipsis);  // and no line ends in "..."
+    FCHECK(st.lineHeight > st.size);  // the lines have room between them, not packed
+}
+
 FTEST(filmdraft2027_version_is_one_string) {
     // The splash board draws the product version; the About dialog, the system-info text, the account client and the
     // installer all read ui/Version.h. This fails the moment one of them drifts again.

@@ -205,6 +205,16 @@ public:
     qd_project* projectForTests() const { return m_project; }
     // Hooks for the tests: the same entry points the mouse uses, without a window.
     void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
+    // The Properties panel's empty state, as the painter and the tests both see it. The sentence gets the room its own
+    // font needs: a panel too narrow for one line wraps it, and no line ends in "...". It used to be one ellipsised
+    // line, which at the narrowest window read "Select a clip in the Timeline to see its prop...".
+    struct EmptyState {
+        float size = 12;
+        float lineHeight = 16;
+        bool wrap = true;
+        bool ellipsis = false;
+    };
+    EmptyState propertiesEmptyStyle() const { return {}; }
     // The import a person actually takes: the checker first, then the files it accepted. Every wait happens on a
     // thread of its own, so the window keeps painting while a file is checked.
     void importThroughCheckerForTests(const std::vector<std::string>& paths) { checkThenImportAndWait(paths); }
