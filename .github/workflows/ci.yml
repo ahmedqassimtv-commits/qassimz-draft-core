@@ -1345,8 +1345,14 @@ jobs:
       - name: Build
         run: cmake --build --preset windows-release
       # The case he hit first: a file the checker refuses. This runs BEFORE the clean runs, because a clean import
-      # that survives proves nothing about the freeze - the freeze was on the refused path. The assertion is exit 0
-      # inside the watchdog, not "a picture exists": a picture of a frozen window is still a picture.
+      # that survives proves nothing about the freeze - the freeze was on the refused path.
+      #
+      # The assertion here is not exit 0, and cannot be: media.importChecked hands the refusal back to the script,
+      # and the script stops at the step that failed, so a run that refuses a file ends with code 2 (a step reported
+      # an error). What this step demands instead is that the process CAME BACK - inside the watchdog, with that code
+      # and not a crash code - and that the trace shows the file was really refused. A picture of a frozen window is
+      # still a picture, so no picture is accepted here either; exit 0 on a live window is the next step's job, where
+      # three clean runs and the Import button all have to end that way.
       - name: A file the checker refuses, imported, with the watchdog on
         shell: pwsh
         timeout-minutes: 20
@@ -1364,13 +1370,11 @@ jobs:
           # A still from the fuzz corpus, so the same path sees a second file it will not take.
           Copy-Item fuzz\corpus\psd\a.psd (Join-Path $dir 'a.psd') -Force
           $d = $dir -replace '\\','/'
-          # The import is followed by two steps that must succeed: the refused file has to leave the program able to
-          # keep working, and a run that ends on the refusal itself exits 2 (a step reported an error) and never
-          # reaches the picture. The still that imported is placed and selected, so the proof is a picture of a live
-          # program taken after the refusal, not a picture of the refusal.
+          # Two files, one of them refused, and no step after the import: the script stops at the step that failed,
+          # so anything placed after it would never run - and on the first run of this step, it did not. The still
+          # that imported is in the log as opened, and the refusal is in the trace.
           $steps = '[["project.create",{"name":"Refused","location":"' + $d + '"}],' +
-                   '["media.importChecked",{"files":["' + $d + '/truncated.mp4","' + $d + '/a.psd"]}],' +
-                   '["timeline.place",{"media":[0]}],["clip.select",{"index":0}]]'
+                   '["media.importChecked",{"files":["' + $d + '/truncated.mp4","' + $d + '/a.psd"]}]]'
           [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
           $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
           $env:FILMDRAFT_SHOT = "$dir\shot.png"
@@ -1380,6 +1384,7 @@ jobs:
           Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
           $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
           $verdict = 'unknown'
+          $code = -1
           if (-not $p.WaitForExit(90000)) {
             $verdict = 'HANG'
             Write-Host "refused file: HANG - dumping pid $($p.Id)"
@@ -1387,28 +1392,57 @@ jobs:
             Start-Sleep -Seconds 10
             $p.Kill()
             $p.WaitForExit(10000)
-          } elseif ($p.ExitCode -eq 0) { $verdict = 'exit 0' }
-          else { $verdict = "exit $($p.ExitCode) (0x$('{0:X8}' -f $p.ExitCode))" }
+          } else {
+            # Windows hands a crash code back as a negative int; 0xC0000005 reads as -1073741819, so it is widened
+            # before it is compared to anything.
+            $code = [int64]$p.ExitCode
+            if ($code -lt 0) { $code += 4294967296 }
+            if ($code -eq 2) { $verdict = 'exit 2 (a step reported an error: the refusal)' }
+            elseif ($code -ge 3221225472) { $verdict = "crash 0x$('{0:X8}' -f $code)" }
+            else { $verdict = "exit $code" }
+          }
           Write-Host "refused file: $verdict"
           Get-Content "$dir\trace.txt" -ErrorAction SilentlyContinue | Write-Host
           Get-Content "$dir\app.log" -ErrorAction SilentlyContinue | Select-Object -Last 10 | Write-Host
           Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
           Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\Crashes\*" $out -Recurse -ErrorAction SilentlyContinue
-          # Two things have to be true, and either one alone is not enough:
-          # 1. the program came back inside the watchdog - a hang or a crash code is the failure this step exists for;
-          # 2. the trace shows the file WAS refused, so a run where it was silently accepted cannot pass as proof.
-          $refused = Select-String -Path "$dir\trace.txt" -Pattern 'truncated.mp4' -SimpleMatch -ErrorAction SilentlyContinue |
-                     Where-Object { $_.Line -match 'cannot open|Invalid data|refus' }
-          if ($verdict -ne 'exit 0') {
-            Write-Error "a file the checker refuses did not come back ($verdict): the interface did not survive it"
+          # Three things have to be true, and no one of them alone is enough:
+          # 1. the program came back inside the watchdog - a hang is the failure this step exists for;
+          # 2. it came back with code 2, the step error the refusal is, and not a crash code;
+          # 3. the trace shows the file WAS refused, so a run where it was silently accepted cannot pass as proof.
+          $refused = @()
+          foreach ($f in @("$dir\app.err", "$dir\app.log", "$dir\trace.txt")) {
+            if (Test-Path $f) {
+              $refused += Select-String -Path $f -Pattern 'truncated.mp4' -SimpleMatch -ErrorAction SilentlyContinue |
+                          Where-Object { $_.Line -match 'cannot open|Invalid data|refus' }
+            }
+          }
+          # The import says how many it took: one of the two, never two, so a run where the truncated file was quietly
+          # accepted cannot pass on the refusal line alone.
+          $imported = Select-String -Path "$dir\app.err" -Pattern 'media.importChecked: 1 of 2 imported' -SimpleMatch -ErrorAction SilentlyContinue
+          $steps_ran = Select-String -Path "$dir\trace.txt" -Pattern 'script step: media.importChecked' -SimpleMatch -ErrorAction SilentlyContinue
+          if ($verdict -eq 'HANG') {
+            Write-Error 'the refused file never came back: no exit in 90 s, so the interface froze on it'
+            exit 1
+          }
+          if ($code -ne 2) {
+            Write-Error "the refused file did not come back as the step error it is ($verdict): code 2 is the refusal, anything else is a crash or a silent exit"
             exit 1
           }
           if (-not $refused) {
             Write-Error 'the truncated file was not refused: the checker accepted it, so this run proves nothing'
             exit 1
           }
-          Write-Host "the refused file came back: exit 0, and the trace shows it refused - $($refused[0].Line.Trim())"
-          Write-Host 'the steps after it ran: the still was placed and selected, so the picture is of a live program'
+          if (-not $imported) {
+            Write-Error 'the import did not report one of two: either both were taken or neither was, and neither case is the refusal this step is about'
+            exit 1
+          }
+          if (-not $steps_ran) {
+            Write-Error 'the trace does not show the import step running: the run ended before it, so the refusal was never reached'
+            exit 1
+          }
+          Write-Host "the refused file came back inside the watchdog as a step error, not a hang and not a crash: $($refused[0].Line.Trim())"
+          Write-Host 'the run that must exit 0 on a live window is the next step: three clean runs and the Import button'
       - name: The five steps, three times, with a dump when one of them does not return
         shell: pwsh
         timeout-minutes: 40
