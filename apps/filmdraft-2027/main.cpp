@@ -5,7 +5,6 @@
 #define NOMINMAX
 #endif
 #include "ui/Events.h"
-#include "qd/media/ExportSelfCheck.h"
 #include <windows.h>
 #include <dbghelp.h>
 #include <dwmapi.h>
@@ -1301,16 +1300,23 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
             if (!rest.empty()) folder = utf8(rest);
             const std::string settings = knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro";
             if (folder.empty()) folder = settings + "\\export-self-check";
-            const qd::SelfCheckResult result = qd::runExportSelfCheck(folder);
-            for (const auto& row : result.rows) {
-                const std::string line = row.line();
-                fd::appendEventLine(settings, "Export self-check", line);
-                std::fprintf(stderr, "%s\n", line.c_str());
+            // Through the engine's C API: this program links the engine as a DLL and sees only its C surface.
+            const std::string text = qd_export_self_check_text(folder.c_str());
+            int failed = 0;
+            std::size_t at = 0;
+            while (at <= text.size()) {
+                const std::size_t end = text.find('\n', at);
+                const std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+                if (!line.empty()) {
+                    if (line.find(" FAILED ") != std::string::npos) ++failed;
+                    fd::appendEventLine(settings, "Export self-check", line);
+                    std::fprintf(stderr, "%s\n", line.c_str());
+                }
+                if (end == std::string::npos) break;
+                at = end + 1;
             }
-            fd::appendEventLine(settings, "Export self-check", result.summary());
-            std::fprintf(stderr, "%s\n", result.summary().c_str());
             CoUninitialize();
-            return result.failed == 0 ? 0 : 1;
+            return failed == 0 ? 0 : 1;
         }
     }
     std::wstring open = cmd ? cmd : L"";

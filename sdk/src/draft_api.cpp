@@ -2171,6 +2171,28 @@ const char* qd_proxy_for(qd_project* p, const char* media) {
     } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
 }
 
+// The same check as one line per row, for a caller that only has the C API and no JSON reader (the program's own
+// command line): the rows first, then the summary as the last line.
+const char* qd_export_self_check_text(const char* folder) {
+    try {
+    static thread_local std::string out;
+    const std::string dir = folder && *folder ? std::string(folder) : std::string("export-self-check");
+    const qd::SelfCheckResult result = qd::runExportSelfCheck(dir);
+    std::string text;
+    for (const auto& r : result.rows) text += r.line() + "\n";
+    text += result.summary();
+    out = std::move(text);
+    return out.c_str();
+    } catch (const std::exception& e) {
+        static thread_local std::string err;
+        err = std::string("export self-check: could not run - ") + e.what();
+        return err.c_str();
+    } catch (...) {
+        static thread_local std::string err = "export self-check: could not run";
+        return err.c_str();
+    }
+}
+
 const char* qd_export_self_check(const char* folder) {
     try {
     static thread_local std::string out;
