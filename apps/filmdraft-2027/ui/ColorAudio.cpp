@@ -259,7 +259,7 @@ void Editor::paintScopes(const Rect& b) {
         const long long fr = std::llround(m_position * m_fps);
         char tc[64];
         std::snprintf(tc, sizeof tc, "%02lld:%02lld:%02lld:%02lld", fr / (3600LL * f), fr / (60LL * f) % 60, fr / f % 60, fr % f);
-        text("Source: " + src + ": " + tc, {b.x + 150, b.y - 22, b.w - 184, 13}, 11, C::textFaint, 400, 2);
+        text("Source: " + src + ": " + tc, {b.x + 150, b.y - 22, S::fit(b.w - 184), 13}, 11, C::textFaint, 400, 2);
     }
     // the panel's menu
     const Rect wrench{b.right() - 26, b.y - 26, 22, 22};

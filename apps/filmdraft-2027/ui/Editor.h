@@ -32,6 +32,9 @@ namespace fd {
 // A preference control is either wired to something that reads it, or it states why it cannot be used (PrefsPages.cpp).
 // Empty means wired. prefWired is the same question the other way round, for the test that keeps it that way.
 const char* prefWhyNot(const std::string& key);
+// Arabic interface (Arabic.cpp): the boards' own strings, and whether a string needs the Arabic font.
+std::string arabicShown(std::string_view en);
+bool hasArabic(std::string_view s);
 bool prefReadByCode(const std::string& key);
 using draftui::Canvas;
 using draftui::Color;
@@ -204,6 +207,11 @@ public:
     qd_project* projectForTests() const { return m_project; }
     // Hooks for the tests: the same entry points the mouse uses, without a window.
     void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
+    // The import a person actually takes: the checker first, then the files it accepted. Every wait happens on a
+    // thread of its own, so the window keeps painting while a file is checked.
+    void importThroughCheckerForTests(const std::vector<std::string>& paths) { checkThenImportAndWait(paths); }
+    int sandboxStateForTests() const { return m_sandboxState; }
+    bool sandboxBusyForTests() const { return m_sandboxBusy; }
     std::vector<std::string> mediaPathsForTests() const {
         std::vector<std::string> o;
         for (const auto& m : m_media) o.push_back(m.path);
@@ -300,6 +308,17 @@ public:
     std::pair<draftui::Rect, std::vector<float>> barGeometryForTests() const { return {m_btnEdit.barRect, m_btnEdit.barCentres}; }
     void closeButtonEditorForTests(bool keep) { closeButtonEditor(keep); }
     int activeAngleForTests() const { return activeAngle(); }
+    // ---- right to left (boards RTL-Home, RTL-Main, RTL-Rules). Arabic strings and the mirrored layout are two
+    // switches, as they are on the boards: Preferences › Appearance has Interface language and Right-to-left panel
+    // layout separately.
+    bool arabicUi() const { return m_arabic; }
+    // A piece of a composed label - a panel title, the reference line - in the interface language. Text built by
+    // joining pieces cannot match a whole-string entry in the table, so each piece goes through here before it is
+    // joined.
+    std::string shownText(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
+    bool rtlLayout() const { return m_rtl; }
+    // What a string is drawn as, by the same rule text() uses.
+    std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
     double positionForTests() const { return m_position; }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
@@ -423,11 +442,17 @@ private:
         bool offline = false;  // the project's media is not on this computer (board States: Media Offline)
     };
 
+    void applyLanguage();  // reads the two switches from the preferences; paint() calls it every frame
+
     // ---- drawing helpers (Ui.cpp)
     Color T(Color c) const;
     void text(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
     float measure(std::string_view s, float size, int weight = 400, bool mono = false);
     void icon(std::string_view name, const Rect& r, Color c);
+    // An icon drawn beside a label is centred on the label's ink, never on the row or the button it sits in: the
+    // label's ink is centred in its own text box (Canvas::text), so the label's centre is that box's centre, and the
+    // icon is placed on that same line. One rule, one place - every control that draws a mark beside a label uses it.
+    void iconOnLabel(std::string_view name, float x, const Rect& labelBox, float size, Color c);
     bool hot(const std::string& id) const { return m_hover == id; }
     Hit& hit(const Rect& r, std::string id, Cursor cursor = Cursor::Arrow);
     bool iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, Color c,
@@ -798,6 +823,8 @@ private:
     std::vector<std::string> interfaceFontChoices() const;
     void applyInterfaceFonts();
     void savePrefs();
+    bool m_arabic = false, m_rtl = false;  // interface language is Arabic / the layout is mirrored
+    bool m_arabicFont = true;              // Arabic in Vazirmatn rather than the interface font (the board's default)
     std::set<std::string> m_dismissedNews;  // the "New in 2027" cards this computer has put away
     std::set<std::string> m_writeWarned;    // the interface documents already reported as unsaveable this session
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
@@ -848,6 +875,22 @@ private:
     void undo(bool redo);
     void importDialog();
     void importFiles(const std::vector<std::string>& paths);
+    // ---- the isolated media checker (board Progress; issue #75). Windows only in effect: elsewhere the engine says
+    // UNAVAILABLE and the files are read in-process as they always were, with one line in the log saying so.
+    void startSandbox();                        // once per process, on a thread of its own: the call waits up to 20 s
+    void checkThenImport(const std::vector<std::string>& paths);  // the checker's verdict first, then the import
+    // The same, waited for: every file's verdict is in and applied before this returns. A script step has no window
+    // to paint between its steps, so media.import uses this - without it the step after it read a project the import
+    // had not reached yet.
+    void checkThenImportAndWait(const std::vector<std::string>& paths);
+    void drainSandbox();                        // the interface thread: verdicts in, accepted files imported
+    bool sandboxBusy() const { return m_sandboxBusy; }
+    // 0 not started, 3 starting, 1 running, 2 unavailable (no worker on this platform, or it failed verification)
+    bool sandboxUnavailable() const { return m_sandboxState == 2; }
+    std::size_t sandboxTotal() const { return m_sandboxTotal; }
+    std::size_t sandboxFinished() const { return m_sandboxFinished; }
+    const std::string& sandboxCurrent() const { return m_sandboxCurrent; }
+    int sandboxState() const { return m_sandboxState; }  // 0 not started, 3 starting, 1 running, 2 unavailable
     void openInSource(int media);
     void closeSource();
     void sourceSeek(double t);
@@ -1035,6 +1078,24 @@ private:
 
     // export
     std::thread m_exportThread;
+    // The isolated media checker: one thread for start, one for the files being checked, and the verdicts the
+    // interface thread drains. Nothing here is touched from two threads without m_sandboxLock.
+    std::thread m_sandboxStart;
+    std::thread m_sandboxThread;
+    std::mutex m_sandboxLock;
+    struct SandboxVerdict {
+        std::string path, reason;
+        int verdict = 4;  // qd_sandbox_verdict
+    };
+    std::vector<SandboxVerdict> m_sandboxDone;
+    std::atomic<int> m_sandboxState{0};
+    std::atomic<std::size_t> m_sandboxTotal{0}, m_sandboxFinished{0};
+    std::atomic<bool> m_sandboxBusy{false};
+    std::string m_sandboxCurrent;  // the file being checked, for the progress row
+    bool m_sandboxSelectFirst = false;  // the next import was a drop: select the first file it brings in
+    std::size_t m_sandboxSelectFrom = 0;  // ... the index that first file lands at
+    bool m_sandboxLogged = false;         // the "read in-process" line is written once, not once per file
+    std::string m_sandboxWhy;      // the last refusal, for the log
     std::thread m_renderThread;
     std::atomic<bool> m_rendering{false};
     std::atomic<float> m_renderProgress{0.f};
