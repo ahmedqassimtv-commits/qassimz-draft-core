@@ -169,17 +169,31 @@ jobs:
             '    dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));',
             '    if (!EnumDisplaySettings(null, -1, ref dm)) return "EnumDisplaySettings failed, screen " + GetSystemMetrics(0) + "x" + GetSystemMetrics(1);',
             '    dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000;',
-            '    const int code = ChangeDisplaySettings(ref dm, 0);',
+            '    int code = ChangeDisplaySettings(ref dm, 0);',
             '    return "ChangeDisplaySettings " + code + ", screen now " + GetSystemMetrics(0) + "x" + GetSystemMetrics(1);',
             '  }',
             '}'
           ) -join ([char]10)
-          Add-Type -TypeDefinition $win
+          $winOk = $false
+          try {
+            Add-Type -TypeDefinition $win
+            $winOk = $true
+          } catch {
+            Write-Host "the win32 helper did not compile: $($_.Exception.Message)"
+          }
 
           # The runner desktop is 1024x768 and a window cannot usefully be bigger than the screen it is drawn on, so the desktop
           # is put to 1920x1080 before anything launches. Best effort: if the display driver refuses, the window is still resized
           # from outside and the rect logged beside every picture says what was actually taken.
-          Write-Host ("desktop: " + [ReviewWindow]::SetResolution(1920, 1080))
+          if ($winOk) {
+            try {
+              Write-Host ("desktop: " + [ReviewWindow]::SetResolution(1920, 1080))
+            } catch {
+              Write-Host "desktop: the resolution call threw: $($_.Exception.Message)"
+            }
+          } else {
+            Write-Host 'desktop: not changed, the helper did not compile'
+          }
           Start-Sleep -Seconds 2
 
           $shots = @(
@@ -346,7 +360,9 @@ jobs:
                 # program itself calls ShowWindow(SW_SHOWMAXIMIZED) after its own start-up work, which lands after the first
                 # resize and puts the window back to the runner desktop (that is why the first run's pictures all came back
                 # 1040x736 while asking for 1600x900). Holding the size for the three seconds the shot timer runs wins that.
-                if (-not $sh.splash) {
+                if (-not $sh.splash -and -not $winOk) {
+                  Write-Host '    the win32 helper is missing: picture taken at whatever size the program chose'
+                } elseif (-not $sh.splash) {
                   $hwnd = 0
                   $deadline = (Get-Date).AddSeconds(3)
                   while ((Get-Date) -lt $deadline) {
