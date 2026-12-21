@@ -554,6 +554,11 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
                     idx = i;
             if (idx < 0) return "media.open: no such item";
             openInSource(idx);
+        } else if (name == "title.open") {
+            // The Title tool on a new text layer, the way Graphics and Titles > New Layer > Text opens it, so the
+            // run can take a picture of the screen.
+            command("layer:text");
+            if (!m_dialog || m_dialog->kind != "title-edit") return "title.open: the Title tool did not open";
         } else if (name == "panel.open") {
             // A panel from the Window menu: opened where the layout puts it, and shown.
             const std::string panel = str("panel");

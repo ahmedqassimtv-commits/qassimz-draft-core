@@ -848,6 +848,47 @@ jobs:
             row-*.log
             row-*.err
           if-no-files-found: warn
+      # The Title tool (board TitleEdit): a new text layer opens it, and the picture is the proof of the screen -
+      # the card and its amber ring, the header, the frame with its guides, the layer's box and handles, the tools.
+      - name: The Title tool, as a picture
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $steps = @(
+            @('project.create', @{ name = 'Title' }),
+            @('title.open', @{})
+          ) | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path title-steps.json -Value $steps -Encoding utf8
+          $env:FILMDRAFT_SCRIPT = "$PWD\title-steps.json"
+          $env:FILMDRAFT_SHOT = "$PWD\title.png"
+          $env:FILMDRAFT_SIZE = '1280x800'
+          if (Test-Path title.png) { Remove-Item title.png }
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput title.log -RedirectStandardError title.err
+          $failed = $false
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host 'HANG: the program did not close within 90 s'; $failed = $true }
+            elseif (-not (Test-Path title.png)) { Write-Host "the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+            elseif (Test-Path title.png.error.txt) { Write-Host 'the script gave its own reason:'; Get-Content title.png.error.txt | Write-Host; $failed = $true }
+          } finally {
+            Write-Host '--- title.log'
+            Get-Content title.log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- title.err'
+            Get-Content title.err -ErrorAction SilentlyContinue | Write-Host
+          }
+          if ($failed) { Write-Error 'the Title tool picture step failed; the program output above says why'; exit 1 }
+      - name: Keep the Title tool picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-title
+          path: |
+            title.png
+            title.log
+            title.err
+          if-no-files-found: warn
       # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
       # pictured at the same size and compared: the light picture must not still be dark anywhere.
       - name: Home in the dark and light themes
