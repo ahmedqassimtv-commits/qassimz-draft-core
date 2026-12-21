@@ -6,6 +6,8 @@
 #include <iterator>
 #include <memory>
 
+#include "qcore/base/input_limits.hpp"
+
 namespace draftui::assets {
 namespace {
 namespace fs = std::filesystem;
@@ -47,11 +49,14 @@ std::optional<std::vector<unsigned char>> read(const std::string& path) {
     if (const auto e = entryOf(path)) {
         auto r = current()->pack.read(*e);
         if (!r) return std::nullopt;
+        if (r.value().size() > qcore::base::kMaxAssetBytes) return std::nullopt;
         return std::move(r.value());
     }
-    std::ifstream in(u8(path), std::ios::binary);
-    if (!in) return std::nullopt;
-    return std::vector<unsigned char>{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    // An interface file over the limit reads as missing rather than as a partial file: a menu or a theme cut in half
+    // draws something nobody designed, which is worse than the caller falling back to its built-in copy.
+    std::string bytes, error;
+    if (!qcore::base::read_file_whole(path, qcore::base::kMaxAssetBytes, bytes, error)) return std::nullopt;
+    return std::vector<unsigned char>(bytes.begin(), bytes.end());
 }
 
 std::optional<std::string> readText(const std::string& path) {

@@ -367,6 +367,10 @@ if(QD_FUZZERS)
     target_link_libraries(${target} PRIVATE qd_core)
     target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
   endforeach()
+  # The frame codec's seeds are written by the codec itself (fuzz/make_seeds.cpp): a hand-written ProRes packet is
+  # noise the decoder rejects, and a target started from an empty corpus proves nothing.
+  add_executable(qd-fuzz-seed ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/make_seeds.cpp)
+  target_link_libraries(qd-fuzz-seed PRIVATE qd_core)
 endif()
 
 # ---------------------------------------------------------------- install: cmake --install <build> --prefix dist
@@ -422,6 +426,9 @@ if(QD_BUILD_TESTS)
   add_executable(qd-tests ${QD_TEST_SOURCES})
   # EffectDraftCore: the C API tests call the shipped library, exactly as the apps do.
   target_link_libraries(qd-tests PRIVATE qd_core EffectDraftCore draftui filmdraft2027_ui)
+  # The input limits header (qcore/base/input_limits.hpp) is part of what the tests prove; qd_core links its qcore
+  # modules privately, so the include folder is named here rather than arriving through the link.
+  target_include_directories(qd-tests PRIVATE ${PROJECT_SOURCE_DIR}/qcore/engine/qcore-base/include)
   # A stand-in for the separate GPL encoder process, built only for the tests. CI has no GPL FFmpeg, so encoder-gpl/
   # cannot be built there; this program speaks the same protocol with whatever x264/x265 the test build has, so the
   # engine's side of the pipe is proven end to end. It is written in tests/tools/stand_in_encoder.cpp, not copied

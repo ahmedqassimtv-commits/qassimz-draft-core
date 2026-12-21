@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core (EffectDraft Space) - export settings a person keeps under a name and hands to another machine.
+// Draft Core (EffectDraft Suite) - export settings a person keeps under a name and hands to another machine.
 //
 // A preset is one `.fdpreset` file: the settings of one export (the format row from exportFormats(), the profile,
 // the quality, whether the GPU encodes, the sound coding and its rate, and a still's bit depth) and nothing that

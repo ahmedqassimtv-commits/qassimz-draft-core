@@ -33,6 +33,10 @@ void Editor::paint(Canvas& c, float width, float height) {
     m_w = width;
     m_h = height;
     m_nextHits.clear();
+    // Board RTL-Rules: the layout mirrors as one piece. Read here rather than on every preference change, so the
+    // screen follows the two switches the moment they are ticked, and there is no path that forgets to re-read them.
+    applyLanguage();
+    c.setMirror(m_rtl);
     if (signInShown()) {  // the release build opens only signed in (AccountUi.cpp)
         paintSignIn(width, height);
         m_hits.swap(m_nextHits);
@@ -234,7 +238,7 @@ std::vector<MenuItem> Editor::barItems(int index) {
     if (auto* e = sub("Export")) e->items = {row("Media…", "Media…", "Ctrl+M")};
     // Graphics and Titles > New Layer and Sequence > Captions: the layers the Text generator makes.
     if (auto* l = sub("New Layer")) l->items = {row("Text", "layer:text", "Ctrl+T")};
-    // Help: the EffectDraft account (sign-in; the boards' Help menu has no row for it)
+    // Help: the Draft Space account (sign-in; the boards' Help menu has no row for it)
     if (index == int(m_menus.menuBar.size()) - 1) {
         draftui::MenuItem sep;
         sep.separator = true;
@@ -338,26 +342,6 @@ void Editor::paintHeader(float w) {
         };
         x += tw + 20;
     }
-    // The project's name and whether it is saved: centred in the room the bar actually has, between the mode tabs and
-    // the workspaces, never in the middle of the window - at a narrower window the middle of the window is under the
-    // workspace row, which then drew over the state and left it reading "Not se" instead of "Not saved".
-    const std::string name = m_projectName, state = m_exporting ? "Exporting " + std::to_string(int(m_exportProgress * 100)) + " %"
-                                                    : m_dirty ? "Not saved" : "Saved";
-    const float nw = measure(name, 13, 600), sw = measure(state, 12);
-    // Where the right-hand block begins: four 36 px icon slots, the divider's gap, the workspaces menu, then each
-    // workspace's own width and its 18 px gap (the same numbers the drawing below uses).
-    float rightStart = w - 30;
-    rightStart -= 36 * 3;   // the three icon slots before the search icon's own
-    rightStart -= 8;        // the chevron's own slot
-    rightStart -= 30;       // the gap the workspaces menu takes
-    for (const char* s : {"Captions and Graphics", "Audio", "Color", "Editing"}) rightStart -= measure(s, 12) + 18;
-    const float spanL = x + 12, spanR = rightStart - 12;
-    float cx = std::round((spanL + spanR - (nw + 6 + sw)) / 2);
-    const bool bothFit = spanR - spanL >= nw + 6 + sw;
-    if (bothFit) cx = std::clamp(cx, spanL, spanR - (nw + 6 + sw));
-    else cx = std::max(spanL, std::min(std::round((w - nw) / 2), spanR - nw));  // the name alone, where it fits
-    text(name, {cx, y0 + 12, nw + 2, 15}, 13, C::textStrong, 600);
-    if (bothFit) text(state, {cx + nw + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
     // Right: notifications, comments, export, search (36 apart), a divider, the workspaces and their menu.
     const char* icons[] = {"bell", "review", "export", "search"};
     float ix = w - 30;
@@ -391,6 +375,29 @@ void Editor::paintHeader(float w) {
         ht.down = [this, name = std::string(s)](const Mouse&) { switchWorkspace(name); };
         wx = tx - 18;
     }
+    // The project's name and whether it is saved, centred in the room that is actually left between the modes on the
+    // left and the workspaces on the right. It used to be centred on the window, and at a narrow width it was drawn
+    // straight over the modes - "Aswan Diaries" printed across "Editing" and cutting "Color" to "d Color". A name that
+    // does not fit is shortened with an ellipsis, and the saved state is dropped before the name is.
+    const std::string name = m_projectName, state = m_exporting ? "Exporting " + std::to_string(int(m_exportProgress * 100)) + " %"
+                                                    : m_dirty ? "Not saved" : "Saved";
+    const float nw = measure(name, 13, 600), sw = measure(state, 12);
+    // The bar reads as three separate things: the modes, the project's name, the workspaces. The board defines no gap of
+    // its own between those three groups, so the gap it does define - the one between two tabs, S::tabGap - is used on
+    // both sides of the name. The name's box is inside those gaps, so shortening it with an ellipsis can never eat into
+    // them: the pill and the workspaces keep their distance whatever the window is.
+    const float barGap = S::tabGap;
+    const float leftBound = x + barGap, rightBound = wx + 30 - barGap;
+    const float span = rightBound - leftBound;
+    if (span > 60) {
+        const float need = nw + 6 + sw;
+        const float nameW = std::min(nw, span);
+        // Centred in the gap the bar gives it, not on the window: the window's centre is where the modes are at a
+        // narrow width, which is what drew the name across them.
+        const float cx = leftBound + std::max(0.0f, (span - std::min(need, span)) / 2.0f);
+        text(name, {cx, y0 + 12, nameW + 2, 15}, 13, C::textStrong, 600);
+        if (need <= span) text(state, {cx + nameW + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
+    }
 }
 
 // ---------------------------------------------------------------- Home (board "Home")
@@ -409,8 +416,9 @@ void Editor::paintHome(float w, float h) {
         const bool active = std::string_view(n.label) == "Home";
         const std::string id = std::string("nav:") + n.label;
         if (active || hot(id)) m_c->fillRoundRect({12, y, 195, 32}, 6, T(active ? C::control : C::hoverFill));
-        icon(n.icon, {22, y + 8, 16, 16}, active ? C::textStrong : C::textMuted);
-        text(n.label, {48, y + 8, 150, 15}, 13, active ? C::textStrong : C::textMuted, active ? 600 : 400);
+        const Rect navLabel{48, y + 8, 150, 15};
+        iconOnLabel(n.icon, 22, navLabel, 16, active ? C::textStrong : C::textMuted);
+        text(n.label, navLabel, 13, active ? C::textStrong : C::textMuted, active ? 600 : 400);
         hit({12, y, 195, 32}, id);
         y += 36;
     }
@@ -439,14 +447,20 @@ void Editor::paintHome(float w, float h) {
         m_c->fillRoundRect(card, 8, T(rgb(0x222222)));
         m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
         m_c->fillRoundRect({card.x + 12, card.y + 12, 32, 32}, 6, T(rgba(0xF0A34A26)));
-        icon(n.icon, {card.x + 20, card.y + 20, 16, 16}, C::accent);
-        text(n.title, {card.x + 54, card.y + 12, 240, 15}, 13, C::textStrong, 600);
+        const Rect cardTitle{card.x + 54, card.y + 12, 240, 15};
+        iconOnLabel(n.icon, card.x + 20, cardTitle, 16, C::accent);
+        text(n.title, cardTitle, 13, C::textStrong, 600);
         TextStyle body;
         body.size = 12;
         body.color = T(C::textMuted);
         body.wrap = true;
         body.lineHeight = 15.5f;
-        (void)m_c->text(n.body, {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
+        // In the Arabic interface this sentence has no Arabic on the board, so it is drawn as it is - and it is longer
+        // than the Arabic the box was drawn for. It ends in an ellipsis rather than being cut mid-word at the box's
+        // edge, so the picture says "there is more here" instead of showing half a letter.
+        if (m_arabic) body.ellipsis = true;
+        (void)m_c->text(m_arabic ? arabicShown(n.body) : std::string_view(n.body),
+                        {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
         // The control the board already uses to close a panel tab: a bare 10 px glyph, muted, with no background. Its
         // hit area is 24 px so it can be hit, and it sits on the card's title line.
         const std::string closeId = std::string("home:news:") + n.id;
@@ -457,8 +471,11 @@ void Editor::paintHome(float w, float h) {
     }
     // Main column: from 252 to 32 px before the right column.
     const float x0 = 252, x1 = rx - 32;
-    text("Welcome back", {x0, top + 28, 400, 30}, 25, C::textStrong, 700);
-    text("Pick up where you left off, or start something new.", {x0, top + 62, 500, 15}, 13, C::textMuted);
+    // A box is as wide as the room it has, never wider: the heading, its line and the empty-state sentence were
+    // measured on the board at 1440, and at 1024 those boxes ran into whatever sat beside them.
+    const float mainW = x1 - x0;
+    text("Welcome back", {x0, top + 28, std::min(400.f, mainW), 30}, 25, C::textStrong, 700);
+    text("Pick up where you left off, or start something new.", {x0, top + 62, std::min(500.f, mainW), 15}, 13, C::textMuted);
     // Buttons, right-aligned to the column, below the heading and its line: Open project (#2C2C2C), New project
     // (amber), radius 16. The board draws them on the heading's own band, which works at its 1440 width where the text
     // column ends at 544 and the buttons start at 804; in a narrower window the right-aligned buttons landed on top of
@@ -468,8 +485,9 @@ void Editor::paintHome(float w, float h) {
     const float by = top + 92;  // under the line at top + 62, which is 15 px tall
     const Rect openR{x1 - ow, by, ow, 32}, newR{openR.x - 8 - nw, by, nw, 32};
     m_c->fillRoundRect(newR, 16, T(hot("home:new") ? rgb(0xF5B366) : C::accent));
-    icon("plus", {newR.x + 16, newR.y + 9, 14, 14}, C::onAccent);
-    text("New project", {newR.x + 36, newR.y + 8, nw - 40, 15}, 13, C::onAccent, 600);
+    const Rect newLabel{newR.x + 36, newR.y + 8, nw - 40, 15};
+    iconOnLabel("plus", newR.x + 16, newLabel, 14, C::onAccent);
+    text("New project", newLabel, 13, C::onAccent, 600);
     hit(newR, "home:new").down = [this](const Mouse&) { openDialog("new-project"); };
     m_c->fillRoundRect(openR, 16, T(hot("home:open") ? C::controlRaised : C::control));
     text("Open project", {openR.x + 16, openR.y + 9, ow - 20, 15}, 13, C::textStrong);
@@ -524,7 +542,8 @@ void Editor::paintHome(float w, float h) {
         hit(row, id).down = [this, p](const Mouse&) { openProject(p); };
         ry += 62;
     }
-    if (list.empty()) text("No projects yet: start with New project, or open one.", {x0, top + 229, 500, 16}, 13, C::textFaint);
+    if (list.empty())
+        text("No projects yet: start with New project, or open one.", {x0, top + 229, std::min(500.f, mainW), 16}, 13, C::textFaint);
 }
 
 // ---------------------------------------------------------------- workspace
@@ -535,10 +554,12 @@ std::vector<Editor::GroupInfo> Editor::groups() const {
 }
 
 std::string Editor::panelTitle(const std::string& id) const {
-    if (id == "source") return m_src.name.empty() ? "Source: (no clips)" : "Source: " + m_src.name;
-    if (id == "program") return m_seq ? "Program: " + m_seqName : std::string("Program: (no sequences)");
-    if (id == "project") return "Project: " + m_projectName;
-    if (id == "timeline") return m_seq ? m_seqName : std::string("Timeline: (no sequences)");
+    if (id == "source") return m_src.name.empty() ? shownText("Source: ") + shownText("(no clips)")
+                                                  : shownText("Source: ") + m_src.name;
+    if (id == "program")
+        return m_seq ? shownText("Program: ") + m_seqName : shownText("Program: ") + shownText("(no sequences)");
+    if (id == "project") return shownText("Project: ") + m_projectName;
+    if (id == "timeline") return m_seq ? m_seqName : shownText("Timeline: ") + shownText("(no sequences)");
     for (const auto& g : m_groups)
         for (std::size_t i = 0; i < g.panels.size(); ++i)
             if (g.panels[i] == id) return g.titles[i];
@@ -633,12 +654,13 @@ void Editor::paintGroup(const Group& g) {
             continue;
         }
         const std::string id = "tab:" + p;
-        if (isTimeline) icon("close", {x, r.y + 10, 10, 10}, C::textMuted);
-        text(title, {x + lead, r.y + S::tabTextY, tw + 1, 14}, 12, active || hot(id) ? C::textStrong : C::textMuted);
+        const Rect tabLabel{x + lead, r.y + S::tabTextY, tw + 1, 14};
+        if (isTimeline) iconOnLabel("close", x, tabLabel, 10, C::textMuted);
+        text(title, tabLabel, 12, active || hot(id) ? C::textStrong : C::textMuted);
         if (active) {
             m_c->fillRect({x, r.y + S::tabUnderlineY, lead + tw, 1}, T(C::accent));
             const Rect mr{x + lead + tw + 6, r.y + 8, S::tabMenuIcon, S::tabMenuIcon};
-            icon("menu", mr, hot("tabmenu:" + p) ? C::textStrong : C::textMuted);
+            iconOnLabel("menu", mr.x, tabLabel, S::tabMenuIcon, hot("tabmenu:" + p) ? C::textStrong : C::textMuted);
             auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);
             mh.down = [this, p, mr](const Mouse&) { panelMenu(p, mr.x, mr.bottom() + 4); };
         }

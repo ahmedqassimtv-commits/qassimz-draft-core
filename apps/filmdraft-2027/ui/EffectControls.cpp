@@ -301,7 +301,7 @@ void Editor::paintEffectControls(const Rect& b) {
                 if (!rowRef.param) {
                     // The board draws this row and the engine has no parameter for it yet: shown, disabled, with why.
                     text(rowRef.label, {b.x + 40, y + 5, 110, 14}, 12, C::textOff);
-                    text(rowRef.value.empty() ? std::string("-") : rowRef.value, {b.x + 156, y + 5, split - b.x - 170, 14}, 11,
+                    text(rowRef.value.empty() ? std::string("-") : rowRef.value, {b.x + 156, y + 5, S::fit(split - b.x - 170), 14}, 11,
                          C::textOff);
                     hit({b.x + 32, y, b.w - 32, 24}, "ec:missing:" + fx.at("id").asString() + rowRef.label).tipWhy =
                         "The engine does not implement this parameter yet.";
@@ -356,7 +356,7 @@ void Editor::paintEffectControls(const Rect& b) {
                     y += 24;
                 } else {
                     text(pj.at("label").asString(), {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
-                    text(pj.at("value").asString(), {b.x + 156, y + 5, split - b.x - 170, 14}, 11, C::accent);
+                    text(pj.at("value").asString(), {b.x + 156, y + 5, S::fit(split - b.x - 170), 14}, 11, C::accent);
                     m_c->fillRect({split, y, 1, 24}, T(kLine));
                     y += 24;
                 }

@@ -81,7 +81,7 @@ void Editor::saveAccount() {
     a["deviceBanned"] = m_account.deviceBanned;
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(m_host.settingsDir()), ec);
-    std::ofstream(std::filesystem::path(accountFile()), std::ios::binary) << m_host.protect(a.dump());
+    writeOwned(std::filesystem::path(accountFile()), m_host.protect(a.dump()), "your account record");
 }
 
 void Editor::updateGate() {
