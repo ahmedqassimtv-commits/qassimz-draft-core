@@ -317,7 +317,7 @@
     "qd: test_draftui_theme.cpp": {"asan": 24, "tsan": 24, "windows": 24, "linux": 24},
     "qd: test_edit_markers.cpp": {"asan": 39, "tsan": 39, "windows": 39, "linux": 39},
     "qd: test_edit_ops.cpp": {"asan": 72, "tsan": 72, "windows": 72, "linux": 72},
-    "qd: test_effects.cpp": {"asan": 363, "tsan": 363, "windows": 363, "linux": 545},
+    "qd: test_effects.cpp": {"asan": 377, "tsan": 377, "windows": 377, "linux": 562},
     "qd: test_export_audio.cpp": {"asan": 83, "tsan": 83, "windows": 83, "linux": 83},
     "qd: test_export_codec.cpp": {"asan": 20, "tsan": 20, "windows": 20, "linux": 20},
     "qd: test_export_formats.cpp": {"asan": 573, "tsan": 542, "windows": 544, "linux": 573},
