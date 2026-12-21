@@ -57,7 +57,7 @@ void fillDisc(Image& image, float cx, float cy, float radius, Color colour) {
 
 // A dark arena: a vertical gradient, a lighter centre band, four figures in the target colour, and a little noise so
 // the mask is not one flat run of identical pixels.
-Image stillFrame() {
+Image stillFrame(int secondFigureShift = 0) {
     Image image(kWidth, kHeight, encoded(0.03F, 0.05F, 0.07F));
     for (int y = 0; y < kHeight; ++y) {
         const float t = static_cast<float>(y) / static_cast<float>(kHeight);
@@ -70,7 +70,7 @@ Image stillFrame() {
 
     const Color figure = encoded(kTarget[0], kTarget[1], kTarget[2]);
     fillRect(image, 240, 250, 292, 330, figure);
-    fillRect(image, 560, 400, 604, 466, figure);
+    fillRect(image, 560 + secondFigureShift, 400, 604 + secondFigureShift, 466, figure);
     fillDisc(image, 880.0F, 300.0F, 30.0F, figure);
     fillRect(image, 1030, 470, 1078, 560, figure);
 
@@ -172,6 +172,9 @@ LTEST(linear_overlay_declares_a_full_frame_dependency_whatever_it_is_asked_for) 
     const auto whole = effect->preRender({frame, frame, 32, 0.0});
     LCHECK(whole.ok());
     LCHECK(whole.value().dependency == fx::ContentDependency::WholeFrame);
+    // Motion needs the frame before this one: one offset, declared, so the host knows to hold it.
+    LCHECK(whole.value().temporal.requested);
+    LCHECK(whole.value().temporal.timeOffsetSeconds < 0.0);
     LCHECK(fx::sameRect(whole.value().input, frame));
     LCHECK(fx::sameRect(whole.value().output, frame));
 
@@ -201,7 +204,7 @@ LTEST(linear_overlay_draws_boxes_on_a_still_and_writes_the_picture) {
     const auto answer = effect->preRender({frame, frame, 32, 0.0});
     LCHECK(answer.ok());
 
-    const auto rendered = effect->render({readLease(source), writeLease(target, answer.value().output), 0.0, nullptr, 0});
+    const auto rendered = effect->render({readLease(source), fx::SourceFrame{}, writeLease(target, answer.value().output), 0.0, nullptr, 0});
     LCHECK(rendered.ok());
 
     // Every figure the still paints is boxed: ink near all four, and none in an empty corner.
@@ -240,7 +243,7 @@ LTEST(linear_overlay_fills_only_the_extent_it_declared) {
     LCHECK(answer.ok());
     LCHECK(fx::sameRect(answer.value().output, extent));
 
-    const auto rendered = effect->render({readLease(source), writeLease(target, extent), 0.0, nullptr, 0});
+    const auto rendered = effect->render({readLease(source), fx::SourceFrame{}, writeLease(target, extent), 0.0, nullptr, 0});
     LCHECK(rendered.ok());
 
     // The figure inside the extent is boxed there...
@@ -254,10 +257,10 @@ LTEST(linear_overlay_refuses_a_target_outside_its_source) {
     const Image source = stillFrame();
     Image target(kWidth, kHeight, Color(0, 0, 0, 1));
     const fx::EffectPtr effect = fx::createLinearOverlay();
-    const auto rendered = effect->render({readLease(source), writeLease(target, {-40, -40, 200, 200}), 0.0, nullptr, 0});
+    const auto rendered = effect->render({readLease(source), fx::SourceFrame{}, writeLease(target, {-40, -40, 200, 200}), 0.0, nullptr, 0});
     LCHECK(!rendered.ok());
 
-    const auto missing = effect->render({fx::SourceFrame{}, fx::TargetFrame{}, 0.0, nullptr, 0});
+    const auto missing = effect->render({fx::SourceFrame{}, fx::SourceFrame{}, fx::TargetFrame{}, 0.0, nullptr, 0});
     LCHECK(!missing.ok());
 }
 
@@ -302,4 +305,28 @@ LTEST(linear_overlay_manifest_installs_as_a_folder_and_refuses_what_is_wrong) {
     LCHECK(read.value().id == "fx.linear.overlay");
     LCHECK(!fx::readEffectManifest(folder + "/missing").ok());
     std::filesystem::remove_all(folder, error);
+}
+
+// Motion is the mode that answers "what moved", and it is what the effect declares the previous frame for.
+LTEST(linear_overlay_boxes_what_moved_between_two_frames) {
+    const Image first = stillFrame(0);
+    const Image second = stillFrame(70);
+    const fx::EffectPtr effect = fx::createLinearOverlay();
+    const fx::PixelRect frame{0, 0, kWidth, kHeight};
+    const auto answer = effect->preRender({frame, frame, 32, 0.0});
+    LCHECK(answer.ok());
+    LCHECK(answer.value().temporal.requested);
+
+    Image target = second;
+    const auto rendered = effect->render(
+        {readLease(second), readLease(first), writeLease(target, answer.value().output), 0.0, nullptr, 0});
+    LCHECK(rendered.ok());
+    // The figure that moved is boxed where it now is...
+    LCHECK(countInk(target, 600, 380, 690, 490) > 20);
+    // ...and nothing is drawn for the frames that did not change: identical frames mean no motion, so no boxes.
+    Image stillTarget = first;
+    const auto stillRendered = effect->render(
+        {readLease(first), readLease(first), writeLease(stillTarget, answer.value().output), 0.0, nullptr, 0});
+    LCHECK(stillRendered.ok());
+    LCHECK(countInk(stillTarget, 0, 0, kWidth, kHeight) == 0);
 }

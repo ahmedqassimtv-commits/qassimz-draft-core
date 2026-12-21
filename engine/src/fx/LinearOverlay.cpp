@@ -100,8 +100,13 @@ public:
         answer.input = request.frame;
         answer.output = intersect(request.requested, request.frame);
         answer.dependency = ContentDependency::WholeFrame;
+        // Motion is the only mode that holds up on real footage: colour detection segments whatever large areas
+        // happen to be near the target colour, which on a scene with saturated content is the whole picture. Motion
+        // needs the frame before this one, and nothing else - one offset, no history.
+        answer.temporal.requested = true;
+        answer.temporal.timeOffsetSeconds = -0.04;  // one frame at 25 fps; the host converts for its own rate
         answer.note = "detection compares every pixel of the frame, so the input is the whole frame; the output is "
-                      "the requested rect clipped to the frame";
+                      "the requested rect clipped to the frame; the previous frame is the reference for motion";
         return answer;
     }
 
@@ -117,17 +122,29 @@ public:
         try {
             const linear::Image analysis = analysisImage(request.source);
 
-            linear::ColorDetectionSettings detection;
-            detection.target = {static_cast<float>(parameter(request, kTargetRed)),
-                                static_cast<float>(parameter(request, kTargetGreen)),
-                                static_cast<float>(parameter(request, kTargetBlue)), 1.0F};
-            detection.colorSpace = linear::ColorSpace::Lab;
-            detection.threshold = static_cast<float>(parameter(request, kThreshold));
-            detection.softness = 0.05F;
-            detection.preBlurRadius = 0;
-            detection.postBlurRadius = 0;
-            detection.morphologyRadius = 1;
-            const linear::Mask mask = linear::detectColor(analysis, detection);
+            // Motion first when the host handed over the previous frame: it is the mode that answers "what moved",
+            // which is what the overlay is for. Colour stays the fallback for a still or for a host that gave no
+            // reference frame, and the note says which one ran.
+            linear::Mask mask;
+            if (request.previous.valid() && request.previous.width() == request.source.width() &&
+                request.previous.height() == request.source.height()) {
+                const linear::Image reference = analysisImage(request.previous);
+                linear::MotionDetectionSettings motion;
+                const linear::MotionResult moved = linear::detectMotion(analysis, reference, motion);
+                mask = moved.confidence;
+            } else {
+                linear::ColorDetectionSettings detection;
+                detection.target = {static_cast<float>(parameter(request, kTargetRed)),
+                                    static_cast<float>(parameter(request, kTargetGreen)),
+                                    static_cast<float>(parameter(request, kTargetBlue)), 1.0F};
+                detection.colorSpace = linear::ColorSpace::Lab;
+                detection.threshold = static_cast<float>(parameter(request, kThreshold));
+                detection.softness = 0.05F;
+                detection.preBlurRadius = 0;
+                detection.postBlurRadius = 0;
+                detection.morphologyRadius = 1;
+                mask = linear::detectColor(analysis, detection);
+            }
 
             linear::RegionFilter filter;
             filter.minimumArea = static_cast<std::size_t>(std::max(1.0, parameter(request, kMinimumArea)));

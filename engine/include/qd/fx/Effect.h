@@ -57,6 +57,14 @@ enum class ContentDependency {
     WholeFrame,     // any pixel anywhere in the frame can change the output
 };
 
+// A second input at another time: one offset, no history. The host holds the frame at that offset for this render
+// only - it is not asked to keep a ring buffer or to cache anything - and an effect that wants the previous frame
+// says so here rather than reaching into the host's timeline.
+struct TemporalInput {
+    bool requested = false;
+    double timeOffsetSeconds = 0.0;  // negative is earlier; one frame at 25 fps is -0.04
+};
+
 struct PreRenderRequest {
     PixelRect requested{};  // the rect the host wants filled
     PixelRect frame{};      // the frame's bounds, origin at 0,0
@@ -68,6 +76,7 @@ struct PreRenderAnswer {
     PixelRect input{};   // the source pixels render will read, inside the frame
     PixelRect output{};  // the rect render will fill, possibly smaller than the requested one
     ContentDependency dependency = ContentDependency::RequestedRect;
+    TemporalInput temporal{};
     // Why the input is what it is, when it is bigger than the output. Shown in the host's log, never parsed.
     std::string note;
 };
@@ -153,6 +162,8 @@ private:
 
 struct RenderRequest {
     SourceFrame source;
+    // Present only when the pre-render asked for it: the frame at the declared offset, same rect as source.
+    SourceFrame previous;
     TargetFrame target;
     double time = 0.0;
     // One value per EffectDescriptor::parameters entry, in that order.
