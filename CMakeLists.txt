@@ -4,9 +4,9 @@ project(QassimzDraft VERSION 0.4.0 LANGUAGES C CXX)
 # =====================================================================
 #  EffectDraft Suite - Draft Core engine
 #
-#  qd_core      static, internal (C++ API)  -> never shipped
-#  QassimzDraftCore  SHARED, closed binary  -> shipped in the app folder
-#                 exports ONLY the C API in sdk/include/qassimz/draft.h
+#  qd_core          static, internal (C++ API)  -> never shipped
+#  EffectDraftCore  SHARED, closed binary       -> shipped in the app folder
+#                   exports ONLY the C API in sdk/include/qassimz/draft.h
 #  apps         link the shared library through the C API (like Adobe's
 #                 apps link their shared engine libraries)
 # =====================================================================
@@ -239,24 +239,24 @@ if(QD_WITH_WHISPER)
 endif()
 
 # ---------------------------------------------------------------- shipped closed binary (C ABI)
-add_library(QassimzDraftCore SHARED sdk/src/draft_api.cpp)
-target_include_directories(QassimzDraftCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
-target_link_libraries(QassimzDraftCore PRIVATE qd_core)
-target_link_libraries(QassimzDraftCore PRIVATE qcore-diagnostics)  # qd_crash_reports_*
-target_compile_definitions(QassimzDraftCore PRIVATE QD_BUILDING_DLL=1)
+add_library(EffectDraftCore SHARED sdk/src/draft_api.cpp)
+target_include_directories(EffectDraftCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
+target_link_libraries(EffectDraftCore PRIVATE qd_core)
+target_link_libraries(EffectDraftCore PRIVATE qcore-diagnostics)  # qd_crash_reports_*
+target_compile_definitions(EffectDraftCore PRIVATE QD_BUILDING_DLL=1)
 if(MSVC)
-  target_compile_options(QassimzDraftCore PRIVATE /utf-8)
+  target_compile_options(EffectDraftCore PRIVATE /utf-8)
 endif()
-set_target_properties(QassimzDraftCore PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
+set_target_properties(EffectDraftCore PROPERTIES OUTPUT_NAME EffectDraftCore VERSION ${PROJECT_VERSION} SOVERSION 0)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT APPLE)
   # Strip symbol tables and keep the static C++ internals private.
-  target_link_options(QassimzDraftCore PRIVATE -s -Wl,--exclude-libs,ALL)
+  target_link_options(EffectDraftCore PRIVATE -s -Wl,--exclude-libs,ALL)
 endif()
 
 # ---------------------------------------------------------------- apps
 if(QD_BUILD_APPS)
   add_executable(qdraft-cli apps/qdraft_cli/main.cpp)
-  target_link_libraries(qdraft-cli PRIVATE QassimzDraftCore)
+  target_link_libraries(qdraft-cli PRIVATE EffectDraftCore)
   if(MSVC)
     target_compile_options(qdraft-cli PRIVATE /utf-8)
     # UTF-8 as the process code page, so Arabic file names work through narrow (char) paths.
@@ -372,12 +372,12 @@ endif()
 # ---------------------------------------------------------------- install: cmake --install <build> --prefix dist
 # The layout installer/QassimzDraft.iss packs. The install prefix is the program's own folder, so everything the
 # program loads when it starts sits beside it (Windows looks for DLLs beside the program first): the engine
-# (QassimzDraftCore), the third-party DLLs vcpkg put beside the programs (FFmpeg and its LGPL codecs, FreeType,
+# (EffectDraftCore), the third-party DLLs vcpkg put beside the programs (FFmpeg and its LGPL codecs, FreeType,
 # HarfBuzz...), the isolated decode worker with its pinned codecs, and the Adobe effect host when it was built.
 # The program is installed into C:\Program Files\FilmDraft Pro 2027\, not into a folder inside it. Common\ holds
 # what every app only reads: the design tokens and the licences of every third-party component.
 set(QD_INSTALL_APP_DIR "." CACHE STRING "Folder the engine is installed into, relative to the install prefix")
-install(TARGETS QassimzDraftCore RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}" LIBRARY DESTINATION "${QD_INSTALL_APP_DIR}")
+install(TARGETS EffectDraftCore RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}" LIBRARY DESTINATION "${QD_INSTALL_APP_DIR}")
 install(DIRECTORY ui/tokens DESTINATION Common/ui)
 if(QD_WHISPER_LICENSE_FILE)
   install(FILES "${QD_WHISPER_LICENSE_FILE}" DESTINATION Common/licenses RENAME whisper-cpp.txt)
@@ -420,8 +420,8 @@ if(QD_BUILD_TESTS)
   enable_testing()
   file(GLOB QD_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
   add_executable(qd-tests ${QD_TEST_SOURCES})
-  # QassimzDraftCore: the C API tests call the shipped library, exactly as the apps do.
-  target_link_libraries(qd-tests PRIVATE qd_core QassimzDraftCore draftui filmdraft2027_ui)
+  # EffectDraftCore: the C API tests call the shipped library, exactly as the apps do.
+  target_link_libraries(qd-tests PRIVATE qd_core EffectDraftCore draftui filmdraft2027_ui)
   # A stand-in for the separate GPL encoder process, built only for the tests. CI has no GPL FFmpeg, so encoder-gpl/
   # cannot be built there; this program speaks the same protocol with whatever x264/x265 the test build has, so the
   # engine's side of the pipe is proven end to end. It is written in tests/tools/stand_in_encoder.cpp, not copied

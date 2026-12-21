@@ -7,7 +7,7 @@
 ;
 ;  C:\Program Files\FilmDraft Pro 2027\
 ;    FilmDraftPro2027.exe            <- the app (FilmDraft Pro 2027, drawn by DraftUI)
-;    QassimzDraftCore.dll            <- the closed-source engine (C API only)
+;    EffectDraftCore.dll             <- the closed-source engine (C API only)
 ;    avcodec-*.dll avformat-*.dll    <- FFmpeg, LGPL, dynamically linked (licences in Common\licenses)
 ;    qassimz-ipc-worker.exe          <- isolated decoder for untrusted files (AppContainer)
 ;    worker-codecs\                  <- its codec DLLs, each pinned by SHA-256
@@ -31,7 +31,7 @@
 
 #define AppName      "FilmDraft Pro 2027"
 #define AppVersion   "27.0.1"
-#define Publisher    "FilmDraft Pro 2027"
+#define Publisher    "EffectDraft"
 #define DistDir      "..\dist"
 
 [Setup]

@@ -5,7 +5,7 @@
 add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Panels.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/Motion.cpp ui/AcceptanceScript.cpp)
 target_include_directories(filmdraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
-target_link_libraries(filmdraft2027_ui PUBLIC draftui QassimzDraftCore)
+target_link_libraries(filmdraft2027_ui PUBLIC draftui EffectDraftCore)
 # Sign-in (ui/AccountUi.cpp, docs/ACCOUNT_API.md): the release build opens only signed in to the account server.
 option(QD_REQUIRE_SIGN_IN "FilmDraft Pro opens only signed in (release builds)" OFF)
 set(QD_ACCOUNT_SERVER "" CACHE STRING "The EffectDraft account server (https://...), empty until it exists")
@@ -65,7 +65,7 @@ add_executable(FilmDraftPro2027 WIN32
   ${PROJECT_SOURCE_DIR}/cmake/utf8.manifest)
 # Beside EffectDraftCore.dll and the FFmpeg DLLs, so it starts straight from the build folder.
 set_target_properties(FilmDraftPro2027 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
-target_link_libraries(FilmDraftPro2027 PRIVATE filmdraft2027_ui QassimzDraftCore draftui shell32 ole32 user32 dwmapi windowscodecs winhttp crypt32 dbghelp)
+target_link_libraries(FilmDraftPro2027 PRIVATE filmdraft2027_ui EffectDraftCore draftui shell32 ole32 user32 dwmapi windowscodecs winhttp crypt32 dbghelp)
 target_include_directories(FilmDraftPro2027 PRIVATE ${PROJECT_SOURCE_DIR}/sdk/include ${PROJECT_SOURCE_DIR}/engine/include)
 target_compile_definitions(FilmDraftPro2027 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(FilmDraftPro2027 PRIVATE /W4 /utf-8)
