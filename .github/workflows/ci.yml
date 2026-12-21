@@ -588,6 +588,10 @@ jobs:
           $failed = $false
           foreach ($theme in @('light', 'dark')) {
             $env:FILMDRAFT_THEME = $theme
+            # The run before this one ended without saving, so it left a recovery snapshot behind and the next start
+            # opens with a "closed unexpectedly, this can be recovered" dialog over the picture. The pictures are of
+            # the program, not of that dialog: the recovery folder is cleared before each run and after the last.
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
             $env:FILMDRAFT_SHOT = "$PWD\panels-$theme.png"
             if (Test-Path "panels-$theme.png") { Remove-Item "panels-$theme.png" }
             $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "panels-$theme.log" -RedirectStandardError "panels-$theme.err"
@@ -604,6 +608,7 @@ jobs:
               Get-Content "panels-$theme.err" -ErrorAction SilentlyContinue | Write-Host
             }
           }
+          Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
           if ($failed) { Write-Error 'the panels picture step failed; the program output above says why'; exit 1 }
       - name: Keep the panels picture
         if: always()
