@@ -1026,6 +1026,20 @@ void Editor::paintTimeline(const Rect& b) {
     m_c->fillRoundRect({a, hbar.y, std::min(w, hbar.right() - a), 5}, 3, T(C::controlRaised));
     m_c->strokeRoundRect({a - 10, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
     m_c->strokeRoundRect({std::min(a + w, hbar.right()) + 2, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
+    // The two circles either side of the thumb were drawn and wired to nothing: they look like buttons, and pressing
+    // them did nothing at all. They scroll by one visible page, which is what a scrollbar's arrows do everywhere else.
+    const float page = std::max(0.0, double(m_tlArea.w) / m_pxPerSec * 0.9);
+    const double scrollMax = std::max(0.0, double(total) - double(visible));
+    auto& hleft = hit({a - 12, hy, 12, S::hScroll}, "tl:hleft", Cursor::Hand);
+    hleft.down = [this, page](const Mouse&) {
+        m_scrollSec = std::max(0.0, m_scrollSec - page);
+        m_host.invalidate();
+    };
+    auto& hright = hit({std::min(a + w, hbar.right()) + 2, hy, 12, S::hScroll}, "tl:hright", Cursor::Hand);
+    hright.down = [this, page, scrollMax](const Mouse&) {
+        m_scrollSec = std::min(scrollMax, m_scrollSec + page);
+        m_host.invalidate();
+    };
     auto& sbh = hit({hx, hy - 1, m_tlArea.w, S::hScroll + 2}, "tl:hscroll", Cursor::Hand);
     sbh.down = [this, hbar, total](const Mouse& m) {
         const double grab = m_scrollSec - double(m.x - hbar.x) / hbar.w * total;
