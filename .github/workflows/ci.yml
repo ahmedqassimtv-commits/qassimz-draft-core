@@ -1344,6 +1344,56 @@ jobs:
         run: cmake --preset windows-release -DQD_WITH_GPU=OFF
       - name: Build
         run: cmake --build --preset windows-release
+      # The case he hit first: a file the checker refuses. This runs BEFORE the clean runs, because a clean import
+      # that survives proves nothing about the freeze - the freeze was on the refused path. The assertion is exit 0
+      # inside the watchdog, not "a picture exists": a picture of a frozen window is still a picture.
+      - name: A file the checker refuses, imported, with the watchdog on
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'repro'
+          $dir = Join-Path $out 'corrupt'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          # A real clip cut to 4 KB: the header is there and the data is not, which is what the checker refuses.
+          $src = Join-Path (Resolve-Path tests\media\acceptance).Path 'clip-a.mp4'
+          $bytes = [System.IO.File]::ReadAllBytes($src)
+          [System.IO.File]::WriteAllBytes((Join-Path $dir 'truncated.mp4'), $bytes[0..4095])
+          # A still from the fuzz corpus, so the same path sees a second file it will not take.
+          Copy-Item fuzz\corpus\psd\a.psd (Join-Path $dir 'a.psd') -Force
+          $d = $dir -replace '\\','/'
+          $steps = '[["project.create",{"name":"Refused","location":"' + $d + '"}],' +
+                   '["media.importChecked",{"files":["' + $d + '/truncated.mp4","' + $d + '/a.psd"]}]]'
+          [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
+          $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
+          $env:FILMDRAFT_SHOT = "$dir\shot.png"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$dir\trace.txt"
+          $env:FILMDRAFT_THEME = 'dark'
+          $env:FILMDRAFT_WATCHDOG = '20'
+          Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
+          $verdict = 'unknown'
+          if (-not $p.WaitForExit(90000)) {
+            $verdict = 'HANG'
+            Write-Host "refused file: HANG - dumping pid $($p.Id)"
+            & rundll32.exe comsvcs.dll, MiniDump $p.Id "$dir\hang.dmp" full
+            Start-Sleep -Seconds 10
+            $p.Kill()
+            $p.WaitForExit(10000)
+          } elseif ($p.ExitCode -eq 0) { $verdict = 'exit 0' }
+          else { $verdict = "exit $($p.ExitCode) (0x$('{0:X8}' -f $p.ExitCode))" }
+          Write-Host "refused file: $verdict"
+          Get-Content "$dir\trace.txt" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$dir\app.log" -ErrorAction SilentlyContinue | Select-Object -Last 10 | Write-Host
+          Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\Crashes\*" $out -Recurse -ErrorAction SilentlyContinue
+          if ($verdict -ne 'exit 0') {
+            Write-Error "a file the checker refuses did not come back ($verdict): the interface did not survive it"
+            exit 1
+          }
+          Write-Host 'the refused file came back: no hang, no crash'
       - name: The five steps, three times, with a dump when one of them does not return
         shell: pwsh
         timeout-minutes: 40
