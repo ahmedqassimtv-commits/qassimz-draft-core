@@ -49,7 +49,7 @@ TextStyle labelStyle(Color c) {
 }
 TextStyle shortcutStyle(Color c) {
     TextStyle t;
-    t.family = Fonts::numbers;
+    t.family = Fonts::numbers();
     t.size = MenuStyle::shortcutSize;
     t.color = c;
     t.align = Align::Trailing;
