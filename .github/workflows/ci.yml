@@ -631,21 +631,38 @@ jobs:
           ) | ConvertTo-Json -Depth 5 -Compress
           Set-Content -Path panels-steps.json -Value $steps -Encoding utf8
           $env:FILMDRAFT_SCRIPT = "$PWD\panels-steps.json"
-          $env:FILMDRAFT_SHOT = "$PWD\panels.png"
-          if (Test-Path panels.png) { Remove-Item panels.png }
-          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput panels.log -RedirectStandardError panels.err
-          # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
-          # panels.log is the defect the click step already had fixed.
+          # Both themes, one picture each. The panel ring is a separator and its contrast is measured against the
+          # surface it is drawn on, which is a different value in each theme: one picture cannot answer for both.
           $failed = $false
-          try {
-            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host 'HANG: the program did not close within 90 s'; $failed = $true }
-            elseif (-not (Test-Path panels.png)) { Write-Host "the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
-            elseif (Test-Path panels.png.error.txt) { Write-Host 'the script its own reason:'; Get-Content panels.png.error.txt | Write-Host; $failed = $true }
-          } finally {
-            Write-Host '--- panels.log'
-            Get-Content panels.log -ErrorAction SilentlyContinue | Write-Host
-            Write-Host '--- panels.err'
-            Get-Content panels.err -ErrorAction SilentlyContinue | Write-Host
+          foreach ($theme in @('dark', 'light')) {
+            $png = "$PWD\panels-$theme.png"
+            if (Test-Path $png) { Remove-Item $png }
+            $env:FILMDRAFT_THEME = $theme
+            $env:FILMDRAFT_SHOT = $png
+            # The app runs twice in this step, and a run that ends leaves recovery state behind: the second run then
+            # opens on the recovery dialog and the picture is of the dialog, not of the panels. Cleared before every
+            # run, not once before the loop - the light picture came back with "FilmDraft Pro closed unexpectedly"
+            # across it, and the dark one was clean.
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "panels-$theme.log" -RedirectStandardError "panels-$theme.err"
+            # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
+            # panels.log is the defect the click step already had fixed.
+            try {
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: the $theme picture did not close within 90 s"; $failed = $true; continue }
+              elseif (-not (Test-Path $png)) { Write-Host "the $theme picture exited with $($p.ExitCode) and saved nothing"; $failed = $true; continue }
+              elseif (Test-Path "$png.error.txt") { Write-Host "the $theme picture gave its own reason:"; Get-Content "$png.error.txt" | Write-Host; $failed = $true; continue }
+              else {
+                Add-Type -AssemblyName System.Drawing
+                $bmp = [System.Drawing.Image]::FromFile($png)
+                Write-Host "$theme picture: $($bmp.Width)x$($bmp.Height)"
+                $bmp.Dispose()
+              }
+            } finally {
+              Write-Host "--- panels-$theme.log"
+              Get-Content "panels-$theme.log" -ErrorAction SilentlyContinue | Write-Host
+              Write-Host "--- panels-$theme.err"
+              Get-Content "panels-$theme.err" -ErrorAction SilentlyContinue | Write-Host
+            }
           }
           if ($failed) { Write-Error 'the panels picture step failed; the program output above says why'; exit 1 }
       - name: Keep the panels picture
@@ -654,9 +671,9 @@ jobs:
         with:
           name: filmdraft2027-panels
           path: |
-            panels.png
-            panels.log
-            panels.err
+            panels-*.png
+            panels-*.log
+            panels-*.err
           if-no-files-found: warn
       # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
       # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
