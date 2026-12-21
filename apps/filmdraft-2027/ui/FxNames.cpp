@@ -14,6 +14,21 @@ struct FxName {
     const char* engine; // the label the engine gives that parameter
 };
 constexpr FxName kFxNames[] = {
+    {"filter.transform", "Uniform Scale", "Scale"},
+    {"fx.adjust.levels", "Black Input Level", "Input Black"},
+    {"fx.adjust.levels", "Black Output Level", "Output Black"},
+    {"fx.adjust.levels", "White Input Level", "Input White"},
+    {"fx.adjust.levels", "White Output Level", "Output White"},
+    {"fx.generate.four_color_gradient", "Colour 1", "Color 1"},
+    {"fx.generate.four_color_gradient", "Colour 2", "Color 2"},
+    {"fx.generate.four_color_gradient", "Colour 3", "Color 3"},
+    {"fx.generate.four_color_gradient", "Colour 4", "Color 4"},
+    {"fx.keying.chroma_key", "Key Colour", "Key Color"},
+    {"fx.keying.chroma_key", "Spill", "Spill Suppression"},
+    {"fx.noise.noise", "Use Colour Noise", "Use Color Noise"},
+    {"fx.stylize.strobe_light", "Strobe", "Strobe Color"},
+    {"fx.stylize.strobe_light", "Strobe Colour", "Strobe Color"},
+    {"fx.stylize.strobe_light", "Strobe Operator", "Strobe Color"},
 };
 }  // namespace
 
