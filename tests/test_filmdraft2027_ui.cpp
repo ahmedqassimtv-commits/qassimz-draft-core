@@ -125,12 +125,13 @@ FTEST(filmdraft2027_menus_are_the_boards_bound_to_commands) {
     FCHECK(ed.key(fd::KeyEnter, 0));  // OK: the sequence of the first preset (3840 x 2160, 25 fps)
     FCHECK(ed.dialogOpen().empty());
     FCHECK(ed.sequenceSize() == std::make_pair(3840, 2160));
-    // Graphics and Titles > New Layer > Text: the text dialog, then a text layer at the playhead whose text the
-    // Text panel lists (board Captions) and whose words the Essential Graphics edits.
+    // Graphics and Titles > New Layer > Text: a text layer at the playhead, opened in the Title tool (board
+    // TitleEdit), whose text the Text panel lists (board Captions) and whose words the Essential Graphics edits.
     ed.command("layer:text");
-    FCHECK(ed.dialogOpen() == "edit-text");
-    FCHECK(ed.key(fd::KeyEnter, 0));  // OK with the offered "Title"
-    FCHECK(ed.dialogOpen().empty());
+    FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(ed.key(fd::KeyEnter, 0));  // Enter takes the words and leaves the tool open
+    FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
     FCHECK(ed.textLayerTexts() == std::vector<std::string>{"Title"});
     auto help = ed.barItems(8);
     FCHECK(row(help, "About FilmDraft Pro…") && row(help, "About FilmDraft Pro…")->enabled && help.back().label == "Sign In…");
@@ -1302,8 +1303,10 @@ FTEST(filmdraft2027_the_title_tool_edits_the_layers_own_text_parameters) {
     std::string err;
     FCHECK(ed.load(err));
     FCHECK(ed.newProject());
-    const qd_id seq = qd_sequence_at(ed.projectForTests(), 0);
-    FCHECK(seq != 0);
+    // A sequence of its own, so where the layer sits in the frame is known: 3840 x 2160, centre 1920 x 1080.
+    ed.command("Sequence…");
+    FCHECK(ed.dialogOpen() == "new-sequence" && ed.key(fd::KeyEnter, 0));
+    FCHECK(ed.sequenceSize() == std::make_pair(3840, 2160));
     FCHECK(ed.enabledForTests("layer:text"));
     ed.command("layer:text");
     FCHECK(ed.dialogOpen() == "title-edit");  // the screen, not a question about the words
@@ -1315,7 +1318,8 @@ FTEST(filmdraft2027_the_title_tool_edits_the_layers_own_text_parameters) {
     // The tool starts on the layer's own values
     const double x0 = ed.titleNumForTests("position.x"), y0 = ed.titleNumForTests("position.y");
     const double w0 = ed.titleNumForTests("max_width"), s0 = ed.titleNumForTests("scale");
-    FCHECK(x0 > 0 && y0 > 0 && w0 > 0 && std::abs(s0 - 1.0) < 1e-9);
+    FCHECK(std::abs(x0 - 1920.0) < 0.5 && std::abs(y0 - 1080.0) < 0.5);  // centred in the 3840 x 2160 frame
+    FCHECK(std::abs(w0 - 3840.0 * 0.8) < 0.5 && std::abs(s0 - 1.0) < 1e-9);  // the text box is 80 % of the frame
     // Typed words: Enter takes them into the engine and leaves the tool open
     (*ed.dialogTextForTests())["text"] = "Karim Saleh";
     FCHECK(ed.key(fd::KeyEnter, 0));
