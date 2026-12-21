@@ -437,6 +437,19 @@ jobs:
       - name: Tests (qcore modules)
         shell: pwsh
         run: ctest --test-dir build/windows-release/qcore -j4 --timeout 300 --output-on-failure --output-junit "$PWD/qcore-junit.xml"
+      # The pipe to a separate encoder process is proven on Linux and ASAN, where the build has x264/x265. This
+      # build's FFmpeg has neither, so those checks print NOT PROVEN and do not run - which used to be a silent line
+      # inside a green run. It is said out loud here, as a warning on the run itself.
+      - name: What the encoder-process checks did not prove on this build
+        if: always()
+        shell: pwsh
+        run: |
+          $n = (Select-String -Path qd-tests.txt -Pattern 'NOT PROVEN here' -SimpleMatch -AllMatches -ErrorAction SilentlyContinue | Measure-Object).Count
+          if ($n -gt 0) {
+            Write-Host "::warning::$n encoder-process check(s) did not run on Windows: this build's FFmpeg has no x264/x265, so there is no stand-in encoder. The pipe is proven on Linux and ASAN only. Closing this needs GPL encoder features in the Windows test build, which is the owner's licensing decision."
+          } else {
+            Write-Host "every encoder-process check ran on this build"
+          }
       - name: Count gate
         if: always()
         shell: pwsh
@@ -940,6 +953,28 @@ jobs:
         run: |
           .\build\windows-gpu\qd-tests.exe 2>&1 | Tee-Object -FilePath qd-tests-gpu.txt
           exit $LASTEXITCODE
+      # A GPU build runs checks a GPU-less runner skips (the effects and transfer suites return early without a
+      # device), so it has its own platform key and its own pinned numbers. It had no count gate at all: a GPU build
+      # that silently lost every check still reported a green run.
+      - name: Count gate (GPU build)
+        if: always()
+        shell: pwsh
+        run: |
+          Set-Content -Path changed.txt -Value "" -Encoding utf8
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" | Set-Content -Path changed.txt -Encoding utf8
+          }
+          python tools/ci/count_gate.py --platform windows-gpu --kind qd-tests --output qd-tests-gpu.txt --changed-file changed.txt
+          exit $LASTEXITCODE
+      - name: Keep the counts this job measured
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: counts-windows-gpu
+          path: qd-tests-gpu.txt
+          retention-days: 1
+          if-no-files-found: warn
 
   # Main is the only writer of .github/expected_counts.json. No pull request edits it, so two lanes adding a test can
   # no longer conflict on it for a number the increase rule already allows: an increase, and a suite the file has
@@ -947,7 +982,9 @@ jobs:
   # number actually moved, so a run it triggers finds nothing to write and the two settle instead of chasing.
   record-counts:
     name: Record the counts main measured
-    needs: [linux, tsan, asan, qcore-tsan, windows]
+    # Every job, not five of them. With gates, fuzz, windows-gpu and acceptance left out, a red run still wrote its
+    # numbers into main: the file main measures everything against was updated by a run that had failed.
+    needs: [linux, tsan, asan, qcore-tsan, windows, windows-gpu, gates, fuzz, acceptance]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -975,6 +1012,7 @@ jobs:
           record tsan junit counts/counts-qcore-tsan/qcore-tsan-junit.xml
           record windows qd-tests counts/counts-windows/qd-tests.txt
           record windows junit counts/counts-windows/qcore-junit.xml
+          record windows-gpu qd-tests counts/counts-windows-gpu/qd-tests-gpu.txt
       - name: Commit only when a number actually moved
         run: |
           set -e

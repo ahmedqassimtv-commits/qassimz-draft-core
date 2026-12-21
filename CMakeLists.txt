@@ -367,6 +367,10 @@ if(QD_FUZZERS)
     target_link_libraries(${target} PRIVATE qd_core)
     target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
   endforeach()
+  # The frame codec's seeds are written by the codec itself (fuzz/make_seeds.cpp): a hand-written ProRes packet is
+  # noise the decoder rejects, and a target started from an empty corpus proves nothing.
+  add_executable(qd-fuzz-seed ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/make_seeds.cpp)
+  target_link_libraries(qd-fuzz-seed PRIVATE qd_core)
 endif()
 
 # ---------------------------------------------------------------- install: cmake --install <build> --prefix dist

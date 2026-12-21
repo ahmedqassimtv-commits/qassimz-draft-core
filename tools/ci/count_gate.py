@@ -39,7 +39,9 @@ import xml.etree.ElementTree as ET
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 EXPECTED = ROOT / ".github" / "expected_counts.json"
 
-PLATFORMS = ("linux", "tsan", "asan", "windows")
+# windows-gpu is its own platform: a runner with a Vulkan device runs checks a GPU-less runner skips, so its
+# numbers cannot be pinned against the plain windows ones. It had no count gate at all until 2026-12-21.
+PLATFORMS = ("linux", "tsan", "asan", "windows", "windows-gpu")
 
 
 def suite_key(kind, name):
@@ -130,9 +132,11 @@ def update(platform, measured):
 def check(platform, measured, changed, kind):
     expected = load_expected()
     if not expected:
-        # Bootstrap guard: an empty file is checked against every suite, so it cannot be merged in that state.
-        print("count gate: .github/expected_counts.json has no suites yet - checking every suite")
-        changed = []
+        # An empty file used to mean "check every suite", which meant checking nothing: with no pins, every suite
+        # reads as a new one and passes. A gate that pins no number cannot fail, so it is refused outright.
+        print("count gate: .github/expected_counts.json has no suites: a gate that pins nothing passes everything, "
+              "so this run fails. Restore the file from main; it is written by main's own run and never by hand.")
+        return 1
     failures = []
     checked = 0
     for key in sorted(measured):

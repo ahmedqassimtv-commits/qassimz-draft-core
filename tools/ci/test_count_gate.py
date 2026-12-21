@@ -68,6 +68,21 @@ class GateTest(unittest.TestCase):
         finally:
             count_gate.sys.argv = old
 
+    # The gate must not be satisfiable by having no pins at all. An empty file used to mean "check every suite",
+    # and with nothing pinned every suite reads as a new one, so the gate passed everything - including a run that
+    # lost every check in the tree.
+    def test_an_empty_counts_file_fails_instead_of_passing_everything(self):
+        self.write({})
+        mine = self.measured({"qd: test_a.cpp": 10})
+        self.assertEqual(self.run_gate(mine), 1)
+        # A file that exists but has no "suites" key at all is the same defect wearing a different shape.
+        self.expected.write_text('{"$comment": "counts"}')
+        self.assertEqual(self.run_gate(mine), 1)
+
+    # windows-gpu is a platform of its own: its numbers are measured on a machine with a Vulkan device.
+    def test_windows_gpu_is_a_platform(self):
+        self.assertIn("windows-gpu", count_gate.PLATFORMS)
+
     # A pull request with thousands of changed paths hands them over in a file; the gate reads the same list.
     def test_changed_paths_from_a_file_equal_the_arguments(self):
         self.write({"qd: test_a.cpp": {"linux": 10}})

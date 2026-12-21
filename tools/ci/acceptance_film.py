@@ -30,6 +30,16 @@ from pathlib import Path
 # What a row may report as its coding. A family's own name is not always what the encoder calls itself: the DNxHR
 # profiles are written by FFmpeg's "dnxhd" encoder, and an animated PNG is read back by the PNG decoder as one
 # picture. tests/test_export_formats.cpp accepts both of those for the same reason.
+# The sound each row names as its default, and what an encoder may call itself when it writes it. The row's own
+# choice comes from the matrix (AcceptanceScript.cpp passes audioOptions.front().codec into qd_export_run), so the
+# expected codec is known here - it was printed and never compared, and a row that wrote the wrong sound passed.
+AUDIO_ALIAS = {
+    "aac": ("aac",), "mp3": ("mp3", "libmp3lame"), "opus": ("opus", "libopus"),
+    "vorbis": ("vorbis", "libvorbis"), "flac": ("flac",),
+    "pcm_s16le": ("pcm_s16le",), "pcm_s16be": ("pcm_s16be",), "pcm_s24le": ("pcm_s24le",),
+    "ac3": ("ac3",), "eac3": ("eac3",), "alac": ("alac",),
+}
+
 CODEC = {
     "h264": ("h264",), "hevc": ("hevc",), "prores": ("prores",), "dnxhr": ("dnxhr", "dnxhd"),
     "av1": ("av1",), "vp9": ("vp9",), "mpeg2": ("mpeg2video",), "mpeg4": ("mpeg4",), "mjpeg": ("mjpeg",),
@@ -199,6 +209,9 @@ def main(argv):
 
     failures, unverified = [], []
     frame = 1.0 / args.fps
+    # Every row that wrote a picture, and the size it wrote. Compared against the sequence's own render below: the
+    # dimensions were printed and never checked, so a row that exported the right picture at the wrong size passed.
+    written_sizes = []
     print(f"\n{len(rows)} rows written\n")
     print(f"{'format':22} {'file':10} {'length':>9} {'picture':>12} {'sound':>10}  verdict")
     for r in rows:
@@ -221,6 +234,7 @@ def main(argv):
             if abs(count - want_frames) > 1:
                 failures.append(f"{r['format']}: {verdict}")
             size = f"{info['width']}x{info['height']}"
+            written_sizes.append((r["format"], info["width"], info["height"], "first frame of the sequence"))
             print(f"{r['format']:22} {first.name[:10]:10} {count / args.fps:9.3f} {size:>12} {'-':>10}  {verdict}")
             unverified.append(f"{r['format']}: sequence, {count} frames counted in the folder and the first one "
                               f"probed for its picture")
@@ -251,12 +265,25 @@ def main(argv):
         if r["sound"] and not info["audio"]:
             failures.append(f"{r['format']}: the row offers {r['sound']} and the file has no sound")
             verdict = "no sound"
+        elif r["sound"] and info["audio"]:
+            # The row names the sound it asked for. Sound of another coding is not the sound the row offered.
+            # The row names the encoder ("libopus"), the file reports the coding ("opus"). Either name may be the
+            # one in hand, so the aliases are looked up in both directions: this check failed two correct rows on its
+            # first run for exactly that reason.
+            wanted = AUDIO_ALIAS.get(r["sound"]) or tuple(
+                k for k, names in AUDIO_ALIAS.items() if r["sound"] in names) + (r["sound"],)
+            if not any(w in (info["audio_codec"] or "") for w in wanted):
+                failures.append(f"{r['format']}: the row offers {r['sound']} and the file holds "
+                                f"{info['audio_codec'] or 'nothing'}")
+                verdict = f"sound {info['audio_codec']}"
         want = CODEC.get(r["format"].split("-")[0])
         if want and info["video"] and not any(w in info["video_codec"] for w in want):
             failures.append(f"{r['format']}: wrote {info['video_codec']} where {' or '.join(want)} was expected")
             verdict = f"codec {info['video_codec']}"
         if group in ("still", "audio") or not info["video"]:
             unverified.append(f"{r['format']}: {group}, checked for length and sound only (no single picture to compare)")
+        if info["video"]:
+            written_sizes.append((r["format"], info["width"], info["height"], "file"))
         print(f"{r['format']:22} {r['path'].name[:10]:10} {length:9.3f} {picture:>12} "
               f"{(info['audio_codec'] or 'none'):>10}  {verdict}")
 
@@ -275,6 +302,18 @@ def main(argv):
         if reference.is_file() and colours(reference) <= 1:
             failures.append(f"the sequence's own frame at {args.frame:g}s is one colour: there is nothing to compare, "
                             f"and a match against it would prove nothing")
+        # The sequence's own render is the size every row has to match. A row that writes 1920x1080 for a 1280x720
+        # sequence, or the other way round, is exporting a picture nobody asked for - and used to pass, because the
+        # size was printed and never compared.
+        ref = ppm(reference) if reference.is_file() else None
+        if ref is None:
+            failures.append(f"the sequence's own frame at {reference} could not be read, so no row's size was checked")
+        else:
+            for fmt, w, h, what in written_sizes:
+                if (w, h) != (ref[0], ref[1]):
+                    failures.append(f"{fmt}: wrote a {w}x{h} {what} where the sequence is {ref[0]}x{ref[1]}")
+            print(f"\nevery row's picture checked against the sequence's own {ref[0]}x{ref[1]} "
+                  f"({len(written_sizes)} rows)")
         video_rows = [r for r in rows if r["group"] == "video" and r["format"].startswith("h264")]
         if not video_rows:
             unverified.append("no H.264 row to compare a frame from")
