@@ -72,6 +72,14 @@ std::string knownFolder(REFKNOWNFOLDERID id) {
     return out;
 }
 
+// Every message that reaches the screen is written down first - including the ones that come before the interface
+// exists, a damaged interface pack or a board that will not load. Those are exactly the messages a person cannot read
+// again: the program stops right after showing one, so nothing else would record what it said.
+void sayAndLog(const std::wstring& title, const std::string& text) {
+    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Message: " + utf8(title), text);
+    MessageBoxW(nullptr, wide(text).c_str(), title.c_str(), MB_ICONERROR);
+}
+
 // ---------------------------------------------------------------- stall watchdog
 // FILMDRAFT_WATCHDOG=<seconds>: off unless it is set, so it costs nothing in normal use. The window's timer beats
 // every 15 ms; if the beat stops for that many seconds the program is hung, and a minidump of the whole process is
@@ -476,8 +484,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // A development build has no pack and reads the folders beside the executable.
     if (const auto pack = dir / L"ui.edpak"; std::filesystem::exists(pack)) {
         if (auto r = draftui::assets::mount(pack, dir); !r) {
-            MessageBoxW(nullptr, wide("The program's interface file is damaged or was changed. Reinstall FilmDraft Pro.\n\n" + r.error().message).c_str(),
-                        L"FilmDraft Pro", MB_ICONERROR);
+            sayAndLog(L"FilmDraft Pro", "The program's interface file is damaged or was changed. Reinstall FilmDraft Pro.\n\n" + r.error().message);
             return false;
         }
     }
@@ -489,7 +496,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
 
     auto sb = loadBoard(m_paths.boards, "Splash");
     if (!sb) {
-        MessageBoxW(nullptr, wide(sb.error().message).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        sayAndLog(L"FilmDraft Pro", sb.error().message);
         return false;
     }
     m_splashBoard = std::move(sb.value());
@@ -500,7 +507,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     m_editor = std::make_unique<fd::Editor>(*this, m_paths);
     std::string err;
     if (!m_editor->load(err)) {
-        MessageBoxW(nullptr, wide("The interface could not be loaded:\n" + err).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        sayAndLog(L"FilmDraft Pro", "The interface could not be loaded:\n" + err);
         return false;
     }
     // The GPU device is created on a worker, never here: creating one can block on a driver, and this thread has to
@@ -555,7 +562,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     splashStep("Preparing the workspace…", 0.9f);
     auto c = Canvas::createForWindow(m_hwnd, m_scale);
     if (!c) {
-        MessageBoxW(nullptr, wide(c.error().message).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        sayAndLog(L"FilmDraft Pro", c.error().message);
         return false;
     }
     m_canvas = std::move(c.value());
@@ -781,6 +788,10 @@ void paintAsk(AskDialog& d) {
 }
 
 int AppShell::ask(const std::string& title, const std::string& text, int buttons, const std::vector<std::string>& labels) {
+    // The host's own messages are written down before they are shown. This is the one path to the screen that did not
+    // go through Editor::logEvent: a dialog that appears over a program that is about to crash leaves nothing behind,
+    // and a message nobody can read afterwards is the same as no message.
+    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Message: " + title, text);
     AskDialog d;
     d.title = title;
     d.text = text;
