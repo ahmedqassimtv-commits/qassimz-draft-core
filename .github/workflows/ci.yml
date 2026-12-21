@@ -995,6 +995,56 @@ jobs:
           name: filmdraft2027-themes
           path: home-theme-*.png
           if-no-files-found: warn
+      # The Button Editor is a popup: it opens over the monitor that owns the button bar, and it must not be cut to
+      # that panel. The monitor is narrow at the minimum window, so this is where a card clipped to a panel shows
+      # itself - the picture at 1024x640 is the one that matters.
+      - name: The Button Editor, over the monitor and whole
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1024x640')) {
+              $png = "$PWD\button-editor-$theme-$size.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SHOT = $png
+              $env:FILMDRAFT_CLICK = 'pgm:buttons'
+              $p = Start-Process -FilePath $exe.FullName -PassThru
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size did not close in 90 s"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $size exited with $($p.ExitCode) and saved no picture"; $failed = $true; continue }
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                # The card is #1E1E1E with a 1 px ring, 476 wide on the board. The check is that the card's own colour
+                # is present as a solid band: a card cut to a panel cannot have one, because the panel edge crosses it.
+                $row = [int]($bmp.Height * 0.62)
+                $run = 0; $best = 0
+                for ($x = 0; $x -lt $bmp.Width; $x++) {
+                  $c = $bmp.GetPixel($x, $row)
+                  if ($c.R -eq 30 -and $c.G -eq 30 -and $c.B -eq 30) { $run++; if ($run -gt $best) { $best = $run } } else { $run = 0 }
+                }
+                Write-Host "$theme $size`: the card's own colour runs $best px in a row at y=$row (the board's card is 476 wide)"
+                if ($best -lt 120) { Write-Host "$theme $size`: no card found - the Button Editor did not open, or it is cut"; $failed = $true }
+              } finally { $bmp.Dispose() }
+            }
+          }
+          if ($failed) { Write-Error 'the Button Editor pictures are missing or the card is not whole; the lines above say which'; exit 1 }
+      - name: Keep the Button Editor pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-button-editor
+          path: |
+            button-editor-*.png
+            button-editor-*.error.txt
+          if-no-files-found: warn
       - name: The playback-resolution dropdown, open, as a picture
         shell: pwsh
         timeout-minutes: 3

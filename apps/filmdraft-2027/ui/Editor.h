@@ -620,6 +620,7 @@ private:
         std::string dragging;             // the button being dragged
         int dragFromBar = -1;             // its place in the bar, when dragged from there
         struct { float x = 0, y = 0; } dragAt;
+        Rect anchor{};                     // the monitor's picture, where the card opens
         Rect barRect{};
         std::vector<float> barCentres;    // where the bar's buttons are, for a drop
     };
@@ -635,7 +636,10 @@ private:
     void openButtonEditor(bool program);
     void closeButtonEditor(bool keep);
     std::size_t barSlot(float x) const;
-    void paintButtonEditor(const Rect& pic);
+    // The Button Editor is an overlay: it is drawn in the layer above the panels, anchored over the monitor that
+    // opened it and clamped to the window, never to the panel - a popup cut to a panel's bounds is the defect the
+    // owner reported.
+    void paintButtonEditor(float w, float h);
     void dropMonitorButton(float x, float y);
     // Multicam.cpp (board Multicam): Multi-Camera View in the Program monitor
     struct MulticamState {
