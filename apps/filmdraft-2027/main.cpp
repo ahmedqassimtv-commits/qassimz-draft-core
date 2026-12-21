@@ -4,6 +4,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "ui/Events.h"
 #include <windows.h>
 #include <dbghelp.h>
 #include <dwmapi.h>
@@ -68,6 +69,39 @@ std::string knownFolder(REFKNOWNFOLDERID id) {
     if (SUCCEEDED(SHGetKnownFolderPath(id, 0, nullptr, &p))) out = utf8(p);
     CoTaskMemFree(p);
     return out;
+}
+
+// Every message that reaches the screen is written down first - including the ones that come before the interface
+// exists, a damaged interface pack or a board that will not load. Those are exactly the messages a person cannot read
+// again: the program stops right after showing one, so nothing else would record what it said.
+void sayAndLog(const std::wstring& title, const std::string& text) {
+    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Message: " + utf8(title), text);
+    MessageBoxW(nullptr, wide(text).c_str(), title.c_str(), MB_ICONERROR);
+}
+
+// Every window procedure goes through these two. Windows calls across that boundary, and an exception that leaves it
+// kills the process with 0xC000041D and says nothing about which window or which message - the panels step and the
+// dropdown step have both died that way. Each procedure now names itself in the line it writes.
+void procFailure(const char* proc, UINT msg, const std::string& what) {
+    static std::string last;
+    const std::string line = std::string(proc) + " WM_" + std::to_string(unsigned(msg)) + ": " + what;
+    if (line == last) return;  // one line per distinct failure, not one per message
+    last = line;
+    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Message failed", line);
+    std::fprintf(stderr, "message failed in %s\n", line.c_str());
+}
+
+template <typename F>
+LRESULT guardedProc(const char* proc, UINT msg, F&& body) {
+    try {
+        return body();
+    } catch (const std::exception& e) {
+        procFailure(proc, msg, e.what());
+        return 0;
+    } catch (...) {
+        procFailure(proc, msg, "an unknown exception");
+        return 0;
+    }
 }
 
 // ---------------------------------------------------------------- stall watchdog
@@ -241,6 +275,10 @@ public:
     int run();
     // One frame into the window's target, the same path WM_PAINT takes.
     void paintFrame();
+    // A throw inside the paint used to leave the window procedure as an unhandled exception, which Windows turns
+    // into 0xC000041D and the program is gone with no word about what it was drawing. It is a line in events.log now,
+    // and the program keeps running. The window procedures are guarded separately, in guardedProc.
+    void paintFailure(const std::string& what);
 
     // fd::Host
     void invalidate() override { if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE); }
@@ -333,6 +371,8 @@ public:
 private:
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
     static LRESULT CALLBACK splashProc(HWND h, UINT m, WPARAM w, LPARAM l);
+    // The body, in a member so it can reach the class's own paint; the procedure above is the guarded entry point.
+    static LRESULT CALLBACK splashProcInner(HWND h, UINT m, WPARAM w, LPARAM l);
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
     void showSplash(HINSTANCE inst);
     void splashStep(const char* text, float progress);
@@ -451,6 +491,9 @@ void AppShell::paintSplash() {
 }
 
 LRESULT CALLBACK AppShell::splashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    return guardedProc("splash", m, [&] { return splashProcInner(h, m, w, l); });
+}
+LRESULT CALLBACK AppShell::splashProcInner(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_PAINT && g_shell) {
         PAINTSTRUCT ps;
         BeginPaint(h, &ps);
@@ -474,8 +517,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // A development build has no pack and reads the folders beside the executable.
     if (const auto pack = dir / L"ui.edpak"; std::filesystem::exists(pack)) {
         if (auto r = draftui::assets::mount(pack, dir); !r) {
-            MessageBoxW(nullptr, wide("The program's interface file is damaged or was changed. Reinstall FilmDraft Pro.\n\n" + r.error().message).c_str(),
-                        L"FilmDraft Pro", MB_ICONERROR);
+            sayAndLog(L"FilmDraft Pro", "The program's interface file is damaged or was changed. Reinstall FilmDraft Pro.\n\n" + r.error().message);
             return false;
         }
     }
@@ -487,7 +529,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
 
     auto sb = loadBoard(m_paths.boards, "Splash");
     if (!sb) {
-        MessageBoxW(nullptr, wide(sb.error().message).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        sayAndLog(L"FilmDraft Pro", sb.error().message);
         return false;
     }
     m_splashBoard = std::move(sb.value());
@@ -498,7 +540,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     m_editor = std::make_unique<fd::Editor>(*this, m_paths);
     std::string err;
     if (!m_editor->load(err)) {
-        MessageBoxW(nullptr, wide("The interface could not be loaded:\n" + err).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        sayAndLog(L"FilmDraft Pro", "The interface could not be loaded:\n" + err);
         return false;
     }
     // The GPU device is created on a worker, never here: creating one can block on a driver, and this thread has to
@@ -553,7 +595,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     splashStep("Preparing the workspace…", 0.9f);
     auto c = Canvas::createForWindow(m_hwnd, m_scale);
     if (!c) {
-        MessageBoxW(nullptr, wide(c.error().message).c_str(), L"FilmDraft Pro", MB_ICONERROR);
+        sayAndLog(L"FilmDraft Pro", c.error().message);
         return false;
     }
     m_canvas = std::move(c.value());
@@ -779,6 +821,10 @@ void paintAsk(AskDialog& d) {
 }
 
 int AppShell::ask(const std::string& title, const std::string& text, int buttons, const std::vector<std::string>& labels) {
+    // The host's own messages are written down before they are shown. This is the one path to the screen that did not
+    // go through Editor::logEvent: a dialog that appears over a program that is about to crash leaves nothing behind,
+    // and a message nobody can read afterwards is the same as no message.
+    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Message: " + title, text);
     AskDialog d;
     d.title = title;
     d.text = text;
@@ -831,7 +877,11 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
     return d.result;
 }
 
+static LRESULT CALLBACK askProcBody(HWND h, UINT m, WPARAM w, LPARAM l);
 LRESULT CALLBACK askProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    return guardedProc("ask", m, [&] { return askProcBody(h, m, w, l); });
+}
+LRESULT CALLBACK askProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto* d = reinterpret_cast<AskDialog*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     if (!d) return DefWindowProcW(h, m, w, l);
     const float f = d->canvas ? d->canvas->scale().factor() : 1.0f;
@@ -1016,7 +1066,11 @@ void AppShell::about() {
     SetForegroundWindow(m_hwnd);
 }
 
+static LRESULT CALLBACK aboutProcBody(HWND h, UINT m, WPARAM w, LPARAM l);
 LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    return guardedProc("about", m, [&] { return aboutProcBody(h, m, w, l); });
+}
+LRESULT CALLBACK aboutProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto* d = reinterpret_cast<AboutDialog*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     if (!d) return DefWindowProcW(h, m, w, l);
     const float f = d->canvas ? d->canvas->scale().factor() : 1.0f;
@@ -1075,8 +1129,17 @@ LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 // ---------------------------------------------------------------- the window
 LRESULT CALLBACK AppShell::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (g_shell && g_shell->m_hwnd == h) return g_shell->handle(m, w, l);
+    if (g_shell && g_shell->m_hwnd == h)
+        return guardedProc("main window", m, [&] { return g_shell->handle(m, w, l); });
     return DefWindowProcW(h, m, w, l);
+}
+
+void AppShell::paintFailure(const std::string& what) {
+    static std::string last;
+    if (what == last) return;  // one line per distinct failure, not one per frame
+    last = what;
+    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Paint failed", what);
+    std::fprintf(stderr, "paint failed: %s\n", what.c_str());
 }
 
 void AppShell::paintFrame() {
@@ -1084,7 +1147,13 @@ void AppShell::paintFrame() {
     RECT rc{};
     GetClientRect(m_hwnd, &rc);
     m_canvas->begin();
-    m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
+    try {
+        m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
+    } catch (const std::exception& e) {
+        paintFailure(e.what());
+    } catch (...) {
+        paintFailure("an unknown exception");
+    }
     if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
         if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
             m_canvas = std::move(c.value());
@@ -1271,6 +1340,42 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     // Crash reports (Draft Core diagnostics): a crash leaves a minidump and a readable report in
     // %LOCALAPPDATA%\FilmDraft Pro\Crashes (kept on this computer; the newest 10).
     (void)qd_crash_reports_enable((knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\Crashes").c_str(), "filmdraft", 10);
+    // `--self-check-exports [folder]`: prove every export row this machine offers writes a file a reader opens, one
+    // line per row into the same events log as everything else, then exit. No window, so CI can run it on Windows and
+    // he can run it after a build: exit 0 when every row that was offered came out right, 1 when one did not.
+    {
+        const std::wstring whole = cmd ? cmd : L"";
+        const std::wstring flag = L"--self-check-exports";
+        const auto at = whole.find(flag);
+        if (at != std::wstring::npos) {
+            std::string folder;
+            std::wstring rest = whole.substr(at + flag.size());
+            const auto next = rest.find(L" --");
+            if (next != std::wstring::npos) rest = rest.substr(0, next);
+            while (!rest.empty() && (rest.front() == L' ' || rest.front() == L'"')) rest.erase(rest.begin());
+            while (!rest.empty() && rest.back() == L'"') rest.pop_back();
+            if (!rest.empty()) folder = utf8(rest);
+            const std::string settings = knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro";
+            if (folder.empty()) folder = settings + "\\export-self-check";
+            // Through the engine's C API: this program links the engine as a DLL and sees only its C surface.
+            const std::string text = qd_export_self_check_text(folder.c_str());
+            int failed = 0;
+            std::size_t at = 0;
+            while (at <= text.size()) {
+                const std::size_t end = text.find('\n', at);
+                const std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+                if (!line.empty()) {
+                    if (line.find(" FAILED ") != std::string::npos) ++failed;
+                    fd::appendEventLine(settings, "Export self-check", line);
+                    std::fprintf(stderr, "%s\n", line.c_str());
+                }
+                if (end == std::string::npos) break;
+                at = end + 1;
+            }
+            CoUninitialize();
+            return failed == 0 ? 0 : 1;
+        }
+    }
     std::wstring open = cmd ? cmd : L"";
     if (open.size() >= 2 && open.front() == L'"' && open.back() == L'"') open = open.substr(1, open.size() - 2);
     int rc = 1;
