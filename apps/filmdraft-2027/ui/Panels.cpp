@@ -160,8 +160,11 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const double dur = program ? ((m_in >= 0 && m_out > m_in) ? m_out - m_in : m_duration)
                                : ((m_src.in >= 0 && m_src.out > m_src.in) ? m_src.out - m_src.in : m_src.duration);
     const float y1 = pic.bottom();
-    text(timecode(pos, fps), {b.x + 10, y1 + 7, 74, 14}, 12, C::accent, 400, 0, true);
-    dropdown(side + ":fit", {b.x + 88, y1 + 4, 43, 20}, "Fit", [this, b, y1] {
+    // The timecode fields hold the widest thing they draw: 00:00:00:00, eleven characters of the numeric face. They
+    // were 74 and 80 px, which fitted the old face and not the wider one, so the program elided the last digit. Every
+    // control to the right of a field moves with it by the same 25 px, so no gap in the row changes.
+    text(timecode(pos, fps), {b.x + 10, y1 + 7, 99, 14}, 12, C::accent, 400, 0, true);
+    dropdown(side + ":fit", {b.x + 113, y1 + 4, 43, 20}, "Fit", [this, b, y1] {
         std::vector<MenuItem> items;
         for (const char* z : {"Fit", "10%", "25%", "50%", "75%", "100%", "150%", "200%", "400%"}) {
             MenuItem it;
@@ -170,10 +173,10 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             it.checked = it.enabled;
             items.push_back(it);
         }
-        menu(items, b.x + 88, y1 + 26);
+        menu(items, b.x + 113, y1 + 26);
     });
     const std::string q = program ? qualityLabel(m_quality) : "1/2";
-    dropdown(side + ":quality", {b.right() - (program ? 166 : 160), y1 + 4, program ? 45.f : 46.f, 20}, q, [this, program, b, y1] {
+    dropdown(side + ":quality", {b.right() - (program ? 191 : 185), y1 + 4, program ? 45.f : 46.f, 20}, q, [this, program, b, y1] {
         if (!program) return;
         std::vector<MenuItem> items;
         // The resolutions the engine can render at. The playback quality is a multiplier on the frame's size, so 1/8
@@ -187,16 +190,16 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             it.checked = checked(cmd);
             items.push_back(it);
         }
-        command(menu(items, b.right() - 166, y1 + 26));
+        command(menu(items, b.right() - 191, y1 + 26));
     });
-    iconButton(side + ":wrench", "wrench", {b.right() - (program ? 113.f : 106.f), y1 + 4, 22, 22}, 14, C::textMuted, [this, b, y1] {
+    iconButton(side + ":wrench", "wrench", {b.right() - (program ? 138.f : 131.f), y1 + 4, 22, 22}, 14, C::textMuted, [this, b, y1] {
         if (const Menu* m = m_menus.contextMenu("PROGRAM MONITOR")) {
             auto items = m->items;
             bind(items);
-            command(menu(items, b.right() - 113, y1 + 28));
+            command(menu(items, b.right() - 138, y1 + 28));
         }
     });
-    text(timecode(dur, fps), {b.right() - 90, y1 + 7, 80, 14}, 12, C::text, 400, 2, true);
+    text(timecode(dur, fps), {b.right() - 115, y1 + 7, 105, 14}, 12, C::text, 400, 2, true);
     // Row 2: the scrub bar with In..Out (amber 40 %) and the playhead mark; drag to scrub.
     const Rect scrub{b.x + 10, y1 + 28, b.w - 20, 15};
     m_c->fillRect({scrub.x, scrub.bottom() - 1, scrub.w, 1}, T(C::divider));
