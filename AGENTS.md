@@ -82,7 +82,7 @@ Windows: `cmake --preset windows-release` من x64 Native Tools مع `VCPKG_ROOT
 7. ما تغيّرش شاشة معتمدة وانت بتصلح منطقة تانية.
 8. مفيش تقديرات بأيام أو أسابيع في أي مستند.
 9. كل PR بيقول: إيه اتغير، إيه اتثبت (بأي اختبار أو تشغيل)، وإيه ما اتثبتش.
-10. أي غلطة اتكلفت وقت تتكتب في `docs/mistakes.md`: إيه حصل، إزاي اتلقط، واللي اتغير عشان ما تتكررش.
+10. أي غلطة اتكلفت وقت تتكتب كسطر واحد في `docs/mistakes.d/`، مكتوب بأمر `python3 tools/ci/mistakes.py --add <ملف السطر> --lane <المسار>`: إيه حصل، إزاي اتلقط، واللي اتغير عشان ما تتكررش. `docs/mistakes.md` بيتجمّع من السطور دي، فما حد يعدّله بإيده.
 
 ## 8. CI والبوابات
 
@@ -101,5 +101,5 @@ Windows: `cmake --preset windows-release` من x64 Native Tools مع `VCPKG_ROOT
 | المؤثرات الموجودة والناقصة | `docs/EFFECTS_LIBRARY.md` و`docs/FX_COVERAGE.md` (مولّدين، ما يتعدلوش بإيدك) |
 | صيغة ملف المشروع | `docs/FILE_FORMAT.md` |
 | الحسابات | `docs/ACCOUNT_API.md` |
-| غلطات اتعملت قبل كده | `docs/mistakes.md` |
+| غلطات اتعملت قبل كده | `docs/mistakes.md` (متجمّع) و`docs/mistakes.d/` (سطر لكل غلطة) |
 | الاسم المعروض ↔ App ID | `qcore/docs/products/PRODUCT_MAP.md` |
