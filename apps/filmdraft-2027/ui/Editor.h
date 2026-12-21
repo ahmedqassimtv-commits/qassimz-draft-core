@@ -249,28 +249,37 @@ public:
         return false;
     }
     // A point inside the largest panel container with nothing drawn on top of it: the spot an owner's press on empty
-    // panel space lands. Chosen from the interface that was actually drawn, not from a coordinate someone guessed,
-    // so a layout change moves the press with the panels instead of leaving it pointing at nothing.
+    // panel space lands. Chosen from the interface that was actually drawn, not from a coordinate someone guessed, so a
+    // layout change moves the press with the panels instead of leaving it pointing at nothing. The centre is not enough:
+    // a panel's centre usually has a clip or a control on it, so the container is walked on a coarse grid until a point
+    // is found where the container itself is what the pointer is over.
     bool emptyPanelPointForTests(float* px, float* py) const {
         const decltype(m_hits)::value_type* best = nullptr;
         float bestArea = 0;
         for (const auto& h : m_hits) {
             if (!h.container) continue;
-            const float w = h.r.right() - h.r.x, ht = h.r.bottom() - h.r.y;
-            if (w * ht <= bestArea) continue;
-            const float cx = h.r.x + w / 2, cy = h.r.y + ht / 2;
-            // The centre has to be this container and nothing else, or the press lands on a control inside it.
-            std::string top;
-            bool cont = false;
-            if (!hitAtForTests(cx, cy, &top, &cont)) continue;
-            if (top != h.id || !cont) continue;
-            best = &h;
-            bestArea = w * ht;
+            const float area = (h.r.right() - h.r.x) * (h.r.bottom() - h.r.y);
+            if (area > bestArea) { best = &h; bestArea = area; }
         }
         if (!best) return false;
-        if (px) *px = best->r.x + (best->r.right() - best->r.x) / 2;
-        if (py) *py = best->r.y + (best->r.bottom() - best->r.y) / 2;
-        return true;
+        const float inset = 6;
+        const float x0 = best->r.x + inset, x1 = best->r.right() - inset;
+        const float y0 = best->r.y + inset, y1 = best->r.bottom() - inset;
+        if (x1 <= x0 || y1 <= y0) return false;
+        for (int j = 1; j <= 9; ++j) {
+            for (int i = 1; i <= 9; ++i) {
+                const float cx = x0 + (x1 - x0) * float(i) / 10.0f;
+                const float cy = y0 + (y1 - y0) * float(j) / 10.0f;
+                std::string top;
+                bool cont = false;
+                if (!hitAtForTests(cx, cy, &top, &cont)) continue;
+                if (!cont || top != best->id) continue;
+                if (px) *px = cx;
+                if (py) *py = cy;
+                return true;
+            }
+        }
+        return false;
     }
     // The rectangle of the top-most hit at a point. A picture check uses it to say the pressed look stayed inside the
     // control the press landed on, instead of somewhere else on the same screen.
