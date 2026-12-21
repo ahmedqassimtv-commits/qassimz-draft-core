@@ -14,11 +14,6 @@ on:
     paths:
       - '.github/workflows/ui-review.yml'
   workflow_dispatch:
-    inputs:
-      only:
-        description: 'comma-separated screen names to retake; empty runs every screen'
-        required: false
-        default: ''
 
 permissions:
   contents: write
@@ -139,7 +134,6 @@ jobs:
           $failedFile = Join-Path $out 'failed.txt'
           if (Test-Path $failedFile) { Remove-Item $failedFile }
           $failed = @()
-          $only = "${{ github.event.inputs.only }}" 
           $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
           $media = (Resolve-Path 'tests/media/acceptance').Path
 
@@ -313,7 +307,6 @@ jobs:
             Write-Host "########## phase $phase"
             foreach ($sh in $shots) {
               if ($sh.p -ne $phase) { continue }
-              if ($only -and ($only.Split(',') -notcontains $sh.n)) { continue }
               Write-Host "=== $($sh.n)"
               try {
                 # A known profile every time: first run finished (except for the first-run picture), no crash-recovery folder
