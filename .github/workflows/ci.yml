@@ -1016,6 +1016,13 @@ jobs:
               $env:FILMDRAFT_THEME = $theme
               $env:FILMDRAFT_SIZE = $size
               $env:FILMDRAFT_SHOT = $png
+              # A project with a clip on the timeline, so the workspace is on screen: without it the program opens on
+              # Home, there is no Program Monitor to press the plus on, and the step measures a screen it never asked for.
+              $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+              $media = $media -replace '\\', '/'
+              $json = '[["project.create",{"name":"Buttons"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}]]'
+              Set-Content -Path button-editor-steps.json -Value $json -Encoding utf8
+              $env:FILMDRAFT_SCRIPT = "$PWD\button-editor-steps.json"
               $env:FILMDRAFT_CLICK = 'pgm:buttons'
               $env:FILMDRAFT_LOG_CARD = '1'
               # First run done, so the program opens on the workspace: without this the run shows the welcome screen,
