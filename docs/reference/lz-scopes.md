@@ -1,4 +1,10 @@
-# LZ Scopes: what it is, what we may take, and the gap it shows
+# Third-party scope material: what we may take from each, and the gap it shows
+
+This page records the third-party scope material he has sent and what we take from each item - a licence verdict
+per item, checked against the licence file or the project page rather than against a summary, and the decision that
+follows. The first item is the one he sent as a file.
+
+## 1. LZ Scopes
 
 He sent `lz-scopes-1.20.0.zip`: LZ Scopes, by Lars Zumpe (Lars Zumpe Medienproduktion). A software waveform
 monitor, vectorscope, histogram and CIE diagram with network and SDI inputs - an Electron and TypeScript application
@@ -6,8 +12,7 @@ rendering through WebGL2, shipped as a desktop app for macOS, Windows and Linux 
 the copy he sent; the project's own pages are at <https://github.com/larszu/lz-scopes> and
 <https://larszu.github.io/lz-scopes/>.
 
-## Licence: proprietary, and the verdict is no
-
+### Licence: proprietary, and the verdict is no
 Its README says it plainly, in the same words as the LICENSE file:
 
 > Proprietary, © 2026 Lars Zumpe, all rights reserved. Using the published builds is free; redistribution and
@@ -20,8 +25,7 @@ So, and this is the whole verdict: **no code from it, no porting, no copying of 
 dependency on it.** Nothing from that zip goes into this tree. Reading it to learn what professional scopes do is what
 the licence allows, and that is all we do with it.
 
-## What we take
-
+### What we take
 1. **A behaviour checklist.** That project keeps two research documents of its own, both in German and both citing
    primary sources: `docs/research/scope-wuensche.md` (9 October 2026 - what broadcast, live and event people ask a
    scope for, from r/VIDEOENGINEERING threads, manufacturer pages and app notes) and `docs/research/scopes-over-time.md`
@@ -34,6 +38,45 @@ the licence allows, and that is all we do with it.
 The rule that follows, and it applies to every row in the table below: **when we implement one of these, the source we
 read is the primary source the checklist cites** - the Tektronix app note, the Leader manual, the published standard -
 never their TypeScript. If the primary source cannot be found or does not settle the behaviour, the item waits.
+
+## 2. libplacebo - LGPL-2.1, deferred, not rejected
+
+`haasn/libplacebo`. Its LICENSE file is the GNU Lesser General Public License, version 2.1, verbatim. LGPL-2.1 is
+compatible with the rule we already live by for FFmpeg: linked dynamically, the library keeps its own licence and our
+binary stays ours, and `tools/ci/check_encoder_boundary.py` exists to keep exactly that boundary honest.
+
+So this is **not** a licensing rejection. It is **not adopted now**, and the reason is scope, not law: tone mapping and
+colour conversion are what qcore-color is being built to do, and adding a second implementation of the same job before
+the first one has a shape is how a codebase ends up with two half-finished colour pipelines. Recorded as a deferred
+option: if qcore-color's tone mapping turns out to be the weaker of the two, libplacebo is a legitimate fallback and
+the licence allows it.
+
+## 3. Open RV - Apache 2.0, a reference and not a dependency
+
+`AcademySoftwareFoundation/OpenRV`. Its LICENSE reads: "Open RV code base is licensed pursuant to Apache 2.0, except as
+otherwise required by the specific licenses of components of the code base", with the deviations listed in
+`Notice.txt` (OpenEXR, Imath and others, each under its own permissive licence). Apache 2.0 is compatible with this
+tree and needs no process boundary.
+
+It is a full review application, not a library, so **not adopted as a dependency**. What it is good for is method: it
+is a working, public implementation of how a waveform and a parade are actually computed, and if we take a method from
+it the attribution goes in the file that uses it. Same rule as everything else on this page: the method, with credit,
+never the code transplanted.
+
+## 4. The SDL3 and Dear ImGui oscilloscope demo - unverifiable, no action
+
+His message described a demo built on SDL3 and Dear ImGui but named no repository, no author and no URL. There is
+nothing to verify a licence from, and a description is not a source. **No action**, and nothing recorded as usable
+until a specific project can be pointed at.
+
+## The item his message got wrong, and why it is the one that mattered
+
+His summary called LZ Scopes an open licence whose WebGL shaders could be transferred to us. That is wrong in both
+halves, and the second half is the dangerous one: the project is proprietary, its source is published to be read and
+not used, and **porting its shaders would be a derivative work** - the exact thing its licence forbids. Of the four
+items, that is the only one where following the recommendation would have created a real problem rather than a
+detour, and it is the reason every item on this page starts with the licence file rather than with a description of
+the licence.
 
 ## What our scopes do today
 
