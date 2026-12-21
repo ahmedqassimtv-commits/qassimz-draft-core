@@ -208,7 +208,10 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             command(menu(items, wrenchX, y1 + 28));
         }
     });
-    text(tcDur, {durRight - durw, y1 + 7, durw, 14}, 12, C::text, 400, 2, true);
+    // Four pixels of slack: a box exactly as wide as the measured string elides it, because the measurement and the
+    // renderer disagree by a pixel or two and the ellipsis takes whole characters with it. The right edge does not
+    // move - the box grows to the left.
+    text(tcDur, {durRight - durw - 4, y1 + 7, durw + 4, 14}, 12, C::text, 400, 2, true);
     // Row 2: the scrub bar with In..Out (amber 40 %) and the playhead mark; drag to scrub.
     const Rect scrub{b.x + 10, y1 + 28, b.w - 20, 15};
     m_c->fillRect({scrub.x, scrub.bottom() - 1, scrub.w, 1}, T(C::divider));
