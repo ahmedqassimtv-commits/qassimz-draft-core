@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,33 +22,48 @@
 namespace qd::fx {
 namespace {
 
-// Parameter order is the order render() receives values in, and the order the panel draws them in.
+// Parameter order is the order render() receives values in, and the order the panel draws them in. A colour
+// parameter takes four values, so the indices are offsets into the flat array, not parameter numbers.
 enum ParameterIndex : std::size_t {
     kTargetRed = 0,
     kTargetGreen,
     kTargetBlue,
+    kTargetAlpha,
     kThreshold,
     kMinimumArea,
     kLabelScale,
-    kParameterCount,
+    kLabelMode,
+    kConnections,
+    kValueCount,
 };
 
-constexpr double kDefaults[kParameterCount] = {0.95, 0.22, 0.18, 0.18, 240.0, 2.0};
+constexpr double kDefaults[kValueCount] = {0.95, 0.22, 0.18, 1.0, 0.18, 240.0, 2.0, 1.0, 1.0};
+
+const char* const kLabelModeNames[] = {"None", "Node", "Area", "Dimensions", "Track", "Confidence"};
 
 EffectDescriptor descriptorOfLinearOverlay() {
     EffectDescriptor d;
     d.id = "fx.linear.overlay";
     d.name = "Linear Overlay";
     d.category = "Technical";
-    d.version = "1.0.0";
-    d.parameters = {
-        {"targetRed", "Target Red", "", 0.0, 1.0, kDefaults[kTargetRed]},
-        {"targetGreen", "Target Green", "", 0.0, 1.0, kDefaults[kTargetGreen]},
-        {"targetBlue", "Target Blue", "", 0.0, 1.0, kDefaults[kTargetBlue]},
-        {"threshold", "Colour Threshold", "", 0.0, 1.0, kDefaults[kThreshold]},
-        {"minimumArea", "Minimum Area", "px", 1.0, 200000.0, kDefaults[kMinimumArea]},
-        {"labelScale", "Label Size", "", 1.0, 6.0, kDefaults[kLabelScale]},
-    };
+    d.version = "1.1.0";
+    EffectParameter colour;
+    colour.id = "targetColour";
+    colour.name = "Target Colour";
+    colour.control = ParameterControl::Colour;
+    colour.components = 4;
+    colour.defaultValue = kDefaults[kTargetRed];
+    EffectParameter threshold{"threshold", "Colour Threshold", "", ParameterControl::Slider, 1, 0.0, 1.0,
+                              kDefaults[kThreshold], {}};
+    EffectParameter minimumArea{"minimumArea", "Minimum Area", "px", ParameterControl::Slider, 1, 1.0, 200000.0,
+                                kDefaults[kMinimumArea], {}};
+    EffectParameter labelScale{"labelScale", "Label Size", "", ParameterControl::Slider, 1, 1.0, 6.0,
+                               kDefaults[kLabelScale], {}};
+    EffectParameter labelMode{"labelMode", "Label", "", ParameterControl::Popup, 1, 0.0, 5.0, kDefaults[kLabelMode], {}};
+    labelMode.choices.assign(std::begin(kLabelModeNames), std::end(kLabelModeNames));
+    EffectParameter connections{"connections", "Connections", "", ParameterControl::Checkbox, 1, 0.0, 1.0,
+                                kDefaults[kConnections], {}};
+    d.parameters = {colour, threshold, minimumArea, labelScale, labelMode, connections};
     return d;
 }
 
@@ -134,9 +150,10 @@ public:
                 mask = moved.confidence;
             } else {
                 linear::ColorDetectionSettings detection;
-                detection.target = {static_cast<float>(parameter(request, kTargetRed)),
+                    detection.target = {static_cast<float>(parameter(request, kTargetRed)),
                                     static_cast<float>(parameter(request, kTargetGreen)),
-                                    static_cast<float>(parameter(request, kTargetBlue)), 1.0F};
+                                    static_cast<float>(parameter(request, kTargetBlue)),
+                                    static_cast<float>(parameter(request, kTargetAlpha))};
                 detection.colorSpace = linear::ColorSpace::Lab;
                 detection.threshold = static_cast<float>(parameter(request, kThreshold));
                 detection.softness = 0.05F;
@@ -203,6 +220,18 @@ public:
     }
 
 private:
+    static linear::LabelMode labelModeOf(double index) {
+        switch (static_cast<int>(std::lround(std::clamp(index, 0.0, 5.0)))) {
+        case 0: return linear::LabelMode::Off;
+        case 2: return linear::LabelMode::Area;
+        case 3: return linear::LabelMode::Dimensions;
+        case 4: return linear::LabelMode::TrackId;
+        case 5: return linear::LabelMode::Confidence;
+        case 1:
+        default: return linear::LabelMode::NodeId;
+        }
+    }
+
     static linear::OverlayStyle styleOf(const RenderRequest& request) {
         linear::OverlayStyle style;
         style.boxesEnabled = true;
@@ -214,13 +243,13 @@ private:
         style.markerShape = linear::MarkerShape::Ring;
         style.markerColor = {0.0F, 1.0F, 0.75F, 0.9F};
         style.markerSize = 8.0F;
-        style.connectionsEnabled = true;
+        style.connectionsEnabled = parameter(request, kConnections) >= 0.5;
         style.topology = linear::ConnectionTopology::NearestNeighbor;
         style.maximumConnections = 24;
         style.connectionRadius = 260.0F;
         style.connectionColor = {0.35F, 0.95F, 1.0F, 0.55F};
         style.connectionWidth = 1.5F;
-        style.labelMode = linear::LabelMode::NodeId;
+        style.labelMode = labelModeOf(parameter(request, kLabelMode));
         style.maximumLabels = 24;
         style.labelLeaders = true;
         style.labelLeaderColor = {0.0F, 1.0F, 0.75F, 0.75F};

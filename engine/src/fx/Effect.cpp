@@ -27,6 +27,14 @@ bool validId(const std::string& id) {
     });
 }
 
+bool parseControl(const std::string& name, ParameterControl& out) {
+    if (name.empty() || name == "slider") { out = ParameterControl::Slider; return true; }
+    if (name == "checkbox") { out = ParameterControl::Checkbox; return true; }
+    if (name == "popup") { out = ParameterControl::Popup; return true; }
+    if (name == "colour" || name == "color") { out = ParameterControl::Colour; return true; }
+    return false;
+}
+
 bool validLibraryName(const std::string& name) {
     if (name.empty() || name.size() > 128) return false;
     if (name == "." || name == "..") return false;
@@ -165,10 +173,35 @@ Result<EffectManifest> parseEffectManifest(std::string_view json) {
             if (duplicate) return makeError("effect.json " + manifest.id + ": parameter '" + parameter.id + "' repeats");
             parameter.name = entry.at("name").isString() ? trim(entry.at("name").asString()) : parameter.id;
             parameter.units = entry.at("units").isString() ? trim(entry.at("units").asString()) : std::string{};
+            const std::string control =
+                entry.at("control").isString() ? trim(entry.at("control").asString()) : std::string{};
+            if (!parseControl(control, parameter.control)) {
+                return makeError("effect.json " + manifest.id + ": parameter '" + parameter.id + "' control '" +
+                                 control + "' is not slider, checkbox, popup or colour");
+            }
             parameter.minimum = entry.at("minimum").isNumber() ? entry.at("minimum").asNumber() : 0.0;
             parameter.maximum = entry.at("maximum").isNumber() ? entry.at("maximum").asNumber() : 1.0;
             parameter.defaultValue =
                 entry.at("default").isNumber() ? entry.at("default").asNumber() : parameter.minimum;
+            parameter.components = static_cast<int>(entry.at("components").isNumber()
+                                                        ? entry.at("components").asInt(1)
+                                                        : (parameter.control == ParameterControl::Colour ? 4 : 1));
+            if (parameter.components < 1 || parameter.components > 4) {
+                return makeError("effect.json " + manifest.id + ": parameter '" + parameter.id +
+                                 "' components must be 1 to 4");
+            }
+            if (parameter.control == ParameterControl::Colour && parameter.components != 4) {
+                return makeError("effect.json " + manifest.id + ": colour parameter '" + parameter.id +
+                                 "' needs 4 components");
+            }
+            if (parameter.control == ParameterControl::Checkbox) {
+                parameter.minimum = 0.0;
+                parameter.maximum = 1.0;
+                if (parameter.defaultValue != 0.0 && parameter.defaultValue != 1.0) {
+                    return makeError("effect.json " + manifest.id + ": checkbox '" + parameter.id +
+                                     "' default must be 0 or 1");
+                }
+            }
             if (!(parameter.minimum < parameter.maximum)) {
                 return makeError("effect.json " + manifest.id + ": parameter '" + parameter.id +
                                  "' needs minimum < maximum");
@@ -176,6 +209,27 @@ Result<EffectManifest> parseEffectManifest(std::string_view json) {
             if (parameter.defaultValue < parameter.minimum || parameter.defaultValue > parameter.maximum) {
                 return makeError("effect.json " + manifest.id + ": parameter '" + parameter.id +
                                  "' default is outside its range");
+            }
+            if (parameter.control == ParameterControl::Popup) {
+                const Json& choices = entry.at("choices");
+                if (!choices.isArray() || choices.size() < 2U) {
+                    return makeError("effect.json " + manifest.id + ": popup '" + parameter.id +
+                                     "' needs at least two choices");
+                }
+                for (const Json& choice : choices.asArray()) {
+                    if (!choice.isString() || trim(choice.asString()).empty()) {
+                        return makeError("effect.json " + manifest.id + ": popup '" + parameter.id +
+                                         "' has a choice that is not a name");
+                    }
+                    parameter.choices.push_back(trim(choice.asString()));
+                }
+                parameter.minimum = 0.0;
+                parameter.maximum = static_cast<double>(parameter.choices.size() - 1U);
+                if (parameter.defaultValue < 0.0 || parameter.defaultValue > parameter.maximum ||
+                    parameter.defaultValue != static_cast<double>(static_cast<int>(parameter.defaultValue))) {
+                    return makeError("effect.json " + manifest.id + ": popup '" + parameter.id +
+                                     "' default must be a whole index into its choices");
+                }
             }
             manifest.parameters.push_back(std::move(parameter));
         }

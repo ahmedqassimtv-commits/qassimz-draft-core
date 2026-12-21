@@ -16,6 +16,8 @@
 //     hand that cache a stale answer. preRender returns the same dependency for every request.
 //   - The output rect may be smaller than the requested rect. A host that needs the rest asks again; it never
 //     assumes the effect covered what it asked for.
+//   - A host may pre-render without ever rendering (it may only want the bounds). An effect must not hold state
+//     that assumes the second pass follows, and must not leak the input it declared if it never comes.
 //
 // Errors are qd::Result and qd::Error, the engine's one error type. Nothing throws across this boundary.
 //
@@ -81,14 +83,30 @@ struct PreRenderAnswer {
     std::string note;
 };
 
+// How the host draws a parameter. Four kinds, because four is what the effects we have actually need: everything
+// Linear declares is a slider, a colour, a popup or a checkbox. Angle, point, layer, button and group parameters,
+// and the whole custom-UI event model, are deliberately absent - they would be an interface built for a UI nobody
+// has written yet.
+enum class ParameterControl {
+    Slider,    // one value between minimum and maximum
+    Checkbox,  // 0 or 1
+    Popup,     // the index of one entry in `choices`
+    Colour,    // four values: red, green, blue, alpha, each 0..1
+};
+
 // One parameter the host draws and stores. A host that does not know the id still shows it by name.
 struct EffectParameter {
     std::string id;
     std::string name;
     std::string units;
+    ParameterControl control = ParameterControl::Slider;
+    // How many values this parameter consumes in RenderRequest::parameters, in order. A colour is four; everything
+    // else is one. A host that stores parameters as a flat array does not have to know the kinds to pass them on.
+    int components = 1;
     double minimum = 0.0;
     double maximum = 1.0;
     double defaultValue = 0.0;
+    std::vector<std::string> choices;  // Popup only
 };
 
 struct EffectDescriptor {

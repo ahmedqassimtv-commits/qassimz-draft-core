@@ -156,7 +156,16 @@ LTEST(linear_overlay_describes_itself) {
     LCHECK(descriptor.id == "fx.linear.overlay");
     LCHECK(descriptor.name == "Linear Overlay");
     LCHECK(descriptor.parameters.size() == 6U);
-    LCHECK(descriptor.parameters[3].id == "threshold");
+    LCHECK(descriptor.parameters[0].control == fx::ParameterControl::Colour);
+    LCHECK(descriptor.parameters[0].components == 4);
+    LCHECK(descriptor.parameters[1].id == "threshold");
+    LCHECK(descriptor.parameters[4].control == fx::ParameterControl::Popup);
+    LCHECK(descriptor.parameters[4].choices.size() == 6U);
+    LCHECK(descriptor.parameters[5].control == fx::ParameterControl::Checkbox);
+    // The values the panel passes are a flat array; the components add up to what render reads.
+    int values = 0;
+    for (const fx::EffectParameter& parameter : descriptor.parameters) values += parameter.components;
+    LCHECK(values == 9);
     for (const fx::EffectParameter& parameter : descriptor.parameters) {
         LCHECK(parameter.minimum < parameter.maximum);
         LCHECK(parameter.defaultValue >= parameter.minimum && parameter.defaultValue <= parameter.maximum);
@@ -278,6 +287,33 @@ LTEST(linear_overlay_manifest_installs_as_a_folder_and_refuses_what_is_wrong) {
     LCHECK_NEAR(manifest.value().parameters[0].defaultValue, 0.18, 1e-9);
 
     // Each refusal names what is wrong rather than accepting a half-read effect.
+    // The three parameter kinds beyond a slider, and what makes each one wrong.
+    const auto typed = fx::parseEffectManifest(R"({
+      "id": "fx.typed", "name": "Typed", "version": "1", "library": "typed.dll",
+      "parameters": [
+        {"id": "tint", "name": "Tint", "control": "colour", "components": 4},
+        {"id": "mode", "name": "Mode", "control": "popup", "choices": ["Off", "On"], "default": 1},
+        {"id": "edges", "name": "Edges", "control": "checkbox", "default": 0}
+      ]
+    })");
+    LCHECK(typed.ok());
+    LCHECK(typed.value().parameters[0].components == 4);
+    LCHECK(typed.value().parameters[1].choices.size() == 2U);
+    LCHECK_NEAR(typed.value().parameters[1].maximum, 1.0, 1e-9);
+    LCHECK_NEAR(typed.value().parameters[2].defaultValue, 0.0, 1e-9);
+    LCHECK(!fx::parseEffectManifest(
+                R"({"id":"a","name":"x","version":"1","library":"a.dll","parameters":[{"id":"p","control":"popup","choices":["only"]}]})")
+                .ok());  // a popup needs two choices
+    LCHECK(!fx::parseEffectManifest(
+                R"({"id":"a","name":"x","version":"1","library":"a.dll","parameters":[{"id":"p","control":"popup","choices":["a","b"],"default":1.5}]})")
+                .ok());  // a popup default is a whole index
+    LCHECK(!fx::parseEffectManifest(
+                R"({"id":"a","name":"x","version":"1","library":"a.dll","parameters":[{"id":"p","control":"colour","components":3}]})")
+                .ok());  // a colour is four components
+    LCHECK(!fx::parseEffectManifest(
+                R"({"id":"a","name":"x","version":"1","library":"a.dll","parameters":[{"id":"p","control":"angle"}]})")
+                .ok());  // angle is not one of the four kinds
+
     LCHECK(!fx::parseEffectManifest("{").ok());
     LCHECK(!fx::parseEffectManifest(R"({"name":"x","version":"1","library":"a.dll"})").ok());       // no id
     LCHECK(!fx::parseEffectManifest(R"({"id":"Bad Id","name":"x","version":"1","library":"a.dll"})").ok());
