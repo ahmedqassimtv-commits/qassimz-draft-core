@@ -92,6 +92,23 @@ def frame_diff(a, b):
     return total / (len(pa) * 255.0)
 
 
+def colours(path):
+    """How many distinct colours a frame has, in 5-bit steps per channel so a codec's own noise is not detail.
+
+    A frame of one colour - black, or a flat fill - has one. That matters here: two black frames differ by zero, so a
+    comparison against a frame with nothing in it passes whatever the export wrote. It passed on an empty sequence
+    for exactly that reason (run 50679371171: every row wrote 0 frames, the reference was black, the exported frame
+    was black, and the difference was 0.0000).
+    """
+    _, _, px = ppm(path)
+    seen = set()
+    for i in range(0, len(px) - 2, 3):
+        seen.add((px[i] >> 3, px[i + 1] >> 3, px[i + 2] >> 3))
+        if len(seen) > 8:
+            return len(seen)
+    return len(seen)
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--app", required=True, help="FilmDraftPro2027 executable")
@@ -179,6 +196,11 @@ def main(argv):
                               capture_output=True, text=True)
         if made.returncode != 0:
             failures.append("the sequence's own frame was not rendered: " + (made.stdout + made.stderr).strip())
+        # The picture has to have something in it before anything is compared: a frame of one colour matches a frame
+        # of one colour whatever was exported, so a comparison on it is not a proof of anything.
+        if reference.is_file() and colours(reference) <= 1:
+            failures.append(f"the sequence's own frame at {args.frame:g}s is one colour: there is nothing to compare, "
+                            f"and a match against it would prove nothing")
         video_rows = [r for r in rows if r["group"] == "video" and r["format"].startswith("h264")]
         if not video_rows:
             unverified.append("no H.264 row to compare a frame from")
@@ -188,6 +210,10 @@ def main(argv):
                                   capture_output=True, text=True)
             if made.returncode != 0:
                 failures.append(f"{r['format']}: the frame was not read back: " + (made.stdout + made.stderr).strip())
+                continue
+            if colours(got) <= 1:
+                failures.append(f"{r['format']}: the frame read back at {args.frame:g}s is one colour, so it matches "
+                                f"any empty frame: this row has not been shown to export a picture")
                 continue
             diff = frame_diff(reference, got)
             ok = diff <= args.tolerance
