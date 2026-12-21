@@ -302,9 +302,13 @@ jobs:
 
                 $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
 
+                # Every screen is taken at a normal desktop size unless the list says otherwise: the runner own desktop is
+                # 1024x768, so a maximised window here is 1040x736 and that is not what "full window size" means.
                 $w = [int]$sh.w
                 $h = [int]$sh.h
-                if ($w -gt 0 -and $h -gt 0) {
+                if ($w -le 0) { $w = 1600 }
+                if ($h -le 0) { $h = 900 }
+                if (-not $sh.splash) {
                   for ($i = 0; $i -lt 80 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 50; $p.Refresh() }
                   $hwnd = $p.MainWindowHandle
                   if ($hwnd -eq 0) {
@@ -326,11 +330,15 @@ jobs:
                 }
                 Write-Host "    exit $($p.ExitCode)"
                 Add-Content -Path $report -Value "screen: $($sh.n)"
+                Add-Content -Path $report -Value "launched: yes"
                 Add-Content -Path $report -Value "exit: $($p.ExitCode)"
-                Add-Content -Path $report -Value "picture: $(if (Test-Path $png) { (Get-Item $png).Length } else { 'none' })"
+                Add-Content -Path $report -Value "size asked: ${w}x${h}"
+                Add-Content -Path $report -Value "picture: $(if (Test-Path $png) { 'yes ' + (Get-Item $png).Length + ' bytes' } else { 'NO' })"
                 Add-Content -Path $report -Value "step error: $(if (Test-Path "$png.error.txt") { (Get-Content -Raw "$png.error.txt").Trim() } else { 'none' })"
-                if (Test-Path $err) { Get-Content $err | ForEach-Object { Write-Host "    err: $_"; Add-Content -Path $report -Value "err: $_" } }
-                if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "    log: $_"; Add-Content -Path $report -Value "log: $_" } }
+                Add-Content -Path $report -Value '--- stderr, last 20 lines'
+                if (Test-Path $err) { Get-Content $err | Select-Object -Last 20 | ForEach-Object { Write-Host "    err: $_"; Add-Content -Path $report -Value "err: $_" } }
+                Add-Content -Path $report -Value '--- stdout, last 20 lines'
+                if (Test-Path $log) { Get-Content $log | Select-Object -Last 20 | ForEach-Object { Write-Host "    log: $_"; Add-Content -Path $report -Value "log: $_" } }
                 if (Test-Path "$png.error.txt") {
                   Get-Content "$png.error.txt" | ForEach-Object { Write-Host "    step: $_" }
                   $failed += $sh.n
