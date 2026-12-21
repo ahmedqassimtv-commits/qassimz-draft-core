@@ -71,6 +71,10 @@ Editor::~Editor() {
 }
 
 bool Editor::load(std::string& error) {
+    // The menus are popup windows of their own, and a throw inside their window procedure would end the process with
+    // 0xC000041D and nothing written down. draftui catches it and hands it here, so it lands in the same event log as
+    // every other failure - one writer, one file.
+    draftui::setMenuErrorReporter([this](const std::string& what) { logEvent("Menu", what); });
     loadPrefs();
     applyLanguage();  // Arabic strings and the mirrored layout, from Preferences > Appearance
     loadShortcuts();
