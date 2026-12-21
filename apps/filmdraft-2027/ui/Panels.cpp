@@ -864,7 +864,26 @@ void Editor::paintTimeline(const Rect& b) {
                 m_c->strokeRoundRect({gx0 + 1, ry + 2, std::max(2.f, gx1 - gx0 - 2), t.h - 4}, 2, 1.5f, T(C::accent));
             }
     }
+    // Thumbnails are asked for before any clip is drawn: askThumb can rebuild the clip and media lists, and a reference
+    // into m_clips held across that rebuild is a dangling read. That is the access violation this function took inside
+    // WM_PAINT (0xC0000005, stack: paintTimeline <- paintPanel <- paintGroup <- paintWorkspace).
     for (const ClipView& c : m_clips) {
+        if (c.media.empty()) continue;
+        bool have = false;
+        {
+            std::lock_guard lock(m_thumbMutex);
+            have = !m_thumbs[c.media].px.empty();
+        }
+        if (have) continue;
+        for (const auto& m : m_media)
+            if (m.path == c.media) {
+                askThumb(m);
+                break;
+            }
+    }
+    for (const ClipView& c : m_clips) {
+        // A clip whose track index outlived its track is not drawn: indexing m_tracks with it is a read past the end.
+        if (c.track >= m_tracks.size()) continue;
         const TrackView& t = m_tracks[c.track];
         const bool dragging = m_dragClip == c.id && m_dragMoved;
         const double start = dragging ? m_dragStart : c.start;
@@ -887,13 +906,13 @@ void Editor::paintTimeline(const Rect& b) {
         m_c->fillRoundRect(r, 2, dim(fill));
         const bool expanded = t.h > 40;
         // A video clip shows its first frame on an open track; an audio clip its file's sound.
-        const std::string& mediaPath = c.media;
+        const std::string mediaPath = c.media;  // a copy: nothing below may hold a reference into m_clips
         if (t.video && expanded && !mediaPath.empty()) {
-            for (const auto& m : m_media)
-                if (m.path == mediaPath) askThumb(m);
             std::lock_guard lock(m_thumbMutex);
             const Thumb& th = m_thumbs[mediaPath];
-            if (!th.px.empty()) {
+            // The picture is only drawn when the buffer really holds w x h pixels: a thumbnail whose size and buffer
+            // disagree would be read past its end by drawImage, which is an access violation, not a wrong picture.
+            if (!th.px.empty() && th.w > 0 && th.h > 0 && th.px.size() >= std::size_t(th.w) * std::size_t(th.h) * 4) {
                 const float tw = std::min(r.w, (t.h - 2) * 16.f / 9.f);
                 m_c->pushClip({r.x, r.y, tw, r.h});
                 m_c->drawImage(th.px.data(), th.w, th.h, th.w * 4, {r.x, r.y, tw, r.h});
@@ -1188,7 +1207,10 @@ void Editor::paintProperties(const Rect& b) {
                         {b.x + 10, b.y + b.h / 2 - h / 2, b.w - 20, h}, st);
         return;
     }
-    const Json& ci = m_clipInfo;
+    // A copy, not a reference. Everything below may call setMotion(), which replaces m_clipInfo with a fresh read;
+    // a reference into the old tree then pointed at freed memory and the rest of the paint - or the drag still
+    // running from this paint - read it. That is the 0xC0000005 in Json::at under mouseMove.
+    const Json ci = m_clipInfo;
     const Json& mo = ci.at("motion");
     const qd_id clip = std::strtoull(ci.at("id").asString().c_str(), nullptr, 10);
     bool isVideo = true;
@@ -1218,9 +1240,16 @@ void Editor::paintProperties(const Rect& b) {
     const double local = m_position - ci.at("start").asNumber();
     const bool animatedAny = mo.at("animated").size() > 0;
     (void)animatedAny;
-    auto isAnimated = [&](const char* prop) {
-        for (const auto& a : mo.at("animated").asArray())
-            if (a.asString() == prop) return true;
+    // Owned by value: a slider's drag lambda captures this by copy and outlives the paint, so it must not hold a
+    // reference into ci, which lives only for this frame.
+    const std::vector<std::string> animNames = [&mo] {
+        std::vector<std::string> n;
+        for (const auto& a : mo.at("animated").asArray()) n.push_back(a.asString());
+        return n;
+    }();
+    auto isAnimated = [animNames](const char* prop) {
+        for (const auto& a : animNames)
+            if (a == prop) return true;
         return false;
     };
     // A property row: label, slider (62 px track, 12 px knob), value (amber, right), keyframe toggle.

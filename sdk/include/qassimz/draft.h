@@ -293,6 +293,13 @@ QD_API int qd_proxies_auto(qd_project* p, const char* out_dir);
 /* [{"source": "...", "proxy": "...", "progress": 0.4, "state": "queued|working|done|failed", "error": "",
  *   "manual": false}] */
 QD_API const char* qd_proxies_status_json(qd_project* p);
+// Export self-check: prove that every export row this machine offers writes a file a reader opens, and say which did
+// not. Returns a JSON object {folder, passed, failed, skipped, summary, rows:[{id,label,codec,encoder,hardware,kind,
+// bytes,frames,width,height,seconds,ran,ok,reason,line}]}; `line` is the sentence to log. Files are written into
+// `folder` (created if missing). Runs on the calling thread and takes as long as the number of rows it tries.
+QD_API const char* qd_export_self_check(const char* folder);
+// The same run as text: one line per row, then the summary as the last line. For a caller with no JSON reader.
+QD_API const char* qd_export_self_check_text(const char* folder);
 /* Proxy presets (Premiere's ingest presets): [{"id": "h264-720", "name": "H.264 720p", "codec": "h264",
  * "height": 720, "available": true, "hardware": false}, ...]. Codecs: "h264" (.mp4, smallest, GPU encoder when
  * there is one), "hevc" (.mp4, the same size at half the bitrate; offered only where this build can encode H.265
