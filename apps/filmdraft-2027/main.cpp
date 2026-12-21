@@ -152,6 +152,29 @@ bool saveWindowPng(HWND hwnd, const std::wstring& path) {
     return ok;
 }
 
+// A picture at the board's own size (FILMDRAFT_SHOT_SIZE=1440x900): the screen is drawn into an offscreen canvas at
+// that design size and saved, so what is compared against the board is the layout at the width the board was measured
+// for, not the width this machine's window happens to have. The window is not involved at all.
+bool saveBoardSizePng(fd::Editor& ed, const std::string& fonts, int w, int h, float scale, const std::wstring& path) {
+    auto canvas = draftui::Canvas::create(w, h, draftui::Scale(scale));
+    if (!canvas.ok()) return false;
+    (void)canvas.value()->loadFonts(fonts);
+    canvas.value()->begin();
+    ed.paint(*canvas.value(), float(w), float(h));
+    if (!canvas.value()->end().ok()) return false;
+    std::vector<unsigned char> bgra(std::size_t(w) * std::size_t(h) * 4);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const draftui::Color c = canvas.value()->pixel(x, y);
+            const std::size_t i = (std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4;
+            bgra[i] = c.b();
+            bgra[i + 1] = c.g();
+            bgra[i + 2] = c.r();
+            bgra[i + 3] = c.a();
+        }
+    return encodePng(bgra.data(), w, h, path);
+}
+
 // A menu is its own window, so a picture of the program with a menu open has to come from the screen, over the union of
 // the window and the open menu (FILMDRAFT_SHOT_SCREEN).
 struct MenuSearch {
@@ -327,6 +350,27 @@ private:
     std::wstring m_shotMenu;    // FILMDRAFT_SHOT_MENU: the control to press before the picture, e.g. "program:quality"
     bool m_menuPressed = false;
     bool m_clicked = false;
+    // The picture this step asked for: the screen drawn at the board's own size when FILMDRAFT_SHOT_SIZE says so,
+    // otherwise the window as it is on screen.
+    bool boardShot(const std::wstring& path) {
+        const std::wstring size = envVar(L"FILMDRAFT_SHOT_SIZE");
+        if (!size.empty() && m_editor) {
+            int w = 0, h = 0;
+            // FILMDRAFT_SHOT_SCALE: the same screen at a Windows display scale. A mark a box has room for at 100 %
+            // can lose its top row at 125 %, because the box and the glyphs round to different device pixels, so a
+            // picture at one scale cannot stand for the others.
+            float scale = 1.0f;
+            const std::wstring sc = envVar(L"FILMDRAFT_SHOT_SCALE");
+            if (!sc.empty()) {
+                wchar_t* end = nullptr;
+                const double v = wcstod(sc.c_str(), &end);
+                if (end && end != sc.c_str() && v >= 0.5 && v <= 4.0) scale = float(v);
+            }
+            if (swscanf_s(size.c_str(), L"%dx%d", &w, &h) == 2 && w > 0 && h > 0)
+                return saveBoardSizePng(*m_editor, m_paths.fonts, w, h, scale, path);
+        }
+        return m_shotScreen ? saveScreenPng(m_hwnd, path) : saveWindowPng(m_hwnd, path);
+    }
     std::string m_checkError;   // FILMDRAFT_SCRIPT's failure, if any
     std::string m_scriptAfterPaint;  // FILMDRAFT_SCRIPT held back until the window has painted once
     int m_exitCode = 0;
@@ -1103,7 +1147,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
                 return 0;
             }
             if (!envVar(L"FILMDRAFT_ABOUT_SHOT").empty()) about();  // saves the dialog and returns
-            const bool saved = m_shotScreen ? saveScreenPng(m_hwnd, m_shot) : saveWindowPng(m_hwnd, m_shot);
+            const bool saved = boardShot(m_shot);
             // A menu is its own window with its own message loop: close it so the program can end after the picture.
             MenuSearch popup;
             EnumWindows(&findMenuWindow, reinterpret_cast<LPARAM>(&popup));
@@ -1134,7 +1178,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         }
         if (w == kShotMenuTimer) {
             KillTimer(m_hwnd, kShotMenuTimer);
-            const bool saved = m_shotScreen ? saveScreenPng(m_hwnd, m_shot) : saveWindowPng(m_hwnd, m_shot);
+            const bool saved = boardShot(m_shot);
             MenuSearch popup;
             EnumWindows(&findMenuWindow, reinterpret_cast<LPARAM>(&popup));
             if (popup.found) PostMessageW(popup.found, WM_KEYDOWN, VK_ESCAPE, 0);

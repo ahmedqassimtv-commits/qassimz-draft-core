@@ -609,7 +609,7 @@ void Editor::paintExportPage(const Rect& a) {
     for (const auto& d : dests)
         if (d.available && m_exportFlags[d.key]) outs += (outs.empty() ? "" : " · ") + std::string(d.label);
     text("Outputs", {pv.x + 129, fy + 18, 80, 14}, 11.5f, C::textFaint);
-    text(outs.empty() ? "Nothing chosen" : outs, {pv.x + 129, fy + 33, pv.w - 129 - 300, 16}, 13, C::textStrong);
+    text(outs.empty() ? "Nothing chosen" : outs, {pv.x + 129, fy + 33, S::fit(pv.w - 429), 16}, 13, C::textStrong);
     if (m_exporting) {
         const Rect prog{pv.right() - 280, fy + 28, 180, 6};
         m_c->fillRoundRect(prog, 3, T(C::sliderTrack));

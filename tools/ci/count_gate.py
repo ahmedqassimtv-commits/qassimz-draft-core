@@ -38,6 +38,11 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 EXPECTED = ROOT / ".github" / "expected_counts.json"
+# Suites that were deliberately taken out of the build, one per line as `suite | reason`. A module removed from the
+# build takes its suites with it, and a suite that no longer runs cannot be measured: without a record of the
+# removal the gate could only fail for ever, or the counts file would have to be edited by hand, which is exactly
+# what it exists to prevent. Same shape as tools/ci/workflow_removals.txt.
+REMOVALS = ROOT / "tools" / "ci" / "suite_removals.txt"
 
 # windows-gpu is its own platform: a runner with a Vulkan device runs checks a GPU-less runner skips, so its
 # numbers cannot be pinned against the plain windows ones. It had no count gate at all until 2026-12-21.
@@ -129,8 +134,24 @@ def update(platform, measured):
     print(f"count gate: wrote {len(measured)} suites for {platform} into {shown}")
 
 
+def load_removals():
+    """The suites whose removal is recorded, with the reason. A line without a reason records nothing."""
+    out = {}
+    if not REMOVALS.exists():
+        return out
+    for line in REMOVALS.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, _, reason = line.partition("|")
+        if key.strip() and reason.strip():
+            out[key.strip()] = reason.strip()
+    return out
+
+
 def check(platform, measured, changed, kind):
     expected = load_expected()
+    removals = load_removals()
     if not expected:
         # An empty file used to mean "check every suite", which meant checking nothing: with no pins, every suite
         # reads as a new one and passes. A gate that pins no number cannot fail, so it is refused outright.
@@ -173,6 +194,9 @@ def check(platform, measured, changed, kind):
         if not key.startswith(prefix(kind)):
             continue  # another job's kind: this run cannot produce it, and is not the one that should
         if platform in entry:
+            if key in removals:
+                print(f"count gate {key}: did not run, its removal is recorded: {removals[key]}")
+                continue
             failures.append(f"{key}: {entry[platform]} checks pinned, none measured: the suite did not run.")
     if failures:
         print(f"count gate: {len(failures)} suite(s) wrong on {platform}:")

@@ -188,7 +188,7 @@ std::string Editor::liveText(const std::string& page, const std::string& s) {
     if (page == "Memory") {
         const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
         if (s.rfind("Installed RAM", 0) == 0) return "Installed RAM " + gb(total);
-        if (s.rfind("FilmDraft Pro and other EffectDraft apps", 0) == 0) return "FilmDraft Pro and other EffectDraft apps " + gb(std::max(0.0, total - reserved));
+        if (s.rfind("FilmDraft Pro and other Draft Space apps", 0) == 0) return "FilmDraft Pro and other Draft Space apps " + gb(std::max(0.0, total - reserved));
         if (s.rfind("Other apps", 0) == 0) return "Other apps " + gb(reserved);
     }
     if (page == "Media Cache" && s.rfind("Using ", 0) == 0) {
@@ -232,7 +232,10 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Graphics/Renderer",
     "Graphics/Default font",
     "Graphics/Default size",
-    "Graphics/Paragraph direction"};
+    "Graphics/Paragraph direction",
+    "Appearance/Interface language",
+    "Appearance/Right-to-left panel layout",
+    "Appearance/Use Vazirmatn for Arabic text"};
 
 // Controls that cannot work, with the reason shown on hover. Key: page/label, exactly as the board writes the row.
 const std::map<std::string, const char*, std::less<>> kWhyNot{
@@ -279,6 +282,15 @@ void Editor::applyRenderBackend() {
     if (!m_project) return;
     const std::string v = prefString("Graphics", "Renderer", "Automatic");
     qd_render_set_backend(m_project, v == "Software only" ? 1 : v == "GPU" ? 2 : 0);
+}
+
+// The two switches the boards put on Preferences > Appearance (board Prefs-Appearance), read the same way the pages
+// write them: Interface language picks the Arabic strings, Right-to-left panel layout mirrors the screens, and Use
+// Vazirmatn for Arabic text picks the Arabic font over the interface font.
+void Editor::applyLanguage() {
+    m_arabic = prefString("Appearance", "Interface language", "English") == "العربية";
+    m_rtl = prefBool("Appearance", "Right-to-left panel layout", false);
+    m_arabicFont = prefBool("Appearance", "Use Vazirmatn for Arabic text", true);
 }
 
 void Editor::loadPrefs() {
@@ -356,6 +368,7 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
     else if (label == "Playback auto-scrolling") o = {"Page Scroll", "Smooth Scroll", "No Scroll"};
     else if (label == "Mouse scrolling") o = {"Horizontal", "Vertical"};
     else if (label == "Interface scale") o = {"100 % (medium)", "System (Windows display scale)"};
+    else if (label == "Interface language") o = {"English", "العربية"};
     else if (label == "Language" && page == "Transcription") o = {"Auto detect · English, Arabic", "English", "Arabic"};
     else if (page == "Labels") {  // the label names, as typed on this page
         for (int i = 0; i < 16; ++i) {
@@ -585,7 +598,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             };
             break;
         }
-        case PrefWidget::Bar: {  // Memory: the part of this computer's RAM the EffectDraft apps may use
+        case PrefWidget::Bar: {  // Memory: the part of this computer's RAM the Draft Space apps may use
             const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
             const double k = total > 0 ? std::clamp((total - reserved) / total, 0.0, 1.0) : w.amount;
             m_c->fillRect(r, T(C::sliderTrack));

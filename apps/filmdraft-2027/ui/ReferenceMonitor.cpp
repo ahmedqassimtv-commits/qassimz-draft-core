@@ -113,10 +113,38 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     std::string shown = source ? m_src.name : m_seqName;
     for (const auto& c : m_clips)
         if (!source && c.track < m_tracks.size() && m_tracks[c.track].video && time >= c.start && time < c.start + c.duration) shown += " · " + c.name;
-    const std::string label = "Reference: " + shown + " · " + tc(time);
-    const float lw = std::min(pic.w - 32, measure(label, 11) + 16);
+    // The name shortens first and the timecode keeps its place: in a narrow panel the frame number is the part that is
+    // being read, so what is given up is the tail of a long file name, ended in an ellipsis rather than cut at the edge.
+    const std::string head = shownText("Reference: ");
+    const std::string tail = " · " + tc(time);
+    const float room = pic.w - 32 - 32;
+    // `shown` shortened to the longest whole characters that fit, with an ellipsis, so a long name is cut between
+    // letters rather than at the box's edge: half a glyph is what the board never draws.
+    std::string mid = shown;
+    const float nameRoom = room - measure(head + tail, 11);
+    if (measure(mid, 11) > nameRoom) {
+        while (!mid.empty()) {
+            std::size_t n = mid.size() - 1;
+            while (n > 0 && (static_cast<unsigned char>(mid[n]) & 0xC0) == 0x80) --n;  // back over a whole character
+            mid.erase(n);
+            if (measure(mid + "\u2026", 11) <= nameRoom) break;
+        }
+        mid += "\u2026";
+    }
+    const std::string label = head + mid + tail;
+    // The pill is 32 wider than the text (16 px each side). The label mixes Arabic and Latin, and the engine measures
+    // the mixed string a little shorter than it lays it out - measured exactly, the last glyph was still cut and the
+    // ellipsis took the timecode instead of the name. The slack is what makes the measurement and the layout agree.
+    const float lw = std::min(pic.w - 32, std::ceil(measure(label, 11)) + 32);
     m_c->fillRoundRect({pic.x + 16, pic.bottom() - 39, lw, 23}, 3, rgba(0x000000B3));
-    text(label, {pic.x + 24, pic.bottom() - 34, lw - 16, 13}, 11, C::text);
+    // No trimming sign on this line. The ellipsis flag installs one, and DirectWrite trims the line to the layout box
+    // in both directions, so a 13 px slot for 11 px text ends in "…" however wide the pill is - which is what took the
+    // frame number off the end of this label in every build since it was drawn. The slot is 15 px tall now, and a name
+    // that does not fit is shortened by the code above rather than by the engine.
+    TextStyle labelStyle;
+    labelStyle.size = 11;
+    labelStyle.color = T(C::text);
+    (void)m_c->text(label, {pic.x + 24, pic.bottom() - 35, lw - 16, 15}, labelStyle);
     auto& ph = hit(pic, "ref:pic");
     ph.right = [this](const Mouse& m) { referenceMenu(m.x, m.y); };
     const float y1 = pic.bottom();

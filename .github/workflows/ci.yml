@@ -848,6 +848,111 @@ jobs:
             row-*.log
             row-*.err
           if-no-files-found: warn
+      # Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, pictured. Two switches on Preferences >
+      # Appearance decide it - Interface language and Right-to-left panel layout - so the settings are written before
+      # the program starts, the way a user who chose Arabic would have them. The Home picture is the opening screen;
+      # the workspace picture opens a project and puts a clip on the timeline first, because the rule that matters most
+      # there is that the timeline, the ruler, the transport and the monitor footer still read left to right inside a
+      # mirrored window. Both are kept as artifacts and looked at; a picture is the only proof of a layout.
+      - name: The Arabic Home and workspace, mirrored
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          $prefs = Join-Path $settings 'preferences.json'
+          # A clean start: the steps before this one start and kill the program, and a killed program leaves a
+          # recovery snapshot that would put the crash-recovery dialog over the picture. What is pictured has to be
+          # the screen, not a dialog a previous step caused.
+          Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
+          # First run done, so the program opens on Home; Arabic strings; the layout mirrored; Vazirmatn on.
+          $arabic = [char]0x0627 + [char]0x0644 + [char]0x0639 + [char]0x0631 + [char]0x0628 + [char]0x064A + [char]0x0629
+          $json = '{"General/First run":"done","Appearance/Interface language":"' + $arabic + '","Appearance/Right-to-left panel layout":true,"Appearance/Use Vazirmatn for Arabic text":true}'
+          Set-Content -Path $prefs -Value $json -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $steps = @(
+            @('project.create', @{ name = 'Aswan Diaries' }),
+            @('media.import', @{ files = @($media) }),
+            @('sequence.fromMedia', @{})
+          ) | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path rtl-steps.json -Value $steps -Encoding utf8
+          $failed = $false
+          # Each screen at the board's size, at 125 % and 150 %, and at the window sizes people actually run: the owner
+          # is at 100 % and still sees letters cut, so the variable is the size, not the scale. Arabic letters carry
+          # marks above and below the Latin line box, and a box that has room for them at one size can lose a row at
+          # another. Every combination is taken and measured, not one of them.
+          $variants = @(
+            @{ tag = ''; size = '1440x900'; scale = '1.0' },
+            @{ tag = '-125'; size = '1440x900'; scale = '1.25' },
+            @{ tag = '-150'; size = '1440x900'; scale = '1.5' },
+            @{ tag = '-1024x640'; size = '1024x640'; scale = '1.0' },
+            @{ tag = '-1152x864'; size = '1152x864'; scale = '1.0' },
+            @{ tag = '-1200x800'; size = '1200x800'; scale = '1.0' },
+            @{ tag = '-1280x720'; size = '1280x720'; scale = '1.0' },
+            @{ tag = '-1366x768'; size = '1366x768'; scale = '1.0' },
+            @{ tag = '-1536x864'; size = '1536x864'; scale = '1.0' },
+            @{ tag = '-1920x1080'; size = '1920x1080'; scale = '1.0' }
+          )
+          $shots = @(@{ name = 'rtl-home'; script = $false }, @{ name = 'rtl-workspace'; script = $true })
+          foreach ($shot in $shots) {
+            foreach ($s in $variants) {
+              $env:FILMDRAFT_SHOT_SCALE = $s.scale
+              $env:FILMDRAFT_SHOT_SIZE = $s.size
+              # Every shot starts clean. A run that is killed, or one that opens a project and exits, leaves a recovery
+              # snapshot, and the next launch puts the crash-recovery dialog over the picture - which is exactly what
+              # happened to the whole workspace sweep the first time it ran.
+              Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
+              $name = "$($shot.name)$($s.tag)"
+              $png = "$PWD\$name.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_SHOT = $png
+              if ($shot.script) { $env:FILMDRAFT_SCRIPT = "$PWD\rtl-steps.json" } else { Remove-Item Env:FILMDRAFT_SCRIPT -ErrorAction SilentlyContinue }
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$PWD\$name.log" -RedirectStandardError "$PWD\$name.err"
+              if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "HANG: $name did not close within 120 s"; $failed = $true }
+              elseif (-not (Test-Path $png)) { Write-Host "$name`: the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+              elseif (Test-Path "$png.error.txt") { Write-Host "$name`: the script gives its own reason:"; Get-Content "$png.error.txt" | Write-Host; $failed = $true }
+              Write-Host "--- $name.log"
+              Get-Content "$PWD\$name.log" -ErrorAction SilentlyContinue | Write-Host
+              Write-Host "--- $name.err"
+              Get-Content "$PWD\$name.err" -ErrorAction SilentlyContinue | Write-Host
+            }
+          }
+          # The same two screens in English at the smallest window and at a common laptop size: the owner reports the
+          # layout running together when the window is small, and the Arabic labels are not the only ones that can
+          # collide. Removing the preferences file is what makes the program start in English again.
+          Remove-Item $prefs -ErrorAction SilentlyContinue
+          $env:FILMDRAFT_SHOT_SCALE = '1.0'
+          foreach ($size in @('1024x640', '1366x768')) {
+            foreach ($shot in $shots) {
+              $env:FILMDRAFT_SHOT_SIZE = $size
+              $name = "en-$($shot.name)-$size"
+              $png = "$PWD\$name.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_SHOT = $png
+              if ($shot.script) { $env:FILMDRAFT_SCRIPT = "$PWD\rtl-steps.json" } else { Remove-Item Env:FILMDRAFT_SCRIPT -ErrorAction SilentlyContinue }
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$PWD\$name.log" -RedirectStandardError "$PWD\$name.err"
+              if (-not $p.WaitForExit(120000)) { $p.Kill(); Write-Host "HANG: $name did not close within 120 s"; $failed = $true }
+              elseif (-not (Test-Path $png)) { Write-Host "$name`: the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+            }
+          }
+          if ($failed) { Write-Error 'the Arabic pictures were not produced; the program output above says why'; exit 1 }
+      - name: Keep the Arabic pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-rtl
+          path: |
+            rtl-*.png
+            rtl-*.log
+            rtl-*.err
+            en-*.png
+            en-*.log
+            en-*.err
+          if-no-files-found: warn
       # The Title tool (board TitleEdit): a new text layer opens it, and the picture is the proof of the screen -
       # the card and its amber ring, the header, the frame with its guides, the layer's box and handles, the tools.
       - name: The Title tool, as a picture

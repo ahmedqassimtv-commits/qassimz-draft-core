@@ -50,7 +50,19 @@ Color waveColor(Color clip) {
 }
 }  // namespace
 
-void Editor::paintPanel(const std::string& id, const Rect& b) {
+void Editor::paintPanel(const std::string& id, const Rect& bIn) {
+    // Board RTL-Rules: "Time: timeline, ruler, playhead, clips, keyframes, scrub bars, transport buttons, monitor
+    // footer, timecodes" stay left to right. The panel itself still takes its mirrored place in the workspace; what it
+    // draws inside keeps its own direction, so the ruler starts at the panel's left edge and the playhead still runs
+    // left to right. Mirroring is switched off around the panel and its box is mirrored by hand, which is the same
+    // thing QML does with LayoutMirroring.enabled: false on the part that holds the time.
+    const bool keepsDirection = id == "timeline" || id == "program" || id == "source" || id == "reference_monitor" ||
+                                id == "timecode";
+    Rect b = bIn;
+    if (m_rtl && keepsDirection) {
+        b.x = m_w - bIn.x - bIn.w;
+        if (m_c) m_c->setMirror(false);
+    }
     if (id == "program" || id == "source") paintMonitor(id == "program", b);
     else if (id == "project") paintProject(b);
     else if (id == "timeline") paintTimeline(b);
@@ -78,6 +90,7 @@ void Editor::paintPanel(const std::string& id, const Rect& b) {
     else if (id == "metadata") paintMetadata(b);
     else if (id == "media_browser") paintMediaBrowser(b);
     else paintEmpty(b, panelTitle(id));
+    if (m_rtl && keepsDirection && m_c) m_c->setMirror(true);
 }
 
 void Editor::paintEmpty(const Rect& b, std::string_view) {
@@ -299,8 +312,16 @@ void Editor::paintProject(const Rect& b) {
         text("No project open", {b.x, b.y + b.h / 2 - 8, b.w, 16}, 12, C::textOff, 400, 1);
         return;
     }
-    text(projectFileName() + " · " + std::to_string(m_media.size()) + (m_media.size() == 1 ? " item" : " items"),
-         {b.x + 8, b.y + 37, b.w - 16, 13}, 11, C::textFaint);
+    // The count is composed, so it is worded here rather than looked up whole: Arabic counts 1, 2, 3 to 10 and 11 up
+    // differently, and one table entry could only ever be right for one of them.
+    const std::size_t nMedia = m_media.size();
+    const std::string mediaCount =
+        !m_arabic ? std::to_string(nMedia) + (nMedia == 1 ? " item" : " items")
+      : nMedia == 1 ? std::string("عنصر واحد")
+      : nMedia == 2 ? std::string("عنصران")
+      : (nMedia >= 3 && nMedia <= 10) ? std::to_string(nMedia) + " عناصر"
+                                      : std::to_string(nMedia) + " عنصرًا";
+    text(projectFileName() + " · " + mediaCount, {b.x + 8, b.y + 37, b.w - 16, 13}, 11, C::textFaint);
     // "1 of 34 items selected", right-aligned on the same line (board ProjectList).
     if (m_selectedMedia >= 0)
         text("1 of " + std::to_string(m_media.size()) + " items selected", {b.x + 8, b.y + 37, b.w - 16, 13}, 11, C::textFaint, 400, 2);
@@ -1144,8 +1165,22 @@ void Editor::paintProperties(const Rect& b) {
                 return;
             }
     if (m_clipInfo.isNull() || !m_clipInfo.isObject()) {
-        text(m_project ? "Select a clip in the Timeline to see its properties" : "", {b.x + 10, b.y + b.h / 2 - 8, b.w - 20, 16}, 12,
-             C::textOff, 400, 1);
+        if (!m_project || !m_c) return;
+        // The sentence gets the room its own font needs: at the narrowest window it is two lines, and it wraps rather
+        // than ending in an ellipsis. It used to be one ellipsised line, which reached the owner as "Select a clip in
+        // the Timeline to see its prop...".
+        const EmptyState es = propertiesEmptyStyle();
+        TextStyle st;
+        st.family = Fonts::ui();  // a setting since #220, not a constant
+        st.size = es.size;
+        st.color = T(C::textOff);
+        st.weight = Weight::Regular;
+        st.wrap = es.wrap;          // the panel's own width decides how many lines
+        st.lineHeight = es.lineHeight;
+        st.ellipsis = es.ellipsis;  // and no line ends in "..."
+        const float h = es.lineHeight * 2 + 2;  // room for the two lines the narrowest panel needs
+        (void)m_c->text("Select a clip in the Timeline to see its properties",
+                        {b.x + 10, b.y + b.h / 2 - h / 2, b.w - 20, h}, st);
         return;
     }
     const Json& ci = m_clipInfo;

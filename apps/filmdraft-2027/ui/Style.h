@@ -38,6 +38,11 @@ struct S {  // sizes (design px)
     // Board Main: menu bar 28 + 1 px border, header 40 + 1 px border, 4 px around and between panel groups.
     static constexpr float menuBar = 29, header = 41, frameMargin = 4;
     // C-Tabs / Main: panel tabs 30 high, text 12 at 8 px, first tab at 10 px, 16 px between, underline 1 px at 26.
+    // A width left over after fixed parts have taken their share, never negative and never so small that a label is a
+    // single character: a panel can be dragged narrower than the sum of its own offsets, and a negative box draws text
+    // backwards across the panel beside it.
+    static float fit(float left) { return left < 24.0f ? 24.0f : left; }
+
     static constexpr float tabRow = 30, tabTextY = 8, tabX = 10, tabGap = 16, tabUnderlineY = 26, tabMenuIcon = 13;
     static constexpr float panelRadius = 4, smallPanelRadius = 6;
     // Monitors (Main, C-MonitorFooter, C-Transport): picture to 313, footer rows at 317 / 341 / 360.
