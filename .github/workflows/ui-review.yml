@@ -123,7 +123,8 @@ jobs:
         shell: pwsh
         timeout-minutes: 120
         run: |
-          $ErrorActionPreference = 'Stop'
+
+          $ErrorActionPreference = 'Continue'
           $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
           if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
@@ -136,8 +137,9 @@ jobs:
           $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
           $media = (Resolve-Path 'tests/media/acceptance').Path
 
-          # What every workspace and edit shot starts from: a project at the job own size and rate, three clips imported, and
-          # the three of them end to end on the timeline.
+          # What every workspace and edit shot starts from: a project at the job own size and rate, three clips imported, the
+          # three of them end to end on the timeline, and the first clip selected so the panels that draw the selection have
+          # something to draw.
           $setupJson = '[["project.create",{"name":"Review","location":"{OUT}"}],["sequence.create",{"name":"Review 1080p25","width":1920,"height":1080,"fps":25}],["media.importChecked",{"files":["{MEDIA}/clip-a.mp4","{MEDIA}/clip-b.mp4","{MEDIA}/clip-c.mp4"]}],["timeline.place",{"media":[0,1,2]}],["clip.select",{"index":0}]]'
 
           # The window is created maximised; the narrow pictures are made by putting it back to a width from outside, the way a
@@ -213,15 +215,30 @@ jobs:
             @{ n='69-narrow-project'; p='D'; setup=$true; w=1024; h=640 }
             @{ n='70-narrow-new-project-dialog'; p='D'; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"home:new"}]]' }
             @{ n='71-narrow-quality-dropdown'; p='D'; setup=$true; menu='src:quality'; w=1024; h=640 }
+            @{ n='80-sweep-1280'; p='D'; setup=$true; w=1280; h=800 }
+            @{ n='80-sweep-1180'; p='D'; setup=$true; w=1180; h=800 }
+            @{ n='80-sweep-1100'; p='D'; setup=$true; w=1100; h=800 }
+            @{ n='80-sweep-1048'; p='D'; setup=$true; w=1048; h=800 }
+            @{ n='80-sweep-1024'; p='D'; setup=$true; w=1024; h=800 }
           )
 
           function Publish-Shots {
-            gh release view ui-review 2>$null | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-              gh release create ui-review --prerelease --title 'FilmDraft Pro 2027 - UI review pictures' --notes 'Taken by the program itself on the Windows runner, one launch per screen. Rolling: every run replaces these assets.'
+            try {
+              gh release view ui-review 2>$null | Out-Null
+              if ($LASTEXITCODE -ne 0) {
+                gh release create ui-review --prerelease --title 'FilmDraft Pro 2027 - UI review pictures' --notes 'Taken by the program itself on the Windows runner, one launch per screen. Rolling: every run replaces these assets.'
+              }
+              $files = Get-ChildItem $out -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.png', '.log', '.err', '.txt', '.json' }
+              if ($files) { gh release upload ui-review $files.FullName --clobber }
+              # Everything, logs and step files included, as one zip: a picture that never came back is only explainable with the
+              # program own output beside it, and a failed screen must not be able to hide that evidence.
+              $zip = Join-Path $PWD 'ui-review-output.zip'
+              if (Test-Path $zip) { Remove-Item $zip }
+              Compress-Archive -Path (Join-Path $out '*') -DestinationPath $zip -ErrorAction SilentlyContinue
+              if (Test-Path $zip) { gh release upload ui-review $zip --clobber }
+            } catch {
+              Write-Host "    publish threw: $($_.Exception.Message)"
             }
-            $files = Get-ChildItem $out -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.png', '.log', '.err', '.txt' }
-            if ($files) { gh release upload ui-review $files.FullName --clobber }
           }
 
           foreach ($phase in @('A', 'B', 'C', 'D')) {
@@ -229,96 +246,107 @@ jobs:
             foreach ($sh in $shots) {
               if ($sh.p -ne $phase) { continue }
               Write-Host "=== $($sh.n)"
-
-              # A known profile every time: first run finished (except for the first-run picture), no crash-recovery folder and
-              # no workspace layout left over from the screen before it.
-              if ($sh.fresh) {
-                Remove-Item -Recurse -Force $settings -ErrorAction SilentlyContinue
-              } else {
-                New-Item -ItemType Directory -Force $settings | Out-Null
-                Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8
-              }
-              Remove-Item -Recurse -Force (Join-Path $settings 'Recovery') -ErrorAction SilentlyContinue
-              Remove-Item -Recurse -Force (Join-Path $settings 'Workspaces') -ErrorAction SilentlyContinue
-              $projDir = Join-Path $out (Join-Path 'projects' $sh.n)
-              New-Item -ItemType Directory -Force $projDir | Out-Null
-
-              $png = Join-Path $out "$($sh.n).png"
-              $log = Join-Path $out "$($sh.n).log"
-              $err = Join-Path $out "$($sh.n).err"
-              Remove-Item $png, "$png.error.txt", $log, $err -ErrorAction SilentlyContinue
-
-              $env:FILMDRAFT_THEME = if ($sh.t) { $sh.t } else { 'dark' }
-              $env:FILMDRAFT_SHOT = ''
-              $env:FILMDRAFT_SCRIPT = ''
-              $env:FILMDRAFT_SCRIPT_AFTER_PAINT = ''
-              $env:FILMDRAFT_SHOT_MENU = ''
-              $env:FILMDRAFT_CLICK = ''
-              $env:FILMDRAFT_SPLASH_SHOT = ''
-              $env:FILMDRAFT_ABOUT_SHOT = ''
-              if ($sh.splash) {
-                $env:FILMDRAFT_SPLASH_SHOT = $png
-              } else {
-                $env:FILMDRAFT_SHOT = $png
-                if ($sh.about) { $env:FILMDRAFT_ABOUT_SHOT = (Join-Path $out "$($sh.n)-dialog.png") }
-                if ($sh.menu) { $env:FILMDRAFT_SHOT_MENU = $sh.menu }
-                if ($sh.click) { $env:FILMDRAFT_CLICK = $sh.click }
-              }
-
-              # The steps as one JSON array: the setup and the screen own steps, joined by hand so a single-step script does not
-              # come out as a bare string.
-              $stepsText = ''
-              if ($sh.setup) { $stepsText = $setupJson }
-              if ($sh.s) {
-                if ($stepsText) { $stepsText = '[' + $stepsText.Trim('[', ']') + ',' + $sh.s.Trim('[', ']') + ']' }
-                else { $stepsText = $sh.s }
-              }
-              if ($stepsText) {
-                $stepsText = $stepsText.Replace('{MEDIA}', $media.Replace('\', '/')).Replace('{OUT}', $projDir.Replace('\', '/'))
-                $stepsFile = Join-Path $out "$($sh.n)-steps.json"
-                Set-Content -Path $stepsFile -Value $stepsText -Encoding utf8
-                Write-Host "    steps: $stepsText"
-                $env:FILMDRAFT_SCRIPT = $stepsFile
-                if ($sh.after) { $env:FILMDRAFT_SCRIPT_AFTER_PAINT = '1' }
-              }
-
-              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
-
-              $w = [int]$sh.w
-              $h = [int]$sh.h
-              if ($w -gt 0 -and $h -gt 0) {
-                for ($i = 0; $i -lt 80 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 50; $p.Refresh() }
-                $hwnd = $p.MainWindowHandle
-                if ($hwnd -eq 0) {
-                  Write-Host "    no window handle: could not resize to ${w}x${h}"
+              try {
+                # A known profile every time: first run finished (except for the first-run picture), no crash-recovery folder
+                # and no workspace layout left over from the screen before it.
+                if ($sh.fresh) {
+                  Remove-Item -Recurse -Force $settings -ErrorAction SilentlyContinue
                 } else {
-                  [ReviewWindow]::ShowWindow($hwnd, 9) | Out-Null
-                  Start-Sleep -Milliseconds 150
-                  [ReviewWindow]::MoveWindow($hwnd, 0, 0, $w, $h, $true) | Out-Null
-                  Write-Host "    resized to ${w}x${h}"
+                  New-Item -ItemType Directory -Force $settings | Out-Null
+                  Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8
                 }
-              }
+                Remove-Item -Recurse -Force (Join-Path $settings 'Recovery') -ErrorAction SilentlyContinue
+                Remove-Item -Recurse -Force (Join-Path $settings 'Workspaces') -ErrorAction SilentlyContinue
+                $projDir = Join-Path $out (Join-Path 'projects' $sh.n)
+                New-Item -ItemType Directory -Force $projDir | Out-Null
 
-              if (-not $p.WaitForExit(180000)) {
-                $p.Kill()
-                Write-Host '    HANG: the program did not close in 180 s'
+                $png = Join-Path $out "$($sh.n).png"
+                $log = Join-Path $out "$($sh.n).log"
+                $err = Join-Path $out "$($sh.n).err"
+                $report = Join-Path $out "$($sh.n)-report.txt"
+                Remove-Item $png, "$png.error.txt", $log, $err, $report -ErrorAction SilentlyContinue
+
+                $env:FILMDRAFT_THEME = if ($sh.t) { $sh.t } else { 'dark' }
+                $env:FILMDRAFT_SHOT = ''
+                $env:FILMDRAFT_SCRIPT = ''
+                $env:FILMDRAFT_SCRIPT_AFTER_PAINT = ''
+                $env:FILMDRAFT_SHOT_MENU = ''
+                $env:FILMDRAFT_CLICK = ''
+                $env:FILMDRAFT_SPLASH_SHOT = ''
+                $env:FILMDRAFT_ABOUT_SHOT = ''
+                if ($sh.splash) {
+                  $env:FILMDRAFT_SPLASH_SHOT = $png
+                } else {
+                  $env:FILMDRAFT_SHOT = $png
+                  if ($sh.about) { $env:FILMDRAFT_ABOUT_SHOT = (Join-Path $out "$($sh.n)-dialog.png") }
+                  if ($sh.menu) { $env:FILMDRAFT_SHOT_MENU = $sh.menu }
+                  if ($sh.click) { $env:FILMDRAFT_CLICK = $sh.click }
+                }
+
+                # The steps as one JSON array: the setup and the screen own steps, joined by hand so a single-step script does
+                # not come out as a bare string.
+                $stepsText = ''
+                if ($sh.setup) { $stepsText = $setupJson }
+                if ($sh.s) {
+                  if ($stepsText) { $stepsText = '[' + $stepsText.Trim('[', ']') + ',' + $sh.s.Trim('[', ']') + ']' }
+                  else { $stepsText = $sh.s }
+                }
+                if ($stepsText) {
+                  $stepsText = $stepsText.Replace('{MEDIA}', $media.Replace('\', '/')).Replace('{OUT}', $projDir.Replace('\', '/'))
+                  $stepsFile = Join-Path $out "$($sh.n)-steps.json"
+                  Set-Content -Path $stepsFile -Value $stepsText -Encoding utf8
+                  Write-Host "    steps: $stepsText"
+                  $env:FILMDRAFT_SCRIPT = $stepsFile
+                  if ($sh.after) { $env:FILMDRAFT_SCRIPT_AFTER_PAINT = '1' }
+                }
+
+                $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput $log -RedirectStandardError $err
+
+                $w = [int]$sh.w
+                $h = [int]$sh.h
+                if ($w -gt 0 -and $h -gt 0) {
+                  for ($i = 0; $i -lt 80 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 50; $p.Refresh() }
+                  $hwnd = $p.MainWindowHandle
+                  if ($hwnd -eq 0) {
+                    Write-Host "    no window handle: could not resize to ${w}x${h}"
+                  } else {
+                    [ReviewWindow]::ShowWindow($hwnd, 9) | Out-Null
+                    Start-Sleep -Milliseconds 150
+                    [ReviewWindow]::MoveWindow($hwnd, 0, 0, $w, $h, $true) | Out-Null
+                    Write-Host "    resized to ${w}x${h}"
+                  }
+                }
+
+                if (-not $p.WaitForExit(180000)) {
+                  $p.Kill()
+                  Write-Host '    HANG: the program did not close in 180 s'
+                  Add-Content -Path $report -Value 'hang: no exit within 180 s'
+                  $failed += $sh.n
+                  continue
+                }
+                Write-Host "    exit $($p.ExitCode)"
+                Add-Content -Path $report -Value "screen: $($sh.n)"
+                Add-Content -Path $report -Value "exit: $($p.ExitCode)"
+                Add-Content -Path $report -Value "picture: $(if (Test-Path $png) { (Get-Item $png).Length } else { 'none' })"
+                Add-Content -Path $report -Value "step error: $(if (Test-Path "$png.error.txt") { (Get-Content -Raw "$png.error.txt").Trim() } else { 'none' })"
+                if (Test-Path $err) { Get-Content $err | ForEach-Object { Write-Host "    err: $_"; Add-Content -Path $report -Value "err: $_" } }
+                if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "    log: $_"; Add-Content -Path $report -Value "log: $_" } }
+                if (Test-Path "$png.error.txt") {
+                  Get-Content "$png.error.txt" | ForEach-Object { Write-Host "    step: $_" }
+                  $failed += $sh.n
+                  continue
+                }
+                if (-not (Test-Path $png)) {
+                  Write-Host '    NO PICTURE'
+                  $failed += $sh.n
+                  continue
+                }
+                Write-Host "    picture: $((Get-Item $png).Length) bytes"
+              } catch {
+                Write-Host "    THREW: $($_.Exception.Message)"
+                Add-Content -Path (Join-Path $out "$($sh.n)-report.txt") -Value "threw: $($_.Exception.Message)"
                 $failed += $sh.n
-                continue
               }
-              Write-Host "    exit $($p.ExitCode)"
-              if (Test-Path $err) { Get-Content $err | ForEach-Object { Write-Host "    err: $_" } }
-              if (Test-Path $log) { Get-Content $log | ForEach-Object { Write-Host "    log: $_" } }
-              if (Test-Path "$png.error.txt") {
-                Get-Content "$png.error.txt" | ForEach-Object { Write-Host "    step: $_" }
-                $failed += $sh.n
-                continue
-              }
-              if (-not (Test-Path $png)) {
-                Write-Host '    NO PICTURE'
-                $failed += $sh.n
-                continue
-              }
-              Write-Host "    picture: $((Get-Item $png).Length) bytes"
             }
             Publish-Shots
           }
@@ -329,6 +357,7 @@ jobs:
           } else {
             Write-Host 'every screen produced a picture and reported no failed step'
           }
+
 
       - name: Keep the pictures as an artifact too
         if: always()
