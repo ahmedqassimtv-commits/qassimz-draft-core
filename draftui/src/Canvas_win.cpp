@@ -17,6 +17,7 @@
 #include <cmath>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace draftui {
@@ -61,6 +62,7 @@ struct Canvas::Impl {
     std::map<std::string, ComPtr<IDWriteTextFormat>> formats;
     std::map<std::uint32_t, ComPtr<ID2D1SolidColorBrush>> brushes;
     std::map<std::string, ComPtr<ID2D1Bitmap>> images;  // drawImageFile, by path
+    std::set<std::string> undecodable;                   // drawImageFile: paths that failed, so each is logged once
     std::map<std::string, std::string> svgText;           // drawSvg: file contents, by path
     std::map<std::string, ComPtr<ID2D1SvgDocument>> svgs; // drawSvg: documents by path, colour and pixel size
     ComPtr<ID2D1DeviceContext5> dc5;                      // SVG drawing (Windows 10 1703+); null when missing
@@ -200,8 +202,21 @@ void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity
             FAILED(dec->GetFrame(0, &frame)) || FAILED(m->wic->CreateFormatConverter(&conv)) ||
             FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                                     WICBitmapPaletteTypeCustom)) ||
-            FAILED(m->target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp)))
+            FAILED(m->target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp))) {
+            // A picture that cannot be decoded draws a placeholder, not nothing. An empty rectangle reads as a design
+            // choice, which is how 231 .webp board assets drew as nothing on every machine without the Store's WebP
+            // package and reached the owner's screen before anyone saw it. The line in the log is the part that makes
+            // the next one ours to find: written once per path, not once per frame.
+            if (m->undecodable.insert(path).second)
+                std::fprintf(stderr, "drawImageFile: %s could not be decoded; drawing a placeholder\n", path.c_str());
+            const Color back = rgba(0x2A2A2AFF), mark = rgba(0xFFFFFF33);
+            fillRect(r, back);
+            strokeRect(r, 1, mark);
+            const float ix = std::max(2.f, r.w * 0.25f), iy = std::max(2.f, r.h * 0.25f);
+            line({r.x + ix, r.y + iy}, {r.right() - ix, r.bottom() - iy}, 1, mark);
+            line({r.right() - ix, r.y + iy}, {r.x + ix, r.bottom() - iy}, 1, mark);
             return;
+        }
     }
     // Exact edges: the picture covers the same device pixels its rectangle would.
     m->target->DrawBitmap(bmp.Get(), m->pixelRect(r), std::clamp(opacity, 0.0f, 1.0f),
