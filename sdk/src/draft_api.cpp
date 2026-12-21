@@ -1,4 +1,4 @@
-// EffectDraft Space - C ABI implementation. The only translation unit whose symbols are exported.
+// EffectDraft Suite - C ABI implementation. The only translation unit whose symbols are exported.
 #include "qassimz/draft.h"
 
 #include <algorithm>
@@ -28,12 +28,15 @@
 #include "qd/project/AutoProxy.h"
 #include "qd/text/GraphicsTemplate.h"
 #include "qd/text/Text.h"
+#include "qd/audio/Transcriber.h"
+#include "qd/audio/AudioCapture.h"
 #include "qd/playback/AudioOutput.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
 #include "qd/project/Recovery.h"
 #include "qd/media/ExportFormats.h"
 #include "qd/media/ExportQueue.h"
+#include "qd/media/ExportPresets.h"
 #include "qd/media/ImageSequence.h"
 #include "qd/media/MediaSandbox.h"
 #include "qd/plugins/Aex.h"
@@ -150,7 +153,7 @@ TimelineViewState toState(const qd_timeline_view* v) {
 
 extern "C" {
 
-const char* qd_version(void) { return "EffectDraft Space / Draft Core 0.4.0"; }
+const char* qd_version(void) { return "EffectDraft Suite / Draft Core 0.4.0"; }
 const char* qd_last_error(void) { return g_error.c_str(); }
 
 const char* qd_node_types_json(void) {
@@ -475,6 +478,20 @@ qd_id qd_sequence_at(qd_project* p, int index) {
     return p->project->sequences[static_cast<size_t>(index)]->id;
 }
 
+qd_id qd_project_active_sequence(qd_project* p) {
+    if (!p) return fail("null project");
+    const int index = p->project->sequenceToOpen();
+    if (index < 0) return fail("the project has no sequence");
+    return p->project->sequences[static_cast<size_t>(index)]->id;
+}
+
+int qd_project_set_active_sequence(qd_project* p, qd_id seq) {
+    if (!p || !seq) return fail("null project or sequence");
+    if (!p->project->findSequence(seq)) return fail("no such sequence");
+    p->project->activeSequence = seq;
+    return 1;
+}
+
 const char* qd_sequence_tracks_json(qd_project* p, qd_id seq) {
     Json arr = Json::array();
     if (auto s = seqOf(p, seq)) {
@@ -524,6 +541,13 @@ qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const char* g
     if (!g) return fail(g);
     auto r = p->editor->addGeneratorClip(*s, track, std::make_shared<NodeGraph>(std::move(g.value())), secs(start),
                                          secs(duration), name ? name : "Generator");
+    return r ? r.value()->id : fail(r);
+}
+
+qd_id qd_clip_add_adjustment(qd_project* p, qd_id seq, qd_id track, double start, double duration, const char* name) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->addAdjustmentClip(*s, track, secs(start), secs(duration), name ? name : "Adjustment Layer");
     return r ? r.value()->id : fail(r);
 }
 
@@ -1664,6 +1688,99 @@ int qd_export_queue_wait(qd_project* p, int timeout_ms) {
     return p->exportQueue->waitIdle(timeout_ms) ? 1 : 0;
 }
 
+namespace {
+
+// The page's settings as the engine's request, for the preset calls that only carry settings: no path, no range.
+ExportJobRequest presetRequestFrom(const qd_export_options& o) {
+    ExportJobRequest req;
+    req.format = o.format && *o.format ? o.format : "h264-mp4";
+    req.profile = o.profile ? o.profile : "";
+    req.crf = o.crf;
+    req.hardware = o.hardware != 0;
+    req.audioCodec = o.audio_codec ? o.audio_codec : "";
+    req.audioBitrate = o.audio_bitrate;
+    req.bitDepth = o.bit_depth > 0 ? o.bit_depth : 0;
+    return req;
+}
+
+void copyOut(const std::string& text, char* out, int size) {
+    if (!out || size <= 0) return;
+    std::strncpy(out, text.c_str(), static_cast<size_t>(size) - 1);
+    out[size - 1] = 0;
+}
+
+void copyField(const std::string& text, char* out, size_t size) {
+    if (!out || size == 0) return;
+    std::strncpy(out, text.c_str(), size - 1);
+    out[size - 1] = 0;
+}
+
+} // namespace
+
+const char* qd_export_presets_json(const char* dir) {
+    static thread_local std::string out;
+    out = exportPresetsJson(dir ? dir : "");
+    return out.c_str();
+}
+
+int qd_export_preset_save(const char* dir, const char* name, const qd_export_options* o, char* pathOut, int pathOutSize) {
+    if (!dir || !*dir) return fail("presets: no folder");
+    if (!name || !*name) return fail("presets: no name");
+    if (!o) return fail("presets: no settings");
+    auto saved = saveExportPreset(dir, exportPresetFromRequest(name, presetRequestFrom(*o)));
+    if (!saved) return fail(saved.error().message);
+    copyOut(*saved, pathOut, pathOutSize);
+    return 1;
+}
+
+int qd_export_preset_read(const char* path, qd_export_preset* out) {
+    if (!path || !*path) return fail("presets: no file");
+    if (!out) return fail("presets: no preset to fill");
+    auto read = readExportPreset(path);
+    if (!read) return fail(read.error().message);
+    std::memset(out, 0, sizeof(*out));
+    copyField(read->name, out->name, sizeof(out->name));
+    copyField(read->format, out->format, sizeof(out->format));
+    copyField(read->profile, out->profile, sizeof(out->profile));
+    copyField(read->audioCodec, out->audio_codec, sizeof(out->audio_codec));
+    out->crf = read->crf;
+    out->hardware = read->hardware ? 1 : 0;
+    out->audio_bitrate = read->audioBitrate;
+    out->bit_depth = read->bitDepth;
+    out->available = read->available ? 1 : 0;
+    copyField(read->reason, out->reason, sizeof(out->reason));
+    return 1;
+}
+
+void qd_export_preset_options(const qd_export_preset* preset, qd_export_options* o) {
+    if (!preset || !o) return;
+    o->format = preset->format;
+    o->profile = preset->profile;
+    o->crf = preset->crf;
+    o->hardware = preset->hardware ? 1 : 0;
+    o->audio_codec = preset->audio_codec;
+    o->audio_bitrate = preset->audio_bitrate;
+    o->bit_depth = preset->bit_depth;
+}
+
+int qd_export_preset_import(const char* dir, const char* source, char* pathOut, int pathOutSize) {
+    if (!dir || !*dir) return fail("presets: no folder");
+    if (!source || !*source) return fail("presets: no file to import");
+    auto copied = importExportPreset(dir, source);
+    if (!copied) return fail(copied.error().message);
+    copyOut(*copied, pathOut, pathOutSize);
+    return 1;
+}
+
+int qd_export_preset_export(const char* dir, const char* name, const char* dest) {
+    if (!dir || !*dir) return fail("presets: no folder");
+    if (!name || !*name) return fail("presets: no name");
+    if (!dest || !*dest) return fail("presets: no destination file");
+    auto copied = exportExportPreset(dir, name, dest);
+    if (!copied) return fail(copied.error().message);
+    return 1;
+}
+
 void qd_set_hardware_decoding(int mode) {
     setHardwareDecoding(mode == 0 ? HardwareMode::Off : mode >= 2 ? HardwareMode::On : HardwareMode::Auto);
 }
@@ -2177,8 +2294,11 @@ Json timelineJson(const Sequence& s) {
                 Json cj = Json::object();
                 cj["id"] = Json(c->id); cj["name"] = c->name; cj["start"] = c->start.toDouble(); cj["duration"] = c->duration.toDouble();
                 cj["sourceIn"] = c->sourceIn.toDouble(); cj["media"] = c->mediaPath;
-                cj["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked"
-                           : c->kind == Clip::Kind::Nested ? "nested" : "generator";
+                cj["kind"] = c->kind == Clip::Kind::Media        ? "media"
+                           : c->kind == Clip::Kind::Linked       ? "linked"
+                           : c->kind == Clip::Kind::Nested       ? "nested"
+                           : c->kind == Clip::Kind::Adjustment   ? "adjustment"
+                                                                 : "generator";
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
@@ -2325,8 +2445,11 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         const Time local = c->localTime(secs(a.at("time").asNumber(c->start.toDouble())));
         Json j = Json::object();
         j["id"] = Json(c->id); j["name"] = c->name; j["media"] = c->mediaPath;
-        j["kind"] = c->kind == Clip::Kind::Media ? "media" : c->kind == Clip::Kind::Linked ? "linked"
-                  : c->kind == Clip::Kind::Nested ? "nested" : "generator";
+        j["kind"] = c->kind == Clip::Kind::Media       ? "media"
+                  : c->kind == Clip::Kind::Linked      ? "linked"
+                  : c->kind == Clip::Kind::Nested      ? "nested"
+                  : c->kind == Clip::Kind::Adjustment  ? "adjustment"
+                                                       : "generator";
         j["start"] = c->start.toDouble(); j["duration"] = c->duration.toDouble(); j["sourceIn"] = c->sourceIn.toDouble();
         j["enabled"] = c->enabled; j["speed"] = c->speed.toDouble(); j["reverse"] = c->reverse;
         j["frameInterpolation"] = c->frameInterpolation == FrameInterpolation::Blending ? 1 : c->frameInterpolation == FrameInterpolation::OpticalFlow ? 2 : 0;
@@ -2998,4 +3121,221 @@ int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char*
     auto r = p->editor->updateTemplateClipSlots(*s, clip, parsed.value());
     return r ? 1 : fail(r);
 }
+
+// ---------------------------------------------------------------- speech-to-text & subtitles
+namespace {
+
+SubtitleClipStyle parseSubtitleStyle(const char* options_json) {
+    SubtitleClipStyle st;
+    if (!options_json || !*options_json) return st;
+    auto parsed = Json::parse(options_json);
+    if (!parsed || !parsed.value().isObject()) return st;
+    const Json& j = parsed.value();
+    if (j.contains("font") && j.at("font").isString()) st.font = j.at("font").asString();
+    if (j.contains("fontSize") && j.at("fontSize").isNumber()) st.fontSize = static_cast<float>(j.at("fontSize").asNumber());
+    if (j.contains("maxCharsPerLine") && j.at("maxCharsPerLine").isNumber())
+        st.maxCharsPerLine = static_cast<int>(j.at("maxCharsPerLine").asInt());
+    if (j.contains("maxLines") && j.at("maxLines").isNumber()) st.maxLines = static_cast<int>(j.at("maxLines").asInt());
+    if (j.contains("language") && j.at("language").isString()) st.language = j.at("language").asString();
+    auto readColor = [&](const char* key, Color& dst) {
+        if (!j.contains(key) || !j.at(key).isArray()) return;
+        const auto& a = j.at(key).asArray();
+        if (a.size() >= 3) {
+            dst.r = static_cast<float>(a[0].asNumber());
+            dst.g = static_cast<float>(a[1].asNumber());
+            dst.b = static_cast<float>(a[2].asNumber());
+            dst.a = a.size() >= 4 ? static_cast<float>(a[3].asNumber()) : 1.0f;
+        }
+    };
+    readColor("textColor", st.textColor);
+    readColor("bgColor", st.bgColor);
+    return st;
+}
+
+} // namespace
+
+const char* qd_transcribe_models_json(void) {
+    g_scratch = whisperModelsJson().dump(0);
+    return g_scratch.c_str();
+}
+
+int qd_transcribe_set_models_dir(const char* dir) {
+    setWhisperModelsDirectory(dir ? dir : "");
+    return 1;
+}
+
+int qd_transcribe_download_model(const char* model_id, int user_consent, qd_progress_fn progress, void* user) {
+    if (!model_id || !*model_id) return fail("model_id is empty");
+    std::function<void(double)> cb;
+    if (progress) cb = [=](double v) { progress(v, user); };
+    auto r = ensureWhisperModel(model_id, user_consent != 0, cb);
+    return r ? 1 : fail(r);
+}
+
+qd_id qd_transcribe_start(qd_project* p, const char* options_json) {
+    if (!options_json || !*options_json) return fail("options_json is empty");
+    auto parsed = Json::parse(options_json);
+    if (!parsed) return fail(parsed);
+    if (!parsed.value().isObject()) return fail("options_json must be a JSON object");
+    const Json& j = parsed.value();
+
+    TranscribeOptions opts;
+    if (j.contains("mediaPath") && j.at("mediaPath").isString()) opts.mediaPath = j.at("mediaPath").asString();
+    if (j.contains("from") && j.at("from").isNumber()) opts.fromSec = j.at("from").asNumber();
+    if (j.contains("to") && j.at("to").isNumber()) opts.toSec = j.at("to").asNumber();
+    if (j.contains("language") && j.at("language").isString()) opts.language = j.at("language").asString();
+    if (j.contains("model") && j.at("model").isString()) opts.modelId = j.at("model").asString();
+    if (j.contains("modelPath") && j.at("modelPath").isString()) opts.modelPath = j.at("modelPath").asString();
+    if (j.contains("expectedSha256") && j.at("expectedSha256").isString())
+        opts.expectedSha256 = j.at("expectedSha256").asString();
+    if (j.contains("allowDownload") && j.at("allowDownload").isBool()) opts.allowDownload = j.at("allowDownload").asBool();
+    if (j.contains("useGpu") && j.at("useGpu").isBool()) opts.useGpu = j.at("useGpu").asBool();
+    if (j.contains("translate") && j.at("translate").isBool()) opts.translateToEnglish = j.at("translate").asBool();
+    if (j.contains("maxCharsPerLine") && j.at("maxCharsPerLine").isNumber())
+        opts.maxCharsPerLine = static_cast<int>(j.at("maxCharsPerLine").asInt());
+    if (j.contains("maxLines") && j.at("maxLines").isNumber()) opts.maxLines = static_cast<int>(j.at("maxLines").asInt());
+    if (j.contains("rtlMarks") && j.at("rtlMarks").isBool()) opts.rtlMarks = j.at("rtlMarks").asBool();
+    if (j.contains("threads") && j.at("threads").isNumber()) opts.threads = static_cast<int>(j.at("threads").asInt());
+
+    if (opts.mediaPath.empty() && j.contains("sequence")) {
+        const qd_id seqId = j.at("sequence").asU64();
+        auto s = seqOf(p, seqId);
+        if (!s) return 0;
+        std::shared_lock pl(p->project->lock);
+        const double dur = std::max(0.0, s->duration().toDouble());
+        const double t0 = std::clamp(opts.fromSec, 0.0, dur);
+        const double t1 = (opts.toSec > t0) ? std::min(opts.toSec, dur) : dur;
+        const double span = t1 - t0;
+        if (span <= 0.0) return fail("sequence has no audio duration in requested range");
+        const size_t frames = static_cast<size_t>(std::ceil(span * 16000.0));
+        auto buf = p->renderer->renderAudio(*s, secs(t0), frames, AudioFormat{16000, 1});
+        if (!buf) return fail(buf);
+        opts.pcm16k = std::move(buf.value().samples());
+        opts.fromSec = t0;
+    }
+
+    auto r = globalTranscriber().start(std::move(opts));
+    return r ? r.value() : fail(r);
+}
+
+const char* qd_transcribe_status_json(qd_id job_id) {
+    auto r = globalTranscriber().status(job_id);
+    if (!r) {
+        fail(r);
+        return nullptr;
+    }
+    g_scratch = r.value().toJson().dump(0);
+    return g_scratch.c_str();
+}
+
+const char* qd_transcribe_result_srt(qd_id job_id) {
+    auto r = globalTranscriber().resultSrt(job_id);
+    if (!r) {
+        fail(r);
+        return nullptr;
+    }
+    g_scratch = r.value();
+    return g_scratch.c_str();
+}
+
+int qd_transcribe_cancel(qd_id job_id) {
+    auto r = globalTranscriber().cancel(job_id);
+    return r ? 1 : fail(r);
+}
+
+int qd_transcribe_wait(qd_id job_id, int timeout_ms) {
+    auto r = globalTranscriber().wait(job_id, timeout_ms);
+    if (!r) {
+        fail(r);
+        return -1;
+    }
+    return r.value() ? 1 : 0;
+}
+
+qd_id qd_subtitle_add_clip(qd_project* p, qd_id seq, qd_id track, const char* text, double start,
+                           double duration, const char* options_json) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!text || !*text) return fail("subtitle text is empty");
+    const SubtitleClipStyle style = parseSubtitleStyle(options_json);
+    auto r = addSubtitleClip(*p->editor, *s, track, text, secs(start), secs(duration), style);
+    return r ? r.value()->id : fail(r);
+}
+
+int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id job_id,
+                                    const char* options_json) {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    auto st = globalTranscriber().status(job_id);
+    if (!st) {
+        fail(st);
+        return -1;
+    }
+    if (st.value().state != TranscribeState::Done) {
+        fail("transcription job is not finished");
+        return -1;
+    }
+    const SubtitleClipStyle style = parseSubtitleStyle(options_json);
+    auto r = applySubtitlesToTimeline(*p->editor, *s, track, st.value().segments, style);
+    if (!r) {
+        fail(r);
+        return -1;
+    }
+    return static_cast<int>(r.value().size());
+}
+
+// ---------------------------------------------------------------- audio capture
+struct qd_audio_capture {
+    AudioCapture impl;
+};
+
+const char* qd_audio_capture_devices_json(void) {
+    g_scratch = audioCaptureDevicesJson().dump(0);
+    return g_scratch.c_str();
+}
+
+qd_audio_capture* qd_audio_capture_create(void) {
+    return new qd_audio_capture();
+}
+
+void qd_audio_capture_free(qd_audio_capture* cap) {
+    delete cap;
+}
+
+int qd_audio_capture_set_device(qd_audio_capture* cap, const char* device_id) {
+    if (!cap) return fail("audio capture handle is null");
+    auto r = cap->impl.setDevice(device_id ? device_id : "");
+    return r ? 1 : fail(r);
+}
+
+int qd_audio_capture_start(qd_audio_capture* cap, const char* wav_path, int sample_rate, int channels) {
+    if (!cap) return fail("audio capture handle is null");
+    CaptureConfig cfg;
+    cfg.outputWavPath = wav_path ? wav_path : "";
+    cfg.sampleRate = sample_rate > 0 ? sample_rate : 48000;
+    cfg.channels = channels > 0 ? channels : 1;
+    auto r = cap->impl.start(cfg);
+    return r ? 1 : fail(r);
+}
+
+int qd_audio_capture_stop(qd_audio_capture* cap) {
+    if (!cap) return fail("audio capture handle is null");
+    auto r = cap->impl.stop();
+    return r ? 1 : fail(r);
+}
+
+double qd_audio_capture_level(qd_audio_capture* cap) {
+    if (!cap) return 0.0;
+    return static_cast<double>(cap->impl.peakLevel());
+}
+
+const char* qd_audio_capture_status_json(qd_audio_capture* cap) {
+    if (!cap) {
+        fail("audio capture handle is null");
+        return nullptr;
+    }
+    g_scratch = cap->impl.statusJson().dump(0);
+    return g_scratch.c_str();
+}
+
 

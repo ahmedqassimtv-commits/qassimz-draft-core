@@ -153,7 +153,7 @@ gh api -X PUT $R/pulls/N/merge -f merge_method=merge -f sha=$sha
 
 - EffectDraft هو اسم الشركة والبراند، وصاحب حقوق النشر.
 - مكتبة المحرك اسمها `EffectDraftCore.dll`.
-- برنامج التثبيت اسمه **EffectDraft Space**.
+- برنامج التثبيت اسمه **EffectDraft Suite**.
 - الموقع الوحيد effectdraft.com، وdraft.qassimz.com اتلغى.
 - OpenH264 وZT Nature فاضلين زي ما هما لحد المراجعة القانونية، وZT Nature مستني رخصة مكتوبة.
 - «البرنامج خلص» معناها إنه بيمنتج فيديو، وبيحط مؤثرات، وبيرندر كل الصيغ زي Adobe، واختبار القبول بيثبت ده.
