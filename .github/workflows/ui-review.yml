@@ -152,9 +152,35 @@ jobs:
             '  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool repaint);',
             '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, ref Rect r);',
             '  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }',
+            '  [DllImport("user32.dll", CharSet = CharSet.Ansi)] public static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);',
+            '  [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);',
+            '  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);',
+            '  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)] public struct DEVMODE {',
+            '    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;',
+            '    public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra; public int dmFields;',
+            '    public int dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;',
+            '    public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;',
+            '    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;',
+            '    public short dmLogPixels; public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;',
+            '    public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;',
+            '  }',
+            '  public static string SetResolution(int w, int h) {',
+            '    var dm = new DEVMODE();',
+            '    dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));',
+            '    if (!EnumDisplaySettings(null, -1, ref dm)) return "EnumDisplaySettings failed, screen " + GetSystemMetrics(0) + "x" + GetSystemMetrics(1);',
+            '    dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = 0x80000 | 0x100000;',
+            '    const int code = ChangeDisplaySettings(ref dm, 0);',
+            '    return "ChangeDisplaySettings " + code + ", screen now " + GetSystemMetrics(0) + "x" + GetSystemMetrics(1);',
+            '  }',
             '}'
           ) -join ([char]10)
           Add-Type -TypeDefinition $win
+
+          # The runner desktop is 1024x768 and a window cannot usefully be bigger than the screen it is drawn on, so the desktop
+          # is put to 1920x1080 before anything launches. Best effort: if the display driver refuses, the window is still resized
+          # from outside and the rect logged beside every picture says what was actually taken.
+          Write-Host ("desktop: " + [ReviewWindow]::SetResolution(1920, 1080))
+          Start-Sleep -Seconds 2
 
           $shots = @(
             @{ n='01-first-run'; p='A'; fresh=$true }
@@ -314,8 +340,8 @@ jobs:
                 # 1024x768, so a maximised window here is 1040x736 and that is not what "full window size" means.
                 $w = [int]$sh.w
                 $h = [int]$sh.h
-                if ($w -le 0) { $w = 1600 }
-                if ($h -le 0) { $h = 900 }
+                if ($w -le 0) { $w = 1920 }
+                if ($h -le 0) { $h = 1080 }
                 # The window is resized from outside, repeatedly, until the picture is taken. One MoveWindow is not enough: the
                 # program itself calls ShowWindow(SW_SHOWMAXIMIZED) after its own start-up work, which lands after the first
                 # resize and puts the window back to the runner desktop (that is why the first run's pictures all came back
