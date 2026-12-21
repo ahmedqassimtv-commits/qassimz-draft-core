@@ -1015,10 +1015,19 @@ jobs:
           $failed = $false
           foreach ($theme in @('dark', 'light')) {
             foreach ($c in $cases) {
+              # A project with a clip on the timeline, so the workspace is on screen: without it the program opens on
+              # Home, there is no panel to press, and the pair photographs a screen that has no panels in it.
+              $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+              $media = $media -replace '\\', '/'
+              $json = '[["project.create",{"name":"Press"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}]]'
+              Set-Content -Path press-project.json -Value $json -Encoding utf8
               # Written out by hand: ConvertTo-Json unwraps a one-element array to the element, and the script reader
               # then sees a bare pair instead of a list of steps ("a step is not [name, params]") - which is how the
               # first run of this step produced two identical pictures and passed.
-              $steps = '[["ui.press",{"x":' + $c.x + ',"y":' + $c.y + '}]]'
+              # The press step goes after the project steps: one script for the held run, the project alone for the
+              # released one, so the two pictures are the same screen with and without a finger on it.
+              $press = '["ui.press",{"x":' + $c.x + ',"y":' + $c.y + '}]'
+              $steps = $json.Substring(0, $json.Length - 1) + ',' + $press + ']'
               Set-Content -Path press-steps.json -Value $steps -Encoding utf8
               foreach ($state in @('held', 'released')) {
                 $png = "$PWD\press-$theme-$($c.size)-$state.png"
@@ -1031,7 +1040,8 @@ jobs:
                   $env:FILMDRAFT_SCRIPT = "$PWD\press-steps.json"
                   $env:FILMDRAFT_SCRIPT_AFTER_PAINT = '1'
                 } else {
-                  Remove-Item Env:FILMDRAFT_SCRIPT -ErrorAction SilentlyContinue
+                  # The released picture has to be the same screen with no press: the same project, no press step.
+                  $env:FILMDRAFT_SCRIPT = "$PWD\press-project.json"
                   Remove-Item Env:FILMDRAFT_SCRIPT_AFTER_PAINT -ErrorAction SilentlyContinue
                 }
                 # First run done, so the program opens on the workspace: without this the run shows the welcome
