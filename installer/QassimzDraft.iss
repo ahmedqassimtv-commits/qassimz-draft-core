@@ -25,8 +25,8 @@
 ;                                       build shipped (GPL-2.0 section 3; see encoder-gpl/BUILD.md)
 ;  %APPDATA% / %LOCALAPPDATA%\FilmDraft Pro\  <- settings, caches, plug-ins, crash reports (never Program Files)
 ;
-;  Motion Draft Pro, Foto Draft, Sound Draft and the Draft Space hub get their folders and components here when
-;  they exist: an installer that lists a missing folder does not build.
+;  MotionDraft Pro, FotoDraft, AudioDraft and the EffectDraft Suite hub get their folders and components here
+;  when they exist: an installer that lists a missing folder does not build.
 ; =====================================================================
 
 #define AppName      "FilmDraft Pro 2027"

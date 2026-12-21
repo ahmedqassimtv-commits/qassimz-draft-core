@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - proxy generation.
+// Draft Core engine (EffectDraft Suite) - proxy generation.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

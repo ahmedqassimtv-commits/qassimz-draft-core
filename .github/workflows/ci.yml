@@ -50,13 +50,13 @@ jobs:
           # Per suite, not one total per platform: a merge in another lane changes other suites' lines and cannot
           # move this branch's, so two pull requests touching unrelated files both stay green through each other's
           # merges. On a pull request only the suites its own diff touches are checked; on main, every suite.
-          CHANGED=""
+          : > changed.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
-            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
           fi
-          python3 tools/ci/count_gate.py --platform linux --kind qd-tests --output qd-tests.txt --changed $CHANGED
-          python3 tools/ci/count_gate.py --platform linux --kind junit --output qcore-junit.xml --changed $CHANGED
+          python3 tools/ci/count_gate.py --platform linux --kind qd-tests --output qd-tests.txt --changed-file changed.txt
+          python3 tools/ci/count_gate.py --platform linux --kind junit --output qcore-junit.xml --changed-file changed.txt
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
       # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
       - name: Keep the counts this job measured
@@ -166,12 +166,12 @@ jobs:
           # Ubuntu 24.04 kernels use high mmap entropy that TSAN can't handle
           sudo sysctl vm.mmap_rnd_bits=28 || true
           TSAN_OPTIONS="halt_on_error=1 suppressions=$PWD/tests/tsan.supp" ./build-tsan/qd-tests | tee qd-tests-tsan.txt
-          CHANGED=""
+          : > changed.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
-            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
           fi
-          python3 tools/ci/count_gate.py --platform tsan --kind qd-tests --output qd-tests-tsan.txt --changed $CHANGED
+          python3 tools/ci/count_gate.py --platform tsan --kind qd-tests --output qd-tests-tsan.txt --changed-file changed.txt
 
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
       # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
@@ -218,12 +218,12 @@ jobs:
           # Memory errors, leaks (fontconfig's own global config suppressed, tests/lsan.supp) and undefined behaviour.
           ASAN_OPTIONS="detect_leaks=1:halt_on_error=1" LSAN_OPTIONS="suppressions=$PWD/tests/lsan.supp" \
           UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" ./build-asan/qd-tests | tee qd-tests-asan.txt
-          CHANGED=""
+          : > changed.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
-            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
           fi
-          python3 tools/ci/count_gate.py --platform asan --kind qd-tests --output qd-tests-asan.txt --changed $CHANGED
+          python3 tools/ci/count_gate.py --platform asan --kind qd-tests --output qd-tests-asan.txt --changed-file changed.txt
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
       # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
       - name: Keep the counts this job measured
@@ -315,12 +315,12 @@ jobs:
         run: |
           sudo sysctl vm.mmap_rnd_bits=28 || true
           TSAN_OPTIONS="halt_on_error=1" ctest --test-dir build-qtsan/qcore -j4 --timeout 300 --output-on-failure --output-junit $PWD/qcore-tsan-junit.xml
-          CHANGED=""
+          : > changed.txt
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch --no-tags origin "${{ github.base_ref }}"
-            CHANGED=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed.txt
           fi
-          python3 tools/ci/count_gate.py --platform tsan --kind junit --output qcore-tsan-junit.xml --changed $CHANGED
+          python3 tools/ci/count_gate.py --platform tsan --kind junit --output qcore-tsan-junit.xml --changed-file changed.txt
 
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
       # those numbers in. A pull request keeps nothing, because a pull request never edits the file.
@@ -406,14 +406,14 @@ jobs:
         shell: pwsh
         run: |
           # pwsh takes a step's result from its last command only: each gate's exit code is checked on its own.
-          $changed = @()
+          Set-Content -Path changed.txt -Value "" -Encoding utf8
           if ("${{ github.event_name }}" -eq "pull_request") {
             git fetch --no-tags origin "${{ github.base_ref }}"
-            $changed = git diff --name-only "origin/${{ github.base_ref }}...HEAD"
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" | Set-Content -Path changed.txt -Encoding utf8
           }
-          python tools/ci/count_gate.py --platform windows --kind qd-tests --output qd-tests.txt --changed @changed
+          python tools/ci/count_gate.py --platform windows --kind qd-tests --output qd-tests.txt --changed-file changed.txt
           $qd = $LASTEXITCODE
-          python tools/ci/count_gate.py --platform windows --kind junit --output qcore-junit.xml --changed @changed
+          python tools/ci/count_gate.py --platform windows --kind junit --output qcore-junit.xml --changed-file changed.txt
           $qcore = $LASTEXITCODE
           if ($qd -ne 0 -or $qcore -ne 0) { exit 1 }
       # Main is the only writer of the counts file: this job keeps what it measured and the record job below writes
@@ -852,3 +852,69 @@ jobs:
           git add .github/expected_counts.json
           git commit -m "ci: record the counts main measured in run ${{ github.run_id }}"
           git push
+
+  # The owner's measure of "the program is done": a whole editing job driven through the program's own handlers and
+  # every row of the export matrix written out, then read back. Not a unit test and not a smoke test: if this is red,
+  # the program does not do the job, and a pull request that makes it red does not merge.
+  acceptance:
+    name: acceptance (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 240
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+      - name: Build
+        run: cmake --build --preset windows-release
+      - name: The job - cut, dissolve, grade, title, normalize, save, reopen, export every row
+        shell: pwsh
+        timeout-minutes: 120
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          $cli = Get-ChildItem -Path build\windows-release -Filter qdraft-cli.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          if (-not $cli) { Write-Error 'qdraft-cli.exe was not built'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          python tools/ci/acceptance_film.py --app $exe.FullName --cli $cli.FullName --out acceptance-out
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the acceptance run failed: the table above says which rows and why'; exit 1 }
+      - name: What the run said and what it measured
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-report
+          path: |
+            acceptance-out/app.log
+            acceptance-out/trace.log
+            acceptance-out/Acceptance.fdproj
+            acceptance-out/exports/acceptance_manifest.tsv
+            acceptance-out/*.ppm
+            acceptance-out/*.png
+          if-no-files-found: warn
+      - name: The files themselves, when something went wrong
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-files
+          path: acceptance-out/exports/**
+          if-no-files-found: warn

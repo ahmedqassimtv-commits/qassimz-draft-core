@@ -1,5 +1,6 @@
 // DraftUI - Canvas on Direct2D (WIC bitmap target) and DirectWrite (fonts loaded from files, Arabic falling back to
 // Vazirmatn). The software target is used so a test draws the same pixels on any machine, GPU or not.
+#include "draftui/Assets.h"
 #include "draftui/Canvas.h"
 
 #include <windows.h>
@@ -10,6 +11,7 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <cmath>
@@ -189,8 +191,12 @@ void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity
         ComPtr<IWICBitmapDecoder> dec;
         ComPtr<IWICBitmapFrameDecode> frame;
         ComPtr<IWICFormatConverter> conv;
-        if (!m->wic || FAILED(m->wic->CreateDecoderFromFilename(widen(path).c_str(), nullptr, GENERIC_READ,
-                                                               WICDecodeMetadataCacheOnLoad, &dec)) ||
+        // From the sealed pack when the program has one, else from disk (assets::read decides).
+        const auto bytes = assets::read(path);
+        ComPtr<IWICStream> stream;
+        if (!bytes || bytes->empty() || !m->wic || FAILED(m->wic->CreateStream(&stream)) ||
+            FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes->data()), DWORD(bytes->size()))) ||
+            FAILED(m->wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &dec)) ||
             FAILED(dec->GetFrame(0, &frame)) || FAILED(m->wic->CreateFormatConverter(&conv)) ||
             FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                                     WICBitmapPaletteTypeCustom)) ||
@@ -243,12 +249,9 @@ bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
     if (!doc) {
         auto& text = m->svgText[path];
         if (text.empty()) {
-            FILE* f = nullptr;
-            if (_wfopen_s(&f, widen(path).c_str(), L"rb") != 0 || !f) return false;
-            char buf[4096];
-            for (std::size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, n);
-            std::fclose(f);
-            if (text.empty()) return false;
+            auto t = assets::readText(path);
+            if (!t || t->empty()) return false;
+            text = std::move(*t);
         }
         // The icon's colour and size: currentColor becomes the colour, the root fills the viewport (its viewBox
         // scales the drawing), and a translucent colour becomes the root's opacity.
@@ -288,21 +291,30 @@ void Canvas::pushClip(const Rect& r) { m->target->PushAxisAlignedClip(m->pixelRe
 void Canvas::popClip() { m->target->PopAxisAlignedClip(); }
 
 qd::Result<void> Canvas::loadFonts(const std::string& folder) {
-    namespace fs = std::filesystem;
     ComPtr<IDWriteFontSetBuilder1> builder;
     HRESULT h = m->dwrite->CreateFontSetBuilder(&builder);
     if (FAILED(h)) return qd::makeError(hr("draftui: font set builder", h));
-    std::error_code ec;
+    // Fonts come as bytes (from the sealed pack, or from the loose folder in a development build) and are handed to
+    // DirectWrite from memory, so an installed program never has its fonts as files on disk. One in-memory loader
+    // for the process, registered once on the shared factory.
+    static ComPtr<IDWriteInMemoryFontFileLoader> memory;
+    if (!memory) {
+        if (FAILED(h = m->dwrite->CreateInMemoryFontFileLoader(&memory))) return qd::makeError(hr("draftui: font loader", h));
+        if (FAILED(h = m->dwrite->RegisterFontFileLoader(memory.Get()))) return qd::makeError(hr("draftui: font loader", h));
+    }
     int added = 0;
-    for (const auto& entry : fs::directory_iterator(fs::path(std::u8string(reinterpret_cast<const char8_t*>(folder.data()), folder.size())), ec)) {
-        auto ext = entry.path().extension().wstring();
-        for (auto& ch : ext) ch = wchar_t(towlower(ch));
-        if (ext != L".ttf" && ext != L".otf") continue;
+    for (const std::string& path : assets::filesIn(folder)) {
+        std::string ext = std::filesystem::path(path).extension().string();
+        for (auto& ch : ext) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+        if (ext != ".ttf" && ext != ".otf") continue;
+        const auto bytes = assets::read(path);
+        if (!bytes || bytes->empty()) continue;
         ComPtr<IDWriteFontFile> file;
-        if (FAILED(m->dwrite->CreateFontFileReference(entry.path().c_str(), nullptr, &file))) continue;
+        // A null owner makes DirectWrite keep its own copy of the bytes.
+        if (FAILED(memory->CreateInMemoryFontFileReference(m->dwrite.Get(), bytes->data(), UINT32(bytes->size()), nullptr, &file)))
+            continue;
         if (SUCCEEDED(builder->AddFontFile(file.Get()))) ++added;
     }
-    if (ec) return qd::makeError("draftui: the fonts folder could not be read: " + folder);
     if (added == 0) return qd::makeError("draftui: no .ttf or .otf font in " + folder);
     ComPtr<IDWriteFontSet> set;
     if (FAILED(h = builder->CreateFontSet(&set))) return qd::makeError(hr("draftui: font set", h));

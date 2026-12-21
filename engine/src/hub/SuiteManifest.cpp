@@ -6,11 +6,11 @@ namespace qd::hub::detail {
 
 extern const char* const kSuiteManifest = R"({
   "schemaVersion": "1.0.0",
-  "suiteName": "EffectDraft Space",
+  "suiteName": "EffectDraft Suite",
   "apps": [
     {
       "id": "draft-space",
-      "displayName": "EffectDraft Space",
+      "displayName": "EffectDraft Suite",
       "adobeEquivalent": "Creative Cloud Desktop",
       "category": "manager",
       "wave": 0,
