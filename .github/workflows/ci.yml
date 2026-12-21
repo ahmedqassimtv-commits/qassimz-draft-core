@@ -852,3 +852,69 @@ jobs:
           git add .github/expected_counts.json
           git commit -m "ci: record the counts main measured in run ${{ github.run_id }}"
           git push
+
+  # The owner's measure of "the program is done": a whole editing job driven through the program's own handlers and
+  # every row of the export matrix written out, then read back. Not a unit test and not a smoke test: if this is red,
+  # the program does not do the job, and a pull request that makes it red does not merge.
+  acceptance:
+    name: acceptance (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 240
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+      - name: Build
+        run: cmake --build --preset windows-release
+      - name: The job - cut, dissolve, grade, title, normalize, save, reopen, export every row
+        shell: pwsh
+        timeout-minutes: 120
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          $cli = Get-ChildItem -Path build\windows-release -Filter qdraft-cli.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          if (-not $cli) { Write-Error 'qdraft-cli.exe was not built'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          python tools/ci/acceptance_film.py --app $exe.FullName --cli $cli.FullName --out acceptance-out
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the acceptance run failed: the table above says which rows and why'; exit 1 }
+      - name: What the run said and what it measured
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-report
+          path: |
+            acceptance-out/app.log
+            acceptance-out/trace.log
+            acceptance-out/Acceptance.fdproj
+            acceptance-out/exports/acceptance_manifest.tsv
+            acceptance-out/*.ppm
+            acceptance-out/*.png
+          if-no-files-found: warn
+      - name: The files themselves, when something went wrong
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-files
+          path: acceptance-out/exports/**
+          if-no-files-found: warn
