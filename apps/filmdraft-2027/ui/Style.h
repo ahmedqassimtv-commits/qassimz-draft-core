@@ -12,7 +12,13 @@ using draftui::rgba;
 
 struct C {  // colours (boards)
     static constexpr Color pasteboard = rgb(0x111111), bar = rgb(0x1B1B1B), panel = rgb(0x1E1E1E);
-    static constexpr Color barBorder = rgba(0xFFFFFF0F), panelRing = rgba(0xFFFFFF0A), divider = rgba(0xFFFFFF1F);
+    // The panel ring is the divider's own value, white at 12 %, not the boards' 4 %: at 4 % the ring over a #1E1E1E
+    // panel is #272727 against the #111111 gutter - 8 levels of 255 - and beside a monitor whose letterbox is also
+    // #111111 the separation disappears completely. The geometry is unchanged: the gutter is still the layout's 4 px
+    // and the ring is still 1 px. Only the value moves, and only for panels - a dialog's frame and a Home card keep
+    // panelRing, because they are not panels and their screens are already agreed.
+    static constexpr Color barBorder = rgba(0xFFFFFF0F), panelRing = rgba(0xFFFFFF0A), panelEdge = rgba(0xFFFFFF1F),
+                         divider = rgba(0xFFFFFF1F);
     static constexpr Color textStrong = rgb(0xF2F2F2), text = rgb(0xDBDBDB), textMuted = rgb(0xAFAFAF);
     static constexpr Color textFaint = rgb(0x8A8A8A), textOff = rgb(0x6D6D6D);
     static constexpr Color accent = rgb(0xF0A34A), onAccent = rgb(0x1C1206), accentSoft = rgba(0xF0A34A33);

@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - font lookup through fontconfig (Linux, macOS).
+// Draft Core engine (EffectDraft Suite) - font lookup through fontconfig (Linux, macOS).
 #include "FontLocator.h"
 
 #include <fontconfig/fontconfig.h>

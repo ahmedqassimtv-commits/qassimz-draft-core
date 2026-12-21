@@ -221,6 +221,100 @@ void Editor::paintProgress(const Rect& b) {
     if (jobs.empty()) text("Nothing is running", {b.x, b.y + 40, b.w, 14}, 12, C::textOff, 400, 1);
 }
 
+// ---------------------------------------------------------------- Export Queue
+namespace {
+std::string minutesLeft(double seconds) {
+    if (seconds < 0) return "";
+    const int s = int(seconds + 0.5);
+    if (s < 60) return std::to_string(s) + " s left";
+    const int m = (s + 59) / 60;
+    return std::to_string(m) + " min left";
+}
+}  // namespace
+
+std::vector<ExportQueueRow> exportQueueRows(const std::string& queueJson, bool* paused) {
+    std::vector<ExportQueueRow> rows;
+    if (paused) *paused = false;
+    auto parsed = Json::parse(queueJson);
+    if (!parsed || !parsed.value().isObject()) return rows;
+    const Json& q = parsed.value();
+    if (paused) *paused = q.at("paused").asBool(false);
+    const Json& jobs = q.at("jobs");
+    if (!jobs.isArray()) return rows;
+    for (const Json& job : jobs.asArray()) {
+        ExportQueueRow row;
+        row.id = job.at("id").asU64(0);
+        const std::string sequence = job.at("sequenceName").asString();
+        const std::string format = job.at("formatLabel").asString();
+        row.title = sequence.empty() ? format : (format.empty() ? sequence : sequence + " · " + format);
+        row.state = job.at("state").asString();
+        row.reason = job.at("error").asString();
+        row.progress = job.at("progress").asNumber(0);
+        // The file being written, then how far along it is - a done job says what it wrote instead of a time.
+        std::string file = job.at("path").asString();
+        const std::size_t slash = file.find_last_of("/\\");
+        if (slash != std::string::npos) file = file.substr(slash + 1);
+        row.detail = file;
+        if (row.state == "exporting" || row.state == "waiting") {
+            char pc[16];
+            std::snprintf(pc, sizeof pc, "%d %%", int(std::lround(row.progress * 100)));
+            if (!row.detail.empty()) row.detail += " · ";
+            row.detail += pc;
+            const std::string eta = minutesLeft(job.at("etaSeconds").asNumber(-1));
+            if (!eta.empty()) row.detail += " · " + eta;
+        } else if (row.state == "failed" && !row.reason.empty()) {
+            row.detail = row.reason;
+        }
+        row.canPause = row.state == "exporting";
+        row.canCancel = row.state == "waiting" || row.state == "exporting";
+        row.canRetry = row.state == "failed" || row.state == "canceled";
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+void Editor::paintExportQueue(const Rect& b) {
+    if (!m_project) {
+        text("No project is open", {b.x, b.y + 40, b.w, 14}, 12, C::textOff, 400, 1);
+        return;
+    }
+    bool paused = false;
+    const std::vector<ExportQueueRow> rows = exportQueueRows(qd_export_queue_list_json(m_project), &paused);
+    const float rowH = 58;
+    float y = b.y;
+    m_c->pushClip({b.x, b.y, b.w, b.h - 31});
+    for (const ExportQueueRow& row : rows) {
+        text(row.title, {b.x + 12, y + 8, b.w - 24, 14}, 12, C::textStrong);
+        text(row.detail, {b.x + 12, y + 25, b.w - 24, 13}, 11, row.state == "failed" ? C::peak : C::textMuted);
+        if (row.state != "done") {
+            m_c->fillRoundRect({b.x + 12, y + 42, b.w - 24, 3}, 1.5f, T(C::control));
+            m_c->fillRoundRect({b.x + 12, y + 42, float((b.w - 24) * std::clamp(row.progress, 0.0, 1.0)), 3}, 1.5f,
+                               T(row.state == "failed" ? C::peak : C::accent));
+        }
+        // The actions that fit this job: a running job can be canceled, a finished one can be retried, and the queue
+        // itself can be paused. A done job offers nothing - Clear Finished takes those away.
+        if (row.canCancel) {
+            dialogButton("eq:cancel:" + std::to_string(row.id), {b.right() - 70, y + 6, 58, 22}, "Cancel", true,
+                         [this, id = row.id] { qd_export_queue_cancel(m_project, id); });
+        } else if (row.canRetry) {
+            dialogButton("eq:retry:" + std::to_string(row.id), {b.right() - 70, y + 6, 58, 22}, "Retry", true,
+                         [this, id = row.id] { qd_export_queue_retry(m_project, id); });
+        }
+        y += rowH;
+        if (y > b.bottom()) break;
+    }
+    m_c->popClip();
+    if (rows.empty()) text("The queue is empty", {b.x, b.y + 40, b.w, 14}, 12, C::textOff, 400, 1);
+    const float footer = b.bottom() - 27;
+    dialogButton("eq:pause", {b.x + 12, footer, 80, 24}, paused ? "Resume" : "Pause", !rows.empty(), [this, paused] {
+        if (paused) qd_export_queue_start(m_project);
+        else qd_export_queue_pause(m_project);
+    });
+    dialogButton("eq:clear", {b.x + 98, footer, 95, 24}, "Clear Finished", !rows.empty(), [this] {
+        qd_export_queue_clear_finished(m_project);
+    });
+}
+
 // ---------------------------------------------------------------- Events
 void Editor::paintEvents(const Rect& b) {
     float y = b.y;

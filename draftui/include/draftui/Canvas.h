@@ -19,7 +19,7 @@ enum class Weight { Regular = 400, Medium = 500, SemiBold = 600, Bold = 700 };
 enum class Align { Leading, Center, Trailing };
 
 struct TextStyle {
-    std::string_view family = Fonts::ui;
+    std::string_view family = Fonts::ui();
     float size = TypeSize::ui;  // design px
     Weight weight = Weight::Regular;
     Align align = Align::Leading;

@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - frame blending and optical-flow in-betweens (see FrameInterp.h).
+// Draft Core engine (EffectDraft Suite) - frame blending and optical-flow in-betweens (see FrameInterp.h).
 //
 // Flow: coarse-to-fine dense Lucas-Kanade on luma. Each pyramid level runs a few warp/solve passes
 // with a 7x7 window (integral images), a small Tikhonov term so flat areas stay still, and a box

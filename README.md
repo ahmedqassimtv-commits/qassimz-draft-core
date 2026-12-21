@@ -66,10 +66,12 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
                 │
  draft.h (sdk/): واجهة C واحدة، 209 دالة qd_*  ← العقد الوحيد بين أي برنامج والمحرك
                 │
- QassimzDraftCore.dll — Draft Core المغلق
+ EffectDraftCore.dll — Draft Core المغلق
    engine/  : 22 وحدة (namespace qd): الوسائط والتصدير، التايم لاين، المشروع، الرندر، GPU، المؤثرات،
               الصوت، الألوان، النص العربي، التبادل مع البرامج التانية، الإضافات، الحساب، الـ hub
-   qcore/   : 26 قسم منصة (namespace qcore): الأمان، العزل، التخزين، الصور، التبادل، الخطوط...
+   qcore/   : طبقة خدمات تحت المحرك (namespace qcore) · 16 قسم جوه الـ DLL: app · base · color · diagnostics ·
+              host · image · interchange · ipc · json · logging · media · metadata · plugin · project · security ·
+              storage، وعشرة برّه البناء (audio · codec · doc · fonts · gpu · livelink · render · text · vector · video)
                 │
  عمليات منفصلة: qassimz-ipc-worker (فك ترميز معزول في AppContainer)، draft-gpl-encoder (x264/x265 GPL)،
                 qd-aex-host (إفكتات After Effects، بيتبني بس لو الـ AE SDK موجود)
@@ -97,7 +99,7 @@ flowchart TB
         API["draft.h · sdk/<br/>209 دالة qd_* · جسر JSON للوحات HTML<br/>العقد الوحيد بين أي برنامج والمحرك"]
     end
 
-    subgraph DLL["Draft Core · QassimzDraftCore.dll (هيبقى EffectDraftCore.dll) · مغلق"]
+    subgraph DLL["Draft Core · EffectDraftCore.dll · مغلق"]
         subgraph L4["الطبقة 4: محرك المونتاج · engine/ (namespace qd)"]
             TL["التايم لاين والتعديل<br/>Editor · Undo · Ripple/Roll/Slip/Slide · Multicam · Keyframes"]
             PRJ["المشروع<br/>Package · Draft Link · Proxy · الاسترجاع بعد الأعطال<br/>الملفات المفقودة وربطها من جديد"]
@@ -204,14 +206,18 @@ flowchart TB
 ```
 qassimz-draft-core/
 ├── CMakeLists.txt              البناء: المحرك + الـ DLL المغلق + البرنامج + الاختبارات + تغليف الفاحص المعزول
-├── engine/                     ⛔ لا يُشحن: المحرك (namespace qd)
+├── engine/                     ⛔ لا يُشحن: المحرك الواحد (namespace qd)
 │   ├── include/qd/             core · image · anim · graph · effects · gpu · audio · media · timeline · project
 │   │                           render · playback · scopes · interop · color · text · workspace · hub · ui · perf
 │   │                           account · plugins
 │   ├── src/                    التنفيذ بنفس التقسيم + media/ffmpeg + gpu/VulkanDevice
 │   └── shaders/                شيدرات compute بـ GLSL ← SPIR-V مدمجة في الـ DLL
-├── qcore/                      ⛔ لا يُشحن: أقسام المنصة (namespace qcore)، جزء من نفس المحرك
-│   ├── engine/qcore-*/         26 قسم، كل قسم معاه اختباراته (Google Test)
+├── qcore/                      ⛔ لا يُشحن: طبقة خدمات تحت المحرك (namespace qcore) · 16 قسم منها جوه EffectDraftCore
+│   ├── engine/qcore-*/         16 قسم داخل الـ DLL، مسمّاة: app · base · color · diagnostics · host · image ·
+│   │                           interchange · ipc · json · logging · media · metadata · plugin · project ·
+│   │                           security · storage — كل قسم معاه اختباراته (Google Test)
+│   ├── outside (10)            عشرة مش مربوطة بالـ DLL: audio · codec · doc · fonts · gpu · livelink ·
+│   │                            render · text · vector · video
 │   ├── apps/qassimz-ipc-worker الفاحص المعزول
 │   ├── docs/ENGINE_CHANGE_REGISTER.md   سجل كل تعديل في المحرك (أرقام REG)
 │   └── MERGED.md               إزاي اتدمجت
@@ -244,13 +250,10 @@ qassimz-draft-core/
 
 | البرنامج | الامتداد | الحالة |
 |---|---|---|
-| FilmDraft Pro 2027 | **`.fdproj`** | الصيغة الحالية، وبيحفظ بيها |
-| FilmDraft Pro (قديم) | `.qdmovie` | بيفتحها، عشان المشاريع القديمة ما تضيعش |
+| FilmDraft Pro 2027 | **`.fdproj`** | الصيغة الحالية، ومعاها `.fdkeys` · `.fdpreset` · `.fdfx` · `.fdfxp` · `.fdlook` · `.fdgt` (من التصميم) |
 | MotionDraft Pro 2027 | **`.mdproj`** | المشروع (من تصميم البرنامج) |
 | MotionDraft Pro 2027 | `.mdfx` · `.mdpreset` · `.mdtpl` · `.mdgt` | حزمة إفكتات · Animation preset · قالب مشروع · Motion Graphics Template بيفتح جوه FilmDraft Pro |
-| FotoDraft | `.qdphoto` | محجوزة |
-| AudioDraft | `.qdsound` | محجوزة |
-| أي برنامج | `.qdraft` | ملف عام |
+| FotoDraft · AudioDraft · وباقي البرامج | `.ftd` · `.ausess` · ... | نفس طريقة Adobe بأسامينا: كل برنامج ليه توأم من Adobe وصيغه على منطقه. السجل الكامل في [docs/FILE_TYPES.md](docs/FILE_TYPES.md). والصيغ القديمة بحرف Q (`.qd...`) اتلغت |
 
 **ليه كده؟** الملف حاوية ZIP، زي فكرة `.docx`. جواه `manifest.json` و`project.json` وصورة مصغّرة، والوسائط لو اتجمّعت.
 - **الحفظ ذري:** بيتكتب في ملف مؤقت، وبعدين بيتعمله rename. فلو الكهربا قطعت وانت بتحفظ، الملف ما يبوظش.
@@ -342,7 +345,7 @@ qassimz-draft-core/
 
 التفاصيل والترتيب في [docs/ROADMAP.md](docs/ROADMAP.md). باختصار:
 
-1. **قبل أي إصدار:** التراخيص (مصدر FFmpeg وx264 وx265، EULA، ملف الإشعارات)، شهادة توقيع الكود، مراجعة قانونية لبراءات H.264 وHEVC وAAC وOpenH264 ورخصة خط ZT Nature، واسم المكتبة `EffectDraftCore.dll`.
+1. **قبل أي إصدار:** التراخيص (مصدر FFmpeg وx264 وx265، EULA، ملف الإشعارات)، شهادة توقيع الكود، مراجعة قانونية لبراءات H.264 وHEVC وAAC وOpenH264 ورخصة خط ZT Nature.
 2. **إكمال FilmDraft Pro 2027:** توصيل الفاحص المعزول بالاستيراد (#75)، وAdjustment layers (#166)، واختبار القبول (#167)، وتسجيل الصوت (#170)، والتفريغ العربي (#172)، والعربي كامل (#145)، والأوامر اللي لسه ما اتوصلتش بالواجهة (الجرد في #155).
 3. **برامج على المحرك الحالي:** DraftEncoder وAssetDraft وColorDraft وAudioDraft.
 4. **نقل الكود القديم:** `legacy/vfx_core_lib` و`legacy/ps_engine` جوه Draft Core على GPU (`legacy/PORTING.md`)، وبعدهم MotionDraft Pro وFotoDraft وDrawDraft.
@@ -416,14 +419,14 @@ ctest --test-dir build/qcore
 
 ```bash
 ./build/qdraft-cli gpu                                         # كروت الشاشة المتاحة
-./build/qdraft-cli demo out/ clipA.mp4 clipB.mp4 music.m4a     # مشروع كامل ← صور + تايم لاين + .qdmovie + mp4
-./build/qdraft-cli backend gpu out/demo.qdmovie 3.5            # رندر فريم على الـ GPU
+./build/qdraft-cli demo out/ clipA.mp4 clipB.mp4 music.m4a     # مشروع كامل ← صور + تايم لاين + .fdproj + mp4
+./build/qdraft-cli backend gpu out/demo.fdproj 3.5            # رندر فريم على الـ GPU
 ./build/qdraft-cli bridge '{"id":1,"method":"effects.list"}'   # ما تراه واجهة HTML
 ./build/qdraft-cli psd design.psd flat.ppm
 ./build/qdraft-cli convert edit_from_premiere.xml edit.fcpxml   # من Premiere إلى Final Cut (أو .edl / .otio)
-./build/qdraft-cli import edit.fcpxml edit.qdmovie              # استيراد مع تقرير بما لم يُنقل
-./build/qdraft-cli still out/demo.qdmovie 3.0 frame.exr         # فريم بـ PNG 16 بت / EXR / PSD / JPEG / WebP / TIFF
-./build/qdraft-cli play out/demo.qdmovie 0.25 4 cpu              # قياس التشغيل الفوري: فريمات معروضة / واقعة / تقطيع صوت
+./build/qdraft-cli import edit.fcpxml edit.fdproj              # استيراد مع تقرير بما لم يُنقل
+./build/qdraft-cli still out/demo.fdproj 3.0 frame.exr         # فريم بـ PNG 16 بت / EXR / PSD / JPEG / WebP / TIFF
+./build/qdraft-cli play out/demo.fdproj 0.25 4 cpu              # قياس التشغيل الفوري: فريمات معروضة / واقعة / تقطيع صوت
 ```
 
 ---
@@ -439,7 +442,7 @@ ctest --test-dir build/qcore
 | [docs/ADOBE_COMPATIBILITY.md](docs/ADOBE_COMPATIBILITY.md) | فتح ملفات Adobe: الممكن والمستحيل |
 | [docs/UI_DESIGN.md](docs/UI_DESIGN.md) | تصميم الواجهة |
 | [docs/EFFECTS_LIBRARY.md](docs/EFFECTS_LIBRARY.md) و[docs/FX_COVERAGE.md](docs/FX_COVERAGE.md) | المؤثرات الموجودة والناقصة (مولّدين من الكود) |
-| [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) | صيغة ملفات المشاريع |
+| [docs/FILE_FORMAT.md](docs/FILE_FORMAT.md) و[docs/FILE_TYPES.md](docs/FILE_TYPES.md) | صيغة ملفات المشاريع، وسجل كل الامتدادات |
 | [docs/HUB_AND_INSTALLER.md](docs/HUB_AND_INSTALLER.md) | EffectDraft Suite والتحديثات والمثبّت |
 | [docs/ACCOUNT_API.md](docs/ACCOUNT_API.md) | تسجيل الدخول والجلسات |
 | [docs/PLAYBACK_OUTPUT.md](docs/PLAYBACK_OUTPUT.md) | إخراج الصورة والصوت |
