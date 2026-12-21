@@ -26,9 +26,7 @@ constexpr FxName kFxNames[] = {
     {"fx.keying.chroma_key", "Key Colour", "Key Color"},
     {"fx.keying.chroma_key", "Spill", "Spill Suppression"},
     {"fx.noise.noise", "Use Colour Noise", "Use Color Noise"},
-    {"fx.stylize.strobe_light", "Strobe", "Strobe Color"},
     {"fx.stylize.strobe_light", "Strobe Colour", "Strobe Color"},
-    {"fx.stylize.strobe_light", "Strobe Operator", "Strobe Color"},
 };
 }  // namespace
 

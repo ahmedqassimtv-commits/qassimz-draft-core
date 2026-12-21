@@ -95,12 +95,17 @@ def main():
     lines = open(sys.argv[1], encoding='utf-8', errors='replace').read().splitlines()
     rows = read(lines)
     pairs, unresolved = [], []
+    # One engine parameter can back one row: a pair naming a parameter an earlier row already took would be a pair that
+    # can never be live, and the panel would still draw its row disabled. Strobe Light is the case - the board draws
+    # three rows and the engine has one parameter - so two of its three pairs are dropped and those rows stay disabled.
+    taken = set()
     for t, b, labels in rows:
         e = resolve(b, labels)
-        if e:
+        if e and (t, e) not in taken:
+            taken.add((t, e))
             pairs.append((t, b, e))
         else:
-            unresolved.append((t, b, labels))
+            unresolved.append((t, b, labels if not e else labels))
     pairs.sort()
     text = render(pairs)
     if '--check' in sys.argv:
