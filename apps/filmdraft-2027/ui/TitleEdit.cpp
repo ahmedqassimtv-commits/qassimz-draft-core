@@ -76,6 +76,11 @@ Json animatedNum(double v) {
     o["value"] = Json(v);
     return o;
 }
+// The board's colours are sRGB ("#F0A34A"); the engine's colour parameters are linear, so a board colour is
+// converted before it is written - passing the sRGB numbers straight through drew the amber bar and the plate
+// washed out, which is what the first picture of this screen showed.
+double srgbToLinear(double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); }
+
 Json animatedValue(Json v) {
     Json o = Json::object();
     o["value"] = std::move(v);
@@ -151,18 +156,21 @@ qd_id Editor::addTitleGraphic(const std::string& name, const std::string& role) 
     Json plateParams = Json::object();
     plateParams["position"] = animatedVec(plateX, plateY);
     plateParams["size"] = animatedVec(plateW, plateH);
-    plateParams["color"] = animatedColor(0.11, 0.07, 0.02, 0.70);  // the board's #1C1206B3
+    plateParams["color"] = animatedColor(srgbToLinear(0x1C / 255.0), srgbToLinear(0x12 / 255.0),
+                                         srgbToLinear(0x06 / 255.0), 0.70);  // the board's #1C1206B3
 
     Json barParams = Json::object();
     barParams["position"] = animatedVec(barX, barY);
     barParams["size"] = animatedVec(barW, barH);
-    barParams["color"] = animatedColor(0.941, 0.639, 0.290, 1.0);  // the board's #F0A34A
+    barParams["color"] = animatedColor(srgbToLinear(0xF0 / 255.0), srgbToLinear(0xA3 / 255.0),
+                                        srgbToLinear(0x4A / 255.0), 1.0);  // the board's #F0A34A
 
     Json roleParams = Json::object();
     roleParams["text"] = role;
     roleParams["size"] = animatedNum(roleSize);
     roleParams["weight"] = animatedNum(1);
-    roleParams["fill"] = animatedColor(0.941, 0.639, 0.290, 1.0);
+    roleParams["fill"] = animatedColor(srgbToLinear(0xF0 / 255.0), srgbToLinear(0xA3 / 255.0),
+                                        srgbToLinear(0x4A / 255.0), 1.0);  // the board's #F0A34A
     roleParams["align"] = animatedNum(0);
     roleParams["direction"] = animatedNum(2);
     roleParams["position"] = animatedVec(lineCx, roleCy);
