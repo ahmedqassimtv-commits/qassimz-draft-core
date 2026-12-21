@@ -158,6 +158,11 @@ std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int scree
     std::string result;
     bool done = false;
     MSG msg;
+    // The press that opened this menu is still down when the loop starts, so its release arrives here. A release over a
+    // row used to be read as a choice, and the menu therefore closed the instant it appeared, on whatever row happened
+    // to be under the pointer - the owner's "it closes by itself before I can pick anything". A release now chooses a
+    // row only when the press being released began inside the menu.
+    bool pressedInside = false;
     while (!done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         POINT pt{};
         GetCursorPos(&pt);
@@ -184,8 +189,12 @@ std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int scree
         case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
         case WM_NCLBUTTONDOWN: case WM_NCRBUTTONDOWN:
             if (levelAt(run, pt) < 0) done = true;  // outside: closes, nothing chosen (on the bar title too)
+            else pressedInside = true;              // a press of the menu's own, whose release may choose a row
             continue;
         case WM_LBUTTONUP: case WM_RBUTTONUP: {
+            const bool chose = pressedInside;
+            pressedInside = false;
+            if (!chose) continue;  // the release of the press that opened the menu: not a choice
             const int li = levelAt(run, pt);
             if (li < 0) continue;
             Level& lv = *run.levels[std::size_t(li)];
