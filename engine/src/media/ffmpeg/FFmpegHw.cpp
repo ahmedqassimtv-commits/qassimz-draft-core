@@ -247,11 +247,18 @@ bool audioEncoderIsLossless(const AVCodec* codec) {
 const char* hardwareAbsence(const char* line) {
     const std::string m(line);
     auto has = [&](const char* s) { return m.find(s) != std::string::npos; };
-    if (has("Cannot load nvcuda.dll") || has("nvcuda.dll"))
+    if (has("Cannot load nvcuda.dll") || has("nvcuda.dll") || has("Could not dynamically load CUDA"))
         return "this machine has no NVIDIA encoder: no NVIDIA driver is installed (nvcuda.dll is absent), so H.264 and "
                "HEVC come from another encoder";
     if (has("Operation not permitted"))
         return "this machine's NVIDIA driver refused an encoder session; H.264 and HEVC come from another encoder";
+    if (has("amfrt64.dll") || has("Failed to create  hardware device context") ||
+        has("Failed to create hardware device context"))
+        return "this machine has no AMD hardware encoder: the AMF driver library did not open or refused a device, so "
+               "H.264, HEVC and AV1 come from another encoder";
+    if (has("COM must not be in STA mode") || has("could not find any MFT") || has("could not create MFT"))
+        return "the Windows Media Foundation encoder cannot be used for this format here (no matching transform, or "
+               "the thread is in STA mode), so another encoder is used";
     if (has("CreateComponent(AMFVideoEncoderHW_AV1)"))
         return "this GPU has no AV1 encoder: AMD's AMF refused to create one (error 11), which is normal on an older "
                "Radeon; AV1 export needs a newer card or a software encoder";

@@ -79,6 +79,31 @@ void sayAndLog(const std::wstring& title, const std::string& text) {
     MessageBoxW(nullptr, wide(text).c_str(), title.c_str(), MB_ICONERROR);
 }
 
+// Every window procedure goes through these two. Windows calls across that boundary, and an exception that leaves it
+// kills the process with 0xC000041D and says nothing about which window or which message - the panels step and the
+// dropdown step have both died that way. Each procedure now names itself in the line it writes.
+void procFailure(const char* proc, UINT msg, const std::string& what) {
+    static std::string last;
+    const std::string line = std::string(proc) + " WM_" + std::to_string(unsigned(msg)) + ": " + what;
+    if (line == last) return;  // one line per distinct failure, not one per message
+    last = line;
+    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Message failed", line);
+    std::fprintf(stderr, "message failed in %s\n", line.c_str());
+}
+
+template <typename F>
+LRESULT guardedProc(const char* proc, UINT msg, F&& body) {
+    try {
+        return body();
+    } catch (const std::exception& e) {
+        procFailure(proc, msg, e.what());
+        return 0;
+    } catch (...) {
+        procFailure(proc, msg, "an unknown exception");
+        return 0;
+    }
+}
+
 // ---------------------------------------------------------------- stall watchdog
 // FILMDRAFT_WATCHDOG=<seconds>: off unless it is set, so it costs nothing in normal use. The window's timer beats
 // every 15 ms; if the beat stops for that many seconds the program is hung, and a minidump of the whole process is
@@ -250,11 +275,10 @@ public:
     int run();
     // One frame into the window's target, the same path WM_PAINT takes.
     void paintFrame();
-    // A throw inside the window procedure or the paint used to leave the callback as an unhandled exception, which
-    // Windows turns into 0xC000041D and the program is gone with no word about what it was drawing. Both are lines in
-    // events.log now, and the program keeps running.
+    // A throw inside the paint used to leave the window procedure as an unhandled exception, which Windows turns
+    // into 0xC000041D and the program is gone with no word about what it was drawing. It is a line in events.log now,
+    // and the program keeps running. The window procedures are guarded separately, in guardedProc.
     void paintFailure(const std::string& what);
-    void messageFailure(UINT msg, const std::string& what);
 
     // fd::Host
     void invalidate() override { if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE); }
@@ -464,7 +488,11 @@ void AppShell::paintSplash() {
     (void)m_splashCanvas->end();
 }
 
+static LRESULT CALLBACK splashProcBody(HWND h, UINT m, WPARAM w, LPARAM l);
 LRESULT CALLBACK AppShell::splashProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    return guardedProc("splash", m, [&] { return splashProcBody(h, m, w, l); });
+}
+LRESULT CALLBACK splashProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_PAINT && g_shell) {
         PAINTSTRUCT ps;
         BeginPaint(h, &ps);
@@ -848,7 +876,11 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
     return d.result;
 }
 
+static LRESULT CALLBACK askProcBody(HWND h, UINT m, WPARAM w, LPARAM l);
 LRESULT CALLBACK askProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    return guardedProc("ask", m, [&] { return askProcBody(h, m, w, l); });
+}
+LRESULT CALLBACK askProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto* d = reinterpret_cast<AskDialog*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     if (!d) return DefWindowProcW(h, m, w, l);
     const float f = d->canvas ? d->canvas->scale().factor() : 1.0f;
@@ -1033,7 +1065,11 @@ void AppShell::about() {
     SetForegroundWindow(m_hwnd);
 }
 
+static LRESULT CALLBACK aboutProcBody(HWND h, UINT m, WPARAM w, LPARAM l);
 LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    return guardedProc("about", m, [&] { return aboutProcBody(h, m, w, l); });
+}
+LRESULT CALLBACK aboutProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
     auto* d = reinterpret_cast<AboutDialog*>(GetWindowLongPtrW(h, GWLP_USERDATA));
     if (!d) return DefWindowProcW(h, m, w, l);
     const float f = d->canvas ? d->canvas->scale().factor() : 1.0f;
@@ -1092,17 +1128,8 @@ LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 // ---------------------------------------------------------------- the window
 LRESULT CALLBACK AppShell::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (g_shell && g_shell->m_hwnd == h) {
-        try {
-            return g_shell->handle(m, w, l);
-        } catch (const std::exception& e) {
-            g_shell->messageFailure(m, e.what());
-            return 0;
-        } catch (...) {
-            g_shell->messageFailure(m, "an unknown exception");
-            return 0;
-        }
-    }
+    if (g_shell && g_shell->m_hwnd == h)
+        return guardedProc("main window", m, [&] { return g_shell->handle(m, w, l); });
     return DefWindowProcW(h, m, w, l);
 }
 
@@ -1112,15 +1139,6 @@ void AppShell::paintFailure(const std::string& what) {
     last = what;
     fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Paint failed", what);
     std::fprintf(stderr, "paint failed: %s\n", what.c_str());
-}
-
-void AppShell::messageFailure(UINT msg, const std::string& what) {
-    static std::string last;
-    const std::string line = "WM_" + std::to_string(unsigned(msg)) + ": " + what;
-    if (line == last) return;
-    last = line;
-    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Message failed", line);
-    std::fprintf(stderr, "message failed: %s\n", line.c_str());
 }
 
 void AppShell::paintFrame() {
