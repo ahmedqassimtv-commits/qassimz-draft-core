@@ -547,7 +547,9 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     if (m_splash) DestroyWindow(m_splash);
     m_splash = nullptr;
     m_splashCanvas.reset();
-    ShowWindow(m_hwnd, SW_SHOWMAXIMIZED);
+    // A run that asked for a size (FILMDRAFT_SIZE) opens normally at that size: maximising overrides the size the
+    // window was created with, which is why every picture of this screen came back at the desktop's own size.
+    ShowWindow(m_hwnd, envVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
     // the check's steps failed (the reason is written beside the picture).
