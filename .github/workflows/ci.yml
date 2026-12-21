@@ -1263,6 +1263,38 @@ jobs:
           retention-days: 1
           if-no-files-found: warn
 
+      # This job compiles the Vulkan path and asserts the backend was enabled, but a hosted runner has no GPU and no
+      # Vulkan driver, so the device tests skip themselves: `gpu_matches_cpu_reference` prints "(no GPU/driver
+      # available - skipped)" and every GPU comparison in the suite skips with it. Green here therefore means "the
+      # Vulkan path compiles with MSVC and the rest of the suite passes", not "the GPU path runs on Windows". The
+      # Vulkan path is executed on the Linux job, where lavapipe provides a software Vulkan device. Said in the run's
+      # own summary, where the next person to read a green tick will see it, instead of only in a comment here.
+      - name: What this job proved, and what it did not
+        if: always()
+        shell: pwsh
+        run: |
+          $enabled = $false
+          if (Test-Path configure-gpu.txt) {
+            $enabled = [bool](Select-String -Path configure-gpu.txt -Pattern 'Vulkan GPU backend enabled' -Quiet)
+          }
+          $skipped = 0
+          if (Test-Path qd-tests-gpu.txt) {
+            $skipped = (Select-String -Path qd-tests-gpu.txt -Pattern 'no GPU/driver available|no GPU - skipped' | Measure-Object).Count
+          }
+          $lines = @(
+            '## The GPU job: what it proves',
+            '',
+            "- The Vulkan backend was configured and compiled: **$enabled**.",
+            "- GPU device tests that skipped for want of a driver: **$skipped** line(s) in the test log."
+          )
+          if ($skipped -gt 0) {
+            $lines += ''
+            $lines += 'This runner has no Vulkan driver, so the device comparisons skip: green here means the Vulkan path **compiles** with MSVC and the rest of the suite passes, not that it runs on Windows.'
+            $lines += 'The Vulkan path is executed on the Linux job, where lavapipe - a software Vulkan implementation - provides a device.'
+          }
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          $lines | ForEach-Object { Write-Host $_ }
+
   # Main is the only writer of .github/expected_counts.json. No pull request edits it, so two lanes adding a test can
   # no longer conflict on it for a number the increase rule already allows: an increase, and a suite the file has
   # never heard of, pass with a notice, and this job writes what main's own run measured. It commits only when a
