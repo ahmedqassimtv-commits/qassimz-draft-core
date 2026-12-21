@@ -1,12 +1,12 @@
-# برنامج EffectDraft Space الرئيسي، والتحديثات، والمثبّت
+# برنامج EffectDraft Suite الرئيسي، والتحديثات، والمثبّت
 
 ## الدور
 
-برنامج **EffectDraft Space** هو بديل Creative Cloud: يثبّت البرامج ويحدّثها ويشغّلها، ويعرض الملفات الحديثة والإضافات والدروس.
+برنامج **EffectDraft Suite** هو بديل Creative Cloud: يثبّت البرامج ويحدّثها ويشغّلها، ويعرض الملفات الحديثة والإضافات والدروس.
 
 | الجزء | التقنية |
 |---|---|
-| الواجهة | HTML في WebView2 (التصميم في canvas التصميم: "EffectDraft Space · App manager") |
+| الواجهة | HTML في WebView2 (التصميم في canvas التصميم: "EffectDraft Suite · App manager") |
 | المنطق الموثوق | داخل المحرك: `engine/src/hub/Hub.cpp` (الإصدارات، خطة التحديث، SHA-256) |
 | الاتصال بينهما | `qd_bridge_call` (`hub.apps`) و `qd_hub_plan` و `qd_sha256_file` |
 
@@ -60,7 +60,7 @@ C:\Program Files\FilmDraft Pro 2027\
 %APPDATA% و %LOCALAPPDATA%\FilmDraft Pro\  ← الإعدادات والكاش والإضافات وتقارير الأعطال
 ```
 
-- مكوّن واحد إلزامي النهارده (FilmDraft Pro 2027 مع المحرك). كل برنامج تاني بياخد مجلده ومكوّنه لما يتبني، وEffectDraft Space هو اللي هيثبّت ويحدّث الكل.
+- مكوّن واحد إلزامي النهارده (FilmDraft Pro 2027 مع المحرك). كل برنامج تاني بياخد مجلده ومكوّنه لما يتبني، وEffectDraft Suite هو اللي هيثبّت ويحدّث الكل.
 - يسجّل صيغ المشاريع (`.fdproj` وكل صيغ [FILE_TYPES.md](FILE_TYPES.md)) وغيرها بأيقوناتها، لتفتح في FilmDraft Pro 2027.
 - صيغ أدوبي (`.psd` و`.prproj`) تُضاف في قائمة "فتح باستخدام" فقط، ولا نأخذ البرنامج الافتراضي من المستخدم.
 - يثبّت Visual C++ runtime لو ناقص.

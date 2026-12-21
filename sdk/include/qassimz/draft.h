@@ -2,7 +2,7 @@
  * EffectDraft Suite - Draft Core engine public API (C ABI)
  * ----------------------------------------------------
  * This header + the EffectDraftCore shared library (.dll / .dylib / .so) is everything
- * an app (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft, AudioDraft, EffectDraft Space, plug-ins...) needs. The engine source
+ * an app (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft, AudioDraft, EffectDraft Suite, plug-ins...) needs. The engine source
  * is never shipped. A C ABI is used on purpose: it is stable across compilers and
  * versions, and can be called from C++, Swift, C#, Rust or Python.
  *
