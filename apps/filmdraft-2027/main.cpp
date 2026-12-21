@@ -487,6 +487,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // narrow end of every screen went unchecked. FILMDRAFT_SIZE=1024x640 asks for that minimum: the number is the area
     // the interface draws in, and AdjustWindowRectEx adds the border and the title bar around it.
     int windowW = 1440, windowH = 900;
+    bool sizedAsAsked = false;
     const std::wstring asked = envVar(L"FILMDRAFT_SIZE");
     if (const std::wstring::size_type x = asked.find(L'x'); x != std::wstring::npos) {
         const long w = std::wcstol(asked.c_str(), nullptr, 10);
@@ -496,6 +497,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
             if (AdjustWindowRectEx(&frame, WS_OVERLAPPEDWINDOW, FALSE, WS_EX_ACCEPTFILES)) {
                 windowW = frame.right - frame.left;
                 windowH = frame.bottom - frame.top;
+                sizedAsAsked = true;
             }
         }
     }
@@ -548,7 +550,10 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     if (m_splash) DestroyWindow(m_splash);
     m_splash = nullptr;
     m_splashCanvas.reset();
-    ShowWindow(m_hwnd, SW_SHOWMAXIMIZED);
+    // The program opens maximised, and a maximised window is the desktop whatever size it was created with - which is
+    // why the first run of the minimum-size step photographed the runner's 1040x736 desktop and nothing else. With a
+    // size asked for, it opens at that size instead.
+    ShowWindow(m_hwnd, sizedAsAsked ? SW_SHOW : SW_SHOWMAXIMIZED);
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
     // the check's steps failed (the reason is written beside the picture).
