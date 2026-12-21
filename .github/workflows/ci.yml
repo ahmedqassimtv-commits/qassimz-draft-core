@@ -138,6 +138,15 @@ jobs:
           python3 tools/ci/check_encoder_boundary.py
       - name: Standard headers (MSVC brings none in through others)
         run: python3 tools/ci/check_includes.py
+      # The host's UI resource handler serves the UI's own files, and the /results/ route is a branch inside it. It
+      # was registered only when the host had a frame-result lookup, so FontDraft - a UI with no preview route -
+      # registered nothing and its window loaded nothing. A source gate because webview.cpp needs Windows and a
+      # WebView2 runtime, which no job here has.
+      - name: The UI resource handler is registered for every host
+        run: |
+          python3 tools/ci/check_ui_handler.py --self-test
+          python3 tools/ci/check_ui_handler.py
+
       # A board picture WIC cannot decode draws as an empty box with no error and no placeholder, which is what 231
       # .webp assets did on every machine without the Store's WebP package. One second here, and the next asset that
       # would do it is caught before it lands.
