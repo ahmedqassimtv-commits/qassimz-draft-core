@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - Vulkan compute backend.
+// Draft Core engine (EffectDraft Suite) - Vulkan compute backend.
 // Works on every vendor with a Vulkan 1.1 driver (NVIDIA, AMD, Intel, Qualcomm, ARM),
 // on macOS/iOS through MoltenVK, and on machines without a GPU through lavapipe/SwiftShader.
 #include <vulkan/vulkan.h>

@@ -750,6 +750,120 @@ FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
     FCHECK(qd::gpu::synchronousDeviceCreations() == before);
 }
 
+// The Slip (Y) and Slide (U) tools: a drag on a clip changes the source under it (Slip) or moves it between its
+// neighbours, which give and take the same length (Slide). Before this, a drag with either tool moved the clip.
+FTEST(filmdraft2027_slip_and_slide_tools_edit_the_clip) {
+    const auto dir = freshDir("fd2027_slipslide");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    // a 10 s silent 48 kHz mono WAV, so every clip has source on both sides of what it shows
+    const fs::path wavPath = fs::path(dir) / "ten.wav";
+    {
+        const int n = 48000 * 10;
+        std::ofstream f(wavPath, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(48000); u32(96000);
+        u16(2); u16(16); f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(0);
+    }
+    const std::string w = wavPath.generic_string();
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = ed.sequenceForTests(), t = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id a = qd_clip_add_media(p, seq, t, w.c_str(), 0.0, 2.0, 2.0);
+    const qd_id b = qd_clip_add_media(p, seq, t, w.c_str(), 2.0, 2.0, 2.0);
+    const qd_id c = qd_clip_add_media(p, seq, t, w.c_str(), 4.0, 2.0, 2.0);
+    FCHECK(a && b && c);
+    ed.refreshForTests();
+    const auto get = [&](qd_id id) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                              "\",\"clip\":\"" + std::to_string(id) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    const auto near = [](double x, double y) { return std::fabs(x - y) < 1e-6; };
+    // the shortcuts choose the tools
+    FCHECK(ed.key('Y', 0) && ed.toolForTests() == "slip");
+    FCHECK(ed.key('U', 0) && ed.toolForTests() == "slide");
+    // Slip right by 0.5 s: B stays at 2 s for 2 s and shows the half second before what it showed
+    FCHECK(ed.toolDragForTests("slip", b, 0.5));
+    FCHECK(near(get(b).at("start").asNumber(), 2.0) && near(get(b).at("duration").asNumber(), 2.0));
+    FCHECK(near(get(b).at("sourceIn").asNumber(), 1.5));
+    FCHECK(near(get(a).at("duration").asNumber(), 2.0) && near(get(c).at("start").asNumber(), 4.0));
+    // Slide right by 0.5 s: B moves to 2.5 s, A grows by 0.5 s, C starts 0.5 s later and is 0.5 s shorter,
+    // and B still shows the same source
+    FCHECK(ed.toolDragForTests("slide", b, 0.5));
+    FCHECK(near(get(b).at("start").asNumber(), 2.5) && near(get(b).at("sourceIn").asNumber(), 1.5));
+    FCHECK(near(get(a).at("duration").asNumber(), 2.5));
+    FCHECK(near(get(c).at("start").asNumber(), 4.5) && near(get(c).at("duration").asNumber(), 1.5));
+    FCHECK(near(get(c).at("sourceIn").asNumber(), 2.5));
+    // each drag is one undo step
+    ed.command("Undo");
+    FCHECK(near(get(b).at("start").asNumber(), 2.0) && near(get(a).at("duration").asNumber(), 2.0));
+    ed.command("Undo");
+    FCHECK(near(get(b).at("sourceIn").asNumber(), 2.0));
+    // another tool does nothing through this path
+    FCHECK(!ed.toolDragForTests("select", b, 0.5));
+    FCHECK(near(get(b).at("start").asNumber(), 2.0));
+}
+
+// A click on an empty stretch of a track selects the gap there, and Ripple Delete (Shift+Delete) closes it, as in
+// Premiere: what follows on that track moves left by the gap's length. No gap is selected on a clip, past the last
+// clip, or on a locked track.
+FTEST(filmdraft2027_ripple_delete_closes_a_selected_gap) {
+    const auto dir = freshDir("fd2027_closegap");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const fs::path wavPath = fs::path(dir) / "five.wav";
+    {
+        const int n = 48000 * 5;
+        std::ofstream f(wavPath, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(48000); u32(96000);
+        u16(2); u16(16); f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(0);
+    }
+    const std::string w = wavPath.generic_string();
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = ed.sequenceForTests(), t = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id a = qd_clip_add_media(p, seq, t, w.c_str(), 0.0, 0.0, 2.0);
+    const qd_id b = qd_clip_add_media(p, seq, t, w.c_str(), 3.0, 0.0, 2.0);
+    FCHECK(a && b);
+    ed.refreshForTests();
+    const auto startOf = [&](qd_id id) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                              "\",\"clip\":\"" + std::to_string(id) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("start").asNumber();
+    };
+    // nothing selected: Ripple Delete is off and says how to select a gap
+    ed.selectForTests({});
+    FCHECK(!ed.enabledForTests("Ripple Delete"));
+    // on a clip, or past the last clip, there is no gap to select
+    FCHECK(!ed.selectGapForTests(t, 1.0) && !ed.gapSelectedForTests());
+    FCHECK(!ed.selectGapForTests(t, 9.0) && !ed.gapSelectedForTests());
+    // between the clips there is one: Ripple Delete closes it, and the second clip now starts where the first ends
+    FCHECK(ed.selectGapForTests(t, 2.5) && ed.gapSelectedForTests());
+    FCHECK(ed.enabledForTests("Ripple Delete"));
+    ed.command("Ripple Delete");
+    FCHECK(std::fabs(startOf(b) - 2.0) < 1e-6 && std::fabs(startOf(a)) < 1e-6);
+    FCHECK(!ed.gapSelectedForTests());
+    // one undo step brings the gap back
+    ed.command("Undo");
+    FCHECK(std::fabs(startOf(b) - 3.0) < 1e-6);
+    // a locked track keeps its gap
+    FCHECK(qd_track_set(p, seq, t, "locked", 1) == 1);
+    ed.refreshForTests();
+    FCHECK(ed.selectGapForTests(t, 2.5));
+    ed.command("Ripple Delete");
+    FCHECK(std::fabs(startOf(b) - 3.0) < 1e-6);
+}
+
 // The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
 // panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
 FTEST(filmdraft2027_project_panel_list_and_states) {
@@ -823,6 +937,19 @@ FTEST(filmdraft2027_version_is_one_string) {
     FCHECK(iss.good());
     const std::string setup((std::istreambuf_iterator<char>(iss)), std::istreambuf_iterator<char>());
     FCHECK(setup.find("#define AppVersion   \"" + version + "\"") != std::string::npos);
+    // The version resource is generated from the same header, so the file in the tree must hold no version of its
+    // own - it names the placeholders instead. A literal in it would be the second copy, and it is the copy Explorer
+    // shows under Properties > Details, so it is the one that would go stale with nothing failing.
+    std::ifstream rc(root / "apps" / "filmdraft-2027" / "FilmDraftPro2027.rc.in");
+    FCHECK(rc.good());
+    const std::string resource((std::istreambuf_iterator<char>(rc)), std::istreambuf_iterator<char>());
+    FCHECK(resource.find("\"CompanyName\", \"EffectDraft\"") != std::string::npos);
+    FCHECK(resource.find("\"ProductName\", \"FilmDraft Pro 2027\"") != std::string::npos);
+    FCHECK(resource.find("\"FileDescription\", \"FilmDraft Pro 2027\"") != std::string::npos);
+    FCHECK(resource.find("\"LegalCopyright\", \"Copyright (c) 2026 EffectDraft\"") != std::string::npos);
+    FCHECK(resource.find("@FILMDRAFT_VERSION_STRING@") != std::string::npos);
+    FCHECK(resource.find("@FILMDRAFT_VERSION_MAJOR@") != std::string::npos);
+    FCHECK(resource.find(version) == std::string::npos);
 }
 
 FTEST(filmdraft2027_home_has_no_menu_bar) {

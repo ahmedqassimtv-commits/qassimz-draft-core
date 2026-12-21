@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tabs · component</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&amp;family=Azeret+Mono:wght@400;500&amp;family=Vazirmatn:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#111111}
+button{font-family:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #D65BFF;outline-offset:1px}
+.ib:hover{background:#2c2c2c !important;color:#f2f2f2 !important}
+.lk:hover{color:#f2f2f2 !important}
+.mono{font-family:"Azeret Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 1200px; height: 360px; padding: 24px 28px; display: flex; flex-direction: column; gap: 18px; background: #161616; color: #dbdbdb; font-family: 'Barlow', 'Vazirmatn', system-ui, sans-serif; font-size: 12px; line-height: 16px; overflow: hidden">
+<div style="display: flex; align-items: baseline; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #ffffff14"><h1 style="margin: 0; font-size: 18px; line-height: 22px; font-weight: 700; color: #f2f2f2">Tabs</h1><span class="mono" style="font-size: 11px; color: #D65BFF">PanelTab.qml · ModeTab.qml · WorkspaceTab.qml</span><span class="nw" style="margin-left: auto; font-size: 11.5px; color: #8a8a8a">Panel tab 30 high · underline 1 px magenta · workspace tab 28 high, 2 px marker</span></div>
+<div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 24px 32px">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Panel tab · active</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="position: relative; height: 30px; padding: 0 8px; display: inline-flex; align-items: center; font-size: 12px; white-space: nowrap; background: #1e1e1e; color: #f2f2f2">Effects<span style="margin-left: 6px; color: #afafaf; display: flex"><dc-import name="Icon" glyph="menu" size="13" hint-size="13px,13px"></dc-import></span><span style="position: absolute; left: 8px; right: 27px; bottom: 3px; height: 1px; background: #D65BFF"></span></span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Panel tab · inactive</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="position: relative; height: 30px; padding: 0 8px; display: inline-flex; align-items: center; font-size: 12px; white-space: nowrap; background: #1e1e1e; color: #afafaf">Effect Controls</span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Panel tab · hover</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="position: relative; height: 30px; padding: 0 8px; display: inline-flex; align-items: center; font-size: 12px; white-space: nowrap; background: #1e1e1e; color: #f2f2f2">Properties</span></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Composition tab · closable</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="position: relative; height: 30px; padding: 0 8px; display: inline-flex; align-items: center; font-size: 12px; white-space: nowrap; background: #1e1e1e; color: #f2f2f2"><span style="margin-right: 6px; color: #8a8a8a; display: flex"><dc-import name="Icon" glyph="close" size="10" hint-size="10px,10px"></dc-import></span>Opening Title<span style="margin-left: 6px; color: #afafaf; display: flex"><dc-import name="Icon" glyph="menu" size="13" hint-size="13px,13px"></dc-import></span><span style="position: absolute; left: 8px; right: 27px; bottom: 3px; height: 1px; background: #D65BFF"></span></span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Overflow</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="display: flex; color: #afafaf"><dc-import name="Icon" glyph="chevronRight" size="12" hint-size="12px,12px"></dc-import><dc-import name="Icon" glyph="chevronRight" size="12" hint-size="12px,12px"></dc-import></span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Panel menu</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="color: #afafaf; display: flex"><dc-import name="Icon" glyph="menu" size="14" hint-size="14px,14px"></dc-import></span></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Toolbar workspace tabs</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="position: relative; height: 36px; padding: 0 10px; display: inline-flex; align-items: center; font-size: 13px; color: #afafaf">Default</span><span style="position: relative; height: 36px; padding: 0 10px; display: inline-flex; align-items: center; font-size: 13px; font-weight: 600; color: #f2f2f2">Animation<span style="position: absolute; left: 8px; right: 8px; bottom: 0; height: 2px; background: #D65BFF; transform: skewX(-14deg)"></span></span><span style="position: relative; height: 36px; padding: 0 10px; display: inline-flex; align-items: center; font-size: 13px; color: #afafaf">Effects</span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Workspace tabs</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="height: 24px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 4px; font-size: 12px; background: #2c2c2c; color: #f2f2f2">Default</span><span style="height: 24px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 4px; font-size: 12px; color: #afafaf">Animation</span><span style="height: 24px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 4px; font-size: 12px; color: #afafaf">Effects</span></div></div><div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Workspace tab · hover</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="height: 24px; padding: 0 8px; display: inline-flex; align-items: center; border-radius: 4px; font-size: 12px; color: #f2f2f2">Motion Tracking</span></div></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":360}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

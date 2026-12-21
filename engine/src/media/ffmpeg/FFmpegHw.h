@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - FFmpeg hardware acceleration helpers (decode devices, encoder choice).
+// Draft Core engine (EffectDraft Suite) - FFmpeg hardware acceleration helpers (decode devices, encoder choice).
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>

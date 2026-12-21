@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - FFmpeg hardware acceleration helpers (see FFmpegHw.h).
+// Draft Core engine (EffectDraft Suite) - FFmpeg hardware acceleration helpers (see FFmpegHw.h).
 #include "FFmpegHw.h"
 
 extern "C" {

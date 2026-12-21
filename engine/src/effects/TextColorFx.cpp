@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - text title generator and colour-space effects.
+// Draft Core engine (EffectDraft Suite) - text title generator and colour-space effects.
 #include <cmath>
 #include <cstdio>
 #include <sstream>

@@ -1,5 +1,5 @@
 /*
- * EffectDraft Space - Draft Core engine public API (C ABI)
+ * EffectDraft Suite - Draft Core engine public API (C ABI)
  * ----------------------------------------------------
  * This header + the EffectDraftCore shared library (.dll / .dylib / .so) is everything
  * an app (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft, AudioDraft, the hub, plug-ins...) needs. The engine source
@@ -178,6 +178,11 @@ QD_API qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const 
    <= 0 keeps the source clip's own length. 0 with lastError() when the source clip or the track is not there. */
 QD_API qd_id qd_clip_add_copy(qd_project* p, qd_id from_seq, qd_id clip, qd_id to_seq, qd_id track, double start,
                               double duration);
+/* Adjustment layer: an empty clip whose effects apply to the composite of the video tracks below it, inside its own
+   time range. Add effects to it with qd_effect_add as on any clip. 0 with lastError() on a non-video track, an
+   overlap, or a duration <= 0. */
+QD_API qd_id qd_clip_add_adjustment(qd_project* p, qd_id seq, qd_id track, double start, double duration,
+                                    const char* name);
 QD_API int qd_clip_remove(qd_project* p, qd_id seq, qd_id clip);
 QD_API int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double new_start, qd_id new_track /* 0 = same */);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
@@ -568,7 +573,7 @@ QD_API qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id cl
 QD_API int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect,
                                const char* param, double value, double time);
 
-/* ---- Draft Link: live clip from another EffectDraft Space document (.qdmotion in .qdmovie...) */
+/* ---- Draft Link: live clip from another EffectDraft Suite document (.qdmotion in .qdmovie...) */
 QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const char* document_path,
                                 qd_id linked_sequence /* 0 = first */, double start);
 
@@ -644,6 +649,57 @@ QD_API qd_id qd_template_add_clip(qd_project* p, qd_id seq, qd_id track, const c
 QD_API const char* qd_template_clip_slots_json(qd_project* p, qd_id seq, qd_id clip);
 /* Update editable slots on an existing template clip without opening MotionDraft (undoable; 1 ok, 0 error). */
 QD_API int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char* overrides_json);
+
+/* ---- speech-to-text & subtitles (whisper.cpp, MIT — Arabic RTL & English; models downloaded on demand) */
+/* JSON object: {"modelsDir","backend","gpuAvailable","bundledInInstaller":false,"models":[...]}. */
+QD_API const char* qd_transcribe_models_json(void);
+/* Override the cache folder for downloaded Whisper models (NULL or "" restores the default user cache dir). */
+QD_API int qd_transcribe_set_models_dir(const char* dir);
+/* Download and SHA-256 verify a catalog Whisper model. user_consent MUST be non-zero (explicit user consent);
+ * otherwise returns 0 with a message explaining the required download. Returns 1 on success, 0 on error. */
+QD_API int qd_transcribe_download_model(const char* model_id, int user_consent, qd_progress_fn progress, void* user);
+/* Start a background transcription job (returns job id or 0 on error).
+ * options_json: {"mediaPath":"..." | "sequence":id, "from":0, "to":0, "language":"ar|en|auto",
+ *                "model":"base" | "modelPath":"...", "expectedSha256":"...", "allowDownload":false,
+ *                "useGpu":true, "translate":false, "maxCharsPerLine":42, "maxLines":2, "rtlMarks":true}.
+ * p may be NULL when transcribing a mediaPath directly; required when "sequence" is set. */
+QD_API qd_id qd_transcribe_start(qd_project* p, const char* options_json);
+/* Live/final status JSON: {"id","state","progress","backend","model","language","detectedLanguage",
+ * "segmentCount","segments":[{"start","end","text","wrappedText","rtl"}],"error"}. */
+QD_API const char* qd_transcribe_status_json(qd_id job_id);
+/* Completed SubRip (.srt) string for a finished job (or NULL with qd_last_error). */
+QD_API const char* qd_transcribe_result_srt(qd_id job_id);
+/* Cooperatively cancel a running transcription job (1 ok, 0 error). */
+QD_API int qd_transcribe_cancel(qd_id job_id);
+/* Wait for a transcription job to finish (timeout_ms <= 0 waits indefinitely). Returns 1 done, 0 timeout, -1 error. */
+QD_API int qd_transcribe_wait(qd_id job_id, int timeout_ms);
+/* Place an RTL-aware subtitle clip on a video track (undoable; returns clip id or 0).
+ * options_json (optional): {"font","fontSize","textColor":[r,g,b,a],"bgColor":[r,g,b,a],"maxCharsPerLine","maxLines","language"}. */
+QD_API qd_id qd_subtitle_add_clip(qd_project* p, qd_id seq, qd_id track, const char* text, double start,
+                                  double duration, const char* options_json);
+/* Place every segment of a finished transcription job onto `track` (track == 0 creates a "Subtitles" video track).
+ * Returns number of subtitle clips added, or -1 on error. */
+QD_API int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id job_id,
+                                           const char* options_json);
+/* ---- audio capture (WASAPI input on Windows + virtual test devices on Linux/CI) */
+typedef struct qd_audio_capture qd_audio_capture;
+/* JSON array of capture devices: [{"id","name","isDefault","isVirtual","sampleRate","channels"}]. */
+QD_API const char* qd_audio_capture_devices_json(void);
+/* Allocate/free an audio capture session handle. */
+QD_API qd_audio_capture* qd_audio_capture_create(void);
+QD_API void qd_audio_capture_free(qd_audio_capture* cap);
+/* Select input device by id (NULL or "" = default). Returns 1 on success, 0 on error (qd_last_error). */
+QD_API int qd_audio_capture_set_device(qd_audio_capture* cap, const char* device_id);
+/* Start capturing audio. wav_path NULL/"" runs monitor-only (live levels, no file); non-empty writes PCM-16 WAV.
+ * sample_rate <= 0 defaults to 48000; channels <= 0 defaults to 1. Returns 1 on success, 0 on error. */
+QD_API int qd_audio_capture_start(qd_audio_capture* cap, const char* wav_path, int sample_rate, int channels);
+/* Stop capturing and finalize the WAV header if recording. Returns 1 on success, 0 on error. */
+QD_API int qd_audio_capture_stop(qd_audio_capture* cap);
+/* Live instantaneous linear peak level (0..1) across channels while active (0 when stopped). */
+QD_API double qd_audio_capture_level(qd_audio_capture* cap);
+/* JSON object with live/final status: active, recording, isVirtual, deviceId, deviceName, outputPath,
+ * sampleRate, channels, durationSec, framesCaptured, peakLevel, rmsLevel, peakDb, rmsDb, channelPeaks, lastError. */
+QD_API const char* qd_audio_capture_status_json(qd_audio_capture* cap);
 
 #ifdef __cplusplus
 }
