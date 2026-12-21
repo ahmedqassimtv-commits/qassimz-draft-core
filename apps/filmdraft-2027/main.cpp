@@ -32,6 +32,7 @@
 #include <iterator>
 #include <cstdio>
 
+#include "draftui/Assets.h"
 #include "Editor.h"
 #include "Version.h"
 #include "draftui/Board.h"
@@ -200,6 +201,15 @@ std::wstring envVar(const wchar_t* name) {
     wchar_t buf[2048];
     const DWORD n = GetEnvironmentVariableW(name, buf, 2048);
     return n > 0 && n < 2048 ? std::wstring(buf, n) : std::wstring();
+}
+
+// The end of a scripted run (FILMDRAFT_SCRIPT with no picture to take). It does not go through WM_CLOSE: closing the
+// window asks the editor whether it may close, and a scripted run has unsaved edits by design, so that question turned
+// into a dialog nobody could answer and the process never ended. The run's answer is the exit code, and std::exit
+// flushes the log and the trace the driver reads before the process goes.
+[[noreturn]] void endScriptedRun(int code) {
+    std::fflush(nullptr);
+    std::exit(code);
 }
 
 class AppShell final : public fd::Host {
@@ -415,6 +425,16 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     wchar_t exe[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, exe, DWORD(std::size(exe)));
     const std::filesystem::path dir = std::filesystem::path(std::wstring(exe, n)).parent_path();
+    // An installed program carries its interface sealed in ui.edpak (owner: nothing of the interface is a loose file
+    // the user can open). A pack that does not open is refused, never drawn around: the program stops and says so.
+    // A development build has no pack and reads the folders beside the executable.
+    if (const auto pack = dir / L"ui.edpak"; std::filesystem::exists(pack)) {
+        if (auto r = draftui::assets::mount(pack, dir); !r) {
+            MessageBoxW(nullptr, wide("The program's interface file is damaged or was changed. Reinstall FilmDraft Pro.\n\n" + r.error().message).c_str(),
+                        L"FilmDraft Pro", MB_ICONERROR);
+            return false;
+        }
+    }
     m_paths.fonts = utf8((dir / L"fonts").wstring());
     m_paths.boards = utf8((dir / L"boards").wstring());
     m_paths.icons = utf8((dir / L"icons").wstring());
@@ -489,8 +509,18 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         const std::string text = steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps;
         // The mouse steps need the regions a paint registers, so with FILMDRAFT_SCRIPT_AFTER_PAINT the script waits
         // for the first frame instead of running before the window is shown.
-        if (envVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) m_checkError = m_editor->runCheckScript(text);
-        else m_scriptAfterPaint = text;
+        if (envVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) {
+            m_checkError = m_editor->runCheckScript(text);
+            // A script with no picture to take is the whole job: the program ends when its last step has run, with
+            // the script's own answer as the exit code. Without this the window stayed open and the run that drives
+            // it from outside waited for a process that would never end.
+            if (envVar(L"FILMDRAFT_SHOT").empty()) {
+                m_exitCode = m_checkError.empty() ? 0 : 2;
+                endScriptedRun(m_exitCode);
+            }
+        } else {
+            m_scriptAfterPaint = text;
+        }
     }
     if (const std::wstring shot = envVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
         splashStep("Ready", 1.0f);
@@ -1035,7 +1065,13 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             const std::string steps = m_scriptAfterPaint;
             m_scriptAfterPaint.clear();
             m_checkError = m_editor->runCheckScript(steps);
-            if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 800, nullptr);  // the picture is after the click
+            if (!m_shot.empty()) {
+                SetTimer(m_hwnd, kShotTimer, 800, nullptr);  // the picture is after the click
+            } else {
+                // No picture to take: the script was the job, so the program ends here with its answer.
+                m_exitCode = m_checkError.empty() ? 0 : 2;
+                endScriptedRun(m_exitCode);
+            }
             return 0;
         }
         if (w == kShotTimer) {

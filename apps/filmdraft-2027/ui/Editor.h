@@ -132,6 +132,9 @@ public:
     // The device run's check (FILMDRAFT_SCRIPT): steps project.create {name, location}, media.import {files},
     // media.newBin, sequence.fromMedia, project.save. Returns "" or what failed.
     std::string runCheckScript(const std::string& stepsJson);
+    // The acceptance run's own steps (see AcceptanceScript.cpp): std::nullopt when the step is not one of them, an
+    // empty string when it ran, otherwise what failed.
+    std::optional<std::string> runAcceptanceStep(const std::string& name, const qd::Json& prm);
     bool openProject(const std::string& path);
     bool canClose();  // asks to save changes
     void dropFiles(const std::vector<std::string>& paths, float x, float y);
@@ -241,6 +244,9 @@ public:
     const std::string& selectedMarkerForTests() const { return m_selectedMarker; }
     bool multicamOn() const { return m_multicam.on; }
     void selectForTests(std::set<qd_id> clips) { m_selected = std::move(clips); }
+    // Click on an empty stretch of a track, as the mouse does: selects the gap there if there is one.
+    bool selectGapForTests(qd_id track, double at) { return selectGap(track, at); }
+    bool gapSelectedForTests() const { return m_gap.track != 0; }
     bool selectMediaForTests(const std::string& path) {
         for (std::size_t i = 0; i < m_media.size(); ++i)
             if (m_media[i].path == path) { m_selectedMedia = int(i); return true; }
@@ -794,6 +800,10 @@ private:
     void paintEmpty(const Rect& b, std::string_view title);
     void timelineDown(const Mouse& m, const Rect& tracks, bool dbl);
     void clipMenu(qd_id clip, float x, float y);
+    // A gap is the empty stretch between two clips on one track (or from the start to the first clip).
+    // [from, to) of the gap on `track` that contains `at`; false when `at` is on a clip or after the last one.
+    bool gapAt(qd_id track, double at, double& from, double& to) const;
+    bool selectGap(qd_id track, double at);
     bool toolDragClip(qd_id clip, double delta);  // end of a Slip / Slide drag
     void trackMenu(std::size_t track, float x, float y);
     void projectItemMenu(int item, float x, float y);
@@ -922,6 +932,7 @@ private:
     bool m_snap = true, m_linked = true;
     std::string m_tool = "select";
     bool m_gpuReported = false;  // the one thing said when no graphics device could be created
+    struct { qd_id track = 0; double at = 0; } m_gap;  // the selected gap, if any
     qd_id m_dragClip = 0;
     double m_dragStart = 0, m_dragOffset = 0;
     bool m_dragMoved = false;

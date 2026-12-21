@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - editing data model (Premiere-style NLE timeline).
+// Draft Core engine (EffectDraft Suite) - editing data model (Premiere-style NLE timeline).
 //
 //   Project
 //     └─ Sequence (resolution, frame rate, audio format)
@@ -89,7 +89,9 @@ bool validMarkerColor(const std::string& c);
 
 class Clip {
 public:
-    enum class Kind { Media, Generator, Linked, Nested };
+    // Adjustment: no source of its own. Its effects are applied to the composite of the video tracks below it,
+    // inside its own time range (Premiere's adjustment layer).
+    enum class Kind { Media, Generator, Linked, Nested, Adjustment };
 
     ObjectId id = generateId();
     std::string name;

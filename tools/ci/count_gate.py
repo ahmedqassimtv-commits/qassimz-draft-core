@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Count gate: every test suite must produce the number of checks pinned for it in .github/expected_counts.json.
 
-    count_gate.py --platform linux --kind qd-tests --output qd-tests.txt [--changed FILE ...]
+    count_gate.py --platform linux --kind qd-tests --output qd-tests.txt [--changed FILE ...] [--changed-file LIST]
     count_gate.py --platform linux --kind junit --output qcore-junit.xml [--changed FILE ...]
     count_gate.py --platform linux --kind qd-tests --output qd-tests.txt --update
 
@@ -186,13 +186,19 @@ def main():
     ap.add_argument("--kind", required=True, choices=("qd-tests", "junit"))
     ap.add_argument("--output", required=True)
     ap.add_argument("--changed", nargs="*", default=[])
+    # The same list read from a file, one path per line: a pull request that adds thousands of files (a design
+    # package) does not fit on a Windows command line, which stops at 32767 characters.
+    ap.add_argument("--changed-file")
     ap.add_argument("--update", action="store_true")
     a = ap.parse_args()
     measured = read_qd_tests(a.output) if a.kind == "qd-tests" else read_junit(a.output)
     if a.update:
         update(a.platform, measured)
         return 0
-    return check(a.platform, measured, a.changed, a.kind)
+    changed = list(a.changed)
+    if a.changed_file:
+        changed += [l.strip() for l in pathlib.Path(a.changed_file).read_text(encoding="utf-8-sig").splitlines() if l.strip()]
+    return check(a.platform, measured, changed, a.kind)
 
 
 if __name__ == "__main__":

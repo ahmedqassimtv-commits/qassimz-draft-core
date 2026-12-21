@@ -252,7 +252,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     stopPlayback();
     if (m_project) qd_project_free(m_project);
     m_project = p;
-    m_seq = qd_sequence_at(m_project, 0);
+    m_seq = qd_project_active_sequence(m_project);
     if (!m_seq) {
         m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
         for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
@@ -324,6 +324,7 @@ void Editor::save(bool as) {
         path = m_host.saveFile(as ? "Save Project As" : "Save Project", {kProjectTypes.front()}, "fdproj", m_projectName);
         if (path.empty()) return;
     }
+    if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
     if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) {
         m_host.ask("Save", "The project was not saved:\n" + lastError(), 1);
         return;
@@ -481,6 +482,7 @@ void Editor::autoSave() {
     std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", std::localtime(&t));
     const std::string base = m_projectName.empty() ? "Untitled" : m_projectName;
     const std::string path = u8str(u8path(folder) / (base + "-auto-" + stamp + ".fdproj"));
+    if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
     if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) return;
     // keep the newest versions of this project
     const int keep = std::max(1, std::atoi(prefString("Auto Save", "Keep versions", "20").c_str()));
@@ -566,7 +568,18 @@ void Editor::split() {
 }
 
 void Editor::removeSelected(bool ripple) {
-    if (m_selected.empty() || m_exporting) return;
+    if (m_exporting) return;
+    // Ripple Delete with a gap selected closes it, as in Premiere: everything after it on that track moves left.
+    if (ripple && m_selected.empty() && m_gap.track) {
+        const qd_id track = m_gap.track;
+        const double at = m_gap.at;
+        m_gap = {};
+        if (qd_track_close_gap(m_project, m_seq, track, at) != 1)
+            m_host.ask("FilmDraft Pro", "The gap was not closed:\n" + lastError(), 1);
+        edited();
+        return;
+    }
+    if (m_selected.empty()) return;
     std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
     bool ok = false;
     if (ripple) ok = qd_clips_ripple_delete(m_project, m_seq, ids.data(), int(ids.size())) >= 0;
@@ -1063,8 +1076,8 @@ std::string Editor::disabledReason(const std::string& cmd) const {
         return "select one clip and open its media in the Source Monitor first";
     if (cmd == "From Bin") return "select one Project item first";
     if (cmd == "layer:text" || cmd == "layer:caption") return "open a sequence first";
-    if (cmd == "Clear" || cmd == "Ripple Delete" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" ||
-        cmd == "Cut" || cmd == "Rename…")
+    if (cmd == "Ripple Delete") return "select a clip, or click an empty stretch of a track to select the gap";
+    if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
         return "select a clip first";
     if (cmd == "Audio Gain…") return "select a clip first";
     if (cmd == "Enable" || cmd == "Duplicate") return "select a clip first";
@@ -1107,8 +1120,8 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd.rfind("Select Camera ", 0) == 0) return m_multicam.on;
     if (cmd == "Media…") return idle && m_duration > 0;
     if (cmd == "Undo" || cmd == "Redo") return idle;
-    if (cmd == "Clear" || cmd == "Ripple Delete" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" ||
-        cmd == "Cut" || cmd == "Rename…")
+    if (cmd == "Ripple Delete") return idle && (!m_selected.empty() || m_gap.track != 0);
+    if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
@@ -1269,6 +1282,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Save As…") { save(true); return; }
     if (cmd == "Save a Copy…") {
         const std::string path = m_host.saveFile("Save a Copy", {kProjectTypes.front()}, "fdproj", m_projectName + " copy");
+        if (!path.empty() && m_seq) qd_project_set_active_sequence(m_project, m_seq);
         if (!path.empty() && qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1)
             m_host.ask("Save a Copy", "The copy was not saved:\n" + lastError(), 1);
         return;

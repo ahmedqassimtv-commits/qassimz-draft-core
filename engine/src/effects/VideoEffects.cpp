@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - video effects library.
+// Draft Core engine (EffectDraft Suite) - video effects library.
 // Categories mirror a professional NLE Effects panel. Every effect has a CPU reference
 // implementation; effects built on PixelOpNode also run on the GPU with identical results.
 #include <deque>
