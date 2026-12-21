@@ -818,6 +818,16 @@ void Editor::paintTimeline(const Rect& b) {
     }
     // Clips.
     m_c->pushClip(m_tlArea);
+    // The selected gap: an outline over the empty stretch, so Ripple Delete has something visible to act on.
+    if (m_gap.track) {
+        double from = 0, to = 0;
+        for (const TrackView& t : m_tracks)
+            if (t.id == m_gap.track && gapAt(t.id, m_gap.at, from, to)) {
+                const float ry = tracks.y + t.y - m_trackScroll;
+                const float gx0 = float(timeToX(from)), gx1 = float(timeToX(to));
+                m_c->strokeRoundRect({gx0 + 1, ry + 2, std::max(2.f, gx1 - gx0 - 2), t.h - 4}, 2, 1.5f, T(C::accent));
+            }
+    }
     for (const ClipView& c : m_clips) {
         const TrackView& t = m_tracks[c.track];
         const bool dragging = m_dragClip == c.id && m_dragMoved;
@@ -948,9 +958,18 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     }
     if (!under) {
         m_selected.clear();
+        m_gap = {};
+        for (const TrackView& t : m_tracks) {
+            const float ry = tracks.y + t.y - m_trackScroll;
+            if (m.y >= ry && m.y < ry + t.h) {
+                if (!t.locked) selectGap(t.id, xToTime(m.x));
+                break;
+            }
+        }
         refresh();
         return;
     }
+    m_gap = {};
     const ClipView c = *under;
     if (m_tool == "blade") {
         double at = xToTime(m.x);
@@ -983,6 +1002,23 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     m_dragStart = c.start;
     const qd_id id = c.id;
     const double len = c.duration, start0 = c.start;
+    // Slip and Slide act on the whole clip, wherever it is grabbed. Slide shows the clip at its new place while
+    // dragging; Slip keeps it where it is (only the source under it changes).
+    if (m_tool == "slip" || m_tool == "slide") {
+        const double t0 = xToTime(m.x);
+        const bool slide = m_tool == "slide";
+        startDrag([this, t0, start0, slide](const Mouse& mm) {
+            m_dragOffset = xToTime(mm.x) - t0;
+            m_dragMoved = std::fabs(m_dragOffset) > 1e-9;
+            m_dragStart = slide ? start0 + m_dragOffset : start0;
+        },
+        [this, id](const Mouse&) {
+            m_dragClip = 0;
+            if (m_dragMoved) toolDragClip(id, m_dragOffset);
+        },
+        Cursor::SizeWE);
+        return;
+    }
     if (edge >= 0) {
         startDrag([this, edge, start0, len](const Mouse& mm) {
             m_dragMoved = true;
@@ -1018,6 +1054,46 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         if (m_dragMoved) edited();
     },
     Cursor::Arrow);
+}
+
+bool Editor::gapAt(qd_id track, double at, double& from, double& to) const {
+    from = 0;
+    to = -1;
+    for (const ClipView& c : m_clips) {
+        if (c.track >= m_tracks.size() || m_tracks[c.track].id != track) continue;
+        const double end = c.start + c.duration;
+        if (at >= c.start && at < end) return false;  // on a clip
+        if (end <= at) from = std::max(from, end);
+        else if (to < 0 || c.start < to) to = c.start;
+    }
+    return to > from;  // nothing after `at`: not a gap, just the end of the track
+}
+
+bool Editor::selectGap(qd_id track, double at) {
+    double from = 0, to = 0;
+    if (!gapAt(track, at, from, to)) {
+        m_gap = {};
+        return false;
+    }
+    m_selected.clear();
+    m_gap = {track, at};
+    m_host.invalidate();
+    return true;
+}
+
+// The end of a Slip or Slide drag. `delta` is how far the pointer moved on the timeline, in seconds. Slip, as in
+// Premiere: dragging right shows earlier source frames, so the clip's source In moves the other way.
+bool Editor::toolDragClip(qd_id id, double delta) {
+    const bool slide = m_tool == "slide";
+    if (!slide && m_tool != "slip") return false;
+    const int ok = slide ? qd_clip_slide(m_project, m_seq, id, delta) : qd_clip_slip(m_project, m_seq, id, -delta);
+    if (ok != 1) {
+        m_host.ask(slide ? "Slide" : "Slip", qd_last_error(), 1);
+        refresh();
+        return false;
+    }
+    edited();
+    return true;
 }
 
 void Editor::clipMenu(qd_id, float x, float y) {
@@ -1235,7 +1311,8 @@ void Editor::paintTools(const Rect& b) {
     float y = b.y + 6;
     for (const auto& t : tools) {
         const Rect r{b.x + 4, y, 28, 28};
-        const bool on = m_tool == t.id;
+        // Slip and Slide share one button, as in Premiere.
+        const bool on = m_tool == t.id || (std::string_view(t.id) == "slip" && m_tool == "slide");
         const std::string id = std::string("tool:") + t.id;
         if (on) m_c->fillRoundRect(r, 4, T(C::accent));
         else if (hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));

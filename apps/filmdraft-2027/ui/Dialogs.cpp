@@ -494,6 +494,7 @@ void Editor::acceptNewProject() {
     if (dd.flag["proxies"] && !proxyIds.empty())
         qd_proxies_configure(m_project, u8s(dir / "Proxies").c_str(), proxyIds[std::size_t(std::clamp(dd.choice["proxy"], 0, int(proxyIds.size()) - 1))].c_str(), 1);
     m_projectName = name;
+    if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
     if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) == 1) {
         m_projectPath = path;
         rememberRecent(path);

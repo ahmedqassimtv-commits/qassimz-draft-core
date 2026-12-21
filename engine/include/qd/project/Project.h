@@ -3,7 +3,7 @@
 #include <atomic>
 #include <functional>
 #include <shared_mutex>
-// Draft Core engine (EffectDraft Space) - project, media pool, undo/redo and the Editor facade.
+// Draft Core engine (EffectDraft Suite) - project, media pool, undo/redo and the Editor facade.
 // The UI never mutates the model directly: every edit goes through Editor, which records
 // an undoable Command. This is what makes unlimited undo/redo and autosave reliable.
 #include <functional>
@@ -159,12 +159,18 @@ public:
     mutable std::shared_mutex lock;
     LinkedDocuments linked;
     int linkDepth = 0; // guards against A links B links A
+    // The sequence the person was last working in, saved with the file so it opens where they left it. 0 means
+    // nothing was recorded: a file written before this was saved, or a project nobody has switched in yet.
+    ObjectId activeSequence = 0;
     // Disk render cache (preview files): renderers read green frames from it. Not saved with the project;
     // null = off. Usually one RenderCache shared by every open project.
     std::shared_ptr<RenderCache> renderCache;
 
     SequencePtr addSequence(const std::string& name, int width, int height, FrameRate rate);
     SequencePtr findSequence(ObjectId id) const;
+    // Index of the sequence to open: the recorded one when the file still has it, else the first sequence that
+    // holds a clip, else the first. -1 for a project with no sequence at all.
+    int sequenceToOpen() const;
     // True if `outer` shows `target` through nested clips (directly or deeper). Used to refuse cycles.
     bool sequenceUses(const Sequence& outer, ObjectId target) const;
 
@@ -238,6 +244,10 @@ public:
                                  Time sourceIn = {}, std::optional<Time> duration = std::nullopt);
     Result<ClipPtr> addGeneratorClip(Sequence& seq, ObjectId trackId, std::shared_ptr<NodeGraph> graph,
                                      Time start, Time duration, const std::string& name = "Generator");
+    // Adjustment layer: no picture of its own. Its effect chain is applied to the composite of the video tracks
+    // below it, inside its own time range, so one clip grades everything underneath it.
+    Result<ClipPtr> addAdjustmentClip(Sequence& seq, ObjectId trackId, Time start, Time duration,
+                                      const std::string& name = "Adjustment Layer");
     // Essential Graphics template clip: instantiates a GraphicsTemplate with editable slots (undoable).
     Result<ClipPtr> addTemplateClip(Sequence& seq, ObjectId trackId, const std::string& templateIdOrJson,
                                     const Json& overrides, Time start, double duration = 0.0);

@@ -148,6 +148,23 @@ SequencePtr Project::findSequence(ObjectId id) const {
     return nullptr;
 }
 
+int Project::sequenceToOpen() const {
+    if (sequences.empty()) return -1;
+    // The sequence the file recorded, when it is still there.
+    if (activeSequence)
+        for (std::size_t i = 0; i < sequences.size(); ++i)
+            if (sequences[i]->id == activeSequence) return static_cast<int>(i);
+    // A file that recorded nothing - one written before this was saved - opens on the work rather than on the empty
+    // default sequence that usually sits first in the list.
+    for (std::size_t i = 0; i < sequences.size(); ++i) {
+        const auto& s = *sequences[i];
+        for (const auto* list : {&s.videoTracks, &s.audioTracks})
+            for (const auto& t : *list)
+                if (!t->clips.empty()) return static_cast<int>(i);
+    }
+    return 0;
+}
+
 bool Project::sequenceUses(const Sequence& outer, ObjectId target) const {
     std::vector<const Sequence*> stack{&outer};
     std::vector<ObjectId> seen;
@@ -171,6 +188,7 @@ Json Project::toJson() const {
     j["format"] = "qassimz-draft-project";
     j["version"] = 1;
     j["name"] = name;
+    if (activeSequence) j["active_sequence"] = Json(activeSequence);
     Json seqs = Json::array();
     for (const auto& s : sequences) seqs.push(s->toJson());
     j["sequences"] = std::move(seqs);
@@ -196,6 +214,7 @@ Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {
     if (j.at("format").asString() != "qassimz-draft-project") return makeError("not a Draft Core project");
     auto p = std::make_shared<Project>();
     p->name = j.at("name").asString();
+    p->activeSequence = j.at("active_sequence").asU64(0);
     for (const auto& sj : j.at("sequences").asArray()) {
         auto s = Sequence::fromJson(sj);
         if (!s) return s.error();
@@ -542,6 +561,31 @@ Result<void> Editor::updateTemplateClipSlots(Sequence& seq, ObjectId clipId, con
                                                           return {};
                                                       });
     return m_history.push(std::move(cmd));
+}
+
+Result<ClipPtr> Editor::addAdjustmentClip(Sequence& seq, ObjectId trackId, Time start, Time duration,
+                                         const std::string& clipName) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track || track->type != TrackType::Video) return makeError("video track not found");
+    if (track->locked) return makeError("track is locked");
+    if (duration <= Time{}) return makeError("clip has no duration");
+    if (track->overlaps(start, start + duration)) return makeError("clip overlaps an existing clip");
+    auto clip = std::make_shared<Clip>();
+    clip->kind = Clip::Kind::Adjustment;
+    clip->name = clipName.empty() ? "Adjustment Layer" : clipName;
+    clip->start = start;
+    clip->duration = duration;
+    clip->useAudio = false;  // it has nothing of its own to play; its effects are picture only
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Add Adjustment Layer", seq, std::vector<TrackPtr>{track}, [=, &seq]() -> Result<void> {
+        auto copy = Clip::fromJson(clip->toJson());
+        if (!copy) return copy.error();
+        track->clips.push_back(copy.value());
+        track->sortClips();
+        seq.touch();
+        return {};
+    });
+    if (auto r = m_history.push(std::move(cmd)); !r) return r.error();
+    return track->findClip(clip->id);
 }
 
 Result<ClipPtr> Editor::addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,
