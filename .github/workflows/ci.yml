@@ -1053,14 +1053,20 @@ jobs:
               try {
                 $row = [int][math]::Min($bmp.Height - 1, [math]::Max(0, $cy + $ch / 2))
                 $px0 = [int]$m.Groups[5].Value; $pxw = [int]$pw
+                # The card's colour is read from the card, not written into the step: the card is (30,30,30) in the
+                # dark theme and (246,246,246) in the light one, and a hard-coded dark value counted nothing in the
+                # light picture and failed a card that was whole.
+                $card = $bmp.GetPixel([int][math]::Min($bmp.Width - 1, $cx + $cw / 2), $row)
+                $sticksOut = ($cx -lt $px0) -or (($cx + $cw) -gt ($px0 + $pxw))
                 $outside = 0; $inside = 0
                 for ($x = 0; $x -lt $bmp.Width; $x++) {
                   $c = $bmp.GetPixel($x, $row)
-                  if (-not ($c.R -eq 30 -and $c.G -eq 30 -and $c.B -eq 30)) { continue }
+                  if ([math]::Abs($c.R - $card.R) -gt 3 -or [math]::Abs($c.G - $card.G) -gt 3 -or [math]::Abs($c.B - $card.B) -gt 3) { continue }
                   if ($x -lt $px0 -or $x -ge ($px0 + $pxw)) { $outside++ } else { $inside++ }
                 }
-                Write-Host "$theme $size`: along the card's middle row (y=$row) $outside px of card colour are outside the monitor's picture and $inside inside it"
-                if ($outside -lt 40) { Write-Host "$theme $size`: no card pixel outside the panel: the popup is still clipped to the monitor"; $failed = $true }
+                Write-Host "$theme $size`: the card's colour is $($card.R),$($card.G),$($card.B); along its middle row (y=$row) $outside px of it are outside the monitor's picture ($px0..$($px0 + $pxw)) and $inside inside it"
+                if ($sticksOut -and $outside -lt 40) { Write-Host "$theme $size`: the card reaches past the monitor's picture and no pixel of it is drawn there: the popup is still clipped to the monitor"; $failed = $true }
+                if (-not $sticksOut) { Write-Host "$theme $size`: the card sits inside the monitor's picture at this size, so this picture cannot show clipping; the card's rectangle is inside the window, which is all this size can say" }
               } finally { $bmp.Dispose() }
             }
           }
