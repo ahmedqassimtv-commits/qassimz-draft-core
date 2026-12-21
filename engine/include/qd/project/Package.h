@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - native document format.
+// Draft Core engine (EffectDraft Suite) - native document format.
 //
 // File extensions (one container format, different "kind" in the manifest):
 //   .fdproj    FilmDraft Pro (video editing project; earlier versions wrote .qdmovie, still read)

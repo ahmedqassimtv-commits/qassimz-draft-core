@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Arabic and right-to-left rules</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&amp;family=Azeret+Mono:wght@400;500&amp;family=Vazirmatn:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#111111}
+button{font-family:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #D65BFF;outline-offset:1px}
+.ib:hover{background:#2c2c2c !important;color:#f2f2f2 !important}
+.lk:hover{color:#f2f2f2 !important}
+.mono{font-family:"Azeret Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 900px; height: 560px; padding: 24px 28px; display: flex; flex-direction: column; gap: 18px; background: #161616; color: #dbdbdb; font-family: 'Barlow', 'Vazirmatn', system-ui, sans-serif; font-size: 12px; line-height: 16px; overflow: hidden"><div style="display: flex; align-items: baseline; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #ffffff14"><h1 style="margin: 0; font-size: 18px; line-height: 22px; color: #f2f2f2">Arabic · right to left</h1><span style="font-size: 12px; color: #afafaf">Preferences › Appearance › Interface language: العربية</span></div><div><div style="display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; padding: 10px 0; border-top: 1px solid #ffffff0f"><span style="font-weight: 600; color: #D65BFF">Mirrors</span><span style="font-size: 12.5px; line-height: 18px; color: #dbdbdb">Menu bar order, header, workspace tabs, panel layout (Project and Properties swap sides), panel tab order, dialogs, forms, checkboxes, tree indents, chevrons, back/forward arrows.</span></div><div style="display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; padding: 10px 0; border-top: 1px solid #ffffff0f"><span style="font-weight: 600; color: #D65BFF">Stays left to right</span><span style="font-size: 12.5px; line-height: 18px; color: #dbdbdb">Time: timeline, time ruler, current-time indicator, layer bars, keyframes, graph editor, Preview buttons, Composition footer, timecodes, numbers, file paths, file names, code values, keyboard shortcut labels.</span></div><div style="display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; padding: 10px 0; border-top: 1px solid #ffffff0f"><span style="font-weight: 600; color: #D65BFF">Language</span><span style="font-size: 12.5px; line-height: 18px; color: #dbdbdb">UI strings in Arabic; media names, project names and effect names from third-party packs stay as written. Units after numbers (px, dB, %) stay attached on the right of the number.</span></div><div style="display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; padding: 10px 0; border-top: 1px solid #ffffff0f"><span style="font-weight: 600; color: #D65BFF">Font</span><span style="font-size: 12.5px; line-height: 18px; color: #dbdbdb">Vazirmatn for Arabic at the same pixel size as Barlow; line height +2 px for Arabic body text. Numbers always use Azeret Mono or Barlow digits (0–9), not Arabic-Indic digits, unless Preferences › Appearance › Digits says so.</span></div><div style="display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; padding: 10px 0; border-top: 1px solid #ffffff0f"><span style="font-weight: 600; color: #D65BFF">Icons</span><span style="font-size: 12.5px; line-height: 18px; color: #dbdbdb">Directional icons mirror (chevrons, undo/redo, ripple tools, push transition arrows). Icons for media, time and playback do not.</span></div><div style="display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; padding: 10px 0; border-top: 1px solid #ffffff0f"><span style="font-weight: 600; color: #D65BFF">Shortcuts</span><span style="font-size: 12.5px; line-height: 18px; color: #dbdbdb">Keyboard shortcuts keep their physical keys; J/K/L keep left = back.</span></div></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":900,"height":560}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>
