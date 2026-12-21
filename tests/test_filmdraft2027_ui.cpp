@@ -768,6 +768,26 @@ FTEST(filmdraft2027_import_goes_through_the_isolated_checker) {
     FCHECK(!ed.mediaPathsForTests().empty());
 }
 
+// A script has no window between its steps, so media.import has to leave the project in the state the step describes.
+// It did not: the step returned as soon as the checker's thread had started, and the step after it - and the acceptance
+// run's sequence step - read a project with nothing in it. This is the check that fails when the import stops waiting
+// for the checker's answer.
+FTEST(filmdraft2027_a_script_import_finishes_before_the_step_returns) {
+    FakeHost host(freshDir("fd2027_script_import"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    const std::string steps = "[[\"project.create\",{\"name\":\"Scripted\"}],[\"media.newBin\",{}],[\"media.import\",{\"files\":[\"" +
+                              media + "\"]}]]";
+    FCHECK(ed.runCheckScript(steps).empty());
+    // The file is in at the moment the step returned, and no frame was painted to make it so.
+    FCHECK(ed.mediaPathsForTests().size() == 1);
+    FCHECK(ed.projectListRows().size() == 2);  // the bin, and the item under it
+    FCHECK(host.paintNowCalls == 0);
+    FCHECK(!ed.sandboxBusyForTests());
+}
+
 // The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
 // panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
 // The Slip (Y) and Slide (U) tools: a drag on a clip changes the source under it (Slip) or moves it between its

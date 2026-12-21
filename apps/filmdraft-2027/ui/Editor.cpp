@@ -683,6 +683,15 @@ void Editor::checkThenImport(const std::vector<std::string>& paths) {
     });
 }
 
+void Editor::checkThenImportAndWait(const std::vector<std::string>& paths) {
+    checkThenImport(paths);
+    // checkThenImport's worker joins the start thread before it asks the worker about any file, so joining the worker
+    // is the whole wait: every verdict is in m_sandboxDone by the time it returns. Draining here applies them on this
+    // thread instead of waiting for a window to paint.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    drainSandbox();
+}
+
 void Editor::drainSandbox() {
     std::vector<SandboxVerdict> done;
     {

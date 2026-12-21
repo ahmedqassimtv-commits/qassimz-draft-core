@@ -196,12 +196,7 @@ public:
     void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
     // The import a person actually takes: the checker first, then the files it accepted. Every wait happens on a
     // thread of its own, so the window keeps painting while a file is checked.
-    void importThroughCheckerForTests(const std::vector<std::string>& paths) {
-        checkThenImport(paths);
-        if (m_sandboxStart.joinable()) m_sandboxStart.join();
-        if (m_sandboxThread.joinable()) m_sandboxThread.join();
-        drainSandbox();
-    }
+    void importThroughCheckerForTests(const std::vector<std::string>& paths) { checkThenImportAndWait(paths); }
     int sandboxStateForTests() const { return m_sandboxState; }
     bool sandboxBusyForTests() const { return m_sandboxBusy; }
     std::vector<std::string> mediaPathsForTests() const {
@@ -851,6 +846,10 @@ private:
     // UNAVAILABLE and the files are read in-process as they always were, with one line in the log saying so.
     void startSandbox();                        // once per process, on a thread of its own: the call waits up to 20 s
     void checkThenImport(const std::vector<std::string>& paths);  // the checker's verdict first, then the import
+    // The same, waited for: every file's verdict is in and applied before this returns. A script step has no window
+    // to paint between its steps, so media.import uses this - without it the step after it read a project the import
+    // had not reached yet.
+    void checkThenImportAndWait(const std::vector<std::string>& paths);
     void drainSandbox();                        // the interface thread: verdicts in, accepted files imported
     bool sandboxBusy() const { return m_sandboxBusy; }
     // 0 not started, 3 starting, 1 running, 2 unavailable (no worker on this platform, or it failed verification)
