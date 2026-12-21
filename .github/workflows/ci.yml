@@ -590,6 +590,11 @@ jobs:
             if (Test-Path $png) { Remove-Item $png }
             $env:FILMDRAFT_THEME = $theme
             $env:FILMDRAFT_SHOT = $png
+            # The app runs twice in this step, and a run that ends leaves recovery state behind: the second run then
+            # opens on the recovery dialog and the picture is of the dialog, not of the panels. Cleared before every
+            # run, not once before the loop - the light picture came back with "FilmDraft Pro closed unexpectedly"
+            # across it, and the dark one was clean.
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
             $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "panels-$theme.log" -RedirectStandardError "panels-$theme.err"
             # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
             # panels.log is the defect the click step already had fixed.
