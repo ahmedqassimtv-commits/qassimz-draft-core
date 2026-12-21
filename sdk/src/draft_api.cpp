@@ -1,4 +1,5 @@
 // EffectDraft Suite - C ABI implementation. The only translation unit whose symbols are exported.
+#include "qd/media/ExportSelfCheck.h"
 #include "qassimz/draft.h"
 
 #include <algorithm>
@@ -2168,6 +2169,50 @@ const char* qd_proxy_for(qd_project* p, const char* media) {
     out = (p && media) ? p->project->media.proxyFor(media) : std::string();
     return out.c_str();
     } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
+}
+
+const char* qd_export_self_check(const char* folder) {
+    try {
+    static thread_local std::string out;
+    const std::string dir = folder && *folder ? std::string(folder) : std::string("export-self-check");
+    const qd::SelfCheckResult result = qd::runExportSelfCheck(dir);
+    Json rows = Json::array();
+    for (const auto& r : result.rows) {
+        Json o = Json::object();
+        o["id"] = r.id;
+        o["label"] = r.label;
+        o["codec"] = r.codec;
+        o["encoder"] = r.encoder;
+        o["hardware"] = r.hardware;
+        o["kind"] = r.kind;
+        o["bytes"] = double(r.bytes);
+        o["frames"] = r.frames;
+        o["width"] = r.width;
+        o["height"] = r.height;
+        o["seconds"] = r.seconds;
+        o["ran"] = r.ran;
+        o["ok"] = r.ok;
+        o["reason"] = r.reason;
+        o["line"] = r.line();
+        rows.push(std::move(o));
+    }
+    Json o = Json::object();
+    o["folder"] = result.folder;
+    o["passed"] = result.passed;
+    o["failed"] = result.failed;
+    o["skipped"] = result.skipped;
+    o["summary"] = result.summary();
+    o["rows"] = std::move(rows);
+    out = o.dump();
+    return out.c_str();
+    } catch (const std::exception& e) {
+        static thread_local std::string err;
+        err = std::string("{\"error\":\"") + e.what() + "\"}";
+        return err.c_str();
+    } catch (...) {
+        static thread_local std::string err = "{\"error\":\"the export self-check failed\"}";
+        return err.c_str();
+    }
 }
 
 const char* qd_proxies_status_json(qd_project* p) {

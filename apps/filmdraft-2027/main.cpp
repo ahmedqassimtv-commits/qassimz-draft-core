@@ -4,6 +4,8 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "ui/Events.h"
+#include "qd/media/ExportSelfCheck.h"
 #include <windows.h>
 #include <dbghelp.h>
 #include <dwmapi.h>
@@ -1271,6 +1273,35 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     // Crash reports (Draft Core diagnostics): a crash leaves a minidump and a readable report in
     // %LOCALAPPDATA%\FilmDraft Pro\Crashes (kept on this computer; the newest 10).
     (void)qd_crash_reports_enable((knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\Crashes").c_str(), "filmdraft", 10);
+    // `--self-check-exports [folder]`: prove every export row this machine offers writes a file a reader opens, one
+    // line per row into the same events log as everything else, then exit. No window, so CI can run it on Windows and
+    // he can run it after a build: exit 0 when every row that was offered came out right, 1 when one did not.
+    {
+        const std::wstring whole = cmd ? cmd : L"";
+        const std::wstring flag = L"--self-check-exports";
+        const auto at = whole.find(flag);
+        if (at != std::wstring::npos) {
+            std::string folder;
+            std::wstring rest = whole.substr(at + flag.size());
+            const auto next = rest.find(L" --");
+            if (next != std::wstring::npos) rest = rest.substr(0, next);
+            while (!rest.empty() && (rest.front() == L' ' || rest.front() == L'"')) rest.erase(rest.begin());
+            while (!rest.empty() && rest.back() == L'"') rest.pop_back();
+            if (!rest.empty()) folder = utf8(rest);
+            const std::string settings = knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro";
+            if (folder.empty()) folder = settings + "\\export-self-check";
+            const qd::SelfCheckResult result = qd::runExportSelfCheck(folder);
+            for (const auto& row : result.rows) {
+                const std::string line = row.line();
+                fd::appendEventLine(settings, "Export self-check", line);
+                std::fprintf(stderr, "%s\n", line.c_str());
+            }
+            fd::appendEventLine(settings, "Export self-check", result.summary());
+            std::fprintf(stderr, "%s\n", result.summary().c_str());
+            CoUninitialize();
+            return result.failed == 0 ? 0 : 1;
+        }
+    }
     std::wstring open = cmd ? cmd : L"";
     if (open.size() >= 2 && open.front() == L'"' && open.back() == L'"') open = open.substr(1, open.size() - 2);
     int rc = 1;
