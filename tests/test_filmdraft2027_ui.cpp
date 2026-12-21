@@ -1228,6 +1228,55 @@ FTEST(filmdraft2027_add_tracks_asks_for_both_counts_and_adds_them) {
     FCHECK(v3 == v2 && a3 == a2);
 }
 
+FTEST(filmdraft2027_the_title_tool_edits_the_layers_own_text_parameters) {
+    // Board TitleEdit: New Layer > Text makes the layer and opens the Title tool on it, and the tool's box and
+    // handles write the Text generator's own parameters (position, the text box width, scale). The words typed in
+    // the tool reach the engine when Enter takes them, and Escape keeps them.
+    FakeHost host(freshDir("fd2027_title"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const qd_id seq = qd_sequence_at(ed.projectForTests(), 0);
+    FCHECK(seq != 0);
+    FCHECK(ed.enabledForTests("layer:text"));
+    ed.command("layer:text");
+    FCHECK(ed.dialogOpen() == "title-edit");  // the screen, not a question about the words
+    const qd_id clip = ed.titleClipForTests();
+    FCHECK(clip != 0);
+    FCHECK(ed.titleToolForTests() == 1);  // the board's amber pill is behind the Type tool
+    const auto words = ed.textLayerTexts();
+    FCHECK(words.size() == 1 && words[0] == "Title");
+    // The tool starts on the layer's own values
+    const double x0 = ed.titleNumForTests("position.x"), y0 = ed.titleNumForTests("position.y");
+    const double w0 = ed.titleNumForTests("max_width"), s0 = ed.titleNumForTests("scale");
+    FCHECK(x0 > 0 && y0 > 0 && w0 > 0 && std::abs(s0 - 1.0) < 1e-9);
+    // Typed words: Enter takes them into the engine and leaves the tool open
+    (*ed.dialogTextForTests())["text"] = "Karim Saleh";
+    FCHECK(ed.key(fd::KeyEnter, 0));
+    FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(ed.textLayerTexts().size() == 1 && ed.textLayerTexts()[0] == "Karim Saleh");
+    // The box moves the layer: position is the engine's, in sequence px
+    ed.titleMoveForTests(120.0, -80.0);
+    FCHECK(std::abs(ed.titleNumForTests("position.x") - (x0 + 120.0)) < 0.001);
+    FCHECK(std::abs(ed.titleNumForTests("position.y") - (y0 - 80.0)) < 0.001);
+    // The left and right handles set the text box width
+    ed.titleSetWidthForTests(900);
+    FCHECK(std::abs(ed.titleNumForTests("max_width") - 900.0) < 0.001);
+    // A corner handle scales the words
+    ed.titleSetScaleForTests(1.5);
+    FCHECK(std::abs(ed.titleNumForTests("scale") - 1.5) < 1e-9);
+    // Escape leaves the field first and closes second; the words stay as they were typed
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen() == "title-edit");
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
+    FCHECK(ed.textLayerTexts().size() == 1 && ed.textLayerTexts()[0] == "Karim Saleh");
+    // The Text panel's double-click on a text layer opens the same tool on that layer, and nothing about the layer
+    // changes until something in the tool writes it
+    ed.command("layer:text");
+    FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
+}
+
 FTEST(filmdraft2027_make_subsequence_holds_the_marked_range) {
     // Sequence > Make Subsequence: the marked range becomes a sequence of its own, and the clip in it starts at the
     // marked in-point rather than at the head of the source. Two different pictures on the source track make the

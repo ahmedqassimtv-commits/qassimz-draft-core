@@ -2,7 +2,7 @@
 # through the C API only (EffectDraftCore.dll). The JSON the API returns is read with the engine's JSON source,
 # compiled into the program (the DLL exports no C++).
 # The interface: drawing, input, commands, the workspace (no window system in it).
-add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Panels.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/Motion.cpp)
+add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Panels.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/TitleEdit.cpp ui/Ui.cpp ui/Motion.cpp)
 target_include_directories(filmdraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(filmdraft2027_ui PUBLIC draftui QassimzDraftCore)

@@ -101,8 +101,8 @@ std::vector<std::string> Editor::textLayerTexts() {
 }
 
 // A new text layer at the playhead on the topmost video track that is free there (or a new one), 3 s long.
-void Editor::addTextLayer(const std::string& text, bool caption) {
-    if (!m_project || !m_seq) return;
+qd_id Editor::addTextLayer(const std::string& text, bool caption) {
+    if (!m_project || !m_seq) return 0;
     std::vector<std::size_t> video;
     for (std::size_t i = 0; i < m_tracks.size(); ++i)
         if (m_tracks[i].video) video.push_back(i);
@@ -115,7 +115,7 @@ void Editor::addTextLayer(const std::string& text, bool caption) {
         if (!busy && !m_tracks[*it].locked) track = m_tracks[*it].id;
     }
     if (!track) track = qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
-    if (!track) return;
+    if (!track) return 0;
     int w = 1920, h = 1080;
     std::tie(w, h) = sequenceSize();
     // Captions sit low in the frame at a reading size; a title is centred and larger. Both come from Preferences >
@@ -166,10 +166,11 @@ void Editor::addTextLayer(const std::string& text, bool caption) {
     const qd_id clip = qd_clip_add_generator(m_project, m_seq, track, graph.dump().c_str(), m_position, len, caption ? "Caption" : "Text");
     if (!clip) {
         m_host.ask(caption ? "Captions" : "Graphics", std::string("The layer was not added:\n") + qd_last_error(), 1);
-        return;
+        return 0;
     }
     m_selected = {clip};
     edited();
+    return clip;
 }
 
 // ---------------------------------------------------------------- Text / Captions (board Captions, left column)
@@ -256,7 +257,13 @@ void Editor::paintTextPanel(const Rect& b, bool captions) {
             refresh();
         };
         hh.dbl = [this, layer, captions](const Mouse&) {
-            askText(captions ? "Edit Caption" : "Edit Text", layer.text, [this, layer](const std::string& t) {
+            // A title opens in the Title tool (board TitleEdit), where its box and handles sit over the frame; a
+            // caption has no box or handles on any board, so its words are edited in place.
+            if (!captions) {
+                openTitleTool(layer.clip);
+                return;
+            }
+            askText("Edit Caption", layer.text, [this, layer](const std::string& t) {
                 qd_effect_set_string(m_project, m_seq, layer.clip, layer.node, "text", t.c_str());
                 edited();
             });

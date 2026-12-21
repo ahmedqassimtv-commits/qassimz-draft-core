@@ -1220,9 +1220,14 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "layer:text" || cmd == "layer:caption") {
-        const bool caption = cmd == "layer:caption";
-        askText(caption ? "New Caption" : "New Text", caption ? "" : "Title", [this, caption](const std::string& t) {
-            if (!t.empty()) addTextLayer(t, caption);
+        // A new text layer opens in the Title tool straight away (board TitleEdit): the tool is where its words,
+        // its box and its handles are. A caption has no such board, so it asks for its words in place.
+        if (cmd == "layer:text") {
+            if (const qd_id clip = addTextLayer("Title", false)) openTitleTool(clip);
+            return;
+        }
+        askText("New Caption", "", [this](const std::string& t) {
+            if (!t.empty()) addTextLayer(t, true);
         });
         return;
     }
