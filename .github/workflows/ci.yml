@@ -452,38 +452,89 @@ jobs:
           if-no-files-found: warn
       - name: The program starts, draws its window and closes
         shell: pwsh
-        timeout-minutes: 2
+        timeout-minutes: 12
         run: |
           $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
           if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
-          $env:FILMDRAFT_SHOT = "$PWD\app-window.png"
-          if (Test-Path app-window.png) { Remove-Item app-window.png }
-          if (Test-Path app-window.log) { Remove-Item app-window.log }
-          if (Test-Path app-window.err) { Remove-Item app-window.err }
-          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput app-window.log -RedirectStandardError app-window.err
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host 'the program did not close within 60 s'; $failed = $true }
-          elseif ($p.ExitCode -ne 0) { Write-Host "the program exited with $($p.ExitCode): no window was drawn"; $failed = $true }
-          elseif (-not (Test-Path app-window.png)) { Write-Host 'the program exited without saving a window picture'; $failed = $true }
-          # The program's own output, printed before the step can fail: a start-up failure says what it was on stderr.
-          Write-Host '--- app-window.log'
-          Get-Content app-window.log -ErrorAction SilentlyContinue | Write-Host
-          Write-Host '--- app-window.err'
-          Get-Content app-window.err -ErrorAction SilentlyContinue | Write-Host
-          if ($failed) { Write-Error 'the program did not start and draw its window; its output is above'; exit 1 }
           Add-Type -AssemblyName System.Drawing
-          $bmp = [System.Drawing.Bitmap]::FromFile("$PWD\app-window.png")
-          try {
-            if ($bmp.Width -lt 320 -or $bmp.Height -lt 200) { Write-Error "the window picture is $($bmp.Width)x$($bmp.Height), too small to be the program"; exit 1 }
-            $colours = @{}
-            for ($y = 0; $y -lt $bmp.Height; $y += 7) {
-              for ($x = 0; $x -lt $bmp.Width; $x += 7) {
-                $colours[$bmp.GetPixel($x, $y).ToArgb()] = 1
-              }
+          # Every screen this step pictures is pictured in both themes at the three widths that matter: a picture of
+          # one theme at one width cannot answer for the others, and a reviewer has no way to ask for the missing
+          # ones. The display is set first, because a window cannot be larger than the desktop and this runner's
+          # desktop starts at 1044x788 - a 1440-wide request came back 1044 wide until the step asked for a desktop
+          # that fits it.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Display {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+              public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels;
+              public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2;
+              public int dmPanningWidth, dmPanningHeight;
             }
-            Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
-            if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
-          } finally { $bmp.Dispose() }
+            [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+            [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+          }
+          "@
+          $dm = New-Object Display+DEVMODE
+          $dm.dmSize = [System.Runtime.InteropServices.Marshal]::SizeOf($dm)
+          $dm.dmPelsWidth = 1920
+          $dm.dmPelsHeight = 1080
+          $dm.dmFields = 0x80000 -bor 0x100000
+          $rc = [Display]::ChangeDisplaySettings([ref]$dm, 0)
+          $screenW = [Display]::GetSystemMetrics(0)
+          $screenH = [Display]::GetSystemMetrics(1)
+          Write-Host "desktop after the resize request: $($screenW)x$($screenH) (ChangeDisplaySettings returned $rc)"
+          if ($screenW -lt 1440 -or $screenH -lt 900) {
+            Write-Error "the desktop is $($screenW)x$($screenH) and a window cannot be larger than the desktop, so the three widths cannot be pictured on this runner"
+            exit 1
+          }
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800', '1024x640')) {
+              $png = "$PWD\window-$theme-$size.png"
+              Remove-Item $png, "window-$theme-$size.log", "window-$theme-$size.err" -ErrorAction SilentlyContinue
+              # A run that ends leaves recovery state behind, and the next run then opens on the recovery dialog
+              # instead of the screen this step is for. Cleared before every start, not once before the loop.
+              Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SHOT = $png
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "window-$theme-$size.log" -RedirectStandardError "window-$theme-$size.err"
+              if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host "HANG: $theme $size did not close in 60 s"; $failed = $true; continue }
+              if ($p.ExitCode -ne 0) { Write-Host "$theme $size exited with $($p.ExitCode): no window was drawn"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $size exited without saving a picture"; $failed = $true; continue }
+              Write-Host "--- window-$theme-$size.log"
+              Get-Content "window-$theme-$size.log" -ErrorAction SilentlyContinue | Write-Host
+              Write-Host "--- window-$theme-$size.err"
+              Get-Content "window-$theme-$size.err" -ErrorAction SilentlyContinue | Write-Host
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $want = $size -split 'x'
+                if ($bmp.Width -ne [int]$want[0] -or $bmp.Height -ne [int]$want[1]) {
+                  Write-Host "the window was clamped: asked for $size and the picture is $($bmp.Width)x$($bmp.Height)"
+                  $failed = $true
+                  continue
+                }
+                $colours = @{}
+                for ($y = 0; $y -lt $bmp.Height; $y += 7) {
+                  for ($x = 0; $x -lt $bmp.Width; $x += 7) {
+                    $colours[$bmp.GetPixel($x, $y).ToArgb()] = 1
+                  }
+                }
+                Write-Host "$theme $size picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
+                if ($colours.Count -lt 8) { Write-Host "the $theme $size picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; $failed = $true }
+              } finally { $bmp.Dispose() }
+            }
+          }
+          if ($failed) { Write-Error 'a window picture was not drawn, was blank or was clamped; the lines above say which'; exit 1 }
       # A menu is its own window, so a picture of the playback-resolution dropdown open needs the screen, not the
       # window. The picture is the check the product owner asked for: menus and dropdowns must size to their contents.
       - name: Clicking a project item returns
@@ -720,7 +771,9 @@ jobs:
         with:
           name: filmdraft2027-window
           path: |
-            app-window.png
+            window-*.png
+            window-*.log
+            window-*.err
             app-about.png
           if-no-files-found: warn
 
