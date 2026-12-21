@@ -150,6 +150,8 @@ jobs:
             'public class ReviewWindow {',
             '  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);',
             '  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool repaint);',
+            '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, ref Rect r);',
+            '  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }',
             '}'
           ) -join ([char]10)
           Add-Type -TypeDefinition $win
@@ -308,16 +310,27 @@ jobs:
                 $h = [int]$sh.h
                 if ($w -le 0) { $w = 1600 }
                 if ($h -le 0) { $h = 900 }
+                # The window is resized from outside, repeatedly, until the picture is taken. One MoveWindow is not enough: the
+                # program itself calls ShowWindow(SW_SHOWMAXIMIZED) after its own start-up work, which lands after the first
+                # resize and puts the window back to the runner desktop (that is why the first run's pictures all came back
+                # 1040x736 while asking for 1600x900). Holding the size for the three seconds the shot timer runs wins that.
                 if (-not $sh.splash) {
-                  for ($i = 0; $i -lt 80 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 50; $p.Refresh() }
-                  $hwnd = $p.MainWindowHandle
+                  $hwnd = 0
+                  $deadline = (Get-Date).AddSeconds(3)
+                  while ((Get-Date) -lt $deadline) {
+                    if ($hwnd -eq 0) { $p.Refresh(); $hwnd = $p.MainWindowHandle }
+                    if ($hwnd -ne 0) {
+                      [ReviewWindow]::ShowWindow($hwnd, 9) | Out-Null
+                      [ReviewWindow]::MoveWindow($hwnd, 0, 0, $w, $h, $true) | Out-Null
+                    }
+                    Start-Sleep -Milliseconds 120
+                  }
                   if ($hwnd -eq 0) {
                     Write-Host "    no window handle: could not resize to ${w}x${h}"
                   } else {
-                    [ReviewWindow]::ShowWindow($hwnd, 9) | Out-Null
-                    Start-Sleep -Milliseconds 150
-                    [ReviewWindow]::MoveWindow($hwnd, 0, 0, $w, $h, $true) | Out-Null
-                    Write-Host "    resized to ${w}x${h}"
+                    $r = New-Object ReviewWindow+Rect
+                    [ReviewWindow]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+                    Write-Host "    window rect now $($r.Right - $r.Left)x$($r.Bottom - $r.Top) (asked ${w}x${h})"
                   }
                 }
 
