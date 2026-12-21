@@ -126,9 +126,17 @@ qd_id Editor::addTextLayer(const std::string& text, bool caption) {
     Json node = Json::object();
     node["type"] = "fx.generate.text";
     node["id"] = "1";
+    // A graph's parameters are animated properties, so a number is written as the property's own object
+    // ({"value": n}). A bare number is not read at all and the node keeps its default, which is how a new text layer
+    // used to come out at the node's 96 px in the middle of the frame whatever the sequence was.
+    auto animated = [](Json v) {
+        Json o = Json::object();
+        o["value"] = std::move(v);
+        return o;
+    };
     Json params = Json::object();
     params["text"] = text;
-    params["size"] = size;
+    params["size"] = animated(Json(size));
     // Default font: the board writes it as family and weight ("Barlow SemiBold"); the text node takes the family and a
     // weight choice, so the two are split here rather than handed over as one name that no font has.
     {
@@ -144,18 +152,18 @@ qd_id Editor::addTextLayer(const std::string& text, bool caption) {
             }
         }
         if (!font.empty()) params["font"] = font;
-        params["weight"] = weight;
+        params["weight"] = animated(Json(double(weight)));
     }
     // Paragraph direction: Automatic / Right-to-Left / Left-to-Right, as the text node's own choice.
     {
         const std::string d = prefString("Graphics", "Paragraph direction", "Automatic");
-        params["direction"] = d == "Right-to-Left" ? 1 : d == "Left-to-Right" ? 2 : 0;
+        params["direction"] = animated(Json(double(d == "Right-to-Left" ? 1 : d == "Left-to-Right" ? 2 : 0)));
     }
     Json pos = Json::array();
     pos.push(double(w) / 2);
     pos.push(y);
-    params["position"] = std::move(pos);
-    params["max_width"] = w * 0.8;
+    params["position"] = animated(std::move(pos));
+    params["max_width"] = animated(Json(w * 0.8));
     node["params"] = std::move(params);
     Json graph = Json::object();
     Json nodes = Json::array();
