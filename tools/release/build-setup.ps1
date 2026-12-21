@@ -25,8 +25,14 @@ if (-not (Test-Path $iss)) { throw "the setup script is not at $iss" }
 # knows the file matters, and a missing one is a compile error, not a runtime surprise.
 # stage-redist.ps1 owns the download and its checks, so a build that compiles the installer another way gets the same
 # file from the same place. It throws with a sentence when it cannot.
-& (Join-Path $PSScriptRoot "stage-redist.ps1") -Dist $Dist
-if ($LASTEXITCODE -ne 0) { throw "tools\release\stage-redist.ps1 failed; the setup needs dist\vc_redist.x64.exe" }
+# A PowerShell script that ends with `return` does not set $LASTEXITCODE, so checking it here reads whatever the last
+# native command left behind - a stale number from cmake or choco reads as a failure of a step that just succeeded.
+# The script throws on its own failures, and $ErrorActionPreference is Stop, so an exception is the signal.
+try {
+    & (Join-Path $PSScriptRoot "stage-redist.ps1") -Dist $Dist
+} catch {
+    throw "tools\release\stage-redist.ps1 failed: $($_.Exception.Message)"
+}
 
 # --- the tree the setup packs is the tree the gate approves --------------------------------------------
 Write-Host "Checking the install layout..."
