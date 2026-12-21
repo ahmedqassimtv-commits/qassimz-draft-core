@@ -58,8 +58,13 @@ jobs:
         run: |
           $path = 'apps/filmdraft-2027/ui/AcceptanceScript.cpp'
           $text = Get-Content -Raw $path
-          $anchor = '    } else {' + [char]10 + '        return std::nullopt;  // not one of these steps'
-          if (-not $text.Contains($anchor)) { Write-Error 'the anchor the two review steps go before has moved; not building a program that lacks them'; exit 1 }
+          $anchorLine = '        return std::nullopt;  // not one of these steps'
+          $idx = $text.IndexOf($anchorLine)
+          if ($idx -lt 0) { Write-Error 'the line the two review steps go before is not in AcceptanceScript.cpp; not building a program that lacks them'; exit 1 }
+          $nl = [char]10
+          if ($text.IndexOf([char]13) -ge 0) { $nl = [char]13 + [char]10 }
+          $open = $text.LastIndexOf('    } else {', $idx)
+          if ($open -lt 0) { Write-Error 'the else that opens the last branch is not there'; exit 1 }
           $steps = @(
             '    } else if (name == "playback.play") {'
             '        // A real play across the edit, on the engine own clock: playback starts at "from", runs for "seconds", and'
@@ -102,8 +107,9 @@ jobs:
             '        m_selected = {clip};'
             '        std::fprintf(stderr, "audio.clipGain: clip %d set to %.1f dB\n", idx, db);'
             '        edited();'
-          ) -join ([char]10)
-          Set-Content -Path $path -Value ($text.Replace($anchor, $steps + $anchor)) -NoNewline -Encoding utf8
+          ) -join $nl
+          $text = $text.Substring(0, $open) + $steps + $nl + $text.Substring($open)
+          Set-Content -Path $path -Value $text -NoNewline -Encoding utf8
           Write-Host 'added playback.play and audio.clipGain to this branch copy of the program'
 
 
