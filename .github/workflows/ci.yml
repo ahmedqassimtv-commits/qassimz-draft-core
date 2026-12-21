@@ -1122,7 +1122,14 @@ jobs:
                 # The press must have happened, and it must have landed on a container: that is the case the owner
                 # reported. The line also carries the control's rectangle, which is the only place the wash may be.
                 $said = Get-Content "$PWD\press-$theme-$($c.size)-held.err" -ErrorAction SilentlyContinue | Select-String 'ui.press:' | Select-Object -Last 1
-                if (-not $said) { Write-Host "$theme $($c.size): the press never reached the editor (no ui.press line)"; $failed = $true; continue }
+                if (-not $said) {
+                  Write-Host "$theme $($c.size): the press never reached the editor (no ui.press line)"
+                  # The whole stderr: what the paint registered is in it, and a press that found nothing is fixed from
+                  # that list rather than from another guess.
+                  Get-Content "$PWD\press-$theme-$($c.size)-held.err" -ErrorAction SilentlyContinue | Write-Host
+                  $failed = $true
+                  continue
+                }
                 $line = $said.ToString().Trim()
                 Write-Host "$theme $($c.size): $line"
                 if ($line -notmatch 'container=1') { Write-Host "$theme $($c.size): the press did not land on a container - it is not the case being photographed"; $failed = $true }
