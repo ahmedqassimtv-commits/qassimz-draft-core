@@ -815,6 +815,16 @@ void Editor::paintTimeline(const Rect& b) {
     }
     // Clips.
     m_c->pushClip(m_tlArea);
+    // The selected gap: an outline over the empty stretch, so Ripple Delete has something visible to act on.
+    if (m_gap.track) {
+        double from = 0, to = 0;
+        for (const TrackView& t : m_tracks)
+            if (t.id == m_gap.track && gapAt(t.id, m_gap.at, from, to)) {
+                const float ry = tracks.y + t.y - m_trackScroll;
+                const float gx0 = float(timeToX(from)), gx1 = float(timeToX(to));
+                m_c->strokeRoundRect({gx0 + 1, ry + 2, std::max(2.f, gx1 - gx0 - 2), t.h - 4}, 2, 1.5f, T(C::accent));
+            }
+    }
     for (const ClipView& c : m_clips) {
         const TrackView& t = m_tracks[c.track];
         const bool dragging = m_dragClip == c.id && m_dragMoved;
@@ -945,9 +955,18 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     }
     if (!under) {
         m_selected.clear();
+        m_gap = {};
+        for (const TrackView& t : m_tracks) {
+            const float ry = tracks.y + t.y - m_trackScroll;
+            if (m.y >= ry && m.y < ry + t.h) {
+                if (!t.locked) selectGap(t.id, xToTime(m.x));
+                break;
+            }
+        }
         refresh();
         return;
     }
+    m_gap = {};
     const ClipView c = *under;
     if (m_tool == "blade") {
         double at = xToTime(m.x);
@@ -1032,6 +1051,31 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         if (m_dragMoved) edited();
     },
     Cursor::Arrow);
+}
+
+bool Editor::gapAt(qd_id track, double at, double& from, double& to) const {
+    from = 0;
+    to = -1;
+    for (const ClipView& c : m_clips) {
+        if (c.track >= m_tracks.size() || m_tracks[c.track].id != track) continue;
+        const double end = c.start + c.duration;
+        if (at >= c.start && at < end) return false;  // on a clip
+        if (end <= at) from = std::max(from, end);
+        else if (to < 0 || c.start < to) to = c.start;
+    }
+    return to > from;  // nothing after `at`: not a gap, just the end of the track
+}
+
+bool Editor::selectGap(qd_id track, double at) {
+    double from = 0, to = 0;
+    if (!gapAt(track, at, from, to)) {
+        m_gap = {};
+        return false;
+    }
+    m_selected.clear();
+    m_gap = {track, at};
+    m_host.invalidate();
+    return true;
 }
 
 // The end of a Slip or Slide drag. `delta` is how far the pointer moved on the timeline, in seconds. Slip, as in
