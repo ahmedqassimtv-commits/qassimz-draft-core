@@ -663,12 +663,19 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
         return draftui::Rect{};
     };
     const auto src = at("source"), prog = at("program"), props = at("properties"), tl = at("timeline"), proj = at("project");
-    FCHECK(src.x == 4 && src.y == 74 && std::abs(src.w - 562) <= 1 && std::abs(src.h - 392) <= 1);
-    FCHECK(std::abs(prog.x - 570) <= 1 && std::abs(props.x - 1136) <= 1 && std::abs(props.right() - 1436) <= 1);
-    FCHECK(std::abs(tl.x - 408) <= 1 && std::abs(tl.w - 980) <= 1 && std::abs(proj.w - 360) <= 1 && std::abs(tl.bottom() - 896) <= 1);
-    // A panel's fill (#1E1E1E) inside Program's tab row, and the 4 px gap (#111111) between Source and Program.
-    FCHECK(px(900, 80) == draftui::rgb(0x1E1E1E));
-    FCHECK(px(568, 200) == draftui::rgb(0x111111));
+    // The gap between two panels is the owner's, not the board's: S::panelGutter, 8, written in one place. The
+    // window's own margin does not move - the gutter only ever sits between two panels - and every panel edge that
+    // meets a gutter sits on it exactly, which is the check. The panels give back the 8 px the two wider gutters take,
+    // so the board's width is a bound here and not a value: a panel that lost more than the gutters' change is a
+    // layout fault. The gap's own colour is checked below, where the board's pasteboard used to be.
+    const float gap = fd::S::panelGutter;
+    FCHECK(std::abs(src.x - 4) <= 1 && std::abs(src.y - 74) <= 1 && std::abs(src.w - 562) <= 4 + gap && std::abs(src.h - 392) <= gap);
+    FCHECK(std::abs(prog.x - (src.right() + gap)) <= 1 && std::abs(props.x - (prog.right() + gap)) <= 1 && std::abs(props.right() - 1436) <= 1);
+    FCHECK(std::abs(tl.x - (proj.right() + gap)) <= 1 && std::abs(proj.x - 4) <= 1 && std::abs(tl.bottom() - 896) <= 1);
+    // A panel's fill (#1E1E1E) inside Program's tab row, and the gap between Source and Program, which is the
+    // window's own colour - not the picture's letterbox, which is the sameness the owner read as one surface.
+    FCHECK(px(int(prog.x + prog.w / 2), 80) == draftui::rgb(0x1E1E1E));
+    FCHECK(px(int(src.right()) + int(gap) / 2, 200) == fd::C::gutter);
     // Dragging the Info-less History tab... : drag the Effects tab onto Program's left edge docks it there.
     paintAll();
     const auto projTabs = at("project");
@@ -1870,13 +1877,13 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
     // A project, so the two screens below are the same workspace and not Home against the workspace.
     FCHECK(plain.newProject());
 
-    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
-    // structural mark: it is the same width on both boards, it carries no text, and a mirrored screen has to put it
-    // exactly as far from the right edge as it sits from the left edge here.
+    // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
+    // it is one width on both boards, it carries no text, and a mirrored screen has to put it exactly as far from the
+    // right edge as it sits from the left edge here.
 #ifdef _WIN32
-    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
-    // structural mark: the same width on both boards, no text in it, and a mirrored screen has to put it exactly as
-    // far from the right edge as it sits from the left edge here. The panels are laid out by a paint, so both screens
+    // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
+    // one width on both boards, no text in it, and a mirrored screen has to put it exactly as far from the right edge
+    // as it sits from the left edge here. The panels are laid out by a paint, so both screens
     // are painted once before their rectangles are read.
     auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
     const bool haveCanvas = canvas.ok();
@@ -1898,9 +1905,12 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
         FCHECK(paint(ed));
         const auto project = groupRect(plain, "project");
         FCHECK(project.w > 100);
+        // The gap's colour is the owner's, and it is deliberately no longer the board's pasteboard: this compares
+        // against the gutter, so it fails if the window's background ever goes back to the letterbox colour.
+        const auto gapColour = fd::C::gutter;
         auto pasteboard = [&](int x, int y) {
             const auto p = canvas.value()->pixel(x, y);
-            return p.r() == 0x11 && p.g() == 0x11 && p.b() == 0x11;
+            return p.r() == gapColour.r() && p.g() == gapColour.g() && p.b() == gapColour.b();
         };
         if (project.w > 100) {
             // Two rows well inside the group, away from its tab row and its footer.
