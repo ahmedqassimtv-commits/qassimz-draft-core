@@ -307,7 +307,7 @@ void Editor::applyInterfaceFonts() {
 void Editor::savePrefs() {
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(m_host.settingsDir()), ec);
-    std::ofstream(std::filesystem::path(m_host.settingsDir()) / "preferences.json", std::ios::binary) << m_prefs.dump();
+    writeOwned(std::filesystem::path(m_host.settingsDir()) / "preferences.json", m_prefs.dump(), "your preferences");
 }
 
 std::string Editor::prefString(const std::string& page, const std::string& label, const std::string& fallback) const {

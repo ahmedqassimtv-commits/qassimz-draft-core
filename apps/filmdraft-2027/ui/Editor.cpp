@@ -125,10 +125,9 @@ bool Editor::homeNewsColumnShown() const {
 
 void Editor::dismissNews(const std::string& id) {
     if (!m_dismissedNews.insert(id).second) return;
-    std::error_code ec;
-    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
-    std::ofstream out(u8path(m_host.settingsDir()) / "home-news.txt", std::ios::trunc);
-    for (const auto& d : m_dismissedNews) out << d << "\n";
+    std::string text;
+    for (const auto& d : m_dismissedNews) text += d + "\n";
+    writeOwned(u8str(u8path(m_host.settingsDir()) / "home-news.txt"), text, "the news cards this computer has put away");
     m_host.invalidate();
 }
 
@@ -137,9 +136,7 @@ void Editor::setTheme(const std::string& name) {
     if (!t || !t.value().hasTheme(name)) return;
     m_theme = name;
     m_colors = t.value().boardColors(name);
-    std::error_code ec;
-    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
-    std::ofstream(u8path(m_host.settingsDir()) / "theme.txt", std::ios::trunc) << name << "\n";
+    writeOwned(u8str(u8path(m_host.settingsDir()) / "theme.txt"), name + "\n", "the theme");
     m_host.invalidate();
 }
 
@@ -195,7 +192,7 @@ void Editor::saveWorkspace() {
     std::error_code ec;
     const auto dir = u8path(m_host.settingsDir()) / "Workspaces";
     std::filesystem::create_directories(dir, ec);
-    std::ofstream(dir / (m_workspaceName + ".json"), std::ios::trunc) << m_workspace.dump(1);
+    writeOwned(dir / (m_workspaceName + ".json"), m_workspace.dump(1), "the workspace");
 }
 
 void Editor::switchWorkspace(const std::string& name) {
@@ -365,6 +362,24 @@ void Editor::save(bool as) {
     m_host.invalidate();
 }
 
+// Every document the interface owns goes through here: the engine writes it in one step (a temp file beside the
+// target, flushed, then replaced), so a crash or a full disk leaves the old file or the new one and never half of
+// either, and a failure is reported once per path instead of being dropped.
+bool Editor::writeOwned(const std::string& path, const std::string& text, const char* what) {
+    if (qd_file_write_atomic(path.c_str(), text.data(), int(text.size())) == 1) return true;
+    reportWriteFailure(path, what);
+    return false;
+}
+
+bool Editor::writeOwned(const std::filesystem::path& path, const std::string& text, const char* what) {
+    return writeOwned(u8str(path), text, what);
+}
+
+void Editor::reportWriteFailure(const std::string& path, const char* what) {
+    if (!m_writeWarned.insert(path).second) return;  // once per path: a full disk is not a dialog per repaint
+    m_host.ask("Save", std::string("Could not save ") + what + ":\n" + lastError() + "\n\n" + path, 1);
+}
+
 std::vector<std::string> Editor::recent() const {
     std::vector<std::string> out;
     std::ifstream in(u8path(m_host.settingsDir()) / "recent.txt");
@@ -377,10 +392,9 @@ void Editor::rememberRecent(const std::string& path) {
     auto list = recent();
     list.erase(std::remove(list.begin(), list.end(), path), list.end());
     list.insert(list.begin(), path);
-    std::error_code ec;
-    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
-    std::ofstream out(u8path(m_host.settingsDir()) / "recent.txt", std::ios::trunc);
-    for (std::size_t i = 0; i < list.size() && i < 12; ++i) out << list[i] << "\n";
+    std::string text;
+    for (std::size_t i = 0; i < list.size() && i < 12; ++i) text += list[i] + "\n";
+    writeOwned(u8str(u8path(m_host.settingsDir()) / "recent.txt"), text, "the recent projects list");
 }
 
 // ---------------------------------------------------------------- the sequence
@@ -510,7 +524,10 @@ void Editor::autoSave() {
     const std::string base = m_projectName.empty() ? "Untitled" : m_projectName;
     const std::string path = u8str(u8path(folder) / (base + "-auto-" + stamp + ".fdproj"));
     if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
-    if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) return;
+    if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) {
+        reportWriteFailure(path, "the automatic save copy");
+        return;
+    }
     // keep the newest versions of this project
     const int keep = std::max(1, std::atoi(prefString("Auto Save", "Keep versions", "20").c_str()));
     std::vector<std::filesystem::path> mine;

@@ -176,8 +176,20 @@ void Editor::keepRecoveredInAutoSave() {
         char stamp[32];
         std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", std::localtime(&t));
         const std::string base = m_dialog ? m_dialog->title : std::string("Untitled");
-        (void)qd_project_save(p, fsStr(fsPath(autoSaveFolder()) / (base + "-recovered-" + stamp + ".fdproj")).c_str(), QD_DOC_MOVIE, 0);
+        const std::string path =
+            fsStr(fsPath(autoSaveFolder()) / (base + "-recovered-" + stamp + ".fdproj"));
+        const int saved = qd_project_save(p, path.c_str(), QD_DOC_MOVIE, 0);
         qd_project_free(p);
+        if (saved != 1) {
+            // The snapshot is the only copy left: it stays, so the next start offers it again, and the person hears it
+            // now instead of finding out when it is gone.
+            m_host.ask("Recover", "The recovered project could not be saved to the Auto-Save folder:\n" +
+                                      std::string(qd_last_error()) +
+                                      "\n\nIt stays in the recovery folder and will be offered again the next time "
+                                      "the program starts.",
+                       1);
+            return;
+        }
     }
     qd_recovery_done(m_crashKey.c_str());
     m_crashKey.clear();

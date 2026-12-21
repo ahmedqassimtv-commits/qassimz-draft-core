@@ -85,6 +85,13 @@ QD_API qd_project* qd_project_open(const char* path);
 QD_API int qd_project_save(qd_project* p, const char* path, int doc_kind, int collect_media);
 QD_API void qd_project_free(qd_project* p);
 
+/* ---- the interface's own documents (preferences, theme, recent list, workspaces, shortcut sets, the account
+   record). Writes the whole file in one step - a temp file beside the target, flushed to disk, then replaced - so a
+   crash, a power cut or a full disk leaves the old file or the new one and never half of either. Returns 1, or 0
+   with qd_last_error() naming the path and the reason. The interface owns these files, so it uses this instead of
+   writing them itself. */
+QD_API int qd_file_write_atomic(const char* path, const char* data, int size);
+
 /* ---- crash recovery (unsaved work survives a crash, a kill or a power cut)
    Projects are saved crash-safely (temp file + flush + one-step replace). While a project has unsaved edits the
    app calls qd_recovery_snapshot (debounced after each edit) with a key that is stable while the project is open

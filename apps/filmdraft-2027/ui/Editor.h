@@ -797,6 +797,7 @@ private:
     void applyInterfaceFonts();
     void savePrefs();
     std::set<std::string> m_dismissedNews;  // the "New in 2027" cards this computer has put away
+    std::set<std::string> m_writeWarned;    // the interface documents already reported as unsaveable this session
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
     bool prefBool(const std::string& page, const std::string& label, bool fallback) const;
     std::vector<std::string> prefChoices(const std::string& page, const std::string& label, const std::string& boardValue);
@@ -852,6 +853,12 @@ private:
     void exportMedia();
     void openDialog();
     void save(bool as);
+    // Every document the interface owns (preferences, theme, recent list, workspaces, shortcut sets, the account
+    // record) is written through the engine's crash-safe writer: one step, never half a file, and a failure is said
+    // once per path rather than dropped on the floor.
+    bool writeOwned(const std::string& path, const std::string& text, const char* what);
+    bool writeOwned(const std::filesystem::path& path, const std::string& text, const char* what);
+    void reportWriteFailure(const std::string& path, const char* what);
     void rememberRecent(const std::string& path);
     std::vector<std::string> recent() const;
     void askThumb(const MediaView& m);
@@ -912,8 +919,7 @@ private:
     qd_playback* m_pb = nullptr;
     qd_audio_output* m_audio = nullptr;
     std::string m_projectPath, m_projectName = "Untitled", m_seqName = "Sequence 01";
-    bool m_dirty = false;
-    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
+    bool m_dirty = false;    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
     int m_seqW = 1920, m_seqH = 1080;
     float m_quality = 0.5f;  // Program playback resolution: 1/2 (Premiere's default)
     std::vector<TrackView> m_tracks;
