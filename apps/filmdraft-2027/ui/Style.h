@@ -49,6 +49,11 @@ struct S {  // sizes (design px)
     static constexpr float monitorFooter = 79;
     // Timeline (Main, C-TrackHeader, C-Ruler): headers 164, ruler + toolbar 85, scrollbar 14.
     static constexpr float trackHeaders = 164, timelineTop = 85, vScroll = 14, hScroll = 12;
+    // The gap between two panels, in design pixels, in one place: the workspace layout was written out three times as
+    // the literal 4 (Editor.cpp twice, Frame.cpp once), so widening it meant finding all three and a fourth written
+    // later would have been 4 again. The owner has overruled the board's 4 twice: at 4 the gutter is the same colour
+    // as the monitors' letterbox and the panels read as one surface.
+    static constexpr float panelGutter = 8;
     static constexpr float trackCollapsed = 29, trackVideoExpanded = 52, trackAudioExpanded = 53, trackAudio = 42;
     // Project (Main): tiles 111 x 62, 117 / 89 apart, footer 31.
     static constexpr float tileW = 111, tileH = 62, tileStepX = 117, tileStepY = 89, projectFooter = 31;
