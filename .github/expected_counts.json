@@ -346,7 +346,7 @@
     "qd: test_project_panel.cpp": {"asan": 125, "tsan": 125, "windows": 125, "linux": 125},
     "qd: test_recovery.cpp": {"asan": 68, "tsan": 68, "windows": 69, "linux": 68},
     "qd: test_render_cache.cpp": {"asan": 77, "tsan": 77, "windows": 77, "linux": 77},
-    "qd: test_resource_pack.cpp": {"linux": 18, "tsan": 18, "asan": 18, "windows": 18},
+    "qd: test_resource_pack.cpp": {"linux": 29, "tsan": 29, "asan": 29, "windows": 29},
     "qd: test_sandbox.cpp": {"asan": 11, "tsan": 11, "windows": 51, "linux": 11},
     "qd: test_scopes_loudness.cpp": {"asan": 60, "tsan": 60, "windows": 60, "linux": 60},
     "qd: test_smart_render.cpp": {"asan": 39, "tsan": 39, "windows": 39, "linux": 39},
