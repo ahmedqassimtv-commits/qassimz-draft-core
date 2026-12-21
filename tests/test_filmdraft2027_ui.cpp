@@ -946,6 +946,29 @@ FTEST(filmdraft2027_project_panel_list_and_states) {
     FCHECK(ed.projectListRows().size() == 3);
 }
 
+// Appearance > Accent colour: the boards' amber is the default and the token blue is the other, and the choice goes
+// through the theme's own colour map, so every surface follows it without a single call site knowing which is chosen.
+FTEST(filmdraft2027_the_accent_colour_is_a_setting) {
+    FakeHost host(freshDir("fd2027_accent"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const auto choices = ed.accentChoicesForTests();
+    FCHECK(choices.size() == 2);
+    FCHECK(choices[0] == "Amber");  // the design boards' own #F0A34A, and the default
+    FCHECK(choices[1] == "Blue");   // the token accent
+    FCHECK(ed.accentIdForTests() == "amber");
+    FCHECK(ed.accentColorForTests().rgba == draftui::rgb(0xF0A34A).rgba);  // the accent token is the boards' amber
+    // The other choice is the token's accent, which is not the amber: the mapping follows the setting.
+    ed.setAccentForTests("Blue");
+    FCHECK(ed.accentIdForTests() == "blue");
+    FCHECK(ed.accentColorForTests().rgba != draftui::rgb(0xF0A34A).rgba);
+    // And back: an unknown label falls back to the default rather than to no colour at all.
+    ed.setAccentForTests("Purple");
+    FCHECK(ed.accentIdForTests() == "amber");
+    FCHECK(ed.accentColorForTests().rgba == draftui::rgb(0xF0A34A).rgba);
+}
+
 FTEST(filmdraft2027_version_is_one_string) {
     // The splash board draws the product version; the About dialog, the system-info text, the account client and the
     // installer all read ui/Version.h. This fails the moment one of them drifts again.

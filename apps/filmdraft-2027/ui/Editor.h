@@ -122,6 +122,13 @@ public:
 
     bool load(std::string& error);  // menus, tokens, workspace, recent projects
     void setTheme(const std::string& name);
+    // Appearance > Accent colour: the boards' amber (#F0A34A, the default) or the token blue. A list, so a third
+    // colour is one entry, and it is the theme's mapping that applies it - no call site knows which one is chosen.
+    struct AccentChoice {
+        const char* label;
+        const char* id;
+    };
+    static const std::vector<AccentChoice>& accentChoices();
     // Home's "New in 2027" column: the owner asked for each card to be dismissible on its own, for the dismissal
     // to survive a restart, and for the column to go - with the Recent table taking its width - when the last card
     // is dismissed. The board draws no close control on these cards, so the control is the one the board already
@@ -223,6 +230,19 @@ public:
         return toolDragClip(clip, delta);
     }
     void reloadPrefsForTests() { loadPrefs(); }
+    // Appearance > Accent colour, as the tests see it: the list, the id the mapping takes, and the colour the accent
+    // token actually comes out as.
+    std::vector<std::string> accentChoicesForTests() const {
+        std::vector<std::string> o;
+        for (const auto& c : accentChoices()) o.push_back(c.label);
+        return o;
+    }
+    std::string accentIdForTests() const { return accentId(); }
+    Color accentColorForTests() const;  // the accent token as the theme maps it, which is the whole point
+    void setAccentForTests(const std::string& label) {
+        m_prefs[prefKey("Appearance", "Accent colour")] = label;
+        applyAccent();
+    }
     std::vector<std::string> interfaceFontChoicesForTests() const { return interfaceFontChoices(); }
     // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare
     // workspace.open does not). Returns false when no menu row names that panel.
@@ -872,6 +892,9 @@ private:
     Canvas* m_c = nullptr;  // during paint
     std::function<Color(Color)> m_colors;
     std::string m_theme = "amber";
+    std::string accentId() const;  // the stored label as the id the mapping takes; unknown or unset is amber
+    void applyAccent();            // rebuild the colour map with the chosen accent
+    void rebuildColors();
     draftui::MenuSet m_menus;
 
     // frame state
