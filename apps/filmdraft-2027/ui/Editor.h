@@ -683,6 +683,8 @@ private:
     void paintAudioClipMixer(const Rect& b);
     void paintTimecode(const Rect& b);
     void paintProgress(const Rect& b);
+    // Export Queue (MorePanels.cpp): one row per job in qd_export_queue_list_json.
+    void paintExportQueue(const Rect& b);
     void paintEvents(const Rect& b);
     const qd::Json* fxSpec(const std::string& type);
     std::map<std::string, qd::Json> m_fxSpecs;
@@ -996,5 +998,22 @@ private:
 
 // Effect Controls row order for one effect (EffectControls.cpp): the board's rows first, engine parameters after.
 std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);
+
+// One job of the export queue as the Export Queue panel draws it: the queue's own JSON (qd_export_queue_list_json)
+// turned into a row, with the words the panel shows and the actions that make sense for that job's state. A failed
+// job carries its reason; a waiting or exporting job can be canceled; a failed or canceled one can be retried; a
+// finished one offers nothing (Clear Finished takes them all away). Kept out of the paint so a test can read it.
+struct ExportQueueRow {
+    qd_id id = 0;
+    std::string title;   // "Sequence · H.264 · MP4"
+    std::string detail;  // "clip.mp4 · 42 % · 2 min left"
+    std::string state;   // waiting, exporting, done, failed, canceled
+    std::string reason;  // why it failed ("" when it did not)
+    double progress = 0;
+    bool canPause = false;   // the queue is running and this job is exporting
+    bool canCancel = false;  // waiting or exporting
+    bool canRetry = false;   // failed or canceled
+};
+std::vector<ExportQueueRow> exportQueueRows(const std::string& queueJson, bool* paused);
 
 }  // namespace fd

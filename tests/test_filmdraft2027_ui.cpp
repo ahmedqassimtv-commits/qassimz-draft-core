@@ -1681,3 +1681,45 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     FCHECK(std::fabs(again - -20.0) < 0.6);
     ed.acceptClipDialogForTests();
 }
+
+// The Export Queue panel draws the queue's own JSON: a failed job says why and offers Retry, a running one offers
+// Cancel and carries its percentage and the time left, a finished one offers nothing, and the queue's paused state
+// comes from the queue rather than from the panel's memory of what was clicked.
+FTEST(filmdraft2027_export_queue_rows_say_what_each_job_needs) {
+    const std::string queue = R"({"running":true,"paused":false,"activeJob":2,"counts":{"waiting":0,"exporting":1,"done":1,"failed":1,"canceled":0},"jobs":[
+      {"id":1,"sequenceName":"Reel","formatLabel":"H.264 · MP4","path":"C:/out/reel.mp4","state":"failed","progress":0.4,"etaSeconds":-1,"error":"the disk is full"},
+      {"id":2,"sequenceName":"Cut","formatLabel":"ProRes 422 · QuickTime","path":"C:/out/cut.mov","state":"exporting","progress":0.42,"etaSeconds":125},
+      {"id":3,"sequenceName":"","formatLabel":"MP3 · 320 kbit/s","path":"/tmp/tone.mp3","state":"done","progress":1,"etaSeconds":-1}]})";
+    bool paused = true;
+    const std::vector<fd::ExportQueueRow> rows = fd::exportQueueRows(queue, &paused);
+    FCHECK(!paused);
+    FCHECK(rows.size() == 3);
+    if (rows.size() != 3) return;
+
+    FCHECK(rows[0].id == 1);
+    FCHECK(rows[0].title == "Reel · H.264 · MP4");
+    FCHECK(rows[0].state == "failed");
+    FCHECK(rows[0].reason.find("disk is full") != std::string::npos);
+    FCHECK(rows[0].detail.find("disk is full") != std::string::npos);
+    FCHECK(rows[0].canRetry);
+    FCHECK(!rows[0].canCancel);
+
+    FCHECK(rows[1].title == "Cut · ProRes 422 · QuickTime");
+    FCHECK(rows[1].detail.find("cut.mov") != std::string::npos);
+    FCHECK(rows[1].detail.find("42 %") != std::string::npos);
+    FCHECK(rows[1].detail.find("3 min left") != std::string::npos);
+    FCHECK(rows[1].canCancel);
+    FCHECK(rows[1].canPause);
+    FCHECK(!rows[1].canRetry);
+
+    FCHECK(rows[2].title == "MP3 · 320 kbit/s");
+    FCHECK(rows[2].detail == "tone.mp3");
+    FCHECK(!rows[2].canCancel && !rows[2].canRetry && !rows[2].canPause);
+
+    bool pausedNow = false;
+    fd::exportQueueRows(R"({"running":true,"paused":true,"jobs":[]})", &pausedNow);
+    FCHECK(pausedNow);
+    // An empty queue and a queue the engine has nothing to say about both give no rows, not a row of blanks.
+    FCHECK(fd::exportQueueRows(R"({"running":false,"paused":false,"jobs":[]})", nullptr).empty());
+    FCHECK(fd::exportQueueRows("not json", nullptr).empty());
+}
