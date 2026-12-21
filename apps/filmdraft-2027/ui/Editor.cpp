@@ -61,6 +61,8 @@ Editor::~Editor() {
     if (!m_dirty) endRecovery();  // nothing unsaved: no snapshot to offer next time (CrashRecovery.cpp)
     if (m_recoveryOn) qd_recovery_close();
     if (m_exportThread.joinable()) m_exportThread.join();
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    if (m_sandboxStart.joinable()) m_sandboxStart.join();
     for (auto& t : m_threads)
         if (t.joinable()) t.join();
     closeSource();
@@ -70,6 +72,7 @@ Editor::~Editor() {
 
 bool Editor::load(std::string& error) {
     loadPrefs();
+    applyLanguage();  // Arabic strings and the mirrored layout, from Preferences > Appearance
     loadShortcuts();
     // First run: until the board FirstRun's Workspace step has been finished on this computer.
     m_firstRun = prefString("General", "First run", "") != "done";
@@ -706,7 +709,7 @@ void Editor::importDialog() {
         "Import", {{"All supported media", "*.mp4;*.mov;*.mkv;*.avi;*.mxf;*.webm;*.m4v;*.mts;*.wav;*.mp3;*.aac;*.m4a;*.flac;*.aif;*.aiff;*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.psd;*.exr;*.webp"},
                    {"All files", "*.*"}},
         true);
-    importFiles(files);
+    checkThenImport(files);
 }
 
 void Editor::importFiles(const std::vector<std::string>& paths) {
@@ -734,12 +737,138 @@ void Editor::importFiles(const std::vector<std::string>& paths) {
     edited();
 }
 
+// ---- the isolated media checker (issue #75). The program must never read a file in-process before the worker has
+// answered for it, and it must never wait for that answer on the thread that draws the window. So: the worker is
+// started once, on a thread; each import is checked file by file on a thread; and the verdicts are collected on the
+// interface thread, which imports only what the worker answered for. Until this existed, importFiles below - which is
+// now the "already checked" path - ran straight from the interface thread, so a slow or hostile file froze the window
+// for as long as the engine's 20 s ceiling.
+void Editor::startSandbox() {
+    if (m_sandboxState != 0) return;
+    m_sandboxState = 3;  // starting
+    std::error_code ec;
+    const std::string dir = m_host.settingsDir() + "/Sandbox";
+    std::filesystem::create_directories(u8path(dir), ec);
+    m_sandboxStart = std::thread([this, dir] {
+        const int ok = qd_sandbox_start(dir.c_str());
+        if (ok != 1) {
+            const char* why = qd_last_error();
+            std::lock_guard lock(m_sandboxLock);
+            m_sandboxWhy = why ? why : "";
+        }
+        m_sandboxState = ok == 1 ? 1 : 2;
+        m_host.post([this] { m_host.invalidate(); });
+    });
+}
+
+void Editor::checkThenImport(const std::vector<std::string>& paths) {
+    if (paths.empty() || m_exporting || !m_project) return;
+    startSandbox();
+    // One import at a time: the worker answers one file at a time, so a second import waits for the first to finish
+    // rather than interleaving its files with it. The wait is on the interface thread but the first import's checking
+    // has already been running, and the window has been painting, so what is waited for here is only what is left.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    {
+        std::lock_guard lock(m_sandboxLock);
+        m_sandboxDone.clear();
+        m_sandboxCurrent.clear();
+    }
+    m_sandboxTotal = paths.size();
+    m_sandboxFinished = 0;
+    m_sandboxBusy = true;
+    m_sandboxThread = std::thread([this, paths] {
+        if (m_sandboxStart.joinable()) m_sandboxStart.join();
+        for (const auto& p : paths) {
+            {
+                std::lock_guard lock(m_sandboxLock);
+                m_sandboxCurrent = p;
+            }
+            qd_sandbox_frame f{};
+            const int v = qd_sandbox_first_frame(p.c_str(), &f);
+            SandboxVerdict sv;
+            sv.path = p;
+            sv.verdict = v;
+            sv.reason = f.reason ? f.reason : "";
+            {
+                std::lock_guard lock(m_sandboxLock);
+                m_sandboxDone.push_back(std::move(sv));
+            }
+            ++m_sandboxFinished;
+            m_host.post([this] { drainSandbox(); });
+        }
+        m_sandboxBusy = false;
+        m_host.post([this] { drainSandbox(); });
+    });
+}
+
+void Editor::checkThenImportAndWait(const std::vector<std::string>& paths) {
+    checkThenImport(paths);
+    // checkThenImport's worker joins the start thread before it asks the worker about any file, so joining the worker
+    // is the whole wait: every verdict is in m_sandboxDone by the time it returns. Draining here applies them on this
+    // thread instead of waiting for a window to paint.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    drainSandbox();
+}
+
+void Editor::drainSandbox() {
+    std::vector<SandboxVerdict> done;
+    {
+        std::lock_guard lock(m_sandboxLock);
+        done.swap(m_sandboxDone);
+    }
+    if (done.empty()) {
+        m_host.invalidate();
+        return;
+    }
+    std::vector<std::string> accepted;
+    std::string refused;
+    for (const auto& d : done) {
+        // Unsupported means the worker read the file safely and cannot decode it yet; the import decides what to do
+        // with a kind it does not know, as it always has. Unavailable means there is no worker on this platform or it
+        // failed verification: the file is imported in-process as before, and the log says so once.
+        if (d.verdict == QD_SANDBOX_OK || d.verdict == QD_SANDBOX_UNSUPPORTED) {
+            accepted.push_back(d.path);
+        } else if (d.verdict == QD_SANDBOX_UNAVAILABLE) {
+            {
+                std::lock_guard lock(m_sandboxLock);
+                if (m_sandboxState == 2 && m_sandboxWhy.empty()) m_sandboxWhy = d.reason;
+            }
+            accepted.push_back(d.path);
+        } else {
+            refused += "\n" + u8str(u8path(d.path).filename()) + ": " + d.reason;
+            logEvent("Media not imported", u8str(u8path(d.path).filename()) + " · " + d.reason);
+        }
+    }
+    {
+        std::lock_guard lock(m_sandboxLock);
+        if (m_sandboxState == 2 && !m_sandboxWhy.empty() && !m_sandboxLogged) {
+            m_sandboxLogged = true;
+            logEvent("Isolated media checker",
+                     "not available on this computer, so files are read in-process: " + m_sandboxWhy);
+        }
+    }
+    if (!accepted.empty()) {
+        const std::size_t before = m_media.size();
+        importFiles(accepted);
+        if (m_sandboxSelectFirst) {
+            m_sandboxSelectFirst = false;
+            if (m_media.size() > before) m_selectedMedia = int(before);
+        }
+    }
+    if (!refused.empty())
+        m_host.ask("Import", "Some files were not imported: they made the isolated media checker stop. They may be "
+                             "damaged or crafted to attack the program." + refused, 1);
+    m_host.invalidate();
+}
+
 void Editor::dropFiles(const std::vector<std::string>& paths, float, float) {
     if (!m_project && !newProject()) return;
     const std::size_t before = m_media.size();
-    importFiles(paths);
     m_focus = "project";
-    if (m_media.size() > before) m_selectedMedia = int(before);
+    // The files are checked first, so the selection is made when they arrive rather than here.
+    m_sandboxSelectFirst = true;
+    m_sandboxSelectFrom = before;
+    checkThenImport(paths);
 }
 
 void Editor::askThumb(const MediaView& m) {

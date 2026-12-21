@@ -792,6 +792,50 @@ FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
     FCHECK(qd::gpu::synchronousDeviceCreations() == before);
 }
 
+// Issue #75, the interface half: an import goes through the isolated media checker, and every wait it needs happens on
+// a thread of its own. On this platform there is no worker, so the checker says so once and the file is imported exactly
+// as before - which is the contract that keeps a Linux build and a Windows machine without the worker working. What is
+// being checked here is that the path exists, that it ends, and that it does not read the file before asking.
+FTEST(filmdraft2027_import_goes_through_the_isolated_checker) {
+    FakeHost host(freshDir("fd2027_sandbox_import"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    ed.importThroughCheckerForTests({media});
+    // The import ran to the end: the checker reported, and the file it accepted is in the project.
+#ifdef _WIN32
+    // The worker is a Windows program: there it starts and answers for the file, and the program says so.
+    FCHECK(ed.sandboxStateForTests() == 1);
+#else
+    // No worker on this platform, and the program says that rather than pretending it checked.
+    FCHECK(ed.sandboxStateForTests() == 2);
+#endif
+    FCHECK(!ed.sandboxBusyForTests());
+    FCHECK(!ed.mediaPathsForTests().empty());
+}
+
+// A script has no window between its steps, so media.import has to leave the project in the state the step describes.
+// It did not: the step returned as soon as the checker's thread had started, and the step after it - and the acceptance
+// run's sequence step - read a project with nothing in it. This is the check that fails when the import stops waiting
+// for the checker's answer.
+FTEST(filmdraft2027_a_script_import_finishes_before_the_step_returns) {
+    FakeHost host(freshDir("fd2027_script_import"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    const std::string steps = "[[\"project.create\",{\"name\":\"Scripted\"}],[\"media.newBin\",{}],[\"media.import\",{\"files\":[\"" +
+                              media + "\"]}]]";
+    FCHECK(ed.runCheckScript(steps).empty());
+    // The file is in at the moment the step returned, and no frame was painted to make it so.
+    FCHECK(ed.mediaPathsForTests().size() == 1);
+    FCHECK(ed.projectListRows().size() == 2);  // the bin, and the item under it
+    FCHECK(host.paintNowCalls == 0);
+    FCHECK(!ed.sandboxBusyForTests());
+}
+
 // The Slip (Y) and Slide (U) tools: a drag on a clip changes the source under it (Slip) or moves it between its
 // neighbours, which give and take the same length (Slide). Before this, a drag with either tool moved the clip.
 FTEST(filmdraft2027_slip_and_slide_tools_edit_the_clip) {
@@ -1747,6 +1791,100 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     ed.acceptClipDialogForTests();
 }
 
+// Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, its strings taken from the mirrored boards, and the
+// layout mirrored as one piece while the parts that carry time keep their own direction.
+FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
+    // Preferences > Appearance, exactly as the board draws the page: Interface language is Arabic, and the
+    // Right-to-left panel layout is ticked. Written as bytes so the source stays readable on any editor.
+    const std::string arabic = "\xd8\xa7\xd9\x84\xd8\xb9\xd8\xb1\xd8\xa8\xd9\x8a\xd8\xa9";  // العربية
+    const auto dir = freshDir("fd2027_rtl");
+    {
+        std::filesystem::create_directories(dir);
+        std::ofstream(dir + "/preferences.json")
+            << std::string("{\"Appearance/Interface language\":\"") + arabic +
+                   "\",\"Appearance/Right-to-left panel layout\":true}";
+    }
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    FCHECK(ed.arabicUi());
+    FCHECK(ed.rtlLayout());
+    // The words the mirrored boards draw, not words of our own.
+    FCHECK(ed.shownForTests("Welcome back") == "\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd9\x8b\xd8\xa7\x20\xd8\xa8\xd8\xb9\xd9\x88\xd8\xaf\xd8\xaa\xd9\x83");  // the board's own words
+    FCHECK(ed.shownForTests("New project") == "\xd9\x85\xd8\xb4\xd8\xb1\xd9\x88\xd8\xb9\x20\xd8\xac\xd8\xaf\xd9\x8a\xd8\xaf");
+    FCHECK(ed.shownForTests("Home") == "\xd8\xa7\xd9\x84\xd8\xb1\xd8\xa6\xd9\x8a\xd8\xb3\xd9\x8a\xd8\xa9");
+    // A media name, a path and a number stay as written: the board draws them in Latin.
+    FCHECK(ed.shownForTests("Interview_Karim.mov") == "Interview_Karim.mov");
+    FCHECK(ed.shownForTests("/Projects/Aswan_Diaries") == "/Projects/Aswan_Diaries");
+    FCHECK(ed.shownForTests("4.8 GB") == "4.8 GB");
+    // A label with a changing part in it: the label is Arabic and the name keeps its own script, as on the board.
+    FCHECK(ed.shownForTests("Project: Aswan Diaries") == "\xd8\xa7\xd9\x84\xd9\x85\xd8\xb4\xd8\xb1\xd9\x88\xd8\xb9\x3a\x20" "Aswan Diaries");  // المشروع: Aswan Diaries
+    FCHECK(fd::hasArabic(ed.shownForTests("Welcome back")));
+    FCHECK(!fd::hasArabic("Interview_Karim.mov"));
+
+    // The same editor with nothing set: English, and not a single string moved.
+    const auto plainDir = freshDir("fd2027_rtl_off");
+    FakeHost plainHost(plainDir);
+    fd::Editor plain(plainHost, paths());
+    FCHECK(plain.load(err));
+    FCHECK(!plain.arabicUi());
+    FCHECK(!plain.rtlLayout());
+    FCHECK(plain.shownForTests("Welcome back") == "Welcome back");
+    // A project, so the two screens below are the same workspace and not Home against the workspace.
+    FCHECK(plain.newProject());
+
+    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
+    // structural mark: it is the same width on both boards, it carries no text, and a mirrored screen has to put it
+    // exactly as far from the right edge as it sits from the left edge here.
+#ifdef _WIN32
+    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
+    // structural mark: the same width on both boards, no text in it, and a mirrored screen has to put it exactly as
+    // far from the right edge as it sits from the left edge here. The panels are laid out by a paint, so both screens
+    // are painted once before their rectangles are read.
+    auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
+    const bool haveCanvas = canvas.ok();
+    FCHECK(haveCanvas);
+    if (haveCanvas) {
+        FCHECK(canvas.value()->loadFonts(QD_DRAFTUI_FONTS).ok());
+        auto paint = [&](fd::Editor& e) {
+            canvas.value()->begin();
+            e.paint(*canvas.value(), 1440, 900);
+            return canvas.value()->end().ok();
+        };
+        auto groupRect = [](fd::Editor& e, const std::string& panel) {
+            for (const auto& g : e.groups())
+                for (const auto& p : g.panels)
+                    if (p == panel) return g.r;
+            return draftui::Rect{};
+        };
+        FCHECK(paint(plain));
+        FCHECK(paint(ed));
+        const auto project = groupRect(plain, "project");
+        FCHECK(project.w > 100);
+        auto pasteboard = [&](int x, int y) {
+            const auto p = canvas.value()->pixel(x, y);
+            return p.r() == 0x11 && p.g() == 0x11 && p.b() == 0x11;
+        };
+        if (project.w > 100) {
+            // Two rows well inside the group, away from its tab row and its footer.
+            const int ys[] = {int(project.y + project.h / 2), int(project.y + project.h / 3)};
+            FCHECK(paint(plain));
+            for (int y : ys) {
+                FCHECK(pasteboard(int(project.right()) + 1, y));  // the gap sits on the group's right, left to right
+                FCHECK(!pasteboard(int(project.x) + 6, y));       // and the group itself is not pasteboard
+            }
+            FCHECK(paint(ed));
+            for (int y : ys) {
+                // The same gap, mirrored: as far from the right edge as it was from the left.
+                FCHECK(pasteboard(1440 - 1 - (int(project.right()) + 1), y));
+                FCHECK(!pasteboard(1440 - 1 - (int(project.x) + 6), y));
+            }
+        }
+    }
+#endif
+}
 // The default keyboard set is the one a person already knows from Premiere, and no two DIFFERENT commands may sit on
 // one key: a duplicate makes one of them unreachable and nothing says which. Two rows for the same command are that
 // command's aliases (Redo on Ctrl+Shift+Z and Ctrl+Y, Clear on Delete and Backspace) and are allowed.
