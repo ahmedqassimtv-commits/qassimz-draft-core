@@ -321,7 +321,7 @@
     "qd: test_edit_ops.cpp": {"asan": 72, "tsan": 72, "windows": 72, "linux": 72, "windows-gpu": 72},
     "qd: test_effects.cpp": {"asan": 377, "tsan": 377, "windows": 377, "linux": 562, "windows-gpu": 377},
     "qd: test_export_audio.cpp": {"asan": 83, "tsan": 83, "windows": 83, "linux": 83, "windows-gpu": 83},
-    "qd: test_export_codec.cpp": {"asan": 20, "tsan": 20, "windows": 20, "linux": 20, "windows-gpu": 20},
+    "qd: test_export_codec.cpp": {"asan": 22, "tsan": 22, "windows": 22, "linux": 22, "windows-gpu": 22},
     "qd: test_export_formats.cpp": {"asan": 616, "tsan": 585, "windows": 587, "linux": 616, "windows-gpu": 587},
     "qd: test_export_image_sequence.cpp": {"asan": 35, "tsan": 35, "windows": 35, "linux": 35, "windows-gpu": 35},
     "qd: test_export_queue.cpp": {"linux": 67, "tsan": 67, "asan": 67, "windows": 67, "windows-gpu": 67},
