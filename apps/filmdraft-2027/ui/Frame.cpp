@@ -731,6 +731,7 @@ void Editor::paintGroup(const Group& g) {
     const Rect body{r.x, r.y + S::tabRow, r.w, r.h - S::tabRow};
     const std::string& active = g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))];
     auto& focusHit = hit(body, "body:" + g.stack);
+    focusHit.container = true;  // the group's body is an area, not a control: it takes the focus, never the press look
     focusHit.down = [this, active](const Mouse&) { m_focus = active; };
     m_c->pushClip(body);
     paintPanel(active, body);

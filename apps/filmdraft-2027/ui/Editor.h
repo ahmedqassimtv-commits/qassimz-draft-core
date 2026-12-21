@@ -236,6 +236,18 @@ public:
     void refreshForTests() { refresh(); }
     // A Slip or Slide drag of `delta` seconds on a clip, through the same path the mouse takes.
     const std::string& toolForTests() const { return m_tool; }
+    // What the pressed look would be drawn on: empty when the press is not on a control.
+    const std::string& pressedForTests() const { return m_pressed; }
+    // The top-most hit at a point after the last paint, so a test can press a real spot rather than a name it guessed.
+    bool hitAtForTests(float x, float y, std::string* id, bool* container) const {
+        for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
+            if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
+            if (id) *id = it->id;
+            if (container) *container = it->container;
+            return true;
+        }
+        return false;
+    }
     bool toolDragForTests(const std::string& tool, qd_id clip, double delta) {
         m_tool = tool;
         return toolDragClip(clip, delta);
@@ -364,6 +376,10 @@ private:
     struct Hit {
         Rect r;
         std::string id;
+        // A container is a hit that covers an area so presses inside it reach the panel (its background, its group
+        // body) - not a control. A container never takes the pressed look: the wash belongs to the control under the
+        // pointer, and a container's rectangle is the whole panel or the whole group.
+        bool container = false;
         Cursor cursor = Cursor::Arrow;
         std::function<void(const Mouse&)> down, dbl, right;
         std::function<void(float notches, unsigned mods)> wheel;

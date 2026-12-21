@@ -363,6 +363,7 @@ void Editor::paintProject(const Rect& b) {
     // to this one instead of the item under it - so double-clicking a clip opened the Import dialog (and hung on a
     // machine with no dialog) rather than opening the clip in the Source monitor.
     auto& ah = hit(area, "prj:area");
+    ah.container = true;  // the panel's background, not a control
     ah.down = [this](const Mouse&) { m_selectedMedia = -1; m_focus = "project"; };
     ah.dbl = [this](const Mouse&) { importDialog(); };
     ah.wheel = [](float, unsigned) {};
@@ -942,6 +943,7 @@ void Editor::paintTimeline(const Rect& b) {
     }
     // Clip interaction: one hit for the whole lane area (tools decide).
     auto& ch = hit(m_tlArea, "tl:clips", m_tool == "blade" ? Cursor::Blade : m_tool == "hand" ? Cursor::Move : Cursor::Arrow);
+    ch.container = true;  // the track area is an area: a clip under the pointer is its own hit, empty space is nothing
     ch.down = [this, tracks](const Mouse& m) { timelineDown(m, tracks, false); };
     ch.dbl = [this, tracks](const Mouse& m) { timelineDown(m, tracks, true); };
     ch.right = [this, tracks](const Mouse& m) {
