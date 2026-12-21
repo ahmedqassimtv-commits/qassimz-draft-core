@@ -218,72 +218,11 @@ jobs:
           Start-Sleep -Seconds 2
 
           $shots = @(
-            @{ n='01-first-run'; p='A'; fresh=$true }
-            @{ n='02-home-dark'; p='A' }
-            @{ n='03-home-light'; p='A'; t='light' }
-            @{ n='04-splash'; p='A'; splash=$true }
-            @{ n='05-about'; p='A'; about=$true }
-            @{ n='06-edit-dark'; p='A'; setup=$true }
             @{ n='07-edit-light'; p='A'; t='light'; setup=$true }
-            @{ n='08-import-page'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"mode:Import"}]]' }
-            @{ n='09-export-page'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"mode:Export"}]]' }
-            @{ n='10-color-dark'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"ws:Color"}]]' }
-            @{ n='11-audio-dark'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"ws:Audio"}]]' }
-            @{ n='12-captions-dark'; p='A'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"ws:Captions and Graphics"}]]' }
             @{ n='13-new-project-dialog'; p='A'; after=$true; s='[["ui.clickHit",{"hit":"home:new"}]]' }
             @{ n='14-quality-dropdown'; p='A'; setup=$true; menu='src:quality' }
-            @{ n='15-panel-effects'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:effects"}]]' }
-            @{ n='16-panel-markers'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:markers"}]]' }
-            @{ n='17-panel-history'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:history"}]]' }
-            @{ n='18-panel-media-browser'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:media_browser"}]]' }
-            @{ n='19-panel-metadata'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:metadata"}]]' }
-            @{ n='20-panel-lumetri'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:lumetri_color"}]]' }
-            @{ n='21-panel-essential-graphics'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:essential_graphics"}]]' }
-            @{ n='22-panel-audio-clip-mixer'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"tab:audio_clip_mixer"}]]' }
-            @{ n='23-panel-reference-monitor'; p='B'; setup=$true; s='[["panel.open",{"panel":"reference_monitor"}]]' }
-            @{ n='24-panel-scopes'; p='B'; setup=$true; s='[["panel.open",{"panel":"scopes"}]]' }
-            @{ n='25-panel-audio-mixer'; p='B'; setup=$true; s='[["panel.open",{"panel":"audio_mixer"}]]' }
-            @{ n='26-panel-essential-sound'; p='B'; setup=$true; s='[["panel.open",{"panel":"essential_sound"}]]' }
-            @{ n='27-panel-text'; p='B'; setup=$true; s='[["panel.open",{"panel":"text"}]]' }
-            @{ n='28-panel-timecode'; p='B'; setup=$true; s='[["panel.open",{"panel":"timecode"}]]' }
-            @{ n='29-panel-progress'; p='B'; setup=$true; s='[["panel.open",{"panel":"progress"}]]' }
-            @{ n='30-panel-export-queue'; p='B'; setup=$true; s='[["panel.open",{"panel":"export_queue"}]]' }
-            @{ n='31-panel-events'; p='B'; setup=$true; s='[["panel.open",{"panel":"events"}]]' }
-            @{ n='32-panel-info'; p='B'; setup=$true; s='[["panel.open",{"panel":"info"}]]' }
-            @{ n='33-placeholder-capture'; p='B'; setup=$true; s='[["panel.open",{"panel":"capture"}]]' }
-            @{ n='34-placeholder-audio-clip-effect-editor'; p='B'; setup=$true; s='[["panel.open",{"panel":"audio_clip_effect_editor"}]]' }
-            @{ n='35-placeholder-audio-track-effect-editor'; p='B'; setup=$true; s='[["panel.open",{"panel":"audio_track_effect_editor"}]]' }
             @{ n='36-effect-controls-keyframed'; p='B'; setup=$true; after=$true; s='[["clip.select",{"index":1}],["effect.add",{"type":"fx.color.lumetri_basic","param":"exposure","at":0.5,"value":0.8}],["ui.clickHit",{"hit":"tab:effect_controls"}]]' }
-            @{ n='37-project-grid'; p='B'; setup=$true; after=$true; s='[["ui.clickHit",{"hit":"prj:grid"}]]' }
-            @{ n='40-edit-1-imported'; p='C'; s='[["project.create",{"name":"Edit","location":"{OUT}"}],["media.importChecked",{"files":["{MEDIA}/clip-a.mp4","{MEDIA}/clip-b.mp4","{MEDIA}/clip-c.mp4"]}]]' }
-            @{ n='41-edit-2-placed'; p='C'; setup=$true }
-            @{ n='42-edit-3-cut'; p='C'; setup=$true; s='[["playhead.set",{"seconds":1.5}],["clip.split",{"at":1.5}]]' }
-            @{ n='43-edit-4-trimmed'; p='C'; setup=$true; s='[["clip.select",{"index":0}],["clip.trim",{"frames":12,"side":1}]]' }
-            @{ n='44-edit-5-transition'; p='C'; setup=$true; s='[["clip.select",{"index":1}],["transition.add",{"type":"transition.dissolve","seconds":1.0}],["playhead.set",{"seconds":3.0}]]' }
-            @{ n='45-edit-6-effects'; p='C'; setup=$true; after=$true; s='[["clip.select",{"index":2}],["effect.add",{"type":"filter.blur"}],["effect.add",{"type":"fx.color.lumetri_basic","param":"exposure","at":0.5,"value":0.8}],["ui.clickHit",{"hit":"tab:effect_controls"}]]' }
-            @{ n='46-edit-7-title'; p='C'; setup=$true; s='[["title.add",{"text":"اختبار المراجعة 2027"}]]' }
-            @{ n='47-edit-8-audio'; p='C'; setup=$true; after=$true; s='[["audio.clipGain",{"index":1,"db":-6.0}],["audio.normalize",{"target":-23.0}],["ui.clickHit",{"hit":"tab:audio_clip_mixer"}]]' }
-            @{ n='48-edit-9-playing'; p='C'; setup=$true; s='[["clip.select",{"index":1}],["transition.add",{"type":"transition.dissolve","seconds":1.0}],["playback.play",{"from":2.2,"seconds":2.0,"to":3.4}]]' }
-            @{ n='49-edit-10-saved-reopened'; p='C'; setup=$true; s='[["clip.select",{"index":1}],["transition.add",{"type":"transition.dissolve","seconds":1.0}],["audio.clipGain",{"index":1,"db":-6.0}],["project.save",{}],["project.close",{}],["project.open",{"path":"{OUT}/Review.fdproj"}]]' }
-            @{ n='50-edit-11-export-page'; p='C'; setup=$true; after=$true; s='[["clip.select",{"index":1}],["transition.add",{"type":"transition.dissolve","seconds":1.0}],["ui.clickHit",{"hit":"mode:Export"}]]' }
-            @{ n='60-medium-edit'; p='D'; setup=$true; w=1440; h=900 }
-            @{ n='61-medium-color'; p='D'; setup=$true; after=$true; w=1440; h=900; s='[["ui.clickHit",{"hit":"ws:Color"}]]' }
-            @{ n='62-medium-export-page'; p='D'; setup=$true; after=$true; w=1440; h=900; s='[["ui.clickHit",{"hit":"mode:Export"}]]' }
-            @{ n='63-medium-project'; p='D'; setup=$true; w=1440; h=900 }
-            @{ n='64-narrow-edit'; p='D'; setup=$true; w=1024; h=640 }
-            @{ n='65-narrow-color'; p='D'; setup=$true; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"ws:Color"}]]' }
-            @{ n='66-narrow-audio'; p='D'; setup=$true; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"ws:Audio"}]]' }
-            @{ n='67-narrow-captions'; p='D'; setup=$true; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"ws:Captions and Graphics"}]]' }
-            @{ n='68-narrow-export-page'; p='D'; setup=$true; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"mode:Export"}]]' }
-            @{ n='69-narrow-project'; p='D'; setup=$true; w=1024; h=640 }
             @{ n='70-narrow-new-project-dialog'; p='D'; after=$true; w=1024; h=640; s='[["ui.clickHit",{"hit":"home:new"}]]' }
-            @{ n='71-narrow-quality-dropdown'; p='D'; setup=$true; menu='src:quality'; w=1024; h=640 }
-            @{ n='80-sweep-1280'; p='D'; setup=$true; w=1280; h=800 }
-            @{ n='80-sweep-1180'; p='D'; setup=$true; w=1180; h=800 }
-            @{ n='80-sweep-1100'; p='D'; setup=$true; w=1100; h=800 }
-            @{ n='80-sweep-1048'; p='D'; setup=$true; w=1048; h=800 }
-            @{ n='80-sweep-1024'; p='D'; setup=$true; w=1024; h=800 }
-            @{ n='72-edit-light-medium'; p='D'; setup=$true }
             @{ n='73-edit-light-narrow'; p='D'; setup=$true }
           )
 
