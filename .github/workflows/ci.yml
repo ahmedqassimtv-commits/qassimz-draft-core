@@ -106,12 +106,16 @@ jobs:
         run: |
           python3 tools/ci/mistakes.py --self-test
           python3 tools/ci/mistakes.py --check-fragments
+          # A pull request that touches the assembled file must have it exactly equal to what its own fragments
+          # assemble to. That allows the conversion itself, and refuses a row typed straight into the file - which is
+          # what made every lane conflict on it.
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qx 'docs/mistakes.md'; then
-              echo "docs/mistakes.md is assembled from docs/mistakes.d/ - add a fragment with"
-              echo "  python3 tools/ci/mistakes.py --add <row-file> --lane <lane>"
-              echo "instead of editing the file: editing it is what made every lane conflict on it." >&2
-              exit 1
+              python3 tools/ci/mistakes.py --check || {
+                echo "docs/mistakes.md is assembled from docs/mistakes.d/ - add a fragment with" >&2
+                echo "  python3 tools/ci/mistakes.py --add <row-file> --lane <lane>" >&2
+                exit 1
+              }
             fi
           fi
       - name: FFmpeg licence (manifest, resolved plan, configure flags)

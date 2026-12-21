@@ -114,6 +114,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--assemble", action="store_true")
     ap.add_argument("--check-fragments", action="store_true")
+    ap.add_argument("--check", action="store_true")
     ap.add_argument("--add")
     ap.add_argument("--lane", default="draft-core")
     ap.add_argument("--self-test", action="store_true")
@@ -134,7 +135,15 @@ def main():
     if a.assemble:
         write()
         return 0
-    ap.error("one of --assemble, --check-fragments, --add, --self-test")
+    if a.check:
+        if OUT.read_text(encoding="utf-8") != assemble():
+            print("mistakes: docs/mistakes.md is not what the fragments assemble to. A pull request adds a fragment "
+                  "(python3 tools/ci/mistakes.py --add <row-file> --lane <lane>) and never edits the file; only the "
+                  "assembler writes it, and main's own run does that.")
+            return 1
+        print(f"mistakes: docs/mistakes.md is exactly the {len(fragments())} fragments")
+        return 0
+    ap.error("one of --assemble, --check-fragments, --check, --add, --self-test")
 
 
 if __name__ == "__main__":
