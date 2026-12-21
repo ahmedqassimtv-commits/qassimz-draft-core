@@ -168,24 +168,27 @@ qd_id Editor::addTitleGraphic(const std::string& name, const std::string& role) 
     roleParams["position"] = animatedVec(lineCx, roleCy);
     roleParams["max_width"] = animatedNum(plateW * 1.2);
 
+    // The engine keeps a graph's nodes by id, so the ids carry the order the panel and the render read them in: the
+    // name is 1 (the Text panel lists a graphic by the first Text node it holds, and a title is listed by its name),
+    // and the chain runs plate 2 -> bar 3 -> role 4 -> name 1, so the name is drawn last, over the other three.
     Json nodes = Json::array();
-    nodes.push(node("fx.generate.text", "4", std::move(nameParams)));
-    nodes.push(node("shape.rect", "1", std::move(plateParams)));
-    nodes.push(node("shape.rect", "2", std::move(barParams)));
-    nodes.push(node("fx.generate.text", "3", std::move(roleParams)));
+    nodes.push(node("fx.generate.text", "1", std::move(nameParams)));
+    nodes.push(node("shape.rect", "2", std::move(plateParams)));
+    nodes.push(node("shape.rect", "3", std::move(barParams)));
+    nodes.push(node("fx.generate.text", "4", std::move(roleParams)));
 
     Json graph = Json::object();
     graph["nodes"] = std::move(nodes);
     Json conns = Json::array();
-    for (int i = 1; i < 4; ++i) {
+    for (const auto& [from, to] : {std::pair<const char*, const char*>{"2", "3"}, {"3", "4"}, {"4", "1"}}) {
         Json c = Json::object();
-        c["from"] = std::to_string(i);
-        c["to"] = std::to_string(i + 1);
+        c["from"] = from;
+        c["to"] = to;
         c["input"] = 0;
         conns.push(std::move(c));
     }
     graph["connections"] = std::move(conns);
-    graph["output"] = "4";
+    graph["output"] = "1";  // the name, the last node of the chain
     qd_id track = 0;
     for (std::size_t i = 0; i < m_tracks.size(); ++i) {
         if (!m_tracks[i].video || m_tracks[i].locked) continue;
