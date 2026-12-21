@@ -645,6 +645,134 @@ jobs:
             panels.log
             panels.err
           if-no-files-found: warn
+      # FontDraft's window, opened by CI for the first time. The app shipped with a defect nobody could see: the UI
+      # resource handler was registered only when the host had a frame-result lookup, FontDraft has none, so its page
+      # never loaded - and no job noticed, because no job had ever opened the app. This step opens it, waits for the
+      # window AND for the page's own report of a successful first navigation, pictures the client area at 1024x640,
+      # and fails - not warns - when either does not happen. The log is printed whatever the exit path is, so a red
+      # job says why in the step itself.
+      - name: FontDraft opens its window and loads its page
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter fontdraft.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'fontdraft.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $log = Join-Path $env:LOCALAPPDATA 'QASSIMZ.FontDraft\logs\fontdraft.log'
+          if (Test-Path $log) { Remove-Item $log -Force }
+          $png = "$PWD\fontdraft-window.png"
+          if (Test-Path $png) { Remove-Item $png }
+          Add-Type -AssemblyName System.Drawing
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class FdWin {
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+            [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool repaint);
+            [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+            [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
+          }
+          "@
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          $failed = $false
+          $hwnd = [IntPtr]::Zero
+          try {
+            $deadline = (Get-Date).AddSeconds(90)
+            while ((Get-Date) -lt $deadline) {
+              Start-Sleep -Milliseconds 500
+              $p.Refresh()
+              if ($p.HasExited) { break }
+              if ($p.MainWindowHandle -ne 0) { $hwnd = $p.MainWindowHandle; break }
+            }
+            if ($p.HasExited) {
+              Write-Host "FontDraft exited with $($p.ExitCode) before it opened a window"
+              $failed = $true
+            } elseif ($hwnd -eq [IntPtr]::Zero) {
+              Write-Host 'FontDraft opened no window within 90 s'
+              $failed = $true
+            } else {
+              Write-Host "window title: $($p.MainWindowTitle)"
+              if ($p.MainWindowTitle -notmatch 'FontDraft') { Write-Host 'the window title is not FontDraft'; $failed = $true }
+            }
+            # The page's own report, not a guess from a non-blank picture: the host logs every navigation with
+            # success=true|false and the phase, and a failed first navigation as "initial navigation failed" with the
+            # browser's error code. Either line is decisive.
+            $loaded = $false
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $deadline) {
+              if (Test-Path $log) {
+                $text = Get-Content $log -Raw -ErrorAction SilentlyContinue
+                if ($text -match 'navigation completed' -and $text -match 'success=true') { $loaded = $true; break }
+                if ($text -match 'initial navigation failed') { break }
+              }
+              Start-Sleep -Milliseconds 500
+            }
+            if (-not $loaded) { Write-Host 'the page never reported a successful navigation'; $failed = $true }
+            if ($hwnd -ne [IntPtr]::Zero) {
+              # The window is sized so its CLIENT area is exactly 1024x640, the same size the FilmDraft pictures use,
+              # and the picture is cropped to the client area so the frame is not part of it.
+              $wr = New-Object FdWin+RECT; $cr = New-Object FdWin+RECT
+              [void][FdWin]::GetWindowRect($hwnd, [ref]$wr)
+              [void][FdWin]::GetClientRect($hwnd, [ref]$cr)
+              $dw = ($wr.Right - $wr.Left) - ($cr.Right - $cr.Left)
+              $dh = ($wr.Bottom - $wr.Top) - ($cr.Bottom - $cr.Top)
+              [void][FdWin]::MoveWindow($hwnd, 0, 0, 1024 + $dw, 640 + $dh, $true)
+              Start-Sleep -Seconds 4
+              [void][FdWin]::SetForegroundWindow($hwnd)
+              Start-Sleep -Milliseconds 800
+              [void][FdWin]::GetWindowRect($hwnd, [ref]$wr)
+              [void][FdWin]::GetClientRect($hwnd, [ref]$cr)
+              $pt = New-Object FdWin+POINT
+              [void][FdWin]::ClientToScreen($hwnd, [ref]$pt)
+              $ox = $pt.X - $wr.Left; $oy = $pt.Y - $wr.Top
+              $cw = $cr.Right - $cr.Left; $ch = $cr.Bottom - $cr.Top
+              Write-Host "client area: ${cw}x${ch}, offset in the window: ${ox},${oy}"
+              $whole = New-Object System.Drawing.Bitmap(($wr.Right - $wr.Left), ($wr.Bottom - $wr.Top))
+              $g = [System.Drawing.Graphics]::FromImage($whole)
+              $hdc = $g.GetHdc()
+              $drawn = [FdWin]::PrintWindow($hwnd, $hdc, 2)
+              $g.ReleaseHdc($hdc); $g.Dispose()
+              Write-Host "PrintWindow returned $drawn"
+              $client = New-Object System.Drawing.Bitmap($cw, $ch)
+              $gc = [System.Drawing.Graphics]::FromImage($client)
+              $gc.DrawImage($whole, (New-Object System.Drawing.Rectangle(0, 0, $cw, $ch)), (New-Object System.Drawing.Rectangle($ox, $oy, $cw, $ch)), [System.Drawing.GraphicsUnit]::Pixel)
+              $gc.Dispose()
+              $client.Save($png, [System.Drawing.Imaging.ImageFormat]::Png)
+              if ($cw -ne 1024 -or $ch -ne 640) {
+                Write-Host "the client area is ${cw}x${ch}, not 1024x640: the window was clamped or the frame grew"
+                $failed = $true
+              }
+              $distinct = New-Object 'System.Collections.Generic.HashSet[int]'
+              $sum = 0.0; $n = 0
+              for ($y = 0; $y -lt $client.Height; $y += 7) {
+                for ($x = 0; $x -lt $client.Width; $x += 7) {
+                  $c = $client.GetPixel($x, $y)
+                  [void]$distinct.Add($c.ToArgb())
+                  $sum += $c.GetBrightness(); $n++
+                }
+              }
+              Write-Host "the picture holds $($distinct.Count) distinct colours, mean brightness $([math]::Round($sum / $n, 3))"
+              if ($distinct.Count -lt 8) { Write-Host 'the picture is blank: the window drew nothing'; $failed = $true }
+              $client.Dispose(); $whole.Dispose()
+            }
+          } finally {
+            if (-not $p.HasExited) { $p.Kill(); [void]$p.WaitForExit(10000) }
+            Write-Host '--- fontdraft.log'
+            Get-Content $log -ErrorAction SilentlyContinue | Write-Host
+          }
+          if ($failed) { Write-Error 'FontDraft did not open its window and load its page; the log above says why'; exit 1 }
+      - name: Keep the FontDraft picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fontdraft-window
+          path: |
+            fontdraft-window.png
+          if-no-files-found: warn
       # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
       # pictured at the same size and compared: the light picture must not still be dark anywhere.
       - name: Home in the dark and light themes
