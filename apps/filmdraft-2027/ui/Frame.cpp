@@ -731,6 +731,9 @@ void Editor::paintGroup(const Group& g) {
     const Rect body{r.x, r.y + S::tabRow, r.w, r.h - S::tabRow};
     const std::string& active = g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))];
     auto& focusHit = hit(body, "body:" + g.stack);
+    // The panel's own background is a container: a press that lands here is a press on empty panel space, not on a
+    // control. The flag existed and nothing ever set it, so the check that photographs the pressed look had no way to
+    // find empty panel space and reported that there was none on any screen.
     focusHit.container = true;  // the group's body is an area, not a control: it takes the focus, never the press look
     focusHit.down = [this, active](const Mouse&) { m_focus = active; };
     m_c->pushClip(body);
