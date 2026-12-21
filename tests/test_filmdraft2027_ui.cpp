@@ -1682,6 +1682,87 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     ed.acceptClipDialogForTests();
 }
 
+// The default keyboard set is the one a person already knows from Premiere, and no two DIFFERENT commands may sit on
+// one key: a duplicate makes one of them unreachable and nothing says which. Two rows for the same command are that
+// command's aliases (Redo on Ctrl+Shift+Z and Ctrl+Y, Clear on Delete and Backspace) and are allowed.
+FTEST(filmdraft2027_no_two_default_shortcuts_share_a_key) {
+    const auto keys = fd::premiereDefaultKeys();
+    FCHECK(keys.size() > 50);  // the set is the board's, not a handful of keys
+    FCHECK(fd::defaultShortcutConflicts().empty());
+
+    // The check itself has to catch a duplicate, or an empty answer proves nothing.
+    const std::vector<std::pair<std::string, std::string>> planted = {
+        {"Play-Stop Toggle", "Space"}, {"Add Marker", "M"}, {"Mark Clip", "Space"}};
+    const auto found = fd::shortcutConflicts(planted);
+    FCHECK(found.size() == 1);
+    if (!found.empty()) FCHECK(found[0].find("Mark Clip") != std::string::npos && found[0].find("Add Marker") == std::string::npos);
+    // The same command twice is its aliases, not a conflict; and a key with no key ("") is not a conflict either.
+    FCHECK(fd::shortcutConflicts({{"Clear", "Delete"}, {"Clear", "Backspace"}, {"Clear", "Delete"}}).empty());
+    FCHECK(fd::shortcutConflicts({{"A", ""}, {"B", ""}}).empty());
+    // Modifiers in another order are the same key.
+    FCHECK(fd::shortcutConflicts({{"A", "Ctrl+Shift+Z"}, {"B", "shift+ctrl+z"}}).size() == 1);
+}
+
+// A shortcut set as one .edkeys file (docs/DRAFTUI_CUSTOMIZATION.md, item 6): the whole set goes out and comes back
+// as it went, a file that is not a set is refused by its own format, and a set that puts two different commands on
+// one key is refused when it is read - the receiver would get one of the two unreachable and nothing would say which.
+FTEST(filmdraft2027_shortcut_set_round_trips_and_refuses_a_conflict) {
+    const fs::path base = fs::temp_directory_path() / "qd_edkeys";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    fs::create_directories(base, ec);
+
+    fd::ShortcutSet set;
+    set.name = "Premiere";
+    set.keys = {{"Play-Stop Toggle", "Space"}, {"Add Edit", "Ctrl+K"}, {"Redo", "Ctrl+Shift+Z"}, {"Redo", "Ctrl+Y"}};
+    const std::string file = (base / "premiere.edkeys").string();
+    std::string why;
+    FCHECK(fd::writeShortcutSet(file, set, &why));
+    FCHECK(why.empty());
+    FCHECK(fs::exists(file));
+
+    const auto back = fd::readShortcutSet(file, &why);
+    FCHECK(back.has_value());
+    if (back) {
+        FCHECK(back->name == "Premiere");
+        FCHECK(back->keys.size() == 4);  // the aliases stay two rows of one command
+        int redo = 0;
+        for (const auto& [command, key] : back->keys)
+            if (command == "Redo") ++redo;
+        FCHECK(redo == 2);
+    }
+
+    // A file that is not a set says so by its format, and a set from a newer build by its version.
+    std::ofstream(base / "custom.fdkeys") << R"({"format":"fdkeys","version":1,"keys":{}})";
+    std::string notSet;
+    FCHECK(!fd::readShortcutSet((base / "custom.fdkeys").string(), &notSet).has_value());
+    FCHECK(notSet.find("not a shortcut set") != std::string::npos);
+    std::ofstream(base / "future.edkeys") << R"({"format":"edkeys","version":9,"keys":{}})";
+    std::string future;
+    FCHECK(!fd::readShortcutSet((base / "future.edkeys").string(), &future).has_value());
+    FCHECK(future.find("newer build") != std::string::npos);
+
+    // Two different commands on one key: refused, and the sentence names the key and both commands.
+    std::ofstream(base / "clash.edkeys")
+        << R"({"format":"edkeys","version":1,"name":"Clash","keys":{"Mark Clip":["Space"],"Play-Stop Toggle":["Space"]}})";
+    std::string clash;
+    const auto bad = fd::readShortcutSet((base / "clash.edkeys").string(), &clash);
+    FCHECK(!bad.has_value());
+    FCHECK(clash.find("Space") != std::string::npos);
+    FCHECK(clash.find("Mark Clip") != std::string::npos);
+
+    // The default set writes and reads back without a conflict, so the file the program would save is a valid one.
+    fd::ShortcutSet defaults;
+    defaults.name = "FilmDraft Pro Default";
+    defaults.keys = fd::premiereDefaultKeys();
+    const std::string defFile = (base / "default.edkeys").string();
+    FCHECK(fd::writeShortcutSet(defFile, defaults, &why));
+    const auto defBack = fd::readShortcutSet(defFile, &why);
+    FCHECK(defBack.has_value());
+    if (defBack) FCHECK(defBack->keys.size() == defaults.keys.size());
+
+    fs::remove_all(base, ec);
+}
 // The Export Queue panel draws the queue's own JSON: a failed job says why and offers Retry, a running one offers
 // Cancel and carries its percentage and the time left, a finished one offers nothing, and the queue's paused state
 // comes from the queue rather than from the panel's memory of what was clicked.

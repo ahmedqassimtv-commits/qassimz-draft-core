@@ -999,6 +999,22 @@ private:
 // Effect Controls row order for one effect (EffectControls.cpp): the board's rows first, engine parameters after.
 std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);
 
+// The default keyboard set (Shortcuts.cpp): the keys Premiere has, as command -> key. Every pair of DIFFERENT
+// commands that share one key is a conflict, because one of the two would be unreachable with nothing saying which;
+// two rows for the same command are that command's aliases and are not a conflict.
+std::vector<std::pair<std::string, std::string>> premiereDefaultKeys();
+std::vector<std::string> shortcutConflicts(const std::vector<std::pair<std::string, std::string>>& keys);
+std::vector<std::string> defaultShortcutConflicts();
+
+// A shortcut set as one `.edkeys` file (docs/DRAFTUI_CUSTOMIZATION.md, item 6): the whole set, with its own format,
+// and refused when it puts two different commands on one key. Reading is validated; writing takes the set as it is.
+struct ShortcutSet {
+    std::string name;                                       // what the set is called ("FilmDraft Pro Default", "Premiere")
+    std::vector<std::pair<std::string, std::string>> keys;  // command -> key; a command repeats for its aliases
+    std::string path;                                       // the file it was read from ("" for a set not yet written)
+};
+bool writeShortcutSet(const std::string& path, const ShortcutSet& set, std::string* error);
+std::optional<ShortcutSet> readShortcutSet(const std::string& path, std::string* error);
 // One job of the export queue as the Export Queue panel draws it: the queue's own JSON (qd_export_queue_list_json)
 // turned into a row, with the words the panel shows and the actions that make sense for that job's state. A failed
 // job carries its reason; a waiting or exporting job can be canceled; a failed or canceled one can be retried; a
