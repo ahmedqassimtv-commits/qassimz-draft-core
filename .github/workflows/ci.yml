@@ -749,6 +749,52 @@ jobs:
             panels-*.log
             panels-*.err
           if-no-files-found: warn
+      # A step that dies leaves an exit code and nothing else: 0xC000041D says a window callback threw, not what it
+      # was drawing. The program writes a report and a minidump into Crashes, and every message it showed into
+      # events.log; both ride with the run, from every step in this job, because the failure moves between them.
+      - name: Keep the crash reports and the event log
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crashes-out | Out-Null
+          if (Test-Path (Join-Path $dir 'Crashes')) {
+            Copy-Item (Join-Path $dir 'Crashes\*') crashes-out -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($f in @('events.log', 'hang.dmp', 'hang.dmp.txt')) {
+            if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) crashes-out -Force }
+          }
+          Get-ChildItem crashes-out -Recurse -File | ForEach-Object { Write-Host "$($_.Name): $($_.Length) bytes" }
+      - name: Upload the crash reports and the event log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-crashes-events
+          path: crashes-out/**
+          if-no-files-found: warn
+      # A crash report gives an exception address and function names; the line needs the PDB, and the program does not
+      # ship one. The runner has LLVM, and the build's PDB is right there, so every crash record is resolved to
+      # file:line here - printed into the job log, where the next person reads it, and not only in an artifact.
+      - name: Resolve each crash address to a source line
+        if: always()
+        shell: pwsh
+        run: |
+          $sym = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.pdb -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sym -or -not $exe) { Write-Host 'no PDB or exe: nothing to resolve'; exit 0 }
+          $symbolizer = Get-Command llvm-symbolizer -ErrorAction SilentlyContinue
+          if (-not $symbolizer) {
+            $candidate = Join-Path $env:ProgramFiles 'LLVM\bin\llvm-symbolizer.exe'
+            if (Test-Path $candidate) { $symbolizer = Get-Item $candidate } else { Write-Host 'llvm-symbolizer not found: crash lines cannot be resolved on this runner'; exit 0 }
+          }
+          foreach ($report in Get-ChildItem (Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\Crashes') -Filter *.json -ErrorAction SilentlyContinue) {
+            $d = Get-Content $report.FullName -Raw | ConvertFrom-Json
+            if (-not $d.exception_address -or -not $d.module_base) { continue }
+            $rva = [int64][Convert]::ToInt64($d.exception_address, 16) - [int64][Convert]::ToInt64($d.module_base, 16)
+            $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
+            Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
+            & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+          }
       # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
       # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
       # smallest one the program allows. The area a panel gets is the window minus 8 px across and 78 px down
@@ -1213,6 +1259,49 @@ jobs:
           name: setup-log
           path: |
             ${{ runner.temp }}/iscc-setup.log
+          if-no-files-found: warn
+      # The picture steps in THIS job are where the crash shows up - the panels, dropdown, row, themes and window
+      # steps all start the program - so the crash records and the resolver belong here, not only in the acceptance
+      # job. A dump nobody resolves is a dump nobody reads.
+      - name: Keep the crash reports and the event log
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crashes-out | Out-Null
+          if (Test-Path (Join-Path $dir 'Crashes')) {
+            Copy-Item (Join-Path $dir 'Crashes\*') crashes-out -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($f in @('events.log', 'hang.dmp', 'hang.dmp.txt')) {
+            if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) crashes-out -Force }
+          }
+          Get-ChildItem crashes-out -Recurse -File | ForEach-Object { Write-Host "$($_.Name): $($_.Length) bytes" }
+      - name: Resolve each crash address to a source line
+        if: always()
+        shell: pwsh
+        run: |
+          $sym = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.pdb -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sym -or -not $exe) { Write-Host 'no PDB or exe: nothing to resolve'; exit 0 }
+          $symbolizer = Get-Command llvm-symbolizer -ErrorAction SilentlyContinue
+          if (-not $symbolizer) {
+            $candidate = Join-Path $env:ProgramFiles 'LLVM\bin\llvm-symbolizer.exe'
+            if (Test-Path $candidate) { $symbolizer = Get-Item $candidate } else { Write-Host 'llvm-symbolizer not found: crash lines cannot be resolved on this runner'; exit 0 }
+          }
+          foreach ($report in Get-ChildItem (Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\Crashes') -Filter *.json -ErrorAction SilentlyContinue) {
+            $d = Get-Content $report.FullName -Raw | ConvertFrom-Json
+            if (-not $d.exception_address -or -not $d.module_base) { continue }
+            $rva = [int64][Convert]::ToInt64($d.exception_address, 16) - [int64][Convert]::ToInt64($d.module_base, 16)
+            $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
+            Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
+            & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+          }
+      - name: Upload the crash reports and the event log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-crashes-events-windows
+          path: crashes-out/**
           if-no-files-found: warn
 
   # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
