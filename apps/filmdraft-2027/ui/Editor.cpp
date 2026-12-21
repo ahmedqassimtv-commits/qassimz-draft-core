@@ -85,6 +85,12 @@ bool Editor::load(std::string& error) {
         if (std::getline(in, saved) && t.value().hasTheme(saved)) m_theme = saved;
         m_colors = t.value().boardColors(m_theme);
     }
+    // Home's "New in 2027" cards that were put away, beside the theme and the recent list.
+    {
+        std::ifstream in(u8path(m_host.settingsDir()) / "home-news.txt");
+        for (std::string line; std::getline(in, line);)
+            if (!line.empty()) m_dismissedNews.insert(line);
+    }
     // The workspace: the last one used (saved on every change), else the Editing preset of the board "Main".
     const std::string saved = readFile(u8str(u8path(m_host.settingsDir()) / "Workspaces" / (m_workspaceName + ".json")));
     if (auto j = Json::parse(saved); j && j.value().contains("layout")) m_workspace = j.value();
@@ -103,6 +109,27 @@ bool Editor::load(std::string& error) {
     m_layoutDirty = true;
     openRecovery();
     return true;
+}
+
+namespace {
+// The four cards the board draws in Home's "New in 2027" column, in its order. An id is what is written down when a
+// card is put away, so it must not change when a card's wording does.
+const char* const kNewsIds[] = {"object-mask", "enhance-speech", "text-based-editing", "auto-reframe"};
+}  // namespace
+
+bool Editor::homeNewsColumnShown() const {
+    for (const char* id : kNewsIds)
+        if (!newsDismissed(id)) return true;
+    return false;
+}
+
+void Editor::dismissNews(const std::string& id) {
+    if (!m_dismissedNews.insert(id).second) return;
+    std::error_code ec;
+    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
+    std::ofstream out(u8path(m_host.settingsDir()) / "home-news.txt", std::ios::trunc);
+    for (const auto& d : m_dismissedNews) out << d << "\n";
+    m_host.invalidate();
 }
 
 void Editor::setTheme(const std::string& name) {
