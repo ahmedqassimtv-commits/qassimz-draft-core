@@ -34,6 +34,14 @@
 #define Publisher    "EffectDraft"
 #define DistDir      "..\dist"
 
+; --- the Visual C++ runtime the setup runs ---------------------------------------------------------------
+; The setup installs dist\vc_redist.x64.exe on a machine that lacks the runtime, so the file has to exist before this
+; script compiles. Without this block a missing file surfaces as "Error on line 69: Source file ... does not exist",
+; which says where the line is and nothing about what to do. With it, the compile stops here with the fix in the text.
+#if !FileExists(AddBackslash(SourcePath) + "..\dist\vc_redist.x64.exe")
+  #error dist\vc_redist.x64.exe is missing and the setup installs the Visual C++ runtime from it. Fix: run  pwsh tools\release\stage-redist.ps1 -Dist dist  which downloads it from Microsoft and checks its signature; or download https://aka.ms/vs/17/release/vc_redist.x64.exe into dist\ as vc_redist.x64.exe yourself. Then compile again.
+#endif
+
 [Setup]
 AppId={{6E1C8A54-2F0B-4E37-9C7A-5A1D2C3B4E6F}
 AppName={#AppName}
