@@ -764,23 +764,31 @@ void Editor::startSandbox() {
 void Editor::checkThenImport(const std::vector<std::string>& paths) {
     if (paths.empty() || m_exporting || !m_project) return;
     startSandbox();
-    // One import at a time: the worker answers one file at a time, so a second import waits for the first to finish
-    // rather than interleaving its files with it. The wait is on the interface thread but the first import's checking
-    // has already been running, and the window has been painting, so what is waited for here is only what is left.
-    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    // One import at a time, and the interface never waits for it. The join that used to be here ran on the thread that
+    // draws the window, so a checker that took a moment froze the program - which is the freeze the owner reported on
+    // the Import button and on a double-click in the project panel, both of which come through here before a single
+    // file has been imported. A second import while the checker is working is added to what the running thread checks
+    // next. Only a scripted run waits, in checkThenImportAndWait below, and a script has no window to keep alive.
+    bool start = false;
     {
         std::lock_guard lock(m_sandboxLock);
-        m_sandboxDone.clear();
-        m_sandboxCurrent.clear();
+        m_sandboxPending.insert(m_sandboxPending.end(), paths.begin(), paths.end());
+        m_sandboxTotal += paths.size();
+        m_sandboxBusy = true;
+        if (!m_sandboxRunning.exchange(true)) start = true;
     }
-    m_sandboxTotal = paths.size();
-    m_sandboxFinished = 0;
-    m_sandboxBusy = true;
-    m_sandboxThread = std::thread([this, paths] {
+    if (!start) return;
+    // The previous thread has finished (m_sandboxRunning was false), so this join returns at once.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    m_sandboxThread = std::thread([this] {
         if (m_sandboxStart.joinable()) m_sandboxStart.join();
-        for (const auto& p : paths) {
+        for (;;) {
+            std::string p;
             {
                 std::lock_guard lock(m_sandboxLock);
+                if (m_sandboxPending.empty()) break;
+                p = m_sandboxPending.front();
+                m_sandboxPending.erase(m_sandboxPending.begin());
                 m_sandboxCurrent = p;
             }
             qd_sandbox_frame f{};
@@ -797,6 +805,7 @@ void Editor::checkThenImport(const std::vector<std::string>& paths) {
             m_host.post([this] { drainSandbox(); });
         }
         m_sandboxBusy = false;
+        m_sandboxRunning = false;
         m_host.post([this] { drainSandbox(); });
     });
 }
