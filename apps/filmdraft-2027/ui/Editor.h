@@ -884,6 +884,7 @@ private:
     // had not reached yet.
     void checkThenImportAndWait(const std::vector<std::string>& paths);
     void drainSandbox();                        // the interface thread: verdicts in, accepted files imported
+    void refuseOnCheckerFailure(const std::string& why);  // the checker thread threw: refuse the file, do not end
     bool sandboxBusy() const { return m_sandboxBusy; }
     // 0 not started, 3 starting, 1 running, 2 unavailable (no worker on this platform, or it failed verification)
     bool sandboxUnavailable() const { return m_sandboxState == 2; }

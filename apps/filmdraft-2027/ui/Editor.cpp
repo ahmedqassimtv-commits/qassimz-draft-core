@@ -761,6 +761,18 @@ void Editor::startSandbox() {
     });
 }
 
+// The checker thread's answer to its own failure: the file it was on is refused with the reason, so the import ends
+// with a sentence the interface can show instead of the process ending with nothing.
+void Editor::refuseOnCheckerFailure(const std::string& why) {
+    std::lock_guard lock(m_sandboxLock);
+    SandboxVerdict sv;
+    sv.path = m_sandboxCurrent;
+    sv.verdict = QD_SANDBOX_CRASHED;
+    sv.reason = "the media checker failed: " + why;
+    m_sandboxDone.push_back(std::move(sv));
+    m_sandboxPending.clear();
+}
+
 void Editor::checkThenImport(const std::vector<std::string>& paths) {
     if (paths.empty() || m_exporting || !m_project) return;
     startSandbox();
@@ -781,6 +793,11 @@ void Editor::checkThenImport(const std::vector<std::string>& paths) {
     // The previous thread has finished (m_sandboxRunning was false), so this join returns at once.
     if (m_sandboxThread.joinable()) m_sandboxThread.join();
     m_sandboxThread = std::thread([this] {
+        // An exception that leaves this thread ends the whole program: std::terminate, no message, no dump the user
+        // can find. Pressing Import would sometimes close the program outright, and this is the only thread the import
+        // starts. Whatever goes wrong in the checker becomes a refused file with its own words, which the interface
+        // already shows and logs, and the drain is still posted so the window settles instead of staying busy.
+        try {
         if (m_sandboxStart.joinable()) m_sandboxStart.join();
         for (;;) {
             std::string p;
@@ -803,6 +820,11 @@ void Editor::checkThenImport(const std::vector<std::string>& paths) {
             }
             ++m_sandboxFinished;
             m_host.post([this] { drainSandbox(); });
+        }
+        } catch (const std::exception& e) {
+            refuseOnCheckerFailure(e.what());
+        } catch (...) {
+            refuseOnCheckerFailure("an exception with no message");
         }
         m_sandboxBusy = false;
         m_sandboxRunning = false;
