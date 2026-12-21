@@ -30,6 +30,7 @@
 #include <thread>
 #include <vector>
 #include <iterator>
+#include <chrono>
 #include <cstdio>
 
 #include "draftui/Assets.h"
@@ -230,6 +231,33 @@ std::wstring envVar(const wchar_t* name) {
 // window asks the editor whether it may close, and a scripted run has unsaved edits by design, so that question turned
 // into a dialog nobody could answer and the process never ended. The run's answer is the exit code, and std::exit
 // flushes the log and the trace the driver reads before the process goes.
+// FILMDRAFT_FRAME_STATS: once a second, how many paints and ticks happened and how long each took. Off unless it is
+// set, so it costs nothing in normal use. It exists because "the program feels like four frames a second" is a number
+// and not an opinion: a paint that takes 200 ms and a tick that takes 3 ms are different defects with different fixes,
+// and neither can be settled by looking at the code.
+struct FrameStats {
+    std::chrono::steady_clock::time_point since = std::chrono::steady_clock::now();
+    int paints = 0, ticks = 0;
+    double paintTotal = 0, paintWorst = 0, tickTotal = 0, tickWorst = 0;
+};
+FrameStats g_frameStats;
+
+bool frameStatsOn() {
+    static const bool on = !envVar(L"FILMDRAFT_FRAME_STATS").empty();
+    return on;
+}
+
+void frameStatsReport() {
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_frameStats.since).count();
+    if (secs < 1.0) return;
+    std::fprintf(stderr,
+                 "frame stats: %.1f s, %d paints (mean %.1f ms, worst %.1f ms), %d ticks (mean %.2f ms, worst %.2f ms)\n",
+                 secs, g_frameStats.paints, g_frameStats.paints ? g_frameStats.paintTotal / g_frameStats.paints : 0.0,
+                 g_frameStats.paintWorst, g_frameStats.ticks,
+                 g_frameStats.ticks ? g_frameStats.tickTotal / g_frameStats.ticks : 0.0, g_frameStats.tickWorst);
+    g_frameStats = FrameStats{};
+}
+
 [[noreturn]] void endScriptedRun(int code) {
     std::fflush(nullptr);
     std::exit(code);
@@ -1098,7 +1126,17 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(m_hwnd, &ps);
-        paintFrame();
+        if (frameStatsOn()) {
+            const auto began = std::chrono::steady_clock::now();
+            paintFrame();
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+            ++g_frameStats.paints;
+            g_frameStats.paintTotal += ms;
+            g_frameStats.paintWorst = std::max(g_frameStats.paintWorst, ms);
+            frameStatsReport();
+        } else {
+            paintFrame();
+        }
         EndPaint(m_hwnd, &ps);
         return 0;
     }
@@ -1187,7 +1225,17 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_hwnd);
             return 0;
         }
-        if (m_editor) m_editor->tick();
+        if (m_editor && frameStatsOn()) {
+            const auto began = std::chrono::steady_clock::now();
+            m_editor->tick();
+            const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+            ++g_frameStats.ticks;
+            g_frameStats.tickTotal += ms;
+            g_frameStats.tickWorst = std::max(g_frameStats.tickWorst, ms);
+            frameStatsReport();
+        } else if (m_editor) {
+            m_editor->tick();
+        }
         return 0;
     case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN:
         SetFocus(m_hwnd);
