@@ -338,13 +338,26 @@ void Editor::paintHeader(float w) {
         };
         x += tw + 20;
     }
-    // The project's name and whether it is saved, centred.
+    // The project's name and whether it is saved: centred in the room the bar actually has, between the mode tabs and
+    // the workspaces, never in the middle of the window - at a narrower window the middle of the window is under the
+    // workspace row, which then drew over the state and left it reading "Not se" instead of "Not saved".
     const std::string name = m_projectName, state = m_exporting ? "Exporting " + std::to_string(int(m_exportProgress * 100)) + " %"
                                                     : m_dirty ? "Not saved" : "Saved";
     const float nw = measure(name, 13, 600), sw = measure(state, 12);
-    const float cx = std::round((w - (nw + 6 + sw)) / 2);
+    // Where the right-hand block begins: four 36 px icon slots, the divider's gap, the workspaces menu, then each
+    // workspace's own width and its 18 px gap (the same numbers the drawing below uses).
+    float rightStart = w - 30;
+    rightStart -= 36 * 3;   // the three icon slots before the search icon's own
+    rightStart -= 8;        // the chevron's own slot
+    rightStart -= 30;       // the gap the workspaces menu takes
+    for (const char* s : {"Captions and Graphics", "Audio", "Color", "Editing"}) rightStart -= measure(s, 12) + 18;
+    const float spanL = x + 12, spanR = rightStart - 12;
+    float cx = std::round((spanL + spanR - (nw + 6 + sw)) / 2);
+    const bool bothFit = spanR - spanL >= nw + 6 + sw;
+    if (bothFit) cx = std::clamp(cx, spanL, spanR - (nw + 6 + sw));
+    else cx = std::max(spanL, std::min(std::round((w - nw) / 2), spanR - nw));  // the name alone, where it fits
     text(name, {cx, y0 + 12, nw + 2, 15}, 13, C::textStrong, 600);
-    text(state, {cx + nw + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
+    if (bothFit) text(state, {cx + nw + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
     // Right: notifications, comments, export, search (36 apart), a divider, the workspaces and their menu.
     const char* icons[] = {"bell", "review", "export", "search"};
     float ix = w - 30;
