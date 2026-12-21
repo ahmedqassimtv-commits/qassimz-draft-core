@@ -1009,8 +1009,15 @@ jobs:
           $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
           $failed = $false
           foreach ($theme in @('dark', 'light')) {
-            foreach ($size in @('1440x900', '1024x640')) {
-              $png = "$PWD\button-editor-$theme-$size.png"
+            # The third case is the window edge. The card is asked to open over a point at the bottom-right of the
+            # window, so both of its clamps have to bite and hold it inside: the board's Editing layout keeps the
+            # monitor it opens from in the top half, so at no supported size does the real anchor make the clamp
+            # bite, and a clamp nothing exercises is not evidence.
+            foreach ($case in @(@{ size = '1440x900'; edge = $false }, @{ size = '1024x640'; edge = $false }, @{ size = '1440x900'; edge = $true })) {
+              $size = $case.size
+              $suffix = if ($case.edge) { "$size-edge" } else { $size }
+              $winW = [int]($size -split 'x')[0]; $winH = [int]($size -split 'x')[1]
+              $png = "$PWD\button-editor-$theme-$suffix.png"
               Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
               Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
               $env:FILMDRAFT_THEME = $theme
@@ -1025,27 +1032,40 @@ jobs:
               $env:FILMDRAFT_SCRIPT = "$PWD\button-editor-steps.json"
               $env:FILMDRAFT_CLICK = 'pgm:buttons'
               $env:FILMDRAFT_LOG_CARD = '1'
+              if ($case.edge) { $env:FILMDRAFT_CARD_ANCHOR = "$($winW - 70),$($winH - 50),40,20" }
+              else { Remove-Item Env:FILMDRAFT_CARD_ANCHOR -ErrorAction SilentlyContinue }
               # First run done, so the program opens on the workspace: without this the run shows the welcome screen,
               # there is no Program Monitor to press the plus on, and the step measures a screen it never asked for.
               $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
               New-Item -ItemType Directory -Force -Path $settings | Out-Null
               Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
-              $errLog = "$PWD\button-editor-$theme-$size.err"
+              $errLog = "$PWD\button-editor-$theme-$suffix.err"
               Remove-Item $errLog -ErrorAction SilentlyContinue
               $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $errLog
-              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size did not close in 90 s"; $failed = $true; continue }
-              if (-not (Test-Path $png)) { Write-Host "$theme $size exited with $($p.ExitCode) and saved no picture"; $failed = $true; continue }
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $suffix did not close in 90 s"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $suffix exited with $($p.ExitCode) and saved no picture"; $failed = $true; continue }
               $line = Get-Content $errLog -ErrorAction SilentlyContinue | Select-String 'button editor card:' | Select-Object -Last 1
-              if (-not $line) { Write-Host "$theme $size`: the Button Editor never painted (no card line)"; $failed = $true; continue }
+              if (-not $line) { Write-Host "$theme $suffix`: the Button Editor never painted (no card line)"; $failed = $true; continue }
               $m = [regex]::Match($line.ToString(), 'card: ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) over the monitor picture ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+)')
-              if (-not $m.Success) { Write-Host "$theme $size`: the card line could not be read: $line"; $failed = $true; continue }
+              if (-not $m.Success) { Write-Host "$theme $suffix`: the card line could not be read: $line"; $failed = $true; continue }
               $cx = [double]$m.Groups[1].Value; $cy = [double]$m.Groups[2].Value
               $cw = [double]$m.Groups[3].Value; $ch = [double]$m.Groups[4].Value
               $pw = [double]$m.Groups[7].Value; $ph = [double]$m.Groups[8].Value
-              $winW = [int]($size -split 'x')[0]; $winH = [int]($size -split 'x')[1]
-              Write-Host "$theme $size`: the card is $($cw)x$($ch) at ($cx,$cy); the monitor's picture is $($pw)x$($ph); the window is $($winW)x$($winH)"
-              if ($cw -lt 300 -or $ch -lt 150) { Write-Host "$theme $size`: the card is too small to be the Button Editor"; $failed = $true }
-              if ($cx -lt 0 -or $cy -lt 0 -or ($cx + $cw) -gt ($winW + 1) -or ($cy + $ch) -gt ($winH + 1)) { Write-Host "$theme $size`: the card is outside the window"; $failed = $true }
+              Write-Host "$theme $suffix`: the card is $($cw)x$($ch) at ($cx,$cy); the monitor's picture is $($pw)x$($ph); the window is $($winW)x$($winH)"
+              if ($cw -lt 300 -or $ch -lt 150) { Write-Host "$theme $suffix`: the card is too small to be the Button Editor"; $failed = $true }
+              if ($cx -lt 0 -or $cy -lt 0 -or ($cx + $cw) -gt ($winW + 1) -or ($cy + $ch) -gt ($winH + 1)) { Write-Host "$theme $suffix`: the card is outside the window"; $failed = $true }
+              if ($case.edge) {
+                # Where the card would sit with no clamp at all, from the same anchor: if that is inside the window,
+                # this picture cannot show the clamp working and the case is worthless.
+                $naiveX = ($winW - 70) + (40 - $cw) / 2
+                $naiveY = ($winH - 50) + (20 - $ch) / 2
+                Write-Host "$theme $suffix`: unclamped the card would sit at ($naiveX,$naiveY) - $([math]::Round($naiveX + $cw - $winW,1)) px past the right edge and $([math]::Round($naiveY + $ch - $winH,1)) px past the bottom"
+                if (($naiveX + $cw) -le $winW -and ($naiveY + $ch) -le $winH) { Write-Host "$theme $suffix`: the anchor does not force the card past the window edge, so this picture proves nothing about the clamp"; $failed = $true }
+                if ([math]::Abs(($cx + $cw) - ($winW - 8)) -gt 1 -or [math]::Abs(($cy + $ch) - ($winH - 8)) -gt 1) {
+                  Write-Host "$theme $suffix`: the card ends at ($($cx + $cw),$($cy + $ch)) and the clamp should hold it 8 px inside ($($winW - 8),$($winH - 8))"
+                  $failed = $true
+                }
+              }
               # The check that can actually fail on the old behaviour: a card drawn inside the panel's own paint is
               # clipped at the panel's edge, so no pixel of it can exist outside the monitor's picture. This counts the
               # card's own colour along a row through the middle of the card, outside that picture.
@@ -1064,9 +1084,9 @@ jobs:
                   if ([math]::Abs($c.R - $card.R) -gt 3 -or [math]::Abs($c.G - $card.G) -gt 3 -or [math]::Abs($c.B - $card.B) -gt 3) { continue }
                   if ($x -lt $px0 -or $x -ge ($px0 + $pxw)) { $outside++ } else { $inside++ }
                 }
-                Write-Host "$theme $size`: the card's colour is $($card.R),$($card.G),$($card.B); along its middle row (y=$row) $outside px of it are outside the monitor's picture ($px0..$($px0 + $pxw)) and $inside inside it"
-                if ($sticksOut -and $outside -lt 40) { Write-Host "$theme $size`: the card reaches past the monitor's picture and no pixel of it is drawn there: the popup is still clipped to the monitor"; $failed = $true }
-                if (-not $sticksOut) { Write-Host "$theme $size`: the card sits inside the monitor's picture at this size, so this picture cannot show clipping; the card's rectangle is inside the window, which is all this size can say" }
+                Write-Host "$theme $suffix`: the card's colour is $($card.R),$($card.G),$($card.B); along its middle row (y=$row) $outside px of it are outside the monitor's picture ($px0..$($px0 + $pxw)) and $inside inside it"
+                if ($sticksOut -and $outside -lt 40) { Write-Host "$theme $suffix`: the card reaches past the monitor's picture and no pixel of it is drawn there: the popup is still clipped to the monitor"; $failed = $true }
+                if (-not $sticksOut) { Write-Host "$theme $suffix`: the card sits inside the monitor's picture at this size, so this picture cannot show clipping; the card's rectangle is inside the window, which is all this size can say" }
               } finally { $bmp.Dispose() }
             }
           }
