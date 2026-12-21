@@ -1058,6 +1058,57 @@ jobs:
             dropdown.log
             dropdown.err
           if-no-files-found: warn
+      # Text rasterisation: is a glyph rendered with subpixel (ClearType) antialiasing, or greyscale? A greyscale glyph
+      # has R=G=B everywhere; ClearType puts colour on the stem edges. The two captures below are the same screen taken
+      # two ways - the window's own composed content, and the pixels actually on the screen - so the answer cannot be a
+      # property of one capture path. This step reports, it does not fail: what to change depends on what it says.
+      - name: How a glyph is rasterised, measured from two captures of one screen
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          $env:FILMDRAFT_THEME = 'dark'
+          $env:FILMDRAFT_SIZE = '1440x900'
+          foreach ($how in @(@{ name = 'window'; screen = $false }, @{ name = 'screen'; screen = $true })) {
+            $png = "$PWD\text-$($how.name).png"
+            Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+            $env:FILMDRAFT_SHOT = $png
+            if ($how.screen) { $env:FILMDRAFT_SHOT_SCREEN = '1' } else { Remove-Item Env:FILMDRAFT_SHOT_SCREEN -ErrorAction SilentlyContinue }
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError "$PWD\text-$($how.name).err"
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $($how.name)"; continue }
+            if (-not (Test-Path $png)) { Write-Host "no picture from the $($how.name) capture"; Get-Content "$PWD\text-$($how.name).err" -ErrorAction SilentlyContinue | Write-Host; continue }
+            $bmp = [System.Drawing.Bitmap]::FromFile($png)
+            try {
+              # Every pixel: a glyph drawn with ClearType leaves colour on its edges, and a whole interface has thousands
+              # of such pixels. A picture with none has no subpixel rendering anywhere in it.
+              $coloured = 0; $ink = 0
+              for ($y = 0; $y -lt $bmp.Height; $y++) {
+                for ($x = 0; $x -lt $bmp.Width; $x++) {
+                  $c = $bmp.GetPixel($x, $y)
+                  $mx = [math]::Max($c.R, [math]::Max($c.G, $c.B)); $mn = [math]::Min($c.R, [math]::Min($c.G, $c.B))
+                  if (($mx - $mn) -gt 6) { $coloured++ }
+                  elseif ($mx -gt 90) { $ink++ }
+                }
+              }
+              Write-Host "$($how.name) capture: $($bmp.Width)x$($bmp.Height), $coloured px with colour on them, $ink px of grey ink"
+            } finally { $bmp.Dispose() }
+          }
+      - name: Keep the text rasterisation captures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-text-raster
+          path: |
+            text-*.png
+            text-*.err
+          if-no-files-found: warn
       - name: Keep the window picture
         if: always()
         uses: actions/upload-artifact@v4
