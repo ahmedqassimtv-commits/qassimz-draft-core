@@ -69,7 +69,9 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
  EffectDraftCore.dll — Draft Core المغلق
    engine/  : 22 وحدة (namespace qd): الوسائط والتصدير، التايم لاين، المشروع، الرندر، GPU، المؤثرات،
               الصوت، الألوان، النص العربي، التبادل مع البرامج التانية، الإضافات، الحساب، الـ hub
-   qcore/   : 26 قسم منصة (namespace qcore): الأمان، العزل، التخزين، الصور، التبادل، الخطوط...
+   qcore/   : طبقة خدمات تحت المحرك (namespace qcore) · 16 قسم جوه الـ DLL: app · base · color · diagnostics ·
+              host · image · interchange · ipc · json · logging · media · metadata · plugin · project · security ·
+              storage، وعشرة برّه البناء (audio · codec · doc · fonts · gpu · livelink · render · text · vector · video)
                 │
  عمليات منفصلة: qassimz-ipc-worker (فك ترميز معزول في AppContainer)، draft-gpl-encoder (x264/x265 GPL)،
                 qd-aex-host (إفكتات After Effects، بيتبني بس لو الـ AE SDK موجود)
@@ -204,14 +206,18 @@ flowchart TB
 ```
 qassimz-draft-core/
 ├── CMakeLists.txt              البناء: المحرك + الـ DLL المغلق + البرنامج + الاختبارات + تغليف الفاحص المعزول
-├── engine/                     ⛔ لا يُشحن: المحرك (namespace qd)
+├── engine/                     ⛔ لا يُشحن: المحرك الواحد (namespace qd)
 │   ├── include/qd/             core · image · anim · graph · effects · gpu · audio · media · timeline · project
 │   │                           render · playback · scopes · interop · color · text · workspace · hub · ui · perf
 │   │                           account · plugins
 │   ├── src/                    التنفيذ بنفس التقسيم + media/ffmpeg + gpu/VulkanDevice
 │   └── shaders/                شيدرات compute بـ GLSL ← SPIR-V مدمجة في الـ DLL
-├── qcore/                      ⛔ لا يُشحن: أقسام المنصة (namespace qcore)، جزء من نفس المحرك
-│   ├── engine/qcore-*/         26 قسم، كل قسم معاه اختباراته (Google Test)
+├── qcore/                      ⛔ لا يُشحن: طبقة خدمات تحت المحرك (namespace qcore) · 16 قسم منها جوه EffectDraftCore
+│   ├── engine/qcore-*/         16 قسم داخل الـ DLL، مسمّاة: app · base · color · diagnostics · host · image ·
+│   │                           interchange · ipc · json · logging · media · metadata · plugin · project ·
+│   │                           security · storage — كل قسم معاه اختباراته (Google Test)
+│   ├── outside (10)            عشرة مش مربوطة بالـ DLL: audio · codec · doc · fonts · gpu · livelink ·
+│   │                            render · text · vector · video
 │   ├── apps/qassimz-ipc-worker الفاحص المعزول
 │   ├── docs/ENGINE_CHANGE_REGISTER.md   سجل كل تعديل في المحرك (أرقام REG)
 │   └── MERGED.md               إزاي اتدمجت
