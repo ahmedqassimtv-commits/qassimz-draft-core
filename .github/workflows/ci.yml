@@ -772,6 +772,29 @@ jobs:
           name: filmdraft2027-crashes-events
           path: crashes-out/**
           if-no-files-found: warn
+      # A crash report gives an exception address and function names; the line needs the PDB, and the program does not
+      # ship one. The runner has LLVM, and the build's PDB is right there, so every crash record is resolved to
+      # file:line here - printed into the job log, where the next person reads it, and not only in an artifact.
+      - name: Resolve each crash address to a source line
+        if: always()
+        shell: pwsh
+        run: |
+          $sym = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.pdb -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sym -or -not $exe) { Write-Host 'no PDB or exe: nothing to resolve'; exit 0 }
+          $symbolizer = Get-Command llvm-symbolizer -ErrorAction SilentlyContinue
+          if (-not $symbolizer) {
+            $candidate = Join-Path $env:ProgramFiles 'LLVM\bin\llvm-symbolizer.exe'
+            if (Test-Path $candidate) { $symbolizer = Get-Item $candidate } else { Write-Host 'llvm-symbolizer not found: crash lines cannot be resolved on this runner'; exit 0 }
+          }
+          foreach ($report in Get-ChildItem (Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\Crashes') -Filter *.json -ErrorAction SilentlyContinue) {
+            $d = Get-Content $report.FullName -Raw | ConvertFrom-Json
+            if (-not $d.exception_address -or -not $d.module_base) { continue }
+            $rva = [int64][Convert]::ToInt64($d.exception_address, 16) - [int64][Convert]::ToInt64($d.module_base, 16)
+            $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
+            Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
+            & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+          }
       # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
       # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
       # smallest one the program allows. The area a panel gets is the window minus 8 px across and 78 px down
