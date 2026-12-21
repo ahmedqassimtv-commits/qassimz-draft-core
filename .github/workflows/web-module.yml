@@ -1,0 +1,29 @@
+name: web-module
+
+# The engine's browser build: same source, and every byte the same as the desktop build.
+on:
+  pull_request:
+    paths: ['engine/include/qd/photo/**', 'engine/src/photo/**', 'web/**', '.github/workflows/web-module.yml']
+  push:
+    branches: [main]
+    paths: ['engine/include/qd/photo/**', 'engine/src/photo/**', 'web/**', '.github/workflows/web-module.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  same-pixels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: pip install ziglang==0.17.1
+      - run: python3 web/build.py --native
+      - run: node web/test.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: photo-wasm
+          path: web/dist/photo.wasm
