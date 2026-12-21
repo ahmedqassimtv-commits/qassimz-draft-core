@@ -105,6 +105,26 @@ struct Canvas::Impl {
     }
 };
 
+
+namespace {
+// What the render target is and what Windows actually gave it. "Text looks drawn" cannot be settled by reading the code
+// that asks for ClearType: it has to be settled by asking the target. One line per canvas, on stderr, where the picture
+// steps already collect the program's output.
+void reportTextRaster(ID2D1RenderTarget* target, const char* kind, float dpi) {
+    if (!target) return;
+    const D2D1_TEXT_ANTIALIAS_MODE mode = target->GetTextAntialiasMode();
+    const D2D1_PIXEL_FORMAT pf = target->GetPixelFormat();
+    BOOL smoothing = FALSE;
+    SystemParametersInfoW(SPI_GETFONTSMOOTHING, 0, &smoothing, 0);
+    UINT type = 0;
+    SystemParametersInfoW(SPI_GETFONTSMOOTHINGTYPE, 0, &type, 0);
+    std::fprintf(stderr,
+                 "text raster: canvas=%s dpi=%.0f antialias=%d (1 aliased, 2 grayscale, 3 cleartype) format=%d "
+                 "alpha-mode=%d (1 premultiplied, 2 straight, 3 ignore) font-smoothing=%d smoothing-type=%u\n",
+                 kind, double(dpi), int(mode), int(pf.format), int(pf.alphaMode), int(smoothing), unsigned(type));
+}
+}  // namespace
+
 Canvas::Canvas(std::unique_ptr<Impl> impl) : m(std::move(impl)) {}
 Canvas::~Canvas() = default;
 
@@ -129,6 +149,7 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::create(int widthPx, int heightPx, Sc
     h = impl->d2d->CreateWicBitmapRenderTarget(impl->bitmap.Get(), props, &impl->target);
     if (FAILED(h)) return qd::makeError(hr("draftui: the Direct2D target could not be created", h));
     impl->target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);  // the bitmap has alpha: no ClearType
+    reportTextRaster(impl->target.Get(), "bitmap", 96.0f);
     h = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                             reinterpret_cast<IUnknown**>(impl->dwrite.GetAddressOf()));
     if (FAILED(h)) return qd::makeError(hr("draftui: DirectWrite 5 is not available (Windows 10 1703 or later)", h));
@@ -158,6 +179,7 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale
     // greyscale antialiasing on a dark background is what made every label look blurred. The off-screen bitmap keeps
     // greyscale because it has an alpha channel, where ClearType cannot be used.
     impl->target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+    reportTextRaster(impl->target.Get(), "window", 96.0f);
     h = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                             reinterpret_cast<IUnknown**>(impl->dwrite.GetAddressOf()));
     if (FAILED(h)) return qd::makeError(hr("draftui: DirectWrite 5 is not available (Windows 10 1703 or later)", h));
