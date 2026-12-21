@@ -175,13 +175,9 @@ bool writeShortcutSet(const std::string& path, const ShortcutSet& set, std::stri
     root["version"] = 1;
     root["name"] = set.name.empty() ? "Shortcut Set" : set.name;
     root["keys"] = std::move(keys);
-    std::ofstream out(std::filesystem::path(path), std::ios::binary);
-    if (!out) {
-        if (error) *error = "cannot write " + path;
-        return false;
-    }
-    out << root.dump(2) << "\n";
-    if (!out) {
+    // Written in one step: a shortcut set is the person's own work, and half of one is worse than none.
+    const std::string text = root.dump(2) + "\n";
+    if (qd_file_write_atomic(path.c_str(), text.data(), int(text.size())) != 1) {
         if (error) *error = "cannot write " + path;
         return false;
     }
@@ -280,7 +276,7 @@ void Editor::saveShortcuts() {
     root["keys"] = std::move(keys);
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(shortcutFile()).parent_path(), ec);
-    std::ofstream(std::filesystem::path(shortcutFile()), std::ios::binary) << root.dump();
+    writeOwned(std::filesystem::path(shortcutFile()), root.dump(), "the shortcuts you have set");
 }
 
 std::string Editor::shortcutOf(const std::string& command) const {

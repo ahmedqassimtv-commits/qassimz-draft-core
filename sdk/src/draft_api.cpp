@@ -18,6 +18,7 @@
 #include "qd/image/ImageOps.h"
 #include "qd/ui/DesignTokens.h"
 #include "qd/core/Log.h"
+#include "qd/core/SafeFile.h"
 #include "qd/account/Account.h"
 #include "qd/hub/Hub.h"
 #include "qd/workspace/Workspace.h"
@@ -242,6 +243,18 @@ int qd_project_save(qd_project* p, const char* path, int kind, int collect) {
 }
 
 void qd_project_free(qd_project* p) { delete p; }
+
+// The interface's own documents go through the engine's crash-safe writer, so they are never half written and a
+// failure is reported instead of dropped.
+int qd_file_write_atomic(const char* path, const char* data, int size) {
+    try {
+    if (!path || !*path) return fail("write: empty path");
+    if (size < 0 || (size > 0 && !data)) return fail("write: no data");
+    auto r = qd::writeFileAtomic(std::string(path), data, static_cast<std::size_t>(size));
+    if (!r) return fail(r.error().message);
+    return 1;
+    } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
+}
 
 // ---------------------------------------------------------------- crash recovery
 namespace {
