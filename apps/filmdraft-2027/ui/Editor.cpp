@@ -888,8 +888,12 @@ void Editor::askThumb(const MediaView& m) {
         int w = 0, h = 0;
         std::vector<std::uint8_t> px;
         if (qd_media_thumbnail(path.c_str(), at, 320, 180, nullptr, 0, &w, &h) == 1) {
-            px.resize(std::size_t(w) * std::size_t(h) * 4);
-            if (qd_media_thumbnail(path.c_str(), at, 320, 180, px.data(), w * 4, &w, &h) != 1) px.clear();
+            const int allocW = w, allocH = h;
+            px.resize(std::size_t(allocW) * std::size_t(allocH) * 4);
+            // The second call reports the size it actually wrote. If that is not the size the buffer was made for, the
+            // buffer no longer matches the picture and a paint would read past its end - so it is dropped instead.
+            if (qd_media_thumbnail(path.c_str(), at, 320, 180, px.data(), allocW * 4, &w, &h) != 1 || w != allocW || h != allocH)
+                px.clear();
         }
         {
             std::lock_guard lock(m_thumbMutex);
