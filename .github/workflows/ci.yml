@@ -86,6 +86,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The mistakes-log check below asks git what this pull request changed, which needs the base commit.
+          fetch-depth: 0
       # The port's own manifests at the pinned baseline, so the licence gate also checks the resolved plan.
       - name: vcpkg ports at the manifest baseline
         run: |
@@ -96,6 +99,21 @@ jobs:
       # The count gate's own tests: the properties that stop it thrashing are checked, not assumed.
       - name: Count gate self-test
         run: python3 tools/ci/test_count_gate.py
+      # docs/mistakes.md is assembled from docs/mistakes.d/, one file per entry, because every lane appending to one
+      # list made it the conflict file on nearly every pull request - and a conflicted pull request gets no CI run at
+      # all, since GitHub cannot build the merge commit it would test.
+      - name: The mistakes log is one file per entry, and the file is not edited by hand
+        run: |
+          python3 tools/ci/mistakes.py --self-test
+          python3 tools/ci/mistakes.py --check-fragments
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qx 'docs/mistakes.md'; then
+              echo "docs/mistakes.md is assembled from docs/mistakes.d/ - add a fragment with"
+              echo "  python3 tools/ci/mistakes.py --add <row-file> --lane <lane>"
+              echo "instead of editing the file: editing it is what made every lane conflict on it." >&2
+              exit 1
+            fi
+          fi
       - name: FFmpeg licence (manifest, resolved plan, configure flags)
         run: |
           python3 .github/scripts/check_ffmpeg_licence.py --self-test
@@ -851,6 +869,21 @@ jobs:
           git config user.email "instinct@localhost"
           git add .github/expected_counts.json
           git commit -m "ci: record the counts main measured in run ${{ github.run_id }}"
+          git push
+      # The reader opens one file, in date order. The lanes write one file each, so they never touch the same path.
+      - name: Assemble the mistakes log
+        run: |
+          set -e
+          python3 tools/ci/mistakes.py --check-fragments
+          python3 tools/ci/mistakes.py --assemble
+          if git diff --quiet -- docs/mistakes.md; then
+            echo "the mistakes log is already assembled: nothing to commit"
+            exit 0
+          fi
+          git config user.name "Instinct"
+          git config user.email "instinct@localhost"
+          git add docs/mistakes.md
+          git commit -m "docs: assemble the mistakes log from docs/mistakes.d"
           git push
 
   # The owner's measure of "the program is done": a whole editing job driven through the program's own handlers and
