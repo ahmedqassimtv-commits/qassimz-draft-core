@@ -541,6 +541,46 @@ QD_API int qd_export_queue_clear_finished(qd_project* p);
 /* Wait until the queue is idle (no active job and either no waiting jobs or paused). Returns 1 if idle, 0 on timeout. */
 QD_API int qd_export_queue_wait(qd_project* p, int timeout_ms);
 
+/* ---- export presets (.fdpreset)
+ * The settings of one export - the format row, the profile, the quality, the GPU, the sound coding and rate, a
+ * still's bit depth - kept under a name in a folder, and handed to another machine as one file. Nothing in a preset
+ * belongs to the machine that wrote it: no output path, no range, no sequence. The list is the export matrix's own,
+ * so a preset naming a format, a profile or a sound this build and this machine cannot write is listed with
+ * "available": false and the reason in words a person reads, never offered and then failed at the muxer. */
+typedef struct qd_export_preset {
+    char name[64];
+    char format[48];      /* an id from qd_export_formats_json ("" = "h264-mp4") */
+    char profile[24];     /* ProRes / DNxHR profile ("" = the format's own) */
+    char audio_codec[32]; /* "" = the format's own sound */
+    int crf;              /* quality 0..51 (0 = the format's own, 20) */
+    int hardware;         /* 1 = let the GPU encode when this machine has an encoder */
+    int audio_bitrate;    /* 0 = the format's own rate */
+    int bit_depth;        /* stills: 0 = the format's own */
+    int available;        /* 0 when this build or this machine cannot write it now */
+    char reason[256];     /* why not, in words a person reads ("" when it can) */
+} qd_export_preset;
+
+/* Every preset in `dir` as the program shows it: {"dir":"...","presets":[{"name","format","formatLabel",
+ * "profile","crf","hardware","audioCodec","audioBitrate","bitDepth","available","reason","path"}]}. A file that
+ * cannot be read is listed with "available": false and its reason rather than dropped. A folder that does not exist
+ * is an empty list. */
+QD_API const char* qd_export_presets_json(const char* dir);
+/* Save the settings `o` carries under `name` in `dir` as <name>.fdpreset (an existing file of that name is replaced).
+ * path_out (optional, >= 32 bytes) receives the file written. Returns 1, or 0 with qd_last_error(). */
+QD_API int qd_export_preset_save(const char* dir, const char* name, const qd_export_options* o, char* path_out,
+                                 int path_out_size);
+/* Read one .fdpreset file. Returns 1, or 0 with qd_last_error() for a file that is not a preset or comes from a
+ * newer build. A preset this build cannot write is still read, with available 0 and the reason. */
+QD_API int qd_export_preset_read(const char* path, qd_export_preset* out);
+/* Put a preset's settings onto `o`, leaving its path, name and range alone. `preset` must outlive `o`: the strings
+ * `o` points at are the preset's own. */
+QD_API void qd_export_preset_options(const qd_export_preset* preset, qd_export_options* o);
+/* Copy a preset file from another machine into `dir`, refusing a file that is not a preset; a name already taken
+ * gets a numbered file instead of replacing what is there. path_out (optional) receives the file written. */
+QD_API int qd_export_preset_import(const char* dir, const char* source, char* path_out, int path_out_size);
+/* Copy the preset called `name` in `dir` out to `dest`, for another machine. Returns 1, or 0 with qd_last_error(). */
+QD_API int qd_export_preset_export(const char* dir, const char* name, const char* dest);
+
 /* ---- hardware acceleration */
 /* 1 = Auto (default): per kind of stream, whichever of the CPU and the GPU decoder measured faster on this
  * machine (see qd_decode_calibration_json); 2 = always try the GPU; 0 = always the CPU. Applies to files

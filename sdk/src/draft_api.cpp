@@ -36,6 +36,7 @@
 #include "qd/project/Recovery.h"
 #include "qd/media/ExportFormats.h"
 #include "qd/media/ExportQueue.h"
+#include "qd/media/ExportPresets.h"
 #include "qd/media/ImageSequence.h"
 #include "qd/media/MediaSandbox.h"
 #include "qd/plugins/Aex.h"
@@ -1685,6 +1686,99 @@ int qd_export_queue_wait(qd_project* p, int timeout_ms) {
     if (!p) return fail("null project");
     if (!p->exportQueue) return 1;
     return p->exportQueue->waitIdle(timeout_ms) ? 1 : 0;
+}
+
+namespace {
+
+// The page's settings as the engine's request, for the preset calls that only carry settings: no path, no range.
+ExportJobRequest presetRequestFrom(const qd_export_options& o) {
+    ExportJobRequest req;
+    req.format = o.format && *o.format ? o.format : "h264-mp4";
+    req.profile = o.profile ? o.profile : "";
+    req.crf = o.crf;
+    req.hardware = o.hardware != 0;
+    req.audioCodec = o.audio_codec ? o.audio_codec : "";
+    req.audioBitrate = o.audio_bitrate;
+    req.bitDepth = o.bit_depth > 0 ? o.bit_depth : 0;
+    return req;
+}
+
+void copyOut(const std::string& text, char* out, int size) {
+    if (!out || size <= 0) return;
+    std::strncpy(out, text.c_str(), static_cast<size_t>(size) - 1);
+    out[size - 1] = 0;
+}
+
+void copyField(const std::string& text, char* out, size_t size) {
+    if (!out || size == 0) return;
+    std::strncpy(out, text.c_str(), size - 1);
+    out[size - 1] = 0;
+}
+
+} // namespace
+
+const char* qd_export_presets_json(const char* dir) {
+    static thread_local std::string out;
+    out = exportPresetsJson(dir ? dir : "");
+    return out.c_str();
+}
+
+int qd_export_preset_save(const char* dir, const char* name, const qd_export_options* o, char* pathOut, int pathOutSize) {
+    if (!dir || !*dir) return fail("presets: no folder");
+    if (!name || !*name) return fail("presets: no name");
+    if (!o) return fail("presets: no settings");
+    auto saved = saveExportPreset(dir, exportPresetFromRequest(name, presetRequestFrom(*o)));
+    if (!saved) return fail(saved.error().message);
+    copyOut(*saved, pathOut, pathOutSize);
+    return 1;
+}
+
+int qd_export_preset_read(const char* path, qd_export_preset* out) {
+    if (!path || !*path) return fail("presets: no file");
+    if (!out) return fail("presets: no preset to fill");
+    auto read = readExportPreset(path);
+    if (!read) return fail(read.error().message);
+    std::memset(out, 0, sizeof(*out));
+    copyField(read->name, out->name, sizeof(out->name));
+    copyField(read->format, out->format, sizeof(out->format));
+    copyField(read->profile, out->profile, sizeof(out->profile));
+    copyField(read->audioCodec, out->audio_codec, sizeof(out->audio_codec));
+    out->crf = read->crf;
+    out->hardware = read->hardware ? 1 : 0;
+    out->audio_bitrate = read->audioBitrate;
+    out->bit_depth = read->bitDepth;
+    out->available = read->available ? 1 : 0;
+    copyField(read->reason, out->reason, sizeof(out->reason));
+    return 1;
+}
+
+void qd_export_preset_options(const qd_export_preset* preset, qd_export_options* o) {
+    if (!preset || !o) return;
+    o->format = preset->format;
+    o->profile = preset->profile;
+    o->crf = preset->crf;
+    o->hardware = preset->hardware ? 1 : 0;
+    o->audio_codec = preset->audio_codec;
+    o->audio_bitrate = preset->audio_bitrate;
+    o->bit_depth = preset->bit_depth;
+}
+
+int qd_export_preset_import(const char* dir, const char* source, char* pathOut, int pathOutSize) {
+    if (!dir || !*dir) return fail("presets: no folder");
+    if (!source || !*source) return fail("presets: no file to import");
+    auto copied = importExportPreset(dir, source);
+    if (!copied) return fail(copied.error().message);
+    copyOut(*copied, pathOut, pathOutSize);
+    return 1;
+}
+
+int qd_export_preset_export(const char* dir, const char* name, const char* dest) {
+    if (!dir || !*dir) return fail("presets: no folder");
+    if (!name || !*name) return fail("presets: no name");
+    if (!dest || !*dest) return fail("presets: no destination file");
+    auto copied = exportExportPreset(dir, name, dest);
+    if (!copied) return fail(copied.error().message);
+    return 1;
 }
 
 void qd_set_hardware_decoding(int mode) {
