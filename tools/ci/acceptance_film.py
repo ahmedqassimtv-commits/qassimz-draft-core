@@ -267,7 +267,11 @@ def main(argv):
             verdict = "no sound"
         elif r["sound"] and info["audio"]:
             # The row names the sound it asked for. Sound of another coding is not the sound the row offered.
-            wanted = AUDIO_ALIAS.get(r["sound"], (r["sound"],))
+            # The row names the encoder ("libopus"), the file reports the coding ("opus"). Either name may be the
+            # one in hand, so the aliases are looked up in both directions: this check failed two correct rows on its
+            # first run for exactly that reason.
+            wanted = AUDIO_ALIAS.get(r["sound"]) or tuple(
+                k for k, names in AUDIO_ALIAS.items() if r["sound"] in names) + (r["sound"],)
             if not any(w in (info["audio_codec"] or "") for w in wanted):
                 failures.append(f"{r['format']}: the row offers {r['sound']} and the file holds "
                                 f"{info['audio_codec'] or 'nothing'}")
