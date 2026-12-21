@@ -247,14 +247,31 @@ bool frameStatsOn() {
     return on;
 }
 
+// With the variable set the same line also goes to frame-stats.log beside the executable, so a run leaves the number
+// in a file instead of in a console someone has to copy from.
+void frameStatsToFile(const std::string& line) {
+    static const std::wstring path = [] {
+        wchar_t buf[MAX_PATH];
+        const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
+        std::wstring p(buf, n > 0 ? n : 0);
+        const auto slash = p.find_last_of(L'\\');
+        if (slash != std::wstring::npos) p = p.substr(0, slash + 1);
+        return p + L"frame-stats.log";
+    }();
+    std::ofstream(std::filesystem::path(path), std::ios::app) << line;
+}
+
 void frameStatsReport() {
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_frameStats.since).count();
     if (secs < 1.0) return;
-    std::fprintf(stderr,
-                 "frame stats: %.1f s, %d paints (mean %.1f ms, worst %.1f ms), %d ticks (mean %.2f ms, worst %.2f ms)\n",
-                 secs, g_frameStats.paints, g_frameStats.paints ? g_frameStats.paintTotal / g_frameStats.paints : 0.0,
-                 g_frameStats.paintWorst, g_frameStats.ticks,
-                 g_frameStats.ticks ? g_frameStats.tickTotal / g_frameStats.ticks : 0.0, g_frameStats.tickWorst);
+    char line[256];
+    std::snprintf(line, sizeof line,
+                  "frame stats: %.1f s, %d paints (mean %.1f ms, worst %.1f ms), %d ticks (mean %.2f ms, worst %.2f ms)\n",
+                  secs, g_frameStats.paints, g_frameStats.paints ? g_frameStats.paintTotal / g_frameStats.paints : 0.0,
+                  g_frameStats.paintWorst, g_frameStats.ticks,
+                  g_frameStats.ticks ? g_frameStats.tickTotal / g_frameStats.ticks : 0.0, g_frameStats.tickWorst);
+    std::fprintf(stderr, "%s", line);
+    frameStatsToFile(line);
     g_frameStats = FrameStats{};
 }
 
