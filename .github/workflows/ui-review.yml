@@ -152,6 +152,23 @@ jobs:
             '  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool repaint);',
             '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, ref Rect r);',
             '  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);',
+            '  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);',
+            '  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);',
+            '  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);',
+            '  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr h);',
+            '  public delegate bool EnumProc(IntPtr h, IntPtr lp);',
+            '  public static IntPtr FindMain(int pid) {',
+            '    IntPtr best = IntPtr.Zero; long bestArea = 0;',
+            '    EnumWindows(delegate(IntPtr h, IntPtr lp) {',
+            '      uint p; GetWindowThreadProcessId(h, out p);',
+            '      if (p != (uint)pid || !IsWindowVisible(h) || GetWindowTextLength(h) == 0) return true;',
+            '      Rect r = new Rect(); GetWindowRect(h, ref r);',
+            '      long a = (long)(r.Right - r.Left) * (r.Bottom - r.Top);',
+            '      if (a > bestArea) { bestArea = a; best = h; }',
+            '      return true;',
+            '    }, IntPtr.Zero);',
+            '    return best;',
+            '  }',
             '  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }',
             '  [DllImport("user32.dll", CharSet = CharSet.Ansi)] public static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);',
             '  [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);',
@@ -373,11 +390,14 @@ jobs:
                   Write-Host '    the win32 helper is missing: picture taken at whatever size the program chose'
                 } elseif (-not $sh.splash) {
                   $hwnd = 0
-                  $deadline = (Get-Date).AddSeconds(120)
+                  $deadline = (Get-Date).AddSeconds(150)
                   $lastTouch = (Get-Date).AddSeconds(-1)
-                  while ((Get-Date) -lt $deadline -and -not (Test-Path $png) -and -not $p.HasExited) {
-                    if ($hwnd -eq 0) { $p.Refresh(); $hwnd = $p.MainWindowHandle }
-                    if ($hwnd -ne 0 -and ((Get-Date) - $lastTouch).TotalMilliseconds -ge 250) {
+                  while ((Get-Date) -lt $deadline -and -not $p.HasExited) {
+                    # The biggest visible titled window of the process, every pass: the first handle a process reports is its
+                    # 720x440 splash, and resizing that one is what crashed screens and left the real window maximised.
+                    $found = [ReviewWindow]::FindMain($p.Id)
+                    if ($found -ne 0) { $hwnd = $found }
+                    if ($hwnd -ne 0 -and ((Get-Date) - $lastTouch).TotalMilliseconds -ge 200) {
                       $lastTouch = (Get-Date)
                       $r = New-Object ReviewWindow+Rect
                       [ReviewWindow]::GetWindowRect($hwnd, [ref]$r) | Out-Null
@@ -394,6 +414,7 @@ jobs:
                     Write-Host "    no window handle: could not resize to ${w}x${h}"
                   } else {
                     Write-Host "    window rect now $rectText (asked ${w}x${h})"
+                    if ($rectText -ne "${w}x${h}") { Write-Host "    RECT MISMATCH: picture is not the size that was asked for" }
                   }
                 }
 
