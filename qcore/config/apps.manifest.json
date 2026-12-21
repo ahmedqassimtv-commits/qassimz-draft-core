@@ -1,10 +1,10 @@
 {
   "schemaVersion": "1.0.0",
-  "suiteName": "QASSIMZ Draft",
+  "suiteName": "EffectDraft Suite",
   "apps": [
     {
       "id": "qassimz-draft",
-      "displayName": "QASSIMZ Draft",
+      "displayName": "EffectDraft Suite",
       "adobeEquivalent": "Creative Cloud Desktop",
       "category": "manager",
       "wave": 0,
@@ -16,7 +16,7 @@
     },
     {
       "id": "photodraft",
-      "displayName": "PhotoDraft",
+      "displayName": "FotoDraft",
       "adobeEquivalent": "Adobe Photoshop",
       "category": "creative",
       "wave": 1,
@@ -52,7 +52,7 @@
     },
     {
       "id": "mediadraft",
-      "displayName": "MediaDraft",
+      "displayName": "DraftEncoder",
       "adobeEquivalent": "Adobe Media Encoder",
       "category": "utility",
       "wave": 2,
@@ -76,7 +76,7 @@
     },
     {
       "id": "filmcraft",
-      "displayName": "FilmCraft",
+      "displayName": "FilmDraft Pro",
       "adobeEquivalent": "Adobe Premiere Pro",
       "category": "creative",
       "wave": 2,
@@ -124,7 +124,7 @@
     },
     {
       "id": "pagedraft",
-      "displayName": "PageDraft",
+      "displayName": "LayoutDraft",
       "adobeEquivalent": "Adobe InDesign",
       "category": "creative",
       "wave": 4,
@@ -136,7 +136,7 @@
     },
     {
       "id": "docdraft",
-      "displayName": "DocDraft",
+      "displayName": "PDFDraft",
       "adobeEquivalent": "Adobe Acrobat Pro",
       "category": "creative",
       "wave": 4,
@@ -148,7 +148,7 @@
     },
     {
       "id": "uidraft",
-      "displayName": "UIDraft",
+      "displayName": "InterfaceDraft",
       "adobeEquivalent": "Adobe XD",
       "category": "creative",
       "wave": 4,

@@ -35,6 +35,32 @@ PTEST(workspace_presets_layout_and_docking) {
             PCHECK(again.ok() && again.value().layout(1920, 1080).size() == w.value().layout(1920, 1080).size());
         }
 
+    {
+        // Opening a panel puts it where the board puts it. Every panel opened from the Window menu used to land in the
+        // largest stack, which is the timeline's, so a Reference Monitor or a clip turned up as a tab beside the
+        // sequence. A panel the board does not place still falls back to the largest stack.
+        auto e = ws::preset("effect", "Editing").value();
+        auto stackOf = [](ws::Workspace& x, const std::string& panel) {
+            std::string path;
+            for (const auto& pr : x.layout(1920, 1080))
+                if (pr.panel == panel) path = pr.stackPath;
+            return path;
+        };
+        const std::string srcHome = stackOf(e, "source"), progHome = stackOf(e, "program");
+        const std::string tlHome = stackOf(e, "timeline"), propsHome = stackOf(e, "properties");
+        PCHECK(!srcHome.empty() && !tlHome.empty() && srcHome != tlHome);
+        PCHECK(e.close("source") && !e.contains("source"));
+        PCHECK(e.open("source") && stackOf(e, "source") == srcHome);
+        // The board does not draw the Reference Monitor in this layout, so it goes where the program asks - beside the
+        // Program monitor - and never into the timeline's tabs, which is where it used to land.
+        PCHECK(e.open("reference_monitor", "program") && stackOf(e, "reference_monitor") == progHome);
+        PCHECK(stackOf(e, "reference_monitor") != tlHome);
+        // A hidden panel opens as its own stack's visible tab.
+        PCHECK(e.close("properties") && e.open("properties") && stackOf(e, "properties") == propsHome);
+        // A panel the board does not place has no home, so it goes to the largest stack rather than nowhere.
+        PCHECK(e.open("nowhere_panel") && e.contains("nowhere_panel"));
+    }
+
     auto w = ws::preset("effect", "Editing").value();
     // Editing is the board "Main": its panels fill 1432 x 822 (from 4,74 to 1436,896) with 4 px gaps, and the
     // groups land where the board draws them (Source 562 wide, Program 562, Properties 300; Timeline 980).
@@ -200,10 +226,10 @@ PTEST(hub_suite_registry_comes_from_the_validated_manifest) {
     const hub::AppInfo* space = hub::findApp("draft-space");
     const hub::AppInfo* film = hub::findApp("filmdraft-pro");
     PCHECK(space && space->wave == 0 && space->status == "active" && space->adobeEquivalent == "Creative Cloud Desktop");
-    PCHECK(film && film->name == "FilmDraft Pro" && film->wave == 1 && film->status == "active");
+    PCHECK(film && film->name == "FilmDraft Pro 2027" && film->wave == 1 && film->status == "active");
     PCHECK(film && !film->extensions.empty() && film->extensions.front() == ".fdproj" &&
            std::find(film->extensions.begin(), film->extensions.end(), ".qdmovie") != film->extensions.end());
-    PCHECK(film && film->executable == "FilmDraft Pro/FilmDraftPro.exe" && film->adobeEquivalent == "Adobe Premiere Pro");
+    PCHECK(film && film->executable == "FilmDraft Pro/FilmDraftPro2027.exe" && film->adobeEquivalent == "Adobe Premiere Pro");
     for (const char* planned : {"motion-draft-pro", "foto-draft", "sound-draft"}) {
         const hub::AppInfo* a = hub::findApp(planned);
         PCHECK(a && a->status == "planned" && a->wave == 2 && !a->role.empty() && !a->accent.empty());
@@ -446,5 +472,40 @@ PTEST(multicam_switch_angle_cuts_and_shows_one_angle) {
         const auto late = centre(6.0);
         PCHECK(late[0] > 200 && late[2] < 50);
     }
+    qd_project_free(p);
+}
+
+PTEST(track_remove_takes_an_empty_track_and_refuses_a_full_one) {
+    // qd_track_remove exists so a sequence can be built with exactly the tracks it needs (a multicam sequence has one
+    // video track per angle). It refuses a track that still holds clips rather than removing them with it, and undo
+    // puts the track back.
+    qd_project* p = qd_project_new("Tracks");
+    const qd_id seq = qd_sequence_add(p, "Sequence 01", 1920, 1080, 25, 1);
+    PCHECK(seq != 0);
+    const qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id v2 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    PCHECK(v1 != 0 && v2 != 0);
+    const qd_id clip = qd_clip_add_generator(p, seq, v1, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                             0.0, 2.0, "Matte");
+    PCHECK(clip != 0);
+    const auto trackCount = [&](const char* key) {
+        auto r = Json::parse(qd_sequence_tracks_json(p, seq));
+        int n = 0;
+        if (r)
+            for (const Json& t : r.value().asArray())
+                if (t.at("kind").asString() == key) ++n;
+        return n;
+    };
+    const int videosBefore = trackCount("video");
+    // The empty one goes.
+    PCHECK(qd_track_remove(p, seq, v2) == 1);
+    PCHECK(trackCount("video") == videosBefore - 1);
+    // The one with a clip on it does not, and says why.
+    PCHECK(qd_track_remove(p, seq, v1) == 0);
+    PCHECK(std::string(qd_last_error()).find("not empty") != std::string::npos);
+    PCHECK(trackCount("video") == videosBefore - 1);
+    // Undo puts it back where it was.
+    PCHECK(qd_undo(p) == 1);
+    PCHECK(trackCount("video") == videosBefore);
     qd_project_free(p);
 }

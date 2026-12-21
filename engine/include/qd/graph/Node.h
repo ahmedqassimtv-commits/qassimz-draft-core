@@ -1,6 +1,6 @@
 #pragma once
 #include <algorithm>
-// Draft Core engine (Qassimz Draft) - processing nodes.
+// Draft Core engine (EffectDraft Suite) - processing nodes.
 // A Node is the universal unit of image processing: effects on a clip, layers in a
 // composition, and filters in the photo editor are all Nodes. Clip effect stacks are
 // simply chains of single-input nodes; compositions are full graphs (NodeGraph).
@@ -37,6 +37,12 @@ struct RenderContext {
     int maxGrow = 0;
     // Named external images (e.g. "source" = the decoded clip frame).
     std::map<std::string, ConstImagePtr> externals;
+    // Optional clip/sequence metadata populated by Renderer for burn-in effects (Clip Name, Timecode).
+    std::string clipName;
+    std::string sequenceName;
+    std::string mediaFileName;
+    Time sequenceTime;
+    Time mediaTime;
 };
 
 // A parameter: animatable float / vec2 / color, with UI metadata.

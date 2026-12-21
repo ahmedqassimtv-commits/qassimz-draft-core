@@ -1,0 +1,19 @@
+{
+  "$comment": "The GPL encoder process's own dependencies, separate from the engine's manifest on purpose. This one asks for FFmpeg with x264 and x265, which makes the FFmpeg it builds GPL; the engine's manifest must never contain this. It is installed by tools/release/build-gpl-encoder.ps1 into a folder of its own, and nothing outside encoder-gpl/ may reference it - tools/ci/check_encoder_boundary.py enforces that.",
+  "name": "draft-gpl-encoder",
+  "version-string": "1.0.0",
+  "dependencies": [
+    {
+      "name": "ffmpeg",
+      "default-features": false,
+      "features": [
+        "avcodec",
+        "avformat",
+        "swscale",
+        "avutil",
+        "x264",
+        "x265"
+      ]
+    }
+  ]
+}

@@ -3,7 +3,7 @@
 #include <atomic>
 #include <functional>
 #include <shared_mutex>
-// Draft Core engine (Qassimz Draft) - project, media pool, undo/redo and the Editor facade.
+// Draft Core engine (EffectDraft Suite) - project, media pool, undo/redo and the Editor facade.
 // The UI never mutates the model directly: every edit goes through Editor, which records
 // an undoable Command. This is what makes unlimited undo/redo and autosave reliable.
 #include <functional>
@@ -50,6 +50,9 @@ private:
 //   "h264"   H.264 .mp4, short GOP (keyframe every half second); on the GPU encoder when there is one. Smallest.
 //   "prores" ProRes 422 Proxy .mov (all intra frames): bigger files, the lightest to decode and scrub.
 //   "dnxhr"  DNxHR LB .mov (all intra frames): like ProRes Proxy, common in Avid/Resolve workflows.
+//   "hevc"   H.265 .mp4: the same size as H.264 at half the bitrate, for a machine that decodes it. Offered only
+//            where this build can actually encode H.265 here - a hardware encoder that opened, or the separate GPL
+//            encoder process - because its software encoder (libx265) is GPL and a closed build may not carry it.
 struct ProxyFormat {
     int height = 540;            // frame height; the width keeps the source's aspect ratio
     std::string codec = "h264";
@@ -64,6 +67,9 @@ struct ProxyPreset {
 const std::vector<ProxyPreset>& proxyPresets();
 const ProxyPreset* findProxyPreset(const std::string& id);
 bool validProxyCodec(const std::string& codec);
+// Why this machine cannot write a proxy in `codec` ("" when it can), and whether it would use a hardware encoder.
+// The same sentence the export matrix gives for that coding: one function answers for both.
+std::string proxyCodecUnavailable(const std::string& codec, bool* hardware);
 
 // Transcodes `source` to a proxy in `outDir`. Returns the proxy path.
 // Written as <name>.part.<ext> and renamed when complete, so a cancelled or crashed job never leaves a
@@ -153,12 +159,18 @@ public:
     mutable std::shared_mutex lock;
     LinkedDocuments linked;
     int linkDepth = 0; // guards against A links B links A
+    // The sequence the person was last working in, saved with the file so it opens where they left it. 0 means
+    // nothing was recorded: a file written before this was saved, or a project nobody has switched in yet.
+    ObjectId activeSequence = 0;
     // Disk render cache (preview files): renderers read green frames from it. Not saved with the project;
     // null = off. Usually one RenderCache shared by every open project.
     std::shared_ptr<RenderCache> renderCache;
 
     SequencePtr addSequence(const std::string& name, int width, int height, FrameRate rate);
     SequencePtr findSequence(ObjectId id) const;
+    // Index of the sequence to open: the recorded one when the file still has it, else the first sequence that
+    // holds a clip, else the first. -1 for a project with no sequence at all.
+    int sequenceToOpen() const;
     // True if `outer` shows `target` through nested clips (directly or deeper). Used to refuse cycles.
     bool sequenceUses(const Sequence& outer, ObjectId target) const;
 
@@ -226,11 +238,25 @@ public:
 
     // Tracks
     Result<TrackPtr> addTrack(Sequence& seq, TrackType type, const std::string& name = {});
+    Result<void> removeTrack(Sequence& seq, ObjectId trackId);  // refuses a track that still holds clips
     // Clips
     Result<ClipPtr> addMediaClip(Sequence& seq, ObjectId trackId, const std::string& path, Time start,
                                  Time sourceIn = {}, std::optional<Time> duration = std::nullopt);
     Result<ClipPtr> addGeneratorClip(Sequence& seq, ObjectId trackId, std::shared_ptr<NodeGraph> graph,
                                      Time start, Time duration, const std::string& name = "Generator");
+    // Adjustment layer: no picture of its own. Its effect chain is applied to the composite of the video tracks
+    // below it, inside its own time range, so one clip grades everything underneath it.
+    Result<ClipPtr> addAdjustmentClip(Sequence& seq, ObjectId trackId, Time start, Time duration,
+                                      const std::string& name = "Adjustment Layer");
+    // Essential Graphics template clip: instantiates a GraphicsTemplate with editable slots (undoable).
+    Result<ClipPtr> addTemplateClip(Sequence& seq, ObjectId trackId, const std::string& templateIdOrJson,
+                                    const Json& overrides, Time start, double duration = 0.0);
+    // Updates one or more editable slots on an existing template clip (undoable; refuses overlap on grow).
+    Result<void> updateTemplateClipSlots(Sequence& seq, ObjectId clipId, const Json& overrides);
+    // A copy of a clip onto another sequence's track: the same clip, its source, its effects and its speed, so a
+    // multicam angle is the clip the user cut and not a re-import of the file it came from.
+    Result<ClipPtr> addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,
+                                std::optional<Time> duration = std::nullopt);
     // Draft Link: place a live sequence/composition from another document on a track.
     Result<ClipPtr> addLinkedClip(Sequence& seq, ObjectId trackId, const std::string& documentPath,
                                   ObjectId linkedSequence, Time start, std::optional<Time> duration = std::nullopt);

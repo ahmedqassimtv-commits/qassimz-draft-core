@@ -1,6 +1,7 @@
 #include "qd/core/JobSystem.h"
 
 #include <algorithm>
+#include <exception>
 
 namespace qd {
 
@@ -46,7 +47,15 @@ void JobSystem::workerLoop() {
             job = std::move(m_queue.front());
             m_queue.pop();
         }
-        job();
+        // A job that throws must not end the process: an exception leaving a pool thread calls std::terminate, and
+        // the caller would never learn what happened. submit() already carries its exception in the future; this is
+        // the last resort for everything else, parallelFor's chunks included.
+        try {
+            job();
+        } catch (...) {
+            std::lock_guard lock(m_mutex);
+            if (!m_workerError) m_workerError = std::current_exception();
+        }
     }
 }
 
@@ -69,6 +78,7 @@ void JobSystem::parallelFor(size_t begin, size_t end, size_t minChunk,
         std::atomic<size_t> done{0};
         std::mutex m;
         std::condition_variable cv;
+        std::exception_ptr first;
     };
     auto state = std::make_shared<State>();
     const size_t chunkSize = (count + chunks - 1) / chunks;
@@ -80,7 +90,14 @@ void JobSystem::parallelFor(size_t begin, size_t end, size_t minChunk,
             if (c >= chunks) return;
             size_t b = begin + c * chunkSize;
             size_t e = std::min(end, b + chunkSize);
-            body(b, e);
+            // The first throw is kept and the rest of the chunks still run: the caller gets the exception on its own
+            // thread when every chunk is done, which is where a caller can act on it.
+            try {
+                body(b, e);
+            } catch (...) {
+                std::lock_guard lock(state->m);
+                if (!state->first) state->first = std::current_exception();
+            }
             if (state->done.fetch_add(1) + 1 == chunks) {
                 std::lock_guard lock(state->m);
                 state->cv.notify_all();
@@ -94,6 +111,7 @@ void JobSystem::parallelFor(size_t begin, size_t end, size_t minChunk,
 
     std::unique_lock lock(state->m);
     state->cv.wait(lock, [&] { return state->done.load() == chunks; });
+    if (state->first) std::rethrow_exception(state->first);
 }
 
 } // namespace qd

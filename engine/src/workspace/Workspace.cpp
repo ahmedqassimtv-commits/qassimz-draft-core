@@ -382,18 +382,46 @@ bool Workspace::resize(const std::string& splitPath, int index, float ratio) {
     return true;
 }
 
+namespace {
+// The app whose presets include this workspace name: the catalogue of panels is per app, and so is the board layout.
+const char* appOf(const std::string& name) {
+    for (const char* app : {"effect", "motion", "foto", "sound"})
+        for (const auto& n : presetNames(app))
+            if (n == name) return app;
+    return "";
+}
+
+}  // namespace
+
 bool Workspace::open(const std::string& panel, const std::string& near) {
     if (!root) {
         root = stack({panel});
         return true;
     }
     if (contains(panel)) return activate(panel);
-    // The stack that holds `near`, else the largest stack in a 1920 x 1080 frame.
+    // Where the board puts the panel. A monitor opens beside the Program monitor, a panel of the right column opens in
+    // the right column - the largest stack is only the last resort, for a panel the board does not place at all. Without
+    // this every panel opened from the Window menu landed in the timeline's tabs, which is nowhere.
     std::string path;
-    int bestArea = -1;
-    for (const auto& pr : layout(1920, 1080)) {
-        if (!near.empty() && pr.panel == near) { path = pr.stackPath; break; }
-        if (pr.visible && pr.rect.w * pr.rect.h > bestArea) { bestArea = pr.rect.w * pr.rect.h; path = pr.stackPath; }
+    if (const char* app = appOf(name); *app) {
+        if (auto home = preset(app, name); home) {
+            for (const auto& pr : home.value().layout(1920, 1080))
+                if (pr.panel == panel) {
+                    path = pr.stackPath;
+                    break;
+                }
+        }
+    }
+    if (path.empty() && !near.empty())
+        for (const auto& pr : layout(1920, 1080))
+            if (pr.panel == near) {
+                path = pr.stackPath;
+                break;
+            }
+    if (path.empty()) {
+        int bestArea = -1;
+        for (const auto& pr : layout(1920, 1080))
+            if (pr.visible && pr.rect.w * pr.rect.h > bestArea) { bestArea = pr.rect.w * pr.rect.h; path = pr.stackPath; }
     }
     Node* target = nodeAt(path);
     if (!target || target->type != Node::Type::Stack) return false;
@@ -488,7 +516,7 @@ const std::vector<PanelType>& panelTypes() {
         {"audio_clip_effect_editor", "Audio Clip Effect Editor", "native", 240, 200, {"effect"}},
         {"audio_track_effect_editor", "Audio Track Effect Editor", "native", 240, 200, {"effect"}},
         {"metadata", "Metadata", "native", 220, 160, {"effect"}},          {"events", "Events", "native", 200, 120, {"effect"}},
-        {"progress", "Progress", "native", 200, 120, {"effect"}},          {"text", "Text", "native", 260, 200, {"effect"}},
+        {"progress", "Progress", "native", 200, 120, {"effect"}}, {"export_queue", "Export Queue", "native", 300, 200, {"effect"}},          {"text", "Text", "native", 260, 200, {"effect"}},
         {"timecode", "Timecode", "native", 200, 80, {"effect"}},           {"capture", "Capture", "native", 320, 220, {"effect"}},
         {"captions", "Captions", "native", 260, 200, {"effect"}},          {"graphics", "Graphics", "native", 260, 200, {"effect"}},
         {"graph_editor", "Graph Editor", "native", 400, 200, {"effect", "motion"}},
@@ -496,16 +524,16 @@ const std::vector<PanelType>& panelTypes() {
         {"export_presets", "Export Presets", "native", 220, 200, {"effect", "motion", "sound"}},
         {"export_settings", "Export Settings", "native", 320, 300, {"effect", "motion", "sound"}},
         {"render_queue", "Render Queue", "native", 400, 140, {"effect", "motion"}}, {"export_preview", "Export Preview", "native", 320, 200, {"effect", "motion"}},
-        // Motion Draft Pro
+        // MotionDraft Pro
         {"composition", "Composition", "native", 320, 200, {"motion"}},   {"layer_timeline", "Layers", "native", 400, 160, {"motion"}},
         {"effects_presets", "Effects & Presets", "native", 220, 200, {"motion"}}, {"character", "Character", "native", 220, 200, {"motion", "foto"}},
         {"align", "Align", "native", 200, 100, {"motion", "foto"}},
-        // Foto Draft
+        // FotoDraft
         {"canvas", "Canvas", "native", 320, 200, {"foto"}},              {"layers", "Layers", "native", 220, 200, {"foto"}},
         {"adjustments", "Adjustments", "native", 220, 160, {"foto"}},
         {"brushes", "Brushes", "native", 220, 160, {"foto"}},             {"color_picker", "Color", "native", 220, 160, {"foto"}},
         {"navigator", "Navigator", "native", 200, 140, {"foto"}},
-        // Sound Draft
+        // AudioDraft
         {"files", "Files", "native", 220, 160, {"sound"}},               {"multitrack", "Multitrack Editor", "native", 400, 200, {"sound"}},
         {"waveform", "Waveform Editor", "native", 400, 200, {"sound"}},   {"spectral", "Spectral Display", "native", 400, 160, {"sound"}},
         {"effects_rack", "Effects Rack", "native", 260, 240, {"sound"}},  {"mixer", "Mixer", "native", 400, 200, {"sound"}},

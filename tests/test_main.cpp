@@ -4,10 +4,13 @@
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "qd/core/Json.h"
+
 #include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
 #include "qd/graph/NodeGraph.h"
@@ -20,6 +23,17 @@ using namespace qd;
 
 namespace {
 int g_failed = 0, g_checks = 0;
+// Checks per test source file: the count gate pins a number per suite rather than one total per platform, so a merge
+// in another part of the tree cannot move this file's line (see tools/ci/count_gate.py).
+std::map<std::string, int>& g_perFile() {
+    static std::map<std::string, int> m;
+    return m;
+}
+std::string suiteOf(const char* file) {
+    const std::string f = file ? file : "";
+    const auto slash = f.find_last_of("/\\");
+    return slash == std::string::npos ? f : f.substr(slash + 1);
+}
 std::vector<std::pair<std::string, std::function<void()>>>& registry() {
     static std::vector<std::pair<std::string, std::function<void()>>> r;
     return r;
@@ -80,6 +94,44 @@ TEST(job_system_parallel_for) {
         sum += s;
     });
     CHECK(sum.load() == 100000);
+}
+
+// An exception on a pool thread used to call std::terminate: a job that threw took the whole program with it, and
+// nothing said why. These two tests are the barrier's own proof - one for the pool, one for the caller.
+TEST(job_system_a_throwing_job_does_not_end_the_program) {
+    auto fut = JobSystem::instance().submit([] { throw std::runtime_error("a job threw"); });
+    bool threw = false;
+    try {
+        fut.get();
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    // The pool is still alive and still runs work after that: the same instance, another job.
+    auto after = JobSystem::instance().submit([] { return 7; });
+    CHECK(after.get() == 7);
+}
+
+TEST(job_system_parallel_for_rethrows_on_the_caller) {
+    bool threw = false;
+    try {
+        JobSystem::instance().parallelFor(0, 64, 1, [](size_t a, size_t) {
+            if (a >= 8) throw std::runtime_error("a chunk threw");
+        });
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    // Every chunk still ran before the exception came back: a throw in one chunk must not leave the others undone.
+    std::atomic<int> ran{0};
+    try {
+        JobSystem::instance().parallelFor(0, 16, 1, [&](size_t a, size_t) {
+            ran.fetch_add(1);
+            if (a == 0) throw std::runtime_error("first chunk threw");
+        });
+    } catch (const std::runtime_error&) {
+    }
+    CHECK(ran.load() == 16);
 }
 
 TEST(compositing_and_color) {
@@ -205,6 +257,7 @@ TEST(timeline_hit_test) {
 void qdTestRegister(const char* name, std::function<void()> fn) { registry().emplace_back(name, std::move(fn)); }
 void qdTestCheck(bool ok, const char* expr, const char* file, int line) {
     ++g_checks;
+    ++g_perFile()[suiteOf(file)];
     if (!ok) { ++g_failed; std::printf("  FAIL %s:%d: %s\n", file, line, expr); }
 }
 
@@ -227,6 +280,8 @@ int main(int argc, char** argv) {
         }
         std::printf("[%s] %s\n", g_failed == before ? " OK " : "FAIL", name.c_str());
     }
+    // One line per suite for the count gate; the total stays for the log's own summary.
+    for (const auto& [suite, count] : g_perFile()) std::printf("SUITE %s %d\n", suite.c_str(), count);
     std::printf("\n%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

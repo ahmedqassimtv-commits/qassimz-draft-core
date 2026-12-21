@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MotionDraft Pro — Save changes, Increment and Save, opening a template</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&amp;family=Azeret+Mono:wght@400;500&amp;family=Vazirmatn:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#111111}
+button{font-family:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #D65BFF;outline-offset:1px}
+.ib:hover{background:#2c2c2c !important;color:#f2f2f2 !important}
+.lk:hover{color:#f2f2f2 !important}
+.mono{font-family:"Azeret Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 1020px; height: 420px; padding: 4px; display: flex; gap: 4px; background: #111111; color: #dbdbdb; font-family: 'Barlow', 'Vazirmatn', system-ui, sans-serif; font-size: 12px; line-height: 16px; overflow: hidden">
+<div style="flex: 1; display: flex; align-items: center; justify-content: center; gap: 24px; padding: 24px; background: radial-gradient(80% 80% at 50% 40%, #1a1a1a, #0b0b0b)"><div role="dialog" aria-label="MotionDraft Pro" style="width: 460px; max-height: 100%; display: flex; flex-direction: column; border-radius: 6px; background: #1e1e1e; box-shadow: 0 0 0 1px #ffffff1f, 0 20px 50px #000000cc; overflow: hidden">
+<div style="height: 40px; flex-shrink: 0; padding: 0 8px 0 16px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #ffffff14"><span style="font-size: 13px; font-weight: 600; color: #f2f2f2">MotionDraft Pro</span><span style="font-size: 11.5px; color: #8a8a8a"></span></div>
+<div style="flex: 1; min-height: 0; overflow: hidden"><div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px"><div style="display: flex; gap: 14px"><svg width="40" height="40" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><div style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 13px; font-weight: 600; color: #f2f2f2">Save changes to “Aswan Titles.mdproj” before closing?</span><span style="font-size: 12px; color: #afafaf">Your changes will be lost if you don’t save them. Auto-Save last ran 4 minutes ago.</span></div></div></div></div>
+<div style="flex-shrink: 0; padding: 12px 16px; display: flex; align-items: center; gap: 8px; border-top: 1px solid #ffffff14"><button class="ib" style="height: 24px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px; font-size: 12px; white-space: nowrap; background: #2c2c2c; color: #f2f2f2">Don’t Save</button><span style="margin-left: auto; display: flex; gap: 8px"><button class="ib" style="height: 24px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px; font-size: 12px; white-space: nowrap; background: #2c2c2c; color: #f2f2f2">Cancel</button><button class="" style="height: 24px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px; font-size: 12px; white-space: nowrap; background: #D65BFF; color: #22082b; font-weight: 600">Save</button></span></div></div><div style="display: flex; flex-direction: column; gap: 18px"><div role="dialog" aria-label="Increment and Save" style="width: 400px; max-height: 100%; display: flex; flex-direction: column; border-radius: 6px; background: #1e1e1e; box-shadow: 0 0 0 1px #ffffff1f, 0 20px 50px #000000cc; overflow: hidden">
+<div style="height: 40px; flex-shrink: 0; padding: 0 8px 0 16px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #ffffff14"><span style="font-size: 13px; font-weight: 600; color: #f2f2f2">Increment and Save</span><span style="font-size: 11.5px; color: #8a8a8a"></span><span style="margin-left: auto; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; color: #afafaf"><dc-import name="Icon" glyph="close" size="12" hint-size="12px,12px"></dc-import></span></div>
+<div style="flex: 1; min-height: 0; overflow: hidden"><div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 7px"><div style="display: grid; grid-template-columns: 80px minmax(0, 1fr); align-items: center; gap: 8px; min-height: 24px; font-size: 12px"><span class="nw" style="color: #afafaf">Saved as</span><span class="mono" style="color: #f2f2f2">Aswan Titles_2.mdproj</span></div><span style="font-size: 11.5px; color: #afafaf">The open project is now version 2. Version 1 stays beside it in /Projects/Aswan.</span></div></div>
+<div style="flex-shrink: 0; padding: 12px 16px; display: flex; align-items: center; gap: 8px; border-top: 1px solid #ffffff14"><span style="margin-left: auto; display: flex; gap: 8px"><button class="" style="height: 24px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px; font-size: 12px; white-space: nowrap; background: #D65BFF; color: #22082b; font-weight: 600">OK</button></span></div></div><div role="dialog" aria-label="Open Template" style="width: 400px; max-height: 100%; display: flex; flex-direction: column; border-radius: 6px; background: #1e1e1e; box-shadow: 0 0 0 1px #ffffff1f, 0 20px 50px #000000cc; overflow: hidden">
+<div style="height: 40px; flex-shrink: 0; padding: 0 8px 0 16px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #ffffff14"><span style="font-size: 13px; font-weight: 600; color: #f2f2f2">Open Template</span><span style="font-size: 11.5px; color: #8a8a8a"></span><span style="margin-left: auto; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; color: #afafaf"><dc-import name="Icon" glyph="close" size="12" hint-size="12px,12px"></dc-import></span></div>
+<div style="flex: 1; min-height: 0; overflow: hidden"><div style="padding: 14px 16px; display: flex; flex-direction: column; gap: 7px"><span style="font-size: 12px; color: #afafaf">“Title Pack · Nile.mdtpl” is a template. MotionDraft Pro opens an untitled copy, so the template itself never changes.</span><span style="display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: 12px; color: #dbdbdb; white-space: nowrap"><span aria-hidden="true" style="width: 14px; height: 14px; flex-shrink: 0; box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 3px; background: #D65BFF; color: #22082b"><dc-import name="Icon" glyph="check" size="10" hint-size="10px,10px"></dc-import></span>Don’t show again</span></div></div>
+<div style="flex-shrink: 0; padding: 12px 16px; display: flex; align-items: center; gap: 8px; border-top: 1px solid #ffffff14"><span style="margin-left: auto; display: flex; gap: 8px"><button class="ib" style="height: 24px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px; font-size: 12px; white-space: nowrap; background: #2c2c2c; color: #f2f2f2">Cancel</button><button class="" style="height: 24px; padding: 0 10px; display: flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 12px; font-size: 12px; white-space: nowrap; background: #D65BFF; color: #22082b; font-weight: 600">Open Copy</button></span></div></div></div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1020,"height":420}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

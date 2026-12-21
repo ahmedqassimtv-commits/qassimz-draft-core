@@ -19,6 +19,40 @@ constexpr Color kRowSelected = rgba(0xF0A34A14), kHeaderOpen = rgba(0xF0A34A1F),
 constexpr Color kLine = rgba(0xFFFFFF14), kTick = rgba(0xFFFFFF40);
 }  // namespace
 
+// The rows Effect Controls shows for one effect: the effect's board (fx_specs.json) supplies the rows and their
+// order, the engine supplies the parameters. A board row whose label matches an engine parameter is live; a row the
+// engine has no parameter for stays visible and disabled (the owner's rule: a control with nothing behind it says so,
+// it is not hidden). Engine parameters the board does not name follow, so nothing the engine has disappears either.
+// Returns "live:<index into engineLabels>" or "board:<the board's row label>", in drawing order.
+std::vector<std::string> effectRowPlan(const Json& spec, const std::vector<std::string>& engineLabels) {
+    auto norm = [](std::string s) {
+        std::string o;
+        for (unsigned char c : s)
+            if (std::isalnum(c)) o += char(std::tolower(c));
+        return o;
+    };
+    std::vector<bool> used(engineLabels.size(), false);
+    std::vector<std::string> plan;
+    for (const auto& row : spec.at("rows").isArray() ? spec.at("rows").asArray() : Json::Array{}) {
+        const std::string want = norm(row.at("label").asString());
+        int match = -1;
+        for (std::size_t i = 0; i < engineLabels.size(); ++i)
+            if (!used[i] && norm(engineLabels[i]) == want) {
+                match = int(i);
+                break;
+            }
+        if (match >= 0) {
+            used[std::size_t(match)] = true;
+            plan.push_back("live:" + std::to_string(match));
+        } else {
+            plan.push_back("board:" + row.at("label").asString());
+        }
+    }
+    for (std::size_t i = 0; i < engineLabels.size(); ++i)
+        if (!used[i]) plan.push_back("live:" + std::to_string(i));
+    return plan;
+}
+
 void Editor::paintEffectControls(const Rect& b) {
     if (m_clipInfo.isNull() || !m_clipInfo.isObject()) {
         text(m_project ? "Select a clip in the Timeline to see its effects" : "", {b.x + 10, b.y + b.h / 2 - 8, b.w - 20, 16}, 12,
@@ -234,7 +268,48 @@ void Editor::paintEffectControls(const Rect& b) {
         for (const auto& fx : ci.at("effects").asArray()) {
             const qd_id fid = std::strtoull(fx.at("id").asString().c_str(), nullptr, 10);
             header("fx" + fx.at("id").asString(), fx.at("name").asString(), true, false);
-            for (const auto& pj : fx.at("params").asArray()) {
+            struct RowRef {
+                const Json* param = nullptr;
+                std::string label, value;
+            };
+            std::vector<RowRef> rows;
+            {
+                const Json& params = fx.at("params");
+                std::vector<std::string> labels;
+                for (const auto& pj : params.asArray()) labels.push_back(pj.at("label").asString());
+                const Json* spec = fxSpec(fx.at("type").asString());
+                if (spec && spec->at("rows").isArray()) {
+                    for (const auto& step : effectRowPlan(*spec, labels)) {
+                        RowRef r;
+                        if (step.rfind("live:", 0) == 0) {
+                            r.param = &params.asArray()[std::size_t(std::stoi(step.substr(5)))];
+                        } else {
+                            r.label = step.substr(6);
+                            for (const auto& br : spec->at("rows").asArray())
+                                if (br.at("label").asString() == r.label) {
+                                    r.value = br.at("value").isString() ? br.at("value").asString() : std::string();
+                                    break;
+                                }
+                        }
+                        rows.push_back(std::move(r));
+                    }
+                } else {
+                    for (std::size_t i = 0; i < params.size(); ++i) rows.push_back(RowRef{&params.asArray()[i], {}, {}});
+                }
+            }
+            for (const auto& rowRef : rows) {
+                if (!rowRef.param) {
+                    // The board draws this row and the engine has no parameter for it yet: shown, disabled, with why.
+                    text(rowRef.label, {b.x + 40, y + 5, 110, 14}, 12, C::textOff);
+                    text(rowRef.value.empty() ? std::string("-") : rowRef.value, {b.x + 156, y + 5, split - b.x - 170, 14}, 11,
+                         C::textOff);
+                    hit({b.x + 32, y, b.w - 32, 24}, "ec:missing:" + fx.at("id").asString() + rowRef.label).tipWhy =
+                        "The engine does not implement this parameter yet.";
+                    m_c->fillRect({split, y, 1, 24}, T(kLine));
+                    y += 24;
+                    continue;
+                }
+                const Json& pj = *rowRef.param;
                 const std::string key = pj.at("key").asString(), type = pj.at("type").asString();
                 const bool fa = pj.at("keyframes").size() > 0;
                 if (type == "float" || type == "choice" || type == "bool") {

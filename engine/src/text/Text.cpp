@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - text engine implementation.
+// Draft Core engine (EffectDraft Suite) - text engine implementation.
 #include "qd/text/Text.h"
 
 #include <algorithm>

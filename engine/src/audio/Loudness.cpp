@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - BS.1770-4 / EBU R128 loudness meter (see Loudness.h).
+// Draft Core engine (EffectDraft Suite) - BS.1770-4 / EBU R128 loudness meter (see Loudness.h).
 #include "qd/audio/Loudness.h"
 
 #include <algorithm>

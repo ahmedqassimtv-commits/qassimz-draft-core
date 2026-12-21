@@ -1,4 +1,5 @@
 // DraftUI - menus: the data from menus.json, their layout and drawing (boards C-Menu, MenuBarAll, ContextMenus).
+#include "draftui/Assets.h"
 #include "draftui/Menu.h"
 
 #include <algorithm>
@@ -48,7 +49,7 @@ TextStyle labelStyle(Color c) {
 }
 TextStyle shortcutStyle(Color c) {
     TextStyle t;
-    t.family = Fonts::numbers;
+    t.family = Fonts::numbers();
     t.size = MenuStyle::shortcutSize;
     t.color = c;
     t.align = Align::Trailing;
@@ -58,11 +59,9 @@ TextStyle shortcutStyle(Color c) {
 }  // namespace
 
 qd::Result<MenuSet> MenuSet::load(const std::string& path) {
-    std::ifstream in{std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size()))};
-    if (!in) return qd::makeError("draftui: menus file missing: " + path);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    auto j = qd::Json::parse(ss.str());
+    const auto text = assets::readText(path);
+    if (!text) return qd::makeError("draftui: menus file missing: " + path);
+    auto j = qd::Json::parse(*text);
     if (!j) return qd::makeError("draftui: menus file unreadable: " + j.error().message);
     MenuSet set;
     set.menuBar = menusFrom(j.value().at("menuBar"));
@@ -89,6 +88,12 @@ MenuLayout layoutMenu(Canvas& canvas, const std::vector<MenuItem>& items, float 
         y += MenuStyle::row;
         float w = MenuStyle::textX + canvas.measureText(it.label, labelStyle(MenuStyle::text)) + MenuStyle::shortcutRight;
         if (!it.shortcut.empty()) w += 24 + canvas.measureText(it.shortcut, shortcutStyle(MenuStyle::shortcut));
+        // A disabled row says why: the reason sits where the shortcut goes, in the disabled colour, up to a cap so a
+        // long sentence cannot make the menu wider than the window.
+        if (!it.enabled && !it.reason.empty()) {
+            const float rw = std::min(canvas.measureText(it.reason, shortcutStyle(MenuStyle::disabled)), MenuStyle::reasonMaxWidth);
+            w = std::max(w, MenuStyle::textX + canvas.measureText(it.label, labelStyle(MenuStyle::text)) + 24 + rw + MenuStyle::shortcutRight);
+        }
         if (it.submenu) w += 24;
         widest = std::max(widest, w);
     }
@@ -132,7 +137,15 @@ void drawMenu(Canvas& canvas, float x, float y, const std::vector<MenuItem>& ite
                           labelStyle(text));
         if (it.submenu)
             canvas.drawSvg(iconsDir + "/chevron-right.svg", {x + l.width - 24, top + 7, 10, 10}, dim);
-        else if (!it.shortcut.empty())
+        else if (!it.enabled && !it.reason.empty()) {
+            // Why it cannot run, right-aligned where the shortcut would be (board rule: a disabled row says why).
+            std::string why = it.reason;
+            while (!why.empty() && canvas.measureText(why, shortcutStyle(dim)) > MenuStyle::reasonMaxWidth)
+                why.erase(why.size() - 2);
+            if (why.size() != it.reason.size()) why += "…";
+            const float rw = canvas.measureText(why, shortcutStyle(dim));
+            (void)canvas.text(why, {x + l.width - MenuStyle::shortcutRight - rw, top, rw + 2, MenuStyle::row}, shortcutStyle(dim));
+        } else if (!it.shortcut.empty())
             (void)canvas.text(it.shortcut, {x + MenuStyle::textX, top, l.width - MenuStyle::textX - MenuStyle::shortcutRight, MenuStyle::row},
                               shortcutStyle(dim));
     }

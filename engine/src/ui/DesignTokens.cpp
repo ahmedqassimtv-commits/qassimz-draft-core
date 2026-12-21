@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - design tokens: reads the built-in md_tokens.json and resolves references.
+// Draft Core engine (EffectDraft Suite) - design tokens: reads the built-in md_tokens.json and resolves references.
 #include "qd/ui/DesignTokens.h"
 
 #include <functional>

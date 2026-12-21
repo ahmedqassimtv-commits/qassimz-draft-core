@@ -1,4 +1,5 @@
 // DraftUI - design boards drawn natively (see Board.h).
+#include "draftui/Assets.h"
 #include "draftui/Board.h"
 
 #include <algorithm>
@@ -24,11 +25,9 @@ const BoardItem* Board::findText(std::string_view s) const {
 }
 
 qd::Result<Board> loadBoard(const std::string& folder, const std::string& name) {
-    std::ifstream in(folder + "/" + name + ".json", std::ios::binary);
-    if (!in) return qd::makeError("draftui: no board " + name + " in " + folder);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    auto parsed = qd::Json::parse(ss.str());
+    const auto text = assets::readText(folder + "/" + name + ".json");
+    if (!text) return qd::makeError("draftui: no board " + name + " in " + folder);
+    auto parsed = qd::Json::parse(*text);
     if (!parsed) return qd::makeError("draftui: board " + name + " does not parse: " + parsed.error().message);
     const qd::Json& j = parsed.value();
     Board b;
@@ -112,15 +111,21 @@ void drawBoard(Canvas& canvas, const Board& board, float x, float y, float zoom,
         }
         case BoardItem::Kind::Text: {
             TextStyle s;
-            s.family = it.mono ? Fonts::numbers : Fonts::ui;
+            s.family = it.mono ? Fonts::numbers() : Fonts::ui();
             s.size = it.size * zoom;
             s.weight = weightOf(it.weight);
             s.color = tone(it.color, it.opacity);
             s.align = it.align;
             s.wrap = it.lines > 1;
             s.lineHeight = it.lines > 1 ? r.h / float(it.lines) : 0;
-            // A little room on the right: ZT Nature is not the font the board was measured in.
-            (void)canvas.text(it.text, {r.x, r.y, r.w + (s.wrap ? 2 * zoom : 40 * zoom), r.h}, s);
+            // A little room on the right: ZT Nature is not the font the board was measured in. A centred or trailing
+            // label must still sit on its shape, so the slack is taken off the left (or split) instead of pushing the
+            // text right: a pill's label is centred on the pill, with equal padding either side.
+            const float slack = (s.wrap ? 2.f : 40.f) * zoom;
+            float x = r.x;
+            if (s.align == Align::Center) x -= slack / 2;
+            else if (s.align == Align::Trailing) x -= slack;
+            (void)canvas.text(it.text, {x, r.y, r.w + slack, r.h}, s);
             break;
         }
         case BoardItem::Kind::Image:
