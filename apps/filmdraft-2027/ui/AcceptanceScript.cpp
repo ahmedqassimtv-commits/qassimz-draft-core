@@ -61,6 +61,14 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         const double px = nump(prm, "x", -1), py = nump(prm, "y", -1);
         if (px < 0 || py < 0) return "ui.press: x and y are needed";
         mouseDown(float(px), float(py), 0, false, 0);
+        // What the press landed on, and what it would be drawn on. A picture of a press on empty space changes nothing
+        // at all, which is the point - so the step has to say the press happened and where, or the two pictures being
+        // identical would prove nothing.
+        std::string under;
+        bool container = false;
+        if (!hitAtForTests(float(px), float(py), &under, &container)) return "ui.press: nothing is under the pointer";
+        std::fprintf(stderr, "ui.press: under=%s container=%d pressed=%s\n", under.c_str(), container ? 1 : 0,
+                     m_pressed.empty() ? "-" : m_pressed.c_str());
     } else if (name == "ui.release") {
         mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
     } else if (name == "playhead.set") {

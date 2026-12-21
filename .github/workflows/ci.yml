@@ -1034,7 +1034,9 @@ jobs:
                   Remove-Item Env:FILMDRAFT_SCRIPT -ErrorAction SilentlyContinue
                   Remove-Item Env:FILMDRAFT_SCRIPT_AFTER_PAINT -ErrorAction SilentlyContinue
                 }
-                $p = Start-Process -FilePath $exe.FullName -PassThru
+                $errLog = "$PWD\press-$theme-$($c.size)-$state.err"
+                Remove-Item $errLog -ErrorAction SilentlyContinue
+                $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $errLog
                 if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $($c.size) $state did not close in 90 s"; $failed = $true }
                 elseif (-not (Test-Path $png)) { Write-Host "$theme $($c.size) $state exited with $($p.ExitCode) and saved no picture"; $failed = $true }
                 elseif (Test-Path "$png.error.txt") {
@@ -1059,6 +1061,15 @@ jobs:
                     if ($x -lt $x0) { $x0 = $x }; if ($x -gt $x1) { $x1 = $x }
                     if ($y -lt $y0) { $y0 = $y }; if ($y -gt $y1) { $y1 = $y }
                   }
+                }
+                # The press must have happened, and it must have landed on a container: that is the case the owner
+                # reported, and it is the only reason the two pictures are allowed to be identical.
+                $said = Get-Content "$PWD\press-$theme-$($c.size)-held.err" -ErrorAction SilentlyContinue | Select-String 'ui.press:' | Select-Object -Last 1
+                if (-not $said) { Write-Host "$theme $($c.size): the press never reached the editor (no ui.press line)"; $failed = $true }
+                else {
+                  Write-Host "$theme $($c.size): $($said.ToString().Trim())"
+                  if ($said.ToString() -notmatch 'container=1') { Write-Host "$theme $($c.size): the press did not land on a container - it is not the case being photographed"; $failed = $true }
+                  if ($said.ToString() -notmatch 'pressed=-') { Write-Host "$theme $($c.size): the press took a pressed id, so the wash has escaped its control again"; $failed = $true }
                 }
                 $area = if ($x1 -ge 0) { ($x1 - $x0 + 1) * ($y1 - $y0 + 1) } else { 0 }
                 $share = [math]::Round(100.0 * $area / ($a.Width * $a.Height), 1)
