@@ -321,7 +321,7 @@
     "qd: test_effects.cpp": {"asan": 377, "tsan": 377, "windows": 377, "linux": 562},
     "qd: test_export_audio.cpp": {"asan": 83, "tsan": 83, "windows": 83, "linux": 83},
     "qd: test_export_codec.cpp": {"asan": 20, "tsan": 20, "windows": 20, "linux": 20},
-    "qd: test_export_formats.cpp": {"asan": 573, "tsan": 542, "windows": 544, "linux": 573},
+    "qd: test_export_formats.cpp": {"asan": 616, "tsan": 585, "windows": 587, "linux": 616},
     "qd: test_export_image_sequence.cpp": {"asan": 35, "tsan": 35, "windows": 35, "linux": 35},
     "qd: test_export_queue.cpp": {"linux": 67, "tsan": 67, "asan": 67, "windows": 67},
     "qd: test_external_encoder.cpp": {"linux": 49, "tsan": 49, "asan": 49, "windows": 49},
