@@ -1099,6 +1099,8 @@ jobs:
               }
               Write-Host "$($how.name) capture: $($bmp.Width)x$($bmp.Height), $coloured px with colour on them, $ink px of grey ink"
             } finally { $bmp.Dispose() }
+            Write-Host "--- what the program says about its own text rasterisation ($($how.name))"
+            Get-Content "$PWD\text-$($how.name).err" -ErrorAction SilentlyContinue | Select-String 'text raster' | ForEach-Object { Write-Host $_.ToString() }
           }
       - name: Keep the text rasterisation captures
         if: always()
