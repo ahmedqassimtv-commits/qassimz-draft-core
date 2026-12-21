@@ -116,6 +116,14 @@ jobs:
           python3 tools/ci/check_encoder_boundary.py
       - name: Standard headers (MSVC brings none in through others)
         run: python3 tools/ci/check_includes.py
+      # The host's UI resource handler serves the UI's own files, and the /results/ route is a branch inside it. It
+      # was registered only when the host had a frame-result lookup, so FontDraft - a UI with no preview route -
+      # registered nothing and its window loaded nothing. A source gate because webview.cpp needs Windows and a
+      # WebView2 runtime, which no job here has.
+      - name: The UI resource handler is registered for every host
+        run: |
+          python3 tools/ci/check_ui_handler.py --self-test
+          python3 tools/ci/check_ui_handler.py
       # A merge that leaves a conflict marker in a source file stops every job with "version control conflict marker
       # in file" - a red run for something the change never did. One second here, before anything is built.
       - name: No conflict marker in any tracked source file
