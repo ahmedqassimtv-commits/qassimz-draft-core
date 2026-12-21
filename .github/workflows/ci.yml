@@ -582,21 +582,27 @@ jobs:
           ) | ConvertTo-Json -Depth 5 -Compress
           Set-Content -Path panels-steps.json -Value $steps -Encoding utf8
           $env:FILMDRAFT_SCRIPT = "$PWD\panels-steps.json"
-          $env:FILMDRAFT_SHOT = "$PWD\panels.png"
-          if (Test-Path panels.png) { Remove-Item panels.png }
-          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput panels.log -RedirectStandardError panels.err
-          # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
-          # panels.log is the defect the click step already had fixed.
+          # The same view in both themes. The monitor's timecode field is what the owner reviews here, and it has to
+          # read the same in the light picture as in the dark one. Light runs first so the theme kept on disk ends dark,
+          # which is what the steps after this one expect.
           $failed = $false
-          try {
-            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host 'HANG: the program did not close within 90 s'; $failed = $true }
-            elseif (-not (Test-Path panels.png)) { Write-Host "the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
-            elseif (Test-Path panels.png.error.txt) { Write-Host 'the script its own reason:'; Get-Content panels.png.error.txt | Write-Host; $failed = $true }
-          } finally {
-            Write-Host '--- panels.log'
-            Get-Content panels.log -ErrorAction SilentlyContinue | Write-Host
-            Write-Host '--- panels.err'
-            Get-Content panels.err -ErrorAction SilentlyContinue | Write-Host
+          foreach ($theme in @('light', 'dark')) {
+            $env:FILMDRAFT_THEME = $theme
+            $env:FILMDRAFT_SHOT = "$PWD\panels-$theme.png"
+            if (Test-Path "panels-$theme.png") { Remove-Item "panels-$theme.png" }
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "panels-$theme.log" -RedirectStandardError "panels-$theme.err"
+            # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
+            # the log is the defect the click step already had fixed.
+            try {
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG in the $theme theme: the program did not close within 90 s"; $failed = $true }
+              elseif (-not (Test-Path "panels-$theme.png")) { Write-Host "the program exited with $($p.ExitCode) in the $theme theme and saved no picture"; $failed = $true }
+              elseif (Test-Path "panels-$theme.png.error.txt") { Write-Host "the script's own reason, $theme theme:"; Get-Content "panels-$theme.png.error.txt" | Write-Host; $failed = $true }
+            } finally {
+              Write-Host "--- panels-$theme.log"
+              Get-Content "panels-$theme.log" -ErrorAction SilentlyContinue | Write-Host
+              Write-Host "--- panels-$theme.err"
+              Get-Content "panels-$theme.err" -ErrorAction SilentlyContinue | Write-Host
+            }
           }
           if ($failed) { Write-Error 'the panels picture step failed; the program output above says why'; exit 1 }
       - name: Keep the panels picture
@@ -605,9 +611,9 @@ jobs:
         with:
           name: filmdraft2027-panels
           path: |
-            panels.png
-            panels.log
-            panels.err
+            panels-*.png
+            panels-*.log
+            panels-*.err
           if-no-files-found: warn
       # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
       # pictured at the same size and compared: the light picture must not still be dark anywhere.
