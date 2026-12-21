@@ -5,10 +5,12 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "qd/core/Json.h"
+
 #include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
 #include "qd/graph/NodeGraph.h"
@@ -92,6 +94,44 @@ TEST(job_system_parallel_for) {
         sum += s;
     });
     CHECK(sum.load() == 100000);
+}
+
+// An exception on a pool thread used to call std::terminate: a job that threw took the whole program with it, and
+// nothing said why. These two tests are the barrier's own proof - one for the pool, one for the caller.
+TEST(job_system_a_throwing_job_does_not_end_the_program) {
+    auto fut = JobSystem::instance().submit([] { throw std::runtime_error("a job threw"); });
+    bool threw = false;
+    try {
+        fut.get();
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    // The pool is still alive and still runs work after that: the same instance, another job.
+    auto after = JobSystem::instance().submit([] { return 7; });
+    CHECK(after.get() == 7);
+}
+
+TEST(job_system_parallel_for_rethrows_on_the_caller) {
+    bool threw = false;
+    try {
+        JobSystem::instance().parallelFor(0, 64, 1, [](size_t a, size_t) {
+            if (a >= 8) throw std::runtime_error("a chunk threw");
+        });
+    } catch (const std::runtime_error&) {
+        threw = true;
+    }
+    CHECK(threw);
+    // Every chunk still ran before the exception came back: a throw in one chunk must not leave the others undone.
+    std::atomic<int> ran{0};
+    try {
+        JobSystem::instance().parallelFor(0, 16, 1, [&](size_t a, size_t) {
+            ran.fetch_add(1);
+            if (a == 0) throw std::runtime_error("first chunk threw");
+        });
+    } catch (const std::runtime_error&) {
+    }
+    CHECK(ran.load() == 16);
 }
 
 TEST(compositing_and_color) {
