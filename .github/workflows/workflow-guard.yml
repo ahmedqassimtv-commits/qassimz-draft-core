@@ -1,0 +1,31 @@
+name: Workflow guard
+# GitHub runs the workflow file from the pull request's own head. A branch whose last commit predates a job
+# therefore runs a workflow that does not contain that job and reports green without it: one pull request merged
+# with no acceptance job at all for exactly this reason. This workflow is taken from the base branch
+# (pull_request_target), so it is current whatever the branch's age, and it fails when the branch has lost a job
+# the base branch runs.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  jobs-present:
+    name: The branch runs every job main runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+      - name: The base branch's own commit
+        run: git fetch --no-tags --depth=1 origin "${{ github.event.pull_request.base.sha }}"
+      - name: PyYAML
+        run: python3 -c "import yaml" || pip install --quiet pyyaml
+      - name: Every job main runs is a job this branch runs
+        run: |
+          python3 tools/ci/check_workflow_jobs.py --self-test
+          python3 tools/ci/check_workflow_jobs.py --base "${{ github.event.pull_request.base.sha }}"
