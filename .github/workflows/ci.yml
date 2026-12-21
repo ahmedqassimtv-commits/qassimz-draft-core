@@ -1015,7 +1015,10 @@ jobs:
           $failed = $false
           foreach ($theme in @('dark', 'light')) {
             foreach ($c in $cases) {
-              $steps = @(@('ui.press', @{ x = $c.x; y = $c.y })) | ConvertTo-Json -Depth 5 -Compress
+              # Written out by hand: ConvertTo-Json unwraps a one-element array to the element, and the script reader
+              # then sees a bare pair instead of a list of steps ("a step is not [name, params]") - which is how the
+              # first run of this step produced two identical pictures and passed.
+              $steps = '[["ui.press",{"x":' + $c.x + ',"y":' + $c.y + '}]]'
               Set-Content -Path press-steps.json -Value $steps -Encoding utf8
               foreach ($state in @('held', 'released')) {
                 $png = "$PWD\press-$theme-$($c.size)-$state.png"
@@ -1034,6 +1037,12 @@ jobs:
                 $p = Start-Process -FilePath $exe.FullName -PassThru
                 if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $($c.size) $state did not close in 90 s"; $failed = $true }
                 elseif (-not (Test-Path $png)) { Write-Host "$theme $($c.size) $state exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+                elseif (Test-Path "$png.error.txt") {
+                  # The program writes the reason beside the picture when a script step fails. A held picture whose
+                  # press never happened is the failure this step exists to catch, so it cannot pass quietly.
+                  Write-Host "$theme $($c.size) $state`: the script says why:"; Get-Content "$png.error.txt" | Write-Host
+                  $failed = $true
+                }
               }
               $heldPath = "$PWD\press-$theme-$($c.size)-held.png"
               $relPath = "$PWD\press-$theme-$($c.size)-released.png"
