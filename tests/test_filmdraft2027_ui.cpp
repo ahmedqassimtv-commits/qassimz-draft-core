@@ -1640,7 +1640,8 @@ FTEST(filmdraft2027_effect_table_is_complete_and_a_row_without_an_engine_paramet
             ++rows;
             FCHECK(!r.at("label").asString().empty());
             const std::string kind = r.at("kind").asString();
-            FCHECK(kind == "slider" || kind == "choice" || kind == "checkbox" || kind == "value");
+            FCHECK(kind == "slider" || kind == "choice" || kind == "checkbox" || kind == "value" ||
+                   kind == "heading" || kind == "note");  // a heading and a sentence are drawn, and are not controls
         }
     }
     FCHECK(rows == 450);  // the boards' own row count; the gates job fails if the boards move and this does not
@@ -1672,8 +1673,8 @@ FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
     FCHECK(v != 0 && a != 0);
     const qd_id vclip = qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
                                               0.0, 4.0, "Matte");
-    const qd_id aclip = qd_clip_add_generator(p, seq, a, R"({"nodes":[{"type":"source.silence","id":"8"}],"connections":[],"output":"8"})",
-                                              0.0, 4.0, "Silence");
+    const qd_id aclip = qd_clip_add_generator(p, seq, a, R"({"nodes":[{"type":"source.solid","id":"8"}],"connections":[],"output":"8"})",
+                                              0.0, 4.0, "Tone");
     FCHECK(vclip != 0 && aclip != 0);
     auto clipGet = [&](qd_id c) {
         const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
