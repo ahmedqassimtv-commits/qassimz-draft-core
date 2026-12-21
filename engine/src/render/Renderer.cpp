@@ -206,6 +206,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         if (authorW) *authorW = aw;
         if (authorH) *authorH = ah;
     };
+    if (clip.kind == Clip::Kind::Adjustment) return ConstImagePtr{};  // no picture: the compositor applies its effects
     if (clip.kind == Clip::Kind::Generator) {
         if (!clip.generator) return ConstImagePtr{};
         RenderContext ctx;
@@ -284,6 +285,68 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
                                                  "media:" + clip.mediaPath + (proxy ? ":proxy:" : ":") + std::to_string(quality), fetch);
     setAuthor(aw, ah);
     return img;
+}
+
+// An adjustment layer carries no picture of its own: its effect chain runs over the composite of the video tracks
+// below it, and its output becomes that composite for the tracks above. Both renderers share this rule.
+static void applyAdjustmentCpu(const Sequence& seq, const Clip& clip, ImagePtr& canvas, Time t, float quality) {
+    if (clip.effects.empty()) return;
+    const int w = canvas->width(), h = canvas->height();
+    ConstImagePtr src = canvas;
+    RenderContext ctx;
+    ctx.time = clip.localTime(t);
+    ctx.rate = seq.frameRate;
+    ctx.width = std::max(1, static_cast<int>(seq.width * quality));
+    ctx.height = std::max(1, static_cast<int>(seq.height * quality));
+    ctx.quality = quality;
+    ctx.clipName = clip.name;
+    ctx.sequenceName = seq.name;
+    ctx.sequenceTime = t;
+    ctx.mediaTime = clip.localTime(t);
+    for (const auto& fx : clip.effects) {
+        if (!fx->enabled()) continue;
+        ctx.maxGrow = growAllowance(w, h, src->width(), src->height());
+        ConstImagePtr in[1] = {src};
+        if (ImagePtr out = fx->process(ctx, in)) src = out;
+    }
+    if (src == canvas) return;
+    // An effect that grew the image (a glow spilling past the edge) must not shift the layers above it.
+    canvas = src->width() == w && src->height() == h ? std::const_pointer_cast<Image>(src)
+                                                     : std::make_shared<Image>(ops::resize(*src, w, h));
+}
+
+static void applyAdjustmentGpu(gpu::Device& dev, const Sequence& seq, const Clip& clip, gpu::TexturePtr& canvas, Time t,
+                               float quality) {
+    if (clip.effects.empty()) return;
+    const int w = canvas->width(), h = canvas->height();
+    gpu::TexturePtr cur = canvas;
+    RenderContext ctx;
+    ctx.time = clip.localTime(t);
+    ctx.rate = seq.frameRate;
+    ctx.width = std::max(1, static_cast<int>(seq.width * quality));
+    ctx.height = std::max(1, static_cast<int>(seq.height * quality));
+    ctx.quality = quality;
+    ctx.clipName = clip.name;
+    ctx.sequenceName = seq.name;
+    ctx.sequenceTime = t;
+    ctx.mediaTime = clip.localTime(t);
+    for (const auto& fx : clip.effects) {
+        if (!fx->enabled()) continue;
+        ctx.maxGrow = growAllowance(w, h, cur->width(), cur->height());
+        gpu::TexturePtr next;
+        if (fx->supportsGpu()) {
+            gpu::Texture* in[1] = {cur.get()};
+            next = fx->processGpu(dev, ctx, in);
+        }
+        if (!next) {  // no GPU kernel: the same CPU fallback the per-clip chain uses
+            ConstImagePtr img = std::make_shared<Image>(dev.download(*cur));
+            ConstImagePtr in[1] = {img};
+            if (ImagePtr out = fx->process(ctx, in)) next = dev.upload(*out);
+        }
+        if (next) cur = next;
+    }
+    if (cur == canvas) return;
+    canvas = cur->width() == w && cur->height() == h ? cur : dev.upload(ops::resize(dev.download(*cur), w, h));
 }
 
 Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t,
@@ -574,6 +637,10 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         if (track->muted) continue;
         ClipPtr clip = track->clipAt(ft);
         if (!clip || !clip->enabled || !clip->useVideo) continue;
+        if (clip->kind == Clip::Kind::Adjustment) {  // no layer of its own: it re-renders what is already below
+            applyAdjustmentGpu(dev, seq, *clip, canvas, ft, rs.quality);
+            continue;
+        }
         auto layer = clipLayerGpu(dev, seq, *track, *clip, ft, rs.quality);
         if (!layer) {
             QD_WARN("clip '{}' failed to render on GPU: {}", clip->name, layer.error().message);
@@ -653,6 +720,10 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
         if (track->muted) continue;
         ClipPtr clip = track->clipAt(ft);
         if (!clip || !clip->enabled || !clip->useVideo) continue;
+        if (clip->kind == Clip::Kind::Adjustment) {  // no layer of its own: it re-renders what is already below
+            applyAdjustmentCpu(seq, *clip, canvas, ft, rs.quality);
+            continue;
+        }
         auto layer = clipImage(seq, *track, *clip, ft, rs.quality);
         if (!layer) {
             QD_WARN("clip '{}' failed to render: {}", clip->name, layer.error().message);
@@ -1177,6 +1248,8 @@ uint64_t Renderer::signatureAt(const Sequence& seq, Time t, int depth, int* weig
         case Clip::Kind::Generator:
             *weight += 1;
             break;
+        case Clip::Kind::Adjustment:
+            break;  // no source of its own; its effect chain is weighed with the clip
         }
         for (const auto& e : c.effects) *weight += effectWeight(e->typeName());
         if (c.frameInterpolation == FrameInterpolation::OpticalFlow) *weight += 4;

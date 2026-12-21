@@ -750,8 +750,6 @@ FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
     FCHECK(qd::gpu::synchronousDeviceCreations() == before);
 }
 
-// The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
-// panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
 // The Slip (Y) and Slide (U) tools: a drag on a clip changes the source under it (Slip) or moves it between its
 // neighbours, which give and take the same length (Slide). Before this, a drag with either tool moved the clip.
 FTEST(filmdraft2027_slip_and_slide_tools_edit_the_clip) {
@@ -811,6 +809,63 @@ FTEST(filmdraft2027_slip_and_slide_tools_edit_the_clip) {
     FCHECK(near(get(b).at("start").asNumber(), 2.0));
 }
 
+// A click on an empty stretch of a track selects the gap there, and Ripple Delete (Shift+Delete) closes it, as in
+// Premiere: what follows on that track moves left by the gap's length. No gap is selected on a clip, past the last
+// clip, or on a locked track.
+FTEST(filmdraft2027_ripple_delete_closes_a_selected_gap) {
+    const auto dir = freshDir("fd2027_closegap");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const fs::path wavPath = fs::path(dir) / "five.wav";
+    {
+        const int n = 48000 * 5;
+        std::ofstream f(wavPath, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(48000); u32(96000);
+        u16(2); u16(16); f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(0);
+    }
+    const std::string w = wavPath.generic_string();
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = ed.sequenceForTests(), t = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id a = qd_clip_add_media(p, seq, t, w.c_str(), 0.0, 0.0, 2.0);
+    const qd_id b = qd_clip_add_media(p, seq, t, w.c_str(), 3.0, 0.0, 2.0);
+    FCHECK(a && b);
+    ed.refreshForTests();
+    const auto startOf = [&](qd_id id) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                              "\",\"clip\":\"" + std::to_string(id) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("start").asNumber();
+    };
+    // nothing selected: Ripple Delete is off and says how to select a gap
+    ed.selectForTests({});
+    FCHECK(!ed.enabledForTests("Ripple Delete"));
+    // on a clip, or past the last clip, there is no gap to select
+    FCHECK(!ed.selectGapForTests(t, 1.0) && !ed.gapSelectedForTests());
+    FCHECK(!ed.selectGapForTests(t, 9.0) && !ed.gapSelectedForTests());
+    // between the clips there is one: Ripple Delete closes it, and the second clip now starts where the first ends
+    FCHECK(ed.selectGapForTests(t, 2.5) && ed.gapSelectedForTests());
+    FCHECK(ed.enabledForTests("Ripple Delete"));
+    ed.command("Ripple Delete");
+    FCHECK(std::fabs(startOf(b) - 2.0) < 1e-6 && std::fabs(startOf(a)) < 1e-6);
+    FCHECK(!ed.gapSelectedForTests());
+    // one undo step brings the gap back
+    ed.command("Undo");
+    FCHECK(std::fabs(startOf(b) - 3.0) < 1e-6);
+    // a locked track keeps its gap
+    FCHECK(qd_track_set(p, seq, t, "locked", 1) == 1);
+    ed.refreshForTests();
+    FCHECK(ed.selectGapForTests(t, 2.5));
+    ed.command("Ripple Delete");
+    FCHECK(std::fabs(startOf(b) - 3.0) < 1e-6);
+}
+
+// The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
+// panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
 FTEST(filmdraft2027_project_panel_list_and_states) {
     const auto dir = freshDir("fd2027_projlist");
     FakeHost host(dir);
@@ -882,6 +937,19 @@ FTEST(filmdraft2027_version_is_one_string) {
     FCHECK(iss.good());
     const std::string setup((std::istreambuf_iterator<char>(iss)), std::istreambuf_iterator<char>());
     FCHECK(setup.find("#define AppVersion   \"" + version + "\"") != std::string::npos);
+    // The version resource is generated from the same header, so the file in the tree must hold no version of its
+    // own - it names the placeholders instead. A literal in it would be the second copy, and it is the copy Explorer
+    // shows under Properties > Details, so it is the one that would go stale with nothing failing.
+    std::ifstream rc(root / "apps" / "filmdraft-2027" / "FilmDraftPro2027.rc.in");
+    FCHECK(rc.good());
+    const std::string resource((std::istreambuf_iterator<char>(rc)), std::istreambuf_iterator<char>());
+    FCHECK(resource.find("\"CompanyName\", \"EffectDraft\"") != std::string::npos);
+    FCHECK(resource.find("\"ProductName\", \"FilmDraft Pro 2027\"") != std::string::npos);
+    FCHECK(resource.find("\"FileDescription\", \"FilmDraft Pro 2027\"") != std::string::npos);
+    FCHECK(resource.find("\"LegalCopyright\", \"Copyright (c) 2026 EffectDraft\"") != std::string::npos);
+    FCHECK(resource.find("@FILMDRAFT_VERSION_STRING@") != std::string::npos);
+    FCHECK(resource.find("@FILMDRAFT_VERSION_MAJOR@") != std::string::npos);
+    FCHECK(resource.find(version) == std::string::npos);
 }
 
 FTEST(filmdraft2027_home_has_no_menu_bar) {
@@ -1694,4 +1762,45 @@ FTEST(filmdraft2027_shortcut_set_round_trips_and_refuses_a_conflict) {
     if (defBack) FCHECK(defBack->keys.size() == defaults.keys.size());
 
     fs::remove_all(base, ec);
+}
+// The Export Queue panel draws the queue's own JSON: a failed job says why and offers Retry, a running one offers
+// Cancel and carries its percentage and the time left, a finished one offers nothing, and the queue's paused state
+// comes from the queue rather than from the panel's memory of what was clicked.
+FTEST(filmdraft2027_export_queue_rows_say_what_each_job_needs) {
+    const std::string queue = R"({"running":true,"paused":false,"activeJob":2,"counts":{"waiting":0,"exporting":1,"done":1,"failed":1,"canceled":0},"jobs":[
+      {"id":1,"sequenceName":"Reel","formatLabel":"H.264 · MP4","path":"C:/out/reel.mp4","state":"failed","progress":0.4,"etaSeconds":-1,"error":"the disk is full"},
+      {"id":2,"sequenceName":"Cut","formatLabel":"ProRes 422 · QuickTime","path":"C:/out/cut.mov","state":"exporting","progress":0.42,"etaSeconds":125},
+      {"id":3,"sequenceName":"","formatLabel":"MP3 · 320 kbit/s","path":"/tmp/tone.mp3","state":"done","progress":1,"etaSeconds":-1}]})";
+    bool paused = true;
+    const std::vector<fd::ExportQueueRow> rows = fd::exportQueueRows(queue, &paused);
+    FCHECK(!paused);
+    FCHECK(rows.size() == 3);
+    if (rows.size() != 3) return;
+
+    FCHECK(rows[0].id == 1);
+    FCHECK(rows[0].title == "Reel · H.264 · MP4");
+    FCHECK(rows[0].state == "failed");
+    FCHECK(rows[0].reason.find("disk is full") != std::string::npos);
+    FCHECK(rows[0].detail.find("disk is full") != std::string::npos);
+    FCHECK(rows[0].canRetry);
+    FCHECK(!rows[0].canCancel);
+
+    FCHECK(rows[1].title == "Cut · ProRes 422 · QuickTime");
+    FCHECK(rows[1].detail.find("cut.mov") != std::string::npos);
+    FCHECK(rows[1].detail.find("42 %") != std::string::npos);
+    FCHECK(rows[1].detail.find("3 min left") != std::string::npos);
+    FCHECK(rows[1].canCancel);
+    FCHECK(rows[1].canPause);
+    FCHECK(!rows[1].canRetry);
+
+    FCHECK(rows[2].title == "MP3 · 320 kbit/s");
+    FCHECK(rows[2].detail == "tone.mp3");
+    FCHECK(!rows[2].canCancel && !rows[2].canRetry && !rows[2].canPause);
+
+    bool pausedNow = false;
+    fd::exportQueueRows(R"({"running":true,"paused":true,"jobs":[]})", &pausedNow);
+    FCHECK(pausedNow);
+    // An empty queue and a queue the engine has nothing to say about both give no rows, not a row of blanks.
+    FCHECK(fd::exportQueueRows(R"({"running":false,"paused":false,"jobs":[]})", nullptr).empty());
+    FCHECK(fd::exportQueueRows("not json", nullptr).empty());
 }

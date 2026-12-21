@@ -132,6 +132,9 @@ public:
     // The device run's check (FILMDRAFT_SCRIPT): steps project.create {name, location}, media.import {files},
     // media.newBin, sequence.fromMedia, project.save. Returns "" or what failed.
     std::string runCheckScript(const std::string& stepsJson);
+    // The acceptance run's own steps (see AcceptanceScript.cpp): std::nullopt when the step is not one of them, an
+    // empty string when it ran, otherwise what failed.
+    std::optional<std::string> runAcceptanceStep(const std::string& name, const qd::Json& prm);
     bool openProject(const std::string& path);
     bool canClose();  // asks to save changes
     void dropFiles(const std::vector<std::string>& paths, float x, float y);
@@ -241,6 +244,9 @@ public:
     const std::string& selectedMarkerForTests() const { return m_selectedMarker; }
     bool multicamOn() const { return m_multicam.on; }
     void selectForTests(std::set<qd_id> clips) { m_selected = std::move(clips); }
+    // Click on an empty stretch of a track, as the mouse does: selects the gap there if there is one.
+    bool selectGapForTests(qd_id track, double at) { return selectGap(track, at); }
+    bool gapSelectedForTests() const { return m_gap.track != 0; }
     bool selectMediaForTests(const std::string& path) {
         for (std::size_t i = 0; i < m_media.size(); ++i)
             if (m_media[i].path == path) { m_selectedMedia = int(i); return true; }
@@ -677,6 +683,8 @@ private:
     void paintAudioClipMixer(const Rect& b);
     void paintTimecode(const Rect& b);
     void paintProgress(const Rect& b);
+    // Export Queue (MorePanels.cpp): one row per job in qd_export_queue_list_json.
+    void paintExportQueue(const Rect& b);
     void paintEvents(const Rect& b);
     const qd::Json* fxSpec(const std::string& type);
     std::map<std::string, qd::Json> m_fxSpecs;
@@ -794,6 +802,10 @@ private:
     void paintEmpty(const Rect& b, std::string_view title);
     void timelineDown(const Mouse& m, const Rect& tracks, bool dbl);
     void clipMenu(qd_id clip, float x, float y);
+    // A gap is the empty stretch between two clips on one track (or from the start to the first clip).
+    // [from, to) of the gap on `track` that contains `at`; false when `at` is on a clip or after the last one.
+    bool gapAt(qd_id track, double at, double& from, double& to) const;
+    bool selectGap(qd_id track, double at);
     bool toolDragClip(qd_id clip, double delta);  // end of a Slip / Slide drag
     void trackMenu(std::size_t track, float x, float y);
     void projectItemMenu(int item, float x, float y);
@@ -922,6 +934,7 @@ private:
     bool m_snap = true, m_linked = true;
     std::string m_tool = "select";
     bool m_gpuReported = false;  // the one thing said when no graphics device could be created
+    struct { qd_id track = 0; double at = 0; } m_gap;  // the selected gap, if any
     qd_id m_dragClip = 0;
     double m_dragStart = 0, m_dragOffset = 0;
     bool m_dragMoved = false;
@@ -1002,5 +1015,21 @@ struct ShortcutSet {
 };
 bool writeShortcutSet(const std::string& path, const ShortcutSet& set, std::string* error);
 std::optional<ShortcutSet> readShortcutSet(const std::string& path, std::string* error);
+// One job of the export queue as the Export Queue panel draws it: the queue's own JSON (qd_export_queue_list_json)
+// turned into a row, with the words the panel shows and the actions that make sense for that job's state. A failed
+// job carries its reason; a waiting or exporting job can be canceled; a failed or canceled one can be retried; a
+// finished one offers nothing (Clear Finished takes them all away). Kept out of the paint so a test can read it.
+struct ExportQueueRow {
+    qd_id id = 0;
+    std::string title;   // "Sequence · H.264 · MP4"
+    std::string detail;  // "clip.mp4 · 42 % · 2 min left"
+    std::string state;   // waiting, exporting, done, failed, canceled
+    std::string reason;  // why it failed ("" when it did not)
+    double progress = 0;
+    bool canPause = false;   // the queue is running and this job is exporting
+    bool canCancel = false;  // waiting or exporting
+    bool canRetry = false;   // failed or canceled
+};
+std::vector<ExportQueueRow> exportQueueRows(const std::string& queueJson, bool* paused);
 
 }  // namespace fd

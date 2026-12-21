@@ -109,11 +109,11 @@ QD_API int qd_account_device_id(char* out, size_t n);
 """
 
 SELF_DUMPBIN = """\
-Dump of file QassimzDraftCore.dll
+Dump of file EffectDraftCore.dll
 
 File Type: DLL
 
-  Section contains the following exports for QassimzDraftCore.dll
+  Section contains the following exports for EffectDraftCore.dll
 
     00000000 characteristics
     6A000000 time date stamp

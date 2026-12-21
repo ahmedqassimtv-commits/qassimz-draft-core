@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - error handling without exceptions on hot paths
+// Draft Core engine (EffectDraft Suite) - error handling without exceptions on hot paths
 #include <cassert>
 #include <string>
 #include <utility>

@@ -6,13 +6,22 @@
 
 ---
 
+## 0. الواجهة: DraftUI بس، مفيش Qt خالص (قرار المالك)
+
+- كل برامج EffectDraft بتتبني على **DraftUI** (`draftui/`)، مكتبة الواجهة بتاعتنا: Direct2D وDirectWrite، ولوحات JSON متحوّلة من التصميم بـ `tools/draftui/extract_boards.py`.
+- **ممنوع Qt بأي شكل:** لا Qt Widgets، ولا QML، ولا أي مكتبة Qt، ولا `.qml` ولا `.qrc` في البناء. Qt اتشال في #143، ومش راجع.
+- ملفات التصميم في `design/` مكتوب فيها «Build it in Qt/QML». تجاهل الجملة دي، وخد من التصميم الشكل والمقاسات والخطوط والألوان والصيغ والسلوك بالظبط، وابنيه بـ DraftUI.
+- التصميمات (`design/`) هي المرجع. أي برنامج جديد بيبدأ من تصميمه هناك.
+
 ## 1. الأسماء (قرار المالك، 20 ديسمبر 2026)
+
+تصميمات الواجهات في `design/` هي المرجع للأسماء والخطوط والألوان والصيغ (انظر `design/README.md`).
 
 - **EffectDraft:** اسم الشركة والبراند، وصاحب حقوق النشر. الموقع الوحيد: effectdraft.com.
 - **Draft Core:** المحرك. المكتبة المشحونة اسمها `EffectDraftCore.dll` (على `main` لسه `QassimzDraftCore` لحد ما #151 يندمج).
-- **EffectDraft Space:** البرنامج اللي بيثبّت البرامج ويحدّثها ويفتحها.
+- **EffectDraft Suite:** البرنامج اللي بيثبّت البرامج ويحدّثها ويفتحها (توأم Creative Cloud Desktop). تصميمه في `design/effectdraft-suite-2027/`.
 - **البرامج الـ 19:** FilmDraft Pro، MotionDraft Pro، FotoDraft، AudioDraft، DraftEncoder، VectorDraft، DrawDraft، LayoutDraft، InterfaceDraft، ColorDraft، AssetDraft، ModelDraft، TextureDraft، MaterialDraft، SceneDraft، CharacterDraft، DocumentDraft، PDFDraft، QuickDraft. البرنامج المبني منهم: **FilmDraft Pro 2027**.
-- **أسماء ملغية في أي نص يقراه إنسان:** Qassimz Draft وQASSIMZ كاسم شركة أو منتج، وEffect Draft Pro، وMotion Draft Pro، وFoto Draft، وSound Draft، وMovie Draft، وFilmCraft، وPhotoDraft، وdraft.qassimz.com، وDraft Space وEffectDraft Suite (الاسم المعتمد EffectDraft Space).
+- **أسماء ملغية في أي نص يقراه إنسان:** Qassimz Draft وQASSIMZ كاسم شركة أو منتج، وEffect Draft Pro، وMotion Draft Pro، وFoto Draft، وSound Draft، وMovie Draft، وFilmCraft، وPhotoDraft، وdraft.qassimz.com، وDraft Space وEffectDraft Space (الاسم المعتمد **EffectDraft Suite**، قرار المالك من تصميم البرنامج).
 - **المعرّفات التقنية ما بتتغيرش**، لأن نسخ متثبتة بتقراها: أسماء الملفات التنفيذية (`FilmDraftPro2027.exe`)، أهداف CMake، الـ namespaces (`qd`، `qcore`)، مسار `sdk/include/qassimz/`، `qassimz-ipc-worker`، App IDs في الكتالوج، ProgIDs في الريجستري، امتدادات الملفات، أرقام REG، أسماء الاختبارات، الـ salt بتاع device id، ومسارات التثبيت اللي الـ hub بيدوّر عليها. المرجع: `qcore/docs/products/PRODUCT_MAP.md`.
 
 ## 2. خريطة الريبو
