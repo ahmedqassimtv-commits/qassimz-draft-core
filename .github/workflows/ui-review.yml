@@ -150,6 +150,9 @@ jobs:
             'public class ReviewWindow {',
             '  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);',
             '  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool repaint);',
+            '  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);',
+            '  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);',
+            '  [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);',
             '  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, ref Rect r);',
             '  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);',
             '  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr lp);',
@@ -390,7 +393,7 @@ jobs:
                   Write-Host '    the win32 helper is missing: picture taken at whatever size the program chose'
                 } elseif (-not $sh.splash) {
                   $hwnd = 0
-                  $deadline = (Get-Date).AddSeconds(150)
+                  $deadline = (Get-Date).AddSeconds(60)
                   $lastTouch = (Get-Date).AddSeconds(-1)
                   while ((Get-Date) -lt $deadline -and -not $p.HasExited -and -not (Test-Path $png)) {
                     # The biggest visible titled window of the process, every pass: the first handle a process reports is its
@@ -404,8 +407,9 @@ jobs:
                       $cw = $r.Right - $r.Left; $ch = $r.Bottom - $r.Top
                       if ($cw -gt 0 -and $ch -gt 0) { $rectText = "${cw}x${ch}" }
                       if ($cw -ne $w -or $ch -ne $h) {
-                        if ([ReviewWindow]::IsZoomed($hwnd)) { [ReviewWindow]::ShowWindow($hwnd, 9) | Out-Null }
-                        [ReviewWindow]::MoveWindow($hwnd, 0, 0, $w, $h, $true) | Out-Null
+                        # Posted, never sent: a window whose thread is stuck would otherwise block this loop for ever.
+                        if ([ReviewWindow]::IsZoomed($hwnd)) { [ReviewWindow]::ShowWindowAsync($hwnd, 9) | Out-Null }
+                        [ReviewWindow]::SetWindowPos($hwnd, [IntPtr]::Zero, 0, 0, $w, $h, 0x0004 -bor 0x0010 -bor 0x4000) | Out-Null
                       }
                     }
                     Start-Sleep -Milliseconds 100
@@ -418,7 +422,7 @@ jobs:
                   }
                 }
 
-                $waited = if (Test-Path $png) { 15000 } else { 180000 }
+                $waited = if (Test-Path $png) { 15000 } else { 30000 }
                 if (-not $p.WaitForExit($waited)) {
                   $p.Kill()
                   if (Test-Path $png) {
