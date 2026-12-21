@@ -467,10 +467,15 @@ void Editor::paintEssentialSound(const Rect& b) {
     }
     m_c->fillRect({b.x, b.y + 98, b.w, 1}, T(C::barBorder));
     float y = b.y + 99;
-    auto findFx = [&](const std::string& type) -> std::pair<qd_id, const Json*> {
+    // The effect's params by value, not a pointer into m_clipInfo. The pointer was safe only because the caller read
+    // it before anything could re-read the clip; every setter in this panel calls reloadClip(), which replaces
+    // m_clipInfo, and a pointer taken before that read freed memory after it - the same shape that killed the
+    // Properties panel. A copy cannot go stale, and it is a handful of numbers.
+    auto findFx = [&](const std::string& type) -> std::pair<qd_id, Json> {
         for (const auto& fx : m_clipInfo.at("audioEffects").asArray())
-            if (fx.at("type").asString() == type) return {idOf(fx.at("id")), &fx};
-        return {0, nullptr};
+            if (fx.at("type").asString() == type)
+                return {idOf(fx.at("id")), fx.contains("params") ? fx.at("params") : Json()};
+        return {0, Json()};
     };
     auto sectionHead = [&](const char* title, bool on) {
         text(title, {b.x + 27, y + 11, b.w - 70, 14}, 12, C::textStrong, 600);
@@ -506,8 +511,8 @@ void Editor::paintEssentialSound(const Rect& b) {
     m_c->fillRect({b.x, y - 1, b.w, 1}, T(C::barBorder));
     // Repair: each a real audio effect on the clip (added when moved off zero).
     auto fxSlider = [&](const char* label, const std::string& type, const char* key, double lo, double hi, double def, const char* fmt, bool available) {
-        const auto [fid, fj] = findFx(type);
-        const double v = fj && fj->at("params").contains(key) ? fj->at("params").at(key).asNumber() : def;
+        const auto [fid, params] = findFx(type);
+        const double v = params.isObject() && params.contains(key) ? params.at(key).asNumber() : def;
         char shown[32];
         std::snprintf(shown, sizeof shown, fmt, v);
         sliderRow("es:" + type + key, {b.x + 10, y, b.w - 20, 22}, label, v, lo, hi, shown,

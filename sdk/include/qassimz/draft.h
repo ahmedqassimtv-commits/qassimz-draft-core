@@ -198,6 +198,14 @@ QD_API qd_id qd_clip_add_adjustment(qd_project* p, qd_id seq, qd_id track, doubl
                                     const char* name);
 QD_API int qd_clip_remove(qd_project* p, qd_id seq, qd_id clip);
 QD_API int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double new_start, qd_id new_track /* 0 = same */);
+/* A move that is allowed to land on top of what is already there, as dragging a clip onto its neighbour does in
+ * Premiere: the parts of the target track's clips that the moved clip's span covers are trimmed away (a clip the move
+ * lands inside becomes two pieces), a clip the move covers completely is removed, the clip moves to new_start, and the
+ * whole thing is one undo step. new_track is a track id, and 0 means the track the clip is already on - the same rule
+ * qd_clip_move uses. No other track is touched, and the timeline invariant still holds when it returns: this operation
+ * satisfies it rather than being exempted from it. 1 on success; 0 with qd_last_error otherwise. */
+QD_API int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double new_start,
+                                  qd_id new_track /* 0 = same */);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
 QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time);
 /* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x).

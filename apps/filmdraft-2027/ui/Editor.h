@@ -218,6 +218,8 @@ public:
     // The import a person actually takes: the checker first, then the files it accepted. Every wait happens on a
     // thread of its own, so the window keeps painting while a file is checked.
     void importThroughCheckerForTests(const std::vector<std::string>& paths) { checkThenImportAndWait(paths); }
+    // The interface's own entry point, without the script's wait: what pressing Import calls.
+    void importThroughCheckerNoWaitForTests(const std::vector<std::string>& paths) { checkThenImport(paths); }
     int sandboxStateForTests() const { return m_sandboxState; }
     bool sandboxBusyForTests() const { return m_sandboxBusy; }
     std::vector<std::string> mediaPathsForTests() const {
@@ -897,6 +899,7 @@ private:
     // had not reached yet.
     void checkThenImportAndWait(const std::vector<std::string>& paths);
     void drainSandbox();                        // the interface thread: verdicts in, accepted files imported
+    void refuseOnCheckerFailure(const std::string& why);  // the checker thread threw: refuse the file, do not end
     bool sandboxBusy() const { return m_sandboxBusy; }
     // 0 not started, 3 starting, 1 running, 2 unavailable (no worker on this platform, or it failed verification)
     bool sandboxUnavailable() const { return m_sandboxState == 2; }
@@ -1101,6 +1104,8 @@ private:
         int verdict = 4;  // qd_sandbox_verdict
     };
     std::vector<SandboxVerdict> m_sandboxDone;
+    std::vector<std::string> m_sandboxPending;  // files waiting for the checker thread, in the order they were asked for
+    std::atomic<bool> m_sandboxRunning{false};  // a checker thread is alive; guarded by m_sandboxLock when set
     std::atomic<int> m_sandboxState{0};
     std::atomic<std::size_t> m_sandboxTotal{0}, m_sandboxFinished{0};
     std::atomic<bool> m_sandboxBusy{false};
