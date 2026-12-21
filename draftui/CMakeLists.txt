@@ -12,7 +12,9 @@ add_library(draftui STATIC
   $<IF:$<BOOL:${WIN32}>,src/Menu_win.cpp,src/Menu_other.cpp>)
 target_include_directories(draftui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/engine/include)
 # qcore-base carries the input limits every door reads (qcore/base/input_limits.hpp); the asset reader is one of them.
-target_link_libraries(draftui PUBLIC qcore-base)
+# The header is header-only, so the folder is all draftui needs - and qcore is added after draftui in the top-level
+# project, so naming the target here would fail at configure time.
+target_include_directories(draftui PUBLIC ${PROJECT_SOURCE_DIR}/qcore/engine/qcore-base/include)
 target_compile_features(draftui PUBLIC cxx_std_20)
 if(WIN32)
   target_link_libraries(draftui PUBLIC d2d1 dwrite windowscodecs ole32 shlwapi user32 dwmapi)
