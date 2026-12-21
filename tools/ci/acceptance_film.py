@@ -27,11 +27,16 @@ from pathlib import Path
 
 # The codec each row of the matrix is expected to write, by the id's own first part. A row whose id is not here is
 # still checked for a picture and a length, and reported as "codec not named here" rather than as a pass.
+# What a row may report as its coding. A family's own name is not always what the encoder calls itself: the DNxHR
+# profiles are written by FFmpeg's "dnxhd" encoder, and an animated PNG is read back by the PNG decoder as one
+# picture. tests/test_export_formats.cpp accepts both of those for the same reason.
 CODEC = {
-    "h264": "h264", "hevc": "hevc", "prores": "prores", "dnxhr": "dnxhr", "av1": "av1", "vp9": "vp9",
-    "mpeg2": "mpeg2video", "mpeg4": "mpeg4", "mjpeg": "mjpeg", "cineform": "cfhd", "gif": "gif", "apng": "apng",
-    "png": "png", "tiff": "tiff", "jpeg": "mjpeg", "exr": "exr", "wav": "pcm_s16le", "aiff": "pcm_s16be",
-    "mp3": "mp3", "flac": "flac", "opus": "opus", "aac": "aac",
+    "h264": ("h264",), "hevc": ("hevc",), "prores": ("prores",), "dnxhr": ("dnxhr", "dnxhd"),
+    "av1": ("av1",), "vp9": ("vp9",), "mpeg2": ("mpeg2video",), "mpeg4": ("mpeg4",), "mjpeg": ("mjpeg",),
+    "cineform": ("cfhd",), "gif": ("gif",), "apng": ("apng", "png"),
+    "png": ("png",), "tiff": ("tiff",), "jpeg": ("mjpeg",), "exr": ("exr",),
+    "wav": ("pcm_s16le",), "aiff": ("pcm_s16be",), "mp3": ("mp3",), "flac": ("flac",), "opus": ("opus",),
+    "aac": ("aac",),
 }
 
 
@@ -90,6 +95,42 @@ def frame_diff(a, b):
     for x, y in zip(pa, pb):
         total += abs(x - y)
     return total / (len(pa) * 255.0)
+
+
+def frames_in(folder):
+    """An image-sequence row's frames: one file per frame, so the folder is counted rather than probed.
+
+    The prober opens files. Pointed at a folder on Windows it answers "Permission denied", which is what a
+    directory is to an open() call: that is not the row failing, it is the question being wrong.
+    """
+    if not folder.is_dir():
+        return 0, None
+    files = sorted(p for p in folder.iterdir() if p.is_file())
+    return len(files), (files[0] if files else None)
+
+
+def apng_frames(path):
+    """The frames an animated PNG holds: one fcTL chunk per frame.
+
+    A PNG reader reports one picture for an animated PNG, so the prober cannot say how long it is. The row is
+    counted here rather than taken on trust.
+    """
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return 0
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return 0
+    pos, count = 8, 0
+    while pos + 8 <= len(data):
+        length = int.from_bytes(data[pos : pos + 4], "big")
+        kind = data[pos + 4 : pos + 8]
+        if kind == b"fcTL":
+            count += 1
+        if kind == b"IEND":
+            break
+        pos += 12 + length
+    return count
 
 
 def colours(path):
@@ -161,29 +202,62 @@ def main(argv):
     print(f"\n{len(rows)} rows written\n")
     print(f"{'format':22} {'file':10} {'length':>9} {'picture':>12} {'sound':>10}  verdict")
     for r in rows:
+        group = r["group"]
+        # An image sequence is a folder of frames, and an animated PNG is a file a PNG reader sees one picture of.
+        # Neither length is something the prober can answer, so both are counted instead of probed.
+        if group == "sequence":
+            count, first = frames_in(r["path"])
+            if first is None:
+                failures.append(f"{r['format']}: the folder {r['path'].name} holds no frames")
+                print(f"{r['format']:22} {r['path'].name[:10]:10} {'-':>9} {'-':>12} {'-':>10}  NO FRAMES")
+                continue
+            info, raw = probe(args.cli, first)
+            if info is None:
+                failures.append(f"{r['format']}: the first frame {first.name} could not be probed: {raw}")
+                print(f"{r['format']:22} {first.name[:10]:10} {'-':>9} {'-':>12} {'-':>10}  PROBE FAILED")
+                continue
+            want_frames = round(r["duration"] * args.fps)
+            verdict = "ok" if abs(count - want_frames) <= 1 else f"{count} frames against {want_frames}"
+            if abs(count - want_frames) > 1:
+                failures.append(f"{r['format']}: {verdict}")
+            size = f"{info['width']}x{info['height']}"
+            print(f"{r['format']:22} {first.name[:10]:10} {count / args.fps:9.3f} {size:>12} {'-':>10}  {verdict}")
+            unverified.append(f"{r['format']}: sequence, {count} frames counted in the folder and the first one "
+                              f"probed for its picture")
+            continue
         info, raw = probe(args.cli, r["path"])
         if info is None:
             failures.append(f"{r['format']}: probe failed: {raw}")
             print(f"{r['format']:22} {'-':10} {'-':>9} {'-':>12} {'-':>10}  PROBE FAILED")
             continue
         verdict = "ok"
-        if abs(info["duration"] - r["duration"]) > frame + 1e-6:
-            verdict = f"length {info['duration']:.3f} against {r['duration']:.3f}"
+        length = info["duration"]
+        if r["format"] == "apng":
+            length = apng_frames(r["path"]) / args.fps
+            if length == 0.0:
+                failures.append(f"{r['format']}: the file holds no frame chunks: it is a still, not an animation")
+                verdict = "no frames"
+        if group == "still":
+            # A still row writes one picture: its length is a frame, and comparing it with the sequence's length
+            # would fail a row that did exactly what it says.
+            pass
+        elif length and abs(length - r["duration"]) > frame + 1e-6:
+            verdict = f"length {length:.3f} against {r['duration']:.3f}"
             failures.append(f"{r['format']}: {verdict}")
         picture = f"{info['width']}x{info['height']}" if info["video"] else "no picture"
-        if r["group"] in ("video",) and not info["video"]:
+        if group == "video" and not info["video"]:
             failures.append(f"{r['format']}: a video row wrote no picture")
             verdict = "no picture"
         if r["sound"] and not info["audio"]:
             failures.append(f"{r['format']}: the row offers {r['sound']} and the file has no sound")
             verdict = "no sound"
         want = CODEC.get(r["format"].split("-")[0])
-        if want and info["video"] and want not in info["video_codec"]:
-            failures.append(f"{r['format']}: wrote {info['video_codec']} where {want} was expected")
+        if want and info["video"] and not any(w in info["video_codec"] for w in want):
+            failures.append(f"{r['format']}: wrote {info['video_codec']} where {' or '.join(want)} was expected")
             verdict = f"codec {info['video_codec']}"
-        if r["group"] in ("sequence", "still", "audio") or not info["video"]:
-            unverified.append(f"{r['format']}: {r['group']}, checked for length and sound only (no single picture to compare)")
-        print(f"{r['format']:22} {r['path'].name[:10]:10} {info['duration']:9.3f} {picture:>12} "
+        if group in ("still", "audio") or not info["video"]:
+            unverified.append(f"{r['format']}: {group}, checked for length and sound only (no single picture to compare)")
+        print(f"{r['format']:22} {r['path'].name[:10]:10} {length:9.3f} {picture:>12} "
               f"{(info['audio_codec'] or 'none'):>10}  {verdict}")
 
     # The picture itself: the exported file's frame against the sequence's own render.
