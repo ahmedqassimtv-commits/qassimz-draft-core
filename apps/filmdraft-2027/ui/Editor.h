@@ -7,6 +7,7 @@
 // panel groups (board "Docking") with their tabs, drag and drop, gaps and maximize — and the panels themselves.
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <chrono>
 #include <ctime>
 #include <filesystem>
@@ -945,7 +946,12 @@ private:
     // frame state
     float m_w = 0, m_h = 0;
     bool m_home = true;
-    std::vector<Hit> m_hits, m_nextHits;
+    // A deque, not a vector: hit() hands out a reference to the Hit it just added, and paint code holds that
+    // reference while later hit() and iconButton() calls add more. A vector moves its elements when it grows, so every
+    // reference taken before the last hit() in a paint would dangle - which is what the timeline took inside WM_PAINT
+    // (0xC0000005 in fd::Editor::paintTimeline, in a block with no line record: the inlined std::function copy). A
+    // deque never moves an element that is already in it, so a reference stays valid for the whole paint.
+    std::deque<Hit> m_hits, m_nextHits;
     std::string m_hover, m_pressed;
     Mouse m_mouse;
     bool m_mouseIn = false;

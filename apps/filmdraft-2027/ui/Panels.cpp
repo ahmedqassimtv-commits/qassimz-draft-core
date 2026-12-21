@@ -964,15 +964,22 @@ void Editor::paintTimeline(const Rect& b) {
     ch.down = [this, tracks](const Mouse& m) { timelineDown(m, tracks, false); };
     ch.dbl = [this, tracks](const Mouse& m) { timelineDown(m, tracks, true); };
     ch.right = [this, tracks](const Mouse& m) {
+        // The clip is found first and acted on after the loop: refresh() rebuilds m_clips and m_tracks, so nothing may
+        // hold a reference into either across it, and a clip whose track index outlived its track must not index
+        // m_tracks at all.
+        qd_id target = 0;
         for (const auto& c : m_clips) {
+            if (c.track >= m_tracks.size()) continue;
             const TrackView& t = m_tracks[c.track];
             const float ry = tracks.y + t.y - m_trackScroll;
             if (m.y >= ry && m.y < ry + t.h && m.x >= timeToX(c.start) && m.x < timeToX(c.start + c.duration)) {
-                if (!m_selected.count(c.id)) { m_selected = {c.id}; refresh(); }
-                clipMenu(c.id, m.x, m.y);
-                return;
+                target = c.id;
+                break;
             }
         }
+        if (target == 0) return;
+        if (!m_selected.count(target)) { m_selected = {target}; refresh(); }
+        clipMenu(target, m.x, m.y);
     };
     ch.wheel = rh.wheel;
     // Scrollbars (C-MeterScroll): vertical on the right, the zoom bar along the bottom.
