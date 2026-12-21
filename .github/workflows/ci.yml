@@ -1395,9 +1395,33 @@ jobs:
             }
             Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
           }
+          # The owner's own route, which is not the scripted one: an empty project, then the Import button on the
+          # project panel ("Import media to start"). The file dialog is the runner's own and nothing here drives it -
+          # a hang before or at the dialog is the answer, and the watchdog above writes the dump for it.
+          $dir = Join-Path $out 'import'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $d = $dir -replace '\\','/'
+          $steps = '[["project.create",{"name":"ImportButton","location":"' + $d + '"}],["ui.clickHit",{"hit":"prj:empty-import"}]]'
+          [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
+          $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
+          $env:FILMDRAFT_SHOT = "$dir\shot.png"
+          Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
+          if (-not $p.WaitForExit(90000)) {
+            $hung++
+            Write-Host "import button: HANG - dumping pid $($p.Id)"
+            & rundll32.exe comsvcs.dll, MiniDump $p.Id "$dir\hang.dmp" full
+            Start-Sleep -Seconds 10
+            $p.Kill()
+            $p.WaitForExit(10000)
+          } elseif ($p.ExitCode -eq 0) { $clean++; Write-Host 'import button: exit 0' }
+          else { $crashed++; Write-Host "import button: exit $($p.ExitCode) (0x$('{0:X8}' -f $p.ExitCode))" }
+          Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" $dir -ErrorAction SilentlyContinue
           Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" $out -ErrorAction SilentlyContinue
           Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\Crashes\*" $out -Recurse -ErrorAction SilentlyContinue
-          Write-Host "three runs: $clean clean, $hung hung, $crashed crashed"
+          Write-Host "runs: $clean clean, $hung hung, $crashed crashed (three scripted, one through the Import button)"
           if ($hung -gt 0) { Write-Error "the early path hung in $hung of 3 runs: the dump is in the artifact"; exit 1 }
           if ($crashed -gt 0) { Write-Error "the early path crashed in $crashed of 3 runs: the dump is in the artifact"; exit 1 }
           Write-Host 'no hang and no crash in three runs'
