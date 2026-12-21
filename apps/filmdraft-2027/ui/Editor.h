@@ -306,6 +306,7 @@ public:
     double titleNumForTests(const char* key) const;  // the engine's own value of a Text parameter
     qd_id titleClipForTests() const { return m_titleClip; }
     int titleToolForTests() const { return m_titleTool; }
+    std::string titleDumpForTests() const;  // the engine's own clip.get for the layer, as text
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
     int accountGate() const { return m_gate; }

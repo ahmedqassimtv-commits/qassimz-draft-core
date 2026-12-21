@@ -361,6 +361,13 @@ void Editor::setTitleBox(double left, double top, double width, double height) {
     m_host.invalidate();
 }
 
+std::string Editor::titleDumpForTests() const {
+    if (!m_project || !m_titleClip) return "(no clip)";
+    const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) +
+                          "\",\"clip\":\"" + std::to_string(m_titleClip) + "\",\"time\":" + std::to_string(m_position) + "}}";
+    return qd_bridge_call(m_project, q.c_str(), "project.read");
+}
+
 // A Text parameter as the engine reports it (position.x / position.y, max_width, scale, size), or -1.
 double Editor::titleNumForTests(const char* key) const {
     if (!m_project || !m_titleClip) return -1;
