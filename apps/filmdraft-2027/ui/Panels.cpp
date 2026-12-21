@@ -1133,7 +1133,7 @@ void Editor::paintProperties(const Rect& b) {
         // the Timeline to see its prop...".
         const EmptyState es = propertiesEmptyStyle();
         TextStyle st;
-        st.family = Fonts::ui;
+        st.family = Fonts::ui();  // a setting since #220, not a constant
         st.size = es.size;
         st.color = T(C::textOff);
         st.weight = Weight::Regular;
