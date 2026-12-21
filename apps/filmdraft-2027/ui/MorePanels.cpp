@@ -176,6 +176,17 @@ void Editor::paintProgress(const Rect& b) {
     };
     std::vector<Job> jobs;
     if (m_exporting) jobs.push_back({"Exporting", projectName(), m_exportProgress});
+    // The isolated media checker (issue #75): the files are opened in the worker before the import, one at a time.
+    // The row names the file it is on, so a slow file is visibly slow instead of a window that stopped answering.
+    const std::size_t checking = m_sandboxTotal;
+    if (m_sandboxBusy && checking > 0) {
+        const std::size_t done = std::min(m_sandboxFinished.load(), checking);
+        const std::string name = m_sandboxCurrent.empty() ? std::string() : fileName(m_sandboxCurrent);
+        jobs.push_back({"Checking media · " + std::to_string(checking) + " file" + (checking == 1 ? "" : "s"),
+                        (name.empty() ? std::string() : name + " · ") + std::to_string(std::min(done + 1, checking)) +
+                            " of " + std::to_string(checking),
+                        double(done) / double(checking)});
+    }
     if (m_project) {
         auto j = Json::parse(qd_proxies_status_json(m_project));
         if (j && j.value().isArray()) {
