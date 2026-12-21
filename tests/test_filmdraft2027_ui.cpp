@@ -1321,6 +1321,8 @@ FTEST(filmdraft2027_the_title_tool_edits_the_layers_own_text_parameters) {
     std::printf("title clip.get: %s\n", ed.titleDumpForTests().c_str());
     FCHECK(std::abs(x0 - 1920.0) < 0.5 && std::abs(y0 - 1080.0) < 0.5);  // centred in the 3840 x 2160 frame
     FCHECK(std::abs(w0 - 3840.0 * 0.8) < 0.5 && std::abs(s0 - 1.0) < 1e-9);  // the text box is 80 % of the frame
+    // The size the layer was made with: Preferences > Graphics' 54 px at 1080 high, so 108 in a 2160 frame.
+    FCHECK(std::abs(ed.titleNumForTests("size") - 108.0) < 0.5);
     // Typed words: Enter takes them into the engine and leaves the tool open
     (*ed.dialogTextForTests())["text"] = "Karim Saleh";
     FCHECK(ed.key(fd::KeyEnter, 0));
