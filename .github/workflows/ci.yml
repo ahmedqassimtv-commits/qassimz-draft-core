@@ -618,8 +618,11 @@ jobs:
           $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
           if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
           $steps = @(
             @('project.create', @{ name = 'Title' }),
+            @('media.import', @{ files = @($media) }),
+            @('sequence.fromMedia', @{}),
             @('title.open', @{})
           ) | ConvertTo-Json -Depth 5 -Compress
           Set-Content -Path title-steps.json -Value $steps -Encoding utf8

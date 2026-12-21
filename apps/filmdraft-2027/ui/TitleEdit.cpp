@@ -211,7 +211,9 @@ void Editor::paintTitleEdit(const Rect& card) {
     const float lineH = size * float(m_title.lineSpacing);
     const float blockH = std::max(lineH, lineH * float(lines.size()));
     const float cx = fit.x + float(m_title.x) * sc, cy = fit.y + float(m_title.y) * sc;
-    const Rect block{cx - blockW / 2, cy - blockH / 2, blockW, blockH};
+    // 4 px of air around the words, so the handles sit beside them instead of on top of them.
+    constexpr float kAir = 4;
+    const Rect block{cx - blockW / 2 - kAir, cy - blockH / 2 - kAir, blockW + 2 * kAir, blockH + 2 * kAir};
     m_titleBlock = block;
     m_titleScale = sc;
 
