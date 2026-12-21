@@ -866,6 +866,29 @@ FTEST(filmdraft2027_ripple_delete_closes_a_selected_gap) {
 
 // The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
 // panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
+// Appearance > Interface font / Numbers font: the families in the fonts folder are the choices, the default is the
+// designs' Barlow and Azeret Mono, a saved choice applies when the preferences load, and a name that is not in the
+// folder falls back to the default instead of drawing in some other font.
+FTEST(filmdraft2027_interface_font_is_a_setting) {
+    const auto dir = freshDir("fd2027_uifont");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const auto choices = ed.interfaceFontChoicesForTests();
+    FCHECK(std::find(choices.begin(), choices.end(), "Barlow") != choices.end());
+    FCHECK(std::find(choices.begin(), choices.end(), "ZT Nature") != choices.end());
+    FCHECK(draftui::Fonts::ui() == "Barlow" && draftui::Fonts::numbers() == "Azeret Mono");
+    auto write = [&](const std::string& body) { std::ofstream(fs::path(dir) / "preferences.json", std::ios::binary) << body; };
+    write(R"({"Appearance/Interface font":"ZT Nature","Appearance/Numbers font":"Barlow"})");
+    ed.reloadPrefsForTests();
+    FCHECK(draftui::Fonts::ui() == "ZT Nature" && draftui::Fonts::numbers() == "Barlow");
+    write(R"({"Appearance/Interface font":"No Such Font"})");
+    ed.reloadPrefsForTests();
+    FCHECK(draftui::Fonts::ui() == "Barlow" && draftui::Fonts::numbers() == "Azeret Mono");
+    draftui::Fonts::reset();
+}
+
 FTEST(filmdraft2027_project_panel_list_and_states) {
     const auto dir = freshDir("fd2027_projlist");
     FakeHost host(dir);
@@ -1818,4 +1841,37 @@ FTEST(filmdraft2027_export_queue_rows_say_what_each_job_needs) {
     // An empty queue and a queue the engine has nothing to say about both give no rows, not a row of blanks.
     FCHECK(fd::exportQueueRows(R"({"running":false,"paused":false,"jobs":[]})", nullptr).empty());
     FCHECK(fd::exportQueueRows("not json", nullptr).empty());
+}
+
+// Home's "New in 2027" column (owner, 20 December): each card is put away on its own, the dismissal survives a
+// restart, and the column goes with the last card so the Recent table keeps the whole width. The board draws no close
+// control on these cards, so the control is the one the board already uses to close a panel tab.
+FTEST(filmdraft2027_home_news_cards_are_dismissed_one_by_one) {
+    const auto dir = freshDir("fd2027_news");
+    {
+        FakeHost host(dir);
+        fd::Editor ed(host, paths());
+        std::string err;
+        FCHECK(ed.load(err));
+        FCHECK(ed.homeNewsColumnShown());
+        ed.dismissNews("object-mask");
+        FCHECK(ed.newsDismissed("object-mask"));
+        FCHECK(ed.homeNewsColumnShown());  // three cards are still there, so the column stays
+        ed.dismissNews("enhance-speech");
+        ed.dismissNews("text-based-editing");
+        FCHECK(ed.homeNewsColumnShown());
+        ed.dismissNews("auto-reframe");
+        FCHECK(!ed.homeNewsColumnShown());  // the last card takes the column with it
+        ed.dismissNews("object-mask");      // dismissing again changes nothing and does not throw
+        FCHECK(!ed.homeNewsColumnShown());
+    }
+    // A restart remembers every card that was put away, and nothing else.
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(!ed.homeNewsColumnShown());
+    FCHECK(ed.newsDismissed("object-mask") && ed.newsDismissed("enhance-speech") && ed.newsDismissed("text-based-editing") &&
+           ed.newsDismissed("auto-reframe"));
+    FCHECK(!ed.newsDismissed("a-card-that-does-not-exist"));
 }

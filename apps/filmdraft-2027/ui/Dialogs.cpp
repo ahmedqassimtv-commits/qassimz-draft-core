@@ -544,6 +544,7 @@ void Editor::acceptDialog() {
         m_dialog.reset();
     } else if (m_dialog->kind == "preferences") {
         savePrefs();
+        applyInterfaceFonts();  // Appearance > Interface font / Numbers font take effect at OK
         m_dialog.reset();
         m_editId.clear();
         m_editText = nullptr;
