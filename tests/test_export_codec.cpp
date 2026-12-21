@@ -46,7 +46,15 @@ EXTEST(export_refuses_a_codec_it_cannot_encode_instead_of_substituting) {
     fs::remove(path, ec);
     auto w = createMediaWriter(path, small("hevc"));
     EXCHECK(!w.ok());
-    if (!w) EXCHECK(w.error().message.find("no video encoder") != std::string::npos);
+    // The refusal has to name the coding and say what was ruled out. It used to end at its own colon ("no video
+    // encoder could be opened: ") when nothing had been tried, which is a message nobody can act on: this checks the
+    // sentence carries the coding and the reason.
+    if (!w) {
+        const std::string why = w.error().message;
+        EXCHECK(why.find("hevc") != std::string::npos);
+        EXCHECK(why.find("encoder") != std::string::npos);
+        EXCHECK(why.find(":") != std::string::npos && why.size() > why.find(":") + 20);
+    }
     // Asking for libx264 by name without allowing GPL is refused the same way.
     auto x = createMediaWriter(path, small("libx264"));
     EXCHECK(!x.ok());
