@@ -794,6 +794,19 @@ jobs:
             $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
             Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
             & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+            # A fault address can land on an instruction the line table does not cover - optimized code has blocks with no
+            # line record - and then the resolver above prints the function and "??:0:0". That is where this stood on
+            # 2026-12-21: RVA 0x1b763b in fd::Editor::paintTimeline, function matched, no line, with the PDB proven to be
+            # that build's own. The instruction boundaries around the fault do carry lines, so the 48 bytes before it are
+            # resolved too and every answer naming a file and a line is printed with how far back it was: the nearest one
+            # below the fault is the block the statement belongs to. Nothing here needs a different build - it only asks
+            # the symbolizer for more addresses than the one the exception handler recorded.
+            for ($back = 1; $back -le 48; $back++) {
+              $candidate = '0x{0:x}' -f ([int64]0x140000000 + $rva - $back)
+              $answer = & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --demangle $candidate 2>$null
+              $text = ($answer -join ' | ')
+              if ($text -match '\.(cpp|h|hpp|c):\d+') { Write-Host ("  fault - {0} byte(s): {1}" -f $back, $text) }
+            }
           }
       # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
       # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
@@ -1172,6 +1185,19 @@ jobs:
             $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
             Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
             & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+            # A fault address can land on an instruction the line table does not cover - optimized code has blocks with no
+            # line record - and then the resolver above prints the function and "??:0:0". That is where this stood on
+            # 2026-12-21: RVA 0x1b763b in fd::Editor::paintTimeline, function matched, no line, with the PDB proven to be
+            # that build's own. The instruction boundaries around the fault do carry lines, so the 48 bytes before it are
+            # resolved too and every answer naming a file and a line is printed with how far back it was: the nearest one
+            # below the fault is the block the statement belongs to. Nothing here needs a different build - it only asks
+            # the symbolizer for more addresses than the one the exception handler recorded.
+            for ($back = 1; $back -le 48; $back++) {
+              $candidate = '0x{0:x}' -f ([int64]0x140000000 + $rva - $back)
+              $answer = & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --demangle $candidate 2>$null
+              $text = ($answer -join ' | ')
+              if ($text -match '\.(cpp|h|hpp|c):\d+') { Write-Host ("  fault - {0} byte(s): {1}" -f $back, $text) }
+            }
           }
       - name: Upload the crash reports and the event log
         if: always()
