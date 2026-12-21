@@ -133,7 +133,9 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     dropdown("ref:fit", {fitX, y1 + 4, fitW, 20}, "Fit", nullptr);
     const char* res = fd::qualityLabel(m_ref.quality);
     dropdown("ref:res", {chipX, y1 + 4, chipW, 20}, res, [this, chipX, y1] { referenceMenu(chipX, y1 + 26); });
-    text(tcDur, {durRight - durw, y1 + 7, durw, 14}, 12, C::text, 400, 2, true);
+    // Four pixels of slack, for the same reason as the program monitor's row: a box exactly as wide as the measured
+    // string elides it. The right edge does not move.
+    text(tcDur, {durRight - durw - 4, y1 + 7, durw + 4, 14}, 12, C::text, 400, 2, true);
     // the scrub bar (its own playhead when not ganged)
     const Rect bar{b.x + 10, y1 + 30, b.w - 20, 12};
     m_c->fillRect({bar.x, bar.y + 4, bar.w, 2}, T(C::sliderTrack));
