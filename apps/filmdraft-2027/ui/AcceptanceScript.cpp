@@ -53,6 +53,16 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         if (w <= 0 || h <= 0 || fps <= 0) return "sequence.create: width, height and fps must be positive";
         createSequence(seqName, w, h, fps, 1);
         if (!m_seq) return "sequence.create: the sequence was not made: " + std::string(qd_last_error());
+    } else if (name == "ui.press") {
+        // A press with no release, so the picture taken afterwards is the interface while the button is held - the only
+        // way to see a pressed state, and the only way to prove where the down wash was drawn. x and y are window
+        // coordinates, the same numbers a mouse reports, so a step can press empty space in a panel as well as a
+        // control. Pair it with ui.release to photograph the same spot afterwards.
+        const double px = nump(prm, "x", -1), py = nump(prm, "y", -1);
+        if (px < 0 || py < 0) return "ui.press: x and y are needed";
+        mouseDown(float(px), float(py), 0, false, 0);
+    } else if (name == "ui.release") {
+        mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
     } else if (name == "playhead.set") {
         if (!m_project) return "playhead.set: no project";
         seek(nump(prm, "seconds", 0));
