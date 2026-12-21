@@ -1068,31 +1068,35 @@ jobs:
               $b = [System.Drawing.Bitmap]::FromFile($relPath)
               try {
                 if ($a.Width -ne $b.Width -or $a.Height -ne $b.Height) { Write-Host "$theme $($c.size): the two pictures are different sizes"; $failed = $true; continue }
-                $x0 = $a.Width; $y0 = $a.Height; $x1 = -1; $y1 = -1; $changed = 0
+                # The press must have happened, and it must have landed on a container: that is the case the owner
+                # reported. The line also carries the control's rectangle, which is the only place the wash may be.
+                $said = Get-Content "$PWD\press-$theme-$($c.size)-held.err" -ErrorAction SilentlyContinue | Select-String 'ui.press:' | Select-Object -Last 1
+                if (-not $said) { Write-Host "$theme $($c.size): the press never reached the editor (no ui.press line)"; $failed = $true; continue }
+                $line = $said.ToString().Trim()
+                Write-Host "$theme $($c.size): $line"
+                if ($line -notmatch 'container=1') { Write-Host "$theme $($c.size): the press did not land on a container - it is not the case being photographed"; $failed = $true }
+                if ($line -notmatch 'pressed=-') { Write-Host "$theme $($c.size): the press took a pressed id, so the wash has escaped its control again"; $failed = $true }
+                if ($line -notmatch 'rect=(-?\d+),(-?\d+),(-?\d+),(-?\d+)') { Write-Host "$theme $($c.size): the press line does not say which control it landed on, so the pair cannot be checked"; $failed = $true; continue }
+                # Two pixels of slack: the wash is drawn on the control's edge and antialiasing reaches just outside it.
+                $rx0 = [int]$Matches[1] - 2; $ry0 = [int]$Matches[2] - 2
+                $rx1 = [int]$Matches[1] + [int]$Matches[3] + 2; $ry1 = [int]$Matches[2] + [int]$Matches[4] + 2
+                $x0 = $a.Width; $y0 = $a.Height; $x1 = -1; $y1 = -1; $changed = 0; $outside = 0
                 for ($y = 0; $y -lt $a.Height; $y++) {
                   for ($x = 0; $x -lt $a.Width; $x++) {
                     if ($a.GetPixel($x, $y).ToArgb() -eq $b.GetPixel($x, $y).ToArgb()) { continue }
                     $changed++
+                    if ($x -lt $rx0 -or $x -gt $rx1 -or $y -lt $ry0 -or $y -gt $ry1) { $outside++ }
                     if ($x -lt $x0) { $x0 = $x }; if ($x -gt $x1) { $x1 = $x }
                     if ($y -lt $y0) { $y0 = $y }; if ($y -gt $y1) { $y1 = $y }
                   }
                 }
-                # The press must have happened, and it must have landed on a container: that is the case the owner
-                # reported, and it is the only reason the two pictures are allowed to be identical.
-                $said = Get-Content "$PWD\press-$theme-$($c.size)-held.err" -ErrorAction SilentlyContinue | Select-String 'ui.press:' | Select-Object -Last 1
-                if (-not $said) { Write-Host "$theme $($c.size): the press never reached the editor (no ui.press line)"; $failed = $true }
-                else {
-                  Write-Host "$theme $($c.size): $($said.ToString().Trim())"
-                  if ($said.ToString() -notmatch 'container=1') { Write-Host "$theme $($c.size): the press did not land on a container - it is not the case being photographed"; $failed = $true }
-                  if ($said.ToString() -notmatch 'pressed=-') { Write-Host "$theme $($c.size): the press took a pressed id, so the wash has escaped its control again"; $failed = $true }
-                }
-                $area = if ($x1 -ge 0) { ($x1 - $x0 + 1) * ($y1 - $y0 + 1) } else { 0 }
-                $share = [math]::Round(100.0 * $area / ($a.Width * $a.Height), 1)
-                Write-Host "$theme $($c.size): pressing ($($c.x),$($c.y)) changed $changed px, region $($x1 - $x0 + 1)x$($y1 - $y0 + 1) at ($x0,$y0) = $share% of the window"
-                # The wash this replaces covered the panel group - more than half the window. A pressed control covers
-                # its own rectangle and a press on empty space covers nothing, so anything above a fifth is a wash
-                # that has escaped its control again.
-                if ($share -gt 20) { Write-Host "$theme $($c.size): the press changed $share% of the window: the pressed look is not on a control"; $failed = $true }
+                Write-Host "$theme $($c.size): pressing ($($c.x),$($c.y)) changed $changed px, region $($x1 - $x0 + 1)x$($y1 - $y0 + 1) at ($x0,$y0); control rect $($rx1 - $rx0 + 1)x$($ry1 - $ry0 + 1) at ($rx0,$ry0)"
+                # Identical pictures are how the first version of this step passed while proving nothing: a press that
+                # changes no pixel is either not a press, or not a press on this screen.
+                if ($changed -eq 0) { Write-Host "$theme $($c.size): the press changed no pixel, so the pair is not the same screen with and without the press"; $failed = $true }
+                # Everything outside the control has to be identical in both pictures, or the pair is two different
+                # screens and the difference between them says nothing about the pressed look.
+                if ($outside -gt 0) { Write-Host "$theme $($c.size): $outside px differ outside the pressed control, so the pair is not the same screen with and without the press"; $failed = $true }
               } finally { $a.Dispose(); $b.Dispose() }
             }
           }

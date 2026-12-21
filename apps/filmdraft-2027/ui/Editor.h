@@ -248,6 +248,19 @@ public:
         }
         return false;
     }
+    // The rectangle of the top-most hit at a point. A picture check uses it to say the pressed look stayed inside the
+    // control the press landed on, instead of somewhere else on the same screen.
+    bool hitRectAtForTests(float x, float y, float* rx, float* ry, float* rw, float* rh) const {
+        for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
+            if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
+            if (rx) *rx = it->r.x;
+            if (ry) *ry = it->r.y;
+            if (rw) *rw = it->r.right() - it->r.x;
+            if (rh) *rh = it->r.bottom() - it->r.y;
+            return true;
+        }
+        return false;
+    }
     bool toolDragForTests(const std::string& tool, qd_id clip, double delta) {
         m_tool = tool;
         return toolDragClip(clip, delta);

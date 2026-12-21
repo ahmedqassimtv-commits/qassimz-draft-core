@@ -67,8 +67,12 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         std::string under;
         bool container = false;
         if (!hitAtForTests(float(px), float(py), &under, &container)) return "ui.press: nothing is under the pointer";
-        std::fprintf(stderr, "ui.press: under=%s container=%d pressed=%s\n", under.c_str(), container ? 1 : 0,
-                     m_pressed.empty() ? "-" : m_pressed.c_str());
+        // The control's own rectangle goes on the line too: the picture check needs somewhere to say the wash stayed
+        // inside it, and a pair of pictures that differ anywhere else is two screens, not one screen and a press.
+        float rx = 0, ry = 0, rw = 0, rh = 0;
+        hitRectAtForTests(float(px), float(py), &rx, &ry, &rw, &rh);
+        std::fprintf(stderr, "ui.press: under=%s container=%d pressed=%s rect=%.0f,%.0f,%.0f,%.0f\n", under.c_str(),
+                     container ? 1 : 0, m_pressed.empty() ? "-" : m_pressed.c_str(), rx, ry, rw, rh);
     } else if (name == "ui.release") {
         mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
     } else if (name == "playhead.set") {
