@@ -1151,11 +1151,37 @@ void Editor::editSelectedMarker() {
     });
 }
 
+double Editor::fitPxPerSec() const {
+    if (m_tlArea.w <= 0 || m_duration <= 0) return 16;
+    return std::max(0.5, double(m_tlArea.w - 40) / m_duration);
+}
+
 void Editor::zoomToSequence() {
     if (m_tlArea.w <= 0) return;
     m_scrollSec = 0;
-    m_pxPerSec = m_duration > 0 ? std::max(0.5, double(m_tlArea.w - 40) / m_duration) : 16;
+    m_pxPerSec = fitPxPerSec();
     m_host.invalidate();
+}
+
+void Editor::setZoomPercent(double percent) {
+    if (percent <= 0) {  // Fit
+        zoomToSequence();
+        return;
+    }
+    // The playhead stays where it is on screen: zooming about the left edge would throw away the place the owner was
+    // working at, which is the same defect as a control that answers only where you are not looking.
+    const double anchor = m_scrollSec + double(m_tlArea.w) / 2.0 / m_pxPerSec;
+    m_pxPerSec = std::clamp(fitPxPerSec() * percent / 100.0, 0.5, 4000.0);
+    m_scrollSec = std::max(0.0, anchor - double(m_tlArea.w) / 2.0 / m_pxPerSec);
+    m_host.invalidate();
+}
+
+std::string Editor::zoomLabel() const {
+    const double fit = fitPxPerSec();
+    if (fit <= 0) return "Fit";
+    const double pct = m_pxPerSec / fit * 100.0;
+    if (std::abs(pct - 100.0) < 1.0) return "Fit";
+    return std::to_string(int(std::lround(pct))) + "%";
 }
 
 void Editor::exportMedia() {
@@ -1571,6 +1597,12 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Lift") { liftExtract(false); return; }
     if (cmd == "Extract") { liftExtract(true); return; }
+    // The zoom ladder: "zoom:set:<percent>", 0 for Fit. One command so the menu, a shortcut and a test all take the
+    // same path, and so the ladder cannot drift from what the chip says it is showing.
+    if (cmd.rfind("zoom:set:", 0) == 0) {
+        setZoomPercent(std::atof(cmd.c_str() + 9));
+        return;
+    }
     if (cmd == "Zoom In") { m_pxPerSec = std::min(2000.0, m_pxPerSec * 1.5); m_host.invalidate(); return; }
     if (cmd == "Zoom Out") { m_pxPerSec = std::max(0.5, m_pxPerSec / 1.5); m_host.invalidate(); return; }
     if (cmd == "Snap in Timeline") { m_snap = !m_snap; m_host.invalidate(); return; }

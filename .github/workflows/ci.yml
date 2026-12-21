@@ -1058,6 +1058,70 @@ jobs:
             dropdown.log
             dropdown.err
           if-no-files-found: warn
+      # The zoom ladder, at both ends: the same project and clip, zoomed out to a tenth of the fit zoom and in to four
+      # times it. A ladder whose rows are all legal is what gives the two zoom controls a range to move over, so the
+      # pictures have to show the timeline at two zooms the ladder offers - and the step compares them, because two
+      # identical pictures are what a menu of dead rows looked like.
+      - name: The timeline zoomed out and zoomed in
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $media = $media -replace '\\', '/'
+          $failed = $false
+          $bands = @{}
+          foreach ($zoom in @(@{ name = 'out'; percent = 10 }, @{ name = 'in'; percent = 400 })) {
+            $png = "$PWD\zoom-$($zoom.name).png"
+            Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+            $json = '[["project.create",{"name":"Zoom"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["zoom.set",{"percent":' + $zoom.percent + '}]]'
+            Set-Content -Path zoom-steps.json -Value $json -Encoding utf8
+            $env:FILMDRAFT_THEME = 'dark'
+            $env:FILMDRAFT_SIZE = '1440x900'
+            $env:FILMDRAFT_SHOT = $png
+            $env:FILMDRAFT_SCRIPT = "$PWD\zoom-steps.json"
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError "$PWD\zoom-$($zoom.name).err"
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: zoom $($zoom.name)"; $failed = $true; continue }
+            if (-not (Test-Path $png)) {
+              Write-Host "no picture at zoom $($zoom.percent) percent"
+              Get-Content "$PWD\zoom-$($zoom.name).err" -ErrorAction SilentlyContinue | Write-Host
+              $failed = $true; continue
+            }
+            if (Test-Path "$png.error.txt") { Get-Content "$png.error.txt" | Write-Host; $failed = $true; continue }
+            $bmp = [System.Drawing.Bitmap]::FromFile($png)
+            try { $bands[$zoom.name] = $bmp.Clone() } finally { $bmp.Dispose() }
+          }
+          if ($bands.Count -eq 2) {
+            $a = $bands['out']; $b = $bands['in']
+            try {
+              $changed = 0
+              for ($y = 560; $y -lt [math]::Min($a.Height, 800); $y++) {
+                for ($x = 170; $x -lt $a.Width - 20; $x++) {
+                  if ($a.GetPixel($x, $y).ToArgb() -ne $b.GetPixel($x, $y).ToArgb()) { $changed++ }
+                }
+              }
+              Write-Host "the timeline band differs in $changed px between 10 percent and 400 percent"
+              if ($changed -lt 1000) { Write-Host "the two zooms draw the same timeline, so the ladder is not reaching the drawing"; $failed = $true }
+            } finally { $a.Dispose(); $b.Dispose() }
+          }
+          if ($failed) { Write-Error 'the zoom pictures are missing or the two zooms look the same; the lines above say which'; exit 1 }
+      - name: Keep the zoom pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-zoom
+          path: |
+            zoom-*.png
+            zoom-*.err
+            zoom-steps.json
+          if-no-files-found: warn
       - name: Keep the window picture
         if: always()
         uses: actions/upload-artifact@v4

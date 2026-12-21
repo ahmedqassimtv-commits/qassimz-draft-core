@@ -930,6 +930,13 @@ private:
     void editSelectedMarker(); // the comment, in the text dialog
     int selectedMarkerRow() const;  // index in m_markers, -1 when none is selected
     void zoomToSequence();
+    // The zoom the timeline would use to fit the whole sequence in the panel. Every percentage on the ladder is a
+    // fraction of this, so 100 % means "the whole sequence fills the panel" and 400 % is four times that - which is
+    // what a Premiere user means by the number, and why the ladder was dead: nothing computed it, so only Fit could
+    // be honoured and every other row was greyed out rather than lying about what it would do.
+    double fitPxPerSec() const;
+    void setZoomPercent(double percent);  // 0 means Fit
+    std::string zoomLabel() const;
     std::string projectFileName() const;
 
     Host& m_host;
