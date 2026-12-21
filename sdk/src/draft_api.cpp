@@ -28,6 +28,7 @@
 #include "qd/project/AutoProxy.h"
 #include "qd/text/GraphicsTemplate.h"
 #include "qd/text/Text.h"
+#include "qd/audio/AudioCapture.h"
 #include "qd/playback/AudioOutput.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Package.h"
@@ -3011,4 +3012,59 @@ int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char*
     auto r = p->editor->updateTemplateClipSlots(*s, clip, parsed.value());
     return r ? 1 : fail(r);
 }
+
+// ---------------------------------------------------------------- audio capture
+struct qd_audio_capture {
+    AudioCapture impl;
+};
+
+const char* qd_audio_capture_devices_json(void) {
+    g_scratch = audioCaptureDevicesJson().dump(0);
+    return g_scratch.c_str();
+}
+
+qd_audio_capture* qd_audio_capture_create(void) {
+    return new qd_audio_capture();
+}
+
+void qd_audio_capture_free(qd_audio_capture* cap) {
+    delete cap;
+}
+
+int qd_audio_capture_set_device(qd_audio_capture* cap, const char* device_id) {
+    if (!cap) return fail("audio capture handle is null");
+    auto r = cap->impl.setDevice(device_id ? device_id : "");
+    return r ? 1 : fail(r);
+}
+
+int qd_audio_capture_start(qd_audio_capture* cap, const char* wav_path, int sample_rate, int channels) {
+    if (!cap) return fail("audio capture handle is null");
+    CaptureConfig cfg;
+    cfg.outputWavPath = wav_path ? wav_path : "";
+    cfg.sampleRate = sample_rate > 0 ? sample_rate : 48000;
+    cfg.channels = channels > 0 ? channels : 1;
+    auto r = cap->impl.start(cfg);
+    return r ? 1 : fail(r);
+}
+
+int qd_audio_capture_stop(qd_audio_capture* cap) {
+    if (!cap) return fail("audio capture handle is null");
+    auto r = cap->impl.stop();
+    return r ? 1 : fail(r);
+}
+
+double qd_audio_capture_level(qd_audio_capture* cap) {
+    if (!cap) return 0.0;
+    return static_cast<double>(cap->impl.peakLevel());
+}
+
+const char* qd_audio_capture_status_json(qd_audio_capture* cap) {
+    if (!cap) {
+        fail("audio capture handle is null");
+        return nullptr;
+    }
+    g_scratch = cap->impl.statusJson().dump(0);
+    return g_scratch.c_str();
+}
+
 
