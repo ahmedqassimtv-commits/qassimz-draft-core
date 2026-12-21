@@ -650,6 +650,37 @@ QD_API const char* qd_template_clip_slots_json(qd_project* p, qd_id seq, qd_id c
 /* Update editable slots on an existing template clip without opening MotionDraft (undoable; 1 ok, 0 error). */
 QD_API int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char* overrides_json);
 
+/* ---- speech-to-text & subtitles (whisper.cpp, MIT — Arabic RTL & English; models downloaded on demand) */
+/* JSON object: {"modelsDir","backend","gpuAvailable","bundledInInstaller":false,"models":[...]}. */
+QD_API const char* qd_transcribe_models_json(void);
+/* Override the cache folder for downloaded Whisper models (NULL or "" restores the default user cache dir). */
+QD_API int qd_transcribe_set_models_dir(const char* dir);
+/* Download and SHA-256 verify a catalog Whisper model. user_consent MUST be non-zero (explicit user consent);
+ * otherwise returns 0 with a message explaining the required download. Returns 1 on success, 0 on error. */
+QD_API int qd_transcribe_download_model(const char* model_id, int user_consent, qd_progress_fn progress, void* user);
+/* Start a background transcription job (returns job id or 0 on error).
+ * options_json: {"mediaPath":"..." | "sequence":id, "from":0, "to":0, "language":"ar|en|auto",
+ *                "model":"base" | "modelPath":"...", "expectedSha256":"...", "allowDownload":false,
+ *                "useGpu":true, "translate":false, "maxCharsPerLine":42, "maxLines":2, "rtlMarks":true}.
+ * p may be NULL when transcribing a mediaPath directly; required when "sequence" is set. */
+QD_API qd_id qd_transcribe_start(qd_project* p, const char* options_json);
+/* Live/final status JSON: {"id","state","progress","backend","model","language","detectedLanguage",
+ * "segmentCount","segments":[{"start","end","text","wrappedText","rtl"}],"error"}. */
+QD_API const char* qd_transcribe_status_json(qd_id job_id);
+/* Completed SubRip (.srt) string for a finished job (or NULL with qd_last_error). */
+QD_API const char* qd_transcribe_result_srt(qd_id job_id);
+/* Cooperatively cancel a running transcription job (1 ok, 0 error). */
+QD_API int qd_transcribe_cancel(qd_id job_id);
+/* Wait for a transcription job to finish (timeout_ms <= 0 waits indefinitely). Returns 1 done, 0 timeout, -1 error. */
+QD_API int qd_transcribe_wait(qd_id job_id, int timeout_ms);
+/* Place an RTL-aware subtitle clip on a video track (undoable; returns clip id or 0).
+ * options_json (optional): {"font","fontSize","textColor":[r,g,b,a],"bgColor":[r,g,b,a],"maxCharsPerLine","maxLines","language"}. */
+QD_API qd_id qd_subtitle_add_clip(qd_project* p, qd_id seq, qd_id track, const char* text, double start,
+                                  double duration, const char* options_json);
+/* Place every segment of a finished transcription job onto `track` (track == 0 creates a "Subtitles" video track).
+ * Returns number of subtitle clips added, or -1 on error. */
+QD_API int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id job_id,
+                                           const char* options_json);
 /* ---- audio capture (WASAPI input on Windows + virtual test devices on Linux/CI) */
 typedef struct qd_audio_capture qd_audio_capture;
 /* JSON array of capture devices: [{"id","name","isDefault","isVirtual","sampleRate","channels"}]. */
