@@ -1364,8 +1364,13 @@ jobs:
           # A still from the fuzz corpus, so the same path sees a second file it will not take.
           Copy-Item fuzz\corpus\psd\a.psd (Join-Path $dir 'a.psd') -Force
           $d = $dir -replace '\\','/'
+          # The import is followed by two steps that must succeed: the refused file has to leave the program able to
+          # keep working, and a run that ends on the refusal itself exits 2 (a step reported an error) and never
+          # reaches the picture. The still that imported is placed and selected, so the proof is a picture of a live
+          # program taken after the refusal, not a picture of the refusal.
           $steps = '[["project.create",{"name":"Refused","location":"' + $d + '"}],' +
-                   '["media.importChecked",{"files":["' + $d + '/truncated.mp4","' + $d + '/a.psd"]}]]'
+                   '["media.importChecked",{"files":["' + $d + '/truncated.mp4","' + $d + '/a.psd"]}],' +
+                   '["timeline.place",{"media":[0]}],["clip.select",{"index":0}]]'
           [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
           $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
           $env:FILMDRAFT_SHOT = "$dir\shot.png"
@@ -1389,11 +1394,21 @@ jobs:
           Get-Content "$dir\app.log" -ErrorAction SilentlyContinue | Select-Object -Last 10 | Write-Host
           Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
           Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\Crashes\*" $out -Recurse -ErrorAction SilentlyContinue
+          # Two things have to be true, and either one alone is not enough:
+          # 1. the program came back inside the watchdog - a hang or a crash code is the failure this step exists for;
+          # 2. the trace shows the file WAS refused, so a run where it was silently accepted cannot pass as proof.
+          $refused = Select-String -Path "$dir\trace.txt" -Pattern 'truncated.mp4' -SimpleMatch -ErrorAction SilentlyContinue |
+                     Where-Object { $_.Line -match 'cannot open|Invalid data|refus' }
           if ($verdict -ne 'exit 0') {
             Write-Error "a file the checker refuses did not come back ($verdict): the interface did not survive it"
             exit 1
           }
-          Write-Host 'the refused file came back: no hang, no crash'
+          if (-not $refused) {
+            Write-Error 'the truncated file was not refused: the checker accepted it, so this run proves nothing'
+            exit 1
+          }
+          Write-Host "the refused file came back: exit 0, and the trace shows it refused - $($refused[0].Line.Trim())"
+          Write-Host 'the steps after it ran: the still was placed and selected, so the picture is of a live program'
       - name: The five steps, three times, with a dump when one of them does not return
         shell: pwsh
         timeout-minutes: 40
