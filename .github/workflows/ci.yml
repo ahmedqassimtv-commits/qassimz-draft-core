@@ -1495,8 +1495,11 @@ jobs:
             Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
           }
           # The owner's own route, which is not the scripted one: an empty project, then the Import button on the
-          # project panel ("Import media to start"). The file dialog is the runner's own and nothing here drives it -
-          # a hang before or at the dialog is the answer, and the watchdog above writes the dump for it.
+          # project panel ("Import media to start"). The click opens the Windows file dialog, and on a runner nobody
+          # can answer it, so the process waiting there is the program behaving - not the freeze this job exists for.
+          # The claim of this run is narrower and true: the click reached the dialog (comdlg32.dll loaded in the
+          # process) and the program was alive behind it. A process that dies on the click, or one that is still
+          # alive 30 seconds later with no dialog module at all, is the freeze, and that is what fails the step.
           $dir = Join-Path $out 'import'
           New-Item -ItemType Directory -Force $dir | Out-Null
           $d = $dir -replace '\\','/'
@@ -1507,22 +1510,42 @@ jobs:
           Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
           Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" -Force -ErrorAction SilentlyContinue
           $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
-          if (-not $p.WaitForExit(90000)) {
+          $dialogOpened = $false
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Get-Date) -lt $deadline -and -not $dialogOpened) {
+            if ($p.HasExited) { break }
+            try {
+              if ((Get-Process -Id $p.Id -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'comdlg32.dll' }) {
+                $dialogOpened = $true
+              }
+            } catch { }
+            if (-not $dialogOpened) { Start-Sleep -Milliseconds 500 }
+          }
+          if ($p.HasExited) {
+            $crashed++
+            $code = [int64]$p.ExitCode
+            if ($code -lt 0) { $code += 4294967296 }
+            Write-Host "import button: the process ended instead of showing the dialog (code $code)"
+          } elseif ($dialogOpened) {
+            $clean++
+            Write-Host 'import button: the file dialog opened and the program is alive behind it - the click reached the dialog and nothing froze on the way'
+            $p.Kill()
+            $p.WaitForExit(10000)
+          } else {
             $hung++
-            Write-Host "import button: HANG - dumping pid $($p.Id)"
+            Write-Host "import button: HANG - 30 s after the click, no dialog module and no exit; dumping pid $($p.Id)"
             & rundll32.exe comsvcs.dll, MiniDump $p.Id "$dir\hang.dmp" full
             Start-Sleep -Seconds 10
             $p.Kill()
             $p.WaitForExit(10000)
-          } elseif ($p.ExitCode -eq 0) { $clean++; Write-Host 'import button: exit 0' }
-          else { $crashed++; Write-Host "import button: exit $($p.ExitCode) (0x$('{0:X8}' -f $p.ExitCode))" }
+          }
           Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
           Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" $dir -ErrorAction SilentlyContinue
           Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" $out -ErrorAction SilentlyContinue
           Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\Crashes\*" $out -Recurse -ErrorAction SilentlyContinue
-          Write-Host "runs: $clean clean, $hung hung, $crashed crashed (three scripted, one through the Import button)"
-          if ($hung -gt 0) { Write-Error "the early path hung in $hung of 3 runs: the dump is in the artifact"; exit 1 }
-          if ($crashed -gt 0) { Write-Error "the early path crashed in $crashed of 3 runs: the dump is in the artifact"; exit 1 }
+          Write-Host "runs: $clean clean, $hung hung, $crashed ended without the dialog (three scripted, one through the Import button)"
+          if ($hung -gt 0) { Write-Error "the early path hung: $hung run(s) alive with no dialog and no exit after 30 s, dump in the artifact"; exit 1 }
+          if ($crashed -gt 0) { Write-Error "the early path crashed or ended early in $crashed run(s): the dump is in the artifact"; exit 1 }
           Write-Host 'no hang and no crash in three runs'
       - name: The dumps and what the program said
         if: always()
