@@ -119,13 +119,21 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     text(label, {pic.x + 24, pic.bottom() - 34, lw - 16, 13}, 11, C::text);
     auto& ph = hit(pic, "ref:pic");
     ph.right = [this](const Mouse& m) { referenceMenu(m.x, m.y); };
-    // footer: timecode, Fit, resolution, settings, duration
     const float y1 = pic.bottom();
-    text(tc(time), {b.x + 10, y1 + 7, 80, 14}, 12, C::accent, 400, 0, true);
-    dropdown("ref:fit", {b.x + 91, y1 + 4, 43, 20}, "Fit", nullptr);
+    // footer (board C-MonitorFooter): the position timecode is bare text at the width of its own string, 10 px
+    // inside the panel; 12 px after it the zoom chip; the resolution chip and the duration are grouped at the right
+    // edge, the duration ending 10 px in and the chip 12 px before it. At a narrow panel the gap gives, not the
+    // string.
+    const std::string tcPos = tc(time), tcDur = tc(dur);
+    const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
+    const float durRight = b.right() - 10, chipW = 46, chipX = durRight - durw - 12 - chipW, fitW = 43;
+    float fitX = b.x + 10 + tcw + 12;
+    if (fitX + fitW > chipX - 8) fitX = std::max(b.x + 10 + tcw + 4, chipX - 8 - fitW);
+    text(tcPos, {b.x + 10, y1 + 7, tcw + 1, 14}, 12, C::accent, 400, 0, true);
+    dropdown("ref:fit", {fitX, y1 + 4, fitW, 20}, "Fit", nullptr);
     const char* res = fd::qualityLabel(m_ref.quality);
-    dropdown("ref:res", {b.right() - 167, y1 + 4, 46, 20}, res, [this, b, y1] { referenceMenu(b.right() - 167, y1 + 26); });
-    text(tc(dur), {b.right() - 82, y1 + 7, 74, 14}, 12, C::text, 400, 2, true);
+    dropdown("ref:res", {chipX, y1 + 4, chipW, 20}, res, [this, chipX, y1] { referenceMenu(chipX, y1 + 26); });
+    text(tcDur, {durRight - durw, y1 + 7, durw, 14}, 12, C::text, 400, 2, true);
     // the scrub bar (its own playhead when not ganged)
     const Rect bar{b.x + 10, y1 + 30, b.w - 20, 12};
     m_c->fillRect({bar.x, bar.y + 4, bar.w, 2}, T(C::sliderTrack));

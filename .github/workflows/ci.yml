@@ -609,6 +609,68 @@ jobs:
             panels.log
             panels.err
           if-no-files-found: warn
+      # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
+      # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
+      # smallest one the program allows. The area a panel gets is the window minus 8 px across and 78 px down
+      # (Frame.cpp:62), so 1440x900 is 1432 x 822, 1280x800 is 1272 x 722 and 1024x640 - the floor, Tokens.h:75 -
+      # is 1016 x 562. Each picture is checked against the size that was asked for, so a window the runner clamped
+      # is caught here rather than read as a layout defect later.
+      - name: The monitor footer row at three widths, in both themes
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $steps = @(
+            @('project.create', @{ name = 'Row' }),
+            @('media.import', @{ files = @($media) }),
+            @('media.open', @{ index = 0 })
+          ) | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path row-steps.json -Value $steps -Encoding utf8
+          Add-Type -AssemblyName System.Drawing
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800', '1024x640')) {
+              # A scripted run leaves a recovery snapshot behind, and the next start opens the "closed unexpectedly"
+              # dialog over the picture. It is cleared before every run and after the last one.
+              Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+              $png = "$PWD\row-$theme-$size.png"
+              if (Test-Path $png) { Remove-Item $png }
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SCRIPT = "$PWD\row-steps.json"
+              $env:FILMDRAFT_SHOT = $png
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "row-$theme-$size.log" -RedirectStandardError "row-$theme-$size.err"
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size did not close in 90 s"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $size exited with $($p.ExitCode) and saved no picture"; Get-Content "row-$theme-$size.log" -ErrorAction SilentlyContinue | Write-Host; $failed = $true; continue }
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $want = [int]($size.Split('x')[0])
+                Write-Host "$theme $size -> $($bmp.Width)x$($bmp.Height)"
+                # The picture is the client area, which is a few pixels narrower than the window (its frame), so the
+                # test is that it is not far short: a window the runner clamped shows up as a picture well under the
+                # width that was asked for, and that width would not be the one measured.
+                if ($bmp.Width -lt ($want - 24)) {
+                  Write-Host "the window was clamped: asked for $size and the picture is $($bmp.Width)x$($bmp.Height)"
+                  $failed = $true
+                }
+              } finally { $bmp.Dispose() }
+            }
+          }
+          Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+          if ($failed) { Write-Error 'the monitor footer row step failed; the lines above say which width or theme'; exit 1 }
+      - name: Keep the row pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-row
+          path: |
+            row-*.png
+            row-*.log
+            row-*.err
+          if-no-files-found: warn
       # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
       # pictured at the same size and compared: the light picture must not still be dark anywhere.
       - name: Home in the dark and light themes

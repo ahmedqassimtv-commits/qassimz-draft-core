@@ -161,8 +161,19 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const double dur = program ? ((m_in >= 0 && m_out > m_in) ? m_out - m_in : m_duration)
                                : ((m_src.in >= 0 && m_src.out > m_src.in) ? m_src.out - m_src.in : m_src.duration);
     const float y1 = pic.bottom();
-    text(timecode(pos, fps), {b.x + 10, y1 + 7, 74, 14}, 12, C::accent, 400, 0, true);
-    dropdown(side + ":fit", {b.x + 88, y1 + 4, 43, 20}, "Fit", [this, b, y1] {
+    // Row 1 is the board's own row (C-MonitorFooter): the position timecode is bare text at the width of its own
+    // string, 10 px inside the panel; 12 px after it the zoom chip; then the resolution chip, the wrench and the
+    // duration grouped at the right edge - the duration ending 10 px in, the wrench 12 px before it, the chip 12 px
+    // before that. Nothing is padded out to fill the row: the slack sits between the two groups, and at a narrow
+    // panel it is the gap that gives, not the string.
+    const std::string tcPos = timecode(pos, fps), tcDur = timecode(dur, fps);
+    const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
+    const float durRight = b.right() - 10, wrenchX = durRight - durw - 12 - 14;
+    const float chipW = 46, chipX = wrenchX - 12 - chipW, fitW = 43;
+    float fitX = b.x + 10 + tcw + 12;
+    if (fitX + fitW > chipX - 8) fitX = std::max(b.x + 10 + tcw + 4, chipX - 8 - fitW);
+    text(tcPos, {b.x + 10, y1 + 7, tcw + 1, 14}, 12, C::accent, 400, 0, true);
+    dropdown(side + ":fit", {fitX, y1 + 4, fitW, 20}, "Fit", [this, fitX, y1] {
         std::vector<MenuItem> items;
         for (const char* z : {"Fit", "10%", "25%", "50%", "75%", "100%", "150%", "200%", "400%"}) {
             MenuItem it;
@@ -171,10 +182,10 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             it.checked = it.enabled;
             items.push_back(it);
         }
-        menu(items, b.x + 88, y1 + 26);
+        menu(items, fitX, y1 + 26);
     });
     const std::string q = program ? qualityLabel(m_quality) : "1/2";
-    dropdown(side + ":quality", {b.right() - (program ? 166 : 160), y1 + 4, program ? 45.f : 46.f, 20}, q, [this, program, b, y1] {
+    dropdown(side + ":quality", {chipX, y1 + 4, chipW, 20}, q, [this, program, chipX, y1] {
         if (!program) return;
         std::vector<MenuItem> items;
         // The resolutions the engine can render at. The playback quality is a multiplier on the frame's size, so 1/8
@@ -188,16 +199,16 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             it.checked = checked(cmd);
             items.push_back(it);
         }
-        command(menu(items, b.right() - 166, y1 + 26));
+        command(menu(items, chipX, y1 + 26));
     });
-    iconButton(side + ":wrench", "wrench", {b.right() - (program ? 113.f : 106.f), y1 + 4, 22, 22}, 14, C::textMuted, [this, b, y1] {
+    iconButton(side + ":wrench", "wrench", {wrenchX - 2, y1 + 4, 18, 20}, 14, C::textMuted, [this, wrenchX, y1] {
         if (const Menu* m = m_menus.contextMenu("PROGRAM MONITOR")) {
             auto items = m->items;
             bind(items);
-            command(menu(items, b.right() - 113, y1 + 28));
+            command(menu(items, wrenchX, y1 + 28));
         }
     });
-    text(timecode(dur, fps), {b.right() - 90, y1 + 7, 80, 14}, 12, C::text, 400, 2, true);
+    text(tcDur, {durRight - durw, y1 + 7, durw, 14}, 12, C::text, 400, 2, true);
     // Row 2: the scrub bar with In..Out (amber 40 %) and the playhead mark; drag to scrub.
     const Rect scrub{b.x + 10, y1 + 28, b.w - 20, 15};
     m_c->fillRect({scrub.x, scrub.bottom() - 1, scrub.w, 1}, T(C::divider));
