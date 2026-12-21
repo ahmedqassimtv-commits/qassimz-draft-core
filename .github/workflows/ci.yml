@@ -1034,7 +1034,22 @@ jobs:
               Write-Host "$theme $size`: the card is $($cw)x$($ch) at ($cx,$cy); the monitor's picture is $($pw)x$($ph); the window is $($winW)x$($winH)"
               if ($cw -lt 300 -or $ch -lt 150) { Write-Host "$theme $size`: the card is too small to be the Button Editor"; $failed = $true }
               if ($cx -lt 0 -or $cy -lt 0 -or ($cx + $cw) -gt ($winW + 1) -or ($cy + $ch) -gt ($winH + 1)) { Write-Host "$theme $size`: the card is outside the window"; $failed = $true }
-              if ($size -eq '1024x640' -and $cw -le $pw) { Write-Host "$theme $size`: the card ($($cw) wide) is not wider than the monitor's picture ($($pw)): it is still sized to the panel"; $failed = $true }
+              # The check that can actually fail on the old behaviour: a card drawn inside the panel's own paint is
+              # clipped at the panel's edge, so no pixel of it can exist outside the monitor's picture. This counts the
+              # card's own colour along a row through the middle of the card, outside that picture.
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $row = [int][math]::Min($bmp.Height - 1, [math]::Max(0, $cy + $ch / 2))
+                $px0 = [int]$m.Groups[5].Value; $pxw = [int]$pw
+                $outside = 0; $inside = 0
+                for ($x = 0; $x -lt $bmp.Width; $x++) {
+                  $c = $bmp.GetPixel($x, $row)
+                  if (-not ($c.R -eq 30 -and $c.G -eq 30 -and $c.B -eq 30)) { continue }
+                  if ($x -lt $px0 -or $x -ge ($px0 + $pxw)) { $outside++ } else { $inside++ }
+                }
+                Write-Host "$theme $size`: along the card's middle row (y=$row) $outside px of card colour are outside the monitor's picture and $inside inside it"
+                if ($outside -lt 40) { Write-Host "$theme $size`: no card pixel outside the panel: the popup is still clipped to the monitor"; $failed = $true }
+              } finally { $bmp.Dispose() }
             }
           }
           if ($failed) { Write-Error 'the Button Editor pictures are missing or the card is not whole; the lines above say which'; exit 1 }
