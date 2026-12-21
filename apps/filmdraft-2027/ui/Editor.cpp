@@ -1223,7 +1223,9 @@ void Editor::command(const std::string& cmd) {
         // A new text layer opens in the Title tool straight away (board TitleEdit): the tool is where its words,
         // its box and its handles are. A caption has no such board, so it asks for its words in place.
         if (cmd == "layer:text") {
-            if (const qd_id clip = addTextLayer("Title", false)) openTitleTool(clip);
+            // A title is the board's lower third (plate, amber bar, role and name), so the door makes that graphic
+            // and opens it in the Title tool, where its words, its box and its handles are.
+            if (const qd_id clip = addTitleGraphic("Title", "")) openTitleTool(clip);
             return;
         }
         askText("New Caption", "", [this](const std::string& t) {

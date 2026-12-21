@@ -623,7 +623,7 @@ jobs:
             @('project.create', @{ name = 'Title' }),
             @('media.import', @{ files = @($media) }),
             @('sequence.fromMedia', @{}),
-            @('title.open', @{})
+            @('title.open', @{ name = 'Karim Saleh'; role = 'Boat captain · Aswan' })
           ) | ConvertTo-Json -Depth 5 -Compress
           Set-Content -Path title-steps.json -Value $steps -Encoding utf8
           $env:FILMDRAFT_SCRIPT = "$PWD\title-steps.json"
