@@ -3174,6 +3174,8 @@ int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id
         return -1;
     }
     return static_cast<int>(r.value().size());
+}
+
 // ---------------------------------------------------------------- audio capture
 struct qd_audio_capture {
     AudioCapture impl;
