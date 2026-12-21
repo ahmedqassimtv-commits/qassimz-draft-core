@@ -46,6 +46,26 @@ Every Skia reference is in qcore, behind `option(QASSIMZ_WITH_SKIA ... OFF)` (`q
 builds when switched on is a link smoke against pinned prebuilt artifacts. It is a future direction, not something the
 editor paints through today.
 
+## How Premiere and Resolve do it
+
+Neither uses Vulkan or Direct3D for effects processing. Both choose one vendor compute API per machine:
+
+- **Premiere** exposes its renderer as "Mercury Playback Engine GPU Acceleration (OpenCL/CUDA/Metal)": CUDA on NVIDIA,
+  OpenCL on AMD and Intel, Metal on macOS (Adobe help, "GPU Accelerated Rendering & Hardware Encoding/Decoding", last
+  updated 16 May 2023). Adobe's current Mercury page likewise requires CUDA on NVIDIA cards.
+- **DaVinci Resolve** makes it a setting: "GPU processing mode: Lets you set DaVinci Resolve to use the OpenCL, CUDA,
+  or Metal GPU computing APIs for doing effects processing", with the manual's own recommendation - Metal on macOS,
+  OpenCL for AMD on Windows and Linux, CUDA for NVIDIA (Resolve 21 reference manual, chapter 4, System and User
+  Preferences).
+
+That shape - an abstraction over three vendor APIs rather than one graphics API - is the older one, and it is where
+Resolve's reputation for being quicker on NVIDIA comes from: CUDA is the best-supported of the three and it is the one
+NVIDIA gets.
+
+Vulkan compute is the modern replacement for what OpenCL does in that list: one API that reaches AMD, NVIDIA and Intel
+alike, which is why this engine has one path and not three. That is a record of the industry shape, not an argument for
+a rewrite.
+
 ## What CI actually exercises
 
 - **Linux, "GPU on lavapipe"**: builds with `libvulkan-dev` and `mesa-vulkan-drivers`, and gets a real device -
