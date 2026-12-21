@@ -749,6 +749,29 @@ jobs:
             panels-*.log
             panels-*.err
           if-no-files-found: warn
+      # A step that dies leaves an exit code and nothing else: 0xC000041D says a window callback threw, not what it
+      # was drawing. The program writes a report and a minidump into Crashes, and every message it showed into
+      # events.log; both ride with the run, from every step in this job, because the failure moves between them.
+      - name: Keep the crash reports and the event log
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crashes-out | Out-Null
+          if (Test-Path (Join-Path $dir 'Crashes')) {
+            Copy-Item (Join-Path $dir 'Crashes\*') crashes-out -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($f in @('events.log', 'hang.dmp', 'hang.dmp.txt')) {
+            if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) crashes-out -Force }
+          }
+          Get-ChildItem crashes-out -Recurse -File | ForEach-Object { Write-Host "$($_.Name): $($_.Length) bytes" }
+      - name: Upload the crash reports and the event log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-crashes-events
+          path: crashes-out/**
+          if-no-files-found: warn
       # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
       # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
       # smallest one the program allows. The area a panel gets is the window minus 8 px across and 78 px down

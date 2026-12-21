@@ -250,6 +250,11 @@ public:
     int run();
     // One frame into the window's target, the same path WM_PAINT takes.
     void paintFrame();
+    // A throw inside the window procedure or the paint used to leave the callback as an unhandled exception, which
+    // Windows turns into 0xC000041D and the program is gone with no word about what it was drawing. Both are lines in
+    // events.log now, and the program keeps running.
+    void paintFailure(const std::string& what);
+    void messageFailure(UINT msg, const std::string& what);
 
     // fd::Host
     void invalidate() override { if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE); }
@@ -1087,8 +1092,35 @@ LRESULT CALLBACK aboutProc(HWND h, UINT m, WPARAM w, LPARAM l) {
 
 // ---------------------------------------------------------------- the window
 LRESULT CALLBACK AppShell::proc(HWND h, UINT m, WPARAM w, LPARAM l) {
-    if (g_shell && g_shell->m_hwnd == h) return g_shell->handle(m, w, l);
+    if (g_shell && g_shell->m_hwnd == h) {
+        try {
+            return g_shell->handle(m, w, l);
+        } catch (const std::exception& e) {
+            g_shell->messageFailure(m, e.what());
+            return 0;
+        } catch (...) {
+            g_shell->messageFailure(m, "an unknown exception");
+            return 0;
+        }
+    }
     return DefWindowProcW(h, m, w, l);
+}
+
+void AppShell::paintFailure(const std::string& what) {
+    static std::string last;
+    if (what == last) return;  // one line per distinct failure, not one per frame
+    last = what;
+    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Paint failed", what);
+    std::fprintf(stderr, "paint failed: %s\n", what.c_str());
+}
+
+void AppShell::messageFailure(UINT msg, const std::string& what) {
+    static std::string last;
+    const std::string line = "WM_" + std::to_string(unsigned(msg)) + ": " + what;
+    if (line == last) return;
+    last = line;
+    fd::appendEventLine(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro", "Message failed", line);
+    std::fprintf(stderr, "message failed: %s\n", line.c_str());
 }
 
 void AppShell::paintFrame() {
@@ -1096,7 +1128,13 @@ void AppShell::paintFrame() {
     RECT rc{};
     GetClientRect(m_hwnd, &rc);
     m_canvas->begin();
-    m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
+    try {
+        m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
+    } catch (const std::exception& e) {
+        paintFailure(e.what());
+    } catch (...) {
+        paintFailure("an unknown exception");
+    }
     if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
         if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
             m_canvas = std::move(c.value());
