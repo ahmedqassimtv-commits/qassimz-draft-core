@@ -126,7 +126,7 @@ EXT_TEST(external_encoder_a_missing_program_is_a_sentence_not_a_crash) {
 EXT_TEST(external_encoder_says_which_codings_it_can_write) {
     const std::string exe = standIn();
     if (exe.empty()) {
-        std::printf("  external encoder: no stand-in built here, skipped\n");
+        std::printf("  external encoder: NOT PROVEN here: no stand-in encoder in this build (the FFmpeg here has no x264/x265)\n");
         return;
     }
     ScopedEncoderPath stand(exe);
@@ -147,7 +147,7 @@ EXT_TEST(external_encoder_writes_a_picture_a_reader_opens) {
     }
     const std::string exe = standIn();
     if (exe.empty()) {
-        std::printf("  external encoder: no stand-in built here, skipped\n");
+        std::printf("  external encoder: NOT PROVEN here: no stand-in encoder in this build (the FFmpeg here has no x264/x265)\n");
         return;
     }
     ScopedEncoderPath stand(exe);
@@ -185,7 +185,7 @@ EXT_TEST(external_encoder_quality_changes_the_file) {
     }
     const std::string exe = standIn();
     if (exe.empty()) {
-        std::printf("  external encoder: no stand-in built here, skipped\n");
+        std::printf("  external encoder: NOT PROVEN here: no stand-in encoder in this build (the FFmpeg here has no x264/x265)\n");
         return;
     }
     ScopedEncoderPath stand(exe);
@@ -213,7 +213,7 @@ EXT_TEST(external_encoder_keeps_the_sound_the_process_does_not_write) {
     }
     const std::string exe = standIn();
     if (exe.empty()) {
-        std::printf("  external encoder: no stand-in built here, skipped\n");
+        std::printf("  external encoder: NOT PROVEN here: no stand-in encoder in this build (the FFmpeg here has no x264/x265)\n");
         return;
     }
     ScopedEncoderPath stand(exe);
@@ -276,7 +276,7 @@ EXT_TEST(external_encoder_the_row_says_who_writes_it) {
     }
     const std::string exe = standIn();
     if (exe.empty()) {
-        std::printf("  external encoder: no stand-in built here, matrix half skipped\n");
+        std::printf("  external encoder: NOT PROVEN here: no stand-in encoder in this build, so the matrix half did not run\n");
         return;
     }
     ScopedEncoderPath stand(exe);
@@ -298,7 +298,7 @@ EXT_TEST(external_encoder_is_found_beside_the_program) {
     }
     const std::string exe = standIn();
     if (exe.empty()) {
-        std::printf("  external encoder: no stand-in built here, skipped\n");
+        std::printf("  external encoder: NOT PROVEN here: no stand-in encoder in this build (the FFmpeg here has no x264/x265)\n");
         return;
     }
 #ifdef _WIN32

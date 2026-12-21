@@ -51,6 +51,7 @@
 #include "detail/com_helpers.hpp"
 #include "detail/log_best_effort.hpp"
 #include "detail/ui_asset.hpp"
+#include "detail/ui_route.hpp"
 #include "detail/utf8.hpp"
 #include "detail/webview2_include.hpp"
 #include "qcore/error.hpp"
@@ -1222,7 +1223,10 @@ class webview_adapter : public webview {
         !step.has_value()) {
       return step;
     }
-    if (options_.lookup_frame_result) {
+    // Registered for every host, not only a preview-enabled one: this handler is how the UI's own files reach the
+    // page, and the frame-result route is a branch inside it (on_frame_resource). Registering it only when there
+    // was a lookup left FontDraft - a UI with no preview route - with a window that loaded nothing.
+    if (detail::registers_ui_handler(options_.security.allowed_host)) {
       result_origin_ = "https://" + options_.security.allowed_host;
       // Filter the whole UI origin, not only the results prefix: the route
       // itself stays narrow (the handler checks the prefix), while a request
@@ -1382,8 +1386,8 @@ class webview_adapter : public webview {
       }
       const std::string url = cotaskmem_to_utf8(uri);
       const std::string prefix = result_origin_ + "/results/";
-      if (!url.starts_with(prefix)) {
-        if (url.starts_with(ui_origin_)) {
+      if (detail::classify_ui_request(url, ui_origin_, result_origin_) != detail::ui_request::frame_result) {
+        if (detail::classify_ui_request(url, ui_origin_, result_origin_) == detail::ui_request::ui_asset) {
           return serve_ui_asset(url, cotaskmem_to_utf8(method), args);
         }
         // A results request that arrives under another spelling is the one
@@ -1394,7 +1398,9 @@ class webview_adapter : public webview {
         }
         return S_OK;
       }
-      const auto bytes = cotaskmem_to_utf8(method) == "GET"
+      // No lookup configured: the route is simply not there. Calling the empty std::function would throw inside a
+      // noexcept callback and take the process down, which is a worse answer than an empty 404.
+      const auto bytes = options_.lookup_frame_result && cotaskmem_to_utf8(method) == "GET"
           ? options_.lookup_frame_result(std::string_view(url).substr(result_origin_.size()))
           : nullptr;
       // The route is the only way the page can reach a result, so a request

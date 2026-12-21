@@ -86,6 +86,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The mistakes-log check below asks git what this pull request changed, which needs the base commit.
+          fetch-depth: 0
       # The port's own manifests at the pinned baseline, so the licence gate also checks the resolved plan.
       - name: vcpkg ports at the manifest baseline
         run: |
@@ -96,6 +99,25 @@ jobs:
       # The count gate's own tests: the properties that stop it thrashing are checked, not assumed.
       - name: Count gate self-test
         run: python3 tools/ci/test_count_gate.py
+      # docs/mistakes.md is assembled from docs/mistakes.d/, one file per entry, because every lane appending to one
+      # list made it the conflict file on nearly every pull request - and a conflicted pull request gets no CI run at
+      # all, since GitHub cannot build the merge commit it would test.
+      - name: The mistakes log is one file per entry, and the file is not edited by hand
+        run: |
+          python3 tools/ci/mistakes.py --self-test
+          python3 tools/ci/mistakes.py --check-fragments
+          # A pull request that touches the assembled file must have it exactly equal to what its own fragments
+          # assemble to. That allows the conversion itself, and refuses a row typed straight into the file - which is
+          # what made every lane conflict on it.
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qx 'docs/mistakes.md'; then
+              python3 tools/ci/mistakes.py --check || {
+                echo "docs/mistakes.md is assembled from docs/mistakes.d/ - add a fragment with" >&2
+                echo "  python3 tools/ci/mistakes.py --add <row-file> --lane <lane>" >&2
+                exit 1
+              }
+            fi
+          fi
       - name: FFmpeg licence (manifest, resolved plan, configure flags)
         run: |
           python3 .github/scripts/check_ffmpeg_licence.py --self-test
@@ -116,6 +138,20 @@ jobs:
           python3 tools/ci/check_encoder_boundary.py
       - name: Standard headers (MSVC brings none in through others)
         run: python3 tools/ci/check_includes.py
+      # The host's UI resource handler serves the UI's own files, and the /results/ route is a branch inside it. It
+      # was registered only when the host had a frame-result lookup, so FontDraft - a UI with no preview route -
+      # registered nothing and its window loaded nothing. A source gate because webview.cpp needs Windows and a
+      # WebView2 runtime, which no job here has.
+      - name: The UI resource handler is registered for every host
+        run: |
+          python3 tools/ci/check_ui_handler.py --self-test
+          python3 tools/ci/check_ui_handler.py
+
+      # A board picture WIC cannot decode draws as an empty box with no error and no placeholder, which is what 231
+      # .webp assets did on every machine without the Store's WebP package. One second here, and the next asset that
+      # would do it is caught before it lands.
+      - name: Board pictures are formats Windows decodes (no .webp, .exr or .psd)
+        run: python3 tools/ci/check_board_assets.py
       # A merge that leaves a conflict marker in a source file stops every job with "version control conflict marker
       # in file" - a red run for something the change never did. One second here, before anything is built.
       - name: No conflict marker in any tracked source file
@@ -401,6 +437,19 @@ jobs:
       - name: Tests (qcore modules)
         shell: pwsh
         run: ctest --test-dir build/windows-release/qcore -j4 --timeout 300 --output-on-failure --output-junit "$PWD/qcore-junit.xml"
+      # The pipe to a separate encoder process is proven on Linux and ASAN, where the build has x264/x265. This
+      # build's FFmpeg has neither, so those checks print NOT PROVEN and do not run - which used to be a silent line
+      # inside a green run. It is said out loud here, as a warning on the run itself.
+      - name: What the encoder-process checks did not prove on this build
+        if: always()
+        shell: pwsh
+        run: |
+          $n = (Select-String -Path qd-tests.txt -Pattern 'NOT PROVEN here' -SimpleMatch -AllMatches -ErrorAction SilentlyContinue | Measure-Object).Count
+          if ($n -gt 0) {
+            Write-Host "::warning::$n encoder-process check(s) did not run on Windows: this build's FFmpeg has no x264/x265, so there is no stand-in encoder. The pipe is proven on Linux and ASAN only. Closing this needs GPL encoder features in the Windows test build, which is the owner's licensing decision."
+          } else {
+            Write-Host "every encoder-process check ran on this build"
+          }
       - name: Count gate
         if: always()
         shell: pwsh
@@ -633,21 +682,38 @@ jobs:
           ) | ConvertTo-Json -Depth 5 -Compress
           Set-Content -Path panels-steps.json -Value $steps -Encoding utf8
           $env:FILMDRAFT_SCRIPT = "$PWD\panels-steps.json"
-          $env:FILMDRAFT_SHOT = "$PWD\panels.png"
-          if (Test-Path panels.png) { Remove-Item panels.png }
-          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput panels.log -RedirectStandardError panels.err
-          # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
-          # panels.log is the defect the click step already had fixed.
+          # Both themes, one picture each. The panel ring is a separator and its contrast is measured against the
+          # surface it is drawn on, which is a different value in each theme: one picture cannot answer for both.
           $failed = $false
-          try {
-            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host 'HANG: the program did not close within 90 s'; $failed = $true }
-            elseif (-not (Test-Path panels.png)) { Write-Host "the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
-            elseif (Test-Path panels.png.error.txt) { Write-Host 'the script its own reason:'; Get-Content panels.png.error.txt | Write-Host; $failed = $true }
-          } finally {
-            Write-Host '--- panels.log'
-            Get-Content panels.log -ErrorAction SilentlyContinue | Write-Host
-            Write-Host '--- panels.err'
-            Get-Content panels.err -ErrorAction SilentlyContinue | Write-Host
+          foreach ($theme in @('dark', 'light')) {
+            $png = "$PWD\panels-$theme.png"
+            if (Test-Path $png) { Remove-Item $png }
+            $env:FILMDRAFT_THEME = $theme
+            $env:FILMDRAFT_SHOT = $png
+            # The app runs twice in this step, and a run that ends leaves recovery state behind: the second run then
+            # opens on the recovery dialog and the picture is of the dialog, not of the panels. Cleared before every
+            # run, not once before the loop - the light picture came back with "FilmDraft Pro closed unexpectedly"
+            # across it, and the dark one was clean.
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "panels-$theme.log" -RedirectStandardError "panels-$theme.err"
+            # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
+            # panels.log is the defect the click step already had fixed.
+            try {
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: the $theme picture did not close within 90 s"; $failed = $true; continue }
+              elseif (-not (Test-Path $png)) { Write-Host "the $theme picture exited with $($p.ExitCode) and saved nothing"; $failed = $true; continue }
+              elseif (Test-Path "$png.error.txt") { Write-Host "the $theme picture gave its own reason:"; Get-Content "$png.error.txt" | Write-Host; $failed = $true; continue }
+              else {
+                Add-Type -AssemblyName System.Drawing
+                $bmp = [System.Drawing.Image]::FromFile($png)
+                Write-Host "$theme picture: $($bmp.Width)x$($bmp.Height)"
+                $bmp.Dispose()
+              }
+            } finally {
+              Write-Host "--- panels-$theme.log"
+              Get-Content "panels-$theme.log" -ErrorAction SilentlyContinue | Write-Host
+              Write-Host "--- panels-$theme.err"
+              Get-Content "panels-$theme.err" -ErrorAction SilentlyContinue | Write-Host
+            }
           }
           if ($failed) { Write-Error 'the panels picture step failed; the program output above says why'; exit 1 }
       - name: Keep the panels picture
@@ -656,9 +722,108 @@ jobs:
         with:
           name: filmdraft2027-panels
           path: |
-            panels.png
-            panels.log
-            panels.err
+            panels-*.png
+            panels-*.log
+            panels-*.err
+          if-no-files-found: warn
+      # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
+      # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
+      # smallest one the program allows. The area a panel gets is the window minus 8 px across and 78 px down
+      # (Frame.cpp:62), so 1440x900 is 1432 x 822, 1280x800 is 1272 x 722 and 1024x640 - the floor, Tokens.h:75 -
+      # is 1016 x 562. Each picture is checked against the size that was asked for, so a window the runner clamped
+      # is caught here rather than read as a layout defect later.
+      - name: The monitor footer row at three widths, in both themes
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $steps = @(
+            @('project.create', @{ name = 'Row' }),
+            @('media.import', @{ files = @($media) }),
+            @('media.open', @{ index = 0 })
+          ) | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path row-steps.json -Value $steps -Encoding utf8
+          Add-Type -AssemblyName System.Drawing
+          # The runner's desktop caps how big a window can be, and a window cannot exceed the desktop: the first
+          # attempt asked for 1440x900 and 1280x800 and got 1044x788 both times. So the display is set to the size the
+          # pictures are meant to be taken at, and the step fails loudly if the desktop would not take it rather than
+          # sending three "widths" that are one width.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Display {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+              public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels;
+              public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2;
+              public int dmPanningWidth, dmPanningHeight;
+            }
+            [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+            [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+          }
+          "@
+          $dm = New-Object Display+DEVMODE
+          $dm.dmSize = [System.Runtime.InteropServices.Marshal]::SizeOf($dm)
+          $dm.dmPelsWidth = 1920
+          $dm.dmPelsHeight = 1080
+          $dm.dmFields = 0x80000 -bor 0x100000
+          $rc = [Display]::ChangeDisplaySettings([ref]$dm, 0)
+          $screenW = [Display]::GetSystemMetrics(0)
+          $screenH = [Display]::GetSystemMetrics(1)
+          Write-Host "desktop after the resize request: $($screenW)x$($screenH) (ChangeDisplaySettings returned $rc)"
+          if ($screenW -lt 1440) {
+            Write-Error "the desktop is $($screenW)x$($screenH) and a window cannot be larger than the desktop, so a 1440-wide picture cannot be taken on this runner; the three-width check needs a bigger display"
+            exit 1
+          }
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800', '1024x640')) {
+              # A scripted run leaves a recovery snapshot behind, and the next start opens the "closed unexpectedly"
+              # dialog over the picture. It is cleared before every run and after the last one.
+              Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+              $png = "$PWD\row-$theme-$size.png"
+              if (Test-Path $png) { Remove-Item $png }
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SCRIPT = "$PWD\row-steps.json"
+              $env:FILMDRAFT_SHOT = $png
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "row-$theme-$size.log" -RedirectStandardError "row-$theme-$size.err"
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size did not close in 90 s"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $size exited with $($p.ExitCode) and saved no picture"; Get-Content "row-$theme-$size.log" -ErrorAction SilentlyContinue | Write-Host; $failed = $true; continue }
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $want = [int]($size.Split('x')[0])
+                Write-Host "$theme $size -> $($bmp.Width)x$($bmp.Height)"
+                # The picture is the client area, which is a few pixels narrower than the window (its frame), so the
+                # test is that it is not far short: a window the runner clamped shows up as a picture well under the
+                # width that was asked for, and that width would not be the one measured.
+                if ($bmp.Width -lt ($want - 24)) {
+                  Write-Host "the window was clamped: asked for $size and the picture is $($bmp.Width)x$($bmp.Height)"
+                  $failed = $true
+                }
+              } finally { $bmp.Dispose() }
+            }
+          }
+          Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+          if ($failed) { Write-Error 'the monitor footer row step failed; the lines above say which width or theme'; exit 1 }
+      - name: Keep the row pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-row
+          path: |
+            row-*.png
+            row-*.log
+            row-*.err
           if-no-files-found: warn
       # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
       # pictured at the same size and compared: the light picture must not still be dark anywhere.
@@ -858,6 +1023,28 @@ jobs:
         run: |
           .\build\windows-gpu\qd-tests.exe 2>&1 | Tee-Object -FilePath qd-tests-gpu.txt
           exit $LASTEXITCODE
+      # A GPU build runs checks a GPU-less runner skips (the effects and transfer suites return early without a
+      # device), so it has its own platform key and its own pinned numbers. It had no count gate at all: a GPU build
+      # that silently lost every check still reported a green run.
+      - name: Count gate (GPU build)
+        if: always()
+        shell: pwsh
+        run: |
+          Set-Content -Path changed.txt -Value "" -Encoding utf8
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" | Set-Content -Path changed.txt -Encoding utf8
+          }
+          python tools/ci/count_gate.py --platform windows-gpu --kind qd-tests --output qd-tests-gpu.txt --changed-file changed.txt
+          exit $LASTEXITCODE
+      - name: Keep the counts this job measured
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: counts-windows-gpu
+          path: qd-tests-gpu.txt
+          retention-days: 1
+          if-no-files-found: warn
 
   # Main is the only writer of .github/expected_counts.json. No pull request edits it, so two lanes adding a test can
   # no longer conflict on it for a number the increase rule already allows: an increase, and a suite the file has
@@ -865,7 +1052,9 @@ jobs:
   # number actually moved, so a run it triggers finds nothing to write and the two settle instead of chasing.
   record-counts:
     name: Record the counts main measured
-    needs: [linux, tsan, asan, qcore-tsan, windows]
+    # Every job, not five of them. With gates, fuzz, windows-gpu and acceptance left out, a red run still wrote its
+    # numbers into main: the file main measures everything against was updated by a run that had failed.
+    needs: [linux, tsan, asan, qcore-tsan, windows, windows-gpu, gates, fuzz, acceptance]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -893,6 +1082,7 @@ jobs:
           record tsan junit counts/counts-qcore-tsan/qcore-tsan-junit.xml
           record windows qd-tests counts/counts-windows/qd-tests.txt
           record windows junit counts/counts-windows/qcore-junit.xml
+          record windows-gpu qd-tests counts/counts-windows-gpu/qd-tests-gpu.txt
       - name: Commit only when a number actually moved
         run: |
           set -e
@@ -904,6 +1094,21 @@ jobs:
           git config user.email "instinct@localhost"
           git add .github/expected_counts.json
           git commit -m "ci: record the counts main measured in run ${{ github.run_id }}"
+          git push
+      # The reader opens one file, in date order. The lanes write one file each, so they never touch the same path.
+      - name: Assemble the mistakes log
+        run: |
+          set -e
+          python3 tools/ci/mistakes.py --check-fragments
+          python3 tools/ci/mistakes.py --assemble
+          if git diff --quiet -- docs/mistakes.md; then
+            echo "the mistakes log is already assembled: nothing to commit"
+            exit 0
+          fi
+          git config user.name "Instinct"
+          git config user.email "instinct@localhost"
+          git add docs/mistakes.md
+          git commit -m "docs: assemble the mistakes log from docs/mistakes.d"
           git push
 
   # The owner's measure of "the program is done": a whole editing job driven through the program's own handlers and

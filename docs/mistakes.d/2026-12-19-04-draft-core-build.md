@@ -1,0 +1,1 @@
+| 2026-12-19 | draft-core (build) | Windows release builds did not keep the program's `.pdb`, so a crash dump from the owner's machine could not be symbolised. | A crash report named no function: the addresses in it were useless to whoever read them. | e7d52b1 keeps the `.pdb` beside the binary. |

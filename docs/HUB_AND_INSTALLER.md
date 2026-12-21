@@ -50,7 +50,7 @@ qd_hub_plan(installed, feed, "stable", "foto-draft,sound-draft")
 ```
 C:\Program Files\FilmDraft Pro 2027\
   FilmDraftPro2027.exe              ← البرنامج (مرسوم بـ DraftUI)
-  QassimzDraftCore.dll              ← المحرك المغلق (واجهة C فقط)
+  EffectDraftCore.dll               ← المحرك المغلق (واجهة C فقط)
   avcodec-*.dll avformat-*.dll ...  ← FFmpeg، LGPL، مربوط ديناميكياً
   qassimz-ipc-worker.exe            ← فك الترميز المعزول (AppContainer)
   worker-codecs\                    ← أكواده، كل واحد مثبّت ببصمة SHA-256

@@ -483,8 +483,24 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     wc.lpszClassName = L"FilmDraftPro2027";
     RegisterClassExW(&wc);
     // The title bar carries the logo and the name (Windows draws them), as in Adobe's programs.
+    // FILMDRAFT_SIZE=<w>x<h>: the window opens at that size instead of 1440x900. A picture of the same screen at more
+    // than one width needs a way to ask for one; the runner's desktop clamps anything larger, so a step that wants
+    // 1440 must say so and check what it got.
+    int winW = 1440, winH = 900;
+    if (const std::wstring size = envVar(L"FILMDRAFT_SIZE"); !size.empty()) {
+        const std::size_t x = size.find(L'x');
+        if (x != std::wstring::npos) {
+            try {
+                winW = std::max(1024, std::stoi(size.substr(0, x)));   // Size::minWindowWidth / Height: the program's
+                winH = std::max(640, std::stoi(size.substr(x + 1)));   // own floor, so a request below it is the floor
+            } catch (const std::exception&) {
+                winW = 1440;
+                winH = 900;
+            }
+        }
+    }
     m_hwnd = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FilmDraft Pro", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                             1440, 900, nullptr, nullptr, inst, nullptr);
+                             winW, winH, nullptr, nullptr, inst, nullptr);
     if (!m_hwnd) return false;
     // A dark title bar to match the interface (Windows 10 20H1+ / 11).
     const BOOL dark = TRUE;
@@ -531,7 +547,9 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     if (m_splash) DestroyWindow(m_splash);
     m_splash = nullptr;
     m_splashCanvas.reset();
-    ShowWindow(m_hwnd, SW_SHOWMAXIMIZED);
+    // A run that asked for a size (FILMDRAFT_SIZE) opens normally at that size: maximising overrides the size the
+    // window was created with, which is why every picture of this screen came back at the desktop's own size.
+    ShowWindow(m_hwnd, envVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
     // the check's steps failed (the reason is written beside the picture).
