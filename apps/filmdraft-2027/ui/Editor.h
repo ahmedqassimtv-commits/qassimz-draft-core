@@ -194,6 +194,16 @@ public:
     qd_project* projectForTests() const { return m_project; }
     // Hooks for the tests: the same entry points the mouse uses, without a window.
     void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
+    // The Properties panel's empty state, as the painter and the tests both see it. The sentence gets the room its own
+    // font needs: a panel too narrow for one line wraps it, and no line ends in "...". It used to be one ellipsised
+    // line, which at the narrowest window read "Select a clip in the Timeline to see its prop...".
+    struct EmptyState {
+        float size = 12;
+        float lineHeight = 16;
+        bool wrap = true;
+        bool ellipsis = false;
+    };
+    EmptyState propertiesEmptyStyle() const { return {}; }
     std::vector<std::string> mediaPathsForTests() const {
         std::vector<std::string> o;
         for (const auto& m : m_media) o.push_back(m.path);

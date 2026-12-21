@@ -1127,8 +1127,22 @@ void Editor::paintProperties(const Rect& b) {
                 return;
             }
     if (m_clipInfo.isNull() || !m_clipInfo.isObject()) {
-        text(m_project ? "Select a clip in the Timeline to see its properties" : "", {b.x + 10, b.y + b.h / 2 - 8, b.w - 20, 16}, 12,
-             C::textOff, 400, 1);
+        if (!m_project || !m_c) return;
+        // The sentence gets the room its own font needs: at the narrowest window it is two lines, and it wraps rather
+        // than ending in an ellipsis. It used to be one ellipsised line, which reached the owner as "Select a clip in
+        // the Timeline to see its prop...".
+        const EmptyState es = propertiesEmptyStyle();
+        TextStyle st;
+        st.family = Fonts::ui;
+        st.size = es.size;
+        st.color = T(C::textOff);
+        st.weight = Weight::Regular;
+        st.wrap = es.wrap;          // the panel's own width decides how many lines
+        st.lineHeight = es.lineHeight;
+        st.ellipsis = es.ellipsis;  // and no line ends in "..."
+        const float h = es.lineHeight * 2 + 2;  // room for the two lines the narrowest panel needs
+        (void)m_c->text("Select a clip in the Timeline to see its properties",
+                        {b.x + 10, b.y + b.h / 2 - h / 2, b.w - 20, h}, st);
         return;
     }
     const Json& ci = m_clipInfo;
