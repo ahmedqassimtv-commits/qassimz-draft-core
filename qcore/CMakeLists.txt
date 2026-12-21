@@ -121,7 +121,6 @@ add_subdirectory(engine/qcore-logging)
 add_subdirectory(engine/qcore-security)
 add_subdirectory(engine/qcore-diagnostics)
 add_subdirectory(engine/qcore-ipc)
-add_subdirectory(engine/qcore-livelink)
 add_subdirectory(engine/qcore-json)
 add_subdirectory(engine/qcore-metadata)
 add_subdirectory(engine/qcore-app)
@@ -130,36 +129,34 @@ add_subdirectory(engine/qcore-fonts)
 # ORDER 55 Part 2 + ORDER 56: the image pipeline module. Portable, so it builds
 # on every platform; its Win32 backends arrive in later PRs.
 add_subdirectory(engine/qcore-image)
-add_subdirectory(engine/qcore-vector)
 add_subdirectory(engine/qcore-color)
-add_subdirectory(engine/qcore-render)
-add_subdirectory(engine/qcore-gpu)
 # ORDER 65 item 1: the time base (ticks, rational rates, timecode, frame
 # descriptor). L3, portable. qcore-interchange re-exports the tick constant
 # from here, so this directory is added before it.
 add_subdirectory(engine/qcore-media)
-# audio Stage A: the audio engine (sample formats, buffer and block descriptors,
-# the f32 mix bus, the metering path). L3, portable, links qcore-base only.
-add_subdirectory(engine/qcore-audio)
-add_subdirectory(engine/qcore-video)
-# Stage A stream metadata is portable; FFmpeg is wired only on Windows.
-add_subdirectory(engine/qcore-codec)
-# ORDER 68 Stage A: the text engine (styles, glyphs, shaped runs, lines).
-# L3, portable; Stage A links no shaping engine and opens no font.
-add_subdirectory(engine/qcore-text)
 # ORDER 65 item 2: the typed property model (properties, keyframe tracks,
 # objects). L3, portable, built on qcore-media for the tick.
 add_subdirectory(engine/qcore-project)
 add_subdirectory(engine/qcore-interchange)
 
-# ORDER 55 Part 3 PR 5: the document command stack module. Portable,
-# so it builds on every platform; document/save arrives in PR 6.
-add_subdirectory(engine/qcore-doc)
 
 # ORDER 65 item 5: the C ABI plugin module (loader, registry, builtin importer and
 # effect). L3, portable; it loads .qplug modules that include the public header
 # only, so a plugin never links the engine.
 add_subdirectory(engine/qcore-plugin)
+
+# ------------------------------------------------------------------------------------------------------------
+# Nine modules are in the tree and NOT in the build (stage 3 of the owner's programme, 21 Dec 2026):
+#   audio, codec, doc, gpu, livelink, render, text, vector, video.
+# Each was proved unlinked before it came out: scanning every tracked file for its target name, the only reference
+# anywhere outside the module's own folder was the add_subdirectory line that used to be here (the other hits are
+# comments in other modules' headers). Nothing links them - not the DLL, not the engine, not the worker, not the
+# tests. Their sources stay where they are; nothing was deleted. Their tests no longer run, so the counts in
+# .github/scripts/expected_counts.json are the ones CI measures now, 253 cases fewer.
+# fonts is the tenth module in that list and is NOT here: qcore/apps/fontdraft links qcore-fonts and uses it, so
+# it stays in the build untouched until the owner decides what happens to that program.
+# ------------------------------------------------------------------------------------------------------------
+
 
 # Phase 3 host (Windows only): the native application host library + the
 # qassimz-host executable. Other platforms skip them (Win32 + WebView2).

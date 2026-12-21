@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <memory>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -59,6 +61,8 @@ Editor::~Editor() {
     if (!m_dirty) endRecovery();  // nothing unsaved: no snapshot to offer next time (CrashRecovery.cpp)
     if (m_recoveryOn) qd_recovery_close();
     if (m_exportThread.joinable()) m_exportThread.join();
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    if (m_sandboxStart.joinable()) m_sandboxStart.join();
     for (auto& t : m_threads)
         if (t.joinable()) t.join();
     closeSource();
@@ -68,6 +72,7 @@ Editor::~Editor() {
 
 bool Editor::load(std::string& error) {
     loadPrefs();
+    applyLanguage();  // Arabic strings and the mirrored layout, from Preferences > Appearance
     loadShortcuts();
     // First run: until the board FirstRun's Workspace step has been finished on this computer.
     m_firstRun = prefString("General", "First run", "") != "done";
@@ -125,10 +130,9 @@ bool Editor::homeNewsColumnShown() const {
 
 void Editor::dismissNews(const std::string& id) {
     if (!m_dismissedNews.insert(id).second) return;
-    std::error_code ec;
-    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
-    std::ofstream out(u8path(m_host.settingsDir()) / "home-news.txt", std::ios::trunc);
-    for (const auto& d : m_dismissedNews) out << d << "\n";
+    std::string text;
+    for (const auto& d : m_dismissedNews) text += d + "\n";
+    writeOwned(u8str(u8path(m_host.settingsDir()) / "home-news.txt"), text, "the news cards this computer has put away");
     m_host.invalidate();
 }
 
@@ -157,9 +161,8 @@ void Editor::setTheme(const std::string& name) {
     if (!t || !t.value().hasTheme(name)) return;
     m_theme = name;
     m_colors = t.value().boardColors(name, accentId());
-    std::error_code ec;
-    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
-    std::ofstream(u8path(m_host.settingsDir()) / "theme.txt", std::ios::trunc) << name << "\n";
+    // The file is written the way main writes it now: one step, and a write that cannot happen is said out loud.
+    writeOwned(u8str(u8path(m_host.settingsDir()) / "theme.txt"), name + "\n", "the theme");
     m_host.invalidate();
 }
 
@@ -215,7 +218,7 @@ void Editor::saveWorkspace() {
     std::error_code ec;
     const auto dir = u8path(m_host.settingsDir()) / "Workspaces";
     std::filesystem::create_directories(dir, ec);
-    std::ofstream(dir / (m_workspaceName + ".json"), std::ios::trunc) << m_workspace.dump(1);
+    writeOwned(dir / (m_workspaceName + ".json"), m_workspace.dump(1), "the workspace");
 }
 
 void Editor::switchWorkspace(const std::string& name) {
@@ -385,6 +388,24 @@ void Editor::save(bool as) {
     m_host.invalidate();
 }
 
+// Every document the interface owns goes through here: the engine writes it in one step (a temp file beside the
+// target, flushed, then replaced), so a crash or a full disk leaves the old file or the new one and never half of
+// either, and a failure is reported once per path instead of being dropped.
+bool Editor::writeOwned(const std::string& path, const std::string& text, const char* what) {
+    if (qd_file_write_atomic(path.c_str(), text.data(), int(text.size())) == 1) return true;
+    reportWriteFailure(path, what);
+    return false;
+}
+
+bool Editor::writeOwned(const std::filesystem::path& path, const std::string& text, const char* what) {
+    return writeOwned(u8str(path), text, what);
+}
+
+void Editor::reportWriteFailure(const std::string& path, const char* what) {
+    if (!m_writeWarned.insert(path).second) return;  // once per path: a full disk is not a dialog per repaint
+    m_host.ask("Save", std::string("Could not save ") + what + ":\n" + lastError() + "\n\n" + path, 1);
+}
+
 std::vector<std::string> Editor::recent() const {
     std::vector<std::string> out;
     std::ifstream in(u8path(m_host.settingsDir()) / "recent.txt");
@@ -397,10 +418,9 @@ void Editor::rememberRecent(const std::string& path) {
     auto list = recent();
     list.erase(std::remove(list.begin(), list.end(), path), list.end());
     list.insert(list.begin(), path);
-    std::error_code ec;
-    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
-    std::ofstream out(u8path(m_host.settingsDir()) / "recent.txt", std::ios::trunc);
-    for (std::size_t i = 0; i < list.size() && i < 12; ++i) out << list[i] << "\n";
+    std::string text;
+    for (std::size_t i = 0; i < list.size() && i < 12; ++i) text += list[i] + "\n";
+    writeOwned(u8str(u8path(m_host.settingsDir()) / "recent.txt"), text, "the recent projects list");
 }
 
 // ---------------------------------------------------------------- the sequence
@@ -530,7 +550,10 @@ void Editor::autoSave() {
     const std::string base = m_projectName.empty() ? "Untitled" : m_projectName;
     const std::string path = u8str(u8path(folder) / (base + "-auto-" + stamp + ".fdproj"));
     if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
-    if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) return;
+    if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) {
+        reportWriteFailure(path, "the automatic save copy");
+        return;
+    }
     // keep the newest versions of this project
     const int keep = std::max(1, std::atoi(prefString("Auto Save", "Keep versions", "20").c_str()));
     std::vector<std::filesystem::path> mine;
@@ -549,19 +572,78 @@ void Editor::edited() {
     if (m_pb) qd_playback_seek(m_pb, m_position);  // the picture under the playhead may have changed
 }
 
+namespace {
+// What the opener does with the device when it answers, with the slot's lock held: hand it over, or close it itself
+// because the editor has already let go. Returns true when the caller must close the handle it was given.
+bool audioDeliverLocked(Editor::AudioSlot& slot, qd_audio_output* out) {
+    slot.opening = false;
+    if (slot.closed) {
+        // The editor let go while the device was answering: the handle and the playback are ours to dispose of.
+        if (slot.pb) {
+            qd_playback_free(slot.pb);
+            slot.pb = nullptr;
+        }
+        return true;
+    }
+    if (slot.gaveUp) return true;  // too late to be useful; the picture is already playing silently
+    slot.out = out;
+    return false;
+}
+}  // namespace
+
+bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_output* out) {
+    return audioDeliverLocked(slot, out);
+}
+
 void Editor::startPlayback() {
     if (m_pb || !m_seq) return;
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
     if (!m_pb) return;
-    m_audio = qd_audio_output_open(m_pb, nullptr);
+    // The device is opened on its own thread. Opening one can block on hardware - a busy or exclusive-mode device holds
+    // it until it answers - and a user's machine with real hardware hung here on every project open, while a runner
+    // with no audio device never does. The picture never waits for the sound: playback runs silently until the device
+    // answers, and the interface thread is never inside the call.
+    auto slot = std::make_shared<AudioSlot>();
+    slot->pb = m_pb;
+    m_audio = slot;
+    m_audioAsked = std::chrono::steady_clock::now();
+    m_audioWarned = false;
+    qd_playback* pb = m_pb;
+    // The chosen default output, by the device id the engine knows it by (the page lists device names).
+    std::string device;
+    if (const std::string want = prefString("Audio Hardware", "Default output", ""); !want.empty()) {
+        if (const auto j = Json::parse(qd_audio_devices_json()); j && j.value().isArray())
+            for (const auto& d : j.value().asArray())
+                if (d.at("name").isString() && d.at("name").asString() == want) {
+                    device = d.at("id").isString() ? d.at("id").asString() : std::string();
+                    break;
+                }
+    }
+    std::thread([slot, pb, device] {
+        qd_audio_output* out = qd_audio_output_open(pb, device.empty() ? nullptr : device.c_str());
+        std::lock_guard lk(slot->m);
+        if (audioDeliverLocked(*slot, out) && out) qd_audio_output_close(out);
+    }).detach();
     qd_playback_seek(m_pb, 0);
     m_position = 0;
 }
 
 void Editor::stopPlayback() {
-    if (m_audio) qd_audio_output_close(m_audio);
-    m_audio = nullptr;
-    if (m_pb) qd_playback_free(m_pb);
+    bool openerOwnsPlayback = false;
+    if (m_audio) {
+        const std::shared_ptr<AudioSlot> slot = m_audio;
+        m_audio.reset();
+        std::lock_guard lk(slot->m);
+        slot->closed = true;
+        if (slot->out) {
+            qd_audio_output_close(slot->out);
+            slot->out = nullptr;
+        }
+        // Still opening: the opener frees the playback when it answers, so this side must not.
+        openerOwnsPlayback = slot->opening;
+        if (!openerOwnsPlayback) slot->pb = nullptr;
+    }
+    if (m_pb && !openerOwnsPlayback) qd_playback_free(m_pb);
     m_pb = nullptr;
     m_frameIndex = -2;
 }
@@ -648,7 +730,7 @@ void Editor::importDialog() {
         "Import", {{"All supported media", "*.mp4;*.mov;*.mkv;*.avi;*.mxf;*.webm;*.m4v;*.mts;*.wav;*.mp3;*.aac;*.m4a;*.flac;*.aif;*.aiff;*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.psd;*.exr;*.webp"},
                    {"All files", "*.*"}},
         true);
-    importFiles(files);
+    checkThenImport(files);
 }
 
 void Editor::importFiles(const std::vector<std::string>& paths) {
@@ -676,12 +758,138 @@ void Editor::importFiles(const std::vector<std::string>& paths) {
     edited();
 }
 
+// ---- the isolated media checker (issue #75). The program must never read a file in-process before the worker has
+// answered for it, and it must never wait for that answer on the thread that draws the window. So: the worker is
+// started once, on a thread; each import is checked file by file on a thread; and the verdicts are collected on the
+// interface thread, which imports only what the worker answered for. Until this existed, importFiles below - which is
+// now the "already checked" path - ran straight from the interface thread, so a slow or hostile file froze the window
+// for as long as the engine's 20 s ceiling.
+void Editor::startSandbox() {
+    if (m_sandboxState != 0) return;
+    m_sandboxState = 3;  // starting
+    std::error_code ec;
+    const std::string dir = m_host.settingsDir() + "/Sandbox";
+    std::filesystem::create_directories(u8path(dir), ec);
+    m_sandboxStart = std::thread([this, dir] {
+        const int ok = qd_sandbox_start(dir.c_str());
+        if (ok != 1) {
+            const char* why = qd_last_error();
+            std::lock_guard lock(m_sandboxLock);
+            m_sandboxWhy = why ? why : "";
+        }
+        m_sandboxState = ok == 1 ? 1 : 2;
+        m_host.post([this] { m_host.invalidate(); });
+    });
+}
+
+void Editor::checkThenImport(const std::vector<std::string>& paths) {
+    if (paths.empty() || m_exporting || !m_project) return;
+    startSandbox();
+    // One import at a time: the worker answers one file at a time, so a second import waits for the first to finish
+    // rather than interleaving its files with it. The wait is on the interface thread but the first import's checking
+    // has already been running, and the window has been painting, so what is waited for here is only what is left.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    {
+        std::lock_guard lock(m_sandboxLock);
+        m_sandboxDone.clear();
+        m_sandboxCurrent.clear();
+    }
+    m_sandboxTotal = paths.size();
+    m_sandboxFinished = 0;
+    m_sandboxBusy = true;
+    m_sandboxThread = std::thread([this, paths] {
+        if (m_sandboxStart.joinable()) m_sandboxStart.join();
+        for (const auto& p : paths) {
+            {
+                std::lock_guard lock(m_sandboxLock);
+                m_sandboxCurrent = p;
+            }
+            qd_sandbox_frame f{};
+            const int v = qd_sandbox_first_frame(p.c_str(), &f);
+            SandboxVerdict sv;
+            sv.path = p;
+            sv.verdict = v;
+            sv.reason = f.reason ? f.reason : "";
+            {
+                std::lock_guard lock(m_sandboxLock);
+                m_sandboxDone.push_back(std::move(sv));
+            }
+            ++m_sandboxFinished;
+            m_host.post([this] { drainSandbox(); });
+        }
+        m_sandboxBusy = false;
+        m_host.post([this] { drainSandbox(); });
+    });
+}
+
+void Editor::checkThenImportAndWait(const std::vector<std::string>& paths) {
+    checkThenImport(paths);
+    // checkThenImport's worker joins the start thread before it asks the worker about any file, so joining the worker
+    // is the whole wait: every verdict is in m_sandboxDone by the time it returns. Draining here applies them on this
+    // thread instead of waiting for a window to paint.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    drainSandbox();
+}
+
+void Editor::drainSandbox() {
+    std::vector<SandboxVerdict> done;
+    {
+        std::lock_guard lock(m_sandboxLock);
+        done.swap(m_sandboxDone);
+    }
+    if (done.empty()) {
+        m_host.invalidate();
+        return;
+    }
+    std::vector<std::string> accepted;
+    std::string refused;
+    for (const auto& d : done) {
+        // Unsupported means the worker read the file safely and cannot decode it yet; the import decides what to do
+        // with a kind it does not know, as it always has. Unavailable means there is no worker on this platform or it
+        // failed verification: the file is imported in-process as before, and the log says so once.
+        if (d.verdict == QD_SANDBOX_OK || d.verdict == QD_SANDBOX_UNSUPPORTED) {
+            accepted.push_back(d.path);
+        } else if (d.verdict == QD_SANDBOX_UNAVAILABLE) {
+            {
+                std::lock_guard lock(m_sandboxLock);
+                if (m_sandboxState == 2 && m_sandboxWhy.empty()) m_sandboxWhy = d.reason;
+            }
+            accepted.push_back(d.path);
+        } else {
+            refused += "\n" + u8str(u8path(d.path).filename()) + ": " + d.reason;
+            logEvent("Media not imported", u8str(u8path(d.path).filename()) + " · " + d.reason);
+        }
+    }
+    {
+        std::lock_guard lock(m_sandboxLock);
+        if (m_sandboxState == 2 && !m_sandboxWhy.empty() && !m_sandboxLogged) {
+            m_sandboxLogged = true;
+            logEvent("Isolated media checker",
+                     "not available on this computer, so files are read in-process: " + m_sandboxWhy);
+        }
+    }
+    if (!accepted.empty()) {
+        const std::size_t before = m_media.size();
+        importFiles(accepted);
+        if (m_sandboxSelectFirst) {
+            m_sandboxSelectFirst = false;
+            if (m_media.size() > before) m_selectedMedia = int(before);
+        }
+    }
+    if (!refused.empty())
+        m_host.ask("Import", "Some files were not imported: they made the isolated media checker stop. They may be "
+                             "damaged or crafted to attack the program." + refused, 1);
+    m_host.invalidate();
+}
+
 void Editor::dropFiles(const std::vector<std::string>& paths, float, float) {
     if (!m_project && !newProject()) return;
     const std::size_t before = m_media.size();
-    importFiles(paths);
     m_focus = "project";
-    if (m_media.size() > before) m_selectedMedia = int(before);
+    // The files are checked first, so the selection is made when they arrive rather than here.
+    m_sandboxSelectFirst = true;
+    m_sandboxSelectFrom = before;
+    checkThenImport(paths);
 }
 
 void Editor::askThumb(const MediaView& m) {
@@ -1665,8 +1873,13 @@ void Editor::tick() {
         }
     }
     // Audio meters: the device's peaks, held and falling as Premiere's do.
+    qd_audio_output* device = nullptr;
     if (m_audio) {
-        const Json st = parse(qd_audio_output_stats_json(m_audio));
+        std::lock_guard lk(m_audio->m);
+        device = m_audio->out;
+    }
+    if (device) {
+        const Json st = parse(qd_audio_output_stats_json(device));
         const bool playing = m_pb && qd_playback_is_playing(m_pb);
         for (std::size_t ch = 0; ch < 2; ++ch) {
             float v = 0;
@@ -1677,6 +1890,25 @@ void Editor::tick() {
             if (std::fabs(before - m_peaks[ch]) > 1e-4f) repaint = true;
         }
     }
+    // A device that never answers must not leave the program silent without saying so: after a few seconds the sound
+    // is given up for this playback, once, and the picture carries on.
+    if (m_audio && !m_audioWarned) {
+        bool opening = false;
+        {
+            std::lock_guard lk(m_audio->m);
+            opening = m_audio->opening;
+        }
+        if (opening && std::chrono::steady_clock::now() - m_audioAsked > std::chrono::seconds(4)) {
+            m_audioWarned = true;
+            {
+                std::lock_guard lk(m_audio->m);
+                m_audio->gaveUp = true;
+            }
+            logEvent("No sound: the audio device did not answer",
+                     "Playback continues without audio, and the device is not tried again for this sequence.");
+        }
+    }
+
     if (std::chrono::steady_clock::now() < m_motionUntil) repaint = true;  // a change is still settling
     if (repaint) m_host.invalidate();
 }

@@ -32,6 +32,9 @@ namespace fd {
 // A preference control is either wired to something that reads it, or it states why it cannot be used (PrefsPages.cpp).
 // Empty means wired. prefWired is the same question the other way round, for the test that keeps it that way.
 const char* prefWhyNot(const std::string& key);
+// Arabic interface (Arabic.cpp): the boards' own strings, and whether a string needs the Arabic font.
+std::string arabicShown(std::string_view en);
+bool hasArabic(std::string_view s);
 bool prefReadByCode(const std::string& key);
 using draftui::Canvas;
 using draftui::Color;
@@ -209,6 +212,11 @@ public:
     qd_project* projectForTests() const { return m_project; }
     // Hooks for the tests: the same entry points the mouse uses, without a window.
     void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
+    // The import a person actually takes: the checker first, then the files it accepted. Every wait happens on a
+    // thread of its own, so the window keeps painting while a file is checked.
+    void importThroughCheckerForTests(const std::vector<std::string>& paths) { checkThenImportAndWait(paths); }
+    int sandboxStateForTests() const { return m_sandboxState; }
+    bool sandboxBusyForTests() const { return m_sandboxBusy; }
     std::vector<std::string> mediaPathsForTests() const {
         std::vector<std::string> o;
         for (const auto& m : m_media) o.push_back(m.path);
@@ -318,6 +326,17 @@ public:
     std::pair<draftui::Rect, std::vector<float>> barGeometryForTests() const { return {m_btnEdit.barRect, m_btnEdit.barCentres}; }
     void closeButtonEditorForTests(bool keep) { closeButtonEditor(keep); }
     int activeAngleForTests() const { return activeAngle(); }
+    // ---- right to left (boards RTL-Home, RTL-Main, RTL-Rules). Arabic strings and the mirrored layout are two
+    // switches, as they are on the boards: Preferences › Appearance has Interface language and Right-to-left panel
+    // layout separately.
+    bool arabicUi() const { return m_arabic; }
+    // A piece of a composed label - a panel title, the reference line - in the interface language. Text built by
+    // joining pieces cannot match a whole-string entry in the table, so each piece goes through here before it is
+    // joined.
+    std::string shownText(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
+    bool rtlLayout() const { return m_rtl; }
+    // What a string is drawn as, by the same rule text() uses.
+    std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
     double positionForTests() const { return m_position; }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
@@ -441,11 +460,17 @@ private:
         bool offline = false;  // the project's media is not on this computer (board States: Media Offline)
     };
 
+    void applyLanguage();  // reads the two switches from the preferences; paint() calls it every frame
+
     // ---- drawing helpers (Ui.cpp)
     Color T(Color c) const;
     void text(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
     float measure(std::string_view s, float size, int weight = 400, bool mono = false);
     void icon(std::string_view name, const Rect& r, Color c);
+    // An icon drawn beside a label is centred on the label's ink, never on the row or the button it sits in: the
+    // label's ink is centred in its own text box (Canvas::text), so the label's centre is that box's centre, and the
+    // icon is placed on that same line. One rule, one place - every control that draws a mark beside a label uses it.
+    void iconOnLabel(std::string_view name, float x, const Rect& labelBox, float size, Color c);
     bool hot(const std::string& id) const { return m_hover == id; }
     Hit& hit(const Rect& r, std::string id, Cursor cursor = Cursor::Arrow);
     bool iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, Color c,
@@ -796,6 +821,10 @@ private:
     Rect dialogFrame(const Rect& card, const std::string& title);
     void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});
+    // A numeric field: the same field, plus a scrub. Press and drag left or right and the number moves; press and let
+    // go still types, and a field being typed in never scrubs. One rule for every number in the program.
+    void numericField(const std::string& id, const Rect& r, std::string& value, double step, double min, double max,
+                      std::function<void()> changed);
     void checkBox(const std::string& id, float x, float y, bool& value, std::string_view label, bool enabled = true,
                   std::function<void(bool)> changed = {});
     void choiceField(const std::string& id, const Rect& r, const std::vector<std::string>& options, int& value,
@@ -812,7 +841,10 @@ private:
     std::vector<std::string> interfaceFontChoices() const;
     void applyInterfaceFonts();
     void savePrefs();
+    bool m_arabic = false, m_rtl = false;  // interface language is Arabic / the layout is mirrored
+    bool m_arabicFont = true;              // Arabic in Vazirmatn rather than the interface font (the board's default)
     std::set<std::string> m_dismissedNews;  // the "New in 2027" cards this computer has put away
+    std::set<std::string> m_writeWarned;    // the interface documents already reported as unsaveable this session
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
     bool prefBool(const std::string& page, const std::string& label, bool fallback) const;
     std::vector<std::string> prefChoices(const std::string& page, const std::string& label, const std::string& boardValue);
@@ -850,6 +882,7 @@ private:
     void refresh();
     void edited();
     void startPlayback();
+
     void stopPlayback();
     void seek(double t);
     void togglePlay();
@@ -860,6 +893,22 @@ private:
     void undo(bool redo);
     void importDialog();
     void importFiles(const std::vector<std::string>& paths);
+    // ---- the isolated media checker (board Progress; issue #75). Windows only in effect: elsewhere the engine says
+    // UNAVAILABLE and the files are read in-process as they always were, with one line in the log saying so.
+    void startSandbox();                        // once per process, on a thread of its own: the call waits up to 20 s
+    void checkThenImport(const std::vector<std::string>& paths);  // the checker's verdict first, then the import
+    // The same, waited for: every file's verdict is in and applied before this returns. A script step has no window
+    // to paint between its steps, so media.import uses this - without it the step after it read a project the import
+    // had not reached yet.
+    void checkThenImportAndWait(const std::vector<std::string>& paths);
+    void drainSandbox();                        // the interface thread: verdicts in, accepted files imported
+    bool sandboxBusy() const { return m_sandboxBusy; }
+    // 0 not started, 3 starting, 1 running, 2 unavailable (no worker on this platform, or it failed verification)
+    bool sandboxUnavailable() const { return m_sandboxState == 2; }
+    std::size_t sandboxTotal() const { return m_sandboxTotal; }
+    std::size_t sandboxFinished() const { return m_sandboxFinished; }
+    const std::string& sandboxCurrent() const { return m_sandboxCurrent; }
+    int sandboxState() const { return m_sandboxState; }  // 0 not started, 3 starting, 1 running, 2 unavailable
     void openInSource(int media);
     void closeSource();
     void sourceSeek(double t);
@@ -868,6 +917,12 @@ private:
     void exportMedia();
     void openDialog();
     void save(bool as);
+    // Every document the interface owns (preferences, theme, recent list, workspaces, shortcut sets, the account
+    // record) is written through the engine's crash-safe writer: one step, never half a file, and a failure is said
+    // once per path rather than dropped on the floor.
+    bool writeOwned(const std::string& path, const std::string& text, const char* what);
+    bool writeOwned(const std::filesystem::path& path, const std::string& text, const char* what);
+    void reportWriteFailure(const std::string& path, const char* what);
     void rememberRecent(const std::string& path);
     std::vector<std::string> recent() const;
     void askThumb(const MediaView& m);
@@ -931,10 +986,29 @@ private:
     qd_project* m_project = nullptr;
     qd_id m_seq = 0;
     qd_playback* m_pb = nullptr;
-    qd_audio_output* m_audio = nullptr;
+    // The audio device is opened on its own thread: opening one can block on hardware (a busy or exclusive-mode
+    // device holds it until it answers), and nothing that can block on hardware runs on the interface thread. The slot
+    // outlives the opener, so a device that answers after the editor has let go closes its own handle instead of
+    // touching a dead object, and the playback it belongs to is freed by whoever still owns it.
+public:
+    struct AudioSlot {
+        std::mutex m;
+        qd_playback* pb = nullptr;      // the playback the device belongs to, owned here until the open finishes
+        qd_audio_output* out = nullptr; // the device, once it answers
+        bool closed = false;            // the editor let go (stopPlayback, project close, another sequence)
+        bool opening = true;            // the opener has not answered yet
+        bool gaveUp = false;            // the wait is over: play silently, do not open another one for this playback
+    };
+    std::shared_ptr<AudioSlot> m_audio;
+    std::chrono::steady_clock::time_point m_audioAsked;  // when the open was started
+    bool m_audioWarned = false;                          // the one thing said when the device does not answer
+    // For the test: what the opener does when the device answers after the editor has let go. Returns true when the
+    // caller must close the handle it was given (the editor is gone, or gave up waiting).
+    friend bool audioSlotDeliversAfterTheEditorLetGo(AudioSlot& slot, qd_audio_output* out);
+
+private:
     std::string m_projectPath, m_projectName = "Untitled", m_seqName = "Sequence 01";
-    bool m_dirty = false;
-    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
+    bool m_dirty = false;    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
     int m_seqW = 1920, m_seqH = 1080;
     float m_quality = 0.5f;  // Program playback resolution: 1/2 (Premiere's default)
     std::vector<TrackView> m_tracks;
@@ -1027,12 +1101,38 @@ private:
 
     // export
     std::thread m_exportThread;
+    // The isolated media checker: one thread for start, one for the files being checked, and the verdicts the
+    // interface thread drains. Nothing here is touched from two threads without m_sandboxLock.
+    std::thread m_sandboxStart;
+    std::thread m_sandboxThread;
+    std::mutex m_sandboxLock;
+    struct SandboxVerdict {
+        std::string path, reason;
+        int verdict = 4;  // qd_sandbox_verdict
+    };
+    std::vector<SandboxVerdict> m_sandboxDone;
+    std::atomic<int> m_sandboxState{0};
+    std::atomic<std::size_t> m_sandboxTotal{0}, m_sandboxFinished{0};
+    std::atomic<bool> m_sandboxBusy{false};
+    std::string m_sandboxCurrent;  // the file being checked, for the progress row
+    bool m_sandboxSelectFirst = false;  // the next import was a drop: select the first file it brings in
+    std::size_t m_sandboxSelectFrom = 0;  // ... the index that first file lands at
+    bool m_sandboxLogged = false;         // the "read in-process" line is written once, not once per file
+    std::string m_sandboxWhy;      // the last refusal, for the log
     std::thread m_renderThread;
     std::atomic<bool> m_rendering{false};
     std::atomic<float> m_renderProgress{0.f};
     std::atomic<bool> m_exporting{false};
     double m_exportProgress = 0;
 };
+
+// What the audio opener does when the device answers, with the slot's lock held: hand the handle over, or close it
+// itself because the editor let go (or gave up waiting). True means the caller must close the handle it was given.
+bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_output* out);
+
+// The value a scrub lands on, for the test: the field's own text moved by dx at step per pixel, fine with Shift,
+// coarse with Ctrl or Alt, held inside min..max, in the field's own number of decimals.
+std::string scrubValueForTest(const std::string& start, float dx, double step, unsigned mods, double min, double max);
 
 // Effect Controls row order for one effect (EffectControls.cpp): the board's rows first, engine parameters after.
 std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);

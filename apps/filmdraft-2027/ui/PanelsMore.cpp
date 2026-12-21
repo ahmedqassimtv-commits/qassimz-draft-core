@@ -165,7 +165,7 @@ void Editor::paintInfo(const Rect& b) {
     float y = b.y + 11;
     auto line = [&](const std::string& label, const std::string& value, Color c = C::text) {
         text(label, {b.x + 12, y, 100, 14}, 12, C::textFaint);
-        text(value, {b.x + 116, y, b.w - 126, 14}, 12, c);
+        text(value, {b.x + 116, y, S::fit(b.w - 126), 14}, 12, c);
         y += 22;
     };
     // The selected Project item or clip's media.

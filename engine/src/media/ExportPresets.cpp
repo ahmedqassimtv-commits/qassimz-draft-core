@@ -1,4 +1,4 @@
-// Draft Core (EffectDraft Space) - export presets: the settings of one export, kept under a name in a .fdpreset
+// Draft Core (EffectDraft Suite) - export presets: the settings of one export, kept under a name in a .fdpreset
 // file, listed with the export matrix's own answer for this build and this machine.
 //
 // The file is plain JSON so a person can read it, and it carries its own `type` and `version` so a file that is not

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <future>
 #include <memory>
@@ -49,6 +50,9 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_cv;
     bool m_stop = false;
+    // The first exception a job threw on a pool thread, kept so it is not lost. submit() carries its own in the
+    // future; this is for everything enqueued as a plain function.
+    std::exception_ptr m_workerError;
 };
 
 } // namespace qd

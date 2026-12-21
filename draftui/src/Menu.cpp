@@ -127,16 +127,18 @@ void drawMenu(Canvas& canvas, float x, float y, const std::vector<MenuItem>& ite
                                  T(MenuStyle::hover));
         const Color text = !it.enabled ? T(MenuStyle::disabled) : hot ? T(MenuStyle::hoverText) : T(MenuStyle::text);
         const Color dim = !it.enabled ? T(MenuStyle::disabled) : hot ? T(MenuStyle::hoverText) : T(MenuStyle::shortcut);
-        if (it.checked) canvas.drawSvg(iconsDir + "/check.svg", {x + MenuStyle::checkX, top + 6, 11, 11}, text);
+        // Every mark in a row is centred on the row, which is the label's own box and therefore the label's ink centre.
+        const float markCentre = top + MenuStyle::row / 2.0f;
+        if (it.checked) canvas.drawSvg(iconsDir + "/check.svg", {x + MenuStyle::checkX, markCentre - 5.5f, 11, 11}, text);
         float labelX = x + MenuStyle::textX;
         if (it.swatch.a()) {
-            canvas.fillRoundRect({x + MenuStyle::textX, top + 7, 10, 10}, 2, it.swatch);
+            canvas.fillRoundRect({x + MenuStyle::textX, markCentre - 5.0f, 10, 10}, 2, it.swatch);
             labelX += 18;
         }
         (void)canvas.text(it.label, {labelX, top, l.width - (labelX - x) - MenuStyle::shortcutRight, MenuStyle::row},
                           labelStyle(text));
         if (it.submenu)
-            canvas.drawSvg(iconsDir + "/chevron-right.svg", {x + l.width - 24, top + 7, 10, 10}, dim);
+            canvas.drawSvg(iconsDir + "/chevron-right.svg", {x + l.width - 24, markCentre - 5.0f, 10, 10}, dim);
         else if (!it.enabled && !it.reason.empty()) {
             // Why it cannot run, right-aligned where the shortcut would be (board rule: a disabled row says why).
             std::string why = it.reason;

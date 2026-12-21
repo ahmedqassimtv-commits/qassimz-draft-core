@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <filesystem>
 
 #include "Editor.h"
@@ -102,6 +103,63 @@ void Editor::textField(const std::string& id, const Rect& r, std::string& value,
         m_editId = id;
         m_editText = &value;
         m_caret = value.size();
+    };
+}
+
+namespace {
+// What a scrub lands on: the field's own text moved by dx pixels at `step` per pixel, held inside min..max, written
+// back with the number of decimals the field started with. Shift is fine (a tenth of the step), Ctrl or Alt is coarse
+// (ten times). It is one rule for every numeric field in the program, not one per field.
+std::string scrubbedValue(const std::string& start, float dx, double step, unsigned mods, double min, double max) {
+    const double base = std::atof(start.c_str());
+    const double k = (mods & ModShift) ? 0.1 : ((mods & (ModCtrl | ModAlt)) ? 10.0 : 1.0);
+    const std::size_t dot = start.find('.');
+    const int decimals = dot == std::string::npos ? 0 : int(start.size() - dot - 1);
+    double v = base + double(dx) * step * k;
+    if (decimals == 0) v = std::round(v);
+    v = std::clamp(v, min, max);
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.*f", decimals, v);
+    return buf;
+}
+}  // namespace
+
+std::string scrubValueForTest(const std::string& start, float dx, double step, unsigned mods, double min, double max) {
+    return scrubbedValue(start, dx, step, mods, min, max);
+}
+
+void Editor::numericField(const std::string& id, const Rect& r, std::string& value, double step, double min, double max,
+                          std::function<void()> changed) {
+    // A numeric field is a text field you can also scrub: press and drag left or right and the number moves. Pressing
+    // and letting go still types - the scrub only starts once the pointer has moved - and a field being typed in never
+    // scrubs. One rule, in one place, for every number in the program.
+    textField(id, r, value);
+    auto& h = hit(r, id, Cursor::SizeWE);
+    auto scrubbing = std::make_shared<bool>(false);
+    h.down = [this, id, &value, step, min, max, changed = std::move(changed), scrubbing](const Mouse& m) {
+        if (m_editId == id) return;  // typing wins
+        m_editId = id;
+        m_editText = &value;
+        m_caret = value.size();
+        const std::string start = value;
+        const float x0 = m.x;
+        auto move = [this, id, &value, start, step, min, max, x0, changed, scrubbing](const Mouse& mm) {
+            const float dx = mm.x - x0;
+            if (!*scrubbing) {
+                if (std::fabs(dx) < 3) return;  // a press that has not moved is a click to type
+                *scrubbing = true;
+                m_editId.clear();  // the drag takes over from typing
+                m_editText = nullptr;
+            }
+            value = scrubbedValue(start, dx, step, mm.mods, min, max);
+            if (changed) changed();
+            m_host.invalidate();
+        };
+        auto up = [this, scrubbing](const Mouse&) {
+            *scrubbing = false;
+            m_host.invalidate();
+        };
+        startDrag(move, up, Cursor::SizeWE);
     };
 }
 
