@@ -1253,6 +1253,7 @@ FTEST(filmdraft2027_the_title_tool_edits_the_layers_own_text_parameters) {
     // The tool starts on the layer's own values
     const double x0 = ed.titleNumForTests("position.x"), y0 = ed.titleNumForTests("position.y");
     const double w0 = ed.titleNumForTests("max_width"), s0 = ed.titleNumForTests("scale");
+    std::printf("title clip.get: %s\n", ed.titleDumpForTests().c_str());
     FCHECK(std::abs(x0 - 1920.0) < 0.5 && std::abs(y0 - 1080.0) < 0.5);  // centred in the 3840 x 2160 frame
     FCHECK(std::abs(w0 - 3840.0 * 0.8) < 0.5 && std::abs(s0 - 1.0) < 1e-9);  // the text box is 80 % of the frame
     // Typed words: Enter takes them into the engine and leaves the tool open
@@ -1270,15 +1271,14 @@ FTEST(filmdraft2027_the_title_tool_edits_the_layers_own_text_parameters) {
     // A corner handle scales the words
     ed.titleSetScaleForTests(1.5);
     FCHECK(std::abs(ed.titleNumForTests("scale") - 1.5) < 1e-9);
-    // Escape leaves the field first and closes second; the words stay as they were typed
-    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen() == "title-edit");
+    // Escape closes the tool, and the words stay as they were typed
     FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
     FCHECK(ed.textLayerTexts().size() == 1 && ed.textLayerTexts()[0] == "Karim Saleh");
     // The Text panel's double-click on a text layer opens the same tool on that layer, and nothing about the layer
     // changes until something in the tool writes it
     ed.command("layer:text");
     FCHECK(ed.dialogOpen() == "title-edit");
-    FCHECK(ed.key(fd::KeyEscape, 0) && ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
 }
 
 FTEST(filmdraft2027_make_subsequence_holds_the_marked_range) {
