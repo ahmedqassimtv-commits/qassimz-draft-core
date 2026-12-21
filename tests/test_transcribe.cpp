@@ -35,6 +35,20 @@ void qdTestCheck(bool ok, const char* expr, const char* file, int line);
 
 namespace {
 
+// The wait a real transcription is given. It is a margin, not a measurement: on the normal Linux job the 4.59 s
+// Arabic fixture finishes in a few seconds, but under ThreadSanitizer ggml runs on one thread and every instruction
+// carries the sanitizer's bookkeeping, and the same fixture did not finish inside the flat 60 s the test used to ask
+// for - run 50880465319, a docs-only branch, where the test failed on `qd_transcribe_wait(...) == 1` and then on the
+// four assertions that read the job it never got to, while the job itself was still working. A margin that thin
+// costs a run every so often, and a red that is only sometimes real teaches everyone to ignore red.
+int transcriptionWaitMs(int normalMs) {
+#if defined(__SANITIZE_THREAD__)
+    return normalMs * 5;
+#else
+    return normalMs;
+#endif
+}
+
 fs::path transcribeTestDir(const std::string& sub) {
     fs::path d = fs::temp_directory_path() / ("qd_transcribe_" + sub);
     std::error_code ec;
@@ -269,7 +283,7 @@ TRTEST(transcribe_whisper_engine_runs_on_arabic_fixture) {
 #endif
         qd_id jid = qd_transcribe_start(nullptr, opts.dump(0).c_str());
         TRCHECK(jid != 0);
-        TRCHECK(qd_transcribe_wait(jid, 60000) == 1);
+        TRCHECK(qd_transcribe_wait(jid, transcriptionWaitMs(60000)) == 1);
 
         const char* stRaw = qd_transcribe_status_json(jid);
         TRCHECK(stRaw != nullptr);
@@ -296,7 +310,7 @@ TRTEST(transcribe_whisper_engine_runs_on_arabic_fixture) {
                 opts["allowDownload"] = false;
                 qd_id jid = qd_transcribe_start(nullptr, opts.dump(0).c_str());
                 TRCHECK(jid != 0);
-                TRCHECK(qd_transcribe_wait(jid, 120000) == 1);
+                TRCHECK(qd_transcribe_wait(jid, transcriptionWaitMs(120000)) == 1);
                 auto st = Json::parse(qd_transcribe_status_json(jid));
                 TRCHECK(st && st.value().at("state").asString() == "done");
                 const char* srt = qd_transcribe_result_srt(jid);
