@@ -17,6 +17,9 @@ import sys
 import yaml
 
 WORKFLOWS = ".github/workflows"
+# A workflow may be removed on purpose - one was: a guard that could not start. A removal is allowed only when
+# it is written down here with its reason, so the record survives and the next reader is not left guessing.
+REMOVALS = "tools/ci/workflow_removals.txt"
 
 
 def jobs_of(text):
@@ -43,16 +46,38 @@ def text_at(rev, name):
     return out.stdout if out.returncode == 0 else None
 
 
+def removals_at(rev):
+    """{workflow file: reason} for the removals this branch records."""
+    out = subprocess.run(["git", "show", f"{rev}:{REMOVALS}"], capture_output=True, text=True)
+    if out.returncode != 0:
+        return {}
+    found = {}
+    for line in out.stdout.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, _, reason = line.partition("|")
+        name, reason = name.strip(), reason.strip()
+        if name and reason:
+            found[name] = reason
+    return found
+
+
 def compare(base, head):
     problems, notes = [], []
+    removed = removals_at(head)
     for name in sorted(files_at(base)):
         base_jobs = jobs_of(text_at(base, name) or "")
         if not base_jobs:
             continue
         head_text = text_at(head, name)
         if head_text is None:
+            if name in removed:
+                notes.append(f"{name}: removed on purpose - {removed[name]}")
+                continue
             problems.append(f"{name}: the branch does not have this workflow at all, so none of its "
-                            f"{len(base_jobs)} job(s) run: {', '.join(sorted(base_jobs))}")
+                            f"{len(base_jobs)} job(s) run: {', '.join(sorted(base_jobs))}. If the removal is "
+                            f"deliberate, record it in {REMOVALS} with its reason.")
             continue
         head_jobs = jobs_of(head_text)
         if head_jobs is None:

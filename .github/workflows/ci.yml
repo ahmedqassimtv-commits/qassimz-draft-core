@@ -15,6 +15,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # GitHub runs the workflow file from the pull request's own head, so a branch whose last commit predates a job runs
+  # a workflow without that job and reports green without it - one pull request merged with no acceptance job at all
+  # for exactly this reason. This job compares the branch's job list with the base branch's and fails on a job that
+  # went missing. It lives here rather than in its own pull_request_target workflow because that workflow, written and
+  # merged on 2026-12-21, ended in startup_failure with zero jobs on every pull request: a guard that cannot start
+  # guards nothing, and one that lives in the pipeline it guards cannot fail to start.
+  workflow-jobs:
+    name: The branch runs every job main runs
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The base commit has to be in the clone for the comparison.
+          fetch-depth: 0
+      - name: PyYAML
+        run: python3 -c "import yaml" || pip install --quiet pyyaml
+      - name: Every job main runs is a job this branch runs
+        run: |
+          python3 tools/ci/check_workflow_jobs.py --self-test
+          python3 tools/ci/check_workflow_jobs.py --base "${{ github.event.pull_request.base.sha }}"
+
   linux:
     name: Linux build + tests (GPU on lavapipe)
     runs-on: ubuntu-24.04
