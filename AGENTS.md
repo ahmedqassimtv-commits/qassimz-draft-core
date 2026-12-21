@@ -18,7 +18,7 @@
 تصميمات الواجهات في `design/` هي المرجع للأسماء والخطوط والألوان والصيغ (انظر `design/README.md`).
 
 - **EffectDraft:** اسم الشركة والبراند، وصاحب حقوق النشر. الموقع الوحيد: effectdraft.com.
-- **Draft Core:** المحرك. المكتبة المشحونة اسمها `EffectDraftCore.dll` (على `main` لسه `QassimzDraftCore` لحد ما #151 يندمج).
+- **Draft Core:** المحرك. المكتبة المشحونة اسمها `EffectDraftCore.dll`.
 - **EffectDraft Suite:** البرنامج اللي بيثبّت البرامج ويحدّثها ويفتحها (توأم Creative Cloud Desktop). تصميمه في `design/effectdraft-suite-2027/`.
 - **البرامج الـ 19:** FilmDraft Pro، MotionDraft Pro، FotoDraft، AudioDraft، DraftEncoder، VectorDraft، DrawDraft، LayoutDraft، InterfaceDraft، ColorDraft، AssetDraft، ModelDraft، TextureDraft، MaterialDraft، SceneDraft، CharacterDraft، DocumentDraft، PDFDraft، QuickDraft. البرنامج المبني منهم: **FilmDraft Pro 2027**.
 - **أسماء ملغية في أي نص يقراه إنسان:** Qassimz Draft وQASSIMZ كاسم شركة أو منتج، وEffect Draft Pro، وMotion Draft Pro، وFoto Draft، وSound Draft، وMovie Draft، وFilmCraft، وPhotoDraft، وdraft.qassimz.com، وDraft Space وEffectDraft Space (الاسم المعتمد **EffectDraft Suite**، قرار المالك من تصميم البرنامج).

@@ -6,7 +6,7 @@
 
 | الطبقة عند أدوبي | ماهيتها | المقابل عندنا |
 |---|---|---|
-| **وحدات DVA المشتركة** (`dvacore.dll`، `dvaui.dll`، `dvaworkspace.dll`، `dvamediatypes.dll`…) | محرك أصلي C++ مشترك، وهذه الملفات موجودة بجانب Premiere و After Effects و Media Encoder و Audition | `QassimzDraftCore.dll` (المحرك + مساحات العمل) |
+| **وحدات DVA المشتركة** (`dvacore.dll`، `dvaui.dll`، `dvaworkspace.dll`، `dvamediatypes.dll`…) | محرك أصلي C++ مشترك، وهذه الملفات موجودة بجانب Premiere و After Effects و Media Encoder و Audition | `EffectDraftCore.dll` (المحرك + مساحات العمل) |
 | **dvaworkspace** | منظومة اللوحات والـ docking ومساحات العمل | `engine/src/workspace/Workspace.cpp` |
 | **UXP** (Unified Extensibility Platform) | لوحات وإضافات بـ HTML/CSS/JS، لكنها **ليست متصفحاً كاملاً**: محرك تخطيط يحوّل الـ HTML إلى عناصر أصلية، بملف manifest فيه الهوية والصلاحيات ونقاط الدخول (Panels / Commands) | `sdk/examples/panels/*/panel.json` + `index.html` + الجسر `qd_bridge_call` |
 | **CEP** (الجيل السابق) | Chromium Embedded Framework + Node.js، ويتصل بالبرنامج عبر IPC | لا نحتاجه، نبدأ مباشرة بالنموذج الحديث |
