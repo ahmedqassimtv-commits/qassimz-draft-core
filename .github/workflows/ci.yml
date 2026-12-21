@@ -1305,7 +1305,12 @@ jobs:
                   '["timeline.place",{"media":[0]}],' +
                   '["effects.sweep",{"out":"' + $dir + '/effects.tsv"}]]'
           Set-Content -Path "$out\script.json" -Value $json -Encoding utf8
-          Write-Host $json
+          # What was written, not what was meant: the first run of this step exited 2 with no trace at all, which is
+          # what a script the program cannot read looks like from the outside.
+          if (-not (Test-Path "$out\script.json")) { Write-Error 'the sweep script was not written'; exit 1 }
+          $written = Get-Content "$out\script.json" -Raw
+          Write-Host "the script file holds $($written.Length) characters"
+          Write-Host $written
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
           $env:FILMDRAFT_SCRIPT = "$out\script.json"
           $env:FILMDRAFT_SCRIPT_TRACE = "$out\trace.txt"
