@@ -9,7 +9,7 @@ becomes a primitive in out/<Board>.json:
    opacity}
   {"t":"text", x,y,w,h, s:text, size, weight, color, align, mono, lineHeight}
   {"t":"img", x,y,w,h, src:"assets/<sha1>.png"}   artwork, gradients, photos and icons, rendered at 2x by Chrome
-Coordinates are CSS px of the board (design px). DraftUI draws boxes and text natively (text in ZT Nature) and the
+Coordinates are CSS px of the board (design px). DraftUI draws boxes and text natively (text in Barlow and Azeret Mono) and the
 images from the PNGs, so a board on screen is the board in the file. Images are de-duplicated by content.
 """
 import hashlib
@@ -104,13 +104,15 @@ def prepare(page, src: Path):
             icons[f.stem] = f.read_text()
     photos = (pack / "assets" / "photos").resolve().as_uri() + "/"
     page.add_init_script(f"window.__duiIcons = {json.dumps(icons)}; window.__duiPhotos = {json.dumps(photos)};")
-    # The boards were drawn in Barlow / Azeret Mono; the program uses ZT Nature (owner's choice). Chrome lays the
-    # boards out in ZT Nature itself, so every line break and text width is the one the program will draw.
+    # The boards are drawn in Barlow / Azeret Mono, and so is the program (owner, 20 Dec 2026: the same fonts in every
+    # EffectDraft program). Chrome lays the boards out in the very files the program ships, so every line break and
+    # text width is the one the program will draw.
     fonts = (Path(__file__).resolve().parents[2] / "draftui" / "fonts").resolve()
     faces = []
-    for fam in ("Barlow", "Azeret Mono", "ZT Nature"):
-        for weight, file in ((400, "Regular"), (500, "Medium"), (600, "SemiBold"), (700, "Bold")):
-            faces.append(f"@font-face{{font-family:'{fam}';font-weight:{weight};src:url('{(fonts / f'ZTNature-{file}.ttf').as_uri()}')}}")
+    for weight, file in ((400, "Regular"), (500, "Medium"), (600, "SemiBold"), (700, "Bold")):
+        faces.append(f"@font-face{{font-family:'Barlow';font-weight:{weight};src:url('{(fonts / f'Barlow-{file}.ttf').as_uri()}')}}")
+        faces.append(f"@font-face{{font-family:'ZT Nature';font-weight:{weight};src:url('{(fonts / f'ZTNature-{file}.ttf').as_uri()}')}}")
+    faces.append(f"@font-face{{font-family:'Azeret Mono';font-weight:100 900;src:url('{(fonts / 'AzeretMono[wght].ttf').as_uri()}')}}")
     for weight, file in ((400, "Regular"), (500, "Medium"), (600, "SemiBold"), (700, "Bold")):
         faces.append(f"@font-face{{font-family:'Vazirmatn';font-weight:{weight};src:url('{(fonts / f'Vazirmatn-{file}.ttf').as_uri()}')}}")
     css = json.dumps("".join(faces))
