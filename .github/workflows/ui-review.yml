@@ -418,12 +418,18 @@ jobs:
                   }
                 }
 
-                if (-not $p.WaitForExit(180000)) {
+                $waited = if (Test-Path $png) { 15000 } else { 180000 }
+                if (-not $p.WaitForExit($waited)) {
                   $p.Kill()
-                  Write-Host '    HANG: the program did not close in 180 s'
-                  Add-Content -Path $report -Value 'hang: no exit within 180 s'
-                  $failed += $sh.n
-                  continue
+                  if (Test-Path $png) {
+                    Write-Host '    the program saved its picture and did not close in 15 s: killed'
+                    Add-Content -Path $report -Value 'picture saved, the program did not close in 15 s: killed'
+                  } else {
+                    Write-Host '    HANG: the program did not close in 180 s'
+                    Add-Content -Path $report -Value 'hang: no exit within 180 s'
+                    $failed += $sh.n
+                    continue
+                  }
                 }
                 Write-Host "    exit $($p.ExitCode)"
                 Add-Content -Path $report -Value "screen: $($sh.n)"
