@@ -82,7 +82,7 @@ bool Editor::load(std::string& error) {
     if (auto t = ThemeTokens::load(m_paths.tokens)) {
         std::string saved;
         std::ifstream in(u8path(m_host.settingsDir()) / "theme.txt");
-        if (std::getline(in, saved) && t.value().hasTheme(saved)) m_theme = saved;
+        if (std::getline(in, saved) && t.value().hasTheme(saved) && saved != "amber") m_theme = saved;
         m_colors = t.value().boardColors(m_theme, accentId());
     }
     // Home's "New in 2027" cards that were put away, beside the theme and the recent list.

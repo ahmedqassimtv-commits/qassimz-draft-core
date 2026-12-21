@@ -891,7 +891,9 @@ private:
     Paths m_paths;
     Canvas* m_c = nullptr;  // during paint
     std::function<Color(Color)> m_colors;
-    std::string m_theme = "amber";
+    // Dark and light only: the accent is a setting of its own, so "amber" is no longer a theme - a saved one falls
+    // back to dark, which draws the same greys the boards do with the accent on top.
+    std::string m_theme = "dark";
     std::string accentId() const;  // the stored label as the id the mapping takes; unknown or unset is amber
     void applyAccent();            // rebuild the colour map with the chosen accent
     void rebuildColors();
