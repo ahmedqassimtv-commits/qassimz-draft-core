@@ -27,21 +27,28 @@ def main() -> int:
             problems.append(f"{path.relative_to(ROOT)}: {path.suffix} is not a format WIC decodes on a bare Windows "
                             f"(PNG, JPEG, TIFF, BMP, GIF are); it would draw as an empty box with no error")
     referenced = 0
+    used = set()
     for board in sorted(BOARDS.glob("*.json")):
         for item in json.loads(board.read_text(encoding="utf-8")).get("items", []):
             src = item.get("src")
             if not src:
                 continue
             referenced += 1
+            used.add(Path(src).name)
             if not (BOARDS / src).is_file():
                 problems.append(f"{board.name}: references {src}, which is not on disk")
+    # An asset nothing points at is either a mistake or dead weight, and either way it should be a choice. Every
+    # picture in the folder is referenced today, so this costs nothing until someone drops one in.
+    for asset in sorted((BOARDS / "assets").glob("*")):
+        if asset.is_file() and asset.name not in used:
+            problems.append(f"{asset.relative_to(ROOT)}: no board references this picture")
     if problems:
         print("board assets gate: " + problems[0])
         for p in problems[1:]:
             print("  " + p)
         print(f"{len(problems)} problem(s)")
         return 1
-    print(f"board assets gate OK: every picture is a format WIC decodes, {referenced} references all on disk")
+    print(f"board assets gate OK: every picture is a format WIC decodes and is referenced, {referenced} references")
     return 0
 
 
