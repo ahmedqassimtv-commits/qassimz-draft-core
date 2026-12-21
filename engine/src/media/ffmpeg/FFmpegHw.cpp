@@ -12,6 +12,9 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cstdarg>
+#include <cstdio>
+#include <set>
 #include <atomic>
 #include <cmath>
 #include <map>
@@ -146,6 +149,7 @@ AVPixelFormat attachDecoder(AVCodecContext* dec, const AVCodec* codec, std::stri
 }
 
 std::vector<EncoderChoice> encoderCandidates(const EncodeSettings& s) {
+    installQuietHardwareLog();
     const bool hw = s.hardware != HardwareMode::Off;
     std::vector<EncoderChoice> out;
     auto add = [&](const char* name, bool isHw) {
@@ -237,7 +241,69 @@ bool audioEncoderIsLossless(const AVCodec* codec) {
     }
 }
 
+// One sentence for a piece of hardware the machine does not have, or nullptr when the line is FFmpeg's own business.
+// The owner reads these logs himself; a stack of warnings that all mean "your card cannot do this" reads as a broken
+// program, and it cost him confidence in an export that was working.
+const char* hardwareAbsence(const char* line) {
+    const std::string m(line);
+    auto has = [&](const char* s) { return m.find(s) != std::string::npos; };
+    if (has("Cannot load nvcuda.dll") || has("nvcuda.dll"))
+        return "this machine has no NVIDIA encoder: no NVIDIA driver is installed (nvcuda.dll is absent), so H.264 and "
+               "HEVC come from another encoder";
+    if (has("Operation not permitted"))
+        return "this machine's NVIDIA driver refused an encoder session; H.264 and HEVC come from another encoder";
+    if (has("CreateComponent(AMFVideoEncoderHW_AV1)"))
+        return "this GPU has no AV1 encoder: AMD's AMF refused to create one (error 11), which is normal on an older "
+               "Radeon; AV1 export needs a newer card or a software encoder";
+    if (has("CreateComponent(AMFVideoEncoderHW_"))
+        return "this GPU has no hardware encoder for this coding: AMD's AMF refused to create one, so another "
+               "encoder is used";
+    if (has("Error creating a MFX session") || has("mfx implementation is not supported"))
+        return "this machine has no Intel Quick Sync encoder: no MFX session could be created, so another encoder is "
+               "used";
+    if (has("format negotiation failed"))
+        return "the Windows Media Foundation encoder does not take this frame size and format here, so another encoder "
+               "is used";
+    if (has("Failed setup for format d3d11") || has("Failed setup for format dxva2"))
+        return "this machine cannot decode this file on the GPU; it is decoded on the processor instead";
+    if (has("encoder->Init() failed with error 5"))
+        return "this GPU refused to start its hardware encoder, so another encoder is used";
+    return nullptr;
+}
+
+void qdHardwareLog(void* avcl, int level, const char* fmt, va_list vl) {
+    if (level > AV_LOG_WARNING) {
+        av_log_default_callback(avcl, level, fmt, vl);
+        return;
+    }
+    char buf[512];
+    va_list copy;
+    va_copy(copy, vl);
+    std::vsnprintf(buf, sizeof buf, fmt, copy);
+    va_end(copy);
+    if (const char* sentence = hardwareAbsence(buf)) {
+        static std::mutex mutex;
+        static std::set<std::string> said;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (!said.insert(sentence).second) return;  // one sentence per absence, not one per attempt
+        }
+        QD_INFO("{}", sentence);
+        return;
+    }
+    av_log_default_callback(avcl, level, fmt, vl);
+}
+
+void installQuietHardwareLog() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        av_log_set_flags(AV_LOG_SKIP_REPEATED);
+        av_log_set_callback(qdHardwareLog);
+    });
+}
+
 void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSettings& s, bool hardware) {
+    installQuietHardwareLog();
     const std::string name = codec->name;
     void* p = enc->priv_data;
     const int q = std::clamp(s.crf, 0, 51);
