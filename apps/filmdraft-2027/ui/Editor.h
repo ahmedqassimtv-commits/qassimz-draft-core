@@ -299,6 +299,13 @@ public:
     void closeButtonEditorForTests(bool keep) { closeButtonEditor(keep); }
     int activeAngleForTests() const { return activeAngle(); }
     double positionForTests() const { return m_position; }
+    // The Title tool's own writes, for the tests (a handle drag needs a painted window; these are what it calls)
+    void titleMoveForTests(double dx, double dy) { setTitlePosition(m_title.x + dx, m_title.y + dy); }
+    void titleSetWidthForTests(double w) { setTitleWidth(w); }
+    void titleSetScaleForTests(double s) { setTitleScale(s); }
+    double titleNumForTests(const char* key) const;  // the engine's own value of a Text parameter
+    qd_id titleClipForTests() const { return m_titleClip; }
+    int titleToolForTests() const { return m_titleTool; }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
     int accountGate() const { return m_gate; }
@@ -476,7 +483,7 @@ private:
     std::vector<TextLayer> textLayers();
     void paintTextPanel(const Rect& b, bool captions);
     void paintEssentialGraphics(const Rect& b);
-    void addTextLayer(const std::string& text, bool caption);
+    qd_id addTextLayer(const std::string& text, bool caption);  // the new clip, or 0
     void sliderRow(const std::string& id, const Rect& row, const char* label, double value, double lo, double hi, const std::string& shown,
                    std::function<void(double)> set, std::function<void()> done, bool enabled, float trackX, float trackW);
     qd_id clipEffect(const std::string& type, bool create);
@@ -773,6 +780,36 @@ private:
     void paintNewProject(const Rect& card);
     void paintNewSequence(const Rect& card);
     void paintPreferences(const Rect& card);
+    // ---- the Title tool (TitleEdit.cpp, board TitleEdit): the frame, the text layer's box and handles, the tools
+    struct TitleState {  // the layer's Text generator parameters, as the engine reports them
+        bool ok = false;
+        qd_id node = 0;
+        std::string text;
+        double size = 54, scale = 1, maxWidth = 0, lineSpacing = 1.25, x = 0, y = 0;
+        int weight = 1;
+    };
+    struct TitleDragState {
+        float mx = 0, my = 0;               // where the drag started, in card px
+        double x = 0, y = 0, maxWidth = 0;  // the layer's values when it started
+        double scale = 1;                   // sequence px per card px at that moment
+    };
+    qd_id m_titleClip = 0;
+    int m_titleTool = 1;  // 0 Select, 1 Type, 2 Box, 3 Pen (the board's four tools)
+    TitleState m_title;
+    TitleDragState m_titleDrag;
+    Rect m_titleBlock;      // where the layer's words are drawn (for the tests and the hit targets)
+    float m_titleScale = 1;
+    void openTitleTool(qd_id clip);
+    void refreshTitleLayer();
+    std::string titleTextNow() const;
+    void commitTitleText();
+    void paintTitleEdit(const Rect& card);
+    void startTitleMove(const Mouse& m);
+    void startTitleResize(const Mouse& m, bool width);
+    void setTitleBox(double left, double top, double width, double height);
+    void setTitleWidth(double width);
+    void setTitlePosition(double x, double y);
+    void setTitleScale(double s);
     Rect dialogFrame(const Rect& card, const std::string& title);
     void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});

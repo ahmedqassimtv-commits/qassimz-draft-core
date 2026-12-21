@@ -231,7 +231,10 @@ bool Editor::dialogKey(int vk, unsigned mods) {
     }
     if (vk == KeyEscape) {
         if (!m_editId.empty()) { m_editId.clear(); m_editText = nullptr; }
-        else m_dialog.reset();
+        else {
+            if (m_dialog && m_dialog->kind == "title-edit") commitTitleText();  // the words typed are kept
+            m_dialog.reset();
+        }
     } else if (vk == KeyEnter) {
         if (m_dialog) acceptDialog();
         else { m_editId.clear(); m_editText = nullptr; }
@@ -341,6 +344,7 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "shortcuts") paintShortcuts(card);
     else if (m_dialog->kind == "link-media") paintLinkMedia(card);
     else if (m_dialog->kind == "crash") paintCrashRecovery(card);
+    else if (m_dialog->kind == "title-edit") paintTitleEdit(card);
     else if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
              m_dialog->kind == "export-frame")
         paintClipDialog(card);
@@ -588,6 +592,18 @@ void Editor::acceptDialog() {
     }
     if (m_dialog->kind == "link-media") {
         locateLinkRow();
+        return;
+    }
+    if (m_dialog->kind == "title-edit") {
+        // Enter takes the words being typed; with nothing being typed it closes the tool.
+        if (!m_editId.empty()) {
+            commitTitleText();
+            m_editId.clear();
+            m_editText = nullptr;
+            m_host.invalidate();
+        } else {
+            m_dialog.reset();
+        }
         return;
     }
     if (m_dialog->kind == "add-tracks") {
