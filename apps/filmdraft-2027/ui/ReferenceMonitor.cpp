@@ -129,7 +129,10 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     const float durRight = b.right() - 10, chipW = 46, chipX = durRight - durw - 12 - chipW, fitW = 43;
     float fitX = b.x + 10 + tcw + 12;
     if (fitX + fitW > chipX - 8) fitX = std::max(b.x + 10 + tcw + 4, chipX - 8 - fitW);
-    text(tcPos, {b.x + 10, y1 + 7, tcw + 1, 14}, 12, C::accent, 400, 0, true);
+    // Five pixels of slack on the position too: the same measured-box defect, and at the minimum width it showed
+    // first - both monitors drew `00:00:00:...`. The text starts at the same place and the gap to Fit is measured
+    // from the string, so nothing moves; the box only stops eliding its own content.
+    text(tcPos, {b.x + 10, y1 + 7, tcw + 5, 14}, 12, C::accent, 400, 0, true);
     dropdown("ref:fit", {fitX, y1 + 4, fitW, 20}, "Fit", nullptr);
     const char* res = fd::qualityLabel(m_ref.quality);
     dropdown("ref:res", {chipX, y1 + 4, chipW, 20}, res, [this, chipX, y1] { referenceMenu(chipX, y1 + 26); });

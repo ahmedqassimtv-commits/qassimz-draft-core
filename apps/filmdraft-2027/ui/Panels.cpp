@@ -172,7 +172,10 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const float chipW = 46, chipX = wrenchX - 12 - chipW, fitW = 43;
     float fitX = b.x + 10 + tcw + 12;
     if (fitX + fitW > chipX - 8) fitX = std::max(b.x + 10 + tcw + 4, chipX - 8 - fitW);
-    text(tcPos, {b.x + 10, y1 + 7, tcw + 1, 14}, 12, C::accent, 400, 0, true);
+    // Five pixels of slack on the position too: the same measured-box defect, and at the minimum width it showed
+    // first - both monitors drew `00:00:00:...`. The text starts at the same place and the gap to Fit is measured
+    // from the string, so nothing moves; the box only stops eliding its own content.
+    text(tcPos, {b.x + 10, y1 + 7, tcw + 5, 14}, 12, C::accent, 400, 0, true);
     dropdown(side + ":fit", {fitX, y1 + 4, fitW, 20}, "Fit", [this, fitX, y1] {
         std::vector<MenuItem> items;
         for (const char* z : {"Fit", "10%", "25%", "50%", "75%", "100%", "150%", "200%", "400%"}) {
