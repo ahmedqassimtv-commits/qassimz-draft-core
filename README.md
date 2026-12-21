@@ -66,7 +66,7 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
                 │
  draft.h (sdk/): واجهة C واحدة، 209 دالة qd_*  ← العقد الوحيد بين أي برنامج والمحرك
                 │
- QassimzDraftCore.dll — Draft Core المغلق
+ EffectDraftCore.dll — Draft Core المغلق
    engine/  : 22 وحدة (namespace qd): الوسائط والتصدير، التايم لاين، المشروع، الرندر، GPU، المؤثرات،
               الصوت، الألوان، النص العربي، التبادل مع البرامج التانية، الإضافات، الحساب، الـ hub
    qcore/   : 26 قسم منصة (namespace qcore): الأمان، العزل، التخزين، الصور، التبادل، الخطوط...
@@ -97,7 +97,7 @@ flowchart TB
         API["draft.h · sdk/<br/>209 دالة qd_* · جسر JSON للوحات HTML<br/>العقد الوحيد بين أي برنامج والمحرك"]
     end
 
-    subgraph DLL["Draft Core · QassimzDraftCore.dll (هيبقى EffectDraftCore.dll) · مغلق"]
+    subgraph DLL["Draft Core · EffectDraftCore.dll · مغلق"]
         subgraph L4["الطبقة 4: محرك المونتاج · engine/ (namespace qd)"]
             TL["التايم لاين والتعديل<br/>Editor · Undo · Ripple/Roll/Slip/Slide · Multicam · Keyframes"]
             PRJ["المشروع<br/>Package · Draft Link · Proxy · الاسترجاع بعد الأعطال<br/>الملفات المفقودة وربطها من جديد"]
@@ -339,7 +339,7 @@ qassimz-draft-core/
 
 التفاصيل والترتيب في [docs/ROADMAP.md](docs/ROADMAP.md). باختصار:
 
-1. **قبل أي إصدار:** التراخيص (مصدر FFmpeg وx264 وx265، EULA، ملف الإشعارات)، شهادة توقيع الكود، مراجعة قانونية لبراءات H.264 وHEVC وAAC وOpenH264 ورخصة خط ZT Nature، واسم المكتبة `EffectDraftCore.dll`.
+1. **قبل أي إصدار:** التراخيص (مصدر FFmpeg وx264 وx265، EULA، ملف الإشعارات)، شهادة توقيع الكود، مراجعة قانونية لبراءات H.264 وHEVC وAAC وOpenH264 ورخصة خط ZT Nature.
 2. **إكمال FilmDraft Pro 2027:** توصيل الفاحص المعزول بالاستيراد (#75)، وAdjustment layers (#166)، واختبار القبول (#167)، وتسجيل الصوت (#170)، والتفريغ العربي (#172)، والعربي كامل (#145)، والأوامر اللي لسه ما اتوصلتش بالواجهة (الجرد في #155).
 3. **برامج على المحرك الحالي:** DraftEncoder وAssetDraft وColorDraft وAudioDraft.
 4. **نقل الكود القديم:** `legacy/vfx_core_lib` و`legacy/ps_engine` جوه Draft Core على GPU (`legacy/PORTING.md`)، وبعدهم MotionDraft Pro وFotoDraft وDrawDraft.
