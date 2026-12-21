@@ -763,7 +763,13 @@ FTEST(filmdraft2027_import_goes_through_the_isolated_checker) {
     const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
     ed.importThroughCheckerForTests({media});
     // The import ran to the end: the checker reported, and the file it accepted is in the project.
-    FCHECK(ed.sandboxStateForTests() == 2);  // no worker here, and the program says so rather than pretending
+#ifdef _WIN32
+    // The worker is a Windows program: there it starts and answers for the file, and the program says so.
+    FCHECK(ed.sandboxStateForTests() == 1);
+#else
+    // No worker on this platform, and the program says that rather than pretending it checked.
+    FCHECK(ed.sandboxStateForTests() == 2);
+#endif
     FCHECK(!ed.sandboxBusyForTests());
     FCHECK(!ed.mediaPathsForTests().empty());
 }
