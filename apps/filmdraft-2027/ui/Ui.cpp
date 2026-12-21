@@ -11,7 +11,7 @@ Color Editor::T(Color c) const { return m_colors ? m_colors(c) : c; }
 void Editor::text(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
     if (!m_c || s.empty()) return;
     TextStyle t;
-    t.family = mono ? Fonts::numbers : Fonts::ui;
+    t.family = mono ? Fonts::numbers() : Fonts::ui();
     t.size = size;
     t.color = T(c);
     t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
@@ -23,7 +23,7 @@ void Editor::text(std::string_view s, const Rect& r, float size, Color c, int we
 float Editor::measure(std::string_view s, float size, int weight, bool mono) {
     if (!m_c) return 0;
     TextStyle t;
-    t.family = mono ? Fonts::numbers : Fonts::ui;
+    t.family = mono ? Fonts::numbers() : Fonts::ui();
     t.size = size;
     t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
     return m_c->measureText(s, t);
