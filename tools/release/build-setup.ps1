@@ -23,14 +23,10 @@ if (-not (Test-Path $iss)) { throw "the setup script is not at $iss" }
 # The setup packs dist\vc_redist.x64.exe and starts it before the program; nothing in the build produces it, so it is
 # staged here, from Microsoft's own download, on every path that builds a setup. The setup is the only place that
 # knows the file matters, and a missing one is a compile error, not a runtime surprise.
-$redist = Join-Path $distPath "vc_redist.x64.exe"
-if (-not (Test-Path $redist)) {
-    Write-Host "Staging the Visual C++ 2015-2022 x64 runtime from Microsoft..."
-    Invoke-WebRequest -Uri "https://aka.ms/vs/17/release/vc_redist.x64.exe" -OutFile $redist -UseBasicParsing
-}
-$redistSize = (Get-Item $redist).Length
-Write-Host "vc_redist.x64.exe: $redistSize bytes"
-if ($redistSize -lt 1MB) { throw "vc_redist.x64.exe is $redistSize bytes - that is not the runtime the setup runs" }
+# stage-redist.ps1 owns the download and its checks, so a build that compiles the installer another way gets the same
+# file from the same place. It throws with a sentence when it cannot.
+& (Join-Path $PSScriptRoot "stage-redist.ps1") -Dist $Dist
+if ($LASTEXITCODE -ne 0) { throw "tools\release\stage-redist.ps1 failed; the setup needs dist\vc_redist.x64.exe" }
 
 # --- the tree the setup packs is the tree the gate approves --------------------------------------------
 Write-Host "Checking the install layout..."
