@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - type-safe signals (observer pattern) for model -> UI notifications.
+// Draft Core engine (EffectDraft Suite) - type-safe signals (observer pattern) for model -> UI notifications.
 #include <cstdint>
 #include <functional>
 #include <mutex>

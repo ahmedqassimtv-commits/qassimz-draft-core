@@ -39,10 +39,20 @@ void Editor::paint(Canvas& c, float width, float height) {
         return;
     }
     c.clear(T(C::pasteboard));
-    paintMenuBar(width);
+    if (m_firstRun) {  // board FirstRun, before anything else (FirstRun.cpp)
+        paintFirstRun(width, height);
+        paintTooltip(width, height);
+        m_hits.swap(m_nextHits);
+        m_c = nullptr;
+        return;
+    }
     if (m_home) {
+        // Home has no menu bar at all: New project and Open project are buttons on the screen, so there is nothing for a
+        // menu strip to add. The bar belongs to the workspace, not to every screen.
+        m_barTitles.clear();
         paintHome(width, height);
     } else {
+        paintMenuBar(width);
         paintHeader(width);
         if (m_mode == "import") {
             paintImportPage({0, S::menuBar + S::header, width, height - S::menuBar - S::header});
@@ -56,18 +66,72 @@ void Editor::paint(Canvas& c, float width, float height) {
         }
     }
     paintDialog(width, height);
+    // The pressed state, in one place for every control. A control that acknowledges the press is the difference
+    // between a program that reacts and one that feels dead; doing it here means a new control cannot be drawn without
+    // it. The wash is the design system's own down colour (#131313, the "down" tokens) at 30 %, so a pressed control
+    // goes down and darkens whatever it is drawn on, and it is gone the moment the button is released.
+    if (!m_pressed.empty())
+        for (const auto& h : m_nextHits)
+            if (h.id == m_pressed) {
+                m_c->fillRect(h.r, rgba(0x1313134D));
+                break;
+            }
+    // A dialog fades in over motion::openMs instead of appearing in one step: the layer that has just been drawn is
+    // washed with the pasteboard colour, thinning to nothing as the change settles. Reduced motion finishes it at once.
+    if (m_dialog && motion::openMs > 0.0f) {
+        const float t = easeOut(progress(m_dialog->openedAt, motion::openMs));
+        if (t < 1.0f) m_c->fillRect({0, 0, width, height}, rgba(0x1E1E1E00u | unsigned(std::lround((1.0f - t) * 255.0f))));
+    }
     paintTooltip(width, height);
     m_hits.swap(m_nextHits);
     m_c = nullptr;
 }
 
 // ---------------------------------------------------------------- menu bar
+bool Editor::pressControl(const std::string& id) {
+    for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it)
+        if (it->id == id && it->down) {
+            const auto fn = it->down;  // copied: the handler repaints, which rebuilds the hit list
+            m_pressed = id;
+            m_host.invalidate();
+            fn(m_mouse);
+            m_pressed.clear();
+            return true;
+        }
+    // Which controls the last paint actually registered: a picture step that names the wrong one says so, with the list,
+    // instead of silently taking a picture of a closed menu.
+    std::fprintf(stderr, "pressControl: no control \"%s\". Registered:", id.c_str());
+    for (const auto& h : m_hits) std::fprintf(stderr, " %s", h.id.c_str());
+    std::fprintf(stderr, "\n");
+    return false;
+}
+
+bool Editor::controlPoint(const std::string& id, float* x, float* y) const {
+    for (const auto& h : m_hits)
+        if (h.id == id) {
+            if (x) *x = h.r.x + h.r.w * 0.5f;
+            if (y) *y = h.r.y + h.r.h * 0.5f;
+            return true;
+        }
+    return false;
+}
+
 void Editor::paintMenuBar(float w) {
     m_c->fillRect({0, 0, w, S::menuBar - 1}, T(C::bar));
     m_c->fillRect({0, S::menuBar - 1, w, 1}, T(C::barBorder));
     m_barTitles.clear();
+    // The menus that do not fit fold into "»" (board Responsive: below 1100 px the bar wraps its last menus).
+    const int total = int(std::size(kBarTitles));
+    auto endX = [&](int count) {
+        float e = kBarFirstX;
+        for (int i = 0; i < count; ++i) e += measure(kBarTitles[i], 12) + 18;
+        return e;
+    };
+    int shown = total;
+    while (shown > 0 && endX(shown) > w - 8) --shown;
     float x = kBarFirstX;
-    for (int i = 0; i < int(std::size(kBarTitles)); ++i) {
+    for (int i = 0; i < shown; ++i) {
+        if (!barTitleShown(i)) continue;  // on Home only File, View, Window and Help exist
         const float tw = measure(kBarTitles[i], 12);
         const Rect pill{x - 7, 2, tw + 14, 24};
         const std::string id = std::string("bar:") + kBarTitles[i];
@@ -79,12 +143,41 @@ void Editor::paintMenuBar(float w) {
         ht.down = [this, i](const Mouse&) { openBarMenu(i); };
         x += tw + 18;
     }
+    if (shown < total) {
+        const std::string oid = "bar:more";
+        const Rect pill{x - 7, 2, 26, 24};
+        if (hot(oid)) m_c->fillRoundRect(pill, 3, T(C::controlRaised));
+        text("»", {x, 4, 22, 18}, 15, hot(oid) ? C::white : C::text);
+        auto& ht = hit(pill, oid);
+        ht.down = [this, shown, x](const Mouse&) {
+            std::vector<MenuItem> items;
+            for (int i = shown; i < int(std::size(kBarTitles)); ++i) {
+                MenuItem it;
+                it.label = kBarTitles[i];
+                it.submenu = true;
+                it.items = barItems(i);
+                items.push_back(it);
+            }
+            const std::string c = menu(items, x - 7, S::menuBar - 1);
+            if (!c.empty()) command(c);
+        };
+        x += 36;
+    }
     // The project and where it is (right edge), as on the board.
     if (m_project) {
         std::string where = projectFileName();
         if (!m_projectPath.empty()) where += " · " + u8name(m_projectPath, false);
         text(where, {x + 20, 7, w - 8 - x - 20, 14}, 11, C::textFaint, 400, 2);
     }
+}
+
+// The menu bar exists only in the workspace. Home and every other pre-project screen have no strip at all - Home carries
+// New project and Open project as buttons - so this is a property of the screen, not a list of which menus to keep.
+bool Editor::menuBarShown() const { return !m_home; }
+
+bool Editor::barTitleShown(int index) const {
+    const int n = int(std::size(kBarTitles));
+    return menuBarShown() && index >= 0 && index < n;
 }
 
 int Editor::barTitleAt(float x, float y) const {
@@ -102,8 +195,15 @@ void Editor::openBarMenu(int index) {
         const Rect pill = m_barTitles[std::size_t(i)].first;
         const std::string r = m_host.popupMenu(items, pill.x, S::menuBar - 1, i);
         if (!r.empty() && r[0] == '\x01') { i = std::stoi(r.substr(1)); continue; }
-        if (r == "\x02+1") { i = (i + 1) % int(std::size(kBarTitles)); continue; }
-        if (r == "\x02-1") { i = (i + int(std::size(kBarTitles)) - 1) % int(std::size(kBarTitles)); continue; }
+        // Left and right walk the menus that exist right now, not the ones the board draws.
+        if (r == "\x02+1" || r == "\x02-1") {
+            const int n = int(std::size(kBarTitles)), step = r == "\x02+1" ? 1 : -1;
+            for (int k = 1; k <= n; ++k) {
+                const int cand = ((i + step * k) % n + n) % n;
+                if (barTitleShown(cand)) { i = cand; break; }
+            }
+            continue;
+        }
         m_openBar = -1;
         m_host.invalidate();
         command(r);
@@ -198,11 +298,15 @@ void Editor::bind(std::vector<MenuItem>& items) {
         if (it.submenu) {
             bind(it.items);
             it.enabled = std::any_of(it.items.begin(), it.items.end(), [](const MenuItem& s) { return !s.separator && s.enabled; });
+            it.reason = it.enabled ? std::string() : std::string("nothing in it can be used right now");
             it.checked = false;
             continue;
         }
         it.enabled = enabled(it.command);
         it.checked = checked(it.command);
+        // A row the menus disable says why: the engine has no way, the program does not call it yet, or the project
+        // is in a state that rules it out.
+        it.reason = it.enabled ? std::string() : disabledReason(it.command);
         // the shortcut shown is the one the keyboard really has (Keyboard Shortcuts can change it)
         if (const std::string k = shortcutOf(it.label); !k.empty()) it.shortcut = k;
         else if (!it.shortcut.empty() && !commandOfKey(it.shortcut).empty() && commandOfKey(it.shortcut) != it.label)
@@ -234,13 +338,26 @@ void Editor::paintHeader(float w) {
         };
         x += tw + 20;
     }
-    // The project's name and whether it is saved, centred.
+    // The project's name and whether it is saved: centred in the room the bar actually has, between the mode tabs and
+    // the workspaces, never in the middle of the window - at a narrower window the middle of the window is under the
+    // workspace row, which then drew over the state and left it reading "Not se" instead of "Not saved".
     const std::string name = m_projectName, state = m_exporting ? "Exporting " + std::to_string(int(m_exportProgress * 100)) + " %"
                                                     : m_dirty ? "Not saved" : "Saved";
     const float nw = measure(name, 13, 600), sw = measure(state, 12);
-    const float cx = std::round((w - (nw + 6 + sw)) / 2);
+    // Where the right-hand block begins: four 36 px icon slots, the divider's gap, the workspaces menu, then each
+    // workspace's own width and its 18 px gap (the same numbers the drawing below uses).
+    float rightStart = w - 30;
+    rightStart -= 36 * 3;   // the three icon slots before the search icon's own
+    rightStart -= 8;        // the chevron's own slot
+    rightStart -= 30;       // the gap the workspaces menu takes
+    for (const char* s : {"Captions and Graphics", "Audio", "Color", "Editing"}) rightStart -= measure(s, 12) + 18;
+    const float spanL = x + 12, spanR = rightStart - 12;
+    float cx = std::round((spanL + spanR - (nw + 6 + sw)) / 2);
+    const bool bothFit = spanR - spanL >= nw + 6 + sw;
+    if (bothFit) cx = std::clamp(cx, spanL, spanR - (nw + 6 + sw));
+    else cx = std::max(spanL, std::min(std::round((w - nw) / 2), spanR - nw));  // the name alone, where it fits
     text(name, {cx, y0 + 12, nw + 2, 15}, 13, C::textStrong, 600);
-    text(state, {cx + nw + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
+    if (bothFit) text(state, {cx + nw + 6, y0 + 13, sw + 2, 14}, 12, C::textFaint);
     // Right: notifications, comments, export, search (36 apart), a divider, the workspaces and their menu.
     const char* icons[] = {"bell", "review", "export", "search"};
     float ix = w - 30;
@@ -278,7 +395,7 @@ void Editor::paintHeader(float w) {
 
 // ---------------------------------------------------------------- Home (board "Home")
 void Editor::paintHome(float w, float h) {
-    const float top = S::menuBar;
+    const float top = menuBarShown() ? S::menuBar : 0.0f;  // no strip above Home, so the screen starts at the top
     // Sidebar 220 wide.
     m_c->fillRect({0, top, 220, h - top}, T(C::bar));
     m_c->fillRect({219, top, 1, h - top}, T(C::barBorder));
@@ -297,18 +414,27 @@ void Editor::paintHome(float w, float h) {
         hit({12, y, 195, 32}, id);
         y += 36;
     }
-    // "New in 2027" column (360 wide on the right), the design's copy.
-    const float rx = w - 360;
-    m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
-    m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
-    text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
-    struct News { const char* title; const char* body; const char* icon; float h; };
-    const News news[] = {{"Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76},
-                         {"Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76},
-                         {"Text-based editing", "Cut your video by editing its transcript.", "transcript", 59},
-                         {"Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76}};
+    // "New in 2027" column (360 wide on the right), the design's copy. Each card can be put away on its own, and when
+    // the last one goes the column goes with it: the Recent table then keeps the whole width instead of stopping 32 px
+    // short of a column that is no longer drawn.
+    // The column is 360 wide and the board measures it for a 1440 window. A narrow window keeps the table and drops the
+    // column - the least important thing on this screen - rather than squeezing both until their text runs together.
+    const bool newsColumn = (w - 360 - 32 - 252) >= 520 && homeNewsColumnShown();
+    const float rx = newsColumn ? w - 360 : w;
+    if (newsColumn) {
+        m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
+        m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
+        text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
+    }
+    struct News { const char* id; const char* title; const char* body; const char* icon; float h; };
+    const News news[] = {{"object-mask", "Object mask", "Select a person or object with one click and track it through the shot.", "obj-mask", 76},
+                         {"enhance-speech", "Enhance Speech", "Clean up dialogue right in the Properties panel, on this computer.", "voice-iso", 76},
+                         {"text-based-editing", "Text-based editing", "Cut your video by editing its transcript.", "transcript", 59},
+                         {"auto-reframe", "Auto Reframe", "Make 9:16 and 1:1 versions that follow the subject.", "reframe", 76}};
     float ny = top + 54;
     for (const auto& n : news) {
+        if (!newsColumn) break;
+        if (newsDismissed(n.id)) continue;
         const Rect card{rx + 25, ny, 311, n.h};
         m_c->fillRoundRect(card, 8, T(rgb(0x222222)));
         m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
@@ -321,15 +447,26 @@ void Editor::paintHome(float w, float h) {
         body.wrap = true;
         body.lineHeight = 15.5f;
         (void)m_c->text(n.body, {card.x + 54, card.y + 31, card.w - 70, card.h - 36}, body);
+        // The control the board already uses to close a panel tab: a bare 10 px glyph, muted, with no background. Its
+        // hit area is 24 px so it can be hit, and it sits on the card's title line.
+        const std::string closeId = std::string("home:news:") + n.id;
+        const Rect closeR{card.right() - 34, card.y + 8, 24, 24};
+        icon("close", {closeR.x + 7, closeR.y + 7, 10, 10}, hot(closeId) ? C::text : C::textMuted);
+        hit(closeR, closeId).down = [this, id = std::string(n.id)](const Mouse&) { dismissNews(id); };
         ny += n.h + 10;
     }
     // Main column: from 252 to 32 px before the right column.
     const float x0 = 252, x1 = rx - 32;
     text("Welcome back", {x0, top + 28, 400, 30}, 25, C::textStrong, 700);
     text("Pick up where you left off, or start something new.", {x0, top + 62, 500, 15}, 13, C::textMuted);
-    // Buttons, right-aligned to the column: Open project (#2C2C2C), New project (amber), radius 16.
+    // Buttons, right-aligned to the column, below the heading and its line: Open project (#2C2C2C), New project
+    // (amber), radius 16. The board draws them on the heading's own band, which works at its 1440 width where the text
+    // column ends at 544 and the buttons start at 804; in a narrower window the right-aligned buttons landed on top of
+    // the heading and covered the line under it. The heading and its line get the width to themselves, and the buttons
+    // sit under them at every size.
     const float ow = measure("Open project", 13) + 32, nw = measure("New project", 13, 600) + 52;
-    const Rect openR{x1 - ow, top + 46, ow, 32}, newR{openR.x - 8 - nw, top + 46, nw, 32};
+    const float by = top + 92;  // under the line at top + 62, which is 15 px tall
+    const Rect openR{x1 - ow, by, ow, 32}, newR{openR.x - 8 - nw, by, nw, 32};
     m_c->fillRoundRect(newR, 16, T(hot("home:new") ? rgb(0xF5B366) : C::accent));
     icon("plus", {newR.x + 16, newR.y + 9, 14, 14}, C::onAccent);
     text("New project", {newR.x + 36, newR.y + 8, nw - 40, 15}, 13, C::onAccent, 600);
@@ -337,13 +474,18 @@ void Editor::paintHome(float w, float h) {
     m_c->fillRoundRect(openR, 16, T(hot("home:open") ? C::controlRaised : C::control));
     text("Open project", {openR.x + 16, openR.y + 9, ow - 20, 15}, 13, C::textStrong);
     hit(openR, "home:open").down = [this](const Mouse&) { openDialog(); };
-    // Recent: header row and the projects opened on this computer.
-    text("Recent", {x0, top + 103, 200, 17}, 14, C::textStrong, 600);
-    text("Name", {x0 + 112, top + 147, 200, 14}, 11.5f, C::textFaint);
-    text("Last opened", {x0 + 522, top + 147, 120, 14}, 11.5f, C::textFaint);
-    text("Size", {x1 - 80, top + 147, 70, 14}, 11.5f, C::textFaint, 400, 2);
+    // Recent: header row and the projects opened on this computer. Everything below the buttons moves down with them.
+    text("Recent", {x0, top + 142, 200, 17}, 14, C::textStrong, 600);
+    // The columns are the board's, measured for its 796 px column. A narrower window cannot hold them at those
+    // offsets - "Last opened" was drawn at x0 + 522, which is inside the "New in 2027" column as soon as the window is
+    // less than about 1300 px wide - so a column that does not fit is dropped rather than drawn over its neighbour.
+    const float colW = x1 - x0;
+    const bool showLast = colW >= 620, showSize = colW >= 420;
+    text("Name", {x0 + 112, top + 186, 200, 14}, 11.5f, C::textFaint);
+    if (showLast) text("Last opened", {x0 + 522, top + 186, 120, 14}, 11.5f, C::textFaint);
+    if (showSize) text("Size", {x1 - 80, top + 186, 70, 14}, 11.5f, C::textFaint, 400, 2);
     const auto list = recent();
-    float ry = top + 184;
+    float ry = top + 223;
     for (std::size_t i = 0; i < list.size() && ry + 60 < h; ++i) {
         const std::string& p = list[i];
         const auto fp = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(p.data()), p.size()));
@@ -354,8 +496,9 @@ void Editor::paintHome(float w, float h) {
         if (hot(id)) m_c->fillRoundRect(row, 6, T(C::control));
         m_c->fillRoundRect({x0 + 10, ry + 5, 88, 50}, 4, T(C::field));
         icon("film", {x0 + 44, ry + 20, 20, 20}, C::textFaint);
-        text(u8name(p, true), {x0 + 112, ry + 14, 400, 15}, 13, exists ? C::textStrong : C::textOff);
-        text(u8name(p, false), {x0 + 112, ry + 31, 400, 14}, 11.5f, C::textFaint);
+        const float nameW = std::max(80.0f, (showLast ? 390.0f : colW - 122.0f));
+        text(u8name(p, true), {x0 + 112, ry + 14, nameW, 15}, 13, exists ? C::textStrong : C::textOff);
+        text(u8name(p, false), {x0 + 112, ry + 31, nameW, 14}, 11.5f, C::textFaint);
         if (exists) {
             const auto when = std::filesystem::last_write_time(fp, ec);
             const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(when);
@@ -368,20 +511,20 @@ void Editor::paintHome(float w, float h) {
             localtime_r(&tt, &tmv);
 #endif
             std::strftime(buf, sizeof buf, "%d %b %Y, %H:%M", &tmv);
-            text(buf, {x0 + 522, ry + 23, 200, 14}, 12, C::textMuted);
+            if (showLast) text(buf, {x0 + 522, ry + 23, 200, 14}, 12, C::textMuted);
             const double mb = double(std::filesystem::file_size(fp, ec)) / (1024.0 * 1024.0);
             char sz[32];
             if (mb >= 1024) std::snprintf(sz, sizeof sz, "%.1f GB", mb / 1024);
             else if (mb >= 1) std::snprintf(sz, sizeof sz, "%.0f MB", mb);
             else std::snprintf(sz, sizeof sz, "%.0f KB", mb * 1024);
-            text(sz, {x1 - 120, ry + 23, 110, 13}, 11, C::textMuted, 400, 2);
+            if (showSize) text(sz, {x1 - 120, ry + 23, 110, 13}, 11, C::textMuted, 400, 2);
         } else {
-            text("Missing", {x0 + 522, ry + 23, 200, 14}, 12, C::textOff);
+            if (showLast) text("Missing", {x0 + 522, ry + 23, 200, 14}, 12, C::textOff);
         }
         hit(row, id).down = [this, p](const Mouse&) { openProject(p); };
         ry += 62;
     }
-    if (list.empty()) text("No projects yet: start with New project, or open one.", {x0, top + 190, 500, 16}, 13, C::textFaint);
+    if (list.empty()) text("No projects yet: start with New project, or open one.", {x0, top + 229, 500, 16}, 13, C::textFaint);
 }
 
 // ---------------------------------------------------------------- workspace
@@ -393,9 +536,9 @@ std::vector<Editor::GroupInfo> Editor::groups() const {
 
 std::string Editor::panelTitle(const std::string& id) const {
     if (id == "source") return m_src.name.empty() ? "Source: (no clips)" : "Source: " + m_src.name;
-    if (id == "program") return "Program: " + m_seqName;
+    if (id == "program") return m_seq ? "Program: " + m_seqName : std::string("Program: (no sequences)");
     if (id == "project") return "Project: " + m_projectName;
-    if (id == "timeline") return m_seqName;
+    if (id == "timeline") return m_seq ? m_seqName : std::string("Timeline: (no sequences)");
     for (const auto& g : m_groups)
         for (std::size_t i = 0; i < g.panels.size(); ++i)
             if (g.panels[i] == id) return g.titles[i];
@@ -464,14 +607,14 @@ void Editor::paintGroup(const Group& g) {
     // Tools and Audio Meters are slim strips without tabs (board Main: #1B1B1B, radius 6).
     if (tools) {
         m_c->fillRoundRect(r, S::smallPanelRadius, T(C::bar));
-        m_c->strokeRoundRect(r, S::smallPanelRadius, 1, T(C::panelRing));
+        m_c->strokeRoundRect(r, S::smallPanelRadius, 1, T(C::panelEdge));
         m_c->pushClip(r);
         paintPanel(g.panels[0], r);
         m_c->popClip();
         return;
     }
     m_c->fillRoundRect(r, S::panelRadius, T(C::panel));
-    m_c->strokeRoundRect(r, S::panelRadius, 1, T(C::panelRing));
+    m_c->strokeRoundRect(r, S::panelRadius, 1, T(C::panelEdge));
     // Tabs (C-Tabs): 12 px, 16 apart from 10; the active one #F2F2F2 with the ≡ menu and a 1 px amber underline.
     m_c->pushClip({r.x, r.y, r.w, S::tabRow});
     float x = r.x + S::tabX;

@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - small math library for 2D compositing.
+// Draft Core engine (EffectDraft Suite) - small math library for 2D compositing.
 #include <algorithm>
 #include <cmath>
 

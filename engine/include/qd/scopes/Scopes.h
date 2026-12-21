@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - video scopes (Lumetri Scopes style).
+// Draft Core engine (EffectDraft Suite) - video scopes (Lumetri Scopes style).
 //
 // Scopes measure the picture the viewer shows: un-premultiplied, display-encoded (sRGB curve) R'G'B',
 // and Rec.709 Y'CbCr for luma and the vectorscope. Analysis (counts) and drawing are separate: the UI

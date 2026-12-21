@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - audio for clips with speed / reverse (see TimeRemap.h).
+// Draft Core engine (EffectDraft Suite) - audio for clips with speed / reverse (see TimeRemap.h).
 #include "qd/audio/TimeRemap.h"
 
 #include <algorithm>

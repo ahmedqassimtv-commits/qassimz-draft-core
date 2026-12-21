@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include "../src/detail/ui_asset.hpp"
+#include "../src/detail/ui_route.hpp"
 
 namespace {
 using qcore::host::detail::normalize_ui_asset_path;
@@ -48,4 +49,30 @@ TEST(UiAssetType, FixedTableAndOpaqueFallback) {
   EXPECT_TRUE(ui_asset_is_opaque("notes.bin"));
   EXPECT_FALSE(ui_asset_is_opaque("index.html"));
 }
+using qcore::host::detail::classify_ui_request;
+using qcore::host::detail::registers_ui_handler;
+using qcore::host::detail::ui_request;
+
+// FontDraft has a UI and no preview route. The resource handler serves the UI's own files, so its registration
+// must not depend on the frame-result lookup: with it conditional, the page was never served and the fallback
+// page - same origin - was not served either, so the window showed nothing at all.
+TEST(UiRoute, TheHandlerIsRegisteredOnTheDefaultPath) {
+  const std::string_view virtual_host = "app.qassimz.local";
+  EXPECT_TRUE(registers_ui_handler(virtual_host));
+  EXPECT_FALSE(registers_ui_handler(""));
+}
+
+TEST(UiRoute, TheUiIsServedWhetherOrNotThereIsAFrameResultRoute) {
+  const std::string_view ui = "https://app.qassimz.local";
+  // The page's own files are UI assets in both cases: a host without a lookup answers them the same way.
+  EXPECT_EQ(classify_ui_request("https://app.qassimz.local/index.html", ui, ui), ui_request::ui_asset);
+  EXPECT_EQ(classify_ui_request("https://app.qassimz.local/app.css", ui, ui), ui_request::ui_asset);
+  // The results route shares the origin, so it is tested first and never read as a file called results/x.
+  EXPECT_EQ(classify_ui_request("https://app.qassimz.local/results/7", ui, ui), ui_request::frame_result);
+  EXPECT_EQ(classify_ui_request("https://app.qassimz.local/results/", ui, ui), ui_request::frame_result);
+  // Anything else is not this handler's business.
+  EXPECT_EQ(classify_ui_request("https://example.com/index.html", ui, ui), ui_request::ignore);
+  EXPECT_EQ(classify_ui_request("", ui, ui), ui_request::ignore);
+}
+
 }  // namespace

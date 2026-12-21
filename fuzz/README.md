@@ -21,7 +21,7 @@ absurd memory.
 
 ```bash
 CC=clang CXX=clang++ cmake -S . -B build-fuzz -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DQD_FUZZERS=ON \
-  -DQD_WITH_GPU=OFF -DQD_QCORE_TESTS=OFF -DQD_BUILD_TESTS=OFF -DQD_BUILD_FILMDRAFT=OFF -DQD_BUILD_APPS=OFF \
+  -DQD_WITH_GPU=OFF -DQD_QCORE_TESTS=OFF -DQD_BUILD_TESTS=OFF -DQD_BUILD_APPS=OFF \
   "-DCMAKE_CXX_FLAGS=-fsanitize=fuzzer-no-link,address,undefined" "-DCMAKE_C_FLAGS=-fsanitize=fuzzer-no-link,address,undefined"
 cmake --build build-fuzz
 tools/ci/run_fuzzers.sh build-fuzz 600        # every target, 10 minutes each

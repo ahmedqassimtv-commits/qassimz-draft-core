@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - GPU compute abstraction.
+// Draft Core engine (EffectDraft Suite) - GPU compute abstraction.
 //
 // One code path for every GPU vendor:
 //   NVIDIA / AMD / Intel / Qualcomm  -> Vulkan 1.1+ (Windows, Linux, Android)
@@ -93,6 +93,7 @@ enum PixelOp : int {
     OpBlackWhite = 6, OpBrightContrast = 7, OpLevels = 8, OpCurvesLut = 9, OpChromaKey = 10,
     OpLumaKey = 11, OpOpacity = 12, OpVignette = 13, OpExtractHighlights = 14, OpSolarize = 15,
     OpChannelMixer = 16, OpLumetriBasic = 17, OpColorBalance = 18, OpVibrance = 19, OpLut3D = 20,
+    OpGammaCorrection = 21, OpExtract = 22, OpProcAmp = 23, OpColorPass = 24, OpChangeToColor = 25,
 };
 
 std::vector<AdapterInfo> enumerateAdapters();
@@ -100,6 +101,12 @@ std::vector<AdapterInfo> enumerateAdapters();
 DevicePtr createDevice(int index = -1);
 // Shared engine-wide device (lazily created; null when unavailable).
 DevicePtr defaultDevice();
+// The shared device only if it has already been created. Never creates one, so a caller that must not block on a
+// driver - the interface thread, inside a paint - can ask whether the GPU is ready and carry on without it.
+DevicePtr defaultDeviceIfReady();
+// How many times this process has created a device on a caller's thread by asking for one (defaultDevice). It exists so
+// a test can prove that a path which must not block - opening a clip, painting a frame - never does it. Diagnostic only.
+int synchronousDeviceCreations();
 void setDefaultDevice(DevicePtr d);
 
 } // namespace qd::gpu

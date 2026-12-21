@@ -212,6 +212,8 @@ std::vector<std::string> sequencePresetNames() {
 void Editor::openDialog(const std::string& kind) {
     Dialog d;
     d.kind = kind;
+    d.openedAt = std::chrono::steady_clock::now();  // the dialog fades in over motion::openMs
+    animatingFor(motion::openMs);
     if (kind == "new-project") {
         d.w = 560;
         d.h = 550;
@@ -284,6 +286,18 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
              m_dialog->kind == "export-frame")
         paintClipDialog(card);
+    else if (m_dialog->kind == "add-tracks") {
+        Dialog& d = *m_dialog;
+        const Rect body = dialogFrame(card, "Add Tracks");
+        text("Video tracks", {body.x + 16, body.y + 18, 130, 14}, 12, C::textMuted);
+        textField("at:video", {body.x + 150, body.y + 12, 70, 24}, d.text["video"]);
+        text("Audio tracks", {body.x + 16, body.y + 50, 130, 14}, 12, C::textMuted);
+        textField("at:audio", {body.x + 150, body.y + 44, 70, 24}, d.text["audio"]);
+        const float by = card.bottom() - 37;
+        dialogButton("at:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
+        d.primary = [this] { acceptDialog(); };
+        dialogButton("at:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+    }
     else if (m_dialog->kind == "edit-text") {
         Dialog& d = *m_dialog;
         const Rect body = dialogFrame(card, d.title);
@@ -293,6 +307,75 @@ void Editor::paintDialog(float w, float h) {
         d.primary = [this] { acceptDialog(); };
         dialogButton("et:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
     }
+}
+
+// Sequence > Make Subsequence: a new sequence holding the open sequence's marked range as one nested clip, with the
+// same frame size and rate. Premiere's rule: there is no subsequence until an in and an out are marked.
+void Editor::makeSubsequence() {
+    if (!m_project || m_seq == 0) return;
+    if (m_in < 0 || m_out <= m_in) return;
+    const qd_id source = m_seq;
+    const double in = m_in;
+    const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(source) + "\"}}";
+    const auto r = Json::parse(qd_bridge_call(m_project, req.c_str(), "project.read"));
+    if (!r || !r.value().at("result").isObject()) return;
+    const Json& tl = r.value().at("result");
+    const int w = int(tl.at("width").asNumber(1920)), h = int(tl.at("height").asNumber(1080));
+    const double fps = tl.at("fps").asNumber(25.0);
+    const std::string name = (tl.at("name").isString() ? tl.at("name").asString() : std::string("Sequence")) + " Subsequence";
+    const double full = qd_sequence_duration(m_project, source);
+    if (!(full > in)) return;
+    const double span = std::min(m_out - in, full - in);
+    createSequence(name, w, h, int(std::llround(fps * 1000)), 1000);
+    if (m_seq == source) return;  // the new sequence did not open, so there is nothing to fill
+    // The parse result is held in a named variable on purpose: iterating a temporary's array reads freed memory.
+    qd_id v1 = 0;
+    const auto tracksJson = Json::parse(qd_sequence_tracks_json(m_project, m_seq));
+    if (tracksJson && tracksJson.value().isArray())
+        for (const Json& t : tracksJson.value().asArray())
+            if (v1 == 0 && t.at("kind").asString() == "video") {
+                const Json& id = t.at("id");
+                v1 = id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber());
+            }
+    if (v1 == 0) return;
+    const qd_id nested = qd_clip_add_nested(m_project, m_seq, v1, source, 0.0);
+    if (!nested) return;
+    // Trim the head away (that sets the nested clip's in-point), slide it to 0, then cut the tail: the clip is the
+    // marked range and it starts where the new sequence starts.
+    if (!qd_clip_trim(m_project, m_seq, nested, in, full - in)) return;
+    if (!qd_clip_move(m_project, m_seq, nested, 0.0, 0)) return;
+    if (!qd_clip_trim(m_project, m_seq, nested, 0.0, span)) return;
+    m_selected = {nested};
+    edited();
+}
+
+// Sequence > Add Tracks: the two numbers Premiere asks for, and nothing else.
+void Editor::askAddTracks() {
+    Dialog d;
+    d.kind = "add-tracks";
+    d.w = 300;
+    d.h = 150;
+    d.title = "Add Tracks";
+    d.text["video"] = "1";
+    d.text["audio"] = "1";
+    m_dialog = d;
+    m_editId = "at:video";
+    m_editText = nullptr;
+    m_caret = 1;
+    m_host.invalidate();
+}
+
+void Editor::acceptAddTracks() {
+    if (!m_dialog || !m_project) return;
+    const int video = std::clamp(std::atoi(m_dialog->text["video"].c_str()), 0, 32);
+    const int audio = std::clamp(std::atoi(m_dialog->text["audio"].c_str()), 0, 32);
+    m_dialog.reset();
+    m_editId.clear();
+    m_editText = nullptr;
+    if (video == 0 && audio == 0) return;
+    for (int i = 0; i < video; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
+    for (int i = 0; i < audio; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
+    edited();
 }
 
 void Editor::askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done) {
@@ -411,6 +494,7 @@ void Editor::acceptNewProject() {
     if (dd.flag["proxies"] && !proxyIds.empty())
         qd_proxies_configure(m_project, u8s(dir / "Proxies").c_str(), proxyIds[std::size_t(std::clamp(dd.choice["proxy"], 0, int(proxyIds.size()) - 1))].c_str(), 1);
     m_projectName = name;
+    if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
     if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) == 1) {
         m_projectPath = path;
         rememberRecent(path);
@@ -448,6 +532,11 @@ void Editor::acceptDialog() {
         locateLinkRow();
         return;
     }
+    if (m_dialog->kind == "add-tracks") {
+        acceptAddTracks();
+        m_host.invalidate();
+        return;
+    }
     if (m_dialog->kind == "new-project") acceptNewProject();
     else if (m_dialog->kind == "new-sequence") acceptNewSequence();
     else if (m_dialog->kind == "shortcuts") {
@@ -455,6 +544,7 @@ void Editor::acceptDialog() {
         m_dialog.reset();
     } else if (m_dialog->kind == "preferences") {
         savePrefs();
+        applyInterfaceFonts();  // Appearance > Interface font / Numbers font take effect at OK
         m_dialog.reset();
         m_editId.clear();
         m_editText = nullptr;
@@ -565,7 +655,7 @@ void Editor::paintNewSequence(const Rect& card) {
     y += 34;
     section("PREVIEWS");
     label("Preview format");
-    choiceField("ns:preview", {fx, y, fw, 24}, {"FilmDraft render cache"}, d.choice["preview"]);
+    choiceField("ns:preview", {fx, y, fw, 24}, {"FilmDraft Pro render cache"}, d.choice["preview"]);
     y += 32;
     checkBox("ns:bitdepth", lx, y + 4, d.flag["bitdepth"], "Maximum bit depth", false);
     y += 30;
@@ -588,12 +678,20 @@ void Editor::paintPreferences(const Rect& card) {
     m_c->fillRect({card.x + 190, card.y + 41, 1, card.h - 90}, T(C::fieldRing));
     float y = card.y + 51;
     for (const char* p : pages) {
-        const bool on = d.page == p;
+        // Every page stays in the list. One that cannot change the program yet is greyed, cannot be opened, and says
+        // why on hover (Editor::prefPageWhy); it opens by itself once one of its settings reaches something.
+        const std::string why = prefPageWhy(p);
+        const bool on = d.page == p && why.empty();
         const std::string id = std::string("pref:page:") + p;
         if (on) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::control));
-        else if (hot(id)) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::hoverFill));
-        text(p, {card.x + 18, y + 6, 160, 14}, 12, on ? C::textStrong : C::textMuted);
-        hit({card.x + 8, y, 173, 26}, id).down = [this, page = std::string(p)](const Mouse&) { m_dialog->page = page; };
+        else if (why.empty() && hot(id)) m_c->fillRoundRect({card.x + 8, y, 173, 26}, 3, T(C::hoverFill));
+        text(p, {card.x + 18, y + 6, 160, 14}, 12, on ? C::textStrong : why.empty() ? C::textMuted : C::textOff);
+        auto& h = hit({card.x + 8, y, 173, 26}, id);
+        if (why.empty()) h.down = [this, page = std::string(p)](const Mouse&) { m_dialog->page = page; };
+        else {
+            h.tip = p;
+            h.tipWhy = why;
+        }
         y += 27;
     }
     paintPrefsPage(card, d.page);

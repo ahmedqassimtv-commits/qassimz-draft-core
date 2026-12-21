@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - media I/O interfaces. Backends: FFmpeg (default). Other backends
+// Draft Core engine (EffectDraft Suite) - media I/O interfaces. Backends: FFmpeg (default). Other backends
 // (e.g. platform hardware decoders, RAW camera SDKs) implement the same interfaces.
 #include <memory>
 #include <optional>
@@ -145,6 +145,11 @@ struct EncodeSettings {
     // The one exception is the development build option QD_DEVELOPMENT_GPL_ENCODERS (off by default), for Linux
     // test builds that link a distribution's FFmpeg, which is GPL already and has no LGPL H.264 encoder.
     bool allowGpl = kGplEncodersByDefault;
+    // Write the picture through the separate GPL encoder process (encoder-gpl/) instead of an encoder in this
+    // build. The engine never links that program: it starts it, writes frames into a pipe and reads a file back.
+    // Off unless a caller asks, and refused with a reason when the program is not here - never a quiet fallback to
+    // another encoder under the same name.
+    bool useExternalEncoder = false;
     int64_t videoBitrate = 8'000'000;
     int crf = 20;                         // quality (x264 CRF scale; mapped to each encoder's own quality setting)
     std::string preset = "veryfast";

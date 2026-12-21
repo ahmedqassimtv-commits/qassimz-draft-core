@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - colour management.
+// Draft Core engine (EffectDraft Suite) - colour management.
 //
 // Working space: scene-linear, Rec.709 / sRGB primaries, D65 (what every node works in).
 // This module converts between that and the colour spaces cameras, HDR video and photos use:

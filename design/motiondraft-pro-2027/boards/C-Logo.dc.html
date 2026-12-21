@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Logo in the app · component</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&amp;family=Azeret+Mono:wght@400;500&amp;family=Vazirmatn:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#111111}
+button{font-family:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid #D65BFF;outline-offset:1px}
+.ib:hover{background:#2c2c2c !important;color:#f2f2f2 !important}
+.lk:hover{color:#f2f2f2 !important}
+.mono{font-family:"Azeret Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.nw{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="box-sizing: border-box; width: 1000px; height: 380px; padding: 24px 28px; display: flex; flex-direction: column; gap: 18px; background: #161616; color: #dbdbdb; font-family: 'Barlow', 'Vazirmatn', system-ui, sans-serif; font-size: 12px; line-height: 16px; overflow: hidden">
+<div style="display: flex; align-items: baseline; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid #ffffff14"><h1 style="margin: 0; font-size: 18px; line-height: 22px; font-weight: 700; color: #f2f2f2">Logo in the app</h1><span class="mono" style="font-size: 11px; color: #D65BFF">AppLogo.qml</span><span class="nw" style="margin-left: auto; font-size: 11.5px; color: #8a8a8a">MotionDraft symbol · #D65BFF · never on a tile inside the app · EffectDraft mark stays out of the interface</span></div>
+<div style="display: flex; align-items: flex-end; gap: 36px"><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg width="16" height="16" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span class="mono" style="font-size: 10px; color: #8a8a8a">16</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg width="20" height="20" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span class="mono" style="font-size: 10px; color: #8a8a8a">20</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg width="24" height="24" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span class="mono" style="font-size: 10px; color: #8a8a8a">24</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg width="32" height="32" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span class="mono" style="font-size: 10px; color: #8a8a8a">32</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg width="48" height="48" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span class="mono" style="font-size: 10px; color: #8a8a8a">48</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg width="64" height="64" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span class="mono" style="font-size: 10px; color: #8a8a8a">64</span></div><div style="display: flex; flex-direction: column; align-items: center; gap: 8px"><svg width="96" height="96" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span class="mono" style="font-size: 10px; color: #8a8a8a">96</span></div></div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Menu bar lockup</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="height: 28px; padding: 0 8px; display: flex; align-items: center; gap: 6px; border-radius: 4px; background: #1b1b1b"><svg width="16" height="16" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span style="font-size: 12px; font-weight: 600; color: #f2f2f2">MotionDraft Pro</span></span></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Home lockup</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="display: flex; align-items: center; gap: 10px"><svg width="28" height="28" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span style="display: flex; flex-direction: column; line-height: 16px"><span style="font-size: 14px; font-weight: 700; color: #f2f2f2">MotionDraft Pro</span><span style="font-size: 11px; color: #D65BFF">2027</span></span></span></div></div>
+<div style="display: flex; flex-direction: column; gap: 8px; min-width: 0; width: auto"><span style="font-size: 11px; color: #8a8a8a">Opening screen lockup</span><div style="display: flex; align-items: center; gap: 8px; min-height: 32px"><span style="display: flex; flex-direction: column; gap: 8px"><svg width="40" height="40" viewBox="0 0 240 240" aria-hidden="true" style="flex-shrink: 0; display: block"><path d="M0 0H240V240H0Z M240 66L96 102H240Z M0 174L144 138H0Z" fill="#D65BFF" fill-rule="evenodd"></path></svg><span style="font-size: 26px; line-height: 30px; font-weight: 700; color: #ffffff">MotionDraft Pro</span></span></div></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1000,"height":380}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

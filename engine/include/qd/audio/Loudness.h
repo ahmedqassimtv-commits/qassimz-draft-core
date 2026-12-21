@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - loudness metering per ITU-R BS.1770-4 / EBU R128.
+// Draft Core engine (EffectDraft Suite) - loudness metering per ITU-R BS.1770-4 / EBU R128.
 //
 //   Momentary      400 ms window                                   LUFS
 //   Short-term     3 s window                                      LUFS
