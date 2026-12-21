@@ -536,15 +536,12 @@ void Editor::acceptDialog() {
         return;
     }
     if (m_dialog->kind == "title-edit") {
-        // Enter takes the words being typed; with nothing being typed it closes the tool.
-        if (!m_editId.empty()) {
-            commitTitleText();
-            m_editId.clear();
-            m_editText = nullptr;
-            m_host.invalidate();
-        } else {
-            m_dialog.reset();
-        }
+        // Enter takes the words being typed and leaves the tool open (Escape closes it): the tool is where a title is
+        // written, so taking the words must not throw the person out of it.
+        commitTitleText();
+        m_editId.clear();
+        m_editText = nullptr;
+        m_host.invalidate();
         return;
     }
     if (m_dialog->kind == "add-tracks") {
