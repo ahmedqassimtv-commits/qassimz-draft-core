@@ -1017,22 +1017,24 @@ jobs:
               $env:FILMDRAFT_SIZE = $size
               $env:FILMDRAFT_SHOT = $png
               $env:FILMDRAFT_CLICK = 'pgm:buttons'
-              $p = Start-Process -FilePath $exe.FullName -PassThru
+              $env:FILMDRAFT_LOG_CARD = '1'
+              $errLog = "$PWD\button-editor-$theme-$size.err"
+              Remove-Item $errLog -ErrorAction SilentlyContinue
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $errLog
               if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size did not close in 90 s"; $failed = $true; continue }
               if (-not (Test-Path $png)) { Write-Host "$theme $size exited with $($p.ExitCode) and saved no picture"; $failed = $true; continue }
-              $bmp = [System.Drawing.Bitmap]::FromFile($png)
-              try {
-                # The card is #1E1E1E with a 1 px ring, 476 wide on the board. The check is that the card's own colour
-                # is present as a solid band: a card cut to a panel cannot have one, because the panel edge crosses it.
-                $row = [int]($bmp.Height * 0.62)
-                $run = 0; $best = 0
-                for ($x = 0; $x -lt $bmp.Width; $x++) {
-                  $c = $bmp.GetPixel($x, $row)
-                  if ($c.R -eq 30 -and $c.G -eq 30 -and $c.B -eq 30) { $run++; if ($run -gt $best) { $best = $run } } else { $run = 0 }
-                }
-                Write-Host "$theme $size`: the card's own colour runs $best px in a row at y=$row (the board's card is 476 wide)"
-                if ($best -lt 120) { Write-Host "$theme $size`: no card found - the Button Editor did not open, or it is cut"; $failed = $true }
-              } finally { $bmp.Dispose() }
+              $line = Get-Content $errLog -ErrorAction SilentlyContinue | Select-String 'button editor card:' | Select-Object -Last 1
+              if (-not $line) { Write-Host "$theme $size`: the Button Editor never painted (no card line)"; $failed = $true; continue }
+              $m = [regex]::Match($line.ToString(), 'card: ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) over the monitor picture ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+)')
+              if (-not $m.Success) { Write-Host "$theme $size`: the card line could not be read: $line"; $failed = $true; continue }
+              $cx = [double]$m.Groups[1].Value; $cy = [double]$m.Groups[2].Value
+              $cw = [double]$m.Groups[3].Value; $ch = [double]$m.Groups[4].Value
+              $pw = [double]$m.Groups[7].Value; $ph = [double]$m.Groups[8].Value
+              $winW = [int]($size -split 'x')[0]; $winH = [int]($size -split 'x')[1]
+              Write-Host "$theme $size`: the card is $($cw)x$($ch) at ($cx,$cy); the monitor's picture is $($pw)x$($ph); the window is $($winW)x$($winH)"
+              if ($cw -lt 300 -or $ch -lt 150) { Write-Host "$theme $size`: the card is too small to be the Button Editor"; $failed = $true }
+              if ($cx -lt 0 -or $cy -lt 0 -or ($cx + $cw) -gt ($winW + 1) -or ($cy + $ch) -gt ($winH + 1)) { Write-Host "$theme $size`: the card is outside the window"; $failed = $true }
+              if ($size -eq '1024x640' -and $cw -le $pw) { Write-Host "$theme $size`: the card ($($cw) wide) is not wider than the monitor's picture ($($pw)): it is still sized to the panel"; $failed = $true }
             }
           }
           if ($failed) { Write-Error 'the Button Editor pictures are missing or the card is not whole; the lines above say which'; exit 1 }
