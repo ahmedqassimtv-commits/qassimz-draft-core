@@ -1034,6 +1034,11 @@ jobs:
                   Remove-Item Env:FILMDRAFT_SCRIPT -ErrorAction SilentlyContinue
                   Remove-Item Env:FILMDRAFT_SCRIPT_AFTER_PAINT -ErrorAction SilentlyContinue
                 }
+                # First run done, so the program opens on the workspace: without this the run shows the welcome
+                # screen and the press lands on that instead of a panel, which is not the case being photographed.
+                $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+                New-Item -ItemType Directory -Force -Path $settings | Out-Null
+                Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
                 $errLog = "$PWD\press-$theme-$($c.size)-$state.err"
                 Remove-Item $errLog -ErrorAction SilentlyContinue
                 $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $errLog
