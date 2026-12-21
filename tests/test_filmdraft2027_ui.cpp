@@ -699,6 +699,19 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
 }
 #endif
 
+FTEST(filmdraft2027_scrub_moves_a_number_by_dragging) {
+    // Premiere's convention: a number can be scrubbed. Drag right to increase, left to decrease; Shift is fine, Ctrl or
+    // Alt is coarse; the value stays inside its range and keeps the decimals the field had. Typing is unaffected - the
+    // scrub only starts once the pointer has moved, which the field's own handler enforces.
+    FCHECK(fd::scrubValueForTest("50", 10, 1, 0, 0, 100) == "60");
+    FCHECK(fd::scrubValueForTest("50", -10, 1, 0, 0, 100) == "40");
+    FCHECK(fd::scrubValueForTest("50", 10, 1, fd::ModShift, 0, 100) == "51");
+    FCHECK(fd::scrubValueForTest("50", 10, 1, fd::ModCtrl, 0, 100) == "100");
+    FCHECK(fd::scrubValueForTest("50", -100, 1, 0, 0, 100) == "0");
+    FCHECK(fd::scrubValueForTest("1.50", 10, 0.1, 0, 0, 10) == "2.50");
+    FCHECK(fd::scrubValueForTest("0.00", 0, 1, 0, 0, 10) == "0.00");
+}
+
 FTEST(filmdraft2027_a_render_never_creates_the_graphics_device) {
     // The graphics device is created on a worker by qd_gpu_prepare, never by a render: the interface thread renders
     // inside its paint, and a driver that blocks in device creation used to freeze the whole program there. The
