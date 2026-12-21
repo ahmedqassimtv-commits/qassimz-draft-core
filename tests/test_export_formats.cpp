@@ -190,7 +190,10 @@ MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
         eo.encode.profile = f.profile;
         eo.encode.audioCodec = f.audioCodec;
         eo.encode.withAudio = !f.audioCodec.empty();
-        eo.encode.hardware = HardwareMode::Off;
+        // What the export page does: use the GPU encoder when one opens. Forcing it off made every row that is only
+        // offered because a hardware encoder opened here - HEVC on a Radeon, for one - fail with "no encoder", which
+        // tests a setting the user never chose and reads as a broken format.
+        eo.encode.hardware = HardwareMode::Auto;
         auto res = r.exportSequence(*clip.seq, path, eo);
         if (!res) std::printf("  %s: %s\n", f.id.c_str(), res.error().message.c_str());
         MXCHECK(res.ok());
@@ -370,14 +373,20 @@ MXTEST(export_matrix_one_setting_changes_only_that_property) {
         MXCHECK(high.bytes == low.bytes);
     }
     // Quality on VP9: libvpx has a real quality parameter (0..63), so a better quality has to write more.
+    //
+    // The pair is 10 against 51, not 16 against 26. The fixture is one second of a still gradient, and a still
+    // picture costs the same at any moderate quality: measured with libvpx-vp9 on a 320x180 static gradient, CRF 10
+    // wrote 1715 bytes and CRF 26 wrote 1713 - the setting was reaching the encoder the whole time and there was
+    // nothing to spend the bits on. At CRF 51 the quantiser bites and the file drops to 1263. This is the pair that
+    // proves the setting reaches the encoder; a quality check that needs motion belongs on a clip that moves.
     const ExportFormat* vp9 = findExportFormat("vp9-webm");
     MXCHECK(vp9 != nullptr && vp9->available);
     if (vp9 && vp9->available) {
-        const auto vhigh = once(*vp9, "vq16.webm", 16, "", 0, 0);
-        const auto vlow = once(*vp9, "vq26.webm", 26, "", 0, 0);
+        const auto vhigh = once(*vp9, "vq10.webm", 10, "", 0, 0);
+        const auto vlow = once(*vp9, "vq51.webm", 51, "", 0, 0);
         MXCHECK(vhigh.video == vlow.video && vhigh.w == vlow.w && vhigh.h == vlow.h);
         if (!(vhigh.bytes > vlow.bytes))
-            std::printf("  quality: VP9 CRF 16 wrote %ju bytes, CRF 26 wrote %ju\n", vhigh.bytes, vlow.bytes);
+            std::printf("  quality: VP9 CRF 10 wrote %ju bytes, CRF 51 wrote %ju\n", vhigh.bytes, vlow.bytes);
         MXCHECK(vhigh.bytes > vlow.bytes);
     }
     // The sound's bit rate: the same picture and size, a different sound stream.

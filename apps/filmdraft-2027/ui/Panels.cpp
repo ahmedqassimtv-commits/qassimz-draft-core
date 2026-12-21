@@ -1202,7 +1202,10 @@ void Editor::paintProperties(const Rect& b) {
                         {b.x + 10, b.y + b.h / 2 - h / 2, b.w - 20, h}, st);
         return;
     }
-    const Json& ci = m_clipInfo;
+    // A copy, not a reference. Everything below may call setMotion(), which replaces m_clipInfo with a fresh read;
+    // a reference into the old tree then pointed at freed memory and the rest of the paint - or the drag still
+    // running from this paint - read it. That is the 0xC0000005 in Json::at under mouseMove.
+    const Json ci = m_clipInfo;
     const Json& mo = ci.at("motion");
     const qd_id clip = std::strtoull(ci.at("id").asString().c_str(), nullptr, 10);
     bool isVideo = true;
@@ -1232,9 +1235,16 @@ void Editor::paintProperties(const Rect& b) {
     const double local = m_position - ci.at("start").asNumber();
     const bool animatedAny = mo.at("animated").size() > 0;
     (void)animatedAny;
-    auto isAnimated = [&](const char* prop) {
-        for (const auto& a : mo.at("animated").asArray())
-            if (a.asString() == prop) return true;
+    // Owned by value: a slider's drag lambda captures this by copy and outlives the paint, so it must not hold a
+    // reference into ci, which lives only for this frame.
+    const std::vector<std::string> animNames = [&mo] {
+        std::vector<std::string> n;
+        for (const auto& a : mo.at("animated").asArray()) n.push_back(a.asString());
+        return n;
+    }();
+    auto isAnimated = [animNames](const char* prop) {
+        for (const auto& a : animNames)
+            if (a == prop) return true;
         return false;
     };
     // A property row: label, slider (62 px track, 12 px knob), value (amber, right), keyframe toggle.
