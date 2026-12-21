@@ -3,7 +3,10 @@
 // sizes"). Every colour, font and size a DraftUI component draws comes from here; components never spell a value.
 // Sizes are design pixels at 100 % scale (96 DPI); Scale.h turns them into device pixels.
 #include <cstdint>
+#include <deque>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace draftui {
 
@@ -47,13 +50,44 @@ constexpr LabelColor kLabels[] = {
     {"Rose", rgb(0xC9567E), rgb(0x6E2340)},      {"Iris", rgb(0x5A5A5A), rgb(0x3A3A3A)},
 };
 
-// Fonts: ZT Nature for the interface and for numbers and timecode (the owner's choice over the handoff's
-// Barlow / Azeret Mono); Vazirmatn for Arabic text.
+// Fonts: the designs' own, Barlow for the interface and Azeret Mono for numbers and timecode, the same in every
+// EffectDraft program (owner, 20 Dec 2026); Vazirmatn for Arabic text. The interface and numbers fonts are a
+// setting: any family in the program's fonts folder can be chosen, so a font an update adds there is offered
+// without a code change. Change them only on the interface thread, between paints.
 struct Fonts {
-    static constexpr std::string_view ui = "ZT Nature";
-    static constexpr std::string_view numbers = "ZT Nature";
+    static constexpr std::string_view defaultUi = "Barlow";
+    static constexpr std::string_view defaultNumbers = "Azeret Mono";
     static constexpr std::string_view arabic = "Vazirmatn";
+    static std::string_view ui() noexcept { return state().ui; }
+    static std::string_view numbers() noexcept { return state().numbers; }
+    // An empty name means the default. Names are kept for the life of the program (a handful at most), so a view
+    // a style took earlier never dangles.
+    static void set(std::string_view ui, std::string_view numbers) {
+        State& s = state();
+        s.ui = s.keep(ui.empty() ? defaultUi : ui);
+        s.numbers = s.keep(numbers.empty() ? defaultNumbers : numbers);
+    }
+    static void reset() { set({}, {}); }
+
+private:
+    struct State {
+        std::deque<std::string> names;
+        std::string_view ui = defaultUi, numbers = defaultNumbers;
+        std::string_view keep(std::string_view n) {
+            for (const auto& k : names)
+                if (k == n) return k;
+            return names.emplace_back(n);
+        }
+    };
+    static State& state() noexcept {
+        static State s;
+        return s;
+    }
 };
+
+// The font families in a folder of .ttf / .otf files, read from each file's name table (typographic family, else
+// family), sorted and without repeats. Files that are not fonts are skipped. Works on every platform.
+std::vector<std::string> fontFamiliesIn(const std::string& folder);
 
 // Type sizes (design px).
 struct TypeSize {
