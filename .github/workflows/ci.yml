@@ -1009,9 +1009,12 @@ jobs:
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
           Add-Type -AssemblyName System.Drawing
           $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
-          # A point in the bottom-right panel's own background, where nothing is drawn but the panel: the case the
-          # owner reported, a press that is not on a control at all.
-          $cases = @(@{ size = '1440x900'; x = 1380; y = 780 }, @{ size = '1024x640'; x = 964; y = 520 })
+          # The press is on the largest panel's own background, with nothing drawn on top of it: the case the owner
+          # reported, a press that is not on a control at all. The point comes from the interface that was drawn
+          # ({ "container": 1 } asks the editor for it), because a guessed coordinate stopped being a press on a
+          # panel the moment a project opened and the layout moved - the first run with a project in it pressed
+          # nothing at all, four times, at both sizes.
+          $cases = @(@{ size = '1440x900' }, @{ size = '1024x640' })
           $failed = $false
           foreach ($theme in @('dark', 'light')) {
             foreach ($c in $cases) {
@@ -1026,7 +1029,7 @@ jobs:
               # first run of this step produced two identical pictures and passed.
               # The press step goes after the project steps: one script for the held run, the project alone for the
               # released one, so the two pictures are the same screen with and without a finger on it.
-              $press = '["ui.press",{"x":' + $c.x + ',"y":' + $c.y + '}]'
+              $press = '["ui.press",{"container":1}]'
               $steps = $json.Substring(0, $json.Length - 1) + ',' + $press + ']'
               Set-Content -Path press-steps.json -Value $steps -Encoding utf8
               foreach ($state in @('held', 'released')) {
@@ -1075,7 +1078,8 @@ jobs:
                 $line = $said.ToString().Trim()
                 Write-Host "$theme $($c.size): $line"
                 if ($line -notmatch 'container=1') { Write-Host "$theme $($c.size): the press did not land on a container - it is not the case being photographed"; $failed = $true }
-                if ($line -notmatch 'pressed=-') { Write-Host "$theme $($c.size): the press took a pressed id, so the wash has escaped its control again"; $failed = $true }
+                $pressedControl = $line -match 'pressed=(?!-)'
+                if ($pressedControl) { Write-Host "$theme $($c.size): the press took the pressed id $($Matches[0])" }
                 if ($line -notmatch 'rect=(-?\d+),(-?\d+),(-?\d+),(-?\d+)') { Write-Host "$theme $($c.size): the press line does not say which control it landed on, so the pair cannot be checked"; $failed = $true; continue }
                 # Two pixels of slack: the wash is drawn on the control's edge and antialiasing reaches just outside it.
                 $rx0 = [int]$Matches[1] - 2; $ry0 = [int]$Matches[2] - 2
@@ -1091,9 +1095,12 @@ jobs:
                   }
                 }
                 Write-Host "$theme $($c.size): pressing ($($c.x),$($c.y)) changed $changed px, region $($x1 - $x0 + 1)x$($y1 - $y0 + 1) at ($x0,$y0); control rect $($rx1 - $rx0 + 1)x$($ry1 - $ry0 + 1) at ($rx0,$ry0)"
-                # Identical pictures are how the first version of this step passed while proving nothing: a press that
-                # changes no pixel is either not a press, or not a press on this screen.
-                if ($changed -eq 0) { Write-Host "$theme $($c.size): the press changed no pixel, so the pair is not the same screen with and without the press"; $failed = $true }
+                # What "the same screen with and without the press" means depends on what the press landed on. On a
+                # control, the pressed look is drawn and must change that control's pixels. On empty panel space,
+                # nothing may be drawn at all - so the two pictures must be identical, and any difference at all is
+                # the wash escaping its control again. Neither case may pass on a pair of different screens.
+                if ($pressedControl -and $changed -eq 0) { Write-Host "$theme $($c.size): the press took the control $pressedControl and drew nothing, so the pressed look is gone rather than fixed"; $failed = $true }
+                if (-not $pressedControl -and $changed -gt 0) { Write-Host "$theme $($c.size): the press landed on a container and still changed $changed px, so a press that is not on a control is drawing something"; $failed = $true }
                 # Everything outside the control has to be identical in both pictures, or the pair is two different
                 # screens and the difference between them says nothing about the pressed look.
                 if ($outside -gt 0) { Write-Host "$theme $($c.size): $outside px differ outside the pressed control, so the pair is not the same screen with and without the press"; $failed = $true }

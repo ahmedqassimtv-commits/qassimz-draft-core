@@ -58,7 +58,15 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         // way to see a pressed state, and the only way to prove where the down wash was drawn. x and y are window
         // coordinates, the same numbers a mouse reports, so a step can press empty space in a panel as well as a
         // control. Pair it with ui.release to photograph the same spot afterwards.
-        const double px = nump(prm, "x", -1), py = nump(prm, "y", -1);
+        double px = nump(prm, "x", -1), py = nump(prm, "y", -1);
+        // { "container": 1 } presses empty panel space: the largest panel container with nothing on top of it, found
+        // in the drawn interface. A guessed coordinate stops being a press on a panel the moment the layout moves.
+        if (nump(prm, "container", 0) != 0) {
+            float cx = 0, cy = 0;
+            if (!emptyPanelPointForTests(&cx, &cy)) return "ui.press: no empty panel space on this screen";
+            px = cx;
+            py = cy;
+        }
         if (px < 0 || py < 0) return "ui.press: x and y are needed";
         mouseDown(float(px), float(py), 0, false, 0);
         // What the press landed on, and what it would be drawn on. A picture of a press on empty space changes nothing

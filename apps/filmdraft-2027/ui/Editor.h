@@ -248,6 +248,30 @@ public:
         }
         return false;
     }
+    // A point inside the largest panel container with nothing drawn on top of it: the spot an owner's press on empty
+    // panel space lands. Chosen from the interface that was actually drawn, not from a coordinate someone guessed,
+    // so a layout change moves the press with the panels instead of leaving it pointing at nothing.
+    bool emptyPanelPointForTests(float* px, float* py) const {
+        const decltype(m_hits)::value_type* best = nullptr;
+        float bestArea = 0;
+        for (const auto& h : m_hits) {
+            if (!h.container) continue;
+            const float w = h.r.right() - h.r.x, ht = h.r.bottom() - h.r.y;
+            if (w * ht <= bestArea) continue;
+            const float cx = h.r.x + w / 2, cy = h.r.y + ht / 2;
+            // The centre has to be this container and nothing else, or the press lands on a control inside it.
+            std::string top;
+            bool cont = false;
+            if (!hitAtForTests(cx, cy, &top, &cont)) continue;
+            if (top != h.id || !cont) continue;
+            best = &h;
+            bestArea = w * ht;
+        }
+        if (!best) return false;
+        if (px) *px = best->r.x + (best->r.right() - best->r.x) / 2;
+        if (py) *py = best->r.y + (best->r.bottom() - best->r.y) / 2;
+        return true;
+    }
     // The rectangle of the top-most hit at a point. A picture check uses it to say the pressed look stayed inside the
     // control the press landed on, instead of somewhere else on the same screen.
     bool hitRectAtForTests(float x, float y, float* rx, float* ry, float* rw, float* rh) const {
