@@ -149,6 +149,8 @@ void Editor::timelineView(float x, float y) {
     row("Show Video Names");
     line();
     row("Show Audio Waveforms");
+    row("Rectified Audio Waveforms");
+    row("Logarithmic Waveform Scaling", false);
     row("Show Volume Line");
     row("Show Audio Names");
     line();
@@ -164,7 +166,7 @@ void Editor::timelineView(float x, float y) {
     const std::string c = menu(items, x, y);
     if (c.rfind("view:", 0) == 0) {
         const std::string what = c.substr(5);
-        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Show Clip Durations");
+        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Show Clip Durations" && what != "Logarithmic Waveform Scaling");
         savePrefs();
     } else if (!c.empty()) {
         runShortcut(c);
@@ -218,7 +220,7 @@ std::optional<Rect> Editor::volumeLineAt(const Mouse& m, const ClipView** clip) 
     if (t.h <= 40) return std::nullopt;
     const float x0 = float(timeToX(c->start)), x1 = float(timeToX(c->start + c->duration)), reach = pointer::edgeReach(x1 - x0);
     if (m.x < x0 + reach || m.x > x1 - reach) return std::nullopt;  // the ends are for trimming
-    const Rect wave{x0, m_tlTracks.y + t.y - m_trackScroll + 14, x1 - x0, t.h - 15};
+    const Rect wave{x0, m_tlTracks.y + t.y + 14, x1 - x0, t.h - 15};
     if (std::fabs(m.y - volumeLineY(c->volumeDb, wave)) > 3.5f) return std::nullopt;
     if (clip) *clip = c;
     return wave;

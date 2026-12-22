@@ -352,7 +352,7 @@ public:
     float timeXForTests(double t) const { return float(timeToX(t)); }
     float trackYForTests(qd_id id) const {
         for (const auto& t : m_tracks)
-            if (t.id == id) return m_tlTracks.y + t.y - m_trackScroll + t.h * 0.7f;
+            if (t.id == id) return m_tlTracks.y + t.y + t.h * 0.7f;
         return -1;
     }
     float trackHeightForTests(qd_id id) const {
@@ -1249,7 +1249,20 @@ private:
     std::chrono::steady_clock::time_point m_lastTick{};
     float m_trackScrollMax = 0;
     std::pair<int, int> m_covered{0, 0};      // clips the drop being made would cover, and how many are out of sight
-    float m_trackScroll = 0;
+    // The picture tracks and the sound tracks are two views, one over the other: V1 stands on the line between them and A1
+    // hangs from it, and each scrolls and grows by itself. TrackView::y is where a track is now.
+    float m_videoScroll = 0, m_audioScroll = 0;  // away from the line, in px
+    float m_audioScrollMax = 0;
+    float m_split = -1;                          // the line, as a share of the height; below 0: where the tracks put it
+    Rect m_videoLanes, m_audioLanes;             // on screen
+    const Rect& lanesOf(const TrackView& t) const { return t.video ? m_videoLanes : m_audioLanes; }
+    bool onTrack(const TrackView& t, float y) const {
+        const float top = m_tlTracks.y + t.y;
+        const Rect& v = lanesOf(t);
+        return y >= top && y < top + t.h && y >= v.y && y < v.bottom();
+    }
+    void scrollTracks(bool video, float by);
+    void clipHits(std::size_t from, const Rect& to);  // controls drawn since `from` answer only inside `to`
     Rect m_tlArea;  // the clips area (right of the headers, under the ruler)
     bool m_snap = true, m_linked = true;
     std::string m_tool = "select";

@@ -43,10 +43,10 @@ Color clipColor(const std::string& kind, bool video, bool audioOnlyFile) {
     if (video) return kLabels[0].clip;                 // Violet: video
     return audioOnlyFile ? kLabels[3].clip : kLabels[2].clip;  // Cerulean: audio files; Caribbean: a video's sound
 }
-Color waveColor(Color clip) {
-    for (const auto& l : kLabels)
-        if (l.clip == clip) return l.wave;
-    return rgb(0x3A3A3A);
+// The colour taken towards black (by < 0) or white (by > 0).
+Color shade(Color c, float by) {
+    const auto to = [by](std::uint8_t v) { return std::uint32_t(std::lround(by < 0 ? v * (1 + by) : v + (255 - v) * by)); };
+    return Color{(to(c.r()) << 24) | (to(c.g()) << 16) | (to(c.b()) << 8) | c.a()};
 }
 }  // namespace
 
@@ -704,8 +704,8 @@ void Editor::carryMedia(int i, const Mouse& m0) {
                 for (const auto& c : m_clips) {
                     if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it is not drawn or hit
                     const TrackView& t = m_tracks[c.track];
-                    const float ry = m_tlArea.y + t.y - m_trackScroll;
-                    if (mm.y >= ry && mm.y < ry + t.h && mm.x >= timeToX(c.start) && mm.x < timeToX(c.start + c.duration)) {
+                    const float ry = m_tlArea.y + t.y;
+                    if (onTrack(t, mm.y) && mm.x >= timeToX(c.start) && mm.x < timeToX(c.start + c.duration)) {
                         if (qd_clip_replace_source(m_project, m_seq, c.id, md.path.c_str(), 0) != 1)
                             m_host.ask("Replace", "The clip was not replaced:\n" + std::string(qd_last_error()), 1);
                         edited();
@@ -732,7 +732,7 @@ std::optional<Editor::Drop> Editor::mediaDrop(int item, const Mouse& mm) {
     const MediaView& md = m_media[std::size_t(item)];
     Drop d;
     for (const auto& t : m_tracks)
-        if (const float y = m_tlArea.y + t.y - m_trackScroll; mm.y >= y && mm.y < y + t.h) (t.video ? d.video : d.audio) = t.id;
+        if (const float y = m_tlArea.y + t.y; mm.y >= y && mm.y < y + t.h) (t.video ? d.video : d.audio) = t.id;
     for (const auto& t : m_tracks) {  // the other half goes to the first track of its kind
         if (!d.video && t.video) d.video = t.id;
         if (!d.audio && !t.video) d.audio = t.id;
@@ -905,7 +905,7 @@ void Editor::paintTimeline(const Rect& b) {
     rh.wheel = [this](float n, unsigned mods) {
         // Alt zooms about the moment under the pointer, Ctrl goes through the tracks, Shift goes further.
         if (mods & ModAlt) zoomAbout(zoomGoal() * std::pow(1.25, double(n)), xToTime(m_mouse.x));
-        else if (mods & ModCtrl) m_trackScroll = std::clamp(m_trackScroll - n * 40, 0.f, m_trackScrollMax);
+        else if (mods & ModCtrl) scrollTracks(m_mouse.y < m_audioLanes.y, n * 40);
         else viewTo(zoomGoal(), std::max(0.0, scrollGoal() - n * (mods & ModShift ? 300 : 90) / zoomGoal()));
     };
 
@@ -915,25 +915,46 @@ void Editor::paintTimeline(const Rect& b) {
         if (m_tracks[i].video) order.push_back(i);
     for (std::size_t i = 0; i < m_tracks.size(); ++i)
         if (!m_tracks[i].video) order.push_back(i);
-    float y = 0;
+    float tall[2] = {0, 0};  // the sound tracks' height, the picture tracks'
     for (std::size_t k = 0; k < order.size(); ++k) {
         TrackView& t = m_tracks[order[k]];
         const bool first = t.label == "V1" || t.label == "A1";
         const float base = t.video ? (first ? S::trackVideoExpanded : S::trackCollapsed) : (first ? S::trackAudioExpanded : S::trackAudio);
         t.h = std::round(std::max(24.f, base * (t.video ? m_videoHeight : m_audioHeight)));
+        tall[t.video] += t.h + 1;
+    }
+    // The line between them: where the person put it, or low enough for the picture tracks while the sound keeps a share.
+    const float share = m_split >= 0 ? m_split * tracks.h : std::min(tall[1], std::max(tracks.h * 0.35f, tracks.h - tall[0] - 2));
+    const float line = std::round(std::clamp(share, std::min(24.f, tracks.h), std::max(24.f, tracks.h - 26)));
+    m_videoLanes = {tracks.x, tracks.y, tracks.w, line};
+    m_audioLanes = {tracks.x, tracks.y + line + 2, tracks.w, std::max(0.f, tracks.h - line - 2)};
+    m_trackScrollMax = std::max(0.f, tall[1] - line);
+    m_audioScrollMax = std::max(0.f, tall[0] - m_audioLanes.h);
+    scrollTracks(true, 0);
+    scrollTracks(false, 0);
+    float vy = line - tall[1] + m_videoScroll, ay = line + 2 - m_audioScroll;
+    for (const std::size_t i : order) {
+        TrackView& t = m_tracks[i];
+        float& y = t.video ? vy : ay;
         t.y = y;
-        y += t.h + 1 + (t.label == "V1" ? 1 : 0);
+        y += t.h + 1;
     }
     m_tlTracks = tracks;
     m_c->pushClip(tracks);
+    for (const bool pictures : {true, false}) {
+    const Rect& view = pictures ? m_videoLanes : m_audioLanes;
+    const std::size_t firstHit = m_nextHits.size();
+    m_c->pushClip(view);
+    m_c->fillRect({hx, view.y, tracks.right() - hx, view.h}, T(C::track));
     for (std::size_t k = 0; k < order.size(); ++k) {
         const std::size_t ti = order[k];
         TrackView& t = m_tracks[ti];
-        const float ry = tracks.y + t.y - m_trackScroll;
+        if (t.video != pictures) continue;
+        const float ry = tracks.y + t.y;
         const Rect head{b.x, ry, S::trackHeaders, t.h}, lane{hx, ry, tracks.right() - hx, t.h};
         m_c->fillRect(head, T(C::panel));
         m_c->fillRect(lane, T(C::track));
-        m_c->fillRect({b.x, ry + t.h, tracks.w, t.label == "V1" ? 2.f : 1.f}, T(t.label == "V1" ? C::trackSplit : C::trackLine));
+        m_c->fillRect({b.x, ry + t.h, tracks.w, 1}, T(C::trackLine));
         const float cy = ry + t.h / 2;
         const bool first = t.label == "V1" || t.label == "A1";
         // Source patch (the Source clip's V1 / A1 goes here), lock, the track's target button, its toggles.
@@ -996,6 +1017,10 @@ void Editor::paintTimeline(const Rect& b) {
         }
         hit(head, "trk:head:" + t.label).right = [this, ti](const Mouse& m) { trackMenu(ti, m.x, m.y); };
     }
+    m_c->popClip();
+    clipHits(firstHit, view);
+    }
+    m_c->fillRect({b.x, m_videoLanes.bottom(), tracks.w, 2}, T(C::trackSplit));
     // Clips.
     m_c->pushClip(m_tlArea);
     // The selected gap: an outline over the empty stretch, so Ripple Delete has something visible to act on.
@@ -1003,7 +1028,7 @@ void Editor::paintTimeline(const Rect& b) {
         double from = 0, to = 0;
         for (const TrackView& t : m_tracks)
             if (t.id == m_gap.track && gapAt(t.id, m_gap.at, from, to)) {
-                const float ry = tracks.y + t.y - m_trackScroll;
+                const float ry = tracks.y + t.y;
                 const float gx0 = float(timeToX(from)), gx1 = float(timeToX(to));
                 m_c->strokeRoundRect({gx0 + 1, ry + 2, std::max(2.f, gx1 - gx0 - 2), t.h - 4}, 2, 1.5f, T(C::accent));
             }
@@ -1027,8 +1052,11 @@ void Editor::paintTimeline(const Rect& b) {
     }
     // What the hand holds is drawn last, over everything it passes.
     const bool carrying = m_gesture.on && m_gesture.moved && m_gesture.edit == pointer::Edit::Move;
+    for (const bool pictures : {true, false}) {
+    m_c->pushClip(pictures ? m_videoLanes : m_audioLanes);
     for (const bool shadow : {false, true})
     for (const ClipView& c : m_clips) {
+        if (c.track >= m_tracks.size() || m_tracks[c.track].video != pictures) continue;
         if (shadow && !(carrying && m_gesture.clips.count(c.id) != 0)) continue;
         // A clip whose track index outlived its track is not drawn: indexing m_tracks with it is a read past the end.
         if (c.track >= m_tracks.size()) continue;
@@ -1036,7 +1064,7 @@ void Editor::paintTimeline(const Rect& b) {
         const TrackView& t = m_tracks[at.track];
         const float x0 = float(timeToX(at.start)), x1 = float(timeToX(at.start + at.duration));
         if (x1 < m_tlArea.x || x0 > m_tlArea.right()) continue;
-        const float ry = tracks.y + t.y - m_trackScroll;
+        const float ry = tracks.y + t.y;
         const Rect r{x0, ry + 1, std::max(2.f, x1 - x0), t.h - 2};
         bool audioOnly = false, offline = false;
         for (const auto& m : m_media)
@@ -1050,7 +1078,10 @@ void Editor::paintTimeline(const Rect& b) {
             if (shadow) return Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.72f))};
             return c.enabled ? col : Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.4f))};
         };
-        const Color fill = offline ? rgb(0x5A2224) : clipColor(c.kind, t.video, audioOnly);
+        const Color label = offline ? rgb(0x5A2224) : clipColor(c.kind, t.video, audioOnly);
+        // A sound clip is its label's colour made dark, and its waveform the same colour made light: whatever the label,
+        // the sound stands out of the clip.
+        const Color fill = t.video || offline ? label : shade(label, -0.52f);
         if (shadow) m_c->fillRoundRect(r, 2, rgba(0x0A0A0A99));
         m_c->fillRoundRect(r, 2, dim(fill));
         const bool expanded = t.h > 40;
@@ -1070,7 +1101,7 @@ void Editor::paintTimeline(const Rect& b) {
         }
         if (!t.video && expanded) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
-            if (shows("Show Audio Waveforms")) paintWaveform(c, wave, waveColor(fill));
+            if (shows("Show Audio Waveforms")) paintWaveform(c, wave, shade(label, 0.42f));
             if (!shadow && !c.volumeAnimated && shows("Show Volume Line")) {
                 const float vy = volumeLineY(c.volumeDb, wave);
                 m_c->fillRect({r.x, vy - 1, r.w, 3}, rgba(0x00000040));
@@ -1104,13 +1135,24 @@ void Editor::paintTimeline(const Rect& b) {
         } else {
             m_c->strokeRoundRect(r, 2, 1, T(C::clipRing));
         }
+        if (!shadow && r.w > 12) {  // a white corner: the file has nothing before its first frame, or after its last
+            double length = 0;
+            for (const auto& m : m_media)
+                if (m.path == c.media && !m.still) length = m.duration;
+            const double end = c.sourceIn + c.duration * std::fabs(c.speed), close = 0.5 / std::max(1.0, m_fps);
+            const bool first = length > 0 && c.sourceIn < close, last = length > 0 && end > length - close;
+            if (c.reverse ? last : first) m_c->fillPolygon({{r.x, r.y}, {r.x + 5, r.y}, {r.x, r.y + 5}}, T(C::white));
+            if (c.reverse ? first : last) m_c->fillPolygon({{r.right(), r.y}, {r.right() - 5, r.y}, {r.right(), r.y + 5}}, T(C::white));
+        }
+    }
+    m_c->popClip();
     }
     if (shows("Show Through Edits"))  // a cut with nothing missing: the two halves still run on
         for (const ClipView& a : m_clips)
             for (const ClipView& z : m_clips)
                 if (throughEdit(a, z) && a.track < m_tracks.size()) {
                     const TrackView& t = m_tracks[a.track];
-                    const float x = float(timeToX(z.start)), y0 = tracks.y + t.y - m_trackScroll;
+                    const float x = float(timeToX(z.start)), y0 = tracks.y + t.y;
                     if (x < m_tlArea.x || x > m_tlArea.right() || t.h < 20) continue;
                     m_c->fillPolygon({{x - 4, y0 + 2}, {x, y0 + 6}, {x - 4, y0 + 10}}, T(C::white));
                     m_c->fillPolygon({{x + 4, y0 + 2}, {x, y0 + 6}, {x + 4, y0 + 10}}, T(C::white));
@@ -1142,8 +1184,8 @@ void Editor::paintTimeline(const Rect& b) {
         for (const auto& c : m_clips) {
             if (c.track >= m_tracks.size()) continue;
             const TrackView& t = m_tracks[c.track];
-            const float ry = tracks.y + t.y - m_trackScroll;
-            if (m.y >= ry && m.y < ry + t.h && m.x >= timeToX(c.start) && m.x < timeToX(c.start + c.duration)) {
+            const float ry = tracks.y + t.y;
+            if (onTrack(t, m.y) && m.x >= timeToX(c.start) && m.x < timeToX(c.start + c.duration)) {
                 target = c.id;
                 break;
             }
@@ -1155,46 +1197,51 @@ void Editor::paintTimeline(const Rect& b) {
     ch.wheel = rh.wheel;
     // Scrollbars (C-MeterScroll): vertical on the right, the zoom bar along the bottom.
     const float vx = b.right() - S::vScroll;
-    float contentH = 0;
-    for (const TrackView& t : m_tracks) contentH += t.h;
-    const float maxTrackScroll = std::max(0.f, contentH - tracks.h);
-    m_trackScrollMax = maxTrackScroll;
-    m_c->strokeRoundRect({vx + 3, tracks.y + 4, 8, 8}, 4, 1.5f, T(C::textMuted));
-    // The groove and the handle: the track list has been drawn with a full-length bar and nothing that moves it, so
-    // the one control that scrolls the tracks did nothing at all when the owner dragged it.
-    const float grooveY = tracks.y + 16, grooveH = std::max(2.f, tracks.h - 32);
-    m_c->fillRoundRect({vx + 6, grooveY, 2, grooveH}, 1, T(C::control));
-    const float knobH = maxTrackScroll > 0 ? std::max(18.f, grooveH * tracks.h / std::max(tracks.h, contentH)) : grooveH;
-    const float knobY = grooveY + (maxTrackScroll > 0 ? (grooveH - knobH) * (m_trackScroll / maxTrackScroll) : 0.f);
-    m_c->fillRoundRect({vx + 4, knobY, 6, knobH}, 3, T(C::controlRaised));
-    m_c->strokeRoundRect({vx + 3, tracks.bottom() - 12, 8, 8}, 4, 1.5f, T(C::textMuted));
-    // The circle at each end is a handle: pulled towards the middle the tracks grow, away from it they shrink.
-    for (const bool top : {true, false}) {
-        auto& end = hit({vx - 1, top ? tracks.y : tracks.bottom() - 16, 16, 16}, top ? "tl:vtop" : "tl:vend", Cursor::SizeNS);
-        end.down = [this, top](const Mouse& m) {
-            const float y0 = m.y, v0 = m_videoHeight, a0 = m_audioHeight;
-            startDrag([this, top, y0, v0, a0](const Mouse& mm) {
-                const float k = std::pow(2.f, (top ? mm.y - y0 : y0 - mm.y) / 60.f);
-                m_videoHeight = std::clamp(v0 * k, 0.6f, 6.f);
-                m_audioHeight = std::clamp(a0 * k, 0.6f, 6.f);
-            }, nullptr, Cursor::SizeNS);
+    // One bar for the picture tracks and one for the sound: the bar is the stretch of tracks on screen, the circle at
+    // each end is a handle. Pulled away from each other they show more tracks, so the tracks get lower; pulled together
+    // the tracks grow.
+    for (const bool pictures : {true, false}) {
+        const Rect& view = pictures ? m_videoLanes : m_audioLanes;
+        if (view.h < 40) continue;
+        const float most = pictures ? m_trackScrollMax : m_audioScrollMax, at = pictures ? most - m_videoScroll : m_audioScroll;
+        const float grooveY = view.y + 14, grooveH = std::max(2.f, view.h - 28);
+        const float knobH = std::max(14.f, grooveH * view.h / (view.h + most)), knobY = grooveY + (most > 0 ? (grooveH - knobH) * at / most : 0);
+        const std::string id = pictures ? "tl:v" : "tl:a";
+        m_c->fillRoundRect({vx + 5, grooveY, 4, grooveH}, 2, T(C::control));
+        m_c->fillRoundRect({vx + 4, knobY, 6, knobH}, 3, T(hot(id + "scroll") ? C::textMuted : C::controlRaised));
+        for (const bool top : {true, false}) {
+            const float cy = top ? knobY - 1 : knobY + knobH + 1;
+            m_c->fillRoundRect({vx + 3, cy - 4, 8, 8}, 4, T(C::panel));
+            m_c->strokeRoundRect({vx + 3, cy - 4, 8, 8}, 4, 1.5f, T(C::textMuted));
+        }
+        auto& bar = hit({vx, grooveY - 6, S::vScroll, grooveH + 12}, id + "scroll", most > 0 ? Cursor::Hand : Cursor::Arrow);
+        bar.down = [this, pictures, id, grooveH, knobH, knobY, most](const Mouse& m) {
+            m_pressed = id + "scroll";
+            const float perPx = most / std::max(1.f, grooveH - knobH);
+            float last = m.y;
+            if (m.y < knobY || m.y > knobY + knobH) scrollTracks(pictures, -(m.y - knobY - knobH / 2) * perPx);  // a press on the groove goes there
+            startDrag([this, pictures, perPx, last](const Mouse& mm) mutable {
+                scrollTracks(pictures, -(mm.y - last) * perPx);
+                last = mm.y;
+            }, nullptr, Cursor::Hand);
         };
-        end.dbl = [this](const Mouse&) { m_videoHeight = m_audioHeight = 1; };
+        for (const bool top : {true, false}) {
+            auto& end = hit({vx - 1, (top ? knobY - 1 : knobY + knobH + 1) - 7, 16, 14}, id + (top ? "top" : "end"), Cursor::SizeNS);
+            end.down = [this, pictures, top](const Mouse& m) {
+                const float y0 = m.y, h0 = pictures ? m_videoHeight : m_audioHeight;
+                startDrag([this, pictures, top, y0, h0](const Mouse& mm) {
+                    (pictures ? m_videoHeight : m_audioHeight) = std::clamp(h0 * std::pow(2.f, (top ? mm.y - y0 : y0 - mm.y) / 60.f), 0.6f, 6.f);
+                }, nullptr, Cursor::SizeNS);
+            };
+            end.dbl = [this, pictures](const Mouse&) { (pictures ? m_videoHeight : m_audioHeight) = 1; };
+        }
     }
-    auto& vbar = hit({vx, grooveY, S::vScroll, grooveH}, "tl:vscroll", maxTrackScroll > 0 ? Cursor::Hand : Cursor::Arrow);
-    vbar.down = [this, grooveY, grooveH, maxTrackScroll](const Mouse& m) {
-        // Pressing the groove jumps to that place; the drag then follows the pointer from where it went down, so the
-        // handle does not jump back to the pointer on the first pixel of movement.
-        const float span = std::max(1.f, grooveH);
-        const float target = std::clamp((m.y - grooveY) / span, 0.f, 1.f) * maxTrackScroll;
-        if (std::abs(target - m_trackScroll) > 1.f) { m_trackScroll = target; m_host.invalidate(); }
-        const float from = m_trackScroll;
-        const float startY = m.y;
-        startDrag([this, from, startY, span, maxTrackScroll](const Mouse& mm) {
-            m_trackScroll = std::clamp(from + (mm.y - startY) / span * maxTrackScroll, 0.f, maxTrackScroll);
-            m_host.invalidate();
-        }, nullptr, Cursor::Hand);
+    // The line between them moves; a double-click puts it back where the tracks want it.
+    auto& mid = hit({b.x, m_videoLanes.bottom() - 2, S::trackHeaders, 6}, "tl:line", Cursor::SizeNS);
+    mid.down = [this, tracks](const Mouse&) {
+        startDrag([this, tracks](const Mouse& mm) { m_split = std::clamp((mm.y - tracks.y) / std::max(1.f, tracks.h), 0.05f, 0.95f); }, nullptr, Cursor::SizeNS);
     };
+    mid.dbl = [this](const Mouse&) { m_split = -1; };
     const float hy = b.bottom() - S::hScroll;
     const float visible = float(m_tlArea.w / m_pxPerSec), total = float(std::max(m_duration + visible * 0.25, double(visible)));
     const Rect hbar{hx + 12, hy + 3, m_tlArea.w - 24, 5};

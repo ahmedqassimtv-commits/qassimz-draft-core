@@ -774,6 +774,8 @@ constexpr Pair kStrings[] = {
     {"Click to zoom in; Alt zooms out.", "اضغط للتكبير، وAlt للتصغير."},
     {"Drag to move the view.", "اسحب لتحريك العرض."},
     {"Drag to choose clips; click a gap to select it.", "اسحب لاختيار مقاطع، واضغط على فراغ لتحديده."},
+    {"Rectified Audio Waveforms", "موجة من أسفل لأعلى"},
+    {"Logarithmic Waveform Scaling", "تكبير الصوت الهادئ في الموجة"},
     // what a drop on the timeline would cover
     {"Covers clips:", "مقاطع ستُغطّى:"},
     {"out of sight:", "خارج الشاشة:"},

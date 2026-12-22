@@ -157,7 +157,7 @@ void Editor::paintEffects(const Rect& b) {
                           const double at = xToTime(mm.x);
                           for (const auto& c : m_clips) {
                               const TrackView& t = m_tracks[c.track];
-                              const float ty = m_tlArea.y + t.y - m_trackScroll;
+                              const float ty = m_tlArea.y + t.y;
                               if (mm.y < ty || mm.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
                               applyEffect(item.type, item.kind, c.id, t.id);
                               return;

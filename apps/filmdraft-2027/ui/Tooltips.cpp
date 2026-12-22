@@ -42,7 +42,7 @@ void Editor::paintTooltip(float w, float h) {
         const double at = xToTime(m_mouse.x);
         for (const auto& c : m_clips) {
             const TrackView& t = m_tracks[c.track];
-            const float ty = m_tlArea.y + t.y - m_trackScroll;
+            const float ty = m_tlArea.y + t.y;
             if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
             title = c.name;
             lines.push_back("Start " + tcText(c.start, m_fps) + " · End " + tcText(c.start + c.duration, m_fps));

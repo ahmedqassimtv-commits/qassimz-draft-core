@@ -45,4 +45,29 @@ inline void draw(std::span<const qd_peak> columns, int height, float gain, const
     }
 }
 
+// The timeline's drawing: one lane for each channel, the sound standing on the lane's floor, one flat colour, every
+// column a whole number of pixels. It is the picture editors read at a glance: the height is the loudest sample under
+// the column, whichever way it went. `logarithmic` spreads quiet sound out: the lane then runs from -60 dB to 0.
+inline float height(const qd_peak& p, float gain, bool logarithmic) {
+    const float a = std::clamp(std::max(p.high, -p.low) * gain, 0.0f, 1.0f);
+    if (!logarithmic) return a;
+    return a <= 0.001f ? 0.0f : 1.0f + std::log10(a) / 3.0f;
+}
+
+inline void drawStanding(std::span<const qd_peak> columns, int rows, float gain, draftui::Color colour, bool logarithmic, std::vector<std::uint8_t>& out) {
+    const std::size_t width = columns.size();
+    out.assign(width * static_cast<std::size_t>(std::max(0, rows)) * 4, 0);
+    if (rows < 2) return;
+    for (std::size_t x = 0; x < width; ++x) {
+        const int tall = std::clamp(static_cast<int>(std::lround(height(columns[x], gain, logarithmic) * static_cast<float>(rows))), 1, rows);  // silence is the floor
+        for (int y = rows - tall; y < rows; ++y) {
+            std::uint8_t* px = out.data() + (static_cast<std::size_t>(y) * width + x) * 4;
+            px[0] = colour.r();
+            px[1] = colour.g();
+            px[2] = colour.b();
+            px[3] = colour.a();
+        }
+    }
+}
+
 }  // namespace waveform

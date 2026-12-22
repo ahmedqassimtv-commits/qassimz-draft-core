@@ -61,8 +61,7 @@ const Editor::ClipView* Editor::clipAt(float x, float y, const Rect& tracks) con
     for (const auto& c : m_clips) {
         if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it cannot be under the pointer
         const TrackView& t = m_tracks[c.track];
-        const float ry = tracks.y + t.y - m_trackScroll;
-        if (y >= ry && y < ry + t.h && x >= float(timeToX(c.start)) && x < float(timeToX(c.start + c.duration))) return &c;
+        if (onTrack(t, y) && x >= float(timeToX(c.start)) && x < float(timeToX(c.start + c.duration))) return &c;
     }
     return nullptr;
 }
@@ -107,10 +106,13 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     if (edit == E::Pan) {
         m_view.stop();
         const double s0 = m_scrollSec;
-        const float x0 = m.x, y0 = m.y, t0 = m_trackScroll;
-        startDrag([this, s0, x0, y0, t0](const Mouse& mm) {
+        const float x0 = m.x;
+        const bool video = m.y < m_audioLanes.y;
+        float last = m.y;
+        startDrag([this, s0, x0, video, last](const Mouse& mm) mutable {
             m_scrollSec = std::max(0.0, s0 - (mm.x - x0) / m_pxPerSec);
-            m_trackScroll = std::max(0.f, t0 - (mm.y - y0));
+            scrollTracks(video, mm.y - last);
+            last = mm.y;
         }, nullptr, Cursor::Move);
         return;
     }
@@ -124,7 +126,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         const double at = xToTime(m.x);
         std::size_t row = m_tracks.size();
         for (std::size_t i = 0; i < m_tracks.size(); ++i)
-            if (const float ry = tracks.y + m_tracks[i].y - m_trackScroll; m.y >= ry && m.y < ry + m_tracks[i].h) row = i;
+            if (onTrack(m_tracks[i], m.y)) row = i;
         m_selected.clear();
         m_gap = {};
         for (const auto& c : m_clips) {
@@ -141,8 +143,8 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         m_gap = {};
         qd_id track = 0;
         for (const TrackView& t : m_tracks) {
-            const float ry = tracks.y + t.y - m_trackScroll;
-            if (m.y >= ry && m.y < ry + t.h && !t.locked) track = t.id;
+            const float ry = tracks.y + t.y;
+            if (onTrack(t, m.y) && !t.locked) track = t.id;
         }
         if (track) selectGap(track, xToTime(m.x));
         refresh();
@@ -158,7 +160,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
             for (const auto& c : m_clips) {
                 if (c.track >= m_tracks.size() || m_tracks[c.track].locked) continue;
                 const TrackView& t = m_tracks[c.track];
-                const float ry = tracks.y + t.y - m_trackScroll;
+                const float ry = tracks.y + t.y;
                 if (box.y < ry + t.h && box.bottom() > ry && box.x < float(timeToX(c.start + c.duration)) && box.right() > float(timeToX(c.start)))
                     m_selected.insert(c.id);
             }
@@ -250,6 +252,20 @@ void Editor::beginGesture(const Mouse& m, const Rect&, const ClipView& c, E edit
     startDrag([this](const Mouse& mm) { moveGesture(mm); }, [this](const Mouse&) { endGesture(); }, Cursor::SizeWE);
 }
 
+// `by` > 0: the hand goes down. Picture tracks scroll up from the line, sound tracks down from it.
+void Editor::scrollTracks(bool video, float by) {
+    if (video) m_videoScroll = std::clamp(m_videoScroll + by, 0.f, m_trackScrollMax);
+    else m_audioScroll = std::clamp(m_audioScroll - by, 0.f, m_audioScrollMax);
+}
+
+void Editor::clipHits(std::size_t from, const Rect& to) {
+    for (std::size_t i = from; i < m_nextHits.size(); ++i) {
+        Rect& r = m_nextHits[i].r;
+        const float x0 = std::max(r.x, to.x), y0 = std::max(r.y, to.y), x1 = std::min(r.right(), to.right()), y1 = std::min(r.bottom(), to.bottom());
+        r = {x0, y0, std::max(0.f, x1 - x0), std::max(0.f, y1 - y0)};
+    }
+}
+
 // How far this edit can go: to one frame of length, to the end of the material, and - when nothing moves out of the
 // way - to the next clip.
 double Editor::gestureLimit(double d) const {
@@ -295,8 +311,8 @@ void Editor::moveGesture(const Mouse& m) {
     if (!g.moved && std::fabs(d) * m_pxPerSec < 3 && g.trackShift == 0 && (g.edit != E::Move || clipAt(m.x, m.y, m_tlTracks))) {
         // a press that slips by a pixel or two is a click
         const TrackView& t = m_tracks[std::min(c.track, m_tracks.size() - 1)];
-        const float ry = m_tlTracks.y + t.y - m_trackScroll;
-        if (m.y >= ry && m.y < ry + t.h) return;
+        const float ry = m_tlTracks.y + t.y;
+        if (onTrack(t, m.y)) return;
     }
     g.moved = true;
     if (g.edit == E::Move) {
@@ -324,8 +340,8 @@ void Editor::moveGesture(const Mouse& m) {
         g.trackShift = 0;
         for (std::size_t i = 0; i < m_tracks.size() && c.track < m_tracks.size(); ++i) {
             const TrackView& t = m_tracks[i];
-            const float ry = m_tlTracks.y + t.y - m_trackScroll;
-            if (m.y >= ry && m.y < ry + t.h && t.video == m_tracks[c.track].video && !t.locked) g.trackShift = int(i) - int(c.track);
+            const float ry = m_tlTracks.y + t.y;
+            if (onTrack(t, m.y) && t.video == m_tracks[c.track].video && !t.locked) g.trackShift = int(i) - int(c.track);
         }
     }
 }
@@ -445,9 +461,9 @@ Editor::Covered Editor::coveredBy(const std::vector<Covered::Part>& places, cons
         if (!hit) continue;
         ++out.clips;
         const TrackView& t = m_tracks[c.track];
-        const float y = m_tlTracks.y + t.y - m_trackScroll;
+        const float y = m_tlTracks.y + t.y;
         const auto& last = out.parts.back();
-        if (last.to <= seenFrom || last.from >= seenTo || y + t.h <= m_tlTracks.y || y >= m_tlTracks.bottom()) ++out.unseen;
+        if (last.to <= seenFrom || last.from >= seenTo || y + t.h <= lanesOf(t).y || y >= lanesOf(t).bottom()) ++out.unseen;
     }
     return out;
 }
@@ -456,7 +472,7 @@ void Editor::paintCovered(const Covered& c, const Rect& tracks) {
     for (const auto& p : c.parts) {
         const TrackView& t = m_tracks[p.track];
         const float x0 = float(timeToX(p.from)), x1 = float(timeToX(p.to));
-        m_c->fillRoundRect({x0, tracks.y + t.y - m_trackScroll + 1, std::max(2.f, x1 - x0), t.h - 2}, 2, rgba(0xFF6B5773));
+        m_c->fillRoundRect({x0, tracks.y + t.y + 1, std::max(2.f, x1 - x0), t.h - 2}, 2, rgba(0xFF6B5773));
     }
 }
 
@@ -483,7 +499,7 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         m_c->fillRect({x - 1, tracks.y, 2, tracks.h}, a);
         for (std::size_t i = 0; i < m_tracks.size(); ++i) {
             if (m_tracks[i].locked || (only && !only->count(i))) continue;
-            const float cy = tracks.y + m_tracks[i].y - m_trackScroll + m_tracks[i].h / 2;
+            const float cy = tracks.y + m_tracks[i].y + m_tracks[i].h / 2;
             m_c->fillPolygon({{x + 1, cy - 6}, {x + 9, cy}, {x + 1, cy + 6}}, a);
         }
     };
@@ -516,7 +532,7 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
             const float x0 = float(timeToX(d->at)), x1 = float(timeToX(d->at + d->length));
             for (const TrackView& t : m_tracks) {
                 if (t.id != d->video && t.id != d->audio) continue;
-                const Rect r{x0, tracks.y + t.y - m_trackScroll + 1, std::max(2.f, x1 - x0), t.h - 2};
+                const Rect r{x0, tracks.y + t.y + 1, std::max(2.f, x1 - x0), t.h - 2};
                 m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
                 m_c->strokeRoundRect(r, 2, 1.5f, a);
             }
@@ -599,14 +615,20 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
         from = a;
     }
     m_waveColumns.assign(std::size_t(columns), qd_peak{});
-    const Color base = T(colour);
-    const auto lighter = [](std::uint8_t v) { return std::uint32_t(v + (255 - v) * 0.6f); };
-    const Color body{(lighter(base.r()) << 24) | (lighter(base.g()) << 16) | (lighter(base.b()) << 8) | 0xFFu};
+    const Color body = T(colour);
     for (int ch = 0; ch < lanes; ++ch) {
         qd_waveform_columns(held.get(), ch, c.sourceIn + from, c.sourceIn + to, columns, m_waveColumns.data());
         if (c.reverse) std::reverse(m_waveColumns.begin(), m_waveColumns.end());
-        waveform::draw(m_waveColumns, rows, 1.f, {base, body, T(C::meterRed)}, m_wavePixels);
-        m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, {x0, wave.y + float(ch) * lane, float(columns) / k, float(rows) / k});
+        if (shows("Rectified Audio Waveforms"))
+            waveform::drawStanding(m_waveColumns, rows, 1.f, body, shows("Logarithmic Waveform Scaling", false), m_wavePixels);
+        else
+            waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, m_wavePixels);
+        m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, {x0, wave.y + float(ch) * lane + (lane - float(rows) / k), float(columns) / k, float(rows) / k});
+        if (lanes == 2 && lane > 22 && wave.w > 40) {  // which side it is, at the lane's foot
+            const Rect chip{x0 + 2, wave.y + float(ch + 1) * lane - 15, 11, 13};
+            m_c->fillRoundRect(chip, 1, rgba(0x00000080));
+            text(ch == 0 ? "L" : "R", chip, 9.5f, rgb(0xFFFFFF), 600, 1);
+        }
     }
 }
 
