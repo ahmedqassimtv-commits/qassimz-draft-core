@@ -165,12 +165,13 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     } else if (!program) {
         text(m_project ? "Double-click a clip in Project to open it here" : "", {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::textOff, 400, 1);
     }
-    // Each monitor's picture rectangle, printed when asked, so a check can crop the seam between two of them instead
-    // of guessing where the boundary is: the gap the owner keeps rejecting is the one between these rectangles.
+    // Each monitor's picture rectangle and the panel it sits in, printed when asked, so a check can crop the seam
+    // between two panels instead of guessing where the boundary is: the gap the owner keeps rejecting is the one
+    // between the panels, and the picture's own margin inside one of them is not part of it.
     if (std::getenv("FILMDRAFT_LOG_PANELS"))
-        std::fprintf(stderr, "panel picture: %s %g,%g %gx%g gap=%g gutter=%02X%02X%02X\n", side.c_str(), double(pic.x),
-                     double(pic.y), double(pic.w), double(pic.h), double(S::panelGutter), int(gutter().r()), int(gutter().g()),
-                     int(gutter().b()));
+        std::fprintf(stderr, "panel picture: %s %g,%g %gx%g panel=%g,%g %gx%g gap=%g gutter=%02X%02X%02X\n", side.c_str(),
+                     double(pic.x), double(pic.y), double(pic.w), double(pic.h), double(b.x), double(b.y), double(b.w),
+                     double(b.h), double(S::panelGutter), int(gutter().r()), int(gutter().g()), int(gutter().b()));
     auto& ph = hit(pic, side + ":pic");
     ph.down = [this, program](const Mouse&) { m_sourceActive = !program; m_focus = program ? "program" : "source"; };
     ph.dbl = [this, program](const Mouse&) { m_sourceActive = !program; togglePlay(); };

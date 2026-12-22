@@ -1122,7 +1122,7 @@ jobs:
           Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
           $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
           $media = $media -replace '\\', '/'
-          $json = '[["project.create",{"name":"Gap"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}]]'
+          $json = '[["project.create",{"name":"Gap"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["panel.open",{"panel":"reference_monitor"}]]'
           Set-Content -Path gap-steps.json -Value $json -Encoding utf8
           $failed = $false
           foreach ($theme in @('dark', 'light')) {
@@ -1140,18 +1140,20 @@ jobs:
               $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $err
               if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size"; $failed = $true; continue }
               if (-not (Test-Path $png)) { Write-Host "$theme $size`: no picture"; Get-Content $err -ErrorAction SilentlyContinue | Write-Host; $failed = $true; continue }
-              $src = Get-Content $err -ErrorAction SilentlyContinue | Select-String 'panel picture: src ' | Select-Object -Last 1
-              $ref = Get-Content $err -ErrorAction SilentlyContinue | Select-String 'panel picture: ref ' | Select-Object -Last 1
-              if (-not $src -or -not $ref) { Write-Host "$theme $size`: the two monitor rectangles were not printed, so there is no seam to crop"; $failed = $true; continue }
-              $ms = [regex]::Match($src.ToString(), 'src ([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
-              $mr = [regex]::Match($ref.ToString(), 'ref ([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
-              if (-not $ms.Success -or -not $mr.Success) { Write-Host "$theme $size`: the monitor rectangles could not be read"; $failed = $true; continue }
+              $log = Get-Content $err -ErrorAction SilentlyContinue
+              $src = $log | Select-String 'panel picture: src ' | Select-Object -Last 1
+              $ref = $log | Select-String 'panel picture: ref ' | Select-Object -Last 1
+              if (-not $ref) { $ref = $log | Select-String 'panel picture: pgm ' | Select-Object -Last 1 }
+              if (-not $src -or -not $ref) { Write-Host "$theme $size`: the two preview panels were not printed, so there is no seam to crop"; $failed = $true; continue }
+              $ms = [regex]::Match($src.ToString(), 'panel=([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
+              $mr = [regex]::Match($ref.ToString(), 'panel=([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
+              if (-not $ms.Success -or -not $mr.Success) { Write-Host "$theme $size`: the panel rectangles could not be read"; $failed = $true; continue }
               $srcRight = [int]([double]$ms.Groups[1].Value + [double]$ms.Groups[3].Value)
               $refLeft = [int][double]$mr.Groups[1].Value
-              $top = [int]([double]$ms.Groups[2].Value + 6)
+              $top = [int]([double]$ms.Groups[2].Value + 60)
               $gapPx = $refLeft - $srcRight
               $cropX = [math]::Max(0, $srcRight - 24); $cropW = [math]::Min(48 + [math]::Max(0, $gapPx), 200)
-              $cropH = 56
+              $cropH = 64
               $bmp = [System.Drawing.Bitmap]::FromFile($png)
               try {
                 $rect = New-Object System.Drawing.Rectangle($cropX, $top, $cropW, $cropH)
@@ -1163,7 +1165,7 @@ jobs:
                 } finally { $crop.Dispose() }
               } finally { $bmp.Dispose() }
               # What the gap measures in the picture: the columns between the two panels that are neither panel's ring.
-              Write-Host "$theme $size`: src ends at x=$srcRight, ref starts at x=$refLeft, the gap between the rectangles is $gapPx px; crop $($cropW)x$cropH at ($cropX,$top)"
+              Write-Host "$theme $size`: the Source panel ends at x=$srcRight, the panel beside it starts at x=$refLeft, so the gap between the two panels is $gapPx px; crop $($cropW)x$cropH at ($cropX,$top)"
               if ($gapPx -lt 0) { Write-Host "$theme $size`: the two panels overlap in the layout"; $failed = $true }
             }
           }
