@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Editor.h"
+#include "Style.h"
 #include "draftui/Canvas.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
@@ -210,7 +211,7 @@ FTEST(filmdraft_a_group_is_carried_whole_by_its_tab_row) {
     FCHECK(joined(d.tabsOf("project")) == joined(tabs));
     const auto moved = d.group("project"), beside = d.group("program");
     FCHECK(std::fabs(moved.y - beside.y) < 1 && moved.right() < beside.x);
-    FCHECK(std::fabs(moved.right() + 8 - beside.x) < 2 && std::fabs(beside.right() - prog.right()) < 2);  // inside the old place
+    FCHECK(std::fabs(moved.right() + fd::S::panelGutter - beside.x) < 2 && std::fabs(beside.right() - prog.right()) < 2);  // inside the old place
     FCHECK(d.group("timeline").h == tl.h);
 }
 
@@ -533,4 +534,30 @@ FTEST(filmdraft_a_slider_drag_is_one_step_to_undo) {
     FCHECK(scale() != first);
     d.ed.key('Z', kCtrl);
     FCHECK(scale() == first);
+}
+
+// The sizes the interface is laid out with are the design file's, and the strip of tools is exactly its buttons and
+// their margins, whatever the window's width.
+FTEST(filmdraft_sizes_come_from_the_design_file) {
+    const auto t = draftui::ThemeTokens::load(QD_FILMDRAFT2027_TOKENS);
+    FCHECK(t.ok());
+    const float was[] = {fd::S::panelGutter, fd::S::control, fd::S::controlGap, fd::S::stripInset, fd::S::stripTop, fd::S::trackHeight, fd::S::trackLine};
+    fd::S::take(t.value());
+    const float now[] = {fd::S::panelGutter, fd::S::control, fd::S::controlGap, fd::S::stripInset, fd::S::stripTop, fd::S::trackHeight, fd::S::trackLine};
+    for (int i = 0; i < 7; ++i) FCHECK(was[i] == now[i]);  // the program's own numbers say the same as the file
+    for (const char* name : {"spacing-75", "spacing-100", "spacing-200", "spacing-300"}) FCHECK(t.value().px("spacing", name, -1) > 0);
+    FCHECK(t.value().px("sizing", "base-height-s", -1) > 0 && t.value().px("sizing", "base-height-l", -1) > 0);
+    Desk d("fd_hand_sizes");
+    if (!d.ready) return;
+    const auto tools = d.group("tools"), project = d.group("project"), tl = d.group("timeline");
+    FCHECK(near(tools.w, fd::S::control + 2 * fd::S::stripInset));
+    FCHECK(near(tools.x - project.right(), fd::S::panelGutter) && near(tl.x - tools.right(), fd::S::panelGutter));
+    const auto [x, y] = d.spot("tool:blade");
+    FCHECK(std::fabs(x - (tools.x + tools.w / 2)) < 1);
+    // Its edges move it: the panel on the far side gives or takes the room.
+    d.drag(tools.right() + 2, tools.y + 200, tools.right() + 62, tools.y + 200);
+    const auto after = d.group("tools");
+    FCHECK(near(after.w, tools.w) && std::fabs(after.x - tools.x - 60) < 3 && std::fabs(d.group("project").w - project.w - 60) < 3);
+    d.drag(after.x - 2, after.y + 200, after.x - 42, after.y + 200);
+    FCHECK(near(d.group("tools").w, tools.w) && std::fabs(d.group("tools").x - after.x + 40) < 3);
 }

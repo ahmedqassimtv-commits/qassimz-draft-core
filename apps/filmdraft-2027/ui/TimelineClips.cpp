@@ -217,7 +217,7 @@ std::optional<Rect> Editor::volumeLineAt(const Mouse& m, const ClipView** clip) 
     const ClipView* c = clipAt(m.x, m.y, m_tlTracks);
     if (!c || c->volumeAnimated || m_tracks[c->track].video || m_tracks[c->track].locked || m_exporting) return std::nullopt;
     const TrackView& t = m_tracks[c->track];
-    if (t.h <= 40) return std::nullopt;
+    if (t.h < S::trackHeight) return std::nullopt;
     const float x0 = float(timeToX(c->start)), x1 = float(timeToX(c->start + c->duration)), reach = pointer::edgeReach(x1 - x0);
     if (m.x < x0 + reach || m.x > x1 - reach) return std::nullopt;  // the ends are for trimming
     const Rect wave{x0, m_tlTracks.y + t.y + 14, x1 - x0, t.h - 15};

@@ -54,12 +54,49 @@ inline float height(const qd_peak& p, float gain, bool logarithmic) {
     return a <= 0.001f ? 0.0f : 1.0f + std::log10(a) / 3.0f;
 }
 
-inline void drawStanding(std::span<const qd_peak> columns, int rows, float gain, draftui::Color colour, bool logarithmic, std::vector<std::uint8_t>& out) {
-    const std::size_t width = columns.size();
+// Sound swings through zero twice in every cycle, so columns narrower than half a cycle catch the peaks and the zeros
+// between them, and the picture turns into a comb. A valley shorter than `reach` columns is such a swing and is filled;
+// a longer one is a quieter moment and stays. It is the closing of the columns: the highest within reach of each, then
+// the lowest of those within the same reach. No peak moves, grows or spreads, and a sound still starts where it starts.
+// `reach` columns at each end only lend their height. The work is the same for any reach (a queue of candidates).
+inline void close(std::vector<float>& heights, int reach) {
+    if (reach < 1 || heights.empty()) return;
+    const auto best = [reach](const std::vector<float>& in, auto wins) {
+        const int n = static_cast<int>(in.size());
+        std::vector<float> out(in.size());
+        std::vector<int> queue(in.size());
+        std::size_t first = 0, last = 0;
+        for (int i = 0, next = 0; i < n; ++i) {
+            for (; next < n && next <= i + reach; ++next) {
+                while (last > first && !wins(in[static_cast<std::size_t>(queue[last - 1])], in[static_cast<std::size_t>(next)])) --last;
+                queue[last++] = next;
+            }
+            while (queue[first] < i - reach) ++first;
+            out[static_cast<std::size_t>(i)] = in[static_cast<std::size_t>(queue[first])];
+        }
+        return out;
+    };
+    heights = best(best(heights, [](float a, float b) { return a > b; }), [](float a, float b) { return a < b; });
+}
+
+// How many columns of `seconds` each a valley may be and still be a swing of the sound: half a cycle at 40 Hz, the
+// lowest string of a bass. Once a cycle is wide enough to be looked at (under 0.05 ms a column) nothing is filled.
+inline int reachOf(double seconds) {
+    constexpr double kHalfCycle = 1.0 / 80.0;
+    if (seconds <= 0.00005 || seconds >= kHalfCycle) return 0;
+    return static_cast<int>(std::ceil(kHalfCycle / seconds / 2));
+}
+
+// `columns` holds `reach` more columns at each end than are drawn.
+inline void drawStanding(std::span<const qd_peak> columns, int reach, int rows, float gain, draftui::Color colour, bool logarithmic, std::vector<std::uint8_t>& out) {
+    std::vector<float> heights(columns.size());
+    for (std::size_t i = 0; i < columns.size(); ++i) heights[i] = height(columns[i], gain, logarithmic);
+    close(heights, reach);
+    const std::size_t edge = static_cast<std::size_t>(std::max(0, reach)), width = columns.size() > 2 * edge ? columns.size() - 2 * edge : 0;
     out.assign(width * static_cast<std::size_t>(std::max(0, rows)) * 4, 0);
     if (rows < 2) return;
     for (std::size_t x = 0; x < width; ++x) {
-        const int tall = std::clamp(static_cast<int>(std::lround(height(columns[x], gain, logarithmic) * static_cast<float>(rows))), 1, rows);  // silence is the floor
+        const int tall = std::clamp(static_cast<int>(std::lround(heights[x + edge] * static_cast<float>(rows))), 1, rows);  // silence is the floor
         for (int y = rows - tall; y < rows; ++y) {
             std::uint8_t* px = out.data() + (static_cast<std::size_t>(y) * width + x) * 4;
             px[0] = colour.r();

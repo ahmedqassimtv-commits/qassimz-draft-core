@@ -822,27 +822,28 @@ void Editor::paintTimeline(const Rect& b) {
         return;
     }
     // Timecode (15 px amber) and the timeline's toggles (23 x 22, #3A3A3A when on).
-    text(timecode(m_position, m_fps), {b.x + 8, b.y + 3, 140, 18}, 15, C::accent, 400, 0, true);
-    float tx = b.x + 8;
+    text(timecode(m_position, m_fps), {b.x + S::stripInset, b.y + 2, 140, 18}, 15, C::accent, 400, 0, true);
+    const float tx = b.x + S::stripInset, ty = b.y + 25;
+    const auto place = [tx, ty](int i) { return Rect{tx + float(i) * (S::control + S::controlGap), ty, S::control, S::control}; };
     const auto says = [this](const char* tip, const char* keys, const char* why = "") {
         m_nextHits.back().tip = shownText(tip);
         m_nextHits.back().tipKeys = keys;
         m_nextHits.back().tipWhy = shownText(why);
     };
-    iconButton("tl:nest", "insert", {tx, b.y + 28, 23, 22}, 14, C::textOff, nullptr);
+    iconButton("tl:nest", "insert", place(0), S::smallIcon, C::textOff, nullptr);
     says("Insert sequences as nests", "", "a sequence cannot be dragged into another one yet");
-    iconButton("tl:snap", "snap", {tx + 25, b.y + 28, 23, 22}, 14, m_snap ? C::textStrong : C::textMuted, [this] { command("Snap in Timeline"); }, m_snap, C::controlRaised);
+    iconButton("tl:snap", "snap", place(1), S::smallIcon, m_snap ? C::textStrong : C::textMuted, [this] { command("Snap in Timeline"); }, m_snap, C::controlRaised);
     says("Snap in Timeline", "S");
-    iconButton("tl:link", "link", {tx + 50, b.y + 28, 23, 22}, 14, m_linked ? C::textStrong : C::textMuted, [this] { command("Linked Selection"); }, m_linked, C::controlRaised);
+    iconButton("tl:link", "link", place(2), S::smallIcon, m_linked ? C::textStrong : C::textMuted, [this] { command("Linked Selection"); }, m_linked, C::controlRaised);
     says("Linked Selection", "");
-    iconButton("tl:marker", "marker2", {tx + 75, b.y + 28, 23, 22}, 14, C::textMuted, [this] { addMarker(); });
+    iconButton("tl:marker", "marker2", place(3), S::smallIcon, C::textMuted, [this] { addMarker(); });
     says("Add Marker", "M");
-    iconButton("tl:settings", "wrench", {tx + 99, b.y + 28, 23, 22}, 14, C::textMuted, [this, tx, b] { timelineView(tx + 99, b.y + 52); });
+    iconButton("tl:settings", "wrench", place(4), S::smallIcon, C::textMuted, [this, r = place(4)] { timelineView(r.x, r.bottom() + 4); });
     says("Timeline display settings", "");
-    iconButton("tl:captions", "captions", {tx + 125, b.y + 28, 23, 22}, 14, C::textOff, nullptr);
+    iconButton("tl:captions", "captions", place(5), S::smallIcon, C::textOff, nullptr);
     says("Caption tracks", "", "captions are clips on a video track for now");
-    // Areas: headers 164 wide; ruler to y + 54; tracks under it; scrollbars right (14) and bottom (12).
-    const float hx = b.x + S::trackHeaders;
+    // Areas: the headers; ruler to y + 54; tracks under it; scrollbars right (14) and bottom (12).
+    const float hx = b.x + S::trackHeaders();
     const Rect ruler{hx, b.y, b.right() - S::vScroll - hx, 54};
     const Rect tracks{b.x, b.y + 55, b.w - S::vScroll, b.h - 55 - S::hScroll - 2};
     m_tlArea = {hx, tracks.y, ruler.w, tracks.h};
@@ -909,7 +910,7 @@ void Editor::paintTimeline(const Rect& b) {
         else viewTo(zoomGoal(), std::max(0.0, scrollGoal() - n * (mods & ModShift ? 300 : 90) / zoomGoal()));
     };
 
-    // Tracks: video V3..V1 over audio A1..A4 (C-TrackHeader heights: V1 and A1 open, the others collapsed).
+    // Tracks: video V3..V1 over audio A1..A4 (all as tall as each other until the person changes them).
     std::vector<std::size_t> order;
     for (std::size_t i = m_tracks.size(); i-- > 0;)
         if (m_tracks[i].video) order.push_back(i);
@@ -918,21 +919,19 @@ void Editor::paintTimeline(const Rect& b) {
     float tall[2] = {0, 0};  // the sound tracks' height, the picture tracks'
     for (std::size_t k = 0; k < order.size(); ++k) {
         TrackView& t = m_tracks[order[k]];
-        const bool first = t.label == "V1" || t.label == "A1";
-        const float base = t.video ? (first ? S::trackVideoExpanded : S::trackCollapsed) : (first ? S::trackAudioExpanded : S::trackAudio);
-        t.h = std::round(std::max(24.f, base * (t.video ? m_videoHeight : m_audioHeight)));
+        t.h = std::round(std::max(24.f, S::trackHeight * (t.video ? m_videoHeight : m_audioHeight)));
         tall[t.video] += t.h + 1;
     }
     // The line between them: where the person put it, or low enough for the picture tracks while the sound keeps a share.
-    const float share = m_split >= 0 ? m_split * tracks.h : std::min(tall[1], std::max(tracks.h * 0.35f, tracks.h - tall[0] - 2));
+    const float share = m_split >= 0 ? m_split * tracks.h : std::min(tall[1], std::max(tracks.h * 0.35f, tracks.h - tall[0] - S::trackLine));
     const float line = std::round(std::clamp(share, std::min(24.f, tracks.h), std::max(24.f, tracks.h - 26)));
     m_videoLanes = {tracks.x, tracks.y, tracks.w, line};
-    m_audioLanes = {tracks.x, tracks.y + line + 2, tracks.w, std::max(0.f, tracks.h - line - 2)};
+    m_audioLanes = {tracks.x, tracks.y + line + S::trackLine, tracks.w, std::max(0.f, tracks.h - line - S::trackLine)};
     m_trackScrollMax = std::max(0.f, tall[1] - line);
     m_audioScrollMax = std::max(0.f, tall[0] - m_audioLanes.h);
     scrollTracks(true, 0);
     scrollTracks(false, 0);
-    float vy = line - tall[1] + m_videoScroll, ay = line + 2 - m_audioScroll;
+    float vy = line - tall[1] + m_videoScroll, ay = line + S::trackLine - m_audioScroll;
     for (const std::size_t i : order) {
         TrackView& t = m_tracks[i];
         float& y = t.video ? vy : ay;
@@ -951,7 +950,7 @@ void Editor::paintTimeline(const Rect& b) {
         TrackView& t = m_tracks[ti];
         if (t.video != pictures) continue;
         const float ry = tracks.y + t.y;
-        const Rect head{b.x, ry, S::trackHeaders, t.h}, lane{hx, ry, tracks.right() - hx, t.h};
+        const Rect head{b.x, ry, S::trackHeaders(), t.h}, lane{hx, ry, tracks.right() - hx, t.h};
         m_c->fillRect(head, T(C::panel));
         m_c->fillRect(lane, T(C::track));
         m_c->fillRect({b.x, ry + t.h, tracks.w, 1}, T(C::trackLine));
@@ -959,16 +958,17 @@ void Editor::paintTimeline(const Rect& b) {
         const bool first = t.label == "V1" || t.label == "A1";
         // Source patch (the Source clip's V1 / A1 goes here), lock, the track's target button, its toggles.
         if (first && !m_src.path.empty()) {
-            m_c->fillRoundRect({b.x + 4, cy - 9, 20, 18}, 3, T(C::accentSoft));
-            text(t.label, {b.x + 4, cy - 6, 20, 11}, 9.5f, C::accent, 400, 1, true);
+            m_c->fillRoundRect({b.x + S::headerStep(0) + 2, cy - 10, 20, 20}, 3, T(C::accentSoft));
+            text(t.label, {b.x + S::headerStep(0) + 2, cy - 5.5f, 20, 11}, 9.5f, C::accent, 400, 1, true);
         }
-        iconButton("trk:lock:" + t.label, t.locked ? "lock" : "unlock", {b.x + 25, cy - 9, 19, 18}, 13, t.locked ? C::accent : C::textMuted,
+        const auto step = [&](int i) { return Rect{b.x + S::headerStep(i), cy - S::control / 2, S::control, S::control}; };
+        iconButton("trk:lock:" + t.label, t.locked ? "lock" : "unlock", step(1), S::smallIcon, t.locked ? C::accent : C::textMuted,
                    [this, ti] {
                        TrackView& tt = m_tracks[ti];
                        qd_track_set(m_project, m_seq, tt.id, "locked", tt.locked ? 0 : 1);
                        edited();
                    });
-        const Rect tb{b.x + 45, cy - std::min(15.f, t.h / 2 - 2), 24, std::min(30.f, t.h - 4)};
+        const Rect tb{b.x + S::headerStep(2), ry, S::control, t.h};
         if (t.target) m_c->fillRoundRect(tb, 3, T(C::accent));
         text(t.label, {tb.x, cy - 6.5f, tb.w, 13}, 10.5f, t.target ? C::onAccent : C::textMuted, t.target ? 600 : 400, 1, true);
         auto& th = hit(tb, "trk:target:" + t.label);
@@ -981,24 +981,24 @@ void Editor::paintTimeline(const Rect& b) {
         };
         if (t.h >= 58) {  // an open track says its name under its buttons
             const std::string name = shownText(t.video ? "Video" : "Audio") + " " + t.label.substr(1);
-            text(name, {b.x + 73, cy + 12, S::trackHeaders - 80, 13}, 11, C::textMuted);
+            text(name, {b.x + S::headerStep(3) + 5, cy + 12, S::trackHeaders() - S::headerStep(3) - 12, 13}, 11, C::textMuted);
         }
         const auto sync = [this, ti] {
             qd_track_set(m_project, m_seq, m_tracks[ti].id, "syncLocked", m_tracks[ti].synced ? 0 : 1);
             edited();
         };
         if (t.video) {
-            iconButton("trk:sync:" + t.label, "film", {b.x + 70, cy - 9, 19, 18}, 13, t.synced ? C::textMuted : C::textOff, sync);
+            iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
             says(t.synced ? "Sync lock: on" : "Sync lock: off", "");
-            iconButton("trk:eye:" + t.label, t.muted ? "eye-off" : "eye", {b.x + 89, cy - 9, 19, 18}, 13, t.muted ? C::textOff : C::textMuted,
+            iconButton("trk:eye:" + t.label, t.muted ? "eye-off" : "eye", step(4), S::smallIcon, t.muted ? C::textOff : C::textMuted,
                        [this, ti] {
                            qd_track_set(m_project, m_seq, m_tracks[ti].id, "muted", m_tracks[ti].muted ? 0 : 1);
                            edited();
                        });
         } else {
-            iconButton("trk:sync:" + t.label, "film", {b.x + 70, cy - 9, 19, 18}, 13, t.synced ? C::textMuted : C::textOff, sync);
+            iconButton("trk:sync:" + t.label, "film", step(3), S::smallIcon, t.synced ? C::textMuted : C::textOff, sync);
             says(t.synced ? "Sync lock: on" : "Sync lock: off", "");
-            const Rect mb{b.x + 91, cy - 9, 18, 18}, sb{b.x + 113, cy - 9, 18, 18};
+            const Rect mb = step(4), sb = step(5);
             if (t.muted) m_c->fillRoundRect(mb, 3, T(C::accent));
             text("M", mb, 10, t.muted ? C::onAccent : C::textMuted, 600, 1);
             hit(mb, "trk:mute:" + t.label).down = [this, ti](const Mouse&) {
@@ -1012,7 +1012,7 @@ void Editor::paintTimeline(const Rect& b) {
                 qd_track_set(m_project, m_seq, m_tracks[ti].id, "solo", m_tracks[ti].solo ? 1 : 0);
                 edited();
             };
-            iconButton("trk:mic:" + t.label, "mic", {b.x + 133, cy - 9, 19, 18}, 13, C::textOff, nullptr);
+            iconButton("trk:mic:" + t.label, "mic", step(6), S::smallIcon, C::textOff, nullptr);
             says("Voice-over", "", "recording from a microphone is not built yet");
         }
         hit(head, "trk:head:" + t.label).right = [this, ti](const Mouse& m) { trackMenu(ti, m.x, m.y); };
@@ -1020,7 +1020,7 @@ void Editor::paintTimeline(const Rect& b) {
     m_c->popClip();
     clipHits(firstHit, view);
     }
-    m_c->fillRect({b.x, m_videoLanes.bottom(), tracks.w, 2}, T(C::trackSplit));
+    m_c->fillRect({b.x, m_videoLanes.bottom(), tracks.w, S::trackLine}, T(C::trackSplit));
     // Clips.
     m_c->pushClip(m_tlArea);
     // The selected gap: an outline over the empty stretch, so Ripple Delete has something visible to act on.
@@ -1084,7 +1084,7 @@ void Editor::paintTimeline(const Rect& b) {
         const Color fill = t.video || offline ? label : shade(label, -0.52f);
         if (shadow) m_c->fillRoundRect(r, 2, rgba(0x0A0A0A99));
         m_c->fillRoundRect(r, 2, dim(fill));
-        const bool expanded = t.h > 40;
+        const bool expanded = t.h >= S::trackHeight;
         // A video clip shows its first frame on an open track; an audio clip its file's sound.
         const std::string mediaPath = c.media;  // a copy: nothing below may hold a reference into m_clips
         if (t.video && expanded && !shadow && !mediaPath.empty() && shows("Show Video Thumbnails")) {
@@ -1237,21 +1237,21 @@ void Editor::paintTimeline(const Rect& b) {
         }
     }
     // The line between them moves; a double-click puts it back where the tracks want it.
-    auto& mid = hit({b.x, m_videoLanes.bottom() - 2, S::trackHeaders, 6}, "tl:line", Cursor::SizeNS);
+    auto& mid = hit({b.x, m_videoLanes.bottom() - 1, S::trackHeaders(), S::trackLine + 2}, "tl:line", Cursor::SizeNS);
     mid.down = [this, tracks](const Mouse&) {
         startDrag([this, tracks](const Mouse& mm) { m_split = std::clamp((mm.y - tracks.y) / std::max(1.f, tracks.h), 0.05f, 0.95f); }, nullptr, Cursor::SizeNS);
     };
     mid.dbl = [this](const Mouse&) { m_split = -1; };
     const float hy = b.bottom() - S::hScroll;
     const float visible = float(m_tlArea.w / m_pxPerSec), total = float(std::max(m_duration + visible * 0.25, double(visible)));
-    const Rect hbar{hx + 12, hy + 3, m_tlArea.w - 24, 5};
+    const Rect hbar{b.x + S::stripInset + 10, hy + 3, b.right() - S::vScroll - 10 - (b.x + S::stripInset + 10), 5};
     const float a = hbar.x + float(m_scrollSec / total) * hbar.w, w = std::max(16.f, visible / total * hbar.w);
     m_c->fillRoundRect({a, hbar.y, std::min(w, hbar.right() - a), 5}, 3, T(C::controlRaised));
     m_c->strokeRoundRect({a - 10, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
     m_c->strokeRoundRect({std::min(a + w, hbar.right()) + 2, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
     // The circles at the ends of the thumb are handles: the thumb is the stretch of time on screen, so pulling one end
     // zooms and the other end stays where it is.
-    auto& sbh = hit({hx, hy - 1, m_tlArea.w, S::hScroll + 2}, "tl:hscroll", Cursor::Hand);
+    auto& sbh = hit({b.x, hy - 1, hbar.right() + 10 - b.x, S::hScroll + 2}, "tl:hscroll", Cursor::Hand);
     sbh.down = [this, hbar, total](const Mouse& m) {
         m_view.stop();
         const double grab = m_scrollSec - double(m.x - hbar.x) / hbar.w * total;
@@ -1572,14 +1572,14 @@ const std::vector<std::pair<std::string, std::string>>& Editor::blendModes() {
     return modes;
 }
 
-// ---------------------------------------------------------------- Tools (C-ToolButton): 28 x 28, amber when chosen
+// ---------------------------------------------------------------- Tools: one column, each in the strip's middle
 void Editor::paintTools(const Rect& b) {
     struct Tool { const char* id; const char* icon; bool more; };
     const Tool tools[] = {{"select", "select", false}, {"track", "track-fwd", true}, {"ripple", "ripple", true}, {"blade", "blade", false},
                           {"slip", "slip", true},     {"pen", "pen", true},          {"hand", "hand", true},     {"type", "type", true}};
-    float y = b.y + 6;
+    float y = b.y + S::stripTop;
     for (const auto& t : tools) {
-        const Rect r{b.x + 4, y, 28, 28};
+        const Rect r{std::round(b.x + (b.w - S::control) / 2), y, S::control, S::control};
         // Slip and Slide share one button, as in Premiere.
         // Tools that belong together share a button: it shows the one chosen last, and holding or right-clicking it
         // offers the others.
@@ -1597,8 +1597,8 @@ void Editor::paintTools(const Rect& b) {
         else if (hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));
         static const std::map<std::string, const char*, std::less<>> kOther{{"track-back", "track-back"}, {"roll", "roll"}, {"stretch", "rate"}, {"zoom", "search"}};
         const auto other = on ? kOther.find(m_tool) : kOther.end();
-        icon(other != kOther.end() ? other->second : t.icon, {r.x + 6, r.y + 6, 16, 16}, on ? C::onAccent : C::text);
-        if (t.more) m_c->fillPolygon({{r.x + 27, r.y + 23}, {r.x + 27, r.y + 26}, {r.x + 24, r.y + 26}}, T(on ? C::onAccent : C::text));
+        icon(other != kOther.end() ? other->second : t.icon, {r.x + (r.w - S::toolIcon) / 2, r.y + (r.h - S::toolIcon) / 2, S::toolIcon, S::toolIcon}, on ? C::onAccent : C::text);
+        if (t.more) m_c->fillPolygon({{r.right(), r.bottom() - 4}, {r.right(), r.bottom()}, {r.right() - 4, r.bottom()}}, T(on ? C::onAccent : C::text));
         auto& th = hit(r, id);
         th.down = [this, tid = std::string(t.id), on](const Mouse&) { if (!on) m_tool = tid; };
         if (family != kFamily.end())
@@ -1628,8 +1628,8 @@ void Editor::paintTools(const Rect& b) {
             th.tipKeys = shortcutOf(n->second.first);
             th.tipBody = n->second.second;
         }
-        y += 30;
-        if (y + 28 > b.bottom()) break;
+        y += S::control + S::controlGap;
+        if (y + S::control > b.bottom()) break;
     }
 }
 

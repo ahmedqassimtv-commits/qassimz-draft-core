@@ -73,6 +73,10 @@ std::pair<int, int> minSize(const Node& n) {
     return {w, h};
 }
 
+// A strip of tools keeps its own width whatever the window's: it holds one column of buttons and nothing that could use
+// more room.
+bool isStrip(const Node& n) { return n.type == Node::Type::Stack && n.panels.size() == 1 && n.panels[0] == "tools"; }
+
 // Each child's length along a split of `total` px: its ratio, then raised to its minimum, the space taken from the
 // children that have room above theirs (in proportion to that room). When the minimums do not fit at all, the
 // ratios alone decide.
@@ -85,6 +89,12 @@ std::vector<int> childLengths(const Node& n, int total) {
         const auto [w, h] = minSize(*n.children[i]);
         mins[i] = n.horizontal ? w : h;
         minSum += mins[i];
+    }
+    if (n.horizontal && minSum <= total) {
+        double strips = 0, others = 0;
+        for (size_t i = 0; i < count; ++i) (isStrip(*n.children[i]) ? strips : others) += isStrip(*n.children[i]) ? mins[i] : len[i];
+        if (strips > 0 && others > 0)
+            for (size_t i = 0; i < count; ++i) len[i] = isStrip(*n.children[i]) ? mins[i] : len[i] * (total - strips) / others;
     }
     if (minSum <= total) {
         for (int pass = 0; pass < 8; ++pass) {
@@ -453,15 +463,24 @@ bool Workspace::resizeTo(const std::string& splitPath, int index, int position, 
     const std::vector<int> lens = childLengths(*n, std::max(0, (n->horizontal ? area.w : area.h) - gutter * (count - 1)));
     int start = n->horizontal ? area.x : area.y;
     for (int i = 0; i < index; ++i) start += lens[static_cast<size_t>(i)] + gutter;
-    const int span = lens[static_cast<size_t>(index)] + lens[static_cast<size_t>(index) + 1];  // both children together
+    // An edge of the tool strip moves the strip: what changes size is the panel on its other side.
+    size_t a = static_cast<size_t>(index), b = a + 1;
+    if (n->horizontal && isStrip(*n->children[b]) && b + 1 < n->children.size()) {
+        ++b;
+    } else if (n->horizontal && isStrip(*n->children[a]) && a > 0) {
+        position -= lens[a] + gutter;
+        --a;
+        start -= lens[a] + gutter;
+    }
+    const int span = lens[a] + lens[b];  // both children together
     if (span <= 0) return false;
-    const auto [aw, ah] = minSize(*n->children[static_cast<size_t>(index)]);
-    const auto [bw, bh] = minSize(*n->children[static_cast<size_t>(index) + 1]);
+    const auto [aw, ah] = minSize(*n->children[a]);
+    const auto [bw, bh] = minSize(*n->children[b]);
     const int minA = std::min(n->horizontal ? aw : ah, span), minB = n->horizontal ? bw : bh;
     const int lenA = std::clamp(position - start, minA, std::max(minA, span - minB));
-    const float pair = n->ratios[static_cast<size_t>(index)] + n->ratios[static_cast<size_t>(index) + 1];
-    n->ratios[static_cast<size_t>(index)] = pair * float(lenA) / float(span);
-    n->ratios[static_cast<size_t>(index) + 1] = pair - n->ratios[static_cast<size_t>(index)];
+    const float pair = n->ratios[a] + n->ratios[b];
+    n->ratios[a] = pair * float(lenA) / float(span);
+    n->ratios[b] = pair - n->ratios[a];
     return true;
 }
 
@@ -501,7 +520,7 @@ const std::vector<PanelType>& panelTypes() {
         // FilmDraft Pro (editing): the panels of its Window menu
         {"source", "Source", "native", 320, 220, {"effect"}},     {"program", "Program", "native", 320, 220, {"effect"}},
         {"reference_monitor", "Reference Monitor", "native", 320, 220, {"effect"}},
-        {"timeline", "Timeline", "native", 480, 160, {"effect", "motion"}}, {"tools", "Tools", "native", 36, 120, {"effect", "foto"}},
+        {"timeline", "Timeline", "native", 480, 160, {"effect", "motion"}}, {"tools", "Tools", "native", 48, 120, {"effect", "foto"}},
         {"audio_meters", "Audio Meters", "native", 36, 120, {"effect", "sound"}},
         {"effect_controls", "Effect Controls", "native", 360, 200, {"effect", "motion"}},
         {"properties", "Properties", "native", 260, 240, {"effect", "foto"}},
@@ -558,12 +577,12 @@ Result<Workspace> preset(const std::string& app, const std::string& name) {
     if (app == "effect") {
         if (name == "Editing") {
             // Board "Main": the monitors row 392 px over the timeline row 426 px; Source 562 | Program 562 |
-            // Properties 300 above Project 360 | Tools 36 | Timeline 980 | Audio Meters 44.
+            // Properties 300 above Project 360 | Tools 48 (a 24 px button, 12 px either side) | Timeline 968 | Audio Meters 44.
             w.root = split(false, {392, 426}, kids(
                 split(true, {562, 562, 300}, kids(stack({"source", "effect_controls", "audio_clip_mixer", "metadata"}),
                                                   stack({"program"}),
                                                   stack({"properties", "essential_graphics", "lumetri_color"}))),
-                split(true, {360, 36, 980, 44}, kids(stack({"project", "media_browser", "effects", "markers", "history"}),
+                split(true, {360, 48, 968, 44}, kids(stack({"project", "media_browser", "effects", "markers", "history"}),
                                                      stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
         } else if (name == "Assembly") {
             w.root = split(false, {0.78f, 0.22f}, kids(

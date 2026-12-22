@@ -614,13 +614,19 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
         to = whole - from;
         from = a;
     }
-    m_waveColumns.assign(std::size_t(columns), qd_peak{});
+    // Standing on the floor, a few columns past each end are measured too: the drawing looks that far to either side.
+    const bool standing = shows("Rectified Audio Waveforms");
+    const double each = (to - from) / columns;
+    const int reach = standing ? waveform::reachOf(each) : 0, all = columns + 2 * reach;
+    from -= reach * each;
+    to += reach * each;
+    m_waveColumns.assign(std::size_t(all), qd_peak{});
     const Color body = T(colour);
     for (int ch = 0; ch < lanes; ++ch) {
-        qd_waveform_columns(held.get(), ch, c.sourceIn + from, c.sourceIn + to, columns, m_waveColumns.data());
+        qd_waveform_columns(held.get(), ch, c.sourceIn + from, c.sourceIn + to, all, m_waveColumns.data());
         if (c.reverse) std::reverse(m_waveColumns.begin(), m_waveColumns.end());
-        if (shows("Rectified Audio Waveforms"))
-            waveform::drawStanding(m_waveColumns, rows, 1.f, body, shows("Logarithmic Waveform Scaling", false), m_wavePixels);
+        if (standing)
+            waveform::drawStanding(m_waveColumns, reach, rows, 1.f, body, shows("Logarithmic Waveform Scaling", false), m_wavePixels);
         else
             waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, m_wavePixels);
         m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, {x0, wave.y + float(ch) * lane + (lane - float(rows) / k), float(columns) / k, float(rows) / k});
