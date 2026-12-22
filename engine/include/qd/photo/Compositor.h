@@ -8,6 +8,7 @@
 // not a mode of it, and a program picks the one its documents mean.
 //
 // The same source builds into the desktop engine and into the web module (web/), and both must give the same bytes.
+#include <array>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -43,6 +44,22 @@ struct Mask {
     const Raster* raster = nullptr;  // instead of data: a tiled plane whose (0, 0) is at (at.x, at.y); not owned
 };
 
+// Something an effect lays on a layer's shape: one colour or a gradient, as much as `cover` says.
+struct Paint {
+    enum class Place : uint8_t { Under, Inside } place = Place::Inside;  // round the shape and behind it, or in it
+    Blend blend = Blend::Normal;
+    float opacity = 1.0f;
+    std::array<float, 3> colour{};   // 0..1
+    const Raster* cover = nullptr;   // grey; null = all of it. Not owned
+    Rect at;                         // where the cover's (0, 0) is
+    bool seenThrough = false;        // Under: also behind a layer whose fill is low
+    bool hides = false;              // Under: what is under it by then is not seen through it
+    // A gradient instead of the colour: 1025 steps, and where along it a point of the document is.
+    const std::array<float, 4>* steps = nullptr;
+    uint8_t style = 0;               // GradientFill::Style
+    float cx = 0, cy = 0, ux = 0, uy = 0;  // its middle; one step along it, as 0..1 a pixel
+};
+
 // A layer or, when `group` is set, a folder of them. Pixels are straight (not premultiplied) 8-bit RGBA, not owned.
 // With `adjust` set it has no pixels: it changes the colours of what is below it, inside its mask.
 struct Node {
@@ -60,6 +77,8 @@ struct Node {
     Mask mask;
     Mask vectorMask;         // the rasterised outline, when a layer has both
     std::vector<Node> children;  // bottom to top
+    std::vector<Paint> paints;   // its effects, bottom to top
+    bool paintsAsGroup = false;  // the inside ones colour the layer before it blends
 };
 
 // Flattens `nodes` (bottom to top) over transparent and writes straight 8-bit RGBA for `area` of the document into

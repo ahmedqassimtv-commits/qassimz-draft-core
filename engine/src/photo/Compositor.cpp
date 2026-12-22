@@ -170,7 +170,7 @@ public:
             const auto clips = nodes.subspan(i + 1, end - i - 1);
             i = end;
             if (!base.visible) continue;
-            if (!base.clipsBlendTogether && !base.adjust && std::ranges::any_of(clips, &Node::visible)) clipAlone(base, clips, dst);
+            if (!base.clipsBlendTogether && !base.adjust && base.paints.empty() && std::ranges::any_of(clips, &Node::visible)) clipAlone(base, clips, dst);
             else layer(base, clips, dst);
         }
     }
@@ -181,6 +181,7 @@ private:
     void layer(const Node& n, std::span<const Node> clips, std::vector<Pixel>& dst) const {
         if (n.adjust) return adjustBelow(n, clips, dst);
         const bool anyClip = n.clipsBlendTogether && std::ranges::any_of(clips, &Node::visible);
+        if (!n.paints.empty()) return withPaints(n, clips, dst);
         if (n.group && n.blend == Blend::PassThrough && !anyClip) return passThrough(n, dst);
         std::vector<Pixel> own;
         content(n, own);
@@ -220,6 +221,96 @@ private:
             if (c.visible) layer(c, {}, after);
         for (int i = 0; i < m_width; ++i)
             fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], own[static_cast<size_t>(i)].a * base.opacity * mask[i] * outline[i]);
+    }
+
+    // Lays an effect over a row, as much as its cover and `strength` say.
+    void lay(const Paint& p, std::vector<Pixel>& on, float strength) const {
+        std::vector<uint8_t> grey;
+        if (p.cover) {
+            grey.resize(static_cast<size_t>(m_width));
+            if (!p.cover->readRow(m_x0 - p.at.x, m_y - p.at.y, m_width, grey.data(), m_level) && p.cover->outside() == 0) return;
+        }
+        for (int i = 0; i < m_width; ++i) {
+            float a = p.opacity * strength;
+            if (p.cover) a *= grey[static_cast<size_t>(i)] / 255.0f;
+            if (a <= 0.0f) continue;
+            Rgb c{p.colour[0], p.colour[1], p.colour[2]};
+            if (p.steps) {
+                const float dx = static_cast<float>(m_x0 + i) + 0.5f - p.cx, dy = static_cast<float>(m_y) + 0.5f - p.cy;
+                const float u = dx * p.ux + dy * p.uy, v = dx * -p.uy + dy * p.ux;
+                float t = 0;
+                switch (p.style) {
+                    case 1: t = 2.0f * std::sqrt(u * u + v * v); break;                                     // radial
+                    case 2: t = std::atan2(v, u) / 6.2831853f; t = t < 0 ? -t : 1.0f - t; if (t >= 1) t = 0; break;  // angle
+                    case 3: t = 2.0f * std::fabs(u); break;                                                 // reflected
+                    case 4: t = 2.0f * (std::fabs(u) + std::fabs(v)); break;                                // diamond
+                    default: t = 0.5f + u; break;
+                }
+                const auto& s = p.steps[static_cast<size_t>(std::clamp(t, 0.0f, 1.0f) * 1024.0f + 0.5f)];
+                c = {s[0], s[1], s[2]};
+                a *= s[3];
+            }
+            if (p.blend == Blend::Dissolve) a = a > dither(m_x0 + i, m_y) ? 1.0f : 0.0f;
+            over(p.blend, on[static_cast<size_t>(i)], c, a);
+        }
+    }
+
+    // A layer with effects. Shadows and outside strokes go down first. In the shape the layer is laid as if it were solid
+    // over what was there before them, the inner effects on it; the shape then decides how much of which shows, so an
+    // edge never lets the layer's own colour through an overlay, nor its shadow through a layer with no fill.
+    void withPaints(const Node& n, std::span<const Node> clips, std::vector<Pixel>& dst) const {
+        std::vector<Pixel> own;
+        content(n, own);
+        const bool together = n.clipsBlendTogether && std::ranges::any_of(clips, &Node::visible);
+        if (together) clipOnto(own, clips);
+        const Blend m = n.blend == Blend::PassThrough ? Blend::Normal : n.blend;
+        const FillRule rule = n.group ? FillRule::Alpha : fillRule(m);
+        const Shown mask = shown(n.mask), outline = shown(n.vectorMask);
+        std::vector<Pixel> before(dst), within(dst);
+        for (const Paint& p : n.paints)
+            if (p.place == Paint::Place::Under) {
+                if (p.hides) {  // an outside stroke: a shadow does not show through it either
+                    std::vector<Pixel> ring(within);
+                    Paint all = p;
+                    all.cover = nullptr;
+                    lay(all, ring, n.opacity);
+                    std::vector<uint8_t> grey(static_cast<size_t>(m_width));
+                    if (!p.cover || !p.cover->readRow(m_x0 - p.at.x, m_y - p.at.y, m_width, grey.data(), m_level)) continue;
+                    for (size_t i = 0; i < grey.size(); ++i) if (grey[i]) fade(dst[i], ring[i], grey[i] / 255.0f);
+                    continue;
+                }
+                lay(p, dst, n.opacity);
+                if (p.seenThrough) lay(p, within, 1);
+            }
+        if (n.paintsAsGroup) {
+            std::vector<Pixel> solid(own);
+            for (Pixel& p : solid) p.a = p.a > 0.0f ? 1.0f : 0.0f;
+            for (const Paint& p : n.paints)
+                if (p.place == Paint::Place::Inside) lay(p, solid, 1);
+            for (size_t i = 0; i < own.size(); ++i)
+                if (own[i].a > 0.0f) own[i] = {solid[i].r, solid[i].g, solid[i].b, own[i].a};
+        }
+        for (int i = 0; i < m_width; ++i) {
+            const Pixel& s = own[static_cast<size_t>(i)];
+            if (s.a <= 0.0f) continue;
+            const Rgb c = rule == FillRule::Alpha ? Rgb{s.r, s.g, s.b} : weaken(rule, {s.r, s.g, s.b}, n.fill);
+            over(m, within[static_cast<size_t>(i)], c, rule == FillRule::Alpha ? n.fill : 1.0f);
+        }
+        if (!n.clipsBlendTogether)  // each on what is there by now, not on the base alone
+            for (const Node& c : clips)
+                if (c.visible) layer(c, {}, within);
+        if (!n.paintsAsGroup)
+            for (const Paint& p : n.paints)
+                if (p.place == Paint::Place::Inside) lay(p, within, 1);
+        for (int i = 0; i < m_width; ++i) {
+            const auto k = static_cast<size_t>(i);
+            float shape = own[k].a * mask[i] * outline[i];
+            if (shape <= 0.0f) continue;
+            float strength = n.opacity;
+            if (m == Blend::Dissolve) { shape = shape * strength > dither(m_x0 + i, m_y) ? 1.0f : 0.0f; strength = 1; }
+            fade(before[k], within[k], strength);
+            fade(dst[k], before[k], shape);
+        }
     }
 
     // d becomes the mix of d and s by t, in premultiplied terms.

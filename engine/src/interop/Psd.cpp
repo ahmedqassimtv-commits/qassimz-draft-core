@@ -228,7 +228,21 @@ Result<Document> load(const std::string& path) {
     const bool psb = doc.isPsb;
 
     r.skip(r.u32()); // color mode data
-    r.skip(r.u32()); // image resources
+    {   // image resources: only the light that layer effects share
+        const size_t length = r.u32(), end = r.pos() + length;
+        while (r.ok() && r.pos() + 12 <= end) {
+            if (r.str(4) != "8BIM") break;
+            const uint16_t id = r.u16();
+            const uint8_t name = r.u8();
+            r.skip(name + (name % 2 == 0 ? 1u : 0u));
+            const size_t size = r.u32(), next = r.pos() + size + size % 2;
+            if (id == 1037 && size >= 4) doc.lightAngle = std::clamp(r.i32(), -360, 360);
+            if (id == 1049 && size >= 4) doc.lightAltitude = std::clamp(r.i32(), 0, 90);
+            if (next > end) break;
+            r.seek(next);
+        }
+        r.seek(end);
+    }
 
     // ---- layer & mask information
     const uint64_t lmLen = psb ? r.u64() : r.u32();
@@ -315,7 +329,7 @@ Result<Document> load(const std::string& path) {
                         const uint32_t locks = r.u32();
                         rec.layer.lockAlpha = rec.layer.lockAlpha || (locks & 1);
                         rec.layer.locked = (locks & 0x80000000u) != 0 || (locks & 7) == 7;
-                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
+                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl" || key == "lfx2" || key == "lmfx" || key == "lfxs" || key == "infx") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.blocks[key].assign(r.ptr(), r.ptr() + len);
                     } else if (isAdjustment(key) && len <= 1 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.adjustKey = key;
@@ -606,6 +620,15 @@ Result<void> save(const std::string& path, const Document& doc) {
             o.str("8BIM"); o.str("lspf");
             o.u32(4);
             o.u32(l.locked ? 0x80000007u : 1u);
+        }
+        for (const char* key : {"lfx2", "lmfx", "lfxs", "infx"}) {
+            const auto it = l.blocks.find(key);
+            if (it == l.blocks.end()) continue;
+            o.str("8BIM"); o.str(key);
+            const size_t block = o.mark(), from = o.b.size();
+            o.bytes(it->second);
+            o.padTo(from, 4);
+            o.patch(block);
         }
         if (l.adjustKey.size() == 4) {
             o.str("8BIM"); o.str(l.adjustKey.c_str());

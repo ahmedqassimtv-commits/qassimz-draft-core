@@ -18,6 +18,7 @@
 
 #include "qd/core/Result.h"
 #include "qd/photo/Compositor.h"
+#include "qd/photo/Effects.h"
 #include "qd/photo/Geometry.h"
 #include "qd/photo/Paint.h"
 #include "qd/photo/Raster.h"
@@ -79,6 +80,8 @@ struct Layer {
     TextSpec text;
     Affine at;  // text and shapes: from their own space to the document
     std::vector<Layer> children;  // bottom to top
+    std::shared_ptr<const Effects> effects;        // null: none
+    mutable std::shared_ptr<EffectCovers> covers;  // what they are drawn with, made when first drawn
 };
 
 struct State {
@@ -138,6 +141,8 @@ public:
     Result<void> setAdjustment(LayerId id, Adjustment a);
     Result<void> setText(LayerId id, const TextSpec& spec);
     Result<void> setShape(LayerId id, const ShapeSpec& spec);
+    Result<void> setEffects(LayerId id, Effects effects);
+    Result<void> bakeEffects();     // the active layer's effects become its pixels
     LayerId addAdjustment(std::string_view type);
     Result<LayerId> addText(const TextSpec& spec, Point at);
     Result<LayerId> addShape(const ShapeSpec& spec, Point at);
@@ -220,6 +225,7 @@ private:
     void moveLayer(Layer& layer, const Affine& m);
     void touch(const Rect& r);
     void touchAll();
+    std::vector<Layer*> chainTo(LayerId id);  // from the top level down to the layer
     std::string freeName(std::string_view stem) const;
 
     State m_now;
