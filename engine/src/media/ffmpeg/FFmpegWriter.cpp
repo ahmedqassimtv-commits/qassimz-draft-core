@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - FFmpeg encoding backend (export).
+// Draft Core engine (EffectDraft Suite) - FFmpeg encoding backend (export).
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -181,6 +181,27 @@ public:
                                    std::to_string(m.height) + ", this export is " + std::to_string(s.width) + "x" +
                                    std::to_string(s.height) + "; ";
             if (!tooSmall.empty()) return makeError("no video encoder could be opened: " + tooSmall + "tried " + tried);
+            if (tried.empty()) {
+                // Nothing was tried at all, so the old message ended at its own colon: "no video encoder could be
+                // opened: " - which is what the owner read on a machine whose GPU encodes HEVC perfectly well. Name
+                // the coding, say what was ruled out and why, and name the encoder that would have done it.
+                const std::string& c = s.videoCodec;
+                const char* software = (c == "hevc" || c == "h265")   ? "libx265"
+                                       : (c == "h264" || c == "avc")  ? "libx264"
+                                       : (c == "av1")                 ? "libsvtav1 or libaom-av1"
+                                                                      : "the software encoder";
+                std::string why = "this build has no " + c + " encoder for this export: ";
+                if (s.hardware == HardwareMode::Off)
+                    why += "hardware encoding is switched off for it, ";
+                else
+                    why += "no GPU encoder for it opened on this machine, ";
+                if (!s.allowGpl)
+                    why += std::string("and the software one (") + software +
+                           ") is GPL and lives in the separate encoder program, which this build does not use";
+                else
+                    why += std::string("and the software one (") + software + ") is not in this build";
+                return makeError(why);
+            }
             return makeError("no video encoder could be opened: " + tried);
         }
         if (!tried.empty()) QD_INFO("encoders skipped: {}", tried);

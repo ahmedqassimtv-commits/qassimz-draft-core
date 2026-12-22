@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (EffectDraft Space) - FFmpeg hardware acceleration helpers (decode devices, encoder choice).
+// Draft Core engine (EffectDraft Suite) - FFmpeg hardware acceleration helpers (decode devices, encoder choice).
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/hwcontext.h>
@@ -37,6 +37,12 @@ std::vector<int> supportedSampleRates(const AVCodec* codec);
 // True for an encoder whose output is the samples themselves (FLAC, PCM): a bit rate means nothing to it.
 bool audioEncoderIsLossless(const AVCodec* codec);
 // Quality / rate-control options for this encoder from the x264-style crf.
+// Hardware the machine does not have reads as a wall of FFmpeg warnings ("Cannot load nvcuda.dll", "Error creating
+// a MFX session: -9", "CreateComponent(AMFVideoEncoderHW_AV1) failed with error 11"). Installed once: each of those
+// becomes one sentence saying this machine has no such encoder, and the raw line is dropped. Everything else still
+// reaches FFmpeg's own handler untouched.
+void installQuietHardwareLog();
+
 void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSettings& s, bool hardware);
 
 } // namespace qd::ffhw

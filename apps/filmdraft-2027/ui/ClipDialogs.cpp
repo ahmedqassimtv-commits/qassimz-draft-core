@@ -378,7 +378,7 @@ void Editor::paintClipDialog(const Rect& card) {
     if (d.kind == "speed") {
         dialogFrame(card, "Clip Speed / Duration");
         text("Speed", {card.x + 16, card.y + 60, 70, 14}, 12, C::textMuted);
-        textField("dlg:speed", {card.x + 94, card.y + 55, 70, 24}, d.text["speed"]);
+        numericField("dlg:speed", {card.x + 94, card.y + 55, 70, 24}, d.text["speed"], 1, 1, 10000, nullptr);
         unit("%", card.x + 170, card.y + 60);
         // Duration follows the speed (the clip keeps its source range)
         double dur = 0;
@@ -408,7 +408,7 @@ void Editor::paintClipDialog(const Rect& card) {
             const float y = card.y + 56 + float(i) * 56;
             radio("dlg:gain" + std::to_string(i), card.x + 16, y, d.choice["mode"] == i, labels[i], [this, i] { m_dialog->choice["mode"] = i; });
             if (i == 3) continue;  // the board has no field under the last choice: both normalizes use the level above
-            textField(std::string("dlg:") + keys[i], {card.x + 38, y + 23, 70, 24}, d.text[keys[i]]);
+            numericField(std::string("dlg:") + keys[i], {card.x + 38, y + 23, 70, 24}, d.text[keys[i]], 0.1, -96, 96, nullptr);
             unit("dB", card.x + 114, y + 28);
         }
         m_c->fillRect({card.x + 16, card.y + 251, card.w - 32, 1}, T(C::fieldRing));
@@ -654,7 +654,7 @@ bool Editor::acceptClipDialog() {
         const std::filesystem::path file = std::filesystem::path(d.text.at("path")) / (d.text.at("name") + kExt[std::clamp(d.choice.at("format"), 0, 5)]);
         ok = qd_export_frame(m_project, m_seq, m_position, file.string().c_str()) == 1;
         if (!ok) why = lastError();
-        else if (d.flag.at("import")) importFiles({file.string()});
+        else if (d.flag.at("import")) checkThenImport({file.string()});
     }
     m_dialog.reset();
     m_editId.clear();

@@ -7,7 +7,7 @@
 ;
 ;  C:\Program Files\FilmDraft Pro 2027\
 ;    FilmDraftPro2027.exe            <- the app (FilmDraft Pro 2027, drawn by DraftUI)
-;    QassimzDraftCore.dll            <- the closed-source engine (C API only)
+;    EffectDraftCore.dll             <- the closed-source engine (C API only)
 ;    avcodec-*.dll avformat-*.dll    <- FFmpeg, LGPL, dynamically linked (licences in Common\licenses)
 ;    qassimz-ipc-worker.exe          <- isolated decoder for untrusted files (AppContainer)
 ;    worker-codecs\                  <- its codec DLLs, each pinned by SHA-256
@@ -25,14 +25,22 @@
 ;                                       build shipped (GPL-2.0 section 3; see encoder-gpl/BUILD.md)
 ;  %APPDATA% / %LOCALAPPDATA%\FilmDraft Pro\  <- settings, caches, plug-ins, crash reports (never Program Files)
 ;
-;  Motion Draft Pro, Foto Draft, Sound Draft and the Draft Space hub get their folders and components here when
-;  they exist: an installer that lists a missing folder does not build.
+;  MotionDraft Pro, FotoDraft, AudioDraft and the EffectDraft Suite hub get their folders and components here
+;  when they exist: an installer that lists a missing folder does not build.
 ; =====================================================================
 
 #define AppName      "FilmDraft Pro 2027"
 #define AppVersion   "27.0.1"
-#define Publisher    "FilmDraft Pro 2027"
+#define Publisher    "EffectDraft"
 #define DistDir      "..\dist"
+
+; --- the Visual C++ runtime the setup runs ---------------------------------------------------------------
+; The setup installs dist\vc_redist.x64.exe on a machine that lacks the runtime, so the file has to exist before this
+; script compiles. Without this block a missing file surfaces as "Error on line 69: Source file ... does not exist",
+; which says where the line is and nothing about what to do. With it, the compile stops here with the fix in the text.
+#if !FileExists(AddBackslash(SourcePath) + "..\dist\vc_redist.x64.exe")
+  #error dist\vc_redist.x64.exe is missing and the setup installs the Visual C++ runtime from it. Fix: run  pwsh tools\release\stage-redist.ps1 -Dist dist  which downloads it from Microsoft and checks its signature; or download https://aka.ms/vs/17/release/vc_redist.x64.exe into dist\ as vc_redist.x64.exe yourself. Then compile again.
+#endif
 
 [Setup]
 AppId={{6E1C8A54-2F0B-4E37-9C7A-5A1D2C3B4E6F}

@@ -1,4 +1,5 @@
 // DraftUI - design boards drawn natively (see Board.h).
+#include "draftui/Assets.h"
 #include "draftui/Board.h"
 
 #include <algorithm>
@@ -24,11 +25,9 @@ const BoardItem* Board::findText(std::string_view s) const {
 }
 
 qd::Result<Board> loadBoard(const std::string& folder, const std::string& name) {
-    std::ifstream in(folder + "/" + name + ".json", std::ios::binary);
-    if (!in) return qd::makeError("draftui: no board " + name + " in " + folder);
-    std::stringstream ss;
-    ss << in.rdbuf();
-    auto parsed = qd::Json::parse(ss.str());
+    const auto text = assets::readText(folder + "/" + name + ".json");
+    if (!text) return qd::makeError("draftui: no board " + name + " in " + folder);
+    auto parsed = qd::Json::parse(*text);
     if (!parsed) return qd::makeError("draftui: board " + name + " does not parse: " + parsed.error().message);
     const qd::Json& j = parsed.value();
     Board b;
@@ -112,7 +111,7 @@ void drawBoard(Canvas& canvas, const Board& board, float x, float y, float zoom,
         }
         case BoardItem::Kind::Text: {
             TextStyle s;
-            s.family = it.mono ? Fonts::numbers : Fonts::ui;
+            s.family = it.mono ? Fonts::numbers() : Fonts::ui();
             s.size = it.size * zoom;
             s.weight = weightOf(it.weight);
             s.color = tone(it.color, it.opacity);

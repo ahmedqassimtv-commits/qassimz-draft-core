@@ -7,6 +7,7 @@
 // panel groups (board "Docking") with their tabs, drag and drop, gaps and maximize — and the panels themselves.
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <chrono>
 #include <ctime>
 #include <filesystem>
@@ -125,6 +126,14 @@ public:
 
     bool load(std::string& error);  // menus, tokens, workspace, recent projects
     void setTheme(const std::string& name);
+    // Home's "New in 2027" column: the owner asked for each card to be dismissible on its own, for the dismissal
+    // to survive a restart, and for the column to go - with the Recent table taking its width - when the last card
+    // is dismissed. The board draws no close control on these cards, so the control is the one the board already
+    // uses to close a panel tab: a bare 10 px close glyph in the muted colour, with no background of its own.
+    bool newsDismissed(const std::string& id) const { return m_dismissedNews.count(id) != 0; }
+    void dismissNews(const std::string& id);
+    bool homeNewsColumnShown() const;
+
     // The colour a board colour becomes under the current theme: what the test reads to prove a theme really changed
     // the colours rather than only the stored name.
     Color themeColor(Color board) const { return T(board); }
@@ -135,6 +144,12 @@ public:
     // The device run's check (FILMDRAFT_SCRIPT): steps project.create {name, location}, media.import {files},
     // media.newBin, sequence.fromMedia, project.save. Returns "" or what failed.
     std::string runCheckScript(const std::string& stepsJson);
+    // The acceptance run's own steps (see AcceptanceScript.cpp): std::nullopt when the step is not one of them, an
+    // empty string when it ran, otherwise what failed.
+    std::optional<std::string> runAcceptanceStep(const std::string& name, const qd::Json& prm);
+    // The effects sweep (EffectsSweep.cpp): every effect in the catalog added to a clip and read back.
+    std::optional<std::string> runEffectsSweep(const qd::Json& prm);
+    std::optional<std::string> runEffectsProbe(const qd::Json& prm);
     bool openProject(const std::string& path);
     bool canClose();  // asks to save changes
     void dropFiles(const std::vector<std::string>& paths, float x, float y);
@@ -194,6 +209,23 @@ public:
     qd_project* projectForTests() const { return m_project; }
     // Hooks for the tests: the same entry points the mouse uses, without a window.
     void importFilesForTests(const std::vector<std::string>& paths) { importFiles(paths); }
+    // The Properties panel's empty state, as the painter and the tests both see it. The sentence gets the room its own
+    // font needs: a panel too narrow for one line wraps it, and no line ends in "...". It used to be one ellipsised
+    // line, which at the narrowest window read "Select a clip in the Timeline to see its prop...".
+    struct EmptyState {
+        float size = 12;
+        float lineHeight = 16;
+        bool wrap = true;
+        bool ellipsis = false;
+    };
+    EmptyState propertiesEmptyStyle() const { return {}; }
+    // The import a person actually takes: the checker first, then the files it accepted. Every wait happens on a
+    // thread of its own, so the window keeps painting while a file is checked.
+    void importThroughCheckerForTests(const std::vector<std::string>& paths) { checkThenImportAndWait(paths); }
+    // The interface's own entry point, without the script's wait: what pressing Import calls.
+    void importThroughCheckerNoWaitForTests(const std::vector<std::string>& paths) { checkThenImport(paths); }
+    int sandboxStateForTests() const { return m_sandboxState; }
+    bool sandboxBusyForTests() const { return m_sandboxBusy; }
     std::vector<std::string> mediaPathsForTests() const {
         std::vector<std::string> o;
         for (const auto& m : m_media) o.push_back(m.path);
@@ -214,6 +246,8 @@ public:
         m_tool = tool;
         return toolDragClip(clip, delta);
     }
+    void reloadPrefsForTests() { loadPrefs(); }
+    std::vector<std::string> interfaceFontChoicesForTests() const { return interfaceFontChoices(); }
     // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare
     // workspace.open does not). Returns false when no menu row names that panel.
     bool openPanelById(const std::string& id);
@@ -244,6 +278,9 @@ public:
     const std::string& selectedMarkerForTests() const { return m_selectedMarker; }
     bool multicamOn() const { return m_multicam.on; }
     void selectForTests(std::set<qd_id> clips) { m_selected = std::move(clips); }
+    // Click on an empty stretch of a track, as the mouse does: selects the gap there if there is one.
+    bool selectGapForTests(qd_id track, double at) { return selectGap(track, at); }
+    bool gapSelectedForTests() const { return m_gap.track != 0; }
     bool selectMediaForTests(const std::string& path) {
         for (std::size_t i = 0; i < m_media.size(); ++i)
             if (m_media[i].path == path) { m_selectedMedia = int(i); return true; }
@@ -423,6 +460,11 @@ private:
 
     // ---- drawing helpers (Ui.cpp)
     Color T(Color c) const;
+    // The colour of the window's own gap between panels. Not run through T(): the theme map moves a colour to the same
+    // step of the other ramp, and there is no step below the darkest one, so a near-black gap would come out white on the
+    // light theme. The relationship is what has to hold - the gap darker than the panel and darker than a picture's
+    // margin - and each theme gets the value that gives it.
+    Color gutter() const;
     void text(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
     float measure(std::string_view s, float size, int weight = 400, bool mono = false);
     void icon(std::string_view name, const Rect& r, Color c);
@@ -589,6 +631,7 @@ private:
         std::string dragging;             // the button being dragged
         int dragFromBar = -1;             // its place in the bar, when dragged from there
         struct { float x = 0, y = 0; } dragAt;
+        Rect anchor{};                     // the monitor's picture, where the card opens
         Rect barRect{};
         std::vector<float> barCentres;    // where the bar's buttons are, for a drop
     };
@@ -604,7 +647,10 @@ private:
     void openButtonEditor(bool program);
     void closeButtonEditor(bool keep);
     std::size_t barSlot(float x) const;
-    void paintButtonEditor(const Rect& pic);
+    // The Button Editor is an overlay: it is drawn in the layer above the panels, anchored over the monitor that
+    // opened it and clamped to the window, never to the panel - a popup cut to a panel's bounds is the defect the
+    // owner reported.
+    void paintButtonEditor(float w, float h);
     void dropMonitorButton(float x, float y);
     // Multicam.cpp (board Multicam): Multi-Camera View in the Program monitor
     struct MulticamState {
@@ -697,6 +743,8 @@ private:
     void paintAudioClipMixer(const Rect& b);
     void paintTimecode(const Rect& b);
     void paintProgress(const Rect& b);
+    // Export Queue (MorePanels.cpp): one row per job in qd_export_queue_list_json.
+    void paintExportQueue(const Rect& b);
     void paintEvents(const Rect& b);
     const qd::Json* fxSpec(const std::string& type);
     std::map<std::string, qd::Json> m_fxSpecs;
@@ -778,6 +826,10 @@ private:
     Rect dialogFrame(const Rect& card, const std::string& title);
     void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});
+    // A numeric field: the same field, plus a scrub. Press and drag left or right and the number moves; press and let
+    // go still types, and a field being typed in never scrubs. One rule for every number in the program.
+    void numericField(const std::string& id, const Rect& r, std::string& value, double step, double min, double max,
+                      std::function<void()> changed);
     void checkBox(const std::string& id, float x, float y, bool& value, std::string_view label, bool enabled = true,
                   std::function<void(bool)> changed = {});
     void choiceField(const std::string& id, const Rect& r, const std::vector<std::string>& options, int& value,
@@ -791,9 +843,13 @@ private:
     std::string prefKey(const std::string& page, const std::string& label) const;
     std::string liveText(const std::string& page, const std::string& s);
     void loadPrefs();
+    std::vector<std::string> interfaceFontChoices() const;
+    void applyInterfaceFonts();
     void savePrefs();
     bool m_arabic = false, m_rtl = false;  // interface language is Arabic / the layout is mirrored
     bool m_arabicFont = true;              // Arabic in Vazirmatn rather than the interface font (the board's default)
+    std::set<std::string> m_dismissedNews;  // the "New in 2027" cards this computer has put away
+    std::set<std::string> m_writeWarned;    // the interface documents already reported as unsaveable this session
     std::string prefString(const std::string& page, const std::string& label, const std::string& fallback) const;
     bool prefBool(const std::string& page, const std::string& label, bool fallback) const;
     std::vector<std::string> prefChoices(const std::string& page, const std::string& label, const std::string& boardValue);
@@ -816,6 +872,10 @@ private:
     void paintEmpty(const Rect& b, std::string_view title);
     void timelineDown(const Mouse& m, const Rect& tracks, bool dbl);
     void clipMenu(qd_id clip, float x, float y);
+    // A gap is the empty stretch between two clips on one track (or from the start to the first clip).
+    // [from, to) of the gap on `track` that contains `at`; false when `at` is on a clip or after the last one.
+    bool gapAt(qd_id track, double at, double& from, double& to) const;
+    bool selectGap(qd_id track, double at);
     bool toolDragClip(qd_id clip, double delta);  // end of a Slip / Slide drag
     void trackMenu(std::size_t track, float x, float y);
     void projectItemMenu(int item, float x, float y);
@@ -827,6 +887,7 @@ private:
     void refresh();
     void edited();
     void startPlayback();
+
     void stopPlayback();
     void seek(double t);
     void togglePlay();
@@ -841,12 +902,19 @@ private:
     // UNAVAILABLE and the files are read in-process as they always were, with one line in the log saying so.
     void startSandbox();                        // once per process, on a thread of its own: the call waits up to 20 s
     void checkThenImport(const std::vector<std::string>& paths);  // the checker's verdict first, then the import
+    // The same, waited for: every file's verdict is in and applied before this returns. A script step has no window
+    // to paint between its steps, so media.import uses this - without it the step after it read a project the import
+    // had not reached yet.
+    void checkThenImportAndWait(const std::vector<std::string>& paths);
     void drainSandbox();                        // the interface thread: verdicts in, accepted files imported
+    void refuseOnCheckerFailure(const std::string& why);  // the checker thread threw: refuse the file, do not end
     bool sandboxBusy() const { return m_sandboxBusy; }
+    // 0 not started, 3 starting, 1 running, 2 unavailable (no worker on this platform, or it failed verification)
+    bool sandboxUnavailable() const { return m_sandboxState == 2; }
     std::size_t sandboxTotal() const { return m_sandboxTotal; }
     std::size_t sandboxFinished() const { return m_sandboxFinished; }
     const std::string& sandboxCurrent() const { return m_sandboxCurrent; }
-    int sandboxState() const { return m_sandboxState; }  // 0 not started, 1 running, 2 unavailable
+    int sandboxState() const { return m_sandboxState; }  // 0 not started, 3 starting, 1 running, 2 unavailable
     void openInSource(int media);
     void closeSource();
     void sourceSeek(double t);
@@ -855,6 +923,12 @@ private:
     void exportMedia();
     void openDialog();
     void save(bool as);
+    // Every document the interface owns (preferences, theme, recent list, workspaces, shortcut sets, the account
+    // record) is written through the engine's crash-safe writer: one step, never half a file, and a failure is said
+    // once per path rather than dropped on the floor.
+    bool writeOwned(const std::string& path, const std::string& text, const char* what);
+    bool writeOwned(const std::filesystem::path& path, const std::string& text, const char* what);
+    void reportWriteFailure(const std::string& path, const char* what);
     void rememberRecent(const std::string& path);
     std::vector<std::string> recent() const;
     void askThumb(const MediaView& m);
@@ -872,6 +946,13 @@ private:
     void editSelectedMarker(); // the comment, in the text dialog
     int selectedMarkerRow() const;  // index in m_markers, -1 when none is selected
     void zoomToSequence();
+    // The zoom the timeline would use to fit the whole sequence in the panel. Every percentage on the ladder is a
+    // fraction of this, so 100 % means "the whole sequence fills the panel" and 400 % is four times that - which is
+    // what a Premiere user means by the number, and why the ladder was dead: nothing computed it, so only Fit could
+    // be honoured and every other row was greyed out rather than lying about what it would do.
+    double fitPxPerSec() const;
+    void setZoomPercent(double percent);  // 0 means Fit
+    std::string zoomLabel() const;
     std::string projectFileName() const;
 
     Host& m_host;
@@ -884,7 +965,12 @@ private:
     // frame state
     float m_w = 0, m_h = 0;
     bool m_home = true;
-    std::vector<Hit> m_hits, m_nextHits;
+    // A deque, not a vector: hit() hands out a reference to the Hit it just added, and paint code holds that
+    // reference while later hit() and iconButton() calls add more. A vector moves its elements when it grows, so every
+    // reference taken before the last hit() in a paint would dangle - which is what the timeline took inside WM_PAINT
+    // (0xC0000005 in fd::Editor::paintTimeline, in a block with no line record: the inlined std::function copy). A
+    // deque never moves an element that is already in it, so a reference stays valid for the whole paint.
+    std::deque<Hit> m_hits, m_nextHits;
     std::string m_hover, m_pressed;
     Mouse m_mouse;
     bool m_mouseIn = false;
@@ -919,10 +1005,29 @@ private:
     qd_project* m_project = nullptr;
     qd_id m_seq = 0;
     qd_playback* m_pb = nullptr;
-    qd_audio_output* m_audio = nullptr;
+    // The audio device is opened on its own thread: opening one can block on hardware (a busy or exclusive-mode
+    // device holds it until it answers), and nothing that can block on hardware runs on the interface thread. The slot
+    // outlives the opener, so a device that answers after the editor has let go closes its own handle instead of
+    // touching a dead object, and the playback it belongs to is freed by whoever still owns it.
+public:
+    struct AudioSlot {
+        std::mutex m;
+        qd_playback* pb = nullptr;      // the playback the device belongs to, owned here until the open finishes
+        qd_audio_output* out = nullptr; // the device, once it answers
+        bool closed = false;            // the editor let go (stopPlayback, project close, another sequence)
+        bool opening = true;            // the opener has not answered yet
+        bool gaveUp = false;            // the wait is over: play silently, do not open another one for this playback
+    };
+    std::shared_ptr<AudioSlot> m_audio;
+    std::chrono::steady_clock::time_point m_audioAsked;  // when the open was started
+    bool m_audioWarned = false;                          // the one thing said when the device does not answer
+    // For the test: what the opener does when the device answers after the editor has let go. Returns true when the
+    // caller must close the handle it was given (the editor is gone, or gave up waiting).
+    friend bool audioSlotDeliversAfterTheEditorLetGo(AudioSlot& slot, qd_audio_output* out);
+
+private:
     std::string m_projectPath, m_projectName = "Untitled", m_seqName = "Sequence 01";
-    bool m_dirty = false;
-    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
+    bool m_dirty = false;    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
     int m_seqW = 1920, m_seqH = 1080;
     float m_quality = 0.5f;  // Program playback resolution: 1/2 (Premiere's default)
     std::vector<TrackView> m_tracks;
@@ -960,6 +1065,7 @@ private:
     bool m_snap = true, m_linked = true;
     std::string m_tool = "select";
     bool m_gpuReported = false;  // the one thing said when no graphics device could be created
+    struct { qd_id track = 0; double at = 0; } m_gap;  // the selected gap, if any
     qd_id m_dragClip = 0;
     double m_dragStart = 0, m_dragOffset = 0;
     bool m_dragMoved = false;
@@ -1024,10 +1130,15 @@ private:
         int verdict = 4;  // qd_sandbox_verdict
     };
     std::vector<SandboxVerdict> m_sandboxDone;
+    std::vector<std::string> m_sandboxPending;  // files waiting for the checker thread, in the order they were asked for
+    std::atomic<bool> m_sandboxRunning{false};  // a checker thread is alive; guarded by m_sandboxLock when set
     std::atomic<int> m_sandboxState{0};
     std::atomic<std::size_t> m_sandboxTotal{0}, m_sandboxFinished{0};
     std::atomic<bool> m_sandboxBusy{false};
     std::string m_sandboxCurrent;  // the file being checked, for the progress row
+    bool m_sandboxSelectFirst = false;  // the next import was a drop: select the first file it brings in
+    std::size_t m_sandboxSelectFrom = 0;  // ... the index that first file lands at
+    bool m_sandboxLogged = false;         // the "read in-process" line is written once, not once per file
     std::string m_sandboxWhy;      // the last refusal, for the log
     std::thread m_renderThread;
     std::atomic<bool> m_rendering{false};
@@ -1036,7 +1147,48 @@ private:
     double m_exportProgress = 0;
 };
 
+// What the audio opener does when the device answers, with the slot's lock held: hand the handle over, or close it
+// itself because the editor let go (or gave up waiting). True means the caller must close the handle it was given.
+bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_output* out);
+
+// The value a scrub lands on, for the test: the field's own text moved by dx at step per pixel, fine with Shift,
+// coarse with Ctrl or Alt, held inside min..max, in the field's own number of decimals.
+std::string scrubValueForTest(const std::string& start, float dx, double step, unsigned mods, double min, double max);
+
 // Effect Controls row order for one effect (EffectControls.cpp): the board's rows first, engine parameters after.
 std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);
+
+// The default keyboard set (Shortcuts.cpp): the keys Premiere has, as command -> key. Every pair of DIFFERENT
+// commands that share one key is a conflict, because one of the two would be unreachable with nothing saying which;
+// two rows for the same command are that command's aliases and are not a conflict.
+std::vector<std::pair<std::string, std::string>> premiereDefaultKeys();
+std::vector<std::string> shortcutConflicts(const std::vector<std::pair<std::string, std::string>>& keys);
+std::vector<std::string> defaultShortcutConflicts();
+
+// A shortcut set as one `.edkeys` file (docs/DRAFTUI_CUSTOMIZATION.md, item 6): the whole set, with its own format,
+// and refused when it puts two different commands on one key. Reading is validated; writing takes the set as it is.
+struct ShortcutSet {
+    std::string name;                                       // what the set is called ("FilmDraft Pro Default", "Premiere")
+    std::vector<std::pair<std::string, std::string>> keys;  // command -> key; a command repeats for its aliases
+    std::string path;                                       // the file it was read from ("" for a set not yet written)
+};
+bool writeShortcutSet(const std::string& path, const ShortcutSet& set, std::string* error);
+std::optional<ShortcutSet> readShortcutSet(const std::string& path, std::string* error);
+// One job of the export queue as the Export Queue panel draws it: the queue's own JSON (qd_export_queue_list_json)
+// turned into a row, with the words the panel shows and the actions that make sense for that job's state. A failed
+// job carries its reason; a waiting or exporting job can be canceled; a failed or canceled one can be retried; a
+// finished one offers nothing (Clear Finished takes them all away). Kept out of the paint so a test can read it.
+struct ExportQueueRow {
+    qd_id id = 0;
+    std::string title;   // "Sequence · H.264 · MP4"
+    std::string detail;  // "clip.mp4 · 42 % · 2 min left"
+    std::string state;   // waiting, exporting, done, failed, canceled
+    std::string reason;  // why it failed ("" when it did not)
+    double progress = 0;
+    bool canPause = false;   // the queue is running and this job is exporting
+    bool canCancel = false;  // waiting or exporting
+    bool canRetry = false;   // failed or canceled
+};
+std::vector<ExportQueueRow> exportQueueRows(const std::string& queueJson, bool* paused);
 
 }  // namespace fd

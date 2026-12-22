@@ -2,11 +2,11 @@ cmake_minimum_required(VERSION 3.20)
 project(QassimzDraft VERSION 0.4.0 LANGUAGES C CXX)
 
 # =====================================================================
-#  EffectDraft Space - Draft Core engine
+#  EffectDraft Suite - Draft Core engine
 #
-#  qd_core      static, internal (C++ API)  -> never shipped
-#  QassimzDraftCore  SHARED, closed binary  -> shipped in the app folder
-#                 exports ONLY the C API in sdk/include/qassimz/draft.h
+#  qd_core          static, internal (C++ API)  -> never shipped
+#  EffectDraftCore  SHARED, closed binary       -> shipped in the app folder
+#                   exports ONLY the C API in sdk/include/qassimz/draft.h
 #  apps         link the shared library through the C API (like Adobe's
 #                 apps link their shared engine libraries)
 # =====================================================================
@@ -65,6 +65,22 @@ target_sources(qd_core PRIVATE ${QD_TOKENS_CPP})
 target_include_directories(qd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/engine/include)
 target_link_libraries(qd_core PUBLIC Threads::Threads ZLIB::ZLIB)
 
+# Vendored third-party effect cores, each its own target so vendored code is compiled exactly as upstream wrote it
+# and never mixed into the engine's own sources. First: shazeus/linear's MIT core (engine/third_party/linear).
+#
+# The vendored objects are added to qd_core instead of being linked as a second static archive. The engine's adapter
+# (engine/src/fx) calls into the vendored core, and the vendored core calls back into the engine for its text seam
+# (linear::measureBitmapText / rasterizeBitmapText, implemented in engine/src/fx/LinearText.cpp on qd::text), so as
+# two archives each needs symbols from the other. GNU ld resolves archives left to right and never goes back, so
+# Graphics.cpp.o was pulled from the linear archive after qd_core.a had already been searched and the seam came out
+# undefined; MSVC resolves across archives in any order, which is why Windows stayed green. Repeating the archive or
+# a link group would fix the link lines that exist today and break again the first time a third archive joins the
+# cycle; adding the objects to qd_core removes the boundary, so there is no order left to get wrong. The vendored
+# code still compiles as its own target, with its own flags.
+add_subdirectory(engine/third_party/linear)
+target_sources(qd_core PRIVATE $<TARGET_OBJECTS:qd_linear_core>)
+target_include_directories(qd_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/third_party/linear/include)
+
 # On Windows the libraries come from vcpkg (vcpkg.json), which also provides pkgconf as a host tool.
 # pkgconf is a host tool: it sits under the host triplet, which may differ from the target triplet
 # (x64-windows-release builds), so look in every installed triplet.
@@ -78,8 +94,8 @@ endif()
 find_package(PkgConfig REQUIRED)
 if(WIN32)
   pkg_check_modules(QD_TEXT REQUIRED IMPORTED_TARGET freetype2 harfbuzz fribidi)
-  # dwrite: text; ole32: COM (WASAPI audio output, known folders); shell32: where plug-ins are installed.
-  target_link_libraries(qd_core PUBLIC dwrite ole32 shell32)
+  # dwrite: text; ole32: COM (WASAPI audio, known folders); shell32: plugin folders; winhttp: HTTPS model downloads.
+  target_link_libraries(qd_core PUBLIC dwrite ole32 shell32 winhttp)
 else()
   pkg_check_modules(QD_TEXT REQUIRED IMPORTED_TARGET freetype2 harfbuzz fribidi fontconfig)
 endif()
@@ -110,9 +126,9 @@ if(QD_WITH_FFMPEG)
       target_compile_definitions(qd_core PUBLIC QD_DEVELOPMENT_GPL_ENCODERS=1)
       message(WARNING "FilmDraft Pro: GPL encoders allowed by default (QD_DEVELOPMENT_GPL_ENCODERS) - development build, not for release")
     endif()
-    message(STATUS "EffectDraft Space: FFmpeg backend enabled (libavcodec ${QD_LIBAV_libavcodec_VERSION})")
+    message(STATUS "EffectDraft Suite: FFmpeg backend enabled (libavcodec ${QD_LIBAV_libavcodec_VERSION})")
   else()
-    message(WARNING "EffectDraft Space: FFmpeg not found - building without video decode/encode")
+    message(WARNING "EffectDraft Suite: FFmpeg not found - building without video decode/encode")
   endif()
 endif()
 
@@ -124,7 +140,7 @@ if(QD_WITH_GPU)
   if(Vulkan_FOUND AND GLSLANG_VALIDATOR)
     set(QD_GPU_ENABLED ON)
   else()
-    message(WARNING "EffectDraft Space: Vulkan SDK/glslangValidator not found - GPU backend disabled")
+    message(WARNING "EffectDraft Suite: Vulkan SDK/glslangValidator not found - GPU backend disabled")
   endif()
 endif()
 
@@ -158,30 +174,105 @@ if(QD_GPU_ENABLED)
   add_dependencies(qd_core qd_shaders)
   target_link_libraries(qd_core PUBLIC Vulkan::Vulkan)
   target_compile_definitions(qd_core PUBLIC QD_HAS_GPU=1)
-  message(STATUS "EffectDraft Space: Vulkan GPU backend enabled")
+  message(STATUS "EffectDraft Suite: Vulkan GPU backend enabled")
 else()
   target_sources(qd_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/src/gpu/GpuStub.cpp)
 endif()
 
-# ---------------------------------------------------------------- shipped closed binary (C ABI)
-add_library(QassimzDraftCore SHARED sdk/src/draft_api.cpp)
-target_include_directories(QassimzDraftCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
-target_link_libraries(QassimzDraftCore PRIVATE qd_core)
-target_link_libraries(QassimzDraftCore PRIVATE qcore-diagnostics)  # qd_crash_reports_*
-target_compile_definitions(QassimzDraftCore PRIVATE QD_BUILDING_DLL=1)
-if(MSVC)
-  target_compile_options(QassimzDraftCore PRIVATE /utf-8)
+# ---------------------------------------------------------------- speech-to-text (whisper.cpp v1.9.6, MIT)
+# Model weights are NEVER bundled in the repo, build, or installer; they are downloaded on demand with explicit
+# user consent and verified against pinned SHA-256 hashes at runtime (engine/src/audio/Transcriber.cpp).
+option(QD_WITH_WHISPER "Build whisper.cpp speech-to-text backend (MIT)" ON)
+set(QD_WHISPER_SOURCE_DIR "" CACHE PATH "Optional local path to whisper.cpp v1.9.6 source tree (offline builds)")
+set(QD_WHISPER_TEST_MODEL "")
+set(QD_WHISPER_LICENSE_FILE "")
+if(QD_WITH_WHISPER)
+  include(FetchContent)
+  set(_qd_had_shared OFF)
+  if(DEFINED BUILD_SHARED_LIBS)
+    set(_qd_had_shared ON)
+    set(_qd_saved_shared "${BUILD_SHARED_LIBS}")
+  endif()
+  set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+  set(GGML_STATIC ON CACHE BOOL "" FORCE)
+  set(GGML_BACKEND_DL OFF CACHE BOOL "" FORCE)
+  set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+  set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+  set(GGML_CCACHE OFF CACHE BOOL "" FORCE)
+  set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
+  set(GGML_CUDA OFF CACHE BOOL "" FORCE)
+  set(GGML_METAL OFF CACHE BOOL "" FORCE)
+  set(GGML_RPC OFF CACHE BOOL "" FORCE)
+  set(WHISPER_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+  set(WHISPER_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  set(WHISPER_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+  set(WHISPER_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+  set(_qd_whisper_vulkan OFF)
+  if(QD_GPU_ENABLED)
+    find_package(Vulkan COMPONENTS glslc QUIET)
+    find_package(SPIRV-Headers CONFIG QUIET)
+    if(Vulkan_glslc_FOUND AND SPIRV-Headers_FOUND)
+      set(_qd_whisper_vulkan ON)
+    endif()
+  endif()
+  set(GGML_VULKAN ${_qd_whisper_vulkan} CACHE BOOL "" FORCE)
+  if(QD_WHISPER_SOURCE_DIR AND EXISTS "${QD_WHISPER_SOURCE_DIR}/CMakeLists.txt")
+    set(FETCHCONTENT_SOURCE_DIR_WHISPER_CPP "${QD_WHISPER_SOURCE_DIR}" CACHE PATH "" FORCE)
+  endif()
+  set(_qd_fc_extra "")
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.24")
+    list(APPEND _qd_fc_extra DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  endif()
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
+    list(APPEND _qd_fc_extra EXCLUDE_FROM_ALL)
+  endif()
+  FetchContent_Declare(
+    whisper_cpp
+    URL https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz
+    URL_HASH SHA256=7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445
+    ${_qd_fc_extra}
+  )
+  FetchContent_MakeAvailable(whisper_cpp)
+  if(_qd_had_shared)
+    set(BUILD_SHARED_LIBS "${_qd_saved_shared}" CACHE BOOL "" FORCE)
+  else()
+    unset(BUILD_SHARED_LIBS CACHE)
+  endif()
+  target_link_libraries(qd_core PRIVATE whisper)
+  target_compile_definitions(qd_core PUBLIC QD_HAS_WHISPER=1)
+  if(_qd_whisper_vulkan)
+    target_compile_definitions(qd_core PUBLIC QD_WHISPER_HAS_GPU=1)
+    message(STATUS "Qassimz Draft: whisper.cpp v1.9.6 enabled (CPU + Vulkan GPU)")
+  else()
+    message(STATUS "Qassimz Draft: whisper.cpp v1.9.6 enabled (CPU)")
+  endif()
+  if(EXISTS "${whisper_cpp_SOURCE_DIR}/models/for-tests-ggml-tiny.bin")
+    set(QD_WHISPER_TEST_MODEL "${whisper_cpp_SOURCE_DIR}/models/for-tests-ggml-tiny.bin")
+  endif()
+  if(EXISTS "${whisper_cpp_SOURCE_DIR}/LICENSE")
+    set(QD_WHISPER_LICENSE_FILE "${whisper_cpp_SOURCE_DIR}/LICENSE")
+  endif()
 endif()
-set_target_properties(QassimzDraftCore PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION 0)
+
+# ---------------------------------------------------------------- shipped closed binary (C ABI)
+add_library(EffectDraftCore SHARED sdk/src/draft_api.cpp sdk/src/photo_api.cpp sdk/src/photo_files_api.cpp)
+target_include_directories(EffectDraftCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
+target_link_libraries(EffectDraftCore PRIVATE qd_core)
+target_link_libraries(EffectDraftCore PRIVATE qcore-diagnostics)  # qd_crash_reports_*
+target_compile_definitions(EffectDraftCore PRIVATE QD_BUILDING_DLL=1)
+if(MSVC)
+  target_compile_options(EffectDraftCore PRIVATE /utf-8)
+endif()
+set_target_properties(EffectDraftCore PROPERTIES OUTPUT_NAME EffectDraftCore VERSION ${PROJECT_VERSION} SOVERSION 0)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND NOT APPLE)
   # Strip symbol tables and keep the static C++ internals private.
-  target_link_options(QassimzDraftCore PRIVATE -s -Wl,--exclude-libs,ALL)
+  target_link_options(EffectDraftCore PRIVATE -s -Wl,--exclude-libs,ALL)
 endif()
 
 # ---------------------------------------------------------------- apps
 if(QD_BUILD_APPS)
   add_executable(qdraft-cli apps/qdraft_cli/main.cpp)
-  target_link_libraries(qdraft-cli PRIVATE QassimzDraftCore)
+  target_link_libraries(qdraft-cli PRIVATE EffectDraftCore)
   if(MSVC)
     target_compile_options(qdraft-cli PRIVATE /utf-8)
     # UTF-8 as the process code page, so Arabic file names work through narrow (char) paths.
@@ -292,18 +383,25 @@ if(QD_FUZZERS)
     target_link_libraries(${target} PRIVATE qd_core)
     target_link_options(${target} PRIVATE -fsanitize=fuzzer,address,undefined)
   endforeach()
+  # The frame codec's seeds are written by the codec itself (fuzz/make_seeds.cpp): a hand-written ProRes packet is
+  # noise the decoder rejects, and a target started from an empty corpus proves nothing.
+  add_executable(qd-fuzz-seed ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/make_seeds.cpp)
+  target_link_libraries(qd-fuzz-seed PRIVATE qd_core)
 endif()
 
 # ---------------------------------------------------------------- install: cmake --install <build> --prefix dist
 # The layout installer/QassimzDraft.iss packs. The install prefix is the program's own folder, so everything the
 # program loads when it starts sits beside it (Windows looks for DLLs beside the program first): the engine
-# (QassimzDraftCore), the third-party DLLs vcpkg put beside the programs (FFmpeg and its LGPL codecs, FreeType,
+# (EffectDraftCore), the third-party DLLs vcpkg put beside the programs (FFmpeg and its LGPL codecs, FreeType,
 # HarfBuzz...), the isolated decode worker with its pinned codecs, and the Adobe effect host when it was built.
 # The program is installed into C:\Program Files\FilmDraft Pro 2027\, not into a folder inside it. Common\ holds
 # what every app only reads: the design tokens and the licences of every third-party component.
 set(QD_INSTALL_APP_DIR "." CACHE STRING "Folder the engine is installed into, relative to the install prefix")
-install(TARGETS QassimzDraftCore RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}" LIBRARY DESTINATION "${QD_INSTALL_APP_DIR}")
+install(TARGETS EffectDraftCore RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}" LIBRARY DESTINATION "${QD_INSTALL_APP_DIR}")
 install(DIRECTORY ui/tokens DESTINATION Common/ui)
+if(QD_WHISPER_LICENSE_FILE)
+  install(FILES "${QD_WHISPER_LICENSE_FILE}" DESTINATION Common/licenses RENAME whisper-cpp.txt)
+endif()
 if(WIN32)
   # Runtime DLLs beside the programs, except the test frameworks (never shipped).
   install(CODE "
@@ -335,6 +433,8 @@ endif()
 # the program around it.
 if(QD_BUILD_APPS OR QD_BUILD_TESTS)
   add_subdirectory(apps/filmdraft-2027)
+  # FotoDraft 2027, the same way: the interface everywhere, the program on Windows.
+  add_subdirectory(apps/fotodraft-2027)
 endif()
 
 # ---------------------------------------------------------------- tests (link internals)
@@ -342,8 +442,11 @@ if(QD_BUILD_TESTS)
   enable_testing()
   file(GLOB QD_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
   add_executable(qd-tests ${QD_TEST_SOURCES})
-  # QassimzDraftCore: the C API tests call the shipped library, exactly as the apps do.
-  target_link_libraries(qd-tests PRIVATE qd_core QassimzDraftCore draftui filmdraft2027_ui)
+  # EffectDraftCore: the C API tests call the shipped library, exactly as the apps do.
+  target_link_libraries(qd-tests PRIVATE qd_core EffectDraftCore draftui filmdraft2027_ui fotodraft2027_ui)
+  # The input limits header (qcore/base/input_limits.hpp) is part of what the tests prove; qd_core links its qcore
+  # modules privately, so the include folder is named here rather than arriving through the link.
+  target_include_directories(qd-tests PRIVATE ${PROJECT_SOURCE_DIR}/qcore/engine/qcore-base/include)
   # A stand-in for the separate GPL encoder process, built only for the tests. CI has no GPL FFmpeg, so encoder-gpl/
   # cannot be built there; this program speaks the same protocol with whatever x264/x265 the test build has, so the
   # engine's side of the pipe is proven end to end. It is written in tests/tools/stand_in_encoder.cpp, not copied
@@ -363,7 +466,8 @@ if(QD_BUILD_TESTS)
     target_sources(qd-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/utf8.manifest)
   endif()
   # Fixtures that live in the source tree (e.g. qcore's first-frame clip for the isolated worker tests).
-  target_compile_definitions(qd-tests PRIVATE QD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+  target_compile_definitions(qd-tests PRIVATE QD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    QD_WHISPER_TEST_MODEL="${QD_WHISPER_TEST_MODEL}")
   # qcore's sample plugins (one good effect, one deliberately broken plugin per refusal case) for tests/test_plugins.cpp.
   add_dependencies(qd-tests qcore-plugin-sample-exposure qcore-plugin-halation)
   if(QD_HAS_AEX_HOST)

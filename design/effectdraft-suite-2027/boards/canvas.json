@@ -1,0 +1,681 @@
+{
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "AppIcon.dc.html": {
+      "h": 96,
+      "page": "components",
+      "title": "Component · app icon",
+      "w": 96,
+      "x": 1680,
+      "y": 0
+    },
+    "Apps-3D.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Apps · 3D category",
+      "w": 1440,
+      "x": 1520,
+      "y": 1020
+    },
+    "Apps-All.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Apps · all apps",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Apps-Beta.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Apps · beta apps",
+      "w": 1440,
+      "x": 0,
+      "y": 1020
+    },
+    "Apps-Detail.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Apps · an app page (FilmDraft Pro)",
+      "w": 1440,
+      "x": 0,
+      "y": 6120
+    },
+    "Apps-MoreMenu.dc.html": {
+      "h": 900,
+      "page": "panels",
+      "title": "Apps · more actions menu on an app",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Apps-Updates.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Apps · updates",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "Brand-AppIcons.dc.html": {
+      "h": 900,
+      "page": "brand",
+      "title": "App icons",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Components.dc.html": {
+      "h": 1180,
+      "page": "components",
+      "title": "Components",
+      "w": 1600,
+      "x": 0,
+      "y": 0
+    },
+    "Discover.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Discover · tutorials and live",
+      "w": 1440,
+      "x": 3040,
+      "y": 5100
+    },
+    "Dlg-DiskSpace.dc.html": {
+      "h": 900,
+      "page": "dialogs",
+      "title": "Not enough disk space",
+      "w": 1440,
+      "x": 3040,
+      "y": 1020
+    },
+    "Dlg-Install.dc.html": {
+      "h": 900,
+      "page": "dialogs",
+      "title": "Install options",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "Dlg-InstallError.dc.html": {
+      "h": 900,
+      "page": "dialogs",
+      "title": "Install error",
+      "w": 1440,
+      "x": 1520,
+      "y": 1020
+    },
+    "Dlg-MissingFonts.dc.html": {
+      "h": 900,
+      "page": "dialogs",
+      "title": "Missing fonts in a project",
+      "w": 1440,
+      "x": 1520,
+      "y": 2040
+    },
+    "Dlg-OtherVersions.dc.html": {
+      "h": 900,
+      "page": "dialogs",
+      "title": "Other versions",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Dlg-Share.dc.html": {
+      "h": 900,
+      "page": "dialogs",
+      "title": "Share a file",
+      "w": 1440,
+      "x": 0,
+      "y": 1020
+    },
+    "Dlg-SignOut.dc.html": {
+      "h": 900,
+      "page": "dialogs",
+      "title": "Sign out",
+      "w": 1440,
+      "x": 0,
+      "y": 2040
+    },
+    "Dlg-Uninstall.dc.html": {
+      "h": 900,
+      "page": "dialogs",
+      "title": "Uninstall an app",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Files-Deleted.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Files · deleted",
+      "w": 1440,
+      "x": 3040,
+      "y": 3060
+    },
+    "Files-Details.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Files · a file selected, with details and versions",
+      "w": 1440,
+      "x": 0,
+      "y": 2040
+    },
+    "Files-Generations.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Files · Draft AI generation history",
+      "w": 1440,
+      "x": 1520,
+      "y": 3060
+    },
+    "Files-Libraries.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Files · libraries",
+      "w": 1440,
+      "x": 3040,
+      "y": 2040
+    },
+    "Files-Local.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Files · local storage",
+      "w": 1440,
+      "x": 0,
+      "y": 3060
+    },
+    "Files-Review.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Files · Draft Review",
+      "w": 1440,
+      "x": 0,
+      "y": 7140
+    },
+    "Files-Shared.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Files · shared with you",
+      "w": 1440,
+      "x": 1520,
+      "y": 2040
+    },
+    "Files-Yours.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Files · your files",
+      "w": 1440,
+      "x": 3040,
+      "y": 1020
+    },
+    "Fonts-Added.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Fonts · added fonts",
+      "w": 1440,
+      "x": 0,
+      "y": 4080
+    },
+    "Fonts-Browse.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Fonts · browse with filters",
+      "w": 1440,
+      "x": 1520,
+      "y": 6120
+    },
+    "Fonts-Family.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Fonts · a font family",
+      "w": 1440,
+      "x": 1520,
+      "y": 4080
+    },
+    "Fonts-Packs.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Fonts · font packs",
+      "w": 1440,
+      "x": 3040,
+      "y": 6120
+    },
+    "Home.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Home",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Icon.dc.html": {
+      "h": 24,
+      "page": "components",
+      "title": "Component · icon",
+      "w": 24,
+      "x": 1856,
+      "y": 0
+    },
+    "Install-Progress.dc.html": {
+      "h": 720,
+      "page": "system",
+      "title": "Install · installing and suggested apps",
+      "w": 1040,
+      "x": 2240,
+      "y": 880
+    },
+    "Install-SignIn.dc.html": {
+      "h": 720,
+      "page": "system",
+      "title": "Install · sign in",
+      "w": 1040,
+      "x": 0,
+      "y": 880
+    },
+    "Install-Survey.dc.html": {
+      "h": 720,
+      "page": "system",
+      "title": "Install · what will you make",
+      "w": 1040,
+      "x": 1120,
+      "y": 880
+    },
+    "Light-Apps.dc.html": {
+      "h": 900,
+      "page": "themes",
+      "title": "Apps · light theme",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Light-Home.dc.html": {
+      "h": 900,
+      "page": "themes",
+      "title": "Home · light theme",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Main.dc.html": {
+      "h": 900,
+      "page": "brand",
+      "title": "EffectDraft Suite · logo",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Market-Manage.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Marketplace · manage plugins",
+      "w": 1440,
+      "x": 1520,
+      "y": 5100
+    },
+    "Market-Plugins.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Marketplace · plugins",
+      "w": 1440,
+      "x": 0,
+      "y": 5100
+    },
+    "Market-Stock.dc.html": {
+      "h": 900,
+      "page": "screens",
+      "title": "Marketplace · Draft Stock",
+      "w": 1440,
+      "x": 3040,
+      "y": 4080
+    },
+    "Panel-Account.dc.html": {
+      "h": 900,
+      "page": "panels",
+      "title": "Account menu",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "Panel-Cloud.dc.html": {
+      "h": 900,
+      "page": "panels",
+      "title": "Cloud storage and sync",
+      "w": 1440,
+      "x": 1520,
+      "y": 1020
+    },
+    "Panel-DraftAI.dc.html": {
+      "h": 900,
+      "page": "panels",
+      "title": "Draft AI assistant",
+      "w": 1440,
+      "x": 3040,
+      "y": 1020
+    },
+    "Panel-Help.dc.html": {
+      "h": 900,
+      "page": "panels",
+      "title": "Help menu",
+      "w": 1440,
+      "x": 0,
+      "y": 1020
+    },
+    "Panel-Notifications.dc.html": {
+      "h": 900,
+      "page": "panels",
+      "title": "Notifications",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Panel-Search.dc.html": {
+      "h": 900,
+      "page": "panels",
+      "title": "Search results",
+      "w": 1440,
+      "x": 0,
+      "y": 2040
+    },
+    "Photo.dc.html": {
+      "h": 400,
+      "page": "components",
+      "title": "Component · photo",
+      "w": 600,
+      "x": 0,
+      "y": 1300
+    },
+    "Prefs-Account.dc.html": {
+      "h": 900,
+      "page": "preferences",
+      "title": "Preferences · Account and security",
+      "w": 1440,
+      "x": 1520,
+      "y": 2040
+    },
+    "Prefs-Appearance.dc.html": {
+      "h": 900,
+      "page": "preferences",
+      "title": "Preferences · Appearance",
+      "w": 1440,
+      "x": 1520,
+      "y": 1020
+    },
+    "Prefs-Apps.dc.html": {
+      "h": 900,
+      "page": "preferences",
+      "title": "Preferences · Apps",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Prefs-Files.dc.html": {
+      "h": 900,
+      "page": "preferences",
+      "title": "Preferences · Files",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "Prefs-Fonts.dc.html": {
+      "h": 900,
+      "page": "preferences",
+      "title": "Preferences · Fonts",
+      "w": 1440,
+      "x": 3040,
+      "y": 2040
+    },
+    "Prefs-General.dc.html": {
+      "h": 900,
+      "page": "preferences",
+      "title": "Preferences · General",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "Prefs-Language.dc.html": {
+      "h": 900,
+      "page": "preferences",
+      "title": "Preferences · Language",
+      "w": 1440,
+      "x": 3040,
+      "y": 1020
+    },
+    "Prefs-Notifications.dc.html": {
+      "h": 900,
+      "page": "preferences",
+      "title": "Preferences · Notifications",
+      "w": 1440,
+      "x": 0,
+      "y": 1020
+    },
+    "Prefs-Services.dc.html": {
+      "h": 900,
+      "page": "preferences",
+      "title": "Preferences · Services",
+      "w": 1440,
+      "x": 0,
+      "y": 2040
+    },
+    "RTL-Home.dc.html": {
+      "h": 900,
+      "page": "themes",
+      "title": "Home · Arabic, right to left",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "Splash.dc.html": {
+      "h": 440,
+      "page": "brand",
+      "title": "Splash screen",
+      "w": 720,
+      "x": 3040,
+      "y": 0
+    },
+    "State-EmptyFiles.dc.html": {
+      "h": 900,
+      "page": "states",
+      "title": "No files yet",
+      "w": 1440,
+      "x": 3040,
+      "y": 0
+    },
+    "State-Offline.dc.html": {
+      "h": 900,
+      "page": "states",
+      "title": "Offline",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "State-Trial.dc.html": {
+      "h": 900,
+      "page": "states",
+      "title": "Free trial",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Sys-MenuBar.dc.html": {
+      "h": 760,
+      "page": "system",
+      "title": "macOS menu bar",
+      "w": 1200,
+      "x": 0,
+      "y": 0
+    },
+    "Sys-Notification.dc.html": {
+      "h": 760,
+      "page": "system",
+      "title": "Update notification",
+      "w": 1200,
+      "x": 2560,
+      "y": 0
+    },
+    "Sys-Tray.dc.html": {
+      "h": 760,
+      "page": "system",
+      "title": "Windows taskbar",
+      "w": 1200,
+      "x": 1280,
+      "y": 0
+    },
+    "Uninstall-Suite.dc.html": {
+      "h": 720,
+      "page": "system",
+      "title": "Uninstall EffectDraft Suite",
+      "w": 1040,
+      "x": 3360,
+      "y": 880
+    },
+    "Win-Apps.dc.html": {
+      "h": 900,
+      "page": "windows",
+      "title": "Windows · All apps",
+      "w": 1440,
+      "x": 1520,
+      "y": 0
+    },
+    "Win-Home.dc.html": {
+      "h": 900,
+      "page": "windows",
+      "title": "Windows · Home",
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    }
+  },
+  "createdOnFiles": {
+    "at": "2026-12-16T14:43:00Z",
+    "v": 1
+  },
+  "designSystems": [
+    {
+      "artifact": "https://claude.ai/artifact/HQobdg1NSHDpCpLbWu5HUP",
+      "copiedAt": "2026-12-16T14:42:23Z",
+      "namespace": "effectdraft",
+      "title": "EffectDraft",
+      "version": "1797140941-55b8"
+    }
+  ],
+  "launch": {
+    "page": "brand",
+    "view": "canvas"
+  },
+  "notes": {},
+  "order": [
+    "Main.dc.html",
+    "Brand-AppIcons.dc.html",
+    "Splash.dc.html",
+    "Home.dc.html",
+    "Apps-All.dc.html",
+    "Apps-Updates.dc.html",
+    "Apps-Beta.dc.html",
+    "Apps-3D.dc.html",
+    "Apps-Detail.dc.html",
+    "Files-Yours.dc.html",
+    "Files-Details.dc.html",
+    "Files-Shared.dc.html",
+    "Files-Libraries.dc.html",
+    "Files-Local.dc.html",
+    "Files-Generations.dc.html",
+    "Files-Deleted.dc.html",
+    "Files-Review.dc.html",
+    "Fonts-Added.dc.html",
+    "Fonts-Family.dc.html",
+    "Fonts-Browse.dc.html",
+    "Fonts-Packs.dc.html",
+    "Market-Stock.dc.html",
+    "Market-Plugins.dc.html",
+    "Market-Manage.dc.html",
+    "Discover.dc.html",
+    "Apps-MoreMenu.dc.html",
+    "Panel-Notifications.dc.html",
+    "Panel-Account.dc.html",
+    "Panel-Help.dc.html",
+    "Panel-Cloud.dc.html",
+    "Panel-DraftAI.dc.html",
+    "Panel-Search.dc.html",
+    "Dlg-OtherVersions.dc.html",
+    "Dlg-Uninstall.dc.html",
+    "Dlg-Install.dc.html",
+    "Dlg-Share.dc.html",
+    "Dlg-InstallError.dc.html",
+    "Dlg-DiskSpace.dc.html",
+    "Dlg-SignOut.dc.html",
+    "Dlg-MissingFonts.dc.html",
+    "Prefs-General.dc.html",
+    "Prefs-Apps.dc.html",
+    "Prefs-Files.dc.html",
+    "Prefs-Fonts.dc.html",
+    "Prefs-Notifications.dc.html",
+    "Prefs-Appearance.dc.html",
+    "Prefs-Language.dc.html",
+    "Prefs-Services.dc.html",
+    "Prefs-Account.dc.html",
+    "Sys-MenuBar.dc.html",
+    "Sys-Tray.dc.html",
+    "Sys-Notification.dc.html",
+    "Install-SignIn.dc.html",
+    "Install-Survey.dc.html",
+    "Install-Progress.dc.html",
+    "Uninstall-Suite.dc.html",
+    "State-Offline.dc.html",
+    "State-Trial.dc.html",
+    "State-EmptyFiles.dc.html",
+    "Light-Home.dc.html",
+    "Light-Apps.dc.html",
+    "RTL-Home.dc.html",
+    "Win-Home.dc.html",
+    "Win-Apps.dc.html",
+    "Components.dc.html",
+    "AppIcon.dc.html",
+    "Icon.dc.html",
+    "Photo.dc.html"
+  ],
+  "pages": [
+    {
+      "id": "brand",
+      "name": "Brand · logo and icons"
+    },
+    {
+      "id": "screens",
+      "name": "Screens · Home, Apps, Files, Fonts, Marketplace, Discover"
+    },
+    {
+      "id": "panels",
+      "name": "Panels · menus and popovers"
+    },
+    {
+      "id": "dialogs",
+      "name": "Dialogs"
+    },
+    {
+      "id": "preferences",
+      "name": "Preferences"
+    },
+    {
+      "id": "system",
+      "name": "System · menu bar, installer, notifications"
+    },
+    {
+      "id": "states",
+      "name": "States"
+    },
+    {
+      "id": "themes",
+      "name": "Themes · light and Arabic"
+    },
+    {
+      "id": "windows",
+      "name": "Windows · main window"
+    },
+    {
+      "id": "components",
+      "name": "Components and icons"
+    }
+  ],
+  "title": "EffectDraft Suite 2027"
+}

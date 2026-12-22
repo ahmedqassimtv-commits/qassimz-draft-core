@@ -1,8 +1,8 @@
 /*
- * EffectDraft Space - Draft Core engine public API (C ABI)
+ * EffectDraft Suite - Draft Core engine public API (C ABI)
  * ----------------------------------------------------
  * This header + the EffectDraftCore shared library (.dll / .dylib / .so) is everything
- * an app (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft, AudioDraft, the hub, plug-ins...) needs. The engine source
+ * an app (FilmDraft Pro 2027, MotionDraft Pro, FotoDraft, AudioDraft, EffectDraft Suite, plug-ins...) needs. The engine source
  * is never shipped. A C ABI is used on purpose: it is stable across compilers and
  * versions, and can be called from C++, Swift, C#, Rust or Python.
  *
@@ -27,6 +27,9 @@
 #else
 #  define QD_API __attribute__((visibility("default")))
 #endif
+
+/* Photo documents: qd_photo_* */
+#include "draft_photo.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -84,6 +87,13 @@ QD_API qd_project* qd_project_new(const char* name);
 QD_API qd_project* qd_project_open(const char* path);
 QD_API int qd_project_save(qd_project* p, const char* path, int doc_kind, int collect_media);
 QD_API void qd_project_free(qd_project* p);
+
+/* ---- the interface's own documents (preferences, theme, recent list, workspaces, shortcut sets, the account
+   record). Writes the whole file in one step - a temp file beside the target, flushed to disk, then replaced - so a
+   crash, a power cut or a full disk leaves the old file or the new one and never half of either. Returns 1, or 0
+   with qd_last_error() naming the path and the reason. The interface owns these files, so it uses this instead of
+   writing them itself. */
+QD_API int qd_file_write_atomic(const char* path, const char* data, int size);
 
 /* ---- crash recovery (unsaved work survives a crash, a kill or a power cut)
    Projects are saved crash-safely (temp file + flush + one-step replace). While a project has unsaved edits the
@@ -154,9 +164,22 @@ QD_API int qd_adobe_effects_scan_installed(void);          /* every installed pl
 QD_API const char* qd_plugin_folders_json(void);            /* ["folder", ...] that exist on this machine, in scan order */
 QD_API const char* qd_adobe_effects_status_json(void);       /* {"effects":[{path,name,nodeType,error,missingSuites...}]} */
 
+/* ---- installed effects. An effect is a folder: <effects>/<id>/effect.json beside the module the manifest names.
+   Copying the folder in is the install, deleting it is the uninstall. Call qd_effects_scan at start-up, before any
+   rendering. The user's folder is read first and the program's own second: an id the user installed wins over the
+   same id shipped. A folder that does not read is refused and listed, never fatal. */
+QD_API int qd_effects_scan(const char* user_directory, const char* shipped_directory); /* accepted count, or -1 */
+QD_API const char* qd_effects_json(void);   /* {"effects":[{id,name,version,category,folder}],"refused":[{path,reason}]} */
+
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);
+/* The sequence to open a project on: the one the file recorded, else the first sequence that holds a clip, else
+ * the first. A file written before this was recorded has no such record, so it opens on its work instead of on the
+ * empty default sequence. 0 when the project has no sequence at all. */
+QD_API qd_id qd_project_active_sequence(qd_project* p);
+/* Record `seq` as the sequence the next save should open on. 1, or 0 with qd_last_error() for an id not in p. */
+QD_API int qd_project_set_active_sequence(qd_project* p, qd_id seq);
 QD_API double qd_sequence_duration(qd_project* p, qd_id seq);
 /* The sequence's tracks, top to bottom per kind: [{"id","kind":"video"|"audio","name","muted","locked"}] */
 QD_API const char* qd_sequence_tracks_json(qd_project* p, qd_id seq);
@@ -178,8 +201,21 @@ QD_API qd_id qd_clip_add_generator(qd_project* p, qd_id seq, qd_id track, const 
    <= 0 keeps the source clip's own length. 0 with lastError() when the source clip or the track is not there. */
 QD_API qd_id qd_clip_add_copy(qd_project* p, qd_id from_seq, qd_id clip, qd_id to_seq, qd_id track, double start,
                               double duration);
+/* Adjustment layer: an empty clip whose effects apply to the composite of the video tracks below it, inside its own
+   time range. Add effects to it with qd_effect_add as on any clip. 0 with lastError() on a non-video track, an
+   overlap, or a duration <= 0. */
+QD_API qd_id qd_clip_add_adjustment(qd_project* p, qd_id seq, qd_id track, double start, double duration,
+                                    const char* name);
 QD_API int qd_clip_remove(qd_project* p, qd_id seq, qd_id clip);
 QD_API int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double new_start, qd_id new_track /* 0 = same */);
+/* A move that is allowed to land on top of what is already there, as dragging a clip onto its neighbour does in
+ * Premiere: the parts of the target track's clips that the moved clip's span covers are trimmed away (a clip the move
+ * lands inside becomes two pieces), a clip the move covers completely is removed, the clip moves to new_start, and the
+ * whole thing is one undo step. new_track is a track id, and 0 means the track the clip is already on - the same rule
+ * qd_clip_move uses. No other track is touched, and the timeline invariant still holds when it returns: this operation
+ * satisfies it rather than being exempted from it. 1 on success; 0 with qd_last_error otherwise. */
+QD_API int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double new_start,
+                                  qd_id new_track /* 0 = same */);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
 QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time);
 /* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x).
@@ -267,6 +303,13 @@ QD_API int qd_proxies_auto(qd_project* p, const char* out_dir);
 /* [{"source": "...", "proxy": "...", "progress": 0.4, "state": "queued|working|done|failed", "error": "",
  *   "manual": false}] */
 QD_API const char* qd_proxies_status_json(qd_project* p);
+// Export self-check: prove that every export row this machine offers writes a file a reader opens, and say which did
+// not. Returns a JSON object {folder, passed, failed, skipped, summary, rows:[{id,label,codec,encoder,hardware,kind,
+// bytes,frames,width,height,seconds,ran,ok,reason,line}]}; `line` is the sentence to log. Files are written into
+// `folder` (created if missing). Runs on the calling thread and takes as long as the number of rows it tries.
+QD_API const char* qd_export_self_check(const char* folder);
+// The same run as text: one line per row, then the summary as the last line. For a caller with no JSON reader.
+QD_API const char* qd_export_self_check_text(const char* folder);
 /* Proxy presets (Premiere's ingest presets): [{"id": "h264-720", "name": "H.264 720p", "codec": "h264",
  * "height": 720, "available": true, "hardware": false}, ...]. Codecs: "h264" (.mp4, smallest, GPU encoder when
  * there is one), "hevc" (.mp4, the same size at half the bitrate; offered only where this build can encode H.265
@@ -530,6 +573,46 @@ QD_API int qd_export_queue_clear_finished(qd_project* p);
 /* Wait until the queue is idle (no active job and either no waiting jobs or paused). Returns 1 if idle, 0 on timeout. */
 QD_API int qd_export_queue_wait(qd_project* p, int timeout_ms);
 
+/* ---- export presets (.fdpreset)
+ * The settings of one export - the format row, the profile, the quality, the GPU, the sound coding and rate, a
+ * still's bit depth - kept under a name in a folder, and handed to another machine as one file. Nothing in a preset
+ * belongs to the machine that wrote it: no output path, no range, no sequence. The list is the export matrix's own,
+ * so a preset naming a format, a profile or a sound this build and this machine cannot write is listed with
+ * "available": false and the reason in words a person reads, never offered and then failed at the muxer. */
+typedef struct qd_export_preset {
+    char name[64];
+    char format[48];      /* an id from qd_export_formats_json ("" = "h264-mp4") */
+    char profile[24];     /* ProRes / DNxHR profile ("" = the format's own) */
+    char audio_codec[32]; /* "" = the format's own sound */
+    int crf;              /* quality 0..51 (0 = the format's own, 20) */
+    int hardware;         /* 1 = let the GPU encode when this machine has an encoder */
+    int audio_bitrate;    /* 0 = the format's own rate */
+    int bit_depth;        /* stills: 0 = the format's own */
+    int available;        /* 0 when this build or this machine cannot write it now */
+    char reason[256];     /* why not, in words a person reads ("" when it can) */
+} qd_export_preset;
+
+/* Every preset in `dir` as the program shows it: {"dir":"...","presets":[{"name","format","formatLabel",
+ * "profile","crf","hardware","audioCodec","audioBitrate","bitDepth","available","reason","path"}]}. A file that
+ * cannot be read is listed with "available": false and its reason rather than dropped. A folder that does not exist
+ * is an empty list. */
+QD_API const char* qd_export_presets_json(const char* dir);
+/* Save the settings `o` carries under `name` in `dir` as <name>.fdpreset (an existing file of that name is replaced).
+ * path_out (optional, >= 32 bytes) receives the file written. Returns 1, or 0 with qd_last_error(). */
+QD_API int qd_export_preset_save(const char* dir, const char* name, const qd_export_options* o, char* path_out,
+                                 int path_out_size);
+/* Read one .fdpreset file. Returns 1, or 0 with qd_last_error() for a file that is not a preset or comes from a
+ * newer build. A preset this build cannot write is still read, with available 0 and the reason. */
+QD_API int qd_export_preset_read(const char* path, qd_export_preset* out);
+/* Put a preset's settings onto `o`, leaving its path, name and range alone. `preset` must outlive `o`: the strings
+ * `o` points at are the preset's own. */
+QD_API void qd_export_preset_options(const qd_export_preset* preset, qd_export_options* o);
+/* Copy a preset file from another machine into `dir`, refusing a file that is not a preset; a name already taken
+ * gets a numbered file instead of replacing what is there. path_out (optional) receives the file written. */
+QD_API int qd_export_preset_import(const char* dir, const char* source, char* path_out, int path_out_size);
+/* Copy the preset called `name` in `dir` out to `dest`, for another machine. Returns 1, or 0 with qd_last_error(). */
+QD_API int qd_export_preset_export(const char* dir, const char* name, const char* dest);
+
 /* ---- hardware acceleration */
 /* 1 = Auto (default): per kind of stream, whichever of the CPU and the GPU decoder measured faster on this
  * machine (see qd_decode_calibration_json); 2 = always try the GPU; 0 = always the CPU. Applies to files
@@ -568,7 +651,7 @@ QD_API qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id cl
 QD_API int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect,
                                const char* param, double value, double time);
 
-/* ---- Draft Link: live clip from another EffectDraft Space document (.qdmotion in .qdmovie...) */
+/* ---- Draft Link: live clip from another EffectDraft Suite document (.qdmotion in .qdmovie...) */
 QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const char* document_path,
                                 qd_id linked_sequence /* 0 = first */, double start);
 
@@ -644,6 +727,57 @@ QD_API qd_id qd_template_add_clip(qd_project* p, qd_id seq, qd_id track, const c
 QD_API const char* qd_template_clip_slots_json(qd_project* p, qd_id seq, qd_id clip);
 /* Update editable slots on an existing template clip without opening MotionDraft (undoable; 1 ok, 0 error). */
 QD_API int qd_template_clip_set_slots(qd_project* p, qd_id seq, qd_id clip, const char* overrides_json);
+
+/* ---- speech-to-text & subtitles (whisper.cpp, MIT — Arabic RTL & English; models downloaded on demand) */
+/* JSON object: {"modelsDir","backend","gpuAvailable","bundledInInstaller":false,"models":[...]}. */
+QD_API const char* qd_transcribe_models_json(void);
+/* Override the cache folder for downloaded Whisper models (NULL or "" restores the default user cache dir). */
+QD_API int qd_transcribe_set_models_dir(const char* dir);
+/* Download and SHA-256 verify a catalog Whisper model. user_consent MUST be non-zero (explicit user consent);
+ * otherwise returns 0 with a message explaining the required download. Returns 1 on success, 0 on error. */
+QD_API int qd_transcribe_download_model(const char* model_id, int user_consent, qd_progress_fn progress, void* user);
+/* Start a background transcription job (returns job id or 0 on error).
+ * options_json: {"mediaPath":"..." | "sequence":id, "from":0, "to":0, "language":"ar|en|auto",
+ *                "model":"base" | "modelPath":"...", "expectedSha256":"...", "allowDownload":false,
+ *                "useGpu":true, "translate":false, "maxCharsPerLine":42, "maxLines":2, "rtlMarks":true}.
+ * p may be NULL when transcribing a mediaPath directly; required when "sequence" is set. */
+QD_API qd_id qd_transcribe_start(qd_project* p, const char* options_json);
+/* Live/final status JSON: {"id","state","progress","backend","model","language","detectedLanguage",
+ * "segmentCount","segments":[{"start","end","text","wrappedText","rtl"}],"error"}. */
+QD_API const char* qd_transcribe_status_json(qd_id job_id);
+/* Completed SubRip (.srt) string for a finished job (or NULL with qd_last_error). */
+QD_API const char* qd_transcribe_result_srt(qd_id job_id);
+/* Cooperatively cancel a running transcription job (1 ok, 0 error). */
+QD_API int qd_transcribe_cancel(qd_id job_id);
+/* Wait for a transcription job to finish (timeout_ms <= 0 waits indefinitely). Returns 1 done, 0 timeout, -1 error. */
+QD_API int qd_transcribe_wait(qd_id job_id, int timeout_ms);
+/* Place an RTL-aware subtitle clip on a video track (undoable; returns clip id or 0).
+ * options_json (optional): {"font","fontSize","textColor":[r,g,b,a],"bgColor":[r,g,b,a],"maxCharsPerLine","maxLines","language"}. */
+QD_API qd_id qd_subtitle_add_clip(qd_project* p, qd_id seq, qd_id track, const char* text, double start,
+                                  double duration, const char* options_json);
+/* Place every segment of a finished transcription job onto `track` (track == 0 creates a "Subtitles" video track).
+ * Returns number of subtitle clips added, or -1 on error. */
+QD_API int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id job_id,
+                                           const char* options_json);
+/* ---- audio capture (WASAPI input on Windows + virtual test devices on Linux/CI) */
+typedef struct qd_audio_capture qd_audio_capture;
+/* JSON array of capture devices: [{"id","name","isDefault","isVirtual","sampleRate","channels"}]. */
+QD_API const char* qd_audio_capture_devices_json(void);
+/* Allocate/free an audio capture session handle. */
+QD_API qd_audio_capture* qd_audio_capture_create(void);
+QD_API void qd_audio_capture_free(qd_audio_capture* cap);
+/* Select input device by id (NULL or "" = default). Returns 1 on success, 0 on error (qd_last_error). */
+QD_API int qd_audio_capture_set_device(qd_audio_capture* cap, const char* device_id);
+/* Start capturing audio. wav_path NULL/"" runs monitor-only (live levels, no file); non-empty writes PCM-16 WAV.
+ * sample_rate <= 0 defaults to 48000; channels <= 0 defaults to 1. Returns 1 on success, 0 on error. */
+QD_API int qd_audio_capture_start(qd_audio_capture* cap, const char* wav_path, int sample_rate, int channels);
+/* Stop capturing and finalize the WAV header if recording. Returns 1 on success, 0 on error. */
+QD_API int qd_audio_capture_stop(qd_audio_capture* cap);
+/* Live instantaneous linear peak level (0..1) across channels while active (0 when stopped). */
+QD_API double qd_audio_capture_level(qd_audio_capture* cap);
+/* JSON object with live/final status: active, recording, isVirtual, deviceId, deviceName, outputPath,
+ * sampleRate, channels, durationSec, framesCaptured, peakLevel, rmsLevel, peakDb, rmsDb, channelPeaks, lastError. */
+QD_API const char* qd_audio_capture_status_json(qd_audio_capture* cap);
 
 #ifdef __cplusplus
 }

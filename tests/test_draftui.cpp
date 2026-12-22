@@ -1,5 +1,6 @@
 // DraftUI foundation: design tokens, design-to-device pixel snapping at 100 % to 300 %, and (Windows) the
-// Direct2D / DirectWrite canvas drawing sharp edges and text in ZT Nature and Vazirmatn.
+// Direct2D / DirectWrite canvas drawing sharp edges and text in Barlow, Azeret Mono and Vazirmatn.
+#include <algorithm>
 #include <functional>
 #include <string>
 
@@ -20,7 +21,7 @@ DUTEST(draftui_tokens_match_the_design_handoff) {
     DUCHECK(kDark.accent == rgb(0xF0A34A));
     DUCHECK(kDark.border.a() == 0x14 && kDark.border.r() == 0xFF);
     DUCHECK(std::size(kLabels) == 8 && kLabels[0].clip == rgb(0x7A6FD8) && kLabels[0].wave == rgb(0x3D3592));
-    DUCHECK(Fonts::ui == "ZT Nature" && Fonts::numbers == "ZT Nature" && Fonts::arabic == "Vazirmatn");
+    DUCHECK(Fonts::ui() == "Barlow" && Fonts::numbers() == "Azeret Mono" && Fonts::arabic == "Vazirmatn");
     DUCHECK(Size::trackHeader == 176 && Size::menuBar == 28 && Size::header == 40 && Size::panelGap == 4);
 }
 
@@ -87,7 +88,8 @@ DUTEST(draftui_canvas_loads_zt_nature_and_vazirmatn) {
     if (!made) return;
     Canvas& c = **made;
     DUCHECK(c.loadFonts(QD_DRAFTUI_FONTS).ok());
-    DUCHECK(c.hasFont(Fonts::ui));
+    DUCHECK(c.hasFont(Fonts::ui()));
+    DUCHECK(c.hasFont(Fonts::numbers()));
     DUCHECK(c.hasFont(Fonts::arabic));
     c.begin();
     c.clear(kDark.panel);
@@ -110,3 +112,19 @@ DUTEST(draftui_canvas_says_it_needs_windows) {
     DUCHECK(!made.ok() && made.error().message.find("Windows") != std::string::npos);
 }
 #endif
+
+// The interface fonts are a setting: the families are read from the font files themselves, so a font an update adds
+// to the folder is offered by its own name; a name that is set is kept stable for views taken before.
+DUTEST(draftui_interface_fonts_come_from_the_fonts_folder) {
+    const auto fams = fontFamiliesIn(QD_DRAFTUI_FONTS);
+    auto has = [&](std::string_view f) { return std::find(fams.begin(), fams.end(), f) != fams.end(); };
+    DUCHECK(has("Barlow") && has("Azeret Mono") && has("Vazirmatn") && has("ZT Nature"));
+    DUCHECK(std::is_sorted(fams.begin(), fams.end()));
+    DUCHECK(fontFamiliesIn("/no/such/folder").empty());
+    const std::string_view before = Fonts::ui();
+    Fonts::set("ZT Nature", "");
+    DUCHECK(Fonts::ui() == "ZT Nature" && Fonts::numbers() == "Azeret Mono");
+    DUCHECK(before == "Barlow");  // a view taken earlier still reads its name
+    Fonts::reset();
+    DUCHECK(Fonts::ui() == "Barlow" && Fonts::numbers() == "Azeret Mono");
+}

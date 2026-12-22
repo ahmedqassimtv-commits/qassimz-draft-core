@@ -1,4 +1,4 @@
-// Draft Core engine (EffectDraft Space) - XML DOM implementation.
+// Draft Core engine (EffectDraft Suite) - XML DOM implementation.
 #include "qd/interop/Xml.h"
 
 #include <cstring>
@@ -6,6 +6,8 @@
 #include <iterator>
 
 #include <zlib.h>
+
+#include "qcore/base/input_limits.hpp"
 
 namespace qd::xml {
 
@@ -116,6 +118,8 @@ Result<Document> parse(std::string_view s) {
     Document doc;
     Element* cur = nullptr;
     size_t i = 0;
+    int depth = 0;          // open elements, which is what a nested document grows
+    size_t elements = 0;
     if (s.size() >= 3 && uint8_t(s[0]) == 0xEF && uint8_t(s[1]) == 0xBB && uint8_t(s[2]) == 0xBF) i = 3;  // BOM
     auto err = [&](const std::string& m) { return makeError("XML: " + m + " at offset " + std::to_string(i)); };
     while (i < s.size()) {
@@ -154,6 +158,7 @@ Result<Document> parse(std::string_view s) {
             std::string name = trim(s.substr(i + 2, j - i - 2));
             if (!cur || cur->name != name) return err("mismatched </" + name + ">");
             cur = cur->parent;
+            --depth;
             i = j + 1;
         } else {
             size_t j = i + 1;
@@ -161,6 +166,8 @@ Result<Document> parse(std::string_view s) {
             auto el = std::make_unique<Element>();
             el->name = std::string(s.substr(i + 1, j - i - 1));
             if (el->name.empty()) return err("bad tag");
+            if (++elements > qcore::base::kMaxXmlElements)
+                return err("more than " + std::to_string(qcore::base::kMaxXmlElements) + " elements");
             bool selfClose = false;
             while (j < s.size()) {
                 while (j < s.size() && std::isspace(static_cast<unsigned char>(s[j]))) ++j;
@@ -191,7 +198,13 @@ Result<Document> parse(std::string_view s) {
             } else {
                 return err("more than one root element");
             }
-            if (!selfClose) cur = raw;
+            if (!selfClose) {
+                // A document nested past the limit overflows the stack in this parser, in the Document destructor
+                // and in every recursive walk of the tree, so it is refused here rather than entered.
+                if (++depth > qcore::base::kMaxXmlDepth)
+                    return err("nested deeper than " + std::to_string(qcore::base::kMaxXmlDepth) + " elements");
+                cur = raw;
+            }
             i = j;
         }
     }
@@ -201,9 +214,10 @@ Result<Document> parse(std::string_view s) {
 }
 
 Result<Document> parseFile(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return makeError("cannot open " + path);
-    std::string data((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::string data;
+    std::string readError;
+    if (!qcore::base::read_file_whole(path, qcore::base::kMaxInterchangeBytes, data, readError))
+        return makeError(readError);
     if (data.size() > 2 && uint8_t(data[0]) == 0x1F && uint8_t(data[1]) == 0x8B) {  // gzip
         z_stream zs{};
         if (inflateInit2(&zs, 16 + MAX_WBITS) != Z_OK) return makeError("gzip init failed");
@@ -218,7 +232,7 @@ Result<Document> parseFile(const std::string& path) {
             r = inflate(&zs, Z_NO_FLUSH);
             if (r != Z_OK && r != Z_STREAM_END) { inflateEnd(&zs); return makeError("gzip data is corrupt: " + path); }
             out.append(buf, sizeof(buf) - zs.avail_out);
-            if (out.size() > (size_t(1) << 31)) { inflateEnd(&zs); return makeError("file too large"); }
+            if (out.size() > qcore::base::kMaxInterchangeBytes) { inflateEnd(&zs); return makeError("file too large"); }
         }
         inflateEnd(&zs);
         data.swap(out);

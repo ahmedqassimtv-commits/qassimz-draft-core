@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -54,7 +55,17 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     if (m_ref.gang == 0) m_ref.time = std::clamp(m_ref.time, 0.0, std::max(0.0, m_duration));
     const float footer = m_ref.transport ? 76.f : 52.f;
     const Rect pic{b.x, b.y, b.w, std::max(40.f, b.h - footer)};
-    m_c->fillRect(pic, rgb(0x111111));
+    // The same line the two monitors print, under its own name: the Reference Monitor is a tab beside Program, so a
+    // check that wants the seam next to Source has to be able to find it when this tab is the one showing.
+    if (std::getenv("FILMDRAFT_LOG_PANELS"))
+        std::fprintf(stderr, "panel picture: ref %g,%g %gx%g panel=%g,%g %gx%g gap=%g gutter=%02X%02X%02X\n", double(pic.x),
+                     double(pic.y), double(pic.w), double(pic.h), double(b.x), double(b.y), double(b.w), double(b.h),
+                     double(S::panelGutter), int(gutter().r()), int(gutter().g()), int(gutter().b()));
+    // The letterbox follows the theme, like every other monitor's: the Source and Program monitors fill their picture
+    // with T(C::pasteboard), and this one filled it with a raw #111111. On the dark theme the two are the same
+    // colour and the difference is invisible; on the light theme the theme map turns #111111 into #FFFFFF, so this
+    // panel alone stayed a black rectangle beside two white ones.
+    m_c->fillRect(pic, T(C::pasteboard));
     const Rect inner{pic.x + 6, pic.y + 6, pic.w - 12, pic.h - 12};
     // the picture or the scopes, rendered again when the time, the view or the size changes
     const long long key = std::llround(time * 1000) * 131 + m_ref.view * 7 + static_cast<long long>(inner.w) * 1000003 + static_cast<long long>(inner.h) +
@@ -113,19 +124,60 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     std::string shown = source ? m_src.name : m_seqName;
     for (const auto& c : m_clips)
         if (!source && c.track < m_tracks.size() && m_tracks[c.track].video && time >= c.start && time < c.start + c.duration) shown += " · " + c.name;
-    const std::string label = shownText("Reference: ") + shown + " · " + tc(time);
-    const float lw = std::min(pic.w - 32, measure(label, 11) + 16);
+    // The name shortens first and the timecode keeps its place: in a narrow panel the frame number is the part that is
+    // being read, so what is given up is the tail of a long file name, ended in an ellipsis rather than cut at the edge.
+    const std::string head = shownText("Reference: ");
+    const std::string tail = " · " + tc(time);
+    const float room = pic.w - 32 - 32;
+    // `shown` shortened to the longest whole characters that fit, with an ellipsis, so a long name is cut between
+    // letters rather than at the box's edge: half a glyph is what the board never draws.
+    std::string mid = shown;
+    const float nameRoom = room - measure(head + tail, 11);
+    if (measure(mid, 11) > nameRoom) {
+        while (!mid.empty()) {
+            std::size_t n = mid.size() - 1;
+            while (n > 0 && (static_cast<unsigned char>(mid[n]) & 0xC0) == 0x80) --n;  // back over a whole character
+            mid.erase(n);
+            if (measure(mid + "\u2026", 11) <= nameRoom) break;
+        }
+        mid += "\u2026";
+    }
+    const std::string label = head + mid + tail;
+    // The pill is 32 wider than the text (16 px each side). The label mixes Arabic and Latin, and the engine measures
+    // the mixed string a little shorter than it lays it out - measured exactly, the last glyph was still cut and the
+    // ellipsis took the timecode instead of the name. The slack is what makes the measurement and the layout agree.
+    const float lw = std::min(pic.w - 32, std::ceil(measure(label, 11)) + 32);
     m_c->fillRoundRect({pic.x + 16, pic.bottom() - 39, lw, 23}, 3, rgba(0x000000B3));
-    text(label, {pic.x + 24, pic.bottom() - 34, lw - 16, 13}, 11, C::text);
+    // No trimming sign on this line. The ellipsis flag installs one, and DirectWrite trims the line to the layout box
+    // in both directions, so a 13 px slot for 11 px text ends in "…" however wide the pill is - which is what took the
+    // frame number off the end of this label in every build since it was drawn. The slot is 15 px tall now, and a name
+    // that does not fit is shortened by the code above rather than by the engine.
+    TextStyle labelStyle;
+    labelStyle.size = 11;
+    labelStyle.color = T(C::text);
+    (void)m_c->text(label, {pic.x + 24, pic.bottom() - 35, lw - 16, 15}, labelStyle);
     auto& ph = hit(pic, "ref:pic");
     ph.right = [this](const Mouse& m) { referenceMenu(m.x, m.y); };
-    // footer: timecode, Fit, resolution, settings, duration
     const float y1 = pic.bottom();
-    text(tc(time), {b.x + 10, y1 + 7, 80, 14}, 12, C::accent, 400, 0, true);
-    dropdown("ref:fit", {b.x + 91, y1 + 4, 43, 20}, "Fit", nullptr);
+    // footer (board C-MonitorFooter): the position timecode is bare text at the width of its own string, 10 px
+    // inside the panel; 12 px after it the zoom chip; the resolution chip and the duration are grouped at the right
+    // edge, the duration ending 10 px in and the chip 12 px before it. At a narrow panel the gap gives, not the
+    // string.
+    const std::string tcPos = tc(time), tcDur = tc(dur);
+    const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
+    const float durRight = b.right() - 10, chipW = 46, chipX = durRight - durw - 12 - chipW, fitW = 43;
+    float fitX = b.x + 10 + tcw + 12;
+    if (fitX + fitW > chipX - 8) fitX = std::max(b.x + 10 + tcw + 4, chipX - 8 - fitW);
+    // Five pixels of slack on the position too: the same measured-box defect, and at the minimum width it showed
+    // first - both monitors drew `00:00:00:...`. The text starts at the same place and the gap to Fit is measured
+    // from the string, so nothing moves; the box only stops eliding its own content.
+    text(tcPos, {b.x + 10, y1 + 7, tcw + 5, 14}, 12, C::accent, 400, 0, true);
+    dropdown("ref:fit", {fitX, y1 + 4, fitW, 20}, "Fit", nullptr);
     const char* res = fd::qualityLabel(m_ref.quality);
-    dropdown("ref:res", {b.right() - 167, y1 + 4, 46, 20}, res, [this, b, y1] { referenceMenu(b.right() - 167, y1 + 26); });
-    text(tc(dur), {b.right() - 82, y1 + 7, 74, 14}, 12, C::text, 400, 2, true);
+    dropdown("ref:res", {chipX, y1 + 4, chipW, 20}, res, [this, chipX, y1] { referenceMenu(chipX, y1 + 26); });
+    // Four pixels of slack, for the same reason as the program monitor's row: a box exactly as wide as the measured
+    // string elides it. The right edge does not move.
+    text(tcDur, {durRight - durw - 4, y1 + 7, durw + 4, 14}, 12, C::text, 400, 2, true);
     // the scrub bar (its own playhead when not ganged)
     const Rect bar{b.x + 10, y1 + 30, b.w - 20, 12};
     m_c->fillRect({bar.x, bar.y + 4, bar.w, 2}, T(C::sliderTrack));

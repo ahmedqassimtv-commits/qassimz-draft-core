@@ -15,6 +15,29 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # GitHub runs the workflow file from the pull request's own head, so a branch whose last commit predates a job runs
+  # a workflow without that job and reports green without it - one pull request merged with no acceptance job at all
+  # for exactly this reason. This job compares the branch's job list with the base branch's and fails on a job that
+  # went missing. It lives here rather than in its own pull_request_target workflow because that workflow, written and
+  # merged on 2026-12-21, ended in startup_failure with zero jobs on every pull request: a guard that cannot start
+  # guards nothing, and one that lives in the pipeline it guards cannot fail to start.
+  workflow-jobs:
+    name: The branch runs every job main runs
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The base commit has to be in the clone for the comparison.
+          fetch-depth: 0
+      - name: PyYAML
+        run: python3 -c "import yaml" || pip install --quiet pyyaml
+      - name: Every job main runs is a job this branch runs
+        run: |
+          python3 tools/ci/check_workflow_jobs.py --self-test
+          python3 tools/ci/check_workflow_jobs.py --base "${{ github.event.pull_request.base.sha }}"
+
   linux:
     name: Linux build + tests (GPU on lavapipe)
     runs-on: ubuntu-24.04
@@ -86,6 +109,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The mistakes-log check below asks git what this pull request changed, which needs the base commit.
+          fetch-depth: 0
       # The port's own manifests at the pinned baseline, so the licence gate also checks the resolved plan.
       - name: vcpkg ports at the manifest baseline
         run: |
@@ -96,6 +122,25 @@ jobs:
       # The count gate's own tests: the properties that stop it thrashing are checked, not assumed.
       - name: Count gate self-test
         run: python3 tools/ci/test_count_gate.py
+      # docs/mistakes.md is assembled from docs/mistakes.d/, one file per entry, because every lane appending to one
+      # list made it the conflict file on nearly every pull request - and a conflicted pull request gets no CI run at
+      # all, since GitHub cannot build the merge commit it would test.
+      - name: The mistakes log is one file per entry, and the file is not edited by hand
+        run: |
+          python3 tools/ci/mistakes.py --self-test
+          python3 tools/ci/mistakes.py --check-fragments
+          # A pull request that touches the assembled file must have it exactly equal to what its own fragments
+          # assemble to. That allows the conversion itself, and refuses a row typed straight into the file - which is
+          # what made every lane conflict on it.
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qx 'docs/mistakes.md'; then
+              python3 tools/ci/mistakes.py --check || {
+                echo "docs/mistakes.md is assembled from docs/mistakes.d/ - add a fragment with" >&2
+                echo "  python3 tools/ci/mistakes.py --add <row-file> --lane <lane>" >&2
+                exit 1
+              }
+            fi
+          fi
       - name: FFmpeg licence (manifest, resolved plan, configure flags)
         run: |
           python3 .github/scripts/check_ffmpeg_licence.py --self-test
@@ -116,6 +161,28 @@ jobs:
           python3 tools/ci/check_encoder_boundary.py
       - name: Standard headers (MSVC brings none in through others)
         run: python3 tools/ci/check_includes.py
+      # The host's UI resource handler serves the UI's own files, and the /results/ route is a branch inside it. It
+      # was registered only when the host had a frame-result lookup, so FontDraft - a UI with no preview route -
+      # registered nothing and its window loaded nothing. A source gate because webview.cpp needs Windows and a
+      # WebView2 runtime, which no job here has.
+      - name: The UI resource handler is registered for every host
+        run: |
+          python3 tools/ci/check_ui_handler.py --self-test
+          python3 tools/ci/check_ui_handler.py
+
+      # A board picture WIC cannot decode draws as an empty box with no error and no placeholder, which is what 231
+      # .webp assets did on every machine without the Store's WebP package. One second here, and the next asset that
+      # would do it is caught before it lands.
+      - name: Board pictures are formats Windows decodes (no .webp, .exr or .psd)
+        run: python3 tools/ci/check_board_assets.py
+      # docs/reference/README.md is the map of every page the owner sent us. Two docs branches merged twenty minutes
+      # apart left a row glued to the end of another row's last cell - one line holding two rows, which is valid
+      # markdown that no gate saw. This reads the table as a table: one row per page, one page per row, and every row
+      # with the header's number of cells, so a row appended to another row is caught by its own cell count.
+      - name: Every reference page has exactly one row in the index, and no row is two rows
+        run: |
+          python3 tools/ci/check_reference_index.py --self-test
+          python3 tools/ci/check_reference_index.py
       # A merge that leaves a conflict marker in a source file stops every job with "version control conflict marker
       # in file" - a red run for something the change never did. One second here, before anything is built.
       - name: No conflict marker in any tracked source file
@@ -372,7 +439,10 @@ jobs:
       # proves is that every Windows source (the _WIN32 code of the engine and of the qcore modules: transport,
       # process hardening, DPAPI, Authenticode, the isolated worker) compiles and its tests pass on Windows.
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+        # QD_UI_TEST_SEAMS compiles the acceptance hooks every picture step below drives (FILMDRAFT_SHOT,
+        # FILMDRAFT_SCRIPT, FILMDRAFT_CLICK and the rest). It is OFF by default, so a build that ships carries no
+        # environment variable that can steer the interface; this job is the only place it is turned on.
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release
       # The header is the promise; the DLL is what the app links against. A function declared QD_API that the
@@ -382,8 +452,8 @@ jobs:
       - name: Exports (every QD_API in the header is in the DLL)
         shell: pwsh
         run: |
-          $dll = Get-ChildItem -Path build/windows-release -Recurse -Filter QassimzDraftCore.dll | Select-Object -First 1
-          if (-not $dll) { Write-Error 'QassimzDraftCore.dll was not built'; exit 1 }
+          $dll = Get-ChildItem -Path build/windows-release -Recurse -Filter EffectDraftCore.dll | Select-Object -First 1
+          if (-not $dll) { Write-Error 'EffectDraftCore.dll was not built'; exit 1 }
           dumpbin /nologo /exports $dll.FullName | Out-File -Encoding utf8 exports.txt
           python tools/ci/check_exports.py --header sdk/include/qassimz/draft.h --dumpbin exports.txt
           exit $LASTEXITCODE
@@ -401,6 +471,19 @@ jobs:
       - name: Tests (qcore modules)
         shell: pwsh
         run: ctest --test-dir build/windows-release/qcore -j4 --timeout 300 --output-on-failure --output-junit "$PWD/qcore-junit.xml"
+      # The pipe to a separate encoder process is proven on Linux and ASAN, where the build has x264/x265. This
+      # build's FFmpeg has neither, so those checks print NOT PROVEN and do not run - which used to be a silent line
+      # inside a green run. It is said out loud here, as a warning on the run itself.
+      - name: What the encoder-process checks did not prove on this build
+        if: always()
+        shell: pwsh
+        run: |
+          $n = (Select-String -Path qd-tests.txt -Pattern 'NOT PROVEN here' -SimpleMatch -AllMatches -ErrorAction SilentlyContinue | Measure-Object).Count
+          if ($n -gt 0) {
+            Write-Host "::warning::$n encoder-process check(s) did not run on Windows: this build's FFmpeg has no x264/x265, so there is no stand-in encoder. The pipe is proven on Linux and ASAN only. Closing this needs GPL encoder features in the Windows test build, which is the owner's licensing decision."
+          } else {
+            Write-Host "every encoder-process check ran on this build"
+          }
       - name: Count gate
         if: always()
         shell: pwsh
@@ -452,38 +535,89 @@ jobs:
           if-no-files-found: warn
       - name: The program starts, draws its window and closes
         shell: pwsh
-        timeout-minutes: 2
+        timeout-minutes: 12
         run: |
           $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
           if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
-          $env:FILMDRAFT_SHOT = "$PWD\app-window.png"
-          if (Test-Path app-window.png) { Remove-Item app-window.png }
-          if (Test-Path app-window.log) { Remove-Item app-window.log }
-          if (Test-Path app-window.err) { Remove-Item app-window.err }
-          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput app-window.log -RedirectStandardError app-window.err
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host 'the program did not close within 60 s'; $failed = $true }
-          elseif ($p.ExitCode -ne 0) { Write-Host "the program exited with $($p.ExitCode): no window was drawn"; $failed = $true }
-          elseif (-not (Test-Path app-window.png)) { Write-Host 'the program exited without saving a window picture'; $failed = $true }
-          # The program's own output, printed before the step can fail: a start-up failure says what it was on stderr.
-          Write-Host '--- app-window.log'
-          Get-Content app-window.log -ErrorAction SilentlyContinue | Write-Host
-          Write-Host '--- app-window.err'
-          Get-Content app-window.err -ErrorAction SilentlyContinue | Write-Host
-          if ($failed) { Write-Error 'the program did not start and draw its window; its output is above'; exit 1 }
           Add-Type -AssemblyName System.Drawing
-          $bmp = [System.Drawing.Bitmap]::FromFile("$PWD\app-window.png")
-          try {
-            if ($bmp.Width -lt 320 -or $bmp.Height -lt 200) { Write-Error "the window picture is $($bmp.Width)x$($bmp.Height), too small to be the program"; exit 1 }
-            $colours = @{}
-            for ($y = 0; $y -lt $bmp.Height; $y += 7) {
-              for ($x = 0; $x -lt $bmp.Width; $x += 7) {
-                $colours[$bmp.GetPixel($x, $y).ToArgb()] = 1
-              }
+          # Every screen this step pictures is pictured in both themes at the three widths that matter: a picture of
+          # one theme at one width cannot answer for the others, and a reviewer has no way to ask for the missing
+          # ones. The display is set first, because a window cannot be larger than the desktop and this runner's
+          # desktop starts at 1044x788 - a 1440-wide request came back 1044 wide until the step asked for a desktop
+          # that fits it.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Display {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+              public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels;
+              public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2;
+              public int dmPanningWidth, dmPanningHeight;
             }
-            Write-Host "window picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
-            if ($colours.Count -lt 8) { Write-Error "the window picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; exit 1 }
-          } finally { $bmp.Dispose() }
+            [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+            [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+          }
+          "@
+          $dm = New-Object Display+DEVMODE
+          $dm.dmSize = [System.Runtime.InteropServices.Marshal]::SizeOf($dm)
+          $dm.dmPelsWidth = 1920
+          $dm.dmPelsHeight = 1080
+          $dm.dmFields = 0x80000 -bor 0x100000
+          $rc = [Display]::ChangeDisplaySettings([ref]$dm, 0)
+          $screenW = [Display]::GetSystemMetrics(0)
+          $screenH = [Display]::GetSystemMetrics(1)
+          Write-Host "desktop after the resize request: $($screenW)x$($screenH) (ChangeDisplaySettings returned $rc)"
+          if ($screenW -lt 1440 -or $screenH -lt 900) {
+            Write-Error "the desktop is $($screenW)x$($screenH) and a window cannot be larger than the desktop, so the three widths cannot be pictured on this runner"
+            exit 1
+          }
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800', '1024x640')) {
+              $png = "$PWD\window-$theme-$size.png"
+              Remove-Item $png, "window-$theme-$size.log", "window-$theme-$size.err" -ErrorAction SilentlyContinue
+              # A run that ends leaves recovery state behind, and the next run then opens on the recovery dialog
+              # instead of the screen this step is for. Cleared before every start, not once before the loop.
+              Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SHOT = $png
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "window-$theme-$size.log" -RedirectStandardError "window-$theme-$size.err"
+              if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host "HANG: $theme $size did not close in 60 s"; $failed = $true; continue }
+              if ($p.ExitCode -ne 0) { Write-Host "$theme $size exited with $($p.ExitCode): no window was drawn"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $size exited without saving a picture"; $failed = $true; continue }
+              Write-Host "--- window-$theme-$size.log"
+              Get-Content "window-$theme-$size.log" -ErrorAction SilentlyContinue | Write-Host
+              Write-Host "--- window-$theme-$size.err"
+              Get-Content "window-$theme-$size.err" -ErrorAction SilentlyContinue | Write-Host
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $want = $size -split 'x'
+                if ($bmp.Width -ne [int]$want[0] -or $bmp.Height -ne [int]$want[1]) {
+                  Write-Host "the window was clamped: asked for $size and the picture is $($bmp.Width)x$($bmp.Height)"
+                  $failed = $true
+                  continue
+                }
+                $colours = @{}
+                for ($y = 0; $y -lt $bmp.Height; $y += 7) {
+                  for ($x = 0; $x -lt $bmp.Width; $x += 7) {
+                    $colours[$bmp.GetPixel($x, $y).ToArgb()] = 1
+                  }
+                }
+                Write-Host "$theme $size picture: $($bmp.Width)x$($bmp.Height), $($colours.Count) distinct colours in the sampled grid"
+                if ($colours.Count -lt 8) { Write-Host "the $theme $size picture is blank ($($colours.Count) distinct colours): the program ran but drew nothing"; $failed = $true }
+              } finally { $bmp.Dispose() }
+            }
+          }
+          if ($failed) { Write-Error 'a window picture was not drawn, was blank or was clamped; the lines above say which'; exit 1 }
       # A menu is its own window, so a picture of the playback-resolution dropdown open needs the screen, not the
       # window. The picture is the check the product owner asked for: menus and dropdowns must size to their contents.
       - name: Clicking a project item returns
@@ -582,21 +716,38 @@ jobs:
           ) | ConvertTo-Json -Depth 5 -Compress
           Set-Content -Path panels-steps.json -Value $steps -Encoding utf8
           $env:FILMDRAFT_SCRIPT = "$PWD\panels-steps.json"
-          $env:FILMDRAFT_SHOT = "$PWD\panels.png"
-          if (Test-Path panels.png) { Remove-Item panels.png }
-          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput panels.log -RedirectStandardError panels.err
-          # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
-          # panels.log is the defect the click step already had fixed.
+          # Both themes, one picture each. The panel ring is a separator and its contrast is measured against the
+          # surface it is drawn on, which is a different value in each theme: one picture cannot answer for both.
           $failed = $false
-          try {
-            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host 'HANG: the program did not close within 90 s'; $failed = $true }
-            elseif (-not (Test-Path panels.png)) { Write-Host "the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
-            elseif (Test-Path panels.png.error.txt) { Write-Host 'the script its own reason:'; Get-Content panels.png.error.txt | Write-Host; $failed = $true }
-          } finally {
-            Write-Host '--- panels.log'
-            Get-Content panels.log -ErrorAction SilentlyContinue | Write-Host
-            Write-Host '--- panels.err'
-            Get-Content panels.err -ErrorAction SilentlyContinue | Write-Host
+          foreach ($theme in @('dark', 'light')) {
+            $png = "$PWD\panels-$theme.png"
+            if (Test-Path $png) { Remove-Item $png }
+            $env:FILMDRAFT_THEME = $theme
+            $env:FILMDRAFT_SHOT = $png
+            # The app runs twice in this step, and a run that ends leaves recovery state behind: the second run then
+            # opens on the recovery dialog and the picture is of the dialog, not of the panels. Cleared before every
+            # run, not once before the loop - the light picture came back with "FilmDraft Pro closed unexpectedly"
+            # across it, and the dark one was clean.
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "panels-$theme.log" -RedirectStandardError "panels-$theme.err"
+            # The program's own output is printed whatever the exit path is: a red job whose cause sits unread in
+            # panels.log is the defect the click step already had fixed.
+            try {
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: the $theme picture did not close within 90 s"; $failed = $true; continue }
+              elseif (-not (Test-Path $png)) { Write-Host "the $theme picture exited with $($p.ExitCode) and saved nothing"; $failed = $true; continue }
+              elseif (Test-Path "$png.error.txt") { Write-Host "the $theme picture gave its own reason:"; Get-Content "$png.error.txt" | Write-Host; $failed = $true; continue }
+              else {
+                Add-Type -AssemblyName System.Drawing
+                $bmp = [System.Drawing.Image]::FromFile($png)
+                Write-Host "$theme picture: $($bmp.Width)x$($bmp.Height)"
+                $bmp.Dispose()
+              }
+            } finally {
+              Write-Host "--- panels-$theme.log"
+              Get-Content "panels-$theme.log" -ErrorAction SilentlyContinue | Write-Host
+              Write-Host "--- panels-$theme.err"
+              Get-Content "panels-$theme.err" -ErrorAction SilentlyContinue | Write-Host
+            }
           }
           if ($failed) { Write-Error 'the panels picture step failed; the program output above says why'; exit 1 }
       - name: Keep the panels picture
@@ -605,9 +756,167 @@ jobs:
         with:
           name: filmdraft2027-panels
           path: |
-            panels.png
-            panels.log
-            panels.err
+            panels-*.png
+            panels-*.log
+            panels-*.err
+          if-no-files-found: warn
+      # A step that dies leaves an exit code and nothing else: 0xC000041D says a window callback threw, not what it
+      # was drawing. The program writes a report and a minidump into Crashes, and every message it showed into
+      # events.log; both ride with the run, from every step in this job, because the failure moves between them.
+      - name: Keep the crash reports and the event log
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crashes-out | Out-Null
+          if (Test-Path (Join-Path $dir 'Crashes')) {
+            Copy-Item (Join-Path $dir 'Crashes\*') crashes-out -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($f in @('events.log', 'hang.dmp', 'hang.dmp.txt')) {
+            if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) crashes-out -Force }
+          }
+          Get-ChildItem crashes-out -Recurse -File | ForEach-Object { Write-Host "$($_.Name): $($_.Length) bytes" }
+      - name: Upload the crash reports and the event log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-crashes-events
+          path: crashes-out/**
+          if-no-files-found: warn
+      # A crash report gives an exception address and function names; the line needs the PDB, and the program does not
+      # ship one. The runner has LLVM, and the build's PDB is right there, so every crash record is resolved to
+      # file:line here - printed into the job log, where the next person reads it, and not only in an artifact.
+      - name: Resolve each crash address to a source line
+        if: always()
+        shell: pwsh
+        run: |
+          $sym = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.pdb -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sym -or -not $exe) { Write-Host 'no PDB or exe: nothing to resolve'; exit 0 }
+          $symbolizer = Get-Command llvm-symbolizer -ErrorAction SilentlyContinue
+          if (-not $symbolizer) {
+            $candidate = Join-Path $env:ProgramFiles 'LLVM\bin\llvm-symbolizer.exe'
+            if (Test-Path $candidate) { $symbolizer = Get-Item $candidate } else { Write-Host 'llvm-symbolizer not found: crash lines cannot be resolved on this runner'; exit 0 }
+          }
+          foreach ($report in Get-ChildItem (Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\Crashes') -Filter *.json -ErrorAction SilentlyContinue) {
+            $d = Get-Content $report.FullName -Raw | ConvertFrom-Json
+            if (-not $d.exception_address -or -not $d.module_base) { continue }
+            $rva = [int64][Convert]::ToInt64($d.exception_address, 16) - [int64][Convert]::ToInt64($d.module_base, 16)
+            $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
+            Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
+            & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+            # A fault address can land on an instruction the line table does not cover - optimized code has blocks with no
+            # line record - and then the resolver above prints the function and "??:0:0". That is where this stood on
+            # 2026-12-21: RVA 0x1b763b in fd::Editor::paintTimeline, function matched, no line, with the PDB proven to be
+            # that build's own. The instruction boundaries around the fault do carry lines, so the 48 bytes before it are
+            # resolved too and every answer naming a file and a line is printed with how far back it was: the nearest one
+            # below the fault is the block the statement belongs to. Nothing here needs a different build - it only asks
+            # the symbolizer for more addresses than the one the exception handler recorded.
+            for ($back = 1; $back -le 48; $back++) {
+              $candidate = '0x{0:x}' -f ([int64]0x140000000 + $rva - $back)
+              $answer = & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --demangle $candidate 2>$null
+              $text = ($answer -join ' | ')
+              if ($text -match '\.(cpp|h|hpp|c):\d+') { Write-Host ("  fault - {0} byte(s): {1}" -f $back, $text) }
+            }
+          }
+      # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
+      # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
+      # smallest one the program allows. The area a panel gets is the window minus 8 px across and 78 px down
+      # (Frame.cpp:62), so 1440x900 is 1432 x 822, 1280x800 is 1272 x 722 and 1024x640 - the floor, Tokens.h:75 -
+      # is 1016 x 562. Each picture is checked against the size that was asked for, so a window the runner clamped
+      # is caught here rather than read as a layout defect later.
+      - name: The monitor footer row at three widths, in both themes
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $steps = @(
+            @('project.create', @{ name = 'Row' }),
+            @('media.import', @{ files = @($media) }),
+            @('media.open', @{ index = 0 })
+          ) | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path row-steps.json -Value $steps -Encoding utf8
+          Add-Type -AssemblyName System.Drawing
+          # The runner's desktop caps how big a window can be, and a window cannot exceed the desktop: the first
+          # attempt asked for 1440x900 and 1280x800 and got 1044x788 both times. So the display is set to the size the
+          # pictures are meant to be taken at, and the step fails loudly if the desktop would not take it rather than
+          # sending three "widths" that are one width.
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class Display {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+              public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels;
+              public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2;
+              public int dmPanningWidth, dmPanningHeight;
+            }
+            [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+            [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
+          }
+          "@
+          $dm = New-Object Display+DEVMODE
+          $dm.dmSize = [System.Runtime.InteropServices.Marshal]::SizeOf($dm)
+          $dm.dmPelsWidth = 1920
+          $dm.dmPelsHeight = 1080
+          $dm.dmFields = 0x80000 -bor 0x100000
+          $rc = [Display]::ChangeDisplaySettings([ref]$dm, 0)
+          $screenW = [Display]::GetSystemMetrics(0)
+          $screenH = [Display]::GetSystemMetrics(1)
+          Write-Host "desktop after the resize request: $($screenW)x$($screenH) (ChangeDisplaySettings returned $rc)"
+          if ($screenW -lt 1440) {
+            Write-Error "the desktop is $($screenW)x$($screenH) and a window cannot be larger than the desktop, so a 1440-wide picture cannot be taken on this runner; the three-width check needs a bigger display"
+            exit 1
+          }
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800', '1024x640')) {
+              # A scripted run leaves a recovery snapshot behind, and the next start opens the "closed unexpectedly"
+              # dialog over the picture. It is cleared before every run and after the last one.
+              Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+              $png = "$PWD\row-$theme-$size.png"
+              if (Test-Path $png) { Remove-Item $png }
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SCRIPT = "$PWD\row-steps.json"
+              $env:FILMDRAFT_SHOT = $png
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "row-$theme-$size.log" -RedirectStandardError "row-$theme-$size.err"
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size did not close in 90 s"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $size exited with $($p.ExitCode) and saved no picture"; Get-Content "row-$theme-$size.log" -ErrorAction SilentlyContinue | Write-Host; $failed = $true; continue }
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $want = [int]($size.Split('x')[0])
+                Write-Host "$theme $size -> $($bmp.Width)x$($bmp.Height)"
+                # The picture is the client area, which is a few pixels narrower than the window (its frame), so the
+                # test is that it is not far short: a window the runner clamped shows up as a picture well under the
+                # width that was asked for, and that width would not be the one measured.
+                if ($bmp.Width -lt ($want - 24)) {
+                  Write-Host "the window was clamped: asked for $size and the picture is $($bmp.Width)x$($bmp.Height)"
+                  $failed = $true
+                }
+              } finally { $bmp.Dispose() }
+            }
+          }
+          Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+          if ($failed) { Write-Error 'the monitor footer row step failed; the lines above say which width or theme'; exit 1 }
+      - name: Keep the row pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-row
+          path: |
+            row-*.png
+            row-*.log
+            row-*.err
           if-no-files-found: warn
       # Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, pictured. Two switches on Preferences >
       # Appearance decide it - Interface language and Right-to-left panel layout - so the settings are written before
@@ -756,6 +1065,120 @@ jobs:
           name: filmdraft2027-themes
           path: home-theme-*.png
           if-no-files-found: warn
+      # The Button Editor is a popup: it opens over the monitor that owns the button bar, and it must not be cut to
+      # that panel. The monitor is narrow at the minimum window, so this is where a card clipped to a panel shows
+      # itself - the picture at 1024x640 is the one that matters.
+      - name: The Button Editor, over the monitor and whole
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            # The third case is the window edge. The card is asked to open over a point at the bottom-right of the
+            # window, so both of its clamps have to bite and hold it inside: the board's Editing layout keeps the
+            # monitor it opens from in the top half, so at no supported size does the real anchor make the clamp
+            # bite, and a clamp nothing exercises is not evidence.
+            # The fourth case is the same size with no press left over: the card is opened by a script click that
+            # goes down AND up, so no control is held. The first three leave the plus button pressed, because the
+            # FILMDRAFT_CLICK hook posts only the button-down (an up would land on the menu or card it opens), and a
+            # picture of a card over a held press is not the same picture as a card with nothing held.
+            foreach ($case in @(@{ size = '1440x900'; edge = $false }, @{ size = '1024x640'; edge = $false }, @{ size = '1440x900'; edge = $true }, @{ size = '1024x640'; edge = $false; released = $true })) {
+              $size = $case.size
+              $suffix = if ($case.edge) { "$size-edge" } elseif ($case.released) { "$size-released" } else { $size }
+              $winW = [int]($size -split 'x')[0]; $winH = [int]($size -split 'x')[1]
+              $png = "$PWD\button-editor-$theme-$suffix.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SHOT = $png
+              # A project with a clip on the timeline, so the workspace is on screen: without it the program opens on
+              # Home, there is no Program Monitor to press the plus on, and the step measures a screen it never asked for.
+              $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+              $media = $media -replace '\\', '/'
+              $json = '[["project.create",{"name":"Buttons"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}]]'
+              if ($case.released) { $json = '[["project.create",{"name":"Buttons"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["ui.clickHit",{"hit":"pgm:buttons"}]]' }
+              Set-Content -Path button-editor-steps.json -Value $json -Encoding utf8
+              $env:FILMDRAFT_SCRIPT = "$PWD\button-editor-steps.json"
+              if ($case.released) { Remove-Item Env:FILMDRAFT_CLICK -ErrorAction SilentlyContinue } else { $env:FILMDRAFT_CLICK = 'pgm:buttons' }
+              $env:FILMDRAFT_LOG_CARD = '1'
+              if ($case.edge) { $env:FILMDRAFT_CARD_ANCHOR = "$($winW - 70),$($winH - 50),40,20" }
+              else { Remove-Item Env:FILMDRAFT_CARD_ANCHOR -ErrorAction SilentlyContinue }
+              # First run done, so the program opens on the workspace: without this the run shows the welcome screen,
+              # there is no Program Monitor to press the plus on, and the step measures a screen it never asked for.
+              $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+              New-Item -ItemType Directory -Force -Path $settings | Out-Null
+              Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+              $errLog = "$PWD\button-editor-$theme-$suffix.err"
+              Remove-Item $errLog -ErrorAction SilentlyContinue
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $errLog
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $suffix did not close in 90 s"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $suffix exited with $($p.ExitCode) and saved no picture"; $failed = $true; continue }
+              $line = Get-Content $errLog -ErrorAction SilentlyContinue | Select-String 'button editor card:' | Select-Object -Last 1
+              if (-not $line) { Write-Host "$theme $suffix`: the Button Editor never painted (no card line)"; $failed = $true; continue }
+              $m = [regex]::Match($line.ToString(), 'card: ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) over the monitor picture ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) in a ([0-9.]+)x([0-9.]+) canvas')
+              if (-not $m.Success) { Write-Host "$theme $suffix`: the card line could not be read: $line"; $failed = $true; continue }
+              $cx = [double]$m.Groups[1].Value; $cy = [double]$m.Groups[2].Value
+              $cw = [double]$m.Groups[3].Value; $ch = [double]$m.Groups[4].Value
+              $pw = [double]$m.Groups[7].Value; $ph = [double]$m.Groups[8].Value
+              Write-Host "$theme $suffix`: the card is $($cw)x$($ch) at ($cx,$cy); the monitor's picture is $($pw)x$($ph); the window is $($winW)x$($winH)"
+              if ($cw -lt 300 -or $ch -lt 150) { Write-Host "$theme $suffix`: the card is too small to be the Button Editor"; $failed = $true }
+              # The canvas is the window's client area, which is a border narrower than the window: the card is clamped
+              # to the canvas, so that is what its edges are measured against.
+              $cw2 = [double]$m.Groups[9].Value; $ch2 = [double]$m.Groups[10].Value
+              if ($cx -lt 0 -or $cy -lt 0 -or ($cx + $cw) -gt ($cw2 + 1) -or ($cy + $ch) -gt ($ch2 + 1)) { Write-Host "$theme $suffix`: the card is outside the window's client area ($($cw2)x$($ch2))"; $failed = $true }
+              if ($case.edge) {
+                # Where the card would sit with no clamp at all, from the same anchor: if that is inside the window,
+                # this picture cannot show the clamp working and the case is worthless.
+                $naiveX = ($winW - 70) + (40 - $cw) / 2
+                $naiveY = ($winH - 50) + (20 - $ch) / 2
+                Write-Host "$theme $suffix`: unclamped the card would sit at ($naiveX,$naiveY) - $([math]::Round($naiveX + $cw - $winW,1)) px past the right edge and $([math]::Round($naiveY + $ch - $winH,1)) px past the bottom"
+                if (($naiveX + $cw) -le $winW -and ($naiveY + $ch) -le $winH) { Write-Host "$theme $suffix`: the anchor does not force the card past the window edge, so this picture proves nothing about the clamp"; $failed = $true }
+                if ([math]::Abs(($cx + $cw) - ($cw2 - 8)) -gt 1 -or [math]::Abs(($cy + $ch) - ($ch2 - 8)) -gt 1) {
+                  Write-Host "$theme $suffix`: the card ends at ($($cx + $cw),$($cy + $ch)) and the clamp should hold it 8 px inside the client area ($($cw2 - 8),$($ch2 - 8))"
+                  $failed = $true
+                }
+              }
+              # The check that can actually fail on the old behaviour: a card drawn inside the panel's own paint is
+              # clipped at the panel's edge, so no pixel of it can exist outside the monitor's picture. This counts the
+              # card's own colour along a row through the middle of the card, outside that picture.
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $row = [int][math]::Min($bmp.Height - 1, [math]::Max(0, $cy + $ch / 2))
+                $px0 = [int]$m.Groups[5].Value; $pxw = [int]$pw
+                # The card's colour is read from the card, not written into the step: the card is (30,30,30) in the
+                # dark theme and (246,246,246) in the light one, and a hard-coded dark value counted nothing in the
+                # light picture and failed a card that was whole.
+                $card = $bmp.GetPixel([int][math]::Min($bmp.Width - 1, $cx + $cw / 2), $row)
+                $sticksOut = ($cx -lt $px0) -or (($cx + $cw) -gt ($px0 + $pxw))
+                $outside = 0; $inside = 0
+                for ($x = 0; $x -lt $bmp.Width; $x++) {
+                  $c = $bmp.GetPixel($x, $row)
+                  if ([math]::Abs($c.R - $card.R) -gt 3 -or [math]::Abs($c.G - $card.G) -gt 3 -or [math]::Abs($c.B - $card.B) -gt 3) { continue }
+                  if ($x -lt $px0 -or $x -ge ($px0 + $pxw)) { $outside++ } else { $inside++ }
+                }
+                Write-Host "$theme $suffix`: the card's colour is $($card.R),$($card.G),$($card.B); along its middle row (y=$row) $outside px of it are outside the monitor's picture ($px0..$($px0 + $pxw)) and $inside inside it"
+                if ($sticksOut -and $outside -lt 40) { Write-Host "$theme $suffix`: the card reaches past the monitor's picture and no pixel of it is drawn there: the popup is still clipped to the monitor"; $failed = $true }
+                if (-not $sticksOut) { Write-Host "$theme $suffix`: the card sits inside the monitor's picture at this size, so this picture cannot show clipping; the card's rectangle is inside the window, which is all this size can say" }
+              } finally { $bmp.Dispose() }
+            }
+          }
+          if ($failed) { Write-Error 'the Button Editor pictures are missing or the card is not whole; the lines above say which'; exit 1 }
+      - name: Keep the Button Editor pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-button-editor
+          path: |
+            button-editor-*.png
+            button-editor-*.error.txt
+            button-editor-*.err
+          if-no-files-found: warn
       - name: The playback-resolution dropdown, open, as a picture
         shell: pwsh
         timeout-minutes: 3
@@ -819,13 +1242,225 @@ jobs:
             dropdown.log
             dropdown.err
           if-no-files-found: warn
+      # The zoom ladder, at both ends: the same project and clip, zoomed out to a tenth of the fit zoom and in to four
+      # times it. A ladder whose rows are all legal is what gives the two zoom controls a range to move over, so the
+      # pictures have to show the timeline at two zooms the ladder offers - and the step compares them, because two
+      # identical pictures are what a menu of dead rows looked like.
+      - name: The timeline zoomed out and zoomed in
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $media = $media -replace '\\', '/'
+          $failed = $false
+          $bands = @{}
+          foreach ($zoom in @(@{ name = 'out'; percent = 10 }, @{ name = 'in'; percent = 400 })) {
+            $png = "$PWD\zoom-$($zoom.name).png"
+            Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+            $json = '[["project.create",{"name":"Zoom"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["zoom.set",{"percent":' + $zoom.percent + '}]]'
+            Set-Content -Path zoom-steps.json -Value $json -Encoding utf8
+            $env:FILMDRAFT_THEME = 'dark'
+            $env:FILMDRAFT_SIZE = '1440x900'
+            $env:FILMDRAFT_SHOT = $png
+            $env:FILMDRAFT_SCRIPT = "$PWD\zoom-steps.json"
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError "$PWD\zoom-$($zoom.name).err"
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: zoom $($zoom.name)"; $failed = $true; continue }
+            if (-not (Test-Path $png)) {
+              Write-Host "no picture at zoom $($zoom.percent) percent"
+              Get-Content "$PWD\zoom-$($zoom.name).err" -ErrorAction SilentlyContinue | Write-Host
+              $failed = $true; continue
+            }
+            if (Test-Path "$png.error.txt") { Get-Content "$png.error.txt" | Write-Host; $failed = $true; continue }
+            $bmp = [System.Drawing.Bitmap]::FromFile($png)
+            try { $bands[$zoom.name] = $bmp.Clone() } finally { $bmp.Dispose() }
+          }
+          if ($bands.Count -eq 2) {
+            $a = $bands['out']; $b = $bands['in']
+            try {
+              $changed = 0
+              for ($y = 560; $y -lt [math]::Min($a.Height, 800); $y++) {
+                for ($x = 170; $x -lt $a.Width - 20; $x++) {
+                  if ($a.GetPixel($x, $y).ToArgb() -ne $b.GetPixel($x, $y).ToArgb()) { $changed++ }
+                }
+              }
+              Write-Host "the timeline band differs in $changed px between 10 percent and 400 percent"
+              if ($changed -lt 1000) { Write-Host "the two zooms draw the same timeline, so the ladder is not reaching the drawing"; $failed = $true }
+            } finally { $a.Dispose(); $b.Dispose() }
+          }
+          if ($failed) { Write-Error 'the zoom pictures are missing or the two zooms look the same; the lines above say which'; exit 1 }
+      - name: Keep the zoom pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-zoom
+          path: |
+            zoom-*.png
+            zoom-*.err
+            zoom-steps.json
+          if-no-files-found: warn
+      # The gap between two panels, as a crop the owner can judge: Source and Reference sit side by side, and the seam
+      # between them is the thing he has rejected twice as "one merged surface". The crop is taken from the two monitors'
+      # own rectangles, which the program prints, so it is the seam and not a guess. Six crops: three window widths, two
+      # themes - the width the gap occupies on screen changes with the panel's own width, and the value of the gap
+      # changes with the theme.
+      - name: The seam between two monitors, cropped, at three widths and both themes
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $media = $media -replace '\\', '/'
+          $json = '[["project.create",{"name":"Gap"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["panel.open",{"panel":"reference_monitor"}]]'
+          Set-Content -Path gap-steps.json -Value $json -Encoding utf8
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800', '1024x640')) {
+              $png = "$PWD\gap-$theme-$size.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SHOT = $png
+              $env:FILMDRAFT_SCRIPT = "$PWD\gap-steps.json"
+              $env:FILMDRAFT_LOG_PANELS = '1'
+              $err = "$PWD\gap-$theme-$size.err"
+              Remove-Item $err -ErrorAction SilentlyContinue
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $err
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $size`: no picture"; Get-Content $err -ErrorAction SilentlyContinue | Write-Host; $failed = $true; continue }
+              $log = Get-Content $err -ErrorAction SilentlyContinue
+              $src = $log | Select-String 'panel picture: src ' | Select-Object -Last 1
+              $ref = $log | Select-String 'panel picture: ref ' | Select-Object -Last 1
+              if (-not $ref) { $ref = $log | Select-String 'panel picture: pgm ' | Select-Object -Last 1 }
+              if (-not $src -or -not $ref) { Write-Host "$theme $size`: the two preview panels were not printed, so there is no seam to crop"; $failed = $true; continue }
+              $ms = [regex]::Match($src.ToString(), 'panel=([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
+              $mr = [regex]::Match($ref.ToString(), 'panel=([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
+              if (-not $ms.Success -or -not $mr.Success) { Write-Host "$theme $size`: the panel rectangles could not be read"; $failed = $true; continue }
+              $srcRight = [int]([double]$ms.Groups[1].Value + [double]$ms.Groups[3].Value)
+              $refLeft = [int][double]$mr.Groups[1].Value
+              $top = [int]([double]$ms.Groups[2].Value + 60)
+              $gapPx = $refLeft - $srcRight
+              $cropX = [math]::Max(0, $srcRight - 24); $cropW = [math]::Min(48 + [math]::Max(0, $gapPx), 200)
+              $cropH = 64
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $rect = New-Object System.Drawing.Rectangle($cropX, $top, $cropW, $cropH)
+                $crop = $bmp.Clone($rect, $bmp.PixelFormat)
+                try {
+                  $big = New-Object System.Drawing.Bitmap($crop, ($cropW * 4), ($cropH * 4))
+                  $big.Save("$PWD\seam-$theme-$size.png", [System.Drawing.Imaging.ImageFormat]::Png)
+                  $big.Dispose()
+                } finally { $crop.Dispose() }
+              } finally { $bmp.Dispose() }
+              # What the gap measures in the picture: the columns between the two panels that are neither panel's ring.
+              Write-Host "$theme $size`: the Source panel ends at x=$srcRight, the panel beside it starts at x=$refLeft, so the gap between the two panels is $gapPx px; crop $($cropW)x$cropH at ($cropX,$top)"
+              if ($gapPx -lt 0) { Write-Host "$theme $size`: the two panels overlap in the layout"; $failed = $true }
+            }
+          }
+          if ($failed) { Write-Error 'a seam crop is missing; the lines above say which'; exit 1 }
+      - name: Keep the seam crops
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-seam
+          path: |
+            seam-*.png
+            gap-*.png
+            gap-*.err
+          if-no-files-found: warn
+      # The Reference Monitor's letterbox, in both themes: the panel is opened from the Window menu, its
+      # picture rectangle is read from the program's own line, and a pixel just inside that rectangle is compared
+      # with the theme's pasteboard. On the dark theme #111111 is right; on the light theme the same raw value is a
+      # black rectangle beside two white monitors, which is the case that can fail. The sample is the corner of the
+      # picture rectangle, not its middle: the middle is the picture itself.
+      # The panel does not paint on every run at every size (the tab it lives on is beside Program), so a case that
+      # paints nothing is run once more before it counts as a failure.
+      - name: The Reference Monitor letterbox follows the theme
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $media = $media -replace '\\', '/'
+          $json = '[["project.create",{"name":"Reference"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["panel.open",{"panel":"reference_monitor"}]]'
+          Set-Content -Path ref-steps.json -Value $json -Encoding utf8
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800')) {
+              $png = "$PWD\reference-$theme-$size.png"
+              $err = "$PWD\reference-$theme-$size.err"
+              $line = $null
+              foreach ($attempt in 1..2) {
+                Remove-Item $png, $err -ErrorAction SilentlyContinue
+                Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+                $env:FILMDRAFT_THEME = $theme
+                $env:FILMDRAFT_SIZE = $size
+                # The picture is the screen alone, drawn at this size. A picture of the window carries its frame and title
+                # bar, so a place the program prints lies 8 px left and 31 px up of the same place in that picture: the
+                # point below fell outside the panel, on the gap beside it, and passed only while the gap had this colour.
+                $env:FILMDRAFT_SHOT_SIZE = $size
+                $env:FILMDRAFT_SHOT = $png
+                $env:FILMDRAFT_SCRIPT = "$PWD\ref-steps.json"
+                $env:FILMDRAFT_LOG_PANELS = '1'
+                $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $err
+                if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size attempt $attempt"; continue }
+                if (-not (Test-Path $png)) { Write-Host "$theme $size attempt $attempt`: the program saved no picture"; continue }
+                $line = Get-Content $err -ErrorAction SilentlyContinue | Select-String 'panel picture: ref ' | Select-Object -Last 1
+                if ($line) { break }
+                Write-Host "$theme $size attempt $attempt`: the Reference Monitor did not paint; running it once more"
+              }
+              if (-not $line) { Write-Host "$theme $size`: the Reference Monitor never painted in two runs"; $failed = $true; continue }
+              $m = [regex]::Match($line.ToString(), 'ref ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) panel=')
+              if (-not $m.Success) { Write-Host "$theme $size`: the picture rectangle could not be read: $line"; $failed = $true; continue }
+              $sx = [int]([double]$m.Groups[1].Value + 4)
+              $sy = [int]([double]$m.Groups[2].Value + 4)
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try { $c = $bmp.GetPixel($sx, $sy) } finally { $bmp.Dispose() }
+              $hex = '{0:X2}{1:X2}{2:X2}' -f $c.R, $c.G, $c.B
+              $want = if ($theme -eq 'light') { 'FFFFFF' } else { '111111' }
+              Write-Host "$theme $size`: the letterbox at $sx,$sy is $hex, and the theme's pasteboard is $want"
+              if ($hex -ne $want) { Write-Host "$theme $size`: the letterbox is $hex and not $want, so this panel is not using the theme"; $failed = $true }
+            }
+          }
+          if ($failed) { Write-Error 'the Reference Monitor letterbox does not follow the theme'; exit 1 }
+      - name: Keep the Reference Monitor pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-reference
+          path: |
+            reference-*.png
+            reference-*.err
+          if-no-files-found: warn
       - name: Keep the window picture
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: filmdraft2027-window
           path: |
-            app-window.png
+            window-*.png
+            window-*.log
+            window-*.err
             app-about.png
           if-no-files-found: warn
 
@@ -850,6 +1485,113 @@ jobs:
           path: |
             ${{ runner.temp }}/iscc-setup.log
           if-no-files-found: warn
+      # The picture steps in THIS job are where the crash shows up - the panels, dropdown, row, themes and window
+      # steps all start the program - so the crash records and the resolver belong here, not only in the acceptance
+      # job. A dump nobody resolves is a dump nobody reads.
+      - name: Keep the crash reports and the event log
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crashes-out | Out-Null
+          if (Test-Path (Join-Path $dir 'Crashes')) {
+            Copy-Item (Join-Path $dir 'Crashes\*') crashes-out -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          foreach ($f in @('events.log', 'hang.dmp', 'hang.dmp.txt')) {
+            if (Test-Path (Join-Path $dir $f)) { Copy-Item (Join-Path $dir $f) crashes-out -Force }
+          }
+          Get-ChildItem crashes-out -Recurse -File | ForEach-Object { Write-Host "$($_.Name): $($_.Length) bytes" }
+      - name: Resolve each crash address to a source line
+        if: always()
+        shell: pwsh
+        run: |
+          $sym = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.pdb -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $sym -or -not $exe) { Write-Host 'no PDB or exe: nothing to resolve'; exit 0 }
+          $symbolizer = Get-Command llvm-symbolizer -ErrorAction SilentlyContinue
+          if (-not $symbolizer) {
+            $candidate = Join-Path $env:ProgramFiles 'LLVM\bin\llvm-symbolizer.exe'
+            if (Test-Path $candidate) { $symbolizer = Get-Item $candidate } else { Write-Host 'llvm-symbolizer not found: crash lines cannot be resolved on this runner'; exit 0 }
+          }
+          foreach ($report in Get-ChildItem (Join-Path $env:LOCALAPPDATA 'FilmDraft Pro\Crashes') -Filter *.json -ErrorAction SilentlyContinue) {
+            $d = Get-Content $report.FullName -Raw | ConvertFrom-Json
+            if (-not $d.exception_address -or -not $d.module_base) { continue }
+            $rva = [int64][Convert]::ToInt64($d.exception_address, 16) - [int64][Convert]::ToInt64($d.module_base, 16)
+            $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
+            Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
+            & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+            # A fault address can land on an instruction the line table does not cover - optimized code has blocks with no
+            # line record - and then the resolver above prints the function and "??:0:0". That is where this stood on
+            # 2026-12-21: RVA 0x1b763b in fd::Editor::paintTimeline, function matched, no line, with the PDB proven to be
+            # that build's own. The instruction boundaries around the fault do carry lines, so the 48 bytes before it are
+            # resolved too and every answer naming a file and a line is printed with how far back it was: the nearest one
+            # below the fault is the block the statement belongs to. Nothing here needs a different build - it only asks
+            # the symbolizer for more addresses than the one the exception handler recorded.
+            for ($back = 1; $back -le 48; $back++) {
+              $candidate = '0x{0:x}' -f ([int64]0x140000000 + $rva - $back)
+              $answer = & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --demangle $candidate 2>$null
+              $text = ($answer -join ' | ')
+              if ($text -match '\.(cpp|h|hpp|c):\d+') { Write-Host ("  fault - {0} byte(s): {1}" -f $back, $text) }
+            }
+          }
+      - name: Upload the crash reports and the event log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-crashes-events-windows
+          path: crashes-out/**
+
+      # A step that starts the program and loses it to an exception inside a window callback ends the job with an exit
+      # code and nothing else: 0xC000041D (-1073740771) on main's own run 50822546869, in the light-theme panels picture,
+      # and again on a branch run in the Arabic workspace picture. The stack the program writes lived under
+      # %LOCALAPPDATA%\FilmDraft Pro and went away with the runner, so the crash could be described but never named.
+      # This copies the crash record into the job's files and uploads it whether the job passed or failed.
+      - name: Collect the crash record
+        if: always()
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crash-record | Out-Null
+          foreach ($n in @('Crashes', 'events.log', 'hang.dmp')) {
+            $p = Join-Path $d $n
+            if (Test-Path $p) { Copy-Item $p -Destination crash-record -Recurse -Force }
+          }
+          Get-ChildItem crash-record -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+      - name: Keep the crash record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-record
+          path: crash-record
+          if-no-files-found: warn
+
+      # The seams are out of the build a person installs, and this job builds with them on because every picture and
+      # script step needs them. So the OFF build is proven here, on the same tree: reconfigure without the option (only
+      # the two translation units that read it rebuild), set FILMDRAFT_SHOT and FILMDRAFT_SCRIPT, and require that no
+      # picture appears and that the program is still running. Without this, a green pull request would only say that
+      # the ON build still takes pictures.
+      - name: The build without the seams ignores FILMDRAFT_SHOT and FILMDRAFT_SCRIPT
+        if: always()
+        shell: pwsh
+        run: |
+          cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=OFF
+          if ($LASTEXITCODE -ne 0) { Write-Error 'configure without QD_UI_TEST_SEAMS failed'; exit 1 }
+          cmake --build --preset windows-release --target FilmDraftPro2027
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the build without the seams failed'; exit 1 }
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by the build without the seams'; exit 1 }
+          $shot = Join-Path $env:RUNNER_TEMP 'noseams-shot.png'
+          $script = Join-Path $env:RUNNER_TEMP 'noseams-script.json'
+          Set-Content -Path $script -Value '[["project.create",{"name":"NoSeams","location":"C:/noseams"}]]'
+          $env:FILMDRAFT_SHOT = $shot
+          $env:FILMDRAFT_SCRIPT = $script
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 25
+          $alive = -not $p.HasExited
+          if ($alive) { $p.Kill() }
+          if (Test-Path $shot) { Write-Error 'the build without the seams wrote a picture: the picture seam is compiled in'; exit 1 }
+          if (-not $alive) { Write-Error 'the build without the seams acted on FILMDRAFT_SCRIPT and exited: the script seam is compiled in'; exit 1 }
+          Write-Host 'no picture and still running: the seams are out of this build'
 
   # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
   # shader or GPU-path change could reach main without MSVC ever compiling it. This job compiles it and runs the same
@@ -891,7 +1633,7 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON 2>&1 | Tee-Object -FilePath configure-gpu.txt
+          cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON -DQD_UI_TEST_SEAMS=ON 2>&1 | Tee-Object -FilePath configure-gpu.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # QD_WITH_GPU=ON only asks for the backend: when the Vulkan SDK or glslangValidator is missing, CMake warns and
       # quietly turns it off, and this job would then be green while compiling none of the GPU path - the exact thing
@@ -910,6 +1652,60 @@ jobs:
         run: |
           .\build\windows-gpu\qd-tests.exe 2>&1 | Tee-Object -FilePath qd-tests-gpu.txt
           exit $LASTEXITCODE
+      # A GPU build runs checks a GPU-less runner skips (the effects and transfer suites return early without a
+      # device), so it has its own platform key and its own pinned numbers. It had no count gate at all: a GPU build
+      # that silently lost every check still reported a green run.
+      - name: Count gate (GPU build)
+        if: always()
+        shell: pwsh
+        run: |
+          Set-Content -Path changed.txt -Value "" -Encoding utf8
+          if ("${{ github.event_name }}" -eq "pull_request") {
+            git fetch --no-tags origin "${{ github.base_ref }}"
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD" | Set-Content -Path changed.txt -Encoding utf8
+          }
+          python tools/ci/count_gate.py --platform windows-gpu --kind qd-tests --output qd-tests-gpu.txt --changed-file changed.txt
+          exit $LASTEXITCODE
+      - name: Keep the counts this job measured
+        if: always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: counts-windows-gpu
+          path: qd-tests-gpu.txt
+          retention-days: 1
+          if-no-files-found: warn
+
+      # This job compiles the Vulkan path and asserts the backend was enabled, but a hosted runner has no GPU and no
+      # Vulkan driver, so the device tests skip themselves: `gpu_matches_cpu_reference` prints "(no GPU/driver
+      # available - skipped)" and every GPU comparison in the suite skips with it. Green here therefore means "the
+      # Vulkan path compiles with MSVC and the rest of the suite passes", not "the GPU path runs on Windows". The
+      # Vulkan path is executed on the Linux job, where lavapipe provides a software Vulkan device. Said in the run's
+      # own summary, where the next person to read a green tick will see it, instead of only in a comment here.
+      - name: What this job proved, and what it did not
+        if: always()
+        shell: pwsh
+        run: |
+          $enabled = $false
+          if (Test-Path configure-gpu.txt) {
+            $enabled = [bool](Select-String -Path configure-gpu.txt -Pattern 'Vulkan GPU backend enabled' -Quiet)
+          }
+          $skipped = 0
+          if (Test-Path qd-tests-gpu.txt) {
+            $skipped = (Select-String -Path qd-tests-gpu.txt -Pattern 'no GPU/driver available|no GPU - skipped' | Measure-Object).Count
+          }
+          $lines = @(
+            '## The GPU job: what it proves',
+            '',
+            "- The Vulkan backend was configured and compiled: **$enabled**.",
+            "- GPU device tests that skipped for want of a driver: **$skipped** line(s) in the test log."
+          )
+          if ($skipped -gt 0) {
+            $lines += ''
+            $lines += 'This runner has no Vulkan driver, so the device comparisons skip: green here means the Vulkan path **compiles** with MSVC and the rest of the suite passes, not that it runs on Windows.'
+            $lines += 'The Vulkan path is executed on the Linux job, where lavapipe - a software Vulkan implementation - provides a device.'
+          }
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          $lines | ForEach-Object { Write-Host $_ }
 
   # Main is the only writer of .github/expected_counts.json. No pull request edits it, so two lanes adding a test can
   # no longer conflict on it for a number the increase rule already allows: an increase, and a suite the file has
@@ -917,7 +1713,9 @@ jobs:
   # number actually moved, so a run it triggers finds nothing to write and the two settle instead of chasing.
   record-counts:
     name: Record the counts main measured
-    needs: [linux, tsan, asan, qcore-tsan, windows]
+    # Every job, not five of them. With gates, fuzz, windows-gpu and acceptance left out, a red run still wrote its
+    # numbers into main: the file main measures everything against was updated by a run that had failed.
+    needs: [linux, tsan, asan, qcore-tsan, windows, windows-gpu, gates, fuzz, acceptance]
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -945,6 +1743,7 @@ jobs:
           record tsan junit counts/counts-qcore-tsan/qcore-tsan-junit.xml
           record windows qd-tests counts/counts-windows/qd-tests.txt
           record windows junit counts/counts-windows/qcore-junit.xml
+          record windows-gpu qd-tests counts/counts-windows-gpu/qd-tests-gpu.txt
       - name: Commit only when a number actually moved
         run: |
           set -e
@@ -957,3 +1756,481 @@ jobs:
           git add .github/expected_counts.json
           git commit -m "ci: record the counts main measured in run ${{ github.run_id }}"
           git push
+      # The reader opens one file, in date order. The lanes write one file each, so they never touch the same path.
+      - name: Assemble the mistakes log
+        run: |
+          set -e
+          python3 tools/ci/mistakes.py --check-fragments
+          python3 tools/ci/mistakes.py --assemble
+          if git diff --quiet -- docs/mistakes.md; then
+            echo "the mistakes log is already assembled: nothing to commit"
+            exit 0
+          fi
+          git config user.name "Instinct"
+          git config user.email "instinct@localhost"
+          git add docs/mistakes.md
+          git commit -m "docs: assemble the mistakes log from docs/mistakes.d"
+          git push
+
+  # The owner's measure of "the program is done": a whole editing job driven through the program's own handlers and
+  # every row of the export matrix written out, then read back. Not a unit test and not a smoke test: if this is red,
+  # the program does not do the job, and a pull request that makes it red does not merge.
+  acceptance:
+    name: acceptance (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 240
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
+      - name: Build
+        run: cmake --build --preset windows-release
+      - name: The job - cut, dissolve, grade, title, normalize, save, reopen, export every row
+        shell: pwsh
+        timeout-minutes: 120
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          $cli = Get-ChildItem -Path build\windows-release -Filter qdraft-cli.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          if (-not $cli) { Write-Error 'qdraft-cli.exe was not built'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          python tools/ci/acceptance_film.py --app $exe.FullName --cli $cli.FullName --out acceptance-out
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the acceptance run failed: the table above says which rows and why'; exit 1 }
+      # The board names every effect and every one of its parameters; the engine has its own name for each. This step
+      # asks the program for both sides of that: every effect in the catalog is put on a real clip, the clip is read
+      # back through clip.get - the call the Effect Controls panel makes - and one line per parameter is written. The
+      # app fails the step when an effect reports no parameters or cannot be swept at all, so a table with a hole in it
+      # cannot pass as a table.
+      # The sweep's single case, before the sweep: one effect added the way the sweep adds it, then the clip read back
+      # with every id printed - the clip the sweep held, the clip clip.get answered for, what the add returned, and the
+      # ids the clip reported before and after. A 129-effect run cannot tell "the add did nothing" from "the report
+      # left it out", and that difference decides which of the two is broken. The sweep does not run if this fails.
+      - name: One effect, added and read back - the sweep's single case
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'effects-probe'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $dir = $out -replace '\\','/'
+          $media = (Resolve-Path tests\media\acceptance\clip-a.mp4).Path -replace '\\','/'
+          $json = '[["project.create",{"name":"EffectsProbe","location":"' + $dir + '"}],' +
+                  '["sequence.create",{"name":"Probe","width":1920,"height":1080,"fps":25}],' +
+                  '["media.importChecked",{"files":["' + $media + '"]}],' +
+                  '["timeline.place",{"media":[0]}],' +
+                  '["effects.probe",{"type":"filter.blur"}]]'
+          try { $null = $json | ConvertFrom-Json } catch { Write-Error "the probe script is not valid JSON: $_"; exit 1 }
+          [System.IO.File]::WriteAllText("$out\script.json", $json, (New-Object System.Text.UTF8Encoding($false)))
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SCRIPT = "$out\script.json"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$out\trace.txt"
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$out\app.log" -RedirectStandardError "$out\app.err"
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Error 'the probe did not return within 5 minutes'; exit 1 }
+          Get-Content "$out\trace.txt" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$out\app.err" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$out\app.log" -ErrorAction SilentlyContinue | Write-Host
+          if ($p.ExitCode -ne 0) { Write-Error "the probe failed (exit $($p.ExitCode)): the lines above carry every id and every answer"; exit 1 }
+      - name: Keep what the probe said
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: effects-probe
+          path: |
+            effects-probe/script.json
+            effects-probe/trace.txt
+            effects-probe/app.log
+            effects-probe/app.err
+          if-no-files-found: warn
+      - name: The effects sweep - every effect in the catalog, and the parameters it reports
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'effects-sweep'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $dir = $out -replace '\\','/'
+          $media = (Resolve-Path tests\media\acceptance\clip-a.mp4).Path -replace '\\','/'
+          $json = '[["project.create",{"name":"EffectsSweep","location":"' + $dir + '"}],' +
+                  '["sequence.create",{"name":"Sweep","width":1920,"height":1080,"fps":25}],' +
+                  '["media.importChecked",{"files":["' + $media + '"]}],' +
+                  '["timeline.place",{"media":[0]}],' +
+                  '["effects.sweep",{"out":"' + $dir + '/effects.tsv"}]]'
+          # The script is checked here, before the program is started: it is built by concatenation, and the first
+          # version of it closed the project.create object with ']]' instead of '}],' - not JSON at all, so every run
+          # failed before the program read a single step. A parse in the step says that in one line.
+          try { $parsed = $json | ConvertFrom-Json } catch { Write-Error "the sweep script is not valid JSON: $_"; exit 1 }
+          if (@($parsed).Count -lt 1) { Write-Error 'the sweep script has no steps'; exit 1 }
+          # Written byte for byte: UTF-8 with no BOM and no added line ending, so the bytes the program reads are the
+          # bytes printed above.
+          [System.IO.File]::WriteAllText("$out\script.json", $json, (New-Object System.Text.UTF8Encoding($false)))
+          if (-not (Test-Path "$out\script.json")) { Write-Error 'the sweep script was not written'; exit 1 }
+          $bytes = [System.IO.File]::ReadAllBytes("$out\script.json")
+          Write-Host "the script file holds $($bytes.Length) bytes, first four: $(($bytes[0..3] | ForEach-Object { $_.ToString('x2') }) -join ' ')"
+          Write-Host $json
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SCRIPT = "$out\script.json"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$out\trace.txt"
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$out\app.log" -RedirectStandardError "$out\app.err"
+          $failed = $false
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host 'HANG: the sweep did not return within 10 minutes'; $failed = $true }
+          Get-Content "$out\app.log" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$out\app.err" -ErrorAction SilentlyContinue | Write-Host
+          if (-not $failed -and $p.ExitCode -ne 0) { Write-Host "the sweep exited with $($p.ExitCode)"; $failed = $true }
+          if (-not (Test-Path "$out\effects.tsv")) { Write-Host 'the sweep wrote no table'; $failed = $true }
+          else {
+            $rows = @(Get-Content "$out\effects.tsv" | Select-Object -Skip 1)
+            $kinds = @($rows | ForEach-Object { ($_ -split "`t")[0] } | Sort-Object -Unique)
+            Write-Host "$($rows.Count) parameter rows from kinds: $($kinds -join ', ')"
+            if ($rows.Count -lt 1) { Write-Host 'the sweep table has no parameter rows'; $failed = $true }
+          }
+          if ($failed) {
+            # A failure has to say what the program was given, what it answered and how far it got. The first runs of
+            # this step failed with "exited with 2" and an empty stderr, which reads as "an effect did not report" when
+            # the truth was that the program said nothing at all - so each of the three is printed even when empty.
+            Write-Host '--- the script the run was given'
+            Write-Host "FILMDRAFT_SCRIPT = $($env:FILMDRAFT_SCRIPT)"
+            if (Test-Path "$out\script.json") { Write-Host (Get-Content "$out\script.json" -Raw) } else { Write-Host 'script.json: not written' }
+            Write-Host '--- what the program answered'
+            foreach ($name in @('app.err', 'app.log')) {
+              $lines = @(Get-Content "$out\$name" -ErrorAction SilentlyContinue)
+              if ($lines.Count -eq 0) { Write-Host "$($name): empty - the program said nothing on this channel" }
+              else { Write-Host "$($name):"; $lines | Write-Host }
+            }
+            Write-Host '--- the steps it recorded'
+            if (Test-Path "$out\trace.txt") {
+              $trace = @(Get-Content "$out\trace.txt")
+              if ($trace.Count -eq 0) { Write-Host 'trace.txt: empty - the run ended before its first step' } else { $trace | Write-Host }
+            } else { Write-Host 'trace.txt: not written' }
+            Write-Host "--- exit code: $($p.ExitCode)"
+            Write-Error 'the effects sweep failed; the four sections above say what it was given, what it answered, how far it got and how it ended'
+            exit 1
+          }
+      - name: The effects table
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: effects-sweep
+          path: |
+            effects-sweep/effects.tsv
+            effects-sweep/app.log
+            effects-sweep/app.err
+            effects-sweep/trace.txt
+          if-no-files-found: warn
+      - name: What the run said and what it measured
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-report
+          path: |
+            acceptance-out/app.log
+            acceptance-out/trace.log
+            acceptance-out/Acceptance.fdproj
+            acceptance-out/exports/acceptance_manifest.tsv
+            acceptance-out/*.ppm
+            acceptance-out/*.png
+          if-no-files-found: warn
+      - name: The files themselves, when something went wrong
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: acceptance-files
+          path: acceptance-out/exports/**
+          if-no-files-found: warn
+      # This job runs the program end to end, so a crash here leaves the same record behind as the picture steps.
+      - name: Collect the crash record
+        if: always()
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crash-record | Out-Null
+          foreach ($n in @('Crashes', 'events.log', 'hang.dmp')) {
+            $p = Join-Path $d $n
+            if (Test-Path $p) { Copy-Item $p -Destination crash-record -Recurse -Force }
+          }
+          Get-ChildItem crash-record -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+      - name: Keep the crash record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-record
+          path: crash-record
+          if-no-files-found: warn
+
+  # The early path of a screen: the steps run before the window is shown, and FILMDRAFT_SHOT's timer is what ends the
+  # run. If a step does not return, nothing paints, nothing is pictured and the process answers no message - which is
+  # the freeze the owner reported and the walkthrough lane reproduced. Three runs, because it is timing-dependent: the
+  # same five steps exit 0 on one screen and hang on the next in the same job.
+  #
+  # A dump is the point of this job. 0xC0000409 is a fastfail, which runs no handler and leaves no report of its own,
+  # so WER is told to write a full dump for this program while the job runs, and the key is removed at the end. A hang
+  # keeps its process alive, so a dump is taken of it with comsvcs before it is killed.
+  screen-early-path:
+    name: the early path (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
+      - name: Build
+        run: cmake --build --preset windows-release
+      # The case he hit first: a file the checker refuses. This runs BEFORE the clean runs, because a clean import
+      # that survives proves nothing about the freeze - the freeze was on the refused path.
+      #
+      # The assertion here is not exit 0, and cannot be: media.importChecked hands the refusal back to the script,
+      # and the script stops at the step that failed, so a run that refuses a file ends with code 2 (a step reported
+      # an error). What this step demands instead is that the process CAME BACK - inside the watchdog, with that code
+      # and not a crash code - and that the trace shows the file was really refused. A picture of a frozen window is
+      # still a picture, so no picture is accepted here either; exit 0 on a live window is the next step's job, where
+      # three clean runs and the Import button all have to end that way.
+      - name: A file the checker refuses, imported, with the watchdog on
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'repro'
+          $dir = Join-Path $out 'corrupt'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          # A real clip cut to 4 KB: the header is there and the data is not, which is what the checker refuses.
+          $src = Join-Path (Resolve-Path tests\media\acceptance).Path 'clip-a.mp4'
+          $bytes = [System.IO.File]::ReadAllBytes($src)
+          [System.IO.File]::WriteAllBytes((Join-Path $dir 'truncated.mp4'), $bytes[0..4095])
+          # A still from the fuzz corpus, so the same path sees a second file it will not take.
+          Copy-Item fuzz\corpus\psd\a.psd (Join-Path $dir 'a.psd') -Force
+          $d = $dir -replace '\\','/'
+          # Two files, one of them refused, and no step after the import: the script stops at the step that failed,
+          # so anything placed after it would never run - and on the first run of this step, it did not. The still
+          # that imported is in the log as opened, and the refusal is in the trace.
+          $steps = '[["project.create",{"name":"Refused","location":"' + $d + '"}],' +
+                   '["media.importChecked",{"files":["' + $d + '/truncated.mp4","' + $d + '/a.psd"]}]]'
+          [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
+          $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
+          $env:FILMDRAFT_SHOT = "$dir\shot.png"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$dir\trace.txt"
+          $env:FILMDRAFT_THEME = 'dark'
+          $env:FILMDRAFT_WATCHDOG = '20'
+          Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
+          $verdict = 'unknown'
+          $code = -1
+          if (-not $p.WaitForExit(90000)) {
+            $verdict = 'HANG'
+            Write-Host "refused file: HANG - dumping pid $($p.Id)"
+            & rundll32.exe comsvcs.dll, MiniDump $p.Id "$dir\hang.dmp" full
+            Start-Sleep -Seconds 10
+            $p.Kill()
+            $p.WaitForExit(10000)
+          } else {
+            # Windows hands a crash code back as a negative int; 0xC0000005 reads as -1073741819, so it is widened
+            # before it is compared to anything.
+            $code = [int64]$p.ExitCode
+            if ($code -lt 0) { $code += 4294967296 }
+            if ($code -eq 2) { $verdict = 'exit 2 (a step reported an error: the refusal)' }
+            elseif ($code -ge 3221225472) { $verdict = "crash 0x$('{0:X8}' -f $code)" }
+            else { $verdict = "exit $code" }
+          }
+          Write-Host "refused file: $verdict"
+          Get-Content "$dir\trace.txt" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$dir\app.log" -ErrorAction SilentlyContinue | Select-Object -Last 10 | Write-Host
+          Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\Crashes\*" $out -Recurse -ErrorAction SilentlyContinue
+          # Three things have to be true, and no one of them alone is enough:
+          # 1. the program came back inside the watchdog - a hang is the failure this step exists for;
+          # 2. it came back with code 2, the step error the refusal is, and not a crash code;
+          # 3. the trace shows the file WAS refused, so a run where it was silently accepted cannot pass as proof.
+          $refused = @()
+          foreach ($f in @("$dir\app.err", "$dir\app.log", "$dir\trace.txt")) {
+            if (Test-Path $f) {
+              $refused += Select-String -Path $f -Pattern 'truncated.mp4' -SimpleMatch -ErrorAction SilentlyContinue |
+                          Where-Object { $_.Line -match 'cannot open|Invalid data|refus' }
+            }
+          }
+          # The import says how many it took: one of the two, never two, so a run where the truncated file was quietly
+          # accepted cannot pass on the refusal line alone.
+          $imported = Select-String -Path "$dir\app.err" -Pattern 'media.importChecked: 1 of 2 imported' -SimpleMatch -ErrorAction SilentlyContinue
+          $steps_ran = Select-String -Path "$dir\trace.txt" -Pattern 'script step: media.importChecked' -SimpleMatch -ErrorAction SilentlyContinue
+          if ($verdict -eq 'HANG') {
+            Write-Error 'the refused file never came back: no exit in 90 s, so the interface froze on it'
+            exit 1
+          }
+          if ($code -ne 2) {
+            Write-Error "the refused file did not come back as the step error it is ($verdict): code 2 is the refusal, anything else is a crash or a silent exit"
+            exit 1
+          }
+          if (-not $refused) {
+            Write-Error 'the truncated file was not refused: the checker accepted it, so this run proves nothing'
+            exit 1
+          }
+          if (-not $imported) {
+            Write-Error 'the import did not report one of two: either both were taken or neither was, and neither case is the refusal this step is about'
+            exit 1
+          }
+          if (-not $steps_ran) {
+            Write-Error 'the trace does not show the import step running: the run ended before it, so the refusal was never reached'
+            exit 1
+          }
+          Write-Host "the refused file came back inside the watchdog as a step error, not a hang and not a crash: $($refused[0].Line.Trim())"
+          Write-Host 'the run that must exit 0 on a live window is the next step: three clean runs and the Import button'
+      - name: The five steps, three times, with a dump when one of them does not return
+        shell: pwsh
+        timeout-minutes: 40
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'repro'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $dumps = Join-Path $out 'wer'
+          New-Item -ItemType Directory -Force $dumps | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\FilmDraftPro2027.exe'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $media = (Resolve-Path tests\media\acceptance).Path -replace '\\','/'
+          $clean = 0; $hung = 0; $crashed = 0
+          for ($i = 1; $i -le 3; $i++) {
+            $dir = Join-Path $out "run$i"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            $d = $dir -replace '\\','/'
+            $steps = '[["project.create",{"name":"Review","location":"' + $d + '"}],' +
+                     '["sequence.create",{"name":"Review 1080p25","width":1920,"height":1080,"fps":25}],' +
+                     '["media.importChecked",{"files":["' + $media + '/clip-a.mp4","' + $media + '/clip-b.mp4","' + $media + '/clip-c.mp4"]}],' +
+                     '["timeline.place",{"media":[0,1,2]}],["clip.select",{"index":0}]]'
+            [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
+            $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
+            $env:FILMDRAFT_SHOT = "$dir\shot.png"
+            $env:FILMDRAFT_THEME = 'dark'
+            # The program's own hang watchdog: 20 s without a beat and it writes a minidump of the whole process and
+            # says so beside it. A healthy run of these steps ends in about 3 s, so it never fires on one.
+            $env:FILMDRAFT_WATCHDOG = '20'
+            Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" -Force -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
+            if (-not $p.WaitForExit(90000)) {
+              $hung++
+              Write-Host "run ${i}: HANG - the process is alive and answering nothing; dumping pid $($p.Id)"
+              & rundll32.exe comsvcs.dll, MiniDump $p.Id "$dir\hang.dmp" full
+              Start-Sleep -Seconds 10
+              $p.Kill()
+              $p.WaitForExit(10000)
+            } elseif ($p.ExitCode -eq 0) {
+              $clean++
+              Write-Host "run ${i}: exit 0, picture $((Get-Item "$dir\shot.png" -ErrorAction SilentlyContinue).Length) bytes"
+            } else {
+              $crashed++
+              Write-Host "run ${i}: exit $($p.ExitCode) (0x$('{0:X8}' -f $p.ExitCode))"
+            }
+            Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
+          }
+          # The owner's own route, which is not the scripted one: an empty project, then the Import button on the
+          # project panel ("Import media to start"). The click opens the Windows file dialog, and on a runner nobody
+          # can answer it, so the process waiting there is the program behaving - not the freeze this job exists for.
+          # The claim of this run is narrower and true: the click reached the dialog (comdlg32.dll loaded in the
+          # process) and the program was alive behind it. A process that dies on the click, or one that is still
+          # alive 30 seconds later with no dialog module at all, is the freeze, and that is what fails the step.
+          $dir = Join-Path $out 'import'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $d = $dir -replace '\\','/'
+          $steps = '[["project.create",{"name":"ImportButton","location":"' + $d + '"}],["ui.clickHit",{"hit":"prj:empty-import"}]]'
+          [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
+          $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
+          $env:FILMDRAFT_SHOT = "$dir\shot.png"
+          Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
+          $dialogOpened = $false
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Get-Date) -lt $deadline -and -not $dialogOpened) {
+            if ($p.HasExited) { break }
+            try {
+              if ((Get-Process -Id $p.Id -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'comdlg32.dll' }) {
+                $dialogOpened = $true
+              }
+            } catch { }
+            if (-not $dialogOpened) { Start-Sleep -Milliseconds 500 }
+          }
+          if ($p.HasExited) {
+            $crashed++
+            $code = [int64]$p.ExitCode
+            if ($code -lt 0) { $code += 4294967296 }
+            Write-Host "import button: the process ended instead of showing the dialog (code $code)"
+          } elseif ($dialogOpened) {
+            $clean++
+            Write-Host 'import button: the file dialog opened and the program is alive behind it - the click reached the dialog and nothing froze on the way'
+            $p.Kill()
+            $p.WaitForExit(10000)
+          } else {
+            $hung++
+            Write-Host "import button: HANG - 30 s after the click, no dialog module and no exit; dumping pid $($p.Id)"
+            & rundll32.exe comsvcs.dll, MiniDump $p.Id "$dir\hang.dmp" full
+            Start-Sleep -Seconds 10
+            $p.Kill()
+            $p.WaitForExit(10000)
+          }
+          Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" $dir -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" $out -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\Crashes\*" $out -Recurse -ErrorAction SilentlyContinue
+          Write-Host "runs: $clean clean, $hung hung, $crashed ended without the dialog (three scripted, one through the Import button)"
+          if ($hung -gt 0) { Write-Error "the early path hung: $hung run(s) alive with no dialog and no exit after 30 s, dump in the artifact"; exit 1 }
+          if ($crashed -gt 0) { Write-Error "the early path crashed or ended early in $crashed run(s): the dump is in the artifact"; exit 1 }
+          Write-Host 'no hang and no crash in three runs'
+      - name: The dumps and what the program said
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screen-early-path
+          path: repro/**
+          if-no-files-found: warn
+      - name: The WER key goes away with the job
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\FilmDraftPro2027.exe' -Recurse -Force -ErrorAction SilentlyContinue
+          if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\FilmDraftPro2027.exe') { Write-Error 'the WER key outlived the job' }

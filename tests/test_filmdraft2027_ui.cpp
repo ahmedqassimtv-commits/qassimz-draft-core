@@ -16,6 +16,7 @@
 
 #include "qd/gpu/Gpu.h"
 #include "Editor.h"
+#include "Style.h"  // S::panelGutter and C::gutter, the layout constants the checks below measure against
 #include "Version.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
@@ -55,7 +56,11 @@ struct FakeHost : fd::Host {
     void capture(bool) override {}
     std::vector<std::string> openFiles(const std::string&, const std::vector<fd::FileType>&, bool) override { return {}; }
     std::string saveFile(const std::string&, const std::vector<fd::FileType>&, const std::string&, const std::string&) override { return {}; }
-    int ask(const std::string&, const std::string&, int, const std::vector<std::string>&) override { return 1; }
+    std::vector<std::string> asks;  // every dialog the interface put in front of the person, in order
+    int ask(const std::string& title, const std::string& message, int, const std::vector<std::string>&) override {
+        asks.push_back(title + ": " + message);
+        return 1;
+    }
     void about() override {}
     void post(std::function<void()> fn) override { fn(); }
     void quit() override {}
@@ -659,12 +664,30 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
         return draftui::Rect{};
     };
     const auto src = at("source"), prog = at("program"), props = at("properties"), tl = at("timeline"), proj = at("project");
-    FCHECK(src.x == 4 && src.y == 74 && std::abs(src.w - 562) <= 1 && std::abs(src.h - 392) <= 1);
-    FCHECK(std::abs(prog.x - 570) <= 1 && std::abs(props.x - 1136) <= 1 && std::abs(props.right() - 1436) <= 1);
-    FCHECK(std::abs(tl.x - 408) <= 1 && std::abs(tl.w - 980) <= 1 && std::abs(proj.w - 360) <= 1 && std::abs(tl.bottom() - 896) <= 1);
-    // A panel's fill (#1E1E1E) inside Program's tab row, and the 4 px gap (#111111) between Source and Program.
-    FCHECK(px(900, 80) == draftui::rgb(0x1E1E1E));
-    FCHECK(px(568, 200) == draftui::rgb(0x111111));
+    // Two constants meet here and they are not the same number's business: S::frameMargin (4) is the window's own
+    // margin round the workspace - Frame.cpp sets the area from it - and S::panelGutter (8) is the gap between two
+    // panels, which is the owner's and not the board's 4. The margin does not move when the gutter does, because the
+    // gutter only ever sits between two panels, and every panel edge that meets a gutter sits on it exactly. Row 2 is
+    // Project 360 | Tools 36 | Timeline 980 | Audio Meters 44, so the timeline starts after Tools and not after
+    // Project - the 36 px strip is in the chain and a check that skips it is checking a layout that does not exist.
+    const float gap = fd::S::panelGutter, margin = fd::S::frameMargin;
+    const auto tools = at("tools");
+    std::fprintf(stderr,
+                 "layout: gap %g margin %g | src %g,%g %gx%g | prog %g..%g | props %g..%g | proj %g..%g | tools %g..%g | "
+                 "tl %g..%g bottom %g\n",
+                 double(gap), double(margin), double(src.x), double(src.y), double(src.w), double(src.h), double(prog.x),
+                 double(prog.right()), double(props.x), double(props.right()), double(proj.x), double(proj.right()),
+                 double(tools.x), double(tools.right()), double(tl.x), double(tl.right()), double(tl.bottom()));
+    FCHECK(std::abs(src.x - margin) <= 1 && std::abs(src.y - (fd::S::menuBar + fd::S::header + margin)) <= 1 &&
+           std::abs(src.w - 562) <= 4 + gap && std::abs(src.h - 392) <= gap);
+    FCHECK(std::abs(prog.x - (src.right() + gap)) <= 1 && std::abs(props.x - (prog.right() + gap)) <= 1 &&
+           std::abs(props.right() - (1440 - margin)) <= 1);
+    FCHECK(std::abs(proj.x - margin) <= 1 && std::abs(tools.x - (proj.right() + gap)) <= 1 &&
+           std::abs(tl.x - (tools.right() + gap)) <= 1 && std::abs(tl.bottom() - (900 - margin)) <= 1);
+    // A panel's fill (#1E1E1E) inside Program's tab row, and the gap between Source and Program, which is the
+    // window's own colour - not the picture's letterbox, which is the sameness the owner read as one surface.
+    FCHECK(px(int(prog.x + prog.w / 2), 80) == draftui::rgb(0x1E1E1E));
+    FCHECK(px(int(src.right()) + int(gap) / 2, 200) == fd::C::gutter);
     // Dragging the Info-less History tab... : drag the Effects tab onto Program's left edge docks it there.
     paintAll();
     const auto projTabs = at("project");
@@ -698,6 +721,44 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(ed.referenceForTests().gang == 0 && ed.referenceForTests().view == 0);
 }
 #endif
+
+FTEST(filmdraft2027_audio_device_answering_late_is_disposed_by_the_opener) {
+    // Opening the audio device can block on hardware, so it runs on its own thread. If the editor lets go while the
+    // device is still answering, the opener must close the handle itself and free the playback it owns, rather than
+    // touching an editor that may be gone.
+    auto* fake = reinterpret_cast<qd_audio_output*>(std::uintptr_t(1));
+    fd::Editor::AudioSlot live;
+    live.opening = true;
+    FCHECK(!fd::audioSlotDeliversAfterTheEditorLetGo(live, fake));  // the editor is still there: it takes the device
+    FCHECK(live.out == fake);
+    FCHECK(!live.opening);
+
+    fd::Editor::AudioSlot late;
+    late.opening = true;
+    late.closed = true;  // stopPlayback ran while the device was answering
+    FCHECK(fd::audioSlotDeliversAfterTheEditorLetGo(late, fake));  // the opener closes it
+    FCHECK(late.out == nullptr);
+    FCHECK(!late.opening);
+
+    fd::Editor::AudioSlot gaveUp;
+    gaveUp.opening = true;
+    gaveUp.gaveUp = true;  // the wait is over: play silently
+    FCHECK(fd::audioSlotDeliversAfterTheEditorLetGo(gaveUp, fake));
+    FCHECK(gaveUp.out == nullptr);
+}
+
+FTEST(filmdraft2027_scrub_moves_a_number_by_dragging) {
+    // Premiere's convention: a number can be scrubbed. Drag right to increase, left to decrease; Shift is fine, Ctrl or
+    // Alt is coarse; the value stays inside its range and keeps the decimals the field had. Typing is unaffected - the
+    // scrub only starts once the pointer has moved, which the field's own handler enforces.
+    FCHECK(fd::scrubValueForTest("50", 10, 1, 0, 0, 100) == "60");
+    FCHECK(fd::scrubValueForTest("50", -10, 1, 0, 0, 100) == "40");
+    FCHECK(fd::scrubValueForTest("50", 10, 1, fd::ModShift, 0, 100) == "51");
+    FCHECK(fd::scrubValueForTest("50", 10, 1, fd::ModCtrl, 0, 100) == "100");
+    FCHECK(fd::scrubValueForTest("50", -100, 1, 0, 0, 100) == "0");
+    FCHECK(fd::scrubValueForTest("1.50", 10, 0.1, 0, 0, 10) == "2.50");
+    FCHECK(fd::scrubValueForTest("0.00", 0, 1, 0, 0, 10) == "0.00");
+}
 
 FTEST(filmdraft2027_a_render_never_creates_the_graphics_device) {
     // The graphics device is created on a worker by qd_gpu_prepare, never by a render: the interface thread renders
@@ -750,8 +811,70 @@ FTEST(filmdraft2027_opening_a_clip_never_creates_the_graphics_device) {
     FCHECK(qd::gpu::synchronousDeviceCreations() == before);
 }
 
-// The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
-// panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
+// Issue #75, the interface half: an import goes through the isolated media checker, and every wait it needs happens on
+// a thread of its own. On this platform there is no worker, so the checker says so once and the file is imported exactly
+// as before - which is the contract that keeps a Linux build and a Windows machine without the worker working. What is
+// being checked here is that the path exists, that it ends, and that it does not read the file before asking.
+FTEST(filmdraft2027_import_goes_through_the_isolated_checker) {
+    FakeHost host(freshDir("fd2027_sandbox_import"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    ed.importThroughCheckerForTests({media});
+    // The import ran to the end: the checker reported, and the file it accepted is in the project.
+#ifdef _WIN32
+    // The worker is a Windows program: there it starts and answers for the file, and the program says so.
+    FCHECK(ed.sandboxStateForTests() == 1);
+#else
+    // No worker on this platform, and the program says that rather than pretending it checked.
+    FCHECK(ed.sandboxStateForTests() == 2);
+#endif
+    FCHECK(!ed.sandboxBusyForTests());
+    FCHECK(!ed.mediaPathsForTests().empty());
+}
+
+// The interface must never wait for the checker. Pressing Import and double-clicking an item in the project panel both
+// come through checkThenImport, and that function used to join the checker thread on the thread that draws the window:
+// a checker that took a moment froze the program before a single file had been imported, which is the freeze the owner
+// reported on both entries. Two imports in a row are used here because the second is the one that used to wait; on this
+// platform the check itself is instant, so what is being proved is that the call returns and queues rather than joins.
+FTEST(filmdraft2027_import_never_waits_on_the_interface_thread) {
+    FakeHost host(freshDir("fd2027_import_nowait"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    ed.importThroughCheckerNoWaitForTests({media});
+    ed.importThroughCheckerNoWaitForTests({media});
+    // Both are in the project once the queue has drained, and the second did not start a second import of the first.
+    for (int i = 0; i < 200 && ed.sandboxBusyForTests(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    FCHECK(!ed.sandboxBusyForTests());
+    FCHECK(ed.mediaPathsForTests().size() == 1);
+}
+
+// A script has no window between its steps, so media.import has to leave the project in the state the step describes.
+// It did not: the step returned as soon as the checker's thread had started, and the step after it - and the acceptance
+// run's sequence step - read a project with nothing in it. This is the check that fails when the import stops waiting
+// for the checker's answer.
+FTEST(filmdraft2027_a_script_import_finishes_before_the_step_returns) {
+    FakeHost host(freshDir("fd2027_script_import"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    const std::string steps = "[[\"project.create\",{\"name\":\"Scripted\"}],[\"media.newBin\",{}],[\"media.import\",{\"files\":[\"" +
+                              media + "\"]}]]";
+    FCHECK(ed.runCheckScript(steps).empty());
+    // The file is in at the moment the step returned, and no frame was painted to make it so.
+    FCHECK(ed.mediaPathsForTests().size() == 1);
+    FCHECK(ed.projectListRows().size() == 2);  // the bin, and the item under it
+    FCHECK(host.paintNowCalls == 0);
+    FCHECK(!ed.sandboxBusyForTests());
+}
+
 // The Slip (Y) and Slide (U) tools: a drag on a clip changes the source under it (Slip) or moves it between its
 // neighbours, which give and take the same length (Slide). Before this, a drag with either tool moved the clip.
 FTEST(filmdraft2027_slip_and_slide_tools_edit_the_clip) {
@@ -811,6 +934,86 @@ FTEST(filmdraft2027_slip_and_slide_tools_edit_the_clip) {
     FCHECK(near(get(b).at("start").asNumber(), 2.0));
 }
 
+// A click on an empty stretch of a track selects the gap there, and Ripple Delete (Shift+Delete) closes it, as in
+// Premiere: what follows on that track moves left by the gap's length. No gap is selected on a clip, past the last
+// clip, or on a locked track.
+FTEST(filmdraft2027_ripple_delete_closes_a_selected_gap) {
+    const auto dir = freshDir("fd2027_closegap");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const fs::path wavPath = fs::path(dir) / "five.wav";
+    {
+        const int n = 48000 * 5;
+        std::ofstream f(wavPath, std::ios::binary);
+        auto u32 = [&](std::uint32_t v) { f.write(reinterpret_cast<const char*>(&v), 4); };
+        auto u16 = [&](std::uint16_t v) { f.write(reinterpret_cast<const char*>(&v), 2); };
+        f.write("RIFF", 4); u32(36 + n * 2); f.write("WAVEfmt ", 8); u32(16); u16(1); u16(1); u32(48000); u32(96000);
+        u16(2); u16(16); f.write("data", 4); u32(n * 2);
+        for (int i = 0; i < n; ++i) u16(0);
+    }
+    const std::string w = wavPath.generic_string();
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = ed.sequenceForTests(), t = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id a = qd_clip_add_media(p, seq, t, w.c_str(), 0.0, 0.0, 2.0);
+    const qd_id b = qd_clip_add_media(p, seq, t, w.c_str(), 3.0, 0.0, 2.0);
+    FCHECK(a && b);
+    ed.refreshForTests();
+    const auto startOf = [&](qd_id id) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                              "\",\"clip\":\"" + std::to_string(id) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("start").asNumber();
+    };
+    // nothing selected: Ripple Delete is off and says how to select a gap
+    ed.selectForTests({});
+    FCHECK(!ed.enabledForTests("Ripple Delete"));
+    // on a clip, or past the last clip, there is no gap to select
+    FCHECK(!ed.selectGapForTests(t, 1.0) && !ed.gapSelectedForTests());
+    FCHECK(!ed.selectGapForTests(t, 9.0) && !ed.gapSelectedForTests());
+    // between the clips there is one: Ripple Delete closes it, and the second clip now starts where the first ends
+    FCHECK(ed.selectGapForTests(t, 2.5) && ed.gapSelectedForTests());
+    FCHECK(ed.enabledForTests("Ripple Delete"));
+    ed.command("Ripple Delete");
+    FCHECK(std::fabs(startOf(b) - 2.0) < 1e-6 && std::fabs(startOf(a)) < 1e-6);
+    FCHECK(!ed.gapSelectedForTests());
+    // one undo step brings the gap back
+    ed.command("Undo");
+    FCHECK(std::fabs(startOf(b) - 3.0) < 1e-6);
+    // a locked track keeps its gap
+    FCHECK(qd_track_set(p, seq, t, "locked", 1) == 1);
+    ed.refreshForTests();
+    FCHECK(ed.selectGapForTests(t, 2.5));
+    ed.command("Ripple Delete");
+    FCHECK(std::fabs(startOf(b) - 3.0) < 1e-6);
+}
+
+// The Project panel is board ProjectList: bins as rows with their items under them, the six columns from the
+// panel's own JSON, sorting from the headers, and board States' empty and no-results tiles.
+// Appearance > Interface font / Numbers font: the families in the fonts folder are the choices, the default is the
+// designs' Barlow and Azeret Mono, a saved choice applies when the preferences load, and a name that is not in the
+// folder falls back to the default instead of drawing in some other font.
+FTEST(filmdraft2027_interface_font_is_a_setting) {
+    const auto dir = freshDir("fd2027_uifont");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const auto choices = ed.interfaceFontChoicesForTests();
+    FCHECK(std::find(choices.begin(), choices.end(), "Barlow") != choices.end());
+    FCHECK(std::find(choices.begin(), choices.end(), "ZT Nature") != choices.end());
+    FCHECK(draftui::Fonts::ui() == "Barlow" && draftui::Fonts::numbers() == "Azeret Mono");
+    auto write = [&](const std::string& body) { std::ofstream(fs::path(dir) / "preferences.json", std::ios::binary) << body; };
+    write(R"({"Appearance/Interface font":"ZT Nature","Appearance/Numbers font":"Barlow"})");
+    ed.reloadPrefsForTests();
+    FCHECK(draftui::Fonts::ui() == "ZT Nature" && draftui::Fonts::numbers() == "Barlow");
+    write(R"({"Appearance/Interface font":"No Such Font"})");
+    ed.reloadPrefsForTests();
+    FCHECK(draftui::Fonts::ui() == "Barlow" && draftui::Fonts::numbers() == "Azeret Mono");
+    draftui::Fonts::reset();
+}
+
 FTEST(filmdraft2027_project_panel_list_and_states) {
     const auto dir = freshDir("fd2027_projlist");
     FakeHost host(dir);
@@ -868,6 +1071,21 @@ FTEST(filmdraft2027_project_panel_list_and_states) {
     FCHECK(ed.projectListRows().size() == 3);
 }
 
+// The Properties panel's empty state: the whole sentence, wrapped when the panel is too narrow for one line. It was
+// drawn on one line with an ellipsis, which at the narrowest window reached the owner as "Select a clip in the
+// Timeline to see its prop...". The check is on the style the painter uses: the pixels need a window, and this is the
+// rule that has to hold on every run.
+FTEST(filmdraft2027_the_properties_empty_state_wraps_instead_of_being_cut) {
+    FakeHost host(freshDir("fd2027_props_empty"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const auto st = ed.propertiesEmptyStyle();
+    FCHECK(st.wrap);       // the panel's own width decides how many lines
+    FCHECK(!st.ellipsis);  // and no line ends in "..."
+    FCHECK(st.lineHeight > st.size);  // the lines have room between them, not packed
+}
+
 FTEST(filmdraft2027_version_is_one_string) {
     // The splash board draws the product version; the About dialog, the system-info text, the account client and the
     // installer all read ui/Version.h. This fails the moment one of them drifts again.
@@ -882,6 +1100,19 @@ FTEST(filmdraft2027_version_is_one_string) {
     FCHECK(iss.good());
     const std::string setup((std::istreambuf_iterator<char>(iss)), std::istreambuf_iterator<char>());
     FCHECK(setup.find("#define AppVersion   \"" + version + "\"") != std::string::npos);
+    // The version resource is generated from the same header, so the file in the tree must hold no version of its
+    // own - it names the placeholders instead. A literal in it would be the second copy, and it is the copy Explorer
+    // shows under Properties > Details, so it is the one that would go stale with nothing failing.
+    std::ifstream rc(root / "apps" / "filmdraft-2027" / "FilmDraftPro2027.rc.in");
+    FCHECK(rc.good());
+    const std::string resource((std::istreambuf_iterator<char>(rc)), std::istreambuf_iterator<char>());
+    FCHECK(resource.find("\"CompanyName\", \"EffectDraft\"") != std::string::npos);
+    FCHECK(resource.find("\"ProductName\", \"FilmDraft Pro 2027\"") != std::string::npos);
+    FCHECK(resource.find("\"FileDescription\", \"FilmDraft Pro 2027\"") != std::string::npos);
+    FCHECK(resource.find("\"LegalCopyright\", \"Copyright (c) 2026 EffectDraft\"") != std::string::npos);
+    FCHECK(resource.find("@FILMDRAFT_VERSION_STRING@") != std::string::npos);
+    FCHECK(resource.find("@FILMDRAFT_VERSION_MAJOR@") != std::string::npos);
+    FCHECK(resource.find(version) == std::string::npos);
 }
 
 FTEST(filmdraft2027_home_has_no_menu_bar) {
@@ -1658,13 +1889,13 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
     // A project, so the two screens below are the same workspace and not Home against the workspace.
     FCHECK(plain.newProject());
 
-    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
-    // structural mark: it is the same width on both boards, it carries no text, and a mirrored screen has to put it
-    // exactly as far from the right edge as it sits from the left edge here.
+    // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
+    // it is one width on both boards, it carries no text, and a mirrored screen has to put it exactly as far from the
+    // right edge as it sits from the left edge here.
 #ifdef _WIN32
-    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
-    // structural mark: the same width on both boards, no text in it, and a mirrored screen has to put it exactly as
-    // far from the right edge as it sits from the left edge here. The panels are laid out by a paint, so both screens
+    // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
+    // one width on both boards, no text in it, and a mirrored screen has to put it exactly as far from the right edge
+    // as it sits from the left edge here. The panels are laid out by a paint, so both screens
     // are painted once before their rectangles are read.
     auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
     const bool haveCanvas = canvas.ok();
@@ -1686,9 +1917,12 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
         FCHECK(paint(ed));
         const auto project = groupRect(plain, "project");
         FCHECK(project.w > 100);
+        // The gap's colour is the owner's, and it is deliberately no longer the board's pasteboard: this compares
+        // against the gutter, so it fails if the window's background ever goes back to the letterbox colour.
+        const auto gapColour = fd::C::gutter;
         auto pasteboard = [&](int x, int y) {
             const auto p = canvas.value()->pixel(x, y);
-            return p.r() == 0x11 && p.g() == 0x11 && p.b() == 0x11;
+            return p.r() == gapColour.r() && p.g() == gapColour.g() && p.b() == gapColour.b();
         };
         if (project.w > 100) {
             // Two rows well inside the group, away from its tab row and its footer.
@@ -1707,4 +1941,189 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
         }
     }
 #endif
+}
+// The default keyboard set is the one a person already knows from Premiere, and no two DIFFERENT commands may sit on
+// one key: a duplicate makes one of them unreachable and nothing says which. Two rows for the same command are that
+// command's aliases (Redo on Ctrl+Shift+Z and Ctrl+Y, Clear on Delete and Backspace) and are allowed.
+FTEST(filmdraft2027_no_two_default_shortcuts_share_a_key) {
+    const auto keys = fd::premiereDefaultKeys();
+    FCHECK(keys.size() > 50);  // the set is the board's, not a handful of keys
+    FCHECK(fd::defaultShortcutConflicts().empty());
+
+    // The check itself has to catch a duplicate, or an empty answer proves nothing.
+    const std::vector<std::pair<std::string, std::string>> planted = {
+        {"Play-Stop Toggle", "Space"}, {"Add Marker", "M"}, {"Mark Clip", "Space"}};
+    const auto found = fd::shortcutConflicts(planted);
+    FCHECK(found.size() == 1);
+    if (!found.empty()) FCHECK(found[0].find("Mark Clip") != std::string::npos && found[0].find("Add Marker") == std::string::npos);
+    // The same command twice is its aliases, not a conflict; and a key with no key ("") is not a conflict either.
+    FCHECK(fd::shortcutConflicts({{"Clear", "Delete"}, {"Clear", "Backspace"}, {"Clear", "Delete"}}).empty());
+    FCHECK(fd::shortcutConflicts({{"A", ""}, {"B", ""}}).empty());
+    // Modifiers in another order are the same key.
+    FCHECK(fd::shortcutConflicts({{"A", "Ctrl+Shift+Z"}, {"B", "shift+ctrl+z"}}).size() == 1);
+}
+
+// A shortcut set as one .edkeys file (docs/DRAFTUI_CUSTOMIZATION.md, item 6): the whole set goes out and comes back
+// as it went, a file that is not a set is refused by its own format, and a set that puts two different commands on
+// one key is refused when it is read - the receiver would get one of the two unreachable and nothing would say which.
+FTEST(filmdraft2027_shortcut_set_round_trips_and_refuses_a_conflict) {
+    const fs::path base = fs::temp_directory_path() / "qd_edkeys";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    fs::create_directories(base, ec);
+
+    fd::ShortcutSet set;
+    set.name = "Premiere";
+    set.keys = {{"Play-Stop Toggle", "Space"}, {"Add Edit", "Ctrl+K"}, {"Redo", "Ctrl+Shift+Z"}, {"Redo", "Ctrl+Y"}};
+    const std::string file = (base / "premiere.edkeys").string();
+    std::string why;
+    FCHECK(fd::writeShortcutSet(file, set, &why));
+    FCHECK(why.empty());
+    FCHECK(fs::exists(file));
+
+    const auto back = fd::readShortcutSet(file, &why);
+    FCHECK(back.has_value());
+    if (back) {
+        FCHECK(back->name == "Premiere");
+        FCHECK(back->keys.size() == 4);  // the aliases stay two rows of one command
+        int redo = 0;
+        for (const auto& [command, key] : back->keys)
+            if (command == "Redo") ++redo;
+        FCHECK(redo == 2);
+    }
+
+    // A file that is not a set says so by its format, and a set from a newer build by its version.
+    std::ofstream(base / "custom.fdkeys") << R"({"format":"fdkeys","version":1,"keys":{}})";
+    std::string notSet;
+    FCHECK(!fd::readShortcutSet((base / "custom.fdkeys").string(), &notSet).has_value());
+    FCHECK(notSet.find("not a shortcut set") != std::string::npos);
+    std::ofstream(base / "future.edkeys") << R"({"format":"edkeys","version":9,"keys":{}})";
+    std::string future;
+    FCHECK(!fd::readShortcutSet((base / "future.edkeys").string(), &future).has_value());
+    FCHECK(future.find("newer build") != std::string::npos);
+
+    // Two different commands on one key: refused, and the sentence names the key and both commands.
+    std::ofstream(base / "clash.edkeys")
+        << R"({"format":"edkeys","version":1,"name":"Clash","keys":{"Mark Clip":["Space"],"Play-Stop Toggle":["Space"]}})";
+    std::string clash;
+    const auto bad = fd::readShortcutSet((base / "clash.edkeys").string(), &clash);
+    FCHECK(!bad.has_value());
+    FCHECK(clash.find("Space") != std::string::npos);
+    FCHECK(clash.find("Mark Clip") != std::string::npos);
+
+    // The default set writes and reads back without a conflict, so the file the program would save is a valid one.
+    fd::ShortcutSet defaults;
+    defaults.name = "FilmDraft Pro Default";
+    defaults.keys = fd::premiereDefaultKeys();
+    const std::string defFile = (base / "default.edkeys").string();
+    FCHECK(fd::writeShortcutSet(defFile, defaults, &why));
+    const auto defBack = fd::readShortcutSet(defFile, &why);
+    FCHECK(defBack.has_value());
+    if (defBack) FCHECK(defBack->keys.size() == defaults.keys.size());
+
+    fs::remove_all(base, ec);
+}
+// The Export Queue panel draws the queue's own JSON: a failed job says why and offers Retry, a running one offers
+// Cancel and carries its percentage and the time left, a finished one offers nothing, and the queue's paused state
+// comes from the queue rather than from the panel's memory of what was clicked.
+FTEST(filmdraft2027_export_queue_rows_say_what_each_job_needs) {
+    const std::string queue = R"({"running":true,"paused":false,"activeJob":2,"counts":{"waiting":0,"exporting":1,"done":1,"failed":1,"canceled":0},"jobs":[
+      {"id":1,"sequenceName":"Reel","formatLabel":"H.264 · MP4","path":"C:/out/reel.mp4","state":"failed","progress":0.4,"etaSeconds":-1,"error":"the disk is full"},
+      {"id":2,"sequenceName":"Cut","formatLabel":"ProRes 422 · QuickTime","path":"C:/out/cut.mov","state":"exporting","progress":0.42,"etaSeconds":125},
+      {"id":3,"sequenceName":"","formatLabel":"MP3 · 320 kbit/s","path":"/tmp/tone.mp3","state":"done","progress":1,"etaSeconds":-1}]})";
+    bool paused = true;
+    const std::vector<fd::ExportQueueRow> rows = fd::exportQueueRows(queue, &paused);
+    FCHECK(!paused);
+    FCHECK(rows.size() == 3);
+    if (rows.size() != 3) return;
+
+    FCHECK(rows[0].id == 1);
+    FCHECK(rows[0].title == "Reel · H.264 · MP4");
+    FCHECK(rows[0].state == "failed");
+    FCHECK(rows[0].reason.find("disk is full") != std::string::npos);
+    FCHECK(rows[0].detail.find("disk is full") != std::string::npos);
+    FCHECK(rows[0].canRetry);
+    FCHECK(!rows[0].canCancel);
+
+    FCHECK(rows[1].title == "Cut · ProRes 422 · QuickTime");
+    FCHECK(rows[1].detail.find("cut.mov") != std::string::npos);
+    FCHECK(rows[1].detail.find("42 %") != std::string::npos);
+    FCHECK(rows[1].detail.find("3 min left") != std::string::npos);
+    FCHECK(rows[1].canCancel);
+    FCHECK(rows[1].canPause);
+    FCHECK(!rows[1].canRetry);
+
+    FCHECK(rows[2].title == "MP3 · 320 kbit/s");
+    FCHECK(rows[2].detail == "tone.mp3");
+    FCHECK(!rows[2].canCancel && !rows[2].canRetry && !rows[2].canPause);
+
+    bool pausedNow = false;
+    fd::exportQueueRows(R"({"running":true,"paused":true,"jobs":[]})", &pausedNow);
+    FCHECK(pausedNow);
+    // An empty queue and a queue the engine has nothing to say about both give no rows, not a row of blanks.
+    FCHECK(fd::exportQueueRows(R"({"running":false,"paused":false,"jobs":[]})", nullptr).empty());
+    FCHECK(fd::exportQueueRows("not json", nullptr).empty());
+}
+
+// Home's "New in 2027" column (owner, 20 December): each card is put away on its own, the dismissal survives a
+// restart, and the column goes with the last card so the Recent table keeps the whole width. The board draws no close
+// control on these cards, so the control is the one the board already uses to close a panel tab.
+FTEST(filmdraft2027_home_news_cards_are_dismissed_one_by_one) {
+    const auto dir = freshDir("fd2027_news");
+    {
+        FakeHost host(dir);
+        fd::Editor ed(host, paths());
+        std::string err;
+        FCHECK(ed.load(err));
+        FCHECK(ed.homeNewsColumnShown());
+        ed.dismissNews("object-mask");
+        FCHECK(ed.newsDismissed("object-mask"));
+        FCHECK(ed.homeNewsColumnShown());  // three cards are still there, so the column stays
+        ed.dismissNews("enhance-speech");
+        ed.dismissNews("text-based-editing");
+        FCHECK(ed.homeNewsColumnShown());
+        ed.dismissNews("auto-reframe");
+        FCHECK(!ed.homeNewsColumnShown());  // the last card takes the column with it
+        ed.dismissNews("object-mask");      // dismissing again changes nothing and does not throw
+        FCHECK(!ed.homeNewsColumnShown());
+    }
+    // A restart remembers every card that was put away, and nothing else.
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(!ed.homeNewsColumnShown());
+    FCHECK(ed.newsDismissed("object-mask") && ed.newsDismissed("enhance-speech") && ed.newsDismissed("text-based-editing") &&
+           ed.newsDismissed("auto-reframe"));
+    FCHECK(!ed.newsDismissed("a-card-that-does-not-exist"));
+}
+
+// Group 4: every document the interface owns is written in one step through the engine, so a crash or a full disk
+// leaves the old file or the new one, and a write that cannot happen is said out loud instead of being dropped.
+FTEST(filmdraft2027_a_card_put_away_is_written_in_one_step) {
+    const std::string dir = freshDir("fd2027_news_write_ok");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    ed.dismissNews("object-mask");
+    FCHECK(host.asks.empty());
+    std::ifstream in(fs::path(dir) / "home-news.txt");
+    std::string line;
+    std::getline(in, line);
+    FCHECK(line == "object-mask");
+}
+
+FTEST(filmdraft2027_a_card_that_cannot_be_put_away_is_reported_once) {
+    const std::string dir = freshDir("fd2027_news_write_fail");
+    // The file the interface writes is a directory here, so the write cannot happen at all.
+    std::filesystem::create_directories(fs::path(dir) / "home-news.txt");
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    ed.dismissNews("object-mask");
+    FCHECK(host.asks.size() == 1);
+    FCHECK(host.asks[0].find("home-news.txt") != std::string::npos);
+    // A second card writes the same file: one dialog for one broken file, not one per click.
+    ed.dismissNews("enhance-speech");
+    FCHECK(host.asks.size() == 1);
+    // The cards are still put away for this session: the interface does not pretend the write worked.
+    FCHECK(ed.newsDismissed("object-mask") && ed.newsDismissed("enhance-speech"));
 }

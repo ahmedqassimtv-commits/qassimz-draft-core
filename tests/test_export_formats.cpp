@@ -3,11 +3,14 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string>
 #include <vector>
 
 #include "qd/media/ExportFormats.h"
+#include "qd/media/ExportPresets.h"
+#include "qd/media/ExportQueue.h"
 #include "qd/media/Media.h"
 #include "qd/render/Renderer.h"
 #include "test_must.h"
@@ -187,7 +190,10 @@ MXTEST(export_matrix_every_offered_video_row_writes_a_file_a_reader_opens) {
         eo.encode.profile = f.profile;
         eo.encode.audioCodec = f.audioCodec;
         eo.encode.withAudio = !f.audioCodec.empty();
-        eo.encode.hardware = HardwareMode::Off;
+        // What the export page does: use the GPU encoder when one opens. Forcing it off made every row that is only
+        // offered because a hardware encoder opened here - HEVC on a Radeon, for one - fail with "no encoder", which
+        // tests a setting the user never chose and reads as a broken format.
+        eo.encode.hardware = HardwareMode::Auto;
         auto res = r.exportSequence(*clip.seq, path, eo);
         if (!res) std::printf("  %s: %s\n", f.id.c_str(), res.error().message.c_str());
         MXCHECK(res.ok());
@@ -367,14 +373,20 @@ MXTEST(export_matrix_one_setting_changes_only_that_property) {
         MXCHECK(high.bytes == low.bytes);
     }
     // Quality on VP9: libvpx has a real quality parameter (0..63), so a better quality has to write more.
+    //
+    // The pair is 10 against 51, not 16 against 26. The fixture is one second of a still gradient, and a still
+    // picture costs the same at any moderate quality: measured with libvpx-vp9 on a 320x180 static gradient, CRF 10
+    // wrote 1715 bytes and CRF 26 wrote 1713 - the setting was reaching the encoder the whole time and there was
+    // nothing to spend the bits on. At CRF 51 the quantiser bites and the file drops to 1263. This is the pair that
+    // proves the setting reaches the encoder; a quality check that needs motion belongs on a clip that moves.
     const ExportFormat* vp9 = findExportFormat("vp9-webm");
     MXCHECK(vp9 != nullptr && vp9->available);
     if (vp9 && vp9->available) {
-        const auto vhigh = once(*vp9, "vq16.webm", 16, "", 0, 0);
-        const auto vlow = once(*vp9, "vq26.webm", 26, "", 0, 0);
+        const auto vhigh = once(*vp9, "vq10.webm", 10, "", 0, 0);
+        const auto vlow = once(*vp9, "vq51.webm", 51, "", 0, 0);
         MXCHECK(vhigh.video == vlow.video && vhigh.w == vlow.w && vhigh.h == vlow.h);
         if (!(vhigh.bytes > vlow.bytes))
-            std::printf("  quality: VP9 CRF 16 wrote %ju bytes, CRF 26 wrote %ju\n", vhigh.bytes, vlow.bytes);
+            std::printf("  quality: VP9 CRF 10 wrote %ju bytes, CRF 51 wrote %ju\n", vhigh.bytes, vlow.bytes);
         MXCHECK(vhigh.bytes > vlow.bytes);
     }
     // The sound's bit rate: the same picture and size, a different sound stream.
@@ -411,4 +423,124 @@ MXTEST(export_matrix_a_frame_too_small_for_the_coding_says_so) {
     }
     std::error_code ec;
     fs::remove(path, ec);
+}
+
+// Export presets (.fdpreset): the settings of one export kept under a name, read back, handed to another machine,
+// and listed with the export matrix's own answer for this build and this machine - a preset that cannot run here is
+// disabled with the reason, never dropped from the list and never offered and then failed at the muxer.
+MXTEST(export_presets_round_trip_and_say_why_one_cannot_run_here) {
+    const fs::path base = dir() / "presets";
+    const fs::path other = dir() / "presets-other";
+    std::error_code ec;
+    fs::remove_all(base, ec);
+    fs::remove_all(other, ec);
+    fs::create_directories(base, ec);
+
+    ExportJobRequest req;
+    req.format = "h264-mp4";
+    req.crf = 18;
+    req.hardware = false;
+    req.audioBitrate = 128000;
+    auto saved = saveExportPreset(base.string(), exportPresetFromRequest("YouTube 1080p", req));
+    MXCHECK(saved.ok());
+    if (!saved) return;
+    MXCHECK(fs::path(*saved).filename().string() == "youtube-1080p.fdpreset");
+    MXCHECK(fs::exists(*saved));
+
+    // Read back: the settings are the settings, and the answer is the matrix's own row for that format.
+    auto read = readExportPreset(*saved);
+    MXCHECK(read.ok());
+    if (!read) return;
+    MXCHECK(read->name == "YouTube 1080p");
+    MXCHECK(read->format == "h264-mp4");
+    MXCHECK(read->crf == 18);
+    MXCHECK(!read->hardware);
+    MXCHECK(read->audioBitrate == 128000);
+    const ExportFormat* row = findExportFormat("h264-mp4");
+    MXCHECK(row != nullptr);
+    if (row) {
+        MXCHECK(read->available == row->available);
+        MXCHECK(read->reason == row->reason);
+        MXCHECK(read->formatLabel == row->label);
+    }
+
+    ExportJobRequest applied;
+    applied.format = "gif";
+    exportPresetApply(*read, &applied);
+    MXCHECK(applied.format == "h264-mp4");
+    MXCHECK(applied.crf == 18);
+    MXCHECK(!applied.hardware);
+
+    // A preset naming a format this build does not have: still a preset, listed, and disabled with that reason.
+    const std::string unknown = (base / "made-up.fdpreset").string();
+    std::ofstream(unknown) << R"({"type":"fdpreset","version":1,"name":"Made up","format":"nope-mp4"})" << "\n";
+    // A sound the container refuses: QuickTime takes AAC and PCM, never Opus.
+    const std::string badSound = (base / "opus-in-mov.fdpreset").string();
+    std::ofstream(badSound) << R"({"type":"fdpreset","version":1,"name":"Opus in MOV","format":"h264-mov","audioCodec":"libopus"})"
+                            << "\n";
+    // A file that is not a preset at all: refused when read, and still listed with its reason.
+    const std::string notPreset = (base / "notes.fdpreset").string();
+    std::ofstream(notPreset) << R"({"type":"something-else","version":1})" << "\n";
+
+    auto refused = readExportPreset(notPreset);
+    MXCHECK(!refused.ok());
+    if (!refused) MXCHECK(refused.error().message.find("not an export preset") != std::string::npos);
+
+    const auto list = listExportPresets(base.string());
+    MXCHECK(list.size() == 4);
+    const auto find = [&](const std::string& name) {
+        for (const auto& p : list) {
+            if (p.name == name) return p;
+        }
+        return ExportPreset{};
+    };
+    const ExportPreset madeUp = find("Made up");
+    MXCHECK(madeUp.name == "Made up");
+    MXCHECK(!madeUp.available);
+    MXCHECK(madeUp.reason.find("nope-mp4") != std::string::npos);
+    const ExportPreset broken = find("notes");
+    MXCHECK(broken.name == "notes");
+    MXCHECK(!broken.available);
+    MXCHECK(broken.reason.find("not an export preset") != std::string::npos);
+    const ExportPreset mov = find("Opus in MOV");
+    MXCHECK(mov.name == "Opus in MOV");
+    const ExportFormat* movRow = findExportFormat("h264-mov");
+    if (movRow && movRow->available) {
+        MXCHECK(!mov.available);
+        MXCHECK(mov.reason.find("libopus") != std::string::npos);
+    }
+    // The list says the same thing the page would ask the matrix for the working preset.
+    const ExportPreset working = find("YouTube 1080p");
+    MXCHECK(working.name == "YouTube 1080p");
+    MXCHECK(working.available == read->available);
+
+    // The list as the program shows it carries the reason, not just the flag.
+    const std::string json = exportPresetsJson(base.string());
+    MXCHECK(json.find("\"presets\"") != std::string::npos);
+    MXCHECK(json.find("nope-mp4") != std::string::npos);
+
+    // Import copies the file in; importing it twice adds a numbered copy instead of replacing what is there.
+    auto imported = importExportPreset(other.string(), *saved);
+    MXCHECK(imported.ok());
+    if (imported) MXCHECK(fs::exists(*imported));
+    auto importedAgain = importExportPreset(other.string(), *saved);
+    MXCHECK(importedAgain.ok());
+    if (importedAgain) {
+        MXCHECK(*importedAgain != *imported);
+        MXCHECK(fs::exists(*importedAgain));
+    }
+    MXCHECK(listExportPresets(other.string()).size() == 2);
+    // Export copies one out, and refuses a file that is not a preset.
+    const std::string out = (dir() / "handed-over.fdpreset").string();
+    auto handed = exportExportPreset(base.string(), "YouTube 1080p", out);
+    MXCHECK(handed.ok());
+    MXCHECK(fs::exists(out));
+    auto handedRead = readExportPreset(out);
+    MXCHECK(handedRead.ok());
+    if (handedRead) MXCHECK(handedRead->crf == 18);
+    MXCHECK(!importExportPreset(other.string(), notPreset).ok());
+
+    fs::remove_all(base, ec);
+    fs::remove_all(other, ec);
+    fs::remove(out, ec);
 }

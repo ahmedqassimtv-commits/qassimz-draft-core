@@ -6,13 +6,22 @@
 
 ---
 
+## 0. الواجهة: DraftUI بس، مفيش Qt خالص (قرار المالك)
+
+- كل برامج EffectDraft بتتبني على **DraftUI** (`draftui/`)، مكتبة الواجهة بتاعتنا: Direct2D وDirectWrite، ولوحات JSON متحوّلة من التصميم بـ `tools/draftui/extract_boards.py`.
+- **ممنوع Qt بأي شكل:** لا Qt Widgets، ولا QML، ولا أي مكتبة Qt، ولا `.qml` ولا `.qrc` في البناء. Qt اتشال في #143، ومش راجع.
+- ملفات التصميم في `design/` مكتوب فيها «Build it in Qt/QML». تجاهل الجملة دي، وخد من التصميم الشكل والمقاسات والخطوط والألوان والصيغ والسلوك بالظبط، وابنيه بـ DraftUI.
+- التصميمات (`design/`) هي المرجع. أي برنامج جديد بيبدأ من تصميمه هناك.
+
 ## 1. الأسماء (قرار المالك، 20 ديسمبر 2026)
 
+تصميمات الواجهات في `design/` هي المرجع للأسماء والخطوط والألوان والصيغ (انظر `design/README.md`).
+
 - **EffectDraft:** اسم الشركة والبراند، وصاحب حقوق النشر. الموقع الوحيد: effectdraft.com.
-- **Draft Core:** المحرك. المكتبة المشحونة اسمها `EffectDraftCore.dll` (على `main` لسه `QassimzDraftCore` لحد ما #151 يندمج).
-- **EffectDraft Space:** البرنامج اللي بيثبّت البرامج ويحدّثها ويفتحها.
+- **Draft Core:** المحرك. المكتبة المشحونة اسمها `EffectDraftCore.dll`.
+- **EffectDraft Suite:** البرنامج اللي بيثبّت البرامج ويحدّثها ويفتحها (توأم Creative Cloud Desktop). تصميمه في `design/effectdraft-suite-2027/`.
 - **البرامج الـ 19:** FilmDraft Pro، MotionDraft Pro، FotoDraft، AudioDraft، DraftEncoder، VectorDraft، DrawDraft، LayoutDraft، InterfaceDraft، ColorDraft، AssetDraft، ModelDraft، TextureDraft، MaterialDraft، SceneDraft، CharacterDraft، DocumentDraft، PDFDraft، QuickDraft. البرنامج المبني منهم: **FilmDraft Pro 2027**.
-- **أسماء ملغية في أي نص يقراه إنسان:** Qassimz Draft وQASSIMZ كاسم شركة أو منتج، وEffect Draft Pro، وMotion Draft Pro، وFoto Draft، وSound Draft، وMovie Draft، وFilmCraft، وPhotoDraft، وdraft.qassimz.com، وDraft Space وEffectDraft Suite (الاسم المعتمد EffectDraft Space).
+- **أسماء ملغية في أي نص يقراه إنسان:** Qassimz Draft وQASSIMZ كاسم شركة أو منتج، وEffect Draft Pro، وMotion Draft Pro، وFoto Draft، وSound Draft، وMovie Draft، وFilmCraft، وPhotoDraft، وdraft.qassimz.com، وDraft Space وEffectDraft Space (الاسم المعتمد **EffectDraft Suite**، قرار المالك من تصميم البرنامج).
 - **المعرّفات التقنية ما بتتغيرش**، لأن نسخ متثبتة بتقراها: أسماء الملفات التنفيذية (`FilmDraftPro2027.exe`)، أهداف CMake، الـ namespaces (`qd`، `qcore`)، مسار `sdk/include/qassimz/`، `qassimz-ipc-worker`، App IDs في الكتالوج، ProgIDs في الريجستري، امتدادات الملفات، أرقام REG، أسماء الاختبارات، الـ salt بتاع device id، ومسارات التثبيت اللي الـ hub بيدوّر عليها. المرجع: `qcore/docs/products/PRODUCT_MAP.md`.
 
 ## 2. خريطة الريبو
@@ -69,12 +78,11 @@ Windows: `cmake --preset windows-release` من x64 Native Tools مع `VCPKG_ROOT
 3. قبل الـ push: `qd-tests` واختبارات `qcore` خضر محلياً. ادفع لما الشغل يخلص مش كل شوية، لأن طابور CI مشترك.
 4. **`.github/expected_counts.json` بيكتبه `main` بس** (`record-counts`). الـ PR ما يعدّلوش. لو اختبارات قلّت، لازم `reason` جنب المجموعة (انظر `docs/CI.md`).
 5. **أرقام REG:** شوف آخر رقم على `main` واحجز اللي بعده. `check_register_ids.py` بيمسك أي تعارض.
-6. **دمج واحد في المرة على `main`.** «أخضر» معناها تشغيل CI على نفس الـ head بالظبط. والفرع لازم يكون فيه `main` قبل الدمج، إلا لو التغيير وثائق بس.
-7. الدمج بعد CI أخضر بالكامل (اقرا السجل الخام لأي فشل) واختبار على جهاز المالك Windows. الـ agent ما يدمجش إلا لو المالك قال كده صراحة.
-8. ما تغيّرش شاشة معتمدة وانت بتصلح منطقة تانية.
-9. مفيش تقديرات بأيام أو أسابيع في أي مستند.
-10. كل PR بيقول: إيه اتغير، إيه اتثبت (بأي اختبار أو تشغيل)، وإيه ما اتثبتش.
-11. أي غلطة اتكلفت وقت تتكتب في `docs/mistakes.md`: إيه حصل، إزاي اتلقط، واللي اتغير عشان ما تتكررش.
+6. **قاعدة الدمج واحدة:** فرع واحد وPR واحد لكل مرحلة، وCI أخضر على نفس الـ head قبل الدمج، وعدد الاختبارات ما يقلّش، ومافيش تحذير يتكتم، ومافيش حذف لوحدة قبل ما يثبت إنها مش مستخدمة. مفيش شرط تاني عليها في أي مستند.
+7. ما تغيّرش شاشة معتمدة وانت بتصلح منطقة تانية.
+8. مفيش تقديرات بأيام أو أسابيع في أي مستند.
+9. كل PR بيقول: إيه اتغير، إيه اتثبت (بأي اختبار أو تشغيل)، وإيه ما اتثبتش.
+10. أي غلطة اتكلفت وقت تتكتب كسطر واحد في `docs/mistakes.d/`، مكتوب بأمر `python3 tools/ci/mistakes.py --add <ملف السطر> --lane <المسار>`: إيه حصل، إزاي اتلقط، واللي اتغير عشان ما تتكررش. `docs/mistakes.md` بيتجمّع من السطور دي، فما حد يعدّله بإيده.
 
 ## 8. CI والبوابات
 
@@ -93,5 +101,5 @@ Windows: `cmake --preset windows-release` من x64 Native Tools مع `VCPKG_ROOT
 | المؤثرات الموجودة والناقصة | `docs/EFFECTS_LIBRARY.md` و`docs/FX_COVERAGE.md` (مولّدين، ما يتعدلوش بإيدك) |
 | صيغة ملف المشروع | `docs/FILE_FORMAT.md` |
 | الحسابات | `docs/ACCOUNT_API.md` |
-| غلطات اتعملت قبل كده | `docs/mistakes.md` |
+| غلطات اتعملت قبل كده | `docs/mistakes.md` (متجمّع) و`docs/mistakes.d/` (سطر لكل غلطة) |
 | الاسم المعروض ↔ App ID | `qcore/docs/products/PRODUCT_MAP.md` |
