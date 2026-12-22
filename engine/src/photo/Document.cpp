@@ -101,7 +101,8 @@ ShapeReader shapeOf(const Layer& l, const Rect& needed) {
         }
         px = std::move(flat);
     }
-    std::optional<LayerMask> mask = l.mask && l.mask->enabled ? l.mask : std::nullopt;
+    std::optional<LayerMask> mask;
+    if (l.mask && l.mask->enabled) mask.emplace(*l.mask);
     if (mask && !group) { mask->x -= l.x; mask->y -= l.y; }
     return [px, mask](const Rect& r, uint8_t* grey) {
         std::vector<uint8_t> row(static_cast<size_t>(r.w) * 4), veil(static_cast<size_t>(r.w));

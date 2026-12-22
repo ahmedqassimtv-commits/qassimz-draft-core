@@ -60,6 +60,7 @@ QD_API void qd_photo_free(qd_photo* doc);
 QD_API int qd_photo_do(qd_photo* doc, const char* command, const char* args_json);
 QD_API const char* qd_photo_commands_json(void);
 QD_API const char* qd_photo_adjustments_json(void);
+QD_API const char* qd_photo_effects_json(void);  /* the layer effects there are, their values and limits */
 /* Sizes, layers (top first), what is selected, the history. */
 QD_API const char* qd_photo_json(qd_photo* doc);
 QD_API int qd_photo_mark_saved(qd_photo* doc);

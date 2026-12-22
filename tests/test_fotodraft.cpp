@@ -333,3 +333,42 @@ FTEST(fotodraft_double_clicks_layer_drags_and_the_pen) {
     FCHECK(s.run(R"([["do","adjust.new",{"type":"hue"}],["press","tab.properties"],["pull","adjs:hue",60,0]])").empty() && layer(0).at("adjust").at("hue").asNumber() > 20);
     FCHECK(s.run(R"([["double","adjs:hue"]])").empty() && layer(0).at("adjust").at("hue").asNumber() == 0);
 }
+
+FTEST(fotodraft_layer_style_tries_and_keeps_one_step) {
+    // Without a canvas: what the dialog sends, and what is left when it closes.
+    TestHost host;
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error) && steps(e, R"([["new",200,150,"#FFFFFF"],["do","shape.new",{"shape":"rectangle","x":50,"y":40,"w":80,"h":60}]])").empty());
+    const auto top = [&]() -> const Json& { return e.info().at("layers").asArray()[0]; };
+    const std::size_t before = e.info().at("history").size();
+    FCHECK(steps(e, R"([["act","style.open",{"effect":"stroke"}]])").empty() && top().contains("effects"));  // asked for by name: it is on, and shown
+    FCHECK(e.key(27, 0) && !top().contains("effects") && e.info().at("history").size() == before);
+    FCHECK(steps(e, R"([["act","style.open",{"effect":"dropShadow"}],["act","view.rulers"]])").empty() && e.key(13, 0));
+    FCHECK(top().at("effects").at("list").size() == 1 && e.info().at("history").size() == before + 1 && e.info().at("history").asArray().back().asString() == "Layer Style");
+    FCHECK(steps(e, R"([["act","style.copy"],["do","layer.new"],["act","style.paste"]])").empty() && top().contains("effects"));
+    FCHECK(steps(e, R"([["do","adjust.new",{"type":"hue"}],["act","style.open"]])").empty() && e.lastMessage().find("no shape") != std::string::npos);
+    FCHECK(e.key(90, foto::ModCtrl));  // no dialog is open: keys reach the document
+}
+
+FTEST(fotodraft_layer_style_with_the_pointer) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.run(R"([["new",1000,700,"#FFFFFF"],["do","shape.new",{"shape":"rectangle","x":100,"y":100,"w":200,"h":150}],["act","style.open"],
+        ["press","style.stroke.on"],["press","style.n.size"],["type","12"],["key","Tab"],["press","style.gradientOverlay"],["press","style.gradientOverlay.on"],["pull","style.g.scale.s",20,0],
+        ["press","style.bevel"],["press","style.bevel.on"],["press","style.v.blend"],["press","menu:0:3"],["press","style.ok"]])").empty());
+    const Json& fx = s.e.info().at("layers").asArray()[0].at("effects").at("list");
+    FCHECK(fx.size() == 3);
+    std::map<std::string, const Json*> by;
+    for (const Json& e : fx.asArray()) by[e.at("effect").asString()] = &e;
+    FCHECK(by.contains("stroke") && by["stroke"]->at("size").asNumber() == 12 && by["stroke"]->at("on").asBool());
+    FCHECK(by.contains("bevel") && by["bevel"]->at("blend").asString() == "dark" && by.contains("gradientOverlay") && by["gradientOverlay"]->at("gradient").at("scale").asNumber() > 1);
+    // Under the layer: an eye for one of them, and folding.
+    const std::string id = "layer:" + std::to_string(static_cast<int>(s.e.info().at("active").asNumber()));
+    FCHECK(s.run(("[[\"press\",\"" + id + ".fx1.eye\"]]").c_str()).empty());
+    int off = 0;
+    for (const Json& e : s.e.info().at("layers").asArray()[0].at("effects").at("list").asArray()) off += !e.at("on").asBool();
+    FCHECK(off == 1);
+    FCHECK(s.run(("[[\"press\",\"" + id + ".fold\"]]").c_str()).empty() && !steps(s.e, ("[[\"press\",\"" + id + ".fx1.eye\"]]").c_str()).empty());
+    FCHECK(s.rest() < 40);
+}
