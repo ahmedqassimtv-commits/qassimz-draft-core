@@ -84,6 +84,9 @@ QD_API int qd_photo_draw(qd_photo* doc, const qd_photo_view* view, uint8_t* rgba
 QD_API int qd_photo_thumbnail(qd_photo* doc, uint32_t layer, int mask, int width, int height, uint8_t* rgba);
 /* A part of the flattened picture, straight RGBA. */
 QD_API int qd_photo_pixels(qd_photo* doc, int x, int y, int width, int height, uint8_t* rgba);
+/* What Copy takes: the selected pixels of the active layer, or with merged = 1 of the whole picture. at receives
+ * x, y, width, height; call with rgba = NULL first to learn them. */
+QD_API int qd_photo_copy(qd_photo* doc, int merged, int at[4], uint8_t* rgba);
 /* The topmost visible layer with something at this point; 0 = none. */
 QD_API uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y);
 

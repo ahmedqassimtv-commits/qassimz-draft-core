@@ -953,22 +953,33 @@ Result<void> Document::applySharpen(float radius, float amount) {
     return {};
 }
 
+Result<std::vector<uint8_t>> Document::copyPixels(bool merged, Rect& box) const {
+    const Layer* a = active();
+    if (!merged && (!a || !a->pixels)) return error("the active layer has no pixels");
+    box = merged ? area() : bounds(a->id);
+    if (m_now.selection) box = intersect(box, selectionBox());
+    if (box.empty()) return error(m_now.selection ? "the selection holds nothing of this layer" : "there is nothing on this layer yet");
+    std::vector<uint8_t> px = merged ? flat(box) : a->pixels->read({box.x - a->x, box.y - a->y, box.w, box.h});
+    if (m_now.selection) {
+        const std::vector<uint8_t> sel = m_now.selection->read(box);
+        for (size_t i = 0; i < sel.size(); ++i) px[i * 4 + 3] = static_cast<uint8_t>((px[i * 4 + 3] * sel[i] + 127) / 255);
+    }
+    return px;
+}
+
 Result<void> Document::liftSelection(bool cut) {
     if (!m_now.selection) return cut ? Result<void>(error("nothing is selected")) : duplicate();
     const Layer* a = active();
-    if (!a || !a->pixels) return error("the active layer has no pixels");
-    if (cut && a->locked) return error("\"" + a->name + "\" is locked");
-    if (cut && a->kind != Kind::Pixel) return error("rasterize the layer before cutting from it");
-    const Rect box = intersect(selectionBox(), bounds(a->id));
-    if (box.empty()) return error("the selection holds nothing of this layer");
-    std::vector<uint8_t> px = a->pixels->read({box.x - a->x, box.y - a->y, box.w, box.h});
-    const std::vector<uint8_t> sel = m_now.selection->read(box);
-    for (size_t i = 0; i < sel.size(); ++i) px[i * 4 + 3] = static_cast<uint8_t>((px[i * 4 + 3] * sel[i] + 127) / 255);
+    if (cut && a && a->locked) return error("\"" + a->name + "\" is locked");
+    if (cut && a && a->kind != Kind::Pixel) return error("rasterize the layer before cutting from it");
+    Rect box;
+    auto px = copyPixels(false, box);
+    if (!px) return px.error();
     if (cut) {
         const bool onMask = std::exchange(m_now.onMask, false);
         if (auto r = clearPixels(); !r) { m_now.onMask = onMask; return r; }
     }
-    addPixels({}, box, px.data());
+    addPixels({}, box, px->data());
     setSelection(std::nullopt);
     return {};
 }

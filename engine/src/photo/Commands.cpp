@@ -316,6 +316,8 @@ const std::vector<Command>& table() {
         {{"image.flip", "Flip Canvas"}, [](D d, A a) { return d.flip(a.text("way") != "vertical"); }},
         {{"history.undo", "Undo"}, [](D d, A) -> Result<void> { return d.undo() ? Result<void>{} : makeError("there is nothing to undo"); }, false},
         {{"history.redo", "Redo"}, [](D d, A) -> Result<void> { return d.redo() ? Result<void>{} : makeError("there is nothing to redo"); }, false},
+        // Drops what "live" changes did since the last step: a dialog that is cancelled, or about to try other values.
+        {{"history.revert", "Revert"}, [](D d, A) -> Result<void> { d.goTo(d.historyIndex()); return {}; }, false},
         {{"history.go", "History"}, [](D d, A a) -> Result<void> { return d.goTo(static_cast<size_t>(std::max(0, a.i("index")))) ? Result<void>{} : makeError("no such history state"); }, false},
     };
     return all;

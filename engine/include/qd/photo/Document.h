@@ -157,6 +157,8 @@ public:
     Result<void> applyAdjustment(const Adjustment& a);
     Result<void> applyBlur(float radius);
     Result<void> applySharpen(float radius, float amount);
+    // The selected pixels of the active layer, or of the picture as it looks: straight RGBA for `at`, for a clipboard.
+    Result<std::vector<uint8_t>> copyPixels(bool merged, Rect& at) const;
     Result<void> liftSelection(bool cut);  // the selected pixels as a layer of their own
     // A stroke from down to up. Clone copies from `cloneFrom` further away (an offset).
     Result<void> strokeBegin(Ink ink, const Brush& brush, Colour colour, Point at, float pressure = 1, Point cloneFrom = {});

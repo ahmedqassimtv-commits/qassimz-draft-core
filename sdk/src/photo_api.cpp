@@ -177,6 +177,18 @@ int qd_photo_pixels(qd_photo* doc, int x, int y, int width, int height, uint8_t*
         return 1;
     }, 0);
 }
+int qd_photo_copy(qd_photo* doc, int merged, int at[4], uint8_t* rgba) {
+    if (!doc) return failed(kNoDocument);
+    if (!at) return failed("nowhere to put the size");
+    return guarded([&] {
+        Rect r;
+        auto px = doc->doc.copyPixels(merged != 0, r);
+        if (!px) return failed(px.error().message);
+        at[0] = r.x; at[1] = r.y; at[2] = r.w; at[3] = r.h;
+        if (rgba) std::ranges::copy(*px, rgba);
+        return 1;
+    }, 0);
+}
 uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y) {
     if (!doc || !finite({x, y})) return 0;
     return guarded([&]() -> uint32_t { return doc->doc.layerAt({x, y}); }, 0u);
