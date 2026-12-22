@@ -166,8 +166,8 @@ public:
             const auto clips = nodes.subspan(i + 1, end - i - 1);
             i = end;
             if (!base.visible) continue;
-            layer(base, clips, dst);
-            if (!base.clipsBlendTogether && !clips.empty()) clipAlone(base, clips, dst);
+            if (!base.clipsBlendTogether && !base.adjust && std::ranges::any_of(clips, &Node::visible)) clipAlone(base, clips, dst);
+            else layer(base, clips, dst);
         }
     }
 
@@ -197,29 +197,30 @@ private:
         }
     }
 
-    // Clipped layers that do not blend as one group each blend with everything below, inside the base's shape.
+    // Clipped layers that do not blend as one group each blend with everything below: the base goes down as if it were
+    // solid, they follow, and the base's own coverage then decides how much of all that shows.
     void clipAlone(const Node& base, std::span<const Node> clips, std::vector<Pixel>& dst) const {
-        std::vector<Pixel> shape;
-        content(base, shape);
+        std::vector<Pixel> own;
+        content(base, own);
+        const Blend m = base.blend == Blend::PassThrough ? Blend::Normal : base.blend;
+        const FillRule rule = base.group ? FillRule::Alpha : fillRule(m);
         const Shown mask = shown(base.mask), outline = shown(base.vectorMask);
-        for (const Node& c : clips) {
-            if (!c.visible) continue;
-            std::vector<Pixel> after(dst);
-            layer(c, {}, after);
-            for (int i = 0; i < m_width; ++i) {
-                const float t = shape[static_cast<size_t>(i)].a * base.opacity * mask[i] * outline[i];
-                fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], t, true);
-            }
+        std::vector<Pixel> after(dst);
+        for (int i = 0; i < m_width; ++i) {
+            const Pixel& s = own[static_cast<size_t>(i)];
+            if (s.a <= 0.0f) continue;
+            const Rgb c = rule == FillRule::Alpha ? Rgb{s.r, s.g, s.b} : weaken(rule, {s.r, s.g, s.b}, base.fill);
+            over(m, after[static_cast<size_t>(i)], c, rule == FillRule::Alpha ? base.fill : 1.0f);
         }
+        for (const Node& c : clips)
+            if (c.visible) layer(c, {}, after);
+        for (int i = 0; i < m_width; ++i)
+            fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], own[static_cast<size_t>(i)].a * base.opacity * mask[i] * outline[i]);
     }
 
-    // d becomes the mix of d and s by t, in premultiplied terms; `keepShape` leaves d's coverage alone.
-    static void fade(Pixel& d, const Pixel& s, float t, bool keepShape) {
-        const float a = keepShape ? d.a : d.a + (s.a - d.a) * t;
-        if (keepShape) {
-            d = {d.r + (s.r - d.r) * t, d.g + (s.g - d.g) * t, d.b + (s.b - d.b) * t, a};
-            return;
-        }
+    // d becomes the mix of d and s by t, in premultiplied terms.
+    static void fade(Pixel& d, const Pixel& s, float t) {
+        const float a = d.a + (s.a - d.a) * t;
         if (a <= 0.0f) { d = {}; return; }
         const float kd = d.a * (1.0f - t) / a, ks = s.a * t / a;
         d = {d.r * kd + s.r * ks, d.g * kd + s.g * ks, d.b * kd + s.b * ks, a};
@@ -264,7 +265,7 @@ private:
         const Shown mask = shown(n.mask), outline = shown(n.vectorMask);
         for (int i = 0; i < m_width; ++i) {
             const float t = n.opacity * n.fill * mask[i] * outline[i];
-            fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], t, false);
+            fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], t);
         }
     }
 

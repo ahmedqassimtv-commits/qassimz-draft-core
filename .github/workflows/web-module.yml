@@ -3,10 +3,10 @@ name: web-module
 # The engine's browser build: same source, and every byte the same as the desktop build.
 on:
   pull_request:
-    paths: ['engine/include/qd/photo/**', 'engine/src/photo/**', 'web/**', '.github/workflows/web-module.yml']
+    paths: ['engine/include/qd/photo/**', 'engine/src/photo/**', 'engine/src/core/Json.cpp', 'sdk/include/qassimz/draft_photo.h', 'sdk/src/photo_api*', 'web/**', '.github/workflows/web-module.yml']
   push:
     branches: [main]
-    paths: ['engine/include/qd/photo/**', 'engine/src/photo/**', 'web/**', '.github/workflows/web-module.yml']
+    paths: ['engine/include/qd/photo/**', 'engine/src/photo/**', 'engine/src/core/Json.cpp', 'sdk/include/qassimz/draft_photo.h', 'sdk/src/photo_api*', 'web/**', '.github/workflows/web-module.yml']
 
 permissions:
   contents: read

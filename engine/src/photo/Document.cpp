@@ -69,6 +69,7 @@ std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
         n.adjust = l.kind == Kind::Adjustment ? l.adjuster.get() : nullptr;
         n.visible = l.visible;
         n.clipped = l.clipped;
+        n.clipsBlendTogether = l.clipsTogether;
         n.opacity = l.opacity;
         n.fill = l.fill;
         n.blend = l.blend;
@@ -87,15 +88,40 @@ std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
 
 Raster shapePixels(const ShapeSpec& s, const Affine& at) {
     using Type = ShapeSpec::Type;
-    Contour path = s.type == Type::Line ? Contour{{0, 0}, {s.w, s.h}} : s.type == Type::Ellipse ? ellipse(0, 0, s.w, s.h) : rectangle(0, 0, s.w, s.h, s.radius);
-    const auto put = [&](std::vector<Contour> cs, Colour c, Raster& on) {
+    using Side = ShapeSpec::Side;
+    constexpr Rect kFar{-40000, -40000, 80000, 80000};
+    const bool open = s.type == Type::Line;
+    const std::vector<Contour> shape = open ? std::vector<Contour>{{{0, 0}, {s.w, s.h}}} : s.type == Type::Path ? s.path : std::vector<Contour>{s.type == Type::Ellipse ? ellipse(0, 0, s.w, s.h) : rectangle(0, 0, s.w, s.h, s.radius)};
+    const auto covered = [&](std::vector<Contour> cs, Rule rule) {
         for (Contour& k : cs)
             for (Point& p : k) p = at.at(p);
-        paintThrough(on, cover(cs, {-40000, -40000, 80000, 80000}), c, {});
+        return cover(cs, kFar, rule);
     };
+    const Rule rule = s.type == Type::Path && s.evenOdd ? Rule::EvenOdd : Rule::NonZero;
     Raster out(4);
-    if (s.filled && s.type != Type::Line) put({path}, s.fill, out);
-    if (s.strokeWidth > 0) put(outline(path, s.strokeWidth, s.type != Type::Line), s.stroke, out);
+    const Raster body = open ? Raster(1) : covered(shape, rule);
+    if (s.filled && !open) paintThrough(out, body, s.fill, {});
+    if (s.strokeWidth <= 0) return out;
+    const Side side = open ? Side::Center : s.side;
+    std::vector<Contour> line;
+    for (const Contour& c : shape) {
+        auto part = outline(c, side == Side::Center ? s.strokeWidth : 2 * s.strokeWidth, !open);
+        std::ranges::move(part, std::back_inserter(line));
+    }
+    Raster edge = covered(std::move(line), Rule::NonZero);
+    if (side != Side::Center)
+        edge.edit(edge.tiles(), [&](const Rect& part, uint8_t* p, int stride) {
+            std::vector<uint8_t> row(static_cast<size_t>(part.w));
+            for (int y = 0; y < part.h; ++y) {
+                body.readRow(part.x, part.y + y, part.w, row.data());
+                for (int x = 0; x < part.w; ++x) {
+                    uint8_t& v = p[static_cast<size_t>(y) * stride + x];
+                    const int keep = side == Side::Inside ? row[static_cast<size_t>(x)] : 255 - row[static_cast<size_t>(x)];
+                    v = static_cast<uint8_t>((v * keep + 127) / 255);
+                }
+            }
+        });
+    paintThrough(out, edge, s.stroke, {});
     return out;
 }
 
@@ -623,7 +649,7 @@ Result<LayerId> Document::addText(const TextSpec& spec, Point at) {
 Result<LayerId> Document::addShape(const ShapeSpec& spec, Point at) {
     Layer l;
     l.kind = Kind::Shape;
-    l.name = freeName(spec.type == ShapeSpec::Type::Ellipse ? "Ellipse" : spec.type == ShapeSpec::Type::Line ? "Line" : "Rectangle");
+    l.name = freeName(spec.type == ShapeSpec::Type::Ellipse ? "Ellipse" : spec.type == ShapeSpec::Type::Line ? "Line" : spec.type == ShapeSpec::Type::Path ? "Shape" : "Rectangle");
     l.shape = spec;
     l.at = Affine::move(at.x, at.y);
     if (auto r = repaint(l); !r) return r.error();

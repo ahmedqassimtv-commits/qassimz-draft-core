@@ -304,10 +304,14 @@ Result<Document> load(const std::string& path) {
                         }
                     } else if (key == "iOpa" && len >= 1) {
                         rec.layer.fill = r.u8() / 255.0f;
+                    } else if (key == "clbl" && len >= 1) {
+                        rec.layer.clipsTogether = r.u8() != 0;
                     } else if (key == "lspf" && len >= 4) {
                         const uint32_t locks = r.u32();
                         rec.layer.lockAlpha = rec.layer.lockAlpha || (locks & 1);
                         rec.layer.locked = (locks & 0x80000000u) != 0 || (locks & 7) == 7;
+                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
+                        rec.layer.blocks[key].assign(r.ptr(), r.ptr() + len);
                     } else if (isAdjustment(key) && len <= 1 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.adjustKey = key;
                         rec.layer.adjustData.assign(r.ptr(), r.ptr() + len);
@@ -587,6 +591,11 @@ Result<void> save(const std::string& path, const Document& doc) {
             o.u32(4);
             o.u8(uint8_t(std::lround(std::clamp(l.fill, 0.0f, 1.0f) * 255.0f)));
             o.u8(0); o.u16(0);
+        }
+        if (!l.clipsTogether) {
+            o.str("8BIM"); o.str("clbl");
+            o.u32(4);
+            o.u32(0);
         }
         if (l.locked || l.lockAlpha) {
             o.str("8BIM"); o.str("lspf");

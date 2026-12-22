@@ -27,6 +27,8 @@ std::string hex(const Colour& c) {
     return b;
 }
 
+constexpr std::array<const char*, 3> kChannels{"red", "green", "blue"};
+
 struct Args {
     const Json& j;
     bool has(const char* k) const { return j.isObject() && j.contains(k); }
@@ -96,15 +98,18 @@ Adjustment adjustmentFrom(const Args& a, Adjustment out) {
             const std::string name(v.name);
             if (a.has(name.c_str())) out.set(v.name, a.j.at(name).isBool() ? a.flag(name.c_str()) : a.num(name.c_str()));
         }
-    if (a.has("points") && a.j.at("points").isArray()) {
-        const Json& list = a.j.at("points");
-        out.points.clear();
+    const auto points = [&](const char* key, Adjustment::Points& into) {
+        if (!a.has(key) || !a.j.at(key).isArray()) return;
+        const Json& list = a.j.at(key);
+        into.clear();
         for (const Json& p : list.asArray()) {
-            if (!p.isArray() || p.asArray().size() != 2 || out.points.size() >= 64) continue;
-            out.points.emplace_back(static_cast<float>(std::clamp(p.asArray()[0].asNumber(), 0.0, 255.0)), static_cast<float>(std::clamp(p.asArray()[1].asNumber(), 0.0, 255.0)));
+            if (!p.isArray() || p.asArray().size() != 2 || into.size() >= 64) continue;
+            into.emplace_back(static_cast<float>(std::clamp(p.asArray()[0].asNumber(), 0.0, 255.0)), static_cast<float>(std::clamp(p.asArray()[1].asNumber(), 0.0, 255.0)));
         }
-        std::ranges::sort(out.points);
-    }
+        std::ranges::sort(into);
+    };
+    points("points", out.points);
+    for (size_t c = 0; c < 3; ++c) points(kChannels[c], out.single[c]);
     const auto three = [](Colour c) { return std::array<uint8_t, 3>{c[0], c[1], c[2]}; };
     if (a.has("dark")) out.dark = three(a.colour("dark"));
     if (a.has("light")) out.light = three(a.colour("light"));
@@ -113,7 +118,19 @@ Adjustment adjustmentFrom(const Args& a, Adjustment out) {
 
 ShapeSpec shapeFrom(const Args& a, ShapeSpec s) {
     using Type = ShapeSpec::Type;
-    if (a.has("shape")) s.type = a.text("shape") == "ellipse" ? Type::Ellipse : a.text("shape") == "line" ? Type::Line : Type::Rectangle;
+    if (a.has("shape")) s.type = a.text("shape") == "ellipse" ? Type::Ellipse : a.text("shape") == "line" ? Type::Line : a.text("shape") == "path" ? Type::Path : Type::Rectangle;
+    if (a.has("side")) s.side = a.text("side") == "inside" ? ShapeSpec::Side::Inside : a.text("side") == "outside" ? ShapeSpec::Side::Outside : ShapeSpec::Side::Center;
+    if (a.has("evenOdd")) s.evenOdd = a.flag("evenOdd");
+    if (a.has("path") && a.j.at("path").isArray()) {  // each outline as x, y, x, y ...
+        s.path.clear();
+        const Json& outlines = a.j.at("path");
+        for (const Json& one : outlines.asArray()) {
+            Contour c;
+            if (one.isArray())
+                for (size_t i = 0; i + 1 < one.asArray().size(); i += 2) c.push_back({static_cast<float>(std::clamp(one.asArray()[i].asNumber(), -1e6, 1e6)), static_cast<float>(std::clamp(one.asArray()[i + 1].asNumber(), -1e6, 1e6))});
+            if (c.size() > 2) s.path.push_back(std::move(c));
+        }
+    }
     if (a.has("w")) s.w = a.f("w");
     if (a.has("h")) s.h = a.f("h");
     if (a.has("radius")) s.radius = std::max(0.0f, a.f("radius"));
@@ -123,7 +140,7 @@ ShapeSpec shapeFrom(const Args& a, ShapeSpec s) {
     if (a.has("strokeWidth")) s.strokeWidth = std::clamp(a.f("strokeWidth"), 0.0f, 5000.0f);
     return s;
 }
-const char* shapeName(ShapeSpec::Type t) { return t == ShapeSpec::Type::Ellipse ? "ellipse" : t == ShapeSpec::Type::Line ? "line" : "rectangle"; }
+const char* shapeName(ShapeSpec::Type t) { return t == ShapeSpec::Type::Ellipse ? "ellipse" : t == ShapeSpec::Type::Line ? "line" : t == ShapeSpec::Type::Path ? "path" : "rectangle"; }
 
 TextSpec textFrom(const Args& a, TextSpec t) {
     if (a.has("text")) t.text = a.text("text");
@@ -352,9 +369,14 @@ Json adjustJson(const Adjustment& a) {
     if (const AdjustType* t = adjustmentType(a.type)) {
         for (const AdjustValue& v : t->values) j[std::string(v.name)] = Json(a.value(v.name));
         if (t->extra == AdjustType::Extra::Curve) {
-            Json p = Json::array();
-            for (const auto& [x, y] : a.points) p.push(Json(Json::Array{Json(x), Json(y)}));
-            j["points"] = std::move(p);
+            const auto list = [](const Adjustment::Points& from) {
+                Json p = Json::array();
+                for (const auto& [x, y] : from) p.push(Json(Json::Array{Json(x), Json(y)}));
+                return p;
+            };
+            j["points"] = list(a.points);
+            for (size_t c = 0; c < 3; ++c)
+                if (!a.single[c].empty()) j[kChannels[c]] = list(a.single[c]);
         }
         if (t->extra != AdjustType::Extra::None && t->extra != AdjustType::Extra::Curve) {
             j["light"] = Json(hex({a.light[0], a.light[1], a.light[2], 255}));
@@ -370,24 +392,36 @@ Json textJson(const TextSpec& t) {
     j["align"] = Json(t.align); j["colour"] = Json(hex(t.colour));
     return j;
 }
-Json shapeJson(const ShapeSpec& s) {
+Json shapeJson(const ShapeSpec& s, bool withPath) {
     Json j = Json::object();
     j["shape"] = Json(shapeName(s.type)); j["w"] = Json(s.w); j["h"] = Json(s.h); j["radius"] = Json(s.radius);
     j["filled"] = Json(s.filled); j["fillColour"] = Json(hex(s.fill)); j["stroke"] = Json(hex(s.stroke)); j["strokeWidth"] = Json(s.strokeWidth);
+    j["side"] = Json(s.side == ShapeSpec::Side::Inside ? "inside" : s.side == ShapeSpec::Side::Outside ? "outside" : "center");
+    if (withPath && s.type == ShapeSpec::Type::Path) {
+        Json all = Json::array();
+        for (const Contour& c : s.path) {
+            Json one = Json::array();
+            for (const Point& p : c) { one.push(Json(p.x)); one.push(Json(p.y)); }
+            all.push(std::move(one));
+        }
+        j["path"] = std::move(all);
+        j["evenOdd"] = Json(s.evenOdd);
+    }
     return j;
 }
 constexpr std::array<const char*, 5> kKinds{"pixel", "group", "adjustment", "text", "shape"};
 
-Json settings(const Layer& l) {
+Json settings(const Layer& l, bool whole) {
     Json j = Json::object();
     j["kind"] = Json(kKinds[static_cast<size_t>(l.kind)]);
     j["name"] = Json(l.name);
     j["visible"] = Json(l.visible); j["locked"] = Json(l.locked); j["lockAlpha"] = Json(l.lockAlpha);
     j["clipped"] = Json(l.clipped); j["open"] = Json(l.open);
+    if (!l.clipsTogether) j["clipsTogether"] = Json(false);
     j["opacity"] = Json(l.opacity); j["fill"] = Json(l.fill); j["blend"] = Json(std::string(blendPsdKey(l.blend)));
     if (l.kind == Kind::Adjustment) j["adjust"] = adjustJson(l.adjust);
     if (l.kind == Kind::Text) j["text"] = textJson(l.text);
-    if (l.kind == Kind::Shape) j["shape"] = shapeJson(l.shape);
+    if (l.kind == Kind::Shape) j["shape"] = shapeJson(l.shape, whole);
     if (l.mask) {
         Json m = Json::object();
         m["enabled"] = Json(l.mask->enabled); m["linked"] = Json(l.mask->linked); m["density"] = Json(l.mask->density);
@@ -402,6 +436,7 @@ void readSettings(const Json& j, Layer& l) {
     l.name = a.text("name");
     l.visible = a.flag("visible", true); l.locked = a.flag("locked"); l.lockAlpha = a.flag("lockAlpha");
     l.clipped = a.flag("clipped"); l.open = a.flag("open", true);
+    l.clipsTogether = a.flag("clipsTogether", true);
     l.opacity = std::clamp(a.f("opacity", 1), 0.0f, 1.0f); l.fill = std::clamp(a.f("fill", 1), 0.0f, 1.0f);
     l.blend = blendFromPsdKey(a.text("blend"));
     if (l.blend == Blend::PassThrough && l.kind != Kind::Group) l.blend = Blend::Normal;
@@ -423,7 +458,7 @@ Json describe(const Document& doc) {
         Json arr = Json::array();
         for (size_t i = layers.size(); i-- > 0;) {
             const Layer& l = layers[i];
-            Json j = settings(l);
+            Json j = settings(l, false);
             j["id"] = Json(static_cast<double>(l.id));
             j["index"] = Json(static_cast<int>(i));
             if (l.kind == Kind::Group) j["children"] = self(self, l.children);
@@ -457,6 +492,7 @@ Json describeAdjustments() {
             Json k = Json::object();
             k["name"] = Json(std::string(v.name)); k["label"] = Json(std::string(v.label)); k["unit"] = Json(std::string(v.unit));
             k["min"] = Json(v.min); k["max"] = Json(v.max); k["start"] = Json(v.start);
+            if (!v.channel.empty()) k["channel"] = Json(std::string(v.channel));
             values.push(std::move(k));
         }
         j["values"] = std::move(values);
@@ -480,7 +516,7 @@ Json treeToJson(const State& state, std::vector<std::shared_ptr<const Raster>>& 
     const auto list = [&](const auto& self, const std::vector<Layer>& layers) -> Json {
         Json arr = Json::array();
         for (const Layer& l : layers) {
-            Json j = settings(l);
+            Json j = settings(l, true);
             j["pixels"] = number(l.pixels);
             j["x"] = Json(l.x);
             j["y"] = Json(l.y);

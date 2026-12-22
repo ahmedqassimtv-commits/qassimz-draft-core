@@ -16,7 +16,9 @@ namespace qd::photo {
 struct Adjustment {
     std::string type;  // "levels", "curves", ... (adjustmentTypes)
     std::vector<std::pair<std::string, double>> values;
-    std::vector<std::pair<float, float>> points;  // curves: 0..255, by x
+    using Points = std::vector<std::pair<float, float>>;
+    Points points;                 // curves: 0..255, by x
+    std::array<Points, 3> single;  // curves of red, green and blue by themselves, before `points`; empty = straight
     std::array<uint8_t, 3> dark{0, 0, 0}, light{255, 255, 255};  // gradient map ends; photo filter uses `light`
 
     double value(std::string_view name) const;  // the type's default when not set
@@ -28,6 +30,7 @@ struct AdjustValue {
     std::string_view name, label;
     double min, max, start;
     std::string_view unit;
+    std::string_view channel{};  // "red", "green", "blue": one channel's own value, before the common one
 };
 struct AdjustType {
     std::string_view id, label, icon;

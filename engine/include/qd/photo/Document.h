@@ -32,11 +32,14 @@ struct LayerMask {
 };
 
 struct ShapeSpec {
-    enum class Type : uint8_t { Rectangle, Ellipse, Line } type = Type::Rectangle;
+    enum class Type : uint8_t { Rectangle, Ellipse, Line, Path } type = Type::Rectangle;
     float w = 0, h = 0, radius = 0;
     bool filled = true;
     Colour fill{0, 0, 0, 255}, stroke{0, 0, 0, 255};
     float strokeWidth = 0;
+    enum class Side : uint8_t { Center, Inside, Outside } side = Side::Center;  // where the stroke runs
+    std::vector<Contour> path;  // Path: its outline
+    bool evenOdd = false;       // Path: overlaps are holes
     friend bool operator==(const ShapeSpec&, const ShapeSpec&) = default;
 };
 
@@ -61,6 +64,7 @@ struct Layer {
     Kind kind = Kind::Pixel;
     std::string name;
     bool visible = true, locked = false, lockAlpha = false, clipped = false, open = true;
+    bool clipsTogether = true;  // what is clipped to it blends with it as a group
     float opacity = 1, fill = 1;
     Blend blend = Blend::Normal;  // PassThrough for a new group
     std::shared_ptr<const Raster> pixels;  // null for groups and adjustments

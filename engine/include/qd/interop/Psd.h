@@ -5,6 +5,7 @@
 // pixel layers with position, opacity, visibility, blend mode, Unicode (Arabic) names,
 // clipping, fill opacity, locks, pixel masks and groups, adjustment settings as the file keeps them,
 // plus the flattened composite.
+#include <map>
 #include <string>
 #include <vector>
 
@@ -24,6 +25,7 @@ struct Layer {
     // A group is a run of records: End (its floor), its layers, then Open or Closed with the group's own settings.
     enum class Group : uint8_t { None, End, Open, Closed } group = Group::None;
     bool clipped = false;    // clipped to the first unclipped layer below
+    bool clipsTogether = true;  // the layers clipped to this one blend with it as a group ("clbl")
     float fill = 1.0f;       // "Fill": the pixels' own opacity
     bool lockAlpha = false, locked = false;
     struct Mask {
@@ -32,6 +34,10 @@ struct Layer {
         uint8_t outside = 0;
         bool present = false, enabled = true, linked = true;
     } mask;
+    // Blocks kept as the file holds them, for whoever understands them: "SoCo" (a solid colour), "GdFl" and
+    // "PtFl" (a gradient, a pattern), "vmsk" / "vsms" (an
+    // outline), "vstk" and "vscg" (a shape's stroke and its paint). Read only; save() does not write them.
+    std::map<std::string, std::vector<uint8_t>> blocks;
     std::string adjustKey;           // "levl", "curv", "nvrt"...: the layer changes colours and has no pixels
     std::vector<uint8_t> adjustData; // that block, as the file holds it
 };

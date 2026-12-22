@@ -6,10 +6,12 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "qassimz/draft_photo.h"
+#include "qd/interop/PsdDescriptor.h"
 #include "qd/photo/Commands.h"
 #include "qd/photo/Files.h"
 
@@ -396,6 +398,29 @@ PTEST(photo_files_keep_layers) {
         PCHECK(off == 0);
     }
     PCHECK(!openFile(temp("not-here.psd")).ok() && !saveFile(d, temp("x.psb")).ok());
+}
+
+PTEST(photo_descriptor_reads_nested_values_and_refuses_damage) {
+    std::vector<uint8_t> b;
+    const auto u32 = [&](uint32_t v) { for (int s = 24; s >= 0; s -= 8) b.push_back(static_cast<uint8_t>(v >> s)); };
+    const auto word = [&](const char* s) { while (*s) b.push_back(static_cast<uint8_t>(*s++)); };
+    u32(0); u32(0); word("null"); u32(2);                   // no name, class "null", two values
+    u32(0); word("Clr "); word("Objc"); u32(0); u32(0); word("RGBC"); u32(1);
+    u32(0); word("Rd  "); word("doub"); u32(0x406FE000); u32(0);  // 255.0
+    u32(4); word("list"); word("VlLs"); u32(2); word("long"); u32(static_cast<uint32_t>(-5)); word("bool"); b.push_back(1);
+    auto j = psd::readDescriptor(b);
+    PCHECK(j.ok() && j->at("Clr").at("Rd").asNumber() == 255 && j->at("list").asArray()[0].asNumber() == -5 && j->at("list").asArray()[1].asBool());
+    for (size_t n = 0; n < b.size(); ++n) PCHECK(!psd::readDescriptor(std::span(b).first(n)).ok());
+}
+
+PTEST(photo_paths_have_holes_and_strokes_have_sides) {
+    Document d = page(100, 100);
+    PCHECK(did(d, "shape.new", R"({"shape":"path","evenOdd":true,"path":[[10,10,90,10,90,90,10,90],[40,40,60,40,60,60,40,60]],"w":1,"fillColour":"#FF0000","stroke":"#0000FF","strokeWidth":4,"side":"inside"})"));
+    PCHECK(near(at(d, 50, 50), kWhite) && near(at(d, 25, 25), kRed) && near(at(d, 11, 50), kBlue) && near(at(d, 8, 50), kWhite));
+    PCHECK(did(d, "shape.set", R"({"side":"outside"})") && near(at(d, 11, 50), kRed) && near(at(d, 7, 50), kBlue) && near(at(d, 42, 50), kBlue));
+    std::vector<std::shared_ptr<const Raster>> rasters;
+    auto s = treeFromJson(*Json::parse(treeToJson(d.state(), rasters).dump()), rasters);
+    PCHECK(s.ok() && s->layers.back().shape == d.state().layers.back().shape);
 }
 
 PTEST(photo_c_api_says_why_it_cannot) {

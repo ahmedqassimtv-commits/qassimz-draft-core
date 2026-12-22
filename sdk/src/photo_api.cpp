@@ -12,8 +12,11 @@ using namespace qd::photo;
 using namespace qd::photo::api;
 
 namespace {
-thread_local std::string g_photoError;
-thread_local std::string g_photoText;
+#if defined(__wasm__)
+std::string g_photoError, g_photoText;  // the module has one thread
+#else
+thread_local std::string g_photoError, g_photoText;
+#endif
 
 const char* text(const char* s) { return s ? s : ""; }
 int answer(const Result<void>& r) { return r ? 1 : failed(r.error().message); }
@@ -37,7 +40,7 @@ bool finite(std::initializer_list<double> v) { return std::ranges::all_of(v, [](
 
 namespace qd::photo::api {
 int failed(std::string why) { g_photoError = std::move(why); return 0; }
-#if defined(__wasm__)
+#if defined(__wasm__) || defined(QD_PHOTO_NO_TEXT)
 void setPlatformText(Document&) {}  // the page draws text and gives its pixels
 #endif
 const char* keep(std::string t) { g_photoText = std::move(t); return g_photoText.c_str(); }

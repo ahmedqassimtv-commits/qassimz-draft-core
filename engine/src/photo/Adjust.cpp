@@ -10,8 +10,11 @@ using Extra = AdjustType::Extra;
 
 const std::vector<AdjustType>& types() {
     static const std::vector<AdjustType> all{
-        {"brightness", "Brightness/Contrast", "brightness", {{"brightness", "Brightness", -150, 150, 0, ""}, {"contrast", "Contrast", -50, 100, 0, ""}}},
-        {"levels", "Levels", "levels", {{"black", "Shadows", 0, 253, 0, ""}, {"gamma", "Midtones", 0.1, 9.99, 1, ""}, {"white", "Highlights", 2, 255, 255, ""}, {"outBlack", "Output black", 0, 255, 0, ""}, {"outWhite", "Output white", 0, 255, 255, ""}}},
+        {"brightness", "Brightness/Contrast", "brightness", {{"brightness", "Brightness", -150, 150, 0, ""}, {"contrast", "Contrast", -100, 100, 0, ""}, {"legacy", "Use Legacy", 0, 1, 0, "on"}}},
+        {"levels", "Levels", "levels", {{"black", "Shadows", 0, 253, 0, ""}, {"gamma", "Midtones", 0.1, 9.99, 1, ""}, {"white", "Highlights", 2, 255, 255, ""}, {"outBlack", "Output black", 0, 255, 0, ""}, {"outWhite", "Output white", 0, 255, 255, ""},
+            {"red.black", "Shadows", 0, 253, 0, "", "red"}, {"red.gamma", "Midtones", 0.1, 9.99, 1, "", "red"}, {"red.white", "Highlights", 2, 255, 255, "", "red"}, {"red.outBlack", "Output black", 0, 255, 0, "", "red"}, {"red.outWhite", "Output white", 0, 255, 255, "", "red"},
+            {"green.black", "Shadows", 0, 253, 0, "", "green"}, {"green.gamma", "Midtones", 0.1, 9.99, 1, "", "green"}, {"green.white", "Highlights", 2, 255, 255, "", "green"}, {"green.outBlack", "Output black", 0, 255, 0, "", "green"}, {"green.outWhite", "Output white", 0, 255, 255, "", "green"},
+            {"blue.black", "Shadows", 0, 253, 0, "", "blue"}, {"blue.gamma", "Midtones", 0.1, 9.99, 1, "", "blue"}, {"blue.white", "Highlights", 2, 255, 255, "", "blue"}, {"blue.outBlack", "Output black", 0, 255, 0, "", "blue"}, {"blue.outWhite", "Output white", 0, 255, 255, "", "blue"}}},
         {"curves", "Curves", "curves", {}, Extra::Curve},
         {"exposure", "Exposure", "exposure", {{"exposure", "Exposure", -20, 20, 0, ""}, {"offset", "Offset", -0.5, 0.5, 0, ""}, {"gamma", "Gamma", 0.1, 9.99, 1, ""}}},
         {"vibrance", "Vibrance", "vibrance", {{"vibrance", "Vibrance", -100, 100, 0, ""}, {"saturation", "Saturation", -100, 100, 0, ""}}},
@@ -105,16 +108,27 @@ Adjuster::Adjuster(const Adjustment& a) {
     };
     if (a.type == "brightness") {
         const float g = std::exp2(-num("brightness") / 100), k = num("contrast") / 100;
-        if (g != 1.0f || k != 0.0f)
+        if (num("legacy") >= 0.5f) {
+            // The old way: everything moves by the same amount, then spreads from the middle.
+            const float add = num("brightness") / 255, slope = k >= 1 ? 1000.0f : k > 0 ? 1 / (1 - k) : 1 + k;
+            table([&](int, float v) { return (v + add - 0.5f) * slope + 0.5f; });
+        } else if (g != 1.0f || k != 0.0f)
             table([&](int, float v) {
                 v = std::pow(v, g);
                 return k >= 0 ? v + (v * v * (3 - 2 * v) - v) * k * 1.4f : 0.5f + (v - 0.5f) * (1 + k);
             });
     } else if (a.type == "levels") {
-        const float lo = num("black"), hi = std::max(lo + 1, num("white")), g = 1 / num("gamma"), o0 = num("outBlack"), o1 = num("outWhite");
-        table([&](int, float v) { return (o0 + std::pow(clamp01((v * 255 - lo) / (hi - lo)), g) * (o1 - o0)) / 255; });
+        struct Level { float lo, hi, g, o0, o1; };
+        const auto read = [&](const std::string& of) {
+            const float lo = num(of + "black");
+            return Level{lo, std::max(lo + 1, num(of + "white")), 1 / num(of + "gamma"), num(of + "outBlack"), num(of + "outWhite")};
+        };
+        const auto run = [](const Level& l, float v) { return (l.o0 + std::pow(clamp01((v * 255 - l.lo) / (l.hi - l.lo)), l.g) * (l.o1 - l.o0)) / 255; };
+        const Level all = read(""), one[3] = {read("red."), read("green."), read("blue.")};
+        table([&](int c, float v) { return run(all, run(one[c], v)); });
     } else if (a.type == "curves") {
-        if (a.points.size() >= 2) table([&](int, float v) { return curveAt(a.points, v * 255) / 255; });
+        const auto run = [](const Adjustment::Points& p, float v) { return p.size() < 2 ? v : std::clamp(curveAt(p, v), 0.0f, 255.0f); };
+        table([&](int c, float v) { return run(a.points, run(a.single[static_cast<size_t>(c)], v * 255)) / 255; });
     } else if (a.type == "exposure") {
         const float k = std::exp2(num("exposure")), o = num("offset"), g = 1 / num("gamma");
         table([&](int, float v) { return std::pow(std::max(0.0f, std::pow(v, 2.2f) * k + o), g / 2.2f); });
