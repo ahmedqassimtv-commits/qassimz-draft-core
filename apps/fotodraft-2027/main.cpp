@@ -317,7 +317,12 @@ void Program::paint() {
 void Program::shoot() {
     RECT rc{};
     GetClientRect(m_window, &rc);
-    const int w = rc.right, h = rc.bottom;
+    int w = rc.right, h = rc.bottom;
+    // The size that was asked for, also where the desktop is too small to hold such a window.
+    if (int dw = 0, dh = 0; swscanf_s(variable(L"FOTODRAFT_SIZE").c_str(), L"%dx%d", &dw, &dh) == 2 && dw >= 640 && dh >= 400 && dw <= 8192 && dh <= 8192) {
+        w = static_cast<int>(std::lround(static_cast<float>(dw) * f()));
+        h = static_cast<int>(std::lround(static_cast<float>(dh) * f()));
+    }
     auto canvas = Canvas::create(w, h, m_scale);
     if (!canvas) { sayError(wide(canvas.error().message)); m_exit = 3; return; }
     Canvas& c = *canvas.value();

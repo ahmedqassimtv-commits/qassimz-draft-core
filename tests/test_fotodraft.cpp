@@ -13,6 +13,14 @@
 
 #include "../apps/fotodraft-2027/ui/Editor.h"
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#endif
+
 void qdTestRegister(const char* name, std::function<void()> fn);
 void qdTestCheck(bool ok, const char* expr, const char* file, int line);
 #define FTEST(name) static void name(); static int reg_##name = (qdTestRegister(#name, name), 0); static void name()
@@ -37,6 +45,17 @@ struct TestHost final : foto::Host {
     void setClipboard(const foto::Pixels& p) override { clip = p; }
     std::optional<foto::Pixels> clipboard() override { return clip; }
     void quit() override {}
+};
+// COM for as long as the test runs, as in the program. A Canvas that starts COM itself also ends it before it lets go
+// of the pictures it decoded (Canvas_win.cpp, ~Impl), which the interface's logo turns into a crash.
+struct Com {
+#if defined(_WIN32)
+    Com() : ok(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {}
+    ~Com() { if (ok) CoUninitialize(); }
+    Com(const Com&) = delete;
+    Com& operator=(const Com&) = delete;
+    bool ok;
+#endif
 };
 foto::Paths paths() { return {QD_DRAFTUI_FONTS, kApp + "icons", kApp + "interface.json", kApp + "assets/logo.png"}; }
 
@@ -112,6 +131,7 @@ FTEST(fotodraft_dialogs_show_and_put_back) {
 }
 
 FTEST(fotodraft_a_job_with_the_pointer) {
+    [[maybe_unused]] const Com com;
     TestHost host;
     auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1));
     if (!canvas.ok()) return;  // DraftUI draws on Windows only; the program itself is pictured in CI there
