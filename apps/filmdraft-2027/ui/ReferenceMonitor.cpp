@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -60,7 +61,11 @@ void Editor::paintReferenceMonitor(const Rect& b) {
         std::fprintf(stderr, "panel picture: ref %g,%g %gx%g panel=%g,%g %gx%g gap=%g gutter=%02X%02X%02X\n", double(pic.x),
                      double(pic.y), double(pic.w), double(pic.h), double(b.x), double(b.y), double(b.w), double(b.h),
                      double(S::panelGutter), int(gutter().r()), int(gutter().g()), int(gutter().b()));
-    m_c->fillRect(pic, rgb(0x111111));
+    // The letterbox follows the theme, like every other monitor's: the Source and Program monitors fill their picture
+    // with T(C::pasteboard), and this one filled it with a raw #111111. On the dark theme the two are the same
+    // colour and the difference is invisible; on the light theme the theme map turns #111111 into #FFFFFF, so this
+    // panel alone stayed a black rectangle beside two white ones.
+    m_c->fillRect(pic, T(C::pasteboard));
     const Rect inner{pic.x + 6, pic.y + 6, pic.w - 12, pic.h - 12};
     // the picture or the scopes, rendered again when the time, the view or the size changes
     const long long key = std::llround(time * 1000) * 131 + m_ref.view * 7 + static_cast<long long>(inner.w) * 1000003 + static_cast<long long>(inner.h) +
