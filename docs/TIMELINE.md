@@ -13,33 +13,54 @@
 | التكبير والتمرير (`apps/shared/TimelineView.h`) | ناعمين، بيتقطعوا في نصهم من غير قفزة، واللحظة تحت الماوس ثابتة |
 | السحب عند الحافة | يفضل يمشي والإيد ثابتة، وأسرع كل ما تبعد |
 | الموجة | من عينات الملف، وبتفضل ظاهرة أثناء السحب |
+| السحب | الأصل يفضل مكانه لحد الإفلات، ونسخة شفافة هي اللي بتتحرك |
+| Cut وCopy وPaste وPaste Insert | على التراكات المستهدفة، والمؤشر يقف بعد اللي اتلصق. اللصق بيقول لو غطّى حاجة، وبيزوّد تراك لو ناقص |
+| Group وUngroup وRename وDelete Track وDelete Tracks | |
+| خط الصوت على الكليب | بمقياس قريب من السمع، بيمسك عند 0، وCtrl أدق |
+| المفك (إعدادات العرض)، Sync Lock، Shift على زرار الاستهداف، Selection Follows Playhead، Through Edits | |
+| شريط الإرشادات تحت اللوحات | بيقول الماوس هيعمل إيه هنا، ونسبة قياس الصوت والمعاينة |
+| خطوة تراجع واحدة لأي سحبة أو أمر | `qd_history_group` |
 
 ## شكاوى مستخدمي Premiere، وموقفنا
 
 | الشكوى | المصدر | عندنا |
 |---|---|---|
-| السحب أو اللصق يمسح كليبات بره الشاشة | [طلب](https://community.adobe.com/t5/premiere-pro-ideas/visual-cues-in-timeline-to-avoid-overwriting-out-of-visual-bounds-media-by-mistake/idi-p/13605886) | **اتعمل للسحب:** اللي هيتغطى يتلوّن، وعدّاد باللي بره الشاشة. اللصق نفسه لسه ناقص |
+| السحب أو اللصق يمسح كليبات بره الشاشة | [طلب](https://community.adobe.com/t5/premiere-pro-ideas/visual-cues-in-timeline-to-avoid-overwriting-out-of-visual-bounds-media-by-mistake/idi-p/13605886) | **اتعمل للسحب:** اللي هيتغطى يتلوّن، وعدّاد باللي بره الشاشة، واللصق بيقول نفس الكلام |
 | الموجة تختفي أثناء السحب | [Creative COW](https://creativecow.net/forums/thread/live-waveform-drawing-during-drag-on-premiere-timeline/) | **اتعمل** |
 | الموجة تختفي أو تتأخر | [بلاغ](https://community.adobe.com/bug-reports-728/adobe-premiere-pro-2026-audio-waveform-generation-after-importing-clips-into-the-timeline-is-extremely-slow-1625444) | بتترسم أول بأول وتتحفظ. السرعة على ملفات كبيرة لسه ما اتقاستش |
 | Ripple لتراك واحد من غير ما الباقي يتحرك | [طلبات](https://community.adobe.com/feature-requests-730/index34.html) | ناقص: مفتاح مع الـ Ripple |
 | وضع مغناطيسي اختياري يقفل الفراغات | [طلب](https://community.adobe.com/feature-requests-730/optional-magnetic-timeline-mode-ripple-edit-snap-behavior-similar-to-final-cut-pro-and-capcut-1643873) | ناقص. قفل الفراغ جاهز في المحرك (`qd_clips_place_how`) |
-| تشغيل وإيقاف استهداف كل التراكات مرة واحدة | [طلب](https://community.adobe.com/feature-requests-730/add-global-controls-for-track-targeting-1555732) | ناقص |
+| تشغيل وإيقاف استهداف كل التراكات مرة واحدة | [طلب](https://community.adobe.com/feature-requests-730/add-global-controls-for-track-targeting-1555732) | **اتعمل:** Shift مع الضغط |
 | قفل كليب في زمنه من غير قفل التراك | [طلب](https://community.adobe.com/t5/premiere-pro-discussions/lock-in-time/m-p/11113213) | ناقص |
 | إخفاء تراكات مش محتاجها دلوقتي | [طلب](https://community.adobe.com/feature-requests-730/timeline-views-1548039) | ناقص |
-| اختيار الـ Snap يمسك في إيه، ومدة الكليب عليه | [طلبات](https://community.adobe.com/feature-requests-730/index34.html) | ناقص |
+| اختيار الـ Snap يمسك في إيه (مدة الكليب عليه **اتعملت**) | [طلبات](https://community.adobe.com/feature-requests-730/index34.html) | ناقص |
 | الكيفريمات تتبع بداية الكليب أو نهايته | [طلبات](https://community.adobe.com/feature-requests-730/index34.html) | ناقص |
+
+## مراجعة فيديو المالك لـ Premiere 2025 (22 ديسمبر، 4:13)
+
+عيوب ظهرت في الفيديو نفسه، وهي فرص لينا: الصور المصغّرة بتختفي وقت تغيير ارتفاع التراك، والموجة بتختفي لحظة التكبير، وصفحة Export بتعرض "Media pending" قبل المعاينة، ولوحة Lumetri Scopes بتفضل عارضة محتوى Effect Controls ثواني بعد الضغط عليها.
+
+لسه ناقص من اللي في الفيديو:
+
+- شريطين تمرير وارتفاع منفصلين للفيديو والصوت (الارتفاع والتمرير مشتركين دلوقتي).
+- تنقّل الكيفريمات من رأس التراك المفتوح.
+- شاشة البرنامج وقت السحب تعرض أول وآخر كادر هيتغطى، وعليهم الوقت.
+- شريط تكبير وعلامات زمن تحت الشاشتين.
+- مثلثات بداية ونهاية الملف على الكليب، وL وR على الموجة.
+- أداة القص تبان ممنوعة على مكان فاضي.
+- في Properties: Fill وFit وCrop وAdjust speed.
+- في الألوان: معاينة الـ Look بسهمين، ومفتاح لكل قسم، ومقياس HDR للسكوبات.
+- صفحة Export: الأقسام المطوية بمفاتيحها، وملخص الدخل والخرج والحجم.
 
 ## ناقص من الأصل
 
-- Cut وPaste وPaste Insert، وGroup، وRename للكليب، وحذف التراكات، وSynchronize.
-- أزرار مرسومة ومش شغالة: Nest، والمفك (إعدادات العرض)، والترجمة، وSync Lock، والميكروفون.
-- خط الصوت والشفافية على الكليب، وFade من طرفه، والانتقالات باليد، وعلامات الكليب، وThrough Edits، والفريمات المكررة.
-- كذا تايم لاين مفتوح بتبويبات أو فوق بعض، وFrame Hold، وScene Edit Detection، وSimplify Sequence.
-- Selection Follows Playhead، وتنبيه خروج الصوت عن الصورة، وترتيب ارتفاعات التراكات محفوظ.
+- Synchronize، وسحب سيكونس جوه سيكونس، والترجمة كتراكات، والتسجيل من الميكروفون (أزرارهم واقفة وبتقول السبب).
+- خط الشفافية، وكيفريمات على الخط، وFade من طرف الكليب، والانتقالات باليد، وعلامات الكليب، والفريمات المكررة.
+- كذا تايم لاين مفتوح، وFrame Hold، وScene Edit Detection، وSimplify Sequence، وتنبيه خروج الصوت عن الصورة.
 
 ## الترتيب
 
-1. الأزرار الميتة وCut/Paste وحذف التراكات وGroup.
-2. خط الصوت والشفافية وFade والانتقالات باليد.
-3. Ripple لتراك واحد، والوضع المغناطيسي، وقفل الكليب في زمنه، واستهداف الكل.
-4. إعدادات العرض وإخفاء التراكات والتايم لاينات المتعددة.
+1. تمرير وارتفاع منفصل للفيديو والصوت، والكادرين وقت السحب، وشريط التكبير تحت الشاشتين.
+2. Fade والانتقالات باليد، والكيفريمات على خط الصوت والشفافية.
+3. Ripple لتراك واحد، والوضع المغناطيسي، وقفل الكليب في زمنه.
+4. التايم لاينات المتعددة، وإخفاء التراكات.

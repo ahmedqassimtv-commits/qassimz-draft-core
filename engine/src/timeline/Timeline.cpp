@@ -259,6 +259,7 @@ Json Clip::toJson() const {
     j["sourceIn"] = timeToJson(sourceIn);
     j["enabled"] = enabled;
     if (linkGroup) j["link"] = Json(linkGroup);
+    if (group) j["group"] = Json(group);
     if (!markers.empty()) j["markers"] = markersToJson(markers);
     if (kind == Kind::Media) {
         j["media"] = mediaPath;
@@ -323,6 +324,7 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
                                       : Kind::Media;
     c->nestedSequence = j.at("nestedSequence").asU64();
     c->linkGroup = j.at("link").asU64();
+    c->group = j.at("group").asU64();
     if (auto ms = markersFromJson(j.at("markers")); ms) c->markers = ms.value();
     else return ms.error();
     if (j.contains("speed")) {

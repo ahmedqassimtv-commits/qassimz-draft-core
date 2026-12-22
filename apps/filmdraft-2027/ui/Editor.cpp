@@ -440,6 +440,7 @@ void Editor::refresh() {
             t.label = (video ? "V" : "A") + std::to_string(i + 1);
             t.muted = a[i].at("muted").asBool();
             t.locked = a[i].at("locked").asBool();
+            t.synced = !a[i].at("syncLocked").isBool() || a[i].at("syncLocked").asBool();
             if (a[i].at("solo").isBool()) t.solo = a[i].at("solo").asBool();
             if (a[i].at("volumeDb").isNumber()) t.volumeDb = a[i].at("volumeDb").asNumber();
             if (a[i].at("pan").isNumber()) t.pan = a[i].at("pan").asNumber();
@@ -466,6 +467,9 @@ void Editor::refresh() {
                 v.speed = c.at("speed").asNumber(1.0);
                 v.reverse = c.at("reverse").isBool() && c.at("reverse").asBool();
                 v.remapped = c.at("timeRemapped").isBool() && c.at("timeRemapped").asBool();
+                v.group = c.at("group").isNull() ? 0 : idOf(c.at("group"));
+                v.volumeDb = c.at("volumeDb").asNumber(0);
+                v.volumeAnimated = c.at("volumeAnimated").isBool() && c.at("volumeAnimated").asBool();
                 m_clips.push_back(v);
             }
         }
@@ -700,10 +704,8 @@ void Editor::removeSelected(bool ripple) {
     }
     if (m_selected.empty()) return;
     std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
-    bool ok = false;
-    if (ripple) ok = qd_clips_ripple_delete(m_project, m_seq, ids.data(), int(ids.size())) >= 0;
-    else
-        for (qd_id id : ids) ok = qd_clip_remove(m_project, m_seq, id) == 1 || ok;
+    const bool ok = ripple ? qd_clips_ripple_delete(m_project, m_seq, ids.data(), int(ids.size())) >= 0
+                           : qd_clips_remove(m_project, m_seq, ids.data(), int(ids.size())) == 1;
     if (!ok) m_host.ask("FilmDraft Pro", "The clips were not removed:\n" + lastError(), 1);
     m_selected.clear();
     edited();
@@ -1291,12 +1293,9 @@ const std::map<std::string, std::string, std::less<>>& notPossible() {
         {"Edit Subclip…", "subclips are not in the engine yet"},
         {"Scene Edit Detection…", "content analysis is not in the engine yet"},
         {"Analyze Content…", "content analysis is not in the engine yet"},
-        {"Group", "grouping clips is not in the engine yet (linking is)"},
-        {"Ungroup", "grouping clips is not in the engine yet (linking is)"},
         {"Merge Clips…", "merging clips is not in the engine yet"},
         {"Sequence Settings…", "a sequence's settings cannot be changed after it is made yet"},
         {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
-        {"Delete Tracks…", "the engine adds a track but cannot remove one yet"},
         {"Add Chapter Marker…", "the engine's markers have no chapter kind yet"},
         {"Add Segmentation Marker…", "the engine's markers have no segmentation kind yet"},
         {"Install Graphics Template…", "graphics templates are not in the engine yet"},
@@ -1313,13 +1312,7 @@ const std::map<std::string, std::string, std::less<>>& notWired() {
         {"Close All Projects", "not wired yet: qd_project_free closes the open project"},
         {"Refresh All Projects", "not wired yet: qd_project_open re-reads it"},
         {"Save All", "not wired yet: qd_project_save saves the open project"},
-        {"Cut", "not wired yet: the program has no clipboard (the engine splits and removes clips)"},
-        {"Paste", "not wired yet: the program has no clipboard"},
-        {"Paste Insert", "not wired yet: the program has no clipboard"},
-        {"Rename…", "not wired yet: the engine renames bins, not clips"},
         {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
-        {"Selection Follows Playhead", "not wired yet: the program's own setting"},
-        {"Show Through Edits", "not wired yet: the program's own view setting"},
         {"Ripple Sequence Markers", "not wired yet: qd_marker_update moves them one by one"},
         {"Show Rulers", "not wired yet: the program has no rulers"},
         {"Show Guides", "not wired yet: the program has no guides"},
@@ -1386,6 +1379,10 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (cmd == "Add Tracks…") return "open a sequence first";
     if (cmd == "Make Subsequence") return m_seq == 0 ? "open a sequence first" : "mark an in and an out first";
     if (cmd == "Copy") return "select a clip first";
+    if (cmd == "Paste" || cmd == "Paste Insert") return m_seq == 0 ? "open a sequence first" : "copy or cut a clip first";
+    if (cmd == "Group") return "select two or more clips first";
+    if (cmd == "Ungroup") return "select a clip that is in a group first";
+    if (cmd == "Delete Tracks…") return "open a sequence first";
     if (cmd == "Create Multi-Camera Source Sequence…") return "select two or more clips first";
     if (cmd == "Normalize Mix Track…") return "select a clip on an audio track first";
     if (cmd == "Auto Ducking…") return "select a clip on an audio track first";
@@ -1436,6 +1433,12 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Add Tracks…") return idle && m_seq != 0;
     if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
     if (cmd == "Copy") return idle && !m_selected.empty();
+    if (cmd == "Paste" || cmd == "Paste Insert") return idle && m_seq != 0 && !m_clipboard.empty();
+    if (cmd == "Group") return idle && m_selected.size() >= 2;
+    if (cmd == "Ungroup")
+        return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) { return c.group && m_selected.count(c.id); });
+    if (cmd == "Delete Tracks…") return idle && m_seq != 0;
+    if (cmd == "Selection Follows Playhead" || cmd == "Show Through Edits") return true;
     if (cmd == "Create Multi-Camera Source Sequence…") return idle && m_selected.size() >= 2;
     if (cmd == "Normalize Mix Track…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
     if (cmd == "Auto Ducking…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
@@ -1480,6 +1483,8 @@ bool Editor::enabled(const std::string& cmd) const {
 
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "Selection Follows Playhead") return shows("Selection Follows Playhead", false);
+    if (cmd == "Show Through Edits") return shows("Show Through Edits");
     if (cmd == "Lock Workspace") return workspaceLocked();
     if (cmd == "High Quality Playback") return m_quality > 0.75f;
     if (cmd == "Multi-Camera View") return m_multicam.on;
@@ -1515,6 +1520,7 @@ bool Editor::openPanelById(const std::string& id) {
 
 void Editor::command(const std::string& cmd) {
     if (cmd.empty()) return;
+    const Step oneStep(*this);
     if (cmd.rfind("open:", 0) == 0) { openProject(cmd.substr(5)); return; }
     if (cmd.rfind("theme:", 0) == 0) { setTheme(cmd.substr(6)); return; }
     if (cmd.rfind("workspace:", 0) == 0) { switchWorkspace(cmd.substr(10)); return; }
@@ -1632,7 +1638,30 @@ void Editor::command(const std::string& cmd) {
         if (qd_clips_unlink(m_project, m_seq, ids.data(), int(ids.size())) >= 0) edited();
         return;
     }
-    if (cmd == "Copy") { copyAttributes(); return; }
+    if (cmd == "Copy") { copyAttributes(); copyClips(); return; }
+    if (cmd == "Cut") { copyAttributes(); cutClips(); return; }
+    if (cmd == "Paste") { pasteClips(false); return; }
+    if (cmd == "Paste Insert") { pasteClips(true); return; }
+    if (cmd == "Group") { groupSelected(true); return; }
+    if (cmd == "Ungroup") { groupSelected(false); return; }
+    if (cmd == "Delete Tracks…") { askDeleteTracks(); return; }
+    if (cmd == "Selection Follows Playhead" || cmd == "Show Through Edits") {
+        const bool follow = cmd == "Selection Follows Playhead";
+        m_prefs[prefKey("Timeline view", cmd)] = !shows(follow ? "Selection Follows Playhead" : "Show Through Edits", !follow);
+        savePrefs();
+        if (follow) followPlayhead();
+        m_host.invalidate();
+        return;
+    }
+    if (cmd == "Rename…") {
+        const qd_id id = m_selected.empty() ? 0 : *m_selected.begin();
+        for (const auto& c : m_clips)
+            if (c.id == id)
+                askText("Rename Clip", c.name, [this, id](const std::string& t) {
+                    if (qd_clip_rename(m_project, m_seq, id, t.c_str()) == 1) edited();
+                });
+        return;
+    }
     if (cmd == "Create Multi-Camera Source Sequence…") { openClipDialog("multicam"); return; }
     if (cmd == "Normalize Mix Track…") { openClipDialog("normalize-track"); return; }
     if (cmd == "Auto Ducking…") { openClipDialog("auto-duck"); return; }
@@ -1840,7 +1869,9 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
             cursor = it->cursor;
             break;
         }
-    if (over == "tl:clips") {
+    if (const ClipView* held = nullptr; over == "tl:clips" && volumeLineAt(m_mouse, &held)) {
+        m_host.setCursor(Cursor::SizeNS);
+    } else if (over == "tl:clips") {
         const pointer::Edit e = editAt(m_mouse);
         if (!m_host.setEditPointer(e)) {
             using E = pointer::Edit;
@@ -1858,7 +1889,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
         m_hoverSince = keep ? std::chrono::steady_clock::now() - std::chrono::milliseconds(600) : std::chrono::steady_clock::now();
         m_tipShown = keep;
         m_host.invalidate();
-    } else if (over == "tl:clips") {
+    } else if (over == "tl:clips" || over == "tl:ruler") {
         m_host.invalidate();  // the clip under the pointer changes inside one area
     }
 }
@@ -1873,6 +1904,8 @@ void Editor::mouseUp(float x, float y, int) {
         m_drag.reset();
         m_host.capture(false);
         if (d.up) d.up(m_mouse);
+        if (m_dragStep && m_dragStep == m_project) qd_history_group(m_project, 0, nullptr);
+        m_dragStep = nullptr;
         mouseMove(x, y, m_mouse.mods, false);
     }
     m_host.invalidate();
@@ -1948,6 +1981,7 @@ void Editor::tick() {
         const long long idx = qd_playback_frame(m_pb, nullptr, 0, &fw, &fh);
         if (p != m_position || idx != m_frameIndex) {
             m_position = p;
+            followPlayhead();
             // Preferences › Timeline › Playback auto-scrolling: Page Scroll (default), Smooth Scroll, No Scroll
             const std::string scroll = prefString("Timeline", "Playback auto-scrolling", "Page Scroll");
             if (qd_playback_is_playing(m_pb) && scroll == "Smooth Scroll" && !m_view.on()) m_scrollSec = std::max(0.0, m_position - m_tlArea.w / 2 / m_pxPerSec);

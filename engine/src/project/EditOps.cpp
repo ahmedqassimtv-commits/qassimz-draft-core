@@ -643,6 +643,152 @@ Result<std::vector<ObjectId>> Editor::placeClips(Sequence& seq, std::vector<Plac
     return out;
 }
 
+// ---------------------------------------------------------------- clipboard, groups, names
+
+Result<void> Editor::removeClips(Sequence& seq, const std::vector<ObjectId>& clipIds) {
+    std::set<ObjectId> gone;
+    for (ObjectId id : clipIds)
+        for (const auto& m : membersOf(seq, id, m_linkedSelection)) {
+            if (m.track->locked) return makeError("track is locked");
+            gone.insert(m.clip->id);
+        }
+    if (gone.empty()) return makeError("clip not found");
+    return edit(seq, gone.size() > 1 ? "Delete Clips" : "Delete Clip", [&seq, gone]() -> Result<void> {
+        for (const auto& t : allTracks(seq)) std::erase_if(t->clips, [&](const ClipPtr& c) { return gone.count(c->id) != 0; });
+        return {};
+    });
+}
+
+Json Editor::copyClips(const Sequence& seq, const std::vector<ObjectId>& clipIds) const {
+    std::set<ObjectId> ids;
+    for (ObjectId id : clipIds)
+        for (const auto& m : membersOf(seq, id, m_linkedSelection)) ids.insert(m.clip->id);
+    Json out = Json::object(), clips = Json::array();
+    for (const auto* list : {&seq.videoTracks, &seq.audioTracks})
+        for (std::size_t row = 0; row < list->size(); ++row)
+            for (const auto& c : (*list)[row]->clips)
+                if (ids.count(c->id)) {
+                    Json j = Json::object();
+                    j["video"] = list == &seq.videoTracks;
+                    j["row"] = int(row);
+                    j["clip"] = c->toJson();
+                    clips.push(std::move(j));
+                }
+    out["format"] = "effectdraft-clips";
+    out["clips"] = std::move(clips);
+    return out;
+}
+
+Result<std::vector<ObjectId>> Editor::pasteClips(Sequence& seq, const Json& clips, Time at, ObjectId videoTrack, ObjectId audioTrack, bool insert) {
+    if (clips.at("format").asString() != "effectdraft-clips" || !clips.at("clips").isArray() || clips.at("clips").size() == 0)
+        return makeError("there are no clips to paste");
+    if (at < Time{}) return makeError("cannot paste before 0");
+    struct Item { bool video; std::size_t row; ClipPtr clip; };
+    std::vector<Item> items;
+    std::map<ObjectId, ObjectId> links, groups;  // the copies belong together, not to the clips they came from
+    const auto renew = [](std::map<ObjectId, ObjectId>& known, ObjectId& id) {
+        if (!id) return;
+        auto [it, fresh] = known.emplace(id, 0);
+        if (fresh) it->second = generateId();
+        id = it->second;
+    };
+    std::size_t low[2] = {std::size_t(-1), std::size_t(-1)};
+    for (const Json& j : clips.at("clips").asArray()) {
+        auto r = Clip::fromJson(j.at("clip"));
+        if (!r) return r.error();
+        ClipPtr c = r.value()->clone();
+        if (!c) return makeError("the clip cannot be read");
+        if (c->kind == Clip::Kind::Nested) {
+            const SequencePtr inner = m_project->findSequence(c->nestedSequence);
+            if (!inner) return makeError("the sequence a clip shows is not in this project");
+            if (inner.get() == &seq || m_project->sequenceUses(*inner, seq.id)) return makeError("a sequence cannot contain itself");
+        }
+        renew(links, c->linkGroup);
+        renew(groups, c->group);
+        const bool video = j.at("video").asBool();
+        const auto row = std::size_t(std::clamp<std::int64_t>(j.at("row").asInt(), 0, 256));
+        low[video] = std::min(low[video], row);
+        items.push_back({video, row, std::move(c)});
+    }
+    Time first = items.front().clip->start, last = items.front().clip->end();
+    for (const auto& i : items) {
+        first = std::min(first, i.clip->start);
+        last = std::max(last, i.clip->end());
+    }
+    const auto rowOf = [&seq](ObjectId track, bool video) -> std::optional<std::size_t> {
+        const auto& list = video ? seq.videoTracks : seq.audioTracks;
+        for (std::size_t i = 0; i < list.size(); ++i)
+            if (list[i]->id == track) return i;
+        return std::nullopt;
+    };
+    const std::size_t onto[2] = {rowOf(audioTrack, false).value_or(low[0]), rowOf(videoTrack, true).value_or(low[1])};
+    for (auto& i : items) i.row = i.row - low[i.video] + onto[i.video];
+
+    m_history.openGroup();
+    const auto stop = [this](Error e) -> Result<std::vector<ObjectId>> {
+        const std::size_t before = m_history.index();
+        m_history.closeGroup("Paste");
+        if (before > 0 && m_history.undoName() == "Paste") m_history.undo();  // tracks added for a paste that did not happen
+        return e;
+    };
+    for (const auto& i : items)
+        while ((i.video ? seq.videoTracks : seq.audioTracks).size() <= i.row)
+            if (auto r = addTrack(seq, i.video ? TrackType::Video : TrackType::Audio); !r) return stop(r.error());
+    std::vector<ObjectId> out;
+    auto r = edit(seq, insert ? "Paste Insert" : "Paste", [this, &seq, &items, &out, at, first, last, insert]() -> Result<void> {
+        std::set<Track*> tracks;
+        for (const auto& i : items) {
+            Track* t = (i.video ? seq.videoTracks : seq.audioTracks)[i.row].get();
+            if (t->locked) return makeError("track is locked");
+            tracks.insert(t);
+        }
+        if (insert)
+            if (auto s = shiftAfter(rippleTracks(seq, tracks), at, last - first); !s) return s;
+        for (const auto& i : items) {
+            Track& t = *(i.video ? seq.videoTracks : seq.audioTracks)[i.row];
+            i.clip->start = at + (i.clip->start - first);
+            clearRange(t, i.clip->start, i.clip->end());
+        }
+        for (const auto& i : items) {
+            Track& t = *(i.video ? seq.videoTracks : seq.audioTracks)[i.row];
+            t.clips.push_back(i.clip);
+            t.sortClips();
+            out.push_back(i.clip->id);
+        }
+        return checkTimeline(seq, m_project->media);
+    });
+    if (!r) return stop(r.error());
+    m_history.closeGroup(insert ? "Paste Insert" : "Paste");
+    return out;
+}
+
+Result<void> Editor::groupClips(Sequence& seq, const std::vector<ObjectId>& clipIds, bool on) {
+    std::set<ObjectId> ids(clipIds.begin(), clipIds.end()), old;
+    for (ObjectId id : ids) {
+        const ClipPtr c = seq.findClip(id).second;
+        if (!c) return makeError("clip not found");
+        if (c->group) old.insert(c->group);
+    }
+    if (on && ids.size() < 2) return makeError("a group needs two clips or more");
+    if (!on && old.empty()) return makeError("the clips are not in a group");
+    const ObjectId group = on ? generateId() : 0;
+    return edit(seq, on ? "Group" : "Ungroup", [&seq, ids, old, on, group]() -> Result<void> {
+        for (const auto& t : allTracks(seq))
+            for (const auto& c : t->clips)
+                if (on ? ids.count(c->id) != 0 : old.count(c->group) != 0) c->group = group;
+        return {};
+    });
+}
+
+Result<void> Editor::renameClip(Sequence& seq, ObjectId clipId, const std::string& name) {
+    if (!seq.findClip(clipId).second) return makeError("clip not found");
+    if (name.empty()) return makeError("a clip needs a name");
+    return edit(seq, "Rename Clip", [&seq, clipId, name]() -> Result<void> {
+        seq.findClip(clipId).second->name = name;
+        return {};
+    });
+}
+
 Result<void> Editor::liftRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds) {
     if (out <= in) return makeError("out must be after in");
     std::vector<TrackPtr> tracks;

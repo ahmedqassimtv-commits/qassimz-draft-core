@@ -359,6 +359,16 @@ void Editor::paintDialog(float w, float h) {
         d.primary = [this] { acceptDialog(); };
         dialogButton("at:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
     }
+    else if (m_dialog->kind == "delete-tracks") {
+        Dialog& d = *m_dialog;
+        const Rect body = dialogFrame(card, "Delete Tracks");
+        checkBox("dt:video", body.x + 16, body.y + 16, d.flag["video"], "All empty video tracks");
+        checkBox("dt:audio", body.x + 16, body.y + 44, d.flag["audio"], "All empty audio tracks");
+        const float by = card.bottom() - 37;
+        dialogButton("dt:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); });
+        d.primary = [this] { acceptDialog(); };
+        dialogButton("dt:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+    }
     else if (m_dialog->kind == "edit-text") {
         Dialog& d = *m_dialog;
         const Rect body = dialogFrame(card, d.title);
@@ -580,6 +590,11 @@ void Editor::acceptNewSequence() {
 
 void Editor::acceptDialog() {
     if (!m_dialog) return;
+    const Step oneStep(*this);
+    if (m_dialog->kind == "delete-tracks") {
+        acceptDeleteTracks();
+        return;
+    }
     if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
         m_dialog->kind == "export-frame") {
         acceptClipDialog();

@@ -141,6 +141,7 @@ public:
     // Clips with the same non-zero group are linked (Premiere's video + audio of one file): with linked
     // selection on, they move, trim, split and delete together.
     ObjectId linkGroup = 0;
+    ObjectId group = 0;  // clips picked up together (Clip > Group); 0 = none
     std::vector<Marker> markers;  // clip markers, in source time
 
     // Audio

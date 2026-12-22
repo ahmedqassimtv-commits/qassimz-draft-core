@@ -346,6 +346,9 @@ public:
     void settleForTests() { while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
     std::pair<int, int> coveredForTests() const { return m_covered; }
     bool travellingForTests() const { return m_view.on(); }
+    std::string saidForTests() const { return m_said; }
+    std::string hintForTests() const { return hintText(); }
+    std::set<qd_id> selectedForTests() const { return m_selected; }
     float timeXForTests(double t) const { return float(timeToX(t)); }
     float trackYForTests(qd_id id) const {
         for (const auto& t : m_tracks)
@@ -429,7 +432,7 @@ private:
     struct TrackView {
         qd_id id = 0;
         std::string label;
-        bool video = true, muted = false, locked = false, solo = false, target = false;
+        bool video = true, muted = false, locked = false, solo = false, target = false, synced = true;
         double volumeDb = 0, pan = 0;  // Audio Track Mixer
         float y = 0, h = 0;  // in the timeline's track area
     };
@@ -443,6 +446,9 @@ private:
         bool enabled = true;
         double speed = 1;                      // board ClipTypes: "[150 %]", "[-100 %]" when reversed
         bool reverse = false, remapped = false;
+        qd_id group = 0;
+        double volumeDb = 0;
+        bool volumeAnimated = false;
     };
     struct MediaView {
         qd_id id = 0;
@@ -974,6 +980,41 @@ private:
         std::optional<Rect> box;  // choosing clips with a rectangle
     };
     Gesture m_gesture;
+    Placed targetOf(const ClipView& c) const;  // where a clip being carried would land
+    // Everything done while one of these lives is one undo step.
+    struct Step {
+        explicit Step(Editor& e) : ed(e), p(e.m_project) { if (p) qd_history_group(p, 1, nullptr); }
+        ~Step() { if (p && ed.m_project == p) qd_history_group(p, 0, nullptr); }
+        Step(const Step&) = delete;
+        Step& operator=(const Step&) = delete;
+        Editor& ed;
+        qd_project* p;
+    };
+    qd_project* m_dragStep = nullptr;  // the project a drag opened its undo step in
+    // TimelineClips.cpp: clipboard, groups, tracks, what the timeline shows
+    std::string m_clipboard;
+    void copyClips();
+    void cutClips();
+    void pasteClips(bool insert);
+    void withGroups(std::set<qd_id>& ids) const;
+    void groupSelected(bool on);
+    void askDeleteTracks();
+    void acceptDeleteTracks();
+    void deleteTracks(std::vector<qd_id> ids);
+    void timelineView(float x, float y);  // the wrench
+    bool shows(const char* what, bool fallback = true) const { return prefBool("Timeline view", what, fallback); }
+    void followPlayhead();
+    bool throughEdit(const ClipView& a, const ClipView& b) const;
+    float volumeLineY(double db, const Rect& clip) const;
+    double volumeAtY(float y, const Rect& clip) const;
+    std::optional<Rect> volumeLineAt(const Mouse& m, const ClipView** clip) const;
+    void dragVolume(const Mouse& m, const ClipView& c, const Rect& r);
+    std::optional<double> m_volumeNow;  // shown beside the pointer while the line is dragged
+    void say(std::string what);         // one line in the strip under the panels, for a few seconds
+    std::string m_said;
+    std::chrono::steady_clock::time_point m_saidAt{};
+    std::string hintText() const;
+    void paintHints(const Rect& r);
     Rect m_tlTracks;
     float m_videoHeight = 1, m_audioHeight = 1;
     struct WaveCloser { void operator()(qd_waveform* w) const { qd_waveform_free(w); } };

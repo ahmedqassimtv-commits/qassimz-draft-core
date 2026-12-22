@@ -463,3 +463,74 @@ FTEST(filmdraft_a_drop_says_what_it_would_cover_even_out_of_sight) {
     FCHECK(hold(1, 4, kCtrl) == std::make_pair(0, 0));  // inserted: nothing is covered
     FCHECK(is(d.at(d.a), 0, 2) && is(d.at(d.b), 2, 2) && is(d.at(d.c), 4, 2));
 }
+
+FTEST(filmdraft_cut_paste_group_and_empty_tracks) {
+    Desk d("fd_hand_board");
+    if (!d.ready) return;
+    const auto undo = [&] { d.ed.key('Z', kCtrl); d.paint(); };
+    // cut A, paste it at 3 s: over B and C, and it says so; one undo for each
+    d.ed.selectForTests({d.a});
+    d.ed.key('X', kCtrl);
+    FCHECK(d.ed.clipCountForTests() == 2);
+    d.ed.seekForTests(3);
+    d.ed.key('V', kCtrl);
+    FCHECK(d.ed.clipCountForTests() == 3 && d.ed.selectedForTests().size() == 1 && d.ed.saidForTests().find("2") != std::string::npos);
+    FCHECK(is(d.at(*d.ed.selectedForTests().begin()), 3, 2) && is(d.at(d.b), 2, 1) && is(d.at(d.c), 5, 1));
+    undo();
+    FCHECK(is(d.at(d.b), 2, 2) && is(d.at(d.c), 4, 2));
+    // inserted instead: B is parted and nothing is lost
+    d.ed.seekForTests(3);
+    d.ed.key('V', kCtrl | kShift);
+    FCHECK(is(d.at(d.b), 2, 1) && is(d.at(d.c), 6, 2) && d.ed.clipCountForTests() == 4);
+    undo();
+    undo();
+    FCHECK(d.ed.clipCountForTests() == 3 && is(d.at(d.a), 0, 2));
+    // A and C in a group: picked up by one, they go together, and B stays
+    d.ed.selectForTests({d.a, d.c});
+    d.ed.command("Group");
+    d.ed.selectForTests({});
+    d.paint();
+    const float x0 = d.ed.timeXForTests(0), sec = d.ed.timeXForTests(1) - x0, y = d.ed.trackYForTests(d.v);
+    d.drag(x0 + 1 * sec, y, x0 + 11 * sec, y);
+    FCHECK(is(d.at(d.a), 10, 2) && is(d.at(d.c), 14, 2) && is(d.at(d.b), 2, 2));
+    undo();
+    FCHECK(is(d.at(d.a), 0, 2) && is(d.at(d.c), 4, 2));
+    // the empty tracks go, V1 and one audio track stay, and one undo brings them back
+    const qd_id v2 = d.ed.trackForTests("V2");
+    FCHECK(v2 != 0);
+    d.ed.command("Delete Tracks…");
+    d.paint();
+    FCHECK(d.ed.dialogOpen() == "delete-tracks");
+    d.ed.key(fd::KeyEnter, 0);
+    FCHECK(d.ed.trackForTests("V2") == 0 && d.ed.trackForTests("V1") == d.v && d.ed.trackForTests("A1") != 0 && d.ed.trackForTests("A2") == 0);
+    undo();
+    FCHECK(d.ed.trackForTests("V2") == v2);
+    // the strip under the panels says what a press would do here
+    d.ed.mouseMove(x0 + 1 * sec, y, 0, false);
+    FCHECK(d.ed.hintForTests().find("Alt") != std::string::npos);
+    d.ed.mouseMove(x0 + 2 * sec - 3, y, 0, false);
+    FCHECK(d.ed.hintForTests().find("trim") != std::string::npos);
+}
+
+FTEST(filmdraft_a_slider_drag_is_one_step_to_undo) {
+    Desk d("fd_hand_onestep");
+    if (!d.ready) return;
+    d.ed.selectForTests({d.a});
+    d.ed.refreshForTests();
+    d.paint();
+    float x = 0, y = 0;
+    const auto scale = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+        const auto r = qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read"));
+        return r.value().at("result").at("motion").dump(0);
+    };
+    if (!d.ed.controlPoint("prop:Scale", &x, &y)) {
+        FCHECK(!"the Scale control was not found");
+        return;
+    }
+    const std::string first = scale();
+    d.drag(x, y, x + 40, y);
+    FCHECK(scale() != first);
+    d.ed.key('Z', kCtrl);
+    FCHECK(scale() == first);
+}

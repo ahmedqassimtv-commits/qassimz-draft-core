@@ -64,9 +64,10 @@ void Editor::paint(Canvas& c, float width, float height) {
             paintExportPage({0, S::menuBar + S::header, width, height - S::menuBar - S::header});
         } else {
             m_area = {S::frameMargin, S::menuBar + S::header + S::frameMargin, width - 2 * S::frameMargin,
-                      height - S::menuBar - S::header - 2 * S::frameMargin};
+                      height - S::menuBar - S::header - 2 * S::frameMargin - S::hintStrip};
             relayout();
             paintWorkspace(m_area);
+            paintHints({m_area.x, height - S::hintStrip - 2, m_area.w, S::hintStrip});
         }
     }
     // The pressed state, in one place for every control. A control that acknowledges the press is the difference

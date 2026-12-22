@@ -371,6 +371,7 @@ std::string Editor::commandOfKey(const std::string& keyCombo) const {
 
 // What a shortcut's command does.
 bool Editor::runShortcut(const std::string& cmd) {
+    const Step oneStep(*this);
     if (const auto why = notYet().find(cmd); why != notYet().end()) {
         logEvent(cmd, why->second);
         m_host.invalidate();

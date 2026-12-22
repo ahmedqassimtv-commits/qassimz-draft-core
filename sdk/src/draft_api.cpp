@@ -738,6 +738,66 @@ int qd_clips_place_how(qd_project* p, qd_id seq, const qd_id* clips, const doubl
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clips_remove(qd_project* p, qd_id seq, const qd_id* clips, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || count < 1) return fail("nothing to remove");
+    auto r = p->editor->removeClips(*s, {clips, clips + count});
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_clips_copy_json(qd_project* p, qd_id seq, const qd_id* clips, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || count < 1) { fail("nothing to copy"); return ""; }
+    std::shared_lock guard(p->project->lock);
+    g_scratch = p->editor->copyClips(*s, {clips, clips + count}).dump(0);
+    return g_scratch.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
+}
+
+int qd_clips_paste(qd_project* p, qd_id seq, const char* clips_json, double at, qd_id video_track, qd_id audio_track, int insert,
+                   qd_id* out_ids, int max_ids) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips_json) return fail("nothing to paste");
+    auto j = Json::parse(clips_json);
+    if (!j) return fail("the clipboard cannot be read");
+    auto r = p->editor->pasteClips(*s, j.value(), secs(at), video_track, audio_track, insert != 0);
+    if (!r) return fail(r);
+    for (int i = 0; out_ids && i < max_ids && i < int(r.value().size()); ++i) out_ids[i] = r.value()[std::size_t(i)];
+    return int(r.value().size());
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clips_group(qd_project* p, qd_id seq, const qd_id* clips, int count, int on) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || count < 1) return fail("no clips");
+    auto r = p->editor->groupClips(*s, {clips, clips + count}, on != 0);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return fail("sequence not found");
+    auto r = p->editor->renameClip(*s, clip, name ? name : "");
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_tracks_remove(qd_project* p, qd_id seq, const qd_id* tracks, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !tracks || count < 1) return fail("no tracks");
+    auto r = p->editor->removeTracks(*s, {tracks, tracks + count});
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double start, double dur) {
     try {
     auto s = seqOf(p, seq);
@@ -1596,6 +1656,13 @@ const char* qd_ui_token_themes_json(void) {
 }
 
 void qd_history_clear(qd_project* p) { if (p) p->editor->history().clear(); }
+void qd_history_group(qd_project* p, int open, const char* label) {
+    try {
+    if (!p) return;
+    if (open) p->editor->history().openGroup();
+    else p->editor->history().closeGroup(label ? label : "");
+    } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
+}
 int qd_undo(qd_project* p) { return p && p->editor->undo() ? 1 : fail("nothing to undo"); }
 int qd_redo(qd_project* p) { return p && p->editor->redo() ? 1 : fail("nothing to redo"); }
 const char* qd_undo_name(qd_project* p) {
@@ -2763,6 +2830,7 @@ Json timelineJson(const Sequence& s) {
         for (const auto& t : list) {
             Json tj = Json::object();
             tj["id"] = Json(t->id); tj["name"] = t->name; tj["muted"] = t->muted; tj["locked"] = t->locked;
+            tj["syncLocked"] = t->syncLocked;
             tj["solo"] = t->solo; tj["volumeDb"] = double(t->volumeDb); tj["pan"] = double(t->pan);
             Json cs = Json::array();
             for (const auto& c : t->clips) {
@@ -2778,6 +2846,9 @@ Json timelineJson(const Sequence& s) {
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
                 cj["enabled"] = c->enabled;
+                if (c->group) cj["group"] = Json(c->group);
+                cj["volumeDb"] = double(c->volumeDb.valueAt(Time{}));
+                cj["volumeAnimated"] = c->volumeDb.isAnimated();
                 cj["timeRemapped"] = !c->timeRemap.empty();
                 Json fx = Json::array();
                 for (const auto& e : c->effects) fx.push(e->typeName());

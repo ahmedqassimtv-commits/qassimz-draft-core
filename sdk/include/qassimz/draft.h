@@ -229,6 +229,20 @@ QD_API int qd_clips_place(qd_project* p, qd_id seq, const qd_id* clips, const do
  * before the hole closes. */
 QD_API int qd_clips_place_how(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count,
                               int how, qd_id* out_ids, int max_ids);
+/* Several clips, with what is linked to them, removed as one undo step. 1 on success. */
+QD_API int qd_clips_remove(qd_project* p, qd_id seq, const qd_id* clips, int count);
+/* The clipboard. copy: the clips with everything they carry as JSON (valid until the next call), usable after they are
+ * removed and in another sequence of the project. paste: at `at` seconds, the lowest video row on video_track and the first
+ * audio row on audio_track (0 = the rows they came from), tracks added where more are needed; insert 1 makes room, 0
+ * overwrites. One undo step. Returns how many clips were placed (ids in out_ids), 0 with qd_last_error otherwise. */
+QD_API const char* qd_clips_copy_json(qd_project* p, qd_id seq, const qd_id* clips, int count);
+QD_API int qd_clips_paste(qd_project* p, qd_id seq, const char* clips_json, double at, qd_id video_track, qd_id audio_track, int insert,
+                          qd_id* out_ids, int max_ids);
+/* Clips that are picked up together (timeline.get: "group"); on = 0 takes the clips' whole groups apart. */
+QD_API int qd_clips_group(qd_project* p, qd_id seq, const qd_id* clips, int count, int on);
+QD_API int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name);
+/* Tracks with the clips on them, as one undo step; one track of each kind always stays. */
+QD_API int qd_tracks_remove(qd_project* p, qd_id seq, const qd_id* tracks, int count);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
 QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time);
 /* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x).
@@ -509,6 +523,9 @@ QD_API const char* qd_ui_token_themes_json(void);
 
 /* Forget every undo step (used after building a new project, so its starting state cannot be undone). */
 QD_API void qd_history_clear(qd_project* p);
+/* open = 1 ... open = 0: everything done in between is one undo step, named label (NULL or "" = the first edit's name). A
+ * drag, or a command that edits several clips, is one step to the person who made it. Groups may nest. */
+QD_API void qd_history_group(qd_project* p, int open, const char* label);
 QD_API int qd_undo(qd_project* p);
 QD_API int qd_redo(qd_project* p);
 QD_API const char* qd_undo_name(qd_project* p);

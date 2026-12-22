@@ -88,3 +88,60 @@ PTEST(place_clips_insert_close_and_swap) {
     PCHECK(place(a, 3, 2) == 1 && is(at(p, seq, a), 3, 2) && is(at(p, seq, b), 2, 1) && is(at(p, seq, c), 7, 2));
     qd_project_free(p);
 }
+
+PTEST(clips_are_cut_pasted_grouped_and_tracks_deleted_each_in_one_step) {
+    qd_project* p = qd_project_new("Clipboard");
+    const qd_id seq = qd_sequence_add(p, "S", 1920, 1080, 25, 1);
+    const qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO), v2 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id a1 = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    const qd_id a = qd_clip_add_generator(p, seq, v1, kSolid, 0, 2, "A"), b = qd_clip_add_generator(p, seq, v2, kSolid, 1, 2, "B");
+    const qd_id c = qd_clip_add_generator(p, seq, v1, kSolid, 4, 4, "C");
+    PCHECK(a && b && c && a1);
+    qd_history_clear(p);
+    const auto count = [&] {
+        int n = 0;
+        const auto r = qd::Json::parse(qd_bridge_call(p, ("{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}").c_str(), "project.read"));
+        const qd::Json tl = r.value().at("result");
+        for (const auto& t : tl.at("videoTracks").asArray()) n += int(t.at("clips").size());
+        return std::pair<int, int>{n, int(tl.at("videoTracks").size())};
+    };
+    // cut A and B, and put them back at 5 s: C makes room, and they keep their distance and their rows
+    const qd_id both[] = {a, b};
+    const std::string board = qd_clips_copy_json(p, seq, both, 2);
+    PCHECK(qd_clips_remove(p, seq, both, 2) == 1 && count().first == 1);
+    PCHECK(qd_undo(p) == 1 && count().first == 3 && qd_undo(p) == 0);
+    PCHECK(qd_redo(p) == 1 && count().first == 1);
+    qd_id now[4] = {};
+    PCHECK(qd_clips_paste(p, seq, board.c_str(), 5, 0, 0, 1, now, 4) == 2);
+    PCHECK(is(at(p, seq, now[0]), 5, 2) && is(at(p, seq, now[1]), 6, 2) && is(at(p, seq, c), 4, 1) && now[0] != a);
+    PCHECK(count().first == 4);  // C in two pieces
+    // onto V2: B needs a third track, and undo takes the paste and the track away together
+    PCHECK(qd_undo(p) == 1 && count() == std::make_pair(1, 2));
+    PCHECK(qd_clips_paste(p, seq, board.c_str(), 10, v2, 0, 0, now, 4) == 2 && count() == std::make_pair(3, 3));
+    PCHECK(qd_undo(p) == 1 && count() == std::make_pair(1, 2));
+    // refused whole: a locked track, and text that is not a clipboard
+    qd_track_set(p, seq, v2, "locked", 1);
+    PCHECK(qd_clips_paste(p, seq, board.c_str(), 10, v2, 0, 0, now, 4) == 0 && count() == std::make_pair(1, 2));
+    qd_track_set(p, seq, v2, "locked", 0);
+    PCHECK(qd_clips_paste(p, seq, "{}", 0, 0, 0, 0, nullptr, 0) == 0 && qd_clips_paste(p, seq, "x", 0, 0, 0, 0, nullptr, 0) == 0);
+    PCHECK(qd_undo(p) == 1 && count().first == 3);  // the cut itself: nothing refused left a step behind
+    // a group, a name, a track with what is on it
+    PCHECK(qd_clips_group(p, seq, &a, 1, 1) == 0 && qd_clips_group(p, seq, both, 2, 1) == 1 && qd_clips_group(p, seq, &a, 1, 0) == 1);
+    PCHECK(qd_clip_rename(p, seq, a, "Opening") == 1 && qd_clip_rename(p, seq, a, "") == 0);
+    PCHECK(qd_tracks_remove(p, seq, &v2, 1) == 1 && count() == std::make_pair(2, 1));
+    PCHECK(qd_tracks_remove(p, seq, &v1, 1) == 0 && qd_tracks_remove(p, seq, &a1, 1) == 0);
+    PCHECK(qd_undo(p) == 1 && count() == std::make_pair(3, 2) && is(at(p, seq, b), 1, 2));
+    // a drag of the program: many edits, one step, nested groups and an undo inside do not break it
+    qd_history_group(p, 1, nullptr);
+    for (int i = 1; i <= 5; ++i) PCHECK(qd_clip_move(p, seq, c, 4 + i, 0) == 1);
+    qd_history_group(p, 1, nullptr);
+    PCHECK(qd_clip_move(p, seq, c, 12, 0) == 1);
+    qd_history_group(p, 0, "inner");
+    PCHECK(qd_undo(p) == 1 && is(at(p, seq, c), 9, 4));
+    qd_history_group(p, 0, "Drag");
+    PCHECK(std::string(qd_undo_name(p)) == "Drag" && qd_undo(p) == 1 && is(at(p, seq, c), 4, 4));
+    PCHECK(qd_redo(p) == 1 && is(at(p, seq, c), 9, 4));
+    qd_history_group(p, 0, "nobody opened this");
+    PCHECK(qd_undo(p) == 1 && is(at(p, seq, c), 4, 4));
+    qd_project_free(p);
+}

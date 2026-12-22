@@ -170,6 +170,11 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         Cursor::Arrow);
         return;
     }
+    if (const ClipView* held = nullptr; !dbl && (m.mods & (ModAlt | ModShift)) == 0)
+        if (const auto r = volumeLineAt(m, &held)) {
+            dragVolume(m, *held, *r);
+            return;
+        }
     m_gap = {};
     const ClipView c = *under;  // a copy: refresh() below rebuilds the list it came from
     if (edit == E::Cut || edit == E::CutAll) {
@@ -214,6 +219,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         m_selected = {c.id};
         m_selected.insert(with.begin(), with.end());
     }
+    if (edit != E::Copy) withGroups(m_selected);
     refresh();
     // The track may be gone by now: refresh() rebuilt the lists from the project, so the index is checked again. A clip
     // whose track is gone is treated as locked, which is what it is in effect.
@@ -324,6 +330,18 @@ void Editor::moveGesture(const Mouse& m) {
     }
 }
 
+// A clip that is carried stays where it is until it is let go, and its shadow goes with the hand: what is being changed
+// and what it will be are both on screen.
+Editor::Placed Editor::targetOf(const ClipView& c) const {
+    const Gesture& g = m_gesture;
+    Placed p{std::max(0.0, c.start + g.delta), c.duration, c.track};
+    const int to = int(c.track) + g.trackShift;
+    if (g.trackShift && to >= 0 && to < int(m_tracks.size()) && g.clip.track < m_tracks.size() &&
+        m_tracks[std::size_t(to)].video == m_tracks[c.track].video && m_tracks[c.track].video == m_tracks[g.clip.track].video)
+        p.track = std::size_t(to);
+    return p;
+}
+
 Editor::Placed Editor::placed(const ClipView& c) const {
     Placed p{c.start, c.duration, c.track};
     const Gesture& g = m_gesture;
@@ -335,15 +353,6 @@ Editor::Placed Editor::placed(const ClipView& c) const {
     for (const auto& o : m_clips)
         if (g.partners.count(o.id) && o.track == c.track) ours = true;
     switch (g.edit) {
-    case E::Move:
-        if (g.clips.count(c.id) && !g.copy) {
-            p.start += d;
-            const int to = int(c.track) + g.trackShift;
-            if (g.trackShift && to >= 0 && to < int(m_tracks.size()) && g.clip.track < m_tracks.size() &&
-                m_tracks[std::size_t(to)].video == m_tracks[c.track].video && m_tracks[c.track].video == m_tracks[g.clip.track].video)
-                p.track = std::size_t(to);
-        }
-        break;
     case E::TrimIn: case E::StretchIn: if (held) { p.start += d; p.duration -= d; } break;
     case E::TrimOut: case E::StretchOut: if (held) p.duration += d; break;
     case E::RippleIn:
@@ -523,6 +532,14 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         m_snapLine = line;
         return;
     }
+    if (m_volumeNow) {
+        char db[24];
+        if (*m_volumeNow <= -60) std::snprintf(db, sizeof db, "-\xE2\x88\x9E dB");
+        else std::snprintf(db, sizeof db, "%+.1f dB", *m_volumeNow);
+        const Rect tip{m_mouse.x + 14, m_mouse.y - 26, measure(db, 11, 600, true) + 14, 20};
+        m_c->fillRoundRect(tip, 4, rgba(0x101010E6));
+        text(db, tip, 11, rgb(0xF2F2F2), 600, 1, true);
+    }
     if (!g.on || !g.moved) return;
     if (g.insert && g.edit == E::Move) {
         double first = g.clip.start;
@@ -530,34 +547,17 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         for (const auto& c : m_clips)
             if (g.clips.count(c.id)) {
                 first = std::min(first, c.start);
-                onto.insert(placed(c).track);
+                onto.insert(targetOf(c).track);
             }
         makesRoom(first + g.delta, g.swap ? &onto : nullptr);
     }
-    if (g.copy)
-        for (const auto& c : m_clips) {
-            if (!g.clips.count(c.id) || c.track >= m_tracks.size()) continue;
-            std::size_t row = c.track;
-            if (const int to = int(c.track) + g.trackShift; g.trackShift && to >= 0 && to < int(m_tracks.size()) && m_tracks[std::size_t(to)].video == m_tracks[c.track].video)
-                row = std::size_t(to);
-            const TrackView& t = m_tracks[row];
-            const float x0 = float(timeToX(c.start + g.delta)), x1 = float(timeToX(c.start + c.duration + g.delta));
-            const Rect r{x0, tracks.y + t.y - m_trackScroll + 1, std::max(2.f, x1 - x0), t.h - 2};
-            const Color a = T(C::accent);
-            m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
-            m_c->strokeRoundRect(r, 2, 1.5f, a);
-        }
     if (g.edit == E::Move && !g.insert) {
         std::vector<Covered::Part> places;
         std::set<qd_id> moving = g.copy ? std::set<qd_id>{} : g.clips;
         for (const auto& c : m_clips) {
             if (!g.clips.count(c.id)) continue;
-            const Placed p = placed(c);
-            std::size_t row = p.track;
-            if (const int to = int(c.track) + g.trackShift; g.copy && g.trackShift && to >= 0 && to < int(m_tracks.size()) && m_tracks[std::size_t(to)].video == m_tracks[c.track].video)
-                row = std::size_t(to);
-            const double from = c.start + g.delta;
-            places.push_back({row, from, from + c.duration});
+            const Placed p = targetOf(c);
+            places.push_back({p.track, p.start, p.start + p.duration});
         }
         note(coveredBy(places, moving), -24);
     }

@@ -84,6 +84,11 @@ void Editor::dropdown(const std::string& id, const Rect& r, std::string_view lab
 
 void Editor::startDrag(std::function<void(const Mouse&)> move, std::function<void(const Mouse&)> up, Cursor cursor) {
     m_drag = Drag{std::move(move), std::move(up), cursor};
+    // However many edits a drag makes on its way, it is one step to undo.
+    if (!m_dragStep && m_project) {
+        m_dragStep = m_project;
+        qd_history_group(m_project, 1, nullptr);
+    }
     m_host.capture(true);
     m_host.setCursor(cursor);
 }
