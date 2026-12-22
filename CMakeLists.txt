@@ -148,6 +148,7 @@ if(QD_GPU_ENABLED)
   # Compile every compute shader to SPIR-V and embed it in the engine binary
   # (no loose shader files are shipped -> nothing to tamper with).
   file(GLOB QD_SHADERS ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders/*.comp)
+  file(GLOB QD_SHADER_SHARED ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders/*.glsl)
   set(QD_SHADER_HEADERS "")
   set(QD_SHADER_INCLUDES "")
   set(QD_SHADER_TABLE "")
@@ -159,7 +160,7 @@ if(QD_GPU_ENABLED)
     add_custom_command(OUTPUT ${OUT}
       COMMAND ${GLSLANG_VALIDATOR} -V --target-env vulkan1.1 -I${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders
               --vn spv_${NAME} ${SH} -o ${OUT}
-      DEPENDS ${SH} ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders/common.glsl
+      DEPENDS ${SH} ${QD_SHADER_SHARED}
       COMMENT "SPIR-V: ${NAME}.comp")
     list(APPEND QD_SHADER_HEADERS ${OUT})
     string(APPEND QD_SHADER_INCLUDES "#include \"spv_${NAME}.h\"\n")

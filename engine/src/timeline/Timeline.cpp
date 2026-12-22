@@ -78,13 +78,15 @@ void Clip::shiftKeyframes(Time by) {
     motion.anchor.shiftKeyframes(by);
     motion.opacity.shiftKeyframes(by);
     volumeDb.shiftKeyframes(by);
-    for (const auto& e : effects)
+    for (const auto& e : effects) {
         for (const auto& [key, unused] : e->params()) {
             Param& p = e->param(key);
             p.f.shiftKeyframes(by);
             p.v2.shiftKeyframes(by);
             p.c.shiftKeyframes(by);
         }
+        for (auto& m : e->masks()) m.shiftKeyframes(by);
+    }
     for (const auto& e : audioEffects)
         for (const auto& [key, unused] : e->params()) e->param(key).value.shiftKeyframes(by);
 }
@@ -526,10 +528,19 @@ TrackPtr Sequence::findTrack(ObjectId tid) const {
     return nullptr;
 }
 
+Sequence::Sequence() : grade(std::make_shared<Track>()) {
+    auto c = std::make_shared<Clip>();
+    c->kind = Clip::Kind::Adjustment;
+    c->name = "Sequence";
+    c->duration = Time(1000000);
+    grade->clips.push_back(std::move(c));
+}
+
 std::pair<TrackPtr, ClipPtr> Sequence::findClip(ObjectId cid) const {
     for (const auto* list : {&videoTracks, &audioTracks})
         for (const auto& t : *list)
             if (auto c = t->findClip(cid)) return {t, c};
+    if (auto c = grade->findClip(cid)) return {grade, c};
     return {nullptr, nullptr};
 }
 
@@ -549,6 +560,11 @@ Json Sequence::toJson() const {
     j["videoTracks"] = std::move(v);
     j["audioTracks"] = std::move(a);
     if (!markers.empty()) j["markers"] = markersToJson(markers);
+    if (!gradeClip().effects.empty()) {
+        Json g = Json::array();
+        for (const auto& e : gradeClip().effects) g.push(e->toJson());
+        j["grade"] = std::move(g);
+    }
     return j;
 }
 
@@ -576,6 +592,8 @@ Result<std::shared_ptr<Sequence>> Sequence::fromJson(const Json& j) {
     auto ms = markersFromJson(j.at("markers"));
     if (!ms) return ms.error();
     s->markers = ms.value();
+    for (const auto& e : j.at("grade").asArray())
+        if (auto n = nodeFromJson(e)) s->grade->clips.front()->effects.push_back(std::move(n));
     return s;
 }
 

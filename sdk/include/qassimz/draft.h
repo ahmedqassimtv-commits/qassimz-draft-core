@@ -304,6 +304,37 @@ QD_API int qd_curve_samples(const char* points, int wrap, int flat, int count, f
 QD_API int qd_white_balance_for(double r, double g, double b, double* temperature, double* tint);
 QD_API int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone* out);
 
+/* The grade of a whole sequence: a clip that every effect and mask function takes, over the finished frame. It is on no
+ * track, and always there. 0 when there is no such sequence. */
+QD_API qd_id qd_sequence_grade(qd_project* p, qd_id seq);
+/* The colours a clip's own picture is made of at a sequence time, strongest first: hues in degrees. Returns how many. */
+QD_API int qd_clip_main_hues(qd_project* p, qd_id seq, qd_id clip, double time, double* hues, int max);
+
+/* ---- masks: where in the picture an effect works. Any effect of a clip may carry a list of them; clip.get reports it
+ * as the effect's "masks". Each is an object:
+ *   "id", "name", "kind" ellipse | rectangle | pen | object | hsl | luma, "enabled", "inverted",
+ *   "blend" add | subtract | intersect (with the ones before it), "opacity" (percent);
+ *   drawn ones: "shape", "feather", "expansion" (pixels of the clip's picture);
+ *   hsl and luma: "key" { hue hueRange hueSoft (degrees), satLow satHigh satSoft lumaLow lumaHigh lumaSoft (percent),
+ *   blur (pixels), cleanBlack cleanWhite (percent) }.
+ * shape, opacity, feather and expansion are { "value": v, "keys": [{ "t": time, "v": v, "interp": hold | linear }] };
+ * a shape is text: "x,y,inx,iny,outx,outy;x,y;..." with "|" between outlines, handles as distances from their point.
+ * qd_effect_set_masks replaces the whole list as one undo step. */
+QD_API int qd_effect_set_masks(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* masks_json);
+/* What an effect's masks choose in the frame at `time`, as the program monitor shows it: width x height bytes, 0..255.
+ * mask 0: all of them together; else that one alone. */
+QD_API int qd_mask_view(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, double time, int width, int height, unsigned char* out);
+/* An object found in the clip's picture at `time`. points: x,y pairs in the picture's pixels - a closed line round it,
+ * two for the corners of a box, one for a click on it. take 0: what is inside does not belong to it. shape: the object
+ * so far, or NULL. Returns its outline as shape text (valid until the next call), empty when nothing was found. */
+QD_API const char* qd_object_find(qd_project* p, qd_id seq, qd_id clip, double time, const double* points, int count, int take, const char* shape);
+/* Follows a drawn mask through the clip from `from` to `to` (sequence seconds; backwards when to is before from) and
+ * keys its shape on every frame, as one undo step. how: 0 position, 1 position, scale and rotation; an object's outline
+ * is found anew on every frame. better 0: faster. progress returns 0 to stop, and what was followed until then stays.
+ * Call it away from the interface thread. */
+QD_API int qd_mask_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, double from, double to, int how, int better,
+                         int (*progress)(double done, void* user), void* user);
+
 /* An effect's name; for "fx.color.lut" (Lumetri's Input LUT) the name is the .cube file's path. */
 QD_API int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* name);
 QD_API int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value);

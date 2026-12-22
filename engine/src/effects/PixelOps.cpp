@@ -115,6 +115,21 @@ void pixel(int op, const float* p, std::span<const float> tbl, float* px, int x,
         store({o.r, o.g, o.b}, a);
         return;
     }
+    if (op == 28) {
+        const grade::Rgb o = grade::mode(tbl.data(), {L.r, L.g, L.b});
+        store({o.r, o.g, o.b}, a);
+        return;
+    }
+    if (op == 29) {  // what the edge-keeping blur averages: the brightness and its square
+        const float v = linearToSrgb(std::max(luma(L), 0.f));
+        px[0] = v, px[1] = v * v, px[2] = 0, px[3] = 1;
+        return;
+    }
+    if (op == 30) {  // its line through each neighbourhood: steep where there is an edge, flat where there is texture
+        const float mean = px[0], k = std::max(px[1] - mean * mean, 0.f), q = k / (k + p[0]);
+        px[0] = q, px[1] = mean * (1 - q), px[2] = 0, px[3] = 1;
+        return;
+    }
     if (op >= 17 && op <= 19) {  // grading works on light, not on code values: see qd/color/Grade.h
         const grade::Rgb in{L.r, L.g, L.b};
         const grade::Rgb o = op == 17 ? grade::basic(p, in) : op == 18 ? grade::balance(p, p[9] > 0.5f, in) : grade::saturate(in, 1 + p[1] / 100, p[0] / 100);

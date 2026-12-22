@@ -74,6 +74,32 @@ void pack(const Key& k, int show, float p[16]);  // show: 0 the picture, 1 colou
 float key(const float p[16], Rgb linear);        // how much of a pixel is chosen, 0..1
 Rgb secondary(const float p[16], const float correction[16], Rgb linear);
 
+// ---- Color Mode (OpColorMode)
+// One grade in four places, each on what the one before made: the whole picture, its shadows, its highlights, and a
+// range of brightness of the user's own. At rest each is exactly nothing.
+struct ModePart {
+    float temperature = 0, tint = 0;    // -100..100
+    float balanceX = 0, balanceY = 0;   // -1..1: a push of the colour towards a point of the vectorscope; brightness stays
+    float exposure = 0;                 // stops
+    float contrast = 1, pivot = 0;      // 0..3 about a level; the level's distance from mid grey in code values
+    float black = 0;                    // -1..1: the darkest tones up or down
+    float saturation = 1;               // 0..3
+    float low = 0, high = 1, soft = 0.1f;  // the fourth part's range, in code values
+    bool rests() const;
+};
+constexpr std::size_t kModeParts = 4, kModeSize = 20;
+void pack(const ModePart (&parts)[kModeParts], float* table);  // kModeParts * kModeSize numbers
+Rgb mode(const float* table, Rgb linear);
+// The push towards a point of the vectorscope (x to blue, y to red, as Cb and Cr lie) as gains of the three channels.
+Rgb push(float x, float y);
+
+// Up to eight colours of the picture, each moved on its own: more or less of it, another hue, lighter or darker (all
+// -1..1; a hue moves by up to 60 degrees). As the points of the three hue curves.
+struct Shift { float hue = 0, sat = 0, turn = 0, luma = 0; };
+void shiftCurves(const std::vector<Shift>& shifts, std::vector<CurvePoint> (&out)[3]);
+// The colours a picture is made of, strongest first, at least 25 degrees apart: where a panel offers to shift them.
+std::vector<float> mainHues(const std::vector<Rgb>& pixels, std::size_t most = 6);
+
 // Settings that open a shot up: black and white at the ends of the range, the middle where it reads, neutrals neutral.
 // pixels: linear Rec.709, opaque.
 Basic autoTone(const std::vector<Rgb>& pixels);

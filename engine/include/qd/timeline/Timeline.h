@@ -220,6 +220,7 @@ using TrackPtr = std::shared_ptr<Track>;
 
 class Sequence {
 public:
+    Sequence();
     ObjectId id = generateId();
     std::string name = "Sequence 01";
     int width = 1920, height = 1080;
@@ -230,6 +231,11 @@ public:
     std::vector<TrackPtr> audioTracks; // A1, A2...
 
     std::vector<Marker> markers;  // sequence markers, sorted by time
+
+    // The grade of the sequence: effects over the finished frame, above every track. Kept as an adjustment clip as long
+    // as time on a track of its own that no list of tracks shows, so what works on a clip's effects works on these.
+    TrackPtr grade;
+    const Clip& gradeClip() const { return *grade->clips.front(); }
 
     // Incremented on every change; render caches key on it.
     uint64_t revision = 1;

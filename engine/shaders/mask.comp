@@ -1,0 +1,30 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Masks on an effect: how much of each pixel it changes. The mirror of engine/src/effects/Mask.cpp.
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+#include "grade_key.glsl"
+layout(push_constant) uniform P { int w, h, mode, from, blend, invert; float opacity, low, high, pad; float p[16]; } pc;
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    int i = pos.y * pc.w + pos.x;
+    if (pc.mode == 1) {  // the effect where it is chosen: 1 before, 2 after, 3 the choice (one number a pixel)
+        store0(i, mix(load1(i), load2(i), d3[i]));
+        return;
+    }
+    if (pc.mode == 2) {  // a colour of the picture, as a picture to be blurred
+        vec4 c = load1(i);
+        store0(i, vec4(vec3(c.a > 1e-6 ? gradeKey(pc.p, c.rgb / c.a) : 0.0), 1.0));
+        return;
+    }
+    if (pc.mode == 3) { d0[i] = pc.opacity; return; }
+    float m;  // one more mask joins the choice
+    if (pc.from == 0) m = d1[i];
+    else if (pc.from == 1) { vec4 c = load1(i); m = c.a > 1e-6 ? gradeKey(pc.p, c.rgb / c.a) : 0.0; }
+    else m = clamp(d1[i * 4], 0.0, 1.0);
+    if (pc.from != 0 && (pc.low > 0.0 || pc.high < 1.0)) m = clamp((m - pc.low) / max(pc.high - pc.low, 1e-3), 0.0, 1.0);
+    if (pc.invert == 1) m = 1.0 - m;
+    m *= pc.opacity;
+    d0[i] = pc.blend == 1 ? d0[i] * (1.0 - m) : pc.blend == 2 ? d0[i] * m : d0[i] + m - d0[i] * m;
+}

@@ -1,5 +1,7 @@
 #include "qd/graph/Node.h"
 
+#include "qd/gpu/Gpu.h"
+
 #include "qd/core/Log.h"
 
 namespace qd {
@@ -87,6 +89,11 @@ Json Node::toJson() const {
         }
     }
     j["params"] = std::move(params);
+    if (!m_masks.empty()) {
+        Json list = Json::array();
+        for (const auto& m : m_masks) list.push(m.toJson());
+        j["masks"] = std::move(list);
+    }
     return j;
 }
 
@@ -94,6 +101,8 @@ void Node::paramsFromJson(const Json& j) {
     if (j.contains("id")) m_id = j.at("id").asU64(m_id);
     if (j.contains("name")) m_name = j.at("name").asString();
     m_enabled = j.at("enabled").asBool(true);
+    m_masks.clear();
+    for (const auto& m : j.at("masks").asArray()) m_masks.push_back(mask::Mask::fromJson(m));
     for (const auto& [key, pj] : j.at("params").asObject()) {
         auto it = m_params.find(key);
         if (it == m_params.end()) {
@@ -108,6 +117,33 @@ void Node::paramsFromJson(const Json& j) {
             default: p.f.fromJson(pj); break;
         }
     }
+}
+
+namespace {
+// Where the picture starts inside `w` x `h`, when an effect before this one let it grow past its edges.
+Vec2 grown(const RenderContext& ctx, int w, int h) { return {float(w - ctx.outWidth()) / 2, float(h - ctx.outHeight()) / 2}; }
+}  // namespace
+
+ImagePtr runMasked(Node& fx, const RenderContext& ctx, const ConstImagePtr& in) {
+    ConstImagePtr one[1] = {in};
+    if (!in || !mask::any(fx.masks())) return fx.process(ctx, one);
+    RenderContext same = ctx;
+    same.maxGrow = 0;  // before and after are laid over each other
+    const ImagePtr out = fx.process(same, one);
+    if (!out || out->width() != in->width() || out->height() != in->height()) return out;
+    return mask::apply(fx.masks(), ctx.time, ctx.quality, *in, *out, grown(ctx, in->width(), in->height()));
+}
+
+gpu::TexturePtr runMaskedGpu(gpu::Device& dev, Node& fx, const RenderContext& ctx, gpu::Texture& in, gpu::Texture* extra) {
+    if (!fx.supportsGpu()) return nullptr;
+    gpu::Texture* all[2] = {&in, extra};
+    const std::span<gpu::Texture* const> given(all, extra ? 2 : 1);
+    if (!mask::any(fx.masks())) return fx.processGpu(dev, ctx, given);
+    RenderContext same = ctx;
+    same.maxGrow = 0;
+    auto out = fx.processGpu(dev, same, given);
+    if (!out || out->width() != in.width() || out->height() != in.height()) return out;
+    return mask::apply(dev, fx.masks(), ctx.time, ctx.quality, in, *out, grown(ctx, in.width(), in.height()));
 }
 
 NodeRegistry& NodeRegistry::instance() {

@@ -314,6 +314,117 @@ Rgb secondary(const float p[16], const float correction[16], Rgb c) {
     return {rest + (o.r - rest) * m, rest + (o.g - rest) * m, rest + (o.b - rest) * m};
 }
 
+// ---------------------------------------------------------------- Color Mode
+bool ModePart::rests() const {
+    return temperature == 0 && tint == 0 && balanceX == 0 && balanceY == 0 && exposure == 0 && contrast == 1 && black == 0 && saturation == 1;
+}
+
+Rgb push(float x, float y) {
+    const float r = 1.5748f * y, b = 1.8556f * x, g = -(0.2126f * r + 0.0722f * b) / 0.7152f;
+    return {std::exp2(r), std::exp2(g), std::exp2(b)};
+}
+
+void pack(const ModePart (&parts)[kModeParts], float* t) {
+    for (std::size_t z = 0; z < kModeParts; ++z, t += kModeSize) {
+        const ModePart& m = parts[z];
+        const auto w = whiteBalance(m.temperature, m.tint);
+        const double k = std::exp2(double(m.exposure));
+        for (std::size_t i = 0; i < 9; ++i) t[i] = float(w[i] * k);
+        const Rgb to = push(m.balanceX, m.balanceY);
+        const float rest[] = {to.r, to.g, to.b, std::max(m.contrast, 0.f), std::clamp(kPivot + m.pivot, 0.05f, 0.95f), m.black, std::max(m.saturation, 0.f), m.low, m.high, std::max(m.soft, 1e-3f), m.rests() ? 0.f : 1.f};
+        std::copy(std::begin(rest), std::end(rest), t + 9);
+    }
+}
+
+namespace {
+float modeTone(float linear, float contrast, float pivot, float black) {
+    const float start = linear <= 0 ? linear * 12.92f : linearToSrgb(linear);
+    float v = start;
+    if (contrast < 1) v = pivot + (v - pivot) * contrast;
+    else if (contrast > 1 && v > 0)
+        v = v <= pivot ? pivot * std::pow(v / pivot, contrast) : v <= 1 ? 1 - (1 - pivot) * std::pow((1 - v) / (1 - pivot), contrast) : 1 + (v - 1) / contrast;
+    if (v < 0.5f) {
+        const float d = 1 - std::max(v, 0.f) * 2;
+        v += 0.25f * black * d * d;
+        if (black < 0) v = std::max(v, std::min(start, 0.f));
+    }
+    return v <= 0 ? v / 12.92f : srgbToLinear(v);
+}
+}  // namespace
+
+Rgb mode(const float* t, Rgb c) {
+    for (std::size_t z = 0; z < kModeParts; ++z, t += kModeSize) {
+        if (t[19] < 0.5f) continue;
+        const float was = luma(c), x = std::log2(std::max(was, 1e-7f) / kGrey);
+        float w = 1;
+        if (z == 1) w = 1 - smooth(-4, 0.5f, x);
+        else if (z == 2) w = smooth(-0.5f, kWhiteStop, x);
+        else if (z == 3) {
+            const float v = std::clamp(linearToSrgb(std::max(was, 0.f)), 0.f, 1.f);
+            w = smooth(t[16] - t[18], t[16], v) * (1 - smooth(t[17], t[17] + t[18], v));
+        }
+        Rgb l{std::max(t[0] * c.r + t[1] * c.g + t[2] * c.b, 0.f), std::max(t[3] * c.r + t[4] * c.g + t[5] * c.b, 0.f), std::max(t[6] * c.r + t[7] * c.g + t[8] * c.b, 0.f)};
+        const Rgb to{l.r * t[9], l.g * t[10], l.b * t[11]};
+        const float k = luma(l) / std::max(luma(to), 1e-9f);
+        l = {to.r * k, to.g * k, to.b * k};
+        if (t[12] != 1 || t[14] != 0) {
+            const float hi = std::max({l.r, l.g, l.b}), lo = std::min({l.r, l.g, l.b});
+            const float top = modeTone(hi, t[12], t[13], t[14]), low = modeTone(lo, t[12], t[13], t[14]), s = hi - lo > 1e-6f ? (top - low) / (hi - lo) : 0;
+            l = {low + (l.r - lo) * s, low + (l.g - lo) * s, low + (l.b - lo) * s};
+        }
+        const float y = luma(l);
+        const auto put = [&](float was1, float now) { return was1 + (std::max(y + (now - y) * t[15], 0.f) - was1) * w; };
+        c = {put(c.r, l.r), put(c.g, l.g), put(c.b, l.b)};
+    }
+    return c;
+}
+
+void shiftCurves(const std::vector<Shift>& shifts, std::vector<CurvePoint> (&out)[3]) {
+    for (auto& o : out) o.clear();
+    std::vector<Shift> s;
+    for (const Shift& one : shifts)
+        if (one.hue >= 0) s.push_back(one), s.back().hue = std::fmod(one.hue, 360.f);
+    if (s.empty() || std::all_of(s.begin(), s.end(), [](const Shift& a) { return a.sat == 0 && a.turn == 0 && a.luma == 0; })) return;
+    std::sort(s.begin(), s.end(), [](const Shift& a, const Shift& b) { return a.hue < b.hue; });
+    const auto put = [&](float hue, float sat, float turn, float light) {
+        const float x = (hue - 360 * std::floor(hue / 360)) / 360;
+        out[0].push_back({x, 0.5f + std::clamp(sat, -1.f, 1.f) / 2});
+        out[1].push_back({x, 0.5f + std::clamp(turn, -1.f, 1.f) / 6});
+        out[2].push_back({x, 0.5f + std::clamp(light, -1.f, 1.f) / 2});
+    };
+    // Each colour has its hill; where the next one is far, the ground between them stays as it was.
+    constexpr float kReach = 45;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const Shift &a = s[i], &b = s[(i + 1) % s.size()];
+        const float gap = i + 1 < s.size() ? b.hue - a.hue : b.hue + 360 - a.hue;
+        put(a.hue, a.sat, a.turn, a.luma);
+        if (gap > 2 * kReach) put(a.hue + kReach, 0, 0, 0), put(b.hue - kReach, 0, 0, 0);
+        else put(a.hue + gap / 2, (a.sat + b.sat) / 4, (a.turn + b.turn) / 4, (a.luma + b.luma) / 4);
+    }
+    for (auto& o : out) std::sort(o.begin(), o.end(), [](const CurvePoint& a, const CurvePoint& b) { return a.x < b.x; });
+}
+
+std::vector<float> mainHues(const std::vector<Rgb>& pixels, std::size_t most) {
+    std::array<double, 72> count{};
+    for (const Rgb& p : pixels) {
+        const Rgb h = hsv(encoded(p));
+        if (h.g < 0.06f || h.b < 0.06f) continue;
+        count[std::min(std::size_t(h.r * 72), std::size_t(71))] += double(h.g) * std::sqrt(double(h.b));
+    }
+    std::array<double, 72> soft{};
+    for (std::size_t i = 0; i < 72; ++i)
+        for (int d = -3; d <= 3; ++d) soft[i] += count[(i + 72 + std::size_t(d + 72)) % 72] * (4 - std::abs(d));
+    const double all = std::max(*std::max_element(soft.begin(), soft.end()), 1e-9);
+    std::vector<float> out;
+    while (out.size() < most) {
+        const std::size_t at = std::size_t(std::max_element(soft.begin(), soft.end()) - soft.begin());
+        if (soft[at] < all * 0.02) break;
+        out.push_back((float(at) + 0.5f) * 5);
+        for (int d = -5; d <= 5; ++d) soft[(at + 72 + std::size_t(d + 72)) % 72] = 0;
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------- auto
 void balanceFor(Rgb c, float& temperature, float& tint) {
     temperature = tint = 0;
