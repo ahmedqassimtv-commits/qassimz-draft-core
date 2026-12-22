@@ -712,6 +712,27 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(paintAll());
     const auto scopes = at("scopes");
     FCHECK(scopes.w > 200 && px(int(scopes.x + 10), int(scopes.y + 60)) == draftui::rgb(0x000000));
+    // The scale beside a waveform is the scale the trace was measured on: the panel's own lines are the only ones, the
+    // 100 % line brighter than the 90 % one below it, both where the trace's first row says they are.
+    {
+        const int gx = int(scopes.x + 6 + 26 + 20), top = int(scopes.y + 30 + 6 + 8);  // under the 30 px tab row
+        FCHECK(px(gx, top).r() > px(gx, top + 4).r() + 20);
+        FCHECK(px(gx, top + 2) == draftui::rgb(0x000000));
+        // Clamp Signal is a switch in the footer: pressing it turns it amber.
+        const auto amber = [&] {
+            int n = 0;
+            for (int x = int(scopes.x) + 20; x < int(scopes.right()) - 20; ++x) n += px(x, int(scopes.bottom() - 19)) == draftui::rgb(0xF0A34A);
+            return n;
+        };
+        const int before = amber();
+        const std::string wrong = ed.runCheckScript(R"([["ui.clickHit",{"hit":"scope:clamp"}]])");
+        FCHECK(wrong.empty());
+        FCHECK(paintAll());
+        FCHECK(amber() > before);
+        FCHECK(ed.runCheckScript(R"([["ui.clickHit",{"hit":"scope:clamp"}]])").empty());
+        FCHECK(paintAll());
+        FCHECK(amber() == before);
+    }
     // The Reference Monitor (board ReferenceMonitor): opened from the Window menu, its picture area is #111111 and
     // it starts on its own playhead, showing the composite picture.
     ed.command("Reference Monitor");
