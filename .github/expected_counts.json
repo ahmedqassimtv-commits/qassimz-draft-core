@@ -319,7 +319,7 @@
     "qd: test_draftui_theme.cpp": {"asan": 24, "tsan": 24, "windows": 24, "linux": 24, "windows-gpu": 24},
     "qd: test_edit_markers.cpp": {"asan": 39, "tsan": 39, "windows": 39, "linux": 39, "windows-gpu": 39},
     "qd: test_edit_ops.cpp": {"asan": 86, "tsan": 86, "windows": 86, "linux": 86, "windows-gpu": 86},
-    "qd: test_effects.cpp": {"asan": 377, "tsan": 377, "windows": 377, "linux": 562, "windows-gpu": 377},
+    "qd: test_effects.cpp": {"asan": 387, "tsan": 387, "windows": 387, "linux": 572, "windows-gpu": 387},
     "qd: test_export_audio.cpp": {"asan": 83, "tsan": 83, "windows": 83, "linux": 83, "windows-gpu": 83},
     "qd: test_export_codec.cpp": {"asan": 22, "tsan": 22, "windows": 22, "linux": 22, "windows-gpu": 22},
     "qd: test_export_formats.cpp": {"asan": 616, "tsan": 585, "windows": 587, "linux": 616, "windows-gpu": 587},

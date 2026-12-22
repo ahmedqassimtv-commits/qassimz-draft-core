@@ -27,6 +27,7 @@
 #include "qd/interop/Interchange.h"
 #include "qd/color/ColorManagement.h"
 #include "qd/media/Media.h"
+#include "qd/fx/Effect.h"
 #include "qd/perf/Profile.h"
 #include "qd/project/AutoProxy.h"
 #include "qd/text/GraphicsTemplate.h"
@@ -455,6 +456,47 @@ int qd_adobe_effects_scan(const char* directory) {
     auto r = qd::plugins::scanAdobe(directory);
     return r ? 1 : fail(r.error().message);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+namespace {
+qd::fx::EffectScan g_effects;  // the last scan: what the program reads, and what it refused
+}
+
+int qd_effects_scan(const char* user_directory, const char* shipped_directory) {
+    try {
+    // The user's folder first: an id installed there wins over the same id shipped with the program.
+    g_effects = qd::fx::scanEffectFolders(user_directory ? user_directory : "",
+                                         shipped_directory ? shipped_directory : "");
+    return int(g_effects.accepted.size());
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_effects_json(void) {
+    try {
+    static thread_local std::string out;
+    Json root = Json::object();
+    Json effects = Json::array();
+    for (const auto& a : g_effects.accepted) {
+        Json e = Json::object();
+        e["id"] = a.manifest.id;
+        e["name"] = a.manifest.name;
+        e["version"] = a.manifest.version;
+        e["category"] = a.manifest.category;
+        e["folder"] = a.folder;
+        effects.push(std::move(e));
+    }
+    Json refused = Json::array();
+    for (const auto& r : g_effects.refused) {
+        Json e = Json::object();
+        e["path"] = r.path;
+        e["reason"] = r.reason;
+        refused.push(std::move(e));
+    }
+    root["effects"] = std::move(effects);
+    root["refused"] = std::move(refused);
+    out = root.dump();
+    return out.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
 }
 
 int qd_adobe_effects_scan_installed(void) {

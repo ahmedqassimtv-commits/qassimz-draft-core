@@ -56,7 +56,11 @@ const Json* paramOf(const Json& node, const std::string& key) {
 // print, and stderr is shared with the decoders' own logging on their threads. Here rather than in the anonymous
 // namespace because the editor's own steps use it too, to name the call a hang stops in.
 void scriptTrace(const char* fmt, ...) {
-    static const char* path = std::getenv("FILMDRAFT_SCRIPT_TRACE");
+#if QD_UI_TEST_SEAMS
+    static const char* path = std::getenv("FILMDRAFT_SCRIPT_TRACE");  // a test seam: see seamVar in main.cpp
+#else
+    static const char* path = nullptr;
+#endif
     if (!path || !*path) return;
     std::FILE* f = std::fopen(path, "a");
     if (!f) return;

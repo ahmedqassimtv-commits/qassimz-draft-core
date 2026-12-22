@@ -16,6 +16,17 @@ target_compile_definitions(filmdraft2027_ui PUBLIC FILMDRAFT_SOURCE_DIR="${PROJE
 if(QD_REQUIRE_SIGN_IN)
   target_compile_definitions(filmdraft2027_ui PRIVATE QD_REQUIRE_SIGN_IN=1)
 endif()
+# The UI test seams: FILMDRAFT_SHOT, FILMDRAFT_SCRIPT, FILMDRAFT_CLICK and the rest of that family let a run drive the
+# program from outside - take a picture, run a script that imports media and presses controls, click a control. That
+# belongs to the builds that test the program, not to the one a person installs, so it is an option that defaults off
+# and the test and CI builds turn on. In a build without it every one of those names reads as unset.
+# The option sits at the top level of this file, not inside a branch: CMake only reads a -D for a name that some
+# option() or cache set declares, and a configure that never reaches the declaration reports it as "not used by the
+# project" and builds with the seams off - which is how the first version of this change broke every picture step.
+option(QD_UI_TEST_SEAMS "Compile the UI test seams into the program (pictures, scripts, clicks)" OFF)
+if (QD_UI_TEST_SEAMS)
+  target_compile_definitions(filmdraft2027_ui PUBLIC QD_UI_TEST_SEAMS=1)
+endif()
 target_compile_features(filmdraft2027_ui PUBLIC cxx_std_20)
 if(MSVC)
   target_compile_options(filmdraft2027_ui PRIVATE /W4 /utf-8)

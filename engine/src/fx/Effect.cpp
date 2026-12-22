@@ -2,6 +2,7 @@
 #include "qd/fx/Effect.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -244,6 +245,32 @@ Result<EffectManifest> readEffectManifest(const std::string& folder) {
     std::ostringstream text;
     text << file.rdbuf();
     return parseEffectManifest(text.str());
+}
+
+
+EffectScan scanEffectFolders(const std::string& userFolder, const std::string& shippedFolder) {
+    EffectScan scan;
+    std::vector<std::string> seen;  // ids already accepted, so the user's copy wins over the shipped one
+    // User first, program second: the order is the precedence.
+    for (const std::string* folder : {&userFolder, &shippedFolder}) {
+        if (folder->empty()) continue;
+        std::error_code ec;
+        std::filesystem::directory_iterator it(*folder, ec);
+        if (ec) continue;  // no such folder is normal: a machine with no user effects has none
+        for (const auto& entry : it) {
+            if (!entry.is_directory(ec) || ec) continue;
+            const std::string path = entry.path().string();
+            auto manifest = readEffectManifest(path);
+            if (!manifest) {
+                scan.refused.push_back({path, manifest.error().message});
+                continue;
+            }
+            if (std::find(seen.begin(), seen.end(), manifest.value().id) != seen.end()) continue;  // the first copy wins
+            seen.push_back(manifest.value().id);
+            scan.accepted.push_back({std::move(manifest.value()), path});
+        }
+    }
+    return scan;
 }
 
 } // namespace qd::fx
