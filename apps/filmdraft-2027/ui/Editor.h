@@ -1064,6 +1064,9 @@ private:
     void paintHints(const Rect& r);
     Rect m_tlTracks;
     float m_videoHeight = 1, m_audioHeight = 1;
+    struct StillsCloser { void operator()(qd_stills* s) const { qd_stills_free(s); } };
+    std::unique_ptr<qd_stills, StillsCloser> m_stills;  // the pictures on the clips
+    void paintPictures(const ClipView& c, const Rect& area);
     struct WaveCloser { void operator()(qd_waveform* w) const { qd_waveform_free(w); } };
     std::map<std::string, std::unique_ptr<qd_waveform, WaveCloser>> m_waves;
     std::vector<qd_peak> m_waveColumns;

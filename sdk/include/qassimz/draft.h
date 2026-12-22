@@ -520,6 +520,17 @@ QD_API unsigned qd_waveform_revision(qd_waveform* w);
 /* The peaks of `columns` even parts of [from, to) seconds of a channel (0 left, 1 right). Never waits: closer in than
  * the measurement goes, the samples are read on the thread and the revision goes up when they are there. */
 QD_API int qd_waveform_columns(qd_waveform* w, int channel, double from, double to, int columns, qd_peak* out);
+/* Small pictures of media files for drawing: one thread makes them, `megabytes` of them are kept, and any number of
+ * files share it. Ask on every drawing for what it shows; what is no longer asked for is not made. One thread asks. */
+typedef struct qd_stills qd_stills;
+QD_API qd_stills* qd_stills_new(int megabytes);
+QD_API void qd_stills_free(qd_stills* s);
+/* Goes up whenever a drawing made before would now come out different. */
+QD_API unsigned qd_stills_revision(qd_stills* s);
+/* The picture at `time` seconds, `height` pixels high (never larger than the file's own). Never waits: 1 it is there,
+ * 2 the nearest one within `within` seconds stands in while it is made, 0 none yet, -1 the file has no picture there.
+ * rgba (w*4 bytes a row) stays good until the next call. */
+QD_API int qd_stills_get(qd_stills* s, const char* path, double time, double within, int height, const uint8_t** rgba, int* w, int* h);
 /* A still of a media file for thumbnails, fitted inside max_w x max_h (aspect kept), as RGBA8. Opens its own
  * decoder, so it is safe to call from any thread while playback runs. rgba = NULL to query the size.
  * Returns 1, or 0 with qd_last_error() (audio-only files have no picture). */

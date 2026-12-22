@@ -146,6 +146,12 @@ void Editor::timelineView(float x, float y) {
         items.push_back(m);
     };
     row("Show Video Thumbnails");
+    row("Thumbnails at Both Ends", false);
+    row("Thumbnails Along the Clip", false);
+    for (std::size_t i = items.size() - 2; i < items.size(); ++i) {
+        items[i].enabled = shows("Show Video Thumbnails");
+        if (!items[i].enabled) items[i].reason = "Turn on Show Video Thumbnails first.";
+    }
     row("Show Video Names");
     row("Show Opacity Line", false);
     line();
@@ -170,7 +176,11 @@ void Editor::timelineView(float x, float y) {
     const std::string c = menu(items, x, y);
     if (c.rfind("view:", 0) == 0) {
         const std::string what = c.substr(5);
-        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Show Clip Durations" && what != "Show Opacity Line" && what != "Fill Tracks" && what != "Logarithmic Waveform Scaling");
+        static const std::set<std::string> off{"Show Clip Durations", "Show Opacity Line", "Fill Tracks", "Logarithmic Waveform Scaling", "Thumbnails at Both Ends", "Thumbnails Along the Clip"};
+        const bool on = !shows(what.c_str(), !off.count(what));
+        m_prefs[prefKey("Timeline view", what)] = on;
+        if (on && what == "Thumbnails at Both Ends") m_prefs[prefKey("Timeline view", "Thumbnails Along the Clip")] = false;
+        if (on && what == "Thumbnails Along the Clip") m_prefs[prefKey("Timeline view", "Thumbnails at Both Ends")] = false;
         savePrefs();
     } else if (!c.empty()) {
         runShortcut(c);

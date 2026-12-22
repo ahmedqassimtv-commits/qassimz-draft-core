@@ -612,6 +612,46 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
     text(tc, tip, 11, rgb(0xF2F2F2), 600, 1, true);
 }
 
+// A clip's pictures, from the file and from the clip's own times: its first frame, its first and last, or one after the
+// other along it. They stand under the name, at the picture's own shape.
+void Editor::paintPictures(const ClipView& c, const Rect& area) {
+    if (c.media.empty() || area.h < 12 || area.w < 3 || !shows("Show Video Thumbnails")) return;
+    if (!m_stills) m_stills.reset(qd_stills_new(96));
+    if (!m_stills) return;
+    const float left = std::max(area.x, m_tlArea.x), right = std::min(area.right(), m_tlArea.right());
+    if (right <= left) return;
+    const double speed = std::fabs(c.speed) < 1e-9 ? 1 : std::fabs(c.speed), frame = 1 / std::max(1.0, m_fps);
+    const auto source = [&](double t) { return c.sourceIn + std::max(0.0, c.reverse ? c.duration - t - frame : t) * speed; };
+    // The size is a step of eight, so a track being pulled taller does not ask for a new size at every pixel.
+    const int high = int(std::ceil(area.h * m_c->scale().factor() / 8)) * 8;
+    float wide = area.h * 16 / 9;
+    bool waiting = false;
+    m_c->pushClip(area);
+    const auto draw = [&](double t, double within, float x, bool fromRight) {
+        const std::uint8_t* px = nullptr;
+        int w = 0, h = 0;
+        const int got = qd_stills_get(m_stills.get(), c.media.c_str(), source(t), within, high, &px, &w, &h);
+        waiting = waiting || got == 0 || got == 2;
+        if (got <= 0 || !px || w < 1 || h < 1) return;
+        wide = area.h * float(w) / float(h);
+        m_c->drawImage(px, w, h, w * 4, {fromRight ? x - wide : x, area.y, wide, area.h});
+    };
+    draw(0, 0, area.x, false);
+    const bool along = shows("Thumbnails Along the Clip", false) && !c.remapped;
+    const double last = std::max(0.0, c.duration - frame);
+    if (along) {
+        // Times fall on a grid that halves as the view goes closer, so a zoom keeps half of what it has.
+        const double span = wide / m_pxPerSec, step = std::exp2(std::floor(std::log2(std::max(span, frame))));
+        for (int i = std::max(1, int(std::floor((left - area.x) / wide))); area.x + float(i) * wide < right; ++i)
+            draw(std::min(last, std::ceil(i * span / step - 1e-6) * step), span * 2, area.x + float(i) * wide, false);
+    } else if (shows("Thumbnails at Both Ends", false) && area.w >= wide * 2 && !c.remapped) {
+        draw(last, 0, area.right(), true);
+    }
+    if (!c.enabled) m_c->fillRect(area, rgba(0x1E1E1E99));  // switched off: as faint as the rest of the clip
+    m_c->popClip();
+    if (waiting) animatingFor(120);
+}
+
 // A clip's sound, from the file: the waveform is measured in the background, kept on disk, and drawn for exactly the
 // pixels on screen, one lane for each channel.
 void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {

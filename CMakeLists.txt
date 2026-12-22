@@ -255,7 +255,7 @@ if(QD_WITH_WHISPER)
 endif()
 
 # ---------------------------------------------------------------- shipped closed binary (C ABI)
-add_library(EffectDraftCore SHARED sdk/src/draft_api.cpp sdk/src/photo_api.cpp sdk/src/photo_files_api.cpp sdk/src/waveform_api.cpp)
+add_library(EffectDraftCore SHARED sdk/src/draft_api.cpp sdk/src/photo_api.cpp sdk/src/photo_files_api.cpp sdk/src/waveform_api.cpp sdk/src/stills_api.cpp)
 target_include_directories(EffectDraftCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
 target_link_libraries(EffectDraftCore PRIVATE qd_core)
 target_link_libraries(EffectDraftCore PRIVATE qcore-diagnostics)  # qd_crash_reports_*
