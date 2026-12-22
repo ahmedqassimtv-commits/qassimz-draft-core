@@ -1218,7 +1218,10 @@ void Editor::paintTimeline(const Rect& b) {
             m_c->fillRoundRect({b.x + S::headerStep(0) + 2, cy - 10, 20, 20}, 3, T(C::accentSoft));
             text(t.label, {b.x + S::headerStep(0) + 2, cy - 5.5f, 20, 11}, 9.5f, C::accent, 400, 1, true);
         }
-        const auto step = [&](int i) { return Rect{b.x + S::headerStep(i), cy - S::control / 2, S::control, S::control}; };
+        // One row of buttons in the middle; two when the track is open; three when there is height for the keyframes.
+        const int rows = t.h >= 64 ? 3 : t.h >= 50 ? 2 : 1;
+        const auto line = [&](int row) { return cy + (float(row) - float(rows - 1) / 2) * 20; };
+        const auto step = [&](int i) { return Rect{b.x + S::headerStep(i), (i > 2 ? line(0) : cy) - (rows > 1 ? 10 : S::control / 2), S::control, rows > 1 ? 20 : S::control}; };
         iconButton("trk:lock:" + t.label, t.locked ? "lock" : "unlock", step(1), S::smallIcon, t.locked ? C::accent : C::textMuted,
                    [this, ti] {
                        TrackView& tt = m_tracks[ti];
@@ -1236,10 +1239,20 @@ void Editor::paintTimeline(const Rect& b) {
             for (std::size_t i = 0; i < m_tracks.size(); ++i)
                 if (i == ti || ((m.mods & ModShift) && m_tracks[i].video == m_tracks[ti].video)) m_tracks[i].target = on;
         };
-        if (t.h >= 58) {  // an open track says its name under its buttons
-            const std::string name = shownText(t.video ? "Video" : "Audio") + " " + t.label.substr(1);
-            text(name, {b.x + S::headerStep(3) + 5, cy + 12, S::trackHeaders() - S::headerStep(3) - 12, 13}, 11, C::textMuted);
+        if (rows > 1) {  // an open track says its name under its buttons, and a tall one steps through its keyframes
+            const std::string name = t.name.empty() ? shownText(t.video ? "Video" : "Audio") + " " + t.label.substr(1) : t.name;
+            const Rect nr{b.x + S::headerStep(3) + 5, line(1) - 8, S::trackHeaders() - S::headerStep(3) - 12, 16};
+            text(name, nr, 11.5f, C::text);
+            auto& nh = hit({nr.x - 3, nr.y, std::min(nr.w, measure(name, 11.5f) + 8), nr.h}, "trk:name:" + t.label);
+            nh.tip = "Double-click to rename";
+            nh.down = [](const Mouse&) {};
+            nh.dbl = [this, id = t.id, name](const Mouse&) {
+                askText("Rename Track", name, [this, id](const std::string& n) {
+                    if (!n.empty() && qd_track_rename(m_project, m_seq, id, n.c_str()) == 1) edited();
+                });
+            };
         }
+        if (rows > 2) paintTrackKeys(ti, b.x, line(2));
         const auto sync = [this, ti] {
             qd_track_set(m_project, m_seq, m_tracks[ti].id, "syncLocked", m_tracks[ti].synced ? 0 : 1);
             edited();
@@ -1269,8 +1282,10 @@ void Editor::paintTimeline(const Rect& b) {
                 qd_track_set(m_project, m_seq, m_tracks[ti].id, "solo", m_tracks[ti].solo ? 1 : 0);
                 edited();
             };
-            iconButton("trk:mic:" + t.label, "mic", step(6), S::smallIcon, C::textOff, nullptr);
-            says("Voice-over", "", "recording from a microphone is not built yet");
+            const bool recording = m_voice && m_voice->track == t.id;
+            if (recording) m_c->fillRoundRect(step(6), 4, rgb(0xC93A34));
+            iconButton("trk:mic:" + t.label, "mic", step(6), S::smallIcon, recording ? C::white : C::textMuted, [this, ti] { m_voice ? finishVoice(true) : startVoice(ti); });
+            says(recording ? "Stop recording" : "Record a voice-over", "");
         }
         hit(head, "trk:head:" + t.label).right = [this, ti](const Mouse& m) { trackMenu(ti, m.x, m.y); };
     }

@@ -471,6 +471,7 @@ private:
     struct TrackView {
         qd_id id = 0;
         std::string label;
+        std::string name;  // the one it was given, or nothing
         int colour = 0;  // its colour, 1..16; label is its short name
         bool video = true, muted = false, locked = false, solo = false, target = false, synced = true;
         double volumeDb = 0, pan = 0;  // Audio Track Mixer
@@ -1093,6 +1094,19 @@ private:
     // The fade at a clip's end: a handle in its upper corner, pulled into the clip for as long as the fade lasts.
     struct FadeHit { const ClipView* clip; bool out; };
     std::optional<FadeHit> fadeAt(const Mouse& m) const;
+    // An open track's header (TrackHeader.cpp): its name, and the keyframes of the line on its clips.
+    void paintTrackKeys(std::size_t track, float left, float cy);
+    const ClipView* clipUnderPlayhead(std::size_t track) const;
+    std::vector<double> trackKeys(std::size_t track) const;  // where the line bends, in sequence time
+    void jumpToKey(std::size_t track, int direction);
+    void toggleKey(std::size_t track);
+    void keysMenu(std::size_t track, float x, float y);
+    // Voice-over: the microphone recorded onto a track while the sequence plays.
+    struct CaptureCloser { void operator()(qd_audio_capture* c) const { qd_audio_capture_free(c); } };
+    struct Voice { std::unique_ptr<qd_audio_capture, CaptureCloser> capture; qd_id track = 0; double from = 0; std::string path; };
+    std::optional<Voice> m_voice;
+    void startVoice(std::size_t track);
+    void finishVoice(bool keep);
     Rect fadeHandle(const ClipView& c, bool out) const;
     void pressFade(const Mouse& m, const FadeHit& hit);
     void paintFades(const ClipView& c, const Rect& area);

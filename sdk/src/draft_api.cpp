@@ -816,6 +816,15 @@ int qd_track_set_label(qd_project* p, qd_id seq, qd_id track, int label) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_track_rename(qd_project* p, qd_id seq, qd_id track, const char* name) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return fail("sequence not found");
+    auto r = p->editor->renameTrack(*s, track, name ? name : "");
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name) {
     try {
     auto s = seqOf(p, seq);

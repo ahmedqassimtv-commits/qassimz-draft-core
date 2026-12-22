@@ -442,6 +442,8 @@ void Editor::refresh() {
             t.muted = a[i].at("muted").asBool();
             t.locked = a[i].at("locked").asBool();
             t.colour = int(a[i].at("label").asNumber(0));
+            t.name = a[i].at("name").isString() ? a[i].at("name").asString() : std::string();
+            if (t.name.size() > 1 && (t.name[0] == 'V' || t.name[0] == 'A') && t.name.find_first_not_of("0123456789", 1) == std::string::npos) t.name.clear();  // the engine's own number
             t.synced = !a[i].at("syncLocked").isBool() || a[i].at("syncLocked").asBool();
             if (a[i].at("solo").isBool()) t.solo = a[i].at("solo").asBool();
             if (a[i].at("volumeDb").isNumber()) t.volumeDb = a[i].at("volumeDb").asNumber();
@@ -637,6 +639,7 @@ void Editor::startPlayback() {
 }
 
 void Editor::stopPlayback() {
+    finishVoice(false);  // the project is going away or changing: the recording stays on disk
     bool openerOwnsPlayback = false;
     if (m_audio) {
         const std::shared_ptr<AudioSlot> slot = m_audio;
@@ -663,6 +666,7 @@ void Editor::seek(double t) {
 }
 
 void Editor::togglePlay() {
+    if (m_voice) return finishVoice(true);
     if (m_sourceActive && m_src.pb) {
         if (qd_playback_is_playing(m_src.pb)) qd_playback_pause(m_src.pb);
         else {

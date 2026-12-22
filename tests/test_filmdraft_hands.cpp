@@ -2,6 +2,8 @@
 // timeline. The screen is painted and the pointer is pressed, moved and released at the places the paint put things.
 #include <algorithm>
 #include <cmath>
+#include <thread>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -834,6 +836,43 @@ FTEST(filmdraft_a_fade_is_pulled_from_the_corner) {
     d.ed.mouseUp(now.x + 4, now.y + 4, 0);
     d.paint();
     FCHECK(std::fabs(brightness(0.04) - full) < 2);
+}
+
+// An open track's header: its name is changed with a double-click, the diamond puts a keyframe under the playhead and takes
+// it away, the arrows go from one to the next, and the microphone records a clip onto the track where the playhead was.
+FTEST(filmdraft_an_open_tracks_header_does_its_work) {
+    Desk d("fd_hand_header");
+    if (!d.ready) return;
+    const auto press = [&](const char* id) { const bool ok = d.ed.pressControl(id); d.paint(); return ok; };
+    FCHECK(!press("trk:key:V1"));  // a low track has no room for it
+    for (int i = 0; i < 6; ++i) d.ed.key(fd::KeyPlus, kCtrl), d.ed.key(fd::KeyPlus, fd::ModAlt);
+    d.paint();
+    d.ed.seekForTests(0.4);
+    d.paint();
+    FCHECK(press("trk:key:V1") && d.ed.curveForTests(d.a, true).size() == 1);
+    d.ed.seekForTests(1.6);
+    d.paint();
+    FCHECK(press("trk:key:V1") && d.ed.curveForTests(d.a, true).size() == 2);
+    FCHECK(press("trk:prev-key:V1") && std::fabs(d.ed.positionForTests() - 0.4) < 0.03);
+    FCHECK(!press("trk:prev-key:V1") && press("trk:next-key:V1") && std::fabs(d.ed.positionForTests() - 1.6) < 0.03);
+    FCHECK(press("trk:key:V1") && d.ed.curveForTests(d.a, true).size() == 1);
+    const auto [nx, ny] = d.spot("trk:name:V1");
+    d.ed.mouseDown(nx, ny, 0, true, 0);
+    d.ed.mouseUp(nx, ny, 0);
+    d.paint();
+    for (const char* c = "Interview"; *c; ++c) d.ed.character(std::uint32_t(*c));
+    d.ed.key(fd::KeyEnter, 0);
+    d.paint();
+    FCHECK(std::string(qd_sequence_tracks_json(d.ed.projectForTests(), d.seq)).find("Interview") != std::string::npos);
+#ifndef _WIN32  // the machine's own microphone is not a test's to open; elsewhere the engine has one that hums
+    const auto clips = d.ed.clipCountForTests();
+    d.ed.seekForTests(0.5);
+    d.paint();
+    FCHECK(press("trk:mic:A1"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    d.paint();
+    FCHECK(press("trk:mic:A1") && d.ed.clipCountForTests() == clips + 1);
+#endif
 }
 
 // The line on a clip, by hand: the Pen adds a point and carries it, Ctrl-click bends it, a stretch goes up and down

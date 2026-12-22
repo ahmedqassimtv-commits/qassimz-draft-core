@@ -10,6 +10,7 @@
 #include "Style.h"
 
 namespace fd {
+std::string timecode(double seconds, double fps);
 using namespace draftui;
 using E = pointer::Edit;
 
@@ -268,6 +269,11 @@ void Editor::paintHints(const Rect& r) {
     if (m_rendering) {
         work = shownText("Rendering previews");
         done = m_renderProgress;
+    }
+    if (m_voice) {  // how long it has been, and how loud it is coming in
+        const double level = qd_audio_capture_level(m_voice->capture.get());
+        work = shownText("Recording") + "  " + timecode(std::max(0.0, m_position - m_voice->from), m_fps);
+        done = float(std::clamp(1 + 20 * std::log10(std::max(level, 1e-6)) / 60, 0.0, 1.0));
     }
     m_c->fillRect(r, T(C::panel));
     float right = r.right() - 14;

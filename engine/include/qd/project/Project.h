@@ -352,6 +352,7 @@ public:
     Result<void> groupClips(Sequence& seq, const std::vector<ObjectId>& clipIds, bool on);
     // A colour, 1..16, or 0 for none: on clips, or on a track.
     Result<void> labelClips(Sequence& seq, const std::vector<ObjectId>& clipIds, int label);
+    Result<void> renameTrack(Sequence& seq, ObjectId trackId, const std::string& name);
     Result<void> labelTrack(Sequence& seq, ObjectId trackId, int label);
     Result<void> renameClip(Sequence& seq, ObjectId clipId, const std::string& name);
     // Tracks with whatever is on them, as one step. One track of each kind always stays.

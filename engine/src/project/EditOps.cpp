@@ -804,6 +804,15 @@ Result<void> Editor::labelTrack(Sequence& seq, ObjectId trackId, int label) {
     });
 }
 
+Result<void> Editor::renameTrack(Sequence& seq, ObjectId trackId, const std::string& name) {
+    if (!seq.findTrack(trackId)) return makeError("track not found");
+    if (name.empty()) return makeError("a track needs a name");
+    return edit(seq, "Rename Track", [&seq, trackId, name]() -> Result<void> {
+        seq.findTrack(trackId)->name = name;
+        return {};
+    });
+}
+
 Result<void> Editor::renameClip(Sequence& seq, ObjectId clipId, const std::string& name) {
     if (!seq.findClip(clipId).second) return makeError("clip not found");
     if (name.empty()) return makeError("a clip needs a name");
