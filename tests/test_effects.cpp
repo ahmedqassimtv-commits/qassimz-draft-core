@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <string>
 
 #include "qd/gpu/Gpu.h"
@@ -678,16 +679,22 @@ ETEST(effect_folders_read_user_first_and_refuse_a_broken_manifest) {
     std::filesystem::create_directories(user / "broken");  // no manifest at all: refused, not fatal
 
     const fx::EffectScan scan = fx::scanEffectFolders(user.string(), shipped.string());
+    // The order inside a folder is the filesystem's, so what is checked is the set and where each one came from, not
+    // the order they were listed in. The precedence is the part that matters: the user's copy of glow, not the shipped
+    // one, and glow only appears once.
     ECHECK(scan.accepted.size() == 3);
     ECHECK(scan.refused.size() == 1);
-    if (scan.accepted.size() == 3) {
-        ECHECK(scan.accepted[0].manifest.id == "glow");
-        ECHECK(scan.accepted[0].manifest.name == "Glow user");  // user first, and it wins
-        ECHECK(scan.accepted[0].folder.find("user") != std::string::npos);
-        ECHECK(scan.accepted[1].manifest.id == "extra");
-        ECHECK(scan.accepted[2].manifest.id == "blur");
-        ECHECK(scan.accepted[2].folder.find("shipped") != std::string::npos);
+    std::map<std::string, const fx::EffectScan::Accepted*> found;
+    for (const auto& a : scan.accepted) found[a.manifest.id] = &a;
+    ECHECK(found.count("glow") == 1);
+    ECHECK(found.count("extra") == 1);
+    ECHECK(found.count("blur") == 1);
+    if (found.count("glow")) {
+        ECHECK(found["glow"]->manifest.name == "Glow user");  // the user's copy wins over the shipped one
+        ECHECK(found["glow"]->folder.find("user") != std::string::npos);
     }
+    if (found.count("blur")) ECHECK(found["blur"]->folder.find("shipped") != std::string::npos);
+    if (found.count("extra")) ECHECK(found["extra"]->folder.find("user") != std::string::npos);
     ECHECK(scan.refused[0].path.find("broken") != std::string::npos);
     std::filesystem::remove_all(root);
 }
