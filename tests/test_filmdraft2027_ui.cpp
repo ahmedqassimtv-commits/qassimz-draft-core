@@ -696,7 +696,7 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     // The scale beside a waveform is the scale the trace was measured on: the panel's own lines are the only ones, the
     // 100 % line brighter than the 90 % one below it, both where the trace's first row says they are.
     {
-        const int gx = int(scopes.x + 6 + 26 + 20), top = int(scopes.y + 6 + 8);
+        const int gx = int(scopes.x + 6 + 26 + 20), top = int(scopes.y + 30 + 6 + 8);  // under the 30 px tab row
         FCHECK(px(gx, top).r() > px(gx, top + 4).r() + 20);
         FCHECK(px(gx, top + 2) == draftui::rgb(0x000000));
         // Clamp Signal is a switch in the footer: pressing it turns it amber.
