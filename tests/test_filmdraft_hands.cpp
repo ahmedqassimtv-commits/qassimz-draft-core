@@ -134,6 +134,7 @@ struct Desk : Cut {
         paint();
     }
     void paint() {
+        ed.settleForTests();
         canvas->begin();
         ed.paint(*canvas, 1440, 900);
         FCHECK(canvas->end().ok());
@@ -397,4 +398,47 @@ FTEST(filmdraft_a_bin_opens_by_double_click) {
     FCHECK(d.ed.pressControl("prj:up"));
     d.paint();
     FCHECK(!d.ed.controlPoint("prj:up", &ux, &uy));
+}
+
+FTEST(filmdraft_clips_are_inserted_and_swapped_with_the_keys_held) {
+    Desk d("fd_hand_insert");
+    if (!d.ready) return;
+    for (int i = 0; i < 4; ++i) d.ed.key(fd::KeyPlus, 0);
+    d.paint();
+    const float x0 = d.ed.timeXForTests(0), sec = d.ed.timeXForTests(1) - x0, y = d.ed.trackYForTests(d.v);
+    // Ctrl+Alt: A goes after B, and they have changed places
+    d.drag(x0 + 1 * sec, y, x0 + 5 * sec, y, kCtrl | kAlt);
+    FCHECK(is(d.at(d.a), 2, 2) && is(d.at(d.b), 0, 2) && is(d.at(d.c), 4, 2));
+    d.ed.key('Z', kCtrl);
+    d.paint();
+    // picked up without Ctrl, let go with it: C is inserted at the start and leaves its hole
+    d.ed.mouseMove(x0 + 5 * sec, y, 0, false);
+    d.ed.mouseDown(x0 + 5 * sec, y, 0, false, 0);
+    d.ed.mouseMove(x0 + 1 * sec, y, 0, true);
+    d.ed.modifiers(kCtrl);  // the key alone, the hand still
+    d.paint();
+    d.ed.mouseUp(x0 + 1 * sec, y, 0);
+    FCHECK(is(d.at(d.c), 0, 2) && is(d.at(d.a), 2, 2) && is(d.at(d.b), 4, 2));
+}
+
+FTEST(filmdraft_the_timeline_travels_to_a_zoom_and_scrolls_at_its_edge) {
+    Desk d("fd_hand_travel");
+    if (!d.ready || std::getenv("FILMDRAFT_REDUCED_MOTION")) return;
+    const float x = d.ed.timeXForTests(3), y = d.ed.trackYForTests(d.v);
+    d.ed.mouseMove(x, y, kAlt, false);
+    d.ed.wheel(x, y, 1, kAlt);
+    d.ed.wheel(x, y, 1, kAlt);
+    FCHECK(d.ed.travellingForTests() || d.ed.timeXForTests(4) - x > 0);
+    FCHECK(std::fabs(d.ed.timeXForTests(3) - x) < 1);
+    d.ed.settleForTests();
+    FCHECK(std::fabs(d.ed.timeXForTests(3) - x) < 1 && std::fabs((d.ed.timeXForTests(4) - x) - 25) < 1);  // 16 x 1.25 x 1.25
+    // a clip held at the right edge: the timeline comes in without the hand moving
+    d.paint();
+    const float cx = d.ed.timeXForTests(1), before = d.ed.timeXForTests(0);
+    d.ed.mouseDown(cx, y, 0, false, 0);
+    const auto tl = d.group("timeline");
+    d.ed.mouseMove(tl.right() - 16, y, 0, true);
+    for (int i = 0; i < 6; ++i) d.ed.tick();
+    FCHECK(d.ed.timeXForTests(0) <= before);
+    d.ed.mouseUp(tl.right() - 16, y, 0);
 }

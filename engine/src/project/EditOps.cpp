@@ -554,7 +554,7 @@ Result<void> Editor::moveOverwrite(Sequence& seq, ObjectId clipId, Time newStart
     });
 }
 
-Result<std::vector<ObjectId>> Editor::placeClips(Sequence& seq, std::vector<Placement> places, bool copy) {
+Result<std::vector<ObjectId>> Editor::placeClips(Sequence& seq, std::vector<Placement> places, bool copy, PlaceHow how) {
     struct Move {
         TrackPtr from, to;
         ClipPtr clip;
@@ -581,7 +581,7 @@ Result<std::vector<ObjectId>> Editor::placeClips(Sequence& seq, std::vector<Plac
         moves.push_back({track, to, clip, p.start});
     }
     std::vector<ObjectId> out;
-    auto r = edit(seq, copy ? "Copy Clips" : "Move Clips", [this, &seq, &moves, &out, copy]() -> Result<void> {
+    auto r = edit(seq, how.insert ? "Insert Clips" : copy ? "Copy Clips" : "Move Clips", [this, &seq, &moves, &out, copy, how]() -> Result<void> {
         std::map<ObjectId, ObjectId> groups;  // copies are linked among themselves, not to the clips they came from
         for (auto& m : moves) {
             m.clip = seq.findClip(m.clip->id).second;
@@ -596,6 +596,39 @@ Result<std::vector<ObjectId>> Editor::placeClips(Sequence& seq, std::vector<Plac
             } else {
                 std::erase(m.from->clips, m.clip);
             }
+        }
+        const auto empty = [](const Track& t, Time a, Time b) {
+            return std::none_of(t.clips.begin(), t.clips.end(), [a, b](const ClipPtr& c) { return c->start < b && c->end() > a; });
+        };
+        if (how.close && !copy) {
+            Time from = moves.front().clip->start, to = moves.front().clip->end(), first = moves.front().start;
+            std::set<Track*> own;
+            for (const auto& m : moves) {
+                from = std::min(from, m.clip->start);
+                to = std::max(to, m.clip->end());
+                first = std::min(first, m.start);
+                own.insert(m.from.get());
+            }
+            // A clip that stays between the ones that left keeps its place, and so does everything after it.
+            if (std::all_of(own.begin(), own.end(), [&](Track* t) { return empty(*t, from, to); })) {
+                std::set<Track*> tracks = own;
+                if (!how.ownTracks)
+                    for (Track* t : rippleTracks(seq, own))
+                        if (empty(*t, from, to)) tracks.insert(t);
+                if (auto r = shiftAfter(tracks, to, from - to, {}, tracks); !r) return r;
+                const Time by = first >= to ? from - to : first > from ? from - first : Time{};
+                for (auto& m : moves) m.start = m.start + by;
+            }
+        }
+        if (how.insert) {
+            Time from = moves.front().start, to = from;
+            std::set<Track*> onto;
+            for (const auto& m : moves) {
+                from = std::min(from, m.start);
+                to = std::max(to, m.start + m.clip->duration);
+                onto.insert(m.to.get());
+            }
+            if (auto r = shiftAfter(how.ownTracks ? onto : rippleTracks(seq, onto), from, to - from); !r) return r;
         }
         for (const auto& m : moves) clearRange(*m.to, m.start, m.start + m.clip->duration);
         for (const auto& m : moves) {

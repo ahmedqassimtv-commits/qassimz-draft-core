@@ -721,12 +721,17 @@ int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double new_star
 
 int qd_clips_place(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count, int copy, qd_id* out_ids,
                    int max_ids) {
+    return qd_clips_place_how(p, seq, clips, starts, tracks, count, copy ? 1 : 0, out_ids, max_ids);
+}
+
+int qd_clips_place_how(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count, int how,
+                       qd_id* out_ids, int max_ids) {
     try {
     auto s = seqOf(p, seq);
     if (!s || !clips || !starts || count < 1) return fail("nothing to place");
     std::vector<qd::Editor::Placement> places;
     for (int i = 0; i < count; ++i) places.push_back({clips[i], secs(starts[i]), tracks ? tracks[i] : 0});
-    auto r = p->editor->placeClips(*s, std::move(places), copy != 0);
+    auto r = p->editor->placeClips(*s, std::move(places), (how & 1) != 0, {(how & 2) != 0, (how & 4) != 0, (how & 8) != 0});
     if (!r) return fail(r);
     for (int i = 0; out_ids && i < max_ids && i < int(r.value().size()); ++i) out_ids[i] = r.value()[std::size_t(i)];
     return int(r.value().size());

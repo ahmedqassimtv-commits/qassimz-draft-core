@@ -57,3 +57,34 @@ PTEST(place_clips_moves_a_run_and_its_links_as_one_edit) {
     PCHECK(qd_clips_place(p, seq, &a, bad, nullptr, 1, 0, nullptr, 0) == 0 && is(at(p, seq, a), 0, 2));
     qd_project_free(p);
 }
+
+PTEST(place_clips_insert_close_and_swap) {
+    qd_project* p = qd_project_new("How");
+    const qd_id seq = qd_sequence_add(p, "S", 1920, 1080, 25, 1);
+    const qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO), v2 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id a = qd_clip_add_generator(p, seq, v1, kSolid, 0, 2, "A"), b = qd_clip_add_generator(p, seq, v1, kSolid, 2, 3, "B");
+    const qd_id c = qd_clip_add_generator(p, seq, v1, kSolid, 5, 2, "C"), t = qd_clip_add_generator(p, seq, v2, kSolid, 5, 2, "Title");
+    const auto all = [&](double sa, double sb, double sc, double st) {
+        return is(at(p, seq, a), sa, 2) && is(at(p, seq, b), sb, 3) && is(at(p, seq, c), sc, 2) && is(at(p, seq, t), st, 2);
+    };
+    const auto place = [&](qd_id clip, double to, int how) { return qd_clips_place_how(p, seq, &clip, &to, nullptr, 1, how, nullptr, 0); };
+    // insert: C goes to the start, everything makes room, the hole it left stays
+    PCHECK(place(c, 0, 2) == 1 && all(2, 4, 0, 7));
+    PCHECK(qd_undo(p) == 1 && all(0, 2, 5, 5));
+    // A and B change places: nothing on the other track moves, and nothing is covered
+    PCHECK(place(a, 5, 2 | 4 | 8) == 1 && all(3, 0, 5, 5));
+    PCHECK(qd_undo(p) == 1 && all(0, 2, 5, 5));
+    PCHECK(place(b, 0, 2 | 4 | 8) == 1 && all(3, 0, 5, 5));
+    PCHECK(qd_undo(p) == 1 && all(0, 2, 5, 5));
+    // picked up with the hole closing and put after the end: the title follows, because nothing of it is in the hole
+    PCHECK(place(a, 9, 4) == 1 && all(7, 0, 3, 3));
+    PCHECK(qd_undo(p) == 1 && all(0, 2, 5, 5));
+    // the title lies over C: closing C's hole must not run over it, so it stays
+    PCHECK(place(c, 9, 4) == 1 && is(at(p, seq, t), 5, 2) && is(at(p, seq, c), 7, 2));
+    PCHECK(qd_undo(p) == 1);
+    // dropped where it was: nothing changes; inserted in the middle of B: B is cut there
+    PCHECK(place(b, 2.5, 2 | 4 | 8) == 1 && all(0, 2, 5, 5));
+    PCHECK(qd_undo(p) == 1);
+    PCHECK(place(a, 3, 2) == 1 && is(at(p, seq, a), 3, 2) && is(at(p, seq, b), 2, 1) && is(at(p, seq, c), 7, 2));
+    qd_project_free(p);
+}

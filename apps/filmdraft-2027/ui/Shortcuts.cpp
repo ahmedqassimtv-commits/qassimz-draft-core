@@ -523,8 +523,8 @@ bool Editor::runShortcut(const std::string& cmd) {
     if (cmd == "Shuttle Slow Right") { shuttle(0.25); return true; }
     if (cmd == "Shuttle Slow Left") { shuttle(-0.25); return true; }
     if (cmd == "Show Next Screen" || cmd == "Show Previous Screen") {
-        const double screen = m_pxPerSec > 0 ? double(m_tlArea.w) / m_pxPerSec : 0;
-        m_scrollSec = std::clamp(m_scrollSec + (cmd == "Show Next Screen" ? screen : -screen), 0.0, std::max(m_duration, 0.0));
+        const double screen = zoomGoal() > 0 ? double(m_tlArea.w) / zoomGoal() : 0;
+        viewTo(zoomGoal(), std::clamp(scrollGoal() + (cmd == "Show Next Screen" ? screen : -screen), 0.0, std::max(m_duration, 0.0)));
         m_host.invalidate();
         return true;
     }

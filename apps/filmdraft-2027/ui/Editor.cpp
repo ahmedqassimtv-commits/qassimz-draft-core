@@ -1200,9 +1200,7 @@ double Editor::fitPxPerSec() const {
 
 void Editor::zoomToSequence() {
     if (m_tlArea.w <= 0) return;
-    m_scrollSec = 0;
-    m_pxPerSec = fitPxPerSec();
-    m_host.invalidate();
+    viewTo(fitPxPerSec(), 0);
 }
 
 void Editor::setZoomPercent(double percent) {
@@ -1212,16 +1210,13 @@ void Editor::setZoomPercent(double percent) {
     }
     // The playhead stays where it is on screen: zooming about the left edge would throw away the place the owner was
     // working at, which is the same defect as a control that answers only where you are not looking.
-    const double anchor = m_scrollSec + double(m_tlArea.w) / 2.0 / m_pxPerSec;
-    m_pxPerSec = std::clamp(fitPxPerSec() * percent / 100.0, 0.5, 4000.0);
-    m_scrollSec = std::max(0.0, anchor - double(m_tlArea.w) / 2.0 / m_pxPerSec);
-    m_host.invalidate();
+    zoomAbout(fitPxPerSec() * percent / 100.0, scrollGoal() + double(m_tlArea.w) / 2.0 / zoomGoal());
 }
 
 std::string Editor::zoomLabel() const {
     const double fit = fitPxPerSec();
     if (fit <= 0) return "Fit";
-    const double pct = m_pxPerSec / fit * 100.0;
+    const double pct = zoomGoal() / fit * 100.0;
     if (std::abs(pct - 100.0) < 1.0) return "Fit";
     return std::to_string(int(std::lround(pct))) + "%";
 }
@@ -1668,8 +1663,8 @@ void Editor::command(const std::string& cmd) {
         setZoomPercent(std::atof(cmd.c_str() + 9));
         return;
     }
-    if (cmd == "Zoom In") { m_pxPerSec = std::min(2000.0, m_pxPerSec * 1.5); m_host.invalidate(); return; }
-    if (cmd == "Zoom Out") { m_pxPerSec = std::max(0.5, m_pxPerSec / 1.5); m_host.invalidate(); return; }
+    if (cmd == "Zoom In") { zoomAbout(zoomGoal() * 1.5, zoomAnchor()); return; }
+    if (cmd == "Zoom Out") { zoomAbout(zoomGoal() / 1.5, zoomAnchor()); return; }
     if (cmd == "Snap in Timeline") { m_snap = !m_snap; m_host.invalidate(); return; }
     if (cmd == "Linked Selection") { m_linked = !m_linked; if (m_project) qd_set_linked_selection(m_project, m_linked); m_host.invalidate(); return; }
     if (cmd == "Mark In") { markIn(!m_sourceActive, false); return; }
@@ -1892,6 +1887,11 @@ void Editor::mouseLeave() {
     }
 }
 
+void Editor::modifiers(unsigned mods) {
+    if (m_mouseIn || m_drag) mouseMove(m_mouse.x, m_mouse.y, mods, m_drag.has_value());
+    if (m_drag) m_host.invalidate();
+}
+
 void Editor::wheel(float x, float y, float notches, unsigned mods) {
     std::function<void(float, unsigned)> fn;
     for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it)
@@ -1938,7 +1938,10 @@ void Editor::tick() {
         m_tipShown = true;
         m_host.invalidate();
     }
-    bool repaint = false;
+    const auto now = std::chrono::steady_clock::now();
+    const double since = std::clamp(std::chrono::duration<double>(now - m_lastTick).count(), 0.0, 0.1);
+    m_lastTick = now;
+    bool repaint = edgeScroll(since) || m_view.on();
     if (m_pb) {
         const double p = qd_playback_position(m_pb);
         int fw = 0, fh = 0;
@@ -1947,9 +1950,9 @@ void Editor::tick() {
             m_position = p;
             // Preferences › Timeline › Playback auto-scrolling: Page Scroll (default), Smooth Scroll, No Scroll
             const std::string scroll = prefString("Timeline", "Playback auto-scrolling", "Page Scroll");
-            if (qd_playback_is_playing(m_pb) && scroll == "Smooth Scroll") m_scrollSec = std::max(0.0, m_position - m_tlArea.w / 2 / m_pxPerSec);
+            if (qd_playback_is_playing(m_pb) && scroll == "Smooth Scroll" && !m_view.on()) m_scrollSec = std::max(0.0, m_position - m_tlArea.w / 2 / m_pxPerSec);
             else if (qd_playback_is_playing(m_pb) && scroll == "Page Scroll" && timeToX(m_position) > m_tlArea.right() - 20)
-                m_scrollSec = m_position - 20 / m_pxPerSec;
+                viewTo(zoomGoal(), std::max(0.0, m_position - 20 / zoomGoal()));
             repaint = true;
         }
     }

@@ -18,6 +18,45 @@ bool same(double a, double b) { return std::fabs(a - b) < 1e-6; }
 bool startEdge(E e) { return e == E::TrimIn || e == E::RippleIn || e == E::StretchIn; }
 }  // namespace
 
+// ---------------------------------------------------------------- the view
+void Editor::viewTo(double pxPerSec, double scroll) {
+    m_view.go({1 / std::clamp(pxPerSec, 0.5, 4000.0), std::max(0.0, scroll)}, timeline::Travel::Clock::now());
+    if (m_tlArea.w <= 0 || reducedMotion()) stepView();
+    m_host.invalidate();
+}
+
+void Editor::zoomAbout(double pxPerSec, double at) {
+    pxPerSec = std::clamp(pxPerSec, 0.5, 4000.0);
+    const double x = (at - scrollGoal()) * zoomGoal();
+    viewTo(pxPerSec, at - x / pxPerSec);
+}
+
+// What a zoom from the keyboard keeps still: the playhead when it can be seen, the middle of the view when it cannot.
+double Editor::zoomAnchor() const {
+    const double width = double(m_tlArea.w) / zoomGoal(), from = scrollGoal();
+    return m_position >= from && m_position <= from + width ? m_position : from + width / 2;
+}
+
+void Editor::stepView() {
+    if (!m_view.on()) return;
+    const timeline::View v = m_view.step({1 / m_pxPerSec, m_scrollSec}, timeline::Travel::Clock::now(), m_tlArea.w, m_tlArea.w <= 0 || reducedMotion());
+    m_pxPerSec = 1 / v.perPixel;
+    m_scrollSec = v.scroll;
+}
+
+// A drag held at the edge of the view brings more of the timeline in, for as long as it is held there.
+bool Editor::edgeScroll(double seconds) {
+    if (!m_drag || !m_tlArea.w || !((m_gesture.on && m_gesture.moved) || m_scrubbing || m_carried == Carried::Media)) return false;
+    if (m_carried == Carried::Media && (m_mouse.y < m_tlArea.y || m_mouse.y > m_tlArea.bottom() || m_mouse.x < m_tlArea.x || m_mouse.x > m_tlArea.right())) return false;
+    const double by = timeline::edgeSpeed(m_mouse.x, m_tlArea.x, m_tlArea.right()) * seconds / m_pxPerSec;
+    const double to = std::max(0.0, m_scrollSec + by);
+    if (to == m_scrollSec) return false;
+    m_view.stop();
+    m_scrollSec = to;
+    if (m_drag->move) m_drag->move(m_mouse);
+    return true;
+}
+
 const Editor::ClipView* Editor::clipAt(float x, float y, const Rect& tracks) const {
     for (const auto& c : m_clips) {
         if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it cannot be under the pointer
@@ -66,6 +105,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     const E edit = editAt(m);
     const ClipView* under = clipAt(m.x, m.y, tracks);
     if (edit == E::Pan) {
+        m_view.stop();
         const double s0 = m_scrollSec;
         const float x0 = m.x, y0 = m.y, t0 = m_trackScroll;
         startDrag([this, s0, x0, y0, t0](const Mouse& mm) {
@@ -75,9 +115,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         return;
     }
     if (edit == E::Zoom || edit == E::ZoomOut) {  // the time under the pointer stays under it
-        const double at = xToTime(m.x);
-        m_pxPerSec = std::clamp(m_pxPerSec * (edit == E::Zoom ? 2.0 : 0.5), 0.5, 4000.0);
-        m_scrollSec = std::max(0.0, at - double(m.x - m_tlArea.x) / m_pxPerSec);
+        zoomAbout(zoomGoal() * (edit == E::Zoom ? 2.0 : 0.5), xToTime(m.x));
         return;
     }
     if (edit == E::SelectForward || edit == E::SelectForwardTrack || edit == E::SelectBack || edit == E::SelectBackTrack) {
@@ -163,7 +201,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
             if (m_media[i].path == c.media) openInSource(int(i));
         return;
     }
-    const std::vector<qd_id> with = m.mods & ModAlt ? std::vector<qd_id>{} : partnersOf(c);
+    const std::vector<qd_id> with = edit == E::Copy ? std::vector<qd_id>{} : partnersOf(c);
     if (m.mods & ModShift) {
         const bool drop = m_selected.count(c.id) != 0;
         std::vector<qd_id> both = with;
@@ -185,7 +223,9 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
 
 void Editor::beginGesture(const Mouse& m, const Rect&, const ClipView& c, E edit) {
     m_gesture = {};
+    m_view.stop();
     m_gesture.on = true;
+    m_gesture.close = edit == E::Move && m_tool == "select" && (m.mods & ModCtrl) != 0;
     m_gesture.edit = edit == E::Copy ? E::Move : edit;
     m_gesture.copy = edit == E::Copy;
     m_gesture.clip = c;
@@ -253,17 +293,26 @@ void Editor::moveGesture(const Mouse& m) {
         if (m.y >= ry && m.y < ry + t.h) return;
     }
     g.moved = true;
-    if (g.edit == E::Move) g.copy = (m.mods & ModAlt) != 0;
+    if (g.edit == E::Move) {
+        const bool ctrl = (m.mods & ModCtrl) != 0, alt = (m.mods & ModAlt) != 0;
+        g.copy = alt && !ctrl;
+        g.insert = ctrl;
+        g.swap = ctrl && alt;
+    }
+    m_snapLine.reset();
     if (m_snap && g.edit != E::Slip) {
         const double tol = 8 / m_pxPerSec;
         double s = 0;
         const bool in = startEdge(g.edit) || g.edit == E::Roll;
         const double a = c.start + d, b = c.start + c.duration + d;
         const bool whole = g.edit == E::Move || g.edit == E::Slide;
-        if ((whole || in) && qd_snap(m_project, m_seq, a, tol, m_position, c.id, &s) == 1) d = s - c.start;
-        else if ((whole || !in) && qd_snap(m_project, m_seq, b, tol, m_position, c.id, &s) == 1) d = s - c.start - c.duration;
+        if ((whole || in) && qd_snap(m_project, m_seq, a, tol, m_position, c.id, &s) == 1) { d = s - c.start; m_snapLine = s; }
+        else if ((whole || !in) && qd_snap(m_project, m_seq, b, tol, m_position, c.id, &s) == 1) { d = s - c.start - c.duration; m_snapLine = s; }
     }
-    d = gestureLimit(d);
+    if (const double held = gestureLimit(d); held != d) {
+        d = held;
+        m_snapLine.reset();
+    }
     g.delta = onFrame(d);
     if (g.edit == E::Move) {  // up and down: the tracks of the clip's own kind
         g.trackShift = 0;
@@ -273,9 +322,6 @@ void Editor::moveGesture(const Mouse& m) {
             if (m.y >= ry && m.y < ry + t.h && t.video == m_tracks[c.track].video && !t.locked) g.trackShift = int(i) - int(c.track);
         }
     }
-    // a drag to the edge of the view brings more of the timeline in
-    const float over = m.x > m_tlArea.right() - 16 ? m.x - (m_tlArea.right() - 16) : m.x < m_tlArea.x + 16 ? m.x - (m_tlArea.x + 16) : 0;
-    if (over != 0) m_scrollSec = std::max(0.0, m_scrollSec + double(std::clamp(over, -16.f, 16.f)) / m_pxPerSec);
 }
 
 Editor::Placed Editor::placed(const ClipView& c) const {
@@ -326,6 +372,7 @@ Editor::Placed Editor::placed(const ClipView& c) const {
 void Editor::endGesture() {
     const Gesture g = m_gesture;
     m_gesture = {};
+    m_snapLine.reset();
     if (!g.moved || (std::fabs(g.delta) < 1e-9 && g.trackShift == 0)) return;
     const qd_id id = g.clip.id;
     const double d = g.delta;
@@ -333,7 +380,7 @@ void Editor::endGesture() {
     const char* what = "Trim";
     switch (g.edit) {
     case E::Move: {
-        what = g.copy ? "Copy" : "Move";
+        what = g.insert ? "Insert" : g.copy ? "Copy" : "Move";
         std::vector<qd_id> ids, tracks;
         std::vector<double> starts;
         for (const auto& c : m_clips) {
@@ -347,7 +394,8 @@ void Editor::endGesture() {
         }
         if (ids.empty()) return;
         std::vector<qd_id> now(m_clips.size() + ids.size());
-        const int n = qd_clips_place(m_project, m_seq, ids.data(), starts.data(), tracks.data(), int(ids.size()), g.copy ? 1 : 0, now.data(), int(now.size()));
+        const int n = qd_clips_place_how(m_project, m_seq, ids.data(), starts.data(), tracks.data(), int(ids.size()),
+                                         (g.copy ? 1 : 0) | (g.insert ? 2 : 0) | (g.close && !g.copy ? 4 : 0) | (g.swap ? 8 : 0), now.data(), int(now.size()));
         ok = n > 0;
         if (n > 0) m_selected = {now.begin(), now.begin() + n};
         break;
@@ -382,7 +430,51 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         m_c->fillRect(*g.box, Color{(a.rgba & 0xFFFFFF00u) | 0x26u});
         m_c->strokeRect(*g.box, 1, a);
     }
+    // What the drop would push: a line where it goes in, and an arrow on every track that makes room.
+    const auto makesRoom = [&](double at, const std::set<std::size_t>* only) {
+        const float x = float(timeToX(at));
+        const Color a = T(C::accent);
+        m_c->fillRect({x - 1, tracks.y, 2, tracks.h}, a);
+        for (std::size_t i = 0; i < m_tracks.size(); ++i) {
+            if (m_tracks[i].locked || (only && !only->count(i))) continue;
+            const float cy = tracks.y + m_tracks[i].y - m_trackScroll + m_tracks[i].h / 2;
+            m_c->fillPolygon({{x + 1, cy - 6}, {x + 9, cy}, {x + 1, cy + 6}}, a);
+        }
+    };
+    if (m_snapLine) {  // where it caught: a line through every track, with a point at each end
+        const float x = float(timeToX(*m_snapLine));
+        const Color ink = T(C::textStrong);
+        m_c->fillRect({x - 0.5f, tracks.y, 1, tracks.h}, ink);
+        m_c->fillPolygon({{x - 5, tracks.y}, {x + 5, tracks.y}, {x, tracks.y + 6}}, ink);
+        m_c->fillPolygon({{x - 5, tracks.bottom()}, {x + 5, tracks.bottom()}, {x, tracks.bottom() - 6}}, ink);
+    }
+    if (m_carried == Carried::Media) {  // a file from the project: the place it would take, on both its tracks
+        const auto line = m_snapLine;
+        if (const auto d = mediaDrop(m_selectedMedia, m_mouse)) {
+            const Color a = T(C::accent);
+            const float x0 = float(timeToX(d->at)), x1 = float(timeToX(d->at + d->length));
+            for (const TrackView& t : m_tracks) {
+                if (t.id != d->video && t.id != d->audio) continue;
+                const Rect r{x0, tracks.y + t.y - m_trackScroll + 1, std::max(2.f, x1 - x0), t.h - 2};
+                m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
+                m_c->strokeRoundRect(r, 2, 1.5f, a);
+            }
+            if (m_mouse.mods & ModCtrl) makesRoom(d->at, nullptr);
+        }
+        m_snapLine = line;
+        return;
+    }
     if (!g.on || !g.moved) return;
+    if (g.insert && g.edit == E::Move) {
+        double first = g.clip.start;
+        std::set<std::size_t> onto;
+        for (const auto& c : m_clips)
+            if (g.clips.count(c.id)) {
+                first = std::min(first, c.start);
+                onto.insert(placed(c).track);
+            }
+        makesRoom(first + g.delta, g.swap ? &onto : nullptr);
+    }
     if (g.copy)
         for (const auto& c : m_clips) {
             if (!g.clips.count(c.id) || c.track >= m_tracks.size()) continue;

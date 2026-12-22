@@ -204,7 +204,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     dropdown(side + ":fit", {fitX, y1 + 4, fitW, 20}, zoomLabel(), [this, fitX, y1] {
         std::vector<MenuItem> items;
         const double fit = fitPxPerSec();
-        const double now = fit > 0 ? m_pxPerSec / fit * 100.0 : 100.0;
+        const double now = fit > 0 ? zoomGoal() / fit * 100.0 : 100.0;
         for (double pct : {0.0, 10.0, 25.0, 50.0, 75.0, 100.0, 150.0, 200.0, 400.0}) {
             MenuItem it;
             it.label = pct == 0 ? "Fit" : std::to_string(int(pct)) + "%";
@@ -685,10 +685,12 @@ void Editor::carryMedia(int i, const Mouse& m0) {
     startDrag(
         [this, m0](const Mouse& mm) {
             if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Media;
+            if (m_carried == Carried::Media) (void)mediaDrop(m_selectedMedia, mm);  // for the line where it snaps
         },
         [this, i](const Mouse& mm) {
             if (m_carried != Carried::Media) return;
             m_carried = Carried::None;
+            m_snapLine.reset();
             if (i >= int(m_media.size())) return;
             for (const auto& place : m_binPlaces)  // onto a bin: into it
                 if (inside(place.second, mm.x, mm.y)) {
@@ -711,29 +713,37 @@ void Editor::carryMedia(int i, const Mouse& m0) {
                     }
                 }
             }
-            qd_id v = 0, a = 0;
-            for (const auto& t : m_tracks) {
-                if (mm.y >= m_tlArea.y + t.y - m_trackScroll && mm.y < m_tlArea.y + t.y - m_trackScroll + t.h) {
-                    if (t.video) v = t.id;
-                    else a = t.id;
-                }
-            }
-            for (const auto& t : m_tracks) {  // the other half goes to the first track of its kind
-                if (!v && t.video) v = t.id;
-                if (!a && !t.video) a = t.id;
-            }
-            double at = xToTime(mm.x);
-            if (m_snap) {
-                double s = 0;
-                if (qd_snap(m_project, m_seq, at, 8 / m_pxPerSec, m_position, 0, &s) == 1) at = s;
-            }
+            const auto drop = mediaDrop(i, mm);
+            m_snapLine.reset();
+            if (!drop) return;
             qd_id ids[8];
-            const double out = md.duration > 0 ? md.duration : std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
-            if (qd_edit_overwrite(m_project, m_seq, md.path.c_str(), 0, out, at, md.hasVideo ? v : 0, md.hasAudio ? a : 0, ids, 8) < 0)
-                m_host.ask("Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
+            const bool insert = (mm.mods & ModCtrl) != 0;  // Ctrl: what is there makes room
+            const auto put = insert ? qd_edit_insert : qd_edit_overwrite;
+            if (put(m_project, m_seq, md.path.c_str(), 0, drop->length, drop->at, drop->video, drop->audio, ids, 8) < 0)
+                m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
             edited();
         },
         Cursor::Arrow);
+}
+
+std::optional<Editor::Drop> Editor::mediaDrop(int item, const Mouse& mm) {
+    m_snapLine.reset();
+    if (item < 0 || item >= int(m_media.size()) || !m_seq || !inside(m_tlArea, mm.x, mm.y)) return std::nullopt;
+    const MediaView& md = m_media[std::size_t(item)];
+    Drop d;
+    for (const auto& t : m_tracks)
+        if (const float y = m_tlArea.y + t.y - m_trackScroll; mm.y >= y && mm.y < y + t.h) (t.video ? d.video : d.audio) = t.id;
+    for (const auto& t : m_tracks) {  // the other half goes to the first track of its kind
+        if (!d.video && t.video) d.video = t.id;
+        if (!d.audio && !t.video) d.audio = t.id;
+    }
+    if (!md.hasVideo) d.video = 0;
+    if (!md.hasAudio) d.audio = 0;
+    d.at = xToTime(mm.x);
+    d.length = md.duration > 0 ? md.duration : std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+    double s = 0;
+    if (m_snap && qd_snap(m_project, m_seq, d.at, 8 / m_pxPerSec, m_position, 0, &s) == 1) m_snapLine = d.at = s;
+    return d;
 }
 
 void Editor::paintProjectEmpty(const Rect& area) {
@@ -825,6 +835,7 @@ void Editor::paintTimeline(const Rect& b) {
     const Rect ruler{hx, b.y, b.right() - S::vScroll - hx, 54};
     const Rect tracks{b.x, b.y + 55, b.w - S::vScroll, b.h - 55 - S::hScroll - 2};
     m_tlArea = {hx, tracks.y, ruler.w, tracks.h};
+    stepView();
     // Ruler: a labelled mark every N s (labels about 80 px apart), four small marks between.
     double stepSec = 1;
     for (double s : {1 / m_fps, 5 / m_fps, 10 / m_fps, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0})
@@ -863,12 +874,25 @@ void Editor::paintTimeline(const Rect& b) {
     auto& rh = hit(ruler, "tl:ruler", Cursor::Hand);
     rh.down = [this](const Mouse& m) {
         m_sourceActive = false;
-        seek(xToTime(m.x));
-        startDrag([this](const Mouse& mm) { seek(xToTime(mm.x)); }, nullptr, Cursor::Hand);
+        m_view.stop();
+        const auto to = [this](const Mouse& mm) {  // Shift: from edit to edit and marker to marker
+            double at = xToTime(mm.x), s = 0;
+            m_snapLine.reset();
+            if ((mm.mods & ModShift) && qd_snap(m_project, m_seq, at, 10 / m_pxPerSec, -1, 0, &s) == 1) m_snapLine = at = s;
+            seek(at);
+        };
+        to(m);
+        m_scrubbing = true;
+        startDrag(to, [this](const Mouse&) {
+            m_scrubbing = false;
+            m_snapLine.reset();
+        }, Cursor::Hand);
     };
     rh.wheel = [this](float n, unsigned mods) {
-        if (mods & ModAlt || mods & ModCtrl) m_pxPerSec = std::clamp(m_pxPerSec * (n > 0 ? 1.25 : 0.8), 0.5, 4000.0);
-        else m_scrollSec = std::max(0.0, m_scrollSec - n * 60 / m_pxPerSec);
+        // Alt zooms about the moment under the pointer, Ctrl goes through the tracks, Shift goes further.
+        if (mods & ModAlt) zoomAbout(zoomGoal() * std::pow(1.25, double(n)), xToTime(m_mouse.x));
+        else if (mods & ModCtrl) m_trackScroll = std::clamp(m_trackScroll - n * 40, 0.f, m_trackScrollMax);
+        else viewTo(zoomGoal(), std::max(0.0, scrollGoal() - n * (mods & ModShift ? 300 : 90) / zoomGoal()));
     };
 
     // Tracks: video V3..V1 over audio A1..A4 (C-TrackHeader heights: V1 and A1 open, the others collapsed).
@@ -1079,6 +1103,7 @@ void Editor::paintTimeline(const Rect& b) {
     float contentH = 0;
     for (const TrackView& t : m_tracks) contentH += t.h;
     const float maxTrackScroll = std::max(0.f, contentH - tracks.h);
+    m_trackScrollMax = maxTrackScroll;
     m_c->strokeRoundRect({vx + 3, tracks.y + 4, 8, 8}, 4, 1.5f, T(C::textMuted));
     // The groove and the handle: the track list has been drawn with a full-length bar and nothing that moves it, so
     // the one control that scrolls the tracks did nothing at all when the owner dragged it.
@@ -1126,6 +1151,7 @@ void Editor::paintTimeline(const Rect& b) {
     // zooms and the other end stays where it is.
     auto& sbh = hit({hx, hy - 1, m_tlArea.w, S::hScroll + 2}, "tl:hscroll", Cursor::Hand);
     sbh.down = [this, hbar, total](const Mouse& m) {
+        m_view.stop();
         const double grab = m_scrollSec - double(m.x - hbar.x) / hbar.w * total;
         startDrag([this, hbar, total, grab](const Mouse& mm) {
             m_scrollSec = std::max(0.0, double(mm.x - hbar.x) / hbar.w * total + grab);
@@ -1134,6 +1160,7 @@ void Editor::paintTimeline(const Rect& b) {
     for (const bool left : {true, false}) {
         auto& end = hit({left ? a - 13 : std::min(a + w, hbar.right()) - 1, hy - 1, 14, S::hScroll + 2}, left ? "tl:hleft" : "tl:hright", Cursor::SizeWE);
         end.down = [this, left, hbar, total, visible](const Mouse& m) {
+            m_view.stop();
             const double from = m_scrollSec, to = m_scrollSec + double(visible);
             const float x0 = m.x;
             startDrag([this, left, hbar, total, from, to, x0](const Mouse& mm) {

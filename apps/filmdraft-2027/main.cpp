@@ -1375,7 +1375,13 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         m_editor->wheel(p.x / f(), p.y / f(), GET_WHEEL_DELTA_WPARAM(w) / 120.0f, mods());
         return 0;
     }
+    case WM_KEYUP: case WM_SYSKEYUP:
+        if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) break;
+        m_editor->modifiers(mods());
+        if (w == VK_MENU) return 0;  // Alt let go after a drag or a zoom does not move the focus to a menu
+        break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        if ((w == VK_CONTROL || w == VK_SHIFT || w == VK_MENU) && !(l & (1 << 30))) m_editor->modifiers(mods());
         if (m_editor->key(int(w), mods())) return 0;
         break;
     case WM_CHAR: {

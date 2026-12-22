@@ -222,6 +222,13 @@ QD_API int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double n
  * stand in new places and writes their ids to out_ids (may be NULL); 0 with qd_last_error otherwise. */
 QD_API int qd_clips_place(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count,
                           int copy, qd_id* out_ids, int max_ids);
+/* The same, saying how they leave and land. how: 1 a copy is placed and the clips stay; 2 insert - what is there from the
+ * first new start on makes room (a clip across it is cut) instead of being covered; 4 the hole they leave closes, on
+ * their tracks and on the sync-locked tracks that have nothing in it; 8 with 2 and 4, only the tracks the clips leave and
+ * land on move, so two clips can change places without anything else moving. Starts are given for the timeline as it is
+ * before the hole closes. */
+QD_API int qd_clips_place_how(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count,
+                              int how, qd_id* out_ids, int max_ids);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
 QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time);
 /* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x).

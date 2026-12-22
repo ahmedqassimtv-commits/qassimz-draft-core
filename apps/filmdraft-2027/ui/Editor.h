@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "../../shared/Docking.h"
+#include "../../shared/TimelineView.h"
 #include "../../shared/EditPointer.h"
 #include "draftui/Board.h"
 #include "Motion.h"
@@ -166,6 +167,7 @@ public:
     void mouseMove(float x, float y, unsigned mods, bool leftDown);
     void mouseUp(float x, float y, int button);
     void mouseLeave();
+    void modifiers(unsigned mods);  // Ctrl, Shift or Alt went down or up while the pointer stands still
     void wheel(float x, float y, float notches, unsigned mods);
     bool key(int vk, unsigned mods);
     void tick();  // ~60 Hz: playback, meters
@@ -341,6 +343,8 @@ public:
     std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
     double positionForTests() const { return m_position; }
     // where the last paint put things on the timeline
+    void settleForTests() { while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
+    bool travellingForTests() const { return m_view.on(); }
     float timeXForTests(double t) const { return float(timeToX(t)); }
     float trackYForTests(qd_id id) const {
         for (const auto& t : m_tracks)
@@ -965,6 +969,7 @@ private:
         std::set<qd_id> clips, partners;
         double grab = 0, delta = 0;
         int trackShift = 0;
+        bool insert = false, close = false, swap = false;  // Ctrl while dropping, Ctrl when picked up, Ctrl+Alt
         std::optional<Rect> box;  // choosing clips with a rectangle
     };
     Gesture m_gesture;
@@ -982,6 +987,19 @@ private:
     bool toolDragClip(qd_id clip, double delta);  // end of a Slip / Slide drag
     void trackMenu(std::size_t track, float x, float y);
     void projectItemMenu(int item, float x, float y);
+    // The view a zoom or a scroll starts from: where the last one is going, so quick presses add up.
+    double zoomGoal() const { return m_view.on() ? 1 / m_view.to().perPixel : m_pxPerSec; }
+    double scrollGoal() const { return m_view.on() ? m_view.to().scroll : m_scrollSec; }
+    void viewTo(double pxPerSec, double scroll);
+    void zoomAbout(double pxPerSec, double at);  // `at` stays where it is on screen
+    void stepView();
+    double zoomAnchor() const;
+    bool edgeScroll(double seconds);
+    struct Drop {  // where a file dragged over the timeline would go
+        qd_id video = 0, audio = 0;
+        double at = 0, length = 0;
+    };
+    std::optional<Drop> mediaDrop(int item, const Mouse& m);
     double timeToX(double t) const { return m_tlArea.x + (t - m_scrollSec) * m_pxPerSec; }
     double xToTime(float x) const { return std::max(0.0, m_scrollSec + double(x - m_tlArea.x) / m_pxPerSec); }
     std::string panelTitle(const std::string& id) const;
@@ -1173,7 +1191,12 @@ private:
     bool m_sourceActive = false;  // keys go to Source (last clicked monitor)
 
     // timeline view
-    double m_pxPerSec = 16, m_scrollSec = 0;
+    double m_pxPerSec = 16, m_scrollSec = 0;  // what is on screen
+    timeline::Travel m_view;                  // where a zoom or a scroll is taking it
+    std::optional<double> m_snapLine;         // the time the hand has just snapped to
+    bool m_scrubbing = false;                 // the playhead is being dragged along the ruler
+    std::chrono::steady_clock::time_point m_lastTick{};
+    float m_trackScrollMax = 0;
     float m_trackScroll = 0;
     Rect m_tlArea;  // the clips area (right of the headers, under the ruler)
     bool m_snap = true, m_linked = true;

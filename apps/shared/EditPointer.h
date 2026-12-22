@@ -63,7 +63,7 @@ inline Edit pointerAt(std::string_view tool, unsigned mods, const Place& p) {
     const float width = std::max(0.f, p.clipRight - p.clipLeft);
     const float left = p.x - p.clipLeft, right = p.clipRight - p.x, reach = edgeReach(width);
     const bool in = left < reach && left <= right, out = !in && right < reach;
-    if (!in && !out) return tool == "select" && (mods & Alt) ? Edit::Copy : Edit::Move;
+    if (!in && !out) return tool == "select" && (mods & Alt) && !(mods & Ctrl) ? Edit::Copy : Edit::Move;
 
     const bool shared = in ? p.touchesLeft : p.touchesRight;
     const bool onCut = shared && (in ? left : right) < rollReach(width);

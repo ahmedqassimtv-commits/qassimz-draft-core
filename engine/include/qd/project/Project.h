@@ -289,7 +289,16 @@ public:
         Time start;
         ObjectId track = 0;  // 0 = the track it is on
     };
-    Result<std::vector<ObjectId>> placeClips(Sequence& seq, std::vector<Placement> places, bool copy);
+    // How they leave and how they land. `insert`: what is there from the first new start on makes room instead of being
+    // covered. `close`: the hole they leave closes, on their own tracks and on every sync-locked track that has nothing
+    // in it. `ownTracks`: both of those touch only the tracks the clips leave and land on (swapping clips about).
+    struct PlaceHow {
+        bool insert = false, close = false, ownTracks = false;
+    };
+    Result<std::vector<ObjectId>> placeClips(Sequence& seq, std::vector<Placement> places, bool copy, PlaceHow how);
+    Result<std::vector<ObjectId>> placeClips(Sequence& seq, std::vector<Placement> places, bool copy) {
+        return placeClips(seq, std::move(places), copy, PlaceHow{});
+    }
     // Trim: change in/out by moving edges (ripple not applied).
     Result<void> trimClip(Sequence& seq, ObjectId clipId, Time newStart, Time newDuration);
     // Razor: split clip at timeline time t; returns new right-hand clip.
