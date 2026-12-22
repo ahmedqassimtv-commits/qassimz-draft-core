@@ -359,6 +359,7 @@
     "qd: test_smart_render.cpp": {"asan": 39, "tsan": 39, "windows": 39, "linux": 39, "windows-gpu": 39},
     "qd: test_still_image.cpp": {"asan": 44, "tsan": 44, "windows": 44, "linux": 44, "windows-gpu": 44},
     "qd: test_time_remap.cpp": {"asan": 73, "tsan": 73, "windows": 73, "linux": 77, "windows-gpu": 73},
-    "qd: test_transcribe.cpp": {"linux": 119, "tsan": 117, "asan": 117, "windows": 117, "windows-gpu": 117}
+    "qd: test_transcribe.cpp": {"linux": 119, "tsan": 117, "asan": 117, "windows": 117, "windows-gpu": 117},
+    "qd: test_waveform.cpp": {"linux": 65, "tsan": 65, "asan": 65, "windows": 65, "windows-gpu": 65}
   }
 }
