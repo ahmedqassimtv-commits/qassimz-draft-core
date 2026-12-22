@@ -126,14 +126,14 @@ void Editor::paintAudioClipMixer(const Rect& b) {
             auto& h = hit({kx - 14, ft - 6, 28, fb - ft + 12}, "acm:fader:" + std::to_string(clip), Cursor::SizeNS);
             h.down = [this, clip, ft, fb](const Mouse& m) {
                 auto set = [this, clip, ft, fb](const Mouse& mm) {
-                    qd_clip_set_volume(m_project, m_seq, clip, 15 - std::clamp(double(mm.y - ft) / (fb - ft), 0.0, 1.0) * 75, -1);
+                    setVolumeHere(clip, 15 - std::clamp(double(mm.y - ft) / (fb - ft), 0.0, 1.0) * 75);
                     m_host.invalidate();
                 };
                 set(m);
                 startDrag(set, [this](const Mouse&) { edited(); }, Cursor::SizeNS);
             };
             h.dbl = [this, clip](const Mouse&) {
-                qd_clip_set_volume(m_project, m_seq, clip, 0, -1);
+                setVolumeHere(clip, 0);
                 edited();
             };
         }

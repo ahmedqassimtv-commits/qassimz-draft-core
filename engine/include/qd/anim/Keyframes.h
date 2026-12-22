@@ -60,6 +60,13 @@ public:
         }
     }
 
+    // A new value at `time`; a keyframe already there keeps its way to the next one.
+    void putKeyframe(Time time, T value) {
+        for (auto& k : m_keys)
+            if (k.time == time) { k.value = value; return; }
+        setKeyframe(time, value);
+    }
+
     bool removeKeyframe(Time time) {
         auto n = std::erase_if(m_keys, [&](const Keyframe<T>& k) { return k.time == time; });
         return n > 0;

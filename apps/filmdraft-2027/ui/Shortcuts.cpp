@@ -636,7 +636,7 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd == "Ripple Delete") { removeSelected(true); return true; }
     if (cmd == "Clear" && m_focus == "effect_controls" && removeChosenEffect()) return true;
-    if (cmd == "Clear") { removeSelected(false); return true; }
+    if (cmd == "Clear") { if (!deletePoints()) removeSelected(false); return true; }
     if (cmd == "Razor Tool") return tool("blade");
     if (cmd == "Selection Tool") return tool("select");
     if (cmd == "Track Select Forward Tool") return tool("track");
@@ -673,13 +673,7 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd.rfind("Decrease Clip Volume", 0) == 0 || cmd.rfind("Increase Clip Volume", 0) == 0) {
         const double d = (cmd[0] == 'I' ? 1 : -1) * (cmd.find("Many") != std::string::npos ? 6 : 1);
-        for (qd_id c : m_selected) {
-            const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
-                                  std::to_string(c) + "\",\"time\":0}}";
-            auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
-            if (r && r.value().at("result").isObject())
-                qd_clip_set_volume(m_project, m_seq, c, std::clamp(r.value().at("result").at("volumeDb").asNumber() + d, -96.0, 15.0), -1);
-        }
+        for (qd_id c : m_selected) addVolume(c, d);
         if (!m_selected.empty()) edited();
         return true;
     }

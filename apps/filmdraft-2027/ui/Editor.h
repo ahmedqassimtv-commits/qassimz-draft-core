@@ -23,6 +23,7 @@
 #include <thread>
 #include <vector>
 
+#include "../../shared/Curve.h"
 #include "../../shared/Docking.h"
 #include "../../shared/TimelineView.h"
 #include "../../shared/EditPointer.h"
@@ -341,6 +342,16 @@ public:
     bool rtlLayout() const { return m_rtl; }
     // What a string is drawn as, by the same rule text() uses.
     std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
+    std::vector<curve::Point> curveForTests(qd_id id, bool opacity) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return opacity ? c.opacityCurve : c.volumeCurve;
+        return {};
+    }
+    Rect lineAreaForTests(qd_id id) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return lineArea(c);
+        return {};
+    }
     draftui::Color clipColourForTests(qd_id id) const {
         for (const auto& c : m_clips)
             if (c.id == id) return clipLabel(c);
@@ -460,7 +471,8 @@ private:
         qd_id group = 0;
         int label = 0;  // its own colour, 1..16
         double volumeDb = 0;
-        bool volumeAnimated = false;
+        double opacity = 1;
+        std::vector<curve::Point> volumeCurve, opacityCurve;
     };
     struct MediaView {
         qd_id id = 0;
@@ -528,6 +540,8 @@ private:
     bool iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, Color c,
                     std::function<void()> action, bool on = false, Color onFill = {0});
     void dropdown(const std::string& id, const Rect& r, std::string_view label, std::function<void()> open);
+    void beginStep();
+    void endStep();
     void startDrag(std::function<void(const Mouse&)> move, std::function<void(const Mouse&)> up, Cursor cursor);
     std::string menu(const std::vector<draftui::MenuItem>& items, float x, float y);
 
@@ -1020,11 +1034,29 @@ private:
     Color clipLabel(const ClipView& c) const;  // the colour a clip is drawn in
     std::vector<draftui::MenuItem> labelItems(const std::string& command, int now, const char* none) const;
     bool throughEdit(const ClipView& a, const ClipView& b) const;
-    float volumeLineY(double db, const Rect& clip) const;
-    double volumeAtY(float y, const Rect& clip) const;
-    std::optional<Rect> volumeLineAt(const Mouse& m, const ClipView** clip) const;
-    void dragVolume(const Mouse& m, const ClipView& c, const Rect& r);
-    std::optional<double> m_volumeNow;  // shown beside the pointer while the line is dragged
+    // The line on a clip: its volume on a sound track, its opacity on a picture track (TimelineLines.cpp).
+    struct LineHit {
+        const ClipView* clip = nullptr;
+        Rect area;
+        bool opacity = false, onLine = false;
+        int point = -1;  // the point under the pointer
+    };
+    bool hasLine(const ClipView& c) const;
+    Rect lineArea(const ClipView& c) const;
+    std::optional<LineHit> lineAt(const Mouse& m) const;
+    float lineY(bool opacity, double value, const Rect& area) const;
+    double lineValue(bool opacity, float y, const Rect& area) const;
+    void pressLine(const Mouse& m, const LineHit& hit);
+    void dragPoints(const Mouse& m, qd_id clip, const Rect& area, bool opacity, std::vector<curve::Point> from, std::set<std::size_t> which, std::size_t held, bool sideways);
+    bool setCurve(qd_id clip, bool opacity, const std::vector<curve::Point>& points);
+    void paintLine(const ClipView& c, const Rect& area);
+    void lineMenu(const LineHit& hit, float x, float y);
+    bool deletePoints();
+    void addVolume(qd_id clip, double db);           // the whole line higher or lower, points and all
+    void setVolumeHere(qd_id clip, double db);       // a point at the playhead where the volume moves, else the one value
+    struct { qd_id clip = 0; bool opacity = false; std::vector<double> times; } m_points;  // the chosen points
+    struct Reading { bool opacity = false; double value = 0, time = -1; };
+    std::optional<Reading> m_lineNow;  // shown beside the pointer while the line is dragged
     void say(std::string what);         // one line in the strip under the panels, for a few seconds
     std::string m_said;
     std::chrono::steady_clock::time_point m_saidAt{};

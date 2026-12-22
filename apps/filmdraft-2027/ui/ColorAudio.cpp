@@ -723,7 +723,7 @@ void Editor::paintEssentialSound(const Rect& b) {
         }
         const double target = m_soundKind == 0 ? -14.0 : -18.0;  // dialogue louder than the bed
         const double gain = std::clamp(m_clipInfo.at("volumeDb").asNumber() + (target - l.integrated), -40.0, 15.0);
-        qd_clip_set_volume(m_project, m_seq, clip, gain, -1);
+        addVolume(clip, gain - m_clipInfo.at("volumeDb").asNumber());
         m_lastLufs = target;
         reloadClip();
         edited();
@@ -779,7 +779,7 @@ void Editor::paintEssentialSound(const Rect& b) {
     std::snprintf(dv, sizeof dv, "%.1f dB", db);
     sliderRow("es:level", {b.x + 10, y, b.w - 20, 22}, "Level", db, -40, 15, dv,
               [this, clip](double v) {
-                  qd_clip_set_volume(m_project, m_seq, clip, v, -1);
+                  setVolumeHere(clip, v);
                   reloadClip();
               },
               [this] { edited(); }, true, b.x + 114, 82);

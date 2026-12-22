@@ -147,6 +147,7 @@ void Editor::timelineView(float x, float y) {
     };
     row("Show Video Thumbnails");
     row("Show Video Names");
+    row("Show Opacity Line", false);
     line();
     row("Show Audio Waveforms");
     row("Rectified Audio Waveforms");
@@ -169,7 +170,7 @@ void Editor::timelineView(float x, float y) {
     const std::string c = menu(items, x, y);
     if (c.rfind("view:", 0) == 0) {
         const std::string what = c.substr(5);
-        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Show Clip Durations" && what != "Fill Tracks" && what != "Logarithmic Waveform Scaling");
+        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Show Clip Durations" && what != "Show Opacity Line" && what != "Fill Tracks" && what != "Logarithmic Waveform Scaling");
         savePrefs();
     } else if (!c.empty()) {
         runShortcut(c);
@@ -195,59 +196,6 @@ void Editor::followPlayhead() {
     refresh();
 }
 
-// ---------------------------------------------------------------- the volume line
-// The line's height is the ear's: the cube root of the gain, with +15 dB at the top and silence at the bottom. 0 dB lies
-// a little above the middle, and a pixel is worth about the same loudness anywhere near it.
-namespace {
-constexpr double kTopDb = 15, kFloorDb = -60;
-double heightOf(double db) { return std::pow(10.0, (db - kTopDb) / 60.0); }
-}  // namespace
-
-float Editor::volumeLineY(double db, const Rect& clip) const {
-    const double h = db <= kFloorDb ? 0 : std::clamp(heightOf(db), 0.0, 1.0);
-    return clip.y + 2 + float((1 - h) * double(clip.h - 4));
-}
-
-double Editor::volumeAtY(float y, const Rect& clip) const {
-    const double h = 1 - std::clamp(double(y - clip.y - 2) / std::max(1.0, double(clip.h - 4)), 0.0, 1.0);
-    if (h < heightOf(kFloorDb)) return -96;
-    const double db = std::round((kTopDb + 60 * std::log10(h)) * 10) / 10;
-    return std::fabs(db) < 0.35 ? 0 : db;  // it holds at 0
-}
-
-std::optional<Rect> Editor::volumeLineAt(const Mouse& m, const ClipView** clip) const {
-    if (m_tool != "select" || !shows("Show Volume Line")) return std::nullopt;
-    const ClipView* c = clipAt(m.x, m.y, m_tlTracks);
-    if (!c || c->volumeAnimated || m_tracks[c->track].video || m_tracks[c->track].locked || m_exporting) return std::nullopt;
-    const TrackView& t = m_tracks[c->track];
-    if (t.h < S::trackHeight) return std::nullopt;
-    const float x0 = float(timeToX(c->start)), x1 = float(timeToX(c->start + c->duration)), reach = pointer::edgeReach(x1 - x0);
-    if (m.x < x0 + reach || m.x > x1 - reach) return std::nullopt;  // the ends are for trimming
-    const Rect wave{x0, m_tlTracks.y + t.y + 14, x1 - x0, t.h - 15};
-    if (std::fabs(m.y - volumeLineY(c->volumeDb, wave)) > 3.5f) return std::nullopt;
-    if (clip) *clip = c;
-    return wave;
-}
-
-void Editor::dragVolume(const Mouse& m, const ClipView& c, const Rect& r) {
-    const qd_id id = c.id;
-    const float off = volumeLineY(c.volumeDb, r) - m.y;
-    m_selected = {id};
-    m_volumeNow = c.volumeDb;
-    refresh();
-    startDrag(
-        [this, id, r, off, y0 = m.y, last = m.y, at = m.y](const Mouse& mm) mutable {
-            at += (mm.y - last) * (mm.mods & ModCtrl ? 0.2f : 1.f);  // Ctrl: five times finer
-            last = mm.y;
-            const double db = volumeAtY(at + off, r);
-            if (std::fabs(at - y0) < 1 || (m_volumeNow && *m_volumeNow == db)) return;
-            if (qd_clip_set_volume(m_project, m_seq, id, db, -1) != 1) return;
-            m_volumeNow = db;
-            edited();
-        },
-        [this](const Mouse&) { m_volumeNow.reset(); }, Cursor::SizeNS);
-}
-
 // ---------------------------------------------------------------- the strip under the panels
 void Editor::say(std::string what) {
     m_said = std::move(what);
@@ -269,7 +217,11 @@ std::string Editor::hintText() const {
              : m_tool == "hand"   ? "Drag the timeline to move along it."
              : m_tool == "zoom"   ? "Click to look closer; Alt to step back."
                                   : "Point at a clip in the timeline to see what this tool does there.";
-    if (volumeLineAt(m_mouse, nullptr)) return "Drag the line for the clip's volume; Ctrl is finer.";
+    if (const auto line = lineAt(m_mouse)) {
+        if (line->point >= 0) return "Drag the point; Shift keeps one direction, Ctrl-click bends it, Delete removes it.";
+        if (m_tool == "pen") return "Click to add a point, then drag it. Straight or bent: right-click the point.";
+        return line->opacity ? "Drag the line for the clip's opacity. Ctrl-click adds a point." : "Drag the line for the clip's volume. Ctrl-click adds a point.";
+    }
     switch (editAt(m_mouse)) {
     case E::Move: return "Drag to move. Shift adds to the selection, Alt drags a copy, Ctrl closes the place it leaves.";
     case E::TrimIn: case E::TrimOut: return "Drag to trim. Ctrl moves everything after it too.";

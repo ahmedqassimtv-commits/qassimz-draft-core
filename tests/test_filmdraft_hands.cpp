@@ -15,6 +15,7 @@
 
 #include "Editor.h"
 #include "Style.h"
+#include "../apps/shared/Curve.h"
 #include "draftui/Canvas.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
@@ -662,4 +663,57 @@ FTEST(filmdraft_tracks_and_clips_are_coloured) {
     FCHECK(drawn(d.a) == draftui::kLabels[11].clip);
     pick("colour:0", hx, hy);
     FCHECK(drawn(d.a) == kind && drawn(d.b) == kind);
+}
+
+// The line on a clip, by hand: the Pen adds a point and carries it, Ctrl-click bends it, a stretch goes up and down
+// between its points, Delete takes the point and not the clip, and each is one undo. What is drawn is what is played.
+FTEST(filmdraft_a_clips_line_is_drawn_with_the_pen) {
+    Desk d("fd_hand_line");
+    if (!d.ready) return;
+    const auto line = [&] { return d.ed.curveForTests(d.a, true); };
+    const auto played = [&](double t) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":" + std::to_string(t) + "}}";
+        return qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read")).value().at("result").at("motion").at("opacity").asNumber();
+    };
+    d.ed.key('P', 0);
+    d.paint();
+    FCHECK(d.ed.toolForTests() == "pen");
+    const auto area = d.ed.lineAreaForTests(d.a);  // two seconds wide
+    const auto at = [&](double t) { return area.x + float(t / 2) * area.w; };
+    const float top = area.y + 3, low = area.bottom() - 3;
+    d.drag(at(0.4), top, at(0.4), top);
+    FCHECK(line().size() == 1 && near(line()[0].value, 1) && std::fabs(line()[0].time - 0.4) < 0.03);  // on the line: nothing is heard or seen to change
+    d.drag(at(1.6), top, at(1.6), low);
+    FCHECK(line().size() == 2 && line()[1].value < 0.01 && std::fabs(line()[1].time - 1.6) < 0.03);
+    FCHECK(std::fabs(played(1.0) - 0.5) < 0.03);
+    d.ed.key('Z', kCtrl);
+    FCHECK(line().size() == 1);  // the press and the drag are one step
+    d.ed.key('Z', kCtrl | kShift);
+    d.paint();
+    FCHECK(line().size() == 2);
+    // bent, and drawn the way it is played
+    d.drag(at(0.4), top, at(0.4), top, kCtrl);
+    FCHECK(line()[0].kind == curve::Bezier && line()[1].kind == curve::Linear);
+    bool same = true, bends = false;
+    for (double t = 0; t <= 2; t += 0.05) {
+        same = same && std::fabs(curve::valueAt(line(), t, 1) - played(t)) < 2e-3;
+        bends = bends || std::fabs(played(t) - std::clamp((1.6 - t) / 1.2, 0.0, 1.0)) > 0.03;
+    }
+    FCHECK(same && bends);
+    // the stretch after the last point, with the Selection tool
+    d.ed.key('V', 0);
+    d.paint();
+    d.drag(at(1.8), low, at(1.8), (top + low) / 2);
+    FCHECK(line().size() == 2 && std::fabs(line()[1].value - 0.5) < 0.05 && near(line()[0].value, 1));
+    // Delete takes the chosen point; the clip stays
+    d.drag(at(0.4), top, at(0.4), top);
+    d.ed.key(fd::KeyDelete, 0);
+    d.paint();
+    FCHECK(line().size() == 1 && d.ed.clipCountForTests() == 3);
+    d.host.answers = {"all"};
+    d.ed.mouseMove(at(1.0), top + (low - top) / 2, 0, false);
+    d.ed.mouseDown(at(1.0), top + (low - top) / 2, 1, false, 0);
+    d.ed.mouseUp(at(1.0), top + (low - top) / 2, 1);
+    d.paint();
+    FCHECK(line().empty());
 }

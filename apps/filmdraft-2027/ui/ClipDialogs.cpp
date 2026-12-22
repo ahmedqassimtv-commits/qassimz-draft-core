@@ -564,10 +564,7 @@ bool Editor::acceptClipDialog() {
                 const double peak = clipPeakDb(c);
                 to = std::isfinite(peak) ? std::atof(d.text.at("max").c_str()) - peak : now;
             }
-            if (qd_clip_set_volume(m_project, m_seq, c, std::clamp(to, -96.0, 15.0), -1) != 1) {
-                ok = false;
-                if (why.empty()) why = lastError();
-            }
+            addVolume(c, to - now);  // points and all
         }
     } else if (d.kind == "multicam") {
         const std::string name = d.text.at("name");

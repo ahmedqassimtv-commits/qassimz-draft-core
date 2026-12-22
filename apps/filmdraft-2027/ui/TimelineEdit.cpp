@@ -10,6 +10,7 @@
 #include "Style.h"
 
 namespace fd {
+std::string timecode(double seconds, double fps);
 using namespace draftui;
 using E = pointer::Edit;
 
@@ -179,11 +180,11 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         Cursor::Arrow);
         return;
     }
-    if (const ClipView* held = nullptr; !dbl && (m.mods & (ModAlt | ModShift)) == 0)
-        if (const auto r = volumeLineAt(m, &held)) {
-            dragVolume(m, *held, *r);
-            return;
-        }
+    if (const auto line = (m.mods & ModAlt) ? std::nullopt : lineAt(m); line && (line->point >= 0 || m_tool == "pen" || !(m.mods & ModShift))) {
+        if (!dbl) pressLine(m, *line);
+        return;
+    }
+    m_points = {};
     m_gap = {};
     const ClipView c = *under;  // a copy: refresh() below rebuilds the list it came from
     if (edit == E::Cut || edit == E::CutAll) {
@@ -566,13 +567,16 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         m_snapLine = line;
         return;
     }
-    if (m_volumeNow) {
-        char db[24];
-        if (*m_volumeNow <= -60) std::snprintf(db, sizeof db, "-\xE2\x88\x9E dB");
-        else std::snprintf(db, sizeof db, "%+.1f dB", *m_volumeNow);
-        const Rect tip{m_mouse.x + 14, m_mouse.y - 26, measure(db, 11, 600, true) + 14, 20};
+    if (m_lineNow) {
+        char n[48];
+        if (m_lineNow->opacity) std::snprintf(n, sizeof n, "%.1f %%", m_lineNow->value * 100);
+        else if (m_lineNow->value <= -60) std::snprintf(n, sizeof n, "-\xE2\x88\x9E dB");
+        else std::snprintf(n, sizeof n, "%+.1f dB", m_lineNow->value);
+        const std::string s = m_lineNow->time >= 0 ? std::string(n) + "   " + timecode(m_lineNow->time, m_fps) : std::string(n);
+        Rect tip{m_mouse.x + 14, m_mouse.y - 28, measure(s, 11, 600, true) + 16, 20};
+        tip.x = std::min(tip.x, m_tlArea.right() - tip.w - 4);
         m_c->fillRoundRect(tip, 4, rgba(0x101010E6));
-        text(db, tip, 11, rgb(0xF2F2F2), 600, 1, true);
+        text(s, tip, 11, rgb(0xF2F2F2), 600, 1, true);
     }
     if (!g.on || !g.moved) return;
     if (g.insert && g.edit == E::Move) {

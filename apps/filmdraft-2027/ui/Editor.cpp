@@ -472,7 +472,16 @@ void Editor::refresh() {
                 v.group = c.at("group").isNull() ? 0 : idOf(c.at("group"));
                 v.label = int(c.at("label").asNumber(0));
                 v.volumeDb = c.at("volumeDb").asNumber(0);
-                v.volumeAnimated = c.at("volumeAnimated").isBool() && c.at("volumeAnimated").asBool();
+                v.opacity = c.at("opacity").asNumber(1);
+                for (const bool picture : {false, true}) {
+                    const Json& from = c.at(picture ? "opacityCurve" : "volumeCurve");
+                    if (!from.isArray()) continue;
+                    for (const Json& k : from.asArray()) {
+                        const auto& n = k.asArray();
+                        (picture ? v.opacityCurve : v.volumeCurve).push_back({n[0].asNumber(), n[1].asNumber(), int(n[2].asNumber()), float(n[3].asNumber()), float(n[4].asNumber()),
+                                                                              float(n[5].asNumber()), float(n[6].asNumber())});
+                    }
+                }
                 m_clips.push_back(v);
             }
         }
@@ -1637,7 +1646,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Exit") { m_host.quit(); return; }
     if (cmd == "Undo") { undo(false); return; }
     if (cmd == "Redo") { undo(true); return; }
-    if (cmd == "Clear") { removeSelected(false); return; }
+    if (cmd == "Clear") { if (!deletePoints()) removeSelected(false); return; }
     if (cmd == "Ripple Delete") { removeSelected(true); return; }
     if (cmd == "Select All") { for (const auto& c : m_clips) m_selected.insert(c.id); refresh(); return; }
     if (cmd == "Deselect All") { m_selected.clear(); refresh(); return; }
@@ -1893,8 +1902,8 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
             cursor = it->cursor;
             break;
         }
-    if (const ClipView* held = nullptr; over == "tl:clips" && volumeLineAt(m_mouse, &held)) {
-        m_host.setCursor(Cursor::SizeNS);
+    if (const auto line = over == "tl:clips" ? lineAt(m_mouse) : std::nullopt; line && (line->point >= 0 || (line->onLine && m_tool != "pen"))) {
+        m_host.setCursor(line->point >= 0 ? Cursor::Move : Cursor::SizeNS);
     } else if (over == "tl:clips") {
         const pointer::Edit e = editAt(m_mouse);
         if (!m_host.setEditPointer(e)) {
@@ -1928,8 +1937,7 @@ void Editor::mouseUp(float x, float y, int) {
         m_drag.reset();
         m_host.capture(false);
         if (d.up) d.up(m_mouse);
-        if (m_dragStep && m_dragStep == m_project) qd_history_group(m_project, 0, nullptr);
-        m_dragStep = nullptr;
+        endStep();
         mouseMove(x, y, m_mouse.mods, false);
     }
     m_host.invalidate();

@@ -254,6 +254,14 @@ QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time)
 QD_API int qd_clip_set_motion(qd_project* p, qd_id seq, qd_id clip, const char* prop, double x, double y,
                               double time, int ease /* 0 linear, 1 ease in-out, 2 hold */);
 QD_API int qd_clip_set_blend(qd_project* p, qd_id seq, qd_id clip, const char* blend_mode);
+/* One point of a clip's volume (dB) or opacity (0..1) over time, in seconds from the clip's start. kind is the way to the
+   next point: 0 straight, 1 the curve (0,0) (x1,y1) (x2,y2) (1,1) - all four 0 for the usual slow start and end -, 4 none
+   until the next point, 5 slow start, 6 slow end. */
+typedef struct { double time, value; int kind; float x1, y1, x2, y2; } qd_curve_point;
+/* All the points of prop ("volume" or "opacity") at once, as one undo step; count 0 removes them and the first one's
+   value stays. timeline.get reports them as "volumeCurve" and "opacityCurve": [[time, value, kind, x1, y1, x2, y2]]. */
+QD_API int qd_clip_set_curve(qd_project* p, qd_id seq, qd_id clip, const char* prop, const qd_curve_point* points, int count);
+/* time < 0: the value without points; otherwise a point at that time, which keeps its kind if it was there. */
 QD_API int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, double time);
 /* Audio Clip Mixer: the clip's pan (-1 left .. 1 right) and whether it plays (0 = disabled / muted). Undoable. */
 QD_API int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan);

@@ -1334,11 +1334,6 @@ void Editor::paintTimeline(const Rect& b) {
         if (!t.video && expanded) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
             if (shows("Show Audio Waveforms")) paintWaveform(c, wave, shade(label, 0.42f));
-            if (!shadow && !c.volumeAnimated && shows("Show Volume Line")) {
-                const float vy = volumeLineY(c.volumeDb, wave);
-                m_c->fillRect({r.x, vy - 1, r.w, 3}, rgba(0x00000040));
-                m_c->fillRect({r.x, vy - 0.5f, r.w, 1.5f}, rgba(0xFFFFFFD9));
-            }
         }
         std::string name = shows(t.video ? "Show Video Names" : "Show Audio Names") ? c.name : std::string();
         if (shows("Show Clip Durations", false) && r.w > 110) name += (name.empty() ? "" : "  ") + timecode(c.duration, m_fps);
@@ -1367,6 +1362,7 @@ void Editor::paintTimeline(const Rect& b) {
         } else {
             m_c->strokeRoundRect(r, 2, 1, T(C::clipRing));
         }
+        if (!shadow && hasLine(c)) paintLine(c, lineArea(c));
         if (!shadow && r.w > 12) {  // a white corner: the file has nothing before its first frame, or after its last
             double length = 0;
             for (const auto& m : m_media)
@@ -1423,6 +1419,10 @@ void Editor::paintTimeline(const Rect& b) {
             }
         }
         if (target == 0) return;
+        if (const auto line = lineAt(m); line && (line->point >= 0 || line->onLine)) {
+            lineMenu(*line, m.x, m.y);
+            return;
+        }
         if (!m_selected.count(target)) { m_selected = {target}; refresh(); }
         clipMenu(target, m.x, m.y);
     };

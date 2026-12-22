@@ -56,6 +56,23 @@ using namespace qd;
 
 struct qd_project;
 namespace {
+template <typename P>
+Json keyframeKinds(const P& prop);
+// The points of a value over time, as qd_clip_set_curve takes them.
+Json curveJson(const AnimatedProperty<float>& prop) {
+    const Json kinds = keyframeKinds(prop);
+    Json out = Json::array();
+    std::size_t i = 0;
+    for (const auto& k : prop.keyframes()) {
+        Json one = Json::array();
+        one.push(k.time.toDouble());
+        one.push(double(k.value));
+        one.push(kinds.asArray()[i++].asNumber());
+        for (const float v : {k.easing.x1, k.easing.y1, k.easing.x2, k.easing.y2}) one.push(double(v));
+        out.push(std::move(one));
+    }
+    return out;
+}
 // A keyframe's interpolation as Effect Controls draws it: 0 linear, 1 bezier, 4 hold, 5 ease in, 6 ease out.
 template <typename P>
 Json keyframeKinds(const P& prop) {
@@ -871,12 +888,43 @@ int qd_clip_set_blend(qd_project* p, qd_id seq, qd_id clip, const char* mode) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clip_set_curve(qd_project* p, qd_id seq, qd_id clip, const char* prop, const qd_curve_point* points, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const std::string key = prop ? prop : "";
+    const bool volume = key == "volume";
+    if (!volume && key != "opacity") return fail("curve: volume or opacity");
+    if (count < 0 || (count > 0 && !points)) return fail("no points");
+    std::vector<qd_curve_point> all(points, points + count);
+    for (const auto& k : all) {
+        if (!std::isfinite(k.time) || !std::isfinite(k.value)) return fail("a point is not a number");
+        if (k.kind != 0 && k.kind != 1 && k.kind != 4 && k.kind != 5 && k.kind != 6) return fail("point kind: 0, 1, 4, 5 or 6");
+        for (const float x : {k.x1, k.x2})
+            if (!(x >= 0 && x <= 1)) return fail("a curve runs forward in time");
+        if (!std::isfinite(k.y1) || !std::isfinite(k.y2)) return fail("a point is not a number");
+    }
+    auto r = p->editor->modifyClip(*s, clip, volume ? "Volume" : "Opacity", [&](Clip& c) {
+        AnimatedProperty<float>& a = volume ? c.volumeDb : c.motion.opacity;
+        if (all.empty() && a.isAnimated()) a.set(a.keyframes().front().value);
+        a.clearKeyframes();
+        for (const auto& k : all) {
+            const bool own = k.x1 != 0 || k.y1 != 0 || k.x2 != 0 || k.y2 != 0;
+            const Easing ease = k.kind == 5 ? Easing::easeIn() : k.kind == 6 ? Easing::easeOut() : k.kind != 1 ? Easing{} : own ? Easing{k.x1, k.y1, k.x2, k.y2} : Easing::easeInOut();
+            const double value = volume ? std::clamp(k.value, -96.0, 15.0) : std::clamp(k.value, 0.0, 1.0);
+            a.setKeyframe(secs(k.time), float(value), k.kind == 4 ? Interpolation::Hold : k.kind == 0 ? Interpolation::Linear : Interpolation::Bezier, ease);
+        }
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, double time) {
     try {
     auto s = seqOf(p, seq);
     if (!s) return 0;
     auto r = p->editor->modifyClip(*s, clip, "Volume", [=](Clip& c) {
-        if (time < 0) c.volumeDb.set(float(db)); else c.volumeDb.setKeyframe(secs(time), float(db));
+        if (time < 0) c.volumeDb.set(float(db)); else c.volumeDb.putKeyframe(secs(time), float(db));
     });
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
@@ -2869,6 +2917,9 @@ Json timelineJson(const Sequence& s) {
                 if (c->label) cj["label"] = c->label;
                 cj["volumeDb"] = double(c->volumeDb.valueAt(Time{}));
                 cj["volumeAnimated"] = c->volumeDb.isAnimated();
+                cj["opacity"] = double(c->motion.opacity.valueAt(Time{}));
+                if (c->volumeDb.isAnimated()) cj["volumeCurve"] = curveJson(c->volumeDb);
+                if (c->motion.opacity.isAnimated()) cj["opacityCurve"] = curveJson(c->motion.opacity);
                 cj["timeRemapped"] = !c->timeRemap.empty();
                 Json fx = Json::array();
                 for (const auto& e : c->effects) fx.push(e->typeName());

@@ -94,13 +94,22 @@ void Editor::dropdown(const std::string& id, const Rect& r, std::string_view lab
     ht.down = [open = std::move(open)](const Mouse&) { if (open) open(); };
 }
 
+// However many edits a drag makes on its way, it is one step to undo. A press that already changes something opens the
+// step first, so the press and the drag after it are undone together.
+void Editor::beginStep() {
+    if (m_dragStep || !m_project) return;
+    m_dragStep = m_project;
+    qd_history_group(m_project, 1, nullptr);
+}
+
+void Editor::endStep() {
+    if (m_dragStep && m_dragStep == m_project) qd_history_group(m_project, 0, nullptr);
+    m_dragStep = nullptr;
+}
+
 void Editor::startDrag(std::function<void(const Mouse&)> move, std::function<void(const Mouse&)> up, Cursor cursor) {
     m_drag = Drag{std::move(move), std::move(up), cursor};
-    // However many edits a drag makes on its way, it is one step to undo.
-    if (!m_dragStep && m_project) {
-        m_dragStep = m_project;
-        qd_history_group(m_project, 1, nullptr);
-    }
+    beginStep();
     m_host.capture(true);
     m_host.setCursor(cursor);
 }
