@@ -473,6 +473,8 @@ void Editor::refresh() {
                 v.label = int(c.at("label").asNumber(0));
                 v.volumeDb = c.at("volumeDb").asNumber(0);
                 v.opacity = c.at("opacity").asNumber(1);
+                v.fadeIn = c.at("fadeIn").asNumber(0);
+                v.fadeOut = c.at("fadeOut").asNumber(0);
                 for (const bool picture : {false, true}) {
                     const Json& from = c.at(picture ? "opacityCurve" : "volumeCurve");
                     if (!from.isArray()) continue;
@@ -1902,7 +1904,9 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
             cursor = it->cursor;
             break;
         }
-    if (const auto line = over == "tl:clips" ? lineAt(m_mouse) : std::nullopt; line && (line->point >= 0 || (line->onLine && m_tool != "pen"))) {
+    if (over == "tl:clips" && fadeAt(m_mouse)) {
+        m_host.setCursor(Cursor::SizeWE);
+    } else if (const auto line = over == "tl:clips" ? lineAt(m_mouse) : std::nullopt; line && (line->point >= 0 || (line->onLine && m_tool != "pen"))) {
         m_host.setCursor(line->point >= 0 ? Cursor::Move : Cursor::SizeNS);
     } else if (over == "tl:clips") {
         const pointer::Edit e = editAt(m_mouse);

@@ -810,6 +810,8 @@ constexpr Pair kStrings[] = {
     {"Ctrl-click takes a point away; Shift keeps it on its line; double-click straightens the curve.", "Ctrl مع النقر يحذف النقطة، وShift يثبتها على خطها، والنقر المزدوج يعيد المنحنى مستقيمًا."},
     {"Drag towards a colour; double-click puts it back", "اسحب ناحية لون، والنقر المزدوج يعيده"},
     {"Give the vignette an amount first.", "حدد مقدار التظليل أولًا."},
+    {"Fade", "تلاشٍ"},
+    {"Drag into the clip to fade it; double-click takes the fade away.", "اسحب لداخل المقطع ليظهر أو يختفي تدريجيًا، والنقر المزدوج يلغي ذلك."},
     {"Track Colour", "لون المسار"},
     {"By track or kind", "حسب المسار أو النوع"},
     {"Select Label Group", "تحديد كل ما بهذا اللون"},

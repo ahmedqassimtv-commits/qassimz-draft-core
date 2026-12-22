@@ -803,6 +803,39 @@ FTEST(filmdraft_the_colour_panel_grades_by_hand) {
     FCHECK(value("fx.color.lumetri_curves", "master").isNull() && value("fx.color.lumetri_basic", "contrast").isNull());
 }
 
+// A fade is pulled from the clip's corner: the picture comes up from nothing over that long, a cut leaves each half its
+// own end, double-click takes it away, and all of it is undone.
+FTEST(filmdraft_a_fade_is_pulled_from_the_corner) {
+    Desk d("fd_hand_fade");
+    if (!d.ready) return;
+    const auto brightness = [&](double t) {
+        int w = 0, h = 0;
+        if (qd_render_frame(d.ed.projectForTests(), d.seq, t, 0.25f, nullptr, 0, &w, &h) != 1) return -1.0;
+        std::vector<std::uint8_t> px(std::size_t(w) * std::size_t(h) * 4);
+        if (qd_render_frame(d.ed.projectForTests(), d.seq, t, 0.25f, px.data(), w * 4, &w, &h) != 1) return -1.0;
+        double sum = 0;
+        for (std::size_t i = 0; i < px.size(); i += 4) sum += px[i] + px[i + 1] + px[i + 2];
+        return sum / double(px.size() / 4);
+    };
+    const double full = brightness(0.04);
+    const auto area = d.ed.lineAreaForTests(d.a);  // two seconds
+    const auto h = d.ed.fadeHandleForTests(d.a, false);
+    const float hx = h.x + h.w / 2, hy = h.y + h.h / 2;
+    d.drag(hx, hy, hx + area.w / 2, hy);  // a second of it
+    FCHECK(full > 10 && brightness(0) < 1 && brightness(1.2) > full * 0.95 && brightness(0.5) < full * 0.9 && brightness(0.5) > full * 0.2);
+    d.ed.key('Z', kCtrl);
+    d.paint();
+    FCHECK(std::fabs(brightness(0.04) - full) < 2);
+    d.ed.key('Z', kCtrl | kShift);
+    d.paint();
+    const auto now = d.ed.fadeHandleForTests(d.a, false);
+    FCHECK(std::fabs(now.x + now.w / 2 - (area.x + area.w / 2)) < 3);
+    d.ed.mouseDown(now.x + 4, now.y + 4, 0, true, 0);
+    d.ed.mouseUp(now.x + 4, now.y + 4, 0);
+    d.paint();
+    FCHECK(std::fabs(brightness(0.04) - full) < 2);
+}
+
 // The line on a clip, by hand: the Pen adds a point and carries it, Ctrl-click bends it, a stretch goes up and down
 // between its points, Delete takes the point and not the clip, and each is one undo. What is drawn is what is played.
 FTEST(filmdraft_a_clips_line_is_drawn_with_the_pen) {

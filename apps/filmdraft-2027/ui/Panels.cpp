@@ -1357,6 +1357,7 @@ void Editor::paintTimeline(const Rect& b) {
         } else {
             m_c->strokeRoundRect(r, 2, 1, T(C::clipRing));
         }
+        if (!shadow && expanded) paintFades(c, lineArea(c));
         if (!shadow && hasLine(c)) paintLine(c, lineArea(c));
         if (!shadow && r.w > 12) {  // a white corner: the file has nothing before its first frame, or after its last
             double length = 0;

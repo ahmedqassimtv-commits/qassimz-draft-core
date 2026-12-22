@@ -326,4 +326,64 @@ void Editor::paintLine(const ClipView& c, const Rect& area) {
     }
 }
 
+// ---------------------------------------------------------------- fades
+Rect Editor::fadeHandle(const ClipView& c, bool out) const {
+    const Rect a = lineArea(c);
+    const float reach = float((out ? c.fadeOut : c.fadeIn) * m_pxPerSec), x = out ? a.right() - std::max(reach, 9.f) : a.x + std::max(reach, 9.f);
+    return {x - 4.5f, a.y + 2, 9, 9};
+}
+
+std::optional<Editor::FadeHit> Editor::fadeAt(const Mouse& m) const {
+    if (m_tool != "select" || m_exporting || (m.mods & (ModAlt | ModShift))) return std::nullopt;
+    const ClipView* c = clipAt(m.x, m.y, m_tlTracks);
+    if (!c || m_tracks[c->track].locked || m_tracks[c->track].h < S::trackHeight || lineArea(*c).w < 28) return std::nullopt;
+    if (const auto line = lineAt(m); line && line->point >= 0) return std::nullopt;  // a point under the corner is the one that is held
+    for (const bool out : {false, true}) {
+        const Rect r = fadeHandle(*c, out);
+        if (m.x >= r.x - 2 && m.x < r.right() + 2 && m.y >= r.y - 2 && m.y < r.bottom() + 2) return FadeHit{c, out};
+    }
+    return std::nullopt;
+}
+
+void Editor::pressFade(const Mouse& m, const FadeHit& hit) {
+    const ClipView c = *hit.clip;
+    const bool out = hit.out;
+    if (!m_selected.count(c.id)) {
+        m_selected = {c.id};
+        refresh();
+    }
+    m_fadeNow = out ? c.fadeOut : c.fadeIn;
+    startDrag(
+        [this, c, out, x0 = m.x, was = m_fadeNow](const Mouse& mm) {
+            if (std::fabs(mm.x - x0) < 2 && m_fadeNow == was) return;
+            const double frame = 1 / std::max(1.0, m_fps), room = std::max(0.0, c.duration - (out ? c.fadeIn : c.fadeOut));
+            const double v = std::clamp(std::round((was + double(out ? x0 - mm.x : mm.x - x0) / m_pxPerSec) / frame) * frame, 0.0, room);
+            if (v == m_fadeNow) return;
+            m_fadeNow = v;
+            if (qd_clip_set_fades(m_project, m_seq, c.id, out ? -1 : v, out ? v : -1) == 1) edited();
+        },
+        [this](const Mouse&) { m_fadeNow = -1; }, Cursor::SizeWE);
+}
+
+// What a fade takes away is darkened, with the line it rises along; the handle is there when the clip is pointed at.
+void Editor::paintFades(const ClipView& c, const Rect& a) {
+    if (a.w < 6) return;
+    const auto wedge = [&](float x0, float x1) {  // nothing at x0, all of it at x1
+        m_c->fillPolygon({{x0, a.bottom()}, {x0, a.y}, {x1, a.y}}, rgba(0x00000099));
+        m_c->polyline({{x0, a.bottom()}, {x1, a.y}}, 1.5f, rgba(0xFFFFFFCC));
+    };
+    if (c.fadeIn > 0) wedge(a.x, a.x + float(c.fadeIn * m_pxPerSec));
+    if (c.fadeOut > 0) wedge(a.right(), a.right() - float(c.fadeOut * m_pxPerSec));
+    if (a.w < 28 || m_tool != "select" || m_tracks[c.track].locked) return;
+    const bool over = m_mouseIn && m_mouse.x >= a.x && m_mouse.x < a.right() && m_mouse.y >= a.y - 14 && m_mouse.y < a.bottom() && !m_drag;
+    for (const bool out : {false, true}) {
+        if (!over && m_fadeNow < 0 && (out ? c.fadeOut : c.fadeIn) <= 0) continue;
+        if (m_fadeNow >= 0 && !m_selected.count(c.id)) continue;
+        const Rect h = fadeHandle(c, out);
+        m_c->fillRoundRect(h, 2, rgba(0x000000B3));
+        m_c->strokeRoundRect(h, 2, 1.2f, rgb(0xFFFFFF));
+        m_c->fillPolygon(out ? std::vector<Canvas::Point>{{h.x + 2, h.y + 2}, {h.right() - 2, h.bottom() - 2}, {h.x + 2, h.bottom() - 2}} : std::vector<Canvas::Point>{{h.right() - 2, h.y + 2}, {h.right() - 2, h.bottom() - 2}, {h.x + 2, h.bottom() - 2}}, rgb(0xFFFFFF));
+    }
+}
+
 }  // namespace fd

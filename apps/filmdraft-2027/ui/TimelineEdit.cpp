@@ -180,6 +180,14 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         Cursor::Arrow);
         return;
     }
+    if (const auto fade = fadeAt(m)) {
+        if (dbl) {
+            if (qd_clip_set_fades(m_project, m_seq, fade->clip->id, fade->out ? -1 : 0, fade->out ? 0 : -1) == 1) edited();
+        } else {
+            pressFade(m, *fade);
+        }
+        return;
+    }
     if (const auto line = (m.mods & ModAlt) ? std::nullopt : lineAt(m); line && (line->point >= 0 || m_tool == "pen" || !(m.mods & ModShift))) {
         if (!dbl) pressLine(m, *line);
         return;
@@ -566,6 +574,13 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         }
         m_snapLine = line;
         return;
+    }
+    if (m_fadeNow >= 0) {
+        const std::string s = shownText("Fade") + "  " + timecode(m_fadeNow, m_fps);
+        Rect tip{m_mouse.x + 14, m_mouse.y - 28, measure(s, 11, 600, true) + 16, 20};
+        tip.x = std::min(tip.x, m_tlArea.right() - tip.w - 4);
+        m_c->fillRoundRect(tip, 4, rgba(0x101010E6));
+        text(s, tip, 11, rgb(0xF2F2F2), 600, 1, true);
     }
     if (m_lineNow) {
         char n[48];

@@ -89,6 +89,20 @@ void Clip::shiftKeyframes(Time by) {
         for (const auto& [key, unused] : e->params()) e->param(key).value.shiftKeyframes(by);
 }
 
+float Clip::fadeAt(Time local) const {
+    double in = std::max(0.0, fadeIn.toDouble()), out = std::max(0.0, fadeOut.toDouble());
+    const double length = duration.toDouble(), at = local.toDouble();
+    if (in + out > length && in + out > 0) {
+        const double k = length / (in + out);
+        in *= k;
+        out *= k;
+    }
+    double v = 1;
+    if (in > 0) v = std::min(v, at / in);
+    if (out > 0) v = std::min(v, (length - at) / out);
+    return static_cast<float>(std::clamp(v, 0.0, 1.0));
+}
+
 std::shared_ptr<Clip> Clip::clone() const {
     auto r = fromJson(toJson());
     if (!r) return nullptr;
@@ -322,6 +336,8 @@ Json Clip::toJson() const {
         t["duration"] = timeToJson(transitionIn->duration);
         j["transitionIn"] = std::move(t);
     }
+    if (fadeIn > Time{}) j["fadeIn"] = timeToJson(fadeIn);
+    if (fadeOut > Time{}) j["fadeOut"] = timeToJson(fadeOut);
     j["volumeDb"] = volumeDb.toJson();
     j["pan"] = pan;
     if (!audioEffects.empty()) {
@@ -395,6 +411,8 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         t.duration = timeFromJson(j.at("transitionIn").at("duration"));
         c->transitionIn = t;
     }
+    if (j.contains("fadeIn")) c->fadeIn = timeFromJson(j.at("fadeIn"));
+    if (j.contains("fadeOut")) c->fadeOut = timeFromJson(j.at("fadeOut"));
     if (j.contains("volumeDb")) c->volumeDb.fromJson(j.at("volumeDb"));
     c->pan = static_cast<float>(j.at("pan").asNumber());
     for (const auto& aj : j.at("audioEffects").asArray()) {

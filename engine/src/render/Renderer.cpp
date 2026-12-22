@@ -648,7 +648,7 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         }
         if (!layer.value()) continue;
         const Time lt = clip->localTime(ft);
-        dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)), clip->motion.blend);
+        dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(lt), clip->motion.blend);
     }
     // Back as half floats: half the traffic, unpacked straight from transfer memory (rounding ~5e-4 relative,
     // far below what a 10-bit export or the display keeps).
@@ -731,7 +731,7 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
         }
         if (!layer.value()) continue;
         const Time lt = clip->localTime(ft);
-        ops::composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)),
+        ops::composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(lt),
                        clip->motion.blend);
     }
     m_cache.put(key, canvas);
@@ -857,6 +857,19 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             float g1 = audio::dbToGain(clip->volumeDb.valueAt(clip->localTime(oe)));
             AudioBuffer slice(static_cast<size_t>(i1 - i0), fmt.channels);
             audio::mixInto(slice, buf.value(), g0, g1, clip->pan);
+            if (clip->fadeIn > Time{} || clip->fadeOut > Time{}) {  // a sine keeps the loudness of a fade even
+                float* sd = slice.data();
+                const double from = clip->localTime(os).toDouble(), length = clip->duration.toDouble();
+                double in = std::max(0.0, clip->fadeIn.toDouble()), out = std::max(0.0, clip->fadeOut.toDouble());
+                if (in + out > length) { const double k = length / (in + out); in *= k; out *= k; }
+                for (size_t k = 0; k < slice.frames(); ++k) {
+                    const double t = from + static_cast<double>(k) / fmt.sampleRate;
+                    if (t >= in && t <= length - out) continue;
+                    const double v = std::clamp(std::min(in > 0 ? t / in : 1.0, out > 0 ? (length - t) / out : 1.0), 0.0, 1.0);
+                    const float g = static_cast<float>(std::sin(v * 1.5707963267948966));
+                    for (int c = 0; c < fmt.channels; ++c) sd[k * static_cast<size_t>(fmt.channels) + static_cast<size_t>(c)] *= g;
+                }
+            }
             // Audio transition-in envelope (Constant Gain / Constant Power / Exponential Fade).
             if (clip->transitionIn && clip->transitionIn->duration > Rational(0) &&
                 clip->transitionIn->type.rfind("atrans.", 0) == 0) {
@@ -1151,7 +1164,7 @@ bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string
     if (c.transitionIn && lt < c.transitionIn->duration) return false;
     const Vec2 pos = c.motion.position.valueAt(lt), scale = c.motion.scale.valueAt(lt), anchor = c.motion.anchor.valueAt(lt);
     if (pos.x != 0 || pos.y != 0 || scale.x != 1 || scale.y != 1 || anchor.x != 0 || anchor.y != 0) return false;
-    if (c.motion.rotation.valueAt(lt) != 0 || c.motion.opacity.valueAt(lt) < 1.0f || c.motion.blend != BlendMode::Normal) return false;
+    if (c.motion.rotation.valueAt(lt) != 0 || c.motion.opacity.valueAt(lt) < 1.0f || c.fadeAt(lt) < 1.0f || c.motion.blend != BlendMode::Normal) return false;
     auto info = m_project.media.probe(c.mediaPath);
     if (!info || !info.value().hasVideo || info.value().isStill) return false;
     const MediaInfo& mi = info.value();

@@ -137,6 +137,10 @@ public:
     ClipMotion motion;
     std::vector<NodePtr> effects; // chain of single-input nodes, applied in clip-local time
     std::optional<Transition> transitionIn;
+    // How long the clip takes to come up from nothing and to go back to it: its picture's opacity, its sound's level.
+    Time fadeIn, fadeOut;
+    // How much of the clip there is at a clip-local time, 0..1. Two fades longer than the clip share it.
+    float fadeAt(Time local) const;
     bool enabled = true;
     // Clips with the same non-zero group are linked (Premiere's video + audio of one file): with linked
     // selection on, they move, trim, split and delete together.

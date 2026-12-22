@@ -347,6 +347,11 @@ public:
             if (c.id == id) return opacity ? c.opacityCurve : c.volumeCurve;
         return {};
     }
+    Rect fadeHandleForTests(qd_id id, bool out) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return fadeHandle(c, out);
+        return {};
+    }
     Rect lineAreaForTests(qd_id id) const {
         for (const auto& c : m_clips)
             if (c.id == id) return lineArea(c);
@@ -485,6 +490,7 @@ private:
         int label = 0;  // its own colour, 1..16
         double volumeDb = 0;
         double opacity = 1;
+        double fadeIn = 0, fadeOut = 0;
         std::vector<curve::Point> volumeCurve, opacityCurve;
     };
     struct MediaView {
@@ -1084,6 +1090,13 @@ private:
     void setVolumeHere(qd_id clip, double db);       // a point at the playhead where the volume moves, else the one value
     struct { qd_id clip = 0; bool opacity = false; std::vector<double> times; } m_points;  // the chosen points
     struct Reading { bool opacity = false; double value = 0, time = -1; };
+    // The fade at a clip's end: a handle in its upper corner, pulled into the clip for as long as the fade lasts.
+    struct FadeHit { const ClipView* clip; bool out; };
+    std::optional<FadeHit> fadeAt(const Mouse& m) const;
+    Rect fadeHandle(const ClipView& c, bool out) const;
+    void pressFade(const Mouse& m, const FadeHit& hit);
+    void paintFades(const ClipView& c, const Rect& area);
+    double m_fadeNow = -1;  // the length shown beside the pointer while one is pulled
     std::optional<Reading> m_lineNow;  // shown beside the pointer while the line is dragged
     void say(std::string what);         // one line in the strip under the panels, for a few seconds
     std::string m_said;

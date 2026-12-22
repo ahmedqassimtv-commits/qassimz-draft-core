@@ -227,6 +227,7 @@ std::string Editor::hintText() const {
              : m_tool == "hand"   ? "Drag the timeline to move along it."
              : m_tool == "zoom"   ? "Click to look closer; Alt to step back."
                                   : "Point at a clip in the timeline to see what this tool does there.";
+    if (fadeAt(m_mouse)) return "Drag into the clip to fade it; double-click takes the fade away.";
     if (const auto line = lineAt(m_mouse)) {
         if (line->point >= 0) return "Drag the point; Shift keeps one direction, Ctrl-click bends it, Delete removes it.";
         if (m_tool == "pen") return "Click to add a point, then drag it. Straight or bent: right-click the point.";

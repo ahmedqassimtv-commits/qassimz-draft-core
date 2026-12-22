@@ -959,6 +959,20 @@ int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* tracks, int 
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clip_set_fades(qd_project* p, qd_id seq, qd_id clip, double in, double out) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clipOf(p, *s, clip)) return 0;
+    if (!std::isfinite(in) || !std::isfinite(out)) return fail("a fade needs a length");
+    auto r = p->editor->modifyClip(*s, clip, "Fade", [=](Clip& c) {
+        const double length = c.duration.toDouble();
+        if (in >= 0) c.fadeIn = secs(std::min(in, length));
+        if (out >= 0) c.fadeOut = secs(std::min(out, length));
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration) {
     try {
     auto s = seqOf(p, seq);
@@ -2971,6 +2985,8 @@ Json timelineJson(const Sequence& s) {
                 cj["volumeDb"] = double(c->volumeDb.valueAt(Time{}));
                 cj["volumeAnimated"] = c->volumeDb.isAnimated();
                 cj["opacity"] = double(c->motion.opacity.valueAt(Time{}));
+                if (c->fadeIn > Time{}) cj["fadeIn"] = c->fadeIn.toDouble();
+                if (c->fadeOut > Time{}) cj["fadeOut"] = c->fadeOut.toDouble();
                 if (c->volumeDb.isAnimated()) cj["volumeCurve"] = curveJson(c->volumeDb);
                 if (c->motion.opacity.isAnimated()) cj["opacityCurve"] = curveJson(c->motion.opacity);
                 cj["timeRemapped"] = !c->timeRemap.empty();
