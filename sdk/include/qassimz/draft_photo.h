@@ -1,0 +1,104 @@
+/*
+ * EffectDraft Suite - Draft Core public API: photo documents (FotoDraft, DrawDraft)
+ * ----------------------------------------------------------------------------------
+ * Included by draft.h. The same functions, compiled to WebAssembly, are what FotoDraft on the web runs on, so a
+ * document behaves the same in both.
+ *
+ * A document is changed by naming a command and giving its values as JSON (qd_photo_do), which is what menus,
+ * shortcuts and recorded actions hold. Only what follows the pointer - strokes, transforms, the picture on screen -
+ * has functions of its own. Strings returned stay valid until the next qd_photo_* call on the same thread.
+ */
+#ifndef QASSIMZ_DRAFT_PHOTO_H
+#define QASSIMZ_DRAFT_PHOTO_H
+
+#include <stdint.h>
+
+#ifndef QD_API
+#  if defined(__wasm__)
+#    define QD_API __attribute__((used, visibility("default")))
+#  elif defined(_WIN32) && defined(QD_BUILDING_DLL)
+#    define QD_API __declspec(dllexport)
+#  elif defined(_WIN32)
+#    define QD_API __declspec(dllimport)
+#  else
+#    define QD_API __attribute__((visibility("default")))
+#  endif
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct qd_photo qd_photo;
+
+enum qd_photo_ink {
+    QD_INK_PAINT = 0, QD_INK_ERASE, QD_INK_CLONE, QD_INK_DODGE, QD_INK_BURN, QD_INK_SATURATE, QD_INK_DESATURATE,
+    QD_INK_BLUR, QD_INK_SHARPEN
+};
+typedef struct qd_photo_brush {
+    float size;       /* document pixels across */
+    float hardness, opacity, flow;  /* 0..1 */
+    float spacing;    /* of the size; 0 = automatic */
+    int pressure_size, pressure_flow;
+} qd_photo_brush;
+typedef struct qd_photo_view {
+    double zoom;      /* screen pixels per document pixel */
+    double x, y;      /* the document's corner on screen */
+    int width, height;
+    int ants;         /* the selection's outline, moved along by this many pixels; -1 = not drawn */
+    float ants_scale; /* 1 at 96 DPI */
+} qd_photo_view;
+
+/* 1 = done, 0 = not, and why: */
+QD_API const char* qd_photo_last_error(void);
+
+/* background: "#RRGGBB", or "" for a clear first layer. */
+QD_API qd_photo* qd_photo_new(int width, int height, const char* background);
+QD_API void qd_photo_free(qd_photo* doc);
+
+/* Runs a command; args is a JSON object or NULL. See qd_photo_commands_json for the names. */
+QD_API int qd_photo_do(qd_photo* doc, const char* command, const char* args_json);
+QD_API const char* qd_photo_commands_json(void);
+QD_API const char* qd_photo_adjustments_json(void);
+/* Sizes, layers (top first), what is selected, the history. */
+QD_API const char* qd_photo_json(qd_photo* doc);
+QD_API int qd_photo_mark_saved(qd_photo* doc);
+
+/* A new layer with these straight RGBA pixels (width * 4 bytes a row). One history step. */
+QD_API int qd_photo_add_pixels(qd_photo* doc, const char* name, const uint8_t* rgba, int x, int y, int width, int height);
+
+/* A stroke, from pointer down to pointer up; the history gets one step called `label`. For QD_INK_CLONE the colour
+ * comes from (clone_dx, clone_dy) further away. */
+QD_API int qd_photo_stroke_begin(qd_photo* doc, int ink, const qd_photo_brush* brush, const char* colour, float x, float y, float pressure, float clone_dx, float clone_dy);
+QD_API int qd_photo_stroke_to(qd_photo* doc, float x, float y, float pressure);
+QD_API int qd_photo_stroke_end(qd_photo* doc, const char* label);
+
+/* Moves the selected layers through a matrix (x' = a*x + c*y + e, y' = b*x + d*y + f), always from where they were
+ * at begin. end with keep = 0 puts them back. */
+QD_API int qd_photo_transform_begin(qd_photo* doc);
+QD_API int qd_photo_transform_to(qd_photo* doc, double a, double b, double c, double d, double e, double f);
+QD_API int qd_photo_transform_end(qd_photo* doc, int keep, const char* label);
+
+/* The picture on screen: view.width * view.height straight RGBA, clear outside the document. */
+QD_API int qd_photo_draw(qd_photo* doc, const qd_photo_view* view, uint8_t* rgba);
+QD_API int qd_photo_thumbnail(qd_photo* doc, uint32_t layer, int mask, int width, int height, uint8_t* rgba);
+/* A part of the flattened picture, straight RGBA. */
+QD_API int qd_photo_pixels(qd_photo* doc, int x, int y, int width, int height, uint8_t* rgba);
+/* What Copy takes: the selected pixels of the active layer, or with merged = 1 of the whole picture. at receives
+ * x, y, width, height; call with rgba = NULL first to learn them. */
+QD_API int qd_photo_copy(qd_photo* doc, int merged, int at[4], uint8_t* rgba);
+/* The topmost visible layer with something at this point; 0 = none. */
+QD_API uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y);
+
+#if !defined(__wasm__)
+/* Files (desktop): .ftd .psd .psb and every picture the engine reads. What a format could not hold is in
+ * qd_photo_notes_json, a list of sentences. */
+QD_API qd_photo* qd_photo_open(const char* path_utf8);
+QD_API int qd_photo_save(qd_photo* doc, const char* path_utf8, int quality);
+QD_API const char* qd_photo_notes_json(qd_photo* doc);
+#endif
+
+#ifdef __cplusplus
+}
+#endif
+#endif

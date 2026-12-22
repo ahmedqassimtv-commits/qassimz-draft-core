@@ -1,0 +1,446 @@
+// Photo documents (engine/photo): what a person does in FotoDraft and what must be true afterwards, through the same
+// commands and C API the program and the web page use.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "qassimz/draft_photo.h"
+#include "qd/interop/PsdDescriptor.h"
+#include "qd/photo/Commands.h"
+#include "qd/photo/Files.h"
+
+void qdTestRegister(const char* name, std::function<void()> fn);
+void qdTestCheck(bool ok, const char* expr, const char* file, int line);
+#define PTEST(name) static void name(); static int reg_##name = (qdTestRegister(#name, name), 0); static void name()
+#define PCHECK(c) qdTestCheck((c), #c, __FILE__, __LINE__)
+
+using namespace qd;
+using namespace qd::photo;
+
+namespace {
+using Px = std::array<uint8_t, 4>;
+
+Document page(int w, int h, Px c = {255, 255, 255, 255}) {
+    State s;
+    s.width = w;
+    s.height = h;
+    Layer l;
+    l.name = "Background";
+    auto px = std::make_shared<Raster>(4);
+    if (c[3]) px->fill({0, 0, w, h}, c);
+    l.pixels = std::move(px);
+    s.layers.push_back(std::move(l));
+    return Document(std::move(s), "New");
+}
+Px at(const Document& d, int x, int y) {
+    const auto v = d.flat({x, y, 1, 1});
+    return {v[0], v[1], v[2], v[3]};
+}
+bool near(const Px& a, const Px& b, int by = 1) {
+    for (size_t i = 0; i < 4; ++i)
+        if (std::abs(a[i] - b[i]) > by) return false;
+    return true;
+}
+Result<void> go(Document& d, const char* name, const char* args = "{}") { return run(d, name, *Json::parse(args)); }
+bool did(Document& d, const char* name, const char* args = "{}") { return go(d, name, args).ok(); }
+std::string temp(const char* name) {
+    const auto dir = std::filesystem::temp_directory_path() / "qd-photo-test";
+    std::filesystem::create_directories(dir);
+    const auto u = (dir / name).u8string();
+    return {u.begin(), u.end()};
+}
+constexpr Px kWhite{255, 255, 255, 255}, kRed{255, 0, 0, 255}, kBlue{0, 0, 255, 255};
+} // namespace
+
+PTEST(photo_raster_shares_until_it_is_written) {
+    Raster a(4);
+    a.fill({-300, -10, 900, 600}, kRed);
+    PCHECK(a.inked() == (Rect{-300, -10, 900, 600}));
+    Raster b = a;
+    b.fill({0, 0, 1, 1}, kBlue);
+    PCHECK(a.read({0, 0, 1, 1}) == std::vector<uint8_t>(kRed.begin(), kRed.end()));
+    PCHECK(b.read({0, 0, 1, 1}) == std::vector<uint8_t>(kBlue.begin(), kBlue.end()));
+    // The small copies follow a write.
+    uint8_t row[4];
+    PCHECK(b.readRow(0, 0, 1, row, 1) && row[2] == 64 && row[0] == 191);
+    b.fill({0, 0, 2, 2}, kBlue);
+    PCHECK(b.readRow(0, 0, 1, row, 1) && row[2] == 255 && row[0] == 0);
+    b.fill({-300, -10, 900, 600}, Px{});
+    b.prune();
+    PCHECK(b.empty());
+}
+
+PTEST(photo_raster_packs_without_loss) {
+    Raster a(4);
+    std::vector<uint8_t> noise(300 * 280 * 4);
+    uint32_t seed = 7;
+    for (uint8_t& v : noise) { seed = seed * 1664525u + 1013904223u; v = static_cast<uint8_t>(seed >> 24); }
+    a.write({-40, 200, 300, 280}, noise.data());
+    const std::vector<uint8_t> bytes = pack(a);
+    auto b = unpack(bytes);
+    PCHECK(b.ok() && b->read({-40, 200, 300, 280}) == noise && b->tiles() == a.tiles());
+    // Any cut, and any damage, is refused or read; never read past.
+    for (size_t n = 0; n < bytes.size(); n += 997) PCHECK(!unpack(std::span(bytes).first(n)).ok());
+    std::vector<uint8_t> bad = bytes;
+    for (size_t i = 0; i < bad.size(); i += 13) bad[i] ^= 0x5A;
+    PCHECK(!unpack(bad).ok());
+}
+
+PTEST(photo_undo_brings_back_the_same_picture) {
+    Document d = page(400, 300);
+    const auto before = d.flat(d.area());
+    PCHECK(did(d, "layer.new"));
+    PCHECK(d.strokeBegin(Ink::Paint, {.size = 40, .hardness = 1}, kRed, {50, 50}).ok());
+    d.strokeTo({350, 250});
+    PCHECK(d.strokeEnd());
+    d.commit("Brush");
+    const auto painted = d.flat(d.area());
+    PCHECK(painted != before && near(at(d, 200, 150), kRed));
+    PCHECK(d.undo() && d.undo() && d.flat(d.area()) == before);
+    PCHECK(d.redo() && d.redo() && d.flat(d.area()) == painted);
+    PCHECK(!d.redo());
+    PCHECK(d.undo() && did(d, "layer.set", R"({"opacity":0.5})") && !d.redo());  // a new edit drops what was undone
+    PCHECK(d.historyLabels().back() == "Opacity Change");
+}
+
+PTEST(photo_a_stroke_never_passes_its_opacity) {
+    Document d = page(200, 200);
+    PCHECK(did(d, "layer.new"));
+    PCHECK(d.strokeBegin(Ink::Paint, {.size = 60, .hardness = 1, .opacity = 0.5f}, {0, 0, 0, 255}, {40, 100}).ok());
+    for (int i = 0; i < 6; ++i) d.strokeTo({i % 2 ? 40.0f : 160.0f, 100});
+    d.strokeEnd();
+    PCHECK(near(at(d, 100, 100), {128, 128, 128, 255}));
+}
+
+PTEST(photo_a_stroke_stays_inside_the_selection) {
+    Document d = page(200, 200);
+    PCHECK(did(d, "select.rectangle", R"({"x":50,"y":50,"w":50,"h":100})"));
+    PCHECK(d.strokeBegin(Ink::Paint, {.size = 80, .hardness = 1}, kRed, {20, 100}).ok());
+    d.strokeTo({180, 100});
+    d.strokeEnd();
+    PCHECK(near(at(d, 51, 100), kRed) && near(at(d, 99, 100), kRed) && near(at(d, 49, 100), kWhite) && near(at(d, 100, 100), kWhite));
+}
+
+PTEST(photo_paint_goes_past_the_layers_edge) {
+    Document d = page(100, 100);
+    const uint8_t dot[4] = {0, 0, 0, 255};
+    d.addPixels("dot", {50, 50, 1, 1}, dot);
+    d.commit("dot");
+    PCHECK(d.strokeBegin(Ink::Paint, {.size = 20, .hardness = 1}, kRed, {5, 5}).ok());
+    d.strokeEnd();
+    PCHECK(near(at(d, 5, 5), kRed) && near(at(d, 50, 50), {0, 0, 0, 255}));
+}
+
+PTEST(photo_eraser_clone_and_locked_transparency) {
+    Document d = page(120, 60);
+    PCHECK(did(d, "layer.new"));
+    PCHECK(did(d, "select.rectangle", R"({"x":0,"y":0,"w":60,"h":60})") && did(d, "edit.fill", R"({"colour":"#FF0000"})") && did(d, "select.none"));
+    PCHECK(d.strokeBegin(Ink::Clone, {.size = 20, .hardness = 1}, {}, {90, 30}, 1, {-60, 0}).ok());
+    d.strokeEnd();
+    PCHECK(near(at(d, 90, 30), kRed) && near(at(d, 110, 30), kWhite));
+    PCHECK(d.strokeBegin(Ink::Erase, {.size = 20, .hardness = 1}, {}, {30, 30}).ok());
+    d.strokeEnd();
+    PCHECK(near(at(d, 30, 30), kWhite));
+    d.commit("x");
+    PCHECK(did(d, "layer.set", R"({"lockAlpha":true})") && did(d, "edit.fill", R"({"colour":"#0000FF"})"));
+    PCHECK(near(at(d, 30, 30), kWhite) && near(at(d, 5, 5), kBlue));  // the hole stays a hole
+}
+
+PTEST(photo_selections_combine) {
+    Document d = page(100, 100);
+    PCHECK(did(d, "select.rectangle", R"({"x":10,"y":10,"w":40,"h":40})"));
+    PCHECK(did(d, "select.rectangle", R"({"x":60,"y":10,"w":20,"h":20,"mode":"add"})"));
+    PCHECK(d.selectionBox() == (Rect{10, 10, 70, 40}));
+    PCHECK(did(d, "select.rectangle", R"({"x":10,"y":10,"w":40,"h":30,"mode":"subtract"})"));
+    PCHECK(d.selectionBox() == (Rect{10, 10, 70, 40}));
+    PCHECK(did(d, "select.rectangle", R"({"x":0,"y":0,"w":50,"h":100,"mode":"intersect"})"));
+    PCHECK(d.selectionBox() == (Rect{10, 40, 40, 10}));
+    PCHECK(did(d, "select.modify", R"({"how":"expand","amount":5})") && d.selectionBox() == (Rect{5, 35, 50, 20}));
+    PCHECK(did(d, "select.modify", R"({"how":"contract","amount":5})") && d.selectionBox() == (Rect{10, 40, 40, 10}));
+    PCHECK(did(d, "select.inverse"));
+    PCHECK(d.selectionBox() == d.area() && d.state().selection->read({20, 45, 1, 1})[0] == 0);
+    PCHECK(did(d, "select.none") && !d.state().selection && did(d, "select.again") && d.state().selection);
+    PCHECK(!did(d, "select.path", R"({"points":[[1,1],[2,2]]})"));
+    PCHECK(did(d, "select.rectangle", R"({"x":-50,"y":-50,"w":400,"h":400})") && d.selectionBox() == d.area());
+}
+
+PTEST(photo_magic_wand_stops_at_the_edge) {
+    Document d = page(100, 100);
+    PCHECK(did(d, "layer.new"));
+    for (const char* r : {R"({"x":10,"y":10,"w":20,"h":20})", R"({"x":60,"y":60,"w":20,"h":20})"})
+        PCHECK(did(d, "select.rectangle", r) && did(d, "edit.fill", R"({"colour":"#FF0000"})"));
+    PCHECK(did(d, "select.similar", R"({"x":15,"y":15,"tolerance":10})") && d.selectionBox() == (Rect{10, 10, 20, 20}));
+    PCHECK(did(d, "select.similar", R"({"x":15,"y":15,"tolerance":10,"contiguous":false})") && d.selectionBox() == (Rect{10, 10, 70, 70}));
+}
+
+PTEST(photo_adjustment_layers_change_only_what_is_below) {
+    Document d = page(60, 60, {200, 100, 50, 255});
+    PCHECK(did(d, "adjust.new", R"({"type":"invert"})"));
+    PCHECK(near(at(d, 5, 5), {55, 155, 205, 255}));
+    PCHECK(did(d, "layer.set", R"({"opacity":0.5})") && near(at(d, 5, 5), {128, 128, 128, 255}));
+    PCHECK(did(d, "layer.set", R"({"visible":false})") && near(at(d, 5, 5), {200, 100, 50, 255}));
+    // With something selected, the new one works there only.
+    PCHECK(did(d, "select.rectangle", R"({"x":0,"y":0,"w":30,"h":60})") && did(d, "adjust.new", R"({"type":"threshold","level":128})"));
+    PCHECK(near(at(d, 40, 5), {200, 100, 50, 255}) && at(d, 5, 5)[0] == at(d, 5, 5)[1]);
+}
+
+PTEST(photo_adjustments_do_nothing_at_rest) {
+    for (const AdjustType& t : adjustmentTypes()) {
+        const std::string id(t.id);
+        if (id == "invert" || id == "posterize" || id == "threshold" || id == "bw" || id == "filter" || id == "gradientMap") continue;
+        Adjustment a;
+        a.type = id;
+        a.points = {{0, 0}, {255, 255}};
+        const Adjuster run(a);
+        int off = 0;
+        for (int i = 0; i < 4096; ++i) {
+            const Px in{static_cast<uint8_t>(i * 7), static_cast<uint8_t>(i * 13), static_cast<uint8_t>(i * 29), 255};
+            Px out = in;
+            run.apply(out);
+            off += !near(in, out);
+        }
+        PCHECK(off == 0);
+    }
+}
+
+PTEST(photo_levels_and_curves_land_where_they_say) {
+    Document d = page(4, 4, {64, 128, 192, 255});
+    PCHECK(did(d, "image.adjust", R"({"type":"levels","black":64,"white":192})") && near(at(d, 1, 1), {0, 128, 255, 255}));
+    Document c = page(4, 4, {64, 128, 192, 255});
+    PCHECK(did(c, "image.adjust", R"({"type":"curves","points":[[0,255],[255,0]]})") && near(at(c, 1, 1), {191, 127, 63, 255}));
+    PCHECK(!did(c, "image.adjust", R"({"type":"nothing"})"));
+}
+
+PTEST(photo_layers_group_move_and_merge) {
+    Document d = page(100, 100);
+    PCHECK(did(d, "layer.new", R"({"name":"A"})") && did(d, "select.rectangle", R"({"x":0,"y":0,"w":50,"h":50})") && did(d, "edit.fill", R"({"colour":"#FF0000"})"));
+    PCHECK(did(d, "select.none") && did(d, "layer.new", R"({"name":"B"})"));
+    const LayerId b = d.active()->id, a = d.state().layers[1].id;
+    const auto flat = d.flat(d.area());
+    PCHECK(d.select({a, b}).ok() && did(d, "layer.group"));
+    PCHECK(d.state().layers.size() == 2 && d.active()->kind == Kind::Group && d.active()->children.size() == 2 && d.active()->children[0].id == a);
+    PCHECK(d.flat(d.area()) == flat);
+    const LayerId g = d.active()->id;
+    PCHECK(!d.place(g, g, 0).ok());
+    PCHECK(did(d, "layer.nudge", R"({"dx":20,"dy":10})") && near(at(d, 60, 55), kRed) && near(at(d, 5, 5), kWhite));
+    PCHECK(d.bounds(g) == (Rect{20, 10, 50, 50}));
+    PCHECK(d.place(a, 0, 3).ok() && d.state().layers.back().id == a && near(at(d, 60, 55), kRed));
+    PCHECK(d.select({a}).ok() && did(d, "layer.back") && d.state().layers.front().id == a && near(at(d, 60, 55), kWhite));
+    PCHECK(did(d, "layer.front") && !did(d, "layer.mergeDown"));  // below it is a group
+    PCHECK(d.select({g}).ok() && did(d, "layer.ungroup") && d.state().layers.size() == 3);
+    PCHECK(d.select({a}).ok() && did(d, "layer.mergeDown") && d.state().layers.size() == 2 && near(at(d, 60, 55), kRed));
+    PCHECK(did(d, "layer.flatten") && d.layerCount() == 1 && near(at(d, 60, 55), kRed));
+    PCHECK(!did(d, "layer.delete"));  // the last layer stays
+}
+
+PTEST(photo_a_command_that_fails_changes_nothing) {
+    Document d = page(50, 50);
+    PCHECK(did(d, "layer.new") && did(d, "layer.set", R"({"locked":true})"));
+    const size_t steps = d.historyLabels().size();
+    const std::string before = describe(d).dump();
+    PCHECK(!did(d, "edit.fill", R"({"colour":"#FF0000"})") && !did(d, "layer.nudge", R"({"dx":5})") && !did(d, "layer.delete"));
+    PCHECK(!did(d, "layer.set", R"({"id":999,"opacity":0.5})") && !did(d, "layer.set", R"({"blend":"nope"})") && !did(d, "no.such"));
+    PCHECK(!did(d, "image.size", R"({"w":0,"h":10})") && !did(d, "text.set", R"({"text":"x"})"));
+    PCHECK(d.historyLabels().size() == steps && describe(d).dump() == before);
+}
+
+PTEST(photo_live_changes_make_one_step) {
+    Document d = page(20, 20);
+    const size_t steps = d.historyLabels().size();
+    for (const char* a : {R"({"opacity":0.9,"live":true})", R"({"opacity":0.6,"live":true})", R"({"opacity":0.5})"}) PCHECK(did(d, "layer.set", a));
+    PCHECK(d.historyLabels().size() == steps + 1 && at(d, 5, 5)[3] == 128);
+    PCHECK(d.undo() && at(d, 5, 5)[3] == 255);
+}
+
+PTEST(photo_masks_hide_apply_and_follow) {
+    Document d = page(100, 100);
+    PCHECK(did(d, "layer.new") && did(d, "edit.fill", R"({"colour":"#FF0000"})"));
+    PCHECK(did(d, "select.rectangle", R"({"x":0,"y":0,"w":50,"h":100})") && did(d, "mask.add") && !d.state().selection && d.state().onMask);
+    PCHECK(near(at(d, 10, 10), kRed) && near(at(d, 80, 10), kWhite));
+    PCHECK(d.strokeBegin(Ink::Paint, {.size = 20, .hardness = 1}, {0, 0, 0, 255}, {10, 10}).ok());
+    d.strokeEnd();
+    d.commit("mask");
+    PCHECK(near(at(d, 10, 10), kWhite));
+    PCHECK(did(d, "layer.nudge", R"({"dx":30,"dy":0})") && near(at(d, 40, 10), kWhite) && near(at(d, 70, 50), kRed) && near(at(d, 20, 50), kWhite));
+    const auto look = d.flat(d.area());
+    PCHECK(did(d, "mask.apply") && !d.active()->mask && d.flat(d.area()) == look);
+    PCHECK(!did(d, "mask.delete"));
+}
+
+PTEST(photo_whole_picture_turns_and_comes_back) {
+    Document d = page(300, 200);
+    PCHECK(did(d, "layer.new") && did(d, "select.rectangle", R"({"x":10,"y":20,"w":30,"h":40})") && did(d, "edit.fill", R"({"colour":"#FF0000"})") && did(d, "select.none"));
+    PCHECK(did(d, "mask.add", R"({"from":"reveal"})"));
+    const auto before = d.flat(d.area());
+    PCHECK(did(d, "image.rotate") && d.width() == 200 && d.height() == 300 && near(at(d, 199 - 25, 15), kRed));
+    for (int i = 0; i < 3; ++i) PCHECK(did(d, "image.rotate"));
+    PCHECK(d.flat(d.area()) == before);
+    PCHECK(did(d, "image.flip") && near(at(d, 299 - 15, 25), kRed) && did(d, "image.flip") && d.flat(d.area()) == before);
+}
+
+PTEST(photo_resizing_keeps_the_edges_solid) {
+    Document d = page(1001, 667, {10, 200, 90, 255});
+    PCHECK(did(d, "image.size", R"({"w":333,"h":222})"));
+    const auto small = d.flat(d.area());
+    int off = 0;
+    for (size_t i = 0; i < small.size(); i += 4) off += !near({small[i], small[i + 1], small[i + 2], small[i + 3]}, {10, 200, 90, 255});
+    PCHECK(off == 0);
+    PCHECK(did(d, "image.size", R"({"w":900,"h":600})") && near(at(d, 0, 0), {10, 200, 90, 255}) && near(at(d, 899, 599), {10, 200, 90, 255}));
+}
+
+PTEST(photo_crop_keeps_what_is_outside_unless_told) {
+    Document d = page(100, 100, kRed);
+    PCHECK(did(d, "image.crop", R"({"x":20,"y":20,"w":50,"h":50})") && d.width() == 50);
+    PCHECK(did(d, "layer.nudge", R"({"dx":20,"dy":0})") && near(at(d, 0, 5), kRed));  // the cropped part is still there
+    PCHECK(d.undo() && did(d, "image.crop", R"({"x":0,"y":0,"w":40,"h":40,"delete":true})"));
+    PCHECK(d.bounds(d.active()->id) == (Rect{0, 0, 40, 40}));
+    PCHECK(did(d, "image.canvas", R"({"w":60,"h":60,"anchorX":0,"anchorY":0})") && at(d, 50, 50)[3] == 0 && near(at(d, 10, 10), kRed));
+}
+
+PTEST(photo_transform_starts_from_the_same_picture_every_time) {
+    Document d = page(200, 200);
+    PCHECK(did(d, "layer.new") && did(d, "select.rectangle", R"({"x":50,"y":50,"w":40,"h":40})") && did(d, "edit.fill", R"({"colour":"#FF0000"})") && did(d, "select.none"));
+    const auto before = d.flat(d.area());
+    PCHECK(d.transformBegin().ok());
+    for (int i = 1; i < 40; ++i) PCHECK(d.transformTo(Affine::scale(1 + i / 40.0, 1)).ok());
+    PCHECK(!go(d, "layer.new").ok());  // one thing at a time
+    PCHECK(d.transformTo({}).ok() && d.flat(d.area()) == before);
+    PCHECK(d.transformTo(Affine::scale(2, 2)).ok());
+    d.transformEnd(true);
+    PCHECK(d.bounds(d.active()->id) == (Rect{100, 100, 80, 80}));
+    PCHECK(!d.transformTo({}).ok());
+}
+
+PTEST(photo_shapes_stay_shapes_when_scaled) {
+    Document d = page(400, 400);
+    PCHECK(did(d, "shape.new", R"({"shape":"ellipse","x":10,"y":10,"w":20,"h":20,"fillColour":"#FF0000"})"));
+    PCHECK(d.transformBegin().ok() && d.transformTo(Affine::scale(10, 10)).ok());
+    d.transformEnd(true);
+    d.commit("t");
+    // Drawn again at the new size: the edge is one pixel wide, not ten.
+    int soft = 0;
+    for (int x = 90; x < 130; ++x) { const int g = at(d, x, 200)[1]; soft += g > 3 && g < 252; }
+    PCHECK(soft <= 2 && near(at(d, 200, 200), kRed));
+    PCHECK(did(d, "shape.set", R"({"shape":"rectangle","strokeWidth":2,"stroke":"#0000FF"})") && near(at(d, 105, 105), kBlue));
+    PCHECK(!d.strokeBegin(Ink::Paint, {}, {}, {1, 1}).ok() && did(d, "layer.rasterize") && d.strokeBegin(Ink::Paint, {}, {}, {1, 1}).ok());
+}
+
+PTEST(photo_view_agrees_with_the_picture) {
+    Document d = page(700, 500, {30, 60, 90, 255});
+    PCHECK(did(d, "layer.new") && did(d, "select.rectangle", R"({"x":100,"y":100,"w":300,"h":300})") && did(d, "edit.fill", R"({"colour":"#FF0000"})") && did(d, "select.none"));
+    const auto flat = d.flat(d.area());
+    std::vector<uint8_t> v(700 * 500 * 4);
+    d.draw({1, 0, 0, 700, 500, -1, 1}, v.data());
+    PCHECK(v == flat);
+    // A stroke repaints what it touched and nothing is left over from before.
+    PCHECK(d.strokeBegin(Ink::Paint, {.size = 90}, kBlue, {250, 250}).ok());
+    d.strokeTo({600, 400});
+    d.strokeEnd();
+    for (const double zoom : {1.0, 0.5, 0.3, 0.1, 4.0}) {
+        std::vector<uint8_t> warm(700 * 500 * 4), cold(warm.size());
+        d.draw({zoom, 11, 7, 700, 500, -1, 1}, warm.data());
+        PCHECK(d.strokeBegin(Ink::Paint, {.size = 60}, {9, 9, 9, 255}, {300, 200}).ok());
+        d.strokeTo({310, 260});
+        d.strokeEnd();
+        d.draw({zoom, 11, 7, 700, 500, -1, 1}, warm.data());
+        Document fresh(d.state(), "copy");
+        fresh.draw({zoom, 11, 7, 700, 500, -1, 1}, cold.data());
+        PCHECK(warm == cold);
+    }
+    d.draw({4, -1000, -1000, 700, 500, 0, 1}, v.data());
+    PCHECK(v[3] == 255);
+}
+
+PTEST(photo_tree_survives_the_trip_to_json) {
+    Document d = page(120, 90);
+    PCHECK(did(d, "layer.new", R"({"name":"طبقة"})") && did(d, "edit.gradient", R"({"x0":0,"y0":0,"x1":120,"y1":0,"from":"#FF0000","to":"#0000FF"})"));
+    PCHECK(did(d, "layer.set", R"({"blend":"mul ","opacity":0.7,"fill":0.5,"clipped":true})") && did(d, "mask.add", R"({"from":"hide"})") && did(d, "layer.group"));
+    PCHECK(did(d, "adjust.new", R"({"type":"curves","points":[[0,20],[128,100],[255,240]]})") && did(d, "shape.new", R"({"x":5,"y":5,"w":50,"h":20,"radius":6,"fillColour":"#00FF0080"})"));
+    std::vector<std::shared_ptr<const Raster>> rasters;
+    auto j = Json::parse(treeToJson(d.state(), rasters).dump());
+    PCHECK(j.ok());
+    auto s = treeFromJson(*j, rasters);
+    PCHECK(s.ok());
+    Document e(std::move(*s), "Open");
+    PCHECK(e.flat(e.area()) == d.flat(d.area()) && e.layerCount() == d.layerCount());
+    PCHECK(!treeFromJson(Json::object(), rasters).ok());
+    rasters.clear();
+    PCHECK(!treeFromJson(*j, rasters).ok());
+}
+
+PTEST(photo_files_keep_layers) {
+    Document d = page(160, 120, {240, 240, 240, 255});
+    PCHECK(did(d, "layer.new", R"({"name":"سماء"})") && did(d, "select.ellipse", R"({"x":20,"y":10,"w":90,"h":80})") && did(d, "edit.fill", R"({"colour":"#2266CC"})"));
+    PCHECK(did(d, "mask.add") && did(d, "layer.set", R"({"blend":"mul ","opacity":0.8,"fill":0.6})"));
+    PCHECK(did(d, "layer.new", R"({"name":"clip"})") && did(d, "edit.fill", R"({"colour":"#FFCC00"})") && did(d, "layer.set", R"({"clipped":true,"opacity":0.4})"));
+    const LayerId top = d.active()->id, sky = d.state().layers[1].id;
+    PCHECK(d.select({sky, top}).ok() && did(d, "layer.group") && did(d, "layer.set", R"({"name":"مجموعة","opacity":0.9,"open":false})"));
+    PCHECK(did(d, "adjust.new", R"({"type":"levels","black":10,"white":230,"gamma":1.2})"));
+    const auto look = d.flat(d.area());
+    for (const char* name : {"وثيقة.ftd", "وثيقة.psd"}) {
+        const std::string path = temp(name);
+        auto saved = saveFile(d, path);
+        PCHECK(saved.ok() && saved->empty());
+        auto back = openFile(path);
+        PCHECK(back.ok() && back->notes.empty());
+        if (!back) continue;
+        Document e(std::move(back->state), "Open");
+        PCHECK(e.layerCount() == d.layerCount() && e.state().layers.size() == 3 && e.state().layers[1].name == "مجموعة" && e.state().layers[1].children.size() == 2);
+        const auto seen = e.flat(e.area());
+        int off = 0;
+        for (size_t i = 0; i < seen.size(); ++i) off += std::abs(seen[i] - look[i]) > 1;
+        PCHECK(off == 0);
+    }
+    PCHECK(!openFile(temp("not-here.psd")).ok() && !saveFile(d, temp("x.psb")).ok());
+}
+
+PTEST(photo_descriptor_reads_nested_values_and_refuses_damage) {
+    std::vector<uint8_t> b;
+    const auto u32 = [&](uint32_t v) { for (int s = 24; s >= 0; s -= 8) b.push_back(static_cast<uint8_t>(v >> s)); };
+    const auto word = [&](const char* s) { while (*s) b.push_back(static_cast<uint8_t>(*s++)); };
+    u32(0); u32(0); word("null"); u32(2);                   // no name, class "null", two values
+    u32(0); word("Clr "); word("Objc"); u32(0); u32(0); word("RGBC"); u32(1);
+    u32(0); word("Rd  "); word("doub"); u32(0x406FE000); u32(0);  // 255.0
+    u32(4); word("list"); word("VlLs"); u32(2); word("long"); u32(static_cast<uint32_t>(-5)); word("bool"); b.push_back(1);
+    auto j = psd::readDescriptor(b);
+    PCHECK(j.ok() && j->at("Clr").at("Rd").asNumber() == 255 && j->at("list").asArray()[0].asNumber() == -5 && j->at("list").asArray()[1].asBool());
+    for (size_t n = 0; n < b.size(); ++n) PCHECK(!psd::readDescriptor(std::span(b).first(n)).ok());
+}
+
+PTEST(photo_paths_have_holes_and_strokes_have_sides) {
+    Document d = page(100, 100);
+    PCHECK(did(d, "shape.new", R"({"shape":"path","evenOdd":true,"path":[[10,10,90,10,90,90,10,90],[40,40,60,40,60,60,40,60]],"w":1,"fillColour":"#FF0000","stroke":"#0000FF","strokeWidth":4,"side":"inside"})"));
+    PCHECK(near(at(d, 50, 50), kWhite) && near(at(d, 25, 25), kRed) && near(at(d, 11, 50), kBlue) && near(at(d, 8, 50), kWhite));
+    PCHECK(did(d, "shape.set", R"({"side":"outside"})") && near(at(d, 11, 50), kRed) && near(at(d, 7, 50), kBlue) && near(at(d, 42, 50), kBlue));
+    std::vector<std::shared_ptr<const Raster>> rasters;
+    auto s = treeFromJson(*Json::parse(treeToJson(d.state(), rasters).dump()), rasters);
+    PCHECK(s.ok() && s->layers.back().shape == d.state().layers.back().shape);
+}
+
+PTEST(photo_c_api_says_why_it_cannot) {
+    PCHECK(!qd_photo_new(0, 10, "") && std::string(qd_photo_last_error()).find("300000") != std::string::npos);
+    const std::unique_ptr<qd_photo, decltype(&qd_photo_free)> d(qd_photo_new(64, 64, "#FFFFFF"), &qd_photo_free);
+    PCHECK(d != nullptr);
+    PCHECK(!qd_photo_do(d.get(), "layer.new", "{oops") && !qd_photo_do(nullptr, "layer.new", nullptr) && qd_photo_do(d.get(), "layer.new", nullptr));
+    const qd_photo_brush b{20, 1, 1, 1, 0, 0, 0};
+    PCHECK(!qd_photo_stroke_to(d.get(), 1, 1, 1) && !qd_photo_stroke_end(d.get(), "x"));
+    PCHECK(!qd_photo_stroke_begin(d.get(), 0, &b, "#000000", NAN, 1, 1, 0, 0) && !qd_photo_stroke_begin(d.get(), 77, &b, "#000000", 1, 1, 1, 0, 0));
+    PCHECK(qd_photo_stroke_begin(d.get(), QD_INK_PAINT, &b, "#FF0000", 32, 32, 1, 0, 0) && qd_photo_stroke_end(d.get(), "Brush"));
+    uint8_t px[4] = {};
+    PCHECK(qd_photo_pixels(d.get(), 32, 32, 1, 1, px) && px[0] == 255 && px[1] == 0);
+    PCHECK(qd_photo_layer_at(d.get(), 32, 32) == 2 && qd_photo_layer_at(d.get(), 2, 2) == 1 && qd_photo_layer_at(d.get(), -5, 2) == 0);
+    auto j = Json::parse(qd_photo_json(d.get()));
+    PCHECK(j.ok() && j->at("layers").size() == 2 && j->at("history").size() == 3 && j->at("dirty").asBool());
+    PCHECK(Json::parse(qd_photo_commands_json()).ok() && Json::parse(qd_photo_adjustments_json()).ok());
+    const qd_photo_view bad{0, 0, 0, 10, 10, -1, 1};
+    PCHECK(!qd_photo_draw(d.get(), &bad, px));
+}

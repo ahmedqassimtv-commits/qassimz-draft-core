@@ -1,0 +1,201 @@
+// EffectDraft Suite - C API of photo documents, the part shared by the desktop library and the web module.
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <exception>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <utility>
+
+#include "photo_api.hpp"
+#include "qd/photo/Commands.h"
+
+using namespace qd;
+using namespace qd::photo;
+using namespace qd::photo::api;
+
+namespace {
+#if defined(__wasm__)
+std::string g_photoError, g_photoText;  // the module has one thread
+#else
+thread_local std::string g_photoError, g_photoText;
+#endif
+
+const char* text(const char* s) { return s ? s : ""; }
+int answer(const Result<void>& r) { return r ? 1 : failed(r.error().message); }
+constexpr const char* kNoDocument = "no document";
+
+bool parseColour(const char* s, Colour& out) {
+    unsigned v = 0;
+    const std::string h = text(s);
+    if (h.size() != 7 || h[0] != '#') return false;
+    for (size_t i = 1; i < 7; ++i) {
+        const char c = h[i];
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) return false;
+        v = v * 16 + static_cast<unsigned>(d);
+    }
+    out = {static_cast<uint8_t>(v >> 16), static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v), 255};
+    return true;
+}
+bool finite(std::initializer_list<double> v) { return std::ranges::all_of(v, [](double d) { return std::isfinite(d) && std::fabs(d) < 1e7; }); }
+} // namespace
+
+namespace qd::photo::api {
+int failed(std::string why) { g_photoError = std::move(why); return 0; }
+#if defined(__wasm__) || defined(QD_PHOTO_NO_TEXT)
+void setPlatformText(Document&) {}  // the page draws text and gives its pixels
+#endif
+const char* keep(std::string t) { g_photoText = std::move(t); return g_photoText.c_str(); }
+} // namespace qd::photo::api
+
+extern "C" {
+
+const char* qd_photo_last_error(void) { return g_photoError.c_str(); }
+
+qd_photo* qd_photo_new(int width, int height, const char* background) {
+    return guarded([&]() -> qd_photo* {
+        if (width < 1 || height < 1 || width > 300000 || height > 300000) { failed("the size must be 1 to 300000 pixels"); return nullptr; }
+        State s;
+        s.width = width;
+        s.height = height;
+        Layer l;
+        auto px = std::make_shared<Raster>(4);
+        Colour c;
+        const bool filled = parseColour(background, c);
+        if (filled) px->fill({0, 0, width, height}, c);
+        l.name = filled ? "Background" : "Layer 1";
+        l.pixels = std::move(px);
+        s.layers.push_back(std::move(l));
+        auto doc = std::make_unique<qd_photo>(Document(std::move(s), "New"));
+        setPlatformText(doc->doc);
+        return doc.release();
+    }, nullptr);
+}
+void qd_photo_free(qd_photo* doc) { std::unique_ptr<qd_photo>{doc}; }
+
+int qd_photo_do(qd_photo* doc, const char* command, const char* args) {
+    if (!doc) return failed(kNoDocument);
+    return guarded([&] {
+        Json j = Json::object();
+        if (args && *args) {
+            auto parsed = Json::parse(args);
+            if (!parsed) return failed("the command's values are not JSON: " + parsed.error().message);
+            j = std::move(*parsed);
+        }
+        return answer(run(doc->doc, text(command), j));
+    }, 0);
+}
+const char* qd_photo_commands_json(void) {
+    return guarded([] {
+        Json a = Json::array();
+        for (const CommandInfo& c : commands()) {
+            Json j = Json::object();
+            j["name"] = Json(std::string(c.name));
+            j["label"] = Json(std::string(c.label));
+            a.push(std::move(j));
+        }
+        return keep(a.dump(0));
+    }, "[]");
+}
+const char* qd_photo_adjustments_json(void) { return guarded([] { return keep(describeAdjustments().dump(0)); }, "[]"); }
+const char* qd_photo_json(qd_photo* doc) {
+    if (!doc) return "{}";
+    return guarded([&] { return keep(describe(doc->doc).dump(0)); }, "{}");
+}
+int qd_photo_mark_saved(qd_photo* doc) {
+    if (!doc) return failed(kNoDocument);
+    doc->doc.markSaved();
+    return 1;
+}
+
+int qd_photo_add_pixels(qd_photo* doc, const char* name, const uint8_t* rgba, int x, int y, int width, int height) {
+    if (!doc) return failed(kNoDocument);
+    if (!rgba || width < 1 || height < 1 || width > 300000 || height > 300000) return failed("there is no picture to add");
+    return guarded([&] {
+        doc->doc.addPixels(text(name), {x, y, width, height}, rgba);
+        doc->doc.commit("Place");
+        return 1;
+    }, 0);
+}
+
+int qd_photo_stroke_begin(qd_photo* doc, int ink, const qd_photo_brush* b, const char* colour, float x, float y, float pressure, float dx, float dy) {
+    if (!doc) return failed(kNoDocument);
+    if (!b || ink < 0 || ink >= static_cast<int>(Ink::Count) || !finite({x, y, pressure, dx, dy, b->size, b->hardness, b->opacity, b->flow, b->spacing})) return failed("not a brush");
+    return guarded([&] {
+        Colour c{0, 0, 0, 255};
+        (void)parseColour(colour, c);
+        const Brush brush{b->size, b->hardness, b->opacity, b->flow, std::clamp(b->spacing, 0.0f, 10.0f), b->pressure_size != 0, b->pressure_flow != 0};
+        return answer(doc->doc.strokeBegin(static_cast<Ink>(ink), brush, c, {x, y}, std::clamp(pressure, 0.0f, 1.0f), {dx, dy}));
+    }, 0);
+}
+int qd_photo_stroke_to(qd_photo* doc, float x, float y, float pressure) {
+    if (!doc || !doc->doc.stroking()) return failed("no stroke is being made");
+    if (!finite({x, y, pressure})) return failed("not a point");
+    return guarded([&] { doc->doc.strokeTo({x, y}, std::clamp(pressure, 0.0f, 1.0f)); return 1; }, 0);
+}
+int qd_photo_stroke_end(qd_photo* doc, const char* label) {
+    if (!doc) return failed(kNoDocument);
+    return guarded([&] {
+        if (!doc->doc.strokeEnd()) return failed("no stroke is being made");
+        doc->doc.commit(*text(label) ? label : "Brush");
+        return 1;
+    }, 0);
+}
+
+int qd_photo_transform_begin(qd_photo* doc) {
+    if (!doc) return failed(kNoDocument);
+    return guarded([&] { return answer(doc->doc.transformBegin()); }, 0);
+}
+int qd_photo_transform_to(qd_photo* doc, double a, double b, double c, double d, double e, double f) {
+    if (!doc) return failed(kNoDocument);
+    if (!finite({a, b, c, d, e, f})) return failed("not a matrix");
+    return guarded([&] { return answer(doc->doc.transformTo({a, b, c, d, e, f})); }, 0);
+}
+int qd_photo_transform_end(qd_photo* doc, int keepIt, const char* label) {
+    if (!doc || !doc->doc.transforming()) return failed("no transform is open");
+    return guarded([&] {
+        doc->doc.transformEnd(keepIt != 0);
+        if (keepIt) doc->doc.commit(*text(label) ? label : "Free Transform");
+        return 1;
+    }, 0);
+}
+
+int qd_photo_draw(qd_photo* doc, const qd_photo_view* v, uint8_t* rgba) {
+    if (!doc) return failed(kNoDocument);
+    if (!v || !rgba || v->width < 1 || v->height < 1 || !(v->zoom > 0.0005 && v->zoom <= 256) || !finite({v->x, v->y})) return failed("not a view");
+    return guarded([&] { doc->doc.draw({v->zoom, v->x, v->y, v->width, v->height, v->ants, v->ants_scale}, rgba); return 1; }, 0);
+}
+int qd_photo_thumbnail(qd_photo* doc, uint32_t layer, int mask, int width, int height, uint8_t* rgba) {
+    if (!doc) return failed(kNoDocument);
+    if (!rgba || width < 1 || height < 1 || width > 4096 || height > 4096) return failed("not a thumbnail size");
+    if (!doc->doc.find(layer)) return failed("no such layer");
+    return guarded([&] { doc->doc.thumbnail(layer, mask != 0, width, height, rgba); return 1; }, 0);
+}
+int qd_photo_pixels(qd_photo* doc, int x, int y, int width, int height, uint8_t* rgba) {
+    if (!doc) return failed(kNoDocument);
+    if (!rgba || width < 1 || height < 1) return failed("there is nothing to read");
+    return guarded([&] {
+        flatten(nodesOf(doc->doc.state().layers), {x, y, width, height}, rgba);
+        return 1;
+    }, 0);
+}
+int qd_photo_copy(qd_photo* doc, int merged, int at[4], uint8_t* rgba) {
+    if (!doc) return failed(kNoDocument);
+    if (!at) return failed("nowhere to put the size");
+    return guarded([&] {
+        Rect r;
+        auto px = doc->doc.copyPixels(merged != 0, r);
+        if (!px) return failed(px.error().message);
+        at[0] = r.x; at[1] = r.y; at[2] = r.w; at[3] = r.h;
+        if (rgba) std::ranges::copy(*px, rgba);
+        return 1;
+    }, 0);
+}
+uint32_t qd_photo_layer_at(qd_photo* doc, float x, float y) {
+    if (!doc || !finite({x, y})) return 0;
+    return guarded([&]() -> uint32_t { return doc->doc.layerAt({x, y}); }, 0u);
+}
+
+}

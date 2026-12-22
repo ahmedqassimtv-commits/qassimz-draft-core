@@ -2,7 +2,7 @@
 own headers it includes). GCC and Clang pull many headers in through others, MSVC does not, so a missing
 <array> builds on Linux and breaks the Windows build. This catches it before a push.
 
-python3 tools/ci/check_includes.py [paths...]   (default: apps/filmdraft-2027 draftui sdk/src)
+python3 tools/ci/check_includes.py [paths...]   (default: apps/filmdraft-2027 apps/fotodraft-2027 draftui sdk/src engine/src/photo engine/include/qd/photo)
 """
 import os, re, sys
 
@@ -40,7 +40,8 @@ def includes(path, seen):
             out |= IMPLIES.get(name, set())
         else:  # the project's own headers, followed
             for base in (os.path.dirname(path), os.path.join(ROOT, 'engine', 'include'), os.path.join(ROOT, 'sdk', 'include'),
-                         os.path.join(ROOT, 'draftui', 'include'), os.path.join(ROOT, 'apps', 'filmdraft-2027', 'ui')):
+                         os.path.join(ROOT, 'draftui', 'include'), os.path.join(ROOT, 'apps', 'filmdraft-2027', 'ui'),
+                         os.path.join(ROOT, 'apps', 'fotodraft-2027', 'ui')):
                 p = os.path.join(base, name)
                 if os.path.exists(p):
                     out |= includes(os.path.normpath(p), seen)
@@ -55,7 +56,7 @@ def strip(text):
 
 
 def main():
-    roots = sys.argv[1:] or ['apps/filmdraft-2027', 'draftui', 'sdk/src']
+    roots = sys.argv[1:] or ['apps/filmdraft-2027', 'apps/fotodraft-2027', 'draftui', 'sdk/src', 'engine/src/photo', 'engine/include/qd/photo']
     bad = 0
     for r in roots:
         for d, _, files in os.walk(os.path.join(ROOT, r)):

@@ -1,0 +1,436 @@
+// FotoDraft 2027 - the tools: what the pointer does on the picture.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <numbers>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "Editor.h"
+
+namespace foto {
+using qd::Json;
+
+namespace {
+bool paints(const std::string& t) {
+    return t == "brush" || t == "eraser" || t == "stamp" || t == "blur" || t == "sharpen" || t == "dodge" || t == "burn" || t == "sponge";
+}
+bool selects(const std::string& t) { return t == "marquee" || t == "ellipseMarquee" || t == "lasso" || t == "polygonLasso"; }
+bool draws(const std::string& t) { return t == "rectangle" || t == "ellipse" || t == "line"; }
+Json pointsOf(const std::vector<std::array<double, 2>>& p) {
+    Json a = Json::array();
+    for (const auto& [x, y] : p) a.push(Json(Json::Array{Json(x), Json(y)}));
+    return a;
+}
+}  // namespace
+
+std::array<double, 2> Editor::toDoc(float x, float y) const {
+    const Doc& d = m_docs[m_at];
+    return {(x - m_view.x - d.x) / d.zoom, (y - m_view.y - d.y) / d.zoom};
+}
+std::array<float, 2> Editor::toScreen(double x, double y) const {
+    const Doc& d = m_docs[m_at];
+    return {static_cast<float>(m_view.x + d.x + x * d.zoom), static_cast<float>(m_view.y + d.y + y * d.zoom)};
+}
+
+std::string Editor::toolNow(unsigned mods) const {
+    if (m_space) return "hand";
+    if (m_box || m_crop) return m_tool;
+    if ((mods & ModAlt) && (m_tool == "brush" || m_tool == "bucket" || m_tool == "gradient")) return "eyedropper";
+    if ((mods & ModCtrl) && !(mods & ModAlt) && (paints(m_tool) || selects(m_tool) || draws(m_tool)) && m_polygon.empty()) return "move";
+    return m_tool;
+}
+
+void Editor::setTool(const std::string& id) {
+    const Tool* t = m_spec.tool(id);
+    if (!t) return;
+    if (!t->later.empty()) { say(t->label + ": " + t->later); return; }
+    if (id != m_tool) finishTool(true);
+    m_tool = id;
+    for (std::size_t g = 0; g < m_spec.tools.size(); ++g)
+        for (const Tool& k : m_spec.tools[g])
+            if (k.id == id) m_groupTool[static_cast<int>(g)] = id;
+    if (id == "crop" && photo()) m_crop = {{0, 0, m_info.at("width").asNumber(), m_info.at("height").asNumber()}};
+    redraw();
+}
+
+void Editor::finishTool(bool keep) {
+    if (m_typing) {
+        const Typing t = std::exchange(m_typing, std::nullopt).value();
+        if (t.made && !keep) run("history.revert");
+        else if (t.made && t.text.empty()) { run("history.revert"); }
+        else if (t.made) run("text.set", object({{"id", Json(static_cast<double>(t.id))}, {"text", Json(t.text)}, {"label", Json("Edit Text")}}));
+    }
+    if (m_box) {
+        m_box.reset();
+        qd_photo_transform_end(photo(), keep, "Free Transform");
+        refresh();
+    }
+    if (!m_polygon.empty()) {
+        const auto p = std::exchange(m_polygon, {});
+        if (keep && p.size() > 2)
+            run("select.path", object({{"points", pointsOf(p)}, {"mode", Json(m_drag.mode.empty() ? m_opt.mode : m_drag.mode)}, {"feather", Json(m_opt.feather)}, {"antialias", Json(m_opt.antialias)}, {"label", Json("Polygonal Lasso")}}));
+    }
+    if (m_crop) {
+        const auto [x, y, w, h] = *std::exchange(m_crop, std::nullopt);
+        const double W = m_info.at("width").asNumber(), H = m_info.at("height").asNumber();
+        if (keep && photo() && (std::fabs(x) > 0.5 || std::fabs(y) > 0.5 || std::fabs(w - W) > 0.5 || std::fabs(h - H) > 0.5))
+            run("image.crop", object({{"x", Json(std::round(x))}, {"y", Json(std::round(y))}, {"w", Json(std::max(1.0, std::round(w)))}, {"h", Json(std::max(1.0, std::round(h)))}, {"delete", Json(m_opt.deleteCropped)}}));
+        if (m_tool == "crop") m_tool = "move";
+    }
+    m_drag = {};
+    redraw();
+}
+
+// ---------------------------------------------------------------- free transform
+void Editor::beginTransform() {
+    if (m_box || !photo()) return;
+    const Json b = m_info.contains("bounds") ? m_info.at("bounds") : Json();
+    if (!qd_photo_transform_begin(photo())) { fails(); return; }
+    Box k;
+    if (b.isArray()) {
+        k.ox = b.asArray()[0].asNumber();
+        k.oy = b.asArray()[1].asNumber();
+        k.w = b.asArray()[2].asNumber();
+        k.h = b.asArray()[3].asNumber();
+    }
+    if (k.w < 1 || k.h < 1) { qd_photo_transform_end(photo(), 0, ""); say("Select one layer to transform"); return; }
+    k.cx = k.ox + k.w / 2;
+    k.cy = k.oy + k.h / 2;
+    m_box = k;
+    redraw();
+}
+void Editor::sendTransform() {
+    if (!m_box) return;
+    const Box& k = *m_box;
+    const double c = std::cos(k.turn), s = std::sin(k.turn), mx = k.ox + k.w / 2, my = k.oy + k.h / 2;
+    const double a = c * k.sx, b = s * k.sx, cc = -s * k.sy, d = c * k.sy;
+    if (!qd_photo_transform_to(photo(), a, b, cc, d, k.cx - a * mx - cc * my, k.cy - b * mx - d * my)) fails();
+    redraw();
+}
+std::array<std::array<float, 2>, 4> Editor::boxOnScreen() const {
+    std::array<std::array<float, 2>, 4> q{};
+    if (m_crop) {
+        const auto [x, y, w, h] = *m_crop;
+        return {toScreen(x, y), toScreen(x + w, y), toScreen(x + w, y + h), toScreen(x, y + h)};
+    }
+    if (!m_box) return q;
+    const Box& k = *m_box;
+    const double c = std::cos(k.turn), s = std::sin(k.turn);
+    constexpr std::array<std::array<double, 2>, 4> at{{{-0.5, -0.5}, {0.5, -0.5}, {0.5, 0.5}, {-0.5, 0.5}}};
+    for (std::size_t i = 0; i < 4; ++i) {
+        const double x = at[i][0] * k.w * k.sx, y = at[i][1] * k.h * k.sy;
+        q[i] = toScreen(k.cx + c * x - s * y, k.cy + s * x + c * y);
+    }
+    return q;
+}
+int Editor::handleAt(float x, float y) const {
+    const auto q = boxOnScreen();
+    for (int i = 0; i < 8; ++i) {
+        const auto& a = q[static_cast<std::size_t>(i / 2)];
+        const auto& b = q[static_cast<std::size_t>((i / 2 + 1) % 4)];
+        const float hx = i % 2 ? (a[0] + b[0]) / 2 : a[0], hy = i % 2 ? (a[1] + b[1]) / 2 : a[1];
+        if (std::fabs(x - hx) <= 8 && std::fabs(y - hy) <= 8) return i;
+    }
+    bool in = false;
+    for (std::size_t i = 0, j = 3; i < 4; j = i++)
+        if ((q[i][1] > y) != (q[j][1] > y) && x < (q[j][0] - q[i][0]) * (y - q[i][1]) / (q[j][1] - q[i][1]) + q[i][0]) in = !in;
+    return in ? 8 : 9;
+}
+
+// ---------------------------------------------------------------- text
+void Editor::typeText(const std::string& t, bool) {
+    if (!m_typing || !photo()) return;
+    Typing& k = *m_typing;
+    k.text = t;
+    if (!k.made) {
+        if (t.empty()) return;
+        Json a = object({{"text", Json(t)}, {"x", Json(k.x)}, {"y", Json(k.y)}, {"boxWidth", Json(k.width)}, {"family", Json(m_opt.family)}, {"weight", Json(m_opt.weight)}, {"size", Json(m_opt.textSize)}, {"align", Json(m_opt.align)}, {"colour", Json(m_front)}, {"live", Json(true)}});
+        if (!run("text.new", a)) { m_typing.reset(); return; }
+        k.id = static_cast<std::uint32_t>(m_info.at("active").asNumber());
+        k.made = true;
+        return;
+    }
+    run("text.set", object({{"id", Json(static_cast<double>(k.id))}, {"text", Json(t)}, {"live", Json(true)}}));
+}
+
+void Editor::pick(double x, double y, bool back) {
+    std::uint8_t px[4] = {};
+    if (x < 0 || y < 0 || x >= m_info.at("width").asNumber() || y >= m_info.at("height").asNumber()) return;
+    if (qd_photo_pixels(photo(), static_cast<int>(x), static_cast<int>(y), 1, 1, px) && px[3]) setColour(hexOf(px[0], px[1], px[2]), back);
+}
+
+// ---------------------------------------------------------------- pointer on the picture
+void Editor::viewDown(const Mouse& m) {
+    if (!photo()) return;
+    const auto [x, y] = toDoc(m.x, m.y);
+    const std::string tool = m.button == 2 ? "hand" : toolNow(m.mods);
+    if (m.button == 1) {  // the layers under the pointer
+        std::vector<Row> rows;
+        if (const std::uint32_t id = qd_photo_layer_at(photo(), static_cast<float>(x), static_cast<float>(y)))
+            for (const LayerRow& r : m_rows)
+                if (r.id == id) { Row k; k.label = "Select \"" + r.j->at("name").asString() + "\""; k.command = "layer.select"; k.args = object({{"id", Json(static_cast<double>(id))}}); rows.push_back(k); rows.push_back({}); rows.back().separator = true; }
+        for (const Menu& menu : m_spec.menus)
+            for (const Row& r : menu.items)
+                if (r.ui == "edit.transform" || r.command == "layer.via.copy" || r.command == "select.none" || r.command == "select.inverse" || r.command == "layer.duplicate" || r.command == "layer.mergeDown") rows.push_back(r);
+        openMenu(std::move(rows), m.x, m.y);
+        return;
+    }
+    const std::string mode = (m.mods & ModShift) && (m.mods & ModAlt) ? "intersect" : m.mods & ModShift ? "add" : m.mods & ModAlt ? "subtract" : m_opt.mode;
+    const bool polygon = tool == "polygonLasso" && !m_polygon.empty();
+    m_drag = {};
+    m_drag.on = true;
+    m_drag.tool = tool;
+    m_drag.x0 = m_drag.x1 = x;
+    m_drag.y0 = m_drag.y1 = y;
+    m_drag.sx = m.x;
+    m_drag.sy = m.y;
+    m_drag.viewX = doc()->x;
+    m_drag.viewY = doc()->y;
+    m_drag.mode = mode;
+    if (tool == "hand") return;
+    if (m_box || m_crop) {
+        m_drag.tool = m_box ? "box" : "cropBox";
+        m_drag.handle = handleAt(m.x, m.y);
+        if (m_box) m_drag.box = *m_box;
+        else {
+            m_drag.rect = *m_crop;
+            // The whole picture is where a crop starts; dragging inside it draws the crop instead of pushing the frame away.
+            const auto [cx, cy, cw, ch] = *m_crop;
+            if (m_drag.handle == 8 && cx == 0 && cy == 0 && cw == m_info.at("width").asNumber() && ch == m_info.at("height").asNumber()) m_drag.handle = 9;
+        }
+        if (m.twice && m_drag.handle == 8) finishTool(true);
+        return;
+    }
+    if (m_typing) {
+        const bool again = tool == "type";
+        finishTool(true);
+        m_drag.on = again;
+        m_drag.tool = tool;
+        m_drag.x0 = m_drag.x1 = x;
+        m_drag.y0 = m_drag.y1 = y;
+        if (!again) return;
+    }
+    if (tool == "zoom") return;
+    if (tool == "eyedropper") { pick(x, y, (m.mods & ModAlt) && m_tool == "eyedropper"); return; }
+    if (tool == "move") {
+        if (m_opt.autoSelect || m_tool != "move") {
+            const std::uint32_t id = qd_photo_layer_at(photo(), static_cast<float>(x), static_cast<float>(y));
+            if (id && id != static_cast<std::uint32_t>(m_info.at("active").asNumber())) run("layer.select", object({{"id", Json(static_cast<double>(id))}, {"add", Json((m.mods & ModShift) != 0)}}));
+        }
+        return;  // the layer moves once the pointer does
+    }
+    if (tool == "lasso") { m_drag.points.push_back({x, y}); return; }
+    if (tool == "polygonLasso") {
+        if (polygon) {
+            const auto s = toScreen(m_polygon.front()[0], m_polygon.front()[1]);
+            if (m.twice || (m_polygon.size() > 2 && std::hypot(s[0] - m.x, s[1] - m.y) < 8)) { finishTool(true); return; }
+        }
+        m_polygon.push_back({x, y});
+        return;
+    }
+    if (tool == "wand") {
+        run("select.similar", object({{"x", Json(x)}, {"y", Json(y)}, {"tolerance", Json(m_opt.tolerance)}, {"contiguous", Json(m_opt.contiguous)}, {"allLayers", Json(m_opt.allLayers)}, {"mode", Json(mode)}}));
+        m_drag.on = false;
+        return;
+    }
+    if (tool == "bucket") {
+        run("edit.bucket", object({{"x", Json(x)}, {"y", Json(y)}, {"tolerance", Json(m_opt.tolerance)}, {"contiguous", Json(m_opt.contiguous)}, {"colour", Json(m_front)}}));
+        m_drag.on = false;
+        return;
+    }
+    if (paints(tool)) {
+        if (tool == "stamp" && (m.mods & ModAlt)) {
+            m_cloneFrom = {{x, y}};
+            m_cloneOffset.reset();
+            m_drag.on = false;
+            say("Copying from here. Paint where it should go.");
+            return;
+        }
+        if (tool == "stamp" && !m_cloneFrom) { m_drag.on = false; say("Alt+click where to copy from first"); return; }
+        if (tool == "stamp" && !m_cloneOffset) m_cloneOffset = {{(*m_cloneFrom)[0] - x, (*m_cloneFrom)[1] - y}};
+        const bool local = tool != "brush" && tool != "eraser" && tool != "stamp";
+        const int ink = tool == "brush" ? QD_INK_PAINT : tool == "eraser" ? QD_INK_ERASE : tool == "stamp" ? QD_INK_CLONE : tool == "blur" ? QD_INK_BLUR : tool == "sharpen" ? QD_INK_SHARPEN
+                      : tool == "dodge" ? QD_INK_DODGE : tool == "burn" ? QD_INK_BURN : m.mods & ModAlt ? QD_INK_SATURATE : QD_INK_DESATURATE;
+        const qd_photo_brush b{m_opt.size, local ? 0.0f : m_opt.hardness / 100, (local ? m_opt.strength : m_opt.opacity) / 100, m_opt.flow / 100, 0, m_opt.pressure, 0};
+        if (!qd_photo_stroke_begin(photo(), ink, &b, m_front.c_str(), static_cast<float>(x), static_cast<float>(y), m.pressure,
+                                   m_cloneOffset ? static_cast<float>((*m_cloneOffset)[0]) : 0, m_cloneOffset ? static_cast<float>((*m_cloneOffset)[1]) : 0)) {
+            fails();
+            m_drag.on = false;
+        }
+        return;
+    }
+    if (tool == "type") {
+        // On a text: go on writing it.
+        const std::uint32_t id = qd_photo_layer_at(photo(), static_cast<float>(x), static_cast<float>(y));
+        for (const LayerRow& r : m_rows)
+            if (r.id == id && r.j->at("kind").asString() == "text") {
+                Typing t;
+                t.id = id;
+                t.text = r.j->at("text").at("text").asString();
+                t.made = true;
+                run("layer.select", object({{"id", Json(static_cast<double>(id))}}));
+                m_typing = std::move(t);
+                m_drag.on = false;
+                return;
+            }
+    }
+}
+
+void Editor::viewDrag(const Mouse& m) {
+    if (!m_drag.on || !photo()) return;
+    auto [x, y] = toDoc(m.x, m.y);
+    const std::string& tool = m_drag.tool;
+    if (!m_drag.moved && std::hypot(m.x - m_drag.sx, m.y - m_drag.sy) < 3 && !paints(tool)) return;
+    const bool first = !std::exchange(m_drag.moved, true);
+    const bool even = (m.mods & ModShift) != 0;
+    if (tool == "hand") {
+        doc()->x = m_drag.viewX + m.x - m_drag.sx;
+        doc()->y = m_drag.viewY + m.y - m_drag.sy;
+        doc()->fitted = false;
+    } else if (tool == "eyedropper") {
+        pick(x, y, false);
+    } else if (paints(tool)) {
+        qd_photo_stroke_to(photo(), static_cast<float>(x), static_cast<float>(y), m.pressure);
+    } else if (tool == "move") {
+        if (first) {
+            if ((m.mods & ModAlt) && !run("layer.duplicate", object({{"live", Json(true)}}))) { m_drag.on = false; return; }
+            if (!qd_photo_transform_begin(photo())) { fails(); m_drag.on = false; return; }
+        }
+        double dx = std::round(x - m_drag.x0), dy = std::round(y - m_drag.y0);
+        if (even) (std::fabs(dx) > std::fabs(dy) ? dy : dx) = 0;
+        qd_photo_transform_to(photo(), 1, 0, 0, 1, dx, dy);
+        m_drag.x1 = m_drag.x0 + dx;
+        m_drag.y1 = m_drag.y0 + dy;
+    } else if (tool == "lasso") {
+        m_drag.points.push_back({x, y});
+    } else if (tool == "box") {
+        Box k = m_drag.box;
+        const double c = std::cos(k.turn), s = std::sin(k.turn), dx = x - m_drag.x0, dy = y - m_drag.y0;
+        if (m_drag.handle == 8) {
+            k.cx += dx;
+            k.cy += dy;
+        } else if (m_drag.handle == 9) {
+            k.turn += std::atan2(y - k.cy, x - k.cx) - std::atan2(m_drag.y0 - k.cy, m_drag.x0 - k.cx);
+            if (even) k.turn = std::round(k.turn / (std::numbers::pi / 12)) * std::numbers::pi / 12;
+        } else {
+            // The side across from the handle stays; Alt keeps the middle, and a corner keeps the shape unless Shift.
+            const double lx = c * dx + s * dy, ly = -s * dx + c * dy;
+            const int h = m_drag.handle;
+            const double hx = h == 0 || h == 7 || h == 6 ? -1 : h == 1 || h == 5 ? 0 : 1, hy = h <= 2 ? -1 : h == 3 || h == 7 ? 0 : 1;
+            const bool middle = (m.mods & ModAlt) != 0;
+            const double w0 = k.w * k.sx, h0 = k.h * k.sy, many = middle ? 2 : 1;
+            double w = w0 + hx * lx * many, hh = h0 + hy * ly * many;
+            if (hx != 0 && hy != 0 && !even) {
+                const double f = std::fabs(w / w0) > std::fabs(hh / h0) ? w / w0 : hh / h0;
+                w = w0 * f;
+                hh = h0 * f;
+            }
+            if (std::fabs(w) < 1) w = w < 0 ? -1 : 1;
+            if (std::fabs(hh) < 1) hh = hh < 0 ? -1 : 1;
+            k.sx = w / k.w;
+            k.sy = hh / k.h;
+            if (!middle) {
+                const double mx = hx * (w - w0) / 2, my = hy * (hh - h0) / 2;
+                k.cx += c * mx - s * my;
+                k.cy += s * mx + c * my;
+            }
+        }
+        m_box = k;
+        sendTransform();
+    } else if (tool == "cropBox") {
+        auto [rx, ry, rw, rh] = m_drag.rect;
+        const double dx = x - m_drag.x0, dy = y - m_drag.y0;
+        const int h = m_drag.handle;
+        if (h == 8) { rx += dx; ry += dy; }
+        else if (h == 9) { rx = std::min(m_drag.x0, x); ry = std::min(m_drag.y0, y); rw = std::fabs(dx); rh = std::fabs(dy); }
+        else {
+            if (h == 0 || h == 7 || h == 6) { const double r = rx + rw; rx = std::min(rx + dx, r - 1); rw = r - rx; }
+            if (h == 2 || h == 3 || h == 4) rw = std::max(1.0, rw + dx);
+            if (h <= 2) { const double b = ry + rh; ry = std::min(ry + dy, b - 1); rh = b - ry; }
+            if (h >= 4 && h <= 6) rh = std::max(1.0, rh + dy);
+        }
+        m_crop = {{rx, ry, std::max(1.0, rw), std::max(1.0, rh)}};
+    } else {
+        if (even && (tool == "marquee" || tool == "ellipseMarquee" || tool == "rectangle" || tool == "ellipse")) {
+            const double s = std::max(std::fabs(x - m_drag.x0), std::fabs(y - m_drag.y0));
+            x = m_drag.x0 + (x < m_drag.x0 ? -s : s);
+            y = m_drag.y0 + (y < m_drag.y0 ? -s : s);
+        } else if (even && (tool == "line" || tool == "gradient")) {
+            const double t = std::round(std::atan2(y - m_drag.y0, x - m_drag.x0) / (std::numbers::pi / 4)) * std::numbers::pi / 4, r = std::hypot(x - m_drag.x0, y - m_drag.y0);
+            x = m_drag.x0 + r * std::cos(t);
+            y = m_drag.y0 + r * std::sin(t);
+        }
+        m_drag.x1 = x;
+        m_drag.y1 = y;
+    }
+    redraw();
+}
+
+void Editor::viewUp(const Mouse& m) {
+    if (!m_drag.on || !photo()) return;
+    const auto d = std::exchange(m_drag, {});
+    m_drag.mode = d.mode;  // a polygon keeps the way it began
+    const std::string& tool = d.tool;
+    const double x = std::min(d.x0, d.x1), y = std::min(d.y0, d.y1), w = std::fabs(d.x1 - d.x0), h = std::fabs(d.y1 - d.y0);
+    if (tool == "hand" || tool == "eyedropper" || tool == "box" || tool == "cropBox" || tool == "polygonLasso") return;
+    if (tool == "zoom") {
+        zoomTo(doc()->zoom * (m.mods & ModAlt ? 1 / 1.5 : 1.5), m.x - m_view.x, m.y - m_view.y);
+    } else if (paints(tool)) {
+        const Tool* t = m_spec.tool(tool);
+        if (!qd_photo_stroke_end(photo(), t ? t->label.c_str() : "Brush")) fails();
+        refresh();
+    } else if (tool == "move") {
+        if (d.moved) { qd_photo_transform_end(photo(), 1, m.mods & ModAlt ? "Duplicate" : "Move"); refresh(); }
+    } else if (selects(tool)) {
+        if (!d.moved) {  // a click with a selection tool lets go of what is selected
+            if (d.mode == "new" && m_info.at("selection").isArray()) run("select.none");
+            return;
+        }
+        const Json how = object({{"mode", Json(d.mode)}, {"feather", Json(m_opt.feather)}, {"antialias", Json(m_opt.antialias)}});
+        Json a = how;
+        if (tool == "lasso") a["points"] = pointsOf(d.points);
+        else {
+            const bool round = tool == "marquee";  // a rectangle holds whole pixels
+            const double l = round ? std::round(x) : x, t = round ? std::round(y) : y;
+            a["x"] = Json(l);
+            a["y"] = Json(t);
+            a["w"] = Json(round ? std::round(x + w) - l : w);
+            a["h"] = Json(round ? std::round(y + h) - t : h);
+        }
+        run(tool == "lasso" ? "select.path" : tool == "marquee" ? "select.rectangle" : "select.ellipse", a);
+    } else if (tool == "gradient") {
+        if (d.moved) run("edit.gradient", object({{"kind", Json(m_opt.radial ? "radial" : "linear")}, {"x0", Json(d.x0)}, {"y0", Json(d.y0)}, {"x1", Json(d.x1)}, {"y1", Json(d.y1)}, {"from", Json(m_front)}, {"to", Json(m_back)}}));
+    } else if (draws(tool)) {
+        if (!d.moved) return;
+        const bool line = tool == "line";
+        run("shape.new", object({{"shape", Json(tool)}, {"x", Json(line ? d.x0 : x)}, {"y", Json(line ? d.y0 : y)}, {"w", Json(line ? d.x1 - d.x0 : w)}, {"h", Json(line ? d.y1 - d.y0 : h)}, {"radius", Json(m_opt.radius)}, {"filled", Json(m_opt.filled)}, {"fillColour", Json(m_front)},
+                                 {"stroke", Json(line ? m_front : m_back)}, {"strokeWidth", Json(line ? std::max(2.0f, m_opt.strokeWidth) : m_opt.strokeWidth)}}));
+    } else if (tool == "type") {
+        Typing t;
+        t.x = x;
+        t.y = d.moved ? y : d.y0 - m_opt.textSize * 0.9;  // a click is where the letters stand
+        t.width = d.moved ? w : 0;
+        m_typing = std::move(t);
+        redraw();
+    }
+}
+
+Cursor Editor::viewCursor(const Mouse& m) const {
+    if (m_docs.empty()) return Cursor::Arrow;
+    const std::string t = toolNow(m.mods);
+    if (t == "hand") return Cursor::Hand;
+    if (m_box || m_crop) {
+        const int h = handleAt(m.x, m.y);
+        constexpr std::array<Cursor, 10> c{Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE, Cursor::SizeNWSE, Cursor::SizeNS, Cursor::SizeNESW, Cursor::SizeWE, Cursor::Move, Cursor::Cross};
+        return c[static_cast<std::size_t>(h)];
+    }
+    if (t == "move") return Cursor::Move;
+    if (t == "type") return Cursor::Text;
+    if (paints(t)) return Cursor::None;  // the brush's own outline is drawn
+    return Cursor::Cross;
+}
+
+}  // namespace foto

@@ -3,11 +3,16 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <zlib.h>
 
@@ -82,6 +87,11 @@ std::string utf16beToUtf8(const uint8_t* p, size_t chars) {
         else { out += static_cast<char>(0xF0 | (c >> 18)); out += static_cast<char>(0x80 | ((c >> 12) & 0x3F)); out += static_cast<char>(0x80 | ((c >> 6) & 0x3F)); out += static_cast<char>(0x80 | (c & 0x3F)); }
     }
     return out;
+}
+
+bool isAdjustment(const std::string& key) {
+    static constexpr std::string_view keys[] = {"levl", "curv", "expA", "hue2", "nvrt", "post", "thrs", "brit", "blnc", "blwh", "phfl", "mixr", "clrL", "selc", "grdm", "vibA"};
+    return std::ranges::find(keys, std::string_view(key)) != std::end(keys);
 }
 
 // Largest channel plane read (a 32000 x 32000 16-bit plane is 2 GB; larger documents are refused, not allocated).
@@ -234,7 +244,7 @@ Result<Document> load(const std::string& path) {
             // Each layer record takes at least 34 bytes, so a count the remaining bytes cannot hold is a corrupt file.
             if (static_cast<size_t>(count) * 34 > r.size() - r.pos()) return makeError("corrupt layer count");
             struct ChanInfo { int16_t id; uint64_t len; };
-            struct Rec { Layer layer; int w = 0, h = 0; std::vector<ChanInfo> chans; };
+            struct Rec { Layer layer; int w = 0, h = 0; std::vector<ChanInfo> chans; std::string groupKey; };
             std::vector<Rec> recs(static_cast<size_t>(count));
             for (auto& rec : recs) {
                 const int32_t top = r.i32(), left = r.i32(), bottom = r.i32(), right = r.i32();
@@ -250,13 +260,28 @@ Result<Document> load(const std::string& path) {
                 rec.layer.blendKey = r.str(4);
                 rec.layer.blend = mapBlend(rec.layer.blendKey);
                 rec.layer.opacity = r.u8() / 255.0f;
-                r.u8(); // clipping
+                rec.layer.clipped = r.u8() != 0;
                 const uint8_t flags = r.u8();
                 rec.layer.visible = (flags & 0x02) == 0;
+                rec.layer.lockAlpha = (flags & 0x01) != 0;
                 r.u8(); // filler
                 const uint32_t extraLen = r.u32();
                 const size_t extraEnd = r.endOf(extraLen);
-                r.skip(r.u32()); // layer mask
+                const uint32_t maskLen = r.u32();
+                const size_t maskEnd = r.endOf(maskLen);
+                if (maskLen >= 18) {
+                    auto& m = rec.layer.mask;
+                    const int32_t mt = r.i32(), ml = r.i32(), mb = r.i32(), mr = r.i32();
+                    const int64_t mw = int64_t(mr) - ml, mh = int64_t(mb) - mt;
+                    if (mw < 0 || mh < 0 || mw > maxSide || mh > maxSide) return makeError("corrupt layer mask bounds");
+                    m.present = true;
+                    m.top = mt; m.left = ml; m.width = static_cast<int>(mw); m.height = static_cast<int>(mh);
+                    m.outside = r.u8();
+                    const uint8_t maskFlags = r.u8();
+                    m.linked = (maskFlags & 1) == 0;
+                    m.enabled = (maskFlags & 2) == 0;
+                }
+                r.seek(maskEnd);
                 r.skip(r.u32()); // blending ranges
                 const uint8_t nameLen = r.u8();
                 rec.layer.name = r.str(nameLen);
@@ -277,11 +302,30 @@ Result<Document> load(const std::string& path) {
                     } else if (key == "lsct" || key == "lsdk") {
                         uint32_t type = r.u32();
                         rec.layer.isGroupMarker = type == 1 || type == 2 || type == 3;
+                        rec.layer.group = type == 1 ? Layer::Group::Open : type == 2 ? Layer::Group::Closed : type == 3 ? Layer::Group::End : Layer::Group::None;
+                        if (len >= 12) {
+                            r.str(4);
+                            rec.groupKey = r.str(4);
+                        }
+                    } else if (key == "iOpa" && len >= 1) {
+                        rec.layer.fill = r.u8() / 255.0f;
+                    } else if (key == "clbl" && len >= 1) {
+                        rec.layer.clipsTogether = r.u8() != 0;
+                    } else if (key == "lspf" && len >= 4) {
+                        const uint32_t locks = r.u32();
+                        rec.layer.lockAlpha = rec.layer.lockAlpha || (locks & 1);
+                        rec.layer.locked = (locks & 0x80000000u) != 0 || (locks & 7) == 7;
+                    } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
+                        rec.layer.blocks[key].assign(r.ptr(), r.ptr() + len);
+                    } else if (isAdjustment(key) && len <= 1 << 20 && r.has(static_cast<size_t>(len))) {
+                        rec.layer.adjustKey = key;
+                        rec.layer.adjustData.assign(r.ptr(), r.ptr() + len);
                     }
                     r.seek(blockEnd + (len % 2)); // blocks are even-padded in practice
                     if (r.pos() > extraEnd) r.seek(extraEnd);
                 }
                 r.seek(extraEnd);
+                if (rec.groupKey.size() == 4) rec.layer.blendKey = rec.groupKey;  // a group's own mode ("pass" by default)
             }
             // Channel image data, in the same order as the records.
             for (auto& rec : recs) {
@@ -289,7 +333,14 @@ Result<Document> load(const std::string& path) {
                 bool hasAlpha = false;
                 for (const auto& ch : rec.chans) {
                     const size_t start = r.pos(), end = start + static_cast<size_t>(ch.len);
-                    // User/vector mask channels (-2, -3) have mask-sized bounds: skip them.
+                    if (auto& m = rec.layer.mask; ch.id == -2 && m.present && m.width > 0 && m.height > 0 && ch.len >= 2) {
+                        const int comp = r.u16();
+                        if (!decodePlane(r, comp, m.width, m.height, doc.depth, psb, end, nullptr, m.grey))
+                            return makeError("failed to decode the mask of layer '" + rec.layer.name + "'");
+                        r.seek(end);
+                        continue;
+                    }
+                    // The vector mask's channel (-3) is a picture of an outline this reader does not keep.
                     if (rec.w <= 0 || rec.h <= 0 || ch.id < -1 || ch.id > 2 || ch.len < 2) { r.seek(end); continue; }
                     const int comp = r.u16();
                     std::vector<uint8_t> plane;
@@ -464,11 +515,17 @@ Result<void> save(const std::string& path, const Document& doc) {
     const size_t li = o.mark();
     const size_t liStart = o.b.size();
     std::vector<const Layer*> layers;
-    for (const auto& l : doc.layers)
-        if (!l.isGroupMarker) layers.push_back(&l);
+    int depth = 0;
+    for (const auto& l : doc.layers) {
+        if (l.group == Layer::Group::End) ++depth;
+        else if (l.isGroupMarker && --depth < 0) return makeError("PSD save: a group has no beginning");
+        layers.push_back(&l);
+    }
+    if (depth != 0) return makeError("PSD save: a group is not closed");
     o.i16(int16_t(-int(layers.size())));  // negative: first alpha channel is the composite's transparency
 
     std::vector<std::array<Packed, 4>> packed(layers.size());
+    std::vector<Packed> packedMasks(layers.size());
     for (size_t k = 0; k < layers.size(); ++k) {
         const Layer& l = *layers[k];
         const int w = l.pixels.width(), h = l.pixels.height();
@@ -477,7 +534,10 @@ Result<void> save(const std::string& path, const Document& doc) {
             for (int c = 0; c < 4; ++c) packed[k][c] = packPlane(pl[c], w, h);
         }
         o.i32(l.top); o.i32(l.left); o.i32(l.top + h); o.i32(l.left + w);
-        o.u16(4);
+        const Layer::Mask& m = l.mask;
+        const bool maskPixels = m.present && m.width > 0 && m.height > 0 && m.grey.size() == static_cast<size_t>(m.width) * m.height;
+        if (maskPixels) packedMasks[k] = packPlane(m.grey, m.width, m.height);
+        o.u16(uint16_t(m.present ? 5 : 4));
         const int16_t ids[4] = {-1, 0, 1, 2};
         const int src[4] = {3, 0, 1, 2};
         for (int c = 0; c < 4; ++c) {
@@ -485,14 +545,29 @@ Result<void> save(const std::string& path, const Document& doc) {
             o.i16(ids[c]);
             o.u32(uint32_t(2 + p.counts.size() * 2 + p.data.size()));
         }
+        if (m.present) {
+            o.i16(-2);
+            o.u32(uint32_t(2 + packedMasks[k].counts.size() * 2 + packedMasks[k].data.size()));
+        }
+        const std::string mode = l.blendKey.size() == 4 ? l.blendKey : std::string(blendKeyFor(l.blend));
         o.str("8BIM");
-        o.str(blendKeyFor(l.blend));
+        o.str(mode == "pass" ? "norm" : mode.c_str());
         o.u8(uint8_t(std::lround(std::clamp(l.opacity, 0.0f, 1.0f) * 255.0f)));
-        o.u8(0);                            // clipping: base
-        o.u8(uint8_t(l.visible ? 0 : 2));   // flags: bit 1 = hidden
+        o.u8(uint8_t(l.clipped ? 1 : 0));
+        // Flags: bit 0 = transparency locked, bit 1 = hidden, bits 3-4 = the pixels mean nothing (groups, adjustments).
+        o.u8(uint8_t((l.lockAlpha ? 1 : 0) | (l.visible ? 0 : 2) | (l.isGroupMarker || !l.adjustKey.empty() ? 0x18 : 0)));
         o.u8(0);
         const size_t extra = o.mark();
-        o.u32(0);  // layer mask
+        if (m.present) {
+            o.u32(20);
+            o.i32(m.top); o.i32(m.left);
+            o.i32(m.top + (maskPixels ? m.height : 0)); o.i32(m.left + (maskPixels ? m.width : 0));
+            o.u8(m.outside);
+            o.u8(uint8_t((m.linked ? 0 : 1) | (m.enabled ? 0 : 2)));
+            o.u16(0);
+        } else {
+            o.u32(0);
+        }
         o.u32(0);  // blending ranges
         // Pascal name (legacy, ASCII only), padded to 4 bytes.
         std::string ascii;
@@ -510,6 +585,35 @@ Result<void> save(const std::string& path, const Document& doc) {
         for (char16_t ch : u) o.u16(uint16_t(ch));
         if ((o.b.size() - lu - 4) % 4) o.u16(0);
         o.patch(lu);
+        if (l.isGroupMarker) {
+            o.str("8BIM"); o.str("lsct");
+            o.u32(12);
+            o.u32(l.group == Layer::Group::End ? 3u : l.group == Layer::Group::Closed ? 2u : 1u);
+            o.str("8BIM"); o.str(mode.c_str());
+        }
+        if (l.fill < 1.0f) {
+            o.str("8BIM"); o.str("iOpa");
+            o.u32(4);
+            o.u8(uint8_t(std::lround(std::clamp(l.fill, 0.0f, 1.0f) * 255.0f)));
+            o.u8(0); o.u16(0);
+        }
+        if (!l.clipsTogether) {
+            o.str("8BIM"); o.str("clbl");
+            o.u32(4);
+            o.u32(0);
+        }
+        if (l.locked || l.lockAlpha) {
+            o.str("8BIM"); o.str("lspf");
+            o.u32(4);
+            o.u32(l.locked ? 0x80000007u : 1u);
+        }
+        if (l.adjustKey.size() == 4) {
+            o.str("8BIM"); o.str(l.adjustKey.c_str());
+            const size_t block = o.mark(), from = o.b.size();
+            o.bytes(l.adjustData);
+            o.padTo(from, 4);
+            o.patch(block);
+        }
         o.patch(extra);
     }
     for (size_t k = 0; k < layers.size(); ++k) {
@@ -519,6 +623,11 @@ Result<void> save(const std::string& path, const Document& doc) {
             o.u16(1);  // RLE
             for (uint16_t n : p.counts) o.u16(n);
             o.bytes(p.data);
+        }
+        if (layers[k]->mask.present) {
+            o.u16(1);
+            for (uint16_t n : packedMasks[k].counts) o.u16(n);
+            o.bytes(packedMasks[k].data);
         }
     }
     o.padTo(liStart, 4);

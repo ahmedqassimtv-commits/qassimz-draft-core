@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "qd/core/JobSystem.h"
 
@@ -130,18 +134,33 @@ inline float dither(int x, int y) {
     return static_cast<float>((h ^ (h >> 16)) & 0xffffu) / 65536.0f;
 }
 
-inline float shown(const Mask& m, int x, int y) {
-    if (!m.enabled) return 1.0f;
-    const int mx = x - m.at.x, my = y - m.at.y;
-    const bool in = m.data && mx >= 0 && my >= 0 && mx < m.at.w && my < m.at.h;
-    const float v = (in ? m.data[static_cast<size_t>(my) * m.at.w + mx] : m.outside) / 255.0f;
-    return 1.0f - m.density * (1.0f - v);
-}
+// How much of each pixel of a row a mask shows.
+class Shown {
+public:
+    Shown(const Mask& m, int x0, int y, int width, int level) {
+        if (!m.enabled) return;
+        const float add = 1.0f - m.density, mul = m.density / 255.0f;
+        m_row.assign(static_cast<size_t>(width), add + mul * m.outside);
+        if (m.raster) {
+            std::vector<uint8_t> grey(static_cast<size_t>(width));
+            m.raster->readRow(x0 - m.at.x, y - m.at.y, width, grey.data(), level);
+            for (size_t i = 0; i < grey.size(); ++i) m_row[i] = add + mul * grey[i];
+        } else if (m.data && y >= m.at.y && y < m.at.y + m.at.h) {
+            const uint8_t* row = m.data + static_cast<size_t>(y - m.at.y) * m.at.w;
+            for (int x = std::max(x0, m.at.x), end = std::min(x0 + width, m.at.x + m.at.w); x < end; ++x)
+                m_row[static_cast<size_t>(x - x0)] = add + mul * row[x - m.at.x];
+        }
+    }
+    float operator[](int i) const { return m_row.empty() ? 1.0f : m_row[static_cast<size_t>(i)]; }
+
+private:
+    std::vector<float> m_row;
+};
 
 // One row of the area. Everything below works a row at a time, so rows are independent and can run anywhere.
 class Row {
 public:
-    Row(int x0, int y, int width) : m_x0(x0), m_y(y), m_width(width) {}
+    Row(int x0, int y, int width, int level) : m_x0(x0), m_y(y), m_width(width), m_level(level) {}
 
     void stack(std::span<const Node> nodes, std::vector<Pixel>& dst) const {
         for (size_t i = 0; i < nodes.size();) {
@@ -151,13 +170,16 @@ public:
             const auto clips = nodes.subspan(i + 1, end - i - 1);
             i = end;
             if (!base.visible) continue;
-            layer(base, clips, dst);
-            if (!base.clipsBlendTogether && !clips.empty()) clipAlone(base, clips, dst);
+            if (!base.clipsBlendTogether && !base.adjust && std::ranges::any_of(clips, &Node::visible)) clipAlone(base, clips, dst);
+            else layer(base, clips, dst);
         }
     }
 
 private:
+    Shown shown(const Mask& m) const { return {m, m_x0, m_y, m_width, m_level}; }
+
     void layer(const Node& n, std::span<const Node> clips, std::vector<Pixel>& dst) const {
+        if (n.adjust) return adjustBelow(n, clips, dst);
         const bool anyClip = n.clipsBlendTogether && std::ranges::any_of(clips, &Node::visible);
         if (n.group && n.blend == Blend::PassThrough && !anyClip) return passThrough(n, dst);
         std::vector<Pixel> own;
@@ -165,11 +187,12 @@ private:
         if (anyClip) clipOnto(own, clips);
         const Blend m = n.blend == Blend::PassThrough ? Blend::Normal : n.blend;
         const FillRule rule = n.group ? FillRule::Alpha : fillRule(m);
+        const Shown mask = shown(n.mask), outline = shown(n.vectorMask);
         for (int i = 0; i < m_width; ++i) {
             const Pixel& s = own[static_cast<size_t>(i)];
             if (s.a <= 0.0f) continue;
             const int x = m_x0 + i;
-            float a = s.a * n.opacity * shown(n.mask, x, m_y) * shown(n.vectorMask, x, m_y);
+            float a = s.a * n.opacity * mask[i] * outline[i];
             Rgb c{s.r, s.g, s.b};
             if (rule == FillRule::Alpha) a *= n.fill;
             else if (n.fill < 1.0f) c = weaken(rule, c, n.fill);
@@ -178,29 +201,30 @@ private:
         }
     }
 
-    // Clipped layers that do not blend as one group each blend with everything below, inside the base's shape.
+    // Clipped layers that do not blend as one group each blend with everything below: the base goes down as if it were
+    // solid, they follow, and the base's own coverage then decides how much of all that shows.
     void clipAlone(const Node& base, std::span<const Node> clips, std::vector<Pixel>& dst) const {
-        std::vector<Pixel> shape;
-        content(base, shape);
-        for (const Node& c : clips) {
-            if (!c.visible) continue;
-            std::vector<Pixel> after(dst);
-            layer(c, {}, after);
-            for (int i = 0; i < m_width; ++i) {
-                const int x = m_x0 + i;
-                const float t = shape[static_cast<size_t>(i)].a * base.opacity * shown(base.mask, x, m_y) * shown(base.vectorMask, x, m_y);
-                fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], t, true);
-            }
+        std::vector<Pixel> own;
+        content(base, own);
+        const Blend m = base.blend == Blend::PassThrough ? Blend::Normal : base.blend;
+        const FillRule rule = base.group ? FillRule::Alpha : fillRule(m);
+        const Shown mask = shown(base.mask), outline = shown(base.vectorMask);
+        std::vector<Pixel> after(dst);
+        for (int i = 0; i < m_width; ++i) {
+            const Pixel& s = own[static_cast<size_t>(i)];
+            if (s.a <= 0.0f) continue;
+            const Rgb c = rule == FillRule::Alpha ? Rgb{s.r, s.g, s.b} : weaken(rule, {s.r, s.g, s.b}, base.fill);
+            over(m, after[static_cast<size_t>(i)], c, rule == FillRule::Alpha ? base.fill : 1.0f);
         }
+        for (const Node& c : clips)
+            if (c.visible) layer(c, {}, after);
+        for (int i = 0; i < m_width; ++i)
+            fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], own[static_cast<size_t>(i)].a * base.opacity * mask[i] * outline[i]);
     }
 
-    // d becomes the mix of d and s by t, in premultiplied terms; `keepShape` leaves d's coverage alone.
-    static void fade(Pixel& d, const Pixel& s, float t, bool keepShape) {
-        const float a = keepShape ? d.a : d.a + (s.a - d.a) * t;
-        if (keepShape) {
-            d = {d.r + (s.r - d.r) * t, d.g + (s.g - d.g) * t, d.b + (s.b - d.b) * t, a};
-            return;
-        }
+    // d becomes the mix of d and s by t, in premultiplied terms.
+    static void fade(Pixel& d, const Pixel& s, float t) {
+        const float a = d.a + (s.a - d.a) * t;
         if (a <= 0.0f) { d = {}; return; }
         const float kd = d.a * (1.0f - t) / a, ks = s.a * t / a;
         d = {d.r * kd + s.r * ks, d.g * kd + s.g * ks, d.b * kd + s.b * ks, a};
@@ -210,6 +234,16 @@ private:
     void content(const Node& n, std::vector<Pixel>& out) const {
         out.assign(static_cast<size_t>(m_width), Pixel{});
         if (n.group) return stack(n.children, out);
+        if (n.raster) {
+            std::vector<uint8_t> bytes(static_cast<size_t>(m_width) * 4);
+            if (!n.raster->readRow(m_x0 - n.at.x, m_y - n.at.y, m_width, bytes.data(), m_level)) return;
+            const uint8_t* p = bytes.data();
+            for (Pixel& o : out) {
+                if (p[3]) o = {p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f, p[3] / 255.0f};
+                p += 4;
+            }
+            return;
+        }
         const int sy = m_y - n.at.y;
         if (!n.rgba || sy < 0 || sy >= n.at.h) return;
         const int from = std::max(0, n.at.x - m_x0), to = std::min(m_width, n.at.x + n.at.w - m_x0);
@@ -232,13 +266,34 @@ private:
     void passThrough(const Node& n, std::vector<Pixel>& dst) const {
         std::vector<Pixel> after(dst);
         stack(n.children, after);
+        const Shown mask = shown(n.mask), outline = shown(n.vectorMask);
         for (int i = 0; i < m_width; ++i) {
-            const float t = n.opacity * n.fill * shown(n.mask, m_x0 + i, m_y) * shown(n.vectorMask, m_x0 + i, m_y);
-            fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], t, false);
+            const float t = n.opacity * n.fill * mask[i] * outline[i];
+            fade(dst[static_cast<size_t>(i)], after[static_cast<size_t>(i)], t);
         }
     }
 
-    int m_x0, m_y, m_width;
+    // An adjustment: what is below with its colours changed goes back on itself through the layer's mode, opacity and
+    // mask. Nothing appears where there was nothing. Layers clipped to it paint inside what it shows.
+    void adjustBelow(const Node& n, std::span<const Node> clips, std::vector<Pixel>& dst) const {
+        std::vector<Pixel> after(dst);
+        for (Pixel& p : after)
+            if (p.a > 0.0f) n.adjust->apply(p.r, p.g, p.b);
+        if (n.clipsBlendTogether && std::ranges::any_of(clips, &Node::visible)) clipOnto(after, clips);
+        const Blend m = n.blend == Blend::PassThrough ? Blend::Normal : n.blend;
+        const Shown mask = shown(n.mask), outline = shown(n.vectorMask);
+        for (int i = 0; i < m_width; ++i) {
+            Pixel& d = dst[static_cast<size_t>(i)];
+            if (d.a <= 0.0f) continue;
+            const Pixel& s = after[static_cast<size_t>(i)];
+            const float a = d.a;
+            Pixel solid{d.r, d.g, d.b, 1.0f};
+            over(m, solid, {s.r, s.g, s.b}, n.opacity * n.fill * mask[i] * outline[i]);
+            d = {solid.r, solid.g, solid.b, a};
+        }
+    }
+
+    int m_x0, m_y, m_width, m_level;
 };
 
 inline uint8_t to8(float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
@@ -255,13 +310,13 @@ std::string_view blendPsdKey(Blend mode) noexcept {
     return i < kKeys.size() ? kKeys[i] : kKeys[0];
 }
 
-void flatten(const std::vector<Node>& nodes, Rect area, uint8_t* out) {
+void flatten(const std::vector<Node>& nodes, Rect area, uint8_t* out, int level) {
     if (area.w <= 0 || area.h <= 0 || !out) return;
     JobSystem::instance().parallelFor(0, static_cast<size_t>(area.h), 8, [&](size_t from, size_t to) {
         std::vector<Pixel> row;
         for (size_t y = from; y < to; ++y) {
             row.assign(static_cast<size_t>(area.w), Pixel{});
-            Row(area.x, area.y + static_cast<int>(y), area.w).stack(nodes, row);
+            Row(area.x, area.y + static_cast<int>(y), area.w, level).stack(nodes, row);
             uint8_t* p = out + y * static_cast<size_t>(area.w) * 4;
             for (const Pixel& c : row) {
                 p[0] = to8(c.r); p[1] = to8(c.g); p[2] = to8(c.b); p[3] = to8(c.a);
