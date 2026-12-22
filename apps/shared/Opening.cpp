@@ -50,15 +50,15 @@ void Opening::prepare(int w, int h, float f) {
     m_shown.resize(n);
     m_pixels.assign(n * 4, 255);
     m_lit = cover(m_look.mark, w, h, m_look.left * f, m_look.top * f, m_look.scale * f);
-    const Three back = parts(m_look.back), near = parts(m_look.near), mid = parts(m_look.mid);
+    const Three back = parts(m_look.back), heart = parts(m_look.heart), mid = parts(m_look.mid);
     const float side = 240 * m_look.scale;
     for (int py = 0; py < h; ++py)
         for (int px = 0; px < w; ++px) {
             const std::size_t i = static_cast<std::size_t>(py) * w + px;
             const float x = (static_cast<float>(px) + 0.5f) / f, y = (static_cast<float>(py) + 0.5f) / f;
-            // radial-gradient(120% 90% at 90% 30%, near 0, mid 38%, back 70%)
+            // radial-gradient(120% 90% at 90% 30%, heart 0, mid 38%, back 70%)
             const float d = std::hypot((x - 0.9f * kWidth) / (1.2f * kWidth), (y - 0.3f * kHeight) / (0.9f * kHeight));
-            m_under[i] = d < 0.38f ? mix(near, mid, d / 0.38f) : mix(mid, back, along(d, 0.38f, 0.70f));
+            m_under[i] = d < 0.38f ? mix(heart, mid, d / 0.38f) : mix(mid, back, along(d, 0.38f, 0.70f));
             m_lit[i] *= along(x, m_look.left, m_look.left + side * 0.38f);  // it comes out of the dark, with no edge on the left
             // Over it: the window's colour from the left, where the words are, and from below, where the loading is.
             const float byLeft = x < 0.34f * kWidth ? 1 - 0.05f * x / (0.34f * kWidth) : 0.95f * (1 - along(x, 0.34f * kWidth, 0.62f * kWidth));

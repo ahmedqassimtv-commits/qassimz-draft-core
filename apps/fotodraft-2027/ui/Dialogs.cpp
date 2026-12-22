@@ -151,7 +151,7 @@ opening::Look openingLook(const Paths& paths) {
     k.light = rgb(0x9FEEF4);
     k.deep = rgb(0x23A3B0);
     k.back = rgb(0x090C0E);
-    k.near = rgb(0x124C54);
+    k.heart = rgb(0x124C54);
     k.mid = rgb(0x0B2025);
     k.mark = {{{0, 0}, {240, 0}, {240, 240}, {0, 240}}, {{240, 102}, {120, 120}, {240, 138}}, {{0, 102}, {120, 120}, {0, 138}}};
     k.markSvg = paths.mark;

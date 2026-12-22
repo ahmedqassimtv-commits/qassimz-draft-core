@@ -17,7 +17,7 @@ using Contour = std::vector<draftui::Canvas::Point>;
 struct Look {
     std::string name, year, version, artwork;
     draftui::Color accent, light, deep;       // the mark's light: its colour, the brightest line across it, its lower part
-    draftui::Color back, near, mid;           // behind it: the window, and the glow from its heart outwards
+    draftui::Color back, heart, mid;          // behind it: the window, and the glow from its heart outwards
     std::vector<Contour> mark;                // on the brand's 240 grid; where contours overlap is cut out
     float left = 300, top = -40, scale = 2.4f;  // where the large one stands
     std::string markSvg, wordmarkSvg;         // the small one, and EffectDraft's own, white
