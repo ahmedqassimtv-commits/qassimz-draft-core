@@ -1254,6 +1254,7 @@ jobs:
           name: filmdraft2027-seam
           path: |
             seam-*.png
+            gap-*.png
             gap-*.err
           if-no-files-found: warn
       - name: Keep the window picture
