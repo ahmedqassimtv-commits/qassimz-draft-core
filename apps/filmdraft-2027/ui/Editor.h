@@ -460,6 +460,11 @@ private:
 
     // ---- drawing helpers (Ui.cpp)
     Color T(Color c) const;
+    // The colour of the window's own gap between panels. Not run through T(): the theme map moves a colour to the same
+    // step of the other ramp, and there is no step below the darkest one, so a near-black gap would come out white on the
+    // light theme. The relationship is what has to hold - the gap darker than the panel and darker than a picture's
+    // margin - and each theme gets the value that gives it.
+    Color gutter() const;
     void text(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
     float measure(std::string_view s, float size, int weight = 400, bool mono = false);
     void icon(std::string_view name, const Rect& r, Color c);
