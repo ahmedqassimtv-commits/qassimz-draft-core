@@ -730,6 +730,9 @@ constexpr Pair kStrings[] = {
     {"Play In to Out", "تشغيل من البداية إلى النهاية"},
     {"Play test tone", "تشغيل نغمة اختبار"},
     {"Play-Stop Toggle", "تشغيل/إيقاف"},
+    // what a drop on the timeline would cover
+    {"Covers clips:", "مقاطع ستُغطّى:"},
+    {"out of sight:", "خارج الشاشة:"},
     // Effect Controls and the workspaces
     {"Motion", "الحركة"},
     {"VIDEO", "الفيديو"},

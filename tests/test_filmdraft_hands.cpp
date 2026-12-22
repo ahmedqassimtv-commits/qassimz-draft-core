@@ -442,3 +442,24 @@ FTEST(filmdraft_the_timeline_travels_to_a_zoom_and_scrolls_at_its_edge) {
     FCHECK(d.ed.timeXForTests(0) <= before);
     d.ed.mouseUp(tl.right() - 16, y, 0);
 }
+
+FTEST(filmdraft_a_drop_says_what_it_would_cover_even_out_of_sight) {
+    Desk d("fd_hand_cover");
+    if (!d.ready) return;
+    const float x0 = d.ed.timeXForTests(0), sec = d.ed.timeXForTests(1) - x0, y = d.ed.trackYForTests(d.v);
+    const auto hold = [&](double from, double to, unsigned mods) {
+        d.ed.mouseMove(x0 + float(from) * sec, y, mods, false);
+        d.ed.mouseDown(x0 + float(from) * sec, y, 0, false, mods);
+        d.ed.mouseMove(x0 + float(to) * sec, y, mods, true);
+        d.paint();
+        const auto c = d.ed.coveredForTests();
+        d.ed.mouseMove(x0 + float(from) * sec, y, 0, true);  // back where it was: nothing is edited
+        d.ed.mouseUp(x0 + float(from) * sec, y, 0);
+        d.paint();
+        return c;
+    };
+    FCHECK(hold(1, 4, 0) == std::make_pair(2, 0));      // A over the end of B and the start of C
+    FCHECK(hold(5, 11, 0) == std::make_pair(0, 0));     // C to an empty place
+    FCHECK(hold(1, 4, kCtrl) == std::make_pair(0, 0));  // inserted: nothing is covered
+    FCHECK(is(d.at(d.a), 0, 2) && is(d.at(d.b), 2, 2) && is(d.at(d.c), 4, 2));
+}

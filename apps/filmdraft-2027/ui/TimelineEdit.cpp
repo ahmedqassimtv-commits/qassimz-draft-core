@@ -421,6 +421,43 @@ void Editor::endGesture() {
     edited();
 }
 
+Editor::Covered Editor::coveredBy(const std::vector<Covered::Part>& places, const std::set<qd_id>& moving) const {
+    Covered out;
+    const double seenFrom = m_scrollSec, seenTo = m_scrollSec + double(m_tlArea.w) / m_pxPerSec;
+    for (const auto& c : m_clips) {
+        if (moving.count(c.id) || c.track >= m_tracks.size()) continue;
+        bool hit = false;
+        for (const auto& p : places) {
+            const double from = std::max(p.from, c.start), to = std::min(p.to, c.start + c.duration);
+            if (p.track != c.track || to - from < 0.5 / std::max(1.0, m_fps)) continue;
+            out.parts.push_back({c.track, from, to});
+            hit = true;
+        }
+        if (!hit) continue;
+        ++out.clips;
+        const TrackView& t = m_tracks[c.track];
+        const float y = m_tlTracks.y + t.y - m_trackScroll;
+        const auto& last = out.parts.back();
+        if (last.to <= seenFrom || last.from >= seenTo || y + t.h <= m_tlTracks.y || y >= m_tlTracks.bottom()) ++out.unseen;
+    }
+    return out;
+}
+
+void Editor::paintCovered(const Covered& c, const Rect& tracks) {
+    for (const auto& p : c.parts) {
+        const TrackView& t = m_tracks[p.track];
+        const float x0 = float(timeToX(p.from)), x1 = float(timeToX(p.to));
+        m_c->fillRoundRect({x0, tracks.y + t.y - m_trackScroll + 1, std::max(2.f, x1 - x0), t.h - 2}, 2, rgba(0xFF6B5773));
+    }
+}
+
+std::string Editor::coveredText(const Covered& c) const {
+    if (!c.clips) return {};
+    std::string s = shownText("Covers clips:") + " " + std::to_string(c.clips);
+    if (c.unseen) s += " · " + shownText("out of sight:") + " " + std::to_string(c.unseen);
+    return s;
+}
+
 // What is drawn over the clips while an edit is made: the copies being carried, the choosing rectangle, and how far the
 // edit has gone, beside the pointer.
 void Editor::paintTimelineGesture(const Rect& tracks) {
@@ -441,6 +478,21 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
             m_c->fillPolygon({{x + 1, cy - 6}, {x + 9, cy}, {x + 1, cy + 6}}, a);
         }
     };
+    // Beside the pointer: how far the edit has gone, and under it what the drop would cover - with the clips that are out
+    // of sight counted apart, because those are the ones an editor loses without noticing.
+    const auto note = [&](const Covered& c, float under) {
+        m_covered = {c.clips, c.unseen};
+        const std::string s = coveredText(c);
+        if (s.empty()) return;
+        paintCovered(c, tracks);
+        const float w = measure(s, 11, 600) + 16;
+        Rect tip{m_mouse.x + 14, m_mouse.y + 18 + under, w, 20};
+        tip.x = std::min(tip.x, m_tlArea.right() - w - 4);
+        tip.y = std::min(tip.y, tracks.bottom() - 24 + under);
+        m_c->fillRoundRect(tip, 4, c.unseen ? rgb(0xB3402F) : rgba(0x101010E6));
+        text(s, tip, 11, rgb(0xFFFFFF), 600, 1);
+    };
+    m_covered = {0, 0};
     if (m_snapLine) {  // where it caught: a line through every track, with a point at each end
         const float x = float(timeToX(*m_snapLine));
         const Color ink = T(C::textStrong);
@@ -459,7 +511,14 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
                 m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
                 m_c->strokeRoundRect(r, 2, 1.5f, a);
             }
-            if (m_mouse.mods & ModCtrl) makesRoom(d->at, nullptr);
+            if (m_mouse.mods & ModCtrl) {
+                makesRoom(d->at, nullptr);
+            } else {
+                std::vector<Covered::Part> places;
+                for (std::size_t i = 0; i < m_tracks.size(); ++i)
+                    if (m_tracks[i].id == d->video || m_tracks[i].id == d->audio) places.push_back({i, d->at, d->at + d->length});
+                note(coveredBy(places, {}), 0);
+            }
         }
         m_snapLine = line;
         return;
@@ -488,6 +547,20 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
             m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
             m_c->strokeRoundRect(r, 2, 1.5f, a);
         }
+    if (g.edit == E::Move && !g.insert) {
+        std::vector<Covered::Part> places;
+        std::set<qd_id> moving = g.copy ? std::set<qd_id>{} : g.clips;
+        for (const auto& c : m_clips) {
+            if (!g.clips.count(c.id)) continue;
+            const Placed p = placed(c);
+            std::size_t row = p.track;
+            if (const int to = int(c.track) + g.trackShift; g.copy && g.trackShift && to >= 0 && to < int(m_tracks.size()) && m_tracks[std::size_t(to)].video == m_tracks[c.track].video)
+                row = std::size_t(to);
+            const double from = c.start + g.delta;
+            places.push_back({row, from, from + c.duration});
+        }
+        note(coveredBy(places, moving), -24);
+    }
     const long long frames = std::llround(g.delta * m_fps);
     const int f = std::max(1, int(std::lround(m_fps)));
     const long long n = std::llabs(frames);

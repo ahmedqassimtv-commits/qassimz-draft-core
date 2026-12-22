@@ -344,6 +344,7 @@ public:
     double positionForTests() const { return m_position; }
     // where the last paint put things on the timeline
     void settleForTests() { while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
+    std::pair<int, int> coveredForTests() const { return m_covered; }
     bool travellingForTests() const { return m_view.on(); }
     float timeXForTests(double t) const { return float(timeToX(t)); }
     float trackYForTests(qd_id id) const {
@@ -999,6 +1000,15 @@ private:
         qd_id video = 0, audio = 0;
         double at = 0, length = 0;
     };
+    // What a drop would cover: the stretches of other clips that would go, and how many of those clips cannot be seen now.
+    struct Covered {
+        struct Part { std::size_t track; double from, to; };
+        std::vector<Part> parts;
+        int clips = 0, unseen = 0;
+    };
+    Covered coveredBy(const std::vector<Covered::Part>& places, const std::set<qd_id>& moving) const;
+    void paintCovered(const Covered& c, const Rect& tracks);
+    std::string coveredText(const Covered& c) const;
     std::optional<Drop> mediaDrop(int item, const Mouse& m);
     double timeToX(double t) const { return m_tlArea.x + (t - m_scrollSec) * m_pxPerSec; }
     double xToTime(float x) const { return std::max(0.0, m_scrollSec + double(x - m_tlArea.x) / m_pxPerSec); }
@@ -1197,6 +1207,7 @@ private:
     bool m_scrubbing = false;                 // the playhead is being dragged along the ruler
     std::chrono::steady_clock::time_point m_lastTick{};
     float m_trackScrollMax = 0;
+    std::pair<int, int> m_covered{0, 0};      // clips the drop being made would cover, and how many are out of sight
     float m_trackScroll = 0;
     Rect m_tlArea;  // the clips area (right of the headers, under the ruler)
     bool m_snap = true, m_linked = true;
