@@ -95,6 +95,7 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
     f << "kind\ttype\tname\tcategory\treplaces\tgpu\tparam\tlabel\tptype\tvalue\tmin\tmax\tchoices\tkeyframes\tnote\n";
 
     std::vector<std::string> failed;
+    std::vector<std::string> notClipEffects;  // sources, composites, transitions: not single-input clip effects
     int effects = 0, rows = 0;
     const std::string clipGet =
         "{\"sequence\":" + std::to_string(m_seq) + ",\"clip\":" + std::to_string(pictureClip) + "}";
@@ -118,7 +119,11 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
         if (!fx) {
             const std::string reason = "the effect could not be added: " + std::string(qd_last_error());
             f << line << "\t(not swept)\t\t\t\t\t\t\t\t" << cell(reason) << '\n';
-            failed.push_back(type + ": " + reason);
+            // An effect that is not a single-input clip effect - a source, a composite, a transition - cannot go on a
+            // clip at all, and that is the engine saying what the effect is, not a defect in it. It is listed with its
+            // reason and it is not counted as a failure; everything else that cannot be added is.
+            if (std::string(qd_last_error()).find("exactly one input") != std::string::npos) notClipEffects.push_back(type);
+            else failed.push_back(type + ": " + reason);
             continue;
         }
         const qd::Json clip = bridge(m_project, "clip.get", clipGet, why);
@@ -126,7 +131,15 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
         for (const auto& ej : clip.at("effects").asArray())
             if (ej.at("id").asString() == std::to_string(fx)) found = &ej;
         if (!found) {
-            const std::string reason = "clip.get did not report the effect that was just added";
+            // What came back, not only that the effect was not in it: a clip.get that failed and a clip.get that
+            // answered without the effect are different faults and each has its own fix.
+            std::string seen = clip.isNull() ? std::string("clip.get answered nothing: ") + why : std::string();
+            if (seen.empty()) {
+                for (const auto& ej : clip.at("effects").asArray())
+                    seen += (seen.empty() ? "clip.get reported: " : ", ") + cell(ej.at("id").asString());
+                if (seen.empty()) seen = "clip.get reported no effects";
+            }
+            const std::string reason = "the effect that was just added is not in the clip's report (" + seen + ")";
             f << line << "\t(not read)\t\t\t\t\t\t\t\t" << cell(reason) << '\n';
             failed.push_back(type + ": " + reason);
         } else {
@@ -165,7 +178,8 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
         if (!fx) {
             const std::string reason = "the effect could not be added: " + std::string(qd_last_error());
             f << line << "\t(not swept)\t\t\t\t\t\t\t\t" << cell(reason) << '\n';
-            failed.push_back(type + ": " + reason);
+            if (std::string(qd_last_error()).find("exactly one input") != std::string::npos) notClipEffects.push_back(type);
+            else failed.push_back(type + ": " + reason);
             continue;
         }
         const qd::Json clip = bridge(m_project, "clip.get", soundGet, why);
@@ -173,7 +187,13 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
         for (const auto& ej : clip.at("audioEffects").asArray())
             if (ej.at("id").asString() == std::to_string(fx)) found = &ej;
         if (!found) {
-            const std::string reason = "clip.get did not report the sound effect that was just added";
+            std::string seen = clip.isNull() ? std::string("clip.get answered nothing: ") + why : std::string();
+            if (seen.empty()) {
+                for (const auto& ej : clip.at("audioEffects").asArray())
+                    seen += (seen.empty() ? "clip.get reported: " : ", ") + cell(ej.at("id").asString());
+                if (seen.empty()) seen = "clip.get reported no sound effects";
+            }
+            const std::string reason = "the sound effect that was just added is not in the clip's report (" + seen + ")";
             f << line << "\t(not read)\t\t\t\t\t\t\t\t" << cell(reason) << '\n';
             failed.push_back(type + ": " + reason);
         } else {
@@ -192,8 +212,8 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
     f.close();
     if (!f) return "effects.sweep: the write to " + out + " failed";
 
-    std::fprintf(stderr, "effects.sweep: %d effects, %d parameter rows, %d failures, written to %s\n", effects, rows,
-                 int(failed.size()), out.c_str());
+    std::fprintf(stderr, "effects.sweep: %d effects, %d parameter rows, %d failures, %d not single-input clip effects, written to %s\n",
+                 effects, rows, int(failed.size()), int(notClipEffects.size()), out.c_str());
     if (failed.empty()) return std::nullopt;
     std::string message = "effects.sweep: " + std::to_string(failed.size()) + " of " + std::to_string(effects) +
                           " effects failed: ";
