@@ -816,6 +816,26 @@ FTEST(filmdraft2027_import_goes_through_the_isolated_checker) {
     FCHECK(!ed.mediaPathsForTests().empty());
 }
 
+// The interface must never wait for the checker. Pressing Import and double-clicking an item in the project panel both
+// come through checkThenImport, and that function used to join the checker thread on the thread that draws the window:
+// a checker that took a moment froze the program before a single file had been imported, which is the freeze the owner
+// reported on both entries. Two imports in a row are used here because the second is the one that used to wait; on this
+// platform the check itself is instant, so what is being proved is that the call returns and queues rather than joins.
+FTEST(filmdraft2027_import_never_waits_on_the_interface_thread) {
+    FakeHost host(freshDir("fd2027_import_nowait"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    ed.importThroughCheckerNoWaitForTests({media});
+    ed.importThroughCheckerNoWaitForTests({media});
+    // Both are in the project once the queue has drained, and the second did not start a second import of the first.
+    for (int i = 0; i < 200 && ed.sandboxBusyForTests(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    FCHECK(!ed.sandboxBusyForTests());
+    FCHECK(ed.mediaPathsForTests().size() == 1);
+}
+
 // A script has no window between its steps, so media.import has to leave the project in the state the step describes.
 // It did not: the step returned as soon as the checker's thread had started, and the step after it - and the acceptance
 // run's sequence step - read a project with nothing in it. This is the check that fails when the import stops waiting
@@ -1030,6 +1050,21 @@ FTEST(filmdraft2027_project_panel_list_and_states) {
     FCHECK(ed.projectListRows().empty());
     ed.projectSearch("");
     FCHECK(ed.projectListRows().size() == 3);
+}
+
+// The Properties panel's empty state: the whole sentence, wrapped when the panel is too narrow for one line. It was
+// drawn on one line with an ellipsis, which at the narrowest window reached the owner as "Select a clip in the
+// Timeline to see its prop...". The check is on the style the painter uses: the pixels need a window, and this is the
+// rule that has to hold on every run.
+FTEST(filmdraft2027_the_properties_empty_state_wraps_instead_of_being_cut) {
+    FakeHost host(freshDir("fd2027_props_empty"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const auto st = ed.propertiesEmptyStyle();
+    FCHECK(st.wrap);       // the panel's own width decides how many lines
+    FCHECK(!st.ellipsis);  // and no line ends in "..."
+    FCHECK(st.lineHeight > st.size);  // the lines have room between them, not packed
 }
 
 FTEST(filmdraft2027_version_is_one_string) {

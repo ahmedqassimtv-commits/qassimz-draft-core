@@ -156,6 +156,41 @@ BTEST(layered_psd_export_with_arabic_names) {
     BCHECK(!d.composite.empty() && ops::meanAbsDiff(d.composite, doc.flatten()) < 0.004f);
 }
 
+// The first PSD in the tests that Photoshop wrote, rather than our own writer: the owner's logo, 1920x1080 8-bit RGB,
+// contributed for exactly this. What it holds: a solid colour fill layer, a vector shape layer (a rounded rectangle,
+// the shape data in 'vscg'), and a text layer whose glyphs are stored as its raster ('TySh' plus the pixel channels).
+// No groups, no masks, no 32-bit, no adjustment layers - so what this proves is the reader on a real file, and the
+// limit it also shows is that a text layer comes in as a picture: the string, the font and the editability do not.
+// The last check is the one that matters: our own compositor over the layers it built has to land on the picture the
+// file itself carries, which is Photoshop's render. Edges differ by a few levels (glyph antialiasing); nothing else.
+BTEST(psd_from_photoshop_reads_its_layers_and_renders_like_the_file) {
+    const std::string path = std::string(QD_SOURCE_DIR) + "/tests/media/real/qassimz-brand-logo.psd";
+    auto r = psd::load(path);
+    BCHECK(r.ok());
+    if (!r) {
+        std::printf("  %s: %s\n", path.c_str(), r.error().message.c_str());
+        return;
+    }
+    const auto& d = r.value();
+    BCHECK(d.width == 1920 && d.height == 1080);
+    BCHECK(d.depth == 8);
+    BCHECK(d.layers.size() == 3);
+    if (d.layers.size() != 3) return;
+    BCHECK(d.layers[0].name == "Color Fill 1");
+    BCHECK(d.layers[1].name == "Rectangle 1");
+    BCHECK(d.layers[2].name == "لورد دي. قاسم");   // the text layer, named in Arabic through 'luni'
+    BCHECK(d.layers[0].pixels.width() == 1920 && d.layers[0].pixels.height() == 1080);
+    BCHECK(!d.layers[1].pixels.empty() && !d.layers[2].pixels.empty());
+    BCHECK(!d.composite.empty());
+    const Image flat = d.flatten();
+    BCHECK(flat.width() == 1920 && flat.height() == 1080);
+    if (!d.composite.empty() && !flat.empty()) {
+        const float diff = ops::meanAbsDiff(flat, d.composite);
+        if (diff >= 0.01f) std::printf("  flatten vs the file's own composite: %.5f\n", diff);
+        BCHECK(diff < 0.01f);
+    }
+}
+
 BTEST(arabic_text_shaping_and_bidi) {
     using namespace text;
     BCHECK(!resolveFont("Noto Sans Arabic").empty());

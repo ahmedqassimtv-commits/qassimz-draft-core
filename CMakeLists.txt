@@ -65,6 +65,22 @@ target_sources(qd_core PRIVATE ${QD_TOKENS_CPP})
 target_include_directories(qd_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/engine/include)
 target_link_libraries(qd_core PUBLIC Threads::Threads ZLIB::ZLIB)
 
+# Vendored third-party effect cores, each its own target so vendored code is compiled exactly as upstream wrote it
+# and never mixed into the engine's own sources. First: shazeus/linear's MIT core (engine/third_party/linear).
+#
+# The vendored objects are added to qd_core instead of being linked as a second static archive. The engine's adapter
+# (engine/src/fx) calls into the vendored core, and the vendored core calls back into the engine for its text seam
+# (linear::measureBitmapText / rasterizeBitmapText, implemented in engine/src/fx/LinearText.cpp on qd::text), so as
+# two archives each needs symbols from the other. GNU ld resolves archives left to right and never goes back, so
+# Graphics.cpp.o was pulled from the linear archive after qd_core.a had already been searched and the seam came out
+# undefined; MSVC resolves across archives in any order, which is why Windows stayed green. Repeating the archive or
+# a link group would fix the link lines that exist today and break again the first time a third archive joins the
+# cycle; adding the objects to qd_core removes the boundary, so there is no order left to get wrong. The vendored
+# code still compiles as its own target, with its own flags.
+add_subdirectory(engine/third_party/linear)
+target_sources(qd_core PRIVATE $<TARGET_OBJECTS:qd_linear_core>)
+target_include_directories(qd_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/engine/third_party/linear/include)
+
 # On Windows the libraries come from vcpkg (vcpkg.json), which also provides pkgconf as a host tool.
 # pkgconf is a host tool: it sits under the host triplet, which may differ from the target triplet
 # (x64-windows-release builds), so look in every installed triplet.
