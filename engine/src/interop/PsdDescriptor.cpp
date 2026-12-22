@@ -1,6 +1,8 @@
 #include "qd/interop/PsdDescriptor.h"
 
 #include <bit>
+#include <cstdint>
+#include <span>
 #include <string>
 #include <utility>
 

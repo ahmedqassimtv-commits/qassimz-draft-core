@@ -1,7 +1,11 @@
 // FotoDraft 2027 - dialogs: one form, filled in differently by each. The picture changes behind it while it is open.
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <functional>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "Editor.h"
 

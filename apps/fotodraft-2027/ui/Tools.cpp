@@ -1,8 +1,12 @@
 // FotoDraft 2027 - the tools: what the pointer does on the picture.
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <numbers>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include "Editor.h"
 

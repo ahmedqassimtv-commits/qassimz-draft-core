@@ -1,8 +1,12 @@
 // EffectDraft Suite - C API of photo documents, the part shared by the desktop library and the web module.
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <exception>
+#include <initializer_list>
 #include <memory>
+#include <string>
+#include <utility>
 
 #include "photo_api.hpp"
 #include "qd/photo/Commands.h"

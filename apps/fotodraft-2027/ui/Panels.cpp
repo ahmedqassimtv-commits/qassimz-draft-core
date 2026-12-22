@@ -1,7 +1,15 @@
 // FotoDraft 2027 - the panels on the right: colour, properties, adjustments, history, layers.
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <functional>
+#include <initializer_list>
+#include <memory>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "Editor.h"
 
@@ -299,7 +307,7 @@ void Editor::drawProperties(const Rect& r) {
              [&](const Rect& b) { number("text.tracking", "Tracking", b, t.at("tracking").asNumber(), -1000, 10000, 10, "", [send](double v, bool live) { send("tracking", Json(v), live); }); });
         const std::string al = t.at("align").asString();
         float ix = x;
-        for (const auto& [to, name, tip] : {std::array{"start", "align-l", "Start of the line"}, {"center", "align-c", "Centre"}, {"end", "align-r", "End of the line"}}) {
+        for (const auto& [to, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"start", "align-l", "Start of the line"}, {"center", "align-c", "Centre"}, {"end", "align-r", "End of the line"}}) {
             iconButton(std::string("talign:") + to, name, {ix, y, 28, 26}, tip, [send, k = std::string(to)] { send("align", Json(k), false); }, al == to);
             ix += 31;
         }

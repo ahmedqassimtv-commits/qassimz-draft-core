@@ -1,6 +1,7 @@
 #pragma once
 // Draft Core engine - what puts colour on a photo layer or its mask: brush strokes, fills, gradients, and the
 // neighbourhood filters. Everything here works on rasters; Document decides which layer and what may be touched.
+#include <cstdint>
 #include <memory>
 #include <vector>
 

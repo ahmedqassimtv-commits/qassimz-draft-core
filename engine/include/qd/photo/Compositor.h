@@ -9,6 +9,7 @@
 //
 // The same source builds into the desktop engine and into the web module (web/), and both must give the same bytes.
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 

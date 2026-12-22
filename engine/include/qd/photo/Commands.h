@@ -4,6 +4,9 @@
 //
 //   run(doc, "layer.set", {"opacity": 0.5})   the active layer, one history step
 //   run(doc, "layer.set", {"opacity": 0.5, "live": true})   while a slider moves: no step; the next call without it adds one
+#include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>

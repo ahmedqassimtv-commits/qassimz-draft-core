@@ -5,12 +5,15 @@
 //
 // A layer holds shared, unchanging pixels (Raster); copying the tree copies pointers. The history is therefore a list
 // of whole states: undo is an assignment, and nothing has to know how to reverse itself.
+#include <array>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "qd/core/Result.h"

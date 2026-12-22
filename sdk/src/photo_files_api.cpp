@@ -1,6 +1,8 @@
 // EffectDraft Suite - C API of photo documents: files (desktop only).
 #include <exception>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "photo_api.hpp"

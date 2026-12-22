@@ -1,7 +1,14 @@
 #include "qd/photo/Adjust.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 namespace qd::photo {
 namespace {

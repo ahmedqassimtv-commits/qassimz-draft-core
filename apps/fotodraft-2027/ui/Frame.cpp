@@ -1,7 +1,14 @@
 // FotoDraft 2027 - drawing: controls, the window's bars, the picture and what lies over it.
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <initializer_list>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 #include "Editor.h"
 
@@ -371,7 +378,7 @@ void Editor::drawOptions(const Rect& r) {
     const std::string& id = m_tool;
     const bool brush = id == "brush" || id == "eraser" || id == "stamp", local = id == "blur" || id == "sharpen" || id == "dodge" || id == "burn" || id == "sponge";
     if (id == "marquee" || id == "ellipseMarquee" || id == "lasso" || id == "polygonLasso" || id == "wand") {
-        for (const auto& [mode, name, tip] : {std::array{"new", "sel-new", "New selection"}, {"add", "sel-add", "Add to the selection (Shift)"}, {"subtract", "sel-sub", "Take away from it (Alt)"}, {"intersect", "sel-int", "Keep only what both hold (Shift+Alt)"}})
+        for (const auto& [mode, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"new", "sel-new", "New selection"}, {"add", "sel-add", "Add to the selection (Shift)"}, {"subtract", "sel-sub", "Take away from it (Alt)"}, {"intersect", "sel-int", "Keep only what both hold (Shift+Alt)"}})
             ic(std::string("mode.") + mode, name, tip, [this, m = std::string(mode)] { m_opt.mode = m; }, m_opt.mode == mode);
         x += 6;
         rule();
@@ -389,7 +396,7 @@ void Editor::drawOptions(const Rect& r) {
     } else if (id == "move") {
         chk("auto", "Auto-select", m_opt.autoSelect);
         rule();
-        for (const auto& [to, name, tip] : {std::array{"left", "obj-l", "Align left edges"}, {"center", "obj-c", "Align horizontal centers"}, {"right", "obj-r", "Align right edges"}, {"top", "obj-t", "Align top edges"}, {"middle", "obj-m", "Align vertical centers"}, {"bottom", "obj-b", "Align bottom edges"}})
+        for (const auto& [to, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"left", "obj-l", "Align left edges"}, {"center", "obj-c", "Align horizontal centers"}, {"right", "obj-r", "Align right edges"}, {"top", "obj-t", "Align top edges"}, {"middle", "obj-m", "Align vertical centers"}, {"bottom", "obj-b", "Align bottom edges"}})
             ic(std::string("align.") + to, name, tip, [this, k = std::string(to)] { if (photo()) run("layer.align", object({{"to", Json(k)}})); });
         x += 6;
         rule();
@@ -431,7 +438,7 @@ void Editor::drawOptions(const Rect& r) {
         if (id == "rectangle") num("radius", "Radius", 62, m_opt.radius, 0, 2000, "px");
     } else if (id == "type") {
         num("text", "Size", 70, m_opt.textSize, 1, 5000, "px");
-        for (const auto& [al, name, tip] : {std::array{"start", "align-l", "Start of the line"}, {"center", "align-c", "Centre"}, {"end", "align-r", "End of the line"}})
+        for (const auto& [al, name, tip] : std::initializer_list<std::array<const char*, 3>>{{"start", "align-l", "Start of the line"}, {"center", "align-c", "Centre"}, {"end", "align-r", "End of the line"}})
             ic(std::string("text.") + al, name, tip, [this, k = std::string(al)] { m_opt.align = k; if (m_typing && m_typing->made) run("text.set", object({{"align", Json(k)}, {"live", Json(true)}})); }, m_opt.align == al);
         x += 6;
         if (m_typing) {

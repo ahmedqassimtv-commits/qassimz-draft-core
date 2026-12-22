@@ -1,12 +1,14 @@
 // FotoDraft 2027's interface: that interface.json promises nothing the engine cannot do, that keys and tools do what
 // they say, and - where there is a canvas (Windows) - a whole job done with the pointer.
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../apps/fotodraft-2027/ui/Editor.h"
