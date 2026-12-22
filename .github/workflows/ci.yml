@@ -1294,6 +1294,34 @@ jobs:
           path: crash-record
           if-no-files-found: warn
 
+      # The seams are out of the build a person installs, and this job builds with them on because every picture and
+      # script step needs them. So the OFF build is proven here, on the same tree: reconfigure without the option (only
+      # the two translation units that read it rebuild), set FILMDRAFT_SHOT and FILMDRAFT_SCRIPT, and require that no
+      # picture appears and that the program is still running. Without this, a green pull request would only say that
+      # the ON build still takes pictures.
+      - name: The build without the seams ignores FILMDRAFT_SHOT and FILMDRAFT_SCRIPT
+        if: always()
+        shell: pwsh
+        run: |
+          cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=OFF
+          if ($LASTEXITCODE -ne 0) { Write-Error 'configure without QD_UI_TEST_SEAMS failed'; exit 1 }
+          cmake --build --preset windows-release --target FilmDraftPro2027
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the build without the seams failed'; exit 1 }
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by the build without the seams'; exit 1 }
+          $shot = Join-Path $env:RUNNER_TEMP 'noseams-shot.png'
+          $script = Join-Path $env:RUNNER_TEMP 'noseams-script.json'
+          Set-Content -Path $script -Value '[["project.create",{"name":"NoSeams","location":"C:/noseams"}]]'
+          $env:FILMDRAFT_SHOT = $shot
+          $env:FILMDRAFT_SCRIPT = $script
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 25
+          $alive = -not $p.HasExited
+          if ($alive) { $p.Kill() }
+          if (Test-Path $shot) { Write-Error 'the build without the seams wrote a picture: the picture seam is compiled in'; exit 1 }
+          if (-not $alive) { Write-Error 'the build without the seams acted on FILMDRAFT_SCRIPT and exited: the script seam is compiled in'; exit 1 }
+          Write-Host 'no picture and still running: the seams are out of this build'
+
   # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
   # shader or GPU-path change could reach main without MSVC ever compiling it. This job compiles it and runs the same
   # tests.
