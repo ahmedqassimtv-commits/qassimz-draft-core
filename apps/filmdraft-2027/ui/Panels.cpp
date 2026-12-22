@@ -607,6 +607,7 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
                     const MediaView md = m_media[std::size_t(i)];
                     if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
                         for (const auto& c : m_clips) {
+                            if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it is not drawn or hit
                             const TrackView& t = m_tracks[c.track];
                             const float ry = m_tlArea.y + t.y - m_trackScroll;
                             if (mm.y >= ry && mm.y < ry + t.h && mm.x >= timeToX(c.start) && mm.x < timeToX(c.start + c.duration)) {
@@ -964,15 +965,22 @@ void Editor::paintTimeline(const Rect& b) {
     ch.down = [this, tracks](const Mouse& m) { timelineDown(m, tracks, false); };
     ch.dbl = [this, tracks](const Mouse& m) { timelineDown(m, tracks, true); };
     ch.right = [this, tracks](const Mouse& m) {
+        // The clip is found first and acted on after the loop: refresh() rebuilds m_clips and m_tracks, so nothing may
+        // hold a reference into either across it, and a clip whose track index outlived its track must not index
+        // m_tracks at all.
+        qd_id target = 0;
         for (const auto& c : m_clips) {
+            if (c.track >= m_tracks.size()) continue;
             const TrackView& t = m_tracks[c.track];
             const float ry = tracks.y + t.y - m_trackScroll;
             if (m.y >= ry && m.y < ry + t.h && m.x >= timeToX(c.start) && m.x < timeToX(c.start + c.duration)) {
-                if (!m_selected.count(c.id)) { m_selected = {c.id}; refresh(); }
-                clipMenu(c.id, m.x, m.y);
-                return;
+                target = c.id;
+                break;
             }
         }
+        if (target == 0) return;
+        if (!m_selected.count(target)) { m_selected = {target}; refresh(); }
+        clipMenu(target, m.x, m.y);
     };
     ch.wheel = rh.wheel;
     // Scrollbars (C-MeterScroll): vertical on the right, the zoom bar along the bottom.
@@ -1001,6 +1009,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     m_sourceActive = false;
     const ClipView* under = nullptr;
     for (const auto& c : m_clips) {
+        if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it cannot be under the pointer
         const TrackView& t = m_tracks[c.track];
         const float ry = tracks.y + t.y - m_trackScroll;
         if (m.y >= ry && m.y < ry + t.h && m.x >= timeToX(c.start) && m.x < timeToX(c.start + c.duration)) under = &c;
@@ -1032,7 +1041,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
             double s = 0;
             if (qd_snap(m_project, m_seq, at, 6 / m_pxPerSec, m_position, 0, &s) == 1) at = s;
         }
-        if (!m_tracks[c.track].locked && qd_clip_split(m_project, m_seq, c.id, at)) edited();
+        if (c.track < m_tracks.size() && !m_tracks[c.track].locked && qd_clip_split(m_project, m_seq, c.id, at)) edited();
         return;
     }
     if (dbl) {  // double-click: the clip's source in the Source monitor
@@ -1047,7 +1056,9 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         m_selected = {c.id};
     }
     refresh();
-    if (m_tracks[c.track].locked || m_exporting) return;
+    // The track may be gone by now: refresh() above rebuilt the lists from the project, so the index is checked
+    // again before it is used. A clip whose track is gone is treated as locked, which is what it is in effect.
+    if (c.track >= m_tracks.size() || m_tracks[c.track].locked || m_exporting) return;
     // Trim at an edge (6 px), else move; snapping to edges, markers and the playhead.
     const float x0 = float(timeToX(c.start)), x1 = float(timeToX(c.start + c.duration));
     const int edge = m.x - x0 < 6 ? 0 : x1 - m.x < 6 ? 1 : -1;
