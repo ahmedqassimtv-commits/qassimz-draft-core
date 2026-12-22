@@ -1075,9 +1075,13 @@ jobs:
             # window, so both of its clamps have to bite and hold it inside: the board's Editing layout keeps the
             # monitor it opens from in the top half, so at no supported size does the real anchor make the clamp
             # bite, and a clamp nothing exercises is not evidence.
-            foreach ($case in @(@{ size = '1440x900'; edge = $false }, @{ size = '1024x640'; edge = $false }, @{ size = '1440x900'; edge = $true })) {
+            # The fourth case is the same size with no press left over: the card is opened by a script click that
+            # goes down AND up, so no control is held. The first three leave the plus button pressed, because the
+            # FILMDRAFT_CLICK hook posts only the button-down (an up would land on the menu or card it opens), and a
+            # picture of a card over a held press is not the same picture as a card with nothing held.
+            foreach ($case in @(@{ size = '1440x900'; edge = $false }, @{ size = '1024x640'; edge = $false }, @{ size = '1440x900'; edge = $true }, @{ size = '1024x640'; edge = $false; released = $true })) {
               $size = $case.size
-              $suffix = if ($case.edge) { "$size-edge" } else { $size }
+              $suffix = if ($case.edge) { "$size-edge" } elseif ($case.released) { "$size-released" } else { $size }
               $winW = [int]($size -split 'x')[0]; $winH = [int]($size -split 'x')[1]
               $png = "$PWD\button-editor-$theme-$suffix.png"
               Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
@@ -1090,9 +1094,10 @@ jobs:
               $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
               $media = $media -replace '\\', '/'
               $json = '[["project.create",{"name":"Buttons"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}]]'
+              if ($case.released) { $json = '[["project.create",{"name":"Buttons"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["ui.clickHit",{"hit":"pgm:buttons"}]]' }
               Set-Content -Path button-editor-steps.json -Value $json -Encoding utf8
               $env:FILMDRAFT_SCRIPT = "$PWD\button-editor-steps.json"
-              $env:FILMDRAFT_CLICK = 'pgm:buttons'
+              if ($case.released) { Remove-Item Env:FILMDRAFT_CLICK -ErrorAction SilentlyContinue } else { $env:FILMDRAFT_CLICK = 'pgm:buttons' }
               $env:FILMDRAFT_LOG_CARD = '1'
               if ($case.edge) { $env:FILMDRAFT_CARD_ANCHOR = "$($winW - 70),$($winH - 50),40,20" }
               else { Remove-Item Env:FILMDRAFT_CARD_ANCHOR -ErrorAction SilentlyContinue }
