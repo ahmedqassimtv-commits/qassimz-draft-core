@@ -330,3 +330,71 @@ FTEST(filmdraft_the_zoom_handles_keep_the_other_end) {
     d.drag(vx, vy, vx, vy + 60);
     FCHECK(std::fabs(d.ed.trackHeightForTests(d.v) - 2 * t0) < 2);
 }
+
+FTEST(filmdraft_effect_controls_every_control_acts) {
+    Desk d("fd_hand_effects");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id blur = qd_effect_add(p, d.seq, d.a, "fx.blur.directional"), second = qd_effect_add(p, d.seq, d.a, "fx.color.brightness_contrast");
+    FCHECK(blur && second);
+    auto effects = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("effects");
+    };
+    d.ed.selectForTests({d.a});
+    d.ed.refreshForTests();
+    d.ed.key('5', fd::ModShift);  // Effect Controls to the front
+    d.paint();
+    const std::string one = std::to_string(blur), two = std::to_string(second);
+    float x, y;
+    // the triangle closes a section: its rows are gone and what is below comes up
+    FCHECK(d.ed.controlPoint("ec:watch:position", &x, &y));
+    FCHECK(d.ed.pressControl("ec:open:motion"));
+    d.paint();
+    FCHECK(!d.ed.controlPoint("ec:watch:position", &x, &y));
+    FCHECK(d.ed.pressControl("ec:open:opacity"));
+    d.paint();
+    // fx turns the effect off, and on again
+    FCHECK(d.ed.pressControl("ec:fx:fx" + one));
+    FCHECK(!effects().asArray()[0].at("enabled").asBool(true));
+    d.paint();
+    FCHECK(d.ed.pressControl("ec:fx:fx" + one));
+    FCHECK(effects().asArray()[0].at("enabled").asBool(false));
+    d.paint();
+    // the second effect carried above the first
+    const auto r = d.group("effect_controls");
+    std::tie(x, y) = d.spot("ec:bar:fx" + one);
+    auto [x2, y2] = d.spot("ec:bar:fx" + two);
+    if (y2 < r.bottom() - 10) {
+        d.drag(r.x + 70, y2, r.x + 70, y - 8);
+        FCHECK(effects().asArray()[0].at("id").asString() == two);
+    }
+    // Delete removes the one that is chosen, and leaves the clip
+    d.ed.key(fd::KeyDelete, 0);
+    FCHECK(effects().size() == 1 && d.ed.clipCountForTests() == 3);
+    // the arrow puts Motion back
+    qd_clip_set_motion(p, d.seq, d.a, "rotation", 30, 0, -1, 0);
+    d.ed.refreshForTests();
+    d.paint();
+    FCHECK(d.ed.pressControl("ec:reset:motion"));
+    const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+    FCHECK(near(qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("motion").at("rotation").asNumber(), 0));
+}
+
+FTEST(filmdraft_a_bin_opens_by_double_click) {
+    Desk d("fd_hand_bins");
+    if (!d.ready) return;
+    const qd_id bin = qd_bin_add(d.ed.projectForTests(), "Footage", 0);
+    FCHECK(bin != 0);
+    d.ed.refreshForTests();
+    d.paint();
+    auto [x, y] = d.spot("bin:" + std::to_string(bin));
+    d.ed.mouseDown(x, y, 0, true, 0);
+    d.ed.mouseUp(x, y, 0);
+    d.paint();
+    float ux, uy;
+    FCHECK(d.ed.controlPoint("prj:up", &ux, &uy));
+    FCHECK(d.ed.pressControl("prj:up"));
+    d.paint();
+    FCHECK(!d.ed.controlPoint("prj:up", &ux, &uy));
+}

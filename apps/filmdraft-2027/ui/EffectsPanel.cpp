@@ -143,6 +143,16 @@ void Editor::paintEffects(const Rect& b) {
                       [this, item](const Mouse& mm) {
                           if (m_carried != Carried::Effect) return;
                           m_carried = Carried::None;
+                          // onto Effect Controls: the clip that is shown there
+                          for (const auto& g : m_groups)
+                              if (inside(g.r, mm.x, mm.y) && g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))] == "effect_controls") {
+                                  for (const auto& c : m_clips)
+                                      if (c.id == m_effectClip && c.track < m_tracks.size()) {
+                                          applyEffect(item.type, item.kind, c.id, m_tracks[c.track].id);
+                                          return;
+                                      }
+                                  return;
+                              }
                           if (!inside(m_tlArea, mm.x, mm.y)) return;
                           const double at = xToTime(mm.x);
                           for (const auto& c : m_clips) {

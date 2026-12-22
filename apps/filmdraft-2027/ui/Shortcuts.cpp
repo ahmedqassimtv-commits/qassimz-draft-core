@@ -634,6 +634,7 @@ bool Editor::runShortcut(const std::string& cmd) {
         return true;
     }
     if (cmd == "Ripple Delete") { removeSelected(true); return true; }
+    if (cmd == "Clear" && m_focus == "effect_controls" && removeChosenEffect()) return true;
     if (cmd == "Clear") { removeSelected(false); return true; }
     if (cmd == "Razor Tool") return tool("blade");
     if (cmd == "Selection Tool") return tool("select");

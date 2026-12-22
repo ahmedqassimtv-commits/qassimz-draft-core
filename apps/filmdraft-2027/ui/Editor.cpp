@@ -1459,8 +1459,8 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Apply Audio Transition") return idle && anySelectedOnTrack(false);
     if (cmd == "Apply Default Transitions to Selection") return idle && !m_selected.empty();
     if (cmd == "Reverse Match Frame") return idle && !m_src.path.empty();
-    if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame") return idle && m_selected.size() == 1 && !m_src.path.empty();
-    if (cmd == "From Bin") return idle && m_selected.size() == 1 && m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size();
+    if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame") return idle && oneTake() && !m_src.path.empty();
+    if (cmd == "From Bin") return idle && oneTake() && m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size();
     if (cmd == "Link Media…") return std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return !m.online; });
     if (cmd == "Speed/Duration…")  // the engine times media, linked and nested clips (not generators)
         return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) { return m_selected.count(c.id) && c.kind != "generator"; });

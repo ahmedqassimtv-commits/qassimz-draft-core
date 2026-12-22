@@ -242,6 +242,9 @@ QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const ch
 /* ---- effects */
 QD_API qd_id qd_effect_add(qd_project* p, qd_id seq, qd_id clip, const char* effect_type);
 QD_API int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect);
+/* An effect of the clip's picture or sound, by its id, one undo step each. what: "enable" (value 1 on, 0 off), "move" (value
+ * = its new place in the order effects are applied in), "remove", "reset" (the values it came with, no keyframes). */
+QD_API int qd_clip_effect_edit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* what, int value);
 /* The stopwatch turned off: every keyframe of a property goes and it keeps its first keyframe's value. effect = 0:
  * the clip's own "position", "scale", "rotation", "anchor", "opacity" or "volume"; else that effect's parameter. */
 QD_API int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);

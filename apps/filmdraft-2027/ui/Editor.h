@@ -5,6 +5,7 @@
 //
 // Screens: Home (board "Home") and Edit (board "Main"): menu bar, header, then the workspace — the engine's docked
 // panel groups (board "Docking") with their tabs, drag and drop, gaps and maximize — and the panels themselves.
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -805,11 +806,41 @@ private:
     void paintProjectNoResults(const Rect& area);
     std::vector<BinView> m_bins;
     std::set<qd_id> m_collapsedBins;
+    qd_id m_openBin = 0;  // the bin the panel is inside; 0 is the project itself
+    std::vector<std::pair<qd_id, Rect>> m_binPlaces;
+    float m_projectScroll = 0, m_projectLength = 0;
+    void openBin(qd_id bin);
+    void carryMedia(int item, const Mouse& m);  // onto the timeline, or into a bin
+    bool oneTake() const { return m_selected.size() == 1 || (m_selected.size() == 2 && isPair()); }
+    bool isPair() const {
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id)) {
+                const auto with = partnersOf(c);
+                return std::any_of(with.begin(), with.end(), [this](qd_id o) { return m_selected.count(o) != 0; });
+            }
+        return false;
+    }
     int m_sortColumn = 0;  // ProjectList's headers: 0 Name, 1 Frame rate, 2 Media start, 3 Media duration, 4 Video info, 5 Codec
     bool m_sortUp = true;
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
     void paintEffectControls(const Rect& b);
+    void editEffect(qd_id fx, const char* what, int value);
+    void dropEffect(qd_id fx, bool audio, int from);
+    bool removeChosenEffect();
+    static const std::vector<std::pair<std::string, std::string>>& blendModes();  // the engine's name, the shown one
+    struct EffectRow {
+        std::string id;
+        qd_id fx = 0;
+        bool audio = false;
+        int place = 0;
+        float y = 0;
+    };
+    std::vector<EffectRow> m_effectRows;   // the bars of the added effects, as the last paint put them
+    std::set<std::string> m_effectsClosed;
+    std::string m_effectChosen;
+    qd_id m_effectClip = 0;
+    float m_effectScroll = 0, m_effectLength = 0, m_effectDropAt = -1;
     void paintMarkers(const Rect& b);
     void paintHistory(const Rect& b);
     void paintInfo(const Rect& b);

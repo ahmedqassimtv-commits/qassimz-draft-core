@@ -862,6 +862,56 @@ int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+// An effect of a clip - of its picture or of its sound - by its id: switched off and on, moved in the order it is applied
+// in, removed, or put back to the values it came with. Each is one undo step.
+int qd_clip_effect_edit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* what, int value) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clipOf(p, *s, clip)) return fail("clip not found");
+    const std::string op = what ? what : "";
+    if (op != "enable" && op != "move" && op != "remove" && op != "reset") return fail("unknown edit '" + op + "'");
+    bool found = false;
+    auto apply = [&](auto& chain, auto fresh, auto on) {
+        const auto it = std::find_if(chain.begin(), chain.end(), [&](const auto& e) { return e->id() == effect; });
+        if (it == chain.end()) return;
+        found = true;
+        if (op == "enable") on(**it);
+        else if (op == "remove") chain.erase(it);
+        else if (op == "reset") { if (auto n = fresh(**it)) *it = n; }
+        else {
+            auto held = *it;
+            chain.erase(it);
+            chain.insert(chain.begin() + std::clamp<std::ptrdiff_t>(value, 0, std::ptrdiff_t(chain.size())), held);
+        }
+    };
+    const char* label = op == "enable" ? (value ? "Turn Effect On" : "Turn Effect Off") : op == "move" ? "Reorder Effects" : op == "remove" ? "Remove Effect" : "Reset Effect";
+    auto r = p->editor->modifyClip(*s, clip, label, [&](Clip& c) {
+        apply(c.effects,
+              [](const Node& e) -> NodePtr {
+                  NodePtr n = NodeRegistry::instance().create(e.typeName());
+                  if (!n) return nullptr;
+                  Json j = n->toJson();
+                  j["id"] = e.toJson().at("id");
+                  j["enabled"] = e.enabled();
+                  return nodeFromJson(j);
+              },
+              [&](Node& e) { e.setEnabled(value != 0); });
+        apply(c.audioEffects,
+              [](const AudioEffect& e) -> AudioEffectPtr {
+                  AudioEffectPtr n = AudioEffectRegistry::instance().create(e.type());
+                  if (!n) return nullptr;
+                  Json j = n->toJson();
+                  j["id"] = e.toJson().at("id");
+                  j["enabled"] = e.enabled();
+                  return audioEffectFromJson(j);
+              },
+              [&](AudioEffect& e) { e.setEnabled(value != 0); });
+    });
+    if (!r) return fail(r);
+    return found ? 1 : fail("effect not found");
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 } // extern "C"
 namespace {
 // An effect of the clip, or a node of its generator graph (a Text layer), by id.
@@ -2929,6 +2979,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
             Json ej = Json::object();
             ej["id"] = Json(e->id()); ej["type"] = e->typeName();
             ej["name"] = e->typeName();
+            ej["enabled"] = e->enabled();
             for (const auto& en : NodeRegistry::instance().entries())
                 if (en.type == e->typeName()) ej["name"] = en.displayName;
             Json ps = Json::array();
@@ -2990,6 +3041,17 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
             Json ps = Json::object();
             for (const auto& [key, prm] : e->params()) ps[key] = double(prm.value.valueAt(local));
             ej["params"] = std::move(ps);
+            Json info = Json::array();  // the same parameters with their names and limits, in the effect's own order
+            for (const auto& [key, prm] : e->params()) {
+                Json pj = Json::object();
+                pj["key"] = key; pj["label"] = prm.label.empty() ? key : prm.label; pj["unit"] = prm.unit;
+                pj["min"] = double(prm.minValue); pj["max"] = double(prm.maxValue); pj["value"] = double(prm.value.valueAt(local));
+                info.push(std::move(pj));
+            }
+            ej["info"] = std::move(info);
+            ej["name"] = e->type();
+            for (const auto& en : AudioEffectRegistry::instance().entries())
+                if (en.type == e->type()) ej["name"] = en.displayName;
             afx.push(std::move(ej));
         }
         j["audioEffects"] = std::move(afx);
