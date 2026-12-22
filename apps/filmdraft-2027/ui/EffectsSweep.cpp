@@ -84,7 +84,10 @@ std::optional<std::string> Editor::runEffectsProbe(const qd::Json& prm) {
     std::fprintf(stderr, "probe: sequence %llu, picture clip %llu on track %d; the editor knows %zu clip(s) over %zu track(s), %zu selected\n",
                  (unsigned long long)m_seq, (unsigned long long)pictureClip, pictureTrack, m_clips.size(), m_tracks.size(),
                  m_selected.size());
-    const std::string params = "{\"sequence\":" + std::to_string(m_seq) + ",\"clip\":" + std::to_string(pictureClip) + "}";
+    // Ids travel as strings, the way the panels and the tests send them: the engine hands out ids above 2^53, and a
+    // JSON number is read as a double, so the low bits go and the method answers "sequence not found" - a lost id
+    // wearing the words of a missing object.
+    const std::string params = "{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" + std::to_string(pictureClip) + "\"}";
     std::string why;
     auto report = [&](const char* when) -> std::optional<std::string> {
         std::string why2;
@@ -155,9 +158,9 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
     std::vector<std::string> notClipEffects;  // sources, composites, transitions: not single-input clip effects
     int effects = 0, rows = 0;
     const std::string clipGet =
-        "{\"sequence\":" + std::to_string(m_seq) + ",\"clip\":" + std::to_string(pictureClip) + "}";
+        "{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" + std::to_string(pictureClip) + "\"}";
     const std::string soundGet =
-        "{\"sequence\":" + std::to_string(m_seq) + ",\"clip\":" + std::to_string(soundClip) + "}";
+        "{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" + std::to_string(soundClip) + "\"}";
 
     // The catalog's own words for the effect, which the engine keeps beside the type.
     auto head = [&](const qd::Json& e, const char* kind, std::string& line) {
