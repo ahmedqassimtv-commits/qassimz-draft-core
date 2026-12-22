@@ -592,19 +592,24 @@ void Editor::paintWorkspace(const Rect& area) {
         m_maximized.clear();
     }
     for (const auto& g : m_groups) paintGroup(g);
-    // Gaps: hovering shows an amber line, dragging resizes both neighbours, a double-click makes them equal.
+    // Gaps: dragging resizes both neighbours, a double-click makes them equal, and the seam is the whole of the
+    // affordance - no circle, no arrow, no line drawn under the pointer (the owner asked for Adobe's behaviour: no
+    // marks, and the panel goes where he puts it). What a drag does show is the region that results, in the same amber
+    // fill and ring the panel drop preview uses, so a theme change moves both together.
     for (const auto& gap : m_gaps) {
         const Rect band = gap.horizontal ? Rect{gap.r.x - 1, gap.r.y, gap.r.w + 2, gap.r.h} : Rect{gap.r.x, gap.r.y - 1, gap.r.w, gap.r.h + 2};
         const std::string id = "gap:" + gap.split + ":" + std::to_string(gap.index);
-        const bool active = hot(id) || (m_drag && m_pressed == id);
-        if (active) {
-            const Rect line = gap.horizontal ? Rect{gap.r.x + 1, gap.r.y, 2, gap.r.h} : Rect{gap.r.x, gap.r.y + 1, gap.r.w, 2};
-            m_c->fillRect(line, T(C::accent));
-            const float cx = gap.r.x + gap.r.w / 2, cy = gap.r.y + gap.r.h / 2;
-            const float mx = gap.horizontal ? cx : std::clamp(m_mouse.x, gap.r.x + 9, gap.r.right() - 9);
-            const float my = gap.horizontal ? std::clamp(m_mouse.y, gap.r.y + 9, gap.r.bottom() - 9) : cy;
-            m_c->fillRoundRect({mx - 9, my - 9, 18, 18}, 9, T(C::accent));
-            text(gap.horizontal ? "↔" : "↕", {mx - 9, my - 9, 18, 18}, 11, C::onAccent, 700, 1);
+        if (m_drag && m_pressed == id) {
+            const float seam = gap.horizontal ? gap.r.x + gap.r.w / 2.0f : gap.r.y + gap.r.h / 2.0f;
+            const float at = gap.horizontal ? std::clamp(m_mouse.x, gap.r.x - 400.0f, gap.r.right() + 400.0f)
+                                            : std::clamp(m_mouse.y, gap.r.y - 400.0f, gap.r.bottom() + 400.0f);
+            const Rect changed = gap.horizontal
+                ? Rect{std::min(seam, at), gap.r.y, std::abs(at - seam), gap.r.h}
+                : Rect{gap.r.x, std::min(seam, at), gap.r.w, std::abs(at - seam)};
+            if (changed.w > 0.5f && changed.h > 0.5f) {
+                m_c->fillRect(changed, T(C::dropFill));
+                m_c->strokeRect(changed, 1.5f, T(C::accent));
+            }
         }
         auto& ht = hit(band, id, gap.horizontal ? Cursor::SizeWE : Cursor::SizeNS);
         ht.down = [this, gap, id](const Mouse&) {
@@ -622,7 +627,7 @@ void Editor::paintWorkspace(const Rect& area) {
         };
     }
     // A panel being dragged: where it would go (amber 25 % with a 1.5 px amber ring) and its tab under the pointer.
-    if (m_dragging && !m_dragPanel.empty()) {
+    if (m_dragging && m_carried == Carried::Panel && !m_dragPanel.empty()) {
         if (m_dropPreview.w > 0) {
             m_c->fillRect(m_dropPreview, T(C::dropFill));
             m_c->strokeRect(m_dropPreview, 1.5f, T(C::accent));
@@ -683,6 +688,7 @@ void Editor::paintGroup(const Group& g) {
             m_focus = p;
             workspaceCall("workspace.activate", "\"panel\":\"" + p + "\"");
             m_dragPanel = p;
+            m_carried = Carried::Panel;
             m_dragging = false;
             m_dragX0 = m.x;
             m_dragY0 = m.y;
@@ -712,6 +718,7 @@ void Editor::paintGroup(const Group& g) {
                             saveWorkspace();
                     m_dragging = false;
                     m_dragPanel.clear();
+                    m_carried = Carried::None;
                     m_dropPreview = {};
                 },
                 Cursor::Arrow);

@@ -613,11 +613,11 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
             // Dragging an item onto the timeline places it there (Overwrite on the track under the pointer).
             startDrag(
                 [this, m0](const Mouse& mm) {
-                    if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_dragPanel = "media";
+                    if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Media;
                 },
                 [this, i](const Mouse& mm) {
-                    if (m_dragPanel != "media") return;
-                    m_dragPanel.clear();
+                    if (m_carried != Carried::Media) return;
+                    m_carried = Carried::None;
                     if (!inside(m_tlArea, mm.x, mm.y) || i >= int(m_media.size())) return;
                     const MediaView md = m_media[std::size_t(i)];
                     if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
