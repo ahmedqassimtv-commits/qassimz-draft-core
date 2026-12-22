@@ -127,7 +127,9 @@ std::optional<std::string> Editor::runEffectsProbe(const qd::Json& prm) {
     if (qd_effect_remove(m_project, m_seq, pictureClip, fx) != 1)
         return "effects.probe: " + type + " was added and read back, but could not be taken off again: " + qd_last_error();
     std::fprintf(stderr, "probe: %s was added, reported back and taken off again\n", type.c_str());
-    return std::nullopt;
+    // An empty string, not std::nullopt: runAcceptanceStep's contract is that a step it does not know answers
+    // std::nullopt, and runCheckScript turns that into "unknown step". A step that succeeded answers nothing.
+    return std::string();
 }
 
 std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
@@ -274,7 +276,7 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
 
     std::fprintf(stderr, "effects.sweep: %d effects, %d parameter rows, %d failures, %d not single-input clip effects, written to %s\n",
                  effects, rows, int(failed.size()), int(notClipEffects.size()), out.c_str());
-    if (failed.empty()) return std::nullopt;
+    if (failed.empty()) return std::string();  // done: std::nullopt would be read as an unknown step
     std::string message = "effects.sweep: " + std::to_string(failed.size()) + " of " + std::to_string(effects) +
                           " effects failed: ";
     for (std::size_t i = 0; i < failed.size(); ++i) message += (i ? "; " : "") + failed[i];
