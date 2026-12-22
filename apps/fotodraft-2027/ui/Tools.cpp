@@ -191,7 +191,12 @@ void Editor::viewDown(const Mouse& m) {
         m_drag.tool = m_box ? "box" : "cropBox";
         m_drag.handle = handleAt(m.x, m.y);
         if (m_box) m_drag.box = *m_box;
-        else m_drag.rect = *m_crop;
+        else {
+            m_drag.rect = *m_crop;
+            // The whole picture is where a crop starts; dragging inside it draws the crop instead of pushing the frame away.
+            const auto [cx, cy, cw, ch] = *m_crop;
+            if (m_drag.handle == 8 && cx == 0 && cy == 0 && cw == m_info.at("width").asNumber() && ch == m_info.at("height").asNumber()) m_drag.handle = 9;
+        }
         if (m.twice && m_drag.handle == 8) finishTool(true);
         return;
     }

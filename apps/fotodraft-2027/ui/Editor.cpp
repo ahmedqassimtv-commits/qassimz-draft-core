@@ -336,8 +336,8 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("view.in")) { if (doc()) zoomTo(doc()->zoom * 1.5, m_view.w / 2, m_view.h / 2); }
     else if (is("view.out")) { if (doc()) zoomTo(doc()->zoom / 1.5, m_view.w / 2, m_view.h / 2); }
     else if (is("view.fit")) fit();
-    else if (is("view.actual")) zoomTo(1 / m_c->scale().factor(), m_view.w / 2, m_view.h / 2);
-    else if (is("view.double")) zoomTo(2 / m_c->scale().factor(), m_view.w / 2, m_view.h / 2);
+    else if (is("view.actual")) zoomTo(m_c ? 1 / m_c->scale().factor() : 1.0, m_view.w / 2, m_view.h / 2);
+    else if (is("view.double")) zoomTo(m_c ? 2 / m_c->scale().factor() : 2.0, m_view.w / 2, m_view.h / 2);
     else if (is("view.extras")) m_extras = !m_extras;
     else if (is("view.rulers")) m_rulers = !m_rulers;
     else if (is("view.panels")) m_panels = !m_panels;

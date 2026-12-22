@@ -433,6 +433,8 @@ endif()
 # the program around it.
 if(QD_BUILD_APPS OR QD_BUILD_TESTS)
   add_subdirectory(apps/filmdraft-2027)
+  # FotoDraft 2027, the same way: the interface everywhere, the program on Windows.
+  add_subdirectory(apps/fotodraft-2027)
 endif()
 
 # ---------------------------------------------------------------- tests (link internals)
@@ -441,7 +443,7 @@ if(QD_BUILD_TESTS)
   file(GLOB QD_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
   add_executable(qd-tests ${QD_TEST_SOURCES})
   # EffectDraftCore: the C API tests call the shipped library, exactly as the apps do.
-  target_link_libraries(qd-tests PRIVATE qd_core EffectDraftCore draftui filmdraft2027_ui)
+  target_link_libraries(qd-tests PRIVATE qd_core EffectDraftCore draftui filmdraft2027_ui fotodraft2027_ui)
   # The input limits header (qcore/base/input_limits.hpp) is part of what the tests prove; qd_core links its qcore
   # modules privately, so the include folder is named here rather than arriving through the link.
   target_include_directories(qd-tests PRIVATE ${PROJECT_SOURCE_DIR}/qcore/engine/qcore-base/include)
