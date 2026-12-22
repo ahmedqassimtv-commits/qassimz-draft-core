@@ -71,10 +71,8 @@ void Editor::paint(Canvas& c, float width, float height) {
             paintHints({0, height - S::hintStrip, width, S::hintStrip});
         }
     }
-    // The pressed state, in one place for every control. A control that acknowledges the press is the difference
-    // between a program that reacts and one that feels dead; doing it here means a new control cannot be drawn without
-    // it. The wash is the design system's own down colour (#131313, the "down" tokens) at 30 %, so a pressed control
-    // goes down and darkens whatever it is drawn on, and it is gone the moment the button is released.
+    // The pressed state, in one place for every control: a button goes down and darkens while it is held. Only buttons
+    // do (pressMark): a panel, a picture, a list or a track is a place to work in and stays as it is.
     //
     // It is washed in two halves, split by the dialog layer, and that split is the point: a popup is above everything,
     // so a control held down UNDER a popup must not paint its wash over the popup. The Button Editor opens on the
@@ -83,17 +81,20 @@ void Editor::paint(Canvas& c, float width, float height) {
     // name from the picture, and the reason this line moved. Controls the dialog draws itself are washed after it, so
     // a pressed OK or Cancel still acknowledges the press.
     const std::size_t washedBeforeDialog = m_nextHits.size();
-    if (!m_pressed.empty() && m_pressed != "tl:clips" && m_pressed != "tl:ruler")  // a place to work in, not a button
+    const auto wash = [this](const Hit& h) {
+        if (const auto r = pressMark(h)) m_c->fillRoundRect(*r, h.round, rgba(0x13131340));
+    };
+    if (!m_pressed.empty())
         for (std::size_t i = 0; i < washedBeforeDialog; ++i)
             if (m_nextHits[i].id == m_pressed) {
-                m_c->fillRect(m_nextHits[i].r, rgba(0x1313134D));
+                wash(m_nextHits[i]);
                 break;
             }
     paintDialog(width, height);
     if (!m_pressed.empty())
         for (std::size_t i = washedBeforeDialog; i < m_nextHits.size(); ++i)
             if (m_nextHits[i].id == m_pressed) {
-                m_c->fillRect(m_nextHits[i].r, rgba(0x1313134D));
+                wash(m_nextHits[i]);
                 break;
             }
     // A dialog fades in over motion::openMs instead of appearing in one step: the layer that has just been drawn is
@@ -108,6 +109,15 @@ void Editor::paint(Canvas& c, float width, float height) {
 }
 
 // ---------------------------------------------------------------- menu bar
+// A press is marked on what is the size of a button and answers a click. Fields being typed in, sliders and edges that
+// are dragged show the press by what they do.
+std::optional<Rect> Editor::pressMark(const Hit& h) const {
+    if (!h.down || h.r.h > 36 || h.r.w > 280 || h.id == m_editId) return std::nullopt;
+    if (h.cursor != Cursor::Arrow && h.cursor != Cursor::Hand) return std::nullopt;
+    if (h.id.find("scroll") != std::string::npos || h.id.rfind("tl:", 0) == 0 || h.id.rfind("gap:", 0) == 0) return std::nullopt;
+    return h.r;
+}
+
 bool Editor::pressControl(const std::string& id) {
     for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it)
         if (it->id == id && it->down) {

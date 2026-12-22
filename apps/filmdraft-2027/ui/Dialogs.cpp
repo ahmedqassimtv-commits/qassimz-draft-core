@@ -254,7 +254,9 @@ void Editor::dialogButton(const std::string& id, const Rect& r, std::string_view
     const bool h = hot(id);
     m_c->fillRoundRect(r, 12, T(primary ? (h ? rgb(0xF5B366) : C::accent) : (h ? C::controlRaised : C::control)));
     text(label, r, 12, primary ? C::onAccent : C::textStrong, primary ? 600 : 400, 1);
-    hit(r, id).down = [action = std::move(action)](const Mouse&) { if (action) action(); };
+    auto& target = hit(r, id);
+    target.round = r.h / 2;
+    target.down = [action = std::move(action)](const Mouse&) { if (action) action(); };
 }
 
 Rect Editor::dialogFrame(const Rect& card, const std::string& title) {

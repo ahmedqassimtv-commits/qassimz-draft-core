@@ -1864,12 +1864,12 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
     for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it) {
         if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
         if (button == 1) {
-            if (it->right) { m_pressed = it->id; fn = it->right; }
+            if (it->right) fn = it->right;
             continue;  // a right click goes to whatever under it has a menu
         }
-        m_pressed = it->id;
         if (dbl && it->dbl) fn = it->dbl;
         else if (it->down) fn = it->down;
+        if (fn) m_pressed = it->id;  // only what answers is pressed: the empty part of a panel is not a button
     }
     const std::string editing = m_editId;
     // The press is drawn before the handler runs, so the control goes down while the button is held even when the

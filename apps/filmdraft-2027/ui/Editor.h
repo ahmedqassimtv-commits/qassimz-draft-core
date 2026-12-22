@@ -352,6 +352,17 @@ public:
             if (c.id == id) return lineArea(c);
         return {};
     }
+    // Where the last paint marked a press, if anywhere.
+    std::optional<Rect> pressMarkForTests() const {
+        for (const auto& h : m_hits)
+            if (h.id == m_pressed) return pressMark(h);
+        return std::nullopt;
+    }
+    std::vector<std::pair<std::string, Rect>> hitsForTests() const {
+        std::vector<std::pair<std::string, Rect>> out;
+        for (const auto& h : m_hits) out.push_back({h.id, h.r});
+        return out;
+    }
     draftui::Color clipColourForTests(qd_id id) const {
         for (const auto& c : m_clips)
             if (c.id == id) return clipLabel(c);
@@ -432,7 +443,9 @@ private:
         std::function<void(float notches, unsigned mods)> wheel;
         // Tooltip (board Tooltips): title, keys, a line of description, why it is disabled (amber)
         std::string tip, tipKeys, tipBody, tipWhy;
+        float round = 4;  // its corners, for the mark of a press
     };
+    std::optional<Rect> pressMark(const Hit& h) const;
     struct Drag {
         std::function<void(const Mouse&)> move;
         std::function<void(const Mouse&)> up;

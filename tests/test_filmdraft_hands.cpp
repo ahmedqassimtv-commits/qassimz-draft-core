@@ -703,6 +703,55 @@ FTEST(filmdraft_new_tracks_take_the_colour_from_preferences) {
     FCHECK(tracks() == before);
 }
 
+// Pressing marks the button that was pressed. Everything else - the empty part of a panel, a picture, a track, a list -
+// stays exactly as bright as it was, in every workspace.
+FTEST(filmdraft_only_buttons_darken_when_pressed) {
+    Desk d("fd_hand_press");
+    if (!d.ready) return;
+    int buttons = 0;
+    for (const char* workspace : {"Editing", "Color", "Audio"}) {
+        d.ed.command(std::string("workspace:") + workspace);
+        d.paint();
+        for (const auto& [id, r] : d.ed.hitsForTests()) {
+            const bool place = r.h > 36 || r.w > 280;
+            if (!place && id.rfind("pgm:", 0) != 0 && id.rfind("src:", 0) != 0) continue;
+            if (place) {  // an empty corner of it
+                d.ed.mouseDown(r.right() - 3, r.bottom() - 3, 0, false, 0);
+                d.paint();
+                const auto mark = d.ed.pressMarkForTests();
+                FCHECK(!mark || (mark->h <= 36 && mark->w <= 280));
+                d.ed.mouseUp(r.right() - 3, r.bottom() - 3, 0);
+                d.paint();
+            } else {
+                ++buttons;
+            }
+        }
+    }
+    FCHECK(buttons > 10);
+    for (const char* place : {"prop:list", "tl:clips", "tl:ruler"}) {
+        d.ed.command("workspace:Editing");
+        d.paint();
+        const auto all = d.ed.hitsForTests();
+        const auto it = std::find_if(all.begin(), all.end(), [&](const auto& h) { return h.first == place; });
+        if (it == all.end()) continue;
+        const auto r = it->second;
+        d.ed.mouseDown(r.right() - 20, r.bottom() - 4, 0, false, 0);
+        d.paint();
+        FCHECK(!d.ed.pressMarkForTests());
+        d.ed.mouseUp(r.right() - 20, r.bottom() - 4, 0);
+        d.paint();
+    }
+    d.ed.command("workspace:Editing");
+    d.paint();
+    const auto [x, y] = d.spot("pgm:Safe Margins");
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.paint();
+    FCHECK(d.ed.pressMarkForTests().has_value());
+    d.ed.mouseUp(x, y, 0);
+    d.paint();
+    FCHECK(!d.ed.pressMarkForTests());
+}
+
 // The line on a clip, by hand: the Pen adds a point and carries it, Ctrl-click bends it, a stretch goes up and down
 // between its points, Delete takes the point and not the clip, and each is one undo. What is drawn is what is played.
 FTEST(filmdraft_a_clips_line_is_drawn_with_the_pen) {
