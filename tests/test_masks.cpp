@@ -301,11 +301,15 @@ MTEST(mask_through_the_public_api) {
     MCHECK(view[90 * 320 + 80] == 255 && view[90 * 320 + 240] == 0);
     MCHECK(qd_effect_set_masks(p, seq, clip, fx, "{}") == 0 && qd_effect_set_masks(p, seq, clip, fx, "[{\"kind\":\"pen\"}]") == 0 && qd_effect_set_masks(p, seq, clip, 5, "[]") == 0);
     int calls = 0;
-    const int tracked = qd_mask_track(p, seq, clip, fx, m.id, 0, 0.4, 0, 0, [](double, void* n) { return ++*static_cast<int*>(n), 1; }, &calls);
-    MCHECK(tracked == 1 && calls >= 10);
+    const std::string track = qd_mask_track(p, seq, clip, fx, m.id, 0, 0.4, 0, 0, [](double, void* n) { return ++*static_cast<int*>(n), 1; }, &calls);
+    MCHECK(!track.empty() && calls >= 10);
+    MCHECK(!info().at("effects").asArray().front().at("masks").asArray().front().at("shape").contains("keys"));  // it only looked
+    MCHECK(qd_mask_take_track(p, seq, clip, fx, m.id, track.c_str()) == 1 && qd_mask_take_track(p, seq, clip, fx, m.id, "{}") == 0);
     MCHECK(info().at("effects").asArray().front().at("masks").asArray().front().at("shape").at("keys").asArray().size() == 11);
     MCHECK(qd_undo(p) == 1);
     MCHECK(!info().at("effects").asArray().front().at("masks").asArray().front().at("shape").contains("keys"));
+    MCHECK(qd_clip_move(p, seq, clip, 2, 0) == 1 && qd_mask_take_track(p, seq, clip, fx, m.id, track.c_str()) == 0);  // it is elsewhere now
+    MCHECK(qd_undo(p) == 1);
     double hues[6];
     MCHECK(qd_clip_main_hues(p, seq, clip, 0, hues, 6) >= 1);
     const double box[] = {w * 0.2, h * 0.2, w * 0.8, h * 0.8};

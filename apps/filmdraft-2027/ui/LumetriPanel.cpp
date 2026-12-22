@@ -79,7 +79,7 @@ void Editor::setEffectNumber(const std::string& type, const std::string& key, do
 // The clip's own colour under the pointer on the Program monitor goes to whoever asked for it.
 void Editor::pickColour(const std::string& what) {
     m_pick = m_pick == what ? std::string() : what;
-    if (!m_pick.empty()) say(shownText(what == "wb" ? "Click something in the picture that should be white or grey" : "Click the colour in the picture"));
+    if (!m_pick.empty()) say(shownText(what == "wb" || what == "cm-white" ? "Click something in the picture that should be white or grey" : "Click the colour in the picture"));
     m_host.invalidate();
 }
 
@@ -98,6 +98,7 @@ void Editor::colourPicked(float x, float y) {
     for (double& c : sum) c /= n;
     const std::string what = m_pick;
     m_pick.clear();
+    if (what.rfind("cm-", 0) == 0) return pickedForMask(what, x, y);
     beginStep();
     if (what == "wb") {
         double t = 0, i = 0;

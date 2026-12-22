@@ -584,7 +584,7 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd == "Maximize Panel") {  // the panel under the pointer, whichever has the keys
         for (const auto& g : m_groups)
-            if (!g.panels.empty() && m_mouse.x >= g.r.x && m_mouse.x < g.r.right() && m_mouse.y >= g.r.y && m_mouse.y < g.r.bottom())
+            if (!g.panels.empty() && mouseIn(m_rtl).x >= g.r.x && mouseIn(m_rtl).x < g.r.right() && m_mouse.y >= g.r.y && m_mouse.y < g.r.bottom())
                 m_focus = g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))];
         command("Maximize Frame");
         return true;

@@ -23,6 +23,11 @@ std::string plain(double v) {
     std::snprintf(s, sizeof s, std::fabs(r - std::round(r)) < 0.05 ? "%.0f" : "%.1f", r == 0 ? 0.0 : r);
     return s;
 }
+std::string fine(double v) {
+    char s[32];
+    std::snprintf(s, sizeof s, "%.2f", std::fabs(v) < 0.005 ? 0.0 : v);
+    return s;
+}
 }  // namespace
 
 void Editor::commitTyping() {
@@ -41,7 +46,7 @@ void Editor::commitTyping() {
 // A number that is pulled or typed, with its unit after it. Returns where it ends.
 float Editor::valueCell(const std::string& id, float x, float cy, double value, const char* unit, double lo, double hi, double perPx, bool on,
                         std::function<void(double)> set) {
-    const std::string number = plain(value);
+    const std::string number = m_fineValue ? fine(value) : plain(value);
     const bool typing = m_typing && m_typing->id == id && m_editId == id;
     const float w = measure(number, 12, 400) + 1;
     if (typing) {
@@ -84,7 +89,24 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
     return end;
 }
 
-void Editor::paintProperties(const Rect& b) {
+void Editor::paintProperties(const Rect& all) {
+    // Two pages where there is a grade to show: the clip's own numbers, and its colour.
+    Rect b = all;
+    const bool grade = colourMode() || (m_cm.info.isObject() && !m_selected.empty() && m_cm.clip == *m_selected.begin() && colourEffect());
+    if (grade) {
+        const float tab = std::min(110.f, (all.w - 2 * S::stripInset) / 2);
+        for (int i = 0; i < 2; ++i) {
+            const bool colour = i == 1, on = m_cm.colourTab == colour;
+            const Rect r{all.x + S::stripInset + float(i) * tab, all.y + 8, tab - 4, S::control};
+            const std::string id = colour ? "prop:tab:color" : "prop:tab:video";
+            if (on || hot(id)) m_c->fillRoundRect(r, 4, T(on ? C::controlRaised : C::control));
+            text(colour ? "Color" : "Video", {r.x, r.y + 5, r.w, 14}, 12, on ? C::textStrong : C::textMuted, on ? 600 : 400, 1);
+            hit(r, id, Cursor::Hand).down = [this, colour](const Mouse&) { m_cm.colourTab = colour; };
+        }
+        m_c->fillRect({all.x, all.y + 39, all.w, 1}, T(C::barBorder));
+        b = {all.x, all.y + 40, all.w, std::max(0.f, all.h - 40)};
+        if (m_cm.colourTab) return paintColourProperties(b);
+    }
     // A text layer's properties are its text (board Captions: the Properties tab shows the caption's style).
     if (m_clipInfo.isObject() && m_clipInfo.at("generator").isArray())
         for (const auto& n : m_clipInfo.at("generator").asArray())

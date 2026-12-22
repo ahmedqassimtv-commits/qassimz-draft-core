@@ -153,8 +153,8 @@ void Editor::paintEffects(const Rect& b) {
                                       }
                                   return;
                               }
-                          if (!inside(m_tlArea, mm.x, mm.y)) return;
-                          const double at = xToTime(mm.x);
+                          if (!inside(m_tlArea, m_mouse.x, m_mouse.y)) return;  // the timeline is never mirrored
+                          const double at = xToTime(m_mouse.x);
                           for (const auto& c : m_clips) {
                               const TrackView& t = m_tracks[c.track];
                               const float ty = m_tlArea.y + t.y;

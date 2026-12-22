@@ -180,7 +180,8 @@ void Editor::paintCarried(docking::Clock::time_point now) {
     std::string label = panelTitle(m_dragPanel);
     if (m_dragGroup.size() > 1) label += "  +" + std::to_string(m_dragGroup.size() - 1);
     const float tw = measure(label, 12, 600);
-    Rect tab{m_mouse.x + 14, m_mouse.y + 8, tw + 20, 24};
+    const Mouse at = mouseIn(m_mirrored);
+    Rect tab{at.x + 14, at.y + 8, tw + 20, 24};
     tab.x = std::min(tab.x, m_area.right() - tab.w - 4);
     tab.y = std::min(tab.y, m_area.bottom() - tab.h - 4);
     for (int i = 3; i > 0; --i)

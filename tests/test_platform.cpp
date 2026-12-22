@@ -107,7 +107,7 @@ PTEST(workspace_presets_follow_their_boards) {
         for (const auto& pr : w.layout(1432, 822, ws::kGutter)) if (pr.panel == panel) return pr.rect;
         return ws::Rect{};
     };
-    auto color = ws::preset("effect", "Color").value();
+    auto color = ws::preset("effect", "Color with Timeline").value();
     PCHECK(std::abs(at(color, "scopes").w - 330) <= 1 && std::abs(at(color, "program").w - 764) <= 1);
     PCHECK(std::abs(at(color, "lumetri_color").w - 330) <= 1 && at(color, "lumetri_color").h == 822);
     auto audio = ws::preset("effect", "Audio").value();

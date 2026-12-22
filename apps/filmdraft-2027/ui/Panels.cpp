@@ -129,6 +129,8 @@ void Editor::paintPanel(const std::string& id, const Rect& bIn) {
     else if (id == "effects") paintEffects(b);
     else if (id == "markers") paintMarkers(b);
     else if (id == "lumetri_color") paintLumetri(b);
+    else if (id == "color_controls") paintColorControls(b);
+    else if (id == "clip_grid") paintClipGrid(b);
     else if (id == "scopes") paintScopes(b);
     else if (id == "audio_mixer") paintAudioMixer(b);
     else if (id == "essential_sound") paintEssentialSound(b);
@@ -199,10 +201,13 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             if (w != fw || h != fh || frame.empty()) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
             fw = w;
             fh = h;
+            const long long was = fi;
             fi = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
+            if (program && fi != was) ++m_pictureStamp;
         }
     }
     const Rect inner = pic;
+    bool overPicture = false;  // the masks of a grade and the scope of its control lie on it, above the picture's own hits
     if (pb && !frame.empty() && fi >= 0) {
         // black under the frame's own aspect (what Premiere shows for an empty or letterboxed sequence)
         const double aspect = program ? double(m_seqW) / std::max(1, m_seqH) : double(fw) / std::max(1, fh);
@@ -215,7 +220,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             if (!m_pick.empty()) {
                 m_c->strokeRoundRect(m_picture, 0, 2, T(C::accent));
                 hit(m_picture, "pgm:pick", Cursor::Hand).down = [this](const Mouse& m) { colourPicked(m.x, m.y); };
-            }
+            } else overPicture = true;
         }
     } else if (program && m_seq == 0) {
         // Board States: the Program monitor with no sequence open.
@@ -264,6 +269,10 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     auto& ph = hit(pic, side + ":pic");
     ph.down = [this, program](const Mouse&) { m_sourceActive = !program; m_focus = program ? "program" : "source"; };
     ph.dbl = [this, program](const Mouse&) { m_sourceActive = !program; togglePlay(); };
+    if (overPicture) {
+        paintMasksOnPicture();
+        paintColourHud();
+    }
     // Row 1: timecode (amber), Fit, quality, wrench, duration.
     const double pos = program ? m_position : m_src.position;
     const double fps = program ? m_fps : m_src.fps;
@@ -936,15 +945,16 @@ void Editor::carryMedia(int i, const Mouse& m0) {
     startDrag(
         [this, m0](const Mouse& mm) {
             if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Media;
-            if (m_carried == Carried::Media) (void)mediaDrop(m_selectedMedia, mm);  // for the line where it snaps
+            if (m_carried == Carried::Media) (void)mediaDrop(m_selectedMedia, m_mouse);  // for the line where it snaps
         },
-        [this, i](const Mouse& mm) {
+        [this, i](const Mouse& seen) {
+            const Mouse mm = m_mouse;  // the timeline is never mirrored; the list the file came from may be
             if (m_carried != Carried::Media) return;
             m_carried = Carried::None;
             m_snapLine.reset();
             if (i >= int(m_media.size())) return;
             for (const auto& place : m_binPlaces)  // onto a bin: into it
-                if (inside(place.second, mm.x, mm.y)) {
+                if (inside(place.second, seen.x, seen.y)) {
                     const qd_id item = m_media[std::size_t(i)].id;
                     if (qd_panel_move(m_project, &item, 1, place.first) >= 0) edited();
                     return;

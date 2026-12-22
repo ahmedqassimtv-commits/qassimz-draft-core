@@ -67,6 +67,7 @@ Editor::Hit& Editor::hit(const Rect& r, std::string id, Cursor cursor) {
     h.r = r;
     h.id = std::move(id);
     h.cursor = cursor;
+    h.mirrored = m_mirrored;
     m_nextHits.push_back(std::move(h));
     return m_nextHits.back();
 }
@@ -109,13 +110,14 @@ void Editor::endStep() {
 
 void Editor::startDrag(std::function<void(const Mouse&)> move, std::function<void(const Mouse&)> up, Cursor cursor) {
     m_drag = Drag{std::move(move), std::move(up), cursor};
+    m_drag->mirrored = m_handlesMirrored;
     beginStep();
     m_host.capture(true);
     m_host.setCursor(cursor);
 }
 
 std::string Editor::menu(const std::vector<draftui::MenuItem>& items, float x, float y) {
-    return m_host.popupMenu(items, x, y, -1);
+    return m_handlesMirrored ? m_host.popupMenu(items, m_w - x, y, kMenuToTheLeft) : m_host.popupMenu(items, x, y, -1);
 }
 
 }  // namespace fd

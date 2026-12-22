@@ -711,7 +711,7 @@ FTEST(filmdraft_only_buttons_darken_when_pressed) {
     Desk d("fd_hand_press");
     if (!d.ready) return;
     int buttons = 0;
-    for (const char* workspace : {"Editing", "Color", "Audio"}) {
+    for (const char* workspace : {"Editing", "Color", "Color with Timeline", "Audio"}) {
         d.ed.command(std::string("workspace:") + workspace);
         d.paint();
         for (const auto& [id, r] : d.ed.hitsForTests()) {
@@ -759,7 +759,7 @@ FTEST(filmdraft_only_buttons_darken_when_pressed) {
 FTEST(filmdraft_the_colour_panel_grades_by_hand) {
     Desk d("fd_hand_lumetri");
     if (!d.ready) return;
-    d.ed.command("workspace:Color");
+    d.ed.command("workspace:Color with Timeline");
     d.ed.selectForTests({d.a});
     d.ed.refreshForTests();
     d.paint();
@@ -926,4 +926,136 @@ FTEST(filmdraft_a_clips_line_is_drawn_with_the_pen) {
     d.ed.mouseUp(at(1.0), top + (low - top) / 2, 1);
     d.paint();
     FCHECK(line().empty());
+}
+
+// Color Mode by hand: a control pressed and let go stays in hand until the next press, Escape gives back what was there,
+// adjustments are added, copied and taken away, and a mask is drawn, moved, made softer and undone.
+FTEST(filmdraft_color_mode_grades_at_the_picture) {
+    Desk d("fd_hand_color_mode");
+    if (!d.ready) return;
+    d.ed.command("workspace:Color");
+    d.paint();
+    const auto modes = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+        const auto r = qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read")).value();
+        std::vector<qd::Json> out;
+        for (const auto& fx : r.at("result").at("effects").asArray())
+            if (fx.at("type").asString() == "fx.color.mode") out.push_back(fx);
+        return out;
+    };
+    const auto value = [&](const char* key) {
+        const auto m = modes();
+        if (!m.empty())
+            for (const auto& p : m.back().at("params").asArray())
+                if (p.at("key").asString() == key) return p.at("value").asNumber();
+        return -999.0;
+    };
+    FCHECK(modes().empty());  // the first change makes the adjustment, not the visit
+    const auto [x, y] = d.spot("cm:knob:contrast");
+    d.ed.mouseMove(x, y, 0, false);
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseUp(x, y, 0);
+    for (int i = 1; i <= 10; ++i) d.ed.mouseMove(x, y - float(i) * 5, 0, false);  // no button is down
+    d.paint();
+    FCHECK(modes().size() == 1 && std::fabs(value("contrast") - 1.3) < 0.02 && value("pivot") == 0);
+    d.ed.mouseDown(x, y - 50, 0, false, 0);
+    d.ed.mouseUp(x, y - 50, 0);
+    d.ed.mouseMove(x, y - 90, 0, false);
+    d.paint();
+    FCHECK(std::fabs(value("contrast") - 1.3) < 0.02);  // put down
+    d.ed.key('Z', kCtrl);
+    d.paint();
+    FCHECK(modes().empty());  // one step, the adjustment with it
+    d.ed.key('Z', kCtrl | kShift);
+    d.paint();
+    d.drag(x, y, x + 60, y);  // held down: sideways is the second value
+    FCHECK(value("pivot") > 0.02 && std::fabs(value("contrast") - 1.3) < 0.02);
+    const double pivot = value("pivot");
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseUp(x, y, 0);
+    d.ed.mouseMove(x, y - 60, 0, false);
+    FCHECK(value("contrast") > 1.5);
+    d.ed.key(0x1B, 0);
+    d.paint();
+    FCHECK(std::fabs(value("contrast") - 1.3) < 0.02 && std::fabs(value("pivot") - pivot) < 1e-6);
+    // a colour is a place: both values at once
+    const auto [bx, by] = d.spot("cm:knob:balance");
+    d.drag(bx, by, bx + 30, by - 40);
+    FCHECK(std::fabs(value("balanceX") - 0.075) < 0.01 && std::fabs(value("balanceY") - 0.1) < 0.01);
+    FCHECK(d.ed.pressControl("cm:eye:tone"));
+    d.paint();
+    FCHECK(value("toneOff") == 1);
+    FCHECK(d.ed.pressControl("cm:back:tone"));
+    d.paint();
+    FCHECK(value("contrast") == 1 && value("balanceX") == 0);
+
+    // a mask, drawn on the picture
+    FCHECK(d.ed.pressControl("cm:mask"));
+    d.paint();
+    const auto [px, py] = d.spot("cm:draw");
+    d.drag(px - 80, py - 60, px + 80, py + 60);
+    const auto masks = [&] { return modes().back().contains("masks") ? modes().back().at("masks").asArray() : qd::Json::Array{}; };
+    FCHECK(masks().size() == 1 && masks()[0].at("kind").asString() == "ellipse");
+    const std::string shape = masks()[0].at("shapeNow").asString();
+    d.drag(px, py, px + 30, py);
+    FCHECK(masks()[0].at("shapeNow").asString() != shape);
+    const double feather = masks()[0].at("featherNow").asNumber();
+    const auto [fx, fy] = d.spot("cm:mask:feather");
+    d.drag(fx, fy, fx + 25, fy);
+    FCHECK(masks()[0].at("featherNow").asNumber() > feather + 10);
+    FCHECK(d.ed.pressControl("cp:mk:feather"));  // the diamond keys it
+    d.paint();
+    FCHECK(masks()[0].at("feather").contains("keys"));
+    d.ed.key(0x2E, 0);  // Delete, with the pointer's work on the picture: the mask, not the clip
+    d.paint();
+    FCHECK(masks().empty() && d.ed.clipCountForTests() == 3);
+
+    // the sequence's own grade is another place
+    d.host.answers.push_back("Black and White");
+    FCHECK(d.ed.pressControl("cm:add:Sequence"));
+    d.paint();
+    FCHECK(modes().size() == 1);
+    std::vector<unsigned char> frame(1920 * 1080 * 4);
+    const qd_id grade = qd_sequence_grade(d.ed.projectForTests(), d.seq);
+    FCHECK(grade != 0 && std::string(qd_effect_copy(d.ed.projectForTests(), d.seq, grade, 0)).empty());
+    // short and narrow windows keep every control apart
+    for (const auto& [id, r] : d.ed.hitsForTests()) {
+        if (id.rfind("cm:knob:", 0) != 0) continue;
+        for (const auto& [other, q] : d.ed.hitsForTests())
+            if (other.rfind("cm:knob:", 0) == 0 && other != id && other.find(id) == std::string::npos && id.find(other) == std::string::npos)
+                FCHECK(r.right() <= q.x || q.right() <= r.x || r.bottom() <= q.y || q.bottom() <= r.y);
+    }
+}
+
+// In the mirrored interface a press lands on what is drawn under the pointer: panels that read from the right are drawn
+// there by the canvas, and the pointer has to follow them.
+FTEST(filmdraft_a_press_lands_where_it_is_drawn_when_mirrored) {
+    Desk d("fd_hand_mirrored");
+    if (!d.ready) return;
+    std::ofstream(d.host.dir + "/preferences.json") << "{\"Appearance/Interface language\":\"\xd8\xa7\xd9\x84\xd8\xb9\xd8\xb1\xd8\xa8\xd9\x8a\xd8\xa9\",\"Appearance/Right-to-left panel layout\":true}";
+    d.ed.reloadPrefsForTests();
+    d.paint();
+    FCHECK(d.ed.rtlLayout());
+    const auto [x, y] = d.spot("ws:Color");
+    FCHECK(x < 720);  // the workspaces are on the left now
+    d.ed.mouseMove(x, y, 0, false);
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseUp(x, y, 0);
+    d.paint();
+    FCHECK(d.group("color_controls").w > 0);
+    const auto [kx, ky] = d.spot("cm:knob:contrast");
+    FCHECK(kx > 720);  // the first control is the rightmost
+    d.drag(kx, ky, kx, ky - 40);
+    const auto all = d.ed.hitsForTests();
+    const auto at = std::find_if(all.begin(), all.end(), [](const auto& h) { return h.first == "cm:draw" || h.first == "pgm:pic"; });
+    FCHECK(at != all.end());
+    // a panel that keeps its direction still answers where it is
+    d.ed.command("workspace:Editing");
+    d.paint();
+    const double before = d.ed.positionForTests();
+    const auto [rx, ry] = d.spot("tl:ruler");
+    d.ed.mouseDown(rx + 60, ry, 0, false, 0);
+    d.ed.mouseUp(rx + 60, ry, 0);
+    d.paint();
+    FCHECK(d.ed.positionForTests() > before);
 }

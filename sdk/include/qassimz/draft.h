@@ -307,6 +307,13 @@ QD_API int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, 
 /* The grade of a whole sequence: a clip that every effect and mask function takes, over the finished frame. It is on no
  * track, and always there. 0 when there is no such sequence. */
 QD_API qd_id qd_sequence_grade(qd_project* p, qd_id seq);
+/* An effect with everything it carries, as text (valid until the next call), and such an effect put on a clip as its
+ * at-th (-1: the last). One undo step; returns the new effect. */
+QD_API const char* qd_effect_copy(qd_project* p, qd_id seq, qd_id clip, qd_id effect);
+QD_API qd_id qd_effect_paste(qd_project* p, qd_id seq, qd_id clip, const char* effect_text, int at);
+/* A small picture of a clip (straight sRGB RGBA, rows of width * 4 bytes) through the clip's effects at a sequence
+ * time, in place: what a thumbnail of a graded clip shows. Effects that need other frames leave it as it is. */
+QD_API int qd_clip_effects_on(qd_project* p, qd_id seq, qd_id clip, double time, unsigned char* rgba, int width, int height);
 /* The colours a clip's own picture is made of at a sequence time, strongest first: hues in degrees. Returns how many. */
 QD_API int qd_clip_main_hues(qd_project* p, qd_id seq, qd_id clip, double time, double* hues, int max);
 
@@ -321,19 +328,29 @@ QD_API int qd_clip_main_hues(qd_project* p, qd_id seq, qd_id clip, double time, 
  * a shape is text: "x,y,inx,iny,outx,outy;x,y;..." with "|" between outlines, handles as distances from their point.
  * qd_effect_set_masks replaces the whole list as one undo step. */
 QD_API int qd_effect_set_masks(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* masks_json);
+/* One mask of the list: its outline, or "feather", "expansion" or "opacity", for the whole clip (time < 0) or as a keyframe
+ * at a clip time; a mask that is keyed takes a time below 0 as "all of its keyframes go". One undo step. */
+QD_API int qd_mask_set_shape(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, const char* shape, double time);
+QD_API int qd_mask_set_value(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, const char* what, double value, double time);
 /* What an effect's masks choose in the frame at `time`, as the program monitor shows it: width x height bytes, 0..255.
  * mask 0: all of them together; else that one alone. */
 QD_API int qd_mask_view(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, double time, int width, int height, unsigned char* out);
+/* The colour an effect is given at a place of the clip's picture (its pixels), around it: straight sRGB, 0..1. What a
+ * colour mask is set from; the picture on the screen has been through the effect already. */
+QD_API int qd_effect_input_color(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double x, double y, double* r, double* g, double* b);
 /* An object found in the clip's picture at `time`. points: x,y pairs in the picture's pixels - a closed line round it,
  * two for the corners of a box, one for a click on it. take 0: what is inside does not belong to it. shape: the object
  * so far, or NULL. Returns its outline as shape text (valid until the next call), empty when nothing was found. */
 QD_API const char* qd_object_find(qd_project* p, qd_id seq, qd_id clip, double time, const double* points, int count, int take, const char* shape);
-/* Follows a drawn mask through the clip from `from` to `to` (sequence seconds; backwards when to is before from) and
- * keys its shape on every frame, as one undo step. how: 0 position, 1 position, scale and rotation; an object's outline
- * is found anew on every frame. better 0: faster. progress returns 0 to stop, and what was followed until then stays.
- * Call it away from the interface thread. */
-QD_API int qd_mask_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, double from, double to, int how, int better,
-                         int (*progress)(double done, void* user), void* user);
+/* Follows a drawn mask through the clip from `from` to `to` (sequence seconds; backwards when to is before from), one
+ * outline a frame. how: 0 position, 1 position, scale and rotation; an object's outline is found anew on every frame.
+ * better 0: faster. progress returns 0 to stop, and what was followed until then is returned. Nothing is changed, so it
+ * may be called from any thread: the text it returns (valid until this thread's next call; empty with qd_last_error when
+ * nothing was followed) goes to qd_mask_take_track, on the project's own thread, which keys the outlines as one undo
+ * step - unless the clip was moved or cut in the meantime. */
+QD_API const char* qd_mask_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, double from, double to, int how, int better,
+                                 int (*progress)(double done, void* user), void* user);
+QD_API int qd_mask_take_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, const char* track);
 
 /* An effect's name; for "fx.color.lut" (Lumetri's Input LUT) the name is the .cube file's path. */
 QD_API int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* name);

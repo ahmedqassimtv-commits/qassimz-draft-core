@@ -2,6 +2,7 @@
 // title, as in Adobe's programs), the header (Main: Home, Import / Edit / Export, the project's name, the
 // workspaces), and the workspace: the engine's panel groups with their tabs (C-Tabs, C-Panel), the 4 px gaps that
 // resize them, drag and drop of panels onto groups and edges (Docking), and ` to maximize a group.
+#include <utility>
 #include <algorithm>
 #include <cctype>
 #include <chrono>
@@ -67,6 +68,7 @@ void Editor::paint(Canvas& c, float width, float height) {
             m_area = {S::frameMargin, S::menuBar + S::header + S::frameMargin, width - 2 * S::frameMargin,
                       height - S::menuBar - S::header - 2 * S::frameMargin - S::hintStrip};
             relayout();
+            if (colourMode() || std::any_of(m_groups.begin(), m_groups.end(), [](const Group& g) { return g.panels.size() && std::find(g.panels.begin(), g.panels.end(), "properties") != g.panels.end(); })) readColour();
             paintWorkspace(m_area);
             paintHints({0, height - S::hintStrip, width, S::hintStrip});
         }
@@ -82,7 +84,9 @@ void Editor::paint(Canvas& c, float width, float height) {
     // a pressed OK or Cancel still acknowledges the press.
     const std::size_t washedBeforeDialog = m_nextHits.size();
     const auto wash = [this](const Hit& h) {
-        if (const auto r = pressMark(h)) m_c->fillRoundRect(*r, h.round, rgba(0x13131340));
+        auto r = pressMark(h);
+        if (r && h.mirrored != m_mirrored) r->x = m_w - r->x - r->w;
+        if (r) m_c->fillRoundRect(*r, h.round, rgba(0x13131340));
     };
     if (!m_pressed.empty())
         for (std::size_t i = 0; i < washedBeforeDialog; ++i)
@@ -124,7 +128,9 @@ bool Editor::pressControl(const std::string& id) {
             const auto fn = it->down;  // copied: the handler repaints, which rebuilds the hit list
             m_pressed = id;
             m_host.invalidate();
-            fn(m_mouse);
+            const bool was = std::exchange(m_handlesMirrored, it->mirrored);
+            fn(mouseIn(m_handlesMirrored));
+            m_handlesMirrored = was;
             m_pressed.clear();
             return true;
         }
@@ -139,7 +145,7 @@ bool Editor::pressControl(const std::string& id) {
 bool Editor::controlPoint(const std::string& id, float* x, float* y) const {
     for (const auto& h : m_hits)
         if (h.id == id) {
-            if (x) *x = h.r.x + h.r.w * 0.5f;
+            if (x) *x = h.mirrored ? m_w - h.r.x - h.r.w * 0.5f : h.r.x + h.r.w * 0.5f;
             if (y) *y = h.r.y + h.r.h * 0.5f;
             return true;
         }
@@ -211,6 +217,7 @@ bool Editor::barTitleShown(int index) const {
 }
 
 int Editor::barTitleAt(float x, float y) const {
+    if (m_rtl) x = m_w - x;
     for (const auto& [r, i] : m_barTitles)
         if (x >= r.x && y >= r.y && x < r.right() && y < r.bottom()) return i;
     return -1;
@@ -223,7 +230,7 @@ void Editor::openBarMenu(int index) {
         m_host.invalidate();
         const auto items = barItems(i);
         const Rect pill = m_barTitles[std::size_t(i)].first;
-        const std::string r = m_host.popupMenu(items, pill.x, S::menuBar - 1, i);
+        const std::string r = m_host.popupMenu(items, m_rtl ? m_w - pill.x : pill.x, S::menuBar - 1, i);
         if (!r.empty() && r[0] == '\x01') { i = std::stoi(r.substr(1)); continue; }
         // Left and right walk the menus that exist right now, not the ones the board draws.
         if (r == "\x02+1" || r == "\x02-1") {

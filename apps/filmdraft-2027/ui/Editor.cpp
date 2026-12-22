@@ -6,6 +6,7 @@
 #include <chrono>
 #include <memory>
 #include <thread>
+#include <utility>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -213,6 +214,9 @@ void Editor::switchWorkspace(const std::string& name) {
     const std::string saved = readFile(u8str(u8path(m_host.settingsDir()) / "Workspaces" / (name + ".json")));
     Json ws;
     if (auto j = Json::parse(saved); j && j.value().contains("layout")) ws = j.value();
+    // A Color workspace kept from before Color Mode is the one that is now called Color with Timeline.
+    if (name == "Color" && !ws.isNull() && !prefBool("Workspace", "Color Mode", false)) ws = Json();
+    if (name == "Color" && !prefBool("Workspace", "Color Mode", false)) m_prefs[prefKey("Workspace", "Color Mode")] = true, savePrefs();
     if (ws.isNull()) {
         const Json r = parse(qd_bridge_call(nullptr, ("{\"id\":1,\"method\":\"workspace.layout\",\"params\":{\"app\":\"effect\",\"name\":\"" +
                                                        name + "\"}}").c_str(), ""));
@@ -575,6 +579,7 @@ void Editor::autoSave() {
 }
 
 void Editor::edited() {
+    ++m_editStamp;
     m_dirty = true;
     ++m_changesSinceSave;
     m_snapshotDue = std::chrono::steady_clock::now();
@@ -639,6 +644,7 @@ void Editor::startPlayback() {
 }
 
 void Editor::stopPlayback() {
+    stopColourWork();
     finishVoice(false);  // the project is going away or changing: the recording stays on disk
     bool openerOwnsPlayback = false;
     if (m_audio) {
@@ -1282,7 +1288,7 @@ const std::map<std::string, std::string, std::less<>> kPanelOf{
     {"Audio Clip Mixer", "audio_clip_mixer"}, {"Audio Track Mixer", "audio_mixer"}, {"Capture", "capture"},
     {"Effect Controls", "effect_controls"}, {"Effects", "effects"}, {"Essential Graphics", "essential_graphics"},
     {"Essential Sound", "essential_sound"}, {"Events", "events"}, {"History", "history"}, {"Info", "info"},
-    {"Lumetri Color", "lumetri_color"}, {"Lumetri Scopes", "scopes"}, {"Markers", "markers"}, {"Media Browser", "media_browser"},
+    {"Lumetri Color", "lumetri_color"}, {"Color Controls", "color_controls"}, {"Clip Grid", "clip_grid"}, {"Lumetri Scopes", "scopes"}, {"Markers", "markers"}, {"Media Browser", "media_browser"},
     {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Export Queue", "export_queue"}, {"Progress", "progress"}, {"Project", "project"},
     {"Reference Monitor", "reference_monitor"}, {"Source Monitor", "source"}, {"Text", "text"}, {"Timecode", "timecode"},
     {"Timelines", "timeline"}, {"Tools", "tools"}};
@@ -1865,10 +1871,17 @@ void Editor::command(const std::string& cmd) {
 // ---------------------------------------------------------------- input
 void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
     m_mouse = {x, y, mods};
+    if (m_drag && m_drag->inHand) {  // this press puts down the control that is in hand, and does nothing else
+        m_drag->stays = false;
+        mouseUp(x, y, button);
+        return;
+    }
     // The handler is copied before it runs: a menu or dialog it opens repaints, which rebuilds the hit list.
     std::function<void(const Mouse&)> fn;
+    bool mirrored = false;
     for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it) {
-        if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
+        if (!under(*it, x, y)) continue;
+        mirrored = it->mirrored;
         if (button == 1) {
             if (it->right) fn = it->right;
             continue;  // a right click goes to whatever under it has a menu
@@ -1881,7 +1894,11 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
     // The press is drawn before the handler runs, so the control goes down while the button is held even when the
     // handler does nothing visible until release.
     if (!m_pressed.empty()) m_host.invalidate();
-    if (fn) fn(m_mouse);
+    if (fn) {
+        const bool was = std::exchange(m_handlesMirrored, mirrored);
+        fn(mouseIn(mirrored));
+        m_handlesMirrored = was;
+    }
     // A click anywhere but the field being typed in ends the typing.
     if (!editing.empty() && m_editId == editing && m_pressed != editing) {
         if (m_typing && m_typing->id == editing) commitTyping();
@@ -1895,7 +1912,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     m_mouse = {x, y, mods};
     m_mouseIn = true;
     if (m_drag) {
-        if (m_drag->move) m_drag->move(m_mouse);
+        if (m_drag->move) m_drag->move(mouseIn(m_drag->mirrored));
         if (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit)) m_host.setCursor(m_drag->cursor);
         m_host.invalidate();
         return;
@@ -1903,7 +1920,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     std::string over;
     Cursor cursor = Cursor::Arrow;
     for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it)
-        if (x >= it->r.x && y >= it->r.y && x < it->r.right() && y < it->r.bottom()) {
+        if (under(*it, x, y)) {
             over = it->id;
             cursor = it->cursor;
             break;
@@ -1940,11 +1957,19 @@ void Editor::mouseUp(float x, float y, int) {
     m_mouse.y = y;
     if (!m_pressed.empty()) m_host.invalidate();  // back up on release
     m_pressed.clear();
+    if (m_drag && m_drag->stays) {
+        m_drag->inHand = std::hypot(x - m_drag->x0, y - m_drag->y0) < 4;
+        if (m_drag->inHand) return;
+    }
     if (m_drag) {
         auto d = std::move(*m_drag);
         m_drag.reset();
         m_host.capture(false);
-        if (d.up) d.up(m_mouse);
+        if (d.up) {
+            const bool was = std::exchange(m_handlesMirrored, d.mirrored);
+            d.up(mouseIn(d.mirrored));
+            m_handlesMirrored = was;
+        }
         endStep();
         mouseMove(x, y, m_mouse.mods, false);
     }
@@ -1968,7 +1993,7 @@ void Editor::modifiers(unsigned mods) {
 void Editor::wheel(float x, float y, float notches, unsigned mods) {
     std::function<void(float, unsigned)> fn;
     for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it)
-        if (x >= it->r.x && y >= it->r.y && x < it->r.right() && y < it->r.bottom() && it->wheel) fn = it->wheel;
+        if (under(*it, x, y) && it->wheel) fn = it->wheel;
     if (fn) {
         fn(notches, mods);
         m_host.invalidate();
@@ -1989,9 +2014,17 @@ bool Editor::key(int vk, unsigned mods) {
     }
     if (m_dialog && m_dialog->kind == "shortcuts" && shortcutsDialogKey(vk, mods)) return true;
     if (paletteKey(vk, mods)) return true;
+    if (m_drag && m_drag->cancel && vk == KeyEscape) {
+        const auto back = m_drag->cancel;
+        back();
+        m_drag->stays = false;
+        mouseUp(m_mouse.x, m_mouse.y, 0);
+        return true;
+    }
     if (!m_pick.empty() && vk == KeyEscape) { m_pick.clear(); m_host.invalidate(); return true; }
     if (m_dialog || (!m_editId.empty() && m_editText)) return dialogKey(vk, mods);
     if (m_trim.active && vk == KeyEscape) { toggleTrimMode(); return true; }
+    if (colourKey(vk)) return true;
     // every other key is the keyboard shortcuts table (Shortcuts.cpp)
     return shortcutKey(vk, mods);
 }
@@ -2006,6 +2039,7 @@ void Editor::animatingFor(float ms) {
 }
 
 void Editor::tick() {
+    colourTick();
     autoSave();
     keepRecoveryCopy();
     if (!m_hover.empty() && !m_tipShown && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {

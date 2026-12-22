@@ -119,6 +119,7 @@ bool open(Run& run, const std::vector<MenuItem>& items, int x, int y, int flipX)
     (void)lv->canvas->loadFonts(run.opt->fontsDir);
     lv->layout = layoutMenu(*lv->canvas, items, 0);
     const int w = int(std::lround(lv->layout.width * lv->scale)), h = int(std::lround(lv->layout.height * lv->scale));
+    if (run.levels.empty() && run.opt->toTheLeft) x -= w;
     if (x + w > mi.rcWork.right) x = flipX >= 0 ? flipX - w : mi.rcWork.right - w;
     if (y + h > mi.rcWork.bottom) y = std::max(mi.rcWork.top, mi.rcWork.bottom - h);
     x = std::max<int>(x, mi.rcWork.left);

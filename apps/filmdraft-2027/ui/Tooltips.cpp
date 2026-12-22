@@ -28,7 +28,7 @@ void Editor::paintTooltip(float w, float h) {
     if (!m_tipShown || m_hover.empty() || m_drag || m_openBar >= 0) return;
     const Hit* hov = nullptr;
     for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it)
-        if (it->id == m_hover && m_mouse.x >= it->r.x && m_mouse.y >= it->r.y && m_mouse.x < it->r.right() && m_mouse.y < it->r.bottom()) {
+        if (it->id == m_hover && under(*it, m_mouse.x, m_mouse.y)) {
             hov = &*it;
             break;
         }
@@ -80,6 +80,7 @@ void Editor::paintTooltip(float w, float h) {
         bh += n * 15;
     }
     if (!why.empty()) bh += 18;
+    if (m_mirrored != hov->mirrored) anchor.x = m_w - anchor.x - anchor.w;  // the tooltip is drawn with the rest of the screen
     float x = std::clamp(anchor.x, 4.f, w - bw - 4);
     float y = anchor.bottom() + 6;
     if (y + bh > h - 4) y = anchor.y - 6 - bh;

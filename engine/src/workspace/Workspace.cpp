@@ -525,6 +525,7 @@ const std::vector<PanelType>& panelTypes() {
         {"effect_controls", "Effect Controls", "native", 360, 200, {"effect", "motion"}},
         {"properties", "Properties", "native", 260, 240, {"effect", "foto"}},
         {"lumetri_color", "Lumetri Color", "native", 260, 240, {"effect"}}, {"lut_library", "LUT Library", "native", 220, 200, {"effect"}},
+        {"color_controls", "Color Controls", "native", 420, 190, {"effect"}}, {"clip_grid", "Clip Grid", "native", 180, 120, {"effect"}},
         {"scopes", "Lumetri Scopes", "native", 300, 200, {"effect"}},       {"essential_graphics", "Essential Graphics", "native", 260, 240, {"effect"}},
         {"essential_sound", "Essential Sound", "native", 220, 200, {"effect", "sound"}},
         {"audio_mixer", "Audio Track Mixer", "native", 240, 220, {"effect", "sound"}},
@@ -563,7 +564,7 @@ const PanelType* findPanelType(const std::string& id) {
 }
 
 std::vector<std::string> presetNames(const std::string& app) {
-    if (app == "effect") return {"Editing", "Color", "Audio", "Captions and Graphics", "Assembly", "Effects", "Export"};
+    if (app == "effect") return {"Editing", "Color", "Color with Timeline", "Audio", "Captions and Graphics", "Assembly", "Effects", "Export"};
     if (app == "motion") return {"Standard", "Animation", "Effects"};
     if (app == "foto") return {"Essentials", "Painting", "Photography"};
     if (app == "sound") return {"Default", "Mixing", "Restoration"};
@@ -589,6 +590,11 @@ Result<Workspace> preset(const std::string& app, const std::string& name) {
                 split(true, {220, 1400, 300}, kids(stack({"project"}), stack({"media_browser"}), stack({"clip_inspector"}))),
                 stack({"storyboard", "timeline"})));
         } else if (name == "Color") {
+            // Color Mode: the picture as large as it gets over its controls; the clip's numbers and the clips beside it.
+            w.root = split(true, {1546, 370}, kids(
+                split(false, {700, 236}, kids(stack({"program"}), stack({"color_controls"}))),
+                split(false, {560, 376}, kids(stack({"properties", "scopes"}), stack({"clip_grid"})))));
+        } else if (name == "Color with Timeline") {
             // Board "Color": Lumetri Scopes 330 | Program 764 over the timeline (470 / 348), Lumetri Color 330.
             w.root = split(true, {1098, 330}, kids(
                 split(false, {470, 348}, kids(split(true, {330, 764}, kids(stack({"scopes"}), stack({"program"}))), stack({"timeline"}))),

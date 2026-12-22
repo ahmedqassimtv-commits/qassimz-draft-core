@@ -54,7 +54,7 @@ bool Editor::edgeScroll(double seconds) {
     if (to == m_scrollSec) return false;
     m_view.stop();
     m_scrollSec = to;
-    if (m_drag->move) m_drag->move(m_mouse);
+    if (m_drag->move) m_drag->move(mouseIn(m_drag->mirrored));
     return true;
 }
 

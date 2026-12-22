@@ -51,7 +51,9 @@ using draftui::Rect;
 // way, and every resolution the engine can render is named rather than rounded to one of three (Panels.cpp).
 const char* qualityLabel(float quality);
 
-enum class Cursor { Arrow, Hand, SizeWE, SizeNS, Move, IBeam, Blade, No };
+enum class Cursor { Arrow, Hand, SizeWE, SizeNS, Move, IBeam, Blade, No, Cross };
+
+constexpr int kMenuToTheLeft = -2;
 
 enum Mod : unsigned { ModShift = 1, ModCtrl = 2, ModAlt = 4 };
 
@@ -94,6 +96,8 @@ public:
     virtual bool paintNow() { return false; }
     // A menu as a popup at window point (x, y) (design px); returns the chosen command, "" when dismissed.
     // `barIndex` >= 0: a menu-bar menu (the host lets the pointer slide to the other titles: "\x01<i>").
+    // barIndex: the title of the menu bar it opens from, -1 for none, kMenuToTheLeft for one that ends at x (a mirrored
+    // interface opens its menus that way, its bar's too).
     virtual std::string popupMenu(const std::vector<draftui::MenuItem>& items, float x, float y, int barIndex) = 0;
     virtual void setCursor(Cursor c) = 0;
     // The timeline's own pointer (apps/shared/EditPointer.h). False when the host draws none: setCursor is used then.
@@ -365,7 +369,7 @@ public:
     }
     std::vector<std::pair<std::string, Rect>> hitsForTests() const {
         std::vector<std::pair<std::string, Rect>> out;
-        for (const auto& h : m_hits) out.push_back({h.id, h.r});
+        for (const auto& h : m_hits) out.push_back({h.id, h.mirrored ? Rect{m_w - h.r.x - h.r.w, h.r.y, h.r.w, h.r.h} : h.r});  // where it is in the window
         return out;
     }
     draftui::Color clipColourForTests(qd_id id) const {
@@ -449,12 +453,19 @@ private:
         // Tooltip (board Tooltips): title, keys, a line of description, why it is disabled (amber)
         std::string tip, tipKeys, tipBody, tipWhy;
         float round = 4;  // its corners, for the mark of a press
+        bool mirrored = false;  // drawn from the right: its place, and the pointer it is given, count from there
     };
     std::optional<Rect> pressMark(const Hit& h) const;
     struct Drag {
         std::function<void(const Mouse&)> move;
         std::function<void(const Mouse&)> up;
         Cursor cursor = Cursor::Arrow;
+        // A control that may be taken in hand: pressed and let go in one place it goes on following the pointer until
+        // the next press. cancel gives back what was there (Escape).
+        bool stays = false, inHand = false;
+        bool mirrored = false;  // begun in a mirrored panel, whose places it goes on reading
+        float x0 = 0, y0 = 0;
+        std::function<void()> cancel;
     };
     struct Group {
         std::string stack;
@@ -610,6 +621,87 @@ private:
     void paintLumetri(const Rect& b);  // LumetriPanel.cpp
     std::string effectText(const std::string& type, const std::string& key) const;
     void setEffectNumber(const std::string& type, const std::string& key, double v);
+    // ---- Color Mode (ColorMode.cpp: the controls, the scope, the clips; ColorMasks.cpp: masks and the numbers)
+    struct GridPicture {
+        std::vector<std::uint8_t> px;
+        int w = 0, h = 0, high = 0;
+        unsigned edit = 0;
+        std::string file;
+    };
+    struct ColorMode {
+        qd::Json info;               // clip.get of what is graded, read at every paint that shows it
+        qd_id clip = 0, effect = 0, mask = 0;
+        bool sequence = false;       // the sequence's own grade, not the clip's
+        int part = 0, hue = 0;       // which tones, which colour
+        std::string tool = "select", maskTool = "ellipse";
+        std::string knob, knobKey, knobSide;  // the control in hand
+        std::vector<double> suggested;        // the colours of the picture
+        std::string copied;                   // an adjustment
+        bool direct = true;          // masks are shown on the picture and answer there
+        bool colourTab = true;       // Properties shows the grade
+        bool lasso = true, take = true;
+        std::vector<draftui::Canvas::Point> lassoLine;
+        std::vector<std::array<double, 6>> path;  // a pen mask being drawn: point, handle in, handle out
+        std::optional<std::pair<Mouse, Mouse>> rubber;
+        float scroll = 0, gridScroll = 0, propScroll = 0, propLength = 0;
+        std::vector<std::uint8_t> hud, view;
+        std::string hudKey, viewKey;
+        unsigned hudStamp = 0;
+        int viewW = 0, viewH = 0;
+        std::map<qd_id, GridPicture> pictures;
+    } m_cm;
+    struct ColourWork;
+    std::shared_ptr<ColourWork> m_colourWork;
+    unsigned m_editStamp = 0, m_pictureStamp = 0;  // edits; frames shown on the Program monitor
+    bool m_fineValue = false;
+    void paintColorControls(const Rect& b);
+    void paintColourHud();
+    void paintClipGrid(const Rect& b);
+    void paintMasksOnPicture();
+    void paintColourProperties(const Rect& b);
+    const GridPicture* gridPicture(const ClipView& c, int high, bool& one);
+    bool colourMode() const;  // its controls are on the screen
+    qd_id colourClip() const;
+    void readColour();
+    qd::Json readClip(qd_id clip) const;
+    const qd::Json* colourEffect() const;
+    const qd::Json* colourMask() const;
+    double colourValue(const std::string& key, double rest) const;
+    qd_id colourAdjust();
+    void setColour(const std::string& key, double v);
+    void colourChanged();
+    std::vector<double> colourHues() const;
+    void keepHues(const std::vector<double>& hues);
+    void addHue(double hue);
+    void removeHue(std::size_t i, const std::vector<double>& hues);
+    void addAdjustment(const char* name = nullptr);
+    void pasteAdjustment(const std::string& kept, int at = -1);
+    void adjustmentMenu(qd_id effect, bool on, float x, float y);
+    void addMenu(float x, float y);
+    void autoColour();
+    void holdKnob(const char* id, const std::string& key, const std::string& side, double v, double s, const Mouse& m);
+    bool putMasks(const std::function<void(qd::Json::Array&)>& change);
+    void addMask(const std::string& kind, const std::string& shape, const qd::Json& key);
+    void removeMask(qd_id id);
+    void changeMask(const char* key, const qd::Json& value);
+    void setMaskKey(const std::vector<std::pair<const char*, double>>& values);
+    void setMaskShape(const std::string& shape);
+    void setMaskValue(const char* what, double v);
+    double maskClock() const;
+    void pickedForMask(const std::string& what, float x, float y);
+    void maskColour(const std::string& what, double r, double g, double b);
+    void findObject(const std::vector<std::pair<double, double>>& points, bool take);
+    void trackMask(int way);  // -2 to the start, -1 a frame back, 0 both ways, 1 a frame on, 2 to the end
+    void closePath();
+    bool colourKey(int vk);
+    void colourTick();
+    void stopColourWork();
+    draftui::Color faint(draftui::Color c) const;
+    void diamondAt(const std::string& id, float cx, float cy, bool on, bool some, std::function<void()> act);
+    void numberCell(const std::string& id, float x, float cy, double v, const char* unit, double lo, double hi, double perPx, std::function<void(double)> set);
+    void rangeStrip(const std::string& id, const char* label, const Rect& r, double lo, double hi, double soft, const std::function<draftui::Color(double)>& paint, std::function<void(double, double, double)> put);
+    bool playing() const { return m_pb && qd_playback_is_playing(m_pb); }
+
     void pickColour(const std::string& what);
     void colourPicked(float x, float y);
     void applyAuto(double intensity);
@@ -1249,7 +1341,14 @@ private:
     // deque never moves an element that is already in it, so a reference stays valid for the whole paint.
     std::deque<Hit> m_hits, m_nextHits;
     std::string m_hover, m_pressed;
-    Mouse m_mouse;
+    Mouse m_mouse;               // where the pointer is in the window
+    bool m_handlesMirrored = false;  // the handler that runs now belongs to a mirrored part of the screen
+    // The pointer as a mirrored part of the screen sees it. Drawing is mirrored by the canvas; the pointer is not.
+    Mouse mouseIn(bool mirrored) const { return mirrored ? Mouse{m_w - m_mouse.x, m_mouse.y, m_mouse.mods} : m_mouse; }
+    bool under(const Hit& h, float x, float y) const {
+        if (h.mirrored) x = m_w - x;
+        return x >= h.r.x && y >= h.r.y && x < h.r.right() && y < h.r.bottom();
+    }
     bool m_mouseIn = false;
     std::optional<Drag> m_drag;
     std::vector<std::pair<Rect, int>> m_barTitles;  // menu-bar titles, for sliding between open menus

@@ -710,6 +710,7 @@ std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, flo
     o.owner = m_hwnd;
     o.fontsDir = m_paths.fonts;
     o.iconsDir = m_paths.icons;
+    o.toTheLeft = barIndex == fd::kMenuToTheLeft || (barIndex >= 0 && m_editor && m_editor->rtlLayout());
     if (barIndex >= 0)
         o.barSwitch = [this, barIndex](int sx, int sy) {
             POINT p{sx, sy};
@@ -728,6 +729,7 @@ void AppShell::setCursor(fd::Cursor c) {
     case fd::Cursor::SizeNS: id = IDC_SIZENS; break;
     case fd::Cursor::Move: id = IDC_SIZEALL; break;
     case fd::Cursor::IBeam: id = IDC_IBEAM; break;
+    case fd::Cursor::Cross:
     case fd::Cursor::Blade: id = IDC_CROSS; break;
     case fd::Cursor::No: id = IDC_NO; break;
     default: break;
