@@ -1263,6 +1263,38 @@ jobs:
           retention-days: 1
           if-no-files-found: warn
 
+      # This job compiles the Vulkan path and asserts the backend was enabled, but a hosted runner has no GPU and no
+      # Vulkan driver, so the device tests skip themselves: `gpu_matches_cpu_reference` prints "(no GPU/driver
+      # available - skipped)" and every GPU comparison in the suite skips with it. Green here therefore means "the
+      # Vulkan path compiles with MSVC and the rest of the suite passes", not "the GPU path runs on Windows". The
+      # Vulkan path is executed on the Linux job, where lavapipe provides a software Vulkan device. Said in the run's
+      # own summary, where the next person to read a green tick will see it, instead of only in a comment here.
+      - name: What this job proved, and what it did not
+        if: always()
+        shell: pwsh
+        run: |
+          $enabled = $false
+          if (Test-Path configure-gpu.txt) {
+            $enabled = [bool](Select-String -Path configure-gpu.txt -Pattern 'Vulkan GPU backend enabled' -Quiet)
+          }
+          $skipped = 0
+          if (Test-Path qd-tests-gpu.txt) {
+            $skipped = (Select-String -Path qd-tests-gpu.txt -Pattern 'no GPU/driver available|no GPU - skipped' | Measure-Object).Count
+          }
+          $lines = @(
+            '## The GPU job: what it proves',
+            '',
+            "- The Vulkan backend was configured and compiled: **$enabled**.",
+            "- GPU device tests that skipped for want of a driver: **$skipped** line(s) in the test log."
+          )
+          if ($skipped -gt 0) {
+            $lines += ''
+            $lines += 'This runner has no Vulkan driver, so the device comparisons skip: green here means the Vulkan path **compiles** with MSVC and the rest of the suite passes, not that it runs on Windows.'
+            $lines += 'The Vulkan path is executed on the Linux job, where lavapipe - a software Vulkan implementation - provides a device.'
+          }
+          $lines | Add-Content -Path $env:GITHUB_STEP_SUMMARY
+          $lines | ForEach-Object { Write-Host $_ }
+
   # Main is the only writer of .github/expected_counts.json. No pull request edits it, so two lanes adding a test can
   # no longer conflict on it for a number the increase rule already allows: an increase, and a suite the file has
   # never heard of, pass with a notice, and this job writes what main's own run measured. It commits only when a
@@ -1393,3 +1425,259 @@ jobs:
           name: acceptance-files
           path: acceptance-out/exports/**
           if-no-files-found: warn
+
+  # The early path of a screen: the steps run before the window is shown, and FILMDRAFT_SHOT's timer is what ends the
+  # run. If a step does not return, nothing paints, nothing is pictured and the process answers no message - which is
+  # the freeze the owner reported and the walkthrough lane reproduced. Three runs, because it is timing-dependent: the
+  # same five steps exit 0 on one screen and hang on the next in the same job.
+  #
+  # A dump is the point of this job. 0xC0000409 is a fastfail, which runs no handler and leaves no report of its own,
+  # so WER is told to write a full dump for this program while the job runs, and the key is removed at the end. A hang
+  # keeps its process alive, so a dump is taken of it with comsvcs before it is killed.
+  screen-early-path:
+    name: the early path (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+      - name: Build
+        run: cmake --build --preset windows-release
+      # The case he hit first: a file the checker refuses. This runs BEFORE the clean runs, because a clean import
+      # that survives proves nothing about the freeze - the freeze was on the refused path.
+      #
+      # The assertion here is not exit 0, and cannot be: media.importChecked hands the refusal back to the script,
+      # and the script stops at the step that failed, so a run that refuses a file ends with code 2 (a step reported
+      # an error). What this step demands instead is that the process CAME BACK - inside the watchdog, with that code
+      # and not a crash code - and that the trace shows the file was really refused. A picture of a frozen window is
+      # still a picture, so no picture is accepted here either; exit 0 on a live window is the next step's job, where
+      # three clean runs and the Import button all have to end that way.
+      - name: A file the checker refuses, imported, with the watchdog on
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'repro'
+          $dir = Join-Path $out 'corrupt'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          # A real clip cut to 4 KB: the header is there and the data is not, which is what the checker refuses.
+          $src = Join-Path (Resolve-Path tests\media\acceptance).Path 'clip-a.mp4'
+          $bytes = [System.IO.File]::ReadAllBytes($src)
+          [System.IO.File]::WriteAllBytes((Join-Path $dir 'truncated.mp4'), $bytes[0..4095])
+          # A still from the fuzz corpus, so the same path sees a second file it will not take.
+          Copy-Item fuzz\corpus\psd\a.psd (Join-Path $dir 'a.psd') -Force
+          $d = $dir -replace '\\','/'
+          # Two files, one of them refused, and no step after the import: the script stops at the step that failed,
+          # so anything placed after it would never run - and on the first run of this step, it did not. The still
+          # that imported is in the log as opened, and the refusal is in the trace.
+          $steps = '[["project.create",{"name":"Refused","location":"' + $d + '"}],' +
+                   '["media.importChecked",{"files":["' + $d + '/truncated.mp4","' + $d + '/a.psd"]}]]'
+          [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
+          $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
+          $env:FILMDRAFT_SHOT = "$dir\shot.png"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$dir\trace.txt"
+          $env:FILMDRAFT_THEME = 'dark'
+          $env:FILMDRAFT_WATCHDOG = '20'
+          Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
+          $verdict = 'unknown'
+          $code = -1
+          if (-not $p.WaitForExit(90000)) {
+            $verdict = 'HANG'
+            Write-Host "refused file: HANG - dumping pid $($p.Id)"
+            & rundll32.exe comsvcs.dll, MiniDump $p.Id "$dir\hang.dmp" full
+            Start-Sleep -Seconds 10
+            $p.Kill()
+            $p.WaitForExit(10000)
+          } else {
+            # Windows hands a crash code back as a negative int; 0xC0000005 reads as -1073741819, so it is widened
+            # before it is compared to anything.
+            $code = [int64]$p.ExitCode
+            if ($code -lt 0) { $code += 4294967296 }
+            if ($code -eq 2) { $verdict = 'exit 2 (a step reported an error: the refusal)' }
+            elseif ($code -ge 3221225472) { $verdict = "crash 0x$('{0:X8}' -f $code)" }
+            else { $verdict = "exit $code" }
+          }
+          Write-Host "refused file: $verdict"
+          Get-Content "$dir\trace.txt" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$dir\app.log" -ErrorAction SilentlyContinue | Select-Object -Last 10 | Write-Host
+          Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\Crashes\*" $out -Recurse -ErrorAction SilentlyContinue
+          # Three things have to be true, and no one of them alone is enough:
+          # 1. the program came back inside the watchdog - a hang is the failure this step exists for;
+          # 2. it came back with code 2, the step error the refusal is, and not a crash code;
+          # 3. the trace shows the file WAS refused, so a run where it was silently accepted cannot pass as proof.
+          $refused = @()
+          foreach ($f in @("$dir\app.err", "$dir\app.log", "$dir\trace.txt")) {
+            if (Test-Path $f) {
+              $refused += Select-String -Path $f -Pattern 'truncated.mp4' -SimpleMatch -ErrorAction SilentlyContinue |
+                          Where-Object { $_.Line -match 'cannot open|Invalid data|refus' }
+            }
+          }
+          # The import says how many it took: one of the two, never two, so a run where the truncated file was quietly
+          # accepted cannot pass on the refusal line alone.
+          $imported = Select-String -Path "$dir\app.err" -Pattern 'media.importChecked: 1 of 2 imported' -SimpleMatch -ErrorAction SilentlyContinue
+          $steps_ran = Select-String -Path "$dir\trace.txt" -Pattern 'script step: media.importChecked' -SimpleMatch -ErrorAction SilentlyContinue
+          if ($verdict -eq 'HANG') {
+            Write-Error 'the refused file never came back: no exit in 90 s, so the interface froze on it'
+            exit 1
+          }
+          if ($code -ne 2) {
+            Write-Error "the refused file did not come back as the step error it is ($verdict): code 2 is the refusal, anything else is a crash or a silent exit"
+            exit 1
+          }
+          if (-not $refused) {
+            Write-Error 'the truncated file was not refused: the checker accepted it, so this run proves nothing'
+            exit 1
+          }
+          if (-not $imported) {
+            Write-Error 'the import did not report one of two: either both were taken or neither was, and neither case is the refusal this step is about'
+            exit 1
+          }
+          if (-not $steps_ran) {
+            Write-Error 'the trace does not show the import step running: the run ended before it, so the refusal was never reached'
+            exit 1
+          }
+          Write-Host "the refused file came back inside the watchdog as a step error, not a hang and not a crash: $($refused[0].Line.Trim())"
+          Write-Host 'the run that must exit 0 on a live window is the next step: three clean runs and the Import button'
+      - name: The five steps, three times, with a dump when one of them does not return
+        shell: pwsh
+        timeout-minutes: 40
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'repro'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $dumps = Join-Path $out 'wer'
+          New-Item -ItemType Directory -Force $dumps | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\FilmDraftPro2027.exe'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -Value $dumps -PropertyType ExpandString -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -Value 2 -PropertyType DWord -Force | Out-Null
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $media = (Resolve-Path tests\media\acceptance).Path -replace '\\','/'
+          $clean = 0; $hung = 0; $crashed = 0
+          for ($i = 1; $i -le 3; $i++) {
+            $dir = Join-Path $out "run$i"
+            New-Item -ItemType Directory -Force $dir | Out-Null
+            $d = $dir -replace '\\','/'
+            $steps = '[["project.create",{"name":"Review","location":"' + $d + '"}],' +
+                     '["sequence.create",{"name":"Review 1080p25","width":1920,"height":1080,"fps":25}],' +
+                     '["media.importChecked",{"files":["' + $media + '/clip-a.mp4","' + $media + '/clip-b.mp4","' + $media + '/clip-c.mp4"]}],' +
+                     '["timeline.place",{"media":[0,1,2]}],["clip.select",{"index":0}]]'
+            [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
+            $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
+            $env:FILMDRAFT_SHOT = "$dir\shot.png"
+            $env:FILMDRAFT_THEME = 'dark'
+            # The program's own hang watchdog: 20 s without a beat and it writes a minidump of the whole process and
+            # says so beside it. A healthy run of these steps ends in about 3 s, so it never fires on one.
+            $env:FILMDRAFT_WATCHDOG = '20'
+            Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" -Force -ErrorAction SilentlyContinue
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
+            if (-not $p.WaitForExit(90000)) {
+              $hung++
+              Write-Host "run ${i}: HANG - the process is alive and answering nothing; dumping pid $($p.Id)"
+              & rundll32.exe comsvcs.dll, MiniDump $p.Id "$dir\hang.dmp" full
+              Start-Sleep -Seconds 10
+              $p.Kill()
+              $p.WaitForExit(10000)
+            } elseif ($p.ExitCode -eq 0) {
+              $clean++
+              Write-Host "run ${i}: exit 0, picture $((Get-Item "$dir\shot.png" -ErrorAction SilentlyContinue).Length) bytes"
+            } else {
+              $crashed++
+              Write-Host "run ${i}: exit $($p.ExitCode) (0x$('{0:X8}' -f $p.ExitCode))"
+            }
+            Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
+          }
+          # The owner's own route, which is not the scripted one: an empty project, then the Import button on the
+          # project panel ("Import media to start"). The click opens the Windows file dialog, and on a runner nobody
+          # can answer it, so the process waiting there is the program behaving - not the freeze this job exists for.
+          # The claim of this run is narrower and true: the click reached the dialog (comdlg32.dll loaded in the
+          # process) and the program was alive behind it. A process that dies on the click, or one that is still
+          # alive 30 seconds later with no dialog module at all, is the freeze, and that is what fails the step.
+          $dir = Join-Path $out 'import'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $d = $dir -replace '\\','/'
+          $steps = '[["project.create",{"name":"ImportButton","location":"' + $d + '"}],["ui.clickHit",{"hit":"prj:empty-import"}]]'
+          [System.IO.File]::WriteAllText("$dir\steps.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
+          $env:FILMDRAFT_SCRIPT = "$dir\steps.json"
+          $env:FILMDRAFT_SHOT = "$dir\shot.png"
+          Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" -Force -ErrorAction SilentlyContinue
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$dir\app.log" -RedirectStandardError "$dir\app.err"
+          $dialogOpened = $false
+          $deadline = (Get-Date).AddSeconds(30)
+          while ((Get-Date) -lt $deadline -and -not $dialogOpened) {
+            if ($p.HasExited) { break }
+            try {
+              if ((Get-Process -Id $p.Id -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'comdlg32.dll' }) {
+                $dialogOpened = $true
+              }
+            } catch { }
+            if (-not $dialogOpened) { Start-Sleep -Milliseconds 500 }
+          }
+          if ($p.HasExited) {
+            $crashed++
+            $code = [int64]$p.ExitCode
+            if ($code -lt 0) { $code += 4294967296 }
+            Write-Host "import button: the process ended instead of showing the dialog (code $code)"
+          } elseif ($dialogOpened) {
+            $clean++
+            Write-Host 'import button: the file dialog opened and the program is alive behind it - the click reached the dialog and nothing froze on the way'
+            $p.Kill()
+            $p.WaitForExit(10000)
+          } else {
+            $hung++
+            Write-Host "import button: HANG - 30 s after the click, no dialog module and no exit; dumping pid $($p.Id)"
+            & rundll32.exe comsvcs.dll, MiniDump $p.Id "$dir\hang.dmp" full
+            Start-Sleep -Seconds 10
+            $p.Kill()
+            $p.WaitForExit(10000)
+          }
+          Get-Content "$dir\app.err" -ErrorAction SilentlyContinue | Select-Object -Last 15 | Write-Host
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" $dir -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\hang.dmp*" $out -ErrorAction SilentlyContinue
+          Copy-Item "$env:LOCALAPPDATA\FilmDraft Pro\Crashes\*" $out -Recurse -ErrorAction SilentlyContinue
+          Write-Host "runs: $clean clean, $hung hung, $crashed ended without the dialog (three scripted, one through the Import button)"
+          if ($hung -gt 0) { Write-Error "the early path hung: $hung run(s) alive with no dialog and no exit after 30 s, dump in the artifact"; exit 1 }
+          if ($crashed -gt 0) { Write-Error "the early path crashed or ended early in $crashed run(s): the dump is in the artifact"; exit 1 }
+          Write-Host 'no hang and no crash in three runs'
+      - name: The dumps and what the program said
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screen-early-path
+          path: repro/**
+          if-no-files-found: warn
+      - name: The WER key goes away with the job
+        if: always()
+        shell: pwsh
+        run: |
+          Remove-Item -Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\FilmDraftPro2027.exe' -Recurse -Force -ErrorAction SilentlyContinue
+          if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\FilmDraftPro2027.exe') { Write-Error 'the WER key outlived the job' }

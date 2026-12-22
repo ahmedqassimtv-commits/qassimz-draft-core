@@ -82,4 +82,9 @@ struct PopupOptions {
 // of the bar.
 std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int screenY, const PopupOptions& options);
 
+// A window procedure cannot let an exception reach Windows: it ends the process with 0xC000041D and no diagnosis. The
+// menu's own procedure catches everything and reports it here; the program installs this once and sends it to the same
+// event log as every other failure, so the library never writes a log of its own. One line per distinct failure.
+void setMenuErrorReporter(std::function<void(const std::string&)> reporter);
+
 }  // namespace draftui
