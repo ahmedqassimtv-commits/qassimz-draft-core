@@ -794,6 +794,19 @@ jobs:
             $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
             Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
             & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+            # A fault address can land on an instruction the line table does not cover - optimized code has blocks with no
+            # line record - and then the resolver above prints the function and "??:0:0". That is where this stood on
+            # 2026-12-21: RVA 0x1b763b in fd::Editor::paintTimeline, function matched, no line, with the PDB proven to be
+            # that build's own. The instruction boundaries around the fault do carry lines, so the 48 bytes before it are
+            # resolved too and every answer naming a file and a line is printed with how far back it was: the nearest one
+            # below the fault is the block the statement belongs to. Nothing here needs a different build - it only asks
+            # the symbolizer for more addresses than the one the exception handler recorded.
+            for ($back = 1; $back -le 48; $back++) {
+              $candidate = '0x{0:x}' -f ([int64]0x140000000 + $rva - $back)
+              $answer = & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --demangle $candidate 2>$null
+              $text = ($answer -join ' | ')
+              if ($text -match '\.(cpp|h|hpp|c):\d+') { Write-Host ("  fault - {0} byte(s): {1}" -f $back, $text) }
+            }
           }
       # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
       # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
@@ -1172,6 +1185,19 @@ jobs:
             $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
             Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
             & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+            # A fault address can land on an instruction the line table does not cover - optimized code has blocks with no
+            # line record - and then the resolver above prints the function and "??:0:0". That is where this stood on
+            # 2026-12-21: RVA 0x1b763b in fd::Editor::paintTimeline, function matched, no line, with the PDB proven to be
+            # that build's own. The instruction boundaries around the fault do carry lines, so the 48 bytes before it are
+            # resolved too and every answer naming a file and a line is printed with how far back it was: the nearest one
+            # below the fault is the block the statement belongs to. Nothing here needs a different build - it only asks
+            # the symbolizer for more addresses than the one the exception handler recorded.
+            for ($back = 1; $back -le 48; $back++) {
+              $candidate = '0x{0:x}' -f ([int64]0x140000000 + $rva - $back)
+              $answer = & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --demangle $candidate 2>$null
+              $text = ($answer -join ' | ')
+              if ($text -match '\.(cpp|h|hpp|c):\d+') { Write-Host ("  fault - {0} byte(s): {1}" -f $back, $text) }
+            }
           }
       - name: Upload the crash reports and the event log
         if: always()
@@ -1179,6 +1205,29 @@ jobs:
         with:
           name: filmdraft2027-crashes-events-windows
           path: crashes-out/**
+
+      # A step that starts the program and loses it to an exception inside a window callback ends the job with an exit
+      # code and nothing else: 0xC000041D (-1073740771) on main's own run 50822546869, in the light-theme panels picture,
+      # and again on a branch run in the Arabic workspace picture. The stack the program writes lived under
+      # %LOCALAPPDATA%\FilmDraft Pro and went away with the runner, so the crash could be described but never named.
+      # This copies the crash record into the job's files and uploads it whether the job passed or failed.
+      - name: Collect the crash record
+        if: always()
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crash-record | Out-Null
+          foreach ($n in @('Crashes', 'events.log', 'hang.dmp')) {
+            $p = Join-Path $d $n
+            if (Test-Path $p) { Copy-Item $p -Destination crash-record -Recurse -Force }
+          }
+          Get-ChildItem crash-record -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+      - name: Keep the crash record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-record
+          path: crash-record
           if-no-files-found: warn
 
   # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
@@ -1424,6 +1473,25 @@ jobs:
         with:
           name: acceptance-files
           path: acceptance-out/exports/**
+          if-no-files-found: warn
+      # This job runs the program end to end, so a crash here leaves the same record behind as the picture steps.
+      - name: Collect the crash record
+        if: always()
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crash-record | Out-Null
+          foreach ($n in @('Crashes', 'events.log', 'hang.dmp')) {
+            $p = Join-Path $d $n
+            if (Test-Path $p) { Copy-Item $p -Destination crash-record -Recurse -Force }
+          }
+          Get-ChildItem crash-record -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+      - name: Keep the crash record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-record
+          path: crash-record
           if-no-files-found: warn
 
   # The early path of a screen: the steps run before the window is shown, and FILMDRAFT_SHOT's timer is what ends the
