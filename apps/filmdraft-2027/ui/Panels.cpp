@@ -63,7 +63,25 @@ Color Editor::clipLabel(const ClipView& c) const {
         if (m.label) return of(m.label);
         soundOnly = !m.hasVideo;
     }
-    return clipColor(c.kind, known && m_tracks[c.track].video, soundOnly);
+    const bool picture = known && m_tracks[c.track].video;
+    if (const int chosen = labelPref(c.kind == "generator" ? "Graphic" : c.kind == "nested" ? "Sequence" : picture ? "Video" : "Audio")) return of(chosen);
+    return clipColor(c.kind, picture, soundOnly);
+}
+
+// A colour chosen in Preferences > Labels: 1 to 16, or 0 for none.
+int Editor::labelPref(const std::string& what) const {
+    const std::string key = prefKey("Labels", what);
+    return m_prefs.contains(key) && m_prefs.at(key).isNumber() ? std::clamp(int(m_prefs.at(key).asNumber()), 0, int(std::size(kLabels))) : 0;
+}
+
+// A new track, in the colour Preferences > Labels gives new tracks. Adding and colouring are one step to undo.
+qd_id Editor::addTrack(qd_id sequence, bool video) {
+    const int colour = labelPref(video ? "New video tracks" : "New audio tracks");
+    if (colour) qd_history_group(m_project, 1, nullptr);
+    const qd_id track = qd_track_add(m_project, sequence, video ? QD_TRACK_VIDEO : QD_TRACK_AUDIO);
+    if (track && colour) qd_track_set_label(m_project, sequence, track, colour);
+    if (colour) qd_history_group(m_project, 0, nullptr);
+    return track;
 }
 
 std::vector<MenuItem> Editor::labelItems(const std::string& command, int now, const char* none) const {
@@ -1591,7 +1609,7 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
         return;
     }
     if (c == "track:Add Track") {
-        qd_track_add(m_project, m_seq, m_tracks[track].video ? QD_TRACK_VIDEO : QD_TRACK_AUDIO);
+        addTrack(m_seq, m_tracks[track].video);
         edited();
     } else if (c == "track:Delete Track") {
         deleteTracks({m_tracks[track].id});

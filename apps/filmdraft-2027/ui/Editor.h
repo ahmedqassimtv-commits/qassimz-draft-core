@@ -1031,6 +1031,9 @@ private:
     bool shows(const char* what, bool fallback = true) const { return prefBool("Timeline view", what, fallback); }
     void followPlayhead();
     double cutTime(float x) const;
+    int labelPref(const std::string& what) const;
+    qd_id addTrack(qd_id sequence, bool video);
+    void paintLabelsPage(const Rect& card);
     Color clipLabel(const ClipView& c) const;  // the colour a clip is drawn in
     std::vector<draftui::MenuItem> labelItems(const std::string& command, int now, const char* none) const;
     bool throughEdit(const ClipView& a, const ClipView& b) const;

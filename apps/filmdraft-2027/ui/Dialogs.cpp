@@ -450,8 +450,8 @@ void Editor::acceptAddTracks() {
     m_editId.clear();
     m_editText = nullptr;
     if (video == 0 && audio == 0) return;
-    for (int i = 0; i < video; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
-    for (int i = 0; i < audio; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
+    for (int i = 0; i < video; ++i) addTrack(m_seq, true);
+    for (int i = 0; i < audio; ++i) addTrack(m_seq, false);
     edited();
 }
 
@@ -649,8 +649,8 @@ void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, i
         return;
     }
     if (Json::parse(qd_sequence_tracks_json(m_project, seq)).value().size() == 0) {
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_VIDEO);
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_AUDIO);
+        for (int i = 0; i < 3; ++i) addTrack(seq, true);
+        for (int i = 0; i < 3; ++i) addTrack(seq, false);
     }
     stopPlayback();
     m_seq = seq;

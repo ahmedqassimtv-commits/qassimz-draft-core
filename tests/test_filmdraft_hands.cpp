@@ -665,6 +665,44 @@ FTEST(filmdraft_tracks_and_clips_are_coloured) {
     FCHECK(drawn(d.a) == kind && drawn(d.b) == kind);
 }
 
+// Preferences > Labels: what is chosen there colours the next track and every clip nothing else has coloured; undo takes
+// the track and its colour together, and Cancel takes the choice back.
+FTEST(filmdraft_new_tracks_take_the_colour_from_preferences) {
+    Desk d("fd_hand_newtrack");
+    if (!d.ready) return;
+    FCHECK(std::string(d.ed.prefPageWhy("Labels")).empty());
+    const auto tracks = [&] { return qd::Json::parse(qd_sequence_tracks_json(d.ed.projectForTests(), d.seq)).value().size(); };
+    const auto set = [&](const char* row, const char* answer) {
+        d.ed.command("prefs:Labels");
+        d.paint();
+        d.host.answers = {answer};
+        FCHECK(d.ed.pressControl(std::string("pref:Labels/") + row));
+        d.paint();
+    };
+    set("New video tracks", "pref:12");
+    FCHECK(d.ed.pressControl("pref:cancel"));
+    d.paint();
+    set("Graphic", "pref:7");  // the desk's clips are graphics
+    FCHECK(d.ed.pressControl("pref:ok"));
+    d.paint();
+    set("New video tracks", "pref:12");
+    FCHECK(d.ed.pressControl("pref:ok"));
+    d.paint();
+    FCHECK(d.ed.clipColourForTests(d.a) == draftui::kLabels[6].clip);
+    const auto before = tracks();
+    const auto [hx, hy] = d.spot("trk:head:V1");
+    d.host.answers = {"track:Add Track"};
+    d.ed.mouseDown(hx, hy, 1, false, 0);
+    d.ed.mouseUp(hx, hy, 1);
+    d.paint();
+    FCHECK(tracks() == before + 1);
+    const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\"}}";
+    const std::string json = qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read");
+    FCHECK(json.find("\"label\":12") != std::string::npos);
+    d.ed.key('Z', kCtrl);
+    FCHECK(tracks() == before);
+}
+
 // The line on a clip, by hand: the Pen adds a point and carries it, Ctrl-click bends it, a stretch goes up and down
 // between its points, Delete takes the point and not the clip, and each is one undo. What is drawn is what is played.
 FTEST(filmdraft_a_clips_line_is_drawn_with_the_pen) {

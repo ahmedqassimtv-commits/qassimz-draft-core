@@ -215,6 +215,12 @@ namespace {
 // The settings the program actually reads. A control whose key is not here and has no reason below is one nobody has
 // decided about yet, and the test names it.
 const std::set<std::string, std::less<>> kReadByCode{
+    "Labels/Audio",
+    "Labels/Graphic",
+    "Labels/New audio tracks",
+    "Labels/New video tracks",
+    "Labels/Sequence",
+    "Labels/Video",
     "Auto Save/Automatically save projects",
     "Auto Save/Auto Save also saves the current project",
     "Auto Save/Keep versions",
@@ -424,8 +430,7 @@ const char* Editor::prefPageWhy(const std::string& page) {
     static const std::map<std::string, const char*, std::less<>> kPageWhy{
         {"Capture", "The program does not record yet, so nothing on this page can act."},
         {"Collaboration", "There is no sharing or review service behind these settings yet."},
-        {"Transcription", "There is no speech recognition in the program yet, so nothing here can act."},
-        {"Labels", "The panels draw the design's own label colours, so a colour chosen here would change nothing."}};
+        {"Transcription", "There is no speech recognition in the program yet, so nothing here can act."}};
     // Answered once: the boards and the code do not change while the program runs, and this is asked for all sixteen
     // pages on every paint.
     static std::map<std::string, std::string, std::less<>> cache;
@@ -449,7 +454,51 @@ const char* Editor::prefPageWhy(const std::string& page) {
     return cache.emplace(page, why).first->second.c_str();
 }
 
+// Preferences > Labels: the sixteen colours, what a new track starts in, and what a clip is when nothing chose for it.
+void Editor::paintLabelsPage(const Rect& card) {
+    const float x = card.x + 206, edge = card.right() - 16;
+    const auto row = [&](const char* name, const char* key, const char* none, float y) {
+        const int now = labelPref(key);
+        const Rect r{x + 228, y, edge - x - 228, S::control};
+        const std::string id = std::string("pref:Labels/") + key;
+        text(name, {x, y, 216, r.h}, 12, C::textMuted);
+        m_c->fillRoundRect(r, 4, T(C::field));
+        m_c->strokeRoundRect(r, 4, 1, T(hot(id) ? C::pillRing : C::fieldRing));
+        float tx = r.x + 8;
+        if (now) {
+            m_c->fillRoundRect({tx, y + 6, 12, 12}, 2, T(kLabels[std::size_t(now - 1)].clip));
+            tx += 20;
+        }
+        text(now ? std::string(kLabels[std::size_t(now - 1)].name) : none, {tx, y, r.right() - tx - 26, r.h}, 12, now ? C::text : C::textMuted);
+        icon("chevron-down", {r.right() - 18, y + 7, 10, 10}, C::textMuted);
+        hit(r, id, Cursor::Hand).down = [this, r, now, none, key = std::string(key)](const Mouse&) {
+            const std::string c = menu(labelItems("pref:", now, none), r.x, r.bottom() + 2);
+            if (c.rfind("pref:", 0) == 0) m_prefs[prefKey("Labels", key)] = double(std::stoi(c.substr(5)));
+        };
+    };
+    float y = card.y + 58;
+    const auto header = [&](const char* s) {
+        text(s, {x, y, 400, 13}, 11, C::textFaint, 600);
+        y += 25;
+    };
+    header("NEW TRACKS");
+    for (const auto& [name, key] : {std::pair{"Video tracks", "New video tracks"}, std::pair{"Audio tracks", "New audio tracks"}}) row(name, key, "None", y), y += 32;
+    text("A track that is there already changes from a right-click on its header.", {x, y, edge - x, 14}, 11, C::textFaint);
+    y += 36;
+    header("LABEL DEFAULTS");
+    for (const auto& [name, key] : {std::pair{"Video", "Video"}, std::pair{"Audio", "Audio"}, std::pair{"Sequence", "Sequence"}, std::pair{"Graphic", "Graphic"}}) row(name, key, "Standard", y), y += 32;
+    y += 14;
+    header("COLOURS");
+    const float wide = (edge - x) / 4;
+    for (std::size_t i = 0; i < std::size(kLabels); ++i) {
+        const float cx = x + float(i % 4) * wide, cy = y + float(i / 4) * 28;
+        m_c->fillRoundRect({cx, cy + 1, 14, 14}, 3, T(kLabels[i].clip));
+        text(std::string(kLabels[i].name), {cx + 22, cy, wide - 30, 16}, 12, C::textMuted);
+    }
+}
+
 void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
+    if (page == "Labels") return paintLabelsPage(card);
     std::string name = "Prefs-";
     for (char ch : page)
         if (ch != ' ') name += ch;

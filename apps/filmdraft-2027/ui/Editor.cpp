@@ -246,8 +246,8 @@ bool Editor::newProject() {
     m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
     // Premiere's new sequence: three video tracks over three audio tracks.
     if (parse(qd_sequence_tracks_json(m_project, m_seq)).size() == 0) {
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
+        for (int i = 0; i < 3; ++i) addTrack(m_seq, true);
+        for (int i = 0; i < 3; ++i) addTrack(m_seq, false);
     }
     qd_history_clear(m_project);
     m_projectPath.clear();
@@ -292,8 +292,8 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     m_seq = qd_project_active_sequence(m_project);
     if (!m_seq) {
         m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
+        for (int i = 0; i < 3; ++i) addTrack(m_seq, true);
+        for (int i = 0; i < 3; ++i) addTrack(m_seq, false);
     }
     m_projectPath = path;
     m_projectName = name;
