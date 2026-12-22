@@ -260,6 +260,20 @@ std::wstring envVar(const wchar_t* name) {
     return n > 0 && n < 2048 ? std::wstring(buf, n) : std::wstring();
 }
 
+// A test seam's variable. The picture-and-script family - FILMDRAFT_SHOT, FILMDRAFT_SCRIPT, FILMDRAFT_CLICK and the
+// rest - drives the program from outside: it takes pictures, runs a script that imports media and presses controls,
+// and clicks. That belongs to the builds that test the program, not to the one a person installs. In a build without
+// QD_UI_TEST_SEAMS every name in that family reads as unset here, so nothing in it can do anything - not because each
+// site remembers to check, but because there is one door and it is shut.
+std::wstring seamVar(const wchar_t* name) {
+#if QD_UI_TEST_SEAMS
+    return envVar(name);
+#else
+    (void)name;
+    return std::wstring();
+#endif
+}
+
 // The end of a scripted run (FILMDRAFT_SCRIPT with no picture to take). It does not go through WM_CLOSE: closing the
 // window asks the editor whether it may close, and a scripted run has unsaved edits by design, so that question turned
 // into a dialog nobody could answer and the process never ended. The run's answer is the exit code, and std::exit
@@ -393,14 +407,14 @@ private:
     // The picture this step asked for: the screen drawn at the board's own size when FILMDRAFT_SHOT_SIZE says so,
     // otherwise the window as it is on screen.
     bool boardShot(const std::wstring& path) {
-        const std::wstring size = envVar(L"FILMDRAFT_SHOT_SIZE");
+        const std::wstring size = seamVar(L"FILMDRAFT_SHOT_SIZE");
         if (!size.empty() && m_editor) {
             int w = 0, h = 0;
             // FILMDRAFT_SHOT_SCALE: the same screen at a Windows display scale. A mark a box has room for at 100 %
             // can lose its top row at 125 %, because the box and the glyphs round to different device pixels, so a
             // picture at one scale cannot stand for the others.
             float scale = 1.0f;
-            const std::wstring sc = envVar(L"FILMDRAFT_SHOT_SCALE");
+            const std::wstring sc = seamVar(L"FILMDRAFT_SHOT_SCALE");
             if (!sc.empty()) {
                 wchar_t* end = nullptr;
                 const double v = wcstod(sc.c_str(), &end);
@@ -573,7 +587,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // than one width needs a way to ask for one; the runner's desktop clamps anything larger, so a step that wants
     // 1440 must say so and check what it got.
     int winW = 1440, winH = 900;
-    if (const std::wstring size = envVar(L"FILMDRAFT_SIZE"); !size.empty()) {
+    if (const std::wstring size = seamVar(L"FILMDRAFT_SIZE"); !size.empty()) {
         const std::size_t x = size.find(L'x');
         if (x != std::wstring::npos) {
             try {
@@ -604,19 +618,19 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // The device run's project check: the steps are done on the real engine, as the user would.
     // FILMDRAFT_THEME=dark|light: open in that theme. The theme is kept in theme.txt, so a picture of each theme needs
     // a way in that does not depend on the machine's saved choice.
-    if (const std::wstring theme = envVar(L"FILMDRAFT_THEME"); !theme.empty()) m_editor->setTheme(utf8(theme));
-    if (const std::wstring script = envVar(L"FILMDRAFT_SCRIPT"); !script.empty()) {
+    if (const std::wstring theme = seamVar(L"FILMDRAFT_THEME"); !theme.empty()) m_editor->setTheme(utf8(theme));
+    if (const std::wstring script = seamVar(L"FILMDRAFT_SCRIPT"); !script.empty()) {
         std::ifstream in(std::filesystem::path(script), std::ios::binary);
         const std::string steps((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         const std::string text = steps.size() >= 3 && steps.compare(0, 3, "\xEF\xBB\xBF") == 0 ? steps.substr(3) : steps;
         // The mouse steps need the regions a paint registers, so with FILMDRAFT_SCRIPT_AFTER_PAINT the script waits
         // for the first frame instead of running before the window is shown.
-        if (envVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) {
+        if (seamVar(L"FILMDRAFT_SCRIPT_AFTER_PAINT").empty()) {
             m_checkError = m_editor->runCheckScript(text);
             // A script with no picture to take is the whole job: the program ends when its last step has run, with
             // the script's own answer as the exit code. Without this the window stayed open and the run that drives
             // it from outside waited for a process that would never end.
-            if (envVar(L"FILMDRAFT_SHOT").empty()) {
+            if (seamVar(L"FILMDRAFT_SHOT").empty()) {
                 m_exitCode = m_checkError.empty() ? 0 : 2;
                 endScriptedRun(m_exitCode);
             }
@@ -624,7 +638,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
             m_scriptAfterPaint = text;
         }
     }
-    if (const std::wstring shot = envVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
+    if (const std::wstring shot = seamVar(L"FILMDRAFT_SPLASH_SHOT"); !shot.empty() && m_splash) {
         splashStep("Ready", 1.0f);
         // the start-up screen's picture, then the program ends here (nothing else of the check runs)
         ExitProcess(saveWindowPng(m_splash, shot) ? 0 : 3);
@@ -635,14 +649,14 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     m_splashCanvas.reset();
     // A run that asked for a size (FILMDRAFT_SIZE) opens normally at that size: maximising overrides the size the
     // window was created with, which is why every picture of this screen came back at the desktop's own size.
-    ShowWindow(m_hwnd, envVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+    ShowWindow(m_hwnd, seamVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
     // the check's steps failed (the reason is written beside the picture).
-    m_shot = envVar(L"FILMDRAFT_SHOT");
-    m_shotScreen = !envVar(L"FILMDRAFT_SHOT_SCREEN").empty();
-    m_clickTarget = envVar(L"FILMDRAFT_CLICK");
-    m_shotMenu = envVar(L"FILMDRAFT_SHOT_MENU");
+    m_shot = seamVar(L"FILMDRAFT_SHOT");
+    m_shotScreen = !seamVar(L"FILMDRAFT_SHOT_SCREEN").empty();
+    m_clickTarget = seamVar(L"FILMDRAFT_CLICK");
+    m_shotMenu = seamVar(L"FILMDRAFT_SHOT_MENU");
     if (!m_shot.empty()) SetTimer(m_hwnd, kShotTimer, 3000, nullptr);
     // The hang watchdog, off unless FILMDRAFT_WATCHDOG names a stall in seconds. Its dump goes beside the settings so
     // a user can find it: %LOCALAPPDATA%\FilmDraft Pro\hang.dmp
@@ -1043,7 +1057,7 @@ void AppShell::about() {
     paintAbout(d);
     // FILMDRAFT_ABOUT_SHOT=<file.png>: the dialog as it is on screen, saved, then the program closes. It is the only
     // way to look at this dialog outside Windows, and it catches a label that is not centred in its pill.
-    if (const std::wstring shot = envVar(L"FILMDRAFT_ABOUT_SHOT"); !shot.empty()) {
+    if (const std::wstring shot = seamVar(L"FILMDRAFT_ABOUT_SHOT"); !shot.empty()) {
         UpdateWindow(d.hwnd);
         RedrawWindow(d.hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ALLCHILDREN);
         paintAbout(d);
@@ -1215,7 +1229,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
                 (void)m_editor->pressControl(utf8(m_shotMenu));
                 return 0;
             }
-            if (!envVar(L"FILMDRAFT_ABOUT_SHOT").empty()) about();  // saves the dialog and returns
+            if (!seamVar(L"FILMDRAFT_ABOUT_SHOT").empty()) about();  // saves the dialog and returns
             const bool saved = boardShot(m_shot);
             // A menu is its own window with its own message loop: close it so the program can end after the picture.
             MenuSearch popup;
