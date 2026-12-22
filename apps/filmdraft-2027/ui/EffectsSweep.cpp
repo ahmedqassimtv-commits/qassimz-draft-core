@@ -8,8 +8,9 @@
 // So this step adds every effect in the catalog to a clip, reads the clip back through clip.get - the same bridge
 // method the Effect Controls and Properties panels read, so the sweep cannot drift from what a user sees - writes one
 // line per parameter, takes the effect off again, and carries on. It writes the file before it judges it, and then
-// fails if any effect reported nothing: an effect with no parameters is not an effect a user can adjust, and a table
-// with that row missing would read as if the effect were fine.
+// fails only when it could not read an effect back: a source, a composite or a transition is not a single-input clip
+// effect and is listed as such, and an effect that reports no parameters at all is a fact about that effect - black and
+// white, invert, mono and the channel fills have nothing to adjust - so it is listed and counted, never a failure.
 //
 // The picture effects go on the first picture clip and the sound effects on the first sound clip, both of which the
 // steps before this one put on the timeline (project.create, sequence.create, media.importChecked, timeline.place).
@@ -158,6 +159,7 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
 
     std::vector<std::string> failed;
     std::vector<std::string> notClipEffects;  // sources, composites, transitions: not single-input clip effects
+    std::vector<std::string> noParams;        // switches with nothing to adjust: listed, not a failure
     int effects = 0, rows = 0;
     const std::string clipGet =
         "{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" + std::to_string(pictureClip) + "\"}";
@@ -207,9 +209,9 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
         } else {
             const auto& params = found->at("params").asArray();
             if (params.empty()) {
-                const std::string reason = "the effect reports no parameters";
-                f << line << "\t(no parameters)\t\t\t\t\t\t\t\t" << cell(reason) << '\n';
-                failed.push_back(type + ": " + reason);
+                // A fact about the effect, not a fault: black and white, invert and the channel fills are switches.
+                f << line << "\t(no parameters)\t\t\t\t\t\t\t\t" << cell("the effect has no parameters") << '\n';
+                noParams.push_back(type);
             }
             for (const auto& p : params) {
                 std::string choices;
@@ -261,9 +263,8 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
         } else {
             const auto& params = found->at("params").asObject();
             if (params.empty()) {
-                const std::string reason = "the effect reports no parameters";
-                f << line << "\t(no parameters)\t\t\t\t\t\t\t\t" << cell(reason) << '\n';
-                failed.push_back(type + ": " + reason);
+                f << line << "\t(no parameters)\t\t\t\t\t\t\t\t" << cell("the effect has no parameters") << '\n';
+                noParams.push_back(type);
             }
             for (const auto& [key, value] : params) {
                 f << line << '\t' << cell(key) << "\t\t\t" << num(value.asNumber()) << "\t\t\t\t\n";
@@ -274,8 +275,15 @@ std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
     f.close();
     if (!f) return "effects.sweep: the write to " + out + " failed";
 
-    std::fprintf(stderr, "effects.sweep: %d effects, %d parameter rows, %d failures, %d not single-input clip effects, written to %s\n",
-                 effects, rows, int(failed.size()), int(notClipEffects.size()), out.c_str());
+    std::fprintf(stderr,
+                 "effects.sweep: %d effects, %d parameter rows, %d failures, %d not single-input clip effects, "
+                 "%d with no parameters, written to %s\n",
+                 effects, rows, int(failed.size()), int(notClipEffects.size()), int(noParams.size()), out.c_str());
+    if (!noParams.empty()) {
+        std::string names;
+        for (const auto& n : noParams) names += (names.empty() ? "" : ", ") + n;
+        std::fprintf(stderr, "effects.sweep: with no parameters: %s\n", names.c_str());
+    }
     if (failed.empty()) return std::string();  // done: std::nullopt would be read as an unknown step
     std::string message = "effects.sweep: " + std::to_string(failed.size()) + " of " + std::to_string(effects) +
                           " effects failed: ";
