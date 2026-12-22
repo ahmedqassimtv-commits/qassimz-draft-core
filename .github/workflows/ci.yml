@@ -1562,7 +1562,28 @@ jobs:
             Write-Host "$($rows.Count) parameter rows from kinds: $($kinds -join ', ')"
             if ($rows.Count -lt 1) { Write-Host 'the sweep table has no parameter rows'; $failed = $true }
           }
-          if ($failed) { Write-Error 'the effects sweep failed: the lines above name the effects that did not report'; exit 1 }
+          if ($failed) {
+            # A failure has to say what the program was given, what it answered and how far it got. The first runs of
+            # this step failed with "exited with 2" and an empty stderr, which reads as "an effect did not report" when
+            # the truth was that the program said nothing at all - so each of the three is printed even when empty.
+            Write-Host '--- the script the run was given'
+            Write-Host "FILMDRAFT_SCRIPT = $($env:FILMDRAFT_SCRIPT)"
+            if (Test-Path "$out\script.json") { Write-Host (Get-Content "$out\script.json" -Raw) } else { Write-Host 'script.json: not written' }
+            Write-Host '--- what the program answered'
+            foreach ($name in @('app.err', 'app.log')) {
+              $lines = @(Get-Content "$out\$name" -ErrorAction SilentlyContinue)
+              if ($lines.Count -eq 0) { Write-Host "$($name): empty - the program said nothing on this channel" }
+              else { Write-Host "$($name):"; $lines | Write-Host }
+            }
+            Write-Host '--- the steps it recorded'
+            if (Test-Path "$out\trace.txt") {
+              $trace = @(Get-Content "$out\trace.txt")
+              if ($trace.Count -eq 0) { Write-Host 'trace.txt: empty - the run ended before its first step' } else { $trace | Write-Host }
+            } else { Write-Host 'trace.txt: not written' }
+            Write-Host "--- exit code: $($p.ExitCode)"
+            Write-Error 'the effects sweep failed; the four sections above say what it was given, what it answered, how far it got and how it ended'
+            exit 1
+          }
       - name: The effects table
         if: always()
         uses: actions/upload-artifact@v4
