@@ -107,6 +107,7 @@ void Editor::sendTransform() {
     const Box& k = *m_box;
     const double c = std::cos(k.turn), s = std::sin(k.turn), mx = k.ox + k.w / 2, my = k.oy + k.h / 2;
     const double a = c * k.sx, b = s * k.sx, cc = -s * k.sy, d = c * k.sy;
+    m_stale = true;
     if (!qd_photo_transform_to(photo(), a, b, cc, d, k.cx - a * mx - cc * my, k.cy - b * mx - d * my)) fails();
     redraw();
 }
@@ -165,6 +166,8 @@ void Editor::pick(double x, double y, bool back) {
 // ---------------------------------------------------------------- pointer on the picture
 void Editor::viewDown(const Mouse& m) {
     if (!photo()) return;
+    land();
+    m_stale = true;
     const auto [x, y] = toDoc(m.x, m.y);
     const std::string tool = m.button == 2 ? "hand" : toolNow(m.mods);
     if (m.button == 1) {  // the layers under the pointer
@@ -281,6 +284,7 @@ void Editor::viewDown(const Mouse& m) {
 
 void Editor::viewDrag(const Mouse& m) {
     if (!m_drag.on || !photo()) return;
+    m_stale = true;
     auto [x, y] = toDoc(m.x, m.y);
     const std::string& tool = m_drag.tool;
     if (!m_drag.moved && std::hypot(m.x - m_drag.sx, m.y - m_drag.sy) < 3 && !paints(tool)) return;
@@ -377,7 +381,7 @@ void Editor::viewUp(const Mouse& m) {
     const double x = std::min(d.x0, d.x1), y = std::min(d.y0, d.y1), w = std::fabs(d.x1 - d.x0), h = std::fabs(d.y1 - d.y0);
     if (tool == "hand" || tool == "eyedropper" || tool == "box" || tool == "cropBox" || tool == "polygonLasso") return;
     if (tool == "zoom") {
-        zoomTo(doc()->zoom * (m.mods & ModAlt ? 1 / 1.5 : 1.5), m.x - m_view.x, m.y - m_view.y);
+        zoomTo(goal().zoom * (m.mods & ModAlt ? 1 / 1.5 : 1.5), m.x - m_view.x, m.y - m_view.y);
     } else if (paints(tool)) {
         const Tool* t = m_spec.tool(tool);
         if (!qd_photo_stroke_end(photo(), t ? t->label.c_str() : "Brush")) fails();

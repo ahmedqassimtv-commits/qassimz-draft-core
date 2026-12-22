@@ -44,7 +44,7 @@ jobs:
         with:
           arch: x64
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release --target FotoDraft2027
       - name: The program works and is photographed
@@ -94,6 +94,11 @@ jobs:
           name: fotodraft-pictures
           path: pictures/**
           if-no-files-found: warn
+      # What a person runs is built without the test seams, as FilmDraft's release is.
+      - name: Build the program without its test seams
+        run: |
+          cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=OFF
+          cmake --build --preset windows-release --target FotoDraft2027
       # The program itself, to try on a computer: unpack and run FotoDraft2027.exe.
       - name: Gather the program
         shell: pwsh
@@ -105,12 +110,44 @@ jobs:
           Copy-Item "$b\*.dll" FotoDraft2027 -ErrorAction SilentlyContinue
           Get-ChildItem "$b\vcpkg_installed\x64-windows-release\bin\*.dll" | Where-Object { -not (Test-Path "FotoDraft2027\$($_.Name)") } | Copy-Item -Destination FotoDraft2027
           # Started from where it was gathered, with nothing else on the path: what is missing here is missing for him.
+          $photo = (Resolve-Path design\effectdraft-suite-2027\assets\photos\felucca.jpg).Path
           $env:FOTODRAFT_SCRIPT = ''
           $env:FOTODRAFT_SHOT = "$PWD\alone.png"
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices; using System.Text;
+          public static class Win {
+            [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+            [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint f, UIntPtr n);
+            [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr h);
+            [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr h);
+            // What Explorer sends when files are let go over a window.
+            public static bool Drop(IntPtr window, string path) {
+              byte[] name = Encoding.Unicode.GetBytes(path + "\0\0");
+              IntPtr mem = GlobalAlloc(0x42, (UIntPtr)(uint)(20 + name.Length)), at = GlobalLock(mem);
+              Marshal.WriteInt32(at, 0, 20); Marshal.WriteInt32(at, 16, 1);
+              Marshal.Copy(name, 0, IntPtr.Add(at, 20), name.Length);
+              GlobalUnlock(mem);
+              return PostMessageW(window, 0x233, mem, IntPtr.Zero);
+            }
+          }
+          '@
           $p = Start-Process -FilePath FotoDraft2027\FotoDraft2027.exe -PassThru
-          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Error 'the gathered program did not start'; exit 1 }
-          if ($p.ExitCode -ne 0) { Write-Error "the gathered program ended with $($p.ExitCode)"; exit 1 }
+          $title = ''
+          for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh(); if ($p.HasExited) { break }; $title = $p.MainWindowTitle; if ($title) { break } }
+          if ($p.HasExited) { Write-Error "the gathered program ended with $($p.ExitCode)"; exit 1 }
+          if (-not $title) { $p.Kill(); Write-Error 'the gathered program opened no window'; exit 1 }
+          Write-Host "opened: $title"
+          if (-not [Win]::Drop($p.MainWindowHandle, $photo)) { $p.Kill(); Write-Error 'the drop could not be sent'; exit 1 }
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh(); $title = $p.MainWindowTitle; if ($title -like 'felucca*') { break } }
+          Write-Host "after the drop: $title"
+          if ($title -notlike 'felucca*') { $p.Kill(); Write-Error 'a picture dropped on the window did not open'; exit 1 }
+          # Closed as a person closes it. The arrangement and the recent picture are then on disk.
+          if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(15000)) { $p.Kill(); Write-Error 'the program did not close'; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "the program ended with $($p.ExitCode)"; exit 1 }
+          if (Test-Path "$PWD\alone.png") { Write-Error 'the program people get wrote a picture: the test seams are compiled in'; exit 1 }
+          $kept = Join-Path $env:LOCALAPPDATA 'FotoDraft\settings.json'
+          if (-not (Test-Path $kept) -or -not ((Get-Content $kept -Raw) -match 'felucca')) { Write-Error 'the settings were not kept'; exit 1 }
       - uses: actions/upload-artifact@v4
         with:
           name: FotoDraft2027-windows

@@ -86,6 +86,9 @@ bool Editor::load(std::string& error) {
     for (std::size_t g = 0; g < m_spec.tools.size(); ++g)
         if (!m_spec.tools[g].empty()) m_groupTool[static_cast<int>(g)] = m_spec.tools[g][0].id;
     m_info = Json::object();
+    workspace("Essentials");
+    recall();
+    m_keepIn = 0;
     return true;
 }
 
@@ -95,6 +98,7 @@ void Editor::addDoc(qd_photo* p, std::string name, std::string path) {
     d.photo.reset(p);
     d.name = std::move(name);
     d.path = std::move(path);
+    land();
     m_docs.push_back(std::move(d));
     m_at = m_docs.size() - 1;
     refresh();
@@ -112,7 +116,7 @@ bool Editor::open(const std::string& path) {
     if (path.empty()) return false;
     finishTool(true);
     for (std::size_t i = 0; i < m_docs.size(); ++i)
-        if (m_docs[i].path == path) { m_at = i; refresh(); return true; }
+        if (m_docs[i].path == path) { land(); m_at = i; refresh(); return true; }
     qd_photo* p = qd_photo_open(path.c_str());
     if (!p) return fails();
     const std::string notes = qd_photo_notes_json(p);
@@ -126,6 +130,7 @@ void Editor::remember(const std::string& path) {
     std::erase(m_recent, path);
     m_recent.insert(m_recent.begin(), path);
     if (m_recent.size() > 10) m_recent.resize(10);
+    remind();
 }
 
 bool Editor::save(bool as, bool copy) {
@@ -153,6 +158,7 @@ bool Editor::save(bool as, bool copy) {
 bool Editor::closeDoc(std::size_t i) {
     if (i >= m_docs.size()) return true;
     finishTool(true);
+    land();
     m_at = i;
     refresh();
     if (m_info.at("dirty").asBool()) {
@@ -171,11 +177,13 @@ bool Editor::closeDoc(std::size_t i) {
 bool Editor::canClose() {
     while (!m_docs.empty())
         if (!closeDoc(m_docs.size() - 1)) return false;
+    if (m_keepIn > 0) keep();
     return true;
 }
 
 void Editor::refresh() {
     ++m_serial;
+    m_stale = true;
     m_rows.clear();
     m_info = Json::object();
     if (qd_photo* p = photo())
@@ -218,6 +226,8 @@ const Json* Editor::activeLayer() const {
 // ---------------------------------------------------------------- commands
 void Editor::say(std::string m) {
     if (!m.empty() && m[0] >= 'a' && m[0] <= 'z') m[0] = static_cast<char>(m[0] - 'a' + 'A');
+    if (m_toast.empty()) m_toastBorn = m_clock;
+    m_toastLeaving.clear();
     m_toast = std::move(m);
     m_toastLeft = 60 * 5;
     redraw();
@@ -347,48 +357,42 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("filter.last")) run(m_lastFilter, m_lastFilterArgs);
     else if (is("mask.toggle")) { if (const Json* a = activeLayer(); a && a->contains("mask")) setLayer("maskEnabled", Json(!a->at("mask").at("enabled").asBool())); }
     else if (is("layer.lock")) { if (const Json* a = activeLayer()) setLayer("locked", Json(!a->at("locked").asBool())); }
-    else if (is("view.in")) { if (doc()) zoomTo(doc()->zoom * 1.5, m_view.w / 2, m_view.h / 2); }
-    else if (is("view.out")) { if (doc()) zoomTo(doc()->zoom / 1.5, m_view.w / 2, m_view.h / 2); }
-    else if (is("view.fit")) fit();
+    else if (is("view.in")) { if (doc()) zoomTo(goal().zoom * 1.5, m_view.w / 2, m_view.h / 2); }
+    else if (is("view.out")) { if (doc()) zoomTo(goal().zoom / 1.5, m_view.w / 2, m_view.h / 2); }
+    else if (is("view.fit")) fit(true);
     else if (is("view.actual")) zoomTo(m_c ? 1 / m_c->scale().factor() : 1.0, m_view.w / 2, m_view.h / 2);
     else if (is("view.double")) zoomTo(m_c ? 2 / m_c->scale().factor() : 2.0, m_view.w / 2, m_view.h / 2);
     else if (is("view.extras")) m_extras = !m_extras;
-    else if (is("view.rulers")) m_rulers = !m_rulers;
+    else if (is("view.rulers")) { m_rulers = !m_rulers; remind(); }
     else if (is("view.panels")) m_panels = !m_panels;
     else if (is("search")) { for (const Hit& h : m_hits) if (h.id == "search") { const auto down = h.down; down(m_mouse); break; } }
     else if (is("help.keys")) keysForm();
     else if (is("help.about")) say("FotoDraft 2027, part of EffectDraft. " + std::string(qd_version()));
     else if (ui.rfind("panel.", 0) == 0) {
-        const std::string id = ui.substr(6), group = id == "color" || id == "swatches" ? "color" : id == "layers" ? "layers" : "middle";
-        std::string& tab = m_tab[group == "color" ? 0 : group == "middle" ? 1 : 2];
-        if (m_open[group] && tab == id && m_panels) m_open[group] = false;
-        else { m_open[group] = true; m_panels = true; tab = id; }
+        show(ui.substr(6), true);
     }
     redraw();
 }
 
 // ---------------------------------------------------------------- the view
-void Editor::fit() {
+void Editor::fit(bool smooth) {
     Doc* d = doc();
     if (!d) return;
     d->fitted = true;
     if (m_view.w <= 0) return;
     const double w = m_info.at("width").asNumber(1), h = m_info.at("height").asNumber(1), pad = 28, bottom = 76;  // room for the task bar
-    d->zoom = std::clamp(std::min((m_view.w - 2 * pad) / w, (m_view.h - pad - bottom) / h), 0.002, 8.0);
-    d->x = (m_view.w - w * d->zoom) / 2;
-    d->y = pad + (m_view.h - pad - bottom - h * d->zoom) / 2;
-    redraw();
+    const double z = std::clamp(std::min((m_view.w - 2 * pad) / w, (m_view.h - pad - bottom) / h), 0.002, 8.0);
+    goTo({z, (m_view.w - w * z) / 2, pad + (m_view.h - pad - bottom - h * z) / 2}, smooth ? 160.0f : 0.0f);
 }
-void Editor::zoomTo(double z, float sx, float sy) {
+void Editor::zoomTo(double z, float sx, float sy, bool smooth) {
     Doc* d = doc();
     if (!d) return;
     z = std::clamp(z, 0.002, 64.0);
-    const double k = z / d->zoom;
-    d->x = sx - (sx - d->x) * k;
-    d->y = sy - (sy - d->y) * k;
-    d->zoom = z;
+    // From where the last one was going, so three quick turns of the wheel are three steps and not one and a half.
+    const Spot at = goal();
+    const double k = z / at.zoom;
     d->fitted = false;
-    redraw();
+    goTo({z, sx - (sx - at.x) * k, sy - (sy - at.y) * k}, smooth ? 160.0f : 0.0f);
 }
 
 // ---------------------------------------------------------------- pointer
@@ -420,6 +424,7 @@ void Editor::mouseLeave() {
 }
 void Editor::mouseDown(const Mouse& m) {
     m_mouse = m;
+    m_twice = m.twice;
     m_tipFor.clear();
     m_tipWait = 0;
     const Hit* h = nullptr;
@@ -436,7 +441,9 @@ void Editor::mouseDown(const Mouse& m) {
     if (m_held->down) m_held->down(m);
     redraw();
 }
-void Editor::mouseUp(const Mouse& m) {
+void Editor::mouseUp(const Mouse& now) {
+    Mouse m = now;
+    m.twice = m_twice;  // Windows says so at the press only
     m_mouse = m;
     m_host.capture(false);
     if (!m_held) return;
@@ -449,13 +456,16 @@ void Editor::wheel(float x, float y, float turns, unsigned mods) {
     if (!m_popups.empty()) return;
     for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
         if (!inside(it->r, x, y)) continue;
+        if (it->id == "form") return;  // a dialog's own wheel; the picture beside it can still be moved
         if (it->id == "view" && doc()) {
-            const float sx = x - m_view.x, sy = y - m_view.y;
-            if (mods & (ModCtrl | ModAlt)) zoomTo(doc()->zoom * std::pow(1.2, turns), sx, sy);
+            // A wheel turns in whole steps and is smoothed; a touchpad sends its own small ones and is followed as it is.
+            const bool steps = turns == std::round(turns);
+            if (mods & (ModCtrl | ModAlt)) zoomTo(goal().zoom * std::pow(1.2, turns), x - m_view.x, y - m_view.y, steps);
             else {
-                Doc* d = doc();
-                (mods & ModShift ? d->x : d->y) += turns * 60;
-                d->fitted = false;
+                Spot to = goal();
+                (mods & ModShift ? to.x : to.y) += turns * 60;
+                doc()->fitted = false;
+                goTo(to, steps ? 110.0f : 0.0f);
             }
             redraw();
             return;
@@ -489,7 +499,7 @@ bool Editor::key(int vk, unsigned mods) {
             for (const Hit& h : m_hits)
                 if (h.id == "bar:" + std::to_string(i)) { openMenu(m_spec.menus[static_cast<std::size_t>(i)].items, h.r.x, h.r.bottom() + 4, {}, i); break; }
         };
-        if (vk == kEsc) { m_popups.pop_back(); }
+        if (vk == kEsc) { if (m_popups.size() == 1) closeMenus(); else m_popups.pop_back(); }
         else if (vk == kDown) step(1);
         else if (vk == kUp) step(-1);
         else if (vk == kLeft) { if (m_popups.size() > 1) m_popups.pop_back(); else if (p.bar >= 0) bar(-1); }
@@ -498,7 +508,14 @@ bool Editor::key(int vk, unsigned mods) {
                 const Row r = p.rows[static_cast<std::size_t>(p.hover)];
                 if (!r.items.empty()) {
                     const float x = p.r.right() - 4, y = p.r.y + p.tops[static_cast<std::size_t>(p.hover)] - 4;
-                    m_popups.push_back({r.items, x, y, 0, -1, p.pick, {}, {}});
+                    Popup sub;
+                    sub.rows = r.items;
+                    sub.x = x;
+                    sub.y = y;
+                    sub.hover = 0;
+                    sub.pick = p.pick;
+                    sub.born = m_clock;
+                    m_popups.push_back(std::move(sub));
                 } else if (vk == kEnter) {
                     const auto pick = p.pick;
                     closeMenus();
@@ -537,6 +554,7 @@ bool Editor::key(int vk, unsigned mods) {
         if (vk == 'A' && mods == ModCtrl) { f.all = true; redraw(); }
         return true;  // letters arrive as characters; no shortcut runs while typing
     }
+    if (vk == kEsc && (m_tabDrag || m_layerDrag)) { m_tabDrag.reset(); m_layerDrag.reset(); m_held.reset(); redraw(); return true; }  // put back
     if (m_form) {
         if (vk == kEsc) closeForm(false);
         else if (vk == kEnter) closeForm(true);
@@ -633,11 +651,26 @@ void Editor::character(std::uint32_t c) {
     }
 }
 
-void Editor::tick() {
+void Editor::tick(double ms) {
     ++m_ticks;
+    m_clock += std::clamp(ms, 0.0, 50.0);  // after a long frame motion goes on from where it was seen, it does not jump
+    glide();
+    if (!m_leaving.empty() && m_clock - m_menusLeft > 90) { m_leaving.clear(); redraw(); }
+    if (m_formLeaving && m_clock - m_formLeft > 100) { m_formLeaving.reset(); redraw(); }
+    if (!m_toastLeaving.empty() && m_clock - m_toastGone > 140) { m_toastLeaving.clear(); redraw(); }
+    if (m_keepIn > 0 && --m_keepIn == 0) keep();
     if (std::exchange(m_again, false)) redraw();
-    if (m_toastLeft > 0 && --m_toastLeft == 0) { m_toast.clear(); redraw(); }
-    if (!m_hot.empty() && m_tipFor != m_hot && !m_held && m_popups.empty() && ++m_tipWait == 36) { m_tipFor = m_hot; redraw(); }
+    if (m_toastLeft > 0 && --m_toastLeft == 0) {
+        if (m_motion) { m_toastLeaving = std::move(m_toast); m_toastGone = m_clock; }
+        m_toast.clear();
+        redraw();
+    }
+    if (!m_hot.empty() && m_tipFor != m_hot && !m_held && m_popups.empty() && ++m_tipWait >= (m_clock - m_tipSeen < 500 ? 4 : 36)) {
+        // The first hint waits until the pointer rests; from one control to the next they follow at once.
+        m_tipBorn = m_clock - m_tipSeen < 500 ? -1e9 : m_clock;
+        m_tipFor = m_hot;
+        redraw();
+    }
     if (m_ticks % 7 == 0 && m_extras && m_info.contains("selection") && m_info.at("selection").isArray()) { m_ants = (m_ants + 1) % 8; redraw(); }
     if (m_ticks % 32 == 0 && (m_field || m_typing)) redraw();  // the caret
     if (m_formDirty && m_form && m_form->changed) {
@@ -679,7 +712,7 @@ std::string Editor::script(const Json& steps) {
         const std::string was = std::exchange(m_toast, {});
         if (m_trace) std::fprintf(stderr, "step %d: %s %s\n", n, what.c_str(), text(1).c_str());  // the last line names where a crash was
         bool ok = true;
-        const auto frame = [&] { if (m_c) paint(*m_c, m_w, m_h); };  // so the next click meets what is on screen now
+        const auto frame = [&] { if (m_c) paint(m_painter.canvas(), m_w, m_h); };  // so the next click meets what is on screen now
         if (what == "new") ok = newDocument(static_cast<int>(num(1)), static_cast<int>(num(2)), text(3), "");
         else if (what == "open") ok = open(text(1));
         else if (what == "do") ok = run(text(1), args(2));
@@ -700,6 +733,40 @@ std::string Editor::script(const Json& steps) {
                 }
                 mouseUp(m);
             }
+        } else if (what == "wheel") {  // x, y, turns, and the keys held: "Ctrl+"
+            const std::string held = text(4);
+            const auto with = [&](const char* k) { return held.find(k) != std::string::npos; };
+            wheel(num(1), num(2), num(3), (with("Ctrl") ? ModCtrl : 0u) | (with("Shift") ? ModShift : 0u) | (with("Alt") ? ModAlt : 0u));
+        } else if (what == "double") {  // the second press of a double click, as Windows sends it
+            Mouse m{num(1), num(2)};
+            if (a.size() == 2) {  // or on a control by its name
+                const auto it = std::ranges::find(m_hits, text(1), &Hit::id);
+                if (it == m_hits.end()) return "step " + std::to_string(n) + ": there is no control called " + text(1);
+                m.x = it->r.x + it->r.w / 4;
+                m.y = it->r.y + it->r.h / 2;
+            }
+            mouseMove(m, false);
+            mouseDown(m);
+            mouseUp(m);
+            frame();
+            m.twice = true;
+            mouseDown(m);
+            m.twice = false;
+            mouseUp(m);
+        } else if (what == "pull") {  // a control by its name, dragged this far; "hold" leaves the button down
+            const auto it = std::ranges::find(m_hits, text(1), &Hit::id);
+            ok = it != m_hits.end();
+            if (!ok) m_toast = "there is no control called " + text(1);
+            else {
+                Mouse m{it->r.x + it->r.w / 2, it->r.y + it->r.h / 2};
+                const float x0 = m.x, y0 = m.y;
+                mouseMove(m, false);
+                mouseDown(m);
+                for (int i = 1; i <= 8; ++i) { m.x = x0 + num(2) * static_cast<float>(i) / 8; m.y = y0 + num(3) * static_cast<float>(i) / 8; mouseMove(m, true); frame(); }
+                if (text(4) != "hold") mouseUp(m);
+            }
+        } else if (what == "wait") {  // milliseconds of motion, as it happens
+            for (float t = 0; t < num(1); t += 16) { tick(16); frame(); }
         } else if (what == "press") {  // a control by its name
             const auto it = std::ranges::find(m_hits, text(1), &Hit::id);
             ok = it != m_hits.end();
@@ -709,6 +776,7 @@ std::string Editor::script(const Json& steps) {
         if (!ok) return "step " + std::to_string(n) + " (" + what + " " + text(1) + "): " + (m_toast.empty() ? std::string("did not work") : m_toast);
         if (m_toast.empty()) m_toast = was;
         tick();
+        if (m_motion && what != "wait") settle();
         frame();
     }
     return {};

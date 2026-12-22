@@ -1,7 +1,8 @@
 # FotoDraft 2027 - the photo editor on DraftUI (Win32 + Direct2D + DirectWrite), talking to the engine through the C API
 # only (sdk/include/qassimz/draft_photo.h). The interface is a library, built and tested on every platform; the program
 # around it is Windows only. interface.json holds the menus, tools and shortcuts, and the web page reads the same file.
-add_library(fotodraft2027_ui STATIC ui/Spec.cpp ui/Editor.cpp ui/Tools.cpp ui/Frame.cpp ui/Panels.cpp ui/Dialogs.cpp)
+add_library(fotodraft2027_ui STATIC ui/Spec.cpp ui/Editor.cpp ui/Tools.cpp ui/Frame.cpp ui/Panels.cpp ui/Dialogs.cpp
+  ui/Dock.cpp ui/Motion.cpp)
 target_include_directories(fotodraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(fotodraft2027_ui PUBLIC draftui EffectDraftCore)
@@ -22,6 +23,11 @@ add_executable(FotoDraft2027 WIN32 main.cpp FotoDraft2027.rc ${PROJECT_SOURCE_DI
   ${PROJECT_SOURCE_DIR}/cmake/utf8.manifest)
 set_target_properties(FotoDraft2027 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 target_link_libraries(FotoDraft2027 PRIVATE fotodraft2027_ui EffectDraftCore draftui shell32 ole32 user32 gdi32 dwmapi windowscodecs)
+# Steps and pictures for tests, compiled in only where FilmDraft's are (the option says more there).
+option(QD_UI_TEST_SEAMS "Compile the UI test seams into the program (pictures, scripts, clicks)" OFF)
+if(QD_UI_TEST_SEAMS)
+  target_compile_definitions(FotoDraft2027 PRIVATE QD_UI_TEST_SEAMS=1)
+endif()
 target_compile_definitions(FotoDraft2027 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(FotoDraft2027 PRIVATE /W4 /utf-8)
 # What it reads when it starts, beside it. The installer does not carry FotoDraft yet, so nothing is installed here.

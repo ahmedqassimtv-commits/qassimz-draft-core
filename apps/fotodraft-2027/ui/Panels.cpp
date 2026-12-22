@@ -44,48 +44,6 @@ const Json* adjustType(const std::string& id) {
 std::string iconOf(const std::string& type) { return type == "gradientMap" ? "gradient-map" : type == "filter" ? "photo-filter" : type; }
 }  // namespace
 
-Rect Editor::tabHeader(const Rect& r, int group, const std::vector<std::array<std::string, 3>>& tabs) {
-    panel(r);
-    float x = r.x + 6;
-    const auto g = static_cast<std::size_t>(group);
-    m_c->fillRect({r.x, r.y + L::tabs, r.w, 1}, L::line);
-    for (const auto& [id, name, off] : tabs) {
-        const bool on = m_tab[g] == id;
-        const float w = measure(name, 12.5f, on ? 600 : 400) + 14;
-        const std::string key = "tab." + id;
-        text(name, {x, r.y, w, L::tabs}, 12.5f, !off.empty() ? L::off : on ? L::strong : hot(key) ? L::text : L::muted, on ? 600 : 400, 1);
-        if (on) m_c->fillRoundRect({x + 5, r.y + L::tabs - 1, w - 10, 2}, 1, L::accent);
-        Hit& h = hit({x, r.y, w, L::tabs}, key);
-        if (!off.empty()) h.tip = name + ": " + off;
-        h.down = [this, g, id, name, off](const Mouse&) { if (off.empty()) m_tab[g] = id; else say(name + ": " + off); };
-        x += w + 3;
-    }
-    const char* which = group == 0 ? "color" : group == 1 ? "middle" : "layers";
-    iconButton(std::string("fold.") + which, "close", {r.right() - 28, r.y + 6, 20, 20}, "Close this group (Window menu brings it back)", [this, which] { m_open[which] = false; }, false, {}, 11);
-    return {r.x, r.y + L::tabs + 1, r.w, r.h - L::tabs - 1};
-}
-
-void Editor::drawDock(const Rect& r) {
-    // The colour keeps its height; properties and layers share the rest, layers the larger part.
-    const bool a = m_open["color"], b = m_open["middle"], c = m_open["layers"];
-    float y = r.y;
-    const float top = !a ? 0 : b || c ? std::min(152.0f, r.h * 0.3f) : r.h;
-    if (a) {
-        const Rect q = tabHeader({r.x, y, r.w, top}, 0, {{"color", "Color", ""}, {"swatches", "Swatches", ""}, {"gradients", "Gradients", "Not in this version yet"}});
-        if (m_tab[0] == "swatches") drawSwatches(q); else drawColour(q);
-        y += top + L::gap;
-    }
-    const float left = r.bottom() - y, mid = !b ? 0 : c ? std::round(left * 0.42f) : left;
-    if (b) {
-        const Rect q = tabHeader({r.x, y, r.w, mid}, 1, {{"properties", "Properties", ""}, {"adjustments", "Adjustments", ""}, {"history", "History", ""}});
-        m_c->pushClip(q);
-        if (m_tab[1] == "adjustments") drawAdjustments(q); else if (m_tab[1] == "history") drawHistory(q); else drawProperties(q);
-        m_c->popClip();
-        y += mid + L::gap;
-    }
-    if (c) drawLayers(tabHeader({r.x, y, r.w, r.bottom() - y}, 2, {{"layers", "Layers", ""}, {"channels", "Channels", "Not in this version yet"}, {"paths", "Paths", "Not in this version yet"}}));
-}
-
 // ---------------------------------------------------------------- colour
 void Editor::drawColour(const Rect& r) {
     const Rect sq{r.x + 12, r.y + 10, r.w - 12 - 12 - 96 - 28, r.h - 20};
@@ -124,11 +82,14 @@ void Editor::drawColour(const Rect& r) {
     Hit& s = hit({bar.x - 4, bar.y, bar.w + 8, bar.h}, "colour.hue", Cursor::SizeNS);
     s.down = s.drag = [this, bar](const Mouse& m) { setHsb(360.0 * (1 - std::clamp((m.y - bar.y) / bar.h, 0.0f, 1.0f)), m_hsb[1], m_hsb[2]); };
 
-    const float x = bar.right() + 12, wide = r.right() - 12 - x, gap = (sq.h - 4 * 21) / 3, rowH = 21;
-    const auto row = [&](int i) { return Rect{x, sq.y + static_cast<float>(i) * (rowH + gap), wide, rowH}; };
-    number("colour.h", "H", row(0), m_hsb[0], 0, 360, 1, "\u00B0", [this](double v, bool) { setHsb(v, m_hsb[1], m_hsb[2]); });
-    number("colour.s", "S", row(1), m_hsb[1] * 100, 0, 100, 1, "%", [this](double v, bool) { setHsb(m_hsb[0], v / 100, m_hsb[2]); });
-    number("colour.b", "B", row(2), m_hsb[2] * 100, 0, 100, 1, "%", [this](double v, bool) { setHsb(m_hsb[0], m_hsb[1], v / 100); });
+    const float x = bar.right() + 12, wide = r.right() - 12 - x, rowH = 21;
+    // As many boxes as stand free of each other; in a low panel the hue, seen beside them, goes first and the hex last.
+    const int boxes = std::clamp(static_cast<int>((sq.h + 4) / (rowH + 4)), 1, 4);
+    const float gap = boxes > 1 ? (sq.h - static_cast<float>(boxes) * rowH) / static_cast<float>(boxes - 1) : 0;
+    const auto row = [&](int i) { return Rect{x, sq.y + static_cast<float>(i - 4 + boxes) * (rowH + gap), wide, rowH}; };
+    if (boxes > 3) number("colour.h", "H", row(0), m_hsb[0], 0, 360, 1, "\u00B0", [this](double v, bool) { setHsb(v, m_hsb[1], m_hsb[2]); });
+    if (boxes > 2) number("colour.s", "S", row(1), m_hsb[1] * 100, 0, 100, 1, "%", [this](double v, bool) { setHsb(m_hsb[0], v / 100, m_hsb[2]); });
+    if (boxes > 1) number("colour.b", "B", row(2), m_hsb[2] * 100, 0, 100, 1, "%", [this](double v, bool) { setHsb(m_hsb[0], m_hsb[1], v / 100); });
     textField("colour.hex", row(3), m_front, [this](const std::string& t, bool) {
         std::string v = t;
         if (!v.empty() && v[0] != '#') v = "#" + v;
@@ -382,7 +343,7 @@ void Editor::drawAdjustments(const Rect& r) {
         m_c->fillRoundRect(b, 6, hot(key) && photo() ? L::buttonRing : L::button);
         icon(iconOf(id), {b.x + 9, b.y + (h - 16) / 2, 16, 16}, photo() ? L::text : L::off);
         text(all[i].at("label").asString(), {b.x + 32, b.y, b.w - 36, b.h}, 12, photo() ? L::text : L::off);
-        hit(b, key).down = [this, id](const Mouse&) { if (run("adjust.new", object({{"type", Json(id)}}))) { m_tab[1] = "properties"; m_propScroll = 0; } };
+        hit(b, key).down = [this, id](const Mouse&) { if (run("adjust.new", object({{"type", Json(id)}}))) { show("properties"); } };
     }
     m_c->popClip();
     hit(r, "adjustments.wheel").wheel = [this](float t) { m_propScroll -= t * 40; };
@@ -471,7 +432,7 @@ void Editor::drawLayers(const Rect& r) {
         const std::string id = "layer:" + std::to_string(q.id);
         const bool on = std::ranges::find(chosen, q.id) != chosen.end(), visible = l.at("visible").asBool();
         if (on) { m_c->fillRoundRect(b, 6, L::row); m_c->strokeRoundRect(b, 6, 1, L::accent); }
-        else if (hot(id)) m_c->fillRoundRect(b, 6, L::hover);
+        else if (m_hot == id || m_hot.starts_with(id + ".")) m_c->fillRoundRect(b, 6, L::hover);  // its eye, mask and name are the row too
 
         Hit& h = hit(b, id);
         h.down = [this, k = q.id](const Mouse& m) {
@@ -586,7 +547,7 @@ void Editor::drawLayers(const Rect& r) {
             else if (i == 3) {
                 std::vector<Row> rows;
                 for (const Json& t : adjustTypes().asArray()) { Row q; q.label = t.at("label").asString(); q.command = "adjust.new"; q.args = object({{"type", t.at("id")}}); rows.push_back(q); }
-                openMenu(rows, b.x - 90, b.y - 13 * 26 - 14, [this](const Row& q) { if (run(q.command, q.args)) { m_open["middle"] = true; m_tab[1] = "properties"; m_propScroll = 0; } });
+                openMenu(rows, b.x - 90, b.y - 13 * 26 - 14, [this](const Row& q) { if (run(q.command, q.args)) { show("properties"); } });
             } else if (i == 4) run("layer.group");
             else if (i == 5) run("layer.new");
             else if (i == 6) run("layer.delete");

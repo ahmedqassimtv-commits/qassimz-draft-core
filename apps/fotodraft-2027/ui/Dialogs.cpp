@@ -24,7 +24,9 @@ const Editor::FormItem* Editor::Form::find(const std::string& key) const {
 void Editor::openForm(Form f) {
     m_field.reset();
     m_popups.clear();
+    m_formLeaving.reset();
     m_form = std::move(f);
+    m_form->born = m_clock;
     m_formDirty = m_form->changed != nullptr;
     redraw();
 }
@@ -32,6 +34,7 @@ void Editor::closeForm(bool ok) {
     if (!m_form) return;
     if (ok && m_form->done && !m_form->done(*m_form)) { redraw(); return; }
     const auto cancelled = ok ? std::function<void()>() : m_form->cancelled;
+    if (m_motion) { m_formLeaving = std::move(m_form); m_formLeft = m_clock; }
     m_form.reset();
     m_formDirty = false;
     m_field.reset();
@@ -40,7 +43,15 @@ void Editor::closeForm(bool ok) {
 }
 
 void Editor::drawForm() {
-    if (!m_form) return;
+    if (!m_form) {
+        if (!m_formLeaving) return;
+        std::swap(m_form, m_formLeaving);
+        ghost(m_formLeft, 100, [this] { drawForm(); });
+        std::swap(m_form, m_formLeaving);
+        return;
+    }
+    const float in = m_ghost ? 1.0f : since(m_form->born, 140);
+    if (!m_ghost) m_painter.place(in, 0);
     hit({0, 0, m_w, m_h}, "form.behind").down = [](const Mouse&) {};
     const bool preview = m_form->changed != nullptr && m_form->cancelled != nullptr;
     if (!preview) m_c->fillRect({0, 0, m_w, m_h}, rgba(0x00000080));  // a preview keeps the picture as it is
@@ -55,6 +66,7 @@ void Editor::drawForm() {
     m_form->x = std::clamp(m_form->x, 6.0f, std::max(6.0f, m_w - wide - 6));
     m_form->y = std::clamp(m_form->y, 6.0f, std::max(6.0f, m_h - h - 6));
     const Rect r{m_form->x, m_form->y, wide, h};
+    if (!m_ghost) m_painter.place(in, (1 - in) * 8);
     m_c->fillRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 6}, 13, rgba(0x00000080));
     m_c->fillRoundRect(r, 12, rgb(0x262626));
     m_c->strokeRoundRect(r, 12, 1, L::line);
@@ -82,6 +94,7 @@ void Editor::drawForm() {
             iconButton("form.more", "chevron-right", {r.x + pad + 90, r.bottom() - 46, 28, 28}, "Later", [this, pages] { m_propScroll = std::min(static_cast<float>(pages - 1), m_propScroll + 1); });
         }
         button("form.ok", "Close", {r.right() - pad - 84, r.bottom() - 48, 84, 30}, [this] { m_propScroll = 0; closeForm(true); }, true);
+        if (!m_ghost) m_painter.place(1, 0);
         return;
     }
     for (std::size_t n = 0; n < m_form->items.size(); ++n) {
@@ -124,6 +137,7 @@ void Editor::drawForm() {
     const float ow = std::max(84.0f, measure(m_form->ok, 12, 500) + 28);
     button("form.ok", m_form->ok, {r.right() - pad - ow, r.bottom() - 48, ow, 30}, [this] { closeForm(true); }, true);
     button("form.cancel", "Cancel", {r.right() - pad - ow - 8 - 84, r.bottom() - 48, 84, 30}, [this] { closeForm(false); });
+    if (!m_ghost) m_painter.place(1, 0);
 }
 
 // ---------------------------------------------------------------- the forms

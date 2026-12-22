@@ -1,6 +1,7 @@
 // FotoDraft 2027 - the Windows program around the interface: the window, the pointer and pen, file dialogs, clipboard.
 //
 //   FotoDraft2027.exe [file]
+// In a build with QD_UI_TEST_SEAMS, which the one people install is not:
 //   FOTODRAFT_SCRIPT=steps.json   run the steps (Editor::script), then
 //   FOTODRAFT_SHOT=out.png        save the window as a picture and end; the exit code is 0 only when both worked
 //   FOTODRAFT_SIZE=1440x900       the window's inside, in design pixels
@@ -14,6 +15,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -53,6 +55,27 @@ std::wstring variable(const wchar_t* name) {
     wchar_t b[2048];
     const DWORD n = GetEnvironmentVariableW(name, b, static_cast<DWORD>(std::size(b)));
     return n > 0 && n < std::size(b) ? std::wstring(b, n) : std::wstring();
+}
+// The one door to what tests steer the program with. Without QD_UI_TEST_SEAMS it is shut, and every name reads as unset.
+std::wstring seam([[maybe_unused]] const wchar_t* name) {
+#if QD_UI_TEST_SEAMS
+    return variable(name);
+#else
+    return {};
+#endif
+}
+// Settings > Accessibility > Visual effects > Animation effects.
+bool wantsMotion() {
+    BOOL on = TRUE;
+    return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) || on;
+}
+// The settings of this person on this computer: %LOCALAPPDATA%\FotoDraft\settings.json.
+std::string settingsFile() {
+    PWSTR dir = nullptr;
+    std::string s;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &dir))) s = utf8(dir) + "\\FotoDraft\\settings.json";
+    CoTaskMemFree(dir);
+    return s;
 }
 
 // A COM pointer that lets go by itself.
@@ -235,6 +258,7 @@ private:
     int m_exit = 0, m_frames = 0;
     float m_pressure = 1;
     bool m_tracking = false;
+    std::chrono::steady_clock::time_point m_ticked = std::chrono::steady_clock::now();
 };
 
 Program* g_program = nullptr;
@@ -242,7 +266,7 @@ Program* g_program = nullptr;
 void sayError(const std::wstring& what) {
     std::fprintf(stderr, "FotoDraft: %s\n", utf8(what).c_str());
     // A run that takes a picture has nobody to press OK.
-    if (variable(L"FOTODRAFT_SHOT").empty()) MessageBoxW(nullptr, what.c_str(), L"FotoDraft", MB_OK | MB_ICONERROR);
+    if (seam(L"FOTODRAFT_SHOT").empty()) MessageBoxW(nullptr, what.c_str(), L"FotoDraft", MB_OK | MB_ICONERROR);
 }
 
 bool Program::init(HINSTANCE inst, const std::wstring& file) {
@@ -251,7 +275,10 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     wchar_t exe[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
     const std::filesystem::path dir = std::filesystem::path(std::wstring(exe, n)).parent_path();
-    m_paths = {utf8((dir / L"fonts").wstring()), utf8((dir / L"fotodraft" / L"icons").wstring()), utf8((dir / L"fotodraft" / L"interface.json").wstring()), utf8((dir / L"fotodraft" / L"logo.png").wstring())};
+    m_paths = {utf8((dir / L"fonts").wstring()), utf8((dir / L"fotodraft" / L"icons").wstring()), utf8((dir / L"fotodraft" / L"interface.json").wstring()), utf8((dir / L"fotodraft" / L"logo.png").wstring()), {}};
+    m_shot = seam(L"FOTODRAFT_SHOT");
+    m_script = seam(L"FOTODRAFT_SCRIPT");
+    if (m_shot.empty()) m_paths.settings = settingsFile();  // a picture shows the program as it comes, not as it was left here
     m_editor = std::make_unique<foto::Editor>(*this, m_paths);
     if (std::string error; !m_editor->load(error)) { sayError(L"The interface could not be loaded: " + wide(error)); return false; }
 
@@ -262,10 +289,9 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     wc.lpszClassName = L"FotoDraft2027";
     RegisterClassExW(&wc);
-    m_shot = variable(L"FOTODRAFT_SHOT");
-    m_script = variable(L"FOTODRAFT_SCRIPT");
+    m_editor->setMotion(wantsMotion());
     int w = 1440, h = 900;
-    if (const std::wstring size = variable(L"FOTODRAFT_SIZE"); !size.empty()) (void)swscanf_s(size.c_str(), L"%dx%d", &w, &h);
+    if (const std::wstring size = seam(L"FOTODRAFT_SIZE"); !size.empty()) (void)swscanf_s(size.c_str(), L"%dx%d", &w, &h);
     m_window = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FotoDraft", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h, nullptr, nullptr, inst, nullptr);
     if (!m_window) return false;
     const BOOL dark = TRUE;
@@ -319,7 +345,7 @@ void Program::shoot() {
     GetClientRect(m_window, &rc);
     int w = rc.right, h = rc.bottom;
     // The size that was asked for, also where the desktop is too small to hold such a window.
-    if (int dw = 0, dh = 0; swscanf_s(variable(L"FOTODRAFT_SIZE").c_str(), L"%dx%d", &dw, &dh) == 2 && dw >= 640 && dh >= 400 && dw <= 8192 && dh <= 8192) {
+    if (int dw = 0, dh = 0; swscanf_s(seam(L"FOTODRAFT_SIZE").c_str(), L"%dx%d", &dw, &dh) == 2 && dw >= 640 && dh >= 400 && dw <= 8192 && dh <= 8192) {
         w = static_cast<int>(std::lround(static_cast<float>(dw) * f()));
         h = static_cast<int>(std::lround(static_cast<float>(dh) * f()));
     }
@@ -405,8 +431,14 @@ LRESULT Program::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_window);
             return 0;
         }
-        m_editor->tick();
+        {
+            const auto now = std::chrono::steady_clock::now();
+            m_editor->tick(std::chrono::duration<double, std::milli>(now - std::exchange(m_ticked, now)).count());
+        }
         return 0;
+    case WM_SETTINGCHANGE:
+        m_editor->setMotion(wantsMotion());
+        break;
     case WM_POINTERDOWN:
     case WM_POINTERUPDATE:
         // The pen's pressure; the message then goes on and becomes the ordinary mouse message the tools read.
