@@ -10,8 +10,13 @@
 
 namespace qd {
 
-enum class ScopeKind { Waveform, RgbParade, RgbWaveform, Vectorscope, Histogram };
-// "waveform", "parade", "rgb", "vectorscope", "histogram"; false if unknown.
+// The first five are pictures with their own scale. Trace is a trace without one (scopes::drawTrace): the kind of trace
+// and its options are in the bits above it, so one value still names everything to draw.
+enum class ScopeKind : unsigned { Waveform, RgbParade, RgbWaveform, Vectorscope, Histogram, Trace };
+// "waveform", "parade", "rgb", "vectorscope", "histogram", or "trace:" and one of
+//   luma, rgb, yc, yc-luma, parade-rgb, parade-yuv, parade-rgb-white, parade-yuv-white,
+//   vector-yuv, vector-hls, vector-shadows, vector-midtones, vector-highlights, histogram
+// followed by any of ";clamp", ";601", ";2020". False if unknown.
 bool scopeKindFromName(const std::string& name, ScopeKind& out);
 
 // Engine-drawn scope of the sequence frame at t. The frame is rendered at `quality` (0.5 is plenty and
