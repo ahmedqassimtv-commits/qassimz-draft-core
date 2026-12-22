@@ -816,6 +816,26 @@ FTEST(filmdraft2027_import_goes_through_the_isolated_checker) {
     FCHECK(!ed.mediaPathsForTests().empty());
 }
 
+// The interface must never wait for the checker. Pressing Import and double-clicking an item in the project panel both
+// come through checkThenImport, and that function used to join the checker thread on the thread that draws the window:
+// a checker that took a moment froze the program before a single file had been imported, which is the freeze the owner
+// reported on both entries. Two imports in a row are used here because the second is the one that used to wait; on this
+// platform the check itself is instant, so what is being proved is that the call returns and queues rather than joins.
+FTEST(filmdraft2027_import_never_waits_on_the_interface_thread) {
+    FakeHost host(freshDir("fd2027_import_nowait"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    ed.importThroughCheckerNoWaitForTests({media});
+    ed.importThroughCheckerNoWaitForTests({media});
+    // Both are in the project once the queue has drained, and the second did not start a second import of the first.
+    for (int i = 0; i < 200 && ed.sandboxBusyForTests(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    FCHECK(!ed.sandboxBusyForTests());
+    FCHECK(ed.mediaPathsForTests().size() == 1);
+}
+
 // A script has no window between its steps, so media.import has to leave the project in the state the step describes.
 // It did not: the step returned as soon as the checker's thread had started, and the step after it - and the acceptance
 // run's sequence step - read a project with nothing in it. This is the check that fails when the import stops waiting
