@@ -161,6 +161,13 @@ QD_API int qd_adobe_effects_scan_installed(void);          /* every installed pl
 QD_API const char* qd_plugin_folders_json(void);            /* ["folder", ...] that exist on this machine, in scan order */
 QD_API const char* qd_adobe_effects_status_json(void);       /* {"effects":[{path,name,nodeType,error,missingSuites...}]} */
 
+/* ---- installed effects. An effect is a folder: <effects>/<id>/effect.json beside the module the manifest names.
+   Copying the folder in is the install, deleting it is the uninstall. Call qd_effects_scan at start-up, before any
+   rendering. The user's folder is read first and the program's own second: an id the user installed wins over the
+   same id shipped. A folder that does not read is refused and listed, never fatal. */
+QD_API int qd_effects_scan(const char* user_directory, const char* shipped_directory); /* accepted count, or -1 */
+QD_API const char* qd_effects_json(void);   /* {"effects":[{id,name,version,category,folder}],"refused":[{path,reason}]} */
+
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);

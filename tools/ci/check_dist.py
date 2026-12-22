@@ -56,6 +56,9 @@ def main(argv: list) -> int:
                 if (app / folder).exists():
                     problems.append(f"loose interface folder shipped: {folder}/ (it belongs inside ui.edpak)")
             need_glob(app / "licenses" / "fonts", "OFL-*.txt", "the font licences")
+            # Effects are folders beside the program: <effects>/<id>/effect.json. A build that loses the folder ships
+            # a program with no effects and nothing says so, so the folder is part of the layout the gate checks.
+            need_glob(app / "effects", "*/effect.json", "the installed effects")
             for ext in ("fdproj", "fdkeys", "fdpreset", "fdfx", "fdfxp", "fdlook", "fdgt"):
                 need(app / "filetypes" / f"{ext}.ico", f"the .{ext} icon")
         # The frozen Qt program was replaced by FilmDraft Pro 2027 and is not shipped any more (tag qt-frozen-reference).

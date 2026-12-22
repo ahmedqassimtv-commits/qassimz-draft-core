@@ -557,6 +557,16 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         std::error_code ec;
         if (std::filesystem::is_directory(plugins, ec)) (void)qd_plugins_scan(utf8(plugins.wstring()).c_str());
     }
+    {
+        // Effects are folders: <effects>/<id>/effect.json beside the module it names. The user's own folder is read
+        // first and the ones shipped beside the program second, so an id the user installed wins over the same id
+        // shipped. A folder that does not read is refused and listed in qd_effects_json, never fatal: one broken
+        // effect must not stop the program or hide the others.
+        const std::string userEffects = settingsDir() + "\\Effects";
+        const std::string shippedEffects = utf8((dir / L"effects").wstring());
+        if (const int accepted = qd_effects_scan(userEffects.c_str(), shippedEffects.c_str()); accepted < 0)
+            std::fprintf(stderr, "effects: %s\n", qd_last_error());
+    }
     splashStep("Finding audio devices…", 0.75f);
     (void)qd_audio_devices_json();
 

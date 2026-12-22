@@ -6,11 +6,13 @@
 #include <string>
 
 #include "qd/gpu/Gpu.h"
+#include "qd/fx/Effect.h"
 #include "qd/graph/Node.h"
 #include "qd/render/Renderer.h"
 #include "qd/project/Package.h"
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 #include "test_must.h"
 
@@ -655,4 +657,37 @@ ETEST(timecode_burns_in_smpte_and_advances_with_time_and_offset) {
     n->setFloat("format", 1.0f); // Frames vs SMPTE
     auto frames = n->process(c1, std::span<const ConstImagePtr>(&src, 1));
     ECHECK(frames && ops::meanAbsDiff(*f1, *frames) > 1e-3f);
+}
+
+// The effect folders: the user's copy wins over the one shipped with the program, and a folder that does not read is
+// refused with its reason instead of stopping the scan or hiding the effects that did read.
+ETEST(effect_folders_read_user_first_and_refuse_a_broken_manifest) {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "qd-effect-scan-test";
+    std::filesystem::remove_all(root);
+    const auto write = [](const std::filesystem::path& folder, const std::string& id, const std::string& name) {
+        std::filesystem::create_directories(folder);
+        std::ofstream(folder / "effect.json")
+            << R"({"id":")" << id << R"(","name":")" << name << R"(","version":"1.0.0","category":"video","library":")"
+            << id << R"(.so","parameters":[]})";
+    };
+    const auto user = root / "user", shipped = root / "shipped";
+    write(shipped / "glow", "glow", "Glow shipped");
+    write(shipped / "blur", "blur", "Blur");
+    write(user / "glow", "glow", "Glow user");        // same id: the user's copy wins
+    write(user / "extra", "extra", "Extra");          // only the user has it
+    std::filesystem::create_directories(user / "broken");  // no manifest at all: refused, not fatal
+
+    const fx::EffectScan scan = fx::scanEffectFolders(user.string(), shipped.string());
+    ECHECK(scan.accepted.size() == 3);
+    ECHECK(scan.refused.size() == 1);
+    if (scan.accepted.size() == 3) {
+        ECHECK(scan.accepted[0].manifest.id == "glow");
+        ECHECK(scan.accepted[0].manifest.name == "Glow user");  // user first, and it wins
+        ECHECK(scan.accepted[0].folder.find("user") != std::string::npos);
+        ECHECK(scan.accepted[1].manifest.id == "extra");
+        ECHECK(scan.accepted[2].manifest.id == "blur");
+        ECHECK(scan.accepted[2].folder.find("shipped") != std::string::npos);
+    }
+    ECHECK(scan.refused[0].path.find("broken") != std::string::npos);
+    std::filesystem::remove_all(root);
 }
