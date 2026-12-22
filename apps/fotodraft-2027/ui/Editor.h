@@ -99,6 +99,7 @@ public:
     // For tests and the pictures CI takes: steps as JSON, [["open", path], ["tool", "brush"], ["drag", x0, y0, x1, y1] ...]
     // in design pixels of the window. "" when every step worked.
     std::string script(const qd::Json& steps);
+    void trace(bool on) { m_trace = on; }  // script() names each step on stderr before it runs
     const qd::Json& info() const { return m_info; }
     std::string lastMessage() const { return m_toast; }
 
@@ -209,7 +210,9 @@ private:
     qd_photo* photo() { return m_docs.empty() ? nullptr : m_docs[m_at].photo.get(); }
     void addDoc(qd_photo* p, std::string name, std::string path);
     void refresh();  // reads the document again after a change
-    void redraw() { m_host.invalidate(); }
+    // While drawing, a wish to draw again waits for the next tick: asked for at once it would keep Windows painting and
+    // never let a timer or the pointer in.
+    void redraw() { if (m_painting) m_again = true; else m_host.invalidate(); }
     void say(std::string message);
     bool fails();  // says why the last engine call did not work
     std::string whyNot(const Row& r) const;
@@ -258,6 +261,7 @@ private:
     Spec m_spec;
     draftui::Canvas* m_c = nullptr;
     float m_w = 0, m_h = 0;
+    bool m_painting = false, m_again = false, m_trace = false;
     std::vector<Hit> m_hits, m_nextHits;
     std::string m_hot, m_tipFor;
     int m_tipWait = 0;
@@ -336,6 +340,7 @@ private:
 
 inline bool inside(const Rect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.right() && y < r.bottom(); }
 std::string hexOf(int r, int g, int b);
+std::string hexOfHsb(double hue, double saturation, double brightness);
 std::array<int, 3> rgbOf(const std::string& hex);
 std::string trimmed(double v, int digits);
 qd::Json object(std::initializer_list<std::pair<const char*, qd::Json>> items);

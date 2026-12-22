@@ -23,6 +23,13 @@ std::string hexOf(int r, int g, int b) {
     std::snprintf(s, sizeof s, "#%02X%02X%02X", std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255));
     return s;
 }
+std::string hexOfHsb(double hue, double saturation, double brightness) {
+    const double c = saturation * brightness, k = std::fmod(hue, 360.0) / 60, x = c * (1 - std::fabs(std::fmod(k, 2.0) - 1)), m = brightness - c;
+    const std::array<std::array<double, 3>, 6> side{{{c, x, 0}, {x, c, 0}, {0, c, x}, {0, x, c}, {x, 0, c}, {c, 0, x}}};
+    const auto& q = side[static_cast<std::size_t>(k) % 6];
+    const auto to8 = [m](double v) { return static_cast<int>(std::lround((v + m) * 255)); };
+    return hexOf(to8(q[0]), to8(q[1]), to8(q[2]));
+}
 std::array<int, 3> rgbOf(const std::string& h) {
     if (h.size() < 7) return {0, 0, 0};
     const auto two = [&](std::size_t i) { return static_cast<int>(std::strtol(h.substr(i, 2).c_str(), nullptr, 16)); };
@@ -628,6 +635,7 @@ void Editor::character(std::uint32_t c) {
 
 void Editor::tick() {
     ++m_ticks;
+    if (std::exchange(m_again, false)) redraw();
     if (m_toastLeft > 0 && --m_toastLeft == 0) { m_toast.clear(); redraw(); }
     if (!m_hot.empty() && m_tipFor != m_hot && !m_held && m_popups.empty() && ++m_tipWait == 36) { m_tipFor = m_hot; redraw(); }
     if (m_ticks % 7 == 0 && m_extras && m_info.contains("selection") && m_info.at("selection").isArray()) { m_ants = (m_ants + 1) % 8; redraw(); }
@@ -652,10 +660,7 @@ void Editor::setColour(const std::string& hex, bool back) {
 }
 void Editor::setHsb(double h, double s, double b) {
     m_hsb = {std::clamp(h, 0.0, 360.0), std::clamp(s, 0.0, 1.0), std::clamp(b, 0.0, 1.0)};
-    const double c = m_hsb[1] * m_hsb[2], k = std::fmod(m_hsb[0], 360.0) / 60, x = c * (1 - std::fabs(std::fmod(k, 2.0) - 1)), m = m_hsb[2] - c;
-    const std::array<std::array<double, 3>, 6> t{{{c, x, 0}, {x, c, 0}, {0, c, x}, {0, x, c}, {x, 0, c}, {c, 0, x}}};
-    const auto& q = t[static_cast<std::size_t>(k) % 6];
-    m_front = hexOf(static_cast<int>(std::lround((q[0] + m) * 255)), static_cast<int>(std::lround((q[1] + m) * 255)), static_cast<int>(std::lround((q[2] + m) * 255)));
+    m_front = hexOfHsb(m_hsb[0], m_hsb[1], m_hsb[2]);
     redraw();
 }
 
@@ -672,6 +677,7 @@ std::string Editor::script(const Json& steps) {
         const auto num = [&](std::size_t i) { return i < a.size() ? static_cast<float>(a[i].asNumber()) : 0.0f; };
         const auto args = [&](std::size_t i) { return i < a.size() ? a[i] : Json::object(); };
         const std::string was = std::exchange(m_toast, {});
+        if (m_trace) std::fprintf(stderr, "step %d: %s %s\n", n, what.c_str(), text(1).c_str());  // the last line names where a crash was
         bool ok = true;
         const auto frame = [&] { if (m_c) paint(*m_c, m_w, m_h); };  // so the next click meets what is on screen now
         if (what == "new") ok = newDocument(static_cast<int>(num(1)), static_cast<int>(num(2)), text(3), "");

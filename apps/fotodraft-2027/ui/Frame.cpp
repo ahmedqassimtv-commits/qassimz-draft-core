@@ -64,7 +64,7 @@ void Editor::button(const std::string& id, std::string_view label, const Rect& r
         m_c->strokeRoundRect(r, 6, 1, L::buttonRing);
     }
     const Color c = !off.empty() ? L::off : primary ? L::onAccent : L::text;
-    const float w = measure(label, 12, 500), icons = iconName.empty() ? 0 : 20;
+    const float w = measure(label, 12, 500), icons = iconName.empty() ? 0.0f : 20.0f;
     float x = r.x + (r.w - w - icons) / 2;
     if (icons > 0) { icon(iconName, {x, r.y + (r.h - 14) / 2, 14, 14}, c); x += icons; }
     text(label, {x, r.y, w + 2, r.h}, 12, c, 500);
@@ -188,6 +188,7 @@ void Editor::scrollbar(const std::string& id, const Rect& area, float content, f
 
 // ---------------------------------------------------------------- the window
 void Editor::paint(Canvas& c, float w, float h) {
+    m_painting = true;
     m_c = &c;
     m_w = w;
     m_h = h;
@@ -216,6 +217,7 @@ void Editor::paint(Canvas& c, float w, float h) {
     drawPopups();
     drawTip();
     m_hits.swap(m_nextHits);
+    m_painting = false;
 }
 
 void Editor::drawTop(const Rect& r) {

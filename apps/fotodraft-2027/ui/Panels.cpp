@@ -91,8 +91,6 @@ void Editor::drawColour(const Rect& r) {
     const Rect sq{r.x + 12, r.y + 10, r.w - 12 - 12 - 96 - 28, r.h - 20};
     const int w = std::max(2, static_cast<int>(sq.w)), h = std::max(2, static_cast<int>(sq.h));
     std::vector<std::uint8_t> px(static_cast<std::size_t>(w) * h * 4);
-    const auto keep = m_front;
-    const auto hsb = m_hsb;
     // The square: white to the hue across, to black down.
     const double k = std::fmod(m_hsb[0], 360.0) / 60, f = k - std::floor(k);
     const std::array<std::array<double, 3>, 6> edge{{{1, f, 0}, {1 - f, 1, 0}, {0, 1, f}, {0, 1 - f, 1}, {f, 0, 1}, {1, 0, 1 - f}}};
@@ -117,12 +115,9 @@ void Editor::drawColour(const Rect& r) {
 
     const Rect bar{sq.right() + 10, sq.y, 12, sq.h};
     for (int y = 0; y < static_cast<int>(bar.h); ++y) {
-        setHsb(360.0 * (1 - y / static_cast<double>(bar.h)), 1, 1);
-        const auto [a, b, c] = rgbOf(m_front);
+        const auto [a, b, c] = rgbOf(hexOfHsb(360.0 * (1 - y / static_cast<double>(bar.h)), 1, 1));
         m_c->fillRect({bar.x, bar.y + static_cast<float>(y), bar.w, 1}, rgb(static_cast<std::uint32_t>(a << 16 | b << 8 | c)));
     }
-    m_front = keep;
-    m_hsb = hsb;
     const float hy = bar.y + static_cast<float>(1 - m_hsb[0] / 360) * bar.h;
     m_c->fillRoundRect({bar.x - 3, hy - 3, bar.w + 6, 6}, 3, L::onAccent);
     m_c->strokeRoundRect({bar.x - 3, hy - 3, bar.w + 6, 6}, 3, 1, L::field);

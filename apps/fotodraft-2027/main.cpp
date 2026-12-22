@@ -331,6 +331,7 @@ void Program::shoot() {
     if (!m_script.empty()) {
         std::ifstream in(std::filesystem::path(m_script), std::ios::binary);
         auto steps = qd::Json::parse(std::string(std::istreambuf_iterator<char>(in), {}));
+        m_editor->trace(true);
         c.begin();  // the steps draw between one click and the next
         const std::string wrong = steps ? m_editor->script(*steps) : "the script cannot be read: " + steps.error().message;
         (void)c.end();

@@ -26,7 +26,8 @@ const std::string kApp = std::string(QD_SOURCE_DIR) + "/apps/fotodraft-2027/";
 struct TestHost final : foto::Host {
     std::optional<foto::Pixels> clip;
     std::string title;
-    void invalidate() override {}
+    int asked = 0;  // how often the interface wanted to be drawn again
+    void invalidate() override { ++asked; }
     void setCursor(foto::Cursor) override {}
     void capture(bool) override {}
     void setTitle(const std::string& t) override { title = t; }
@@ -119,13 +120,22 @@ FTEST(fotodraft_a_job_with_the_pointer) {
     foto::Editor e(host, paths());
     std::string error;
     FCHECK(e.load(error));
+    e.trace(true);
     c.begin();
     e.paint(c, 1440, 900);
     const std::string wrong = steps(e, R"([
         ["new",1000,700,"#FFFFFF"],["press","foot:new-layer"],["press","tool:brush"],["drag",400,300,800,500],
         ["press","tool:marquee"],["drag",300,250,600,450],["press","task:mask"],["press","tool:rectangle"],["drag",650,250,900,400],
         ["press","bar:1"],["press","menu:0:14"],["drag",775,325,825,365],["press","opt:done"],["press","tool:type"],["click",400,600],["type","سلام"],["press","opt:done"]])");
+    // At rest nothing asks to be drawn again: a program that does never leaves WM_PAINT, and no click gets in.
+    e.paint(c, 1440, 900);
+    e.paint(c, 1440, 900);
+    e.tick();
+    host.asked = 0;
+    e.paint(c, 1440, 900);
+    e.tick();
     (void)c.end();
+    FCHECK(host.asked == 0);
     if (!wrong.empty()) std::fprintf(stderr, "%s\n", wrong.c_str());
     FCHECK(wrong.empty());
     FCHECK(e.info().at("layers").size() == 4);
