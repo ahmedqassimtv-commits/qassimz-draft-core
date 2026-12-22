@@ -1533,14 +1533,18 @@ jobs:
           New-Item -ItemType Directory -Force $out | Out-Null
           $dir = $out -replace '\\','/'
           $media = (Resolve-Path tests\media\acceptance\clip-a.mp4).Path -replace '\\','/'
-          $json = '[["project.create",{"name":"EffectsSweep","location":"' + $dir + '"]],' +
+          $json = '[["project.create",{"name":"EffectsSweep","location":"' + $dir + '"}],' +
                   '["sequence.create",{"name":"Sweep","width":1920,"height":1080,"fps":25}],' +
                   '["media.importChecked",{"files":["' + $media + '"]}],' +
                   '["timeline.place",{"media":[0]}],' +
                   '["effects.sweep",{"out":"' + $dir + '/effects.tsv"}]]'
-          # Written byte for byte: UTF-8 with no BOM and no added line ending. The first run of this step exited 2
-          # with no trace, and the second said "the steps are not a JSON array" on a file whose text looked right -
-          # which is what a file written in some other encoding looks like from inside the program.
+          # The script is checked here, before the program is started: it is built by concatenation, and the first
+          # version of it closed the project.create object with ']]' instead of '}],' - not JSON at all, so every run
+          # failed before the program read a single step. A parse in the step says that in one line.
+          try { $parsed = $json | ConvertFrom-Json } catch { Write-Error "the sweep script is not valid JSON: $_"; exit 1 }
+          if (@($parsed).Count -lt 1) { Write-Error 'the sweep script has no steps'; exit 1 }
+          # Written byte for byte: UTF-8 with no BOM and no added line ending, so the bytes the program reads are the
+          # bytes printed above.
           [System.IO.File]::WriteAllText("$out\script.json", $json, (New-Object System.Text.UTF8Encoding($false)))
           if (-not (Test-Path "$out\script.json")) { Write-Error 'the sweep script was not written'; exit 1 }
           $bytes = [System.IO.File]::ReadAllBytes("$out\script.json")
