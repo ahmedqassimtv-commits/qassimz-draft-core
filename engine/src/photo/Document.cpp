@@ -1,0 +1,1274 @@
+#include "qd/photo/Document.h"
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+
+#include "qd/core/JobSystem.h"
+
+namespace qd::photo {
+namespace {
+
+Error error(std::string m) { return Error{std::move(m)}; }
+
+template <typename Layers, typename Fn>
+bool walk(Layers& layers, Fn&& fn) {  // fn(layer, its list, index); true stops
+    for (size_t i = 0; i < layers.size(); ++i) {
+        if (fn(layers[i], layers, i)) return true;
+        if (walk(layers[i].children, fn)) return true;
+    }
+    return false;
+}
+
+Rect coverOf(const Layer& l) {
+    if (l.kind == Kind::Group) {
+        Rect r;
+        for (const Layer& c : l.children) r = unite(r, coverOf(c));
+        return r;
+    }
+    if (!l.pixels) return {};
+    Rect r = l.pixels->inked();
+    if (!r.empty()) { r.x += l.x; r.y += l.y; }
+    return r;
+}
+
+std::shared_ptr<Raster> ownPixels(Layer& l) {
+    auto r = l.pixels ? std::make_shared<Raster>(*l.pixels) : std::make_shared<Raster>(4);
+    l.pixels = r;
+    return r;
+}
+
+Raster full(const Rect& r) {
+    Raster g(1);
+    constexpr uint8_t on = 255;
+    g.fill(r, {&on, 1});
+    return g;
+}
+
+// A layer is called what it says: the first line, cut between characters and not inside one.
+std::string titleOf(const std::string& text) {
+    std::string t = text.substr(0, text.find('\n'));
+    size_t n = std::min<size_t>(t.size(), 60);
+    while (n > 0 && n < t.size() && (static_cast<unsigned char>(t[n]) & 0xC0) == 0x80) --n;
+    t.resize(n);
+    return t;
+}
+
+inline int halved(int v, int level) { return floorDiv(v, 1 << level); }
+
+} // namespace
+
+std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
+    std::vector<Node> out;
+    out.reserve(layers.size());
+    for (const Layer& l : layers) {
+        Node n;
+        n.group = l.kind == Kind::Group;
+        n.raster = l.pixels.get();
+        n.at = {halved(l.x, level), halved(l.y, level), 0, 0};
+        n.adjust = l.kind == Kind::Adjustment ? l.adjuster.get() : nullptr;
+        n.visible = l.visible;
+        n.clipped = l.clipped;
+        n.opacity = l.opacity;
+        n.fill = l.fill;
+        n.blend = l.blend;
+        if (l.mask) {
+            n.mask.raster = l.mask->grey.get();
+            n.mask.at = {halved(l.mask->x, level), halved(l.mask->y, level), 0, 0};
+            n.mask.outside = l.mask->grey->outside();
+            n.mask.density = l.mask->density;
+            n.mask.enabled = l.mask->enabled;
+        }
+        if (n.group) n.children = nodesOf(l.children, level);
+        out.push_back(std::move(n));
+    }
+    return out;
+}
+
+Raster shapePixels(const ShapeSpec& s, const Affine& at) {
+    using Type = ShapeSpec::Type;
+    Contour path = s.type == Type::Line ? Contour{{0, 0}, {s.w, s.h}} : s.type == Type::Ellipse ? ellipse(0, 0, s.w, s.h) : rectangle(0, 0, s.w, s.h, s.radius);
+    const auto put = [&](std::vector<Contour> cs, Colour c, Raster& on) {
+        for (Contour& k : cs)
+            for (Point& p : k) p = at.at(p);
+        paintThrough(on, cover(cs, {-40000, -40000, 80000, 80000}), c, {});
+    };
+    Raster out(4);
+    if (s.filled && s.type != Type::Line) put({path}, s.fill, out);
+    if (s.strokeWidth > 0) put(outline(path, s.strokeWidth, s.type != Type::Line), s.stroke, out);
+    return out;
+}
+
+Document::Document(int width, int height) {
+    m_now.width = std::clamp(width, 1, 300000);
+    m_now.height = std::clamp(height, 1, 300000);
+    m_history.push_back({"New", m_now});
+}
+
+Document::Document(State state, std::string label) : m_now(std::move(state)) {
+    LayerId top = 0;
+    walk(m_now.layers, [&](Layer& l, auto&, size_t) {
+        l.id = m_nextId++;
+        if (l.kind != Kind::Group && l.visible) top = l.id;
+        if (l.kind == Kind::Adjustment) l.adjuster = std::make_shared<Adjuster>(l.adjust);
+        return false;
+    });
+    if (top) m_now.selected = {top};
+    m_history.push_back({std::move(label), m_now});
+}
+
+// ---------------------------------------------------------------- the tree
+
+const Layer* Document::find(LayerId id) const {
+    const Layer* r = nullptr;
+    if (id) walk(m_now.layers, [&](const Layer& l, auto&, size_t) { return l.id == id && (r = &l); });
+    return r;
+}
+Layer* Document::findNow(LayerId id) { return const_cast<Layer*>(std::as_const(*this).find(id)); }
+const Layer* Document::active() const { return m_now.selected.empty() ? nullptr : find(m_now.selected.back()); }
+size_t Document::layerCount() const {
+    size_t n = 0;
+    walk(m_now.layers, [&](const Layer&, auto&, size_t) { ++n; return false; });
+    return n;
+}
+Rect Document::bounds(LayerId id) const {
+    const Layer* l = find(id);
+    return l ? coverOf(*l) : Rect{};
+}
+
+LayerId Document::layerAt(Point p) const {
+    const int x = static_cast<int>(std::floor(p.x)), y = static_cast<int>(std::floor(p.y));
+    const auto go = [&](const auto& self, const std::vector<Layer>& list) -> LayerId {
+        for (size_t i = list.size(); i-- > 0;) {
+            const Layer& l = list[i];
+            if (!l.visible || l.opacity * l.fill <= 0) continue;
+            if (l.mask && l.mask->enabled) {
+                uint8_t g = 0;
+                l.mask->grey->readRow(x - l.mask->x, y - l.mask->y, 1, &g);
+                if (g < 26 && l.mask->density > 0.9f) continue;
+            }
+            if (l.kind == Kind::Group) {
+                if (const LayerId in = self(self, l.children)) return in;
+            } else if (l.pixels) {
+                uint8_t px[4] = {};
+                l.pixels->readRow(x - l.x, y - l.y, 1, px);
+                if (px[3] > 25) return l.id;
+            }
+        }
+        return 0;
+    };
+    return go(go, m_now.layers);
+}
+
+std::string Document::freeName(std::string_view stem) const {
+    for (int n = 1;; ++n) {
+        std::string name = std::string(stem) + " " + std::to_string(n);
+        if (!walk(m_now.layers, [&](const Layer& l, auto&, size_t) { return l.name == name; })) return name;
+    }
+}
+
+LayerId Document::add(Layer layer) {
+    walk(layer.children, [&](Layer& l, auto&, size_t) { l.id = m_nextId++; return false; });
+    const LayerId id = layer.id = m_nextId++;
+    const LayerId near = m_now.selected.empty() ? 0 : m_now.selected.back();
+    bool placed = false;
+    if (near)
+        placed = walk(m_now.layers, [&](Layer& l, std::vector<Layer>& list, size_t i) {
+            if (l.id != near) return false;
+            if (l.kind == Kind::Group && l.open) l.children.push_back(std::move(layer));
+            else {
+                // Not between a layer and what is clipped to it, unless the new one is clipped too.
+                size_t to = i + 1;
+                while (!layer.clipped && !l.clipped && to < list.size() && list[to].clipped) ++to;
+                list.insert(list.begin() + static_cast<std::ptrdiff_t>(to), std::move(layer));
+            }
+            return true;
+        });
+    if (!placed) m_now.layers.push_back(std::move(layer));
+    m_now.selected = {id};
+    m_now.onMask = false;
+    touchAll();
+    return id;
+}
+
+LayerId Document::addPixels(std::string name, const Rect& r, const uint8_t* rgba) {
+    Layer l;
+    l.name = name.empty() ? freeName("Layer") : std::move(name);
+    auto px = std::make_shared<Raster>(4);
+    if (rgba && !r.empty()) {
+        px->write({0, 0, r.w, r.h}, rgba);
+        px->prune();
+    }
+    l.pixels = std::move(px);
+    l.x = r.x;
+    l.y = r.y;
+    return add(std::move(l));
+}
+
+Result<void> Document::select(std::vector<LayerId> ids, bool onMask) {
+    std::erase_if(ids, [&](LayerId id) { return !find(id); });
+    if (ids.empty() && !m_now.layers.empty()) return error("no such layer");
+    m_now.selected = std::move(ids);
+    const Layer* a = active();
+    m_now.onMask = onMask && a && a->mask;
+    return {};
+}
+
+std::vector<LayerId> Document::tops() const {
+    std::vector<LayerId> out;
+    const std::function<void(const std::vector<Layer>&)> go = [&](const std::vector<Layer>& list) {
+        for (const Layer& l : list) {
+            if (std::ranges::find(m_now.selected, l.id) != m_now.selected.end()) out.push_back(l.id);
+            else go(l.children);
+        }
+    };
+    go(m_now.layers);
+    return out;
+}
+
+Result<void> Document::remove() {
+    const std::vector<LayerId> gone = tops();
+    if (gone.empty()) return error("no layer is selected");
+    size_t inside = 0;
+    for (const LayerId id : gone) {
+        const Layer* l = find(id);
+        if (l->locked) return error("\"" + l->name + "\" is locked");
+        inside += 1;
+        walk(l->children, [&](const Layer&, auto&, size_t) { ++inside; return false; });
+    }
+    if (inside == layerCount()) return error("a document keeps at least one layer");
+    LayerId next = 0;
+    for (const LayerId id : gone)
+        walk(m_now.layers, [&](Layer& l, std::vector<Layer>& list, size_t i) {
+            if (l.id != id) return false;
+            next = i > 0 ? list[i - 1].id : i + 1 < list.size() ? list[i + 1].id : 0;
+            list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+            return true;
+        });
+    if (!find(next)) next = m_now.layers.empty() ? 0 : m_now.layers.back().id;
+    m_now.selected.clear();
+    if (next) m_now.selected = {next};
+    m_now.onMask = false;
+    touchAll();
+    return {};
+}
+
+Result<void> Document::duplicate() {
+    const std::vector<LayerId> from = tops();
+    if (from.empty()) return error("no layer is selected");
+    std::vector<LayerId> made;
+    for (const LayerId id : from)
+        walk(m_now.layers, [&](Layer& l, std::vector<Layer>& list, size_t i) {
+            if (l.id != id) return false;
+            Layer c = l;
+            c.id = m_nextId++;
+            c.name += " copy";
+            walk(c.children, [&](Layer& k, auto&, size_t) { k.id = m_nextId++; return false; });
+            made.push_back(c.id);
+            list.insert(list.begin() + static_cast<std::ptrdiff_t>(i) + 1, std::move(c));
+            return true;
+        });
+    m_now.selected = std::move(made);
+    m_now.onMask = false;
+    touchAll();
+    return {};
+}
+
+Result<void> Document::group() {
+    const std::vector<LayerId> in = tops();
+    Layer g;
+    g.kind = Kind::Group;
+    g.blend = Blend::PassThrough;
+    g.name = freeName("Group");
+    if (in.empty()) {
+        add(std::move(g));
+        return {};
+    }
+    g.id = m_nextId++;
+    const LayerId id = g.id, top = in.back();
+    // The group takes the place of the highest one; the marker keeps it while the others leave.
+    walk(m_now.layers, [&](Layer& l, std::vector<Layer>& list, size_t i) {
+        if (l.id != top) return false;
+        list.insert(list.begin() + static_cast<std::ptrdiff_t>(i) + 1, std::move(g));
+        return true;
+    });
+    std::vector<Layer> taken;
+    for (const LayerId k : in)
+        walk(m_now.layers, [&](Layer& l, std::vector<Layer>& list, size_t i) {
+            if (l.id != k) return false;
+            taken.push_back(std::move(l));
+            list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+            return true;
+        });
+    findNow(id)->children = std::move(taken);
+    m_now.selected = {id};
+    m_now.onMask = false;
+    touchAll();
+    return {};
+}
+
+Result<void> Document::ungroup() {
+    const Layer* a = active();
+    if (!a || a->kind != Kind::Group) return error("the active layer is not a group");
+    std::vector<LayerId> freed;
+    walk(m_now.layers, [&](Layer& l, std::vector<Layer>& list, size_t i) {
+        if (l.id != a->id) return false;
+        std::vector<Layer> in = std::move(l.children);
+        for (const Layer& c : in) freed.push_back(c.id);
+        const auto at = list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+        list.insert(at, std::make_move_iterator(in.begin()), std::make_move_iterator(in.end()));
+        return true;
+    });
+    if (freed.empty() && !m_now.layers.empty()) freed = {m_now.layers.back().id};
+    m_now.selected = std::move(freed);
+    m_now.onMask = false;
+    touchAll();
+    return {};
+}
+
+Result<void> Document::place(LayerId id, LayerId parent, int index) {
+    const Layer* l = find(id);
+    if (!l) return error("no such layer");
+    if (parent) {
+        const Layer* p = find(parent);
+        if (!p || p->kind != Kind::Group) return error("a layer can only go inside a group");
+        if (parent == id || walk(l->children, [&](const Layer& k, auto&, size_t) { return k.id == parent; })) return error("a group cannot go inside itself");
+    }
+    // `index` counts places as they are now: one that is above the layer in the same list slides down by one.
+    Layer moved;
+    walk(m_now.layers, [&](Layer& k, std::vector<Layer>& list, size_t i) {
+        if (k.id != id) return false;
+        const std::vector<Layer>& to = parent ? findNow(parent)->children : m_now.layers;
+        if (&to == &list && index > static_cast<int>(i)) --index;
+        moved = std::move(k);
+        list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+        return true;
+    });
+    std::vector<Layer>& to = parent ? findNow(parent)->children : m_now.layers;
+    to.insert(to.begin() + std::clamp(index, 0, static_cast<int>(to.size())), std::move(moved));
+    touchAll();
+    return {};
+}
+
+Result<void> Document::shift(int by) {
+    const Layer* a = active();
+    if (!a) return error("no layer is selected");
+    const LayerId id = a->id;
+    walk(m_now.layers, [&](Layer& l, std::vector<Layer>& list, size_t i) {
+        if (l.id != id) return false;
+        const int to = std::clamp(static_cast<int>(i) + by, 0, static_cast<int>(list.size()) - 1);
+        const auto from = list.begin() + static_cast<std::ptrdiff_t>(i), dest = list.begin() + to;
+        if (dest > from) std::rotate(from, from + 1, dest + 1);
+        else std::rotate(dest, from, from + 1);
+        return true;
+    });
+    touchAll();
+    return {};
+}
+
+Result<void> Document::change(LayerId id, const std::function<void(Layer&)>& fn) {
+    Layer* l = findNow(id);
+    if (!l) return error("no such layer");
+    fn(*l);
+    touchAll();
+    return {};
+}
+
+Result<void> Document::mergeDown() {
+    const Layer* a = active();
+    if (!a) return error("no layer is selected");
+    const LayerId id = a->id;
+    std::string why;
+    walk(m_now.layers, [&](Layer& l, std::vector<Layer>& list, size_t i) {
+        if (l.id != id) return false;
+        const bool group = l.kind == Kind::Group;
+        if (!group && i == 0) { why = "there is no layer below to merge with"; return true; }
+        if (!group && list[i - 1].kind != Kind::Pixel && list[i - 1].kind != Kind::Text && list[i - 1].kind != Kind::Shape) { why = "the layer below has no pixels to merge into"; return true; }
+        if (!group && list[i - 1].locked) { why = "the layer below is locked"; return true; }
+        const size_t first = group ? i : i - 1;
+        std::vector<Layer> pair(list.begin() + static_cast<std::ptrdiff_t>(first), list.begin() + static_cast<std::ptrdiff_t>(i) + 1);
+        Layer out;
+        out.id = pair.front().id;
+        out.name = pair.front().name;
+        out.clipped = pair.front().clipped;
+        out.visible = true;
+        // The lower layer's own mode and opacity stay settings of the result; its mask is applied.
+        if (!group) {
+            out.opacity = pair[0].opacity;
+            out.fill = pair[0].fill;
+            out.blend = pair[0].blend;
+            pair[0].opacity = pair[0].fill = 1;
+            pair[0].blend = Blend::Normal;
+            pair[0].clipped = false;
+            pair[0].visible = true;
+        } else {
+            pair[0].clipped = false;
+        }
+        Rect box;
+        for (const Layer& p : pair) box = unite(box, coverOf(p));
+        auto px = std::make_shared<Raster>(4);
+        if (!box.empty()) {
+            std::vector<uint8_t> flat8(static_cast<size_t>(box.w) * box.h * 4);
+            flatten(nodesOf(pair), box, flat8.data());
+            px->write(box, flat8.data());
+            px->prune();
+        }
+        out.pixels = std::move(px);
+        list[first] = std::move(out);
+        if (!group) list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+        m_now.selected = {list[first].id};
+        return true;
+    });
+    if (!why.empty()) return error(why);
+    m_now.onMask = false;
+    touchAll();
+    return {};
+}
+
+Result<void> Document::flattenAll() {
+    std::vector<uint8_t> px = flat(area());
+    for (size_t i = 0; i < px.size(); i += 4) {  // what stays clear becomes white, as a flattened file has no holes
+        const int a = px[i + 3];
+        for (size_t c = 0; c < 3; ++c) px[i + c] = static_cast<uint8_t>((px[i + c] * a + 255 * (255 - a) + 127) / 255);
+        px[i + 3] = 255;
+    }
+    m_now.layers.clear();
+    m_now.selected.clear();
+    addPixels("Background", area(), px.data());
+    return {};
+}
+
+Result<void> Document::stampVisible() {
+    const std::vector<uint8_t> px = flat(area());
+    if (!m_now.layers.empty()) m_now.selected = {m_now.layers.back().id};
+    if (const Layer* a = active(); a && a->kind == Kind::Group) m_now.selected.clear();
+    addPixels({}, area(), px.data());
+    return {};
+}
+
+Result<void> Document::rasterize() {
+    bool any = false;
+    for (const LayerId id : tops()) {
+        Layer* l = findNow(id);
+        if (l->kind != Kind::Text && l->kind != Kind::Shape) continue;
+        l->kind = Kind::Pixel;
+        any = true;
+    }
+    return any ? Result<void>{} : error("the layer is already pixels");
+}
+
+void Document::moveLayer(Layer& l, const Affine& m) {
+    const auto moveMask = [&] {
+        if (!l.mask || !l.mask->linked) return;
+        if (m.onlyMoves() && m.e == std::floor(m.e) && m.f == std::floor(m.f)) {
+            l.mask->x += static_cast<int>(m.e);
+            l.mask->y += static_cast<int>(m.f);
+            return;
+        }
+        l.mask->grey = std::make_shared<Raster>(transformed(*l.mask->grey, m * Affine::move(l.mask->x, l.mask->y)));
+        l.mask->x = l.mask->y = 0;
+    };
+    moveMask();
+    for (Layer& c : l.children) moveLayer(c, m);
+    if (l.kind == Kind::Text || l.kind == Kind::Shape) {
+        l.at = m * l.at;
+        if (m.onlyMoves() && m.e == std::floor(m.e) && m.f == std::floor(m.f)) {
+            l.x += static_cast<int>(m.e);
+            l.y += static_cast<int>(m.f);
+        } else {
+            (void)repaint(l);
+        }
+    } else if (l.pixels) {
+        if (m.onlyMoves()) {
+            l.x += static_cast<int>(std::lround(m.e));
+            l.y += static_cast<int>(std::lround(m.f));
+        } else {
+            l.pixels = std::make_shared<Raster>(transformed(*l.pixels, m * Affine::move(l.x, l.y)));
+            l.x = l.y = 0;
+        }
+    }
+}
+void Document::transformAll(std::vector<Layer>& layers, const Affine& m) {
+    for (Layer& l : layers) moveLayer(l, m);
+}
+
+Result<void> Document::nudge(int dx, int dy) {
+    const std::vector<LayerId> ids = tops();
+    if (ids.empty()) return error("no layer is selected");
+    for (const LayerId id : ids)
+        if (find(id)->locked) return error("\"" + find(id)->name + "\" is locked");
+    for (const LayerId id : ids) moveLayer(*findNow(id), Affine::move(dx, dy));
+    touchAll();
+    return {};
+}
+
+Result<void> Document::addMask(MaskFrom from) {
+    const Layer* a = active();
+    if (!a) return error("no layer is selected");
+    if (a->mask) return error("the layer already has a mask");
+    if (from == MaskFrom::Selection && !m_now.selection) from = MaskFrom::White;
+    LayerMask m;
+    m.grey = from == MaskFrom::Selection ? std::make_shared<const Raster>(*m_now.selection) : std::make_shared<const Raster>(1, from == MaskFrom::White ? uint8_t{255} : uint8_t{0});
+    findNow(a->id)->mask = std::move(m);
+    if (from == MaskFrom::Selection) setSelection(std::nullopt);
+    m_now.onMask = true;
+    touchAll();
+    return {};
+}
+
+Result<void> Document::removeMask(bool apply) {
+    const Layer* a = active();
+    if (!a || !a->mask) return error("the layer has no mask");
+    Layer& l = *findNow(a->id);
+    if (apply) {
+        if (l.kind != Kind::Pixel) return error("only a layer of pixels can take its mask in");
+        const LayerMask m = *l.mask;
+        const auto px = ownPixels(l);
+        const Rect r = px->inked();
+        px->edit(r, [&](const Rect& part, uint8_t* p, int stride) {
+            std::vector<uint8_t> g(static_cast<size_t>(part.w));
+            for (int y = 0; y < part.h; ++y) {
+                m.grey->readRow(part.x + l.x - m.x, part.y + y + l.y - m.y, part.w, g.data());
+                uint8_t* o = p + static_cast<size_t>(y) * stride + 3;
+                for (int x = 0; x < part.w; ++x, o += 4) *o = static_cast<uint8_t>(static_cast<float>(*o) * (1 - m.density * (1 - g[static_cast<size_t>(x)] / 255.0f)) + 0.5f);
+            }
+        });
+        px->prune();
+    }
+    l.mask.reset();
+    m_now.onMask = false;
+    touchAll();
+    return {};
+}
+
+LayerId Document::addAdjustment(std::string_view type) {
+    const AdjustType* t = adjustmentType(type);
+    if (!t) return 0;
+    Layer l;
+    l.kind = Kind::Adjustment;
+    l.name = freeName(t->label);
+    l.adjust.type = type;
+    if (t->extra == AdjustType::Extra::Curve) l.adjust.points = {{0, 0}, {255, 255}};
+    if (t->extra == AdjustType::Extra::OneColour) l.adjust.light = {236, 138, 0};
+    l.adjuster = std::make_shared<Adjuster>(l.adjust);
+    LayerMask m;
+    m.grey = m_now.selection ? std::make_shared<const Raster>(*m_now.selection) : std::make_shared<const Raster>(1, uint8_t{255});
+    l.mask = std::move(m);
+    if (m_now.selection) setSelection(std::nullopt);
+    return add(std::move(l));
+}
+
+Result<void> Document::setAdjustment(LayerId id, Adjustment a) {
+    Layer* l = findNow(id);
+    if (!l || l->kind != Kind::Adjustment) return error("the layer is not an adjustment");
+    if (!adjustmentType(a.type)) return error("unknown adjustment \"" + a.type + "\"");
+    std::ranges::sort(a.points);
+    l->adjuster = std::make_shared<Adjuster>(a);
+    l->adjust = std::move(a);
+    touchAll();
+    return {};
+}
+
+Result<void> Document::repaint(Layer& l) {
+    if (l.kind == Kind::Shape) {
+        l.pixels = std::make_shared<Raster>(shapePixels(l.shape, l.at));
+        l.x = l.y = 0;
+        return {};
+    }
+    if (l.kind != Kind::Text) return {};
+    if (!m_text) return error("this build cannot draw text");
+    // Drawn at the size it will be seen, then only turned and placed.
+    const double scale = std::clamp(std::sqrt(std::fabs(l.at.det())), 0.01, 100.0);
+    auto r = m_text(l.text, static_cast<float>(scale));
+    if (!r) return r.error();
+    const Affine rest = l.at * Affine::scale(1 / scale, 1 / scale);
+    if (std::fabs(rest.a - 1) < 1e-6 && std::fabs(rest.b) < 1e-6 && std::fabs(rest.c) < 1e-6 && std::fabs(rest.d - 1) < 1e-6) {
+        l.pixels = std::make_shared<Raster>(std::move(*r));
+        l.x = static_cast<int>(std::lround(rest.e));
+        l.y = static_cast<int>(std::lround(rest.f));
+    } else {
+        l.pixels = std::make_shared<Raster>(transformed(*r, rest));
+        l.x = l.y = 0;
+    }
+    return {};
+}
+
+Result<void> Document::setText(LayerId id, const TextSpec& spec) {
+    Layer* l = findNow(id);
+    if (!l || l->kind != Kind::Text) return error("the layer is not text");
+    Layer next = *l;
+    next.text = spec;
+    if (auto r = repaint(next); !r) return r;
+    if (l->name == titleOf(l->text.text) && !spec.text.empty()) next.name = titleOf(spec.text);
+    *l = std::move(next);
+    touchAll();
+    return {};
+}
+Result<void> Document::setShape(LayerId id, const ShapeSpec& spec) {
+    Layer* l = findNow(id);
+    if (!l || l->kind != Kind::Shape) return error("the layer is not a shape");
+    l->shape = spec;
+    touchAll();
+    return repaint(*l);
+}
+Result<LayerId> Document::addText(const TextSpec& spec, Point at) {
+    Layer l;
+    l.kind = Kind::Text;
+    l.name = spec.text.empty() ? freeName("Text") : titleOf(spec.text);
+    l.text = spec;
+    l.at = Affine::move(std::round(at.x), std::round(at.y));
+    if (auto r = repaint(l); !r) return r.error();
+    return add(std::move(l));
+}
+Result<LayerId> Document::addShape(const ShapeSpec& spec, Point at) {
+    Layer l;
+    l.kind = Kind::Shape;
+    l.name = freeName(spec.type == ShapeSpec::Type::Ellipse ? "Ellipse" : spec.type == ShapeSpec::Type::Line ? "Line" : "Rectangle");
+    l.shape = spec;
+    l.at = Affine::move(at.x, at.y);
+    if (auto r = repaint(l); !r) return r.error();
+    return add(std::move(l));
+}
+
+// ---------------------------------------------------------------- the selection
+
+Rect Document::selectionBox() const { return m_now.selection ? m_now.selection->inked() : Rect{}; }
+
+void Document::setSelection(std::optional<Raster> grey, Combine how, float feather) {
+    const auto old = m_now.selection;
+    if (grey && feather > 0) grey = softened(*grey, area(), feather);
+    if (grey && old && how != Combine::New) {
+        Raster out = *old;
+        const Rect r = unite(old->tiles(), grey->tiles());
+        out.edit(r, [&](const Rect& part, uint8_t* p, int stride) {
+            std::vector<uint8_t> row(static_cast<size_t>(part.w));
+            for (int y = 0; y < part.h; ++y) {
+                grey->readRow(part.x, part.y + y, part.w, row.data());
+                uint8_t* o = p + static_cast<size_t>(y) * stride;
+                for (int x = 0; x < part.w; ++x) {
+                    const uint8_t n = row[static_cast<size_t>(x)];
+                    o[x] = how == Combine::Add ? std::max(o[x], n) : how == Combine::Subtract ? std::min<uint8_t>(o[x], static_cast<uint8_t>(255 - n)) : std::min(o[x], n);
+                }
+            }
+        });
+        grey = std::move(out);
+    } else if (grey && how == Combine::Subtract) {
+        grey.reset();
+    }
+    if (grey) {
+        // Only what is inside the picture can be selected.
+        Raster kept(1);
+        const Rect in = intersect(grey->inked(), area());
+        if (!in.empty()) kept.write(in, grey->read(in).data());
+        kept.prune();
+        if (kept.empty()) m_now.selection.reset();
+        else m_now.selection = std::make_shared<const Raster>(std::move(kept));
+    } else {
+        m_now.selection.reset();
+    }
+    if (old && !m_now.selection) m_lastSelection = old;
+}
+
+void Document::invertSelection() {
+    Raster all = full(area());
+    if (m_now.selection) {
+        const auto old = m_now.selection;
+        all.edit(intersect(old->tiles(), area()), [&](const Rect& part, uint8_t* p, int stride) {
+            std::vector<uint8_t> row(static_cast<size_t>(part.w));
+            for (int y = 0; y < part.h; ++y) {
+                old->readRow(part.x, part.y + y, part.w, row.data());
+                for (int x = 0; x < part.w; ++x) p[static_cast<size_t>(y) * stride + x] = static_cast<uint8_t>(255 - row[static_cast<size_t>(x)]);
+            }
+        });
+    }
+    setSelection(std::move(all));
+}
+
+Result<void> Document::reselect() {
+    if (!m_lastSelection) return error("there is no earlier selection");
+    m_now.selection = m_lastSelection;
+    return {};
+}
+
+Result<void> Document::modifySelection(std::string_view how, float amount) {
+    if (!m_now.selection) return error("nothing is selected");
+    amount = std::clamp(amount, 0.1f, 1000.0f);
+    if (how == "feather") {
+        setSelection(softened(*m_now.selection, area(), amount));
+        return {};
+    }
+    if (how != "expand" && how != "contract" && how != "smooth" && how != "border") return error("unknown selection change");
+    if (how == "smooth") {
+        Raster s = softened(*m_now.selection, area(), amount / 2);
+        s.edit(s.tiles(), [](const Rect& part, uint8_t* p, int stride) {
+            for (int y = 0; y < part.h; ++y)
+                for (int x = 0; x < part.w; ++x) {
+                    uint8_t& v = p[static_cast<size_t>(y) * stride + x];
+                    v = static_cast<uint8_t>(std::clamp((v - 128) * 6 + 128, 0, 255));
+                }
+        });
+        setSelection(std::move(s));
+        return {};
+    }
+    // The distance to the edge, by two sweeps over the picture (exact enough below a pixel for round corners).
+    const int pad = static_cast<int>(std::ceil(amount)) + 2;
+    const Rect in = selectionBox(), r{in.x - pad, in.y - pad, in.w + 2 * pad, in.h + 2 * pad};
+    const std::vector<uint8_t> g = m_now.selection->read(r);
+    const auto distance = [&](bool toInside) {
+        constexpr float kFar = 1e9f, kDiagonal = 1.41421356f;
+        std::vector<float> d(g.size());
+        for (size_t i = 0; i < d.size(); ++i) {
+            const float v = g[i] / 255.0f, in01 = toInside ? v : 1 - v;
+            d[i] = in01 >= 0.5f ? 0 : in01 > 0 ? 0.5f - in01 : kFar;
+        }
+        const auto w = static_cast<size_t>(r.w);
+        const auto relax = [&](size_t i, size_t j, float c) { d[i] = std::min(d[i], d[j] + c); };
+        for (int y = 0; y < r.h; ++y)
+            for (int x = 0; x < r.w; ++x) {
+                const size_t i = static_cast<size_t>(y) * w + static_cast<size_t>(x);
+                if (x) relax(i, i - 1, 1);
+                if (y) relax(i, i - w, 1);
+                if (x && y) relax(i, i - w - 1, kDiagonal);
+                if (y && x + 1 < r.w) relax(i, i - w + 1, kDiagonal);
+            }
+        for (int y = r.h - 1; y >= 0; --y)
+            for (int x = r.w - 1; x >= 0; --x) {
+                const size_t i = static_cast<size_t>(y) * w + static_cast<size_t>(x);
+                if (x + 1 < r.w) relax(i, i + 1, 1);
+                if (y + 1 < r.h) relax(i, i + w, 1);
+                if (x + 1 < r.w && y + 1 < r.h) relax(i, i + w + 1, kDiagonal);
+                if (y + 1 < r.h && x) relax(i, i + w - 1, kDiagonal);
+            }
+        return d;
+    };
+    std::vector<uint8_t> out(g.size());
+    const auto grade = [](float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255 + 0.5f); };
+    if (how == "expand") {
+        const auto d = distance(true);
+        for (size_t i = 0; i < out.size(); ++i) out[i] = grade(amount + 0.5f - d[i]);
+    } else if (how == "contract") {
+        const auto d = distance(false);
+        for (size_t i = 0; i < out.size(); ++i) out[i] = grade(d[i] - amount + 0.5f);
+    } else {
+        const auto a = distance(true), b = distance(false);
+        for (size_t i = 0; i < out.size(); ++i) out[i] = grade(amount / 2 + 0.5f - std::max(a[i], b[i]));
+    }
+    Raster next(1);
+    next.write(r, out.data());
+    setSelection(std::move(next));
+    return m_now.selection ? Result<void>{} : error("nothing is left selected");
+}
+
+Result<void> Document::selectFromLayer(LayerId id) {
+    const Layer* l = find(id);
+    if (!l) return error("no such layer");
+    const Rect r = intersect(coverOf(*l), area());
+    if (r.empty()) return error("the layer is empty");
+    Layer alone = *l;
+    alone.visible = true;
+    alone.clipped = false;
+    alone.opacity = alone.fill = 1;
+    alone.blend = Blend::Normal;
+    std::vector<uint8_t> px(static_cast<size_t>(r.w) * r.h * 4), a(static_cast<size_t>(r.w) * r.h);
+    const std::vector<Layer> one{std::move(alone)};
+    flatten(nodesOf(one), r, px.data());
+    for (size_t i = 0; i < a.size(); ++i) a[i] = px[i * 4 + 3];
+    Raster g(1);
+    g.write(r, a.data());
+    setSelection(std::move(g));
+    return {};
+}
+
+Result<void> Document::selectSimilar(Point at, int tolerance, bool contiguous, bool allLayers, Combine how) {
+    const Layer* a = active();
+    if (!allLayers && (!a || !a->pixels)) return error("the active layer has no pixels");
+    const Rect r = area();
+    std::vector<uint8_t> px;
+    if (allLayers) px = flat(r);
+    else px = a->pixels->read({r.x - a->x, r.y - a->y, r.w, r.h});
+    setSelection(similar(px, r, at, tolerance, contiguous), how);
+    return {};
+}
+
+// ---------------------------------------------------------------- pixels
+
+struct Document::Target {
+    Layer* layer;
+    std::shared_ptr<Raster> raster;
+    Limits limits;
+    bool mask;
+};
+
+Result<Document::Target> Document::target() {
+    const Layer* a = active();
+    if (!a) return error("no layer is selected");
+    Layer& l = *findNow(a->id);
+    if (l.locked) return error("\"" + l.name + "\" is locked");
+    if (!l.visible) return error("\"" + l.name + "\" is hidden");
+    Target t{&l, nullptr, {m_now.selection, l.x, l.y, l.lockAlpha}, false};
+    if (l.mask && (m_now.onMask || l.kind == Kind::Adjustment)) {
+        auto g = std::make_shared<Raster>(*l.mask->grey);
+        l.mask->grey = g;
+        t.raster = std::move(g);
+        t.limits = {m_now.selection, l.mask->x, l.mask->y, false};
+        t.mask = true;
+        return t;
+    }
+    switch (l.kind) {
+        case Kind::Group: return error("pick a layer inside the group first");
+        case Kind::Adjustment: return error("this adjustment has no mask to paint on");
+        case Kind::Text: return error("this layer is still text: rasterize it to paint on it");
+        case Kind::Shape: return error("this layer is still a shape: rasterize it to paint on it");
+        case Kind::Pixel: break;
+    }
+    t.raster = ownPixels(l);
+    return t;
+}
+
+Result<void> Document::fillWith(Colour colour) {
+    auto t = target();
+    if (!t) return t.error();
+    const Raster all = m_now.selection ? *m_now.selection : full(area());
+    t->limits.selection.reset();
+    paintThrough(*t->raster, all, colour, t->limits);
+    touchAll();
+    return {};
+}
+Result<void> Document::clearPixels() {
+    if (!m_now.selection && !m_now.onMask) return remove();
+    auto t = target();
+    if (!t) return t.error();
+    const Raster all = m_now.selection ? *m_now.selection : full(area());
+    t->limits.selection.reset();
+    paintThrough(*t->raster, all, {}, t->limits, true);
+    t->raster->prune();
+    touchAll();
+    return {};
+}
+Result<void> Document::bucket(Point at, int tolerance, bool contiguous, Colour colour) {
+    const std::vector<uint8_t> px = flat(area());
+    auto t = target();
+    if (!t) return t.error();
+    paintThrough(*t->raster, similar(px, area(), at, tolerance, contiguous), colour, t->limits);
+    touchAll();
+    return {};
+}
+Result<void> Document::drawGradient(GradientKind kind, Point from, Point to, Colour a, Colour b) {
+    auto t = target();
+    if (!t) return t.error();
+    gradient(*t->raster, m_now.selection ? selectionBox() : area(), kind, from, to, a, b, t->limits);
+    touchAll();
+    return {};
+}
+Result<void> Document::applyAdjustment(const Adjustment& a) {
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask && a.type != "invert") return error("choose the layer itself, not its mask");
+    const Adjuster run(a);
+    const Rect r = t->mask ? area() : t->raster->inked();
+    if (t->mask) {
+        // Outside the picture the mask turns too, so moving the layer later shows no seam.
+        const Rect mine{r.x - t->limits.dx, r.y - t->limits.dy, r.w, r.h};
+        t->raster->edit(mine, [&](const Rect& part, uint8_t* p, int stride) {
+            std::vector<uint8_t> sel(static_cast<size_t>(part.w), 255);
+            for (int y = 0; y < part.h; ++y) {
+                if (m_now.selection) m_now.selection->readRow(part.x + t->limits.dx, part.y + y + t->limits.dy, part.w, sel.data());
+                for (int x = 0; x < part.w; ++x) {
+                    uint8_t& v = p[static_cast<size_t>(y) * stride + x];
+                    v = static_cast<uint8_t>((v * (255 - sel[static_cast<size_t>(x)]) + (255 - v) * sel[static_cast<size_t>(x)] + 127) / 255);
+                }
+            }
+        });
+        touchAll();
+        return {};
+    }
+    t->raster->edit(r, [&](const Rect& part, uint8_t* p, int stride) {
+        std::vector<uint8_t> row(static_cast<size_t>(part.w) * 4), sel(static_cast<size_t>(part.w), 255);
+        for (int y = 0; y < part.h; ++y) {
+            uint8_t* o = p + static_cast<size_t>(y) * stride;
+            std::copy_n(o, row.size(), row.begin());
+            run.apply(row);
+            if (m_now.selection) m_now.selection->readRow(part.x + t->limits.dx, part.y + y + t->limits.dy, part.w, sel.data());
+            for (size_t i = 0; i < row.size(); ++i) {
+                const int k = sel[i / 4];
+                o[i] = static_cast<uint8_t>((o[i] * (255 - k) + row[i] * k + 127) / 255);
+            }
+        }
+    });
+    touchAll();
+    return {};
+}
+
+namespace {
+// Where a filter runs: what the layer covers and a little around it, inside the selection.
+Rect filterArea(const Raster& on, const Limits& l, bool mask, const Rect& page, const Raster* selection, float reach) {
+    const int pad = static_cast<int>(std::ceil(reach * 3));
+    Rect r = mask ? page : on.inked();
+    if (r.empty()) return {};
+    if (!mask) r = {r.x + l.dx - pad, r.y + l.dy - pad, r.w + 2 * pad, r.h + 2 * pad};
+    return selection ? intersect(r, selection->inked()) : r;
+}
+} // namespace
+
+Result<void> Document::applyBlur(float radius) {
+    auto t = target();
+    if (!t) return t.error();
+    radius = std::clamp(radius, 0.1f, 1000.0f);
+    blur(*t->raster, filterArea(*t->raster, t->limits, t->mask, area(), m_now.selection.get(), radius), radius, t->limits);
+    touchAll();
+    return {};
+}
+Result<void> Document::applySharpen(float radius, float amount) {
+    auto t = target();
+    if (!t) return t.error();
+    radius = std::clamp(radius, 0.1f, 250.0f);
+    sharpen(*t->raster, filterArea(*t->raster, t->limits, t->mask, area(), m_now.selection.get(), 0), radius, std::clamp(amount, 0.0f, 5.0f), t->limits);
+    touchAll();
+    return {};
+}
+
+Result<void> Document::liftSelection(bool cut) {
+    if (!m_now.selection) return cut ? Result<void>(error("nothing is selected")) : duplicate();
+    const Layer* a = active();
+    if (!a || !a->pixels) return error("the active layer has no pixels");
+    if (cut && a->locked) return error("\"" + a->name + "\" is locked");
+    if (cut && a->kind != Kind::Pixel) return error("rasterize the layer before cutting from it");
+    const Rect box = intersect(selectionBox(), bounds(a->id));
+    if (box.empty()) return error("the selection holds nothing of this layer");
+    std::vector<uint8_t> px = a->pixels->read({box.x - a->x, box.y - a->y, box.w, box.h});
+    const std::vector<uint8_t> sel = m_now.selection->read(box);
+    for (size_t i = 0; i < sel.size(); ++i) px[i * 4 + 3] = static_cast<uint8_t>((px[i * 4 + 3] * sel[i] + 127) / 255);
+    if (cut) {
+        const bool onMask = std::exchange(m_now.onMask, false);
+        if (auto r = clearPixels(); !r) { m_now.onMask = onMask; return r; }
+    }
+    addPixels({}, box, px.data());
+    setSelection(std::nullopt);
+    return {};
+}
+
+Result<void> Document::strokeBegin(Ink ink, const Brush& brush, Colour colour, Point at, float pressure, Point cloneFrom) {
+    if (m_stroke) return error("a stroke is already being made");
+    auto t = target();
+    if (!t) return t.error();
+    if (t->mask && ink != Ink::Paint && ink != Ink::Erase && ink != Ink::Blur) return error("choose the layer itself, not its mask");
+    m_stroke = std::make_unique<Stroke>(t->raster, ink, brush, colour, t->limits, cloneFrom);
+    m_strokeBox = {};
+    strokeTo(at, pressure);
+    return {};
+}
+void Document::strokeTo(Point at, float pressure) {
+    if (!m_stroke) return;
+    const Rect r = m_stroke->to(at, pressure);
+    m_strokeBox = unite(m_strokeBox, r);
+    touch(r);
+}
+bool Document::strokeEnd() {
+    if (!m_stroke) return false;
+    m_stroke.reset();
+    return !m_strokeBox.empty();
+}
+
+// ---------------------------------------------------------------- moving pixels
+
+Result<void> Document::transformBegin() {
+    if (m_before) return error("a transform is already open");
+    const std::vector<LayerId> ids = tops();
+    if (ids.empty()) return error("no layer is selected");
+    Rect r;
+    for (const LayerId id : ids) {
+        if (find(id)->locked) return error("\"" + find(id)->name + "\" is locked");
+        r = unite(r, bounds(id));
+    }
+    if (r.empty()) return error("there is nothing on this layer yet");
+    m_before = m_now;
+    return {};
+}
+Result<void> Document::transformTo(const Affine& m) {
+    if (!m_before) return error("no transform is open");
+    if (std::fabs(m.det()) < 1e-9) return error("the size cannot be zero");
+    m_now.layers = m_before->layers;
+    for (const LayerId id : tops()) moveLayer(*findNow(id), m);
+    touchAll();
+    return {};
+}
+void Document::transformEnd(bool keep) {
+    if (!m_before) return;
+    if (!keep) {
+        m_now = std::move(*m_before);
+        touchAll();
+    }
+    m_before.reset();
+}
+
+// ---------------------------------------------------------------- the whole picture
+
+Result<void> Document::crop(Rect r, bool deleteOutside) {
+    if (r.w < 1 || r.h < 1) return error("the crop is empty");
+    transformAll(m_now.layers, Affine::move(-r.x, -r.y));
+    // A mask that is not linked still belongs to the picture's place.
+    walk(m_now.layers, [&](Layer& l, auto&, size_t) {
+        if (l.mask && !l.mask->linked) { l.mask->x -= r.x; l.mask->y -= r.y; }
+        return false;
+    });
+    m_now.width = r.w;
+    m_now.height = r.h;
+    if (deleteOutside)
+        walk(m_now.layers, [&](Layer& l, auto&, size_t) {
+            if (l.kind != Kind::Pixel || !l.pixels) return false;
+            const Rect keep{-l.x, -l.y, r.w, r.h}, in = intersect(l.pixels->inked(), keep);
+            if (in == l.pixels->inked()) return false;
+            auto px = std::make_shared<Raster>(4);
+            if (!in.empty()) px->write(in, l.pixels->read(in).data());
+            l.pixels = std::move(px);
+            return false;
+        });
+    m_now.selection.reset();
+    touchAll();
+    return {};
+}
+Result<void> Document::resizeCanvas(int w, int h, float ax, float ay) {
+    if (w < 1 || h < 1 || w > 300000 || h > 300000) return error("the size must be 1 to 300000 pixels");
+    const int dx = static_cast<int>(std::lround(static_cast<float>(m_now.width - w) * ax)), dy = static_cast<int>(std::lround(static_cast<float>(m_now.height - h) * ay));
+    return crop({dx, dy, w, h}, false);
+}
+namespace {
+void unlinkedMasksToo(std::vector<Layer>& layers, std::vector<LayerId>& ids) {
+    walk(layers, [&](Layer& l, auto&, size_t) {
+        if (l.mask && !l.mask->linked) { l.mask->linked = true; ids.push_back(l.id); }
+        return false;
+    });
+}
+} // namespace
+Result<void> Document::resizeImage(int w, int h) {
+    if (w < 1 || h < 1 || w > 300000 || h > 300000) return error("the size must be 1 to 300000 pixels");
+    std::vector<LayerId> unlinked;
+    unlinkedMasksToo(m_now.layers, unlinked);
+    transformAll(m_now.layers, Affine::scale(double(w) / m_now.width, double(h) / m_now.height));
+    for (const LayerId id : unlinked) findNow(id)->mask->linked = false;
+    m_now.width = w;
+    m_now.height = h;
+    m_now.selection.reset();
+    touchAll();
+    return {};
+}
+Result<void> Document::turn(int quarters) {
+    quarters = ((quarters % 4) + 4) % 4;
+    if (!quarters) return {};
+    const double w = m_now.width, h = m_now.height;
+    const Affine m = quarters == 1 ? Affine{0, 1, -1, 0, h, 0} : quarters == 2 ? Affine{-1, 0, 0, -1, w, h} : Affine{0, -1, 1, 0, 0, w};
+    std::vector<LayerId> unlinked;
+    unlinkedMasksToo(m_now.layers, unlinked);
+    transformAll(m_now.layers, m);
+    for (const LayerId id : unlinked) findNow(id)->mask->linked = false;
+    if (quarters != 2) std::swap(m_now.width, m_now.height);
+    m_now.selection.reset();
+    touchAll();
+    return {};
+}
+Result<void> Document::flip(bool horizontal) {
+    std::vector<LayerId> unlinked;
+    unlinkedMasksToo(m_now.layers, unlinked);
+    transformAll(m_now.layers, horizontal ? Affine{-1, 0, 0, 1, double(m_now.width), 0} : Affine{1, 0, 0, -1, 0, double(m_now.height)});
+    for (const LayerId id : unlinked) findNow(id)->mask->linked = false;
+    m_now.selection.reset();
+    touchAll();
+    return {};
+}
+
+// ---------------------------------------------------------------- history
+
+void Document::commit(std::string label) {
+    if (m_saved > m_at) m_saved = static_cast<size_t>(-1);  // the saved state was undone and is now gone
+    m_history.resize(m_at + 1);
+    m_history.push_back({std::move(label), m_now});
+    if (m_history.size() > kHistory) {
+        m_history.erase(m_history.begin());
+        m_saved = m_saved == 0 || m_saved == static_cast<size_t>(-1) ? static_cast<size_t>(-1) : m_saved - 1;
+    }
+    m_at = m_history.size() - 1;
+}
+bool Document::goTo(size_t index) {
+    if (index >= m_history.size()) return false;
+    m_stroke.reset();
+    m_before.reset();
+    m_at = index;
+    m_now = m_history[index].state;
+    touchAll();
+    return true;
+}
+bool Document::undo() { return m_at > 0 && goTo(m_at - 1); }
+bool Document::redo() { return goTo(m_at + 1); }
+void Document::restore(const Checkpoint& c) {
+    m_now = c;
+    touchAll();
+}
+std::vector<std::string> Document::historyLabels() const {
+    std::vector<std::string> out;
+    for (const Entry& e : m_history) out.push_back(e.label);
+    return out;
+}
+
+// ---------------------------------------------------------------- pictures of it
+
+void Document::touchAll() { m_view.clear(); }
+void Document::touch(const Rect& r) {
+    if (r.empty()) return;
+    std::erase_if(m_view, [&](const auto& e) {
+        const auto [level, ty, tx] = e.first;
+        const int size = Raster::kTile << level;
+        // A pixel more on every side: a small copy of a tile averages its neighbours in.
+        return !intersect({tx * size - 1, ty * size - 1, size + 2, size + 2}, r).empty();
+    });
+}
+
+std::vector<uint8_t> Document::flat(const Rect& r) const {
+    std::vector<uint8_t> out(static_cast<size_t>(std::max(0, r.w)) * static_cast<size_t>(std::max(0, r.h)) * 4);
+    flatten(nodesOf(m_now.layers), r, out.data());
+    return out;
+}
+
+void Document::draw(const View& v, uint8_t* rgba) {
+    if (v.width <= 0 || v.height <= 0 || v.zoom <= 0) return;
+    const int level = v.zoom >= 1 ? 0 : std::min(Raster::kLevels, static_cast<int>(std::floor(std::log2(1 / v.zoom) + 1e-9)));
+    const double zoom = v.zoom * (1 << level);  // screen pixels per pixel of that level: 0.5 .. 1, or more
+    const bool sharp = v.zoom >= 2;             // pixels as squares
+    const int lw = std::max(1, (m_now.width + (1 << level) - 1) >> level), lh = std::max(1, (m_now.height + (1 << level) - 1) >> level);
+
+    // The tiles this view needs, flattened once and kept until something in them changes.
+    const auto edge = [&](double screen, double at, int limit) { return std::clamp(static_cast<int>(std::floor((screen - at) / zoom)), 0, limit - 1); };
+    const int x0 = edge(-1, v.x, lw), x1 = edge(v.width + 1, v.x, lw), y0 = edge(-1, v.y, lh), y1 = edge(v.height + 1, v.y, lh);
+    const int tx0 = x0 / Raster::kTile, tx1 = x1 / Raster::kTile, ty0 = y0 / Raster::kTile, ty1 = y1 / Raster::kTile, across = tx1 - tx0 + 1;
+    constexpr size_t kKeep = 1200;  // about 300 MB
+    if (m_view.size() > kKeep) m_view.clear();
+    std::vector<ViewTile> tiles(static_cast<size_t>(across) * (ty1 - ty0 + 1));
+    std::vector<Node> nodes;
+    for (int ty = ty0; ty <= ty1; ++ty)
+        for (int tx = tx0; tx <= tx1; ++tx) {
+            ViewTile& t = m_view[{level, ty, tx}];
+            if (!t) {
+                if (nodes.empty()) nodes = nodesOf(m_now.layers, level);
+                auto px = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(Raster::kTile) * Raster::kTile * 4);
+                flatten(nodes, {tx * Raster::kTile, ty * Raster::kTile, Raster::kTile, Raster::kTile}, px->data(), level);
+                t = std::move(px);
+            }
+            tiles[static_cast<size_t>(ty - ty0) * across + (tx - tx0)] = t;
+        }
+    const auto pixel = [&](int x, int y) {
+        x = std::clamp(x, x0, x1);
+        y = std::clamp(y, y0, y1);
+        const auto& t = *tiles[static_cast<size_t>(y / Raster::kTile - ty0) * across + (x / Raster::kTile - tx0)];
+        return t.data() + (static_cast<size_t>(y % Raster::kTile) * Raster::kTile + x % Raster::kTile) * 4;
+    };
+    const Raster* sel = v.ants >= 0 ? m_now.selection.get() : nullptr;
+    const float dash = std::max(1.0f, v.antsScale);
+
+    JobSystem::instance().parallelFor(0, static_cast<size_t>(v.height), 16, [&](size_t from, size_t to) {
+        std::vector<uint8_t> selRow(sel ? static_cast<size_t>(m_now.width) + 2 : 0), selNext(selRow.size());
+        for (size_t line = from; line < to; ++line) {
+            const int y = static_cast<int>(line);
+            uint8_t* o = rgba + line * static_cast<size_t>(v.width) * 4;
+            const double dy = (y + 0.5 - v.y) / v.zoom;
+            const bool inY = dy >= 0 && dy < m_now.height;
+            const int py = static_cast<int>(std::floor(dy)), pyNext = static_cast<int>(std::floor((y + 1.5 - v.y) / v.zoom));
+            const auto readSel = [&](int sy, std::vector<uint8_t>& into) {
+                if (sy < 0 || sy >= m_now.height) std::ranges::fill(into, uint8_t{0});
+                else sel->readRow(-1, sy, m_now.width + 2, into.data());
+            };
+            if (sel) { readSel(py, selRow); readSel(pyNext, selNext); }
+            for (int x = 0; x < v.width; ++x, o += 4) {
+                const double dx = (x + 0.5 - v.x) / v.zoom;
+                const bool in = inY && dx >= 0 && dx < m_now.width;
+                if (!in) {
+                    o[0] = o[1] = o[2] = o[3] = 0;
+                } else {
+                    float c[4];
+                    if (sharp) {
+                        const uint8_t* p = pixel(static_cast<int>(dx), py);
+                        c[0] = p[0]; c[1] = p[1]; c[2] = p[2]; c[3] = p[3];
+                    } else {
+                        const double lx = (x + 0.5 - v.x) / zoom - 0.5, ly = (y + 0.5 - v.y) / zoom - 0.5;
+                        const int ix = static_cast<int>(std::floor(lx)), iy = static_cast<int>(std::floor(ly));
+                        const float fx = static_cast<float>(lx - ix), fy = static_cast<float>(ly - iy);
+                        const uint8_t* q[4] = {pixel(ix, iy), pixel(ix + 1, iy), pixel(ix, iy + 1), pixel(ix + 1, iy + 1)};
+                        const float w[4] = {(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy};
+                        float sum[4] = {};
+                        for (int k = 0; k < 4; ++k) {
+                            const float a = w[k] * q[k][3];
+                            sum[0] += a * q[k][0]; sum[1] += a * q[k][1]; sum[2] += a * q[k][2]; sum[3] += a;
+                        }
+                        c[3] = sum[3];
+                        for (int k = 0; k < 3; ++k) c[k] = sum[3] > 0 ? sum[k] / sum[3] : 0;
+                    }
+                    const float a = c[3] / 255;
+                    const int square = static_cast<int>(8 * dash);
+                    const float board = a >= 1 ? 0 : (((x - static_cast<int>(std::floor(v.x))) / square + (y - static_cast<int>(std::floor(v.y))) / square) & 1) ? 204.0f : 255.0f;
+                    for (int k = 0; k < 3; ++k) o[k] = static_cast<uint8_t>(c[k] * a + board * (1 - a) + 0.5f);
+                    o[3] = 255;
+                }
+                if (sel) {
+                    // The outline runs where one screen pixel is selected and its neighbour is not.
+                    const auto on = [&](const std::vector<uint8_t>& row, double d) {
+                        const int i = static_cast<int>(std::floor(d));
+                        return i >= -1 && i <= m_now.width && row[static_cast<size_t>(i + 1)] > 127;
+                    };
+                    const bool here = on(selRow, dx), right = on(selRow, (x + 1.5 - v.x) / v.zoom), below = on(selNext, dx);
+                    if (here != right || here != below) {
+                        const bool white = (static_cast<int>(static_cast<float>(x + y) / dash) + v.ants) % 8 < 4;
+                        o[0] = o[1] = o[2] = white ? 255 : 0;
+                        o[3] = 255;
+                    }
+                }
+            }
+        }
+    });
+}
+
+void Document::thumbnail(LayerId id, bool mask, int w, int h, uint8_t* rgba) const {
+    const Layer* l = find(id);
+    if (w <= 0 || h <= 0) return;
+    std::fill_n(rgba, static_cast<size_t>(w) * h * 4, uint8_t{0});
+    if (!l) return;
+    const double zoom = std::min(double(w) / m_now.width, double(h) / m_now.height);
+    const int level = zoom >= 1 ? 0 : std::min(Raster::kLevels, static_cast<int>(std::floor(std::log2(1 / zoom))));
+    const double back = 1 / (zoom * (1 << level));
+    const int lw = std::max(1, m_now.width >> level), lh = std::max(1, m_now.height >> level);
+    const double ox = (w - m_now.width * zoom) / 2, oy = (h - m_now.height * zoom) / 2;
+    std::vector<Layer> one;
+    std::vector<Node> nodes;
+    if (!mask) {
+        one.push_back(*l);
+        one[0].visible = true;
+        one[0].clipped = false;
+        one[0].opacity = one[0].fill = 1;
+        one[0].blend = Blend::Normal;
+        one[0].mask.reset();
+        nodes = nodesOf(one, level);
+    }
+    std::vector<uint8_t> row(static_cast<size_t>(lw) * 4);
+    for (int y = 0; y < h; ++y) {
+        const double sy = (y + 0.5 - oy) * back;
+        if (sy < 0 || sy >= lh) continue;
+        if (mask) {
+            if (!l->mask) continue;
+            l->mask->grey->readRow(-halved(l->mask->x, level), static_cast<int>(sy) - halved(l->mask->y, level), lw, row.data(), level);
+        } else {
+            flatten(nodes, {0, static_cast<int>(sy), lw, 1}, row.data(), level);
+        }
+        for (int x = 0; x < w; ++x) {
+            const double sx = (x + 0.5 - ox) * back;
+            if (sx < 0 || sx >= lw) continue;
+            uint8_t* o = rgba + (static_cast<size_t>(y) * w + x) * 4;
+            if (mask) {
+                o[0] = o[1] = o[2] = row[static_cast<size_t>(sx)];
+            } else {
+                const uint8_t* p = row.data() + static_cast<size_t>(sx) * 4;
+                const int board = ((x / 4 + y / 4) & 1) ? 204 : 255;
+                for (int c = 0; c < 3; ++c) o[c] = static_cast<uint8_t>((p[c] * p[3] + board * (255 - p[3]) + 127) / 255);
+            }
+            o[3] = 255;
+        }
+    }
+}
+
+} // namespace qd::photo

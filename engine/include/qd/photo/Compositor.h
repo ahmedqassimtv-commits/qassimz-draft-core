@@ -12,6 +12,9 @@
 #include <string_view>
 #include <vector>
 
+#include "qd/photo/Adjust.h"
+#include "qd/photo/Raster.h"
+
 namespace qd::photo {
 
 enum class Blend : uint8_t {
@@ -29,10 +32,6 @@ enum class Blend : uint8_t {
 Blend blendFromPsdKey(std::string_view key) noexcept;
 std::string_view blendPsdKey(Blend mode) noexcept;
 
-struct Rect {
-    int x = 0, y = 0, w = 0, h = 0;
-};
-
 // One grey plane over part of the document. Outside its rectangle the value is `outside`.
 struct Mask {
     const uint8_t* data = nullptr;  // w*h bytes, 255 shows; not owned
@@ -40,13 +39,17 @@ struct Mask {
     uint8_t outside = 0;
     float density = 1.0f;  // 0 = no effect, 1 = full
     bool enabled = false;
+    const Raster* raster = nullptr;  // instead of data: a tiled plane whose (0, 0) is at (at.x, at.y); not owned
 };
 
 // A layer or, when `group` is set, a folder of them. Pixels are straight (not premultiplied) 8-bit RGBA, not owned.
+// With `adjust` set it has no pixels: it changes the colours of what is below it, inside its mask.
 struct Node {
     bool group = false;
     const uint8_t* rgba = nullptr;  // at.w * at.h * 4 bytes
     Rect at;
+    const Raster* raster = nullptr;  // instead of rgba: tiled pixels whose (0, 0) is at (at.x, at.y)
+    const Adjuster* adjust = nullptr;
     bool visible = true;
     bool clipped = false;    // clipped to the first unclipped layer below it
     bool clipsBlendTogether = true;  // the layers clipped to this one paint on it first, then the lot blends once
@@ -61,6 +64,8 @@ struct Node {
 // Flattens `nodes` (bottom to top) over transparent and writes straight 8-bit RGBA for `area` of the document into
 // `out` (area.w * area.h * 4 bytes). Asking for a small area costs only that area, so a brush stroke repaints what it
 // touched. Rows run in parallel on the job system.
-void flatten(const std::vector<Node>& nodes, Rect area, uint8_t* out);
+// `level` halves the scale that many times: `area`, every `at` and every raster are then read at that size (rasters
+// keep their own small copies), so a picture shown at 25% costs what is on screen, not what is in the file.
+void flatten(const std::vector<Node>& nodes, Rect area, uint8_t* out, int level = 0);
 
 } // namespace qd::photo

@@ -1,0 +1,359 @@
+#include "qd/photo/Paint.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "qd/core/JobSystem.h"
+
+namespace qd::photo {
+namespace {
+
+inline uint8_t to8(float v) { return static_cast<uint8_t>(std::clamp(v, 0.0f, 255.0f) + 0.5f); }
+inline float grey(const uint8_t* p) { return 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2]; }
+inline Rect moved(const Rect& r, int dx, int dy) { return {r.x + dx, r.y + dy, r.w, r.h}; }
+
+// Straight colour `c` at coverage `a` (0..1) over the pixel p.
+inline void over(uint8_t* p, const float c[3], float a, bool lockAlpha) {
+    if (a <= 0) return;
+    const float below = p[3] / 255.0f;
+    if (lockAlpha) {
+        if (p[3])
+            for (int k = 0; k < 3; ++k) p[k] = to8(p[k] + (c[k] - p[k]) * a);
+        return;
+    }
+    const float out = a + below * (1 - a), k = a / out;
+    for (int i = 0; i < 3; ++i) p[i] = to8(p[i] + (c[i] - p[i]) * k);
+    p[3] = to8(out * 255);
+}
+
+// Three passes of a running mean are a Gaussian to the eye, and cost the same at any radius.
+void meanPass(std::vector<float>& v, int w, int h, int ch, int r, bool across) {
+    const int lines = across ? h : w, n = across ? w : h;
+    const size_t step = static_cast<size_t>(across ? ch : w * ch), line = static_cast<size_t>(across ? w * ch : ch);
+    JobSystem::instance().parallelFor(0, static_cast<size_t>(lines), 16, [&](size_t from, size_t to) {
+        std::vector<float> in(static_cast<size_t>(n));
+        for (size_t l = from; l < to; ++l)
+            for (int c = 0; c < ch; ++c) {
+                float* p = v.data() + l * line + static_cast<size_t>(c);
+                for (int i = 0; i < n; ++i) in[static_cast<size_t>(i)] = p[static_cast<size_t>(i) * step];
+                const auto at = [&](int i) { return in[static_cast<size_t>(std::clamp(i, 0, n - 1))]; };
+                double sum = 0;
+                for (int i = -r; i <= r; ++i) sum += at(i);
+                for (int i = 0; i < n; ++i) {
+                    p[static_cast<size_t>(i) * step] = static_cast<float>(sum / (2 * r + 1));
+                    sum += at(i + r + 1) - at(i - r);
+                }
+            }
+    });
+}
+void gaussian(std::vector<float>& v, int w, int h, int ch, float sigma) {
+    // Box sizes whose variances add up to sigma squared.
+    const float ideal = std::sqrt(12 * sigma * sigma / 3 + 1);
+    int lo = static_cast<int>(ideal);
+    if (lo % 2 == 0) --lo;
+    lo = std::max(1, lo);
+    const float m = (12 * sigma * sigma - static_cast<float>(3 * lo * lo + 12 * lo + 9)) / static_cast<float>(-4 * lo - 4);
+    for (int i = 0; i < 3; ++i) {
+        const int r = ((static_cast<float>(i) < m ? lo : lo + 2) - 1) / 2;
+        if (r < 1) continue;
+        meanPass(v, w, h, ch, r, true);
+        meanPass(v, w, h, ch, r, false);
+    }
+}
+
+// Premultiplied floats of `r` in the raster, softened.
+std::vector<float> soft(const Raster& from, const Rect& r, float radius) {
+    const std::vector<uint8_t> b = from.read(r);
+    std::vector<float> v(b.size());
+    if (from.channels() == 1) std::ranges::copy(b, v.begin());
+    else
+        for (size_t i = 0; i < b.size(); i += 4) {
+            const float a = b[i + 3] / 255.0f;
+            v[i] = b[i] * a; v[i + 1] = b[i + 1] * a; v[i + 2] = b[i + 2] * a; v[i + 3] = b[i + 3];
+        }
+    gaussian(v, r.w, r.h, from.channels(), radius);
+    return v;
+}
+
+// Runs make(soft pixel, original, out) over `area` (document) with the neighbourhood it needs, weighed by the selection.
+template <typename Make>
+void filter(Raster& on, const Rect& area, float radius, const Limits& limits, Make&& make) {
+    const Rect r = moved(area, -limits.dx, -limits.dy);
+    if (r.empty()) return;
+    const int pad = static_cast<int>(std::ceil(radius * 3)) + 2, ch = on.channels();
+    const Rect wide{r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad};
+    const std::vector<float> s = soft(on, wide, radius);
+    std::vector<uint8_t> sel;
+    if (limits.selection) sel = limits.selection->read(area);
+    on.edit(r, [&](const Rect& part, uint8_t* p, int stride) {
+        for (int y = 0; y < part.h; ++y)
+            for (int x = 0; x < part.w; ++x) {
+                const int rx = part.x - r.x + x, ry = part.y - r.y + y;
+                const float k = sel.empty() ? 1.0f : sel[static_cast<size_t>(ry) * r.w + rx] / 255.0f;
+                if (k <= 0) continue;
+                uint8_t* o = p + static_cast<size_t>(y) * stride + static_cast<size_t>(x) * ch;
+                make(s.data() + (static_cast<size_t>(ry + pad) * wide.w + rx + pad) * ch, o, k);
+            }
+    });
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- strokes
+
+Stroke::Stroke(std::shared_ptr<Raster> on, Ink ink, const Brush& brush, Colour colour, Limits limits, Point cloneFrom)
+    : m_on(std::move(on)), m_base(*m_on), m_ink(ink), m_brush(brush), m_colour(colour), m_limits(std::move(limits)), m_from(cloneFrom) {
+    m_brush.size = std::clamp(m_brush.size, 1.0f, 5000.0f);
+    m_brush.hardness = std::clamp(m_brush.hardness, 0.0f, 1.0f);
+    m_brush.opacity = std::clamp(m_brush.opacity, 0.0f, 1.0f);
+    m_brush.flow = std::clamp(m_brush.flow, 0.01f, 1.0f);
+}
+
+void Stroke::dab(Point at, float pressure) {
+    const float r = std::max(0.5f, m_brush.size / 2 * (m_brush.pressureSize ? std::max(0.05f, pressure) : 1.0f));
+    const float flow = m_brush.flow * (m_brush.pressureFlow ? pressure : 1.0f), solid = r * m_brush.hardness;
+    const int l = static_cast<int>(std::floor(at.x - r - 1)), t = static_cast<int>(std::floor(at.y - r - 1));
+    const Rect box{l, t, static_cast<int>(std::ceil(at.x + r + 1)) - l, static_cast<int>(std::ceil(at.y + r + 1)) - t};
+    m_cover.edit(box, [&](const Rect& part, uint8_t* p, int stride) {
+        for (int y = 0; y < part.h; ++y) {
+            const float dy = static_cast<float>(part.y + y) + 0.5f - at.y;
+            uint8_t* row = p + static_cast<size_t>(y) * stride;
+            for (int x = 0; x < part.w; ++x) {
+                const float dx = static_cast<float>(part.x + x) + 0.5f - at.x, d = std::sqrt(dx * dx + dy * dy);
+                if (d >= r + 0.5f) continue;
+                float c = std::min(1.0f, r + 0.5f - d);  // the edge pixel is partly covered
+                if (d > solid && r - solid > 1) {
+                    const float k = std::min(1.0f, (d - solid) / (r - solid));
+                    c *= 1 - k * k * (3 - 2 * k);
+                }
+                row[x] = to8(row[x] + (255.0f - row[x]) * c * flow);
+            }
+        }
+    });
+    m_dirty = unite(m_dirty, box);
+}
+
+Rect Stroke::to(Point p, float pressure) {
+    m_dirty = {};
+    if (!m_started) {
+        m_started = true;
+        dab(p, pressure);
+    } else {
+        const float dx = p.x - m_last.x, dy = p.y - m_last.y, len = std::hypot(dx, dy);
+        const float step = std::max(1.0f, m_brush.size * (m_brush.spacing > 0 ? m_brush.spacing : m_brush.hardness > 0.9f ? 0.12f : 0.08f));
+        float at = step - m_left;
+        for (; at <= len; at += step) {
+            const float k = at / len;
+            dab({m_last.x + dx * k, m_last.y + dy * k}, m_lastPressure + (pressure - m_lastPressure) * k);
+        }
+        m_left = len - (at - step);
+    }
+    m_last = p;
+    m_lastPressure = pressure;
+    if (!m_dirty.empty()) lay(m_dirty);
+    m_touched = unite(m_touched, m_dirty);
+    return m_dirty;
+}
+
+void Stroke::lay(const Rect& r) {
+    const int ch = m_on->channels(), dx = m_limits.dx, dy = m_limits.dy;
+    const Rect mine = moved(r, -dx, -dy);
+    std::vector<uint8_t> out = m_base.read(mine), cover = m_cover.read(r);
+    if (m_limits.selection) {
+        const std::vector<uint8_t> sel = m_limits.selection->read(r);
+        for (size_t i = 0; i < cover.size(); ++i) cover[i] = static_cast<uint8_t>((cover[i] * sel[i] + 127) / 255);
+    }
+    std::vector<uint8_t> source;
+    std::vector<float> near;
+    if (m_ink == Ink::Clone)
+        source = m_base.read(moved(mine, static_cast<int>(std::lround(m_from.x)), static_cast<int>(std::lround(m_from.y))));
+    constexpr float kNear = 1.6f;
+    constexpr int kPad = 7;
+    const Rect wide{mine.x - kPad, mine.y - kPad, mine.w + 2 * kPad, mine.h + 2 * kPad};
+    if (m_ink == Ink::Blur || m_ink == Ink::Sharpen) near = soft(m_base, wide, kNear);
+    const float ink[3] = {float(m_colour[0]), float(m_colour[1]), float(m_colour[2])}, value = ch == 1 ? grey(m_colour.data()) : 0;
+
+    for (int y = 0; y < r.h; ++y)
+        for (int x = 0; x < r.w; ++x) {
+            const size_t i = static_cast<size_t>(y) * r.w + x;
+            const float a = cover[i] / 255.0f * m_brush.opacity;
+            if (a <= 0) continue;
+            uint8_t* o = out.data() + i * ch;
+            if (ch == 1) {
+                const float want = m_ink == Ink::Erase ? 0 : m_ink == Ink::Paint ? value : near.empty() ? o[0] : near[(static_cast<size_t>(y + kPad) * wide.w + x + kPad)];
+                o[0] = to8(o[0] + (want - o[0]) * a);
+                continue;
+            }
+            switch (m_ink) {
+                case Ink::Paint: over(o, ink, a, m_limits.lockAlpha); break;
+                case Ink::Erase:
+                    if (m_limits.lockAlpha) over(o, ink, a, true);
+                    else o[3] = to8(o[3] * (1 - a));
+                    break;
+                case Ink::Clone: {
+                    const uint8_t* s = source.data() + i * 4;
+                    const float c[3] = {float(s[0]), float(s[1]), float(s[2])};
+                    over(o, c, a * s[3] / 255.0f, m_limits.lockAlpha);
+                    break;
+                }
+                case Ink::Dodge:
+                case Ink::Burn:
+                    for (int c = 0; c < 3; ++c) {
+                        const float v = o[c] / 255.0f, w = m_ink == Ink::Dodge ? 1 - (1 - v) * (1 - v * 0.6f) : v * (1 - (1 - v) * 0.6f);
+                        o[c] = to8((v + (w - v) * a) * 255);
+                    }
+                    break;
+                case Ink::Saturate:
+                case Ink::Desaturate: {
+                    const float g = grey(o), k = m_ink == Ink::Saturate ? 1 + a * 0.7f : 1 - a;
+                    for (int c = 0; c < 3; ++c) o[c] = to8(g + (o[c] - g) * k);
+                    break;
+                }
+                default: {
+                    const float* s = near.data() + (static_cast<size_t>(y + kPad) * wide.w + x + kPad) * 4;
+                    if (s[3] < 0.5f) break;
+                    for (int c = 0; c < 3; ++c) {
+                        const float blurred = s[c] * 255 / s[3], want = m_ink == Ink::Blur ? blurred : o[c] + (o[c] - blurred) * 1.4f;
+                        o[c] = to8(o[c] + (want - o[c]) * a);
+                    }
+                    if (m_ink == Ink::Blur && !m_limits.lockAlpha) o[3] = to8(o[3] + (s[3] - o[3]) * a);
+                }
+            }
+        }
+    m_on->write(mine, out.data());
+}
+
+// ---------------------------------------------------------------- fills
+
+void paintThrough(Raster& on, const Raster& cover, Colour colour, const Limits& limits, bool erase) {
+    const float ink[3] = {float(colour[0]), float(colour[1]), float(colour[2])};
+    cover.eachTile([&](int tx, int ty, std::span<const uint8_t> grey8) {
+        const Rect tile{tx * Raster::kTile, ty * Raster::kTile, Raster::kTile, Raster::kTile};
+        std::vector<uint8_t> c(grey8.begin(), grey8.end());
+        if (limits.selection) {
+            const std::vector<uint8_t> sel = limits.selection->read(tile);
+            for (size_t i = 0; i < c.size(); ++i) c[i] = static_cast<uint8_t>((c[i] * sel[i] + 127) / 255);
+        }
+        if (std::ranges::all_of(c, [](uint8_t v) { return v == 0; })) return;
+        const Rect mine = moved(tile, -limits.dx, -limits.dy);
+        on.edit(mine, [&](const Rect& part, uint8_t* p, int stride) {
+            for (int y = 0; y < part.h; ++y)
+                for (int x = 0; x < part.w; ++x) {
+                    const float a = c[static_cast<size_t>(part.y - mine.y + y) * Raster::kTile + (part.x - mine.x + x)] / 255.0f;
+                    if (a <= 0) continue;
+                    uint8_t* o = p + static_cast<size_t>(y) * stride + static_cast<size_t>(x) * on.channels();
+                    if (on.channels() == 1) o[0] = to8(o[0] + ((erase ? 0 : grey(colour.data())) - o[0]) * a * (erase ? 1 : colour[3] / 255.0f));
+                    else if (erase && !limits.lockAlpha) o[3] = to8(o[3] * (1 - a));
+                    else over(o, ink, a * colour[3] / 255.0f, limits.lockAlpha);
+                }
+        });
+    });
+}
+
+void gradient(Raster& on, const Rect& area, GradientKind kind, Point from, Point to, Colour a, Colour b, const Limits& limits) {
+    const float dx = to.x - from.x, dy = to.y - from.y, len2 = std::max(1e-3f, dx * dx + dy * dy), len = std::sqrt(len2);
+    std::vector<uint8_t> sel;
+    if (limits.selection) sel = limits.selection->read(area);
+    const Rect mine = moved(area, -limits.dx, -limits.dy);
+    on.edit(mine, [&](const Rect& part, uint8_t* p, int stride) {
+        for (int y = 0; y < part.h; ++y)
+            for (int x = 0; x < part.w; ++x) {
+                const int ax = part.x - mine.x + x, ay = part.y - mine.y + y;
+                const float px = static_cast<float>(area.x + ax) + 0.5f - from.x, py = static_cast<float>(area.y + ay) + 0.5f - from.y;
+                const float k = std::clamp(kind == GradientKind::Linear ? (px * dx + py * dy) / len2 : std::hypot(px, py) / len, 0.0f, 1.0f);
+                float c[4];
+                for (size_t i = 0; i < 4; ++i) c[i] = a[i] + (float(b[i]) - a[i]) * k;
+                const float s = (sel.empty() ? 1.0f : sel[static_cast<size_t>(ay) * area.w + ax] / 255.0f) * c[3] / 255.0f;
+                uint8_t* o = p + static_cast<size_t>(y) * stride + static_cast<size_t>(x) * on.channels();
+                if (on.channels() == 1) o[0] = to8(o[0] + (0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2] - o[0]) * s);
+                else over(o, c, s, limits.lockAlpha);
+            }
+    });
+}
+
+Raster similar(const std::vector<uint8_t>& rgba, const Rect& area, Point at, int tolerance, bool contiguous) {
+    Raster out(1);
+    if (area.empty()) return out;
+    const int w = area.w, h = area.h;
+    const int sx = std::clamp(static_cast<int>(std::floor(at.x)) - area.x, 0, w - 1), sy = std::clamp(static_cast<int>(std::floor(at.y)) - area.y, 0, h - 1);
+    const uint8_t* q = rgba.data() + (static_cast<size_t>(sy) * w + sx) * 4;
+    const auto like = [&](size_t i) {
+        const uint8_t* p = rgba.data() + i * 4;
+        if (!p[3] || !q[3]) return p[3] == q[3];  // clear pixels are alike whatever colour they hold
+        for (int c = 0; c < 4; ++c)
+            if (std::abs(p[c] - q[c]) > tolerance) return false;
+        return true;
+    };
+    std::vector<uint8_t> hit(static_cast<size_t>(w) * h);
+    if (!contiguous) {
+        for (size_t i = 0; i < hit.size(); ++i) hit[i] = like(i) ? 255 : 0;
+    } else {
+        std::vector<std::pair<int, int>> todo{{sx, sy}};  // whole runs at a time
+        while (!todo.empty()) {
+            const auto [x, y] = todo.back();
+            todo.pop_back();
+            const size_t row = static_cast<size_t>(y) * w;
+            if (hit[row + x] || !like(row + x)) continue;
+            int l = x, r = x;
+            while (l > 0 && !hit[row + l - 1] && like(row + l - 1)) --l;
+            while (r + 1 < w && !hit[row + r + 1] && like(row + r + 1)) ++r;
+            std::fill(hit.begin() + static_cast<std::ptrdiff_t>(row + l), hit.begin() + static_cast<std::ptrdiff_t>(row + r + 1), uint8_t{255});
+            for (const int ny : {y - 1, y + 1}) {
+                if (ny < 0 || ny >= h) continue;
+                const size_t next = static_cast<size_t>(ny) * w;
+                for (int i = l; i <= r; ++i)
+                    if (!hit[next + i] && like(next + i) && (i == l || hit[next + i - 1] || !like(next + i - 1))) todo.emplace_back(i, ny);
+            }
+        }
+    }
+    out.write(area, hit.data());
+    out.prune();
+    return out;
+}
+
+// ---------------------------------------------------------------- neighbourhood filters
+
+void blur(Raster& on, const Rect& area, float radius, const Limits& limits) {
+    filter(on, area, radius, limits, [&](const float* s, uint8_t* o, float k) {
+        if (on.channels() == 1) { o[0] = to8(o[0] + (s[0] - o[0]) * k); return; }
+        const float a = limits.lockAlpha ? o[3] : o[3] + (s[3] - o[3]) * k;
+        if (s[3] > 0.01f) {
+            // Mixed premultiplied, so a colour never bleeds out of clear pixels.
+            for (int c = 0; c < 3; ++c) {
+                const float mixed = o[c] * (o[3] / 255.0f) * (1 - k) + s[c] * k, cover = o[3] * (1 - k) + s[3] * k;
+                o[c] = to8(cover > 0 ? mixed * 255 / cover : 0);
+            }
+        }
+        o[3] = to8(a);
+    });
+}
+
+void sharpen(Raster& on, const Rect& area, float radius, float amount, const Limits& limits) {
+    filter(on, area, radius, limits, [&](const float* s, uint8_t* o, float k) {
+        if (on.channels() == 1) { o[0] = to8(o[0] + (o[0] - s[0]) * amount * k); return; }
+        if (s[3] < 0.5f) return;
+        for (int c = 0; c < 3; ++c) o[c] = to8(o[c] + (o[c] - s[c] * 255 / s[3]) * amount * k);
+    });
+}
+
+Raster softened(const Raster& grey8, const Rect& within, float radius) {
+    Raster out(1, grey8.outside());
+    const int pad = static_cast<int>(std::ceil(radius * 3)) + 2;
+    Rect r = grey8.inked();
+    if (r.empty()) return grey8;
+    r = {r.x - pad, r.y - pad, r.w + 2 * pad, r.h + 2 * pad};
+    const Rect big = r;
+    const Rect wide{big.x - pad, big.y - pad, big.w + 2 * pad, big.h + 2 * pad};
+    const std::vector<float> s = soft(grey8, wide, radius);
+    const Rect keep = intersect(big, within);
+    if (keep.empty()) return out;
+    std::vector<uint8_t> b(static_cast<size_t>(keep.w) * keep.h);
+    for (int y = 0; y < keep.h; ++y)
+        for (int x = 0; x < keep.w; ++x)
+            b[static_cast<size_t>(y) * keep.w + x] = to8(s[static_cast<size_t>(keep.y - wide.y + y) * wide.w + (keep.x - wide.x + x)]);
+    out.write(keep, b.data());
+    out.prune();
+    return out;
+}
+
+} // namespace qd::photo

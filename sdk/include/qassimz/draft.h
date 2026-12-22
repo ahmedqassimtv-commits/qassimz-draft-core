@@ -28,6 +28,9 @@
 #  define QD_API __attribute__((visibility("default")))
 #endif
 
+/* Photo documents: qd_photo_* */
+#include "draft_photo.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif

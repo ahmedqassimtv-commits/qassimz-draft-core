@@ -1,0 +1,639 @@
+#include "qd/photo/Commands.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+
+namespace qd::photo {
+namespace {
+
+Colour colourOf(const Json& j, Colour otherwise) {
+    const std::string& s = j.asString();
+    if ((s.size() != 7 && s.size() != 9) || s[0] != '#') return otherwise;
+    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+    Colour out{0, 0, 0, 255};
+    for (size_t i = 1; i + 1 < s.size(); i += 2) {
+        const int a = digit(s[i]), b = digit(s[i + 1]);
+        if (a < 0 || b < 0) return otherwise;
+        out[(i - 1) / 2] = static_cast<uint8_t>(a * 16 + b);
+    }
+    return out;
+}
+std::string hex(const Colour& c) {
+    char b[10];
+    if (c[3] == 255) std::snprintf(b, sizeof b, "#%02X%02X%02X", c[0], c[1], c[2]);
+    else std::snprintf(b, sizeof b, "#%02X%02X%02X%02X", c[0], c[1], c[2], c[3]);
+    return b;
+}
+
+struct Args {
+    const Json& j;
+    bool has(const char* k) const { return j.isObject() && j.contains(k); }
+    double num(const char* k, double d = 0) const {
+        const double v = has(k) ? j.at(k).asNumber(d) : d;
+        return std::isfinite(v) ? v : d;
+    }
+    float f(const char* k, double d = 0) const { return static_cast<float>(std::clamp(num(k, d), -1e6, 1e6)); }
+    int i(const char* k, int d = 0) const { return static_cast<int>(std::lround(std::clamp(num(k, d), -1e6, 1e6))); }
+    bool flag(const char* k, bool d = false) const { return has(k) ? j.at(k).asBool(d) : d; }
+    std::string text(const char* k) const { return has(k) ? j.at(k).asString() : std::string(); }
+    Colour colour(const char* k, Colour d = {0, 0, 0, 255}) const { return has(k) ? colourOf(j.at(k), d) : d; }
+    Point point(const char* x = "x", const char* y = "y") const { return {f(x), f(y)}; }
+    Combine combine() const {
+        const std::string m = text("mode");
+        return m == "add" ? Combine::Add : m == "subtract" ? Combine::Subtract : m == "intersect" ? Combine::Intersect : Combine::New;
+    }
+};
+
+LayerId idOf(const Document& d, const Args& a) {
+    if (a.has("id")) return static_cast<LayerId>(std::clamp(a.num("id"), 0.0, 4294967295.0));
+    const Layer* l = d.active();
+    return l ? l->id : 0;
+}
+
+Result<void> setLayer(Document& d, const Args& a) {
+    // One value on every selected layer, unless a layer is named.
+    std::vector<LayerId> ids = d.state().selected;
+    if (a.has("id")) ids = {idOf(d, a)};
+    if (ids.empty()) return makeError("no layer is selected");
+    Blend mode = Blend::Normal;
+    if (a.has("blend")) {
+        const std::string key = a.text("blend");
+        mode = blendFromPsdKey(key);
+        if (blendPsdKey(mode) != key) return makeError("unknown blend mode");
+    }
+    for (const LayerId id : ids) {
+        const Layer* now = d.find(id);
+        if (!now) return makeError("no such layer");
+        const bool look = a.has("opacity") || a.has("fill") || a.has("blend");
+        if (look && now->locked) return makeError("\"" + now->name + "\" is locked");
+        const auto r = d.change(id, [&](Layer& l) {
+            if (a.has("name") && !a.text("name").empty()) l.name = a.text("name");
+            if (a.has("visible")) l.visible = a.flag("visible");
+            if (a.has("locked")) l.locked = a.flag("locked");
+            if (a.has("lockAlpha")) l.lockAlpha = a.flag("lockAlpha");
+            if (a.has("clipped")) l.clipped = a.flag("clipped");
+            if (a.has("open")) l.open = a.flag("open");
+            if (a.has("opacity")) l.opacity = std::clamp(a.f("opacity"), 0.0f, 1.0f);
+            if (a.has("fill")) l.fill = std::clamp(a.f("fill"), 0.0f, 1.0f);
+            if (a.has("blend") && (mode != Blend::PassThrough || l.kind == Kind::Group)) l.blend = mode;
+            if (l.mask) {
+                if (a.has("maskEnabled")) l.mask->enabled = a.flag("maskEnabled");
+                if (a.has("maskLinked")) l.mask->linked = a.flag("maskLinked");
+                if (a.has("maskDensity")) l.mask->density = std::clamp(a.f("maskDensity"), 0.0f, 1.0f);
+            }
+        });
+        if (!r) return r;
+    }
+    return {};
+}
+
+Adjustment adjustmentFrom(const Args& a, Adjustment out) {
+    if (a.has("type")) out.type = a.text("type");
+    if (const AdjustType* t = adjustmentType(out.type))
+        for (const AdjustValue& v : t->values) {
+            const std::string name(v.name);
+            if (a.has(name.c_str())) out.set(v.name, a.j.at(name).isBool() ? a.flag(name.c_str()) : a.num(name.c_str()));
+        }
+    if (a.has("points") && a.j.at("points").isArray()) {
+        const Json& list = a.j.at("points");
+        out.points.clear();
+        for (const Json& p : list.asArray()) {
+            if (!p.isArray() || p.asArray().size() != 2 || out.points.size() >= 64) continue;
+            out.points.emplace_back(static_cast<float>(std::clamp(p.asArray()[0].asNumber(), 0.0, 255.0)), static_cast<float>(std::clamp(p.asArray()[1].asNumber(), 0.0, 255.0)));
+        }
+        std::ranges::sort(out.points);
+    }
+    const auto three = [](Colour c) { return std::array<uint8_t, 3>{c[0], c[1], c[2]}; };
+    if (a.has("dark")) out.dark = three(a.colour("dark"));
+    if (a.has("light")) out.light = three(a.colour("light"));
+    return out;
+}
+
+ShapeSpec shapeFrom(const Args& a, ShapeSpec s) {
+    using Type = ShapeSpec::Type;
+    if (a.has("shape")) s.type = a.text("shape") == "ellipse" ? Type::Ellipse : a.text("shape") == "line" ? Type::Line : Type::Rectangle;
+    if (a.has("w")) s.w = a.f("w");
+    if (a.has("h")) s.h = a.f("h");
+    if (a.has("radius")) s.radius = std::max(0.0f, a.f("radius"));
+    if (a.has("filled")) s.filled = a.flag("filled");
+    if (a.has("fillColour")) s.fill = a.colour("fillColour");
+    if (a.has("stroke")) s.stroke = a.colour("stroke");
+    if (a.has("strokeWidth")) s.strokeWidth = std::clamp(a.f("strokeWidth"), 0.0f, 5000.0f);
+    return s;
+}
+const char* shapeName(ShapeSpec::Type t) { return t == ShapeSpec::Type::Ellipse ? "ellipse" : t == ShapeSpec::Type::Line ? "line" : "rectangle"; }
+
+TextSpec textFrom(const Args& a, TextSpec t) {
+    if (a.has("text")) t.text = a.text("text");
+    if (a.has("family") && !a.text("family").empty()) t.family = a.text("family");
+    if (a.has("weight")) t.weight = std::clamp(a.i("weight"), 1, 1000);
+    if (a.has("italic")) t.italic = a.flag("italic");
+    if (a.has("size")) t.size = std::clamp(a.f("size"), 1.0f, 5000.0f);
+    if (a.has("leading")) t.leading = std::clamp(a.f("leading"), 0.1f, 10.0f);
+    if (a.has("tracking")) t.tracking = std::clamp(a.f("tracking"), -1000.0f, 10000.0f);
+    if (a.has("boxWidth")) t.boxWidth = std::max(0.0f, a.f("boxWidth"));
+    if (a.has("align")) t.align = a.text("align") == "center" ? "center" : a.text("align") == "end" ? "end" : "start";
+    if (a.has("colour")) t.colour = a.colour("colour");
+    return t;
+}
+
+Result<void> selectShape(Document& d, std::vector<Contour> contours, const Args& a) {
+    d.setSelection(cover(contours, d.area(), Rule::NonZero, a.flag("antialias", true)), a.combine(), std::clamp(a.f("feather"), 0.0f, 1000.0f));
+    return {};
+}
+
+Result<void> done(const Result<LayerId>& r) { return r ? Result<void>{} : Result<void>(r.error()); }
+
+struct Command {
+    CommandInfo info;
+    Result<void> (*go)(Document&, const Args&);
+    bool step = true;  // adds to the history
+};
+
+// Moving a layer's edges or middle to the picture's.
+Result<void> align(Document& d, const Args& a) {
+    const Layer* l = d.active();
+    if (!l) return makeError("no layer is selected");
+    const Rect b = d.bounds(l->id), to = d.selectionBox().empty() ? d.area() : d.selectionBox();
+    if (b.empty()) return makeError("there is nothing on this layer yet");
+    const std::string how = a.text("to");
+    int dx = 0, dy = 0;
+    if (how == "left") dx = to.x - b.x;
+    else if (how == "right") dx = to.right() - b.right();
+    else if (how == "center") dx = to.x + (to.w - b.w) / 2 - b.x;
+    else if (how == "top") dy = to.y - b.y;
+    else if (how == "bottom") dy = to.bottom() - b.bottom();
+    else if (how == "middle") dy = to.y + (to.h - b.h) / 2 - b.y;
+    else return makeError("unknown alignment");
+    return d.nudge(dx, dy);
+}
+
+Result<void> turnLayer(Document& d, const Args& a) {
+    const Layer* l = d.active();
+    if (!l) return makeError("no layer is selected");
+    const Rect b = d.bounds(l->id);
+    if (auto r = d.transformBegin(); !r) return r;
+    const double cx = b.x + b.w / 2.0, cy = b.y + b.h / 2.0, t = a.num("degrees") * 3.14159265358979323846 / 180;
+    double c = std::cos(t), s = std::sin(t);
+    // Quarter turns land on whole pixels.
+    if (std::fabs(c) < 1e-12) c = 0;
+    if (std::fabs(s) < 1e-12) s = 0;
+    const Affine m = Affine::move(cx, cy) * Affine{c, s, -s, c, 0, 0} * Affine::scale(a.num("scaleX", 1), a.num("scaleY", 1)) * Affine::move(-cx, -cy);
+    const auto r = d.transformTo(m);
+    d.transformEnd(static_cast<bool>(r));
+    return r;
+}
+
+const std::vector<Command>& table() {
+    using D = Document&;
+    using A = const Args&;
+    static const std::vector<Command> all{
+        {{"layer.new", "New Layer"}, [](D d, A a) -> Result<void> { d.addPixels(a.text("name"), {}, nullptr); return {}; }},
+        {{"layer.newGroup", "New Group"}, [](D d, A) -> Result<void> { (void)d.select({}); return d.group(); }},
+        {{"layer.group", "Group Layers"}, [](D d, A) { return d.group(); }},
+        {{"layer.ungroup", "Ungroup Layers"}, [](D d, A) { return d.ungroup(); }},
+        {{"layer.duplicate", "Duplicate Layer"}, [](D d, A) { return d.duplicate(); }},
+        {{"layer.delete", "Delete Layer"}, [](D d, A) { return d.remove(); }},
+        {{"layer.set", "Layer Settings"}, setLayer},
+        {{"layer.select", "Select Layer"}, [](D d, A a) -> Result<void> {
+             std::vector<LayerId> ids;
+             if (a.has("ids") && a.j.at("ids").isArray()) {
+                 const Json& list = a.j.at("ids");
+                 for (const Json& v : list.asArray()) ids.push_back(static_cast<LayerId>(std::clamp(v.asNumber(), 0.0, 4294967295.0)));
+             } else {
+                 const LayerId id = idOf(d, a);
+                 if (a.flag("add")) ids = d.state().selected;
+                 const bool had = std::erase(ids, id) > 0;
+                 if (!had || ids.empty()) ids.push_back(id);
+             }
+             return d.select(std::move(ids), a.flag("mask"));
+         }, false},
+        {{"layer.place", "Move Layer"}, [](D d, A a) { return d.place(idOf(d, a), static_cast<LayerId>(std::max(0, a.i("parent"))), a.i("index")); }},
+        {{"layer.forward", "Bring Forward"}, [](D d, A) { return d.shift(1); }},
+        {{"layer.backward", "Send Backward"}, [](D d, A) { return d.shift(-1); }},
+        {{"layer.front", "Bring to Front"}, [](D d, A) { return d.shift(100000); }},
+        {{"layer.back", "Send to Back"}, [](D d, A) { return d.shift(-100000); }},
+        {{"layer.mergeDown", "Merge Down"}, [](D d, A) { return d.mergeDown(); }},
+        {{"layer.flatten", "Flatten Image"}, [](D d, A) { return d.flattenAll(); }},
+        {{"layer.stamp", "Stamp Visible"}, [](D d, A) { return d.stampVisible(); }},
+        {{"layer.rasterize", "Rasterize Layer"}, [](D d, A) { return d.rasterize(); }},
+        {{"layer.via.copy", "Layer Via Copy"}, [](D d, A) { return d.liftSelection(false); }},
+        {{"layer.via.cut", "Layer Via Cut"}, [](D d, A) { return d.liftSelection(true); }},
+        {{"layer.nudge", "Move"}, [](D d, A a) { return d.nudge(a.i("dx"), a.i("dy")); }},
+        {{"layer.align", "Align Layer"}, align},
+        {{"layer.turn", "Transform Layer"}, turnLayer},
+        {{"layer.clip", "Clipping Mask"}, [](D d, A) -> Result<void> {
+             const Layer* l = d.active();
+             if (!l) return makeError("no layer is selected");
+             const bool on = !l->clipped;
+             return d.change(l->id, [on](Layer& k) { k.clipped = on; });
+         }},
+        {{"mask.add", "Add Layer Mask"}, [](D d, A a) { return d.addMask(a.text("from") == "hide" ? MaskFrom::Black : a.text("from") == "reveal" ? MaskFrom::White : MaskFrom::Selection); }},
+        {{"mask.delete", "Delete Layer Mask"}, [](D d, A) { return d.removeMask(false); }},
+        {{"mask.apply", "Apply Layer Mask"}, [](D d, A) { return d.removeMask(true); }},
+        {{"adjust.new", "New Adjustment Layer"}, [](D d, A a) -> Result<void> {
+             const LayerId id = d.addAdjustment(a.text("type"));
+             if (!id) return makeError("unknown adjustment \"" + a.text("type") + "\"");
+             return d.setAdjustment(id, adjustmentFrom(a, d.find(id)->adjust));
+         }},
+        {{"adjust.set", "Modify Adjustment"}, [](D d, A a) -> Result<void> {
+             const Layer* l = d.find(idOf(d, a));
+             if (!l || l->kind != Kind::Adjustment) return makeError("the layer is not an adjustment");
+             return d.setAdjustment(l->id, adjustmentFrom(a, l->adjust));
+         }},
+        {{"image.adjust", "Adjustment"}, [](D d, A a) -> Result<void> {
+             if (!adjustmentType(a.text("type"))) return makeError("unknown adjustment \"" + a.text("type") + "\"");
+             return d.applyAdjustment(adjustmentFrom(a, {}));
+         }},
+        {{"text.new", "New Text"}, [](D d, A a) { return done(d.addText(textFrom(a, {}), a.point())); }},
+        {{"text.set", "Edit Text"}, [](D d, A a) -> Result<void> {
+             const Layer* l = d.find(idOf(d, a));
+             if (!l || l->kind != Kind::Text) return makeError("the layer is not text");
+             return d.setText(l->id, textFrom(a, l->text));
+         }},
+        {{"shape.new", "New Shape"}, [](D d, A a) -> Result<void> {
+             const ShapeSpec s = shapeFrom(a, {});
+             if (s.w == 0 && s.h == 0) return makeError("the shape has no size");
+             return done(d.addShape(s, a.point()));
+         }},
+        {{"shape.set", "Edit Shape"}, [](D d, A a) -> Result<void> {
+             const Layer* l = d.find(idOf(d, a));
+             if (!l || l->kind != Kind::Shape) return makeError("the layer is not a shape");
+             return d.setShape(l->id, shapeFrom(a, l->shape));
+         }},
+        {{"select.all", "Select All"}, [](D d, A) -> Result<void> { d.setSelection(cover(std::vector<Contour>{rectangle(0, 0, float(d.width()), float(d.height()))}, d.area())); return {}; }},
+        {{"select.none", "Deselect"}, [](D d, A) -> Result<void> { d.setSelection(std::nullopt); return {}; }},
+        {{"select.again", "Reselect"}, [](D d, A) { return d.reselect(); }},
+        {{"select.inverse", "Select Inverse"}, [](D d, A) -> Result<void> { d.invertSelection(); return {}; }},
+        {{"select.rectangle", "Rectangular Marquee"}, [](D d, A a) { return selectShape(d, {rectangle(a.f("x"), a.f("y"), a.f("w"), a.f("h"))}, a); }},
+        {{"select.ellipse", "Elliptical Marquee"}, [](D d, A a) { return selectShape(d, {ellipse(a.f("x"), a.f("y"), a.f("w"), a.f("h"))}, a); }},
+        {{"select.path", "Lasso"}, [](D d, A a) -> Result<void> {
+             Contour c;
+             if (a.has("points") && a.j.at("points").isArray()) {
+                 const Json& list = a.j.at("points");
+                 for (const Json& p : list.asArray())
+                     if (p.isArray() && p.asArray().size() == 2) c.push_back({static_cast<float>(p.asArray()[0].asNumber()), static_cast<float>(p.asArray()[1].asNumber())});
+             }
+             if (c.size() < 3) return makeError("a selection needs at least three points");
+             return selectShape(d, {std::move(c)}, a);
+         }},
+        {{"select.similar", "Magic Wand"}, [](D d, A a) { return d.selectSimilar(a.point(), std::clamp(a.i("tolerance", 32), 0, 255), a.flag("contiguous", true), a.flag("allLayers"), a.combine()); }},
+        {{"select.modify", "Modify Selection"}, [](D d, A a) { return d.modifySelection(a.text("how"), a.f("amount", 5)); }},
+        {{"select.layer", "Load Selection"}, [](D d, A a) { return d.selectFromLayer(idOf(d, a)); }},
+        {{"edit.fill", "Fill"}, [](D d, A a) { return d.fillWith(a.colour("colour")); }},
+        {{"edit.clear", "Clear"}, [](D d, A) { return d.clearPixels(); }},
+        {{"edit.bucket", "Paint Bucket"}, [](D d, A a) { return d.bucket(a.point(), std::clamp(a.i("tolerance", 32), 0, 255), a.flag("contiguous", true), a.colour("colour")); }},
+        {{"edit.gradient", "Gradient"}, [](D d, A a) { return d.drawGradient(a.text("kind") == "radial" ? GradientKind::Radial : GradientKind::Linear, a.point("x0", "y0"), a.point("x1", "y1"), a.colour("from"), a.colour("to", {255, 255, 255, 255})); }},
+        {{"filter.blur", "Gaussian Blur"}, [](D d, A a) { return d.applyBlur(a.f("radius", 5)); }},
+        {{"filter.sharpen", "Unsharp Mask"}, [](D d, A a) { return d.applySharpen(a.f("radius", 1.5), a.f("amount", 1)); }},
+        {{"image.crop", "Crop"}, [](D d, A a) { return d.crop({a.i("x"), a.i("y"), a.i("w"), a.i("h")}, a.flag("delete")); }},
+        {{"image.cropToSelection", "Crop"}, [](D d, A) -> Result<void> {
+             if (d.selectionBox().empty()) return makeError("nothing is selected");
+             return d.crop(d.selectionBox(), false);
+         }},
+        {{"image.size", "Image Size"}, [](D d, A a) { return d.resizeImage(a.i("w"), a.i("h")); }},
+        {{"image.canvas", "Canvas Size"}, [](D d, A a) { return d.resizeCanvas(a.i("w"), a.i("h"), std::clamp(a.f("anchorX", 0.5), 0.0f, 1.0f), std::clamp(a.f("anchorY", 0.5), 0.0f, 1.0f)); }},
+        {{"image.rotate", "Rotate Canvas"}, [](D d, A a) { return d.turn(a.i("quarters", 1)); }},
+        {{"image.flip", "Flip Canvas"}, [](D d, A a) { return d.flip(a.text("way") != "vertical"); }},
+        {{"history.undo", "Undo"}, [](D d, A) -> Result<void> { return d.undo() ? Result<void>{} : makeError("there is nothing to undo"); }, false},
+        {{"history.redo", "Redo"}, [](D d, A) -> Result<void> { return d.redo() ? Result<void>{} : makeError("there is nothing to redo"); }, false},
+        {{"history.go", "History"}, [](D d, A a) -> Result<void> { return d.goTo(static_cast<size_t>(std::max(0, a.i("index")))) ? Result<void>{} : makeError("no such history state"); }, false},
+    };
+    return all;
+}
+
+// What the history calls a step, when the command alone says too little.
+std::string labelFor(const Command& c, const Args& a) {
+    if (a.has("label") && !a.text("label").empty()) return a.text("label");
+    if (c.info.name == "layer.set") {
+        constexpr std::pair<const char*, const char*> what[] = {{"opacity", "Opacity Change"}, {"fill", "Fill Opacity Change"}, {"blend", "Blending Change"}, {"visible", "Layer Visibility"}, {"name", "Name Change"}, {"clipped", "Clipping Mask"}, {"locked", "Lock Layer"}, {"lockAlpha", "Lock Transparency"}, {"maskEnabled", "Layer Mask Visibility"}, {"maskDensity", "Mask Density"}};
+        for (const auto& [key, label] : what)
+            if (a.has(key)) return label;
+    }
+    if (c.info.name == "adjust.new" || c.info.name == "image.adjust")
+        if (const AdjustType* t = adjustmentType(a.text("type"))) return std::string(t->label) + (c.info.name == "adjust.new" ? " Layer" : "");
+    return std::string(c.info.label);
+}
+
+} // namespace
+
+std::vector<CommandInfo> commands() {
+    std::vector<CommandInfo> out;
+    for (const Command& c : table()) out.push_back(c.info);
+    return out;
+}
+
+Result<void> run(Document& doc, std::string_view name, const Json& args) {
+    const auto it = std::ranges::find(table(), name, [](const Command& c) { return c.info.name; });
+    if (it == table().end()) return makeError("unknown command \"" + std::string(name) + "\"");
+    if (doc.stroking() || doc.transforming()) return makeError("finish the current stroke or transform first");
+    const Args a{args};
+    if (it->step) {
+        const Document::Checkpoint before = doc.checkpoint();
+        auto r = it->go(doc, a);
+        if (!r) { doc.restore(before); return r; }
+        // Opening a group in the panel is not an edit.
+        if (!a.flag("live") && !(name == "layer.set" && a.has("open") && args.size() <= 2)) doc.commit(labelFor(*it, a));
+        return r;
+    }
+    return it->go(doc, a);
+}
+
+// ---------------------------------------------------------------- describing
+
+namespace {
+Json boxJson(const Rect& r) { return Json(Json::Array{Json(r.x), Json(r.y), Json(r.w), Json(r.h)}); }
+
+Json adjustJson(const Adjustment& a) {
+    Json j = Json::object();
+    j["type"] = Json(a.type);
+    if (const AdjustType* t = adjustmentType(a.type)) {
+        for (const AdjustValue& v : t->values) j[std::string(v.name)] = Json(a.value(v.name));
+        if (t->extra == AdjustType::Extra::Curve) {
+            Json p = Json::array();
+            for (const auto& [x, y] : a.points) p.push(Json(Json::Array{Json(x), Json(y)}));
+            j["points"] = std::move(p);
+        }
+        if (t->extra != AdjustType::Extra::None && t->extra != AdjustType::Extra::Curve) {
+            j["light"] = Json(hex({a.light[0], a.light[1], a.light[2], 255}));
+            if (t->extra == AdjustType::Extra::TwoColours) j["dark"] = Json(hex({a.dark[0], a.dark[1], a.dark[2], 255}));
+        }
+    }
+    return j;
+}
+Json textJson(const TextSpec& t) {
+    Json j = Json::object();
+    j["text"] = Json(t.text); j["family"] = Json(t.family); j["weight"] = Json(t.weight); j["italic"] = Json(t.italic);
+    j["size"] = Json(t.size); j["leading"] = Json(t.leading); j["tracking"] = Json(t.tracking); j["boxWidth"] = Json(t.boxWidth);
+    j["align"] = Json(t.align); j["colour"] = Json(hex(t.colour));
+    return j;
+}
+Json shapeJson(const ShapeSpec& s) {
+    Json j = Json::object();
+    j["shape"] = Json(shapeName(s.type)); j["w"] = Json(s.w); j["h"] = Json(s.h); j["radius"] = Json(s.radius);
+    j["filled"] = Json(s.filled); j["fillColour"] = Json(hex(s.fill)); j["stroke"] = Json(hex(s.stroke)); j["strokeWidth"] = Json(s.strokeWidth);
+    return j;
+}
+constexpr std::array<const char*, 5> kKinds{"pixel", "group", "adjustment", "text", "shape"};
+
+Json settings(const Layer& l) {
+    Json j = Json::object();
+    j["kind"] = Json(kKinds[static_cast<size_t>(l.kind)]);
+    j["name"] = Json(l.name);
+    j["visible"] = Json(l.visible); j["locked"] = Json(l.locked); j["lockAlpha"] = Json(l.lockAlpha);
+    j["clipped"] = Json(l.clipped); j["open"] = Json(l.open);
+    j["opacity"] = Json(l.opacity); j["fill"] = Json(l.fill); j["blend"] = Json(std::string(blendPsdKey(l.blend)));
+    if (l.kind == Kind::Adjustment) j["adjust"] = adjustJson(l.adjust);
+    if (l.kind == Kind::Text) j["text"] = textJson(l.text);
+    if (l.kind == Kind::Shape) j["shape"] = shapeJson(l.shape);
+    if (l.mask) {
+        Json m = Json::object();
+        m["enabled"] = Json(l.mask->enabled); m["linked"] = Json(l.mask->linked); m["density"] = Json(l.mask->density);
+        j["mask"] = std::move(m);
+    }
+    return j;
+}
+void readSettings(const Json& j, Layer& l) {
+    const Args a{j};
+    const auto kind = std::ranges::find(kKinds, a.text("kind"));
+    l.kind = kind == kKinds.end() ? Kind::Pixel : static_cast<Kind>(kind - kKinds.begin());
+    l.name = a.text("name");
+    l.visible = a.flag("visible", true); l.locked = a.flag("locked"); l.lockAlpha = a.flag("lockAlpha");
+    l.clipped = a.flag("clipped"); l.open = a.flag("open", true);
+    l.opacity = std::clamp(a.f("opacity", 1), 0.0f, 1.0f); l.fill = std::clamp(a.f("fill", 1), 0.0f, 1.0f);
+    l.blend = blendFromPsdKey(a.text("blend"));
+    if (l.blend == Blend::PassThrough && l.kind != Kind::Group) l.blend = Blend::Normal;
+    if (l.kind == Kind::Adjustment) {
+        l.adjust = adjustmentFrom(Args{j.at("adjust")}, {});
+        l.adjuster = std::make_shared<Adjuster>(l.adjust);
+    }
+    if (l.kind == Kind::Text) l.text = textFrom(Args{j.at("text")}, {});
+    if (l.kind == Kind::Shape) l.shape = shapeFrom(Args{j.at("shape")}, {});
+}
+} // namespace
+
+Json describe(const Document& doc) {
+    const State& s = doc.state();
+    Json out = Json::object();
+    out["width"] = Json(s.width);
+    out["height"] = Json(s.height);
+    const auto list = [&](const auto& self, const std::vector<Layer>& layers) -> Json {
+        Json arr = Json::array();
+        for (size_t i = layers.size(); i-- > 0;) {
+            const Layer& l = layers[i];
+            Json j = settings(l);
+            j["id"] = Json(static_cast<double>(l.id));
+            j["index"] = Json(static_cast<int>(i));
+            if (l.kind == Kind::Group) j["children"] = self(self, l.children);
+            arr.push(std::move(j));
+        }
+        return arr;
+    };
+    out["layers"] = list(list, s.layers);
+    Json sel = Json::array();
+    for (const LayerId id : s.selected) sel.push(Json(static_cast<double>(id)));
+    out["selected"] = std::move(sel);
+    const Layer* a = doc.active();
+    out["active"] = Json(a ? static_cast<double>(a->id) : 0.0);
+    if (a) out["bounds"] = boxJson(doc.bounds(a->id));
+    out["onMask"] = Json(s.onMask);
+    out["selection"] = s.selection ? boxJson(doc.selectionBox()) : Json();
+    Json h = Json::array();
+    for (std::string& l : doc.historyLabels()) h.push(Json(std::move(l)));
+    out["history"] = std::move(h);
+    out["historyIndex"] = Json(static_cast<int>(doc.historyIndex()));
+    out["dirty"] = Json(doc.dirty());
+    return out;
+}
+
+Json describeAdjustments() {
+    Json out = Json::array();
+    for (const AdjustType& t : adjustmentTypes()) {
+        Json j = Json::object(), values = Json::array();
+        j["id"] = Json(std::string(t.id)); j["label"] = Json(std::string(t.label)); j["icon"] = Json(std::string(t.icon));
+        for (const AdjustValue& v : t.values) {
+            Json k = Json::object();
+            k["name"] = Json(std::string(v.name)); k["label"] = Json(std::string(v.label)); k["unit"] = Json(std::string(v.unit));
+            k["min"] = Json(v.min); k["max"] = Json(v.max); k["start"] = Json(v.start);
+            values.push(std::move(k));
+        }
+        j["values"] = std::move(values);
+        j["colours"] = Json(t.extra == AdjustType::Extra::TwoColours ? 2 : t.extra == AdjustType::Extra::OneColour ? 1 : 0);
+        j["curve"] = Json(t.extra == AdjustType::Extra::Curve);
+        out.push(std::move(j));
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- saving
+
+Json treeToJson(const State& state, std::vector<std::shared_ptr<const Raster>>& rasters) {
+    const auto number = [&](const std::shared_ptr<const Raster>& r) {
+        if (!r) return Json(-1);
+        const auto it = std::ranges::find(rasters, r);
+        if (it != rasters.end()) return Json(static_cast<int>(it - rasters.begin()));
+        rasters.push_back(r);
+        return Json(static_cast<int>(rasters.size()) - 1);
+    };
+    const auto list = [&](const auto& self, const std::vector<Layer>& layers) -> Json {
+        Json arr = Json::array();
+        for (const Layer& l : layers) {
+            Json j = settings(l);
+            j["pixels"] = number(l.pixels);
+            j["x"] = Json(l.x);
+            j["y"] = Json(l.y);
+            if (l.mask) {
+                j["mask"]["pixels"] = number(l.mask->grey);
+                j["mask"]["x"] = Json(l.mask->x);
+                j["mask"]["y"] = Json(l.mask->y);
+            }
+            if (l.kind == Kind::Text || l.kind == Kind::Shape) j["at"] = Json(Json::Array{Json(l.at.a), Json(l.at.b), Json(l.at.c), Json(l.at.d), Json(l.at.e), Json(l.at.f)});
+            if (l.kind == Kind::Group) j["children"] = self(self, l.children);
+            arr.push(std::move(j));
+        }
+        return arr;
+    };
+    Json out = Json::object();
+    out["format"] = Json("effectdraft-photo");
+    out["version"] = Json(1);
+    out["width"] = Json(state.width);
+    out["height"] = Json(state.height);
+    out["layers"] = list(list, state.layers);
+    return out;
+}
+
+Result<State> treeFromJson(const Json& j, const std::vector<std::shared_ptr<const Raster>>& rasters) {
+    if (!j.isObject() || j.at("format").asString() != "effectdraft-photo") return makeError("not a FotoDraft document");
+    if (j.at("version").asNumber() > 1) return makeError("the document was made by a newer version of FotoDraft");
+    State s;
+    const Args top{j};
+    s.width = top.i("width");
+    s.height = top.i("height");
+    if (s.width < 1 || s.height < 1 || s.width > 300000 || s.height > 300000) return makeError("the document has no valid size");
+    std::string bad;
+    int count = 0;
+    const auto raster = [&](const Json& n, int channels) -> std::shared_ptr<const Raster> {
+        const double i = n.asNumber(-1);
+        if (i < 0) return nullptr;
+        if (i >= static_cast<double>(rasters.size()) || rasters[static_cast<size_t>(i)]->channels() != channels) { bad = "the document's pixels are damaged"; return nullptr; }
+        return rasters[static_cast<size_t>(i)];
+    };
+    const auto list = [&](const auto& self, const Json& arr, int depth) -> std::vector<Layer> {
+        std::vector<Layer> out;
+        if (!arr.isArray()) return out;
+        if (depth > 100) { bad = "the document's groups are nested too deeply"; return out; }
+        for (const Json& e : arr.asArray()) {
+            if (++count > 100000 || !e.isObject()) { bad = "the document's layers are damaged"; break; }
+            Layer l;
+            readSettings(e, l);
+            const Args a{e};
+            l.x = a.i("x");
+            l.y = a.i("y");
+            if (l.kind != Kind::Group && l.kind != Kind::Adjustment) {
+                l.pixels = raster(e.at("pixels"), 4);
+                if (!l.pixels) l.pixels = std::make_shared<const Raster>(4);
+            }
+            if (e.at("mask").isObject()) {
+                const Json& m = e.at("mask");
+                const Args k{m};
+                LayerMask mask;
+                mask.grey = raster(m.at("pixels"), 1);
+                mask.x = k.i("x"); mask.y = k.i("y");
+                mask.enabled = k.flag("enabled", true); mask.linked = k.flag("linked", true);
+                mask.density = std::clamp(k.f("density", 1), 0.0f, 1.0f);
+                if (mask.grey) l.mask = std::move(mask);
+            }
+            if (e.at("at").isArray() && e.at("at").asArray().size() == 6) {
+                const Json::Array& v = e.at("at").asArray();
+                const auto n = [&](size_t i) { return std::clamp(v[i].asNumber(), -1e6, 1e6); };
+                l.at = {n(0), n(1), n(2), n(3), n(4), n(5)};
+            }
+            if (l.kind == Kind::Group) l.children = self(self, e.at("children"), depth + 1);
+            out.push_back(std::move(l));
+        }
+        return out;
+    };
+    s.layers = list(list, j.at("layers"), 0);
+    if (!bad.empty()) return makeError(bad);
+    return s;
+}
+
+namespace {
+void put32(std::vector<uint8_t>& o, uint32_t v) {
+    for (int s = 0; s < 32; s += 8) o.push_back(static_cast<uint8_t>(v >> s));
+}
+uint32_t get32(std::span<const uint8_t> b, size_t at) {
+    return b[at] | uint32_t{b[at + 1]} << 8 | uint32_t{b[at + 2]} << 16 | uint32_t{b[at + 3]} << 24;
+}
+constexpr size_t kPlane = static_cast<size_t>(Raster::kTile) * Raster::kTile;
+} // namespace
+
+std::vector<uint8_t> pack(const Raster& r) {
+    std::vector<uint8_t> o{'E', 'D', 'R', '1', static_cast<uint8_t>(r.channels()), r.outside(), 0, 0};
+    put32(o, static_cast<uint32_t>(r.tileCount()));
+    std::vector<uint8_t> plane(kPlane);
+    r.eachTile([&](int tx, int ty, std::span<const uint8_t> px) {
+        put32(o, static_cast<uint32_t>(tx));
+        put32(o, static_cast<uint32_t>(ty));
+        const size_t length = o.size();
+        put32(o, 0);
+        for (int c = 0; c < r.channels(); ++c) {
+            for (size_t i = 0; i < kPlane; ++i) plane[i] = px[i * static_cast<size_t>(r.channels()) + static_cast<size_t>(c)];
+            // Runs: n < 128 is n + 1 bytes as they are; else the next byte 257 - n times.
+            for (size_t i = 0; i < kPlane;) {
+                size_t run = 1;
+                while (i + run < kPlane && run < 128 && plane[i + run] == plane[i]) ++run;
+                if (run >= 3) {
+                    o.push_back(static_cast<uint8_t>(257 - run));
+                    o.push_back(plane[i]);
+                    i += run;
+                    continue;
+                }
+                size_t j = i;
+                while (j < kPlane && j - i < 128 && !(j + 2 < kPlane && plane[j] == plane[j + 1] && plane[j] == plane[j + 2])) ++j;
+                o.push_back(static_cast<uint8_t>(j - i - 1));
+                o.insert(o.end(), plane.begin() + static_cast<std::ptrdiff_t>(i), plane.begin() + static_cast<std::ptrdiff_t>(j));
+                i = j;
+            }
+        }
+        const auto size = static_cast<uint32_t>(o.size() - length - 4);
+        for (int s = 0; s < 4; ++s) o[length + static_cast<size_t>(s)] = static_cast<uint8_t>(size >> (8 * s));
+    });
+    return o;
+}
+
+Result<Raster> unpack(std::span<const uint8_t> b) {
+    const auto damaged = [] { return makeError("the layer's pixels are damaged"); };
+    if (b.size() < 12 || b[0] != 'E' || b[1] != 'D' || b[2] != 'R' || b[3] != '1' || (b[4] != 1 && b[4] != 4)) return damaged();
+    const int ch = b[4];
+    Raster out(ch, b[5]);
+    const uint32_t count = get32(b, 8);
+    size_t at = 12;
+    if (count > (b.size() - at) / 12) return damaged();
+    std::vector<uint8_t> px(kPlane * static_cast<size_t>(ch));
+    for (uint32_t t = 0; t < count; ++t) {
+        if (b.size() - at < 12) return damaged();
+        const int tx = static_cast<int>(get32(b, at)), ty = static_cast<int>(get32(b, at + 4));
+        const size_t size = get32(b, at + 8);
+        at += 12;
+        if (size > b.size() - at || std::abs(static_cast<int64_t>(tx)) > 100000 || std::abs(static_cast<int64_t>(ty)) > 100000) return damaged();
+        const size_t end = at + size;
+        for (int c = 0; c < ch; ++c)
+            for (size_t i = 0; i < kPlane;) {
+                if (at >= end) return damaged();
+                const uint8_t n = b[at++];
+                const size_t many = n < 128 ? n + 1u : 257u - n;
+                if (i + many > kPlane || (n < 128 ? many : 1) > end - at) return damaged();
+                for (size_t k = 0; k < many; ++k) px[(i + k) * static_cast<size_t>(ch) + static_cast<size_t>(c)] = b[at + (n < 128 ? k : 0)];
+                at += n < 128 ? many : 1;
+                i += many;
+            }
+        at = end;
+        out.setTile(tx, ty, px);
+    }
+    return out;
+}
+
+} // namespace qd::photo
