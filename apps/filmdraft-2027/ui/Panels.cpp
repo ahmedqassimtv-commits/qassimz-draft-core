@@ -311,7 +311,9 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     }
     iconButton(side + ":buttons", "plus", {b.right() - 30, y1 + 50, 22, 22}, 12, C::text,
                [this, program] { if (m_btnEdit.open) closeButtonEditor(false); else openButtonEditor(program); }, true, C::control);
-    if (editing) paintButtonEditor(pic);
+    // The card is drawn in the overlay layer, above every panel (paintDialog), so it is never clipped to this panel.
+    // All that is needed here is where this monitor's picture is, so the card can sit over it.
+    if (editing) m_btnEdit.anchor = pic;
 }
 
 // ---------------------------------------------------------------- Project (Main)
