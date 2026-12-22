@@ -45,6 +45,61 @@ float lutAt(int channel, float v) {
 }
 float smooth01(float e0, float e1, float x) { float t = clamp((x - e0) / max(e1 - e0, 1e-6), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 
+// ---- grading: the mirror of engine/src/color/Grade.cpp, which says what each part is
+const float kPivot = 0.4613561, kWhiteStop = 2.4739312;
+float gradeZones(float x) {
+    float hi = pc.p[10];
+    if (hi < 0.0) x += 1.5 * hi * smooth01(-0.5, 2.5, x);
+    else x += 0.7 * hi * smooth01(-0.5, 1.0, x) * (1.0 - smooth01(0.7, kWhiteStop, x));
+    x += 1.5 * pc.p[11] * smooth01(-9.0, -5.0, x) * (1.0 - smooth01(-3.5, 0.5, x));
+    return x + 0.8 * pc.p[12] * smooth01(0.9, 2.6, x);
+}
+float gradeTone(float l) {
+    float contrast = pc.p[9], blacks = pc.p[13];
+    float start = l <= 0.0 ? l * 12.92 : toEnc1(l), v = start;
+    if (contrast < 0.0) v = kPivot + (v - kPivot) * (1.0 + contrast * 0.5);
+    else if (contrast > 0.0 && v > 0.0) {
+        float g = exp2(contrast);
+        v = v <= kPivot ? kPivot * pow(v / kPivot, g) : v <= 1.0 ? 1.0 - (1.0 - kPivot) * pow(max(1.0 - v, 0.0) / (1.0 - kPivot), g) : 1.0 + (v - 1.0) / g;
+    }
+    if (v < 0.5) {
+        float d = 1.0 - max(v, 0.0) * 2.0;
+        v += 0.1 * blacks * d * d;
+        if (blacks < 0.0) v = max(v, min(start, 0.0));
+    }
+    return v <= 0.0 ? v / 12.92 : toLin1(v);
+}
+vec3 gradeSaturate(vec3 c, float saturation, float vibrance) {
+    float y = luma709(c), hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b)), d = hi - lo, s = saturation;
+    if (vibrance != 0.0 && hi > 1e-6) {
+        float amount = vibrance * (1.0 - clamp(d / hi, 0.0, 1.0));
+        if (c.r >= hi && c.g >= c.b && d > 1e-6) amount *= 1.0 - 0.5 * max(1.0 - abs((c.g - c.b) / d - 0.4) / 0.4, 0.0);
+        s *= 1.0 + amount;
+    }
+    return vec3(y) + (c - vec3(y)) * s;
+}
+vec3 gradeBasic(vec3 l) {
+    vec3 c = vec3(dot(l, vec3(pc.p[0], pc.p[1], pc.p[2])), dot(l, vec3(pc.p[3], pc.p[4], pc.p[5])), dot(l, vec3(pc.p[6], pc.p[7], pc.p[8])));
+    float y = luma709(c);
+    if (y > 1e-7 && (pc.p[10] != 0.0 || pc.p[11] != 0.0 || pc.p[12] != 0.0)) {
+        float x = log2(y / 0.18);
+        c *= exp2(gradeZones(x) - x);
+    }
+    if (pc.p[9] != 0.0 || pc.p[13] != 0.0) {
+        float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b)), top = gradeTone(hi), low = gradeTone(lo);
+        c = vec3(low) + (c - vec3(lo)) * (hi - lo > 1e-6 ? (top - low) / (hi - lo) : 0.0);
+    }
+    return pc.p[14] != 1.0 || pc.p[15] != 0.0 ? gradeSaturate(c, pc.p[14], pc.p[15]) : c;
+}
+vec3 gradeBalance(vec3 c) {
+    float y = luma709(c);
+    if (y <= 1e-7) return c;
+    float x = log2(y / 0.18), dark = 1.0 - smooth01(-4.0, 0.0, x), light = smooth01(0.0, kWhiteStop, x), mid = 1.0 - dark - light;
+    vec3 t = vec3(pc.p[0], pc.p[1], pc.p[2]) * dark + vec3(pc.p[3], pc.p[4], pc.p[5]) * mid + vec3(pc.p[6], pc.p[7], pc.p[8]) * light;
+    vec3 o = c * exp2(0.006 * t);
+    return pc.p[9] > 0.5 ? o * (y / max(luma709(o), 1e-9)) : o;
+}
+
 void main() {
     ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
     if (pos.x >= pc.w || pos.y >= pc.h) return;
@@ -108,6 +163,11 @@ void main() {
         return;
     }
 
+    if (op >= 17 && op <= 19) {                                         // grading: works on light, see Grade.h
+        vec3 o = op == 17 ? gradeBasic(lin) : op == 18 ? gradeBalance(lin) : gradeSaturate(lin, 1.0 + pc.p[1] / 100.0, pc.p[0] / 100.0);
+        store0(i, vec4(max(o, vec3(0.0)) * a, a));
+        return;
+    }
     vec3 orig = lin;
     vec3 e = toEnc(lin);                 // perceptual ops work on display-encoded values (Adobe-style)
     if (op == 1) { e = vec3(1.0) - clamp(e, 0.0, 1.0); }
@@ -156,32 +216,6 @@ void main() {
     else if (op == 15) {
         float th = pc.p[0];
         e = vec3(e.r > th ? 1.0 - e.r : e.r, e.g > th ? 1.0 - e.g : e.g, e.b > th ? 1.0 - e.b : e.b);
-    }
-    else if (op == 17) {                                                // Lumetri-style basic correction
-        float tmp = pc.p[0] / 100.0, tnt = pc.p[1] / 100.0;
-        vec3 c = orig * vec3(1.0 + 0.25 * tmp, 1.0 - 0.2 * tnt, 1.0 - 0.25 * tmp) * exp2(pc.p[2]);
-        e = toEnc(max(c, vec3(0.0)));
-        e = (e - 0.5) * (1.0 + pc.p[3] / 100.0) + 0.5;
-        float l = luma709(clamp(e, 0.0, 1.0));
-        e += pc.p[4] / 100.0 * 0.25 * smooth01(0.5, 1.0, l);
-        e += pc.p[5] / 100.0 * 0.25 * (1.0 - smooth01(0.0, 0.5, l));
-        e = e * (1.0 + pc.p[6] / 500.0);
-        e = e + pc.p[7] / 100.0 * 0.1 * (vec3(1.0) - e);
-        l = luma709(e);
-        float sat = max(e.r, max(e.g, e.b)) - min(e.r, min(e.g, e.b));
-        float f = (pc.p[8] / 100.0) * (1.0 + pc.p[9] / 100.0 * (1.0 - clamp(sat, 0.0, 1.0)));
-        e = vec3(l) + (e - vec3(l)) * f;
-    }
-    else if (op == 18) {
-        float l = luma709(clamp(e, 0.0, 1.0));
-        float ws = 1.0 - smooth01(0.0, 0.5, l), wh = smooth01(0.5, 1.0, l), wm = 1.0 - ws - wh;
-        e += 0.2 / 100.0 * (vec3(pc.p[0], pc.p[1], pc.p[2]) * ws + vec3(pc.p[3], pc.p[4], pc.p[5]) * wm + vec3(pc.p[6], pc.p[7], pc.p[8]) * wh);
-    }
-    else if (op == 19) {
-        float l = luma709(e);
-        float sat = max(e.r, max(e.g, e.b)) - min(e.r, min(e.g, e.b));
-        float f = (1.0 + pc.p[1] / 100.0) * (1.0 + pc.p[0] / 100.0 * (1.0 - clamp(sat, 0.0, 1.0)));
-        e = vec3(l) + (e - vec3(l)) * f;
     }
     else if (op == 21) {                                                // gamma correction
         float ex = clamp(pc.p[0], 0.1, 20.0) / 10.0;

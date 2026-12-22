@@ -224,6 +224,8 @@ void Editor::paintLumetri(const Rect& b) {
                 const qd_id e = clipEffect(bal, true);
                 if (!e) return;
                 const qd_id clip = idOf(m_clipInfo.at("id"));
+                const double keep = 1;  // a wheel tints; it does not make the shot lighter or darker
+                qd_effect_set(m_project, m_seq, clip, e, "preserveLuminosity", &keep, 1, -1);
                 for (auto [c, v] : {std::pair{"Red", r}, std::pair{"Green", g}, std::pair{"Blue", bl}}) {
                     const double vv = v;
                     qd_effect_set(m_project, m_seq, clip, e, (range + c).c_str(), &vv, 1, -1);

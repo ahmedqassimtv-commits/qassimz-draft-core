@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "qd/color/Grade.h"
 #include "qd/core/JobSystem.h"
 #include "qd/effects/PixelOps.h"
 #include "qd/gpu/Gpu.h"
@@ -193,8 +194,8 @@ public:
         addFloat("vibrance", "Vibrance", 0, -100, 100);
     }
     void pack(Time t, float p[16], std::vector<float>&) override {
-        const char* n[10] = {"temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation", "vibrance"};
-        for (int i = 0; i < 10; ++i) p[i] = getFloat(n[i], t);
+        const auto v = [&](const char* key) { return getFloat(key, t); };
+        grade::pack({v("temperature"), v("tint"), v("exposure"), v("contrast"), v("highlights"), v("shadows"), v("whites"), v("blacks"), v("saturation"), v("vibrance")}, p);
     }
 };
 class ColorBalanceFx final : public PixelOpNode {
@@ -203,12 +204,14 @@ public:
         const char* r[3] = {"shadow", "midtone", "highlight"};
         const char* c[3] = {"Red", "Green", "Blue"};
         for (auto rr : r) for (auto cc : c) addFloat(std::string(rr) + cc, std::string(rr) + " " + cc + " Balance", 0, -100, 100);
+        addBool("preserveLuminosity", "Preserve Luminosity", false);
     }
     void pack(Time t, float p[16], std::vector<float>&) override {
         const char* r[3] = {"shadow", "midtone", "highlight"};
         const char* c[3] = {"Red", "Green", "Blue"};
         int k = 0;
         for (auto rr : r) for (auto cc : c) p[k++] = getFloat(std::string(rr) + cc, t);
+        p[9] = getFloat("preserveLuminosity", t);
     }
 };
 class VibranceFx final : public PixelOpNode {

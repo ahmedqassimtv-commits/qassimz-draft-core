@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "qd/color/Grade.h"
 #include "qd/core/JobSystem.h"
 #include "qd/core/Math.h"
 
@@ -108,6 +109,12 @@ void pixel(int op, const float* p, std::span<const float> tbl, float* px, int x,
         store(L, a * alpha);
         return;
     }
+    if (op >= 17 && op <= 19) {  // grading works on light, not on code values: see qd/color/Grade.h
+        const grade::Rgb in{L.r, L.g, L.b};
+        const grade::Rgb o = op == 17 ? grade::basic(p, in) : op == 18 ? grade::balance(p, p[9] > 0.5f, in) : grade::saturate(in, 1 + p[1] / 100, p[0] / 100);
+        store({std::max(o.r, 0.f), std::max(o.g, 0.f), std::max(o.b, 0.f)}, a);
+        return;
+    }
     const V3 orig = L;
     V3 e = enc(L);
     switch (op) {
@@ -176,40 +183,6 @@ void pixel(int op, const float* p, std::span<const float> tbl, float* px, int x,
             float th = p[0];
             auto s = [&](float v) { return v > th ? 1 - v : v; };
             e = {s(e.r), s(e.g), s(e.b)};
-            break;
-        }
-        case 17: {
-            float tmp = p[0] / 100.0f, tnt = p[1] / 100.0f, ex = std::exp2(p[2]);
-            V3 c{orig.r * (1 + 0.25f * tmp) * ex, orig.g * (1 - 0.2f * tnt) * ex, orig.b * (1 - 0.25f * tmp) * ex};
-            e = enc({std::max(c.r, 0.f), std::max(c.g, 0.f), std::max(c.b, 0.f)});
-            float k = 1 + p[3] / 100.0f;
-            e = {(e.r - 0.5f) * k + 0.5f, (e.g - 0.5f) * k + 0.5f, (e.b - 0.5f) * k + 0.5f};
-            float l = luma({c01(e.r), c01(e.g), c01(e.b)});
-            float add = p[4] / 100.0f * 0.25f * smooth01(0.5f, 1, l) + p[5] / 100.0f * 0.25f * (1 - smooth01(0, 0.5f, l));
-            e = {e.r + add, e.g + add, e.b + add};
-            float wm = 1 + p[6] / 500.0f;
-            e = {e.r * wm, e.g * wm, e.b * wm};
-            float bl = p[7] / 100.0f * 0.1f;
-            e = {e.r + bl * (1 - e.r), e.g + bl * (1 - e.g), e.b + bl * (1 - e.b)};
-            l = luma(e);
-            float sat = std::max({e.r, e.g, e.b}) - std::min({e.r, e.g, e.b});
-            float f = (p[8] / 100.0f) * (1 + p[9] / 100.0f * (1 - c01(sat)));
-            e = {l + (e.r - l) * f, l + (e.g - l) * f, l + (e.b - l) * f};
-            break;
-        }
-        case 18: {
-            float l = luma({c01(e.r), c01(e.g), c01(e.b)});
-            float ws = 1 - smooth01(0, 0.5f, l), wh = smooth01(0.5f, 1, l), wm = 1 - ws - wh;
-            float k = 0.2f / 100.0f;
-            e = {e.r + k * (p[0] * ws + p[3] * wm + p[6] * wh), e.g + k * (p[1] * ws + p[4] * wm + p[7] * wh),
-                 e.b + k * (p[2] * ws + p[5] * wm + p[8] * wh)};
-            break;
-        }
-        case 19: {
-            float l = luma(e);
-            float sat = std::max({e.r, e.g, e.b}) - std::min({e.r, e.g, e.b});
-            float f = (1 + p[1] / 100.0f) * (1 + p[0] / 100.0f * (1 - c01(sat)));
-            e = {l + (e.r - l) * f, l + (e.g - l) * f, l + (e.b - l) * f};
             break;
         }
         case 21: {
