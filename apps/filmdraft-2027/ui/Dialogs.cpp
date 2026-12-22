@@ -229,7 +229,13 @@ bool Editor::dialogKey(int vk, unsigned mods) {
         default: break;
         }
     }
+    if (!m_dialog && m_typing && m_editId == m_typing->id && (vk == KeyEnter || vk == KeyTab)) {
+        commitTyping();
+        m_host.invalidate();
+        return true;
+    }
     if (vk == KeyEscape) {
+        m_typing.reset();
         if (!m_editId.empty()) { m_editId.clear(); m_editText = nullptr; }
         else m_dialog.reset();
     } else if (vk == KeyEnter) {

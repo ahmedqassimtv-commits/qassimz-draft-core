@@ -66,7 +66,7 @@ PTEST(workspace_presets_layout_and_docking) {
 
     auto w = ws::preset("effect", "Editing").value();
     // Editing is the board "Main": its panels fill 1432 x 822 (from 4,74 to 1436,896) with 4 px gaps, and the
-    // groups land where the board draws them (Source 562 wide, Program 562, Properties 300; Tools 48, Timeline 968).
+    // groups land where the board draws them (Source 562 wide, Program 562, Properties 300; Tools 48, Timeline 912).
     ws::Rect tl{}, src{}, prog{}, props{}, proj{};
     for (const auto& pr : w.layout(1432, 822, ws::kGutter)) {
         if (pr.panel == "timeline") tl = pr.rect;
@@ -76,7 +76,7 @@ PTEST(workspace_presets_layout_and_docking) {
         if (pr.panel == "project") proj = pr.rect;
     }
     PCHECK(std::abs(src.w - 562) <= 1 && std::abs(prog.w - 562) <= 1 && std::abs(props.w - 300) <= 1);
-    PCHECK(std::abs(tl.w - 968) <= 1 && std::abs(proj.w - 360) <= 1 && std::abs(src.h - 392) <= 1 && std::abs(tl.h - 426) <= 1);
+    PCHECK(std::abs(tl.w - 912) <= 1 && std::abs(proj.w - 384) <= 1 && std::abs(src.h - 392) <= 1 && std::abs(tl.h - 426) <= 1);
     PCHECK(prog.x == src.x + src.w + ws::kGutter && tl.y == src.y + src.h + ws::kGutter);
 
     // Drag "history" (not open) onto the right edge of the program monitor -> new split.

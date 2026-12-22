@@ -1421,7 +1421,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "layer:text" || cmd == "layer:caption") return m_seq != 0;
     if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts" || cmd == "Command Palette…") return true;
     if (cmd == "account:sign-in" || cmd == "account:sign-out") return true;
-    if (cmd == "Trim Edit" || cmd == "Multi-Camera View") return m_seq != 0;
+    if (cmd == "Trim Edit" || cmd == "Multi-Camera View" || cmd == "Safe Margins") return m_seq != 0;
     if (cmd.rfind("Select Camera ", 0) == 0) return m_multicam.on;
     if (cmd == "Media…") return idle && m_duration > 0;
     if (cmd == "Undo" || cmd == "Redo") return idle;
@@ -1484,6 +1484,7 @@ bool Editor::enabled(const std::string& cmd) const {
 
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "Safe Margins") return safeMargins();
     if (cmd == "Selection Follows Playhead") return shows("Selection Follows Playhead", false);
     if (cmd == "Show Through Edits") return shows("Show Through Edits");
     if (cmd == "Lock Workspace") return workspaceLocked();
@@ -1695,6 +1696,12 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Zoom In") { zoomAbout(zoomGoal() * 1.5, zoomAnchor()); return; }
     if (cmd == "Zoom Out") { zoomAbout(zoomGoal() / 1.5, zoomAnchor()); return; }
+    if (cmd == "Safe Margins") {
+        m_prefs[prefKey("Monitor", "Safe Margins")] = !safeMargins();
+        savePrefs();
+        m_host.invalidate();
+        return;
+    }
     if (cmd == "Snap in Timeline") { m_snap = !m_snap; m_host.invalidate(); return; }
     if (cmd == "Linked Selection") { m_linked = !m_linked; if (m_project) qd_set_linked_selection(m_project, m_linked); m_host.invalidate(); return; }
     if (cmd == "Mark In") { markIn(!m_sourceActive, false); return; }
@@ -1847,6 +1854,7 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
     if (fn) fn(m_mouse);
     // A click anywhere but the field being typed in ends the typing.
     if (!editing.empty() && m_editId == editing && m_pressed != editing) {
+        if (m_typing && m_typing->id == editing) commitTyping();
         m_editId.clear();
         m_editText = nullptr;
     }

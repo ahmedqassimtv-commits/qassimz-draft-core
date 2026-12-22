@@ -561,3 +561,80 @@ FTEST(filmdraft_sizes_come_from_the_design_file) {
     d.drag(after.x - 2, after.y + 200, after.x - 42, after.y + 200);
     FCHECK(near(d.group("tools").w, tools.w) && std::fabs(d.group("tools").x - after.x + 40) < 3);
 }
+
+// Properties: a number is pulled or typed, the diamond puts a keyframe, Crop puts its effect on, and each is one undo.
+FTEST(filmdraft_properties_are_typed_keyed_and_cropped) {
+    Desk d("fd_hand_props");
+    if (!d.ready) return;
+    d.ed.selectForTests({d.a});
+    d.ed.refreshForTests();
+    d.paint();
+    const auto clip = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read")).value().at("result");
+    };
+    const auto type = [&](const char* id, const char* number, int with) {
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.ed.mouseDown(x, y, 0, true, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.ed.key('A', kCtrl);
+        for (const char* c = number; *c; ++c) d.ed.character(std::uint32_t(*c));
+        if (with) d.ed.key(with, 0);
+        d.paint();
+    };
+    const auto scale = [&](int i) { return clip().at("motion").at("scale").asArray()[std::size_t(i)].asNumber(); };
+    type("prop:Scale", "150", fd::KeyEnter);
+    FCHECK(near(scale(0), 1.5) && near(scale(1), 1.5));  // the height goes with the width
+    type("prop:Scale", "80", fd::KeyEscape);
+    FCHECK(near(scale(0), 1.5));  // Escape leaves it as it was
+    type("prop:Scale", "nonsense", fd::KeyEnter);
+    FCHECK(near(scale(0), 1.5));
+    FCHECK(d.ed.pressControl("prop:scale-link"));
+    d.paint();
+    type("prop:ScaleY", "50", fd::KeyTab);
+    FCHECK(near(scale(0), 1.5) && near(scale(1), 0.5));
+    FCHECK(d.ed.pressControl("prop:key:rotation"));
+    FCHECK(clip().at("keyframes").at("rotation").size() == 1);
+    d.paint();
+    FCHECK(d.ed.pressControl("prop:key:rotation"));
+    FCHECK(clip().at("keyframes").at("rotation").size() == 0);
+    d.paint();
+    FCHECK(d.ed.pressControl("prop:reset:Transform"));
+    d.paint();
+    FCHECK(near(scale(0), 1) && near(scale(1), 1));
+    // Crop is closed at first, under what the panel shows: the wheel brings it up.
+    const auto r = d.group("properties");
+    for (int i = 0; i < 12; ++i) d.ed.wheel(r.x + r.w / 2, r.y + 100, -1, 0);
+    d.paint();
+    FCHECK(d.ed.pressControl("prop:part:Crop"));
+    d.paint();
+    for (int i = 0; i < 12; ++i) d.ed.wheel(r.x + r.w / 2, r.y + 100, -1, 0);
+    d.paint();
+    FCHECK(clip().at("effects").size() == 0);
+    const auto [x, y] = d.spot("prop:CropLeft");
+    d.drag(x, y, x + 40, y);
+    const auto fx = clip().at("effects").asArray();
+    FCHECK(fx.size() == 1 && fx[0].at("type").asString() == "fx.transform.crop");
+    for (const auto& p : fx.empty() ? std::vector<qd::Json>{} : fx[0].at("params").asArray())
+        if (p.at("key").asString() == "left") FCHECK(near(p.at("value").asNumber(), 20));
+    d.ed.key('Z', kCtrl);
+    FCHECK(clip().at("effects").size() == 0);  // putting it on and pulling it are one step
+}
+
+// The bar under a monitor's ruler: an end pulled in shows less of the sequence, and a press on the ruler goes to the
+// time under it at that size.
+FTEST(filmdraft_a_monitors_ruler_is_looked_at_closer) {
+    Desk d("fd_hand_ruler");
+    if (!d.ready) return;
+    const auto [x0, y0] = d.spot("pgm:zoomfrom");
+    const auto [x1, y1] = d.spot("pgm:zoomto");
+    const auto [sx, sy] = d.spot("pgm:scrub");
+    d.drag(sx, sy, sx, sy);
+    FCHECK(std::fabs(d.ed.positionForTests() - 3) < 0.1);  // six seconds, pressed in the middle
+    d.drag(x1, y1, (x0 + x1) / 2, y1);
+    d.drag(sx, sy, sx, sy);
+    FCHECK(std::fabs(d.ed.positionForTests() - 1.5) < 0.1);
+    FCHECK(d.ed.pressControl("pgm:Safe Margins"));
+}

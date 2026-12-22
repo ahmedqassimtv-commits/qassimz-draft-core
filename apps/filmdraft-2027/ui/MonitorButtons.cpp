@@ -52,7 +52,7 @@ std::string Editor::monitorButtonTip(const std::string& cmd) {
 
 std::vector<std::string> Editor::defaultBar(bool program) {
     std::vector<std::string> row{"Add Marker", "Mark In", "Mark Out", "Go to In", "step:-1", "play", "step:1", "Go to Out"};
-    if (program) row.insert(row.end(), {"Lift", "Extract", "export-frame", "compare"});
+    if (program) row.insert(row.end(), {"Lift", "Extract", "export-frame", "Safe Margins", "compare"});
     else row.insert(row.end(), {"Insert", "Overwrite", "export-frame"});
     return row;
 }

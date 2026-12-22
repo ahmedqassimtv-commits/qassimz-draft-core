@@ -577,12 +577,12 @@ Result<Workspace> preset(const std::string& app, const std::string& name) {
     if (app == "effect") {
         if (name == "Editing") {
             // Board "Main": the monitors row 392 px over the timeline row 426 px; Source 562 | Program 562 |
-            // Properties 300 above Project 360 | Tools 48 (a 24 px button, 12 px either side) | Timeline 968 | Audio Meters 44.
+            // Properties 300 above Project 384 | Tools 48 (a 24 px button, 12 px either side) | Timeline 912 | Audio Meters 76.
             w.root = split(false, {392, 426}, kids(
                 split(true, {562, 562, 300}, kids(stack({"source", "effect_controls", "audio_clip_mixer", "metadata"}),
                                                   stack({"program"}),
                                                   stack({"properties", "essential_graphics", "lumetri_color"}))),
-                split(true, {360, 48, 968, 44}, kids(stack({"project", "media_browser", "effects", "markers", "history"}),
+                split(true, {384, 48, 912, 76}, kids(stack({"project", "media_browser", "effects", "markers", "history"}),
                                                      stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
         } else if (name == "Assembly") {
             w.root = split(false, {0.78f, 0.22f}, kids(

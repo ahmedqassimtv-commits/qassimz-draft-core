@@ -259,7 +259,13 @@ std::string Editor::hintText() const {
                                   : "Let go to overwrite. Ctrl inserts, Alt copies, Ctrl+Alt swaps.";
     if (m_carried == Carried::Media) return "Let go on a track to overwrite. Ctrl inserts, Alt on a clip replaces it.";
     if (m_hover == "tl:ruler") return "Drag to move the playhead; Shift goes from edit to edit.";
-    if (m_hover != "tl:clips") return {};
+    if (m_hover != "tl:clips")
+        return m_tool == "select" ? "Click to choose, or drag over empty space to choose several. Shift, Alt and Ctrl do more."
+             : m_tool == "blade"  ? "Click a clip to cut it. Shift cuts every track."
+             : m_tool == "pen"    ? "The pen is for the lines on clips."
+             : m_tool == "hand"   ? "Drag the timeline to move along it."
+             : m_tool == "zoom"   ? "Click to look closer; Alt to step back."
+                                  : "Point at a clip in the timeline to see what this tool does there.";
     if (volumeLineAt(m_mouse, nullptr)) return "Drag the line for the clip's volume; Ctrl is finer.";
     switch (editAt(m_mouse)) {
     case E::Move: return "Drag to move. Shift adds to the selection, Alt drags a copy, Ctrl closes the place it leaves.";
@@ -296,7 +302,8 @@ void Editor::paintHints(const Rect& r) {
         work = shownText("Rendering previews");
         done = m_renderProgress;
     }
-    float right = r.right() - 4;
+    m_c->fillRect(r, T(C::panel));
+    float right = r.right() - 14;
     if (!work.empty()) {
         const Rect bar{right - 90, r.y + r.h / 2 - 1.5f, 90, 3};
         m_c->fillRoundRect(bar, 1.5f, T(C::control));
@@ -307,7 +314,7 @@ void Editor::paintHints(const Rect& r) {
         animatingFor(250);
     }
     const std::string s = m_said.empty() ? shownText(hintText()) : m_said;
-    if (!s.empty()) text(s, {r.x + 8, r.y, std::max(0.f, right - r.x - 8), r.h}, 11, m_said.empty() ? C::textMuted : C::text);
+    if (!s.empty()) text(s, {r.x + 14, r.y, std::max(0.f, right - r.x - 14), r.h}, 11.5f, m_said.empty() ? C::textMuted : C::text);
 }
 
 }  // namespace fd

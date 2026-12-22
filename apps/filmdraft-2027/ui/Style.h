@@ -16,8 +16,8 @@ struct C {  // colours (boards)
     // The window's own gap, between panels, is not the picture's margin. Both were #111111, so the space around a
     // monitor's picture and the space between two panels were the same emptiness and the eye joined the panels into one
     // surface whatever the gap's width. The letterbox stays #111111 because it belongs to the picture; the gap is the
-    // window showing through and is darker than everything it separates: panel #1E1E1E, letterbox #111111, this #050505.
-    static constexpr Color gutter = rgb(0x050505);
+    // window showing through and is darker than everything it separates: panel #1E1E1E, letterbox #111111, this black.
+    static constexpr Color gutter = rgb(0x000000);
     // The light theme needs the same relationship, not the same number: its pasteboard is #FFFFFF and its panels #F5F5F5,
     // so a near-black gap would be a hole. This is two steps of the light ramp below the panel - darker than the panel
     // and darker than the picture's white margin, which is the whole point of the value.
@@ -46,15 +46,15 @@ struct C {  // colours (boards)
 
 struct S {  // sizes (design px)
     // Board Main: menu bar 28 + 1 px border, header 40 + 1 px border, 4 px around and between panel groups.
-    static constexpr float menuBar = 29, header = 41, frameMargin = 4;
-    static constexpr float hintStrip = 18;  // what the pointer can do, and what is being worked on, under the panels
+    static constexpr float menuBar = 29, header = 41;
+    static constexpr float hintStrip = 22;  // what the pointer can do, and what is being worked on, under the panels
     // C-Tabs / Main: panel tabs 30 high, text 12 at 8 px, first tab at 10 px, 16 px between, underline 1 px at 26.
     // A width left over after fixed parts have taken their share, never negative and never so small that a label is a
     // single character: a panel can be dragged narrower than the sum of its own offsets, and a negative box draws text
     // backwards across the panel beside it.
     static float fit(float left) { return left < 24.0f ? 24.0f : left; }
 
-    static constexpr float tabRow = 30, tabTextY = 8, tabX = 10, tabGap = 16, tabUnderlineY = 26, tabMenuIcon = 13;
+    static constexpr float tabRow = 30, tabTextY = 6, tabX = 12, tabGap = 22, tabUnderlineY = 23, tabMenuIcon = 13;
     static constexpr float panelRadius = 4, smallPanelRadius = 6;
     // Monitors (Main, C-MonitorFooter, C-Transport): picture to 313, footer rows at 317 / 341 / 360.
     static constexpr float monitorFooter = 79;
@@ -63,6 +63,8 @@ struct S {  // sizes (design px)
     // What the design file (draftui/tokens/md_tokens.json) says, read when the program starts: Editor::load calls
     // take(). The numbers here are the file's own, for a program that cannot find it; a test keeps the two the same.
     static inline float panelGutter = 4;   // spacing-75: between two panels
+    static inline float frameMargin = 2;   // spacing-50: round all the panels
+    static inline float monitorSide = 20;  // spacing-350: either side of a monitor's picture
     static inline float control = 24;      // base-height-s: a tool, a timeline button, one step of a track's header
     static inline float controlGap = 8;    // spacing-100: between two of them
     static inline float stripInset = 12;   // spacing-200: either side of the tools, and before the first button of a row
@@ -73,6 +75,8 @@ struct S {  // sizes (design px)
     static constexpr float toolIcon = 22, smallIcon = 18;
     static void take(const draftui::ThemeTokens& t) {
         panelGutter = t.px("spacing", "spacing-75", panelGutter);
+        frameMargin = t.px("spacing", "spacing-50", frameMargin);
+        monitorSide = t.px("spacing", "spacing-350", monitorSide);
         control = t.px("sizing", "base-height-s", control);
         controlGap = t.px("spacing", "spacing-100", controlGap);
         stripInset = t.px("spacing", "spacing-200", stripInset);
@@ -84,9 +88,7 @@ struct S {  // sizes (design px)
     static float trackHeaders() { return control * 8.5f; }
     static float headerStep(int i) { return stripInset + control * float(i); }  // where step i begins
     // Project (Main): tiles 111 x 62, 117 / 89 apart, footer 31.
-    static constexpr float tileW = 111, tileH = 62, tileStepX = 117, tileStepY = 89, projectFooter = 31;
-    // Properties (Main): rows 28, labels at 10, controls at 114, values end 32 px from the right.
-    static constexpr float propRow = 28, propControlX = 114, propValueRight = 32;
+    static constexpr float tileW = 114, tileH = 64;
 };
 
 }  // namespace fd

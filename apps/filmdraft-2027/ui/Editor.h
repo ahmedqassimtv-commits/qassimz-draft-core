@@ -1279,6 +1279,23 @@ private:
     std::optional<Dialog> m_dialog;
     std::string m_editId;  // the text field being typed in
     std::size_t m_caret = 0;
+    // A number typed into a panel: written when Enter, Tab or a click elsewhere ends the typing; Escape drops it.
+    struct Typing {
+        std::string id, text;
+        double lo = 0, hi = 0;
+        std::function<void(double)> set;
+    };
+    std::optional<Typing> m_typing;
+    void commitTyping();
+    float valueCell(const std::string& id, float x, float cy, double value, const char* unit, double lo, double hi, double perPx, bool on,
+                    std::function<void(double)> set);
+    float m_propScroll = 0, m_propLength = 0;
+    std::set<std::string> m_propFolded;  // the parts of Properties that are not as they are at first
+    bool m_scaleLinked = true;
+    // The stretch of a monitor's ruler on screen, as parts of the whole, and the length it was set for.
+    struct MonitorView { double from = 0, to = 1, of = -1; };
+    MonitorView m_monitorView[2];
+    bool safeMargins() const { return prefBool("Monitor", "Safe Margins", false); }
     std::string* m_editText = nullptr;
 
     // Info / Metadata: what each file is (probed once)

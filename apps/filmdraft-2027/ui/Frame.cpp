@@ -67,7 +67,7 @@ void Editor::paint(Canvas& c, float width, float height) {
                       height - S::menuBar - S::header - 2 * S::frameMargin - S::hintStrip};
             relayout();
             paintWorkspace(m_area);
-            paintHints({m_area.x, height - S::hintStrip - 2, m_area.w, S::hintStrip});
+            paintHints({0, height - S::hintStrip, width, S::hintStrip});
         }
     }
     // The pressed state, in one place for every control. A control that acknowledges the press is the difference
@@ -641,15 +641,13 @@ void Editor::paintGroup(const Group& g) {
     const bool tools = g.panels.size() == 1 && (g.panels[0] == "tools" || g.panels[0] == "audio_meters");
     // Tools and Audio Meters are slim strips without tabs (board Main: #1B1B1B, radius 6).
     if (tools) {
-        m_c->fillRoundRect(r, S::smallPanelRadius, T(C::bar));
-        m_c->strokeRoundRect(r, S::smallPanelRadius, 1, T(C::panelEdge));
+        m_c->fillRoundRect(r, S::panelRadius, T(C::panel));
         m_c->pushClip(r);
         paintPanel(g.panels[0], r);
         m_c->popClip();
         return;
     }
     m_c->fillRoundRect(r, S::panelRadius, T(C::panel));
-    m_c->strokeRoundRect(r, S::panelRadius, 1, T(C::panelEdge));
     // Tabs (C-Tabs): 12 px, 16 apart from 10; the active one #F2F2F2 with the ≡ menu and a 1 px amber underline.
     m_c->pushClip({r.x, r.y, r.w, S::tabRow});
     // The row itself, under the tabs: what is empty in it carries the whole group, and the wheel goes through the tabs.
@@ -677,8 +675,8 @@ void Editor::paintGroup(const Group& g) {
         const bool active = i == g.active, isTimeline = p == "timeline";
         const float tw = std::min(measure(title, 12), r.w - 60);
         const float lead = isTimeline ? 16.f : 0.f;  // the sequence tab's close button (C-Tabs)
-        const float need = lead + tw + (active ? 6 + S::tabMenuIcon : 0);
-        if (overflow || x + need > r.right() - 34) {
+        const float need = lead + tw + 6 + S::tabMenuIcon;
+        if (overflow || x + need > r.right() - 40) {
             overflow = true;
             hidden.push_back(i);
             continue;
@@ -688,8 +686,8 @@ void Editor::paintGroup(const Group& g) {
         if (isTimeline) iconOnLabel("close", x, tabLabel, 10, C::textMuted);
         text(title, tabLabel, 12, active || hot(id) ? C::textStrong : C::textMuted);
         if (active) {
-            m_c->fillRect({x, r.y + S::tabUnderlineY, lead + tw, 1}, T(C::accent));
-            const Rect mr{x + lead + tw + 6, r.y + 8, S::tabMenuIcon, S::tabMenuIcon};
+            m_c->fillRect({x, r.y + S::tabUnderlineY, need, 1}, T(C::accent));
+            const Rect mr{x + lead + tw + 6, r.y + S::tabTextY, S::tabMenuIcon, S::tabMenuIcon};
             iconOnLabel("menu", mr.x, tabLabel, S::tabMenuIcon, hot("tabmenu:" + p) ? C::textStrong : C::textMuted);
             auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);
             mh.down = [this, p, mr](const Mouse&) { panelMenu(p, mr.x, mr.bottom() + 4); };
@@ -703,10 +701,11 @@ void Editor::paintGroup(const Group& g) {
         };
         ht.dbl = [this](const Mouse&) { command("Maximize Frame"); };
         ht.right = [this, p](const Mouse& m) { panelMenu(p, m.x, m.y); };
-        x += lead + tw + (active ? 6 + S::tabMenuIcon : 0) + S::tabGap;
+        x += need + S::tabGap;
     }
     if (overflow) {
-        const Rect o{r.right() - 30, r.y + 9, 24, 12};
+        const Rect o{r.right() - 28, r.y + 7, 24, 12};
+        m_c->fillRect({r.right() - 36, r.y + 5, 1, 16}, T(C::divider));
         icon("chevron-right", {o.x, o.y, 12, 12}, C::textMuted);
         icon("chevron-right", {o.x + 7, o.y, 12, 12}, C::textMuted);
         auto& oh = hit({o.x - 4, r.y + 2, 32, 26}, "overflow:" + g.stack);

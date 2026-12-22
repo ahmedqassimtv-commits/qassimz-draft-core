@@ -64,3 +64,23 @@
 2. Fade والانتقالات باليد، والكيفريمات على خط الصوت والشفافية.
 3. Ripple لتراك واحد، والوضع المغناطيسي، وقفل الكليب في زمنه.
 4. التايم لاينات المتعددة، وإخفاء التراكات.
+
+## The panels, measured against the reference video (22 December 2026)
+
+Every size below was read in pixels from the owner's recording and is taken from `md_tokens.json` when the program
+starts (`Style.h`, `S::take`); a test keeps the program's own numbers and the file's the same.
+
+| What | Size | Token |
+|---|---|---|
+| between two panels | 4 | `spacing-75` |
+| round all the panels | 2 | `spacing-50` |
+| a tool, a timeline button, a transport button | 24, 8 apart | `base-height-s`, `spacing-100` |
+| either side of the tools, start of a row | 12 | `spacing-200` |
+| either side of a monitor's picture | 20 | `spacing-350` |
+| a track | 40 | `base-height-l` |
+
+- Monitors: a ruler of the time shown, a bar under it that looks closer, buttons on one or two lines with the rest
+  behind arrows, safe margins over the picture.
+- Project: where this is, search and count, the items in their own frame with name, length and what they hold, sorting.
+- Properties: rows of 32; numbers are pulled or typed; a diamond adds and removes a keyframe; Fill, Fit, Crop, speed.
+- Not built, and shown disabled with the reason: rulers and guides, freeform view, search bins, automate to sequence.
