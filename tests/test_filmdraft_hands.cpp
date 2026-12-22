@@ -829,7 +829,7 @@ FTEST(filmdraft_a_fade_is_pulled_from_the_corner) {
     d.ed.key('Z', kCtrl | kShift);
     d.paint();
     const auto now = d.ed.fadeHandleForTests(d.a, false);
-    FCHECK(std::fabs(now.x + now.w / 2 - (area.x + area.w / 2)) < 3);
+    FCHECK(std::fabs(now.x + now.w / 2 - 6 - (area.x + area.w / 2)) < 3);  // just past the box
     d.ed.mouseDown(now.x + 4, now.y + 4, 0, true, 0);
     d.ed.mouseUp(now.x + 4, now.y + 4, 0);
     d.paint();

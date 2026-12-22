@@ -329,7 +329,7 @@ void Editor::paintLine(const ClipView& c, const Rect& area) {
 // ---------------------------------------------------------------- fades
 Rect Editor::fadeHandle(const ClipView& c, bool out) const {
     const Rect a = lineArea(c);
-    const float reach = float((out ? c.fadeOut : c.fadeIn) * m_pxPerSec), x = out ? a.right() - std::max(reach, 9.f) : a.x + std::max(reach, 9.f);
+    const float reach = float((out ? c.fadeOut : c.fadeIn) * m_pxPerSec), x = out ? a.right() - std::max(reach + (reach > 0 ? 6.f : 0.f), 9.f) : a.x + std::max(reach + (reach > 0 ? 6.f : 0.f), 9.f);  // just past the box
     return {x - 4.5f, a.y + 2, 9, 9};
 }
 
@@ -365,24 +365,30 @@ void Editor::pressFade(const Mouse& m, const FadeHit& hit) {
         [this](const Mouse&) { m_fadeNow = -1; }, Cursor::SizeWE);
 }
 
-// What a fade takes away is darkened, with the line it rises along; the handle is there when the clip is pointed at.
+// A fade is an item on the clip's end: a see-through box as long as the fade, its name, and a ramp that rises as the clip
+// comes up and falls as it goes. The handle is beside it when the clip is pointed at.
 void Editor::paintFades(const ClipView& c, const Rect& a) {
     if (a.w < 6) return;
-    const auto wedge = [&](float x0, float x1) {  // nothing at x0, all of it at x1
-        m_c->fillPolygon({{x0, a.bottom()}, {x0, a.y}, {x1, a.y}}, rgba(0x00000099));
-        m_c->polyline({{x0, a.bottom()}, {x1, a.y}}, 1.5f, rgba(0xFFFFFFCC));
+    const auto box = [&](bool out, float w) {
+        const Rect r{out ? a.right() - w : a.x, a.y, w, a.h - 1};
+        if (r.w < 3) return;
+        m_c->fillRoundRect(r, 3, rgba(0x00000073));
+        const float in = std::min(1.5f, r.w / 4), l = r.x + in, t = r.y + in, e = r.right() - in, d = r.bottom() - in;
+        m_c->fillPolygon(out ? std::vector<Canvas::Point>{{l, t}, {e, d}, {l, d}} : std::vector<Canvas::Point>{{e, t}, {e, d}, {l, d}}, rgba(0xFFFFFF4D));
+        if (r.w >= 26 && r.h >= 22) text("Fade", {r.x + 6, r.y + 3, r.w - 10, 13}, 10.5f, rgba(0xFFFFFFE6));
+        m_c->strokeRoundRect(r, 3, 1.5f, rgba(0xC8C8C8E6));
     };
-    if (c.fadeIn > 0) wedge(a.x, a.x + float(c.fadeIn * m_pxPerSec));
-    if (c.fadeOut > 0) wedge(a.right(), a.right() - float(c.fadeOut * m_pxPerSec));
+    if (c.fadeIn > 0) box(false, std::min(a.w, float(c.fadeIn * m_pxPerSec)));
+    if (c.fadeOut > 0) box(true, std::min(a.w, float(c.fadeOut * m_pxPerSec)));
     if (a.w < 28 || m_tool != "select" || m_tracks[c.track].locked) return;
     const bool over = m_mouseIn && m_mouse.x >= a.x && m_mouse.x < a.right() && m_mouse.y >= a.y - 14 && m_mouse.y < a.bottom() && !m_drag;
     for (const bool out : {false, true}) {
         if (!over && m_fadeNow < 0 && (out ? c.fadeOut : c.fadeIn) <= 0) continue;
         if (m_fadeNow >= 0 && !m_selected.count(c.id)) continue;
         const Rect h = fadeHandle(c, out);
-        m_c->fillRoundRect(h, 2, rgba(0x000000B3));
-        m_c->strokeRoundRect(h, 2, 1.2f, rgb(0xFFFFFF));
-        m_c->fillPolygon(out ? std::vector<Canvas::Point>{{h.x + 2, h.y + 2}, {h.right() - 2, h.bottom() - 2}, {h.x + 2, h.bottom() - 2}} : std::vector<Canvas::Point>{{h.right() - 2, h.y + 2}, {h.right() - 2, h.bottom() - 2}, {h.x + 2, h.bottom() - 2}}, rgb(0xFFFFFF));
+        m_c->fillRoundRect(h, 2, rgba(0x3A3A3AE6));
+        m_c->strokeRoundRect(h, 2, 1, rgb(0xC8C8C8));
+        m_c->fillPolygon(out ? std::vector<Canvas::Point>{{h.x + 2, h.y + 2}, {h.right() - 2, h.bottom() - 2}, {h.x + 2, h.bottom() - 2}} : std::vector<Canvas::Point>{{h.right() - 2, h.y + 2}, {h.right() - 2, h.bottom() - 2}, {h.x + 2, h.bottom() - 2}}, rgb(0xDCDCDC));
     }
 }
 
