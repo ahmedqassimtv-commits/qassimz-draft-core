@@ -278,6 +278,9 @@ public:
     Result<void> rateStretchClip(Sequence& seq, ObjectId clipId, Time newDuration);
     Result<void> removeClip(Sequence& seq, ObjectId clipId);
     Result<void> moveClip(Sequence& seq, ObjectId clipId, Time newStart, ObjectId newTrack = 0);
+    // A move that lands on what is already there: the covered span of the destination is overwritten, split where the
+    // moved clip starts and ends inside it, and nothing else moves. One undo step, like every other edit here.
+    Result<void> moveOverwrite(Sequence& seq, ObjectId clipId, Time newStart, ObjectId newTrack = 0);
     // Trim: change in/out by moving edges (ripple not applied).
     Result<void> trimClip(Sequence& seq, ObjectId clipId, Time newStart, Time newDuration);
     // Razor: split clip at timeline time t; returns new right-hand clip.

@@ -71,6 +71,10 @@ Editor::~Editor() {
 }
 
 bool Editor::load(std::string& error) {
+    // The menus are popup windows of their own, and a throw inside their window procedure would end the process with
+    // 0xC000041D and nothing written down. draftui catches it and hands it here, so it lands in the same event log as
+    // every other failure - one writer, one file.
+    draftui::setMenuErrorReporter([this](const std::string& what) { logEvent("Menu", what); });
     loadPrefs();
     applyLanguage();  // Arabic strings and the mirrored layout, from Preferences > Appearance
     loadShortcuts();
@@ -761,26 +765,51 @@ void Editor::startSandbox() {
     });
 }
 
+// The checker thread's answer to its own failure: the file it was on is refused with the reason, so the import ends
+// with a sentence the interface can show instead of the process ending with nothing.
+void Editor::refuseOnCheckerFailure(const std::string& why) {
+    std::lock_guard lock(m_sandboxLock);
+    SandboxVerdict sv;
+    sv.path = m_sandboxCurrent;
+    sv.verdict = QD_SANDBOX_CRASHED;
+    sv.reason = "the media checker failed: " + why;
+    m_sandboxDone.push_back(std::move(sv));
+    m_sandboxPending.clear();
+}
+
 void Editor::checkThenImport(const std::vector<std::string>& paths) {
     if (paths.empty() || m_exporting || !m_project) return;
     startSandbox();
-    // One import at a time: the worker answers one file at a time, so a second import waits for the first to finish
-    // rather than interleaving its files with it. The wait is on the interface thread but the first import's checking
-    // has already been running, and the window has been painting, so what is waited for here is only what is left.
-    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    // One import at a time, and the interface never waits for it. The join that used to be here ran on the thread that
+    // draws the window, so a checker that took a moment froze the program - which is the freeze the owner reported on
+    // the Import button and on a double-click in the project panel, both of which come through here before a single
+    // file has been imported. A second import while the checker is working is added to what the running thread checks
+    // next. Only a scripted run waits, in checkThenImportAndWait below, and a script has no window to keep alive.
+    bool start = false;
     {
         std::lock_guard lock(m_sandboxLock);
-        m_sandboxDone.clear();
-        m_sandboxCurrent.clear();
+        m_sandboxPending.insert(m_sandboxPending.end(), paths.begin(), paths.end());
+        m_sandboxTotal += paths.size();
+        m_sandboxBusy = true;
+        if (!m_sandboxRunning.exchange(true)) start = true;
     }
-    m_sandboxTotal = paths.size();
-    m_sandboxFinished = 0;
-    m_sandboxBusy = true;
-    m_sandboxThread = std::thread([this, paths] {
+    if (!start) return;
+    // The previous thread has finished (m_sandboxRunning was false), so this join returns at once.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    m_sandboxThread = std::thread([this] {
+        // An exception that leaves this thread ends the whole program: std::terminate, no message, no dump the user
+        // can find. Pressing Import would sometimes close the program outright, and this is the only thread the import
+        // starts. Whatever goes wrong in the checker becomes a refused file with its own words, which the interface
+        // already shows and logs, and the drain is still posted so the window settles instead of staying busy.
+        try {
         if (m_sandboxStart.joinable()) m_sandboxStart.join();
-        for (const auto& p : paths) {
+        for (;;) {
+            std::string p;
             {
                 std::lock_guard lock(m_sandboxLock);
+                if (m_sandboxPending.empty()) break;
+                p = m_sandboxPending.front();
+                m_sandboxPending.erase(m_sandboxPending.begin());
                 m_sandboxCurrent = p;
             }
             qd_sandbox_frame f{};
@@ -796,7 +825,13 @@ void Editor::checkThenImport(const std::vector<std::string>& paths) {
             ++m_sandboxFinished;
             m_host.post([this] { drainSandbox(); });
         }
+        } catch (const std::exception& e) {
+            refuseOnCheckerFailure(e.what());
+        } catch (...) {
+            refuseOnCheckerFailure("an exception with no message");
+        }
         m_sandboxBusy = false;
+        m_sandboxRunning = false;
         m_host.post([this] { drainSandbox(); });
     });
 }
