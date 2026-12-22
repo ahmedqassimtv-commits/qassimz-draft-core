@@ -195,6 +195,7 @@ void Editor::relayout() {
     m_layoutW = m_area.w;
     m_layoutH = m_area.h;
     m_layoutDirty = false;
+    m_layoutFollow = true;
     workspaceCall("workspace.layout", "");
 }
 
@@ -207,6 +208,7 @@ void Editor::saveWorkspace() {
 
 void Editor::switchWorkspace(const std::string& name) {
     saveWorkspace();
+    m_glide.forget();
     const std::string saved = readFile(u8str(u8path(m_host.settingsDir()) / "Workspaces" / (name + ".json")));
     Json ws;
     if (auto j = Json::parse(saved); j && j.value().contains("layout")) ws = j.value();
@@ -443,7 +445,11 @@ void Editor::refresh() {
             if (a[i].at("pan").isNumber()) t.pan = a[i].at("pan").asNumber();
             t.target = i == 0;  // V1 and A1 are the targets of a new sequence (Premiere)
             for (const auto& b : before)
-                if (b.id == t.id) t.target = b.target;
+                if (b.id == t.id) {  // its target and its place on screen, until the next paint sets them
+                    t.target = b.target;
+                    t.y = b.y;
+                    t.h = b.h;
+                }
             m_tracks.push_back(t);
             for (const Json& c : a[i].at("clips").isArray() ? a[i].at("clips").asArray() : Json::Array{}) {
                 ClipView v;
@@ -1349,6 +1355,7 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (enabled(cmd)) return {};
     if (const std::string* r = lookUp(notPossible(), cmd)) return *r;
     if (const std::string* r = lookUp(notWired(), cmd)) return *r;
+    if (cmd == "Delete this Workspace") return "this one comes with the program; only workspaces you saved can be deleted";
     // Disabled by the state of the project: say which state.
     if (!m_project) return "open or make a project first";
     if (m_exporting) return "wait for the export to finish";
@@ -1410,6 +1417,11 @@ bool Editor::enabled(const std::string& cmd) const {
         cmd.rfind("quality:", 0) == 0 || cmd.rfind("label:", 0) == 0)
         return true;
     if (kPanelOf.count(cmd)) return true;
+    if (cmd == "Reset to Saved Layout" || cmd == "Save Changes to this Workspace" || cmd == "Save as New Workspace…" || cmd == "Lock Workspace") return true;
+    if (cmd == "Delete this Workspace") {
+        const auto own = ownWorkspaces();
+        return std::find(own.begin(), own.end(), m_workspaceName) != own.end();
+    }
     if (!p) return false;
     if (cmd == "Save" || cmd == "Save As…" || cmd == "Save a Copy…" || cmd == "Import…" || cmd == "Close Project") return idle;
     if (cmd == "Revert") return idle && !m_projectPath.empty() && m_dirty;
@@ -1473,6 +1485,7 @@ bool Editor::enabled(const std::string& cmd) const {
 
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "Lock Workspace") return workspaceLocked();
     if (cmd == "High Quality Playback") return m_quality > 0.75f;
     if (cmd == "Multi-Camera View") return m_multicam.on;
     if (cmd.rfind("Select Camera ", 0) == 0) return activeAngle() + 1 == std::atoi(cmd.c_str() + 14);
@@ -1510,6 +1523,22 @@ void Editor::command(const std::string& cmd) {
     if (cmd.rfind("open:", 0) == 0) { openProject(cmd.substr(5)); return; }
     if (cmd.rfind("theme:", 0) == 0) { setTheme(cmd.substr(6)); return; }
     if (cmd.rfind("workspace:", 0) == 0) { switchWorkspace(cmd.substr(10)); return; }
+    if (cmd == "Reset to Saved Layout") { resetWorkspace(); return; }
+    if (cmd == "Save Changes to this Workspace") { keepWorkspace(); return; }
+    if (cmd == "Save as New Workspace…") {
+        askText("New Workspace", m_workspaceName + " 2", [this](const std::string& t) { keepWorkspaceAs(t); });
+        return;
+    }
+    if (cmd == "Delete this Workspace") {
+        if (m_host.ask("Delete Workspace", "Delete the workspace \"" + m_workspaceName + "\"?", 2) == 0) deleteWorkspace(m_workspaceName);
+        return;
+    }
+    if (cmd == "Lock Workspace") {
+        m_prefs[prefKey("Workspace", "Locked")] = !workspaceLocked();
+        savePrefs();
+        m_host.invalidate();
+        return;
+    }
     if (cmd == "Keyboard Shortcuts…" || cmd == "Keyboard Shortcuts") { openShortcuts(); return; }
     if (cmd == "Command Palette…") { openPalette(); return; }
     if (cmd == "Trim Edit") { toggleTrimMode(); return; }
@@ -1804,7 +1833,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     m_mouseIn = true;
     if (m_drag) {
         if (m_drag->move) m_drag->move(m_mouse);
-        m_host.setCursor(m_drag->cursor);
+        if (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit)) m_host.setCursor(m_drag->cursor);
         m_host.invalidate();
         return;
     }
@@ -1816,7 +1845,17 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
             cursor = it->cursor;
             break;
         }
-    m_host.setCursor(cursor);
+    if (over == "tl:clips") {
+        const pointer::Edit e = editAt(m_mouse);
+        if (!m_host.setEditPointer(e)) {
+            using E = pointer::Edit;
+            const bool edge = e == E::TrimIn || e == E::TrimOut || e == E::RippleIn || e == E::RippleOut || e == E::Roll || e == E::StretchIn ||
+                              e == E::StretchOut || e == E::Slip || e == E::Slide;
+            m_host.setCursor(edge ? Cursor::SizeWE : e == E::Cut || e == E::CutAll ? Cursor::Blade : e == E::Pan ? Cursor::Move : Cursor::Arrow);
+        }
+    } else {
+        m_host.setCursor(cursor);
+    }
     if (over != m_hover) {
         // moving between neighbouring controls keeps a shown tooltip at once (board Tooltips: 0 ms)
         const bool keep = m_tipShown && !over.empty();

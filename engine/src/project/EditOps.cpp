@@ -554,6 +554,62 @@ Result<void> Editor::moveOverwrite(Sequence& seq, ObjectId clipId, Time newStart
     });
 }
 
+Result<std::vector<ObjectId>> Editor::placeClips(Sequence& seq, std::vector<Placement> places, bool copy) {
+    struct Move {
+        TrackPtr from, to;
+        ClipPtr clip;
+        Time start;
+    };
+    std::vector<Move> moves;
+    std::set<ObjectId> listed;
+    for (const auto& p : places) listed.insert(p.clip);
+    const std::size_t asked = places.size();
+    for (std::size_t i = 0; i < asked; ++i) {
+        const Placement p = places[i];
+        const auto members = membersOf(seq, p.clip, m_linkedSelection);
+        if (members.empty()) return makeError("clip not found");
+        const Time by = p.start - members.front().clip->start;
+        for (const auto& m : members)
+            if (m.clip->id != p.clip && listed.insert(m.clip->id).second) places.push_back({m.clip->id, m.clip->start + by, 0});
+    }
+    for (const auto& p : places) {
+        auto [track, clip] = seq.findClip(p.clip);
+        TrackPtr to = p.track ? seq.findTrack(p.track) : track;
+        if (!to || to->type != track->type) return makeError("invalid destination track");
+        if (to->locked || (track->locked && !copy)) return makeError("track is locked");
+        if (p.start < Time{}) return makeError("cannot move before 0");
+        moves.push_back({track, to, clip, p.start});
+    }
+    std::vector<ObjectId> out;
+    auto r = edit(seq, copy ? "Copy Clips" : "Move Clips", [this, &seq, &moves, &out, copy]() -> Result<void> {
+        std::map<ObjectId, ObjectId> groups;  // copies are linked among themselves, not to the clips they came from
+        for (auto& m : moves) {
+            m.clip = seq.findClip(m.clip->id).second;
+            if (!m.clip) return makeError("clip vanished");
+            if (copy) {
+                m.clip = m.clip->clone();
+                if (m.clip->linkGroup) {
+                    auto [it, fresh] = groups.emplace(m.clip->linkGroup, 0);
+                    if (fresh) it->second = generateId();
+                    m.clip->linkGroup = it->second;
+                }
+            } else {
+                std::erase(m.from->clips, m.clip);
+            }
+        }
+        for (const auto& m : moves) clearRange(*m.to, m.start, m.start + m.clip->duration);
+        for (const auto& m : moves) {
+            m.clip->start = m.start;
+            m.to->clips.push_back(m.clip);
+            m.to->sortClips();
+            out.push_back(m.clip->id);
+        }
+        return checkTimeline(seq, m_project->media);
+    });
+    if (!r) return r.error();
+    return out;
+}
+
 Result<void> Editor::liftRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds) {
     if (out <= in) return makeError("out must be after in");
     std::vector<TrackPtr> tracks;

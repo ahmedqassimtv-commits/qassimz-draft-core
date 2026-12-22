@@ -29,6 +29,8 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include <iterator>
 #include <cstdio>
@@ -303,6 +305,7 @@ public:
     }
     std::string popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) override;
     void setCursor(fd::Cursor c) override;
+    bool setEditPointer(pointer::Edit e) override;
     void capture(bool on) override { if (on) SetCapture(m_hwnd); else ReleaseCapture(); }
     std::vector<std::string> openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) override;
     std::string saveFile(const std::string& title, const std::vector<fd::FileType>& types, const std::string& ext,
@@ -437,6 +440,9 @@ private:
     std::string m_splashText = "Starting…";
     float m_splashProgress = 0;
     HCURSOR m_cursor = LoadCursorW(nullptr, IDC_ARROW);
+    // The timeline's pointers, drawn once for each screen scale and kept (apps/shared/EditPointer.h).
+    struct CursorCloser { void operator()(HCURSOR c) const { if (c) DestroyCursor(c); } };
+    std::map<std::pair<int, int>, std::unique_ptr<std::remove_pointer_t<HCURSOR>, CursorCloser>> m_editCursors;
     bool m_tracking = false;
 };
 
@@ -728,6 +734,62 @@ void AppShell::setCursor(fd::Cursor c) {
     }
     m_cursor = LoadCursorW(nullptr, id);
     SetCursor(m_cursor);
+}
+
+bool AppShell::setEditPointer(pointer::Edit e) {
+    if (e == pointer::Edit::Pan || e == pointer::Edit::Text || e == pointer::Edit::Zoom || e == pointer::Edit::ZoomOut || e == pointer::Edit::Pen ||
+        e == pointer::Edit::None || e == pointer::Edit::Move) {
+        const wchar_t* id = e == pointer::Edit::Pan ? IDC_HAND : e == pointer::Edit::Text ? IDC_IBEAM
+                          : e == pointer::Edit::Zoom || e == pointer::Edit::ZoomOut || e == pointer::Edit::Pen ? IDC_CROSS : IDC_ARROW;
+        m_cursor = LoadCursorW(nullptr, id);
+        SetCursor(m_cursor);
+        return true;
+    }
+    const float scale = m_scale.factor();
+    auto& held = m_editCursors[{int(e), int(std::lround(scale * 100))}];
+    if (!held) {
+        const pointer::Picture p = pointer::draw(e, scale);
+        if (p.empty()) return false;
+        // a 32-bit colour bitmap with its own alpha; Windows wants a mask beside it and does not use it
+        BITMAPV5HEADER h{};
+        h.bV5Size = sizeof h;
+        h.bV5Width = p.width;
+        h.bV5Height = -p.height;  // top row first
+        h.bV5Planes = 1;
+        h.bV5BitCount = 32;
+        h.bV5Compression = BI_BITFIELDS;
+        h.bV5RedMask = 0x00FF0000;
+        h.bV5GreenMask = 0x0000FF00;
+        h.bV5BlueMask = 0x000000FF;
+        h.bV5AlphaMask = 0xFF000000;
+        void* bits = nullptr;
+        HDC dc = GetDC(nullptr);
+        HBITMAP colour = CreateDIBSection(dc, reinterpret_cast<const BITMAPINFO*>(&h), DIB_RGB_COLORS, &bits, nullptr, 0);
+        ReleaseDC(nullptr, dc);
+        HBITMAP mask = CreateBitmap(p.width, p.height, 1, 1, nullptr);
+        if (colour && mask && bits) {
+            auto* out = static_cast<std::uint8_t*>(bits);
+            for (std::size_t i = 0; i + 3 < p.rgba.size(); i += 4) {
+                out[i] = p.rgba[i + 2];
+                out[i + 1] = p.rgba[i + 1];
+                out[i + 2] = p.rgba[i];
+                out[i + 3] = p.rgba[i + 3];
+            }
+            ICONINFO info{};
+            info.fIcon = FALSE;
+            info.xHotspot = DWORD(p.hotX);
+            info.yHotspot = DWORD(p.hotY);
+            info.hbmMask = mask;
+            info.hbmColor = colour;
+            held.reset(static_cast<HCURSOR>(CreateIconIndirect(&info)));
+        }
+        if (colour) DeleteObject(colour);
+        if (mask) DeleteObject(mask);
+        if (!held) return false;
+    }
+    m_cursor = held.get();
+    SetCursor(m_cursor);
+    return true;
 }
 
 std::vector<std::string> AppShell::openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) {

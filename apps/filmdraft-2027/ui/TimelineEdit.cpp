@@ -1,0 +1,448 @@
+// FilmDraft Pro 2027 - editing on the timeline by hand. One rule (apps/shared/EditPointer.h) decides from the place, the
+// tool and the modifiers what a press would do; the pointer shows it, the press starts it, the clips are drawn where the
+// hand is taking them while it is made, and the engine makes the edit when the button is released.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "../../shared/Waveform.h"
+#include "Editor.h"
+#include "Style.h"
+
+namespace fd {
+using namespace draftui;
+using E = pointer::Edit;
+
+namespace {
+bool same(double a, double b) { return std::fabs(a - b) < 1e-6; }
+bool startEdge(E e) { return e == E::TrimIn || e == E::RippleIn || e == E::StretchIn; }
+}  // namespace
+
+const Editor::ClipView* Editor::clipAt(float x, float y, const Rect& tracks) const {
+    for (const auto& c : m_clips) {
+        if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it cannot be under the pointer
+        const TrackView& t = m_tracks[c.track];
+        const float ry = tracks.y + t.y - m_trackScroll;
+        if (y >= ry && y < ry + t.h && x >= float(timeToX(c.start)) && x < float(timeToX(c.start + c.duration))) return &c;
+    }
+    return nullptr;
+}
+
+// The picture and the sound of one take lie at the same time with the same source: while linked selection is on they
+// are picked up, and drawn moving, together. The engine keeps the real links and edits both.
+std::vector<qd_id> Editor::partnersOf(const ClipView& c) const {
+    std::vector<qd_id> out;
+    if (!m_linked || c.media.empty() || c.track >= m_tracks.size()) return out;
+    for (const auto& o : m_clips)
+        if (o.id != c.id && o.track < m_tracks.size() && o.media == c.media && m_tracks[o.track].video != m_tracks[c.track].video &&
+            same(o.start, c.start) && same(o.duration, c.duration) && same(o.sourceIn, c.sourceIn))
+            out.push_back(o.id);
+    return out;
+}
+
+E Editor::editAt(const Mouse& m) const {
+    pointer::Place p;
+    p.x = m.x;
+    if (const ClipView* c = clipAt(m.x, m.y, m_tlTracks)) {
+        p.overClip = !m_tracks[c->track].locked && !m_exporting;
+        p.clipLeft = float(timeToX(c->start));
+        p.clipRight = float(timeToX(c->start + c->duration));
+        for (const auto& o : m_clips) {
+            if (o.track != c->track || o.id == c->id) continue;
+            p.touchesLeft = p.touchesLeft || same(o.start + o.duration, c->start);
+            p.touchesRight = p.touchesRight || same(o.start, c->start + c->duration);
+        }
+    }
+    unsigned mods = 0;
+    if (m.mods & ModShift) mods |= pointer::Shift;
+    if (m.mods & ModCtrl) mods |= pointer::Ctrl;
+    if (m.mods & ModAlt) mods |= pointer::Alt;
+    return pointer::pointerAt(m_tool, mods, p);
+}
+
+void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
+    m_focus = "timeline";
+    m_sourceActive = false;
+    const E edit = editAt(m);
+    const ClipView* under = clipAt(m.x, m.y, tracks);
+    if (edit == E::Pan) {
+        const double s0 = m_scrollSec;
+        const float x0 = m.x, y0 = m.y, t0 = m_trackScroll;
+        startDrag([this, s0, x0, y0, t0](const Mouse& mm) {
+            m_scrollSec = std::max(0.0, s0 - (mm.x - x0) / m_pxPerSec);
+            m_trackScroll = std::max(0.f, t0 - (mm.y - y0));
+        }, nullptr, Cursor::Move);
+        return;
+    }
+    if (edit == E::Zoom || edit == E::ZoomOut) {  // the time under the pointer stays under it
+        const double at = xToTime(m.x);
+        m_pxPerSec = std::clamp(m_pxPerSec * (edit == E::Zoom ? 2.0 : 0.5), 0.5, 4000.0);
+        m_scrollSec = std::max(0.0, at - double(m.x - m_tlArea.x) / m_pxPerSec);
+        return;
+    }
+    if (edit == E::SelectForward || edit == E::SelectForwardTrack || edit == E::SelectBack || edit == E::SelectBackTrack) {
+        const bool forward = edit == E::SelectForward || edit == E::SelectForwardTrack;
+        const bool oneTrack = edit == E::SelectForwardTrack || edit == E::SelectBackTrack;
+        const double at = xToTime(m.x);
+        std::size_t row = m_tracks.size();
+        for (std::size_t i = 0; i < m_tracks.size(); ++i)
+            if (const float ry = tracks.y + m_tracks[i].y - m_trackScroll; m.y >= ry && m.y < ry + m_tracks[i].h) row = i;
+        m_selected.clear();
+        m_gap = {};
+        for (const auto& c : m_clips) {
+            if (c.track >= m_tracks.size() || m_tracks[c.track].locked || (oneTrack && c.track != row)) continue;
+            if (forward ? c.start + c.duration > at : c.start <= at) m_selected.insert(c.id);
+        }
+        const std::optional<ClipView> held = under && m_selected.count(under->id) ? std::optional<ClipView>(*under) : std::nullopt;
+        refresh();
+        if (held) beginGesture(m, tracks, *held, E::Move);
+        return;
+    }
+    if (!under) {  // empty track: the gap that is there, or a rectangle that chooses clips
+        if (!(m.mods & ModShift)) m_selected.clear();
+        m_gap = {};
+        qd_id track = 0;
+        for (const TrackView& t : m_tracks) {
+            const float ry = tracks.y + t.y - m_trackScroll;
+            if (m.y >= ry && m.y < ry + t.h && !t.locked) track = t.id;
+        }
+        if (track) selectGap(track, xToTime(m.x));
+        refresh();
+        if (m_tool != "select") return;
+        const std::set<qd_id> had = m_selected;
+        const Rect start{m.x, m.y, 0, 0};
+        startDrag([this, start, had, tracks](const Mouse& mm) {
+            if (!m_gesture.box && std::hypot(mm.x - start.x, mm.y - start.y) < 4) return;
+            const Rect box{std::min(start.x, mm.x), std::min(start.y, mm.y), std::fabs(mm.x - start.x), std::fabs(mm.y - start.y)};
+            m_gesture.box = box;
+            m_gap = {};
+            m_selected = had;
+            for (const auto& c : m_clips) {
+                if (c.track >= m_tracks.size() || m_tracks[c.track].locked) continue;
+                const TrackView& t = m_tracks[c.track];
+                const float ry = tracks.y + t.y - m_trackScroll;
+                if (box.y < ry + t.h && box.bottom() > ry && box.x < float(timeToX(c.start + c.duration)) && box.right() > float(timeToX(c.start)))
+                    m_selected.insert(c.id);
+            }
+        },
+        [this](const Mouse&) {
+            m_gesture = {};
+            refresh();
+        },
+        Cursor::Arrow);
+        return;
+    }
+    m_gap = {};
+    const ClipView c = *under;  // a copy: refresh() below rebuilds the list it came from
+    if (edit == E::Cut || edit == E::CutAll) {
+        double at = xToTime(m.x);
+        if (m_snap) {
+            double s = 0;
+            if (qd_snap(m_project, m_seq, at, 6 / m_pxPerSec, m_position, 0, &s) == 1) at = s;
+        }
+        at = onFrame(at);
+        bool any = false;
+        const std::vector<ClipView> all = m_clips;
+        for (const auto& o : all) {
+            if ((edit == E::Cut && o.id != c.id) || o.track >= m_tracks.size() || m_tracks[o.track].locked) continue;
+            if (at <= o.start + 1e-6 || at >= o.start + o.duration - 1e-6) continue;
+            any = qd_clip_split(m_project, m_seq, o.id, at) != 0 || any;
+        }
+        if (any) edited();
+        return;
+    }
+    const bool onEdge = edit == E::TrimIn || edit == E::TrimOut || edit == E::RippleIn || edit == E::RippleOut || edit == E::Roll;
+    if (dbl) {
+        if (onEdge) {  // an edit: Trim Edit on it
+            const bool in = edit == E::TrimIn || edit == E::RippleIn || (edit == E::Roll && m.x - float(timeToX(c.start)) < float(timeToX(c.start + c.duration)) - m.x);
+            seek(in ? c.start : c.start + c.duration);
+            if (!m_trim.active) toggleTrimMode();
+            return;
+        }
+        for (std::size_t i = 0; i < m_media.size(); ++i)  // a clip: its source in the Source monitor
+            if (m_media[i].path == c.media) openInSource(int(i));
+        return;
+    }
+    const std::vector<qd_id> with = m.mods & ModAlt ? std::vector<qd_id>{} : partnersOf(c);
+    if (m.mods & ModShift) {
+        const bool drop = m_selected.count(c.id) != 0;
+        std::vector<qd_id> both = with;
+        both.push_back(c.id);
+        for (const qd_id id : both) {
+            if (drop) m_selected.erase(id);
+            else m_selected.insert(id);
+        }
+    } else if (!m_selected.count(c.id)) {
+        m_selected = {c.id};
+        m_selected.insert(with.begin(), with.end());
+    }
+    refresh();
+    // The track may be gone by now: refresh() rebuilt the lists from the project, so the index is checked again. A clip
+    // whose track is gone is treated as locked, which is what it is in effect.
+    if (c.track >= m_tracks.size() || m_tracks[c.track].locked || m_exporting) return;
+    if (edit != E::None && edit != E::Pen && edit != E::Text) beginGesture(m, tracks, c, edit);
+}
+
+void Editor::beginGesture(const Mouse& m, const Rect&, const ClipView& c, E edit) {
+    m_gesture = {};
+    m_gesture.on = true;
+    m_gesture.edit = edit == E::Copy ? E::Move : edit;
+    m_gesture.copy = edit == E::Copy;
+    m_gesture.clip = c;
+    m_gesture.grab = xToTime(m.x);
+    const auto with = partnersOf(c);
+    m_gesture.partners.insert(with.begin(), with.end());
+    if (m_gesture.edit == E::Move) {
+        m_gesture.clips = m_selected;
+        m_gesture.clips.insert(c.id);
+    }
+    if (edit == E::Roll) m_gesture.copy = false;
+    // which side of the clip a roll is on: the cut nearer the pointer
+    if (edit == E::Roll && float(timeToX(c.start + c.duration)) - m.x < m.x - float(timeToX(c.start)))
+        for (const auto& o : m_clips)
+            if (o.track == c.track && same(o.start, c.start + c.duration)) m_gesture.clip = o;  // always held by its left edge
+    startDrag([this](const Mouse& mm) { moveGesture(mm); }, [this](const Mouse&) { endGesture(); }, Cursor::SizeWE);
+}
+
+// How far this edit can go: to one frame of length, to the end of the material, and - when nothing moves out of the
+// way - to the next clip.
+double Editor::gestureLimit(double d) const {
+    const ClipView& c = m_gesture.clip;
+    const double frame = 1.0 / std::max(1.0, m_fps), speed = std::max(1e-6, std::fabs(c.speed));
+    double material = -1;
+    if (c.kind != "generator")
+        for (const auto& md : m_media)
+            if (md.path == c.media && !md.still && md.duration > 0) material = md.duration;
+    double before = 0, after = -1;  // the neighbours' edges
+    for (const auto& o : m_clips) {
+        if (o.track != c.track || o.id == c.id) continue;
+        if (o.start + o.duration <= c.start + 1e-6) before = std::max(before, o.start + o.duration);
+        else if (o.start >= c.start + c.duration - 1e-6 && (after < 0 || o.start < after)) after = o.start;
+    }
+    switch (m_gesture.edit) {
+    case E::Move: {
+        double first = c.start;
+        for (const auto& o : m_clips)
+            if (m_gesture.clips.count(o.id)) first = std::min(first, o.start);
+        return std::max(d, -first);
+    }
+    case E::TrimIn: d = std::max(d, before - c.start); [[fallthrough]];
+    case E::RippleIn:
+        if (material > 0 && !c.reverse && !c.remapped) d = std::max(d, -c.sourceIn / speed);
+        return std::min(d, c.duration - frame);
+    case E::TrimOut: if (after >= 0) d = std::min(d, after - c.start - c.duration); [[fallthrough]];
+    case E::RippleOut:
+        if (material > 0 && !c.reverse && !c.remapped) d = std::min(d, (material - c.sourceIn) / speed - c.duration);
+        return std::max(d, frame - c.duration);
+    case E::StretchIn: return std::clamp(d, before - c.start, c.duration - frame);
+    case E::StretchOut:
+        if (after >= 0) d = std::min(d, after - c.start - c.duration);
+        return std::max(d, frame - c.duration);
+    default: return d;
+    }
+}
+
+void Editor::moveGesture(const Mouse& m) {
+    Gesture& g = m_gesture;
+    const ClipView& c = g.clip;
+    double d = xToTime(m.x) - g.grab;
+    if (!g.moved && std::fabs(d) * m_pxPerSec < 3 && g.trackShift == 0 && (g.edit != E::Move || clipAt(m.x, m.y, m_tlTracks))) {
+        // a press that slips by a pixel or two is a click
+        const TrackView& t = m_tracks[std::min(c.track, m_tracks.size() - 1)];
+        const float ry = m_tlTracks.y + t.y - m_trackScroll;
+        if (m.y >= ry && m.y < ry + t.h) return;
+    }
+    g.moved = true;
+    if (g.edit == E::Move) g.copy = (m.mods & ModAlt) != 0;
+    if (m_snap && g.edit != E::Slip) {
+        const double tol = 8 / m_pxPerSec;
+        double s = 0;
+        const bool in = startEdge(g.edit) || g.edit == E::Roll;
+        const double a = c.start + d, b = c.start + c.duration + d;
+        const bool whole = g.edit == E::Move || g.edit == E::Slide;
+        if ((whole || in) && qd_snap(m_project, m_seq, a, tol, m_position, c.id, &s) == 1) d = s - c.start;
+        else if ((whole || !in) && qd_snap(m_project, m_seq, b, tol, m_position, c.id, &s) == 1) d = s - c.start - c.duration;
+    }
+    d = gestureLimit(d);
+    g.delta = onFrame(d);
+    if (g.edit == E::Move) {  // up and down: the tracks of the clip's own kind
+        g.trackShift = 0;
+        for (std::size_t i = 0; i < m_tracks.size() && c.track < m_tracks.size(); ++i) {
+            const TrackView& t = m_tracks[i];
+            const float ry = m_tlTracks.y + t.y - m_trackScroll;
+            if (m.y >= ry && m.y < ry + t.h && t.video == m_tracks[c.track].video && !t.locked) g.trackShift = int(i) - int(c.track);
+        }
+    }
+    // a drag to the edge of the view brings more of the timeline in
+    const float over = m.x > m_tlArea.right() - 16 ? m.x - (m_tlArea.right() - 16) : m.x < m_tlArea.x + 16 ? m.x - (m_tlArea.x + 16) : 0;
+    if (over != 0) m_scrollSec = std::max(0.0, m_scrollSec + double(std::clamp(over, -16.f, 16.f)) / m_pxPerSec);
+}
+
+Editor::Placed Editor::placed(const ClipView& c) const {
+    Placed p{c.start, c.duration, c.track};
+    const Gesture& g = m_gesture;
+    if (!g.on || !g.moved) return p;
+    const bool held = c.id == g.clip.id || g.partners.count(c.id) != 0;
+    const double d = g.delta;
+    // the held clip's track, and the tracks its partners are on
+    bool ours = c.track == g.clip.track;
+    for (const auto& o : m_clips)
+        if (g.partners.count(o.id) && o.track == c.track) ours = true;
+    switch (g.edit) {
+    case E::Move:
+        if (g.clips.count(c.id) && !g.copy) {
+            p.start += d;
+            const int to = int(c.track) + g.trackShift;
+            if (g.trackShift && to >= 0 && to < int(m_tracks.size()) && g.clip.track < m_tracks.size() &&
+                m_tracks[std::size_t(to)].video == m_tracks[c.track].video && m_tracks[c.track].video == m_tracks[g.clip.track].video)
+                p.track = std::size_t(to);
+        }
+        break;
+    case E::TrimIn: case E::StretchIn: if (held) { p.start += d; p.duration -= d; } break;
+    case E::TrimOut: case E::StretchOut: if (held) p.duration += d; break;
+    case E::RippleIn:
+        if (held) p.duration -= d;
+        else if (ours && c.start > g.clip.start) p.start -= d;
+        break;
+    case E::RippleOut:
+        if (held) p.duration += d;
+        else if (ours && c.start > g.clip.start) p.start += d;
+        break;
+    case E::Roll:
+        if (held) { p.start += d; p.duration -= d; }
+        else if (ours && same(c.start + c.duration, g.clip.start)) p.duration += d;
+        break;
+    case E::Slide:
+        if (held) p.start += d;
+        else if (ours && same(c.start + c.duration, g.clip.start)) p.duration += d;
+        else if (ours && same(c.start, g.clip.start + g.clip.duration)) { p.start += d; p.duration -= d; }
+        break;
+    default: break;
+    }
+    p.duration = std::max(p.duration, 0.0);
+    return p;
+}
+
+void Editor::endGesture() {
+    const Gesture g = m_gesture;
+    m_gesture = {};
+    if (!g.moved || (std::fabs(g.delta) < 1e-9 && g.trackShift == 0)) return;
+    const qd_id id = g.clip.id;
+    const double d = g.delta;
+    int ok = 1;
+    const char* what = "Trim";
+    switch (g.edit) {
+    case E::Move: {
+        what = g.copy ? "Copy" : "Move";
+        std::vector<qd_id> ids, tracks;
+        std::vector<double> starts;
+        for (const auto& c : m_clips) {
+            if (!g.clips.count(c.id) || c.track >= m_tracks.size() || m_tracks[c.track].locked) continue;
+            const int to = int(c.track) + g.trackShift;
+            const bool shift = g.trackShift && to >= 0 && to < int(m_tracks.size()) && m_tracks[std::size_t(to)].video == m_tracks[c.track].video &&
+                               g.clip.track < m_tracks.size() && m_tracks[c.track].video == m_tracks[g.clip.track].video;
+            ids.push_back(c.id);
+            tracks.push_back(shift ? m_tracks[std::size_t(to)].id : 0);
+            starts.push_back(std::max(0.0, c.start + d));
+        }
+        if (ids.empty()) return;
+        std::vector<qd_id> now(m_clips.size() + ids.size());
+        const int n = qd_clips_place(m_project, m_seq, ids.data(), starts.data(), tracks.data(), int(ids.size()), g.copy ? 1 : 0, now.data(), int(now.size()));
+        ok = n > 0;
+        if (n > 0) m_selected = {now.begin(), now.begin() + n};
+        break;
+    }
+    case E::TrimIn: ok = qd_clip_trim(m_project, m_seq, id, g.clip.start + d, g.clip.duration - d); break;
+    case E::TrimOut: ok = qd_clip_trim(m_project, m_seq, id, g.clip.start, g.clip.duration + d); break;
+    case E::RippleIn: what = "Ripple"; ok = qd_clip_ripple_trim(m_project, m_seq, id, 0, d); break;
+    case E::RippleOut: what = "Ripple"; ok = qd_clip_ripple_trim(m_project, m_seq, id, 1, d); break;
+    case E::Roll: what = "Roll"; ok = qd_clip_roll(m_project, m_seq, id, 0, d); break;
+    case E::Slide: what = "Slide"; ok = qd_clip_slide(m_project, m_seq, id, d); break;
+    case E::Slip: what = "Slip"; ok = qd_clip_slip(m_project, m_seq, id, -d); break;
+    case E::StretchIn: case E::StretchOut: {
+        what = "Speed";
+        const double length = g.clip.duration + (g.edit == E::StretchOut ? d : -d);
+        const double percent = std::fabs(g.clip.speed) * 100 * g.clip.duration / std::max(1e-6, length);
+        ok = qd_clip_set_speed(m_project, m_seq, id, percent, g.clip.reverse ? 1 : 0, 1, 0);
+        if (ok == 1 && g.edit == E::StretchIn) ok = qd_clip_move(m_project, m_seq, id, g.clip.start + d, 0);
+        break;
+    }
+    default: return;
+    }
+    if (ok != 1) m_host.ask(what, qd_last_error(), 1);
+    edited();
+}
+
+// What is drawn over the clips while an edit is made: the copies being carried, the choosing rectangle, and how far the
+// edit has gone, beside the pointer.
+void Editor::paintTimelineGesture(const Rect& tracks) {
+    const Gesture& g = m_gesture;
+    if (g.box) {
+        const Color a = T(C::accent);
+        m_c->fillRect(*g.box, Color{(a.rgba & 0xFFFFFF00u) | 0x26u});
+        m_c->strokeRect(*g.box, 1, a);
+    }
+    if (!g.on || !g.moved) return;
+    if (g.copy)
+        for (const auto& c : m_clips) {
+            if (!g.clips.count(c.id) || c.track >= m_tracks.size()) continue;
+            std::size_t row = c.track;
+            if (const int to = int(c.track) + g.trackShift; g.trackShift && to >= 0 && to < int(m_tracks.size()) && m_tracks[std::size_t(to)].video == m_tracks[c.track].video)
+                row = std::size_t(to);
+            const TrackView& t = m_tracks[row];
+            const float x0 = float(timeToX(c.start + g.delta)), x1 = float(timeToX(c.start + c.duration + g.delta));
+            const Rect r{x0, tracks.y + t.y - m_trackScroll + 1, std::max(2.f, x1 - x0), t.h - 2};
+            const Color a = T(C::accent);
+            m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
+            m_c->strokeRoundRect(r, 2, 1.5f, a);
+        }
+    const long long frames = std::llround(g.delta * m_fps);
+    const int f = std::max(1, int(std::lround(m_fps)));
+    const long long n = std::llabs(frames);
+    char tc[48];
+    std::snprintf(tc, sizeof tc, "%s%02lld:%02lld:%02lld:%02lld", frames < 0 ? "-" : "+", n / (3600LL * f), n / (60LL * f) % 60, n / f % 60, n % f);
+    const float tw = measure(tc, 11, 600, true) + 14;
+    Rect tip{m_mouse.x + 14, m_mouse.y + 18, tw, 20};
+    tip.x = std::min(tip.x, m_tlArea.right() - tw - 4);
+    tip.y = std::min(tip.y, tracks.bottom() - 24);
+    m_c->fillRoundRect(tip, 4, rgba(0x101010E6));
+    text(tc, tip, 11, rgb(0xF2F2F2), 600, 1, true);
+}
+
+// A clip's sound, from the file: the waveform is measured in the background, kept on disk, and drawn for exactly the
+// pixels on screen, one lane for each channel.
+void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
+    if (c.media.empty() || c.remapped || wave.h < 6) return;
+    auto& held = m_waves[c.media];
+    if (!held) held.reset(qd_waveform_open(c.media.c_str(), (m_host.settingsDir() + "/Waveforms").c_str()));
+    if (!held) return;
+    int channels = 0;
+    const int state = qd_waveform_status(held.get(), nullptr, nullptr, &channels, nullptr);
+    if (state == 0) animatingFor(250);  // what has been measured so far is drawn, and more comes
+    if (state < 0 || channels < 1) return;
+    const float k = m_c->scale().factor(), x0 = std::max(wave.x, m_tlArea.x), x1 = std::min(wave.right(), m_tlArea.right());
+    const int columns = int(std::floor((x1 - x0) * k)), lanes = std::min(channels, 2);
+    const float lane = wave.h / float(lanes);
+    const int rows = int(std::floor(lane * k));
+    if (columns < 1 || rows < 4) return;
+    const double speed = std::fabs(c.speed) < 1e-9 ? 1 : std::fabs(c.speed);
+    double from = (x0 - wave.x) / m_pxPerSec * speed, to = (x1 - wave.x) / m_pxPerSec * speed;
+    if (c.reverse) {  // the end of the stretch comes first
+        const double whole = c.duration * speed;
+        const double a = whole - to;
+        to = whole - from;
+        from = a;
+    }
+    m_waveColumns.assign(std::size_t(columns), qd_peak{});
+    const Color base = T(colour);
+    const auto lighter = [](std::uint8_t v) { return std::uint32_t(v + (255 - v) * 0.6f); };
+    const Color body{(lighter(base.r()) << 24) | (lighter(base.g()) << 16) | (lighter(base.b()) << 8) | 0xFFu};
+    for (int ch = 0; ch < lanes; ++ch) {
+        qd_waveform_columns(held.get(), ch, c.sourceIn + from, c.sourceIn + to, columns, m_waveColumns.data());
+        if (c.reverse) std::reverse(m_waveColumns.begin(), m_waveColumns.end());
+        waveform::draw(m_waveColumns, rows, 1.f, {base, body, T(C::meterRed)}, m_wavePixels);
+        m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, {x0, wave.y + float(ch) * lane, float(columns) / k, float(rows) / k});
+    }
+}
+
+}  // namespace fd

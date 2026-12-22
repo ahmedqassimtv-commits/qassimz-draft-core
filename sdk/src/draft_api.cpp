@@ -719,6 +719,20 @@ int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double new_star
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clips_place(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count, int copy, qd_id* out_ids,
+                   int max_ids) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || !starts || count < 1) return fail("nothing to place");
+    std::vector<qd::Editor::Placement> places;
+    for (int i = 0; i < count; ++i) places.push_back({clips[i], secs(starts[i]), tracks ? tracks[i] : 0});
+    auto r = p->editor->placeClips(*s, std::move(places), copy != 0);
+    if (!r) return fail(r);
+    for (int i = 0; out_ids && i < max_ids && i < int(r.value().size()); ++i) out_ids[i] = r.value()[std::size_t(i)];
+    return int(r.value().size());
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double start, double dur) {
     try {
     auto s = seqOf(p, seq);

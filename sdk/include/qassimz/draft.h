@@ -216,6 +216,12 @@ QD_API int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double new_start, 
  * satisfies it rather than being exempted from it. 1 on success; 0 with qd_last_error otherwise. */
 QD_API int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double new_start,
                                   qd_id new_track /* 0 = same */);
+/* Several clips to new places as one edit and one undo step. They leave their places first, so clips that travel together
+ * never cover each other; what they land on is overwritten; clips linked to them come along by the same amount. tracks:
+ * NULL, or a track id for each (0 = its own). copy: the clips stay and copies are put there. Returns how many clips now
+ * stand in new places and writes their ids to out_ids (may be NULL); 0 with qd_last_error otherwise. */
+QD_API int qd_clips_place(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count,
+                          int copy, qd_id* out_ids, int max_ids);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
 QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time);
 /* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x).

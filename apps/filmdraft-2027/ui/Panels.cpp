@@ -118,8 +118,10 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         return;
     }
     const std::string side = program ? "pgm" : "src";
-    const Rect pic{b.x, b.y, b.w, std::max(40.f, b.h - S::monitorFooter)};
-    m_c->fillRect(pic, T(C::pasteboard));
+    // The picture stands in a well of its own inside the panel: the panel's surface shows on all four sides, so two
+    // monitors side by side are two panels whatever is on them.
+    const Rect pic{b.x + 6, b.y + 2, b.w - 12, std::max(40.f, b.h - S::monitorFooter - 4)};
+    m_c->fillRoundRect(pic, 3, T(C::pasteboard));
     // The picture: the engine's frame at the sequence's (or clip's) aspect, 6 px from the edges.
     qd_playback* pb = program ? m_pb : m_src.pb;
     std::vector<std::uint8_t>& frame = program ? m_frame : m_src.frame;
@@ -135,7 +137,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             fi = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
         }
     }
-    const Rect inner{pic.x + 6, pic.y + 6, pic.w - 12, pic.h - 12};
+    const Rect inner{pic.x + 4, pic.y + 4, pic.w - 8, pic.h - 8};
     if (pb && !frame.empty() && fi >= 0) {
         // black under the frame's own aspect (what Premiere shows for an empty or letterboxed sequence)
         const double aspect = program ? double(m_seqW) / std::max(1, m_seqH) : double(fw) / std::max(1, fh);
@@ -810,10 +812,12 @@ void Editor::paintTimeline(const Rect& b) {
     for (std::size_t k = 0; k < order.size(); ++k) {
         TrackView& t = m_tracks[order[k]];
         const bool first = t.label == "V1" || t.label == "A1";
-        t.h = t.video ? (first ? S::trackVideoExpanded : S::trackCollapsed) : (first ? S::trackAudioExpanded : S::trackAudio);
+        const float base = t.video ? (first ? S::trackVideoExpanded : S::trackCollapsed) : (first ? S::trackAudioExpanded : S::trackAudio);
+        t.h = std::round(std::max(24.f, base * (t.video ? m_videoHeight : m_audioHeight)));
         t.y = y;
         y += t.h + 1 + (t.label == "V1" ? 1 : 0);
     }
+    m_tlTracks = tracks;
     m_c->pushClip(tracks);
     for (std::size_t k = 0; k < order.size(); ++k) {
         const std::size_t ti = order[k];
@@ -900,10 +904,9 @@ void Editor::paintTimeline(const Rect& b) {
     for (const ClipView& c : m_clips) {
         // A clip whose track index outlived its track is not drawn: indexing m_tracks with it is a read past the end.
         if (c.track >= m_tracks.size()) continue;
-        const TrackView& t = m_tracks[c.track];
-        const bool dragging = m_dragClip == c.id && m_dragMoved;
-        const double start = dragging ? m_dragStart : c.start;
-        const float x0 = float(timeToX(start)), x1 = float(timeToX(start + c.duration));
+        const Placed at = placed(c);  // where it is, or where the hand is taking it
+        const TrackView& t = m_tracks[at.track];
+        const float x0 = float(timeToX(at.start)), x1 = float(timeToX(at.start + at.duration));
         if (x1 < m_tlArea.x || x0 > m_tlArea.right()) continue;
         const float ry = tracks.y + t.y - m_trackScroll;
         const Rect r{x0, ry + 1, std::max(2.f, x1 - x0), t.h - 2};
@@ -937,7 +940,7 @@ void Editor::paintTimeline(const Rect& b) {
         }
         if (!t.video && expanded) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
-            m_c->fillRect(wave, T(waveColor(fill)));
+            paintWaveform(c, wave, waveColor(fill));
         }
         std::string name = c.name;
         if (std::fabs(c.speed - 1.0) > 1e-9 || c.reverse) {  // "Drone_Nile_02.mov [150 %]", reversed "[-100 %]"
@@ -964,19 +967,23 @@ void Editor::paintTimeline(const Rect& b) {
             m_c->strokeRoundRect(r, 2, 1, T(C::clipRing));
         }
     }
-    // The playhead: an amber line through the tracks.
+    paintTimelineGesture(tracks);
+    // The playhead: an amber line through the tracks, two pixels wide with a dark edge so that it reads on any clip.
     const float px = float(timeToX(m_position));
-    if (px >= m_tlArea.x && px <= m_tlArea.right()) m_c->fillRect({px, tracks.y, 1, tracks.h}, T(C::accent));
+    if (px >= m_tlArea.x && px <= m_tlArea.right()) {
+        m_c->fillRect({px - 1.5f, tracks.y, 4, tracks.h}, rgba(0x00000059));
+        m_c->fillRect({px - 0.5f, tracks.y, 2, tracks.h}, T(C::accent));
+    }
     m_c->popClip();
     m_c->popClip();
     // Playhead head on the ruler (11 x 16, pointing down).
     if (px >= m_tlArea.x && px <= m_tlArea.right()) {
         const float yb = b.y + 54;
         m_c->fillPolygon({{px - 5, yb - 16}, {px + 6, yb - 16}, {px + 6, yb - 6}, {px + 0.5f, yb}, {px - 5, yb - 6}}, T(C::accent));
-        m_c->fillRect({px, yb - 4, 1, 4}, T(C::accent));
+        m_c->fillRect({px - 0.5f, yb - 4, 2, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));
     }
     // Clip interaction: one hit for the whole lane area (tools decide).
-    auto& ch = hit(m_tlArea, "tl:clips", m_tool == "blade" ? Cursor::Blade : m_tool == "hand" ? Cursor::Move : Cursor::Arrow);
+    auto& ch = hit(m_tlArea, "tl:clips", Cursor::Arrow);
     ch.down = [this, tracks](const Mouse& m) { timelineDown(m, tracks, false); };
     ch.dbl = [this, tracks](const Mouse& m) { timelineDown(m, tracks, true); };
     ch.right = [this, tracks](const Mouse& m) {
@@ -1012,16 +1019,19 @@ void Editor::paintTimeline(const Rect& b) {
     const float knobY = grooveY + (maxTrackScroll > 0 ? (grooveH - knobH) * (m_trackScroll / maxTrackScroll) : 0.f);
     m_c->fillRoundRect({vx + 4, knobY, 6, knobH}, 3, T(C::controlRaised));
     m_c->strokeRoundRect({vx + 3, tracks.bottom() - 12, 8, 8}, 4, 1.5f, T(C::textMuted));
-    auto& vup = hit({vx + 1, tracks.y + 2, 12, 12}, "tl:vup", Cursor::Hand);
-    vup.down = [this, maxTrackScroll](const Mouse&) {
-        m_trackScroll = std::clamp(m_trackScroll - 24.f, 0.f, maxTrackScroll);
-        m_host.invalidate();
-    };
-    auto& vdown = hit({vx + 1, tracks.bottom() - 14, 12, 12}, "tl:vdown", Cursor::Hand);
-    vdown.down = [this, maxTrackScroll](const Mouse&) {
-        m_trackScroll = std::clamp(m_trackScroll + 24.f, 0.f, maxTrackScroll);
-        m_host.invalidate();
-    };
+    // The circle at each end is a handle: pulled towards the middle the tracks grow, away from it they shrink.
+    for (const bool top : {true, false}) {
+        auto& end = hit({vx - 1, top ? tracks.y : tracks.bottom() - 16, 16, 16}, top ? "tl:vtop" : "tl:vend", Cursor::SizeNS);
+        end.down = [this, top](const Mouse& m) {
+            const float y0 = m.y, v0 = m_videoHeight, a0 = m_audioHeight;
+            startDrag([this, top, y0, v0, a0](const Mouse& mm) {
+                const float k = std::pow(2.f, (top ? mm.y - y0 : y0 - mm.y) / 60.f);
+                m_videoHeight = std::clamp(v0 * k, 0.6f, 6.f);
+                m_audioHeight = std::clamp(a0 * k, 0.6f, 6.f);
+            }, nullptr, Cursor::SizeNS);
+        };
+        end.dbl = [this](const Mouse&) { m_videoHeight = m_audioHeight = 1; };
+    }
     auto& vbar = hit({vx, grooveY, S::vScroll, grooveH}, "tl:vscroll", maxTrackScroll > 0 ? Cursor::Hand : Cursor::Arrow);
     vbar.down = [this, grooveY, grooveH, maxTrackScroll](const Mouse& m) {
         // Pressing the groove jumps to that place; the drag then follows the pointer from where it went down, so the
@@ -1043,20 +1053,8 @@ void Editor::paintTimeline(const Rect& b) {
     m_c->fillRoundRect({a, hbar.y, std::min(w, hbar.right() - a), 5}, 3, T(C::controlRaised));
     m_c->strokeRoundRect({a - 10, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
     m_c->strokeRoundRect({std::min(a + w, hbar.right()) + 2, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
-    // The two circles either side of the thumb were drawn and wired to nothing: they look like buttons, and pressing
-    // them did nothing at all. They scroll by one visible page, which is what a scrollbar's arrows do everywhere else.
-    const float page = std::max(0.0, double(m_tlArea.w) / m_pxPerSec * 0.9);
-    const double scrollMax = std::max(0.0, double(total) - double(visible));
-    auto& hleft = hit({a - 12, hy, 12, S::hScroll}, "tl:hleft", Cursor::Hand);
-    hleft.down = [this, page](const Mouse&) {
-        m_scrollSec = std::max(0.0, m_scrollSec - page);
-        m_host.invalidate();
-    };
-    auto& hright = hit({std::min(a + w, hbar.right()) + 2, hy, 12, S::hScroll}, "tl:hright", Cursor::Hand);
-    hright.down = [this, page, scrollMax](const Mouse&) {
-        m_scrollSec = std::min(scrollMax, m_scrollSec + page);
-        m_host.invalidate();
-    };
+    // The circles at the ends of the thumb are handles: the thumb is the stretch of time on screen, so pulling one end
+    // zooms and the other end stays where it is.
     auto& sbh = hit({hx, hy - 1, m_tlArea.w, S::hScroll + 2}, "tl:hscroll", Cursor::Hand);
     sbh.down = [this, hbar, total](const Mouse& m) {
         const double grab = m_scrollSec - double(m.x - hbar.x) / hbar.w * total;
@@ -1064,129 +1062,20 @@ void Editor::paintTimeline(const Rect& b) {
             m_scrollSec = std::max(0.0, double(mm.x - hbar.x) / hbar.w * total + grab);
         }, nullptr, Cursor::Hand);
     };
-}
-
-void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
-    m_focus = "timeline";
-    m_sourceActive = false;
-    const ClipView* under = nullptr;
-    for (const auto& c : m_clips) {
-        if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it cannot be under the pointer
-        const TrackView& t = m_tracks[c.track];
-        const float ry = tracks.y + t.y - m_trackScroll;
-        if (m.y >= ry && m.y < ry + t.h && m.x >= timeToX(c.start) && m.x < timeToX(c.start + c.duration)) under = &c;
+    for (const bool left : {true, false}) {
+        auto& end = hit({left ? a - 13 : std::min(a + w, hbar.right()) - 1, hy - 1, 14, S::hScroll + 2}, left ? "tl:hleft" : "tl:hright", Cursor::SizeWE);
+        end.down = [this, left, hbar, total, visible](const Mouse& m) {
+            const double from = m_scrollSec, to = m_scrollSec + double(visible);
+            const float x0 = m.x;
+            startDrag([this, left, hbar, total, from, to, x0](const Mouse& mm) {
+                const double d = double(mm.x - x0) / std::max(1.f, hbar.w) * total, least = m_tlArea.w / 4000.0;
+                const double s0 = left ? std::clamp(from + d, 0.0, to - least) : from, s1 = left ? to : std::max(from + least, to + d);
+                m_pxPerSec = std::clamp(double(m_tlArea.w) / (s1 - s0), 0.5, 4000.0);
+                m_scrollSec = s0;
+            }, nullptr, Cursor::SizeWE);
+        };
+        end.dbl = [this](const Mouse&) { zoomToSequence(); };
     }
-    if (m_tool == "hand") {
-        const double s0 = m_scrollSec;
-        const float x0 = m.x;
-        startDrag([this, s0, x0](const Mouse& mm) { m_scrollSec = std::max(0.0, s0 - (mm.x - x0) / m_pxPerSec); }, nullptr, Cursor::Move);
-        return;
-    }
-    if (!under) {
-        m_selected.clear();
-        m_gap = {};
-        for (const TrackView& t : m_tracks) {
-            const float ry = tracks.y + t.y - m_trackScroll;
-            if (m.y >= ry && m.y < ry + t.h) {
-                if (!t.locked) selectGap(t.id, xToTime(m.x));
-                break;
-            }
-        }
-        refresh();
-        return;
-    }
-    m_gap = {};
-    const ClipView c = *under;
-    if (m_tool == "blade") {
-        double at = xToTime(m.x);
-        if (m_snap) {
-            double s = 0;
-            if (qd_snap(m_project, m_seq, at, 6 / m_pxPerSec, m_position, 0, &s) == 1) at = s;
-        }
-        if (c.track < m_tracks.size() && !m_tracks[c.track].locked && qd_clip_split(m_project, m_seq, c.id, at)) edited();
-        return;
-    }
-    if (dbl) {  // double-click: the clip's source in the Source monitor
-        for (std::size_t i = 0; i < m_media.size(); ++i)
-            if (m_media[i].path == c.media) openInSource(int(i));
-        return;
-    }
-    if (m.mods & ModShift) {
-        if (m_selected.count(c.id)) m_selected.erase(c.id);
-        else m_selected.insert(c.id);
-    } else if (!m_selected.count(c.id)) {
-        m_selected = {c.id};
-    }
-    refresh();
-    // The track may be gone by now: refresh() above rebuilt the lists from the project, so the index is checked
-    // again before it is used. A clip whose track is gone is treated as locked, which is what it is in effect.
-    if (c.track >= m_tracks.size() || m_tracks[c.track].locked || m_exporting) return;
-    // Trim at an edge (6 px), else move; snapping to edges, markers and the playhead.
-    const float x0 = float(timeToX(c.start)), x1 = float(timeToX(c.start + c.duration));
-    const int edge = m.x - x0 < 6 ? 0 : x1 - m.x < 6 ? 1 : -1;
-    const double grab = xToTime(m.x) - c.start;
-    m_dragClip = c.id;
-    m_dragMoved = false;
-    m_dragStart = c.start;
-    const qd_id id = c.id;
-    const double len = c.duration, start0 = c.start;
-    // Slip and Slide act on the whole clip, wherever it is grabbed. Slide shows the clip at its new place while
-    // dragging; Slip keeps it where it is (only the source under it changes).
-    if (m_tool == "slip" || m_tool == "slide") {
-        const double t0 = xToTime(m.x);
-        const bool slide = m_tool == "slide";
-        startDrag([this, t0, start0, slide](const Mouse& mm) {
-            m_dragOffset = xToTime(mm.x) - t0;
-            m_dragMoved = std::fabs(m_dragOffset) > 1e-9;
-            m_dragStart = slide ? start0 + m_dragOffset : start0;
-        },
-        [this, id](const Mouse&) {
-            m_dragClip = 0;
-            if (m_dragMoved) toolDragClip(id, m_dragOffset);
-        },
-        Cursor::SizeWE);
-        return;
-    }
-    if (edge >= 0) {
-        startDrag([this, edge, start0, len](const Mouse& mm) {
-            m_dragMoved = true;
-            m_dragOffset = xToTime(mm.x) - (edge == 0 ? start0 : start0 + len);
-        },
-        [this, id, edge, start0, len](const Mouse&) {
-            m_dragClip = 0;
-            if (!m_dragMoved) return;
-            const double d = m_dragOffset;
-            const int ok = m_tool == "ripple" ? qd_clip_ripple_trim(m_project, m_seq, id, edge, d)
-                                              : edge == 0 ? qd_clip_trim(m_project, m_seq, id, start0 + d, len - d)
-                                                          : qd_clip_trim(m_project, m_seq, id, start0, len + d);
-            if (ok != 1) m_host.ask("Trim", qd_last_error(), 1);
-            edited();
-        },
-        Cursor::SizeWE);
-        return;
-    }
-    startDrag([this, grab, len, id](const Mouse& mm) {
-        double s = std::max(0.0, xToTime(mm.x) - grab);
-        if (m_snap) {
-            double snapped = 0;
-            const double tol = 6 / m_pxPerSec;
-            if (qd_snap(m_project, m_seq, s, tol, m_position, id, &snapped) == 1) s = snapped;
-            else if (qd_snap(m_project, m_seq, s + len, tol, m_position, id, &snapped) == 1) s = snapped - len;
-        }
-        m_dragMoved = m_dragMoved || std::fabs(s - m_dragStart) > 1e-9;
-        m_dragStart = s;
-    },
-    [this, id](const Mouse&) {
-        m_dragClip = 0;
-        // A clip dropped on another clip on the same track lands where it was dropped and covers it: the move
-        // overwrites the covered part of whatever it lands on, the way an editor does, instead of being refused with
-        // "clips would overlap on V1". The engine's rule is unchanged - this call trims the covered clips, moves this
-        // one, and then runs the same invariant. The dialog is left for a move that genuinely cannot be made at all.
-        if (m_dragMoved && qd_clip_move_overwrite(m_project, m_seq, id, m_dragStart, 0) != 1)
-            m_host.ask("Move", qd_last_error(), 1);
-        if (m_dragMoved) edited();
-    },
-    Cursor::Arrow);
 }
 
 bool Editor::gapAt(qd_id track, double at, double& from, double& to) const {
@@ -1469,14 +1358,39 @@ void Editor::paintTools(const Rect& b) {
     for (const auto& t : tools) {
         const Rect r{b.x + 4, y, 28, 28};
         // Slip and Slide share one button, as in Premiere.
-        const bool on = m_tool == t.id || (std::string_view(t.id) == "slip" && m_tool == "slide");
+        // Tools that belong together share a button: it shows the one chosen last, and holding or right-clicking it
+        // offers the others.
+        static const std::map<std::string, std::vector<std::pair<std::string, std::string>>, std::less<>> kFamily{
+            {"track", {{"track", "Track Select Forward Tool"}, {"track-back", "Track Select Backward Tool"}}},
+            {"ripple", {{"ripple", "Ripple Edit Tool"}, {"roll", "Rolling Edit Tool"}, {"stretch", "Rate Stretch Tool"}}},
+            {"slip", {{"slip", "Slip Tool"}, {"slide", "Slide Tool"}}},
+            {"hand", {{"hand", "Hand Tool"}, {"zoom", "Zoom Tool"}}}};
+        const auto family = kFamily.find(t.id);
+        bool on = m_tool == t.id;
+        if (family != kFamily.end())
+            for (const auto& [tid, label] : family->second) on = on || m_tool == tid;
         const std::string id = std::string("tool:") + t.id;
         if (on) m_c->fillRoundRect(r, 4, T(C::accent));
         else if (hot(id)) m_c->fillRoundRect(r, 4, T(C::hoverFill));
-        icon(t.icon, {r.x + 6, r.y + 6, 16, 16}, on ? C::onAccent : C::text);
+        static const std::map<std::string, const char*, std::less<>> kOther{{"track-back", "track-back"}, {"roll", "roll"}, {"stretch", "rate"}, {"zoom", "search"}};
+        const auto other = on ? kOther.find(m_tool) : kOther.end();
+        icon(other != kOther.end() ? other->second : t.icon, {r.x + 6, r.y + 6, 16, 16}, on ? C::onAccent : C::text);
         if (t.more) m_c->fillPolygon({{r.x + 27, r.y + 23}, {r.x + 27, r.y + 26}, {r.x + 24, r.y + 26}}, T(on ? C::onAccent : C::text));
         auto& th = hit(r, id);
-        th.down = [this, tid = std::string(t.id)](const Mouse&) { m_tool = tid; };
+        th.down = [this, tid = std::string(t.id), on](const Mouse&) { if (!on) m_tool = tid; };
+        if (family != kFamily.end())
+            th.right = [this, r, tools = family->second](const Mouse&) {
+                std::vector<MenuItem> items;
+                for (const auto& [tid, label] : tools) {
+                    MenuItem it;
+                    it.label = label;
+                    it.command = tid;
+                    it.shortcut = shortcutOf(label);
+                    it.checked = m_tool == tid;
+                    items.push_back(it);
+                }
+                if (const std::string pick = menu(items, r.right() + 4, r.y); !pick.empty()) m_tool = pick;
+            };
         static const std::map<std::string, std::pair<const char*, const char*>> names = {
             {"select", {"Selection Tool", ""}},
             {"track", {"Track Select Forward Tool", "Selects a clip and everything after it on the track."}},

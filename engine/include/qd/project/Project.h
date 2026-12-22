@@ -281,6 +281,15 @@ public:
     // A move that lands on what is already there: the covered span of the destination is overwritten, split where the
     // moved clip starts and ends inside it, and nothing else moves. One undo step, like every other edit here.
     Result<void> moveOverwrite(Sequence& seq, ObjectId clipId, Time newStart, ObjectId newTrack = 0);
+    // The same for several clips at once, as one edit and one undo step: they all leave their places first, so clips
+    // that travel together never cover each other, and clips linked to them come along. `copy` leaves the clips where
+    // they are and puts copies there. Returns the clips now standing in the new places, in the order asked for.
+    struct Placement {
+        ObjectId clip = 0;
+        Time start;
+        ObjectId track = 0;  // 0 = the track it is on
+    };
+    Result<std::vector<ObjectId>> placeClips(Sequence& seq, std::vector<Placement> places, bool copy);
     // Trim: change in/out by moving edges (ripple not applied).
     Result<void> trimClip(Sequence& seq, ObjectId clipId, Time newStart, Time newDuration);
     // Razor: split clip at timeline time t; returns new right-hand clip.

@@ -6,6 +6,7 @@
 // Screens: Home (board "Home") and Edit (board "Main"): menu bar, header, then the workspace — the engine's docked
 // panel groups (board "Docking") with their tabs, drag and drop, gaps and maximize — and the panels themselves.
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <chrono>
@@ -21,6 +22,8 @@
 #include <thread>
 #include <vector>
 
+#include "../../shared/Docking.h"
+#include "../../shared/EditPointer.h"
 #include "draftui/Board.h"
 #include "Motion.h"
 #include "draftui/Canvas.h"
@@ -90,6 +93,8 @@ public:
     // `barIndex` >= 0: a menu-bar menu (the host lets the pointer slide to the other titles: "\x01<i>").
     virtual std::string popupMenu(const std::vector<draftui::MenuItem>& items, float x, float y, int barIndex) = 0;
     virtual void setCursor(Cursor c) = 0;
+    // The timeline's own pointer (apps/shared/EditPointer.h). False when the host draws none: setCursor is used then.
+    virtual bool setEditPointer(pointer::Edit) { return false; }
     virtual void capture(bool on) = 0;
     virtual std::vector<std::string> openFiles(const std::string& title, const std::vector<FileType>& types, bool many) = 0;
     virtual std::string saveFile(const std::string& title, const std::vector<FileType>& types, const std::string& ext,
@@ -334,6 +339,28 @@ public:
     // What a string is drawn as, by the same rule text() uses.
     std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
     double positionForTests() const { return m_position; }
+    // where the last paint put things on the timeline
+    float timeXForTests(double t) const { return float(timeToX(t)); }
+    float trackYForTests(qd_id id) const {
+        for (const auto& t : m_tracks)
+            if (t.id == id) return m_tlTracks.y + t.y - m_trackScroll + t.h * 0.7f;
+        return -1;
+    }
+    float trackHeightForTests(qd_id id) const {
+        for (const auto& t : m_tracks)
+            if (t.id == id) return t.h;
+        return 0;
+    }
+    qd_id trackForTests(const std::string& label) const {
+        for (const auto& t : m_tracks)
+            if (t.label == label) return t.id;
+        return 0;
+    }
+    qd_id trackOfForTests(qd_id clip) const {
+        for (const auto& c : m_clips)
+            if (c.id == clip && c.track < m_tracks.size()) return m_tracks[c.track].id;
+        return 0;
+    }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
     int accountGate() const { return m_gate; }
@@ -503,6 +530,19 @@ private:
     void panelMenu(const std::string& panel, float x, float y);
     void relayout();
     void saveWorkspace();
+    // Workspace.cpp: panels moved by hand, and workspaces saved, reset, deleted and locked
+    bool workspaceLocked() const;
+    const Group* groupOf(const std::string& panel) const;
+    void carryPanels(std::vector<std::string> panels, const Mouse& m);
+    void findDrop(const Mouse& m);
+    void dropCarried();
+    void paintCarried(docking::Clock::time_point now);
+    void cornerHits();
+    std::vector<std::string> ownWorkspaces() const;
+    void keepWorkspace();
+    void keepWorkspaceAs(const std::string& name);
+    void resetWorkspace();
+    void deleteWorkspace(const std::string& name);
     bool workspaceCall(const std::string& method, const std::string& extra);
     void switchWorkspace(const std::string& name);
 
@@ -871,6 +911,38 @@ private:
     void paintEffects(const Rect& b);
     void paintEmpty(const Rect& b, std::string_view title);
     void timelineDown(const Mouse& m, const Rect& tracks, bool dbl);
+    // TimelineEdit.cpp: what the pointer would do here, the edit under the hand while it is made, and its end
+    const ClipView* clipAt(float x, float y, const Rect& tracks) const;
+    pointer::Edit editAt(const Mouse& m) const;
+    struct Placed {
+        double start = 0, duration = 0;
+        std::size_t track = 0;
+    };
+    Placed placed(const ClipView& c) const;
+    void paintTimelineGesture(const Rect& tracks);
+    void paintWaveform(const ClipView& c, const Rect& wave, Color colour);
+    void beginGesture(const Mouse& m, const Rect& tracks, const ClipView& c, pointer::Edit edit);
+    void moveGesture(const Mouse& m);
+    void endGesture();
+    double onFrame(double t) const { return std::round(t * m_fps) / std::max(1.0, m_fps); }
+    double gestureLimit(double delta) const;
+    std::vector<qd_id> partnersOf(const ClipView& c) const;  // the picture and the sound of one take, side by side
+    struct Gesture {
+        bool on = false, moved = false, copy = false;
+        pointer::Edit edit = pointer::Edit::None;
+        ClipView clip;
+        std::set<qd_id> clips, partners;
+        double grab = 0, delta = 0;
+        int trackShift = 0;
+        std::optional<Rect> box;  // choosing clips with a rectangle
+    };
+    Gesture m_gesture;
+    Rect m_tlTracks;
+    float m_videoHeight = 1, m_audioHeight = 1;
+    struct WaveCloser { void operator()(qd_waveform* w) const { qd_waveform_free(w); } };
+    std::map<std::string, std::unique_ptr<qd_waveform, WaveCloser>> m_waves;
+    std::vector<qd_peak> m_waveColumns;
+    std::vector<std::uint8_t> m_wavePixels;
     void clipMenu(qd_id clip, float x, float y);
     // A gap is the empty stretch between two clips on one track (or from the start to the first clip).
     // [from, to) of the gap on `track` that contains `at`; false when `at` is on a clip or after the last one.
@@ -986,6 +1058,7 @@ private:
     Rect m_area;
     float m_layoutW = -1, m_layoutH = -1;
     bool m_layoutDirty = true;
+    bool m_layoutFollow = false;  // the next layout is the window's own (a resize, another workspace): nothing glides
     std::string m_focus = "timeline";  // the focused panel (amber ring on its group)
     std::string m_maximized;           // ` : the stack shown alone
     // panel drag and drop
@@ -1000,6 +1073,16 @@ private:
     float m_dragX0 = 0, m_dragY0 = 0;
     Rect m_dropPreview;
     std::string m_dropStack, m_dropZone;
+    std::vector<std::string> m_dragGroup;  // everything being carried: one tab, or a whole group
+    int m_dropIndex = -1;                  // the place among the tabs, when m_dropZone is "tabs"
+    struct TabPlace {
+        std::string stack, panel;
+        int index = 0;
+        Rect r;
+    };
+    std::vector<TabPlace> m_tabs;  // where the last paint put each tab
+    docking::Light m_light;
+    docking::Glide m_glide;
 
     // engine
     qd_project* m_project = nullptr;
@@ -1066,9 +1149,6 @@ private:
     std::string m_tool = "select";
     bool m_gpuReported = false;  // the one thing said when no graphics device could be created
     struct { qd_id track = 0; double at = 0; } m_gap;  // the selected gap, if any
-    qd_id m_dragClip = 0;
-    double m_dragStart = 0, m_dragOffset = 0;
-    bool m_dragMoved = false;
     // project panel
     std::string m_search;
     bool m_listView = false;

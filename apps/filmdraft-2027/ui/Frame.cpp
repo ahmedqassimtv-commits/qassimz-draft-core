@@ -285,6 +285,14 @@ std::vector<MenuItem> Editor::barItems(int index) {
                            .at("result");
         if (r.isArray())
             for (const auto& n : r.asArray()) w->items.push_back(row(n.asString(), "workspace:" + n.asString()));
+        draftui::MenuItem line;
+        line.separator = true;
+        const auto own = ownWorkspaces();
+        if (!own.empty()) w->items.push_back(line);
+        for (const auto& n : own) w->items.push_back(row(n, "workspace:" + n));
+        w->items.push_back(line);
+        for (const char* c : {"Reset to Saved Layout", "Save Changes to this Workspace", "Save as New Workspace…", "Delete this Workspace", "Lock Workspace"})
+            w->items.push_back(row(c, c));
     }
     bind(items);
     return items;
@@ -386,7 +394,8 @@ void Editor::paintHeader(float w) {
         if (active) m_c->fillRoundRect({tx - 8, y0 + 8, tw + 16, 24}, 4, T(C::control));
         text(s, {tx, y0 + 13, tw + 2, 14}, 12, active || hot(id) ? C::textStrong : C::textMuted);
         auto& ht = hit({tx - 8, y0 + 8, tw + 16, 24}, id);
-        ht.down = [this, name = std::string(s)](const Mouse&) { switchWorkspace(name); };
+        ht.down = [this, name = std::string(s)](const Mouse&) { if (name != m_workspaceName) switchWorkspace(name); };
+        ht.dbl = [this](const Mouse&) { command("Reset to Saved Layout"); };
         wx = tx - 18;
     }
     // The project's name and whether it is saved, centred in the room that is actually left between the modes on the
@@ -591,26 +600,22 @@ void Editor::paintWorkspace(const Rect& area) {
             }
         m_maximized.clear();
     }
-    for (const auto& g : m_groups) paintGroup(g);
+    const auto now = docking::Clock::now();
+    const bool follow = m_layoutFollow || (m_drag && m_pressed.rfind("gap:", 0) == 0);
+    m_layoutFollow = false;
+    m_tabs.clear();
+    for (const auto& g : m_groups) {
+        Group shown = g;
+        shown.r = m_glide.at(g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))], g.r, now, follow || reducedMotion());
+        paintGroup(shown);
+    }
+    if (m_glide.moving(now)) animatingFor(docking::kGlideMs);
     // Gaps: dragging resizes both neighbours, a double-click makes them equal, and the seam is the whole of the
-    // affordance - no circle, no arrow, no line drawn under the pointer (the owner asked for Adobe's behaviour: no
-    // marks, and the panel goes where he puts it). What a drag does show is the region that results, in the same amber
-    // fill and ring the panel drop preview uses, so a theme change moves both together.
+    // affordance: no circle, no arrow and no box under the pointer. The panels themselves follow the hand.
     for (const auto& gap : m_gaps) {
         const Rect band = gap.horizontal ? Rect{gap.r.x - 1, gap.r.y, gap.r.w + 2, gap.r.h} : Rect{gap.r.x, gap.r.y - 1, gap.r.w, gap.r.h + 2};
         const std::string id = "gap:" + gap.split + ":" + std::to_string(gap.index);
-        if (m_drag && m_pressed == id) {
-            const float seam = gap.horizontal ? gap.r.x + gap.r.w / 2.0f : gap.r.y + gap.r.h / 2.0f;
-            const float at = gap.horizontal ? std::clamp(m_mouse.x, gap.r.x - 400.0f, gap.r.right() + 400.0f)
-                                            : std::clamp(m_mouse.y, gap.r.y - 400.0f, gap.r.bottom() + 400.0f);
-            const Rect changed = gap.horizontal
-                ? Rect{std::min(seam, at), gap.r.y, std::abs(at - seam), gap.r.h}
-                : Rect{gap.r.x, std::min(seam, at), gap.r.w, std::abs(at - seam)};
-            if (changed.w > 0.5f && changed.h > 0.5f) {
-                m_c->fillRect(changed, T(C::dropFill));
-                m_c->strokeRect(changed, 1.5f, T(C::accent));
-            }
-        }
+        if (workspaceLocked()) continue;
         auto& ht = hit(band, id, gap.horizontal ? Cursor::SizeWE : Cursor::SizeNS);
         ht.down = [this, gap, id](const Mouse&) {
             m_pressed = id;
@@ -626,19 +631,8 @@ void Editor::paintWorkspace(const Rect& area) {
             saveWorkspace();
         };
     }
-    // A panel being dragged: where it would go (amber 25 % with a 1.5 px amber ring) and its tab under the pointer.
-    if (m_dragging && m_carried == Carried::Panel && !m_dragPanel.empty()) {
-        if (m_dropPreview.w > 0) {
-            m_c->fillRect(m_dropPreview, T(C::dropFill));
-            m_c->strokeRect(m_dropPreview, 1.5f, T(C::accent));
-        }
-        const std::string t = panelTitle(m_dragPanel);
-        const float tw = measure(t, 12);
-        const Rect ghost{m_mouse.x + 12, m_mouse.y + 8, tw + 20, 24};
-        m_c->fillRoundRect(ghost, 4, T(C::control));
-        m_c->strokeRoundRect(ghost, 4, 1, T(C::accent));
-        text(t, {ghost.x + 10, ghost.y, tw + 4, 24}, 12, C::textStrong);
-    }
+    cornerHits();
+    paintCarried(now);
 }
 
 void Editor::paintGroup(const Group& g) {
@@ -657,6 +651,22 @@ void Editor::paintGroup(const Group& g) {
     m_c->strokeRoundRect(r, S::panelRadius, 1, T(C::panelEdge));
     // Tabs (C-Tabs): 12 px, 16 apart from 10; the active one #F2F2F2 with the ≡ menu and a 1 px amber underline.
     m_c->pushClip({r.x, r.y, r.w, S::tabRow});
+    // The row itself, under the tabs: what is empty in it carries the whole group, and the wheel goes through the tabs.
+    auto& rowHit = hit({r.x, r.y, r.w, S::tabRow}, "tabrow:" + g.stack);
+    rowHit.down = [this, g](const Mouse& m) {
+        std::vector<std::string> all{g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))]};
+        for (const auto& p : g.panels)
+            if (p != all.front()) all.push_back(p);
+        m_focus = all.front();
+        carryPanels(std::move(all), m);
+    };
+    rowHit.wheel = [this, g](float notches, unsigned) {
+        const int n = int(g.panels.size()), to = std::clamp(g.active + (notches < 0 ? 1 : -1), 0, n - 1);
+        if (to == g.active) return;
+        m_focus = g.panels[std::size_t(to)];
+        workspaceCall("workspace.activate", "\"panel\":\"" + m_focus + "\"");
+        saveWorkspace();
+    };
     float x = r.x + S::tabX;
     bool overflow = false;
     std::vector<int> hidden;
@@ -683,46 +693,14 @@ void Editor::paintGroup(const Group& g) {
             auto& mh = hit({mr.x - 3, mr.y - 3, mr.w + 6, mr.h + 6}, "tabmenu:" + p);
             mh.down = [this, p, mr](const Mouse&) { panelMenu(p, mr.x, mr.bottom() + 4); };
         }
+        m_tabs.push_back({g.stack, p, i, {x - 4, r.y, lead + tw + 8, S::tabRow}});
         auto& ht = hit({x - 4, r.y, lead + tw + 8, S::tabRow}, id);
         ht.down = [this, p](const Mouse& m) {
             m_focus = p;
             workspaceCall("workspace.activate", "\"panel\":\"" + p + "\"");
-            m_dragPanel = p;
-            m_carried = Carried::Panel;
-            m_dragging = false;
-            m_dragX0 = m.x;
-            m_dragY0 = m.y;
-            startDrag(
-                [this](const Mouse& mm) {
-                    if (!m_dragging && std::hypot(mm.x - m_dragX0, mm.y - m_dragY0) < 4) return;
-                    m_dragging = true;
-                    const std::string req = "{\"id\":1,\"method\":\"workspace.dropTarget\",\"params\":{\"workspace\":" + m_workspace.dump(0) +
-                                            ",\"x\":" + std::to_string(int(mm.x - m_area.x)) + ",\"y\":" + std::to_string(int(mm.y - m_area.y)) +
-                                            ",\"width\":" + std::to_string(int(m_area.w)) + ",\"height\":" + std::to_string(int(m_area.h)) +
-                                            ",\"gutter\":" + std::to_string(int(S::panelGutter)) + "}}";
-                    auto r = Json::parse(qd_bridge_call(nullptr, req.c_str(), ""));
-                    m_dropPreview = {};
-                    m_dropZone.clear();
-                    if (r && r.value().at("result").isObject()) {
-                        const Json& t = r.value().at("result");
-                        m_dropZone = t.at("zone").asString();
-                        m_dropStack = t.at("stack").asString();
-                        m_dropPreview = {m_area.x + float(t.at("x").asNumber()), m_area.y + float(t.at("y").asNumber()),
-                                         float(t.at("w").asNumber()), float(t.at("h").asNumber())};
-                    }
-                },
-                [this](const Mouse&) {
-                    if (m_dragging && !m_dropZone.empty())
-                        if (workspaceCall("workspace.dock", "\"panel\":\"" + m_dragPanel + "\",\"stack\":\"" + m_dropStack + "\",\"zone\":\"" +
-                                                                m_dropZone + "\""))
-                            saveWorkspace();
-                    m_dragging = false;
-                    m_dragPanel.clear();
-                    m_carried = Carried::None;
-                    m_dropPreview = {};
-                },
-                Cursor::Arrow);
+            carryPanels({p}, m);
         };
+        ht.dbl = [this](const Mouse&) { command("Maximize Frame"); };
         ht.right = [this, p](const Mouse& m) { panelMenu(p, m.x, m.y); };
         x += lead + tw + (active ? 6 + S::tabMenuIcon : 0) + S::tabGap;
     }
