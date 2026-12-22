@@ -327,7 +327,7 @@
     "qd: test_export_queue.cpp": {"linux": 67, "tsan": 67, "asan": 67, "windows": 67, "windows-gpu": 67},
     "qd: test_external_encoder.cpp": {"linux": 49, "tsan": 49, "asan": 49, "windows": 49, "windows-gpu": 49},
     "qd: test_filmdraft2027_ui.cpp": {"linux": 934, "asan": 934, "tsan": 934, "windows": 971, "windows-gpu": 971},
-    "qd: test_fotodraft.cpp": {"linux": 850, "tsan": 850, "asan": 850, "windows": 856, "windows-gpu": 856},
+    "qd: test_fotodraft.cpp": {"linux": 858, "tsan": 858, "asan": 858, "windows": 897, "windows-gpu": 897},
     "qd: test_fuzz_regressions.cpp": {"asan": 17, "tsan": 17, "windows": 17, "linux": 17, "windows-gpu": 17},
     "qd: test_fx_linear.cpp": {"linux": 84, "tsan": 84, "asan": 84, "windows": 84, "windows-gpu": 84},
     "qd: test_fx_missing1.cpp": {"linux": 86, "tsan": 67, "asan": 67, "windows": 67, "windows-gpu": 67},
