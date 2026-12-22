@@ -189,16 +189,22 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // first - both monitors drew `00:00:00:...`. The text starts at the same place and the gap to Fit is measured
     // from the string, so nothing moves; the box only stops eliding its own content.
     text(tcPos, {b.x + 10, y1 + 7, tcw + 5, 14}, 12, C::accent, 400, 0, true);
-    dropdown(side + ":fit", {fitX, y1 + 4, fitW, 20}, "Fit", [this, fitX, y1] {
+    // The ladder is real: every row sets a zoom, 100 % being the zoom that fits the sequence, and the chip says which
+    // one is showing. Until this existed every row but Fit was greyed out - a menu that looked like a control and
+    // could not do anything, which is also why the zoom felt broken rather than disabled.
+    dropdown(side + ":fit", {fitX, y1 + 4, fitW, 20}, zoomLabel(), [this, fitX, y1] {
         std::vector<MenuItem> items;
-        for (const char* z : {"Fit", "10%", "25%", "50%", "75%", "100%", "150%", "200%", "400%"}) {
+        const double fit = fitPxPerSec();
+        const double now = fit > 0 ? m_pxPerSec / fit * 100.0 : 100.0;
+        for (double pct : {0.0, 10.0, 25.0, 50.0, 75.0, 100.0, 150.0, 200.0, 400.0}) {
             MenuItem it;
-            it.label = z;
-            it.enabled = std::string_view(z) == "Fit";
-            it.checked = it.enabled;
+            it.label = pct == 0 ? "Fit" : std::to_string(int(pct)) + "%";
+            it.command = pct == 0 ? std::string("zoom:set:0") : "zoom:set:" + std::to_string(int(pct));
+            it.enabled = true;
+            it.checked = pct == 0 ? std::abs(now - 100.0) < 1.0 : std::abs(now - pct) < 1.0;
             items.push_back(it);
         }
-        menu(items, fitX, y1 + 26);
+        command(menu(items, fitX, y1 + 26));
     });
     const std::string q = program ? qualityLabel(m_quality) : "1/2";
     dropdown(side + ":quality", {chipX, y1 + 4, chipW, 20}, q, [this, program, chipX, y1] {
@@ -985,9 +991,42 @@ void Editor::paintTimeline(const Rect& b) {
     ch.wheel = rh.wheel;
     // Scrollbars (C-MeterScroll): vertical on the right, the zoom bar along the bottom.
     const float vx = b.right() - S::vScroll;
+    float contentH = 0;
+    for (const TrackView& t : m_tracks) contentH += t.h;
+    const float maxTrackScroll = std::max(0.f, contentH - tracks.h);
     m_c->strokeRoundRect({vx + 3, tracks.y + 4, 8, 8}, 4, 1.5f, T(C::textMuted));
-    m_c->fillRoundRect({vx + 5, tracks.y + 14, 4, tracks.h - 28}, 2, T(C::controlRaised));
+    // The groove and the handle: the track list has been drawn with a full-length bar and nothing that moves it, so
+    // the one control that scrolls the tracks did nothing at all when the owner dragged it.
+    const float grooveY = tracks.y + 16, grooveH = std::max(2.f, tracks.h - 32);
+    m_c->fillRoundRect({vx + 6, grooveY, 2, grooveH}, 1, T(C::control));
+    const float knobH = maxTrackScroll > 0 ? std::max(18.f, grooveH * tracks.h / std::max(tracks.h, contentH)) : grooveH;
+    const float knobY = grooveY + (maxTrackScroll > 0 ? (grooveH - knobH) * (m_trackScroll / maxTrackScroll) : 0.f);
+    m_c->fillRoundRect({vx + 4, knobY, 6, knobH}, 3, T(C::controlRaised));
     m_c->strokeRoundRect({vx + 3, tracks.bottom() - 12, 8, 8}, 4, 1.5f, T(C::textMuted));
+    auto& vup = hit({vx + 1, tracks.y + 2, 12, 12}, "tl:vup", Cursor::Hand);
+    vup.down = [this, maxTrackScroll](const Mouse&) {
+        m_trackScroll = std::clamp(m_trackScroll - 24.f, 0.f, maxTrackScroll);
+        m_host.invalidate();
+    };
+    auto& vdown = hit({vx + 1, tracks.bottom() - 14, 12, 12}, "tl:vdown", Cursor::Hand);
+    vdown.down = [this, maxTrackScroll](const Mouse&) {
+        m_trackScroll = std::clamp(m_trackScroll + 24.f, 0.f, maxTrackScroll);
+        m_host.invalidate();
+    };
+    auto& vbar = hit({vx, grooveY, S::vScroll, grooveH}, "tl:vscroll", maxTrackScroll > 0 ? Cursor::Hand : Cursor::Arrow);
+    vbar.down = [this, grooveY, grooveH, maxTrackScroll](const Mouse& m) {
+        // Pressing the groove jumps to that place; the drag then follows the pointer from where it went down, so the
+        // handle does not jump back to the pointer on the first pixel of movement.
+        const float span = std::max(1.f, grooveH);
+        const float target = std::clamp((m.y - grooveY) / span, 0.f, 1.f) * maxTrackScroll;
+        if (std::abs(target - m_trackScroll) > 1.f) { m_trackScroll = target; m_host.invalidate(); }
+        const float from = m_trackScroll;
+        const float startY = m.y;
+        startDrag([this, from, startY, span, maxTrackScroll](const Mouse& mm) {
+            m_trackScroll = std::clamp(from + (mm.y - startY) / span * maxTrackScroll, 0.f, maxTrackScroll);
+            m_host.invalidate();
+        }, nullptr, Cursor::Hand);
+    };
     const float hy = b.bottom() - S::hScroll;
     const float visible = float(m_tlArea.w / m_pxPerSec), total = float(std::max(m_duration + visible * 0.25, double(visible)));
     const Rect hbar{hx + 12, hy + 3, m_tlArea.w - 24, 5};
@@ -995,6 +1034,20 @@ void Editor::paintTimeline(const Rect& b) {
     m_c->fillRoundRect({a, hbar.y, std::min(w, hbar.right() - a), 5}, 3, T(C::controlRaised));
     m_c->strokeRoundRect({a - 10, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
     m_c->strokeRoundRect({std::min(a + w, hbar.right()) + 2, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
+    // The two circles either side of the thumb were drawn and wired to nothing: they look like buttons, and pressing
+    // them did nothing at all. They scroll by one visible page, which is what a scrollbar's arrows do everywhere else.
+    const float page = std::max(0.0, double(m_tlArea.w) / m_pxPerSec * 0.9);
+    const double scrollMax = std::max(0.0, double(total) - double(visible));
+    auto& hleft = hit({a - 12, hy, 12, S::hScroll}, "tl:hleft", Cursor::Hand);
+    hleft.down = [this, page](const Mouse&) {
+        m_scrollSec = std::max(0.0, m_scrollSec - page);
+        m_host.invalidate();
+    };
+    auto& hright = hit({std::min(a + w, hbar.right()) + 2, hy, 12, S::hScroll}, "tl:hright", Cursor::Hand);
+    hright.down = [this, page, scrollMax](const Mouse&) {
+        m_scrollSec = std::min(scrollMax, m_scrollSec + page);
+        m_host.invalidate();
+    };
     auto& sbh = hit({hx, hy - 1, m_tlArea.w, S::hScroll + 2}, "tl:hscroll", Cursor::Hand);
     sbh.down = [this, hbar, total](const Mouse& m) {
         const double grab = m_scrollSec - double(m.x - hbar.x) / hbar.w * total;
