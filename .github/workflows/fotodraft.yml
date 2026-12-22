@@ -5,7 +5,7 @@ name: fotodraft
 # a window, draws it with Direct2D and DirectWrite, and comes out of a job with the right files.
 on:
   pull_request:
-    paths: ['apps/fotodraft-2027/**', 'engine/include/qd/photo/**', 'engine/src/photo/**', 'engine/src/interop/Psd*', 'sdk/include/qassimz/draft_photo.h', 'sdk/src/photo_*', 'draftui/src/**', 'draftui/include/**', '.github/workflows/fotodraft.yml']
+    paths: ['apps/fotodraft-2027/**', 'apps/shared/**', 'engine/include/qd/photo/**', 'engine/src/photo/**', 'engine/src/interop/Psd*', 'sdk/include/qassimz/draft_photo.h', 'sdk/src/photo_*', 'draftui/src/**', 'draftui/include/**', '.github/workflows/fotodraft.yml']
   workflow_dispatch:
 
 permissions:
@@ -133,10 +133,14 @@ jobs:
           }
           '@
           $p = Start-Process -FilePath FotoDraft2027\FotoDraft2027.exe -PassThru
-          $title = ''
-          for ($i = 0; $i -lt 60; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh(); if ($p.HasExited) { break }; $title = $p.MainWindowTitle; if ($title) { break } }
+          # The opening screen first, then the program's own window.
+          $title = ''; $seen = $false
+          for ($i = 0; $i -lt 1500; $i++) { Start-Sleep -Milliseconds 20; $p.Refresh(); if ($p.HasExited) { break }; $title = $p.MainWindowTitle; if ($title -eq 'FotoDraft is opening') { $seen = $true }; if ($title -eq 'FotoDraft') { break } }
+          Write-Host "the opening screen was seen: $seen"
           if ($p.HasExited) { Write-Error "the gathered program ended with $($p.ExitCode)"; exit 1 }
-          if (-not $title) { $p.Kill(); Write-Error 'the gathered program opened no window'; exit 1 }
+          if ($title -ne 'FotoDraft') { $p.Kill(); Write-Error 'the gathered program opened no window'; exit 1 }
+          if (-not $seen) { $p.Kill(); Write-Error 'the opening screen did not show'; exit 1 }
+          Start-Sleep -Seconds 1; $p.Refresh()
           Write-Host "opened: $title"
           if (-not [Win]::Drop($p.MainWindowHandle, $photo)) { $p.Kill(); Write-Error 'the drop could not be sent'; exit 1 }
           for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh(); $title = $p.MainWindowTitle; if ($title -like 'felucca*') { break } }

@@ -367,7 +367,7 @@ void Editor::act(const std::string& ui, const Json& args) {
     else if (is("view.panels")) m_panels = !m_panels;
     else if (is("search")) { for (const Hit& h : m_hits) if (h.id == "search") { const auto down = h.down; down(m_mouse); break; } }
     else if (is("help.keys")) keysForm();
-    else if (is("help.about")) say("FotoDraft 2027, part of EffectDraft. " + std::string(qd_version()));
+    else if (is("help.about")) { m_about.emplace(openingLook(m_paths)); m_aboutBorn = m_clock; }
     else if (ui.rfind("panel.", 0) == 0) {
         show(ui.substr(6), true);
     }
@@ -484,6 +484,7 @@ void Editor::finishField(bool keep) {
 }
 
 bool Editor::key(int vk, unsigned mods) {
+    if (m_about) { if (vk == 27 || vk == 13 || vk == 32) { m_about.reset(); redraw(); } return true; }
     enum { kBack = 8, kTab = 9, kEnter = 13, kEsc = 27, kSpace = 32, kEnd = 35, kHome = 36, kLeft = 37, kUp = 38, kRight = 39, kDown = 40, kDelete = 46 };
     if (!m_popups.empty()) {
         Popup& p = m_popups.back();
@@ -659,6 +660,7 @@ void Editor::tick(double ms) {
     if (m_formLeaving && m_clock - m_formLeft > 100) { m_formLeaving.reset(); redraw(); }
     if (!m_toastLeaving.empty() && m_clock - m_toastGone > 140) { m_toastLeaving.clear(); redraw(); }
     if (m_keepIn > 0 && --m_keepIn == 0) keep();
+    if (m_about && m_motion && m_ticks % 2 == 0) redraw();
     if (std::exchange(m_again, false)) redraw();
     if (m_toastLeft > 0 && --m_toastLeft == 0) {
         if (m_motion) { m_toastLeaving = std::move(m_toast); m_toastGone = m_clock; }

@@ -2,8 +2,8 @@
 # only (sdk/include/qassimz/draft_photo.h). The interface is a library, built and tested on every platform; the program
 # around it is Windows only. interface.json holds the menus, tools and shortcuts, and the web page reads the same file.
 add_library(fotodraft2027_ui STATIC ui/Spec.cpp ui/Editor.cpp ui/Tools.cpp ui/Frame.cpp ui/Panels.cpp ui/Dialogs.cpp
-  ui/Dock.cpp ui/Motion.cpp)
-target_include_directories(fotodraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
+  ui/Dock.cpp ui/Motion.cpp ../shared/Opening.cpp)
+target_include_directories(fotodraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${CMAKE_CURRENT_SOURCE_DIR}/../shared ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(fotodraft2027_ui PUBLIC draftui EffectDraftCore)
 target_compile_features(fotodraft2027_ui PUBLIC cxx_std_20)
@@ -35,4 +35,5 @@ add_custom_command(TARGET FotoDraft2027 POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_FONTS_DIR} $<TARGET_FILE_DIR:FotoDraft2027>/fonts
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/icons $<TARGET_FILE_DIR:FotoDraft2027>/fotodraft/icons
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/interface.json ${CMAKE_CURRENT_SOURCE_DIR}/assets/logo.png
+    ${CMAKE_CURRENT_SOURCE_DIR}/assets/mark.svg ${CMAKE_CURRENT_SOURCE_DIR}/../shared/effectdraft-wordmark.svg
     $<TARGET_FILE_DIR:FotoDraft2027>/fotodraft)

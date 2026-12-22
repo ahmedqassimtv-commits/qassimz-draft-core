@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "Opening.h"
 #include "Painter.h"
 #include "Spec.h"
 #include "draftui/Canvas.h"
@@ -61,6 +62,7 @@ enum class FormKind { Number, Check, Colour, Choice, Curve, Text };
 
 struct Paths {
     std::string fonts, icons, spec, logo;
+    std::string mark, wordmark;  // FotoDraft's sign and EffectDraft's, as .svg
     std::string settings;  // the file the arrangement and the recent pictures are kept in; "" = not kept
 };
 
@@ -74,6 +76,9 @@ struct Look {
     static constexpr Color accent = draftui::rgb(0x3D6BFC), accentHover = draftui::rgb(0x5580FF), accentPressed = draftui::rgb(0x2F57D6), row = draftui::rgb(0x0E2074), onAccent = draftui::rgb(0xFFFFFF);
     static constexpr float gap = 4, radius = 8, top = 40, options = 36, tools = 44, strip = 36, dock = 300, tabs = 32, status = 26, ruler = 18;
 };
+
+// The opening screen in FotoDraft's colour; About shows it too.
+opening::Look openingLook(const Paths& paths);
 
 class Editor {
 public:
@@ -232,6 +237,7 @@ private:
     void drawPopups();
     void drawPopup(std::size_t at);
     void drawTip();
+    void drawAbout();
     void drawToast();
 
     // ---- motion (Motion.cpp)
@@ -385,6 +391,8 @@ private:
     std::optional<Typing> m_typing;
 
     std::optional<Field> m_field;
+    std::optional<opening::Opening> m_about;  // open while it holds one
+    double m_aboutBorn = 0;
     std::optional<Form> m_form;
     bool m_formDirty = false;
     std::vector<Popup> m_popups;

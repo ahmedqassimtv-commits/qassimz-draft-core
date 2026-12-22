@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "Editor.h"
+#include "Version.h"
 
 namespace foto {
 using namespace draftui;
@@ -138,6 +139,24 @@ void Editor::drawForm() {
     button("form.ok", m_form->ok, {r.right() - pad - ow, r.bottom() - 48, ow, 30}, [this] { closeForm(true); }, true);
     button("form.cancel", "Cancel", {r.right() - pad - ow - 8 - 84, r.bottom() - 48, 84, 30}, [this] { closeForm(false); });
     if (!m_ghost) m_painter.place(1, 0);
+}
+
+opening::Look openingLook(const Paths& paths) {
+    opening::Look k;
+    k.name = "FotoDraft";
+    k.year = "2027";
+    k.version = FOTODRAFT_VERSION;
+    k.artwork = "Photo Cuts study";
+    k.accent = rgb(0x39C9D6);
+    k.light = rgb(0x9FEEF4);
+    k.deep = rgb(0x23A3B0);
+    k.back = rgb(0x090C0E);
+    k.near = rgb(0x124C54);
+    k.mid = rgb(0x0B2025);
+    k.mark = {{{0, 0}, {240, 0}, {240, 240}, {0, 240}}, {{240, 102}, {120, 120}, {240, 138}}, {{0, 102}, {120, 120}, {0, 138}}};
+    k.markSvg = paths.mark;
+    k.wordmarkSvg = paths.wordmark;
+    return k;
 }
 
 // ---------------------------------------------------------------- the forms

@@ -60,7 +60,7 @@ struct Com {
     bool ok;
 #endif
 };
-foto::Paths paths(std::string settings = {}) { return {QD_DRAFTUI_FONTS, kApp + "icons", kApp + "interface.json", kApp + "assets/logo.png", std::move(settings)}; }
+foto::Paths paths(std::string settings = {}) { return {QD_DRAFTUI_FONTS, kApp + "icons", kApp + "interface.json", kApp + "assets/logo.png", kApp + "assets/mark.svg", kApp + "../shared/effectdraft-wordmark.svg", std::move(settings)}; }
 
 void eachRow(const std::vector<foto::Row>& rows, const std::function<void(const foto::Row&)>& fn) {
     for (const foto::Row& r : rows) {
@@ -252,6 +252,9 @@ FTEST(fotodraft_menus_and_dialogs_move_and_come_to_rest) {
     const int in = s.rest();
     FCHECK(in >= 5 && in < 14);
     FCHECK(s.e.key(13, 0) && s.rest() < 14 && number(s.e, "width") == 1920);
+    // About is the opening screen, and Escape or a click beside it closes it.
+    FCHECK(s.run(R"([["act","help.about"]])").empty() && s.e.key(27, 0) && s.rest() < 5);
+    FCHECK(s.run(R"([["act","help.about"],["click",40,880]])").empty() && s.rest() < 5);
     // With motion off in Windows nothing is ever on its way.
     s.e.setMotion(false);
     s.click(171, 24);

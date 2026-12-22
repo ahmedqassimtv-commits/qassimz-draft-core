@@ -2,7 +2,7 @@
 own headers it includes). GCC and Clang pull many headers in through others, MSVC does not, so a missing
 <array> builds on Linux and breaks the Windows build. This catches it before a push.
 
-python3 tools/ci/check_includes.py [paths...]   (default: apps/filmdraft-2027 apps/fotodraft-2027 draftui sdk/src engine/src/photo engine/include/qd/photo)
+python3 tools/ci/check_includes.py [paths...]   (default: apps/filmdraft-2027 apps/fotodraft-2027 apps/shared draftui sdk/src engine/src/photo engine/include/qd/photo)
 """
 import os, re, sys
 
@@ -56,7 +56,7 @@ def strip(text):
 
 
 def main():
-    roots = sys.argv[1:] or ['apps/filmdraft-2027', 'apps/fotodraft-2027', 'draftui', 'sdk/src', 'engine/src/photo', 'engine/include/qd/photo']
+    roots = sys.argv[1:] or ['apps/filmdraft-2027', 'apps/fotodraft-2027', 'apps/shared', 'draftui', 'sdk/src', 'engine/src/photo', 'engine/include/qd/photo']
     bad = 0
     for r in roots:
         for d, _, files in os.walk(os.path.join(ROOT, r)):

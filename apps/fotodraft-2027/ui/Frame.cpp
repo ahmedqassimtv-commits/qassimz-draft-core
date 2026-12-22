@@ -220,6 +220,7 @@ void Editor::paint(Canvas& c, float w, float h) {
     drawToast();
     drawPopups();
     drawTip();
+    drawAbout();
     m_hits.swap(m_nextHits);
     m_painting = false;
 }
@@ -914,8 +915,18 @@ void Editor::drawToast() {
     if (!m_ghost) m_painter.place(1, 0);
 }
 
+void Editor::drawAbout() {
+    if (!m_about) return;
+    const float w = opening::Opening::kWidth, h = opening::Opening::kHeight, x = std::round((m_w - w) / 2), y = std::round((m_h - h) / 2);
+    m_c->fillRect({0, 0, m_w, m_h}, rgba(0x000000A0));
+    hit({0, 0, m_w, m_h}, "about.behind").down = [this](const Mouse&) { m_about.reset(); };
+    m_about->paint(m_painter.canvas(), x, y, (m_clock - m_aboutBorn) / 1000, std::string("Draft Core ") + qd_version(), -1, !m_motion);
+    hit({x, y, w, h}, "about");
+    iconButton("about.close", "close", {x + w - 40, y + 12, 28, 28}, "Close  (Esc)", [this] { m_about.reset(); }, false, {}, 12);
+}
+
 void Editor::drawTip() {
-    if (m_tipFor.empty() || !m_popups.empty()) return;
+    if (m_tipFor.empty() || !m_popups.empty() || m_about) return;
     const auto it = std::ranges::find(m_nextHits, m_tipFor, &Hit::id);
     if (it == m_nextHits.end() || it->tip.empty()) return;
     const float w = std::min(measure(it->tip, 11.5f) + 20, 420.0f), h = 26;
