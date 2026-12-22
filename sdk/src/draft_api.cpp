@@ -780,6 +780,24 @@ int qd_clips_group(qd_project* p, qd_id seq, const qd_id* clips, int count, int 
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clips_set_label(qd_project* p, qd_id seq, const qd_id* clips, int count, int label) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || count < 1) return fail("no clips");
+    auto r = p->editor->labelClips(*s, {clips, clips + count}, label);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_track_set_label(qd_project* p, qd_id seq, qd_id track, int label) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return fail("sequence not found");
+    auto r = p->editor->labelTrack(*s, track, label);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name) {
     try {
     auto s = seqOf(p, seq);
@@ -2831,6 +2849,7 @@ Json timelineJson(const Sequence& s) {
             Json tj = Json::object();
             tj["id"] = Json(t->id); tj["name"] = t->name; tj["muted"] = t->muted; tj["locked"] = t->locked;
             tj["syncLocked"] = t->syncLocked;
+            if (t->label) tj["label"] = t->label;
             tj["solo"] = t->solo; tj["volumeDb"] = double(t->volumeDb); tj["pan"] = double(t->pan);
             Json cs = Json::array();
             for (const auto& c : t->clips) {
@@ -2847,6 +2866,7 @@ Json timelineJson(const Sequence& s) {
                 cj["reverse"] = c->reverse;
                 cj["enabled"] = c->enabled;
                 if (c->group) cj["group"] = Json(c->group);
+                if (c->label) cj["label"] = c->label;
                 cj["volumeDb"] = double(c->volumeDb.valueAt(Time{}));
                 cj["volumeAnimated"] = c->volumeDb.isAnimated();
                 cj["timeRemapped"] = !c->timeRemap.empty();

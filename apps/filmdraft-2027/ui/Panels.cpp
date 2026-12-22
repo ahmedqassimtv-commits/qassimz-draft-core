@@ -51,6 +51,42 @@ Color shade(Color c, float by) {
 }
 }  // namespace
 
+// A clip's own colour; without one, its track's; then its file's in the project; then the colour of its kind.
+Color Editor::clipLabel(const ClipView& c) const {
+    const auto of = [](int label) { return kLabels[std::size_t(std::clamp(label, 1, int(std::size(kLabels))) - 1)].clip; };
+    const bool known = c.track < m_tracks.size();
+    if (c.label) return of(c.label);
+    if (known && m_tracks[c.track].colour && shows("Clips Take the Track's Colour")) return of(m_tracks[c.track].colour);
+    bool soundOnly = false;
+    for (const auto& m : m_media) {
+        if (m.path != c.media) continue;
+        if (m.label) return of(m.label);
+        soundOnly = !m.hasVideo;
+    }
+    return clipColor(c.kind, known && m_tracks[c.track].video, soundOnly);
+}
+
+std::vector<MenuItem> Editor::labelItems(const std::string& command, int now, const char* none) const {
+    std::vector<MenuItem> items;
+    MenuItem first;
+    first.label = none;
+    first.command = command + "0";
+    first.checked = now == 0;
+    items.push_back(first);
+    MenuItem line;
+    line.separator = true;
+    items.push_back(line);
+    for (std::size_t i = 0; i < std::size(kLabels); ++i) {
+        MenuItem it;
+        it.label = std::string(kLabels[i].name);
+        it.command = command + std::to_string(i + 1);
+        it.checked = now == int(i) + 1;
+        it.swatch = kLabels[i].clip;
+        items.push_back(it);
+    }
+    return items;
+}
+
 void Editor::paintPanel(const std::string& id, const Rect& bIn) {
     // Board RTL-Rules: "Time: timeline, ruler, playhead, clips, keyframes, scrub bars, transport buttons, monitor
     // footer, timecodes" stay left to right. The panel itself still takes its mirrored place in the workspace; what it
@@ -1143,6 +1179,12 @@ void Editor::paintTimeline(const Rect& b) {
         const Rect head{b.x, ry, S::trackHeaders(), t.h}, lane{hx, ry, tracks.right() - hx, t.h};
         m_c->fillRect(head, T(C::panel));
         m_c->fillRect(lane, T(C::track));
+        if (t.colour) {  // the track's colour: a band at the edge of its header, and the whole lane when asked for
+            const Color own = kLabels[std::size_t(std::min<int>(t.colour, int(std::size(kLabels))) - 1)].clip;
+            m_c->fillRect({b.x, ry, 5, t.h}, T(own));
+            m_c->fillRect({b.x + 5, ry, S::trackHeaders() - 5, t.h}, Color{(T(own).rgba & 0xFFFFFF00u) | 0x26u});
+            if (shows("Fill Tracks", false)) m_c->fillRect(lane, Color{(T(own).rgba & 0xFFFFFF00u) | 0x40u});
+        }
         m_c->fillRect({b.x, ry + t.h, tracks.w, 1}, T(C::trackLine));
         const float cy = ry + t.h / 2;
         const bool first = t.label == "V1" || t.label == "A1";
@@ -1268,7 +1310,7 @@ void Editor::paintTimeline(const Rect& b) {
             if (shadow) return Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.72f))};
             return c.enabled ? col : Color{(col.rgba & 0xFFFFFF00u) | std::uint32_t(std::lround(col.a() * 0.4f))};
         };
-        const Color label = offline ? rgb(0x5A2224) : clipColor(c.kind, t.video, audioOnly);
+        const Color label = offline ? rgb(0x5A2224) : clipLabel(c);
         // A sound clip is its label's colour made dark, and its waveform the same colour made light: whatever the label,
         // the sound stands out of the clip.
         const Color fill = t.video || offline ? label : shade(label, -0.52f);
@@ -1511,6 +1553,22 @@ void Editor::clipMenu(qd_id, float x, float y) {
     if (!m) return;
     auto items = m->items;
     bind(items);
+    int now = -1;  // the colour they share, if they do
+    for (const auto& c : m_clips)
+        if (m_selected.count(c.id)) now = now == -1 || now == c.label ? c.label : -2;
+    for (auto& it : items)
+        if (it.label == "Label") {
+            it.items = labelItems("label:", now, "By track or kind");
+            MenuItem line, group;
+            line.separator = true;
+            group.label = "Select Label Group";
+            group.command = "Select Label Group";
+            it.items.push_back(line);
+            it.items.push_back(group);
+            it.enabled = !m_exporting;
+            it.reason.clear();
+        }
+    m_focus = "timeline";
     command(menu(items, x, y));
 }
 
@@ -1534,8 +1592,34 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
                 sub.reason.clear();
                 it.reason.clear();
             }
+    MenuItem line, colour;
+    line.separator = true;
+    colour.label = "Track Colour";
+    colour.submenu = true;
+    colour.items = labelItems("colour:", m_tracks[track].colour, "None");
+    colour.items.push_back(line);
+    for (const auto& [label, first] : {std::pair{"Clips Take the Track's Colour", true}, std::pair{"Fill Tracks", false}}) {
+        MenuItem it;
+        it.label = label;
+        it.command = std::string("view:") + label;
+        it.checked = shows(label, first);
+        colour.items.push_back(it);
+    }
+    items.push_back(line);
+    items.push_back(colour);
     const std::string c = menu(items, x, y);
     if (c.empty() || track >= m_tracks.size()) return;
+    if (c.rfind("colour:", 0) == 0) {
+        if (qd_track_set_label(m_project, m_seq, m_tracks[track].id, std::stoi(c.substr(7))) == 1) edited();
+        return;
+    }
+    if (c.rfind("view:", 0) == 0) {
+        const std::string what = c.substr(5);
+        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Fill Tracks");
+        savePrefs();
+        m_host.invalidate();
+        return;
+    }
     if (c == "track:Add Track") {
         qd_track_add(m_project, m_seq, m_tracks[track].video ? QD_TRACK_VIDEO : QD_TRACK_AUDIO);
         edited();

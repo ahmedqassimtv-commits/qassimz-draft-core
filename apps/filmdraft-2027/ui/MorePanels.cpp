@@ -74,6 +74,7 @@ void Editor::paintAudioClipMixer(const Rect& b) {
         const bool selected = clip && m_selected.count(clip);
         const Rect s{x, b.y + 10, cw, b.h - 20};
         m_c->fillRoundRect(s, 4, T(selected ? C::accentSoft : rgb(0x232323)));
+        if (t.colour) m_c->fillRect({s.x, s.y, s.w, 4}, T(kLabels[std::size_t(std::min<int>(t.colour, int(std::size(kLabels))) - 1)].clip));  // the track's colour
         const double pan = info.isObject() ? info.at("pan").asNumber() : 0;
         const double db = info.isObject() ? info.at("volumeDb").asNumber() : 0;
         const bool enabled = !info.isObject() || info.at("enabled").asBool();

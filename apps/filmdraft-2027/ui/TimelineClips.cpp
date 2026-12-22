@@ -154,6 +154,9 @@ void Editor::timelineView(float x, float y) {
     row("Show Volume Line");
     row("Show Audio Names");
     line();
+    row("Clips Take the Track's Colour");
+    row("Fill Tracks", false);
+    line();
     row("Show Clip Durations", false);
     row("Show Through Edits");
     row("Show FX Badges");
@@ -166,7 +169,7 @@ void Editor::timelineView(float x, float y) {
     const std::string c = menu(items, x, y);
     if (c.rfind("view:", 0) == 0) {
         const std::string what = c.substr(5);
-        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Show Clip Durations" && what != "Logarithmic Waveform Scaling");
+        m_prefs[prefKey("Timeline view", what)] = !shows(what.c_str(), what != "Show Clip Durations" && what != "Fill Tracks" && what != "Logarithmic Waveform Scaling");
         savePrefs();
     } else if (!c.empty()) {
         runShortcut(c);
@@ -275,6 +278,7 @@ std::string Editor::hintText() const {
     case E::StretchIn: case E::StretchOut: return "Drag to change the clip's speed to fit.";
     case E::Slip: return "Drag to show another part of the file in the same place.";
     case E::Slide: return "Drag to move the clip; its neighbours take up the difference.";
+    case E::NoCut: return "There is no clip here to cut.";
     case E::Cut: return "Click to cut. Shift cuts every track.";
     case E::CutAll: return "Click to cut every track here.";
     case E::Zoom: return "Click to zoom in; Alt zooms out.";

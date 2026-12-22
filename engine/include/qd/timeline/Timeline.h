@@ -141,6 +141,7 @@ public:
     // Clips with the same non-zero group are linked (Premiere's video + audio of one file): with linked
     // selection on, they move, trim, split and delete together.
     ObjectId linkGroup = 0;
+    int label = 0;       // the clip's own colour, 1..16; 0 = none of its own
     ObjectId group = 0;  // clips picked up together (Clip > Group); 0 = none
     std::vector<Marker> markers;  // clip markers, in source time
 
@@ -172,6 +173,10 @@ public:
         return reverse ? sourceIn + (duration - l1) * speed : sourceIn + l0 * speed;
     }
 
+    // Keyframes are counted from the clip's start. When the start moves over the material (a trim, a cut), they are
+    // moved the other way, so each stays on the frame it was put on; those left outside come back with the material.
+    void shiftKeyframes(Time by);
+
     std::shared_ptr<Clip> clone() const; // deep copy with a new id (effects/generator via JSON)
     Json toJson() const;
     static Result<std::shared_ptr<Clip>> fromJson(const Json& j);
@@ -191,6 +196,7 @@ public:
     float volumeDb = 0.0f;
     float pan = 0.0f;
     bool solo = false;
+    int label = 0;  // the track's colour, 1..16; 0 = none
     // Sync lock (Premiere): ripple edits, inserts and extracts elsewhere shift this track too, so it stays
     // in sync. Locked tracks are never changed.
     bool syncLocked = true;

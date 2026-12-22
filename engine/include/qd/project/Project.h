@@ -350,6 +350,9 @@ public:
     Result<std::vector<ObjectId>> pasteClips(Sequence& seq, const Json& clips, Time at, ObjectId videoTrack, ObjectId audioTrack, bool insert);
     // Clips of one group are picked up together. Unlike a link it says nothing about their times: each is trimmed alone.
     Result<void> groupClips(Sequence& seq, const std::vector<ObjectId>& clipIds, bool on);
+    // A colour, 1..16, or 0 for none: on clips, or on a track.
+    Result<void> labelClips(Sequence& seq, const std::vector<ObjectId>& clipIds, int label);
+    Result<void> labelTrack(Sequence& seq, ObjectId trackId, int label);
     Result<void> renameClip(Sequence& seq, ObjectId clipId, const std::string& name);
     // Tracks with whatever is on them, as one step. One track of each kind always stays.
     Result<void> removeTracks(Sequence& seq, const std::vector<ObjectId>& trackIds);

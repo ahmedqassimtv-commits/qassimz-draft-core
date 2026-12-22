@@ -638,3 +638,28 @@ FTEST(filmdraft_a_monitors_ruler_is_looked_at_closer) {
     FCHECK(std::fabs(d.ed.positionForTests() - 1.5) < 0.1);
     FCHECK(d.ed.pressControl("pgm:Safe Margins"));
 }
+
+// A track's colour is chosen from its header, and a clip without one of its own takes it - also when it is moved there.
+FTEST(filmdraft_tracks_and_clips_are_coloured) {
+    Desk d("fd_hand_colour");
+    if (!d.ready) return;
+    const auto drawn = [&](qd_id clip) { return d.ed.clipColourForTests(clip); };
+    const auto kind = drawn(d.a);
+    const auto [hx, hy] = d.spot("trk:head:V1");
+    const auto pick = [&](const char* answer, float x, float y) {
+        d.host.answers = {answer};
+        d.ed.mouseDown(x, y, 1, false, 0);
+        d.ed.mouseUp(x, y, 1);
+        d.paint();
+    };
+    pick("colour:12", hx, hy);
+    FCHECK(drawn(d.a) == draftui::kLabels[11].clip && drawn(d.b) == draftui::kLabels[11].clip);
+    d.ed.selectForTests({d.a});
+    const auto [cx, cy] = d.ed.clipPointForTests(d.a);
+    pick("label:7", cx, cy);
+    FCHECK(drawn(d.a) == draftui::kLabels[6].clip && drawn(d.b) == draftui::kLabels[11].clip);
+    pick("label:0", cx, cy);
+    FCHECK(drawn(d.a) == draftui::kLabels[11].clip);
+    pick("colour:0", hx, hy);
+    FCHECK(drawn(d.a) == kind && drawn(d.b) == kind);
+}

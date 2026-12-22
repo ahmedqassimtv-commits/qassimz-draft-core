@@ -240,6 +240,10 @@ QD_API int qd_clips_paste(qd_project* p, qd_id seq, const char* clips_json, doub
                           qd_id* out_ids, int max_ids);
 /* Clips that are picked up together (timeline.get: "group"); on = 0 takes the clips' whole groups apart. */
 QD_API int qd_clips_group(qd_project* p, qd_id seq, const qd_id* clips, int count, int on);
+/* The colour of clips, and of a track: 1..16, or 0 for none of its own. One undo step. timeline.get reports "label" of
+   both where there is one. */
+QD_API int qd_clips_set_label(qd_project* p, qd_id seq, const qd_id* clips, int count, int label);
+QD_API int qd_track_set_label(qd_project* p, qd_id seq, qd_id track, int label);
 QD_API int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name);
 /* Tracks with the clips on them, as one undo step; one track of each kind always stays. */
 QD_API int qd_tracks_remove(qd_project* p, qd_id seq, const qd_id* tracks, int count);

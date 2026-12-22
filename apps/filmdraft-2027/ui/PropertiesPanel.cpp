@@ -157,7 +157,9 @@ void Editor::paintProperties(const Rect& b) {
     const float top = y;
 
     // What is chosen: its kind in its own colour, and its name.
-    const Color own = isVideo ? kLabels[0].clip : kLabels[2].clip;
+    Color own = isVideo ? kLabels[0].clip : kLabels[2].clip;
+    for (const auto& c : m_clips)
+        if (c.id == clip) own = clipLabel(c);
     icon(isVideo ? "film" : "wave-audio", {left, y + 16, 18, 18}, own);
     text(ci.at("name").asString(), {left + 26, y + 18, right - left - 60, 15}, 12.5f, C::textStrong, 600);
     iconButton("prop:more", "more", {right - 27 - S::control / 2, y + 13, S::control, S::control}, 20, C::text,

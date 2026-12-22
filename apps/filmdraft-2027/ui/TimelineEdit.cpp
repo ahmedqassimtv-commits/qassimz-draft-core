@@ -78,6 +78,13 @@ std::vector<qd_id> Editor::partnersOf(const ClipView& c) const {
     return out;
 }
 
+// Where the blade cuts for a pointer at x: on an edge, a marker or the playhead when it is near one, always on a frame.
+double Editor::cutTime(float x) const {
+    double at = xToTime(x), s = 0;
+    if (m_snap && qd_snap(m_project, m_seq, at, 6 / m_pxPerSec, m_position, 0, &s) == 1) at = s;
+    return onFrame(at);
+}
+
 E Editor::editAt(const Mouse& m) const {
     pointer::Place p;
     p.x = m.x;
@@ -180,12 +187,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     m_gap = {};
     const ClipView c = *under;  // a copy: refresh() below rebuilds the list it came from
     if (edit == E::Cut || edit == E::CutAll) {
-        double at = xToTime(m.x);
-        if (m_snap) {
-            double s = 0;
-            if (qd_snap(m_project, m_seq, at, 6 / m_pxPerSec, m_position, 0, &s) == 1) at = s;
-        }
-        at = onFrame(at);
+        const double at = cutTime(m.x);
         bool any = false;
         const std::vector<ClipView> all = m_clips;
         for (const auto& o : all) {
@@ -524,6 +526,22 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
         m_c->fillRect({x - 0.5f, tracks.y, 1, tracks.h}, ink);
         m_c->fillPolygon({{x - 5, tracks.y}, {x + 5, tracks.y}, {x, tracks.y + 6}}, ink);
         m_c->fillPolygon({{x - 5, tracks.bottom()}, {x + 5, tracks.bottom()}, {x, tracks.bottom() - 6}}, ink);
+    }
+    // The blade shows its cut before it is made: a line through what it would cut, on the frame it would cut, caught by
+    // the same edges and playhead the press is.
+    if (!m_drag && m_hover == "tl:clips" && !m_exporting) {
+        const E e = editAt(m_mouse);
+        if (const ClipView* under = e == E::Cut || e == E::CutAll ? clipAt(m_mouse.x, m_mouse.y, tracks) : nullptr) {
+            const double at = cutTime(m_mouse.x);
+            const float x = std::round(float(timeToX(at)));
+            for (const auto& c : m_clips) {
+                if ((e == E::Cut && c.id != under->id) || c.track >= m_tracks.size() || m_tracks[c.track].locked) continue;
+                if (at <= c.start + 1e-6 || at >= c.start + c.duration - 1e-6) continue;
+                const TrackView& t = m_tracks[c.track];
+                m_c->fillRect({x - 1, tracks.y + t.y, 3, t.h}, rgba(0x000000A6));
+                m_c->fillRect({x, tracks.y + t.y, 1, t.h}, rgb(0xFFFFFF));
+            }
+        }
     }
     if (m_carried == Carried::Media) {  // a file from the project: the place it would take, on both its tracks
         const auto line = m_snapLine;

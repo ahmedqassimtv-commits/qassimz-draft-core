@@ -67,6 +67,11 @@ public:
 
     void clearKeyframes() { m_keys.clear(); }
 
+    // Every keyframe later by `by` (earlier when negative).
+    void shiftKeyframes(Time by) {
+        for (auto& k : m_keys) k.time = k.time + by;
+    }
+
     // The keyframe within `tolerance` of `time` (Effect Controls' right-click): its interpolation, or removed.
     bool setInterpolationNear(Time time, Time tolerance, Interpolation interp, Easing ease) {
         for (auto& k : m_keys)

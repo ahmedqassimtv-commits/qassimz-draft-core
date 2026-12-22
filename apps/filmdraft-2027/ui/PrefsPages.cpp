@@ -506,11 +506,11 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
                 // metrics are the same for every set - and the choice is kept (Editor::setTheme writes theme.txt).
                 const Rect tr{w.r.x + ox, 227 + oy, w.r.w, 14};  // the free slot: unshifted, above the Accent row
                 text("Theme", {card.x + 206, tr.y + 1, tr.x - card.x - 212, 14}, 12, C::textMuted);
-                static const char* kNames[] = {"Dark", "Light"};
-                static const char* kIds[] = {"dark", "light"};
+                static const char* kNames[] = {"Amber", "Blue", "Light"};
+                static const char* kIds[] = {"amber", "dark", "light"};
                 float sx = tr.x;
-                for (int i = 0; i < 2; ++i) {
-                    const float wSeg = 74;
+                for (int i = 0; i < 3; ++i) {
+                    const float wSeg = 58;
                     const bool on = m_theme == kIds[i];
                     m_c->fillRoundRect({sx, tr.y - 4, wSeg, 22}, 4, T(on ? C::accent : C::control));
                     text(kNames[i], {sx, tr.y + 1, wSeg, 14}, 11.5f, on ? C::onAccent : C::text, on ? 600 : 400, 1);

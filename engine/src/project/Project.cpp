@@ -345,6 +345,7 @@ private:
     struct Snapshot {
         std::vector<std::vector<ClipPtr>> tracks;
         std::vector<Marker> markers;
+        std::vector<int> labels;  // the tracks' colours
         bool empty() const { return tracks.empty() && markers.empty(); }
         void push_back(std::vector<ClipPtr> v) { tracks.push_back(std::move(v)); }
         const std::vector<ClipPtr>& operator[](size_t i) const { return tracks[i]; }
@@ -354,6 +355,7 @@ private:
         Snapshot s;
         s.markers = m_seq.markers;
         for (const auto& t : m_tracks) {
+            s.labels.push_back(t->label);
             std::vector<ClipPtr> copy;
             for (const auto& c : t->clips) {
                 auto r = Clip::fromJson(c->toJson()); // deep copy, same ids
@@ -366,6 +368,7 @@ private:
 
     void restore(const Snapshot& s) {
         for (size_t i = 0; i < m_tracks.size(); ++i) {
+            m_tracks[i]->label = s.labels[i];
             m_tracks[i]->clips.clear();
             for (const auto& c : s[i]) {
                 auto r = Clip::fromJson(c->toJson());
@@ -984,6 +987,7 @@ Result<void> Editor::trimClip(Sequence& seq, ObjectId clipId, Time newStart, Tim
             c->sourceIn = newSourceIn;
             c->start = newStart;
             c->duration = newDuration;
+            c->shiftKeyframes(Time{} - l0);
             track->sortClips();
             seq.touch();
             return {};
@@ -1006,6 +1010,7 @@ Result<ClipPtr> Editor::splitClip(Sequence& seq, ObjectId clipId, Time t) {
             const Time cut = t - left->start;
             right->sourceIn = left->sourceInFor(cut, left->duration);
             right->transitionIn.reset();
+            right->shiftKeyframes(Time{} - cut);
             if (!left->timeRemap.empty()) {
                 right->timeRemap = left->timeRemap.slice(cut, left->duration);
                 left->timeRemap = left->timeRemap.slice(Time{}, cut);

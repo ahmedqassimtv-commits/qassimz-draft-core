@@ -48,6 +48,14 @@ constexpr LabelColor kLabels[] = {
     {"Caribbean", rgb(0x1F9E78), rgb(0x0A5640)}, {"Cerulean", rgb(0x2F86CF), rgb(0x164873)},
     {"Forest", rgb(0x4D8A3A), rgb(0x264A1B)},    {"Mango", rgb(0xE8A13F), rgb(0x7A4E10)},
     {"Rose", rgb(0xC9567E), rgb(0x6E2340)},      {"Iris", rgb(0x5A5A5A), rgb(0x3A3A3A)},
+    {"Sand", rgb(0xC8B27A), rgb(0x6B5B2F)},
+    {"Teal", rgb(0x2BA6A6), rgb(0x0F5757)},
+    {"Sky", rgb(0x6FB3E0), rgb(0x2F5F80)},
+    {"Navy", rgb(0x3F56B0), rgb(0x1D2A60)},
+    {"Plum", rgb(0x93489B), rgb(0x4A1F50)},
+    {"Brick", rgb(0xC4553B), rgb(0x6A2718)},
+    {"Olive", rgb(0x8E9A38), rgb(0x484F16)},
+    {"Slate", rgb(0x71808F), rgb(0x384350)},
 };
 
 // Fonts: the designs' own, Barlow for the interface and Azeret Mono for numbers and timecode, the same in every

@@ -70,6 +70,25 @@ Result<std::vector<Marker>> markersFromJson(const Json& j) {
 }
 } // namespace
 
+void Clip::shiftKeyframes(Time by) {
+    if (by == Time{}) return;
+    motion.position.shiftKeyframes(by);
+    motion.scale.shiftKeyframes(by);
+    motion.rotation.shiftKeyframes(by);
+    motion.anchor.shiftKeyframes(by);
+    motion.opacity.shiftKeyframes(by);
+    volumeDb.shiftKeyframes(by);
+    for (const auto& e : effects)
+        for (const auto& [key, unused] : e->params()) {
+            Param& p = e->param(key);
+            p.f.shiftKeyframes(by);
+            p.v2.shiftKeyframes(by);
+            p.c.shiftKeyframes(by);
+        }
+    for (const auto& e : audioEffects)
+        for (const auto& [key, unused] : e->params()) e->param(key).value.shiftKeyframes(by);
+}
+
 std::shared_ptr<Clip> Clip::clone() const {
     auto r = fromJson(toJson());
     if (!r) return nullptr;
@@ -260,6 +279,7 @@ Json Clip::toJson() const {
     j["enabled"] = enabled;
     if (linkGroup) j["link"] = Json(linkGroup);
     if (group) j["group"] = Json(group);
+    if (label) j["label"] = label;
     if (!markers.empty()) j["markers"] = markersToJson(markers);
     if (kind == Kind::Media) {
         j["media"] = mediaPath;
@@ -325,6 +345,7 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->nestedSequence = j.at("nestedSequence").asU64();
     c->linkGroup = j.at("link").asU64();
     c->group = j.at("group").asU64();
+    c->label = std::clamp(int(j.at("label").asNumber(0)), 0, 16);
     if (auto ms = markersFromJson(j.at("markers")); ms) c->markers = ms.value();
     else return ms.error();
     if (j.contains("speed")) {
@@ -436,6 +457,7 @@ Json Track::toJson() const {
     j["locked"] = locked;
     j["solo"] = solo;
     if (!syncLocked) j["syncLocked"] = false;
+    if (label) j["label"] = label;
     j["volumeDb"] = volumeDb;
     j["pan"] = pan;
     if (!audioEffects.empty()) {
@@ -452,6 +474,7 @@ Json Track::toJson() const {
 Result<std::shared_ptr<Track>> Track::fromJson(const Json& j) {
     auto t = std::make_shared<Track>();
     t->syncLocked = j.at("syncLocked").asBool(true);
+    t->label = std::clamp(int(j.at("label").asNumber(0)), 0, 16);
     t->id = j.at("id").asU64(t->id);
     t->name = j.at("name").asString();
     t->type = j.at("type").asString() == "audio" ? TrackType::Audio : TrackType::Video;

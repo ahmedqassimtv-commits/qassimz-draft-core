@@ -594,6 +594,7 @@ void Editor::paintAudioMixer(const Rect& b) {
         const Rect s{x, b.y + 6, cw, b.h - 12};
         m_c->fillRoundRect(s, 4, T(master ? rgb(0x262626) : rgb(0x222222)));
         const TrackView* t = master ? nullptr : &m_tracks[ti];
+        if (t && t->colour) m_c->fillRect({s.x, s.y, s.w, 4}, T(kLabels[std::size_t(std::min<int>(t->colour, int(std::size(kLabels))) - 1)].clip));  // the track's colour
         // pan knob (0 = centre)
         const double pan = t ? t->pan : 0;
         const float kx = s.x + cw / 2, ky = s.y + 70;

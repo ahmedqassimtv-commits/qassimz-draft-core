@@ -273,12 +273,7 @@ std::vector<MenuItem> Editor::barItems(int index) {
         q->items = {row("Full", "quality:1"), row("1/2", "quality:0.5"), row("1/4", "quality:0.25")};
     if (auto* l = sub("Label")) {
         // The label colours of the clip context menu (board ContextMenus), for the selected Project items.
-        if (const Menu* clipMenu = m_menus.contextMenu("CLIP IN TIMELINE"))
-            for (const auto& it : clipMenu->items)
-                if (it.label == "Label") {
-                    l->items = it.items;
-                    for (std::size_t k = 0; k < l->items.size(); ++k) l->items[k].command = "label:" + std::to_string(k + 1);
-                }
+        l->items = labelItems("label:", -1, "None");
     }
     if (auto* w = sub("Workspaces")) {
         w->items.clear();

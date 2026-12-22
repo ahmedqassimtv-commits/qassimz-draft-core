@@ -50,6 +50,7 @@ Result<void> setIn(Clip& c, Time newStart) {
     c.sourceIn = c.sourceInFor(l0, c.duration);
     c.duration = c.end() - newStart;
     c.start = newStart;
+    c.shiftKeyframes(Time{} - l0);
     return {};
 }
 
@@ -776,6 +777,25 @@ Result<void> Editor::groupClips(Sequence& seq, const std::vector<ObjectId>& clip
         for (const auto& t : allTracks(seq))
             for (const auto& c : t->clips)
                 if (on ? ids.count(c->id) != 0 : old.count(c->group) != 0) c->group = group;
+        return {};
+    });
+}
+
+Result<void> Editor::labelClips(Sequence& seq, const std::vector<ObjectId>& clipIds, int label) {
+    if (label < 0 || label > 16) return makeError("label: 0 to 16");
+    for (ObjectId id : clipIds)
+        if (!seq.findClip(id).second) return makeError("clip not found");
+    return edit(seq, "Label", [&seq, clipIds, label]() -> Result<void> {
+        for (ObjectId id : clipIds) seq.findClip(id).second->label = label;
+        return {};
+    });
+}
+
+Result<void> Editor::labelTrack(Sequence& seq, ObjectId trackId, int label) {
+    if (label < 0 || label > 16) return makeError("label: 0 to 16");
+    if (!seq.findTrack(trackId)) return makeError("track not found");
+    return edit(seq, "Track Label", [&seq, trackId, label]() -> Result<void> {
+        seq.findTrack(trackId)->label = label;
         return {};
     });
 }

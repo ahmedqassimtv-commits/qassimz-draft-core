@@ -341,6 +341,16 @@ public:
     bool rtlLayout() const { return m_rtl; }
     // What a string is drawn as, by the same rule text() uses.
     std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
+    draftui::Color clipColourForTests(qd_id id) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return clipLabel(c);
+        return {};
+    }
+    std::pair<float, float> clipPointForTests(qd_id id) const {
+        for (const auto& c : m_clips)
+            if (c.id == id && c.track < m_tracks.size()) return {float(timeToX(c.start + c.duration / 2)), m_tlTracks.y + m_tracks[c.track].y + m_tracks[c.track].h / 2};
+        return {-1, -1};
+    }
     double positionForTests() const { return m_position; }
     // where the last paint put things on the timeline
     void settleForTests() { while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
@@ -432,6 +442,7 @@ private:
     struct TrackView {
         qd_id id = 0;
         std::string label;
+        int colour = 0;  // its colour, 1..16; label is its short name
         bool video = true, muted = false, locked = false, solo = false, target = false, synced = true;
         double volumeDb = 0, pan = 0;  // Audio Track Mixer
         float y = 0, h = 0;  // in the timeline's track area
@@ -447,6 +458,7 @@ private:
         double speed = 1;                      // board ClipTypes: "[150 %]", "[-100 %]" when reversed
         bool reverse = false, remapped = false;
         qd_id group = 0;
+        int label = 0;  // its own colour, 1..16
         double volumeDb = 0;
         bool volumeAnimated = false;
     };
@@ -1004,6 +1016,9 @@ private:
     void timelineView(float x, float y);  // the wrench
     bool shows(const char* what, bool fallback = true) const { return prefBool("Timeline view", what, fallback); }
     void followPlayhead();
+    double cutTime(float x) const;
+    Color clipLabel(const ClipView& c) const;  // the colour a clip is drawn in
+    std::vector<draftui::MenuItem> labelItems(const std::string& command, int now, const char* none) const;
     bool throughEdit(const ClipView& a, const ClipView& b) const;
     float volumeLineY(double db, const Rect& clip) const;
     double volumeAtY(float y, const Rect& clip) const;

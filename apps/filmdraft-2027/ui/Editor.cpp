@@ -441,6 +441,7 @@ void Editor::refresh() {
             t.label = (video ? "V" : "A") + std::to_string(i + 1);
             t.muted = a[i].at("muted").asBool();
             t.locked = a[i].at("locked").asBool();
+            t.colour = int(a[i].at("label").asNumber(0));
             t.synced = !a[i].at("syncLocked").isBool() || a[i].at("syncLocked").asBool();
             if (a[i].at("solo").isBool()) t.solo = a[i].at("solo").asBool();
             if (a[i].at("volumeDb").isNumber()) t.volumeDb = a[i].at("volumeDb").asNumber();
@@ -469,6 +470,7 @@ void Editor::refresh() {
                 v.reverse = c.at("reverse").isBool() && c.at("reverse").asBool();
                 v.remapped = c.at("timeRemapped").isBool() && c.at("timeRemapped").asBool();
                 v.group = c.at("group").isNull() ? 0 : idOf(c.at("group"));
+                v.label = int(c.at("label").asNumber(0));
                 v.volumeDb = c.at("volumeDb").asNumber(0);
                 v.volumeAnimated = c.at("volumeAnimated").isBool() && c.at("volumeAnimated").asBool();
                 m_clips.push_back(v);
@@ -1426,6 +1428,7 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Media…") return idle && m_duration > 0;
     if (cmd == "Undo" || cmd == "Redo") return idle;
     if (cmd == "Ripple Delete") return idle && (!m_selected.empty() || m_gap.track != 0);
+    if (cmd == "Select Label Group") return !m_selected.empty();
     if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
@@ -1568,7 +1571,10 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd.rfind("label:", 0) == 0) {
         const int label = std::stoi(cmd.substr(6));
-        if (m_selectedMedia >= 0) {
+        if (m_focus == "timeline" && !m_selected.empty()) {
+            const std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
+            if (qd_clips_set_label(m_project, m_seq, ids.data(), int(ids.size()), label) == 1) edited();
+        } else if (m_selectedMedia >= 0) {
             const qd_id id = m_media[std::size_t(m_selectedMedia)].id;
             qd_panel_set_label(m_project, &id, 1, label);
             edited();
@@ -1696,6 +1702,15 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Zoom In") { zoomAbout(zoomGoal() * 1.5, zoomAnchor()); return; }
     if (cmd == "Zoom Out") { zoomAbout(zoomGoal() / 1.5, zoomAnchor()); return; }
+    if (cmd == "Select Label Group") {  // everything drawn in the chosen clips' colours
+        std::set<std::uint32_t> of;
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id)) of.insert(clipLabel(c).rgba);
+        for (const auto& c : m_clips)
+            if (c.track < m_tracks.size() && !m_tracks[c.track].locked && of.count(clipLabel(c).rgba)) m_selected.insert(c.id);
+        refresh();
+        return;
+    }
     if (cmd == "Safe Margins") {
         m_prefs[prefKey("Monitor", "Safe Margins")] = !safeMargins();
         savePrefs();
@@ -1886,7 +1901,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
             using E = pointer::Edit;
             const bool edge = e == E::TrimIn || e == E::TrimOut || e == E::RippleIn || e == E::RippleOut || e == E::Roll || e == E::StretchIn ||
                               e == E::StretchOut || e == E::Slip || e == E::Slide;
-            m_host.setCursor(edge ? Cursor::SizeWE : e == E::Cut || e == E::CutAll ? Cursor::Blade : e == E::Pan ? Cursor::Move : Cursor::Arrow);
+            m_host.setCursor(edge ? Cursor::SizeWE : e == E::Cut || e == E::CutAll ? Cursor::Blade : e == E::NoCut ? Cursor::No : e == E::Pan ? Cursor::Move : Cursor::Arrow);
         }
     } else {
         m_host.setCursor(cursor);
