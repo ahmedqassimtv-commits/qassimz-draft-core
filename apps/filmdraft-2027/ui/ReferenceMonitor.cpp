@@ -54,6 +54,12 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     if (m_ref.gang == 0) m_ref.time = std::clamp(m_ref.time, 0.0, std::max(0.0, m_duration));
     const float footer = m_ref.transport ? 76.f : 52.f;
     const Rect pic{b.x, b.y, b.w, std::max(40.f, b.h - footer)};
+    // The same line the two monitors print, under its own name: the Reference Monitor is a tab beside Program, so a
+    // check that wants the seam next to Source has to be able to find it when this tab is the one showing.
+    if (std::getenv("FILMDRAFT_LOG_PANELS"))
+        std::fprintf(stderr, "panel picture: ref %g,%g %gx%g panel=%g,%g %gx%g gap=%g gutter=%02X%02X%02X\n", double(pic.x),
+                     double(pic.y), double(pic.w), double(pic.h), double(b.x), double(b.y), double(b.w), double(b.h),
+                     double(S::panelGutter), int(gutter().r()), int(gutter().g()), int(gutter().b()));
     m_c->fillRect(pic, rgb(0x111111));
     const Rect inner{pic.x + 6, pic.y + 6, pic.w - 12, pic.h - 12};
     // the picture or the scopes, rendered again when the time, the view or the size changes

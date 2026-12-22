@@ -1189,6 +1189,82 @@ jobs:
             zoom-*.err
             zoom-steps.json
           if-no-files-found: warn
+      # The gap between two panels, as a crop the owner can judge: Source and Reference sit side by side, and the seam
+      # between them is the thing he has rejected twice as "one merged surface". The crop is taken from the two monitors'
+      # own rectangles, which the program prints, so it is the seam and not a guess. Six crops: three window widths, two
+      # themes - the width the gap occupies on screen changes with the panel's own width, and the value of the gap
+      # changes with the theme.
+      - name: The seam between two monitors, cropped, at three widths and both themes
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $media = $media -replace '\\', '/'
+          $json = '[["project.create",{"name":"Gap"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["panel.open",{"panel":"reference_monitor"}]]'
+          Set-Content -Path gap-steps.json -Value $json -Encoding utf8
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800', '1024x640')) {
+              $png = "$PWD\gap-$theme-$size.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SHOT = $png
+              $env:FILMDRAFT_SCRIPT = "$PWD\gap-steps.json"
+              $env:FILMDRAFT_LOG_PANELS = '1'
+              $err = "$PWD\gap-$theme-$size.err"
+              Remove-Item $err -ErrorAction SilentlyContinue
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $err
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $size`: no picture"; Get-Content $err -ErrorAction SilentlyContinue | Write-Host; $failed = $true; continue }
+              $log = Get-Content $err -ErrorAction SilentlyContinue
+              $src = $log | Select-String 'panel picture: src ' | Select-Object -Last 1
+              $ref = $log | Select-String 'panel picture: ref ' | Select-Object -Last 1
+              if (-not $ref) { $ref = $log | Select-String 'panel picture: pgm ' | Select-Object -Last 1 }
+              if (-not $src -or -not $ref) { Write-Host "$theme $size`: the two preview panels were not printed, so there is no seam to crop"; $failed = $true; continue }
+              $ms = [regex]::Match($src.ToString(), 'panel=([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
+              $mr = [regex]::Match($ref.ToString(), 'panel=([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
+              if (-not $ms.Success -or -not $mr.Success) { Write-Host "$theme $size`: the panel rectangles could not be read"; $failed = $true; continue }
+              $srcRight = [int]([double]$ms.Groups[1].Value + [double]$ms.Groups[3].Value)
+              $refLeft = [int][double]$mr.Groups[1].Value
+              $top = [int]([double]$ms.Groups[2].Value + 60)
+              $gapPx = $refLeft - $srcRight
+              $cropX = [math]::Max(0, $srcRight - 24); $cropW = [math]::Min(48 + [math]::Max(0, $gapPx), 200)
+              $cropH = 64
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $rect = New-Object System.Drawing.Rectangle($cropX, $top, $cropW, $cropH)
+                $crop = $bmp.Clone($rect, $bmp.PixelFormat)
+                try {
+                  $big = New-Object System.Drawing.Bitmap($crop, ($cropW * 4), ($cropH * 4))
+                  $big.Save("$PWD\seam-$theme-$size.png", [System.Drawing.Imaging.ImageFormat]::Png)
+                  $big.Dispose()
+                } finally { $crop.Dispose() }
+              } finally { $bmp.Dispose() }
+              # What the gap measures in the picture: the columns between the two panels that are neither panel's ring.
+              Write-Host "$theme $size`: the Source panel ends at x=$srcRight, the panel beside it starts at x=$refLeft, so the gap between the two panels is $gapPx px; crop $($cropW)x$cropH at ($cropX,$top)"
+              if ($gapPx -lt 0) { Write-Host "$theme $size`: the two panels overlap in the layout"; $failed = $true }
+            }
+          }
+          if ($failed) { Write-Error 'a seam crop is missing; the lines above say which'; exit 1 }
+      - name: Keep the seam crops
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-seam
+          path: |
+            seam-*.png
+            gap-*.png
+            gap-*.err
+          if-no-files-found: warn
       - name: Keep the window picture
         if: always()
         uses: actions/upload-artifact@v4

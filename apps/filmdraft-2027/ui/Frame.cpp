@@ -42,7 +42,7 @@ void Editor::paint(Canvas& c, float width, float height) {
         m_hits.swap(m_nextHits);
         return;
     }
-    c.clear(T(C::pasteboard));
+    c.clear(gutter());  // the window's gap, darker than the panels and than a picture's letterbox
     if (m_firstRun) {  // board FirstRun, before anything else (FirstRun.cpp)
         paintFirstRun(width, height);
         paintTooltip(width, height);
@@ -679,7 +679,7 @@ void Editor::paintGroup(const Group& g) {
                     const std::string req = "{\"id\":1,\"method\":\"workspace.dropTarget\",\"params\":{\"workspace\":" + m_workspace.dump(0) +
                                             ",\"x\":" + std::to_string(int(mm.x - m_area.x)) + ",\"y\":" + std::to_string(int(mm.y - m_area.y)) +
                                             ",\"width\":" + std::to_string(int(m_area.w)) + ",\"height\":" + std::to_string(int(m_area.h)) +
-                                            ",\"gutter\":4}}";
+                                            ",\"gutter\":" + std::to_string(int(S::panelGutter)) + "}}";
                     auto r = Json::parse(qd_bridge_call(nullptr, req.c_str(), ""));
                     m_dropPreview = {};
                     m_dropZone.clear();
