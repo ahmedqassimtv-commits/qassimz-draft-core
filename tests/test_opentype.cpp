@@ -14,41 +14,50 @@ void qdTestCheck(bool ok, const char* expr, const char* file, int line);
 using namespace qd::text;
 
 namespace {
-// Lam-alef is one glyph in every Arabic font, made by a required or a standard ligature; with both off it is two.
-size_t glyphs(const std::string& text, std::vector<Feature> features) {
+// The glyphs of one word of the text, by its first and last letter. "ب" written alone, first and last in a word are
+// three glyphs in every Arabic font, chosen by the features init and fina; with both off a word is written unjoined.
+// (Lam-alef would be the shorter proof, but fonts differ in which feature makes it: Segoe UI's survives rlig and liga.)
+std::vector<unsigned> word(const std::string& text, std::vector<Feature> features, int paragraph, unsigned first, unsigned last) {
     TextStyle st;
     st.size = 48;
     st.text = text;
     st.features = std::move(features);
-    const auto l = layout(st);
-    return l ? l.value().glyphs.size() : 0;
+    std::vector<unsigned> out;
+    if (const auto l = layout(st); l)
+        for (const PlacedGlyph& g : l.value().glyphs)
+            if (g.paragraph == paragraph && g.cluster >= first && g.cluster <= last) out.push_back(g.glyph);
+    std::sort(out.begin(), out.end());
+    return out;
 }
-std::vector<Feature> apart(size_t begin, size_t end) { return {{"rlig", 0, begin, end}, {"liga", 0, begin, end}}; }
+std::vector<Feature> apart(size_t begin, size_t end) { return {{"init", 0, begin, end}, {"fina", 0, begin, end}}; }
 } // namespace
 
 OTEST(opentype_a_feature_changes_the_glyphs) {
-    OCHECK(glyphs("لا", {}) > 0);
-    OCHECK(glyphs("لا", apart(0, SIZE_MAX)) == glyphs("لا", {}) + 1);
+    OCHECK(!word("بب", {}, 0, 0, 1).empty());
+    OCHECK(word("بب", apart(0, SIZE_MAX), 0, 0, 1) != word("بب", {}, 0, 0, 1));
 }
 
 OTEST(opentype_a_feature_can_reach_some_letters_only) {
-    const size_t both = glyphs("لا لا", {});
-    OCHECK(glyphs("لا لا", apart(0, 2)) == both + 1);
-    OCHECK(glyphs("لا لا", apart(3, 5)) == both + 1);
-    OCHECK(glyphs("لا لا", apart(0, 5)) == both + 2);
+    const std::string text = "بب بب";
+    const auto one = word(text, {}, 0, 0, 1), two = word(text, {}, 0, 3, 4);
+    OCHECK(word(text, apart(0, 2), 0, 0, 1) != one && word(text, apart(0, 2), 0, 3, 4) == two);
+    OCHECK(word(text, apart(3, 5), 0, 0, 1) == one && word(text, apart(3, 5), 0, 3, 4) != two);
+    OCHECK(word(text, apart(0, 5), 0, 0, 1) != one && word(text, apart(0, 5), 0, 3, 4) != two);
 }
 
 OTEST(opentype_positions_count_across_lines) {
-    const size_t both = glyphs("لا\nلا", {});
-    OCHECK(glyphs("لا\nلا", apart(3, 5)) == both + 1);        // the second line only
-    OCHECK(glyphs("لا\nلا", apart(0, SIZE_MAX)) == both + 2);
+    const std::string text = "بب\nبب";
+    const auto one = word(text, {}, 0, 0, 1), two = word(text, {}, 1, 0, 1);
+    OCHECK(!two.empty());
+    OCHECK(word(text, apart(3, 5), 0, 0, 1) == one && word(text, apart(3, 5), 1, 0, 1) != two);  // the second line only
+    OCHECK(word(text, apart(0, SIZE_MAX), 0, 0, 1) != one && word(text, apart(0, SIZE_MAX), 1, 0, 1) != two);
 }
 
 OTEST(opentype_bad_features_are_skipped) {
-    const size_t plain = glyphs("لا", {});
-    OCHECK(glyphs("لا", {{"", 1}, {"lig", 0}, {"rligs", 0}}) == plain);
-    OCHECK(glyphs("لا", apart(1, 1)) == plain);               // an empty range
-    OCHECK(glyphs("لا", apart(40, 90)) == plain);             // past the end
+    const auto plain = word("بب", {}, 0, 0, 1);
+    OCHECK(word("بب", {{"", 1}, {"fin", 0}, {"finas", 0}}, 0, 0, 1) == plain);
+    OCHECK(word("بب", apart(1, 1), 0, 0, 1) == plain);    // an empty range
+    OCHECK(word("بب", apart(40, 90), 0, 0, 1) == plain);  // past the end
 }
 
 OTEST(opentype_lists_what_the_font_has) {
