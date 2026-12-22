@@ -79,7 +79,13 @@ set_target_properties(FilmDraftPro2027 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMA
 target_link_libraries(FilmDraftPro2027 PRIVATE filmdraft2027_ui EffectDraftCore draftui shell32 ole32 user32 dwmapi windowscodecs winhttp crypt32 dbghelp)
 target_include_directories(FilmDraftPro2027 PRIVATE ${PROJECT_SOURCE_DIR}/sdk/include ${PROJECT_SOURCE_DIR}/engine/include)
 target_compile_definitions(FilmDraftPro2027 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(FilmDraftPro2027 PRIVATE /W4 /utf-8)
+if(MSVC)
+  target_compile_options(FilmDraftPro2027 PRIVATE /W4 /utf-8)
+else()
+  # The program itself is held to the same warnings as the interface it drives: /W4 is MSVC's, -Wall -Wextra is
+  # GCC's and Clang's, and the two have to say the same thing or one platform's warnings go unseen.
+  target_compile_options(FilmDraftPro2027 PRIVATE -Wall -Wextra)
+endif()
 # Symbols for a crash report. A minidump from a user names a module and an offset; without the .pdb of that exact
 # build the offset cannot be turned into a function, so every build keeps one beside the program (never installed).
 target_compile_options(FilmDraftPro2027 PRIVATE /Zi)
