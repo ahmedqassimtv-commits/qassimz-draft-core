@@ -216,6 +216,7 @@ void Editor::paint(Canvas& c, float w, float h) {
     }
     drawDocument({x, y, right - x, bottom});
     drawTabDrag();
+    drawStyle();
     drawForm();
     drawToast();
     drawPopups();
@@ -655,7 +656,7 @@ void Editor::drawOver() {
 }
 
 void Editor::drawTaskBar() {
-    if (m_form || m_drag.on || m_box || m_crop || m_typing || !m_popups.empty()) return;
+    if (m_form || m_style || m_drag.on || m_box || m_crop || m_typing || !m_popups.empty()) return;
     const bool sel = m_info.at("selection").isArray();
     const Json* a = activeLayer();
     if (!a) return;

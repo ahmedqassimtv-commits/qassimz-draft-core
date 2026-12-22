@@ -23,5 +23,12 @@
   ["select.modify", {"how": "expand", "amount": 4}],
   ["edit.fill", {"colour": "#88CCFF"}],
   ["history.undo", {}],
-  ["image.adjust", {"type": "vibrance", "vibrance": 40}]
+  ["image.adjust", {"type": "vibrance", "vibrance": 40}],
+  ["effect.set", {"effect": "dropShadow", "size": 9, "distance": 6, "spread": 0.2}],
+  ["effect.set", {"effect": "outerGlow", "size": 14}],
+  ["effect.set", {"effect": "stroke", "size": 3, "side": "center", "colour": "#204080"}],
+  ["effect.set", {"effect": "bevel", "size": 6}],
+  ["effect.set", {"effect": "gradientOverlay", "opacity": 0.6, "gradient": {"style": "radial", "angle": 30}}],
+  ["effect.set", {"effect": "satin"}],
+  ["layer.nudge", {"dx": 5, "dy": 3}]
 ]

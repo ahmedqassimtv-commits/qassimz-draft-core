@@ -64,6 +64,76 @@ std::string titleOf(const std::string& text) {
 
 inline int halved(int v, int level) { return floorDiv(v, 1 << level); }
 
+// ---- effects: the shape they follow, and whether the covers at hand were made from it
+
+bool hasEffects(const Layer& l) { return l.effects && l.effects->active() && l.kind != Kind::Adjustment; }
+
+void stampOf(const Layer& l, const Layer& from, std::vector<int64_t>& stamp, std::vector<std::shared_ptr<const Raster>>& keep) {
+    const auto add = [&](auto v) { stamp.push_back(static_cast<int64_t>(v)); };
+    const auto raster = [&](const std::shared_ptr<const Raster>& r) { add(reinterpret_cast<intptr_t>(r.get())); if (r) keep.push_back(r); };
+    const auto real = [&](float v) { add(std::lround(v * 65536.0f)); };
+    const bool group = from.kind == Kind::Group;
+    raster(l.pixels);
+    add(group ? l.x : 0); add(group ? l.y : 0);
+    add(l.mask && l.mask->enabled);
+    if (l.mask) { raster(l.mask->grey); add(l.mask->x - (group ? 0 : from.x)); add(l.mask->y - (group ? 0 : from.y)); real(l.mask->density); }
+    if (!group) return;
+    for (const Layer& c : l.children) {
+        add(c.visible); add(c.clipped); add(c.clipsTogether); add(static_cast<int>(c.blend)); real(c.opacity); real(c.fill);
+        add(hasEffects(c));
+        if (hasEffects(c)) for (const char ch : effectsJson(*c.effects).dump(0)) add(ch);
+        stampOf(c, from, stamp, keep);
+    }
+}
+
+// The layer's coverage with its mask, in its own coordinates (a group's: the document's). A group is flattened once,
+// for the part that will be asked for.
+ShapeReader shapeOf(const Layer& l, const Rect& needed) {
+    const bool group = l.kind == Kind::Group;
+    std::shared_ptr<const Raster> px = l.pixels;
+    if (group) {
+        auto flat = std::make_shared<Raster>(4);
+        if (!needed.empty()) {
+            std::vector<uint8_t> rgba(static_cast<size_t>(needed.w) * needed.h * 4);
+            flatten(nodesOf(l.children), needed, rgba.data());
+            flat->write(needed, rgba.data());
+            flat->prune();
+        }
+        px = std::move(flat);
+    }
+    std::optional<LayerMask> mask;
+    if (l.mask && l.mask->enabled) mask.emplace(*l.mask);
+    if (mask && !group) { mask->x -= l.x; mask->y -= l.y; }
+    return [px, mask](const Rect& r, uint8_t* grey) {
+        std::vector<uint8_t> row(static_cast<size_t>(r.w) * 4), veil(static_cast<size_t>(r.w));
+        for (int y = 0; y < r.h; ++y, grey += r.w) {
+            if (!px || !px->readRow(r.x, r.y + y, r.w, row.data())) { std::fill_n(grey, r.w, uint8_t{0}); continue; }
+            for (int x = 0; x < r.w; ++x) grey[x] = row[static_cast<size_t>(x) * 4 + 3];
+            if (!mask) continue;
+            mask->grey->readRow(r.x - mask->x, r.y + y - mask->y, r.w, veil.data());
+            for (int x = 0; x < r.w; ++x) grey[x] = static_cast<uint8_t>(static_cast<float>(grey[x]) * (1 - mask->density + mask->density * static_cast<float>(veil[static_cast<size_t>(x)]) / 255) + 0.5f);
+        }
+    };
+}
+Rect ownCover(const Layer& l) {  // what it covers, in the coordinates its effects are made in
+    if (l.kind == Kind::Group) return coverOf(l);
+    return l.pixels ? l.pixels->inked() : Rect{};
+}
+const EffectCovers& coversFor(const Layer& l) {
+    std::vector<int64_t> stamp;
+    std::vector<std::shared_ptr<const Raster>> keep;
+    stampOf(l, l, stamp, keep);
+    if (!l.covers || l.covers->effects != l.effects || l.covers->stamp != stamp) {
+        const Rect inked = ownCover(l);
+        l.covers = makeCovers(l.effects, shapeOf(l, inked), inked);
+        l.covers->stamp = std::move(stamp);
+        l.covers->keep = std::move(keep);
+    }
+    return *l.covers;
+}
+Rect grownBy(const Rect& r, int by) { return r.empty() ? r : Rect{r.x - by, r.y - by, r.w + 2 * by, r.h + 2 * by}; }
+int reachOf(const Layer& l) { return hasEffects(l) ? static_cast<int>(std::ceil(l.effects->reach())) : 0; }
+
 } // namespace
 
 std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
@@ -89,6 +159,10 @@ std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level) {
             n.mask.enabled = l.mask->enabled;
         }
         if (n.group) n.children = nodesOf(l.children, level);
+        if (l.visible && hasEffects(l)) {
+            n.paints = paintsOf(coversFor(l), n.group ? Rect{} : Rect{halved(l.x, level), halved(l.y, level), 0, 0}, level);
+            n.paintsAsGroup = l.effects->asGroup;
+        }
         out.push_back(std::move(n));
     }
     return out;
@@ -438,8 +512,10 @@ Result<void> Document::mergeDown() {
         } else {
             pair[0].clipped = false;
         }
+        if (!group && hasEffects(pair[0])) { pair[0].fill = out.fill; out.fill = 1; }  // its effects are not under its fill
         Rect box;
-        for (const Layer& p : pair) box = unite(box, coverOf(p));
+        for (const Layer& p : pair) box = unite(box, grownBy(coverOf(p), reachOf(p)));
+        if (group) for (const Layer& c : pair[0].children) box = unite(box, grownBy(coverOf(c), reachOf(c)));
         auto px = std::make_shared<Raster>(4);
         if (!box.empty()) {
             std::vector<uint8_t> flat8(static_cast<size_t>(box.w) * box.h * 4);
@@ -573,6 +649,43 @@ Result<void> Document::removeMask(bool apply) {
     m_now.onMask = false;
     touchAll();
     return {};
+}
+
+Result<void> Document::setEffects(LayerId id, Effects effects) {
+    const Layer* l = find(id);
+    if (!l) return error("no such layer");
+    if (l->locked) return error("\"" + l->name + "\" is locked");
+    if (l->kind == Kind::Adjustment) return error("an adjustment layer has no shape for effects to follow");
+    return change(id, [&](Layer& k) { k.effects = effects.list.empty() ? nullptr : std::make_shared<const Effects>(std::move(effects)); });
+}
+Result<void> Document::bakeEffects() {
+    const Layer* a = active();
+    if (!a || !a->effects) return error("the layer has no effects");
+    if (a->locked) return error("\"" + a->name + "\" is locked");
+    if (a->kind == Kind::Group) return error("merge the group to make its effects pixels");
+    Layer one = *a;
+    one.opacity = 1;
+    one.blend = Blend::Normal;
+    one.clipped = false;
+    one.visible = true;
+    const Rect box = grownBy(coverOf(one), reachOf(one));
+    auto px = std::make_shared<Raster>(4);
+    if (!box.empty()) {
+        std::vector<uint8_t> rgba(static_cast<size_t>(box.w) * box.h * 4);
+        const std::vector<Layer> alone{one};
+        flatten(nodesOf(alone), box, rgba.data());
+        px->write(box, rgba.data());
+        px->prune();
+    }
+    return change(a->id, [&](Layer& l) {
+        l.kind = Kind::Pixel;
+        l.pixels = std::move(px);
+        l.x = l.y = 0;
+        l.fill = 1;
+        l.mask.reset();
+        l.effects.reset();
+        l.covers.reset();
+    });
 }
 
 LayerId Document::addAdjustment(std::string_view type) {
@@ -1006,6 +1119,24 @@ void Document::strokeTo(Point at, float pressure) {
     if (!m_stroke) return;
     const Rect r = m_stroke->to(at, pressure);
     m_strokeBox = unite(m_strokeBox, r);
+    // The layer's pixels changed in place: its effects follow where they did, and then those of the groups it is in.
+    if (!r.empty() && !m_now.selected.empty()) {
+        const std::vector<Layer*> chain = chainTo(m_now.selected.back());
+        Rect changed = r;
+        for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+            Layer& l = **it;
+            if (!hasEffects(l)) continue;
+            const int reach = reachOf(l);
+            if (l.covers) {
+                if (l.covers.use_count() > 1) l.covers = std::make_shared<EffectCovers>(*l.covers);  // the history keeps the old ones
+                const Rect local = l.kind == Kind::Group ? changed : Rect{changed.x - l.x, changed.y - l.y, changed.w, changed.h};
+                // What paint covers is known without looking through the whole layer; only a gradient needs the exact box.
+                const bool exact = std::ranges::any_of(l.effects->list, [](const Effect& e) { return e.type == Effect::Type::GradientOverlay || e.useGradient; });
+                remakeCovers(*l.covers, shapeOf(l, grownBy(local, 2 * reach + Raster::kTile)), local, exact ? ownCover(l) : unite(l.covers->shape, local));
+            }
+            changed = grownBy(changed, reach);
+        }
+    }
     touch(r);
 }
 bool Document::strokeEnd() {
@@ -1091,6 +1222,15 @@ Result<void> Document::resizeImage(int w, int h) {
     unlinkedMasksToo(m_now.layers, unlinked);
     transformAll(m_now.layers, Affine::scale(double(w) / m_now.width, double(h) / m_now.height));
     for (const LayerId id : unlinked) findNow(id)->mask->linked = false;
+    // A shadow stays as large beside its layer as it was.
+    const float by = static_cast<float>(std::sqrt(double(w) / m_now.width * h / m_now.height));
+    walk(m_now.layers, [&](Layer& l, auto&, size_t) {
+        if (!l.effects) return false;
+        Effects fx = *l.effects;
+        for (Effect& e : fx.list) { e.size = std::min(250.0f, e.size * by); e.distance = std::min(30000.0f, e.distance * by); e.soften = std::min(16.0f, e.soften * by); }
+        l.effects = std::make_shared<const Effects>(std::move(fx));
+        return false;
+    });
     m_now.width = w;
     m_now.height = h;
     m_now.selection.reset();
@@ -1157,8 +1297,29 @@ std::vector<std::string> Document::historyLabels() const {
 // ---------------------------------------------------------------- pictures of it
 
 void Document::touchAll() { m_view.clear(); }
-void Document::touch(const Rect& r) {
-    if (r.empty()) return;
+std::vector<Layer*> Document::chainTo(LayerId id) {
+    std::vector<Layer*> chain;
+    const auto go = [&](const auto& self, std::vector<Layer>& layers) -> bool {
+        for (Layer& l : layers) {
+            chain.push_back(&l);
+            if (l.id == id || self(self, l.children)) return true;
+            chain.pop_back();
+        }
+        return false;
+    };
+    go(go, m_now.layers);
+    return chain;
+}
+void Document::touch(const Rect& changed) {
+    if (changed.empty()) return;
+    Rect r = changed;
+    if (!m_now.selected.empty())
+        for (const Layer* l : chainTo(m_now.selected.back())) {
+            if (!hasEffects(*l)) continue;
+            // A gradient is stretched over the whole shape, so a dab at its edge moves all of it.
+            if (std::ranges::any_of(l->effects->list, [](const Effect& e) { return e.on && (e.type == Effect::Type::GradientOverlay || (e.type == Effect::Type::Stroke && e.useGradient)); })) return touchAll();
+            r = grownBy(r, reachOf(*l));
+        }
     std::erase_if(m_view, [&](const auto& e) {
         const auto [level, ty, tx] = e.first;
         const int size = Raster::kTile << level;
@@ -1288,6 +1449,7 @@ void Document::thumbnail(LayerId id, bool mask, int w, int h, uint8_t* rgba) con
         one[0].opacity = one[0].fill = 1;
         one[0].blend = Blend::Normal;
         one[0].mask.reset();
+        one[0].effects.reset();  // the row shows what is painted; its effects are listed under it
         nodes = nodesOf(one, level);
     }
     std::vector<uint8_t> row(static_cast<size_t>(lw) * 4);

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -27,11 +28,6 @@ constexpr std::array<std::array<const char*, 2>, 33> kBlend{{
     {"diff", "Difference"}, {"smud", "Exclusion"}, {"fsub", "Subtract"}, {"fdiv", "Divide"}, {"", ""},
     {"hue ", "Hue"}, {"sat ", "Saturation"}, {"colr", "Color"}, {"lum ", "Luminosity"}, {"pass", "Pass Through"}}};
 
-std::string blendName(const std::string& key) {
-    for (const auto& [k, n] : kBlend)
-        if (key == k) return n;
-    return "Normal";
-}
 const Json& adjustTypes() {
     static const Json all = [] { auto j = Json::parse(qd_photo_adjustments_json()); return j ? std::move(*j) : Json::array(); }();
     return all;
@@ -41,8 +37,33 @@ const Json* adjustType(const std::string& id) {
         if (t.at("id").asString() == id) return &t;
     return nullptr;
 }
+std::string effectName(const std::string& id) {
+    static const Json all = [] { auto j = Json::parse(qd_photo_effects_json()); return j ? std::move(*j) : Json::array(); }();
+    for (const Json& e : all.asArray())
+        if (e.at("id").asString() == id) return e.at("label").asString();
+    return id;
+}
 std::string iconOf(const std::string& type) { return type == "gradientMap" ? "gradient-map" : type == "filter" ? "photo-filter" : type; }
 }  // namespace
+
+std::string Editor::blendName(const std::string& key) {
+    for (const auto& [k, n] : kBlend)
+        if (key == k) return n;
+    return "Normal";
+}
+std::vector<Row> Editor::blendRows(const std::string& now, bool group) {
+    std::vector<Row> rows;
+    for (const auto& [k, n] : kBlend) {
+        if (std::string_view(k) == "pass" && !group) continue;
+        Row q;
+        q.separator = !*k;
+        q.label = n;
+        q.ui = k;
+        q.check = now == k && *k ? "on" : "";
+        rows.push_back(q);
+    }
+    return rows;
+}
 
 // ---------------------------------------------------------------- colour
 void Editor::drawColour(const Rect& r) {
@@ -383,18 +404,8 @@ void Editor::drawLayers(const Rect& r) {
     float y = r.y + 8;
     const std::string locked = a && a->at("locked").asBool() ? "The layer is locked" : a ? "" : "Open a picture first";
     const std::string blend = a ? blendName(a->at("blend").asString()) : "Normal";
-    dropdown("blend", blend, {x, y, w - 116, 26}, [this, x, y, group = a && a->at("kind").asString() == "group", blend] {
-        std::vector<Row> rows;
-        for (const auto& [k, n] : kBlend) {
-            Row q;
-            if (!*k) q.separator = true;
-            q.label = n;
-            q.ui = k;
-            q.check = blend == n && *n ? "on" : "";
-            if (std::string_view(k) == "pass" && !group) continue;
-            rows.push_back(q);
-        }
-        openMenu(rows, x, y + 30, [this](const Row& q) { setLayer("blend", Json(q.ui)); });
+    dropdown("blend", blend, {x, y, w - 116, 26}, [this, x, y, group = a && a->at("kind").asString() == "group", now = a ? a->at("blend").asString() : std::string()] {
+        openMenu(blendRows(now, group), x, y + 30, [this](const Row& q) { setLayer("blend", Json(q.ui)); });
     }, locked);
     number("opacity", "Opacity", {x + w - 108, y, 108, 26}, a ? a->at("opacity").asNumber() * 100 : 100, 0, 100, 1, "%", [this](double v, bool live) { if (photo()) setLayer("opacity", Json(v / 100), live); });
     y += 34;
@@ -417,18 +428,22 @@ void Editor::drawLayers(const Rect& r) {
     const std::uint32_t front = a ? static_cast<std::uint32_t>(a->at("id").asNumber()) : 0;
     const bool onMask = m_info.at("onMask").asBool();
     const float dragY = m_layerDrag ? m_layerDrag->second : 0;
-    float dropLine = -1;
+    float dropLine = -1, next = list.y + 4 - m_layerScroll;
+    constexpr float kFx = 24;
     for (std::size_t i = 0; i < m_rows.size(); ++i) {
         const LayerRow& q = m_rows[i];
         const Json& l = *q.j;
-        const Rect b{list.x + 5, list.y + 4 + static_cast<float>(i) * rowH - m_layerScroll, list.w - 17, rowH - 2};
+        const Rect b{list.x + 5, next, list.w - 17, rowH - 2};
+        const bool styled = l.contains("effects"), folded = std::ranges::find(m_fxFolded, q.id) != m_fxFolded.end();
+        const float under = styled && !folded ? kFx * static_cast<float>(l.at("effects").at("list").size() + 1) + 2 : 0;
+        next += rowH + under;
         if (m_layerDrag && dragY >= b.y && dragY < b.y + rowH) {
             // Above the middle: over this row. Below: under it, or into an open group.
             const bool above = dragY < b.y + rowH / 2, into = !above && l.contains("children") && l.at("open").asBool();
             m_dropAt = into ? std::array<double, 2>{static_cast<double>(q.id), 1e6} : std::array<double, 2>{static_cast<double>(q.parent), static_cast<double>(q.index + (above ? 1 : 0))};
             dropLine = above ? b.y - 2 : b.y + rowH - 2;
         }
-        if (b.bottom() < list.y || b.y > list.bottom()) continue;
+        if (b.bottom() + under < list.y || b.y > list.bottom()) continue;
         const std::string id = "layer:" + std::to_string(q.id);
         const bool on = std::ranges::find(chosen, q.id) != chosen.end(), visible = l.at("visible").asBool();
         if (on) { m_c->fillRoundRect(b, 6, L::row); m_c->strokeRoundRect(b, 6, 1, L::accent); }
@@ -436,7 +451,7 @@ void Editor::drawLayers(const Rect& r) {
 
         Hit& h = hit(b, id);
         h.down = [this, k = q.id](const Mouse& m) {
-            if (m.twice) return;
+            if (m.twice) { openStyle({}); return; }  // anywhere on the row but its name
             finishTool(true);
             if (m.mods & ModShift) {  // everything between the active layer and this one
                 Json ids = Json::array();
@@ -509,7 +524,7 @@ void Editor::drawLayers(const Rect& r) {
             cx += 34;
         }
         const std::string name = l.at("name").asString(), key = id + ".name";
-        const Rect n{cx, b.y + 4, b.right() - cx - (l.at("locked").asBool() ? 26 : 8), b.h - 8};
+        const Rect n{cx, b.y + 4, b.right() - cx - (l.at("locked").asBool() ? 26 : 8) - (styled ? 38 : 0), b.h - 8};
         if (m_field && m_field->id == key) textField(key, {n.x - 6, n.y + 2, n.w + 6, n.h - 4}, name, {});
         else {
             text(name, n, 12.5f, visible ? on ? L::strong : L::text : L::off);
@@ -521,13 +536,41 @@ void Editor::drawLayers(const Rect& r) {
                 m_field = Field{key, name, name.size(), true, false, 1, [this, k](const std::string& t, bool done) { if (done && !t.empty()) run("layer.set", object({{"id", Json(static_cast<double>(k))}, {"name", Json(t)}})); }};
             };
         }
-        if (l.at("locked").asBool()) icon("lock", {b.right() - 22, b.y + 11, 14, 14}, L::muted);
+        float rx = b.right() - 8;
+        if (l.at("locked").asBool()) { icon("lock", {rx - 14, b.y + 11, 14, 14}, L::muted); rx -= 20; }
+        if (!styled) continue;
+        iconButton(id + ".fold", folded ? "chevron-right" : "chevron-down", {rx - 16, b.y + 9, 18, 18}, folded ? "List the effects" : "Fold the effects", [this, k = q.id, folded] { if (folded) std::erase(m_fxFolded, k); else m_fxFolded.push_back(k); }, false, {}, 11);
+        icon("fx", {rx - 34, b.y + 11, 15, 15}, l.at("effects").at("on").asBool() && visible ? L::text : L::off);
+        if (folded) continue;
+        // Its effects under it: an eye for all of them, one for each, and a double click opens the one it is on.
+        const Json::Array& fx = l.at("effects").at("list").asArray();
+        const bool all = l.at("effects").at("on").asBool();
+        const float fxX = b.x + 40 + static_cast<float>(q.depth) * 14;
+        std::map<std::string, int> seen;
+        for (std::size_t n = 0; n <= fx.size(); ++n) {
+            const Rect f{fxX, b.y + rowH + static_cast<float>(n) * kFx, b.right() - fxX, kFx};
+            const std::string kind = n ? fx[n - 1].at("effect").asString() : std::string(), key = id + ".fx" + std::to_string(n);
+            const int nth = n ? seen[kind]++ : 0;
+            const bool lit = n ? fx[n - 1].at("on").asBool() : all;
+            if (m_hot == key || m_hot == key + ".eye") m_c->fillRoundRect(f, 5, L::hover);
+            Hit& row = hit(f, key);
+            row.down = [this, k = q.id, kind](const Mouse& m) {
+                if (static_cast<std::uint32_t>(m_info.at("active").asNumber()) != k) run("layer.select", object({{"id", Json(static_cast<double>(k))}}));
+                if (m.twice) openStyle(kind);
+            };
+            iconButton(key + ".eye", lit ? "eye" : "eye-off", {f.x + 2 + (n ? 14.0f : 0.0f), f.y + 2, 20, 20}, lit ? "Hide" : "Show", [this, k = q.id, kind, nth, lit] {
+                const Json layer(static_cast<double>(k));
+                if (kind.empty()) run("effects.show", object({{"id", layer}, {"on", Json(!lit)}}));
+                else run("effect.set", object({{"id", layer}, {"effect", Json(kind)}, {"n", Json(nth)}, {"on", Json(!lit)}}));
+            }, false, {}, 13);
+            text(n ? effectName(kind) : "Effects", {f.x + 28 + (n ? 14.0f : 0.0f), f.y, f.right() - f.x - 34, f.h}, 12, all && lit ? L::text : L::off);
+        }
     }
     if (dropLine >= 0) m_c->fillRoundRect({list.x + 8, dropLine, list.w - 24, 3}, 1.5f, L::accent);
     m_c->popClip();
     for (Hit& h : m_nextHits)
         if (h.id.rfind("layer:", 0) == 0) { h.wheel = [this](float t) { m_layerScroll -= t * 40; }; const float t = std::max(h.r.y, list.y), e = std::min(h.r.bottom(), list.bottom()); h.r.y = t; h.r.h = std::max(0.0f, e - t); }
-    scrollbar("layers.scroll", {list.x, list.y + 2, list.w, list.h - 4}, static_cast<float>(m_rows.size()) * rowH + 10, m_layerScroll);
+    scrollbar("layers.scroll", {list.x, list.y + 2, list.w, list.h - 4}, next + m_layerScroll - list.y + 6, m_layerScroll);
 
     // What makes and removes layers.
     m_c->fillRect({r.x, r.bottom() - foot, r.w, 1}, L::line);
@@ -540,10 +583,14 @@ void Editor::drawLayers(const Rect& r) {
         const Rect b{fx, r.bottom() - foot + 5, 28, 27};
         std::string off = none;
         if (i == 0) off = "Not in this version yet";
-        if (i == 1) off = "Layer effects come next";
         if (i == 2 && a && a->contains("mask")) off = "The layer already has a mask";
         iconButton(std::string("foot:") + names[i], names[i], b, tips[i], [this, i, b] {
-            if (i == 2) run("mask.add", object({{"from", Json("selection")}}));
+            if (i == 1) {
+                std::vector<Row> rows;
+                if (const auto all = Json::parse(qd_photo_effects_json()))
+                    for (const Json& e : all.value().asArray()) { Row q; q.label = e.at("label").asString() + "\u2026"; q.ui = e.at("id").asString(); rows.push_back(q); }
+                openMenu(rows, b.x - 60, b.y - 9 * 26 - 14, [this](const Row& q) { openStyle(q.ui); });
+            } else if (i == 2) run("mask.add", object({{"from", Json("selection")}}));
             else if (i == 3) {
                 std::vector<Row> rows;
                 for (const Json& t : adjustTypes().asArray()) { Row q; q.label = t.at("label").asString(); q.command = "adjust.new"; q.args = object({{"type", t.at("id")}}); rows.push_back(q); }

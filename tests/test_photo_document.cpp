@@ -7,15 +7,19 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <span>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "qassimz/draft_photo.h"
 #include "qd/interop/PsdDescriptor.h"
 #include "qd/photo/Commands.h"
+#include "qd/photo/Effects.h"
+#include "qd/photo/EffectsPsd.h"
 #include "qd/photo/Files.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
@@ -443,4 +447,172 @@ PTEST(photo_c_api_says_why_it_cannot) {
     PCHECK(Json::parse(qd_photo_commands_json()).ok() && Json::parse(qd_photo_adjustments_json()).ok());
     const qd_photo_view bad{0, 0, 0, 10, 10, -1, 1};
     PCHECK(!qd_photo_draw(d.get(), &bad, px));
+}
+
+// ---------------------------------------------------------------- layer effects
+
+namespace {
+// A white page with one red square, 40..80 each way, as the active layer.
+Document square() {
+    Document d = page(120, 120);
+    const std::vector<uint8_t> red = [] { std::vector<uint8_t> v; for (int i = 0; i < 1600; ++i) v.insert(v.end(), {220, 30, 20, 255}); return v; }();
+    d.addPixels("Square", {40, 40, 40, 40}, red.data());
+    d.commit("Square");
+    return d;
+}
+bool same(const Document& a, const Document& b, int by = 0) {
+    const auto x = a.flat(a.area()), y = b.flat(b.area());
+    for (size_t i = 0; i < x.size(); ++i)
+        if (std::abs(x[i] - y[i]) > by) return false;
+    return x.size() == y.size();
+}
+Document afresh(const Document& d) {  // the same tree with nothing kept: its effects are made from the start
+    std::vector<std::shared_ptr<const Raster>> r;
+    const Json j = treeToJson(d.state(), r);
+    auto s = treeFromJson(j, r);
+    PCHECK(s.ok());
+    return Document(std::move(*s), "again");
+}
+} // namespace
+
+PTEST(photo_effects_fall_the_way_photo_editors_draw_them) {
+    // The numbers are Photoshop's own: a soft edge is a tent as wide as Size, a glow twice that and cut at full.
+    Document glow = square();
+    PCHECK(did(glow, "effect.set", R"({"effect":"outerGlow","blend":"norm","colour":"#000000","opacity":1,"size":20})"));
+    for (const int d : {1, 5, 9, 13, 19}) {
+        const double v = (20 - (d + 0.5)) / 20, want = 255 * (1 - v * v);
+        PCHECK(near(at(glow, 80 + d, 60), {uint8_t(want), uint8_t(want), uint8_t(want), 255}, 3));
+    }
+    PCHECK(at(glow, 101, 60) == (Px{255, 255, 255, 255}) && at(glow, 60, 60) == (Px{220, 30, 20, 255}));
+    Document shadow = square();
+    PCHECK(did(shadow, "effect.set", R"({"effect":"dropShadow","blend":"norm","opacity":1,"angle":180,"distance":10,"size":8,"spread":0})"));
+    // Light from the left: the shadow's edge stands at 90, half as dark there, and ends 8 further on.
+    PCHECK(near(at(shadow, 84, 60), {8, 8, 8, 255}, 9) && at(shadow, 99, 60)[0] >= 254 && std::abs(at(shadow, 89, 60)[0] + at(shadow, 90, 60)[0] - 255) < 6);
+    Document hard = square();
+    PCHECK(did(hard, "effect.set", R"({"effect":"dropShadow","blend":"norm","opacity":1,"angle":180,"distance":0,"size":10,"spread":1})"));
+    PCHECK(at(hard, 88, 60)[0] == 0 && at(hard, 91, 60)[0] == 255);  // all spread: 10 pixels grown and no softness
+}
+
+PTEST(photo_effects_keep_to_the_shape) {
+    // Strokes stand where they are told, whole pixels wide.
+    for (const auto& [side, first, last] : std::initializer_list<std::tuple<const char*, int, int>>{{"outside", 80, 82}, {"inside", 77, 79}}) {
+        Document d = square();
+        PCHECK(did(d, "effect.set", (std::string(R"({"effect":"stroke","colour":"#0000FF","size":3,"side":")") + side + "\"}").c_str()));
+        PCHECK(at(d, first, 60) == (Px{0, 0, 255, 255}) && at(d, last, 60) == (Px{0, 0, 255, 255}) && at(d, first - 1, 60)[2] == 20 && at(d, last + 1, 60)[2] == (last == 82 ? 255 : 255));
+    }
+    // An overlay takes the edge's softness and leaves nothing of the colour under it.
+    Document soft = page(60, 60);
+    std::vector<uint8_t> half;
+    for (int i = 0; i < 400; ++i) half.insert(half.end(), {255, 0, 0, 128});
+    soft.addPixels("Half", {20, 20, 20, 20}, half.data());
+    PCHECK(did(soft, "effect.set", R"({"effect":"colourOverlay","colour":"#0000FF"})"));
+    PCHECK(near(at(soft, 30, 30), {127, 127, 255, 255}, 1));
+    // No fill: the layer is gone, its effects are not, and its shadow is not seen through where it was.
+    Document clear = square();
+    PCHECK(did(clear, "effect.set", R"({"effect":"dropShadow","blend":"norm","opacity":1,"angle":180,"distance":10,"size":0})") && did(clear, "layer.set", R"({"fill":0})"));
+    PCHECK(at(clear, 60, 60) == (Px{255, 255, 255, 255}) && at(clear, 85, 60) == (Px{0, 0, 0, 255}));
+    PCHECK(did(clear, "effect.set", R"({"effect":"dropShadow","knocksOut":false})") && at(clear, 60, 60) == (Px{0, 0, 0, 255}));
+    // A gradient runs from edge to edge of the shape.
+    Document grad = square();
+    PCHECK(did(grad, "effect.set", R"({"effect":"gradientOverlay","gradient":{"angle":0,"colours":[[0,"#000000"],[1,"#FFFFFF"]]}})"));
+    PCHECK(at(grad, 40, 60)[0] < 8 && at(grad, 79, 60)[0] > 247 && std::abs(at(grad, 60, 60)[0] - 131) < 5);
+    // Raised, lit from above: light along the top, shade along the bottom, the middle as it was.
+    Document up = square();
+    PCHECK(did(up, "effect.set", R"({"effect":"bevel","angle":90,"size":8})"));
+    PCHECK(at(up, 60, 42)[1] > 60 && at(up, 60, 77)[0] < 190 && at(up, 60, 60) == (Px{220, 30, 20, 255}));
+}
+
+PTEST(photo_effects_follow_what_is_done_to_the_layer) {
+    Document d = square();
+    for (const char* e : {"dropShadow", "innerShadow", "outerGlow", "innerGlow", "bevel", "satin", "stroke"}) PCHECK(did(d, "effect.set", (std::string("{\"effect\":\"") + e + "\"}").c_str()));
+    const Document before = afresh(d);
+    PCHECK(same(d, before));
+    // Painted a dab at a time, the covers are what they would be made from the start.
+    Brush b;
+    b.size = 24;
+    PCHECK(d.strokeBegin(Ink::Paint, b, {0, 90, 200, 255}, {70, 70}).ok());
+    (void)d.flat(d.area());
+    for (int i = 1; i <= 5; ++i) { d.strokeTo({70.0f + static_cast<float>(i) * 6, 70}); (void)d.flat(d.area()); }
+    PCHECK(d.strokeEnd());
+    d.commit("Brush");
+    PCHECK(same(d, afresh(d)) && !same(d, before));
+    PCHECK(d.undo() && same(d, before) && d.redo() && !same(d, before) && d.undo());  // the history kept its own
+    // The view is drawn again as far as the effects reach, not only where the brush went.
+    const View v{1, 0, 0, 120, 120};
+    std::vector<uint8_t> a(120 * 120 * 4), c(a.size());
+    d.draw(v, a.data());
+    PCHECK(d.strokeBegin(Ink::Paint, b, {0, 90, 200, 255}, {95, 60}).ok() && d.strokeEnd());
+    d.draw(v, a.data());
+    Document fresh = afresh(d);
+    fresh.draw(v, c.data());
+    PCHECK(a == c);
+    PCHECK(d.goTo(d.historyIndex()));
+    // Moving moves them, a mask cuts them, a group has its own, and merging makes them pixels.
+    PCHECK(did(d, "layer.nudge", R"({"dx":7,"dy":-9})") && same(d, afresh(d)));
+    PCHECK(did(d, "select.rectangle", R"({"x":0,"y":0,"w":70,"h":120})") && did(d, "mask.add", R"({"from":"selection"})") && same(d, afresh(d)));
+    PCHECK(did(d, "layer.group") && did(d, "effect.set", R"({"effect":"stroke","size":4,"colour":"#00AA00"})") && same(d, afresh(d)));
+    const auto looks = d.flat(d.area());
+    PCHECK(did(d, "layer.mergeDown") && !d.active()->effects);
+    const auto merged = d.flat(d.area());
+    int off = 0;
+    for (size_t i = 0; i < looks.size(); ++i) off = std::max(off, std::abs(looks[i] - merged[i]));
+    PCHECK(off <= 40);  // multiply and screen meet the page through one flat layer now
+}
+
+PTEST(photo_effects_are_edited_kept_and_refused) {
+    Document d = square();
+    PCHECK(!did(d, "effect.set", R"({"effect":"sparkles"})") && !did(d, "effect.remove", R"({"effect":"stroke"})") && !did(d, "effects.show"));
+    PCHECK(did(d, "effect.set", R"({"effect":"stroke"})") && did(d, "effect.set", R"({"effect":"stroke","n":1,"size":9,"colour":"#112233"})") && did(d, "effect.set", R"({"effect":"dropShadow"})"));
+    const auto list = [&] { return d.active()->effects ? d.active()->effects->list : std::vector<Effect>{}; };
+    PCHECK(list().size() == 3 && list()[0].type == Effect::Type::DropShadow && list()[2].size == 9 && d.historyLabels().back() == "Drop Shadow");
+    // Numbers out of range, of the wrong kind, or missing leave a layer that can still be drawn.
+    PCHECK(did(d, "effect.set", R"({"effect":"stroke","size":1e30,"opacity":-4,"colour":"red","side":7,"gradient":{"colours":[[0],[5,"#FFFFFF"],"x"],"scale":0}})"));
+    PCHECK(list()[1].size == 250 && list()[1].opacity == 0);
+    (void)d.flat(d.area());
+    PCHECK(did(d, "effect.remove", R"({"effect":"stroke"})") && list().size() == 2 && did(d, "effects.show", R"({"on":false})"));
+    PCHECK(at(d, 82, 60) == (Px{255, 255, 255, 255}) && did(d, "effects.show", R"({"on":true})") && at(d, 82, 60) == (Px{0x11, 0x22, 0x33, 255}));
+    const Document kept = afresh(d);
+    PCHECK(*kept.active()->effects == *d.active()->effects && same(kept, d));
+    const auto with = d.flat(d.area());
+    PCHECK(did(d, "effects.bake") && !d.active()->effects && d.active()->kind == Kind::Pixel);
+    const auto baked = d.flat(d.area());
+    int off = 0;
+    for (size_t i = 0; i < with.size(); ++i) off = std::max(off, std::abs(with[i] - baked[i]));
+    PCHECK(off <= 2);
+    PCHECK(d.undo() && did(d, "effects.clear") && !d.active()->effects && at(d, 82, 60) == (Px{255, 255, 255, 255}));
+    PCHECK(d.undo() && did(d, "image.size", R"({"w":240,"h":240})") && std::fabs(list()[1].size - 18) < 0.01f);  // twice the picture, twice the stroke
+}
+
+PTEST(photo_effects_travel_in_psd_files) {
+    Document d = square();
+    const char* all[] = {R"({"effect":"dropShadow","angle":45,"distance":12,"size":9,"spread":0.25,"knocksOut":false,"colour":"#203040"})", R"({"effect":"innerShadow","blend":"over"})", R"({"effect":"outerGlow","range":0.7})", R"({"effect":"innerGlow","fromCentre":true})",
+                         R"({"effect":"bevel","up":false,"hard":true,"depth":2.5,"soften":3,"altitude":40,"shade":"#220011"})", R"({"effect":"satin","invert":true})", R"({"effect":"colourOverlay","blend":"hue ","opacity":0.4})",
+                         R"({"effect":"gradientOverlay","gradient":{"style":"radial","angle":30,"scale":0.5,"reverse":true,"colours":[[0,"#FF0000"],[0.25,"#00FF00"],[1,"#0000FF"]],"alphas":[[0,1],[1,0.5]]}})", R"({"effect":"stroke","side":"center","size":5,"useGradient":true})"};
+    for (const char* e : all) PCHECK(did(d, "effect.set", e));
+    PCHECK(did(d, "layer.group") && did(d, "effect.set", R"({"effect":"stroke","size":2})") && did(d, "effect.set", R"({"effect":"stroke","n":1,"size":6})"));
+    const std::string path = temp("effects.psd");
+    PCHECK(saveFile(d, path, {}).ok());
+    auto back = openFile(path);
+    PCHECK(back.ok() && back->notes.empty());
+    if (!back) return;
+    const Document again(std::move(back->state), "Open");
+    const auto close = [](const Effects& a, const Effects& b) {
+        if (a.list.size() != b.list.size() || a.on != b.on) return false;
+        const auto text = [](const Effect& e) { return effectJson(effectFrom(effectJson(e), e)).dump(0); };
+        for (size_t i = 0; i < a.list.size(); ++i) {
+            Effect x = a.list[i], y = b.list[i];
+            // What a kind does not have, a file does not hold; what it has comes back to the last step of a percent.
+            for (Effect* e : {&x, &y}) { e->opacity = std::round(e->opacity * 1000); e->spread = std::round(e->spread * 1000); e->range = std::round(e->range * 1000); e->shadeOpacity = std::round(e->shadeOpacity * 1000); e->depth = std::round(e->depth * 1000); }
+            if (text(x) != text(y)) return false;
+        }
+        return true;
+    };
+    const Layer &g = again.state().layers.back(), &was = d.state().layers.back();
+    PCHECK(g.effects && close(*g.effects, *was.effects));
+    PCHECK(!g.children.empty() && g.children.back().effects && close(*g.children.back().effects, *was.children.back().effects));
+    // Damaged blocks are a note, not a crash.
+    std::string key;
+    std::vector<uint8_t> block = effectsToPsd(*was.effects, key);
+    PCHECK(key == "lmfx");
+    for (size_t n = 0; n < block.size(); n += 7) { std::vector<std::string> notes; (void)effectsFromPsd(std::span(block).first(n), 120, 30, notes); }
 }

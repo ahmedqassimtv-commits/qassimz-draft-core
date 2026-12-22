@@ -255,6 +255,57 @@ const std::vector<Command>& table() {
              const bool on = !l->clipped;
              return d.change(l->id, [on](Layer& k) { k.clipped = on; });
          }},
+        // One effect of a layer: made as new ones come when it is not there yet, then with the values given. `n` tells two
+        // of a kind apart.
+        {{"effect.set", "Layer Effect"}, [](D d, A a) -> Result<void> {
+             const Layer* l = d.find(idOf(d, a));
+             if (!l) return makeError("no layer is selected");
+             Effect::Type t{};
+             if (!effectFromId(a.text("effect"), t)) return makeError("unknown effect \"" + a.text("effect") + "\"");
+             Effects fx = l->effects ? *l->effects : Effects{};
+             int n = std::max(0, a.i("n"));
+             auto at = std::ranges::find_if(fx.list, [&](const Effect& e) { return e.type == t && n-- == 0; });
+             if (at == fx.list.end()) {
+                 if (fx.list.size() >= 64) return makeError("the layer has too many effects");
+                 at = fx.list.insert(std::ranges::find_if(fx.list, [&](const Effect& e) { return e.type > t; }), effectOf(t));
+                 fx.on = true;
+             }
+             *at = effectFrom(a.j, *at);
+             return d.setEffects(l->id, std::move(fx));
+         }},
+        {{"effect.remove", "Delete Layer Effect"}, [](D d, A a) -> Result<void> {
+             const Layer* l = d.find(idOf(d, a));
+             if (!l || !l->effects) return makeError("the layer has no effects");
+             Effect::Type t{};
+             if (!effectFromId(a.text("effect"), t)) return makeError("unknown effect \"" + a.text("effect") + "\"");
+             Effects fx = *l->effects;
+             int n = std::max(0, a.i("n"));
+             const auto at = std::ranges::find_if(fx.list, [&](const Effect& e) { return e.type == t && n-- == 0; });
+             if (at == fx.list.end()) return makeError("the layer does not have this effect");
+             fx.list.erase(at);
+             return d.setEffects(l->id, std::move(fx));
+         }},
+        // All of them at once: { on, list }. What Paste Layer Style and a dialog's Cancel send.
+        {{"effects.set", "Layer Style"}, [](D d, A a) -> Result<void> {
+             std::vector<LayerId> ids = d.state().selected;
+             if (a.has("id")) ids = {idOf(d, a)};
+             if (ids.empty()) return makeError("no layer is selected");
+             for (const LayerId id : ids) if (auto r = d.setEffects(id, effectsFrom(a.j)); !r) return r;
+             return {};
+         }},
+        {{"effects.show", "Layer Effects Visibility"}, [](D d, A a) -> Result<void> {
+             const Layer* l = d.find(idOf(d, a));
+             if (!l || !l->effects) return makeError("the layer has no effects");
+             Effects fx = *l->effects;
+             fx.on = a.flag("on", !fx.on);
+             return d.setEffects(l->id, std::move(fx));
+         }},
+        {{"effects.clear", "Clear Layer Style"}, [](D d, A a) -> Result<void> {
+             const Layer* l = d.find(idOf(d, a));
+             if (!l || !l->effects) return makeError("the layer has no effects");
+             return d.setEffects(l->id, {});
+         }},
+        {{"effects.bake", "Rasterize Layer Style"}, [](D d, A) { return d.bakeEffects(); }},
         {{"mask.add", "Add Layer Mask"}, [](D d, A a) { return d.addMask(a.text("from") == "hide" ? MaskFrom::Black : a.text("from") == "reveal" ? MaskFrom::White : MaskFrom::Selection); }},
         {{"mask.delete", "Delete Layer Mask"}, [](D d, A) { return d.removeMask(false); }},
         {{"mask.apply", "Apply Layer Mask"}, [](D d, A) { return d.removeMask(true); }},
@@ -338,6 +389,10 @@ std::string labelFor(const Command& c, const Args& a) {
         constexpr std::pair<const char*, const char*> what[] = {{"opacity", "Opacity Change"}, {"fill", "Fill Opacity Change"}, {"blend", "Blending Change"}, {"visible", "Layer Visibility"}, {"name", "Name Change"}, {"clipped", "Clipping Mask"}, {"locked", "Lock Layer"}, {"lockAlpha", "Lock Transparency"}, {"maskEnabled", "Layer Mask Visibility"}, {"maskDensity", "Mask Density"}};
         for (const auto& [key, label] : what)
             if (a.has(key)) return label;
+    }
+    if (c.info.name == "effect.set" || c.info.name == "effect.remove") {
+        const Json all = describeEffects();
+        for (const Json& e : all.asArray()) if (e.at("id").asString() == a.text("effect")) return e.at("label").asString();
     }
     if (c.info.name == "adjust.new" || c.info.name == "image.adjust")
         if (const AdjustType* t = adjustmentType(a.text("type"))) return std::string(t->label) + (c.info.name == "adjust.new" ? " Layer" : "");
@@ -432,6 +487,7 @@ Json settings(const Layer& l, bool whole) {
     if (l.kind == Kind::Adjustment) j["adjust"] = adjustJson(l.adjust);
     if (l.kind == Kind::Text) j["text"] = textJson(l.text);
     if (l.kind == Kind::Shape) j["shape"] = shapeJson(l.shape, whole);
+    if (l.effects) j["effects"] = effectsJson(*l.effects);
     if (l.mask) {
         Json m = Json::object();
         m["enabled"] = Json(l.mask->enabled); m["linked"] = Json(l.mask->linked); m["density"] = Json(l.mask->density);
@@ -456,6 +512,8 @@ void readSettings(const Json& j, Layer& l) {
     }
     if (l.kind == Kind::Text) l.text = textFrom(Args{j.at("text")}, {});
     if (l.kind == Kind::Shape) l.shape = shapeFrom(Args{j.at("shape")}, {});
+    if (a.has("effects") && l.kind != Kind::Adjustment)
+        if (Effects e = effectsFrom(j.at("effects")); !e.list.empty()) l.effects = std::make_shared<const Effects>(std::move(e));
 }
 } // namespace
 

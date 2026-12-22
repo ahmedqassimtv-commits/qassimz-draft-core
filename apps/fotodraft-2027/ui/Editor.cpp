@@ -269,6 +269,8 @@ std::string Editor::whyNot(const Row& r) const {
     if (n == "lastFilter") return m_lastFilter.empty() ? why("lastFilter") : std::string();
     if (!a) return why("layer");
     if (n == "layer") return {};
+    if (n == "effects") return a->contains("effects") ? "" : why("effects");
+    if (n == "style") return m_styleCopied.isObject() ? "" : why("style");
     if (n == "pixels") return kind == "pixel" || (m_info.at("onMask").asBool() && a->contains("mask")) ? "" : why("pixels");
     if (n == "mask") return a->contains("mask") ? "" : why("mask");
     if (n == "group") return kind == "group" ? "" : why("group");
@@ -348,6 +350,9 @@ void Editor::act(const std::string& ui, const Json& args) {
         refresh();
     } else if (is("edit.fillFront") || is("edit.fillBack")) run("edit.fill", object({{"colour", Json(is("edit.fillFront") ? m_front : m_back)}}));
     else if (is("edit.transform")) beginTransform();
+    else if (is("style.open")) openStyle(arg("effect"));
+    else if (is("style.copy")) { if (const Json* a = activeLayer(); a && a->contains("effects")) { m_styleCopied = a->at("effects"); say("The layer style was copied"); } }
+    else if (is("style.paste")) run("effects.set", m_styleCopied);
     else if (is("dialog.adjust")) adjustForm(arg("type"));
     else if (is("dialog.blur")) filterForm(true);
     else if (is("dialog.sharpen")) filterForm(false);
@@ -456,7 +461,7 @@ void Editor::wheel(float x, float y, float turns, unsigned mods) {
     if (!m_popups.empty()) return;
     for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
         if (!inside(it->r, x, y)) continue;
-        if (it->id == "form") return;  // a dialog's own wheel; the picture beside it can still be moved
+        if (it->id == "form" || it->id == "style") return;  // a dialog's own wheel; the picture beside it can still be moved
         if (it->id == "view" && doc()) {
             // A wheel turns in whole steps and is smoothed; a touchpad sends its own small ones and is followed as it is.
             const bool steps = turns == std::round(turns);
@@ -556,6 +561,10 @@ bool Editor::key(int vk, unsigned mods) {
         return true;  // letters arrive as characters; no shortcut runs while typing
     }
     if (vk == kEsc && (m_tabDrag || m_layerDrag)) { m_tabDrag.reset(); m_layerDrag.reset(); m_held.reset(); redraw(); return true; }  // put back
+    if (m_style) {
+        if (vk == kEsc || vk == kEnter) closeStyle(vk == kEnter);
+        return true;
+    }
     if (m_form) {
         if (vk == kEsc) closeForm(false);
         else if (vk == kEnter) closeForm(true);
@@ -647,7 +656,7 @@ void Editor::character(std::uint32_t c) {
         const std::string t = f.text;
         if (apply) apply(t, false);
         redraw();
-    } else if (m_typing && !m_form) {
+    } else if (m_typing && !m_form && !m_style) {
         typeText(m_typing->text + utf8(c), false);
     }
 }
@@ -675,6 +684,7 @@ void Editor::tick(double ms) {
     }
     if (m_ticks % 7 == 0 && m_extras && m_info.contains("selection") && m_info.at("selection").isArray()) { m_ants = (m_ants + 1) % 8; redraw(); }
     if (m_ticks % 32 == 0 && (m_field || m_typing)) redraw();  // the caret
+    sendStyle();
     if (m_formDirty && m_form && m_form->changed) {
         m_formDirty = false;
         m_form->changed(*m_form, "");

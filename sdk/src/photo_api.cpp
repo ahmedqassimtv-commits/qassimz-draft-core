@@ -99,6 +99,7 @@ const char* qd_photo_commands_json(void) {
         return keep(a.dump(0));
     }, "[]");
 }
+const char* qd_photo_effects_json(void) { return guarded([] { return keep(describeEffects().dump(0)); }, "[]"); }
 const char* qd_photo_adjustments_json(void) { return guarded([] { return keep(describeAdjustments().dump(0)); }, "[]"); }
 const char* qd_photo_json(qd_photo* doc) {
     if (!doc) return "{}";

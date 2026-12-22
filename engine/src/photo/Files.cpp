@@ -24,6 +24,7 @@
 #include "qd/interop/PsdDescriptor.h"
 #include "qd/media/Media.h"
 #include "qd/photo/Commands.h"
+#include "qd/photo/EffectsPsd.h"
 #include "qd/project/Package.h"
 #include "qd/text/Text.h"
 
@@ -474,6 +475,14 @@ Result<Opened> openPsd(const std::string& path) {
                 l.mask = std::move(m);
                 addNote(out.notes, "Vector masks were opened as pixel masks.");
             }
+        if (l.kind != Kind::Adjustment) {
+            const auto fx = in.blocks.contains("lmfx") ? in.blocks.find("lmfx") : in.blocks.contains("lfxs") ? in.blocks.find("lfxs") : in.blocks.find("lfx2");
+            if (fx != in.blocks.end()) {
+                Effects e = effectsFromPsd(fx->second, static_cast<float>(doc->lightAngle), static_cast<float>(doc->lightAltitude), out.notes);
+                if (const auto g = in.blocks.find("infx"); g != in.blocks.end() && !g->second.empty()) e.asGroup = g->second[0] != 0;
+                if (!e.list.empty()) l.effects = std::make_shared<const Effects>(std::move(e));
+            }
+        }
         in.pixels = Image();  // one copy at a time
         levels.back().push_back(std::move(l));
     }
@@ -538,6 +547,13 @@ Result<std::vector<std::string>> savePsd(const Document& doc, const std::string&
                     p.left = l.x + r.x;
                     p.top = l.y + r.y;
                 }
+            }
+            if (l.effects && !l.effects->list.empty()) {
+                std::string key;
+                std::vector<uint8_t> block = effectsToPsd(*l.effects, key);
+                if (l.kind == Kind::Group) key = "lfxs";
+                p.blocks[key] = std::move(block);
+                p.blocks["infx"] = {static_cast<uint8_t>(l.effects->asGroup), 0, 0, 0};
             }
             if (l.mask) {
                 const Rect r = l.mask->grey->inked();

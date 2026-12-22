@@ -12,6 +12,8 @@
     "undo": {"en": "Nothing to undo", "ar": "مفيش حاجة تتراجع"},
     "redo": {"en": "Nothing to redo", "ar": "مفيش حاجة تترجع"},
     "clipboard": {"en": "Nothing was copied", "ar": "مفيش حاجة منسوخة"},
+    "effects": {"en": "The layer has no effects", "ar": "الطبقة مالهاش تأثيرات"},
+    "style": {"en": "No style was copied", "ar": "مفيش تأثيرات منسوخة"},
     "lastFilter": {"en": "No filter was used yet", "ar": "لسه ما استعملتش فلتر"}
   },
   "tools": [
@@ -201,7 +203,24 @@
         {"en": "Duplicate Layer", "ar": "تكرار الطبقة", "do": "layer.duplicate", "needs": "layer"},
         {"en": "Delete Layer", "ar": "حذف الطبقة", "do": "layer.delete", "needs": "layer"},
         "-",
-        {"en": "Layer Style", "ar": "تأثيرات الطبقة", "later": "Layer effects come next", "laterAr": "تأثيرات الطبقات جاية بعد كده"},
+        {"en": "Layer Style", "ar": "تأثيرات الطبقة", "items": [
+          {"en": "Drop Shadow…", "ar": "ظل…", "ui": "style.open", "args": {"effect": "dropShadow"}, "needs": "layer"},
+          {"en": "Inner Shadow…", "ar": "ظل داخلي…", "ui": "style.open", "args": {"effect": "innerShadow"}, "needs": "layer"},
+          {"en": "Outer Glow…", "ar": "توهج خارجي…", "ui": "style.open", "args": {"effect": "outerGlow"}, "needs": "layer"},
+          {"en": "Inner Glow…", "ar": "توهج داخلي…", "ui": "style.open", "args": {"effect": "innerGlow"}, "needs": "layer"},
+          {"en": "Bevel & Emboss…", "ar": "نحت وبروز…", "ui": "style.open", "args": {"effect": "bevel"}, "needs": "layer"},
+          {"en": "Satin…", "ar": "ساتان…", "ui": "style.open", "args": {"effect": "satin"}, "needs": "layer"},
+          {"en": "Color Overlay…", "ar": "لون فوق الطبقة…", "ui": "style.open", "args": {"effect": "colourOverlay"}, "needs": "layer"},
+          {"en": "Gradient Overlay…", "ar": "تدرج فوق الطبقة…", "ui": "style.open", "args": {"effect": "gradientOverlay"}, "needs": "layer"},
+          {"en": "Stroke…", "ar": "إطار…", "ui": "style.open", "args": {"effect": "stroke"}, "needs": "layer"},
+          "-",
+          {"en": "Copy Layer Style", "ar": "نسخ التأثيرات", "ui": "style.copy", "needs": "effects"},
+          {"en": "Paste Layer Style", "ar": "لصق التأثيرات", "ui": "style.paste", "needs": "style"},
+          {"en": "Clear Layer Style", "ar": "مسح التأثيرات", "do": "effects.clear", "needs": "effects"},
+          "-",
+          {"en": "Show or Hide Effects", "ar": "إظهار وإخفاء التأثيرات", "do": "effects.show", "needs": "effects"},
+          {"en": "Rasterize Layer Style", "ar": "تحويل التأثيرات لبكسلات", "do": "effects.bake", "needs": "effects"}
+        ]},
         {
           "en": "New Adjustment Layer",
           "ar": "طبقة تعديل جديدة",

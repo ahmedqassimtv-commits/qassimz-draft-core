@@ -36,7 +36,9 @@ struct Layer {
     } mask;
     // Blocks kept as the file holds them, for whoever understands them: "SoCo" (a solid colour), "GdFl" and
     // "PtFl" (a gradient, a pattern), "vmsk" / "vsms" (an
-    // outline), "vstk" and "vscg" (a shape's stroke and its paint). Read only; save() does not write them.
+    // outline), "vstk" and "vscg" (a shape's stroke and its paint), "lfx2", "lmfx" and "lfxs" (layer effects: one of a
+    // kind, several, a group's), "infx" (whether the inner ones blend with the layer first). save() writes these four and
+    // none of the others.
     std::map<std::string, std::vector<uint8_t>> blocks;
     std::string adjustKey;           // "levl", "curv", "nvrt"...: the layer changes colours and has no pixels
     std::vector<uint8_t> adjustData; // that block, as the file holds it
@@ -46,6 +48,7 @@ struct Document {
     int width = 0, height = 0;
     int depth = 8;
     bool isPsb = false;
+    int lightAngle = 120, lightAltitude = 30;  // the "global light" effects may follow
     std::vector<Layer> layers;   // bottom -> top
     Image composite;             // flattened image stored in the file (may be empty)
 

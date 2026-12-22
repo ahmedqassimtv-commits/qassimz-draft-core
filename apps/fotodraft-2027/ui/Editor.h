@@ -172,6 +172,13 @@ private:
         std::vector<std::string> why;  // per row, what keeps it off
         double born = -1e9;
     };
+    struct Style {  // the Layer Style dialog
+        std::uint32_t id = 0;
+        std::string chosen, before;  // the effect shown; the layer's effects when it opened
+        qd::Json pending;            // per effect, what to change at the next tick
+        float x = -1, y = -1;
+        double born = 0;
+    };
     struct Spot { double zoom = 1, x = 0, y = 0; };
     struct Glide { Spot from, to; double born = 0; double ms = 0; };
     struct Glow { float value = 0; double at = 0; bool on = false; };
@@ -238,6 +245,7 @@ private:
     void drawPopup(std::size_t at);
     void drawTip();
     void drawAbout();
+    void drawStyle();
     void drawToast();
 
     // ---- motion (Motion.cpp)
@@ -283,6 +291,14 @@ private:
     void sizeForm(bool canvas);
     void selectionForm(const std::string& how);
     void keysForm();
+    void openStyle(std::string effect);
+    void closeStyle(bool ok);
+    void styleSet(const std::string& key, qd::Json value);
+    void sendStyle();
+    const qd::Json* layerById(std::uint32_t id) const;
+    qd::Json effectNow(const std::string& id) const;
+    static std::vector<Row> blendRows(const std::string& now, bool group);
+    static std::string blendName(const std::string& key);
 
     // ---- tools (Tools.cpp)
     std::array<double, 2> toDoc(float x, float y) const;
@@ -393,6 +409,9 @@ private:
     std::optional<Field> m_field;
     std::optional<opening::Opening> m_about;  // open while it holds one
     double m_aboutBorn = 0;
+    std::optional<Style> m_style;
+    qd::Json m_styleCopied;
+    std::vector<std::uint32_t> m_fxFolded;  // layers whose effects are not listed under them
     std::optional<Form> m_form;
     bool m_formDirty = false;
     std::vector<Popup> m_popups;
