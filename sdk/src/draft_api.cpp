@@ -2758,6 +2758,14 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
     auto needProject = [&](bool write) -> bool {
         return p && granted(perms, write ? "project.write" : "project.read");
     };
+    // An id is 64-bit and passes 2^53, where a JSON number stops being exact. A request that carries one as a number
+    // has already lost its low bits by the time it is parsed here, so it is refused with a sentence that names the
+    // parameter, instead of being read into a different id and answered "not found" for an object the caller can see.
+    // One door: every method reads its ids from these params, and no parameter of this API is legitimately above 2^53.
+    for (const auto& [key, value] : a.asObject())
+        if (value.isNumber() && (value.asNumber() > 9007199254740992.0 || value.asNumber() < -9007199254740992.0))
+            return error("the '" + key + "' value is a number above 2^53, where a JSON number loses precision: "
+                         "send ids as strings");
 
     if (m == "engine.info") {
         Json j = Json::object();

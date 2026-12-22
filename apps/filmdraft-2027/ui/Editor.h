@@ -147,6 +147,9 @@ public:
     // The acceptance run's own steps (see AcceptanceScript.cpp): std::nullopt when the step is not one of them, an
     // empty string when it ran, otherwise what failed.
     std::optional<std::string> runAcceptanceStep(const std::string& name, const qd::Json& prm);
+    // The effects sweep (EffectsSweep.cpp): every effect in the catalog added to a clip and read back.
+    std::optional<std::string> runEffectsSweep(const qd::Json& prm);
+    std::optional<std::string> runEffectsProbe(const qd::Json& prm);
     bool openProject(const std::string& path);
     bool canClose();  // asks to save changes
     void dropFiles(const std::vector<std::string>& paths, float x, float y);

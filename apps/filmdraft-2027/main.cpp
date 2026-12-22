@@ -641,6 +641,11 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
             // the script's own answer as the exit code. Without this the window stayed open and the run that drives
             // it from outside waited for a process that would never end.
             if (seamVar(L"FILMDRAFT_SHOT").empty()) {
+                // A scripted run that fails says why before it goes: the exit code alone says "a step failed" and
+                // leaves the reason in a variable nobody outside the process can read. The trace names the step that
+                // was running; this names what it answered. seamVar, not envVar: the seams are gated now (#266).
+                if (!m_checkError.empty())
+                    std::fprintf(stderr, "script: %s\n", m_checkError.c_str());
                 m_exitCode = m_checkError.empty() ? 0 : 2;
                 endScriptedRun(m_exitCode);
             }

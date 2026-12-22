@@ -1,0 +1,654 @@
+#include "qd/photo/Files.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "qd/core/SafeFile.h"
+#include "qd/image/Image.h"
+#include "qd/interop/Psd.h"
+#include "qd/interop/PsdDescriptor.h"
+#include "qd/media/Media.h"
+#include "qd/photo/Commands.h"
+#include "qd/photo/EffectsPsd.h"
+#include "qd/project/Package.h"
+#include "qd/text/Text.h"
+
+namespace qd::photo {
+namespace {
+
+std::string extensionOf(const std::string& path) {
+    const std::string name = path.substr(path.find_last_of("/\\") + 1);
+    const size_t dot = name.rfind('.');
+    std::string e = dot == std::string::npos ? std::string() : name.substr(dot);
+    std::ranges::transform(e, e.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return e;
+}
+std::string stemOf(const std::string& path) {
+    const std::string name = path.substr(path.find_last_of("/\\") + 1);
+    return name.substr(0, name.rfind('.'));
+}
+
+std::vector<uint8_t> bytesOf(const Image& img) {
+    std::vector<uint8_t> px(img.pixelCount() * 4);
+    if (!px.empty()) img.toRGBA8(px.data(), img.width() * 4);
+    return px;
+}
+std::shared_ptr<const Raster> rasterOf(const Image& img) {
+    auto r = std::make_shared<Raster>(4);
+    if (!img.empty()) {
+        r->write({0, 0, img.width(), img.height()}, bytesOf(img).data());
+        r->prune();
+    }
+    return r;
+}
+
+// ---------------------------------------------------------------- .ftd: the ZIP of docs/FILE_FORMAT.md
+
+constexpr const char* kMime = "application/x-effectdraft-fotodraft";
+
+Result<void> saveFtd(const Document& doc, const std::string& path) {
+    std::vector<std::shared_ptr<const Raster>> rasters;
+    const Json tree = treeToJson(doc.state(), rasters);
+    ZipArchive zip;
+    zip.add("mimetype", std::string(kMime), false);
+    Json manifest = Json::object();
+    manifest["format"] = Json("effectdraft");
+    manifest["version"] = Json(1);
+    manifest["kind"] = Json("photo");
+    manifest["app"] = Json("FotoDraft");
+    zip.add("manifest.json", manifest.dump());
+    zip.add("project.json", tree.dump());
+    for (size_t i = 0; i < rasters.size(); ++i) zip.add("layers/" + std::to_string(i) + ".ftimg", pack(*rasters[i]));
+    return zip.write(path);
+}
+
+Result<Opened> openFtd(const std::string& path) {
+    auto zip = ZipArchive::read(path);
+    if (!zip) return zip.error();
+    const auto* text = zip->find("project.json");
+    if (!text) return makeError("not a FotoDraft document");
+    auto tree = Json::parse(std::string_view(reinterpret_cast<const char*>(text->data()), text->size()));
+    if (!tree) return makeError("the document is damaged: " + tree.error().message);
+    std::vector<std::shared_ptr<const Raster>> rasters;
+    while (const auto* part = zip->find("layers/" + std::to_string(rasters.size()) + ".ftimg")) {
+        auto r = unpack(*part);
+        if (!r) return r.error();
+        rasters.push_back(std::make_shared<const Raster>(std::move(*r)));
+    }
+    auto state = treeFromJson(*tree, rasters);
+    if (!state) return state.error();
+    return Opened{std::move(*state), {}};
+}
+
+// ---------------------------------------------------------------- .psd adjustments: the ones whose block says it all
+
+struct Bytes {
+    const std::vector<uint8_t>& b;
+    size_t at = 0;
+    bool has(size_t n) const { return at + n <= b.size(); }
+    int u8() { return has(1) ? b[at++] : 0; }
+    int u16() { const int a = u8(); return a << 8 | u8(); }
+    int i16() { return static_cast<int16_t>(u16()); }
+    float f32() { const uint32_t a = static_cast<uint32_t>(u16()) << 16; return std::bit_cast<float>(a | static_cast<uint32_t>(u16())); }
+};
+struct Writer {
+    std::vector<uint8_t> b;
+    void u8(int v) { b.push_back(static_cast<uint8_t>(v)); }
+    void u16(int v) { u8(v >> 8); u8(v); }
+    void f32(float v) { const auto u = std::bit_cast<uint32_t>(v); u16(static_cast<int>(u >> 16)); u16(static_cast<int>(u & 0xFFFF)); }
+};
+
+// False when the block says something our adjustment cannot.
+bool adjustFromPsd(const std::string& key, const std::vector<uint8_t>& data, Adjustment& a) {
+    Bytes r{data};
+    if (key == "nvrt") { a.type = "invert"; return true; }
+    if (key == "post") { a.type = "posterize"; a.set("levels", r.u16()); return true; }
+    if (key == "thrs") { a.type = "threshold"; a.set("level", r.u16()); return true; }
+    if (key == "expA") {
+        a.type = "exposure";
+        r.u16();
+        a.set("exposure", r.f32());
+        a.set("offset", r.f32());
+        a.set("gamma", r.f32());
+        return true;
+    }
+    if (key == "levl") {
+        a.type = "levels";
+        r.u16();
+        for (const char* of : {"", "red.", "green.", "blue."}) {
+            if (!r.has(10)) break;
+            for (const char* v : {"black", "white", "outBlack", "outWhite", "gamma"}) {
+                const int n = r.u16();
+                a.set(std::string(of) + v, v[0] == 'g' ? n / 100.0 : n);
+            }
+        }
+        return true;
+    }
+    if (key == "brit") {  // the old block; newer files say it again, with more, in "CgEd"
+        a.type = "brightness";
+        a.set("brightness", r.i16());
+        a.set("contrast", r.i16());
+        a.set("legacy", 1);
+        return true;
+    }
+    if (key == "hue2") {
+        a.type = "hue";
+        r.u16();
+        const bool colorize = r.u8() != 0;
+        r.u8();
+        const int ch = r.i16(), cs = r.i16(), cl = r.i16(), h = r.i16(), s = r.i16(), l = r.i16();
+        a.set("colorize", colorize);
+        a.set("hue", colorize ? (ch > 180 ? ch - 360 : ch) : h);
+        a.set("saturation", colorize ? (cs - 25) * 1.34 : s);
+        a.set("lightness", colorize ? cl : l);
+        for (int range = 0; range < 6 && r.has(14); ++range) {  // the six colour ranges
+            for (int i = 0; i < 4; ++i) r.u16();
+            if (r.i16() | r.i16() | r.i16()) return false;
+        }
+        return true;
+    }
+    if (key == "curv") {
+        a.type = "curves";
+        a.points = {{0, 0}, {255, 255}};
+        r.u8();
+        r.u16();
+        const unsigned which = static_cast<unsigned>(r.u16()) << 16 | static_cast<unsigned>(r.u16());
+        for (int c = 0; c < 4; ++c) {
+            if (!(which >> c & 1)) continue;
+            std::vector<std::pair<float, float>> p;
+            const int n = r.u16();
+            for (int i = 0; i < n && i < 64; ++i) {
+                const int out = r.u16(), in = r.u16();
+                p.emplace_back(static_cast<float>(std::min(in, 255)), static_cast<float>(std::min(out, 255)));
+            }
+            std::ranges::sort(p);
+            if (p.size() < 2) continue;
+            (c == 0 ? a.points : a.single[static_cast<size_t>(c) - 1]) = std::move(p);
+        }
+        return true;
+    }
+    return false;
+}
+
+bool adjustToPsd(const Adjustment& a, std::string& key, std::vector<uint8_t>& data) {
+    Writer w;
+    const auto n = [&](std::string_view name) { return static_cast<int>(std::lround(a.value(name))); };
+    if (a.type == "invert") key = "nvrt";
+    else if (a.type == "posterize") { key = "post"; w.u16(n("levels")); w.u16(0); }
+    else if (a.type == "threshold") { key = "thrs"; w.u16(n("level")); w.u16(0); }
+    else if (a.type == "exposure") {
+        key = "expA";
+        w.u16(1);
+        for (const auto* v : {"exposure", "offset", "gamma"}) w.f32(static_cast<float>(a.value(v)));
+    } else if (a.type == "levels") {
+        key = "levl";
+        w.u16(2);
+        for (int i = 0; i < 29; ++i) {
+            constexpr std::array<const char*, 4> of{"", "red.", "green.", "blue."};
+            if (i >= 4) {
+                for (const int plain : {0, 255, 0, 255, 100}) w.u16(plain);
+                continue;
+            }
+            const std::string c = of[static_cast<size_t>(i)];
+            for (const char* v : {"black", "white", "outBlack", "outWhite"}) w.u16(n(c + v));
+            w.u16(static_cast<int>(std::lround(a.value(c + "gamma") * 100)));
+        }
+    } else if (a.type == "hue") {
+        key = "hue2";
+        const bool colorize = a.value("colorize") >= 0.5;
+        w.u16(2); w.u8(colorize); w.u8(0);
+        const int h = n("hue"), s = n("saturation"), l = n("lightness");
+        w.u16(colorize ? (h + 360) % 360 : 0); w.u16(colorize ? static_cast<int>(std::lround(std::clamp(25 + s / 1.34, 0.0, 100.0))) : 25); w.u16(colorize ? l : 0);
+        w.u16(colorize ? 0 : h); w.u16(colorize ? 0 : s); w.u16(colorize ? 0 : l);
+        constexpr int range[6][4] = {{315, 345, 15, 45}, {15, 45, 75, 105}, {75, 105, 135, 165}, {135, 165, 195, 225}, {195, 225, 255, 285}, {255, 285, 315, 345}};
+        for (const auto& r : range) {
+            for (const int v : r) w.u16(v);
+            w.u16(0); w.u16(0); w.u16(0);
+        }
+    } else if (a.type == "curves") {
+        const std::array<const Adjustment::Points*, 4> all{&a.points, &a.single[0], &a.single[1], &a.single[2]};
+        int which = 0;
+        for (size_t c = 0; c < 4; ++c) {
+            if (all[c]->size() > 19) return false;
+            if (all[c]->size() >= 2) which |= 1 << c;
+        }
+        key = "curv";
+        w.u8(0); w.u16(1); w.u16(0); w.u16(which);
+        for (size_t c = 0; c < 4; ++c) {
+            if (!(which >> c & 1)) continue;
+            w.u16(static_cast<int>(all[c]->size()));
+            for (const auto& [in, out] : *all[c]) { w.u16(static_cast<int>(std::lround(out))); w.u16(static_cast<int>(std::lround(in))); }
+        }
+    } else if (a.type == "brightness" && a.value("legacy") >= 0.5) {
+        key = "brit";
+        w.u16(n("brightness")); w.u16(n("contrast")); w.u16(127); w.u16(0);
+    } else return false;
+    data = std::move(w.b);
+    return true;
+}
+
+// ---------------------------------------------------------------- .psd shapes: an outline filled with one colour
+
+uint32_t be32(const std::vector<uint8_t>& b, size_t at) { return uint32_t{b[at]} << 24 | uint32_t{b[at + 1]} << 16 | uint32_t{b[at + 2]} << 8 | b[at + 3]; }
+
+struct Outline {
+    std::vector<Contour> paths;
+    bool evenOdd = false;
+    bool simple = true;     // paths and evenOdd say it all; else only `grey` does
+    std::optional<Raster> grey;
+    bool enabled = true;
+};
+
+void curveTo(Contour& c, Point p0, Point p1, Point p2, Point p3) {
+    const float bend = std::hypot(p1.x - p0.x, p1.y - p0.y) + std::hypot(p2.x - p1.x, p2.y - p1.y) + std::hypot(p3.x - p2.x, p3.y - p2.y);
+    const int n = p0 == p1 && p2 == p3 ? 1 : std::clamp(static_cast<int>(std::sqrt(bend) * 2), 4, 200);
+    for (int i = 1; i <= n; ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(n), u = 1 - t, a = u * u * u, b = 3 * u * u * t, d = 3 * u * t * t, e = t * t * t;
+        c.push_back({a * p0.x + b * p1.x + d * p2.x + e * p3.x, a * p0.y + b * p1.y + d * p2.y + e * p3.y});
+    }
+}
+
+std::optional<Outline> outlineOf(const psd::Layer& l, int w, int h) {
+    const auto it = l.blocks.contains("vmsk") ? l.blocks.find("vmsk") : l.blocks.find("vsms");
+    if (it == l.blocks.end() || it->second.size() < 8) return std::nullopt;
+    const std::vector<uint8_t>& b = it->second;
+    const uint32_t flags = be32(b, 4);
+    Outline out;
+    out.enabled = (flags & 4) == 0;
+    struct Part { std::vector<Contour> paths; int how; };
+    std::vector<Part> parts;
+    bool startsFull = false;
+    for (size_t at = 8; at + 26 <= b.size();) {
+        const int kind = b[at] << 8 | b[at + 1];
+        if (kind == 8) startsFull = (b[at + 2] | b[at + 3]) != 0;
+        if (kind != 0 && kind != 3) { at += 26; continue; }
+        const int count = b[at + 2] << 8 | b[at + 3], how = static_cast<int16_t>(b[at + 4] << 8 | b[at + 5]);
+        at += 26;
+        std::vector<std::array<Point, 3>> knots;
+        for (int i = 0; i < count && at + 26 <= b.size(); ++i, at += 26) {
+            std::array<Point, 3> k;  // before, on, after
+            for (size_t p = 0; p < 3; ++p) {
+                const auto fixed = [&](size_t q) { return static_cast<float>(static_cast<int32_t>(be32(b, at + 2 + p * 8 + q)) / 16777216.0); };
+                k[p] = {fixed(4) * static_cast<float>(w), fixed(0) * static_cast<float>(h)};
+            }
+            knots.push_back(k);
+        }
+        if (knots.size() < 2) continue;
+        Contour c{knots[0][1]};
+        for (size_t i = 0; i < knots.size(); ++i) {
+            const auto& from = knots[i];
+            const auto& to = knots[(i + 1) % knots.size()];
+            curveTo(c, from[1], from[2], to[0], to[1]);
+        }
+        c.pop_back();  // the first point again
+        if (c.size() < 3) continue;
+        if (how == -1 && !parts.empty()) parts.back().paths.push_back(std::move(c));
+        else parts.push_back({{std::move(c)}, how == -1 ? 1 : how});
+    }
+    if (parts.empty() && !startsFull) return out.enabled ? std::optional(out) : std::nullopt;
+    const bool plain = !startsFull && (flags & 1) == 0;
+    if (plain && parts.size() == 1 && parts[0].how != 2) {
+        out.paths = std::move(parts[0].paths);
+        out.evenOdd = true;
+        return out;
+    }
+    if (plain && std::ranges::all_of(parts, [](const Part& p) { return p.how == 1 && p.paths.size() == 1; })) {
+        for (Part& p : parts) {  // all the same way round, so together they add up
+            Contour& c = p.paths[0];
+            double area = 0;
+            for (size_t i = 0; i < c.size(); ++i) { const Point &q = c[i], &r = c[(i + 1) % c.size()]; area += double(q.x) * r.y - double(r.x) * q.y; }
+            if (area < 0) std::ranges::reverse(c);
+            out.paths.push_back(std::move(c));
+        }
+        return out;
+    }
+    const Rect page{0, 0, w, h};
+    std::vector<uint8_t> sum(static_cast<size_t>(w) * h, startsFull || (!parts.empty() && parts[0].how == 2) ? uint8_t{255} : uint8_t{0});
+    for (const Part& p : parts) {
+        const std::vector<uint8_t> g = cover(p.paths, page, Rule::EvenOdd).read(page);
+        for (size_t i = 0; i < sum.size(); ++i) {
+            const int a = sum[i], n = g[i];
+            sum[i] = static_cast<uint8_t>(p.how == 2 ? std::min(a, 255 - n) : p.how == 3 ? std::min(a, n) : p.how == 0 ? std::abs(a - n) : std::max(a, n));
+        }
+    }
+    if (flags & 1)
+        for (uint8_t& v : sum) v = static_cast<uint8_t>(255 - v);
+    out.simple = false;
+    out.grey.emplace(1);
+    out.grey->write(page, sum.data());
+    return out;
+}
+
+std::optional<Colour> colourIn(const Json& j) {
+    const Json& c = j.at("Clr");
+    if (!c.isObject() || !c.contains("Rd")) return std::nullopt;
+    const auto v = [&](const char* k) { return static_cast<uint8_t>(std::lround(std::clamp(c.at(k).asNumber(), 0.0, 255.0))); };
+    return Colour{v("Rd"), v("Grn"), v("Bl"), 255};
+}
+Json descriptorOf(const psd::Layer& l, const char* key, size_t skip) {
+    const auto it = l.blocks.find(key);
+    if (it == l.blocks.end() || it->second.size() <= skip) return {};
+    auto d = psd::readDescriptor(std::span(it->second).subspan(skip));
+    if (!d) return {};
+    return std::move(*d);
+}
+
+// A layer that is a colour, inside an outline or over everything. False when it is something else.
+bool shapeFromPsd(const psd::Layer& in, int w, int h, Layer& l) {
+    std::optional<Colour> fill = colourIn(descriptorOf(in, "SoCo", 4));
+    if (!fill) fill = colourIn(descriptorOf(in, "vscg", 8));
+    if (!fill) return false;
+    ShapeSpec s;
+    s.fill = s.stroke = *fill;
+    s.type = ShapeSpec::Type::Path;
+    const auto path = outlineOf(in, w, h);
+    if (path && path->enabled) {
+        if (!path->simple) {
+            if (!in.pixels.empty()) return false;  // pixels it stays; the file has them
+            auto px = std::make_shared<Raster>(4);
+            paintThrough(*px, *path->grey, *fill, {});
+            l.pixels = std::move(px);
+            l.x = l.y = 0;
+            return true;
+        }
+        s.path = path->paths;
+        s.evenOdd = path->evenOdd;
+    } else {
+        s.path = {rectangle(0, 0, static_cast<float>(w), static_cast<float>(h))};
+    }
+    if (const Json k = descriptorOf(in, "vstk", 4); k.isObject()) {
+        s.filled = k.at("fillEnabled").asBool(true);
+        if (k.at("strokeEnabled").asBool(false)) {
+            s.strokeWidth = static_cast<float>(std::clamp(k.at("strokeStyleLineWidth").asNumber(1), 0.0, 5000.0));
+            const std::string side = k.at("strokeStyleLineAlignment").asString();
+            s.side = side == "strokeStyleAlignInside" ? ShapeSpec::Side::Inside : side == "strokeStyleAlignOutside" ? ShapeSpec::Side::Outside : ShapeSpec::Side::Center;
+            if (const auto c = colourIn(k.at("strokeStyleContent"))) s.stroke = *c;
+        }
+    }
+    l.kind = Kind::Shape;
+    if (in.pixels.empty()) {
+        l.pixels = std::make_shared<Raster>(shapePixels(s, {}));
+        l.x = l.y = 0;
+    } else {
+        l.pixels = rasterOf(in.pixels);  // as the file drew it, until the shape is changed
+    }
+    l.shape = std::move(s);
+    return true;
+}
+
+// ---------------------------------------------------------------- .psd
+
+void addNote(std::vector<std::string>& notes, const std::string& n) {
+    if (std::ranges::find(notes, n) == notes.end()) notes.push_back(n);
+}
+
+Result<Opened> openPsd(const std::string& path) {
+    auto doc = psd::load(path);
+    if (!doc) return doc.error();
+    Opened out;
+    out.state.width = doc->width;
+    out.state.height = doc->height;
+    if (doc->depth == 16) addNote(out.notes, "The file is 16-bit; it was opened as 8-bit.");
+    std::vector<std::vector<Layer>> levels(1);  // the groups being read, innermost last
+    for (psd::Layer& in : doc->layers) {
+        using Group = psd::Layer::Group;
+        if (in.group == Group::End) { levels.emplace_back(); continue; }
+        Layer l;
+        l.name = in.name;
+        l.visible = in.visible;
+        l.locked = in.locked;
+        l.lockAlpha = in.lockAlpha;
+        l.clipped = in.clipped;
+        l.clipsTogether = in.clipsTogether;
+        l.opacity = in.opacity;
+        l.fill = in.fill;
+        l.blend = blendFromPsdKey(in.blendKey);
+        bool outlined = in.isGroupMarker || !in.adjustKey.empty();  // its outline only hides parts of it
+        if (in.isGroupMarker) {
+            if (levels.size() < 2) continue;  // closes a group that never began
+            l.kind = Kind::Group;
+            l.open = in.group == Group::Open;
+            l.children = std::move(levels.back());
+            levels.pop_back();
+        } else {
+            if (l.blend == Blend::PassThrough) l.blend = Blend::Normal;
+            l.x = in.left;
+            l.y = in.top;
+            if (!in.adjustKey.empty()) {
+                if (Adjustment a; adjustFromPsd(in.adjustKey, in.adjustData, a)) {
+                    l.kind = Kind::Adjustment;
+                    l.adjust = std::move(a);
+                } else {
+                    addNote(out.notes, "\"" + in.name + "\" uses an adjustment that is not supported yet; it was left without effect.");
+                }
+            }
+            if (l.kind == Kind::Pixel && !shapeFromPsd(in, doc->width, doc->height, l)) {
+                l.pixels = rasterOf(in.pixels);
+                // What a colour fills already has its outline's shape in the pixels.
+                outlined = std::ranges::none_of(std::array{"SoCo", "vscg", "GdFl", "PtFl"}, [&](const char* k) { return in.blocks.contains(k); });
+            }
+        }
+        if (in.mask.present) {
+            auto g = std::make_shared<Raster>(1, in.mask.outside);
+            if (!in.mask.grey.empty()) g->write({0, 0, in.mask.width, in.mask.height}, in.mask.grey.data());
+            LayerMask m;
+            m.grey = std::move(g);
+            m.x = in.mask.left;
+            m.y = in.mask.top;
+            m.enabled = in.mask.enabled;
+            m.linked = in.mask.linked;
+            l.mask = std::move(m);
+        }
+        if (outlined)
+            if (const auto path = outlineOf(in, doc->width, doc->height); path && path->enabled) {
+                Raster g = path->simple ? cover(path->paths, {-doc->width, -doc->height, 3 * doc->width, 3 * doc->height}, path->evenOdd ? Rule::EvenOdd : Rule::NonZero) : *path->grey;
+                if (l.mask && l.mask->enabled) {
+                    const LayerMask old = *l.mask;
+                    g.edit(g.tiles(), [&](const Rect& part, uint8_t* p, int stride) {
+                        std::vector<uint8_t> row(static_cast<size_t>(part.w));
+                        for (int y = 0; y < part.h; ++y) {
+                            old.grey->readRow(part.x - old.x, part.y + y - old.y, part.w, row.data());
+                            for (int x = 0; x < part.w; ++x) {
+                                uint8_t& v = p[static_cast<size_t>(y) * stride + x];
+                                v = static_cast<uint8_t>((v * row[static_cast<size_t>(x)] + 127) / 255);
+                            }
+                        }
+                    });
+                }
+                LayerMask m;
+                m.grey = std::make_shared<const Raster>(std::move(g));
+                l.mask = std::move(m);
+                addNote(out.notes, "Vector masks were opened as pixel masks.");
+            }
+        if (l.kind != Kind::Adjustment) {
+            const auto fx = in.blocks.contains("lmfx") ? in.blocks.find("lmfx") : in.blocks.contains("lfxs") ? in.blocks.find("lfxs") : in.blocks.find("lfx2");
+            if (fx != in.blocks.end()) {
+                Effects e = effectsFromPsd(fx->second, static_cast<float>(doc->lightAngle), static_cast<float>(doc->lightAltitude), out.notes);
+                if (const auto g = in.blocks.find("infx"); g != in.blocks.end() && !g->second.empty()) e.asGroup = g->second[0] != 0;
+                if (!e.list.empty()) l.effects = std::make_shared<const Effects>(std::move(e));
+            }
+        }
+        in.pixels = Image();  // one copy at a time
+        levels.back().push_back(std::move(l));
+    }
+    // Groups the file never closed: their layers stay, outside.
+    while (levels.size() > 1) {
+        auto lost = std::move(levels.back());
+        levels.pop_back();
+        std::ranges::move(lost, std::back_inserter(levels.back()));
+    }
+    out.state.layers = std::move(levels.front());
+    if (out.state.layers.empty()) {
+        if (doc->composite.empty()) return makeError("the file holds no picture");
+        Layer l;
+        l.name = "Background";
+        // Without layers a fourth channel is a saved selection, not transparency.
+        std::vector<uint8_t> px = bytesOf(doc->composite);
+        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+        auto solid = std::make_shared<Raster>(4);
+        solid->write({0, 0, doc->width, doc->height}, px.data());
+        l.pixels = std::move(solid);
+        out.state.layers.push_back(std::move(l));
+    }
+    return out;
+}
+
+Result<std::vector<std::string>> savePsd(const Document& doc, const std::string& path) {
+    psd::Document out;
+    out.width = doc.width();
+    out.height = doc.height();
+    std::vector<std::string> notes;
+    const auto list = [&](const auto& self, const std::vector<Layer>& layers) -> void {
+        for (const Layer& l : layers) {
+            psd::Layer p;
+            p.name = l.name;
+            p.visible = l.visible;
+            p.locked = l.locked;
+            p.lockAlpha = l.lockAlpha;
+            p.clipped = l.clipped;
+            p.clipsTogether = l.clipsTogether;
+            p.opacity = l.opacity;
+            p.fill = l.fill;
+            p.blendKey = std::string(blendPsdKey(l.blend));
+            if (l.kind == Kind::Group) {
+                psd::Layer floor;
+                floor.name = "</Layer group>";
+                floor.isGroupMarker = true;
+                floor.group = psd::Layer::Group::End;
+                out.layers.push_back(std::move(floor));
+                self(self, l.children);
+                p.isGroupMarker = true;
+                p.group = l.open ? psd::Layer::Group::Open : psd::Layer::Group::Closed;
+            } else if (l.kind == Kind::Adjustment) {
+                if (!adjustToPsd(l.adjust, p.adjustKey, p.adjustData)) {
+                    addNote(notes, "\"" + l.name + "\" has no equal in .psd and was saved as an empty layer. Save as .ftd to keep it.");
+                }
+            } else if (l.pixels) {
+                if (l.kind != Kind::Pixel) addNote(notes, "Text and shapes were saved as pixels. Save as .ftd to keep them editable.");
+                const Rect r = l.pixels->inked();
+                if (!r.empty()) {
+                    const std::vector<uint8_t> px = l.pixels->read(r);
+                    p.pixels = Image::fromRGBA8(px.data(), r.w, r.h, r.w * 4);
+                    p.left = l.x + r.x;
+                    p.top = l.y + r.y;
+                }
+            }
+            if (l.effects && !l.effects->list.empty()) {
+                std::string key;
+                std::vector<uint8_t> block = effectsToPsd(*l.effects, key);
+                if (l.kind == Kind::Group) key = "lfxs";
+                p.blocks[key] = std::move(block);
+                p.blocks["infx"] = {static_cast<uint8_t>(l.effects->asGroup), 0, 0, 0};
+            }
+            if (l.mask) {
+                const Rect r = l.mask->grey->inked();
+                p.mask.present = true;
+                p.mask.outside = l.mask->grey->outside();
+                p.mask.enabled = l.mask->enabled;
+                p.mask.linked = l.mask->linked;
+                p.mask.left = l.mask->x + r.x;
+                p.mask.top = l.mask->y + r.y;
+                p.mask.width = r.w;
+                p.mask.height = r.h;
+                p.mask.grey = l.mask->grey->read(r);
+                if (l.mask->density < 1) addNote(notes, "Mask density is not kept in .psd yet.");
+            }
+            out.layers.push_back(std::move(p));
+        }
+    };
+    list(list, doc.state().layers);
+    const std::vector<uint8_t> flat = doc.flat(doc.area());
+    out.composite = Image::fromRGBA8(flat.data(), out.width, out.height, out.width * 4);
+    if (auto r = psd::save(path, out); !r) return r.error();
+    return notes;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------- any file
+
+Result<Opened> openFile(const std::string& path) {
+    const std::string e = extensionOf(path);
+    if (e == ".ftd") return openFtd(path);
+    if (e == ".psd" || e == ".psb") return openPsd(path);
+    auto reader = openMediaReader(path);
+    if (!reader) return reader.error();
+    auto frame = (*reader)->videoFrame(Rational(0, 1));
+    if (!frame) return frame.error();
+    Opened out;
+    out.state.width = (*frame)->width();
+    out.state.height = (*frame)->height();
+    Layer l;
+    l.name = stemOf(path);
+    l.pixels = rasterOf(**frame);
+    out.state.layers.push_back(std::move(l));
+    return out;
+}
+
+Result<std::vector<std::string>> saveFile(const Document& doc, const std::string& path, const SaveOptions& options) {
+    const std::string e = extensionOf(path);
+    if (e == ".ftd") {
+        if (auto r = saveFtd(doc, path); !r) return r.error();
+        return std::vector<std::string>{};
+    }
+    if (e == ".psd") return savePsd(doc, path);
+    if (e == ".psb") return makeError("saving .psb is not available yet; save as .ftd or .psd");
+    std::vector<uint8_t> px = doc.flat(doc.area());
+    if (e == ".jpg" || e == ".jpeg")  // no transparency there: clear becomes white
+        for (size_t i = 0; i < px.size(); i += 4) {
+            const int a = px[i + 3];
+            for (size_t c = 0; c < 3; ++c) px[i + c] = static_cast<uint8_t>((px[i + c] * a + 255 * (255 - a) + 127) / 255);
+            px[i + 3] = 255;
+        }
+    ImageWriteOptions o;
+    o.quality = std::clamp(options.quality, 1, 100);
+    if (auto r = writeImage(Image::fromRGBA8(px.data(), doc.width(), doc.height(), doc.width() * 4), path, o); !r) return r.error();
+    return std::vector<std::string>{};
+}
+
+TextPainter engineText() {
+    return [](const TextSpec& spec, float scale) -> Result<Raster> {
+        Raster out(4);
+        if (spec.text.empty()) return out;
+        text::TextStyle s;
+        s.text = spec.text;
+        s.family = spec.family;
+        s.weight = spec.weight;
+        s.italic = spec.italic;
+        s.size = std::clamp(spec.size * scale, 1.0f, 5000.0f);
+        s.lineSpacing = spec.leading;
+        s.tracking = spec.tracking / 1000 * s.size;
+        s.maxWidth = spec.boxWidth * scale;
+        s.align = spec.align == "center" ? text::Align::Center : spec.align == "end" ? text::Align::End : text::Align::Start;
+        s.fill = Color(srgbToLinear(spec.colour[0] / 255.0f), srgbToLinear(spec.colour[1] / 255.0f), srgbToLinear(spec.colour[2] / 255.0f), spec.colour[3] / 255.0f);
+        s.shadow = Color(0, 0, 0, 0);
+        Vec2 origin;
+        auto img = text::render(s, &origin);
+        if (!img) return img.error();
+        std::vector<uint8_t> px = bytesOf(*img);
+        for (size_t i = 0; i < px.size(); i += 4) {  // the colour as it was asked for, whatever the edge rounded it to
+            if (!px[i + 3]) continue;
+            px[i] = spec.colour[0]; px[i + 1] = spec.colour[1]; px[i + 2] = spec.colour[2];
+        }
+        out.write({static_cast<int>(-std::lround(origin.x)), static_cast<int>(-std::lround(origin.y)), img->width(), img->height()}, px.data());
+        out.prune();
+        return out;
+    };
+}
+
+} // namespace qd::photo

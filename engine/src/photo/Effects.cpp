@@ -1,0 +1,586 @@
+#include "qd/photo/Effects.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <iterator>
+#include <memory>
+#include <numbers>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "qd/core/JobSystem.h"
+
+namespace qd::photo {
+namespace {
+
+using Type = Effect::Type;
+constexpr int kTile = Raster::kTile;
+
+// A grey picture of a tile with a border round it.
+struct Plane {
+    int w = 0, h = 0;
+    std::vector<float> v;
+    Plane(int width, int height) : w(width), h(height), v(static_cast<size_t>(width) * height) {}
+    float* row(int y) { return v.data() + static_cast<size_t>(y) * w; }
+    const float* row(int y) const { return v.data() + static_cast<size_t>(y) * w; }
+};
+
+// One box of a width that need not be whole, along lines `step` apart in memory.
+void box(const float* in, float* out, int n, int step, float radius) {
+    const int r = static_cast<int>(radius);
+    const float edge = radius - static_cast<float>(r), scale = 1 / (2 * radius + 1);
+    const auto at = [&](int i) { return in[static_cast<std::ptrdiff_t>(std::clamp(i, 0, n - 1)) * step]; };
+    float sum = 0;
+    for (int i = -r; i <= r; ++i) sum += at(i);
+    for (int i = 0; i < n; ++i) {
+        out[static_cast<std::ptrdiff_t>(i) * step] = (sum + edge * (at(i - r - 1) + at(i + r + 1))) * scale;
+        sum += at(i + r + 1) - at(i - r);
+    }
+}
+// Effects are softened by two boxes `size` wide, a tent that ends `size` pixels from the edge. Measured on files that
+// hold Photoshop's own picture: it is exact there.
+void soften(Plane& p, float size) {
+    if (size <= 1) return;
+    const float r = (size - 1) / 2;
+    std::vector<float> line(p.v.size());
+    for (int y = 0; y < p.h; ++y) { box(p.row(y), line.data(), p.w, 1, r); box(line.data(), p.row(y), p.w, 1, r); }
+    // Columns a strip at a time, or every step of them would miss the cache.
+    std::vector<float> down(static_cast<size_t>(p.h) * 16), out(down.size());
+    for (int x = 0; x < p.w; x += 16) {
+        const int n = std::min(16, p.w - x);
+        for (int y = 0; y < p.h; ++y) for (int k = 0; k < n; ++k) down[static_cast<size_t>(k) * p.h + y] = p.row(y)[x + k];
+        for (int k = 0; k < n; ++k) { float* c = down.data() + static_cast<size_t>(k) * p.h; float* o = out.data() + static_cast<size_t>(k) * p.h; box(c, o, p.h, 1, r); box(o, c, p.h, 1, r); }
+        for (int y = 0; y < p.h; ++y) for (int k = 0; k < n; ++k) p.row(y)[x + k] = down[static_cast<size_t>(k) * p.h + y];
+    }
+}
+int reachOf(float size) { return size <= 1 ? 0 : static_cast<int>(std::ceil(size)) + 1; }
+
+// How far each pixel is from the edge of the shape: above 0 outside it, below 0 in it. A pixel the edge runs through
+// says by its grey where. (Felzenszwalb's transform, which also says which pixel is the nearest; once from either side.)
+void nearest(std::vector<float>& f, std::vector<int>& from, int w, int h) {
+    const int most = std::max(w, h);
+    std::vector<float> line(static_cast<size_t>(most)), z(static_cast<size_t>(most) + 1);
+    std::vector<int> at(static_cast<size_t>(most)), was(static_cast<size_t>(most));
+    const auto pass = [&](float* v, int* who, int n, int step) {
+        int k = -1;
+        for (int q = 0; q < n; ++q) { line[static_cast<size_t>(q)] = v[static_cast<std::ptrdiff_t>(q) * step]; was[static_cast<size_t>(q)] = who[static_cast<std::ptrdiff_t>(q) * step]; }
+        for (int q = 0; q < n; ++q) {
+            const float fq = line[static_cast<size_t>(q)];
+            if (fq >= 1e19f) continue;
+            float s = -1e20f;
+            while (k >= 0) {
+                const int p = at[static_cast<size_t>(k)];
+                s = (fq + static_cast<float>(q) * q - line[static_cast<size_t>(p)] - static_cast<float>(p) * p) / static_cast<float>(2 * (q - p));
+                if (s > z[static_cast<size_t>(k)]) break;
+                --k;
+            }
+            ++k;
+            at[static_cast<size_t>(k)] = q;
+            z[static_cast<size_t>(k)] = k ? s : -1e20f;
+            z[static_cast<size_t>(k) + 1] = 1e20f;
+        }
+        if (k < 0) return;  // nothing on this line
+        for (int q = 0, i = 0; q < n; ++q) {
+            while (z[static_cast<size_t>(i) + 1] < static_cast<float>(q)) ++i;
+            const int p = at[static_cast<size_t>(i)];
+            v[static_cast<std::ptrdiff_t>(q) * step] = static_cast<float>(q - p) * static_cast<float>(q - p) + line[static_cast<size_t>(p)];
+            who[static_cast<std::ptrdiff_t>(q) * step] = was[static_cast<size_t>(p)];
+        }
+    };
+    for (int x = 0; x < w; ++x) pass(f.data() + x, from.data() + x, h, w);
+    for (int y = 0; y < h; ++y) pass(f.data() + static_cast<size_t>(y) * w, from.data() + static_cast<size_t>(y) * w, w, 1);
+}
+Plane distances(const Plane& shape) {
+    Plane d(shape.w, shape.h);
+    const auto side = [&](bool outer) {
+        std::vector<float> f(shape.v.size());
+        std::vector<int> from(shape.v.size());
+        const auto much = [&](size_t i) { return outer ? shape.v[i] : 1 - shape.v[i]; };
+        for (size_t i = 0; i < f.size(); ++i) { f[i] = much(i) > 0.004f ? 0 : 1e20f; from[i] = static_cast<int>(i); }
+        nearest(f, from, shape.w, shape.h);
+        for (size_t i = 0; i < f.size(); ++i)
+            if (much(i) <= 0.004f) d.v[i] = (outer ? 1.0f : -1.0f) * (std::sqrt(std::min(f[i], 1e10f)) - (much(static_cast<size_t>(from[i])) - 0.5f));
+    };
+    for (size_t i = 0; i < d.v.size(); ++i) d.v[i] = 0.5f - shape.v[i];
+    side(true);
+    side(false);
+    return d;
+}
+// The shape grown by `by` pixels.
+void grow(Plane& p, float by) {
+    if (by < 0.05f) return;
+    const Plane d = distances(p);
+    for (size_t i = 0; i < p.v.size(); ++i) p.v[i] = std::max(p.v[i], std::clamp(by - d.v[i] + 0.5f, 0.0f, 1.0f));
+}
+
+// One cover an effect needs, and how to make a tile of it.
+struct Job {
+    const Effect* e;
+    enum class What : uint8_t { Fall, Edge, Middle, Satin, StrokeOut, StrokeIn, Light, Shade } what;
+    uint8_t outside = 0;  // what it is far from every edge
+    bool inside = true;   // only wanted where the shape is
+    int dx = 0, dy = 0, border = 0;
+};
+
+std::pair<int, int> fall(const Effect& e) {
+    const float t = e.angle * std::numbers::pi_v<float> / 180;
+    return {static_cast<int>(std::lround(-std::cos(t) * e.distance)), static_cast<int>(std::lround(std::sin(t) * e.distance))};
+}
+
+float strokeOut(const Effect& e) { return e.side == Effect::Side::Outside ? e.size : e.side == Effect::Side::Center ? e.size / 2 : 0; }
+float strokeIn(const Effect& e) { return e.side == Effect::Side::Inside ? e.size : e.side == Effect::Side::Center ? e.size / 2 : 0; }
+float softness(const Effect& e) { return e.size * (1 - e.spread); }
+int softBorder(const Effect& e) { return reachOf(softness(e)) + static_cast<int>(std::ceil(e.size * e.spread)) + 2; }
+
+// The effects from the bottom up, as they lie on one another.
+std::vector<Job> jobsOf(const Effects& fx) {
+    std::vector<Job> jobs;
+    const auto each = [&](Type t, auto&& make) {
+        for (auto it = fx.list.rbegin(); it != fx.list.rend(); ++it)
+            if (it->type == t && it->on) make(*it);
+    };
+    using What = Job::What;
+    const auto shifted = [](Job j) { std::tie(j.dx, j.dy) = fall(*j.e); return j; };
+    each(Type::DropShadow, [&](const Effect& e) { jobs.push_back(shifted({&e, What::Fall, 0, false, 0, 0, softBorder(e)})); });
+    each(Type::OuterGlow, [&](const Effect& e) { jobs.push_back({&e, What::Fall, 0, false, 0, 0, softBorder(e)}); });
+    each(Type::Stroke, [&](const Effect& e) { if (strokeOut(e) > 0) jobs.push_back({&e, What::StrokeOut, 0, false, 0, 0, static_cast<int>(std::ceil(strokeOut(e))) + 2}); });
+    each(Type::GradientOverlay, [&](const Effect& e) { jobs.push_back({&e, What::Edge, 255, true, 0, 0, -1}); });
+    each(Type::ColourOverlay, [&](const Effect& e) { jobs.push_back({&e, What::Edge, 255, true, 0, 0, -1}); });
+    each(Type::Satin, [&](const Effect& e) { jobs.push_back(shifted({&e, What::Satin, static_cast<uint8_t>(e.invert ? 255 : 0), true, 0, 0, reachOf(e.size) + 2})); });
+    each(Type::InnerGlow, [&](const Effect& e) { jobs.push_back({&e, e.fromCentre ? What::Middle : What::Edge, static_cast<uint8_t>(e.fromCentre ? 255 : 0), true, 0, 0, softBorder(e)}); });
+    each(Type::InnerShadow, [&](const Effect& e) { jobs.push_back(shifted({&e, What::Edge, 0, true, 0, 0, softBorder(e)})); });
+    each(Type::Stroke, [&](const Effect& e) { if (strokeIn(e) > 0) jobs.push_back({&e, What::StrokeIn, 0, true, 0, 0, static_cast<int>(std::ceil(strokeIn(e))) + 2}); });
+    each(Type::Bevel, [&](const Effect& e) {
+        const int border = static_cast<int>(std::ceil(e.size)) + reachOf((e.hard ? 0.0f : e.size) + e.soften) + 3;
+        jobs.push_back({&e, What::Shade, 0, true, 0, 0, border});
+        jobs.push_back({&e, What::Light, 0, true, 0, 0, border});
+    });
+    return jobs;
+}
+
+// A glow is brought up until its middle is full: at a range of 50% it is solid at the edge itself.
+void lift(Plane& p, const Effect& e) {
+    if (e.type != Type::OuterGlow && e.type != Type::InnerGlow) return;
+    const float k = 1 / std::max(0.01f, e.range);
+    for (float& v : p.v) v = std::min(1.0f, v * k);
+}
+
+// The shape round a tile, moved by (dx, dy). False when it is the same grey all over, given in `same`.
+bool around(const ShapeReader& shape, const Rect& tile, int border, int dx, int dy, Plane& out, uint8_t& same) {
+    const Rect r{tile.x - border - dx, tile.y - border - dy, tile.w + 2 * border, tile.h + 2 * border};
+    std::vector<uint8_t> g(static_cast<size_t>(r.w) * r.h);
+    shape(r, g.data());
+    same = g[0];
+    if (std::ranges::all_of(g, [&](uint8_t v) { return v == same; }) && (same == 0 || same == 255)) return false;
+    out = Plane(r.w, r.h);
+    for (size_t i = 0; i < g.size(); ++i) out.v[i] = g[i] / 255.0f;
+    return true;
+}
+
+// Fills `out` (a tile); false when all of it is what the cover is outside anyway.
+bool makeTile(const Job& j, const ShapeReader& shape, const Rect& tile, std::vector<uint8_t>& out) {
+    using What = Job::What;
+    const Effect& e = *j.e;
+    Plane p(0, 0);
+    uint8_t same = 0;
+    const auto flat = [&](uint8_t v) { std::ranges::fill(out, v); return v != j.outside; };
+    const auto give = [&](auto&& at) {
+        bool any = false;
+        for (int y = 0; y < tile.h; ++y)
+            for (int x = 0; x < tile.w; ++x) {
+                const auto v = static_cast<uint8_t>(std::clamp(at(x, y), 0.0f, 1.0f) * 255 + 0.5f);
+                out[static_cast<size_t>(y) * kTile + x] = v;
+                any = any || v != j.outside;
+            }
+        return any;
+    };
+    const auto middle = [&](const Plane& k) { return [&k, b = j.border](int x, int y) { return k.row(y + b)[x + b]; }; };
+    switch (j.what) {
+        case What::Fall:
+            if (!around(shape, tile, j.border, j.dx, j.dy, p, same)) return flat(same);
+            grow(p, e.size * e.spread);
+            soften(p, softness(e));
+            lift(p, e);
+            return give(middle(p));
+        case What::Edge:
+        case What::Middle: {
+            const bool centre = j.what == What::Middle;
+            if (!around(shape, tile, j.border, j.dx, j.dy, p, same)) return flat(static_cast<uint8_t>(centre ? same : 255 - same));
+            for (float& v : p.v) v = 1 - v;
+            grow(p, e.size * e.spread);
+            soften(p, softness(e));
+            lift(p, e);
+            if (centre) for (float& v : p.v) v = 1 - v;
+            return give(middle(p));
+        }
+        case What::Satin: {
+            Plane q(0, 0);
+            uint8_t other = 0;
+            const bool a = around(shape, tile, j.border, j.dx, j.dy, p, same), b = around(shape, tile, j.border, -j.dx, -j.dy, q, other);
+            const int w = tile.w + 2 * j.border, h = tile.h + 2 * j.border;
+            if (!a) { p = Plane(w, h); std::ranges::fill(p.v, same / 255.0f); }
+            if (!b) { q = Plane(w, h); std::ranges::fill(q.v, other / 255.0f); }
+            if (!a && !b && same == other) return flat(e.invert ? 255 : 0);
+            if (a) soften(p, e.size);
+            if (b) soften(q, e.size);
+            for (size_t i = 0; i < p.v.size(); ++i) { const float d = std::fabs(p.v[i] - q.v[i]); p.v[i] = e.invert ? 1 - d : d; }
+            return give(middle(p));
+        }
+        case What::StrokeOut: {
+            if (!around(shape, tile, j.border, 0, 0, p, same)) return flat(same);
+            const Plane d = distances(p);
+            const float r = strokeOut(e);
+            return give([&](int x, int y) { return r - d.row(y + j.border)[x + j.border] + 0.5f; });
+        }
+        case What::StrokeIn: {
+            if (!around(shape, tile, j.border, 0, 0, p, same)) return flat(static_cast<uint8_t>(same ? 0 : 255));
+            const Plane d = distances(p);
+            const float r = strokeIn(e);
+            return give([&](int x, int y) { return r + d.row(y + j.border)[x + j.border] + 0.5f; });
+        }
+        case What::Light:
+        case What::Shade: {
+            if (!around(shape, tile, j.border, 0, 0, p, same)) return flat(0);
+            // A slope along the edge, `size` wide: straight and sharp, or as round as a soft shape. Its light is how it
+            // leans towards the lamp, less what level ground gets.
+            if (e.hard) {
+                const Plane d = distances(p);
+                for (size_t i = 0; i < p.v.size(); ++i) p.v[i] = std::clamp(-d.v[i], 0.0f, e.size);
+            } else {
+                soften(p, std::max(0.35f, e.size));
+                for (float& v : p.v) v *= e.size;
+            }
+            soften(p, e.soften);
+            const float t = e.angle * std::numbers::pi_v<float> / 180, k = e.altitude * std::numbers::pi_v<float> / 180;
+            const float lx = std::cos(t) * std::cos(k), ly = -std::sin(t) * std::cos(k), lz = std::sin(k), steep = e.depth * (e.up ? 1.0f : -1.0f);
+            return give([&](int x, int y) {
+                const int px = x + j.border, py = y + j.border;
+                const float gx = (p.row(py)[px + 1] - p.row(py)[px - 1]) / 2 * steep, gy = (p.row(py + 1)[px] - p.row(py - 1)[px]) / 2 * steep;
+                const float lit = (-gx * lx - gy * ly + lz) / std::sqrt(gx * gx + gy * gy + 1);
+                return j.what == What::Light ? (lz < 1 ? (lit - lz) / (1 - lz) : 0) : (lz > 0 ? (lz - lit) / std::max(lz, 0.2f) : 0);
+            });
+        }
+    }
+    return false;
+}
+
+Rect grown(const Rect& r, int by) { return r.empty() ? r : Rect{r.x - by, r.y - by, r.w + 2 * by, r.h + 2 * by}; }
+
+void make(const Job& j, const ShapeReader& shape, const Rect& where, const Rect& inked, Raster& into) {
+    // Where it can be anything but `outside`: in the shape, or as far round it as it is seen.
+    Rect r = j.inside ? inked : grown({inked.x + j.dx, inked.y + j.dy, inked.w, inked.h}, j.border);
+    r = intersect(r, where);
+    if (r.empty()) return;
+    struct One { int tx, ty; bool any = false; std::vector<uint8_t> px; };
+    std::vector<One> tiles;
+    for (int ty = floorDiv(r.y, kTile); ty <= floorDiv(r.bottom() - 1, kTile); ++ty)
+        for (int tx = floorDiv(r.x, kTile); tx <= floorDiv(r.right() - 1, kTile); ++tx) tiles.push_back({tx, ty, false, {}});
+    JobSystem::instance().parallelFor(0, tiles.size(), 1, [&](size_t from, size_t to) {
+        for (size_t i = from; i < to; ++i) {
+            tiles[i].px.resize(static_cast<size_t>(kTile) * kTile);
+            tiles[i].any = makeTile(j, shape, {tiles[i].tx * kTile, tiles[i].ty * kTile, kTile, kTile}, tiles[i].px);
+        }
+    });
+    bool emptied = false;
+    for (One& t : tiles) {
+        into.setTile(t.tx, t.ty, t.px);
+        emptied = emptied || !t.any;
+    }
+    if (emptied) into.prune();
+}
+
+std::vector<std::array<float, 4>> stepsOf(const GradientFill& g) {
+    std::vector<std::array<float, 4>> out(1025);
+    const auto at = [](const auto& stops, float t, auto&& mix) {
+        size_t i = 0;
+        while (i < stops.size() && stops[i].first <= t) ++i;
+        if (i == 0) return mix(stops.front().second, stops.front().second, 0.0f);
+        if (i == stops.size()) return mix(stops.back().second, stops.back().second, 0.0f);
+        const float a = stops[i - 1].first, b = stops[i].first;
+        return mix(stops[i - 1].second, stops[i].second, b > a ? (t - a) / (b - a) : 0.0f);
+    };
+    for (size_t i = 0; i < out.size(); ++i) {
+        const float raw = static_cast<float>(i) / 1024, t = g.reverse ? 1 - raw : raw;
+        std::array<float, 4> v{0, 0, 0, 1};
+        if (!g.colours.empty()) {
+            const auto c = at(g.colours, t, [](const std::array<uint8_t, 3>& a, const std::array<uint8_t, 3>& b, float k) {
+                std::array<float, 3> m{};
+                for (size_t n = 0; n < 3; ++n) m[n] = (static_cast<float>(a[n]) + (static_cast<float>(b[n]) - static_cast<float>(a[n])) * k) / 255;
+                return m;
+            });
+            v = {c[0], c[1], c[2], 1};
+        }
+        if (!g.alphas.empty()) v[3] = at(g.alphas, t, [](float a, float b, float k) { return a + (b - a) * k; });
+        out[i] = v;
+    }
+    return out;
+}
+
+bool hasCover(const Job& j) { return j.border >= 0; }
+
+} // namespace
+
+bool Effects::active() const { return on && std::ranges::any_of(list, &Effect::on); }
+
+float Effects::reach() const {
+    float r = 0;
+    if (on)
+        for (const Job& j : jobsOf(*this)) r = std::max(r, static_cast<float>(j.border + std::max(std::abs(j.dx), std::abs(j.dy))) + 1);
+    return r;
+}
+
+std::shared_ptr<EffectCovers> makeCovers(std::shared_ptr<const Effects> effects, const ShapeReader& shape, const Rect& inked) {
+    auto out = std::make_shared<EffectCovers>();
+    out->effects = std::move(effects);
+    out->shape = inked;
+    constexpr Rect everywhere{-(1 << 28), -(1 << 28), 1 << 29, 1 << 29};
+    for (const Job& j : jobsOf(*out->effects)) {
+        out->covers.emplace_back(1, j.outside);
+        if (hasCover(j)) make(j, shape, everywhere, inked, out->covers.back());
+        const bool shaded = j.e->type == Type::GradientOverlay || (j.e->type == Type::Stroke && j.e->useGradient);
+        out->gradients.push_back(shaded ? stepsOf(j.e->gradient) : std::vector<std::array<float, 4>>{});
+    }
+    return out;
+}
+
+void remakeCovers(EffectCovers& c, const ShapeReader& shape, const Rect& changed, const Rect& inked) {
+    c.shape = inked;
+    size_t i = 0;
+    for (const Job& j : jobsOf(*c.effects)) {
+        if (hasCover(j)) make(j, shape, grown(changed, j.border + std::max(std::abs(j.dx), std::abs(j.dy))), inked, c.covers[i]);
+        ++i;
+    }
+}
+
+std::vector<Paint> paintsOf(const EffectCovers& c, Rect at, int level) {
+    std::vector<Paint> out;
+    size_t i = 0;
+    const float scale = 1.0f / static_cast<float>(1 << level);
+    for (const Job& j : jobsOf(*c.effects)) {
+        const Effect& e = *j.e;
+        Paint p;
+        p.place = j.inside ? Paint::Place::Inside : Paint::Place::Under;
+        const bool shade = j.what == Job::What::Shade;
+        p.blend = shade ? e.shadeBlend : e.blend;
+        p.opacity = shade ? e.shadeOpacity : e.opacity;
+        const Colour& col = shade ? e.shade : e.colour;
+        p.colour = {col[0] / 255.0f, col[1] / 255.0f, col[2] / 255.0f};
+        p.seenThrough = e.type == Type::DropShadow && !e.knocksOut;
+        p.hides = j.what == Job::What::StrokeOut;
+        p.at = at;
+        if (hasCover(j)) p.cover = &c.covers[i];
+        if (!c.gradients[i].empty()) {
+            p.steps = c.gradients[i].data();
+            p.style = static_cast<uint8_t>(e.gradient.style);
+            const float more = e.type == Type::Stroke ? strokeOut(e) : 0, w = static_cast<float>(c.shape.w) + 2 * more, h = static_cast<float>(c.shape.h) + 2 * more;
+            const float t = e.gradient.angle * std::numbers::pi_v<float> / 180, cs = std::cos(t), sn = std::sin(t);
+            // From edge to edge of the shape along the angle: a box's corner is nearer than its diagonal says.
+            const float across = std::min(std::fabs(cs) > 1e-4f ? w / std::fabs(cs) : 1e9f, std::fabs(sn) > 1e-4f ? h / std::fabs(sn) : 1e9f);
+            const float length = std::max(1e-3f, across * e.gradient.scale * scale);
+            p.cx = static_cast<float>(at.x) + (static_cast<float>(c.shape.x) + static_cast<float>(c.shape.w) / 2) * scale;
+            p.cy = static_cast<float>(at.y) + (static_cast<float>(c.shape.y) + static_cast<float>(c.shape.h) / 2) * scale;
+            p.ux = cs / length;
+            p.uy = -sn / length;
+        }
+        out.push_back(p);
+        ++i;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------- as text
+
+namespace {
+constexpr std::array<std::pair<std::string_view, std::string_view>, static_cast<size_t>(Type::Count)> kNames{{
+    {"dropShadow", "Drop Shadow"}, {"innerShadow", "Inner Shadow"}, {"outerGlow", "Outer Glow"}, {"innerGlow", "Inner Glow"}, {"bevel", "Bevel & Emboss"},
+    {"satin", "Satin"}, {"colourOverlay", "Color Overlay"}, {"gradientOverlay", "Gradient Overlay"}, {"stroke", "Stroke"}}};
+constexpr std::array<std::string_view, 5> kStyles{"linear", "radial", "angle", "reflected", "diamond"};
+constexpr std::array<std::string_view, 3> kSides{"outside", "inside", "center"};
+
+// The numbers of an effect, once for reading, writing, limits and dialogs. `scale` is what one unit shown is inside.
+struct Value {
+    const char *name, *label, *unit;
+    float Effect::*at;
+    double min, max, scale;
+    uint32_t types;  // which effects have it, by bit
+};
+constexpr uint32_t bit(Type t) { return 1u << static_cast<uint32_t>(t); }
+constexpr uint32_t kSoft = bit(Type::DropShadow) | bit(Type::InnerShadow) | bit(Type::OuterGlow) | bit(Type::InnerGlow), kAll = (1u << static_cast<uint32_t>(Type::Count)) - 1;
+constexpr uint32_t kCast = bit(Type::DropShadow) | bit(Type::InnerShadow) | bit(Type::Satin);
+constexpr std::array<Value, 11> kValues{{
+    {"opacity", "Opacity", "%", &Effect::opacity, 0, 100, 0.01, kAll},
+    {"angle", "Angle", "\u00B0", &Effect::angle, -180, 180, 1, kCast | bit(Type::Bevel)},
+    {"distance", "Distance", "px", &Effect::distance, 0, 30000, 1, kCast},
+    {"spread", "Spread", "%", &Effect::spread, 0, 100, 0.01, kSoft},
+    {"size", "Size", "px", &Effect::size, 0, 250, 1, kSoft | bit(Type::Satin) | bit(Type::Bevel) | bit(Type::Stroke)},
+    {"range", "Range", "%", &Effect::range, 1, 100, 0.01, bit(Type::OuterGlow) | bit(Type::InnerGlow)},
+    {"depth", "Depth", "%", &Effect::depth, 1, 1000, 0.01, bit(Type::Bevel)},
+    {"soften", "Soften", "px", &Effect::soften, 0, 16, 1, bit(Type::Bevel)},
+    {"altitude", "Altitude", "\u00B0", &Effect::altitude, 0, 90, 1, bit(Type::Bevel)},
+    {"shadeOpacity", "Shadow opacity", "%", &Effect::shadeOpacity, 0, 100, 0.01, bit(Type::Bevel)},
+    {"", "", "", nullptr, 0, 0, 1, 0},
+}};
+struct Switch { const char *name, *label; bool Effect::*at; uint32_t types; };
+constexpr std::array<Switch, 6> kSwitches{{
+    {"knocksOut", "Layer knocks out the shadow", &Effect::knocksOut, bit(Type::DropShadow)},
+    {"fromCentre", "From the centre", &Effect::fromCentre, bit(Type::InnerGlow)},
+    {"invert", "Invert", &Effect::invert, bit(Type::Satin)},
+    {"up", "Raised", &Effect::up, bit(Type::Bevel)},
+    {"hard", "Chiselled edge", &Effect::hard, bit(Type::Bevel)},
+    {"useGradient", "Gradient", &Effect::useGradient, bit(Type::Stroke)},
+}};
+
+std::string hexOf(uint8_t r, uint8_t g, uint8_t b) {
+    char s[8];
+    std::snprintf(s, sizeof s, "#%02X%02X%02X", r, g, b);
+    return s;
+}
+bool fromHex(const std::string& s, std::array<uint8_t, 3>& out) {
+    if (s.size() != 7 || s[0] != '#' || s.find_first_not_of("0123456789abcdefABCDEF", 1) != std::string::npos) return false;
+    for (size_t i = 0; i < 3; ++i) out[i] = static_cast<uint8_t>(std::stoi(s.substr(1 + 2 * i, 2), nullptr, 16));
+    return true;
+}
+bool has(const Json& j, const char* k) { return j.isObject() && j.contains(k); }
+float numberIn(const Json& j, const char* k, float now, double lo, double hi) {
+    if (!has(j, k)) return now;
+    const double v = j.at(k).asNumber(now);
+    return std::isfinite(v) ? static_cast<float>(std::clamp(v, lo, hi)) : now;
+}
+
+Json gradientJson(const GradientFill& g) {
+    Json j = Json::object(), colours = Json::array(), alphas = Json::array();
+    j["style"] = Json(std::string(kStyles[static_cast<size_t>(g.style)]));
+    j["angle"] = Json(g.angle); j["scale"] = Json(g.scale); j["reverse"] = Json(g.reverse);
+    for (const auto& [t, c] : g.colours) colours.push(Json(Json::Array{Json(t), Json(hexOf(c[0], c[1], c[2]))}));
+    for (const auto& [t, a] : g.alphas) alphas.push(Json(Json::Array{Json(t), Json(a)}));
+    j["colours"] = std::move(colours); j["alphas"] = std::move(alphas);
+    return j;
+}
+GradientFill gradientFrom(const Json& j, GradientFill g) {
+    if (has(j, "style"))
+        if (const auto it = std::ranges::find(kStyles, j.at("style").asString()); it != kStyles.end()) g.style = static_cast<GradientFill::Style>(it - kStyles.begin());
+    g.angle = numberIn(j, "angle", g.angle, -360, 360);
+    g.scale = numberIn(j, "scale", g.scale, 0.01, 10);
+    if (has(j, "reverse")) g.reverse = j.at("reverse").asBool();
+    const auto stops = [&](const char* key, auto& into, auto&& read) {
+        if (!has(j, key) || !j.at(key).isArray()) return;
+        std::remove_reference_t<decltype(into)> now;
+        for (const Json& s : j.at(key).asArray()) {
+            if (now.size() >= 100 || !s.isArray() || s.asArray().size() != 2) continue;
+            const double t = s.asArray()[0].asNumber();
+            if (std::isfinite(t)) read(static_cast<float>(std::clamp(t, 0.0, 1.0)), s.asArray()[1], now);
+        }
+        std::ranges::stable_sort(now, {}, [](const auto& s) { return s.first; });
+        if (!now.empty()) into = std::move(now);
+    };
+    stops("colours", g.colours, [](float t, const Json& v, auto& now) { if (std::array<uint8_t, 3> c{}; fromHex(v.asString(), c)) now.emplace_back(t, c); });
+    stops("alphas", g.alphas, [](float t, const Json& v, auto& now) { now.emplace_back(t, static_cast<float>(std::clamp(v.asNumber(1), 0.0, 1.0))); });
+    return g;
+}
+} // namespace
+
+std::string_view effectId(Type t) { return kNames[static_cast<size_t>(t)].first; }
+bool effectFromId(std::string_view id, Type& out) {
+    const auto it = std::ranges::find(kNames, id, [](const auto& n) { return n.first; });
+    if (it == kNames.end()) return false;
+    out = static_cast<Type>(it - kNames.begin());
+    return true;
+}
+
+Effect effectOf(Type t) {
+    Effect e;
+    e.type = t;
+    switch (t) {
+        case Type::DropShadow:
+        case Type::InnerShadow: e.blend = Blend::Multiply; e.opacity = 0.35f; e.distance = 8; e.size = 16; break;
+        case Type::OuterGlow:
+        case Type::InnerGlow: e.blend = Blend::Screen; e.opacity = 0.6f; e.colour = {255, 240, 190, 255}; e.size = 20; break;
+        case Type::Bevel: e.blend = Blend::Screen; e.opacity = 0.75f; e.colour = {255, 255, 255, 255}; e.size = 8; break;
+        case Type::Satin: e.blend = Blend::Multiply; e.opacity = 0.5f; e.angle = 19; e.distance = 11; e.size = 14; e.invert = true; break;
+        case Type::ColourOverlay: e.colour = {61, 107, 252, 255}; break;
+        case Type::Stroke: e.size = 3; break;
+        default: break;
+    }
+    return e;
+}
+
+Json effectJson(const Effect& e) {
+    Json j = Json::object();
+    const uint32_t b = bit(e.type);
+    j["effect"] = Json(std::string(effectId(e.type)));
+    j["on"] = Json(e.on);
+    j["blend"] = Json(std::string(blendPsdKey(e.blend)));
+    for (const Value& v : kValues) if (v.types & b) j[v.name] = Json(e.*v.at);
+    for (const Switch& s : kSwitches) if (s.types & b) j[s.name] = Json(e.*s.at);
+    if (e.type != Type::GradientOverlay) j["colour"] = Json(hexOf(e.colour[0], e.colour[1], e.colour[2]));
+    if (e.type == Type::Bevel) { j["shadeBlend"] = Json(std::string(blendPsdKey(e.shadeBlend))); j["shade"] = Json(hexOf(e.shade[0], e.shade[1], e.shade[2])); }
+    if (e.type == Type::Stroke) j["side"] = Json(std::string(kSides[static_cast<size_t>(e.side)]));
+    if (e.type == Type::GradientOverlay || e.type == Type::Stroke) j["gradient"] = gradientJson(e.gradient);
+    return j;
+}
+
+Effect effectFrom(const Json& j, Effect e) {
+    if (has(j, "on")) e.on = j.at("on").asBool(true);
+    for (const Value& v : kValues) if (v.at) e.*v.at = numberIn(j, v.name, e.*v.at, v.min * v.scale, v.max * v.scale);
+    for (const Switch& s : kSwitches) if (has(j, s.name)) e.*s.at = j.at(s.name).asBool();
+    const auto colour = [&](const char* k, Colour& into) { if (std::array<uint8_t, 3> c{}; has(j, k) && fromHex(j.at(k).asString(), c)) into = {c[0], c[1], c[2], 255}; };
+    const auto blend = [&](const char* k, Blend& into) { if (has(j, k)) if (const Blend m = blendFromPsdKey(j.at(k).asString()); m != Blend::PassThrough) into = m; };
+    colour("colour", e.colour);
+    colour("shade", e.shade);
+    blend("blend", e.blend);
+    blend("shadeBlend", e.shadeBlend);
+    if (has(j, "side"))
+        if (const auto it = std::ranges::find(kSides, j.at("side").asString()); it != kSides.end()) e.side = static_cast<Effect::Side>(it - kSides.begin());
+    if (has(j, "gradient")) e.gradient = gradientFrom(j.at("gradient"), e.gradient);
+    return e;
+}
+
+Json effectsJson(const Effects& e) {
+    Json j = Json::object(), list = Json::array();
+    for (const Effect& k : e.list) list.push(effectJson(k));
+    j["on"] = Json(e.on);
+    if (e.asGroup) j["asGroup"] = Json(true);
+    j["list"] = std::move(list);
+    return j;
+}
+Effects effectsFrom(const Json& j) {
+    Effects out;
+    if (has(j, "on")) out.on = j.at("on").asBool(true);
+    if (has(j, "asGroup")) out.asGroup = j.at("asGroup").asBool();
+    if (has(j, "list") && j.at("list").isArray())
+        for (const Json& e : j.at("list").asArray())
+            if (Type t{}; out.list.size() < 64 && has(e, "effect") && effectFromId(e.at("effect").asString(), t)) out.list.push_back(effectFrom(e, effectOf(t)));
+    return out;
+}
+
+Json describeEffects() {
+    Json out = Json::array();
+    for (size_t i = 0; i < kNames.size(); ++i) {
+        const auto t = static_cast<Type>(i);
+        Json j = Json::object(), values = Json::array(), switches = Json::array();
+        j["id"] = Json(std::string(kNames[i].first));
+        j["label"] = Json(std::string(kNames[i].second));
+        for (const Value& v : kValues)
+            if (v.types & bit(t)) {
+                Json k = Json::object();
+                k["name"] = Json(v.name); k["label"] = Json(v.label); k["unit"] = Json(v.unit);
+                k["min"] = Json(v.min); k["max"] = Json(v.max); k["scale"] = Json(v.scale);
+                values.push(std::move(k));
+            }
+        for (const Switch& s : kSwitches)
+            if (s.types & bit(t)) { Json k = Json::object(); k["name"] = Json(s.name); k["label"] = Json(s.label); switches.push(std::move(k)); }
+        j["values"] = std::move(values);
+        j["switches"] = std::move(switches);
+        j["start"] = effectJson(effectOf(t));
+        out.push(std::move(j));
+    }
+    return out;
+}
+
+} // namespace qd::photo
