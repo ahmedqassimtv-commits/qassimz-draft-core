@@ -1,6 +1,7 @@
 // FotoDraft 2027 - the Windows program around the interface: the window, the pointer and pen, file dialogs, clipboard.
 //
 //   FotoDraft2027.exe [file]
+// In a build with QD_UI_TEST_SEAMS, which the one people install is not:
 //   FOTODRAFT_SCRIPT=steps.json   run the steps (Editor::script), then
 //   FOTODRAFT_SHOT=out.png        save the window as a picture and end; the exit code is 0 only when both worked
 //   FOTODRAFT_SIZE=1440x900       the window's inside, in design pixels
@@ -14,6 +15,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -21,6 +23,8 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -29,6 +33,7 @@
 #include <vector>
 
 #include "Editor.h"
+#include "Opening.h"
 #include "draftui/Canvas.h"
 
 namespace {
@@ -53,6 +58,27 @@ std::wstring variable(const wchar_t* name) {
     wchar_t b[2048];
     const DWORD n = GetEnvironmentVariableW(name, b, static_cast<DWORD>(std::size(b)));
     return n > 0 && n < std::size(b) ? std::wstring(b, n) : std::wstring();
+}
+// The one door to what tests steer the program with. Without QD_UI_TEST_SEAMS it is shut, and every name reads as unset.
+std::wstring seam([[maybe_unused]] const wchar_t* name) {
+#if QD_UI_TEST_SEAMS
+    return variable(name);
+#else
+    return {};
+#endif
+}
+// Settings > Accessibility > Visual effects > Animation effects.
+bool wantsMotion() {
+    BOOL on = TRUE;
+    return !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) || on;
+}
+// The settings of this person on this computer: %LOCALAPPDATA%\FotoDraft\settings.json.
+std::string settingsFile() {
+    PWSTR dir = nullptr;
+    std::string s;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &dir))) s = utf8(dir) + "\\FotoDraft\\settings.json";
+    CoTaskMemFree(dir);
+    return s;
 }
 
 // A COM pointer that lets go by itself.
@@ -184,6 +210,10 @@ private:
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
     void paint();
     void shoot();
+    void showOpening(HINSTANCE inst);
+    void load(const char* status, float to, const std::function<bool()>& until);  // a frame, or frames until it is done
+    void closeOpening();
+    static LRESULT CALLBACK openingProc(HWND h, UINT m, WPARAM w, LPARAM l) { return m == WM_ERASEBKGND ? 1 : DefWindowProcW(h, m, w, l); }
     float f() const { return m_scale.factor(); }
     static unsigned mods() {
         return (GetKeyState(VK_SHIFT) < 0 ? foto::ModShift : 0u) | (GetKeyState(VK_CONTROL) < 0 ? foto::ModCtrl : 0u) | (GetKeyState(VK_MENU) < 0 ? foto::ModAlt : 0u);
@@ -228,6 +258,11 @@ private:
     HWND m_window = nullptr;
     std::unique_ptr<Canvas> m_canvas;
     std::unique_ptr<foto::Editor> m_editor;
+    HWND m_first = nullptr;  // the opening screen, while the program loads
+    std::unique_ptr<Canvas> m_firstCanvas;
+    std::optional<opening::Opening> m_opening;
+    std::chrono::steady_clock::time_point m_opened;
+    float m_progress = 0;
     Scale m_scale;
     foto::Paths m_paths;
     HCURSOR m_cursor = LoadCursorW(nullptr, IDC_ARROW);
@@ -235,6 +270,7 @@ private:
     int m_exit = 0, m_frames = 0;
     float m_pressure = 1;
     bool m_tracking = false;
+    std::chrono::steady_clock::time_point m_ticked = std::chrono::steady_clock::now();
 };
 
 Program* g_program = nullptr;
@@ -242,7 +278,7 @@ Program* g_program = nullptr;
 void sayError(const std::wstring& what) {
     std::fprintf(stderr, "FotoDraft: %s\n", utf8(what).c_str());
     // A run that takes a picture has nobody to press OK.
-    if (variable(L"FOTODRAFT_SHOT").empty()) MessageBoxW(nullptr, what.c_str(), L"FotoDraft", MB_OK | MB_ICONERROR);
+    if (seam(L"FOTODRAFT_SHOT").empty()) MessageBoxW(nullptr, what.c_str(), L"FotoDraft", MB_OK | MB_ICONERROR);
 }
 
 bool Program::init(HINSTANCE inst, const std::wstring& file) {
@@ -251,7 +287,13 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     wchar_t exe[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, exe, static_cast<DWORD>(std::size(exe)));
     const std::filesystem::path dir = std::filesystem::path(std::wstring(exe, n)).parent_path();
-    m_paths = {utf8((dir / L"fonts").wstring()), utf8((dir / L"fotodraft" / L"icons").wstring()), utf8((dir / L"fotodraft" / L"interface.json").wstring()), utf8((dir / L"fotodraft" / L"logo.png").wstring())};
+    m_paths = {utf8((dir / L"fonts").wstring()), utf8((dir / L"fotodraft" / L"icons").wstring()), utf8((dir / L"fotodraft" / L"interface.json").wstring()), utf8((dir / L"fotodraft" / L"logo.png").wstring()),
+               utf8((dir / L"fotodraft" / L"mark.svg").wstring()), utf8((dir / L"fotodraft" / L"effectdraft-wordmark.svg").wstring()), {}};
+    m_shot = seam(L"FOTODRAFT_SHOT");
+    m_script = seam(L"FOTODRAFT_SCRIPT");
+    if (m_shot.empty()) m_paths.settings = settingsFile();  // a picture shows the program as it comes, not as it was left here
+    if (m_shot.empty()) showOpening(inst);
+    load("Loading the interface\u2026", 0.25f, {});
     m_editor = std::make_unique<foto::Editor>(*this, m_paths);
     if (std::string error; !m_editor->load(error)) { sayError(L"The interface could not be loaded: " + wide(error)); return false; }
 
@@ -262,10 +304,16 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     wc.lpszClassName = L"FotoDraft2027";
     RegisterClassExW(&wc);
-    m_shot = variable(L"FOTODRAFT_SHOT");
-    m_script = variable(L"FOTODRAFT_SCRIPT");
+    m_editor->setMotion(wantsMotion());
+    // The first look through every installed font is the longest wait there is, so it is done here and not at the first
+    // text. It runs beside the screen, which keeps moving.
+    if (m_first) {
+        const auto fonts = std::async(std::launch::async, [] { (void)qd_fonts_json(); });
+        load("Reading your fonts\u2026", 0.70f, [&] { return fonts.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+    }
+    load("Getting the tools ready\u2026", 0.85f, {});
     int w = 1440, h = 900;
-    if (const std::wstring size = variable(L"FOTODRAFT_SIZE"); !size.empty()) (void)swscanf_s(size.c_str(), L"%dx%d", &w, &h);
+    if (const std::wstring size = seam(L"FOTODRAFT_SIZE"); !size.empty()) (void)swscanf_s(size.c_str(), L"%dx%d", &w, &h);
     m_window = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FotoDraft", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, w, h, nullptr, nullptr, inst, nullptr);
     if (!m_window) return false;
     const BOOL dark = TRUE;
@@ -281,10 +329,89 @@ bool Program::init(HINSTANCE inst, const std::wstring& file) {
     RECT rc{};
     GetClientRect(m_window, &rc);
     m_canvas->resize(rc.right, rc.bottom);
+    if (m_first) paint();  // reads the icons, so the window's own first frame is there at once
+    if (!file.empty()) {
+        load("Opening the picture\u2026", 0.95f, {});
+        (void)m_editor->open(utf8(file));
+    }
+    // Long enough to be seen and not a flicker; who opened a picture is waiting for the picture.
+    const double least = file.empty() ? 1.6 : 0;
+    load("Ready", 1.0f, [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - m_opened).count() >= least; });
     ShowWindow(m_window, m_shot.empty() ? SW_SHOWMAXIMIZED : SW_SHOWNOACTIVATE);
+    UpdateWindow(m_window);
+    closeOpening();
     SetTimer(m_window, kTimer, 16, nullptr);
-    if (!file.empty()) (void)m_editor->open(utf8(file));
     return true;
+}
+
+// ---------------------------------------------------------------- the opening screen
+void Program::showOpening(HINSTANCE inst) {
+    WNDCLASSEXW wc{sizeof wc};
+    wc.lpfnWndProc = &Program::openingProc;
+    wc.hInstance = inst;
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
+    wc.hCursor = LoadCursorW(nullptr, IDC_APPSTARTING);
+    wc.lpszClassName = L"FotoDraft2027Opening";
+    RegisterClassExW(&wc);
+    // In the middle of the screen the pointer is on, at that screen's scale.
+    POINT at{};
+    GetCursorPos(&at);
+    MONITORINFO on{};
+    on.cbSize = sizeof on;
+    GetMonitorInfoW(MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY), &on);
+    m_first = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, wc.lpszClassName, L"FotoDraft is opening", WS_POPUP, on.rcWork.left, on.rcWork.top, 720, 440, nullptr, nullptr, inst, nullptr);
+    if (!m_first) return;  // the program opens without it
+    const Scale s = Scale::fromDpi(GetDpiForWindow(m_first));
+    const int w = static_cast<int>(std::lround(opening::Opening::kWidth * s.factor())), h = static_cast<int>(std::lround(opening::Opening::kHeight * s.factor()));
+    SetWindowPos(m_first, nullptr, (on.rcWork.left + on.rcWork.right - w) / 2, (on.rcWork.top + on.rcWork.bottom - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+    const int round = 2;  // DWMWCP_ROUND: smooth corners and a shadow; before Windows 11 they are cut
+    if (FAILED(DwmSetWindowAttribute(m_first, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &round, sizeof round))) {
+        const int across = static_cast<int>(2 * opening::Opening::kRadius * s.factor());
+        SetWindowRgn(m_first, CreateRoundRectRgn(0, 0, w + 1, h + 1, across, across), FALSE);
+    }
+    SetLayeredWindowAttributes(m_first, 0, 0, LWA_ALPHA);
+    auto canvas = Canvas::createForWindow(m_first, s);
+    if (!canvas) { DestroyWindow(std::exchange(m_first, nullptr)); return; }
+    m_firstCanvas = std::move(canvas.value());
+    (void)m_firstCanvas->loadFonts(m_paths.fonts);
+    m_firstCanvas->resize(w, h);
+    m_opening.emplace(foto::openingLook(m_paths));
+    m_opened = std::chrono::steady_clock::now();
+    ShowWindow(m_first, SW_SHOWNOACTIVATE);
+}
+
+void Program::load(const char* status, float to, const std::function<bool()>& until) {
+    if (!m_first) return;
+    const bool still = !wantsMotion();
+    for (;;) {
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_opened).count();
+        m_progress += (to - m_progress) * (still ? 1.0f : 0.18f);  // runs up to the step it is at, never past it
+        m_firstCanvas->begin();
+        m_firstCanvas->clear(draftui::rgb(0x090C0E));
+        m_opening->paint(*m_firstCanvas, 0, 0, t, status, m_progress, still);
+        (void)m_firstCanvas->end();
+        SetLayeredWindowAttributes(m_first, 0, static_cast<BYTE>(still ? 255 : std::min(255.0, t * 255 / 0.16)), LWA_ALPHA);
+        MSG msg;
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        if (!until || until()) return;
+        Sleep(8);
+    }
+}
+
+void Program::closeOpening() {
+    if (!m_first) return;
+    if (wantsMotion())
+        for (int a = 255; a > 0; a -= 28) {  // off the window that is already there
+            SetLayeredWindowAttributes(m_first, 0, static_cast<BYTE>(a), LWA_ALPHA);
+            Sleep(14);
+        }
+    m_opening.reset();
+    m_firstCanvas.reset();
+    DestroyWindow(std::exchange(m_first, nullptr));
+    SetForegroundWindow(m_window);
 }
 
 int Program::run() {
@@ -319,7 +446,7 @@ void Program::shoot() {
     GetClientRect(m_window, &rc);
     int w = rc.right, h = rc.bottom;
     // The size that was asked for, also where the desktop is too small to hold such a window.
-    if (int dw = 0, dh = 0; swscanf_s(variable(L"FOTODRAFT_SIZE").c_str(), L"%dx%d", &dw, &dh) == 2 && dw >= 640 && dh >= 400 && dw <= 8192 && dh <= 8192) {
+    if (int dw = 0, dh = 0; swscanf_s(seam(L"FOTODRAFT_SIZE").c_str(), L"%dx%d", &dw, &dh) == 2 && dw >= 640 && dh >= 400 && dw <= 8192 && dh <= 8192) {
         w = static_cast<int>(std::lround(static_cast<float>(dw) * f()));
         h = static_cast<int>(std::lround(static_cast<float>(dh) * f()));
     }
@@ -405,8 +532,14 @@ LRESULT Program::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_window);
             return 0;
         }
-        m_editor->tick();
+        {
+            const auto now = std::chrono::steady_clock::now();
+            m_editor->tick(std::chrono::duration<double, std::milli>(now - std::exchange(m_ticked, now)).count());
+        }
         return 0;
+    case WM_SETTINGCHANGE:
+        m_editor->setMotion(wantsMotion());
+        break;
     case WM_POINTERDOWN:
     case WM_POINTERUPDATE:
         // The pen's pressure; the message then goes on and becomes the ordinary mouse message the tools read.

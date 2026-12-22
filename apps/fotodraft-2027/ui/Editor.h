@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "Opening.h"
+#include "Painter.h"
 #include "Spec.h"
 #include "draftui/Canvas.h"
 #include "qassimz/draft.h"
@@ -60,6 +62,8 @@ enum class FormKind { Number, Check, Colour, Choice, Curve, Text };
 
 struct Paths {
     std::string fonts, icons, spec, logo;
+    std::string mark, wordmark;  // FotoDraft's sign and EffectDraft's, as .svg
+    std::string settings;  // the file the arrangement and the recent pictures are kept in; "" = not kept
 };
 
 // The interface's colours and sizes, measured on the approved design (design/effectdraft-suite-2027, fotodraft.jpg).
@@ -69,9 +73,12 @@ struct Look {
     static constexpr Color fieldRing = draftui::rgb(0x363636), button = draftui::rgb(0x303030), buttonRing = draftui::rgb(0x454545);
     static constexpr Color hover = draftui::rgba(0xFFFFFF14), pressed = draftui::rgb(0x353535), popup = draftui::rgb(0x2B2B2B);
     static constexpr Color text = draftui::rgb(0xDBDBDB), strong = draftui::rgb(0xF5F5F5), muted = draftui::rgb(0xA6A6A6), faint = draftui::rgb(0x8A8A8A), off = draftui::rgb(0x6A6A6A);
-    static constexpr Color accent = draftui::rgb(0x3D6BFC), accentHover = draftui::rgb(0x5580FF), row = draftui::rgb(0x0E2074), onAccent = draftui::rgb(0xFFFFFF);
+    static constexpr Color accent = draftui::rgb(0x3D6BFC), accentHover = draftui::rgb(0x5580FF), accentPressed = draftui::rgb(0x2F57D6), row = draftui::rgb(0x0E2074), onAccent = draftui::rgb(0xFFFFFF);
     static constexpr float gap = 4, radius = 8, top = 40, options = 36, tools = 44, strip = 36, dock = 300, tabs = 32, status = 26, ruler = 18;
 };
+
+// The opening screen in FotoDraft's colour; About shows it too.
+opening::Look openingLook(const Paths& paths);
 
 class Editor {
 public:
@@ -88,7 +95,8 @@ public:
     bool key(int vk, unsigned mods);  // true: used
     void keyUp(int vk);
     void character(std::uint32_t c);
-    void tick();  // about 60 times a second
+    void tick(double ms = 16);  // about 60 times a second, with the time since the last
+    void setMotion(bool on) { m_motion = on; if (!on) land(); }  // off: everything is in its place at once
     bool canClose();
 
     bool newDocument(int w, int h, const std::string& background, const std::string& name);
@@ -102,6 +110,10 @@ public:
     void trace(bool on) { m_trace = on; }  // script() names each step on stderr before it runs
     const qd::Json& info() const { return m_info; }
     std::string lastMessage() const { return m_toast; }
+    double zoom() const { return m_docs.empty() ? 0 : m_docs[m_at].zoom; }
+    std::array<double, 2> corner() const { return m_docs.empty() ? std::array<double, 2>{} : std::array<double, 2>{m_docs[m_at].x, m_docs[m_at].y}; }
+    std::string arrangement() const;  // "color,swatches|properties*..." for tests: tabs, * the front one, () a closed group
+    bool moving() const { return m_glide.has_value() || !m_leaving.empty() || m_formLeaving.has_value() || m_again; }
 
 private:
     struct Hit {
@@ -146,6 +158,7 @@ private:
         std::function<bool(Form&)> done;                         // false keeps it open
         std::function<void()> cancelled;
         float x = -1, y = -1;  // moved by its title
+        double born = -1e9;
         double number(const std::string& key) const;
         const FormItem* find(const std::string& key) const;
     };
@@ -156,7 +169,15 @@ private:
         std::function<void(const Row&)> pick;
         Rect r;
         std::vector<float> tops;
+        std::vector<std::string> why;  // per row, what keeps it off
+        double born = -1e9;
     };
+    struct Spot { double zoom = 1, x = 0, y = 0; };
+    struct Glide { Spot from, to; double born = 0; double ms = 0; };
+    struct Glow { float value = 0; double at = 0; bool on = false; };
+    struct Group { std::vector<std::string> tabs; std::string front; bool open = true; float share = 0; };  // share: 0 = as it comes
+    struct TabDrag { std::string id; float x = 0, y = 0; };
+    struct Drop { int group = -1, index = -1; bool before = false; };
     struct Box {  // free transform
         double w = 0, h = 0, cx = 0, cy = 0, sx = 1, sy = 1, turn = 0, ox = 0, oy = 0;
     };
@@ -177,6 +198,7 @@ private:
     void textField(const std::string& id, const Rect& r, const std::string& value, std::function<void(const std::string&, bool)> apply, std::string_view hint = {}, bool mono = false);
     void editing(const Rect& inner, float size, bool mono, int align);
     void swatch(const Rect& r, const std::string& colour, float radius);
+    void lit(const Rect& r, float radius, const std::string& id, bool can = true);  // the light under the pointer
     void scrollbar(const std::string& id, const Rect& area, float content, float& at);
 
     // ---- the parts of the window
@@ -192,7 +214,18 @@ private:
     void drawStart(const Rect& r);
     void drawStrip(const Rect& r);
     void drawDock(const Rect& r);
-    Rect tabHeader(const Rect& r, int group, const std::vector<std::array<std::string, 3>>& tabs);
+    Rect tabHeader(const Rect& r, std::size_t group);
+    void drawTabDrag();
+    void dropTab();
+    std::vector<float> groupHeights(float room) const;
+    void keepHeights();  // from here on the sizes are the ones on screen
+    void workspace(const std::string& name);
+    Group* groupOf(std::string_view panel);
+    bool shown(std::string_view panel) const;
+    void show(const std::string& panel, bool orHide = false);
+    void remind();  // the arrangement changed: keep() soon
+    void recall();
+    void keep();
     void drawColour(const Rect& r);
     void drawSwatches(const Rect& r);
     void drawProperties(const Rect& r);
@@ -202,8 +235,20 @@ private:
     void curveBox(const std::string& id, const Rect& r, const std::vector<std::array<float, 2>>& points, std::function<void(std::vector<std::array<float, 2>>, bool)> set);
     void drawForm();
     void drawPopups();
+    void drawPopup(std::size_t at);
     void drawTip();
+    void drawAbout();
     void drawToast();
+
+    // ---- motion (Motion.cpp)
+    float since(double born, float ms);  // 0..1, slowing down; asks for the next frame until it is there
+    float glow(const std::string& id, bool on);
+    void ghost(double left, float ms, const std::function<void()>& draw);  // drawn once more while it fades
+    Spot goal() const;
+    void goTo(const Spot& to, float ms);
+    void glide();
+    void land();
+    void settle();
 
     // ---- what happens
     Doc* doc() { return m_docs.empty() ? nullptr : &m_docs[m_at]; }
@@ -218,11 +263,11 @@ private:
     std::string whyNot(const Row& r) const;
     void choose(const Row& r);
     void openMenu(std::vector<Row> rows, float x, float y, std::function<void(const Row&)> pick = {}, int bar = -1);
-    void closeMenus() { m_popups.clear(); redraw(); }
+    void closeMenus();
     bool save(bool as, bool copy);
     bool closeDoc(std::size_t i);
-    void fit();
-    void zoomTo(double z, float sx, float sy);
+    void fit(bool smooth = false);
+    void zoomTo(double z, float sx, float sy, bool smooth = true);
     void remember(const std::string& path);
     const qd::Json* activeLayer() const;
     void setLayer(const char* key, qd::Json value, bool live = false);
@@ -259,13 +304,23 @@ private:
     Host& m_host;
     Paths m_paths;
     Spec m_spec;
-    draftui::Canvas* m_c = nullptr;
+    Painter m_painter;
+    Painter* m_c = nullptr;  // m_painter, once there is a canvas
     float m_w = 0, m_h = 0;
     bool m_painting = false, m_again = false, m_trace = false;
+    bool m_motion = true, m_ghost = false;
+    double m_clock = 0;  // milliseconds, moved on by tick()
+    std::map<std::string, Glow> m_glow;
+    std::optional<Glide> m_glide;
+    std::vector<Popup> m_leaving;
+    std::optional<Form> m_formLeaving;
+    std::string m_toastLeaving;
+    double m_menusLeft = 0, m_formLeft = 0, m_toastBorn = -1e9, m_toastGone = 0, m_tipBorn = -1e9, m_tipSeen = -1e9;
     std::vector<Hit> m_hits, m_nextHits;
     std::string m_hot, m_tipFor;
     int m_tipWait = 0;
     std::optional<Hit> m_held;
+    bool m_twice = false;  // the press that is held was a double click
     Mouse m_mouse;
     bool m_inside = false;
 
@@ -283,10 +338,17 @@ private:
 
     Rect m_view;                    // where the picture is on screen
     std::vector<std::uint8_t> m_pixels;
+    std::array<double, 7> m_drawn{};  // what m_pixels shows: drawn again only when the picture or the view changed
+    bool m_stale = true;
     int m_ants = 0, m_ticks = 0;
     bool m_extras = true, m_rulers = true, m_panels = true;
-    std::map<std::string, bool> m_open{{"color", true}, {"middle", true}, {"layers", true}};
-    std::array<std::string, 3> m_tab{"color", "properties", "layers"};
+    std::vector<Group> m_groups;
+    std::vector<float> m_groupH;
+    float m_dockW = Look::dock;
+    std::optional<TabDrag> m_tabDrag;
+    Drop m_drop;
+    Rect m_dropMark;
+    int m_keepIn = 0;
     float m_layerScroll = 0, m_propScroll = 0, m_historyScroll = 0;
 
     std::string m_tool = "move";
@@ -329,6 +391,8 @@ private:
     std::optional<Typing> m_typing;
 
     std::optional<Field> m_field;
+    std::optional<opening::Opening> m_about;  // open while it holds one
+    double m_aboutBorn = 0;
     std::optional<Form> m_form;
     bool m_formDirty = false;
     std::vector<Popup> m_popups;

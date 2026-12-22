@@ -1,8 +1,9 @@
 # FotoDraft 2027 - the photo editor on DraftUI (Win32 + Direct2D + DirectWrite), talking to the engine through the C API
 # only (sdk/include/qassimz/draft_photo.h). The interface is a library, built and tested on every platform; the program
 # around it is Windows only. interface.json holds the menus, tools and shortcuts, and the web page reads the same file.
-add_library(fotodraft2027_ui STATIC ui/Spec.cpp ui/Editor.cpp ui/Tools.cpp ui/Frame.cpp ui/Panels.cpp ui/Dialogs.cpp)
-target_include_directories(fotodraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
+add_library(fotodraft2027_ui STATIC ui/Spec.cpp ui/Editor.cpp ui/Tools.cpp ui/Frame.cpp ui/Panels.cpp ui/Dialogs.cpp
+  ui/Dock.cpp ui/Motion.cpp ../shared/Opening.cpp)
+target_include_directories(fotodraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${CMAKE_CURRENT_SOURCE_DIR}/../shared ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(fotodraft2027_ui PUBLIC draftui EffectDraftCore)
 target_compile_features(fotodraft2027_ui PUBLIC cxx_std_20)
@@ -22,6 +23,11 @@ add_executable(FotoDraft2027 WIN32 main.cpp FotoDraft2027.rc ${PROJECT_SOURCE_DI
   ${PROJECT_SOURCE_DIR}/cmake/utf8.manifest)
 set_target_properties(FotoDraft2027 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 target_link_libraries(FotoDraft2027 PRIVATE fotodraft2027_ui EffectDraftCore draftui shell32 ole32 user32 gdi32 dwmapi windowscodecs)
+# Steps and pictures for tests, compiled in only where FilmDraft's are (the option says more there).
+option(QD_UI_TEST_SEAMS "Compile the UI test seams into the program (pictures, scripts, clicks)" OFF)
+if(QD_UI_TEST_SEAMS)
+  target_compile_definitions(FotoDraft2027 PRIVATE QD_UI_TEST_SEAMS=1)
+endif()
 target_compile_definitions(FotoDraft2027 PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(FotoDraft2027 PRIVATE /W4 /utf-8)
 # What it reads when it starts, beside it. The installer does not carry FotoDraft yet, so nothing is installed here.
@@ -29,4 +35,5 @@ add_custom_command(TARGET FotoDraft2027 POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_FONTS_DIR} $<TARGET_FILE_DIR:FotoDraft2027>/fonts
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/icons $<TARGET_FILE_DIR:FotoDraft2027>/fotodraft/icons
   COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CMAKE_CURRENT_SOURCE_DIR}/interface.json ${CMAKE_CURRENT_SOURCE_DIR}/assets/logo.png
+    ${CMAKE_CURRENT_SOURCE_DIR}/assets/mark.svg ${CMAKE_CURRENT_SOURCE_DIR}/../shared/effectdraft-wordmark.svg
     $<TARGET_FILE_DIR:FotoDraft2027>/fotodraft)
