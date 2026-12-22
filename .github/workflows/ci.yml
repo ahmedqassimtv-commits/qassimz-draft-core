@@ -1415,6 +1415,10 @@ jobs:
                 Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
                 $env:FILMDRAFT_THEME = $theme
                 $env:FILMDRAFT_SIZE = $size
+                # The picture is the screen alone, drawn at this size. A picture of the window carries its frame and title
+                # bar, so a place the program prints lies 8 px left and 31 px up of the same place in that picture: the
+                # point below fell outside the panel, on the gap beside it, and passed only while the gap had this colour.
+                $env:FILMDRAFT_SHOT_SIZE = $size
                 $env:FILMDRAFT_SHOT = $png
                 $env:FILMDRAFT_SCRIPT = "$PWD\ref-steps.json"
                 $env:FILMDRAFT_LOG_PANELS = '1'
