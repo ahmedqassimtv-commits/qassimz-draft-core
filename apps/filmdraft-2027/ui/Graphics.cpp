@@ -467,7 +467,16 @@ void Editor::paintEssentialGraphics(const Rect& b) {
 
 std::string Editor::runCheckScript(const std::string& stepsJson) {
     auto j = Json::parse(stepsJson);
-    if (!j || !j.value().isArray()) return "the steps are not a JSON array";
+    if (!j || !j.value().isArray()) {
+        // How many bytes arrived and how they begin: "not a JSON array" on its own cannot tell an empty file from a
+        // file in another encoding from a script with a real mistake in it, and each has a different fix.
+        std::string head = stepsJson.substr(0, 60);
+        for (char& c : head)
+            if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+        char size[96];
+        std::snprintf(size, sizeof size, " (%zu bytes, starts: %s)", stepsJson.size(), head.c_str());
+        return "the steps are not a JSON array" + std::string(size);
+    }
     for (const auto& step : j.value().asArray()) {
         if (!step.isArray() || step.size() < 1) return "a step is not [name, params]";
         const std::string name = step.asArray()[0].asString();
