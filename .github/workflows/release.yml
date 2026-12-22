@@ -57,6 +57,27 @@ jobs:
       - name: Install the app into dist
         run: cmake --install build/windows-release --prefix dist
 
+      # The picture-and-script seams are not in a release build. In one without QD_UI_TEST_SEAMS every name in that
+      # family reads as unset, so a run that sets FILMDRAFT_SHOT writes no picture and a run that sets FILMDRAFT_SCRIPT
+      # does not act on it and does not exit on it. This is the proof that matters for the binary a person installs:
+      # the CI build has the seams on, and nothing else checks that the release build does not.
+      - name: The release build has no picture or script seam
+        shell: pwsh
+        run: |
+          $exe = Get-Item dist\FilmDraftPro2027.exe
+          $shot = Join-Path $env:RUNNER_TEMP 'release-shot.png'
+          $script = Join-Path $env:RUNNER_TEMP 'release-script.json'
+          Set-Content -Path $script -Value '[["project.create",{"name":"Release","location":"C:/release"}]]'
+          $env:FILMDRAFT_SHOT = $shot
+          $env:FILMDRAFT_SCRIPT = $script
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 25
+          $alive = -not $p.HasExited
+          if ($alive) { $p.Kill() }
+          if (Test-Path $shot) { Write-Error 'the release build wrote a picture: the picture seam is compiled in'; exit 1 }
+          if (-not $alive) { Write-Error 'the release build acted on FILMDRAFT_SCRIPT and exited: the script seam is compiled in'; exit 1 }
+          Write-Host 'the release build ignored FILMDRAFT_SHOT and FILMDRAFT_SCRIPT: no picture, still running'
+
       # The engine must still be LGPL with the process staged beside it: the gate reads the build files, and the
       # licence check reads the FFmpeg the app actually loads.
       - name: The engine still links no GPL component
