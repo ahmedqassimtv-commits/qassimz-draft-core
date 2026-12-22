@@ -220,4 +220,24 @@ inline constexpr const char* kEffectManifestFile = "effect.json";
 // Reads <folder>/effect.json. A missing or invalid manifest is an error, never a partially accepted effect.
 [[nodiscard]] Result<EffectManifest> readEffectManifest(const std::string& folder);
 
+// What a scan of the effect folders found: the manifests it accepted, and the ones it refused with the reason. A
+// refused effect is listed, never fatal - one broken folder must not stop the program or hide the others.
+struct EffectScan {
+    struct Accepted {
+        EffectManifest manifest;
+        std::string folder;  // where it was read from, so the host can say which copy is in use
+    };
+    struct Refused {
+        std::string path;
+        std::string reason;
+    };
+    std::vector<Accepted> accepted;
+    std::vector<Refused> refused;
+};
+
+// Reads <folder>/<id>/effect.json for every folder under each given folder. The user's folder is read first and the
+// program's own second: an id the user installed wins over the same id shipped with the program, because copying the
+// folder in is the install. A folder that does not exist is not an error - a machine with no user effects is normal.
+[[nodiscard]] EffectScan scanEffectFolders(const std::string& userFolder, const std::string& shippedFolder);
+
 } // namespace qd::fx
