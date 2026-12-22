@@ -106,7 +106,7 @@ bool Editor::load(std::string& error) {
     if (m_workspace.isNull() || !workspaceCall("workspace.layout", "")) {
         m_workspace = Json();
         const Json r = parse(qd_bridge_call(nullptr, ("{\"id\":1,\"method\":\"workspace.layout\",\"params\":{\"app\":\"effect\",\"name\":\"" +
-                                                       m_workspaceName + "\",\"width\":1432,\"height\":822,\"gutter\":4}}").c_str(), ""));
+                                                       m_workspaceName + "\",\"width\":1432,\"height\":822,\"gutter\":" + std::to_string(int(S::panelGutter)) + "}}").c_str(), ""));
         if (!r.contains("result")) {
             error = "the Editing workspace could not be made: " + r.at("error").asString();
             return false;
@@ -152,8 +152,9 @@ void Editor::setTheme(const std::string& name) {
 // ---------------------------------------------------------------- workspace through the engine
 bool Editor::workspaceCall(const std::string& method, const std::string& extra) {
     char size[96];
-    std::snprintf(size, sizeof size, "\"width\":%d,\"height\":%d,\"gutter\":4", int(std::lround(std::max(1.f, m_area.w))),
-                  int(std::lround(std::max(1.f, m_area.h))));
+    std::snprintf(size, sizeof size, "\"width\":%d,\"height\":%d,\"gutter\":%d",
+                  int(std::lround(std::max(1.f, m_area.w))), int(std::lround(std::max(1.f, m_area.h))),
+                  int(S::panelGutter));
     const std::string req = "{\"id\":1,\"method\":\"" + method + "\",\"params\":{\"workspace\":" + m_workspace.dump(0) + "," +
                             size + (extra.empty() ? "" : "," + extra) + "}}";
     const Json r = parse(qd_bridge_call(nullptr, req.c_str(), ""));
