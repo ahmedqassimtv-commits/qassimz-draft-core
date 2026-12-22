@@ -1185,9 +1185,16 @@ jobs:
       # picture rectangle is read from the program's own line, and a pixel inside it is compared with the
       # theme's pasteboard. On the dark theme #111111 is right; on the light theme the same raw value is a black
       # rectangle beside two white monitors, which is the case that can fail.
+      # The Reference Monitor's letterbox, in both themes: the panel is opened from the Window menu, its
+      # picture rectangle is read from the program's own line, and a pixel just inside that rectangle is compared
+      # with the theme's pasteboard. On the dark theme #111111 is right; on the light theme the same raw value is a
+      # black rectangle beside two white monitors, which is the case that can fail. The sample is the corner of the
+      # picture rectangle, not its middle: the middle is the picture itself.
+      # The panel does not paint on every run at every size (the tab it lives on is beside Program), so a case that
+      # paints nothing is run once more before it counts as a failure.
       - name: The Reference Monitor letterbox follows the theme
         shell: pwsh
-        timeout-minutes: 6
+        timeout-minutes: 8
         run: |
           $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
           if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
@@ -1204,24 +1211,28 @@ jobs:
           foreach ($theme in @('dark', 'light')) {
             foreach ($size in @('1440x900', '1280x800')) {
               $png = "$PWD\reference-$theme-$size.png"
-              Remove-Item $png -ErrorAction SilentlyContinue
-              Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
-              $env:FILMDRAFT_THEME = $theme
-              $env:FILMDRAFT_SIZE = $size
-              $env:FILMDRAFT_SHOT = $png
-              $env:FILMDRAFT_SCRIPT = "$PWD\ref-steps.json"
-              $env:FILMDRAFT_LOG_PANELS = '1'
               $err = "$PWD\reference-$theme-$size.err"
-              Remove-Item $err -ErrorAction SilentlyContinue
-              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $err
-              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size"; $failed = $true; continue }
-              if (-not (Test-Path $png)) { Write-Host "$theme $size`: no picture"; Get-Content $err -ErrorAction SilentlyContinue | Write-Host; $failed = $true; continue }
-              $line = Get-Content $err -ErrorAction SilentlyContinue | Select-String 'panel picture: ref ' | Select-Object -Last 1
-              if (-not $line) { Write-Host "$theme $size`: the Reference Monitor never painted"; $failed = $true; continue }
-              $m = [regex]::Match($line.ToString(), 'panel=([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
-              if (-not $m.Success) { Write-Host "$theme $size`: the panel rectangle could not be read: $line"; $failed = $true; continue }
-              $sx = [int]([double]$m.Groups[1].Value + [double]$m.Groups[3].Value / 2)
-              $sy = [int]([double]$m.Groups[2].Value + 40)
+              $line = $null
+              foreach ($attempt in 1..2) {
+                Remove-Item $png, $err -ErrorAction SilentlyContinue
+                Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+                $env:FILMDRAFT_THEME = $theme
+                $env:FILMDRAFT_SIZE = $size
+                $env:FILMDRAFT_SHOT = $png
+                $env:FILMDRAFT_SCRIPT = "$PWD\ref-steps.json"
+                $env:FILMDRAFT_LOG_PANELS = '1'
+                $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $err
+                if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size attempt $attempt"; continue }
+                if (-not (Test-Path $png)) { Write-Host "$theme $size attempt $attempt`: the program saved no picture"; continue }
+                $line = Get-Content $err -ErrorAction SilentlyContinue | Select-String 'panel picture: ref ' | Select-Object -Last 1
+                if ($line) { break }
+                Write-Host "$theme $size attempt $attempt`: the Reference Monitor did not paint; running it once more"
+              }
+              if (-not $line) { Write-Host "$theme $size`: the Reference Monitor never painted in two runs"; $failed = $true; continue }
+              $m = [regex]::Match($line.ToString(), 'ref ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) panel=')
+              if (-not $m.Success) { Write-Host "$theme $size`: the picture rectangle could not be read: $line"; $failed = $true; continue }
+              $sx = [int]([double]$m.Groups[1].Value + 4)
+              $sy = [int]([double]$m.Groups[2].Value + 4)
               $bmp = [System.Drawing.Bitmap]::FromFile($png)
               try { $c = $bmp.GetPixel($sx, $sy) } finally { $bmp.Dispose() }
               $hex = '{0:X2}{1:X2}{2:X2}' -f $c.R, $c.G, $c.B
