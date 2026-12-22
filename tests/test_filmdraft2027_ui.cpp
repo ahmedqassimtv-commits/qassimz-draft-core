@@ -664,15 +664,26 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
         return draftui::Rect{};
     };
     const auto src = at("source"), prog = at("program"), props = at("properties"), tl = at("timeline"), proj = at("project");
-    // The gap between two panels is the owner's, not the board's: S::panelGutter, 8, written in one place. The
-    // window's own margin does not move - the gutter only ever sits between two panels - and every panel edge that
-    // meets a gutter sits on it exactly, which is the check. The panels give back the 8 px the two wider gutters take,
-    // so the board's width is a bound here and not a value: a panel that lost more than the gutters' change is a
-    // layout fault. The gap's own colour is checked below, where the board's pasteboard used to be.
-    const float gap = fd::S::panelGutter;
-    FCHECK(std::abs(src.x - 4) <= 1 && std::abs(src.y - 74) <= 1 && std::abs(src.w - 562) <= 4 + gap && std::abs(src.h - 392) <= gap);
-    FCHECK(std::abs(prog.x - (src.right() + gap)) <= 1 && std::abs(props.x - (prog.right() + gap)) <= 1 && std::abs(props.right() - 1436) <= 1);
-    FCHECK(std::abs(tl.x - (proj.right() + gap)) <= 1 && std::abs(proj.x - 4) <= 1 && std::abs(tl.bottom() - 896) <= 1);
+    // Two constants meet here and they are not the same number's business: S::frameMargin (4) is the window's own
+    // margin round the workspace - Frame.cpp sets the area from it - and S::panelGutter (8) is the gap between two
+    // panels, which is the owner's and not the board's 4. The margin does not move when the gutter does, because the
+    // gutter only ever sits between two panels, and every panel edge that meets a gutter sits on it exactly. Row 2 is
+    // Project 360 | Tools 36 | Timeline 980 | Audio Meters 44, so the timeline starts after Tools and not after
+    // Project - the 36 px strip is in the chain and a check that skips it is checking a layout that does not exist.
+    const float gap = fd::S::panelGutter, margin = fd::S::frameMargin;
+    const auto tools = at("tools");
+    std::fprintf(stderr,
+                 "layout: gap %g margin %g | src %g,%g %gx%g | prog %g..%g | props %g..%g | proj %g..%g | tools %g..%g | "
+                 "tl %g..%g bottom %g\n",
+                 double(gap), double(margin), double(src.x), double(src.y), double(src.w), double(src.h), double(prog.x),
+                 double(prog.right()), double(props.x), double(props.right()), double(proj.x), double(proj.right()),
+                 double(tools.x), double(tools.right()), double(tl.x), double(tl.right()), double(tl.bottom()));
+    FCHECK(std::abs(src.x - margin) <= 1 && std::abs(src.y - (fd::S::menuBar + fd::S::header + margin)) <= 1 &&
+           std::abs(src.w - 562) <= 4 + gap && std::abs(src.h - 392) <= gap);
+    FCHECK(std::abs(prog.x - (src.right() + gap)) <= 1 && std::abs(props.x - (prog.right() + gap)) <= 1 &&
+           std::abs(props.right() - (1440 - margin)) <= 1);
+    FCHECK(std::abs(proj.x - margin) <= 1 && std::abs(tools.x - (proj.right() + gap)) <= 1 &&
+           std::abs(tl.x - (tools.right() + gap)) <= 1 && std::abs(tl.bottom() - (900 - margin)) <= 1);
     // A panel's fill (#1E1E1E) inside Program's tab row, and the gap between Source and Program, which is the
     // window's own colour - not the picture's letterbox, which is the sameness the owner read as one surface.
     FCHECK(px(int(prog.x + prog.w / 2), 80) == draftui::rgb(0x1E1E1E));
