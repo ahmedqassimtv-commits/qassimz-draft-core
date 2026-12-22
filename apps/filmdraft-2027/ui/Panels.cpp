@@ -58,11 +58,12 @@ void Editor::paintPanel(const std::string& id, const Rect& bIn) {
     // left to right. Mirroring is switched off around the panel and its box is mirrored by hand, which is the same
     // thing QML does with LayoutMirroring.enabled: false on the part that holds the time.
     const bool keepsDirection = id == "timeline" || id == "program" || id == "source" || id == "reference_monitor" ||
-                                id == "timecode";
+                                id == "timecode" || id == "audio_meters";  // left is left in every language
     Rect b = bIn;
     if (m_rtl && keepsDirection) {
         b.x = m_w - bIn.x - bIn.w;
         if (m_c) m_c->setMirror(false);
+        m_mirrored = false;
     }
     if (id == "program" || id == "source") paintMonitor(id == "program", b);
     else if (id == "project") paintProject(b);
@@ -91,7 +92,10 @@ void Editor::paintPanel(const std::string& id, const Rect& bIn) {
     else if (id == "metadata") paintMetadata(b);
     else if (id == "media_browser") paintMediaBrowser(b);
     else paintEmpty(b, panelTitle(id));
-    if (m_rtl && keepsDirection && m_c) m_c->setMirror(true);
+    if (m_rtl && keepsDirection && m_c) {
+        m_c->setMirror(true);
+        m_mirrored = true;
+    }
 }
 
 void Editor::paintEmpty(const Rect& b, std::string_view) {

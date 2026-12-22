@@ -1292,6 +1292,7 @@ private:
     float m_propScroll = 0, m_propLength = 0;
     std::set<std::string> m_propFolded;  // the parts of Properties that are not as they are at first
     bool m_scaleLinked = true;
+    bool m_mirrored = false;  // what is being drawn now runs from the right
     // The stretch of a monitor's ruler on screen, as parts of the whole, and the length it was set for.
     struct MonitorView { double from = 0, to = 1, of = -1; };
     MonitorView m_monitorView[2];

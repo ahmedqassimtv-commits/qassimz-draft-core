@@ -458,7 +458,7 @@ src += " · " + std::string(tc);
 
     // A trace runs left to right with the picture whatever the interface's direction: the mirroring stops at the cells.
     const bool mirrored = m_c->mirror();
-    if (mirrored) m_c->setMirror(false);
+    if (mirrored) { m_c->setMirror(false); m_mirrored = false; }
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const auto& cell = cells[i];
         Rect r{area.x + float(int(i) % cols) * (cw + gap), area.y + float(int(i) / cols) * (ch + gap), cw, ch};
@@ -578,7 +578,7 @@ src += " · " + std::string(tc);
                 }
         }
     }
-    if (mirrored) m_c->setMirror(true);
+    if (mirrored) { m_c->setMirror(true); m_mirrored = true; }
 }
 
 // ---------------------------------------------------------------- Audio Track Mixer (board Audio, top left)

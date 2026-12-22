@@ -47,7 +47,19 @@ void Editor::iconOnLabel(std::string_view name, float x, const Rect& labelBox, f
 }
 
 void Editor::icon(std::string_view name, const Rect& r, Color c) {
-    if (m_c) m_c->drawSvg(m_paths.icons + "/" + std::string(name) + ".svg", r, T(c));
+    if (!m_c) return;
+    // A mirrored interface reads from the right, so a drawing that points along the reading points the other way: the
+    // arrows change places, and a list, a sort, an undo have a drawing of their own. Time's own signs (play, step, go
+    // to In) are drawn in panels that are not mirrored, and stay.
+    if (m_rtl && m_mirrored) {
+        if (name == "chevron-right") name = "chevron-left";
+        else if (name == "chevron-left") name = "chevron-right";
+        else if (name == "list") name = "list-rtl";
+        else if (name == "sort") name = "sort-rtl";
+        else if (name == "undo") name = "undo-rtl";
+        else if (name == "reset") name = "reset-rtl";
+    }
+    m_c->drawSvg(m_paths.icons + "/" + std::string(name) + ".svg", r, T(c));
 }
 
 Editor::Hit& Editor::hit(const Rect& r, std::string id, Cursor cursor) {

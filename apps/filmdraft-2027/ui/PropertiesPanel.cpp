@@ -56,13 +56,13 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
         return f.right();
     }
     const bool over = on && hot(id);
-    text(number, {x, cy - 7, w + 4, 14}, 12, on ? C::accent : C::textOff);
-    if (over) m_c->fillRect({x, cy + 7, w - 1, 1}, T(C::accent));
-    float end = x + w;
-    if (unit && *unit) {
-        text(unit, {end + 3, cy - 7, 20, 14}, 12, on ? C::textMuted : C::textOff);
-        end += 3 + measure(unit, 12);
-    }
+    // A number and its unit are read from the left in every language: in a mirrored panel the unit takes the first place.
+    const float unitW = unit && *unit ? std::ceil(measure(unit, 12)) : 0;
+    const float numberX = m_mirrored && unitW > 0 ? x + unitW + 3 : x, unitX = m_mirrored ? x : x + w + 3;
+    text(number, {numberX, cy - 7, w + 4, 14}, 12, on ? C::accent : C::textOff);
+    if (over) m_c->fillRect({numberX, cy + 7, w - 1, 1}, T(C::accent));
+    if (unitW > 0) text(unit, {unitX, cy - 7, unitW + 4, 14}, 12, on ? C::textMuted : C::textOff);
+    const float end = x + w + (unitW > 0 ? 3 + unitW : 0);
     auto& h = hit({x - 4, cy - 11, end - x + 8, 22}, id, on ? Cursor::SizeWE : Cursor::Arrow);
     if (!on) return end;
     h.tip = shownText("Drag to change, double-click to type");

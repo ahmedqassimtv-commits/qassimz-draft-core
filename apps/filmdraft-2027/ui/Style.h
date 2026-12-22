@@ -3,6 +3,7 @@
 // C-Tabs, C-Menu, C-Transport, C-TrackHeader, C-Ruler, C-Clip, C-MeterScroll, C-ToolButton, C-Slider, Docking).
 // Each value names the board it comes from; colours are the boards' own (the amber theme) and are mapped to the
 // chosen theme when drawn.
+#include "draftui/Layout.h"
 #include "draftui/Theme.h"
 #include "draftui/Tokens.h"
 
@@ -44,7 +45,7 @@ struct C {  // colours (boards)
     static constexpr Color renderGreen = rgb(0x099D59), renderYellow = rgb(0xE8C23A), renderRed = rgb(0xDF3422);
 };
 
-struct S {  // sizes (design px)
+struct S : draftui::Layout {  // sizes (design px): the shared ones are DraftUI's, read from the design file
     // Board Main: menu bar 28 + 1 px border, header 40 + 1 px border, 4 px around and between panel groups.
     static constexpr float menuBar = 29, header = 41;
     static constexpr float hintStrip = 22;  // what the pointer can do, and what is being worked on, under the panels
@@ -54,36 +55,11 @@ struct S {  // sizes (design px)
     // backwards across the panel beside it.
     static float fit(float left) { return left < 24.0f ? 24.0f : left; }
 
-    static constexpr float tabRow = 30, tabTextY = 6, tabX = 12, tabGap = 22, tabUnderlineY = 23, tabMenuIcon = 13;
-    static constexpr float panelRadius = 4, smallPanelRadius = 6;
+    static constexpr float smallPanelRadius = 6;
     // Monitors (Main, C-MonitorFooter, C-Transport): picture to 313, footer rows at 317 / 341 / 360.
     static constexpr float monitorFooter = 79;
     // Timeline (Main, C-TrackHeader, C-Ruler): ruler + toolbar 85, scrollbar 14.
     static constexpr float timelineTop = 85, vScroll = 14, hScroll = 12;
-    // What the design file (draftui/tokens/md_tokens.json) says, read when the program starts: Editor::load calls
-    // take(). The numbers here are the file's own, for a program that cannot find it; a test keeps the two the same.
-    static inline float panelGutter = 4;   // spacing-75: between two panels
-    static inline float frameMargin = 2;   // spacing-50: round all the panels
-    static inline float monitorSide = 20;  // spacing-350: either side of a monitor's picture
-    static inline float control = 24;      // base-height-s: a tool, a timeline button, one step of a track's header
-    static inline float controlGap = 8;    // spacing-100: between two of them
-    static inline float stripInset = 12;   // spacing-200: either side of the tools, and before the first button of a row
-    static inline float stripTop = 16;     // spacing-300: above the first tool
-    static inline float trackHeight = 40;  // base-height-l: a track, picture or sound, before anyone changes it
-    static inline float trackLine = 4;     // border-width-400: between the picture tracks and the sound
-    // The drawings are 24 units with about 3 left clear round the ink, so 22 gives a tool 16 px of ink in its 24.
-    static constexpr float toolIcon = 22, smallIcon = 18;
-    static void take(const draftui::ThemeTokens& t) {
-        panelGutter = t.px("spacing", "spacing-75", panelGutter);
-        frameMargin = t.px("spacing", "spacing-50", frameMargin);
-        monitorSide = t.px("spacing", "spacing-350", monitorSide);
-        control = t.px("sizing", "base-height-s", control);
-        controlGap = t.px("spacing", "spacing-100", controlGap);
-        stripInset = t.px("spacing", "spacing-200", stripInset);
-        stripTop = t.px("spacing", "spacing-300", stripTop);
-        trackHeight = t.px("sizing", "base-height-l", trackHeight);
-        trackLine = t.px("borders", "border-width-400", trackLine);
-    }
     // A track's header is steps of one control: patch, lock, target, sync, eye or mute, solo, microphone.
     static float trackHeaders() { return control * 8.5f; }
     static float headerStep(int i) { return stripInset + control * float(i); }  // where step i begins

@@ -37,6 +37,7 @@ void Editor::paint(Canvas& c, float width, float height) {
     // screen follows the two switches the moment they are ticked, and there is no path that forgets to re-read them.
     applyLanguage();
     c.setMirror(m_rtl);
+    m_mirrored = m_rtl;
     if (signInShown()) {  // the release build opens only signed in (AccountUi.cpp)
         paintSignIn(width, height);
         m_hits.swap(m_nextHits);
@@ -582,7 +583,7 @@ std::string Editor::panelTitle(const std::string& id) const {
                                                   : shownText("Source: ") + m_src.name;
     if (id == "program")
         return m_seq ? shownText("Program: ") + m_seqName : shownText("Program: ") + shownText("(no sequences)");
-    if (id == "project") return shownText("Project: ") + m_projectName;
+    if (id == "project") return shownText("Project: ") + (m_projectName == "Untitled" ? shownText("Untitled") : m_projectName);
     if (id == "timeline") return m_seq ? m_seqName : shownText("Timeline: ") + shownText("(no sequences)");
     for (const auto& g : m_groups)
         for (std::size_t i = 0; i < g.panels.size(); ++i)
