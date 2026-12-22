@@ -67,6 +67,49 @@ struct TL {
 
 } // namespace
 
+ETEST(edit_move_onto_a_neighbour_overwrites_exactly_what_it_covers) {
+    if (media().empty()) return;
+    TL tl;
+    // V1 holds one clip from 0 to 2 s; V2 holds the clip that will be dropped into the middle of it; A1 holds a
+    // witness that must not move.
+    auto a = tl.ed.addMediaClip(*tl.seq, tl.v1->id, media(), T(0), T(0), T(2));
+    auto b = tl.ed.addMediaClip(*tl.seq, tl.v2->id, media(), T(3), T(1), T(1));
+    auto witness = tl.ed.addMediaClip(*tl.seq, tl.a1->id, media(), T(0), T(0), T(4));
+    ECHECK(a.ok() && b.ok() && witness.ok());
+    if (!a || !b || !witness) return;
+    const ObjectId aid = a.value()->id, bid = b.value()->id, wid = witness.value()->id;
+    const Time movedIn = b.value()->sourceIn, movedLen = b.value()->duration;
+
+    ECHECK(tl.ed.moveOverwrite(*tl.seq, bid, T(1, 2), tl.v1->id).ok());  // 0 means "the track it is on"; V1 is the target
+
+    // The moved clip: the start that was asked for, and its own in-point and length untouched.
+    auto moved = tl.seq->findClip(bid).second;
+    ECHECK(moved && moved->start == T(1, 2));
+    ECHECK(moved && moved->sourceIn == movedIn && moved->duration == movedLen);
+    // The clip it landed on is two pieces covering its original span, and nothing of it is left underneath.
+    ECHECK(tl.v1->clips.size() == 3);
+    std::vector<std::pair<Time, Time>> spans;
+    for (const auto& c : tl.v1->clips) spans.emplace_back(c->start, c->start + c->duration);
+    std::sort(spans.begin(), spans.end());
+    const std::vector<std::pair<Time, Time>> want{{T(0), T(1, 2)}, {T(1, 2), T(3, 2)}, {T(3, 2), T(2)}};
+    ECHECK(spans == want);
+    // The first piece is the clip that was split, so it keeps the clip's identity and its in-point.
+    auto first = tl.v1->clips.front();
+    ECHECK(first->id == aid && first->sourceIn == T(0));
+    // Nothing else moved: the witness is where it was, and the clip left its old track.
+    ECHECK(tl.seq->findClip(wid).second->start == T(0) && tl.a1->clips.size() == 1);
+    ECHECK(tl.v2->clips.empty());
+
+    // One undo puts the whole thing back: one clip on V1 from 0 to 2, the moved clip on V2 at 3.
+    ECHECK(tl.ed.undo());
+    ECHECK(tl.v1->clips.size() == 1);
+    auto whole = tl.seq->findClip(aid).second;
+    ECHECK(whole && whole->start == T(0) && whole->duration == T(2));
+    auto back = tl.seq->findClip(bid).second;
+    ECHECK(back && back->start == T(3) && back->sourceIn == movedIn && back->duration == movedLen);
+    ECHECK(tl.v2->clips.size() == 1 && tl.a1->clips.size() == 1);
+}
+
 ETEST(edit_linked_clips_move_trim_split_delete_together) {
     if (media().empty()) return;
     TL tl;

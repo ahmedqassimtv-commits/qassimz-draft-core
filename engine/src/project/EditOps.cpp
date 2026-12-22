@@ -531,6 +531,29 @@ Result<std::vector<ClipPtr>> Editor::overwriteEdit(Sequence& seq, const EditSour
     return placeSource(seq, src, at, videoTrack, audioTrack, false);
 }
 
+Result<void> Editor::moveOverwrite(Sequence& seq, ObjectId clipId, Time newStart, ObjectId newTrackId) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    TrackPtr dest = newTrackId ? seq.findTrack(newTrackId) : track;
+    if (!dest || dest->type != track->type) return makeError("invalid destination track");
+    if (dest->locked || track->locked) return makeError("track is locked");
+    if (newStart < Time{}) return makeError("cannot move before 0");
+    const Time from = newStart;
+    const Time to = newStart + clip->duration;
+    return edit(seq, "Move Clip (Overwrite)", [this, &seq, src = track, dest, clipId, from, to]() -> Result<void> {
+        ClipPtr c = src->findClip(clipId);
+        if (!c) return makeError("clip vanished");
+        // Out of the way first: a clip that overwrote its own new span would be trimmed by its own move.
+        std::erase(src->clips, c);
+        src->sortClips();
+        clearRange(*dest, from, to);
+        c->start = from;
+        dest->clips.push_back(c);
+        dest->sortClips();
+        return checkTimeline(seq, m_project->media);
+    });
+}
+
 Result<void> Editor::liftRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds) {
     if (out <= in) return makeError("out must be after in");
     std::vector<TrackPtr> tracks;

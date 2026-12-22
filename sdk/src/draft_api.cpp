@@ -668,6 +668,15 @@ int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double start, qd_id track
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double new_start, qd_id new_track) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clip) return 0;
+    auto r = p->editor->moveOverwrite(*s, clip, secs(new_start), new_track);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double start, double dur) {
     try {
     auto s = seqOf(p, seq);
