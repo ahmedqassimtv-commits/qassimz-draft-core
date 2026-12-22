@@ -677,6 +677,10 @@ QD_API int qd_clip_set_frame_interpolation(qd_project* p, qd_id seq, qd_id clip,
 
 /* ---- Scopes and loudness */
 /* Engine-drawn scope of the frame at `time`: kind = "waveform", "parade", "rgb", "vectorscope" or "histogram".
+ * "trace:<name>" draws the measurement alone, with no scale and no labels, for an interface that draws its own: the first
+ * row is the top of the range and the last the bottom. Names: luma (-20 to 120 %), rgb, yc, yc-luma, parade-rgb,
+ * parade-yuv, parade-rgb-white, parade-yuv-white (0 to 100 %), vector-yuv, vector-hls, vector-shadows, vector-midtones,
+ * vector-highlights, histogram. Then any of ";clamp" (values outside 0 to 100 % count at the edge), ";601", ";2020".
  * rgba: width x height (the vectorscope is square: min(width, height)), straight alpha. */
 QD_API int qd_render_scope(qd_project* p, qd_id seq, double time, const char* kind, int width, int height,
                            uint8_t* rgba, int stride);

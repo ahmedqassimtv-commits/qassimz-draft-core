@@ -1,19 +1,21 @@
 # EffectDraft — محرك Draft Core وبرنامج FilmDraft Pro 2027
 
 EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فوق محرك واحد مغلق المصدر اسمه **Draft Core** (C++20).
-الريبو ده فيه المحرك، وواجهته العامة، ومكتبة الواجهة DraftUI، والبرنامج الوحيد المبني لحد النهارده: **FilmDraft Pro 2027** للمونتاج على Windows.
+الريبو ده فيه المحرك، وواجهته العامة، ومكتبة الواجهة DraftUI، وبرنامجين على Windows: **FilmDraft Pro 2027** للمونتاج، و**FotoDraft 2027** للصور.
 
 - الموقع: [effectdraft.com](https://effectdraft.com). موقع draft.qassimz.com القديم اتلغى وفولدره اتمسح.
+- كل الصيغ والبلجنز وحالتها: [docs/FORMATS_AND_PLUGINS.md](docs/FORMATS_AND_PLUGINS.md).
 - قبل أي شغل في الريبو، سواء انت بني آدم أو AI agent: اقرا [AGENTS.md](AGENTS.md).
 
 ---
 
-## الحالة النهارده (20 ديسمبر 2026)
+## الحالة النهارده (22 ديسمبر 2026)
 
 | الحالة | البرامج |
 |---|---|
 | مبني وشغّال على Windows | **FilmDraft Pro 2027**: مونتاج وإنتاج فيديو |
-| له كود قديم مستني ينتقل جوه المحرك، ومفيش برنامج | **MotionDraft Pro** (`legacy/vfx_core_lib`)، **FotoDraft** (`legacy/ps_engine`). الريبوهات القديمة بتاعتهم اتمسحت، والكود هنا |
+| بيتبني وبيشتغل على Windows، ومفيش مثبّت لسه | **FotoDraft 2027** (`apps/fotodraft-2027/`): فتح وحفظ PSD، طبقات، أقنعة، مؤثرات طبقات، فرش، وتحديد |
+| له كود قديم مستني ينتقل جوه المحرك، ومفيش برنامج | **MotionDraft Pro** (`legacy/vfx_core_lib`). الريبو القديم بتاعه اتمسح، والكود هنا |
 | اسم وخطة، ومفيش كود | AudioDraft، DraftEncoder، VectorDraft، DrawDraft، LayoutDraft، InterfaceDraft، ColorDraft، AssetDraft، ModelDraft، TextureDraft، MaterialDraft، SceneDraft، CharacterDraft، DocumentDraft، PDFDraft، QuickDraft |
 
 **EffectDraft Suite** هو البرنامج اللي هيثبّت البرامج ويحدّثها ويفتحها (منطقه موجود في المحرك تحت `engine/hub`، والبرنامج نفسه لسه).
@@ -64,7 +66,7 @@ EffectDraft شركة بتبني عيلة من 19 برنامج إبداعي فو�
                 │                                        │
  DraftUI (draftui/): رسم بـ Direct2D وDirectWrite، 301 لوحة JSON مولّدة من التصميم
                 │
- draft.h (sdk/): واجهة C واحدة، 209 دالة qd_*  ← العقد الوحيد بين أي برنامج والمحرك
+ draft.h (sdk/): واجهة C واحدة، 264 دالة qd_*  ← العقد الوحيد بين أي برنامج والمحرك
                 │
  EffectDraftCore.dll — Draft Core المغلق
    engine/  : 22 وحدة (namespace qd): الوسائط والتصدير، التايم لاين، المشروع، الرندر، GPU، المؤثرات،
@@ -96,7 +98,7 @@ flowchart TB
 
     subgraph L5["الطبقة 5: الواجهة والرسم"]
         UI["DraftUI · draftui/<br/>Direct2D · DirectWrite · 301 لوحة JSON · يمين لشمال"]
-        API["draft.h · sdk/<br/>209 دالة qd_* · جسر JSON للوحات HTML<br/>العقد الوحيد بين أي برنامج والمحرك"]
+        API["draft.h · sdk/<br/>264 دالة qd_* · جسر JSON للوحات HTML<br/>العقد الوحيد بين أي برنامج والمحرك"]
     end
 
     subgraph DLL["Draft Core · EffectDraftCore.dll · مغلق"]
