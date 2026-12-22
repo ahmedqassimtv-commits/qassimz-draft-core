@@ -600,7 +600,19 @@ private:
     // ---- panels (Panels.cpp)
     void paintPanel(const std::string& id, const Rect& body);
     // Color and Audio workspaces (ColorAudio.cpp)
-    void paintLumetri(const Rect& b);
+    void paintLumetri(const Rect& b);  // LumetriPanel.cpp
+    std::string effectText(const std::string& type, const std::string& key) const;
+    void setEffectNumber(const std::string& type, const std::string& key, double v);
+    void pickColour(const std::string& what);
+    void colourPicked(float x, float y);
+    void applyAuto(double intensity);
+    struct AutoTone { qd_id clip = 0; qd_tone tone{}; double intensity = 50; };
+    std::optional<AutoTone> m_auto;
+    std::string m_pick;                          // what the next click on the picture is for: "wb", "key", or nothing
+    Rect m_picture{0, 0, 0, 0};                  // the frame on the Program monitor
+    std::pair<std::string, int> m_curveHeld{"", -1};
+    int m_curveChannel = 0;
+    float m_lumScroll = 0, m_lumLength = 0;
     void paintScopes(const Rect& b);
     void paintAudioMixer(const Rect& b);
     void paintEssentialSound(const Rect& b);

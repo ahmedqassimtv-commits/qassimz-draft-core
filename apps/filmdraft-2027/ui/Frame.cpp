@@ -759,7 +759,22 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
         if (it.label == "List") { it.enabled = panel == "project"; it.checked = panel == "project" && m_listView; }
         if (it.label == "Close Panel" || it.label == "Close Other Panels in Group" || it.label == "Maximize Panel") it.enabled = true;
     }
-    command(menu(items, x, y));
+    if (panel == "lumetri_color") {
+        MenuItem line, one;
+        line.separator = true;
+        one.label = "Solo Mode";
+        one.checked = prefBool("Lumetri", "Solo Mode", true);
+        items.push_back(line);
+        items.push_back(one);
+    }
+    const std::string chosen = menu(items, x, y);
+    if (chosen == "Solo Mode") {
+        m_prefs[prefKey("Lumetri", "Solo Mode")] = !prefBool("Lumetri", "Solo Mode", true);
+        savePrefs();
+        m_host.invalidate();
+        return;
+    }
+    command(chosen);
 }
 
 }  // namespace fd

@@ -34,6 +34,9 @@ std::array<double, 2> blackBody(double kelvin);
 // opposite settings are the exact inverse.
 std::array<double, 9> whiteBalance(double temperature, double tint);
 
+// The temperature and tint that make a linear colour grey, as near as the two can.
+void balanceFor(Rgb colour, float& temperature, float& tint);
+
 // The sixteen numbers the kernel takes (OpLumetriBasic).
 void pack(const Basic& b, float p[16]);
 

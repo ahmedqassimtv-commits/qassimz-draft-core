@@ -210,6 +210,13 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         if (h > inner.h) { h = inner.h; w = float(h * aspect); }
         m_c->fillRect({inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h}, T(C::black));
         m_c->drawImage(frame.data(), fw, fh, fw * 4, inner);
+        if (program) {
+            m_picture = {inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h};
+            if (!m_pick.empty()) {
+                m_c->strokeRoundRect(m_picture, 0, 2, T(C::accent));
+                hit(m_picture, "pgm:pick", Cursor::Hand).down = [this](const Mouse& m) { colourPicked(m.x, m.y); };
+            }
+        }
     } else if (program && m_seq == 0) {
         // Board States: the Program monitor with no sequence open.
         text("No sequence open", {pic.x, pic.y + pic.h / 2 - 18, pic.w, 18}, 13, C::textStrong, 600, 1);

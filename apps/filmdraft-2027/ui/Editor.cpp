@@ -1981,6 +1981,7 @@ bool Editor::key(int vk, unsigned mods) {
     }
     if (m_dialog && m_dialog->kind == "shortcuts" && shortcutsDialogKey(vk, mods)) return true;
     if (paletteKey(vk, mods)) return true;
+    if (!m_pick.empty() && vk == KeyEscape) { m_pick.clear(); m_host.invalidate(); return true; }
     if (m_dialog || (!m_editId.empty() && m_editText)) return dialogKey(vk, mods);
     if (m_trim.active && vk == KeyEscape) { toggleTrimMode(); return true; }
     // every other key is the keyboard shortcuts table (Shortcuts.cpp)

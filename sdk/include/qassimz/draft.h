@@ -290,6 +290,16 @@ QD_API int qd_keyframe_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect
 QD_API int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param,
                          const double* values, int count /* 1 float, 2 vec2, 4 color */, double time);
 
+/* Grading helpers for a panel. qd_curve_samples: the line through "x,y;x,y;..." (0..1) as the engine reads it, count
+ * values from left to right; wrap for a curve over hue, flat when no points means 0.5 throughout.
+ * qd_white_balance_for: the temperature and tint (-100..100) that make a colour (linear r,g,b) grey.
+ * qd_clip_auto_tone: settings for fx.color.lumetri_basic from the clip's own picture at a sequence time, before any
+ * effect; nothing is changed. All return 1, or 0 with qd_last_error(). */
+typedef struct qd_tone { double temperature, tint, exposure, contrast, highlights, shadows, whites, blacks, saturation; } qd_tone;
+QD_API int qd_curve_samples(const char* points, int wrap, int flat, int count, float* out);
+QD_API int qd_white_balance_for(double r, double g, double b, double* temperature, double* tint);
+QD_API int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone* out);
+
 /* An effect's name; for "fx.color.lut" (Lumetri's Input LUT) the name is the .cube file's path. */
 QD_API int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* name);
 QD_API int qd_effect_set_string(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param, const char* value);

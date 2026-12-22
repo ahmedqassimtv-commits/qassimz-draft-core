@@ -315,6 +315,28 @@ Rgb secondary(const float p[16], const float correction[16], Rgb c) {
 }
 
 // ---------------------------------------------------------------- auto
+void balanceFor(Rgb c, float& temperature, float& tint) {
+    temperature = tint = 0;
+    if (luma(c) <= 1e-6f) return;
+    const auto off = [&](double t, double i) {
+        const auto m = whiteBalance(t, i);
+        const double r = m[0] * c.r + m[1] * c.g + m[2] * c.b, g = m[3] * c.r + m[4] * c.g + m[5] * c.b, b = m[6] * c.r + m[7] * c.g + m[8] * c.b;
+        const double y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        return std::hypot(r / y - 1, g / y - 1, b / y - 1);
+    };
+    double t = 0, i = 0, best = off(0, 0);
+    for (double step = 32; step > 0.05; step /= 2)  // down the slope, a finer step each time it stops falling
+        for (bool moved = true; moved;) {
+            moved = false;
+            for (const auto& [dt, di] : {std::pair{step, 0.0}, std::pair{-step, 0.0}, std::pair{0.0, step}, std::pair{0.0, -step}}) {
+                const double nt = std::clamp(t + dt, -100.0, 100.0), ni = std::clamp(i + di, -100.0, 100.0), at = off(nt, ni);
+                if (at < best - 1e-12) best = at, t = nt, i = ni, moved = true;
+            }
+        }
+    temperature = float(t);
+    tint = float(i);
+}
+
 Basic autoTone(const std::vector<Rgb>& pixels) {
     Basic b;
     if (pixels.size() < 16) return b;
@@ -327,14 +349,9 @@ Basic autoTone(const std::vector<Rgb>& pixels) {
         r += w * c.r, g += w * c.g, bl += w * c.b, n += w;
     }
     if (n > 0.02 * double(pixels.size())) {
-        double best = 1e9;
-        for (int t = -60; t <= 60; t += 4)
-            for (int i = -40; i <= 40; i += 4) {
-                const auto m = whiteBalance(t, i);
-                const double R = m[0] * r + m[1] * g + m[2] * bl, G = m[3] * r + m[4] * g + m[5] * bl, B = m[6] * r + m[7] * g + m[8] * bl, y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
-                const double off = std::hypot(R / y - 1, G / y - 1, B / y - 1);
-                if (off < best - 1e-9) best = off, b.temperature = float(t) * 0.7f, b.tint = float(i) * 0.7f;
-            }
+        balanceFor({float(r / n), float(g / n), float(bl / n)}, b.temperature, b.tint);
+        b.temperature = std::clamp(b.temperature, -60.f, 60.f) * 0.7f;
+        b.tint = std::clamp(b.tint, -40.f, 40.f) * 0.7f;
     }
     std::vector<float> light;
     light.reserve(pixels.size());

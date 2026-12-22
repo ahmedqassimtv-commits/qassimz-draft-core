@@ -26,6 +26,7 @@
 #include "qd/interop/Psd.h"
 #include "qd/interop/Interchange.h"
 #include "qd/color/ColorManagement.h"
+#include "qd/color/Grade.h"
 #include "qd/media/Media.h"
 #include "qd/fx/Effect.h"
 #include "qd/perf/Profile.h"
@@ -1067,6 +1068,58 @@ int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const
         if (Node* e = clipNode(cl, effect)) e->setName(n);
     });
     return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_curve_samples(const char* points, int wrap, int flat, int count, float* out) {
+    if (!out || count < 2 || count > 65536) return fail("invalid curve request");
+    try {
+        grade::curveSamples(grade::curvePoints(points ? points : ""), wrap != 0, flat != 0, out, static_cast<size_t>(count));
+        return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_white_balance_for(double r, double g, double b, double* temperature, double* tint) {
+    if (!temperature || !tint || !std::isfinite(r + g + b)) return fail("invalid colour");
+    float t = 0, i = 0;
+    grade::balanceFor({float(r), float(g), float(b)}, t, i);
+    *temperature = t;
+    *tint = i;
+    return 1;
+}
+
+int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone* out) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !out) return s ? fail("no place for the result") : 0;
+    std::string path;
+    double at = 0;
+    {
+        std::shared_lock pl(p->project->lock);
+        Clip* c = clipOf(p, *s, clip);
+        if (!c) return 0;
+        if (c->mediaPath.empty()) return fail("this clip has no picture file to measure");
+        const Time t = secs(std::clamp(time, c->start.toDouble(), std::max(c->start.toDouble(), c->end().toDouble() - 0.001)));
+        path = c->mediaPath;
+        at = c->sourceTime(t).toDouble();
+    }
+    auto reader = openMediaReader(path);
+    if (!reader) return fail(reader);
+    const MediaInfo& info = reader.value()->info();
+    if (!info.hasVideo) return fail("no picture in this file");
+    auto frame = reader.value()->videoFrame(secs(info.isStill ? 0.0 : std::clamp(at, 0.0, std::max(0.0, info.duration.toDouble() - 0.05))));
+    if (!frame || !frame.value()) return frame ? fail("no frame at that time") : fail(frame);
+    const Image& img = *frame.value();
+    const int step = std::max(1, int(std::sqrt(double(img.width()) * img.height() / 20000)));
+    std::vector<grade::Rgb> pixels;
+    for (int y = step / 2; y < img.height(); y += step)
+        for (int x = step / 2; x < img.width(); x += step) {
+            const float* px = img.row(y) + x * 4;
+            if (px[3] > 0.5f) pixels.push_back({px[0] / px[3], px[1] / px[3], px[2] / px[3]});
+        }
+    const grade::Basic b = grade::autoTone(pixels);
+    *out = {b.temperature, b.tint, b.exposure, b.contrast, b.highlights, b.shadows, b.whites, b.blacks, b.saturation};
+    return 1;
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 

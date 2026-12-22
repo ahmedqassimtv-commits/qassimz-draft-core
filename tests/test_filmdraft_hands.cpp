@@ -752,6 +752,57 @@ FTEST(filmdraft_only_buttons_darken_when_pressed) {
     FCHECK(!d.ed.pressMarkForTests());
 }
 
+// The colour panel by hand: a part opens and the others fold, a slider is one undo, a curve takes a point and gives it
+// back, a part is switched off without losing its settings, and Auto says why when there is nothing to measure.
+FTEST(filmdraft_the_colour_panel_grades_by_hand) {
+    Desk d("fd_hand_lumetri");
+    if (!d.ready) return;
+    d.ed.command("workspace:Color");
+    d.ed.selectForTests({d.a});
+    d.ed.refreshForTests();
+    d.paint();
+    const auto value = [&](const char* type, const char* key) -> qd::Json {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(d.a) + "\",\"time\":0}}";
+        const auto r = qd::Json::parse(qd_bridge_call(d.ed.projectForTests(), q.c_str(), "project.read")).value();
+        for (const auto& fx : r.at("result").at("effects").asArray())
+            if (fx.at("type").asString() == type) {
+                if (std::string(key) == "enabled") return fx.at("enabled");
+                for (const auto& p : fx.at("params").asArray())
+                    if (p.at("key").asString() == key) return p.at("value");
+            }
+        return {};
+    };
+    const auto [cx, cy] = d.spot("lum:fx.color.lumetri_basic:contrast");
+    d.drag(cx, cy, cx + 40, cy);
+    FCHECK(value("fx.color.lumetri_basic", "contrast").asNumber() > 10);
+    d.ed.key('Z', kCtrl);
+    d.paint();
+    FCHECK(value("fx.color.lumetri_basic", "contrast").isNull() || value("fx.color.lumetri_basic", "contrast").asNumber() == 0);
+    d.ed.key('Z', kCtrl | kShift);
+    d.paint();
+    FCHECK(d.ed.pressControl("lum:sw:Basic Correction"));
+    d.paint();
+    FCHECK(!value("fx.color.lumetri_basic", "enabled").asBool() && value("fx.color.lumetri_basic", "contrast").asNumber() > 10);
+    FCHECK(d.ed.pressControl("lum:auto"));  // a graphic has no picture file: nothing changes
+    d.paint();
+    FCHECK(value("fx.color.lumetri_basic", "contrast").asNumber() > 10);
+    FCHECK(d.ed.pressControl("lum:open:Curves"));
+    d.paint();
+    const auto all = d.ed.hitsForTests();
+    const auto has = [&](const char* id) { return std::any_of(all.begin(), all.end(), [&](const auto& h) { return h.first == id; }); };
+    FCHECK(has("lum:curve:master") && !has("lum:auto"));  // one part at a time
+    const auto [gx, gy] = d.spot("lum:curve:master");
+    d.drag(gx, gy, gx, gy - 30);
+    const std::string points = value("fx.color.lumetri_curves", "master").asString();
+    FCHECK(std::count(points.begin(), points.end(), ';') == 2);
+    d.drag(gx, gy - 30, gx, gy - 30, kCtrl);
+    const std::string back = value("fx.color.lumetri_curves", "master").asString();
+    FCHECK(std::count(back.begin(), back.end(), ';') == 1);
+    FCHECK(d.ed.pressControl("lum:reset"));
+    d.paint();
+    FCHECK(value("fx.color.lumetri_curves", "master").isNull() && value("fx.color.lumetri_basic", "contrast").isNull());
+}
+
 // The line on a clip, by hand: the Pen adds a point and carries it, Ctrl-click bends it, a stretch goes up and down
 // between its points, Delete takes the point and not the clip, and each is one undo. What is drawn is what is played.
 FTEST(filmdraft_a_clips_line_is_drawn_with_the_pen) {
