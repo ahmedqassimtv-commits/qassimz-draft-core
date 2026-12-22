@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <map>
+#include <string>
+#include <utility>
 #include <vector>
 #include <filesystem>
 #include <fstream>
@@ -249,6 +252,39 @@ PTEST(hub_suite_registry_comes_from_the_validated_manifest) {
 
 // The workspace through the C API, as FilmDraft Pro 2027 uses it: the caller keeps the JSON and sends it back.
 #include "qassimz/draft.h"
+// A panel docked beside a group takes its room from that group alone: every other panel stays where it was, to the pixel,
+// at every window size. The drop used to push its neighbours when the two minimums did not fit side by side.
+PTEST(workspace_docking_splits_only_the_place_it_lands_on) {
+    using namespace qd::ws;
+    for (const auto& [w, h] : {std::pair{1272, 640}, {1912, 1000}, {2552, 1360}, {3832, 2080}})
+        for (const char* onto : {"properties", "program", "timeline", "project"})
+            for (const DockZone zone : {DockZone::Left, DockZone::Right, DockZone::Top, DockZone::Bottom}) {
+                auto made = preset("effect", "Editing");
+                PCHECK(bool(made));
+                if (!made) return;
+                Workspace ws = std::move(made.value());
+                std::map<std::string, Rect> before;
+                std::string target;
+                Rect place{};
+                for (const auto& p : ws.layout(w, h, 6)) {
+                    before[p.panel] = p.rect;
+                    if (p.panel == onto) { target = p.stackPath; place = p.rect; }
+                }
+                PCHECK(ws.dock("effects", target, zone));
+                for (const auto& p : ws.layout(w, h, 6)) {
+                    const Rect& was = before[p.panel];
+                    const bool there = was.x == place.x && was.y == place.y;  // a tab of the group it landed on
+                    if (p.panel == "effects" || there) {
+                        PCHECK(p.rect.x >= place.x - 1 && p.rect.y >= place.y - 1 && p.rect.x + p.rect.w <= place.x + place.w + 1 &&
+                               p.rect.y + p.rect.h <= place.y + place.h + 1);
+                    } else {
+                        PCHECK(std::abs(p.rect.x - was.x) <= 1 && std::abs(p.rect.y - was.y) <= 1 && std::abs(p.rect.w - was.w) <= 1 &&
+                               std::abs(p.rect.h - was.h) <= 1);
+                    }
+                }
+            }
+}
+
 PTEST(workspace_bridge_methods) {
     auto call = [](const std::string& method, const std::string& params) {
         const std::string req = "{\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}";
