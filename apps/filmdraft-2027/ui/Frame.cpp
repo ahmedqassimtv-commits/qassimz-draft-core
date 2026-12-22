@@ -69,15 +69,29 @@ void Editor::paint(Canvas& c, float width, float height) {
             paintWorkspace(m_area);
         }
     }
-    paintDialog(width, height);
     // The pressed state, in one place for every control. A control that acknowledges the press is the difference
     // between a program that reacts and one that feels dead; doing it here means a new control cannot be drawn without
     // it. The wash is the design system's own down colour (#131313, the "down" tokens) at 30 %, so a pressed control
     // goes down and darkens whatever it is drawn on, and it is gone the moment the button is released.
+    //
+    // It is washed in two halves, split by the dialog layer, and that split is the point: a popup is above everything,
+    // so a control held down UNDER a popup must not paint its wash over the popup. The Button Editor opens on the
+    // button-down of the plus that summons it, which leaves that button pressed while the card is open, and a wash
+    // drawn after the card put a 30 % block of the plus button on top of the card's own buttons - a mark nobody could
+    // name from the picture, and the reason this line moved. Controls the dialog draws itself are washed after it, so
+    // a pressed OK or Cancel still acknowledges the press.
+    const std::size_t washedBeforeDialog = m_nextHits.size();
     if (!m_pressed.empty())
-        for (const auto& h : m_nextHits)
-            if (h.id == m_pressed) {
-                m_c->fillRect(h.r, rgba(0x1313134D));
+        for (std::size_t i = 0; i < washedBeforeDialog; ++i)
+            if (m_nextHits[i].id == m_pressed) {
+                m_c->fillRect(m_nextHits[i].r, rgba(0x1313134D));
+                break;
+            }
+    paintDialog(width, height);
+    if (!m_pressed.empty())
+        for (std::size_t i = washedBeforeDialog; i < m_nextHits.size(); ++i)
+            if (m_nextHits[i].id == m_pressed) {
+                m_c->fillRect(m_nextHits[i].r, rgba(0x1313134D));
                 break;
             }
     // A dialog fades in over motion::openMs instead of appearing in one step: the layer that has just been drawn is
