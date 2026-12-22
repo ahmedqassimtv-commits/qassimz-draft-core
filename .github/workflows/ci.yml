@@ -1198,6 +1198,7 @@ jobs:
           Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
           $env:FILMDRAFT_THEME = 'dark'
           $env:FILMDRAFT_SIZE = '1440x900'
+          $failed = $false
           foreach ($how in @(@{ name = 'window'; screen = $false }, @{ name = 'screen'; screen = $true })) {
             $png = "$PWD\text-$($how.name).png"
             Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
@@ -1223,8 +1224,14 @@ jobs:
               Write-Host "$($how.name) capture: $($bmp.Width)x$($bmp.Height), $coloured px with colour on them, $ink px of grey ink"
             } finally { $bmp.Dispose() }
             Write-Host "--- what the program says about its own text rasterisation ($($how.name))"
-            Get-Content "$PWD\text-$($how.name).err" -ErrorAction SilentlyContinue | Select-String 'text raster' | ForEach-Object { Write-Host $_.ToString() }
+            $raster = Get-Content "$PWD\text-$($how.name).err" -ErrorAction SilentlyContinue | Select-String 'text raster'
+            $raster | ForEach-Object { Write-Host $_.ToString() }
+            $win = $raster | Select-String 'canvas=window' | Select-Object -Last 1
+            if (-not $win) { Write-Host "$($how.name)`: the window canvas never reported its rasterisation"; $failed = $true }
+            elseif ($win.ToString() -match 'antialias=1 ') { Write-Host "$($how.name)`: the window canvas draws text with no antialiasing at all - antialias=1 is ALIASED, which is what makes text look drawn rather than rendered"; $failed = $true }
+            else { Write-Host "$($how.name)`: the window canvas is antialiasing its text" }
           }
+          if ($failed) { Write-Error 'the window canvas is not antialiasing its text'; exit 1 }
       - name: Keep the text rasterisation captures
         if: always()
         uses: actions/upload-artifact@v4

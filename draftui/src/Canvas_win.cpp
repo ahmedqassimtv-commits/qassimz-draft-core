@@ -179,6 +179,14 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale
     // greyscale antialiasing on a dark background is what made every label look blurred. The off-screen bitmap keeps
     // greyscale because it has an alpha channel, where ClearType cannot be used.
     impl->target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+    // ClearType is not available on every machine that runs this: a target with no GPU behind it, a remote session, a
+    // virtual machine. Direct2D does not refuse the request - it takes it and reports ALIASED afterwards, which draws
+    // every glyph with hard edges and no antialiasing at all. That is what "the text looks drawn" means, and it is
+    // invisible from the code that asks for ClearType, so the target is asked what it actually got and greyscale is
+    // used where ClearType is not there. Greyscale is available wherever ClearType is not, and a glyph with soft
+    // edges reads as rendered; one with hard edges reads as drawn.
+    if (impl->target->GetTextAntialiasMode() != D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE)
+        impl->target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     reportTextRaster(impl->target.Get(), "window", 96.0f);
     h = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                             reinterpret_cast<IUnknown**>(impl->dwrite.GetAddressOf()));
@@ -556,7 +564,12 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     }
     // No NO_SNAP: that option puts every stem on a fractional pixel, which blurs text at any scale. Letting Direct2D
     // snap the glyphs to the device pixel grid is what makes it read as crisp at 100 %, 125 % and 150 %.
-    m->target->DrawTextLayout(D2D1::Point2F(box2.left, box2.top + dy), layout.Get(), b.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE);
+    // The origin is a whole device pixel. DirectWrite lays the glyphs out from it, so a fractional origin puts every
+    // baseline between two rows of pixels and every stem between two columns - the blur is spread over the whole run
+    // of text and no amount of antialiasing setting fixes it. `dy` centres the ink and is fractional by nature, which
+    // is why this is where it has to be rounded and not before.
+    m->target->DrawTextLayout(D2D1::Point2F(std::round(box2.left), std::round(box2.top + dy)), layout.Get(), b.Get(),
+                              D2D1_DRAW_TEXT_OPTIONS_NONE);
     return {};
 }
 
