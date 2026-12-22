@@ -439,6 +439,9 @@ jobs:
       # proves is that every Windows source (the _WIN32 code of the engine and of the qcore modules: transport,
       # process hardening, DPAPI, Authenticode, the isolated worker) compiles and its tests pass on Windows.
       - name: Configure
+        # QD_UI_TEST_SEAMS compiles the acceptance hooks every picture step below drives (FILMDRAFT_SHOT,
+        # FILMDRAFT_SCRIPT, FILMDRAFT_CLICK and the rest). It is OFF by default, so a build that ships carries no
+        # environment variable that can steer the interface; this job is the only place it is turned on.
         run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release
@@ -1062,6 +1065,120 @@ jobs:
           name: filmdraft2027-themes
           path: home-theme-*.png
           if-no-files-found: warn
+      # The Button Editor is a popup: it opens over the monitor that owns the button bar, and it must not be cut to
+      # that panel. The monitor is narrow at the minimum window, so this is where a card clipped to a panel shows
+      # itself - the picture at 1024x640 is the one that matters.
+      - name: The Button Editor, over the monitor and whole
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            # The third case is the window edge. The card is asked to open over a point at the bottom-right of the
+            # window, so both of its clamps have to bite and hold it inside: the board's Editing layout keeps the
+            # monitor it opens from in the top half, so at no supported size does the real anchor make the clamp
+            # bite, and a clamp nothing exercises is not evidence.
+            # The fourth case is the same size with no press left over: the card is opened by a script click that
+            # goes down AND up, so no control is held. The first three leave the plus button pressed, because the
+            # FILMDRAFT_CLICK hook posts only the button-down (an up would land on the menu or card it opens), and a
+            # picture of a card over a held press is not the same picture as a card with nothing held.
+            foreach ($case in @(@{ size = '1440x900'; edge = $false }, @{ size = '1024x640'; edge = $false }, @{ size = '1440x900'; edge = $true }, @{ size = '1024x640'; edge = $false; released = $true })) {
+              $size = $case.size
+              $suffix = if ($case.edge) { "$size-edge" } elseif ($case.released) { "$size-released" } else { $size }
+              $winW = [int]($size -split 'x')[0]; $winH = [int]($size -split 'x')[1]
+              $png = "$PWD\button-editor-$theme-$suffix.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SHOT = $png
+              # A project with a clip on the timeline, so the workspace is on screen: without it the program opens on
+              # Home, there is no Program Monitor to press the plus on, and the step measures a screen it never asked for.
+              $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+              $media = $media -replace '\\', '/'
+              $json = '[["project.create",{"name":"Buttons"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}]]'
+              if ($case.released) { $json = '[["project.create",{"name":"Buttons"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["ui.clickHit",{"hit":"pgm:buttons"}]]' }
+              Set-Content -Path button-editor-steps.json -Value $json -Encoding utf8
+              $env:FILMDRAFT_SCRIPT = "$PWD\button-editor-steps.json"
+              if ($case.released) { Remove-Item Env:FILMDRAFT_CLICK -ErrorAction SilentlyContinue } else { $env:FILMDRAFT_CLICK = 'pgm:buttons' }
+              $env:FILMDRAFT_LOG_CARD = '1'
+              if ($case.edge) { $env:FILMDRAFT_CARD_ANCHOR = "$($winW - 70),$($winH - 50),40,20" }
+              else { Remove-Item Env:FILMDRAFT_CARD_ANCHOR -ErrorAction SilentlyContinue }
+              # First run done, so the program opens on the workspace: without this the run shows the welcome screen,
+              # there is no Program Monitor to press the plus on, and the step measures a screen it never asked for.
+              $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+              New-Item -ItemType Directory -Force -Path $settings | Out-Null
+              Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+              $errLog = "$PWD\button-editor-$theme-$suffix.err"
+              Remove-Item $errLog -ErrorAction SilentlyContinue
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $errLog
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $suffix did not close in 90 s"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $suffix exited with $($p.ExitCode) and saved no picture"; $failed = $true; continue }
+              $line = Get-Content $errLog -ErrorAction SilentlyContinue | Select-String 'button editor card:' | Select-Object -Last 1
+              if (-not $line) { Write-Host "$theme $suffix`: the Button Editor never painted (no card line)"; $failed = $true; continue }
+              $m = [regex]::Match($line.ToString(), 'card: ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) over the monitor picture ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) in a ([0-9.]+)x([0-9.]+) canvas')
+              if (-not $m.Success) { Write-Host "$theme $suffix`: the card line could not be read: $line"; $failed = $true; continue }
+              $cx = [double]$m.Groups[1].Value; $cy = [double]$m.Groups[2].Value
+              $cw = [double]$m.Groups[3].Value; $ch = [double]$m.Groups[4].Value
+              $pw = [double]$m.Groups[7].Value; $ph = [double]$m.Groups[8].Value
+              Write-Host "$theme $suffix`: the card is $($cw)x$($ch) at ($cx,$cy); the monitor's picture is $($pw)x$($ph); the window is $($winW)x$($winH)"
+              if ($cw -lt 300 -or $ch -lt 150) { Write-Host "$theme $suffix`: the card is too small to be the Button Editor"; $failed = $true }
+              # The canvas is the window's client area, which is a border narrower than the window: the card is clamped
+              # to the canvas, so that is what its edges are measured against.
+              $cw2 = [double]$m.Groups[9].Value; $ch2 = [double]$m.Groups[10].Value
+              if ($cx -lt 0 -or $cy -lt 0 -or ($cx + $cw) -gt ($cw2 + 1) -or ($cy + $ch) -gt ($ch2 + 1)) { Write-Host "$theme $suffix`: the card is outside the window's client area ($($cw2)x$($ch2))"; $failed = $true }
+              if ($case.edge) {
+                # Where the card would sit with no clamp at all, from the same anchor: if that is inside the window,
+                # this picture cannot show the clamp working and the case is worthless.
+                $naiveX = ($winW - 70) + (40 - $cw) / 2
+                $naiveY = ($winH - 50) + (20 - $ch) / 2
+                Write-Host "$theme $suffix`: unclamped the card would sit at ($naiveX,$naiveY) - $([math]::Round($naiveX + $cw - $winW,1)) px past the right edge and $([math]::Round($naiveY + $ch - $winH,1)) px past the bottom"
+                if (($naiveX + $cw) -le $winW -and ($naiveY + $ch) -le $winH) { Write-Host "$theme $suffix`: the anchor does not force the card past the window edge, so this picture proves nothing about the clamp"; $failed = $true }
+                if ([math]::Abs(($cx + $cw) - ($cw2 - 8)) -gt 1 -or [math]::Abs(($cy + $ch) - ($ch2 - 8)) -gt 1) {
+                  Write-Host "$theme $suffix`: the card ends at ($($cx + $cw),$($cy + $ch)) and the clamp should hold it 8 px inside the client area ($($cw2 - 8),$($ch2 - 8))"
+                  $failed = $true
+                }
+              }
+              # The check that can actually fail on the old behaviour: a card drawn inside the panel's own paint is
+              # clipped at the panel's edge, so no pixel of it can exist outside the monitor's picture. This counts the
+              # card's own colour along a row through the middle of the card, outside that picture.
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $row = [int][math]::Min($bmp.Height - 1, [math]::Max(0, $cy + $ch / 2))
+                $px0 = [int]$m.Groups[5].Value; $pxw = [int]$pw
+                # The card's colour is read from the card, not written into the step: the card is (30,30,30) in the
+                # dark theme and (246,246,246) in the light one, and a hard-coded dark value counted nothing in the
+                # light picture and failed a card that was whole.
+                $card = $bmp.GetPixel([int][math]::Min($bmp.Width - 1, $cx + $cw / 2), $row)
+                $sticksOut = ($cx -lt $px0) -or (($cx + $cw) -gt ($px0 + $pxw))
+                $outside = 0; $inside = 0
+                for ($x = 0; $x -lt $bmp.Width; $x++) {
+                  $c = $bmp.GetPixel($x, $row)
+                  if ([math]::Abs($c.R - $card.R) -gt 3 -or [math]::Abs($c.G - $card.G) -gt 3 -or [math]::Abs($c.B - $card.B) -gt 3) { continue }
+                  if ($x -lt $px0 -or $x -ge ($px0 + $pxw)) { $outside++ } else { $inside++ }
+                }
+                Write-Host "$theme $suffix`: the card's colour is $($card.R),$($card.G),$($card.B); along its middle row (y=$row) $outside px of it are outside the monitor's picture ($px0..$($px0 + $pxw)) and $inside inside it"
+                if ($sticksOut -and $outside -lt 40) { Write-Host "$theme $suffix`: the card reaches past the monitor's picture and no pixel of it is drawn there: the popup is still clipped to the monitor"; $failed = $true }
+                if (-not $sticksOut) { Write-Host "$theme $suffix`: the card sits inside the monitor's picture at this size, so this picture cannot show clipping; the card's rectangle is inside the window, which is all this size can say" }
+              } finally { $bmp.Dispose() }
+            }
+          }
+          if ($failed) { Write-Error 'the Button Editor pictures are missing or the card is not whole; the lines above say which'; exit 1 }
+      - name: Keep the Button Editor pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-button-editor
+          path: |
+            button-editor-*.png
+            button-editor-*.error.txt
+            button-editor-*.err
+          if-no-files-found: warn
       - name: The playback-resolution dropdown, open, as a picture
         shell: pwsh
         timeout-minutes: 3
@@ -1188,6 +1305,152 @@ jobs:
             zoom-*.png
             zoom-*.err
             zoom-steps.json
+          if-no-files-found: warn
+      # The gap between two panels, as a crop the owner can judge: Source and Reference sit side by side, and the seam
+      # between them is the thing he has rejected twice as "one merged surface". The crop is taken from the two monitors'
+      # own rectangles, which the program prints, so it is the seam and not a guess. Six crops: three window widths, two
+      # themes - the width the gap occupies on screen changes with the panel's own width, and the value of the gap
+      # changes with the theme.
+      - name: The seam between two monitors, cropped, at three widths and both themes
+        shell: pwsh
+        timeout-minutes: 6
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $media = $media -replace '\\', '/'
+          $json = '[["project.create",{"name":"Gap"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["panel.open",{"panel":"reference_monitor"}]]'
+          Set-Content -Path gap-steps.json -Value $json -Encoding utf8
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800', '1024x640')) {
+              $png = "$PWD\gap-$theme-$size.png"
+              Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+              Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+              $env:FILMDRAFT_THEME = $theme
+              $env:FILMDRAFT_SIZE = $size
+              $env:FILMDRAFT_SHOT = $png
+              $env:FILMDRAFT_SCRIPT = "$PWD\gap-steps.json"
+              $env:FILMDRAFT_LOG_PANELS = '1'
+              $err = "$PWD\gap-$theme-$size.err"
+              Remove-Item $err -ErrorAction SilentlyContinue
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $err
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size"; $failed = $true; continue }
+              if (-not (Test-Path $png)) { Write-Host "$theme $size`: no picture"; Get-Content $err -ErrorAction SilentlyContinue | Write-Host; $failed = $true; continue }
+              $log = Get-Content $err -ErrorAction SilentlyContinue
+              $src = $log | Select-String 'panel picture: src ' | Select-Object -Last 1
+              $ref = $log | Select-String 'panel picture: ref ' | Select-Object -Last 1
+              if (-not $ref) { $ref = $log | Select-String 'panel picture: pgm ' | Select-Object -Last 1 }
+              if (-not $src -or -not $ref) { Write-Host "$theme $size`: the two preview panels were not printed, so there is no seam to crop"; $failed = $true; continue }
+              $ms = [regex]::Match($src.ToString(), 'panel=([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
+              $mr = [regex]::Match($ref.ToString(), 'panel=([0-9.]+),([0-9.]+) ([0-9.]+)x([0-9.]+)')
+              if (-not $ms.Success -or -not $mr.Success) { Write-Host "$theme $size`: the panel rectangles could not be read"; $failed = $true; continue }
+              $srcRight = [int]([double]$ms.Groups[1].Value + [double]$ms.Groups[3].Value)
+              $refLeft = [int][double]$mr.Groups[1].Value
+              $top = [int]([double]$ms.Groups[2].Value + 60)
+              $gapPx = $refLeft - $srcRight
+              $cropX = [math]::Max(0, $srcRight - 24); $cropW = [math]::Min(48 + [math]::Max(0, $gapPx), 200)
+              $cropH = 64
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try {
+                $rect = New-Object System.Drawing.Rectangle($cropX, $top, $cropW, $cropH)
+                $crop = $bmp.Clone($rect, $bmp.PixelFormat)
+                try {
+                  $big = New-Object System.Drawing.Bitmap($crop, ($cropW * 4), ($cropH * 4))
+                  $big.Save("$PWD\seam-$theme-$size.png", [System.Drawing.Imaging.ImageFormat]::Png)
+                  $big.Dispose()
+                } finally { $crop.Dispose() }
+              } finally { $bmp.Dispose() }
+              # What the gap measures in the picture: the columns between the two panels that are neither panel's ring.
+              Write-Host "$theme $size`: the Source panel ends at x=$srcRight, the panel beside it starts at x=$refLeft, so the gap between the two panels is $gapPx px; crop $($cropW)x$cropH at ($cropX,$top)"
+              if ($gapPx -lt 0) { Write-Host "$theme $size`: the two panels overlap in the layout"; $failed = $true }
+            }
+          }
+          if ($failed) { Write-Error 'a seam crop is missing; the lines above say which'; exit 1 }
+      - name: Keep the seam crops
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-seam
+          path: |
+            seam-*.png
+            gap-*.png
+            gap-*.err
+          if-no-files-found: warn
+      # The Reference Monitor's letterbox, in both themes: the panel is opened from the Window menu, its
+      # picture rectangle is read from the program's own line, and a pixel just inside that rectangle is compared
+      # with the theme's pasteboard. On the dark theme #111111 is right; on the light theme the same raw value is a
+      # black rectangle beside two white monitors, which is the case that can fail. The sample is the corner of the
+      # picture rectangle, not its middle: the middle is the picture itself.
+      # The panel does not paint on every run at every size (the tab it lives on is beside Program), so a case that
+      # paints nothing is run once more before it counts as a failure.
+      - name: The Reference Monitor letterbox follows the theme
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $media = $media -replace '\\', '/'
+          $json = '[["project.create",{"name":"Reference"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["panel.open",{"panel":"reference_monitor"}]]'
+          Set-Content -Path ref-steps.json -Value $json -Encoding utf8
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($size in @('1440x900', '1280x800')) {
+              $png = "$PWD\reference-$theme-$size.png"
+              $err = "$PWD\reference-$theme-$size.err"
+              $line = $null
+              foreach ($attempt in 1..2) {
+                Remove-Item $png, $err -ErrorAction SilentlyContinue
+                Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+                $env:FILMDRAFT_THEME = $theme
+                $env:FILMDRAFT_SIZE = $size
+                # The picture is the screen alone, drawn at this size. A picture of the window carries its frame and title
+                # bar, so a place the program prints lies 8 px left and 31 px up of the same place in that picture: the
+                # point below fell outside the panel, on the gap beside it, and passed only while the gap had this colour.
+                $env:FILMDRAFT_SHOT_SIZE = $size
+                $env:FILMDRAFT_SHOT = $png
+                $env:FILMDRAFT_SCRIPT = "$PWD\ref-steps.json"
+                $env:FILMDRAFT_LOG_PANELS = '1'
+                $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $err
+                if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $size attempt $attempt"; continue }
+                if (-not (Test-Path $png)) { Write-Host "$theme $size attempt $attempt`: the program saved no picture"; continue }
+                $line = Get-Content $err -ErrorAction SilentlyContinue | Select-String 'panel picture: ref ' | Select-Object -Last 1
+                if ($line) { break }
+                Write-Host "$theme $size attempt $attempt`: the Reference Monitor did not paint; running it once more"
+              }
+              if (-not $line) { Write-Host "$theme $size`: the Reference Monitor never painted in two runs"; $failed = $true; continue }
+              $m = [regex]::Match($line.ToString(), 'ref ([-0-9.]+),([-0-9.]+) ([0-9.]+)x([0-9.]+) panel=')
+              if (-not $m.Success) { Write-Host "$theme $size`: the picture rectangle could not be read: $line"; $failed = $true; continue }
+              $sx = [int]([double]$m.Groups[1].Value + 4)
+              $sy = [int]([double]$m.Groups[2].Value + 4)
+              $bmp = [System.Drawing.Bitmap]::FromFile($png)
+              try { $c = $bmp.GetPixel($sx, $sy) } finally { $bmp.Dispose() }
+              $hex = '{0:X2}{1:X2}{2:X2}' -f $c.R, $c.G, $c.B
+              $want = if ($theme -eq 'light') { 'FFFFFF' } else { '111111' }
+              Write-Host "$theme $size`: the letterbox at $sx,$sy is $hex, and the theme's pasteboard is $want"
+              if ($hex -ne $want) { Write-Host "$theme $size`: the letterbox is $hex and not $want, so this panel is not using the theme"; $failed = $true }
+            }
+          }
+          if ($failed) { Write-Error 'the Reference Monitor letterbox does not follow the theme'; exit 1 }
+      - name: Keep the Reference Monitor pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-reference
+          path: |
+            reference-*.png
+            reference-*.err
           if-no-files-found: warn
       - name: Keep the window picture
         if: always()
