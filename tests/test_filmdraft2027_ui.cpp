@@ -16,6 +16,7 @@
 
 #include "qd/gpu/Gpu.h"
 #include "Editor.h"
+#include "Style.h"  // S::panelGutter and C::gutter, the layout constants the checks below measure against
 #include "Version.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
