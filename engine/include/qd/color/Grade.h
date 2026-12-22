@@ -12,6 +12,10 @@
 // Saturation     distance from the pixel's own luminance, so brightness stays. Vibrance gives more to pale colours and
 //                half as much to skin.
 #include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace qd::grade {
 
@@ -40,5 +44,35 @@ Rgb saturate(Rgb linear, float saturation, float vibrance);  // 1 and 0: as it w
 Rgb balance(const float tints[9], bool keep, Rgb linear);
 float zones(float stops, float highlights, float shadows, float whites);  // stops from mid grey, in and out; -1..1
 float tone(float linear, float contrast, float blacks);                   // -1..1
+
+// ---- curves
+// Points "x,y;x,y;..." from 0 to 1 on both axes. RGB curves read and write code values; the five colour curves are flat
+// at 0.5 when nothing is changed.
+struct CurvePoint { float x = 0, y = 0; };
+std::vector<CurvePoint> curvePoints(std::string_view text);  // in x order, inside 0..1; nothing from a broken text
+std::string curveText(const std::vector<CurvePoint>& points);
+// A smooth line through the points that never passes above or below two neighbours (Fritsch-Carlson). wrap: hue, where
+// the right edge is the left one. Without points: the diagonal, or 0.5 throughout when wrap or flat.
+constexpr std::size_t kCurveSize = 1024, kCurveCount = 9;
+void curveSamples(const std::vector<CurvePoint>& points, bool wrap, bool flat, float* out, std::size_t count = kCurveSize);
+enum Curve { Master, Red, Green, Blue, HueSat, HueHue, HueLuma, LumaSat, SatSat };
+// The kernel OpGradeCurves: kCurveCount tables one after the other. The colour curves read the colour as it comes out
+// of the RGB curves, all from the same one.
+Rgb curves(const float* tables, Rgb linear);
+
+// ---- one colour of the picture (OpHslSecondary)
+struct Key {
+    float hue = 0, hueRange = 180, hueSoft = 10;            // degrees; 180 either way is every hue
+    float satLow = 0, satHigh = 100, satSoft = 10;          // percent
+    float lumaLow = 0, lumaHigh = 100, lumaSoft = 10;
+    bool invert = false;
+};
+void pack(const Key& k, int show, float p[16]);  // show: 0 the picture, 1 colour on grey, 2 colour on black, 3 the key itself
+float key(const float p[16], Rgb linear);        // how much of a pixel is chosen, 0..1
+Rgb secondary(const float p[16], const float correction[16], Rgb linear);
+
+// Settings that open a shot up: black and white at the ends of the range, the middle where it reads, neutrals neutral.
+// pixels: linear Rec.709, opaque.
+Basic autoTone(const std::vector<Rgb>& pixels);
 
 }  // namespace qd::grade

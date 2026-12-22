@@ -2,7 +2,9 @@
 #include "qd/color/Grade.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
+#include <cstdio>
 
 #include "qd/image/Image.h"
 
@@ -170,6 +172,205 @@ Rgb balance(const float t[9], bool keep, Rgb c) {
     const Rgb o{c.r * gain(0), c.g * gain(1), c.b * gain(2)};
     const float k = keep ? y / std::max(luma(o), 1e-9f) : 1;
     return {o.r * k, o.g * k, o.b * k};
+}
+
+// ---------------------------------------------------------------- curves
+std::vector<CurvePoint> curvePoints(std::string_view text) {
+    std::vector<CurvePoint> out;
+    const char *at = text.data(), *end = at + text.size();
+    while (at < end) {
+        CurvePoint p;
+        auto r = std::from_chars(at, end, p.x);
+        if (r.ec != std::errc{} || r.ptr == end || *r.ptr != ',') return {};
+        r = std::from_chars(r.ptr + 1, end, p.y);
+        if (r.ec != std::errc{} || (r.ptr != end && *r.ptr != ';') || !std::isfinite(p.x) || !std::isfinite(p.y)) return {};
+        out.push_back({std::clamp(p.x, 0.f, 1.f), std::clamp(p.y, 0.f, 1.f)});
+        at = r.ptr == end ? end : r.ptr + 1;
+    }
+    std::stable_sort(out.begin(), out.end(), [](const CurvePoint& a, const CurvePoint& b) { return a.x < b.x; });
+    out.erase(std::unique(out.begin(), out.end(), [](const CurvePoint& a, const CurvePoint& b) { return b.x - a.x < 1e-4f; }), out.end());
+    return out;
+}
+
+std::string curveText(const std::vector<CurvePoint>& points) {
+    std::string out;
+    for (const auto& p : points) {
+        char one[40];
+        const auto x = std::to_chars(one, one + 18, p.x, std::chars_format::fixed, 4);
+        *x.ptr = ',';
+        const auto y = std::to_chars(x.ptr + 1, one + sizeof one, p.y, std::chars_format::fixed, 4);
+        if (!out.empty()) out += ';';
+        out.append(one, y.ptr);
+    }
+    return out;
+}
+
+void curveSamples(const std::vector<CurvePoint>& points, bool wrap, bool flat, float* out, std::size_t count) {
+    std::vector<CurvePoint> p = points;
+    if (wrap && !p.empty()) {  // the same line again on either side, so it meets itself at the edge
+        const auto one = p;
+        for (std::size_t i = one.size(); i-- > 0;) p.insert(p.begin(), {one[i].x - 1, one[i].y});
+        for (const auto& q : one) p.push_back({q.x + 1, q.y});
+    }
+    const std::size_t n = p.size();
+    std::vector<double> d(n), m(n);
+    for (std::size_t i = 0; i + 1 < n; ++i) d[i] = (double(p[i + 1].y) - p[i].y) / std::max(1e-6, double(p[i + 1].x) - p[i].x);
+    for (std::size_t i = 0; i < n; ++i) m[i] = n < 2 ? 0 : i == 0 ? d[0] : i + 1 == n ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+    for (std::size_t i = 0; i + 1 < n; ++i) {
+        if (d[i] == 0) { m[i] = m[i + 1] = 0; continue; }
+        const double a = m[i] / d[i], b = m[i + 1] / d[i], s = a * a + b * b;
+        if (s > 9) m[i] = 3 / std::sqrt(s) * a * d[i], m[i + 1] = 3 / std::sqrt(s) * b * d[i];
+    }
+    std::size_t at = 0;
+    for (std::size_t k = 0; k < count; ++k) {
+        const double x = double(k) / double(count - 1);
+        if (n == 0) { out[k] = wrap || flat ? 0.5f : float(x); continue; }
+        if (x <= p[0].x) { out[k] = p[0].y; continue; }
+        if (x >= p[n - 1].x) { out[k] = p[n - 1].y; continue; }
+        while (at + 2 < n && x > p[at + 1].x) ++at;
+        const double h = double(p[at + 1].x) - p[at].x, t = (x - p[at].x) / h, t2 = t * t, t3 = t2 * t;
+        out[k] = float((2 * t3 - 3 * t2 + 1) * p[at].y + (t3 - 2 * t2 + t) * h * m[at] + (3 * t2 - 2 * t3) * p[at + 1].y + (t3 - t2) * h * m[at + 1]);
+    }
+}
+
+namespace {
+float readCurve(const float* tables, int which, float v) {
+    const float x = std::clamp(v, 0.f, 1.f) * float(kCurveSize - 1);
+    const auto i = std::size_t(x), j = std::min(i + 1, kCurveSize - 1);
+    const float* t = tables + std::size_t(which) * kCurveSize;
+    return t[i] + (t[j] - t[i]) * (x - float(i));
+}
+// Hue (turns), saturation and brightness of code values, as the colour strips in the panel show them.
+Rgb hsv(Rgb e) {
+    const float hi = std::max({e.r, e.g, e.b}), lo = std::min({e.r, e.g, e.b}), d = hi - lo;
+    if (d <= 1e-6f) return {0, 0, hi};
+    const float h = hi == e.r ? (e.g - e.b) / d : hi == e.g ? 2 + (e.b - e.r) / d : 4 + (e.r - e.g) / d;
+    return {h < 0 ? h / 6 + 1 : h / 6, d / hi, hi};
+}
+Rgb rgbOf(Rgb c) {
+    const auto part = [&](float n) {
+        const float k = std::fmod(n + c.r * 6, 6.f);
+        return c.b - c.b * c.g * std::max(0.f, std::min({k, 4 - k, 1.f}));
+    };
+    return {part(5), part(3), part(1)};
+}
+Rgb encoded(Rgb c) { return {linearToSrgb(std::max(c.r, 0.f)), linearToSrgb(std::max(c.g, 0.f)), linearToSrgb(std::max(c.b, 0.f))}; }
+Rgb decoded(Rgb c) { return {srgbToLinear(std::max(c.r, 0.f)), srgbToLinear(std::max(c.g, 0.f)), srgbToLinear(std::max(c.b, 0.f))}; }
+}  // namespace
+
+Rgb curves(const float* t, Rgb c) {
+    const Rgb e = encoded(c);
+    const auto through = [&](float v, int own) {
+        const float over = std::max(v - 1, 0.f);  // brighter than white keeps its distance from it
+        const float m = readCurve(t, Master, v) + over;
+        return readCurve(t, own, m) + std::max(m - 1, 0.f);
+    };
+    const Rgb o{through(e.r, Red), through(e.g, Green), through(e.b, Blue)};
+    const Rgb h = hsv(o);
+    Rgb l = decoded(o);
+    // A grey has no hue: what the hue curves do fades in with the colour.
+    const float has = smooth(0.01f, 0.08f, h.g), y = luma(l);
+    const float turn = (readCurve(t, HueHue, h.r) - 0.5f) * has;
+    if (std::fabs(turn) > 1e-5f) {
+        float to = h.r + turn;
+        to -= std::floor(to);
+        l = decoded(rgbOf({to, h.g, h.b}));
+        const float k = y / std::max(luma(l), 1e-7f);  // another colour of the same brightness
+        l = {l.r * k, l.g * k, l.b * k};
+    }
+    const float level = std::clamp(0.2126f * o.r + 0.7152f * o.g + 0.0722f * o.b, 0.f, 1.f);
+    const float gain = std::exp2((readCurve(t, HueLuma, h.r) - 0.5f) * 3 * has);
+    const float sat = (1 + (2 * readCurve(t, HueSat, h.r) - 1) * has) * 2 * readCurve(t, LumaSat, level) * 2 * readCurve(t, SatSat, h.g);
+    return {std::max(gain * (y + (l.r - y) * sat), 0.f), std::max(gain * (y + (l.g - y) * sat), 0.f), std::max(gain * (y + (l.b - y) * sat), 0.f)};
+}
+
+// ---------------------------------------------------------------- one colour of the picture
+void pack(const Key& k, int show, float p[16]) {
+    const float all[] = {k.hue / 360, k.hueRange / 360, std::max(k.hueSoft / 360, 1e-4f), k.satLow / 100, k.satHigh / 100, std::max(k.satSoft / 100, 1e-4f),
+                         k.lumaLow / 100, k.lumaHigh / 100, std::max(k.lumaSoft / 100, 1e-4f), k.invert ? 1.f : 0.f, float(show)};
+    std::fill_n(p, 16, 0.f);
+    std::copy(std::begin(all), std::end(all), p);
+}
+
+float key(const float p[16], Rgb linear) {
+    const Rgb e = encoded(linear), h = hsv(e);
+    const float level = std::clamp(0.2126f * e.r + 0.7152f * e.g + 0.0722f * e.b, 0.f, 1.f);
+    float away = std::fabs(h.r - p[0]);
+    away = std::min(away, 1 - away);
+    float m = 1;
+    if (p[1] < 0.4999f) m = (1 - smooth(p[1], p[1] + p[2], away)) * smooth(0.01f, 0.08f, h.g);
+    m *= smooth(p[3] - p[5], p[3], h.g) * (1 - smooth(p[4], p[4] + p[5], h.g));
+    m *= smooth(p[6] - p[8], p[6], level) * (1 - smooth(p[7], p[7] + p[8], level));
+    return p[9] > 0.5f ? 1 - m : m;
+}
+
+Rgb secondary(const float p[16], const float correction[16], Rgb c) {
+    const float m = key(p, c);
+    if (p[10] > 2.5f) return {srgbToLinear(m), srgbToLinear(m), srgbToLinear(m)};
+    const Rgb to = m > 0 ? basic(correction, c) : c;
+    const Rgb o{c.r + (to.r - c.r) * m, c.g + (to.g - c.g) * m, c.b + (to.b - c.b) * m};
+    if (p[10] < 0.5f) return o;
+    const float rest = p[10] > 1.5f ? 0 : luma(c);
+    return {rest + (o.r - rest) * m, rest + (o.g - rest) * m, rest + (o.b - rest) * m};
+}
+
+// ---------------------------------------------------------------- auto
+Basic autoTone(const std::vector<Rgb>& pixels) {
+    Basic b;
+    if (pixels.size() < 16) return b;
+    // The white balance, from what is nearly grey: its average is made grey, in part, because a room lit warm is warm.
+    double r = 0, g = 0, bl = 0, n = 0;
+    for (const Rgb& c : pixels) {
+        const Rgb h = hsv(encoded(c));
+        if (h.b < 0.15f || h.b > 0.97f || h.g > 0.3f) continue;
+        const double w = 1 - h.g / 0.3;
+        r += w * c.r, g += w * c.g, bl += w * c.b, n += w;
+    }
+    if (n > 0.02 * double(pixels.size())) {
+        double best = 1e9;
+        for (int t = -60; t <= 60; t += 4)
+            for (int i = -40; i <= 40; i += 4) {
+                const auto m = whiteBalance(t, i);
+                const double R = m[0] * r + m[1] * g + m[2] * bl, G = m[3] * r + m[4] * g + m[5] * bl, B = m[6] * r + m[7] * g + m[8] * bl, y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+                const double off = std::hypot(R / y - 1, G / y - 1, B / y - 1);
+                if (off < best - 1e-9) best = off, b.temperature = float(t) * 0.7f, b.tint = float(i) * 0.7f;
+            }
+    }
+    std::vector<float> light;
+    light.reserve(pixels.size());
+    float p[16];
+    pack(b, p);
+    for (const Rgb& c : pixels) light.push_back(luma(basic(p, c)));
+    std::sort(light.begin(), light.end());
+    const auto part = [&](double q) { return std::max(light[std::size_t(q * double(light.size() - 1))], 1e-6f); };
+    const float low = part(0.005), middle = part(0.5), high = part(0.995);
+    // The middle goes most of the way to where a picture reads, unless that would burn what is bright.
+    b.exposure = std::clamp(0.6f * std::log2(0.16f / middle), -1.5f, 1.5f);
+    b.exposure = std::min(b.exposure, std::max(0.f, std::log2(1 / high) + 0.6f));
+    // A flat shot gets contrast until its ends are three quarters of the range apart, or the setting is strong.
+    const auto level = [&](float from) {
+        pack(b, p);
+        return linearToSrgb(luma(basic(p, {from, from, from})));
+    };
+    while (b.contrast < 60 && level(high) - level(low) < 0.72f) b.contrast += 2;
+    const auto solve = [&](float from, float target, float Basic::* what) {
+        float a = -100, z = 100;
+        for (int i = 0; i < 24; ++i) {
+            b.*what = (a + z) / 2;
+            pack(b, p);
+            (luma(basic(p, {from, from, from})) < target ? a : z) = b.*what;
+        }
+        b.*what = std::round(b.*what * 10) / 10;
+    };
+    // The ends, each with its own control; whites that are far over are brought in by the highlights as well.
+    const float lit = high * std::exp2(b.exposure);
+    if (lit > 1) b.highlights = -std::round(std::min(60.f, 60 * std::log2(lit)));
+    if (low < 0.25f) solve(low, 0.0016f, &Basic::blacks);
+    if (lit > 0.25f) solve(high, 0.9f, &Basic::whites);
+    b.exposure = std::round(b.exposure * 100) / 100;
+    b.temperature = std::round(b.temperature * 10) / 10;
+    b.tint = std::round(b.tint * 10) / 10;
+    return b;
 }
 
 }  // namespace qd::grade

@@ -141,6 +141,95 @@ GTEST(grade_wheels_reach_only_their_tones) {
     GCHECK(tinted(0, 0.008f) > 1.4 && near(tinted(0, 0.4f), 1) && near(tinted(2, 0.1f), 1) && tinted(2, 0.95f) > 1.4 && tinted(1, 0.18f) > 1.4);
 }
 
+namespace {
+using Table = std::vector<float>;
+Table flat() {
+    Table t(grade::kCurveCount * grade::kCurveSize);
+    for (std::size_t i = 0; i < grade::kCurveCount; ++i) grade::curveSamples({}, false, i >= grade::HueSat, t.data() + i * grade::kCurveSize);
+    return t;
+}
+Table with(int which, const char* points) {
+    Table t = flat();
+    grade::curveSamples(grade::curvePoints(points), which >= grade::HueSat && which <= grade::HueLuma, which >= grade::HueSat, t.data() + std::size_t(which) * grade::kCurveSize);
+    return t;
+}
+double code(double v) { return v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
+}  // namespace
+
+GTEST(grade_curves_go_through_their_points) {
+    const auto p = grade::curvePoints("0.75,0.9;0,0.1;0.25,0.2;1,0.9");
+    GCHECK(p.size() == 4 && p[0].x == 0 && grade::curvePoints(grade::curveText(p)).size() == 4 && grade::curvePoints("0,0;x").empty() && grade::curvePoints("").empty());
+    std::vector<float> v(1001);
+    grade::curveSamples(p, false, false, v.data(), v.size());
+    GCHECK(near(v[0], 0.1) && near(v[250], 0.2) && near(v[750], 0.9) && near(v[1000], 0.9));
+    GCHECK(std::is_sorted(v.begin(), v.end(), [](float a, float b) { return a < b - 1e-6f; }) && *std::max_element(v.begin(), v.end()) <= 0.9f + 1e-6f);  // no overshoot
+    grade::curveSamples(grade::curvePoints("0.05,0.8;0.5,0.5"), true, true, v.data(), v.size());
+    GCHECK(near(v[0], v[1000]) && v[0] > 0.7f && v[960] > v[900]);  // red is on both edges of the strip
+}
+
+GTEST(grade_curves_change_what_they_name) {
+    for (const Rgb c : kSome) {
+        const Rgb o = grade::curves(flat().data(), c);
+        GCHECK(near(o.r, c.r, 2e-3 * std::max(1.f, c.r)) && near(o.g, c.g, 2e-3) && near(o.b, c.b, 2e-3));
+    }
+    const Rgb red{0.6f, 0.06f, 0.05f}, green{0.06f, 0.5f, 0.07f}, grey{0.3f, 0.3f, 0.3f};
+    const auto same = [](Rgb a, Rgb b) { return near(a.r, b.r, 3e-3) && near(a.g, b.g, 3e-3) && near(a.b, b.b, 3e-3); };
+    const auto master = with(grade::Master, "0,0;0.5,0.7;1,1");
+    GCHECK(near(code(grade::curves(master.data(), {0.2140f, 0.2140f, 0.2140f}).g), 0.7, 3e-3));  // code value 0.5 becomes 0.7
+    const Rgb r = grade::curves(with(grade::Red, "0,0;1,0.5").data(), {1, 1, 1});
+    GCHECK(near(code(r.r), 0.5, 3e-3) && near(r.g, 1, 3e-3));
+    // red only, and neither green nor grey: the three hue curves
+    const auto noRed = with(grade::HueSat, "0,0;0.15,0.5;0.85,0.5");
+    const Rgb pale = grade::curves(noRed.data(), red);
+    GCHECK(near(pale.r, pale.b, 0.04) && near(luma(pale), luma(red), 3e-3) && same(grade::curves(noRed.data(), green), green) && same(grade::curves(noRed.data(), grey), grey));
+    const auto turn = with(grade::HueHue, "0,0.8333;0.15,0.5;0.85,0.5");
+    const Rgb turned = grade::curves(turn.data(), {0.6f, 0.05f, 0.05f});
+    GCHECK(near(hue(turned), 2, 0.05) && near(luma(turned), luma({0.6f, 0.05f, 0.05f}), 3e-3) && same(grade::curves(turn.data(), grey), grey));  // a third of a turn: green
+    const auto dark = with(grade::HueLuma, "0,0.1667;0.15,0.5;0.85,0.5");
+    GCHECK(near(luma(grade::curves(dark.data(), {0.6f, 0.05f, 0.05f})) / luma({0.6f, 0.05f, 0.05f}), 0.5, 0.01) && same(grade::curves(dark.data(), green), green));
+    const auto shadows = with(grade::LumaSat, "0,0;0.3,0;0.6,0.5;1,0.5");
+    const Rgb deep = grade::curves(shadows.data(), {0.03f, 0.01f, 0.02f});
+    GCHECK(near(deep.r, deep.g, 1e-3) && same(grade::curves(shadows.data(), {0.8f, 0.6f, 0.5f}), {0.8f, 0.6f, 0.5f}));
+}
+
+GTEST(grade_secondary_reaches_one_colour) {
+    float p[16], fix[16];
+    grade::pack({.exposure = -1, .saturation = 50}, fix);
+    grade::pack(grade::Key{.hue = 120, .hueRange = 30, .hueSoft = 10}, 0, p);
+    const Rgb green{0.06f, 0.5f, 0.07f}, red{0.6f, 0.06f, 0.05f}, grey{0.3f, 0.3f, 0.3f};
+    GCHECK(near(grade::key(p, green), 1) && near(grade::key(p, red), 0) && near(grade::key(p, grey), 0));
+    GCHECK(near(luma(grade::secondary(p, fix, green)), luma(green) / 2, 2e-3) && near(grade::secondary(p, fix, red).r, red.r) && near(grade::secondary(p, fix, grey).g, grey.g));
+    grade::pack(grade::Key{.hue = 120, .hueRange = 30, .invert = true}, 3, p);
+    GCHECK(near(grade::secondary(p, fix, green).r, 0) && near(grade::secondary(p, fix, red).r, 1));
+    grade::pack(grade::Key{.lumaLow = 60}, 0, p);
+    GCHECK(near(grade::key(p, {0.8f, 0.8f, 0.8f}), 1) && near(grade::key(p, {0.05f, 0.05f, 0.05f}), 0));
+    grade::pack(grade::Key{}, 0, p);
+    for (const Rgb c : kSome) GCHECK(near(grade::key(p, c), 1));  // nothing narrowed: everything
+}
+
+GTEST(grade_auto_opens_a_flat_shot) {
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<float> any(0.25f, 0.55f), tint(0.94f, 1.06f);
+    std::vector<Rgb> shot;
+    for (int i = 0; i < 4000; ++i) {  // low contrast, under a warm light
+        const float v = float(std::pow((any(rng) + 0.055) / 1.055, 2.4));
+        shot.push_back({v * 1.12f * tint(rng), v * tint(rng), v * 0.84f * tint(rng)});
+    }
+    const auto b = grade::autoTone(shot);
+    std::vector<float> out;
+    double r = 0, bl = 0, r0 = 0, b0 = 0;
+    for (const Rgb c : shot) {
+        const Rgb o = with(b, c);
+        out.push_back(float(code(luma(o))));
+        r += o.r, bl += o.b, r0 += c.r, b0 += c.b;
+    }
+    std::sort(out.begin(), out.end());
+    GCHECK(out[3960] - out[40] > 0.42f && out[40] > 0.02f && out[3960] < 0.98f);  // it was 0.3 wide, and nothing is clipped
+    GCHECK(std::fabs(std::log(r / bl)) < 0.6 * std::fabs(std::log(r0 / b0)) && b.temperature < 0);  // and less warm
+    const auto none = grade::autoTone({});
+    GCHECK(none.exposure == 0 && none.whites == 0);
+}
+
 GTEST(grade_is_the_same_on_the_processor_and_the_graphics_card) {
     const gpu::DevicePtr dev = gpu::createDevice();
     if (!dev) return;  // no Vulkan here: the build with it checks this
@@ -154,16 +243,25 @@ GTEST(grade_is_the_same_on_the_processor_and_the_graphics_card) {
             px[0] = v * tint(rng) * a, px[1] = v * tint(rng) * a, px[2] = v * tint(rng) * a, px[3] = a;
         }
     std::uniform_real_distribution<float> any(-100, 100);
-    for (int round = 0; round < 24; ++round) {
+    std::uniform_real_distribution<float> unit(0, 1);
+    for (int round = 0; round < 40; ++round) {
         float p[16]{};
-        const int op = 17 + round % 3;
+        const int op = round % 5 < 3 ? 17 + round % 5 : 23 + round % 5;
+        std::vector<float> table;
         if (op == 17) grade::pack({any(rng), any(rng), any(rng) / 50, any(rng), any(rng), any(rng), any(rng), any(rng), 100 + any(rng), any(rng)}, p);
-        else for (int i = 0; i < 9; ++i) p[i] = any(rng);
+        else if (op == 26) {
+            table = flat();
+            for (int i = 0; i < 9; ++i) grade::curveSamples({{0, unit(rng)}, {0.4f, unit(rng)}, {1, unit(rng)}}, i >= 4 && i <= 6, i >= 4, table.data() + std::size_t(i) * grade::kCurveSize);
+        } else if (op == 27) {
+            grade::pack(grade::Key{unit(rng) * 360, unit(rng) * 90, 20, unit(rng) * 50, 90, 10, 0, 50 + unit(rng) * 50, 20, (round & 1) != 0}, round / 5 % 4, p);
+            table.resize(16);
+            grade::pack({any(rng), any(rng), any(rng) / 50, any(rng), any(rng), any(rng), any(rng), any(rng), 100 + any(rng), any(rng)}, table.data());
+        } else for (int i = 0; i < 9; ++i) p[i] = any(rng);
         if (op == 18) p[9] = float(round & 1);
         Image cpu = in;
-        fx::applyPixelOp(cpu, op, p, {});
+        fx::applyPixelOp(cpu, op, p, table);
         auto tex = dev->upload(in);
-        dev->pixelOp(*tex, op, p, {});
+        dev->pixelOp(*tex, op, p, table);
         const Image gpu = dev->download(*tex);
         float worst = 0;
         for (int y = 0; y < 64; ++y)

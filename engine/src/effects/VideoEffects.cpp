@@ -198,6 +198,49 @@ public:
         grade::pack({v("temperature"), v("tint"), v("exposure"), v("contrast"), v("highlights"), v("shadows"), v("whites"), v("blacks"), v("saturation"), v("vibrance")}, p);
     }
 };
+// RGB curves and the five colour curves of Lumetri, one kernel. The lines are kept as their points.
+class GradeCurvesFx final : public PixelOpNode {
+public:
+    GradeCurvesFx() : PixelOpNode("fx.color.lumetri_curves", gpu::OpGradeCurves) {
+        for (std::size_t i = 0; i < std::size(kCurves); ++i) addString(kCurves[i].key, kCurves[i].label, i < 4 ? "0,0;1,1" : "");
+    }
+    void pack(Time, float[16], std::vector<float>& table) override {
+        table.resize(grade::kCurveCount * grade::kCurveSize);
+        for (std::size_t i = 0; i < std::size(kCurves); ++i)
+            grade::curveSamples(grade::curvePoints(getString(kCurves[i].key)), i >= grade::HueSat && i <= grade::HueLuma, i >= grade::HueSat, table.data() + i * grade::kCurveSize);
+    }
+private:
+    struct Named { const char *key, *label; };
+    static constexpr Named kCurves[grade::kCurveCount] = {{"master", "Master"}, {"red", "Red"}, {"green", "Green"}, {"blue", "Blue"}, {"hueSat", "Hue vs Sat"},
+        {"hueHue", "Hue vs Hue"}, {"hueLuma", "Hue vs Luma"}, {"lumaSat", "Luma vs Sat"}, {"satSat", "Sat vs Sat"}};
+};
+class HslSecondaryFx final : public PixelOpNode {
+public:
+    HslSecondaryFx() : PixelOpNode("fx.color.hsl_secondary", gpu::OpHslSecondary) {
+        addFloat("hue", "Hue", 0, 0, 360);
+        addFloat("hueRange", "Hue Range", 180, 0, 180);
+        addFloat("hueSoft", "Hue Softness", 10, 0, 90);
+        for (const auto& [k, l] : {std::pair{"sat", "Saturation"}, std::pair{"luma", "Luma"}}) {
+            addFloat(std::string(k) + "Low", std::string(l) + " Low", 0, 0, 100);
+            addFloat(std::string(k) + "High", std::string(l) + " High", 100, 0, 100);
+            addFloat(std::string(k) + "Soft", std::string(l) + " Softness", 10, 0, 50);
+        }
+        addBool("invert", "Invert Mask", false);
+        addChoice("show", "Show", {"Picture", "Color/Gray", "Color/Black", "White/Black"}, 0);
+        addFloat("temperature", "Temperature", 0, -100, 100);
+        addFloat("tint", "Tint", 0, -100, 100);
+        addFloat("exposure", "Exposure", 0, -4, 4);
+        addFloat("contrast", "Contrast", 0, -100, 100);
+        addFloat("saturation", "Saturation", 100, 0, 200);
+    }
+    void pack(Time t, float p[16], std::vector<float>& table) override {
+        const auto v = [&](const char* key) { return getFloat(key, t); };
+        grade::pack(grade::Key{v("hue"), v("hueRange"), v("hueSoft"), v("satLow"), v("satHigh"), v("satSoft"), v("lumaLow"), v("lumaHigh"), v("lumaSoft"), v("invert") > 0.5f},
+                    static_cast<int>(std::lround(v("show"))), p);
+        table.resize(16);
+        grade::pack({.temperature = v("temperature"), .tint = v("tint"), .exposure = v("exposure"), .contrast = v("contrast"), .saturation = v("saturation")}, table.data());
+    }
+};
 class ColorBalanceFx final : public PixelOpNode {
 public:
     ColorBalanceFx() : PixelOpNode("fx.color.color_balance", gpu::OpColorBalance) {
@@ -2017,6 +2060,8 @@ void registerVideoEffects(NodeRegistry& r) {
     // Color Correction / Adjust / Image Control / Channel
     r.add("fx.color.lumetri_basic", "Lumetri Basic Correction", "Color Correction", make<LumetriFx>(), "Lumetri Color");
     r.add("fx.color.rgb_curves", "RGB Curves", "Color Correction", make<CurvesFx>(), "RGB Curves");
+    r.add("fx.color.lumetri_curves", "Lumetri Curves", "Color Correction", make<GradeCurvesFx>(), "Lumetri Color (Curves)");
+    r.add("fx.color.hsl_secondary", "HSL Secondary", "Color Correction", make<HslSecondaryFx>(), "Lumetri Color (HSL Secondary)");
     r.add("fx.color.lut", "Apply LUT (.cube)", "Color Correction", make<LutFx>(), "Lumetri Color (Input LUT)");
     r.add("fx.color.brightness_contrast", "Brightness & Contrast", "Color Correction", make<BrightContrastFx>(), "Brightness & Contrast");
     r.add("fx.color.color_balance", "Color Balance", "Color Correction", make<ColorBalanceFx>(), "Color Balance");

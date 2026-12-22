@@ -109,6 +109,12 @@ void pixel(int op, const float* p, std::span<const float> tbl, float* px, int x,
         store(L, a * alpha);
         return;
     }
+    if (op == 26 || op == 27) {
+        const grade::Rgb in{L.r, L.g, L.b};
+        const grade::Rgb o = op == 26 ? grade::curves(tbl.data(), in) : grade::secondary(p, tbl.data(), in);
+        store({o.r, o.g, o.b}, a);
+        return;
+    }
     if (op >= 17 && op <= 19) {  // grading works on light, not on code values: see qd/color/Grade.h
         const grade::Rgb in{L.r, L.g, L.b};
         const grade::Rgb o = op == 17 ? grade::basic(p, in) : op == 18 ? grade::balance(p, p[9] > 0.5f, in) : grade::saturate(in, 1 + p[1] / 100, p[0] / 100);
