@@ -794,6 +794,19 @@ jobs:
             $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
             Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
             & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+            # A fault address can land on an instruction the line table does not cover - optimized code has blocks with no
+            # line record - and then the resolver above prints the function and "??:0:0". That is where this stood on
+            # 2026-12-21: RVA 0x1b763b in fd::Editor::paintTimeline, function matched, no line, with the PDB proven to be
+            # that build's own. The instruction boundaries around the fault do carry lines, so the 48 bytes before it are
+            # resolved too and every answer naming a file and a line is printed with how far back it was: the nearest one
+            # below the fault is the block the statement belongs to. Nothing here needs a different build - it only asks
+            # the symbolizer for more addresses than the one the exception handler recorded.
+            for ($back = 1; $back -le 48; $back++) {
+              $candidate = '0x{0:x}' -f ([int64]0x140000000 + $rva - $back)
+              $answer = & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --demangle $candidate 2>$null
+              $text = ($answer -join ' | ')
+              if ($text -match '\.(cpp|h|hpp|c):\d+') { Write-Host ("  fault - {0} byte(s): {1}" -f $back, $text) }
+            }
           }
       # The monitor footer row at the three widths that matter, in both themes. The row has to hold its five elements
       # - position timecode, zoom chip, resolution chip, wrench, duration - from the default window down to the
@@ -1104,6 +1117,70 @@ jobs:
             dropdown.log
             dropdown.err
           if-no-files-found: warn
+      # The zoom ladder, at both ends: the same project and clip, zoomed out to a tenth of the fit zoom and in to four
+      # times it. A ladder whose rows are all legal is what gives the two zoom controls a range to move over, so the
+      # pictures have to show the timeline at two zooms the ladder offers - and the step compares them, because two
+      # identical pictures are what a menu of dead rows looked like.
+      - name: The timeline zoomed out and zoomed in
+        shell: pwsh
+        timeout-minutes: 4
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $media = $media -replace '\\', '/'
+          $failed = $false
+          $bands = @{}
+          foreach ($zoom in @(@{ name = 'out'; percent = 10 }, @{ name = 'in'; percent = 400 })) {
+            $png = "$PWD\zoom-$($zoom.name).png"
+            Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+            Remove-Item -Recurse -Force "$env:LOCALAPPDATA\FilmDraft Pro\Recovery" -ErrorAction SilentlyContinue
+            $json = '[["project.create",{"name":"Zoom"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["zoom.set",{"percent":' + $zoom.percent + '}]]'
+            Set-Content -Path zoom-steps.json -Value $json -Encoding utf8
+            $env:FILMDRAFT_THEME = 'dark'
+            $env:FILMDRAFT_SIZE = '1440x900'
+            $env:FILMDRAFT_SHOT = $png
+            $env:FILMDRAFT_SCRIPT = "$PWD\zoom-steps.json"
+            $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError "$PWD\zoom-$($zoom.name).err"
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: zoom $($zoom.name)"; $failed = $true; continue }
+            if (-not (Test-Path $png)) {
+              Write-Host "no picture at zoom $($zoom.percent) percent"
+              Get-Content "$PWD\zoom-$($zoom.name).err" -ErrorAction SilentlyContinue | Write-Host
+              $failed = $true; continue
+            }
+            if (Test-Path "$png.error.txt") { Get-Content "$png.error.txt" | Write-Host; $failed = $true; continue }
+            $bmp = [System.Drawing.Bitmap]::FromFile($png)
+            try { $bands[$zoom.name] = $bmp.Clone() } finally { $bmp.Dispose() }
+          }
+          if ($bands.Count -eq 2) {
+            $a = $bands['out']; $b = $bands['in']
+            try {
+              $changed = 0
+              for ($y = 560; $y -lt [math]::Min($a.Height, 800); $y++) {
+                for ($x = 170; $x -lt $a.Width - 20; $x++) {
+                  if ($a.GetPixel($x, $y).ToArgb() -ne $b.GetPixel($x, $y).ToArgb()) { $changed++ }
+                }
+              }
+              Write-Host "the timeline band differs in $changed px between 10 percent and 400 percent"
+              if ($changed -lt 1000) { Write-Host "the two zooms draw the same timeline, so the ladder is not reaching the drawing"; $failed = $true }
+            } finally { $a.Dispose(); $b.Dispose() }
+          }
+          if ($failed) { Write-Error 'the zoom pictures are missing or the two zooms look the same; the lines above say which'; exit 1 }
+      - name: Keep the zoom pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-zoom
+          path: |
+            zoom-*.png
+            zoom-*.err
+            zoom-steps.json
+          if-no-files-found: warn
       # The gap between two panels, as a crop the owner can judge: Source and Reference sit side by side, and the seam
       # between them is the thing he has rejected twice as "one merged surface". The crop is taken from the two monitors'
       # own rectangles, which the program prints, so it is the seam and not a guess. Six crops: three window widths, two
@@ -1247,6 +1324,19 @@ jobs:
             $addr = '0x{0:x}' -f ([int64]0x140000000 + $rva)
             Write-Host "--- $($report.Name): exception $($d.exception_code) at $($d.exception_address) (RVA 0x$('{0:x}' -f $rva)), $($d.git_commit)"
             & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --inlines --demangle $addr | Write-Host
+            # A fault address can land on an instruction the line table does not cover - optimized code has blocks with no
+            # line record - and then the resolver above prints the function and "??:0:0". That is where this stood on
+            # 2026-12-21: RVA 0x1b763b in fd::Editor::paintTimeline, function matched, no line, with the PDB proven to be
+            # that build's own. The instruction boundaries around the fault do carry lines, so the 48 bytes before it are
+            # resolved too and every answer naming a file and a line is printed with how far back it was: the nearest one
+            # below the fault is the block the statement belongs to. Nothing here needs a different build - it only asks
+            # the symbolizer for more addresses than the one the exception handler recorded.
+            for ($back = 1; $back -le 48; $back++) {
+              $candidate = '0x{0:x}' -f ([int64]0x140000000 + $rva - $back)
+              $answer = & $symbolizer.Source --obj=$($exe.FullName) --pdb=$($sym.FullName) --functions=linkage --demangle $candidate 2>$null
+              $text = ($answer -join ' | ')
+              if ($text -match '\.(cpp|h|hpp|c):\d+') { Write-Host ("  fault - {0} byte(s): {1}" -f $back, $text) }
+            }
           }
       - name: Upload the crash reports and the event log
         if: always()
@@ -1254,6 +1344,29 @@ jobs:
         with:
           name: filmdraft2027-crashes-events-windows
           path: crashes-out/**
+
+      # A step that starts the program and loses it to an exception inside a window callback ends the job with an exit
+      # code and nothing else: 0xC000041D (-1073740771) on main's own run 50822546869, in the light-theme panels picture,
+      # and again on a branch run in the Arabic workspace picture. The stack the program writes lived under
+      # %LOCALAPPDATA%\FilmDraft Pro and went away with the runner, so the crash could be described but never named.
+      # This copies the crash record into the job's files and uploads it whether the job passed or failed.
+      - name: Collect the crash record
+        if: always()
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crash-record | Out-Null
+          foreach ($n in @('Crashes', 'events.log', 'hang.dmp')) {
+            $p = Join-Path $d $n
+            if (Test-Path $p) { Copy-Item $p -Destination crash-record -Recurse -Force }
+          }
+          Get-ChildItem crash-record -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+      - name: Keep the crash record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-record
+          path: crash-record
           if-no-files-found: warn
 
   # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
@@ -1499,6 +1612,25 @@ jobs:
         with:
           name: acceptance-files
           path: acceptance-out/exports/**
+          if-no-files-found: warn
+      # This job runs the program end to end, so a crash here leaves the same record behind as the picture steps.
+      - name: Collect the crash record
+        if: always()
+        shell: pwsh
+        run: |
+          $d = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path crash-record | Out-Null
+          foreach ($n in @('Crashes', 'events.log', 'hang.dmp')) {
+            $p = Join-Path $d $n
+            if (Test-Path $p) { Copy-Item $p -Destination crash-record -Recurse -Force }
+          }
+          Get-ChildItem crash-record -Recurse -File | ForEach-Object { Write-Host $_.FullName }
+      - name: Keep the crash record
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-record
+          path: crash-record
           if-no-files-found: warn
 
   # The early path of a screen: the steps run before the window is shown, and FILMDRAFT_SHOT's timer is what ends the
