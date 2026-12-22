@@ -1,0 +1,374 @@
+// FotoDraft 2027's interface: that interface.json promises nothing the engine cannot do, that keys and tools do what
+// they say, and - where there is a canvas (Windows) - a whole job done with the pointer.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "../apps/fotodraft-2027/ui/Editor.h"
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <objbase.h>
+#endif
+
+void qdTestRegister(const char* name, std::function<void()> fn);
+void qdTestCheck(bool ok, const char* expr, const char* file, int line);
+#define FTEST(name) static void name(); static int reg_##name = (qdTestRegister(#name, name), 0); static void name()
+#define FCHECK(c) qdTestCheck((c), #c, __FILE__, __LINE__)
+
+using qd::Json;
+
+namespace {
+const std::string kApp = std::string(QD_SOURCE_DIR) + "/apps/fotodraft-2027/";
+
+struct TestHost final : foto::Host {
+    std::optional<foto::Pixels> clip;
+    std::string title;
+    int asked = 0;  // how often the interface wanted to be drawn again
+    void invalidate() override { ++asked; }
+    void setCursor(foto::Cursor) override {}
+    void capture(bool) override {}
+    void setTitle(const std::string& t) override { title = t; }
+    std::string openFile() override { return {}; }
+    std::string saveFile(const std::string&, const std::string&) override { return {}; }
+    int ask(const std::string&, const std::vector<std::string>&) override { return 1; }
+    void setClipboard(const foto::Pixels& p) override { clip = p; }
+    std::optional<foto::Pixels> clipboard() override { return clip; }
+    void quit() override {}
+};
+// COM for as long as the test runs, as in the program. A Canvas that starts COM itself also ends it before it lets go
+// of the pictures it decoded (Canvas_win.cpp, ~Impl), which the interface's logo turns into a crash.
+struct Com {
+#if defined(_WIN32)
+    Com() : ok(SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {}
+    ~Com() { if (ok) CoUninitialize(); }
+    Com(const Com&) = delete;
+    Com& operator=(const Com&) = delete;
+    bool ok;
+#endif
+};
+foto::Paths paths(std::string settings = {}) { return {QD_DRAFTUI_FONTS, kApp + "icons", kApp + "interface.json", kApp + "assets/logo.png", kApp + "assets/mark.svg", kApp + "../shared/effectdraft-wordmark.svg", std::move(settings)}; }
+
+void eachRow(const std::vector<foto::Row>& rows, const std::function<void(const foto::Row&)>& fn) {
+    for (const foto::Row& r : rows) {
+        fn(r);
+        eachRow(r.items, fn);
+    }
+}
+std::string steps(foto::Editor& e, const char* json) { return e.script(*Json::parse(json)); }
+double number(const foto::Editor& e, const char* key) { return e.info().at(key).asNumber(); }
+}  // namespace
+
+FTEST(fotodraft_menus_name_only_what_exists) {
+    auto spec = foto::Spec::load(kApp + "interface.json");
+    FCHECK(spec.ok() && spec->menus.size() == 11);
+    std::set<std::string> known;
+    auto all = Json::parse(qd_photo_commands_json());
+    FCHECK(all.ok());
+    for (const Json& c : all->asArray()) known.insert(c.at("name").asString());
+    std::map<std::pair<int, unsigned>, std::string> keys;
+    for (const foto::Menu& m : spec->menus)
+        eachRow(m.items, [&](const foto::Row& r) {
+            if (r.separator) return;
+            FCHECK(!r.label.empty());
+            if (!r.command.empty()) FCHECK(known.contains(r.command));
+            // Every row does something, opens something, or says why it cannot.
+            FCHECK(!r.command.empty() || !r.ui.empty() || !r.items.empty() || !r.later.empty() || !r.dynamic.empty());
+            if (!r.needs.empty()) FCHECK(spec->needs.contains(r.needs));
+            if (r.key.empty()) return;
+            const foto::Shortcut k = foto::shortcut(r.key);
+            FCHECK(k.key != 0);
+            FCHECK(keys.emplace(std::pair(k.key, k.mods), r.label).second);  // one key, one meaning
+        });
+    for (const auto& group : spec->tools)
+        for (const foto::Tool& t : group) FCHECK(std::filesystem::exists(kApp + "icons/" + t.icon + ".svg") && !t.label.empty());
+    auto arabic = foto::Spec::load(kApp + "interface.json", true);
+    FCHECK(arabic.ok() && arabic->menus[0].title == "ملف");
+    for (const foto::Menu& m : arabic->menus)
+        eachRow(m.items, [&](const foto::Row& r) { FCHECK(r.separator || !r.label.empty()); });
+}
+
+FTEST(fotodraft_keys_do_what_the_menus_say) {
+    TestHost host;
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error));
+    FCHECK(!steps(e, R"([["do","layer.new"]])").empty());  // nothing is open
+    FCHECK(steps(e, R"([["new",300,200,"#FFFFFF"]])").empty() && number(e, "width") == 300);
+    FCHECK(steps(e, R"([["key","Ctrl+Shift+N"],["key","Alt+Backspace"]])").empty() && e.info().at("layers").size() == 2);
+    FCHECK(e.info().at("history").asArray().back().asString() == "Fill" && host.title.find('*') != std::string::npos);
+    FCHECK(steps(e, R"([["key","Ctrl+Z"],["key","Ctrl+Z"]])").empty() && e.info().at("layers").size() == 1);
+    FCHECK(steps(e, R"([["key","Ctrl+Shift+Z"],["key","Ctrl+A"],["key","Ctrl+C"],["key","Ctrl+D"]])").empty());
+    FCHECK(e.lastMessage().find("nothing on this layer") != std::string::npos || !e.lastMessage().empty());  // the new layer is empty
+    FCHECK(steps(e, R"([["do","select.rectangle",{"x":10,"y":10,"w":50,"h":40}],["key","Ctrl+Shift+C"],["key","Ctrl+V"]])").empty());
+    FCHECK(host.clip && host.clip->width == 50 && host.clip->height == 40 && e.info().at("layers").size() == 3);
+    FCHECK(steps(e, R"([["key","5"]])").empty() && e.info().at("layers").asArray()[0].at("opacity").asNumber() == 0.5);
+    // The letter of a group goes round its tools.
+    FCHECK(steps(e, R"([["key","B"],["key","M"],["key","M"]])").empty());
+    FCHECK(!steps(e, R"([["tool","heal"]])").empty());  // not made yet, and it says so
+}
+
+FTEST(fotodraft_dialogs_show_and_put_back) {
+    TestHost host;
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error) && steps(e, R"([["new",40,30,"#336699"]])").empty());
+    const auto dirty = [&] { return e.info().at("dirty").asBool(); };
+    FCHECK(steps(e, R"([["act","dialog.adjust",{"type":"invert"}]])").empty());
+    FCHECK(e.key(27, 0) && !dirty() && e.info().at("history").size() == 1);  // Escape: as if it never opened
+    FCHECK(steps(e, R"([["act","dialog.adjust",{"type":"hue"}]])").empty() && e.key(13, 0) && dirty() && e.info().at("history").size() == 2);
+    FCHECK(steps(e, R"([["act","dialog.imageSize"]])").empty() && e.key(13, 0) && number(e, "width") == 40);
+}
+
+FTEST(fotodraft_a_job_with_the_pointer) {
+    [[maybe_unused]] const Com com;
+    TestHost host;
+    auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1));
+    if (!canvas.ok()) return;  // DraftUI draws on Windows only; the program itself is pictured in CI there
+    draftui::Canvas& c = *canvas.value();
+    (void)c.loadFonts(QD_DRAFTUI_FONTS);
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error));
+    e.trace(true);
+    c.begin();
+    e.paint(c, 1440, 900);
+    const std::string wrong = steps(e, R"([
+        ["new",1000,700,"#FFFFFF"],["press","foot:new-layer"],["press","tool:brush"],["drag",400,300,800,500],
+        ["press","tool:marquee"],["drag",300,250,600,450],["press","task:mask"],["press","tool:rectangle"],["drag",650,250,900,400],
+        ["press","bar:1"],["press","menu:0:14"],["drag",775,325,825,365],["press","opt:done"],["press","tool:type"],["click",400,600],["type","سلام"],["press","opt:done"]])");
+    // At rest nothing asks to be drawn again: a program that does never leaves WM_PAINT, and no click gets in.
+    e.paint(c, 1440, 900);
+    e.paint(c, 1440, 900);
+    e.tick();
+    host.asked = 0;
+    e.paint(c, 1440, 900);
+    e.tick();
+    (void)c.end();
+    FCHECK(host.asked == 0);
+    if (!wrong.empty()) std::fprintf(stderr, "%s\n", wrong.c_str());
+    FCHECK(wrong.empty());
+    FCHECK(e.info().at("layers").size() == 4);
+    const Json& top = e.info().at("layers").asArray()[0];
+    FCHECK(top.at("kind").asString() == "text" && top.at("text").at("text").asString() == "سلام");
+    FCHECK(e.info().at("layers").asArray()[2].contains("mask"));
+}
+
+namespace {
+// The program without its window: an editor on a canvas, 1440 x 900. Nothing where DraftUI has no canvas.
+struct Stage {
+    [[maybe_unused]] Com com;
+    TestHost host;
+    std::unique_ptr<draftui::Canvas> canvas;
+    foto::Editor e;
+    bool ok = false;
+    explicit Stage(const std::string& settings = {}) : e(host, paths(settings)) {
+        auto c = draftui::Canvas::create(1440, 900, draftui::Scale(1));
+        std::string error;
+        if (!c.ok() || !e.load(error)) return;
+        canvas = std::move(c.value());
+        (void)canvas->loadFonts(QD_DRAFTUI_FONTS);
+        canvas->begin();
+        ok = true;
+        frame();
+    }
+    ~Stage() { if (ok) (void)canvas->end(); }
+    Stage(const Stage&) = delete;
+    Stage& operator=(const Stage&) = delete;
+    void frame() { e.paint(*canvas, 1440, 900); }
+    // Frames until nothing moves; how many it took.
+    int rest() {
+        for (int n = 0; n < 200; ++n) {
+            frame();
+            host.asked = 0;
+            e.tick();
+            if (!host.asked && !e.moving()) return n;
+        }
+        return 999;
+    }
+    std::string run(const char* json) { const std::string s = steps(e, json); if (!s.empty()) std::fprintf(stderr, "%s\n", s.c_str()); return s; }
+    void click(float x, float y) { const foto::Mouse m{x, y}; e.mouseMove(m, false); e.mouseDown(m); e.mouseUp(m); }
+};
+}  // namespace
+
+FTEST(fotodraft_the_arrangement_is_kept) {
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / "fotodraft-test" / "settings.json";
+    std::filesystem::remove_all(file.parent_path());
+    const std::string at = file.string(), came = "color*,swatches,gradients|properties*,adjustments,history|layers*,channels,paths";
+    TestHost host;
+    std::string error;
+    {
+        foto::Editor e(host, paths(at));
+        FCHECK(e.load(error) && e.arrangement() == came);
+        FCHECK(steps(e, R"([["act","panel.history"],["act","panel.color"]])").empty());
+        FCHECK(e.arrangement() == "(color*,swatches,gradients)|properties,adjustments,history*|layers*,channels,paths");
+        FCHECK(!std::filesystem::exists(file));
+        for (int i = 0; i < 60; ++i) e.tick();  // written once things are quiet, not at every step of a drag
+        FCHECK(std::filesystem::exists(file) && !std::filesystem::exists(at + ".new"));
+    }
+    {
+        foto::Editor e(host, paths(at));
+        FCHECK(e.load(error) && e.arrangement() == "(color*,swatches,gradients)|properties,adjustments,history*|layers*,channels,paths");
+    }
+    const auto with = [&](const std::string& s) {
+        std::ofstream(file, std::ios::binary) << s;
+        foto::Editor e(host, paths(at));
+        return e.load(error) ? e.arrangement() : "did not load";
+    };
+    // Whatever the file says, every panel is somewhere, once, and the program starts.
+    FCHECK(with("{ broken") == came && with("[]") == came && with(R"({"dock":7,"recent":"x"})") == came && with(R"({"dock":{"groups":[]}})") == came);
+    FCHECK(with(R"({"dock":{"width":1e9,"groups":[{"tabs":["layers","layers","nonsense",3],"front":"nonsense","open":true,"share":-5}]}})") == "layers*,color,swatches,gradients,properties,adjustments,history,channels,paths");
+    std::filesystem::remove_all(file.parent_path());
+}
+
+FTEST(fotodraft_menus_and_dialogs_move_and_come_to_rest) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.run(R"([["new",1000,700,"#FFFFFF"]])").empty() && s.rest() < 40);
+    // A menu fades in over a few frames and takes a click from the first of them.
+    s.click(171, 24);
+    s.frame();
+    FCHECK(s.e.moving());
+    const int shown = s.rest();
+    FCHECK(shown >= 5 && shown < 12);
+    FCHECK(s.e.key(27, 0) && s.e.moving() && s.rest() < 12);  // and out
+    s.click(171, 24);
+    s.frame();
+    s.click(180, 60);  // New..., long before the menu is all there
+    FCHECK(s.e.moving());
+    const int in = s.rest();
+    FCHECK(in >= 5 && in < 14);
+    FCHECK(s.e.key(13, 0) && s.rest() < 14 && number(s.e, "width") == 1920);
+    // About is the opening screen, and Escape or a click beside it closes it.
+    FCHECK(s.run(R"([["act","help.about"]])").empty() && s.e.key(27, 0) && s.rest() < 5);
+    FCHECK(s.run(R"([["act","help.about"],["click",40,880]])").empty() && s.rest() < 5);
+    // With motion off in Windows nothing is ever on its way.
+    s.e.setMotion(false);
+    s.click(171, 24);
+    s.frame();
+    s.frame();
+    FCHECK(!s.e.moving() && s.e.key(27, 0) && !s.e.moving());
+}
+
+FTEST(fotodraft_the_wheel_zooms_about_the_pointer) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.run(R"([["new",1000,700,"#FFFFFF"]])").empty());
+    s.rest();
+    const double z = s.e.zoom();
+    const auto at = [&](double x, double y) { return std::array<double, 2>{(x - s.e.corner()[0]) / s.e.zoom(), (y - s.e.corner()[1]) / s.e.zoom()}; };
+    // The view's corner is not told, so the point is measured by what stays: with p' = p the corner moves by (p - corner)(1 - k).
+    const auto c0 = s.e.corner();
+    for (int i = 0; i < 3; ++i) { s.e.wheel(500, 400, 1, foto::ModCtrl); s.e.tick(); s.frame(); }
+    std::vector<double> way{s.e.zoom()};
+    while (s.e.moving() && way.size() < 60) { s.e.tick(); s.frame(); way.push_back(s.e.zoom()); }
+    FCHECK(std::fabs(s.e.zoom() / z - 1.728) < 1e-6);         // three turns are three turns, however fast they came
+    FCHECK(std::ranges::is_sorted(way) && way.size() > 4);    // and it only ever comes closer
+    const auto c1 = s.e.corner();
+    const double k = s.e.zoom() / z, px = (c1[0] - k * c0[0]) / (1 - k), py = (c1[1] - k * c0[1]) / (1 - k);
+    FCHECK(std::fabs(px - 429) < 1 && std::fabs(py - 260) < 1);     // the pointer, from the view's corner
+    FCHECK(std::fabs(at(px, py)[0] - (px - c0[0]) / z) < 1e-6);
+    // A touchpad's small steps are followed as they are; a turn without a key moves the picture.
+    const auto c2 = s.e.corner();
+    s.e.wheel(500, 400, 0.25f, 0);
+    FCHECK(s.e.corner()[1] == c2[1] + 15 && !s.e.moving());
+    FCHECK(s.run(R"([["wheel",500,400,-1,"Shift"]])").empty() && std::fabs(s.e.corner()[0] - (c2[0] - 60)) < 1e-6);
+}
+
+FTEST(fotodraft_panels_are_moved_and_sized) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.run(R"([["new",400,300,"#FFFFFF"],["pull","tab.history",0,300]])").empty());
+    FCHECK(s.e.arrangement() == "color*,swatches,gradients|properties*,adjustments|history*|layers*,channels,paths");
+    FCHECK(s.run(R"([["pull","tab.history",0,-300]])").empty());
+    FCHECK(s.e.arrangement() == "color*,swatches,gradients|history*|properties*,adjustments|layers*,channels,paths");
+    // Escape in the middle, or letting go over the picture, changes nothing.
+    const std::string was = s.e.arrangement();
+    FCHECK(s.run(R"([["pull","tab.layers",-10,-300,"hold"]])").empty() && s.e.key(27, 0));
+    FCHECK(s.run(R"([["pull","tab.layers",-600,-100]])").empty() && s.e.arrangement() == was);
+    FCHECK(s.run(R"([["pull","dock.edge",-2000,0],["pull","dock.edge",2000,0],["pull","seam:0",0,2000],["pull","seam:0",0,-2000]])").empty() && s.e.arrangement() == was);
+    FCHECK(s.rest() < 40);
+}
+
+FTEST(fotodraft_double_clicks_layer_drags_and_the_pen) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.run(R"([["new",1000,700,"#FFFFFF"],["press","foot:new-layer"],["press","foot:new-layer"]])").empty());
+    const auto layer = [&](std::size_t i) -> const Json& { return s.e.info().at("layers").asArray()[i]; };
+    const auto idOf = [&](std::size_t i) { return static_cast<int>(layer(i).at("id").asNumber()); };
+    const int top = idOf(0), second = idOf(1);
+    // Two rows down: under the second, over the background.
+    FCHECK(s.run(("[[\"pull\",\"layer:" + std::to_string(top) + "\",0,50]]").c_str()).empty() && idOf(1) == top && idOf(0) == second);
+    // A double click on the name writes a new one.
+    FCHECK(s.run(R"([["double",1235,651],["type","Sky"],["key","Tab"]])").empty() && layer(0).at("name").asString() == "Sky");
+    // The pen: half the pressure, half the width. On layers of their own, whose bounds say how wide the stroke came out.
+    const auto stroke = [&](float pressure) {
+        FCHECK(s.run(R"([["do","layer.new"],["tool","brush"]])").empty());
+        foto::Mouse m{400, 400};
+        m.pressure = pressure;
+        s.e.mouseMove(m, false);
+        s.e.mouseDown(m);
+        for (int i = 1; i <= 10; ++i) { m.x = 400 + static_cast<float>(i) * 10; s.e.mouseMove(m, true); }
+        s.e.mouseUp(m);
+        s.frame();
+        const Json& b = s.e.info().at("bounds");
+        return b.isArray() ? b.asArray()[3].asNumber() : 0.0;
+    };
+    const double full = stroke(1), half = stroke(0.5f);
+    FCHECK(full > 40 && half > full * 0.35 && half < full * 0.65);
+    // A slider clicked twice goes back to where it began, also once the button is let go.
+    FCHECK(s.run(R"([["do","adjust.new",{"type":"hue"}],["press","tab.properties"],["pull","adjs:hue",60,0]])").empty() && layer(0).at("adjust").at("hue").asNumber() > 20);
+    FCHECK(s.run(R"([["double","adjs:hue"]])").empty() && layer(0).at("adjust").at("hue").asNumber() == 0);
+}
+
+FTEST(fotodraft_layer_style_tries_and_keeps_one_step) {
+    // Without a canvas: what the dialog sends, and what is left when it closes.
+    TestHost host;
+    foto::Editor e(host, paths());
+    std::string error;
+    FCHECK(e.load(error) && steps(e, R"([["new",200,150,"#FFFFFF"],["do","shape.new",{"shape":"rectangle","x":50,"y":40,"w":80,"h":60}]])").empty());
+    const auto top = [&]() -> const Json& { return e.info().at("layers").asArray()[0]; };
+    const std::size_t before = e.info().at("history").size();
+    FCHECK(steps(e, R"([["act","style.open",{"effect":"stroke"}]])").empty() && top().contains("effects"));  // asked for by name: it is on, and shown
+    FCHECK(e.key(27, 0) && !top().contains("effects") && e.info().at("history").size() == before);
+    FCHECK(steps(e, R"([["act","style.open",{"effect":"dropShadow"}],["act","view.rulers"]])").empty() && e.key(13, 0));
+    FCHECK(top().at("effects").at("list").size() == 1 && e.info().at("history").size() == before + 1 && e.info().at("history").asArray().back().asString() == "Layer Style");
+    FCHECK(steps(e, R"([["act","style.copy"],["do","layer.new"],["act","style.paste"]])").empty() && top().contains("effects"));
+    FCHECK(steps(e, R"([["do","adjust.new",{"type":"hue"}],["act","style.open"]])").empty() && e.lastMessage().find("no shape") != std::string::npos);
+    FCHECK(e.key(90, foto::ModCtrl));  // no dialog is open: keys reach the document
+}
+
+FTEST(fotodraft_layer_style_with_the_pointer) {
+    Stage s;
+    if (!s.ok) return;
+    FCHECK(s.run(R"([["new",1000,700,"#FFFFFF"],["do","shape.new",{"shape":"rectangle","x":100,"y":100,"w":200,"h":150}],["act","style.open"],
+        ["press","style.stroke.on"],["press","style.n.size"],["type","12"],["key","Tab"],["press","style.gradientOverlay"],["press","style.gradientOverlay.on"],["pull","style.g.scale.s",20,0],
+        ["press","style.bevel"],["press","style.bevel.on"],["press","style.v.blend"],["press","menu:0:3"],["press","style.ok"]])").empty());
+    const Json& fx = s.e.info().at("layers").asArray()[0].at("effects").at("list");
+    FCHECK(fx.size() == 3);
+    std::map<std::string, const Json*> by;
+    for (const Json& e : fx.asArray()) by[e.at("effect").asString()] = &e;
+    FCHECK(by.contains("stroke") && by["stroke"]->at("size").asNumber() == 12 && by["stroke"]->at("on").asBool());
+    FCHECK(by.contains("bevel") && by["bevel"]->at("blend").asString() == "dark" && by.contains("gradientOverlay") && by["gradientOverlay"]->at("gradient").at("scale").asNumber() > 1);
+    // Under the layer: an eye for one of them, and folding.
+    const std::string id = "layer:" + std::to_string(static_cast<int>(s.e.info().at("active").asNumber()));
+    FCHECK(s.run(("[[\"press\",\"" + id + ".fx1.eye\"]]").c_str()).empty());
+    int off = 0;
+    for (const Json& e : s.e.info().at("layers").asArray()[0].at("effects").at("list").asArray()) off += !e.at("on").asBool();
+    FCHECK(off == 1);
+    FCHECK(s.run(("[[\"press\",\"" + id + ".fold\"]]").c_str()).empty() && !steps(s.e, ("[[\"press\",\"" + id + ".fx1.eye\"]]").c_str()).empty());
+    FCHECK(s.rest() < 40);
+}

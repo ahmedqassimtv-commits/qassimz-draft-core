@@ -2,13 +2,20 @@
 # through the C API only (EffectDraftCore.dll). The JSON the API returns is read with the engine's JSON source,
 # compiled into the program (the DLL exports no C++).
 # The interface: drawing, input, commands, the workspace (no window system in it).
-add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Arabic.cpp ui/Panels.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/Motion.cpp ui/AcceptanceScript.cpp)
+add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Arabic.cpp ui/Panels.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/Motion.cpp ui/AcceptanceScript.cpp ui/EffectsSweep.cpp)
 target_include_directories(filmdraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(filmdraft2027_ui PUBLIC draftui EffectDraftCore)
 # Sign-in (ui/AccountUi.cpp, docs/ACCOUNT_API.md): the release build opens only signed in to the account server.
 option(QD_REQUIRE_SIGN_IN "FilmDraft Pro opens only signed in (release builds)" OFF)
 set(QD_ACCOUNT_SERVER "" CACHE STRING "The Draft Space account server (https://...), empty until it exists")
+# The acceptance hooks the picture checks drive: FILMDRAFT_SHOT, FILMDRAFT_SCRIPT, FILMDRAFT_CLICK and the rest. Off
+# by default, so a build that ships has no environment variable that can steer the interface. The picture steps run a
+# build configured with this on, which is the only difference between that build and the shipped one.
+option(QD_UI_TEST_SEAMS "Compile the acceptance hooks the picture checks drive (never in a shipped build)" OFF)
+if(QD_UI_TEST_SEAMS)
+  target_compile_definitions(filmdraft2027_ui PUBLIC QD_UI_TEST_SEAMS=1)
+endif()
 target_compile_definitions(filmdraft2027_ui PRIVATE QD_ACCOUNT_SERVER="${QD_ACCOUNT_SERVER}")
 # ui/Version.h is the one copy of the product version. The tests read the splash board and the installer script from
 # the source tree to prove the three agree, so the interface carries the path to it.

@@ -147,6 +147,9 @@ public:
     // The acceptance run's own steps (see AcceptanceScript.cpp): std::nullopt when the step is not one of them, an
     // empty string when it ran, otherwise what failed.
     std::optional<std::string> runAcceptanceStep(const std::string& name, const qd::Json& prm);
+    // The effects sweep (EffectsSweep.cpp): every effect in the catalog added to a clip and read back.
+    std::optional<std::string> runEffectsSweep(const qd::Json& prm);
+    std::optional<std::string> runEffectsProbe(const qd::Json& prm);
     bool openProject(const std::string& path);
     bool canClose();  // asks to save changes
     void dropFiles(const std::vector<std::string>& paths, float x, float y);
@@ -457,6 +460,11 @@ private:
 
     // ---- drawing helpers (Ui.cpp)
     Color T(Color c) const;
+    // The colour of the window's own gap between panels. Not run through T(): the theme map moves a colour to the same
+    // step of the other ramp, and there is no step below the darkest one, so a near-black gap would come out white on the
+    // light theme. The relationship is what has to hold - the gap darker than the panel and darker than a picture's
+    // margin - and each theme gets the value that gives it.
+    Color gutter() const;
     void text(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
     float measure(std::string_view s, float size, int weight = 400, bool mono = false);
     void icon(std::string_view name, const Rect& r, Color c);
@@ -623,6 +631,7 @@ private:
         std::string dragging;             // the button being dragged
         int dragFromBar = -1;             // its place in the bar, when dragged from there
         struct { float x = 0, y = 0; } dragAt;
+        Rect anchor{};                     // the monitor's picture, where the card opens
         Rect barRect{};
         std::vector<float> barCentres;    // where the bar's buttons are, for a drop
     };
@@ -638,7 +647,10 @@ private:
     void openButtonEditor(bool program);
     void closeButtonEditor(bool keep);
     std::size_t barSlot(float x) const;
-    void paintButtonEditor(const Rect& pic);
+    // The Button Editor is an overlay: it is drawn in the layer above the panels, anchored over the monitor that
+    // opened it and clamped to the window, never to the panel - a popup cut to a panel's bounds is the defect the
+    // owner reported.
+    void paintButtonEditor(float w, float h);
     void dropMonitorButton(float x, float y);
     // Multicam.cpp (board Multicam): Multi-Camera View in the Program monitor
     struct MulticamState {
