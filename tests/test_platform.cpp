@@ -319,6 +319,32 @@ PTEST(bridge_clip_get_for_properties) {
     qd_project_free(p);
 }
 
+// An id sent as a number: the engine's ids pass 2^53, where a JSON number stops being exact, so the request is refused
+// with a sentence that names the parameter instead of being answered "sequence not found" for an object that is there.
+PTEST(bridge_refuses_an_id_sent_as_a_number) {
+    qd_project* p = qd_project_new("Ids");
+    const qd_id seq = qd_sequence_add(p, "Sequence 01", 1920, 1080, 25, 1);
+    PCHECK(seq != 0);
+    const std::string numeric = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":4612705536289276004,\"clip\":1}}";
+    auto r = Json::parse(qd_bridge_call(p, numeric.c_str(), "project.read"));
+    PCHECK(r.ok());
+    if (r) {
+        const Json& answer = r.value();
+        PCHECK(answer.at("result").isNull());
+        const std::string why = answer.at("error").asString();
+        PCHECK(why.find("'sequence'") != std::string::npos);
+        PCHECK(why.find("2^53") != std::string::npos && why.find("strings") != std::string::npos);
+    }
+    // The same id as a string is read, and reaches the project: it is not found because it is not this sequence's id,
+    // which is a different answer from the one above.
+    const std::string asText = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" +
+                               std::to_string(seq) + "\",\"clip\":\"1\"}}";
+    auto r2 = Json::parse(qd_bridge_call(p, asText.c_str(), "project.read"));
+    PCHECK(r2.ok());
+    if (r2) PCHECK(r2.value().at("error").asString().find("2^53") == std::string::npos);
+    qd_project_free(p);
+}
+
 // qd_media_waveform: the timeline's audio clips draw the file's real sound.
 // The Audio Track Mixer and Essential Sound read and set through the C API what the timeline holds.
 PTEST(track_levels_and_clip_audio_effects) {

@@ -175,6 +175,14 @@ jobs:
       # would do it is caught before it lands.
       - name: Board pictures are formats Windows decodes (no .webp, .exr or .psd)
         run: python3 tools/ci/check_board_assets.py
+      # docs/reference/README.md is the map of every page the owner sent us. Two docs branches merged twenty minutes
+      # apart left a row glued to the end of another row's last cell - one line holding two rows, which is valid
+      # markdown that no gate saw. This reads the table as a table: one row per page, one page per row, and every row
+      # with the header's number of cells, so a row appended to another row is caught by its own cell count.
+      - name: Every reference page has exactly one row in the index, and no row is two rows
+        run: |
+          python3 tools/ci/check_reference_index.py --self-test
+          python3 tools/ci/check_reference_index.py
       # A merge that leaves a conflict marker in a source file stops every job with "version control conflict marker
       # in file" - a red run for something the change never did. One second here, before anything is built.
       - name: No conflict marker in any tracked source file
@@ -431,7 +439,7 @@ jobs:
       # proves is that every Windows source (the _WIN32 code of the engine and of the qcore modules: transport,
       # process hardening, DPAPI, Authenticode, the isolated worker) compiles and its tests pass on Windows.
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release
       # The header is the promise; the DLL is what the app links against. A function declared QD_API that the
@@ -1370,6 +1378,34 @@ jobs:
           path: crash-record
           if-no-files-found: warn
 
+      # The seams are out of the build a person installs, and this job builds with them on because every picture and
+      # script step needs them. So the OFF build is proven here, on the same tree: reconfigure without the option (only
+      # the two translation units that read it rebuild), set FILMDRAFT_SHOT and FILMDRAFT_SCRIPT, and require that no
+      # picture appears and that the program is still running. Without this, a green pull request would only say that
+      # the ON build still takes pictures.
+      - name: The build without the seams ignores FILMDRAFT_SHOT and FILMDRAFT_SCRIPT
+        if: always()
+        shell: pwsh
+        run: |
+          cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=OFF
+          if ($LASTEXITCODE -ne 0) { Write-Error 'configure without QD_UI_TEST_SEAMS failed'; exit 1 }
+          cmake --build --preset windows-release --target FilmDraftPro2027
+          if ($LASTEXITCODE -ne 0) { Write-Error 'the build without the seams failed'; exit 1 }
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by the build without the seams'; exit 1 }
+          $shot = Join-Path $env:RUNNER_TEMP 'noseams-shot.png'
+          $script = Join-Path $env:RUNNER_TEMP 'noseams-script.json'
+          Set-Content -Path $script -Value '[["project.create",{"name":"NoSeams","location":"C:/noseams"}]]'
+          $env:FILMDRAFT_SHOT = $shot
+          $env:FILMDRAFT_SCRIPT = $script
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 25
+          $alive = -not $p.HasExited
+          if ($alive) { $p.Kill() }
+          if (Test-Path $shot) { Write-Error 'the build without the seams wrote a picture: the picture seam is compiled in'; exit 1 }
+          if (-not $alive) { Write-Error 'the build without the seams acted on FILMDRAFT_SCRIPT and exited: the script seam is compiled in'; exit 1 }
+          Write-Host 'no picture and still running: the seams are out of this build'
+
   # The GPU path is compiled on Linux (lavapipe) and, until now, nowhere on Windows: the job above turns it off, so a
   # shader or GPU-path change could reach main without MSVC ever compiling it. This job compiles it and runs the same
   # tests.
@@ -1410,7 +1446,7 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON 2>&1 | Tee-Object -FilePath configure-gpu.txt
+          cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON -DQD_UI_TEST_SEAMS=ON 2>&1 | Tee-Object -FilePath configure-gpu.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # QD_WITH_GPU=ON only asks for the backend: when the Vulkan SDK or glslangValidator is missing, CMake warns and
       # quietly turns it off, and this job would then be green while compiling none of the GPU path - the exact thing
@@ -1580,7 +1616,7 @@ jobs:
         with:
           arch: x64
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release
       - name: The job - cut, dissolve, grade, title, normalize, save, reopen, export every row
@@ -1594,6 +1630,128 @@ jobs:
           $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
           python tools/ci/acceptance_film.py --app $exe.FullName --cli $cli.FullName --out acceptance-out
           if ($LASTEXITCODE -ne 0) { Write-Error 'the acceptance run failed: the table above says which rows and why'; exit 1 }
+      # The board names every effect and every one of its parameters; the engine has its own name for each. This step
+      # asks the program for both sides of that: every effect in the catalog is put on a real clip, the clip is read
+      # back through clip.get - the call the Effect Controls panel makes - and one line per parameter is written. The
+      # app fails the step when an effect reports no parameters or cannot be swept at all, so a table with a hole in it
+      # cannot pass as a table.
+      # The sweep's single case, before the sweep: one effect added the way the sweep adds it, then the clip read back
+      # with every id printed - the clip the sweep held, the clip clip.get answered for, what the add returned, and the
+      # ids the clip reported before and after. A 129-effect run cannot tell "the add did nothing" from "the report
+      # left it out", and that difference decides which of the two is broken. The sweep does not run if this fails.
+      - name: One effect, added and read back - the sweep's single case
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'effects-probe'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $dir = $out -replace '\\','/'
+          $media = (Resolve-Path tests\media\acceptance\clip-a.mp4).Path -replace '\\','/'
+          $json = '[["project.create",{"name":"EffectsProbe","location":"' + $dir + '"}],' +
+                  '["sequence.create",{"name":"Probe","width":1920,"height":1080,"fps":25}],' +
+                  '["media.importChecked",{"files":["' + $media + '"]}],' +
+                  '["timeline.place",{"media":[0]}],' +
+                  '["effects.probe",{"type":"filter.blur"}]]'
+          try { $null = $json | ConvertFrom-Json } catch { Write-Error "the probe script is not valid JSON: $_"; exit 1 }
+          [System.IO.File]::WriteAllText("$out\script.json", $json, (New-Object System.Text.UTF8Encoding($false)))
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SCRIPT = "$out\script.json"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$out\trace.txt"
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$out\app.log" -RedirectStandardError "$out\app.err"
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Error 'the probe did not return within 5 minutes'; exit 1 }
+          Get-Content "$out\trace.txt" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$out\app.err" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$out\app.log" -ErrorAction SilentlyContinue | Write-Host
+          if ($p.ExitCode -ne 0) { Write-Error "the probe failed (exit $($p.ExitCode)): the lines above carry every id and every answer"; exit 1 }
+      - name: Keep what the probe said
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: effects-probe
+          path: |
+            effects-probe/script.json
+            effects-probe/trace.txt
+            effects-probe/app.log
+            effects-probe/app.err
+          if-no-files-found: warn
+      - name: The effects sweep - every effect in the catalog, and the parameters it reports
+        shell: pwsh
+        timeout-minutes: 30
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'effects-sweep'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $dir = $out -replace '\\','/'
+          $media = (Resolve-Path tests\media\acceptance\clip-a.mp4).Path -replace '\\','/'
+          $json = '[["project.create",{"name":"EffectsSweep","location":"' + $dir + '"}],' +
+                  '["sequence.create",{"name":"Sweep","width":1920,"height":1080,"fps":25}],' +
+                  '["media.importChecked",{"files":["' + $media + '"]}],' +
+                  '["timeline.place",{"media":[0]}],' +
+                  '["effects.sweep",{"out":"' + $dir + '/effects.tsv"}]]'
+          # The script is checked here, before the program is started: it is built by concatenation, and the first
+          # version of it closed the project.create object with ']]' instead of '}],' - not JSON at all, so every run
+          # failed before the program read a single step. A parse in the step says that in one line.
+          try { $parsed = $json | ConvertFrom-Json } catch { Write-Error "the sweep script is not valid JSON: $_"; exit 1 }
+          if (@($parsed).Count -lt 1) { Write-Error 'the sweep script has no steps'; exit 1 }
+          # Written byte for byte: UTF-8 with no BOM and no added line ending, so the bytes the program reads are the
+          # bytes printed above.
+          [System.IO.File]::WriteAllText("$out\script.json", $json, (New-Object System.Text.UTF8Encoding($false)))
+          if (-not (Test-Path "$out\script.json")) { Write-Error 'the sweep script was not written'; exit 1 }
+          $bytes = [System.IO.File]::ReadAllBytes("$out\script.json")
+          Write-Host "the script file holds $($bytes.Length) bytes, first four: $(($bytes[0..3] | ForEach-Object { $_.ToString('x2') }) -join ' ')"
+          Write-Host $json
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SCRIPT = "$out\script.json"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$out\trace.txt"
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$out\app.log" -RedirectStandardError "$out\app.err"
+          $failed = $false
+          if (-not $p.WaitForExit(600000)) { $p.Kill(); Write-Host 'HANG: the sweep did not return within 10 minutes'; $failed = $true }
+          Get-Content "$out\app.log" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$out\app.err" -ErrorAction SilentlyContinue | Write-Host
+          if (-not $failed -and $p.ExitCode -ne 0) { Write-Host "the sweep exited with $($p.ExitCode)"; $failed = $true }
+          if (-not (Test-Path "$out\effects.tsv")) { Write-Host 'the sweep wrote no table'; $failed = $true }
+          else {
+            $rows = @(Get-Content "$out\effects.tsv" | Select-Object -Skip 1)
+            $kinds = @($rows | ForEach-Object { ($_ -split "`t")[0] } | Sort-Object -Unique)
+            Write-Host "$($rows.Count) parameter rows from kinds: $($kinds -join ', ')"
+            if ($rows.Count -lt 1) { Write-Host 'the sweep table has no parameter rows'; $failed = $true }
+          }
+          if ($failed) {
+            # A failure has to say what the program was given, what it answered and how far it got. The first runs of
+            # this step failed with "exited with 2" and an empty stderr, which reads as "an effect did not report" when
+            # the truth was that the program said nothing at all - so each of the three is printed even when empty.
+            Write-Host '--- the script the run was given'
+            Write-Host "FILMDRAFT_SCRIPT = $($env:FILMDRAFT_SCRIPT)"
+            if (Test-Path "$out\script.json") { Write-Host (Get-Content "$out\script.json" -Raw) } else { Write-Host 'script.json: not written' }
+            Write-Host '--- what the program answered'
+            foreach ($name in @('app.err', 'app.log')) {
+              $lines = @(Get-Content "$out\$name" -ErrorAction SilentlyContinue)
+              if ($lines.Count -eq 0) { Write-Host "$($name): empty - the program said nothing on this channel" }
+              else { Write-Host "$($name):"; $lines | Write-Host }
+            }
+            Write-Host '--- the steps it recorded'
+            if (Test-Path "$out\trace.txt") {
+              $trace = @(Get-Content "$out\trace.txt")
+              if ($trace.Count -eq 0) { Write-Host 'trace.txt: empty - the run ended before its first step' } else { $trace | Write-Host }
+            } else { Write-Host 'trace.txt: not written' }
+            Write-Host "--- exit code: $($p.ExitCode)"
+            Write-Error 'the effects sweep failed; the four sections above say what it was given, what it answered, how far it got and how it ended'
+            exit 1
+          }
+      - name: The effects table
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: effects-sweep
+          path: |
+            effects-sweep/effects.tsv
+            effects-sweep/app.log
+            effects-sweep/app.err
+            effects-sweep/trace.txt
+          if-no-files-found: warn
       - name: What the run said and what it measured
         if: always()
         uses: actions/upload-artifact@v4
@@ -1670,7 +1828,7 @@ jobs:
         with:
           arch: x64
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release
       # The case he hit first: a file the checker refuses. This runs BEFORE the clean runs, because a clean import

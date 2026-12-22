@@ -1176,7 +1176,12 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     },
     [this, id](const Mouse&) {
         m_dragClip = 0;
-        if (m_dragMoved && qd_clip_move(m_project, m_seq, id, m_dragStart, 0) != 1) m_host.ask("Move", qd_last_error(), 1);
+        // A clip dropped on another clip on the same track lands where it was dropped and covers it: the move
+        // overwrites the covered part of whatever it lands on, the way an editor does, instead of being refused with
+        // "clips would overlap on V1". The engine's rule is unchanged - this call trims the covered clips, moves this
+        // one, and then runs the same invariant. The dialog is left for a move that genuinely cannot be made at all.
+        if (m_dragMoved && qd_clip_move_overwrite(m_project, m_seq, id, m_dragStart, 0) != 1)
+            m_host.ask("Move", qd_last_error(), 1);
         if (m_dragMoved) edited();
     },
     Cursor::Arrow);

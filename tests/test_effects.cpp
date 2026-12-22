@@ -3,14 +3,17 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <map>
 #include <string>
 
 #include "qd/gpu/Gpu.h"
+#include "qd/fx/Effect.h"
 #include "qd/graph/Node.h"
 #include "qd/render/Renderer.h"
 #include "qd/project/Package.h"
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <thread>
 #include "test_must.h"
 
@@ -655,4 +658,43 @@ ETEST(timecode_burns_in_smpte_and_advances_with_time_and_offset) {
     n->setFloat("format", 1.0f); // Frames vs SMPTE
     auto frames = n->process(c1, std::span<const ConstImagePtr>(&src, 1));
     ECHECK(frames && ops::meanAbsDiff(*f1, *frames) > 1e-3f);
+}
+
+// The effect folders: the user's copy wins over the one shipped with the program, and a folder that does not read is
+// refused with its reason instead of stopping the scan or hiding the effects that did read.
+ETEST(effect_folders_read_user_first_and_refuse_a_broken_manifest) {
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "qd-effect-scan-test";
+    std::filesystem::remove_all(root);
+    const auto write = [](const std::filesystem::path& folder, const std::string& id, const std::string& name) {
+        std::filesystem::create_directories(folder);
+        std::ofstream(folder / "effect.json")
+            << R"({"id":")" << id << R"(","name":")" << name << R"(","version":"1.0.0","category":"video","library":")"
+            << id << R"(.so","parameters":[]})";
+    };
+    const auto user = root / "user", shipped = root / "shipped";
+    write(shipped / "glow", "glow", "Glow shipped");
+    write(shipped / "blur", "blur", "Blur");
+    write(user / "glow", "glow", "Glow user");        // same id: the user's copy wins
+    write(user / "extra", "extra", "Extra");          // only the user has it
+    std::filesystem::create_directories(user / "broken");  // no manifest at all: refused, not fatal
+
+    const fx::EffectScan scan = fx::scanEffectFolders(user.string(), shipped.string());
+    // The order inside a folder is the filesystem's, so what is checked is the set and where each one came from, not
+    // the order they were listed in. The precedence is the part that matters: the user's copy of glow, not the shipped
+    // one, and glow only appears once.
+    ECHECK(scan.accepted.size() == 3);
+    ECHECK(scan.refused.size() == 1);
+    std::map<std::string, const fx::EffectScan::Accepted*> found;
+    for (const auto& a : scan.accepted) found[a.manifest.id] = &a;
+    ECHECK(found.count("glow") == 1);
+    ECHECK(found.count("extra") == 1);
+    ECHECK(found.count("blur") == 1);
+    if (found.count("glow")) {
+        ECHECK(found["glow"]->manifest.name == "Glow user");  // the user's copy wins over the shipped one
+        ECHECK(found["glow"]->folder.find("user") != std::string::npos);
+    }
+    if (found.count("blur")) ECHECK(found["blur"]->folder.find("shipped") != std::string::npos);
+    if (found.count("extra")) ECHECK(found["extra"]->folder.find("user") != std::string::npos);
+    ECHECK(scan.refused[0].path.find("broken") != std::string::npos);
+    std::filesystem::remove_all(root);
 }

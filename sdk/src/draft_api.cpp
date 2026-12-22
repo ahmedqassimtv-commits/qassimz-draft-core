@@ -27,6 +27,7 @@
 #include "qd/interop/Interchange.h"
 #include "qd/color/ColorManagement.h"
 #include "qd/media/Media.h"
+#include "qd/fx/Effect.h"
 #include "qd/perf/Profile.h"
 #include "qd/project/AutoProxy.h"
 #include "qd/text/GraphicsTemplate.h"
@@ -455,6 +456,47 @@ int qd_adobe_effects_scan(const char* directory) {
     auto r = qd::plugins::scanAdobe(directory);
     return r ? 1 : fail(r.error().message);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+namespace {
+qd::fx::EffectScan g_effects;  // the last scan: what the program reads, and what it refused
+}
+
+int qd_effects_scan(const char* user_directory, const char* shipped_directory) {
+    try {
+    // The user's folder first: an id installed there wins over the same id shipped with the program.
+    g_effects = qd::fx::scanEffectFolders(user_directory ? user_directory : "",
+                                         shipped_directory ? shipped_directory : "");
+    return int(g_effects.accepted.size());
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_effects_json(void) {
+    try {
+    static thread_local std::string out;
+    Json root = Json::object();
+    Json effects = Json::array();
+    for (const auto& a : g_effects.accepted) {
+        Json e = Json::object();
+        e["id"] = a.manifest.id;
+        e["name"] = a.manifest.name;
+        e["version"] = a.manifest.version;
+        e["category"] = a.manifest.category;
+        e["folder"] = a.folder;
+        effects.push(std::move(e));
+    }
+    Json refused = Json::array();
+    for (const auto& r : g_effects.refused) {
+        Json e = Json::object();
+        e["path"] = r.path;
+        e["reason"] = r.reason;
+        refused.push(std::move(e));
+    }
+    root["effects"] = std::move(effects);
+    root["refused"] = std::move(refused);
+    out = root.dump();
+    return out.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
 }
 
 int qd_adobe_effects_scan_installed(void) {
@@ -2716,6 +2758,14 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
     auto needProject = [&](bool write) -> bool {
         return p && granted(perms, write ? "project.write" : "project.read");
     };
+    // An id is 64-bit and passes 2^53, where a JSON number stops being exact. A request that carries one as a number
+    // has already lost its low bits by the time it is parsed here, so it is refused with a sentence that names the
+    // parameter, instead of being read into a different id and answered "not found" for an object the caller can see.
+    // One door: every method reads its ids from these params, and no parameter of this API is legitimately above 2^53.
+    for (const auto& [key, value] : a.asObject())
+        if (value.isNumber() && (value.asNumber() > 9007199254740992.0 || value.asNumber() < -9007199254740992.0))
+            return error("the '" + key + "' value is a number above 2^53, where a JSON number loses precision: "
+                         "send ids as strings");
 
     if (m == "engine.info") {
         Json j = Json::object();

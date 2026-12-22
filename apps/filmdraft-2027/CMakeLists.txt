@@ -2,7 +2,7 @@
 # through the C API only (EffectDraftCore.dll). The JSON the API returns is read with the engine's JSON source,
 # compiled into the program (the DLL exports no C++).
 # The interface: drawing, input, commands, the workspace (no window system in it).
-add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Arabic.cpp ui/Panels.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/Motion.cpp ui/AcceptanceScript.cpp)
+add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Arabic.cpp ui/Panels.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/Motion.cpp ui/AcceptanceScript.cpp ui/EffectsSweep.cpp)
 target_include_directories(filmdraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(filmdraft2027_ui PUBLIC draftui EffectDraftCore)
@@ -15,6 +15,17 @@ target_compile_definitions(filmdraft2027_ui PRIVATE QD_ACCOUNT_SERVER="${QD_ACCO
 target_compile_definitions(filmdraft2027_ui PUBLIC FILMDRAFT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 if(QD_REQUIRE_SIGN_IN)
   target_compile_definitions(filmdraft2027_ui PRIVATE QD_REQUIRE_SIGN_IN=1)
+endif()
+# The UI test seams: FILMDRAFT_SHOT, FILMDRAFT_SCRIPT, FILMDRAFT_CLICK and the rest of that family let a run drive the
+# program from outside - take a picture, run a script that imports media and presses controls, click a control. That
+# belongs to the builds that test the program, not to the one a person installs, so it is an option that defaults off
+# and the test and CI builds turn on. In a build without it every one of those names reads as unset.
+# The option sits at the top level of this file, not inside a branch: CMake only reads a -D for a name that some
+# option() or cache set declares, and a configure that never reaches the declaration reports it as "not used by the
+# project" and builds with the seams off - which is how the first version of this change broke every picture step.
+option(QD_UI_TEST_SEAMS "Compile the UI test seams into the program (pictures, scripts, clicks)" OFF)
+if (QD_UI_TEST_SEAMS)
+  target_compile_definitions(filmdraft2027_ui PUBLIC QD_UI_TEST_SEAMS=1)
 endif()
 target_compile_features(filmdraft2027_ui PUBLIC cxx_std_20)
 if(MSVC)

@@ -30,3 +30,27 @@ A header-only C++ library for tracking how impure a function is - whether it may
 ## cppeff
 
 A research paper on effect handlers in C++ - algebraic effects, lightweight concurrency, generators, coroutines - built on boost.context. Another name collision with visual effects. Not adopted: the engine's concurrency and coroutine model is already settled, and this would replace it rather than extend it.
+
+## Addendum
+
+These arrived after the page above was written. Same rule: what it is, its licence, the verdict, and what would reopen it.
+
+### Adobe Source Libraries - `adam`, the expression language
+
+Recorded under the entry above as deferred, with one correction: `adam` is about 2,800 lines and is a full language - parser, evaluator, virtual machine, dictionaries, arrays, and tests in the repository. It is the piece that would let a property be driven by an equation instead of a number. It is not standalone: `adobe/config.hpp` includes `<boost/config.hpp>`, and a compile attempt stopped exactly there. Taking it also drags in a slice of ASL headers (eve, dictionary, any_regular, name, string, forest, static_table, extents, layout_attributes, poly_placeable). So the real decision is not "adam or not" - it is "Boost inside the engine or not", and that decision has not been taken. Reopen when expressions enter the plan.
+
+### qtlottie
+
+MIT wrapper by wangwenx190 that loads Skottie or rlottie at run time and gives Qt Widgets and Qt Quick a Lottie player. Not adopted, because the wrapper is not the interesting part: Skottie is already inside Skia and the engine renders on Skia. The interesting part is Lottie playback itself - a Bodymovin JSON animation running as UI animation or as a clip on the timeline - and that is a deferred feature, not in v1. Reopen when the timeline takes animated assets.
+
+### imagelize
+
+MIT, header-only, measures contrast and brightness of an image. Not adopted: the engine already analyses images for scopes and colour, and two metrics do not justify a second path.
+
+### libboard
+
+LGPLv3 (and CeCILL-C), a C++ library that draws and exports vector graphics as PostScript, SVG and FIG. Not adopted: LGPLv3 in a closed-source program means dynamic linking, relink rights and notices - a real constraint - and vector export is not a v1 need.
+
+### Premiere GPU effects model
+
+Not a library - a section of Adobe's Premiere SDK guide about GPU effects. The rule worth keeping is recorded separately in [premiere-gpu-effects.md](premiere-gpu-effects.md): the renderer choice is made before work starts, never during a render.
