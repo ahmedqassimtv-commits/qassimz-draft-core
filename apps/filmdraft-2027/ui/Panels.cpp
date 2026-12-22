@@ -165,6 +165,13 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     } else if (!program) {
         text(m_project ? "Double-click a clip in Project to open it here" : "", {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::textOff, 400, 1);
     }
+    // Each monitor's picture rectangle and the panel it sits in, printed when asked, so a check can crop the seam
+    // between two panels instead of guessing where the boundary is: the gap the owner keeps rejecting is the one
+    // between the panels, and the picture's own margin inside one of them is not part of it.
+    if (std::getenv("FILMDRAFT_LOG_PANELS"))
+        std::fprintf(stderr, "panel picture: %s %g,%g %gx%g panel=%g,%g %gx%g gap=%g gutter=%02X%02X%02X\n", side.c_str(),
+                     double(pic.x), double(pic.y), double(pic.w), double(pic.h), double(b.x), double(b.y), double(b.w),
+                     double(b.h), double(S::panelGutter), int(gutter().r()), int(gutter().g()), int(gutter().b()));
     auto& ph = hit(pic, side + ":pic");
     ph.down = [this, program](const Mouse&) { m_sourceActive = !program; m_focus = program ? "program" : "source"; };
     ph.dbl = [this, program](const Mouse&) { m_sourceActive = !program; togglePlay(); };
@@ -304,7 +311,9 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     }
     iconButton(side + ":buttons", "plus", {b.right() - 30, y1 + 50, 22, 22}, 12, C::text,
                [this, program] { if (m_btnEdit.open) closeButtonEditor(false); else openButtonEditor(program); }, true, C::control);
-    if (editing) paintButtonEditor(pic);
+    // The card is drawn in the overlay layer, above every panel (paintDialog), so it is never clipped to this panel.
+    // All that is needed here is where this monitor's picture is, so the card can sit over it.
+    if (editing) m_btnEdit.anchor = pic;
 }
 
 // ---------------------------------------------------------------- Project (Main)
@@ -604,11 +613,11 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
             // Dragging an item onto the timeline places it there (Overwrite on the track under the pointer).
             startDrag(
                 [this, m0](const Mouse& mm) {
-                    if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_dragPanel = "media";
+                    if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Media;
                 },
                 [this, i](const Mouse& mm) {
-                    if (m_dragPanel != "media") return;
-                    m_dragPanel.clear();
+                    if (m_carried != Carried::Media) return;
+                    m_carried = Carried::None;
                     if (!inside(m_tlArea, mm.x, mm.y) || i >= int(m_media.size())) return;
                     const MediaView md = m_media[std::size_t(i)];
                     if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
