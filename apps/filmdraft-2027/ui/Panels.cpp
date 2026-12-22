@@ -994,7 +994,11 @@ void Editor::paintTimeline(const Rect& b) {
                 break;
             }
     }
+    // What the hand holds is drawn last, over everything it passes.
+    const bool carrying = m_gesture.on && m_gesture.moved && m_gesture.edit == pointer::Edit::Move && !m_gesture.copy;
+    for (const bool held : {false, true})
     for (const ClipView& c : m_clips) {
+        if ((carrying && m_gesture.clips.count(c.id) != 0) != held) continue;
         // A clip whose track index outlived its track is not drawn: indexing m_tracks with it is a read past the end.
         if (c.track >= m_tracks.size()) continue;
         const Placed at = placed(c);  // where it is, or where the hand is taking it

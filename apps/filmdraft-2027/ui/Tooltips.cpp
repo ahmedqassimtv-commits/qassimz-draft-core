@@ -68,7 +68,7 @@ void Editor::paintTooltip(float w, float h) {
     const float maxW = 280, pad = 9;
     const float titleW = measure(title, 11.5f, 600) + (keys.empty() ? 0 : measure(keys, 10.5f) + 18);
     float bw = titleW;
-    for (const auto& l : lines) bw = std::max(bw, std::min(maxW - 2 * pad, measure(l, l.size() > 40 ? 11.5f : 10.5f)));
+    for (const auto& l : lines) bw = std::max(bw, std::min(maxW - 2 * pad, measure(l, 11.5f) + 1));
     if (!why.empty()) bw = std::max(bw, measure(why, 11.5f));
     bw = std::min(maxW - 2 * pad, bw) + 2 * pad;
     float bh = 27;

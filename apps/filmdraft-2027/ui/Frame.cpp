@@ -81,7 +81,7 @@ void Editor::paint(Canvas& c, float width, float height) {
     // name from the picture, and the reason this line moved. Controls the dialog draws itself are washed after it, so
     // a pressed OK or Cancel still acknowledges the press.
     const std::size_t washedBeforeDialog = m_nextHits.size();
-    if (!m_pressed.empty())
+    if (!m_pressed.empty() && m_pressed != "tl:clips" && m_pressed != "tl:ruler")  // a place to work in, not a button
         for (std::size_t i = 0; i < washedBeforeDialog; ++i)
             if (m_nextHits[i].id == m_pressed) {
                 m_c->fillRect(m_nextHits[i].r, rgba(0x1313134D));
