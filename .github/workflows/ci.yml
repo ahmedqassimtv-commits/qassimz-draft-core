@@ -1523,6 +1523,47 @@ jobs:
       # back through clip.get - the call the Effect Controls panel makes - and one line per parameter is written. The
       # app fails the step when an effect reports no parameters or cannot be swept at all, so a table with a hole in it
       # cannot pass as a table.
+      # The sweep's single case, before the sweep: one effect added the way the sweep adds it, then the clip read back
+      # with every id printed - the clip the sweep held, the clip clip.get answered for, what the add returned, and the
+      # ids the clip reported before and after. A 129-effect run cannot tell "the add did nothing" from "the report
+      # left it out", and that difference decides which of the two is broken. The sweep does not run if this fails.
+      - name: One effect, added and read back - the sweep's single case
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not built'; exit 1 }
+          $out = Join-Path $PWD 'effects-probe'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $dir = $out -replace '\\','/'
+          $media = (Resolve-Path tests\media\acceptance\clip-a.mp4).Path -replace '\\','/'
+          $json = '[["project.create",{"name":"EffectsProbe","location":"' + $dir + '"}],' +
+                  '["sequence.create",{"name":"Probe","width":1920,"height":1080,"fps":25}],' +
+                  '["media.importChecked",{"files":["' + $media + '"]}],' +
+                  '["timeline.place",{"media":[0]}],' +
+                  '["effects.probe",{"type":"filter.blur"}]]'
+          try { $null = $json | ConvertFrom-Json } catch { Write-Error "the probe script is not valid JSON: $_"; exit 1 }
+          [System.IO.File]::WriteAllText("$out\script.json", $json, (New-Object System.Text.UTF8Encoding($false)))
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $env:FILMDRAFT_SCRIPT = "$out\script.json"
+          $env:FILMDRAFT_SCRIPT_TRACE = "$out\trace.txt"
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$out\app.log" -RedirectStandardError "$out\app.err"
+          if (-not $p.WaitForExit(300000)) { $p.Kill(); Write-Error 'the probe did not return within 5 minutes'; exit 1 }
+          Get-Content "$out\trace.txt" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$out\app.err" -ErrorAction SilentlyContinue | Write-Host
+          Get-Content "$out\app.log" -ErrorAction SilentlyContinue | Write-Host
+          if ($p.ExitCode -ne 0) { Write-Error "the probe failed (exit $($p.ExitCode)): the lines above carry every id and every answer"; exit 1 }
+      - name: Keep what the probe said
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: effects-probe
+          path: |
+            effects-probe/script.json
+            effects-probe/trace.txt
+            effects-probe/app.log
+            effects-probe/app.err
+          if-no-files-found: warn
       - name: The effects sweep - every effect in the catalog, and the parameters it reports
         shell: pwsh
         timeout-minutes: 30

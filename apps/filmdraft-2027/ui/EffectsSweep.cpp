@@ -70,6 +70,63 @@ qd::Json bridge(qd_project* p, const char* method, const std::string& params, st
 
 }  // namespace
 
+std::optional<std::string> Editor::runEffectsProbe(const qd::Json& prm) {
+    if (!m_project || !m_seq) return "effects.probe: no sequence: create one and place a clip on it first";
+    const std::string type = strp(prm, "type").empty() ? std::string("filter.blur") : strp(prm, "type");
+    qd_id pictureClip = 0;
+    int pictureTrack = -1;
+    for (const auto& c : m_clips)
+        if (c.track < m_tracks.size() && m_tracks[c.track].video && !pictureClip) {
+            pictureClip = c.id;
+            pictureTrack = int(c.track);
+        }
+    if (!pictureClip) return "effects.probe: no picture clip on the timeline";
+    std::fprintf(stderr, "probe: sequence %llu, picture clip %llu on track %d; the editor knows %zu clip(s) over %zu track(s), %zu selected\n",
+                 (unsigned long long)m_seq, (unsigned long long)pictureClip, pictureTrack, m_clips.size(), m_tracks.size(),
+                 m_selected.size());
+    const std::string params = "{\"sequence\":" + std::to_string(m_seq) + ",\"clip\":" + std::to_string(pictureClip) + "}";
+    std::string why;
+    auto report = [&](const char* when) -> std::optional<std::string> {
+        std::string why2;
+        const qd::Json clip = bridge(m_project, "clip.get", params, why2);
+        if (clip.isNull()) {
+            std::fprintf(stderr, "probe: %s clip.get failed: %s\n", when, why2.c_str());
+            return std::string("effects.probe: ") + when + " clip.get failed: " + why2;
+        }
+        std::string ids;
+        for (const auto& ej : clip.at("effects").asArray()) ids += (ids.empty() ? "" : ", ") + cell(ej.at("id").asString());
+        std::fprintf(stderr, "probe: %s clip.get answered for clip %s with %zu effect(s), ids [%s]\n", when,
+                     clip.at("id").asString().c_str(), clip.at("effects").asArray().size(), ids.c_str());
+        return std::nullopt;
+    };
+    if (auto bad = report("before:")) return bad;
+    const qd_id fx = qd_effect_add(m_project, m_seq, pictureClip, type.c_str());
+    std::fprintf(stderr, "probe: qd_effect_add(%s) answered %llu, last error \"%s\"\n", type.c_str(),
+                 (unsigned long long)fx, qd_last_error());
+    if (!fx) return "effects.probe: " + type + " could not be added: " + std::string(qd_last_error());
+    const qd::Json clip = bridge(m_project, "clip.get", params, why);
+    if (clip.isNull()) return "effects.probe: after the add, clip.get failed: " + why;
+    const std::string clipId = clip.at("id").asString();
+    const auto& effects = clip.at("effects").asArray();
+    std::string ids;
+    bool found = false;
+    for (const auto& ej : effects) {
+        const std::string id = ej.at("id").asString();
+        ids += (ids.empty() ? "" : ", ") + cell(id);
+        if (id == std::to_string(fx)) found = true;
+    }
+    std::fprintf(stderr, "probe: after the add, clip.get answered for clip %s with %zu effect(s), ids [%s]; the add returned %llu\n",
+                 clipId.c_str(), effects.size(), ids.c_str(), (unsigned long long)fx);
+    if (!found)
+        return "effects.probe: " + type + " was added as " + std::to_string(fx) + " and clip.get answered for clip " + clipId +
+               " with " + std::to_string(effects.size()) + " effect(s), not including it";
+    // Taken off again, so the probe leaves the timeline as it found it and can be run beside the sweep.
+    if (qd_effect_remove(m_project, m_seq, pictureClip, fx) != 1)
+        return "effects.probe: " + type + " was added and read back, but could not be taken off again: " + qd_last_error();
+    std::fprintf(stderr, "probe: %s was added, reported back and taken off again\n", type.c_str());
+    return std::nullopt;
+}
+
 std::optional<std::string> Editor::runEffectsSweep(const qd::Json& prm) {
     if (!m_project || !m_seq) return "effects.sweep: no sequence: create one and place a clip on it first";
     const std::string out = strp(prm, "out");
