@@ -38,11 +38,13 @@ struct Instance {
     VkInstance handle = VK_NULL_HANDLE;
     bool ok = false;
     Instance() {
-        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        VkApplicationInfo app{};
+        app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         app.pApplicationName = "FilmDraft Pro 2027";
         app.pEngineName = "Draft Core";
         app.apiVersion = VK_API_VERSION_1_1;
-        VkInstanceCreateInfo ci{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        VkInstanceCreateInfo ci{};
+        ci.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
         ci.pApplicationInfo = &app;
 #ifdef __APPLE__
         // MoltenVK is a "portability" implementation.
@@ -181,11 +183,13 @@ public:
         if (m_family == UINT32_MAX) return false;
 
         float prio = 1.0f;
-        VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+        VkDeviceQueueCreateInfo qci{};
+        qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         qci.queueFamilyIndex = m_family;
         qci.queueCount = 1;
         qci.pQueuePriorities = &prio;
-        VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+        VkDeviceCreateInfo dci{};
+        dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         dci.queueCreateInfoCount = 1;
         dci.pQueueCreateInfos = &qci;
 #ifdef __APPLE__
@@ -198,34 +202,40 @@ public:
 
         if (!chooseMemory()) return false;
 
-        VkCommandPoolCreateInfo cpi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        VkCommandPoolCreateInfo cpi{};
+        cpi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         cpi.queueFamilyIndex = m_family;
         vkCreateCommandPool(m_core->dev, &cpi, nullptr, &m_cmdPool);
-        VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        VkCommandBufferAllocateInfo cai{};
+        cai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         cai.commandPool = m_cmdPool;
         cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         cai.commandBufferCount = 1;
         vkAllocateCommandBuffers(m_core->dev, &cai, &m_cmd);
-        VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        VkFenceCreateInfo fci{};
+        fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
         vkCreateFence(m_core->dev, &fci, nullptr, &m_fence);
 
         VkDescriptorSetLayoutBinding b[kBindings];
         for (int i = 0; i < kBindings; ++i)
             b[i] = {static_cast<uint32_t>(i), VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
-        VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        VkDescriptorSetLayoutCreateInfo dl{};
+        dl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         dl.bindingCount = kBindings;
         dl.pBindings = b;
         vkCreateDescriptorSetLayout(m_core->dev, &dl, nullptr, &m_setLayout);
         VkPushConstantRange pcr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 128};
-        VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        VkPipelineLayoutCreateInfo pl{};
+        pl.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
         pl.setLayoutCount = 1;
         pl.pSetLayouts = &m_setLayout;
         pl.pushConstantRangeCount = 1;
         pl.pPushConstantRanges = &pcr;
         vkCreatePipelineLayout(m_core->dev, &pl, nullptr, &m_pipeLayout);
         VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * kBindings};
-        VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        VkDescriptorPoolCreateInfo dpi{};
+        dpi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         dpi.maxSets = kMaxSets;
         dpi.poolSizeCount = 1;
         dpi.pPoolSizes = &ps;
@@ -373,7 +383,8 @@ public:
         if (!p) return;
         if (m_setsUsed >= kMaxSets) flushLocked();
         beginLocked();
-        VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        VkDescriptorSetAllocateInfo ai{};
+        ai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
         ai.descriptorPool = m_descPool;
         ai.descriptorSetCount = 1;
         ai.pSetLayouts = &m_setLayout;
@@ -387,14 +398,14 @@ public:
             std::memcpy(table->mapped, d.table.data(), d.table.size_bytes());
         }
         VkDescriptorBufferInfo infos[kBindings];
-        VkWriteDescriptorSet writes[kBindings];
+        VkWriteDescriptorSet writes[kBindings]{};
         for (int i = 0; i < kBindings; ++i) {
             BufferPtr buf = m_dummy;
             if (i < 4 && i < static_cast<int>(d.textures.size()) && d.textures[i]) buf = static_cast<VkTexture*>(d.textures[i])->buffer;
             if (i == 4) buf = table;
             m_inFlight.push_back(buf); // keep alive until the GPU is done
             infos[i] = {buf->buf, 0, VK_WHOLE_SIZE};
-            writes[i] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[i].dstSet = set;
             writes[i].dstBinding = static_cast<uint32_t>(i);
             writes[i].descriptorCount = 1;
@@ -422,7 +433,8 @@ private:
 
     void beginLocked() {
         if (m_recording) return;
-        VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        VkCommandBufferBeginInfo bi{};
+        bi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(m_cmd, &bi);
         m_recording = true;
@@ -430,7 +442,8 @@ private:
 
     // Kernels and copies run in order: everything written so far is visible to what comes next.
     void barrierLocked() {
-        VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        VkMemoryBarrier mb{};
+        mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
         mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
         mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT |
                            VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_HOST_READ_BIT;
@@ -485,7 +498,8 @@ private:
     void flushLocked() {
         if (m_recording) {
             vkEndCommandBuffer(m_cmd);
-            VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            VkSubmitInfo si{};
+            si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
             si.commandBufferCount = 1;
             si.pCommandBuffers = &m_cmd;
             vkQueueSubmit(m_queue, 1, &si, m_fence);
@@ -515,7 +529,8 @@ private:
         b->core = m_core;
         b->size = size;
         b->host = host;
-        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        VkBufferCreateInfo bci{};
+        bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
         bci.size = size;
         bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -528,7 +543,8 @@ private:
             if (!(req.memoryTypeBits & (1u << type))) continue;
             const auto f = m_core->mem.memoryTypes[type].propertyFlags;
             if (mapped && !(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
-            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            VkMemoryAllocateInfo mai{};
+            mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
             mai.allocationSize = req.size;
             mai.memoryTypeIndex = type;
             r = vkAllocateMemory(m_core->dev, &mai, nullptr, &b->mem);
@@ -561,12 +577,15 @@ private:
         const ShaderBlob* blob = findShader(name);
         if (!blob) { QD_ERROR("GPU kernel '{}' not found", name); return nullptr; }
         Pipeline p;
-        VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        VkShaderModuleCreateInfo sm{};
+        sm.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
         sm.codeSize = blob->size * sizeof(uint32_t);
         sm.pCode = blob->code;
         vkCreateShaderModule(m_core->dev, &sm, nullptr, &p.module);
-        VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        cp.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        VkComputePipelineCreateInfo cp{};
+        cp.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        cp.stage = {};
+        cp.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         cp.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         cp.stage.module = p.module;
         cp.stage.pName = "main";
