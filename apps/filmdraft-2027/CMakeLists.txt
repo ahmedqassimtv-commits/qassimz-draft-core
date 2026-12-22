@@ -15,6 +15,15 @@ target_compile_definitions(filmdraft2027_ui PRIVATE QD_ACCOUNT_SERVER="${QD_ACCO
 target_compile_definitions(filmdraft2027_ui PUBLIC FILMDRAFT_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 if(QD_REQUIRE_SIGN_IN)
   target_compile_definitions(filmdraft2027_ui PRIVATE QD_REQUIRE_SIGN_IN=1)
+
+# The UI test seams: FILMDRAFT_SHOT, FILMDRAFT_SCRIPT, FILMDRAFT_CLICK and the rest of that family let a run drive the
+# program from outside - take a picture, run a script that imports media and presses controls, click a control. That
+# belongs to the builds that test the program, not to the one a person installs, so it is an option that defaults off
+# and the test and CI builds turn on. In a build without it every one of those names reads as unset.
+option(QD_UI_TEST_SEAMS "Compile the UI test seams into the program (pictures, scripts, clicks)" OFF)
+if (QD_UI_TEST_SEAMS)
+  target_compile_definitions(filmdraft2027_ui PUBLIC QD_UI_TEST_SEAMS=1)
+endif()
 endif()
 target_compile_features(filmdraft2027_ui PUBLIC cxx_std_20)
 if(MSVC)

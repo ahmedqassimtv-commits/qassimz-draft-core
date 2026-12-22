@@ -431,7 +431,7 @@ jobs:
       # proves is that every Windows source (the _WIN32 code of the engine and of the qcore modules: transport,
       # process hardening, DPAPI, Authenticode, the isolated worker) compiles and its tests pass on Windows.
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release
       # The header is the promise; the DLL is what the app links against. A function declared QD_API that the
@@ -1334,7 +1334,7 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON 2>&1 | Tee-Object -FilePath configure-gpu.txt
+          cmake --preset windows-release -B build\windows-gpu -DQD_WITH_GPU=ON -DQD_UI_TEST_SEAMS=ON 2>&1 | Tee-Object -FilePath configure-gpu.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # QD_WITH_GPU=ON only asks for the backend: when the Vulkan SDK or glslangValidator is missing, CMake warns and
       # quietly turns it off, and this job would then be green while compiling none of the GPU path - the exact thing
@@ -1504,7 +1504,7 @@ jobs:
         with:
           arch: x64
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release
       - name: The job - cut, dissolve, grade, title, normalize, save, reopen, export every row
@@ -1594,7 +1594,7 @@ jobs:
         with:
           arch: x64
       - name: Configure
-        run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
       - name: Build
         run: cmake --build --preset windows-release
       # The case he hit first: a file the checker refuses. This runs BEFORE the clean runs, because a clean import
