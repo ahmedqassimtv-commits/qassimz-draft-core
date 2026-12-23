@@ -2448,6 +2448,19 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     // The sound settings the page shows. 0 or "" means the format's own, so a page that offers nothing but the
     // format still exports what it always did.
     if (o->audio_bitrate > 0) eo.encode.audioBitrate = o->audio_bitrate;
+    if (o->rate_control < 0 || o->rate_control > 2) return fail("rate control: 0, 1 or 2");
+    if (o->rate_control) {
+        if (!(o->target_mbps >= 0.1 && o->target_mbps <= 800)) return fail("the target bit rate is between 0.1 and 800 Mbps");
+        using Rate = EncodeSettings::RateControl;
+        eo.encode.rateControl = o->rate_control == 1 ? Rate::Constant : Rate::Variable;
+        eo.encode.targetBitrate = std::llround(o->target_mbps * 1e6);
+        eo.encode.maxBitrate = std::llround(std::clamp(o->max_mbps, o->target_mbps, 800.0) * 1e6);
+    }
+    if (o->key_frame_distance > 0) eo.encode.gop = std::min(o->key_frame_distance, 10000);
+    eo.width = std::max(0, o->width);
+    eo.encode.audioSampleRate = std::max(0, o->audio_sample_rate);
+    eo.encode.audioChannels = std::clamp(o->audio_channels, 0, 2);
+    eo.usePreviews = o->use_previews != 0;
     const std::string audioCodec = o->audio_codec ? o->audio_codec : "";
     if (!audioCodec.empty() && audioCodec != f->audioCodec) {
         // Only a coding the format itself lists: a container handed one it refuses fails at write header, which is
@@ -2502,6 +2515,10 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     eo.encode.videoCodec = f->codec;
     eo.encode.container = f->container;
     eo.encode.profile = o->profile && *o->profile ? o->profile : f->profile;
+    if (const std::string v = o->video_profile ? o->video_profile : ""; !v.empty() && (f->codec == "h264" || f->codec == "libx264")) {
+        if (v != "baseline" && v != "main" && v != "high") return fail("H.264 profile: baseline, main or high");
+        eo.encode.profile = v;
+    }
     eo.encode.audioCodec = audioCodec.empty() ? f->audioCodec : audioCodec;
     eo.encode.withAudio = !eo.encode.audioCodec.empty();
     eo.encode.hardware = o->hardware ? HardwareMode::Auto : HardwareMode::Off;

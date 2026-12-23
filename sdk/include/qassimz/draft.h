@@ -682,6 +682,16 @@ typedef struct qd_export_options {
      * coding the format's own audioOptions list contains is accepted; anything else is refused with the reason. */
     const char* audio_codec;
     int audio_bitrate;   /* 0 = 192 kbit/s */
+    /* The rest of what an export page sets. All 0 / NULL = as before these existed. */
+    int rate_control;    /* 0 = by quality (crf), 1 = CBR, 2 = VBR in one pass; an encoder set by a profile ignores it */
+    double target_mbps;  /* for CBR and VBR: megabits a second */
+    double max_mbps;     /* for VBR; under the target = the target */
+    int key_frame_distance; /* frames between key frames; 0 = two seconds */
+    const char* video_profile; /* H.264: "baseline", "main" or "high" ("" = the encoder's choice) */
+    int width;           /* the file's width when smaller than the sequence's (the height follows); 0 = the sequence's */
+    int audio_sample_rate; /* Hz; 0 = the sequence's */
+    int audio_channels;  /* 1 or 2; 0 = the sequence's */
+    int use_previews;    /* 1 = take the rendered previews where there are any */
 } qd_export_options;
 
 /* One export, whatever the format is: a video file, an audio file, an image sequence or a single still. The format

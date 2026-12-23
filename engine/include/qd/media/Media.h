@@ -152,10 +152,18 @@ struct EncodeSettings {
     bool useExternalEncoder = false;
     int64_t videoBitrate = 8'000'000;
     int crf = 20;                         // quality (x264 CRF scale; mapped to each encoder's own quality setting)
+    // How the bits are given out: by quality (crf above, whatever size that comes to), or by a rate the person sets -
+    // the same in every second (Constant), or more where the picture needs it (Variable, up to maxBitrate).
+    enum class RateControl { Quality, Constant, Variable };
+    RateControl rateControl = RateControl::Quality;
+    int64_t targetBitrate = 10'000'000;  // bits a second, for Constant and Variable
+    int64_t maxBitrate = 12'000'000;     // for Variable; never under the target
     std::string preset = "veryfast";
     bool withAudio = true;
     AudioFormat audioFormat;
     int64_t audioBitrate = 192'000;
+    int audioSampleRate = 0;  // the file's own rate and channels; 0 = the sound as it comes (audioFormat)
+    int audioChannels = 0;
     int gop = 0;  // keyframe interval in frames; 0 = 2 seconds. Proxies use short GOPs for fast seeking.
     // Codec profile. ProRes ("prores_ks"): proxy | lt | standard | hq (default) | 4444 | 4444xq.
     // DNxHR ("dnxhd"): dnxhr_lb | dnxhr_sq | dnxhr_hq (default) | dnxhr_hqx | dnxhr_444.

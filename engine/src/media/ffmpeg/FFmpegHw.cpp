@@ -2,6 +2,7 @@
 #include "FFmpegHw.h"
 
 extern "C" {
+#include <limits>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/avutil.h>
@@ -309,11 +310,51 @@ void installQuietHardwareLog() {
     });
 }
 
+// A rate the person set. One second of buffer: the peaks a player has to read ahead for.
+static void configureRate(AVCodecContext* enc, const std::string& name, const EncodeSettings& s, bool hardware) {
+    void* p = enc->priv_data;
+    const bool constant = s.rateControl == EncodeSettings::RateControl::Constant;
+    const int64_t target = std::clamp<int64_t>(s.targetBitrate, 100'000, 800'000'000);
+    const int64_t most = constant ? target : std::clamp<int64_t>(std::max(target, s.maxBitrate), target, 800'000'000);
+    enc->bit_rate = target;
+    enc->rc_max_rate = most;
+    enc->rc_min_rate = constant ? target : 0;
+    enc->rc_buffer_size = static_cast<int>(std::min<int64_t>(most, std::numeric_limits<int>::max()));
+    if (name == "libx264" || name == "libx265") {
+        av_opt_set(p, "preset", s.preset.c_str(), 0);
+        if (name == "libx264" && constant) av_opt_set(p, "nal-hrd", "cbr", 0);  // filled up to the rate, as CBR promises
+    } else if (endsWith(name, "_nvenc")) {
+        av_opt_set(p, "preset", "p5", 0);
+        av_opt_set(p, "rc", constant ? "cbr" : "vbr", 0);
+    } else if (endsWith(name, "_amf")) {
+        av_opt_set(p, "usage", "transcoding", 0);
+        av_opt_set(p, "quality", "quality", 0);
+        av_opt_set(p, "rc", constant ? "cbr" : "vbr_peak", 0);
+    } else if (endsWith(name, "_mf")) {
+        av_opt_set_int(p, "hw_encoding", hardware ? 1 : 0, 0);
+        av_opt_set(p, "rate_control", constant ? "cbr" : "pc_vbr", 0);
+    } else if (name == "libopenh264") {
+        av_opt_set(p, "rc_mode", "bitrate", 0);
+    } else if (name == "libsvtav1") {
+        enc->rc_min_rate = 0;  // it takes a target (and a peak only with a quality of its own)
+        enc->rc_max_rate = 0;
+        enc->rc_buffer_size = 0;
+    }
+}
+
 void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSettings& s, bool hardware) {
     installQuietHardwareLog();
     const std::string name = codec->name;
     void* p = enc->priv_data;
     const int q = std::clamp(s.crf, 0, 51);
+    if (!s.profile.empty() && name.rfind("h264", 0) == 0) av_opt_set(p, "profile", s.profile.c_str(), 0);
+    if (!s.profile.empty() && name == "libx264") av_opt_set(p, "profile", s.profile.c_str(), 0);
+    if (!s.profile.empty() && name == "libopenh264")
+        enc->profile = s.profile == "high" ? FF_PROFILE_H264_HIGH : s.profile == "main" ? FF_PROFILE_H264_MAIN : FF_PROFILE_H264_CONSTRAINED_BASELINE;
+    if (s.rateControl != EncodeSettings::RateControl::Quality && name != "prores_ks" && name != "dnxhd") {
+        configureRate(enc, name, s, hardware);
+        return;
+    }
     if (name == "libx264" || name == "libx265") {
         av_opt_set(p, "preset", s.preset.c_str(), 0);
         av_opt_set_int(p, "crf", q, 0);

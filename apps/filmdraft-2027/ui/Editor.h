@@ -1722,10 +1722,14 @@ private:
     std::map<std::string, bool> m_importFlags, m_exportFlags;
     std::map<std::string, std::string> m_importText, m_exportText;
     std::map<std::string, int> m_exportChoice;
+    std::map<std::string, double> m_exportNumber;  // the bit rates (Mbps) and the key frame distance
+    std::pair<int, int> m_exportSize{0, 0};        // the sequence the preset's numbers were worked out for
+    float m_exportScroll = 0;
+    void applyExportPreset();
     // What the Export page offers: the engine's own list (qd_export_formats_json), read once. A format this
     // machine cannot run keeps its row here so the page can say why, and is not offered in the list.
     struct ExportRow {
-        std::string id, label, group, extension, reason;
+        std::string id, label, group, extension, reason, codec;
         // The sound codings this container takes, as the engine lists them (codec, label), the default first.
         struct Sound { std::string codec, label; };
         std::vector<Sound> audioOptions;
