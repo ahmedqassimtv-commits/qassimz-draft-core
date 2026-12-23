@@ -1136,18 +1136,21 @@ jobs:
               # Home, there is no panel to press, and the pair photographs a screen that has no panels in it.
               $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
               $media = $media -replace '\\', '/'
-              $json = '[["project.create",{"name":"Press"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}]]'
-              Set-Content -Path press-project.json -Value $json -Encoding utf8
+              # The wait is for what arrives by itself after an import - the clip's pictures and its sound, and the line in the
+              # strip of hints that goes after six seconds - so the only thing that can differ between the pair is the press.
+              $json = '[["project.create",{"name":"Press"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["ui.wait",{"ms":8000}]]'
               # Written out by hand: ConvertTo-Json unwraps a one-element array to the element, and the script reader
               # then sees a bare pair instead of a list of steps ("a step is not [name, params]") - which is how the
               # first run of this step produced two identical pictures and passed.
-              # The press step goes after the project steps: one script for the held run, the project alone for the
+              # The press step goes after the project steps: a script for the held run, and the pointer in the same place for the
               # released one, so the two pictures are the same screen with and without a finger on it.
               # The dump goes in the same script as the press: the log then says what was on screen and where the press
               # landed, so a press that finds nothing can be fixed from one run instead of another guess.
               $press = '["ui.hits",{}],["ui.press",{"container":1}]'
               $steps = $json.Substring(0, $json.Length - 1) + ',' + $press + ']'
               Set-Content -Path press-steps.json -Value $steps -Encoding utf8
+              $over = $json.Substring(0, $json.Length - 1) + ',["ui.press",{"container":1,"down":0}]]'
+              Set-Content -Path press-over.json -Value $over -Encoding utf8
               foreach ($state in @('held', 'released')) {
                 $png = "$PWD\press-$theme-$($c.size)-$state.png"
                 Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
@@ -1159,9 +1162,10 @@ jobs:
                   $env:FILMDRAFT_SCRIPT = "$PWD\press-steps.json"
                   $env:FILMDRAFT_SCRIPT_AFTER_PAINT = '1'
                 } else {
-                  # The released picture has to be the same screen with no press: the same project, no press step.
-                  $env:FILMDRAFT_SCRIPT = "$PWD\press-project.json"
-                  Remove-Item Env:FILMDRAFT_SCRIPT_AFTER_PAINT -ErrorAction SilentlyContinue
+                  # The released picture has to be the same screen with no press: the same project, the pointer over the
+                  # same point (the ruler's line follows it), and no button down.
+                  $env:FILMDRAFT_SCRIPT = "$PWD\press-over.json"
+                  $env:FILMDRAFT_SCRIPT_AFTER_PAINT = '1'
                 }
                 # First run done, so the program opens on the workspace: without this the run shows the welcome
                 # screen and the press lands on that instead of a panel, which is not the case being photographed.

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "qd/graph/Remembered.h"
 #include "qd/color/Grade.h"
 #include "qd/core/JobSystem.h"
 #include "qd/effects/PixelOps.h"
@@ -270,19 +271,17 @@ class LutFx final : public PixelOpNode {
 public:
     LutFx() : PixelOpNode("fx.color.lut", gpu::OpLut3D) { addFloat("intensity", "Intensity", 1, 0, 1); setName(""); }
     void pack(Time t, float p[16], std::vector<float>& table) override {
-        if (name() != m_loadedPath) {
-            m_loadedPath = name();
+        const auto lut = m_lut.get(name(), [&] {  // a file that cannot be read is kept too, as no table: it is not tried at every frame
             auto r = fx::loadCubeLut(name());
-            m_lut = r ? r.value() : fx::Lut3D{};
-        }
-        if (m_lut.size < 2) { p[1] = 0; p[0] = 2; table.assign(24, 0.0f); return; }
-        p[0] = static_cast<float>(m_lut.size);
+            return std::make_shared<const fx::Lut3D>(r ? std::move(r.value()) : fx::Lut3D{});
+        });
+        if (lut->size < 2) { p[1] = 0; p[0] = 2; table.assign(24, 0.0f); return; }
+        p[0] = static_cast<float>(lut->size);
         p[1] = getFloat("intensity", t);
-        table = m_lut.table;
+        table = lut->table;
     }
 private:
-    std::string m_loadedPath = "\x01";
-    fx::Lut3D m_lut;
+    Remembered<fx::Lut3D> m_lut;
 };
 
 // ================================================================ geometric (CPU)

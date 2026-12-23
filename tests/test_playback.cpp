@@ -343,6 +343,39 @@ PTEST(reader_makes_a_smaller_frame_from_the_start) {
     PCHECK(large.ok() && large.value()->width() == 320);
 }
 
+PTEST(one_node_renders_different_frames_on_several_threads) {
+    // Playback's workers share a clip's nodes. A title, a timecode and a clip name keep what they drew last: a thread
+    // that needs another drawing must not take away the one a second thread is still reading.
+    for (const char* type : {"fx.generate.text", "fx.video.timecode", "fx.video.clip_name"}) {
+        const NodePtr node = NodeRegistry::instance().create(type);
+        PCHECK(node != nullptr);
+        if (!node) continue;
+        const auto at = [&](int k) {
+            RenderContext ctx;
+            ctx.time = Rational(k, 25);
+            ctx.width = 320, ctx.height = 180;
+            ctx.quality = 1.0f - 0.1f * float(k % 4);  // another size is another drawing
+            ctx.clipName = "Clip " + std::to_string(k);
+            const std::vector<ConstImagePtr> in{std::make_shared<Image>(320, 180, Color(0.2f, 0.2f, 0.2f, 1))};
+            return node->process(ctx, in);
+        };
+        std::vector<ImagePtr> alone;
+        for (int k = 0; k < 8; ++k) alone.push_back(at(k));
+        std::atomic<int> wrong{0};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t)
+            threads.emplace_back([&, t] {
+                for (int i = 0; i < 250; ++i) {
+                    const int k = (i * 3 + t) % 8;
+                    const ImagePtr got = at(k);
+                    if (!got || ops::meanAbsDiff(*got, *alone[std::size_t(k)]) != 0.0f) ++wrong;
+                }
+            });
+        for (auto& t : threads) t.join();
+        PCHECK(wrong == 0);
+    }
+}
+
 PTEST(playback_parallel_workers_render_exact_frames) {
     if (!mediaBackendAvailable()) return;
     Fixture fx;

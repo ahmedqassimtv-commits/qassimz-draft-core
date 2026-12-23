@@ -737,11 +737,11 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
                  double(prog.right()), double(props.x), double(props.right()), double(proj.x), double(proj.right()),
                  double(tools.x), double(tools.right()), double(tl.x), double(tl.right()), double(tl.bottom()));
     FCHECK(std::abs(src.x - margin) <= 1 && std::abs(src.y - (fd::S::menuBar + fd::S::header + margin)) <= 1 &&
-           std::abs(src.w - 562) <= 4 + gap && std::abs(src.h - 392) <= gap);
+           std::abs(src.w - 562) <= 4 + gap && std::abs(src.h - (392 - fd::S::hintStrip / 2)) <= gap);  // the strip of hints takes its height from both rows
     FCHECK(std::abs(prog.x - (src.right() + gap)) <= 1 && std::abs(props.x - (prog.right() + gap)) <= 1 &&
            std::abs(props.right() - (1440 - margin)) <= 1);
     FCHECK(std::abs(proj.x - margin) <= 1 && std::abs(tools.x - (proj.right() + gap)) <= 1 &&
-           std::abs(tl.x - (tools.right() + gap)) <= 1 && std::abs(tl.bottom() - (900 - margin)) <= 1);
+           std::abs(tl.x - (tools.right() + gap)) <= 1 && std::abs(tl.bottom() - (900 - margin - fd::S::hintStrip)) <= 1);
     // A panel's fill (#1E1E1E) inside Program's tab row, and the gap between Source and Program, which is the
     // window's own colour - not the picture's letterbox, which is the sameness the owner read as one surface.
     FCHECK(px(int(prog.x + prog.w / 2), 80) == draftui::rgb(0x1E1E1E));
@@ -765,8 +765,8 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(mixer.w > 300 && sound.w > 200);
     FCHECK(px(int(mixer.x + 8), int(mixer.y + 40)) == draftui::rgb(0x222222));
     FCHECK(px(int(mixer.right() - 10), int(mixer.y + 40)) == draftui::rgb(0x262626));
-    // The Color workspace (board Color): Lumetri Color and Lumetri Scopes are drawn (no "coming next" placeholder).
-    ed.command("workspace:Color");
+    // Color with Timeline (board Color): Lumetri Color and Lumetri Scopes are drawn (no "coming next" placeholder).
+    ed.command("workspace:Color with Timeline");
     FCHECK(paintAll());
     const auto scopes = at("scopes");
     FCHECK(scopes.w > 200 && px(int(scopes.x + 10), int(scopes.y + 60)) == draftui::rgb(0x000000));
@@ -815,8 +815,12 @@ FTEST(filmdraft2027_audio_device_answering_late_is_disposed_by_the_opener) {
     fd::Editor::AudioSlot late;
     late.opening = true;
     late.closed = true;  // stopPlayback ran while the device was answering
+    auto* playing = reinterpret_cast<qd_playback*>(std::uintptr_t(2));
+    late.pb = playing;
     FCHECK(fd::audioSlotDeliversAfterTheEditorLetGo(late, fake));  // the opener closes it
     FCHECK(late.out == nullptr);
+    FCHECK(late.pb == playing);  // not freed yet: the device is pulling sound out of it until it has been closed
+    late.pb = nullptr;
     FCHECK(!late.opening);
 
     fd::Editor::AudioSlot gaveUp;

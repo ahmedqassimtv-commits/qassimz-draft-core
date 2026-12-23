@@ -617,14 +617,7 @@ namespace {
 // because the editor has already let go. Returns true when the caller must close the handle it was given.
 bool audioDeliverLocked(Editor::AudioSlot& slot, qd_audio_output* out) {
     slot.opening = false;
-    if (slot.closed) {
-        // The editor let go while the device was answering: the handle and the playback are ours to dispose of.
-        if (slot.pb) {
-            qd_playback_free(slot.pb);
-            slot.pb = nullptr;
-        }
-        return true;
-    }
+    if (slot.closed) return true;  // the editor let go while the device was answering: both are the opener's to dispose of
     if (slot.gaveUp) return true;  // too late to be useful; the picture is already playing silently
     slot.out = out;
     return false;
@@ -663,7 +656,13 @@ void Editor::startPlayback() {
                     }
         qd_audio_output* out = qd_audio_output_open(pb, device.empty() ? nullptr : device.c_str());
         std::lock_guard lk(slot->m);
-        if (audioDeliverLocked(*slot, out) && out) qd_audio_output_close(out);
+        if (!audioDeliverLocked(*slot, out)) return;
+        // The device first: it is already pulling sound out of the playback, and must have stopped before that goes.
+        if (out) qd_audio_output_close(out);
+        if (slot->closed && slot->pb) {
+            qd_playback_free(slot->pb);
+            slot->pb = nullptr;
+        }
     }).detach();
     qd_playback_seek(m_pb, 0);
     m_position = 0;
