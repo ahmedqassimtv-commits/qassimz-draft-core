@@ -1654,6 +1654,7 @@ private:
     std::optional<double> m_snapLine;         // the time the hand has just snapped to
     bool m_scrubbing = false;                 // the playhead is being dragged along the ruler
     std::chrono::steady_clock::time_point m_lastTick{};
+    std::chrono::steady_clock::time_point m_lastRepaint{};  // the last one tick() asked for
     float m_trackScrollMax = 0;
     std::pair<int, int> m_covered{0, 0};      // clips the drop being made would cover, and how many are out of sight
     // The picture tracks and the sound tracks are two views, one over the other: V1 stands on the line between them and A1

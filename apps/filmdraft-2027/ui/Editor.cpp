@@ -2103,12 +2103,18 @@ void Editor::tick() {
     const double since = std::clamp(std::chrono::duration<double>(now - m_lastTick).count(), 0.0, 0.1);
     m_lastTick = now;
     bool repaint = edgeScroll(since) || m_view.on();
+    // While it plays, the playhead and the meters move with every tick and the picture only with every frame. Painting the
+    // window for each of them took the processor the next frames needed, so they wait for the picture, or for a thirtieth
+    // of a second when none comes.
+    bool moved = false;
+    const bool playing = m_pb && qd_playback_is_playing(m_pb);
     if (m_pb) {
         const double p = qd_playback_position(m_pb);
         int fw = 0, fh = 0;
         const long long idx = qd_playback_frame(m_pb, nullptr, 0, &fw, &fh);
         const unsigned long long picture = qd_playback_picture(m_pb);  // the same frame after an edit counts too
         if (p != m_position || idx != m_frameIndex || picture != m_seenPicture) {
+            (picture != m_seenPicture || !playing ? repaint : moved) = true;
             m_seenPicture = picture;
             m_position = p;
             followPlayhead();
@@ -2117,7 +2123,6 @@ void Editor::tick() {
             if (qd_playback_is_playing(m_pb) && scroll == "Smooth Scroll" && !m_view.on()) m_scrollSec = std::max(0.0, m_position - m_tlArea.w / 2 / m_pxPerSec);
             else if (qd_playback_is_playing(m_pb) && scroll == "Page Scroll" && timeToX(m_position) > m_tlArea.right() - 20)
                 viewTo(zoomGoal(), std::max(0.0, m_position - 20 / zoomGoal()));
-            repaint = true;
         }
     }
     if (m_src.pb) {
@@ -2139,14 +2144,13 @@ void Editor::tick() {
     }
     if (device) {
         const Json st = parse(qd_audio_output_stats_json(device));
-        const bool playing = m_pb && qd_playback_is_playing(m_pb);
         for (std::size_t ch = 0; ch < 2; ++ch) {
             float v = 0;
             if (playing && st.at("peak").isArray() && st.at("peak").size() > ch) v = float(st.at("peak").asArray()[ch].asNumber());
             const float before = m_peaks[ch];
             m_peaks[ch] = std::max(v, m_peaks[ch] * 0.86f);
             m_peakHold[ch] = std::max(v, m_peakHold[ch] - 0.004f);
-            if (std::fabs(before - m_peaks[ch]) > 1e-4f) repaint = true;
+            if (std::fabs(before - m_peaks[ch]) > 1e-4f) moved = true;
         }
     }
     // A device that never answers must not leave the program silent without saying so: after a few seconds the sound
@@ -2169,7 +2173,11 @@ void Editor::tick() {
     }
 
     if (std::chrono::steady_clock::now() < m_motionUntil) repaint = true;  // a change is still settling
-    if (repaint) m_host.invalidate();
+    if (moved && (!playing || now - m_lastRepaint >= std::chrono::milliseconds(33))) repaint = true;
+    if (repaint) {
+        m_lastRepaint = now;
+        m_host.invalidate();
+    }
 }
 
 }  // namespace fd
