@@ -706,7 +706,16 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // FILMDRAFT_SIZE=<w>x<h>: the window opens at that size instead of 1440x900. A picture of the same screen at more
     // than one width needs a way to ask for one; the runner's desktop clamps anything larger, so a step that wants
     // 1440 must say so and check what it got.
-    int winW = 1440, winH = 900;
+    // The program opens filling the screen; this is the window it goes back to when that is undone. It stands in the
+    // middle of the screen's free area and never larger than it: where Windows put it by itself its right edge, with
+    // the close button, was off the screen of a 1600 x 900 or 1366 x 768 display.
+    POINT here{};
+    GetCursorPos(&here);
+    MONITORINFO screen{sizeof screen};
+    if (!GetMonitorInfoW(MonitorFromPoint(here, MONITOR_DEFAULTTONEAREST), &screen)) SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen.rcWork, 0);
+    const int freeW = int(screen.rcWork.right - screen.rcWork.left), freeH = int(screen.rcWork.bottom - screen.rcWork.top);
+    const float dpi = float(GetDpiForSystem()) / 96.0f;
+    int winW = std::min(int(1440 * dpi), freeW), winH = std::min(int(900 * dpi), freeH);
     if (const std::wstring size = seamVar(L"FILMDRAFT_SIZE"); !size.empty()) {
         const std::size_t x = size.find(L'x');
         if (x != std::wstring::npos) {
@@ -714,12 +723,12 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
                 winW = std::max(1024, std::stoi(size.substr(0, x)));   // Size::minWindowWidth / Height: the program's
                 winH = std::max(640, std::stoi(size.substr(x + 1)));   // own floor, so a request below it is the floor
             } catch (const std::exception&) {
-                winW = 1440;
-                winH = 900;
+                std::fprintf(stderr, "FILMDRAFT_SIZE is not <w>x<h>\n");
             }
         }
     }
-    m_hwnd = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FilmDraft Pro", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+    m_hwnd = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FilmDraft Pro", WS_OVERLAPPEDWINDOW, int(screen.rcWork.left) + std::max(0, (freeW - winW) / 2),
+                             int(screen.rcWork.top) + std::max(0, (freeH - winH) / 2),
                              winW, winH, nullptr, nullptr, inst, nullptr);
     if (!m_hwnd) return false;
     // A dark title bar to match the interface (Windows 10 20H1+ / 11).
@@ -775,6 +784,8 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // A run that asked for a size (FILMDRAFT_SIZE) opens normally at that size: maximising overrides the size the
     // window was created with, which is why every picture of this screen came back at the desktop's own size.
     ShowWindow(m_hwnd, seamVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+    // The launcher may ask for another state for a program's first window; this one fills the screen whatever was asked.
+    if (seamVar(L"FILMDRAFT_SIZE").empty() && !IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_MAXIMIZE);
     bringToFront(m_hwnd);  // the splash has just gone: come to the front of the window that launched us
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
@@ -1415,6 +1426,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
                 SetTimer(m_hwnd, kShotTimer, 800, nullptr);  // the picture is after the click
             } else {
                 // No picture to take: the script was the job, so the program ends here with its answer.
+                if (!m_checkError.empty()) std::fprintf(stderr, "script: %s\n", m_checkError.c_str());
                 m_exitCode = m_checkError.empty() ? 0 : 2;
                 endScriptedRun(m_exitCode);
             }

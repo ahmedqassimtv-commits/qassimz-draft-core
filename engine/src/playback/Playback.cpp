@@ -430,6 +430,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             RenderSettings rs;
             rs.quality = quality;
             rs.backend = m_opt.backend;
+            rs.forDisplay = true;
             r = renderer.renderFrame(*m_seq, Rational(target) * frameFps.inverse(), rs);
         }
         const double ms = secondsSince(t0) * 1000.0;

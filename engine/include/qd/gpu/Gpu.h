@@ -74,6 +74,8 @@ public:
     TexturePtr uploadImage(const Image& img);
     // A frame back as half floats (8 bytes per pixel), unpacked on the CPU from transfer memory.
     Image downloadHalf(Texture& tex);
+    // As a window shows it: straight sRGB, 8 bits a channel, a quarter of the traffic of floats.
+    Image downloadSrgb8(Texture& tex);
 
     // ---- built-in operations (mirror ImageOps 1:1)
     void fill(Texture& dst, Color premultiplied);

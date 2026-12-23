@@ -268,7 +268,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
             }
         else
             for (const auto& m : m_media) paths.push_back(m.path);
-        if (paths.empty()) return "timeline.place: nothing was imported";
+        if (paths.empty()) return "timeline.place: nothing was imported: " + (m_events.empty() ? std::string("no reason was logged") : m_events.back().title + " " + m_events.back().detail);
         double at = 0;
         for (const auto& path : paths) {
             qd_media_info info{};

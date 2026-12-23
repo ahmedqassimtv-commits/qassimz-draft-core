@@ -440,8 +440,10 @@ void Editor::paintHeader(float w) {
 // ---------------------------------------------------------------- Home (board "Home")
 void Editor::paintHome(float w, float h) {
     const float top = menuBarShown() ? S::menuBar : 0.0f;  // no strip above Home, so the screen starts at the top
+    // One surface for the whole screen, the design system's own; its parts are divided by lines. The black behind a
+    // workspace is the space between panels and does not belong here (owner, 23 December 2026).
+    m_c->fillRect({0, top, w, h - top}, T(C::bar));
     // Sidebar 220 wide.
-    m_c->fillRect({0, top, 220, h - top}, T(C::bar));
     m_c->fillRect({219, top, 1, h - top}, T(C::barBorder));
     m_c->drawImageFile(m_paths.boards + "/assets/7a99f647718fd95f.png", {18, top + 20, 28, 28});
     text("FilmDraft Pro", {56, top + 17, 150, 17}, 14, C::textStrong, 700);
@@ -467,7 +469,6 @@ void Editor::paintHome(float w, float h) {
     const bool newsColumn = (w - 360 - 32 - 252) >= 520 && homeNewsColumnShown();
     const float rx = newsColumn ? w - 360 : w;
     if (newsColumn) {
-        m_c->fillRect({rx, top, 360, h - top}, T(rgb(0x161616)));
         m_c->fillRect({rx, top, 1, h - top}, T(C::barBorder));
         text("New in 2027", {rx + 25, top + 27, 200, 17}, 14, C::textStrong, 600);
     }

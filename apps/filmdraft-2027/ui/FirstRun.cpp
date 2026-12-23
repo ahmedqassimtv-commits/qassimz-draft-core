@@ -62,7 +62,7 @@ void Editor::paintFirstRun(float w, float h) {
     }
     const double t = still ? 2.2 : std::chrono::duration<double>(now - fr.since).count();
 
-    m_c->fillRect({0, 0, w, h}, T(C::pasteboard));
+    m_c->fillRect({0, 0, w, h}, T(C::bar));
     const float edge = std::clamp(w * 0.04f, 28.f, 72.f), top = std::clamp(h * 0.055f, 26.f, 60.f);
     const float title = std::clamp(h * 0.042f, 24.f, 40.f), bottomBar = 40;
     text("What do you do most?", {edge, top, w - 2 * edge, title * 1.25f}, title, C::textStrong, 700);
@@ -185,7 +185,7 @@ void Editor::paintFirstRunCard(int i, const Rect& r, float in, double t) {
         paintDemoColour({panel.x, base - high, panel.w, high}, show);
     } else if (show > 0 && i == 2) {
         std::vector<DemoTrack> tracks{{"A1", tall ? 62.f : 48.f, 2, firstrun::kVoice.data(), {{0, 8.0, "Interview.wav", nullptr}}},
-                                      {"A2", tall ? 46.f : 34.f, 3, firstrun::kMusic.data(), {{0, 3.4, "Room tone.wav", nullptr}, {3.4, 8.0, "Music.wav", nullptr}}}};
+                                      {"A2", tall ? 46.f : 34.f, 3, firstrun::kMusic.data(), {{0, 8.0, "Music.wav", nullptr}}}};
         const float high = 24 + tracks[0].h + tracks[1].h + 2, meterW = 34;
         const Rect line{panel.x, base - high, panel.w - meterW - 6, high};
         paintDemoTimeline(line, tracks, at, show);
@@ -445,7 +445,7 @@ void Editor::paintDemoColour(const Rect& panel, float show) {
     static constexpr std::uint8_t kInk[3][3] = {{255, 92, 84}, {96, 226, 122}, {104, 150, 255}};
     for (std::size_t n = 0; n < count.size(); ++n) {
         const std::size_t c = std::min<std::size_t>(2, n % std::size_t(kWide) / std::size_t(kWide / 3));
-        const int a = std::min(255, int(count[n]) * 26);
+        const int a = int(235 * (1 - std::exp(-float(count[n]) / 26)));
         for (std::size_t k = 0; k < 3; ++k) v.parade[n * 4 + k] = std::uint8_t(kInk[c][k] * a / 255);
         v.parade[n * 4 + 3] = std::uint8_t(a);
     }

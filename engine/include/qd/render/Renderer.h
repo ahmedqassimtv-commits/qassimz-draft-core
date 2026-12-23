@@ -28,6 +28,7 @@ enum class RenderBackend { Auto, Cpu, Gpu };
 struct RenderSettings {
     float quality = 1.0f; // 1.0 full res, 0.5 half (preview), 0.25 quarter
     RenderBackend backend = RenderBackend::Auto; // Auto = GPU when a device exists, else CPU
+    bool forDisplay = false;  // only going to a window: the GPU hands it back in 8 bits, which is far quicker to fetch
 };
 
 class FrameCache {

@@ -700,6 +700,7 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(lt), clip->motion.blend);
     }
     applyAdjustmentGpu(dev, seq, seq.gradeClip(), canvas, ft, rs.quality);
+    if (rs.forDisplay && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.downloadSrgb8(*canvas)));
     // Back as half floats: half the traffic, unpacked straight from transfer memory (rounding ~5e-4 relative,
     // far below what a 10-bit export or the display keeps).
     return ConstImagePtr(std::make_shared<Image>(dev.downloadHalf(*canvas)));
@@ -710,7 +711,7 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
     const int64_t frame = seq.frameRate.frameAt(t);
     const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
                                  static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u) +
-                                     (usesProxies() ? 1u << 21 : 0u));  // proxy frames never stand in for originals
+                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u));  // proxy frames never stand in for originals
     // Frames that show a Draft Link depend on another document: never serve them from cache.
     const bool hasLink = showsLink(seq, seq.frameRate.timeOfFrame(frame));
     if (!hasLink)

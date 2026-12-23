@@ -251,12 +251,28 @@ Image resize(const Image& src, int newWidth, int newHeight) {
     if (ix >= 1 && iy >= 1 && (ix > 1 || iy > 1) && ix * newWidth == src.width() && iy * newHeight == src.height()) {
         Image out(newWidth, newHeight);
         const float inv = 1.0f / float(ix * iy);
+        // A decoded 8-bit frame is read as it is, a row at a time into a buffer that stays in the cache: expanding all of
+        // it to floats first (33 MB for 1080p) cost more than the shrinking.
+        const auto bytes = src.srgb8Source();
+        const float* const pixels = bytes ? nullptr : src.data();
+        const auto& table = rgba8ToFloatTable();
         JobSystem::instance().parallelFor(0, static_cast<size_t>(newHeight), 8, [&](size_t ya, size_t yb) {
-            std::vector<float> acc(static_cast<size_t>(newWidth) * 4);
+            std::vector<float> acc(static_cast<size_t>(newWidth) * 4), line(bytes ? static_cast<size_t>(src.width()) * 4 : 0);
             for (size_t y = ya; y < yb; ++y) {
                 std::fill(acc.begin(), acc.end(), 0.0f);
                 for (int r = 0; r < iy; ++r) {
-                    const float* s = src.row(static_cast<int>(y) * iy + r);
+                    const size_t from = y * static_cast<size_t>(iy) + static_cast<size_t>(r);
+                    if (bytes) {
+                        const uint8_t* b = bytes->bytes.data() + from * static_cast<size_t>(bytes->stride);
+                        for (size_t i = 0; i < line.size(); i += 4, b += 4) {
+                            const float a = table[256 + b[3]];
+                            line[i] = table[b[0]] * a;
+                            line[i + 1] = table[b[1]] * a;
+                            line[i + 2] = table[b[2]] * a;
+                            line[i + 3] = a;
+                        }
+                    }
+                    const float* s = bytes ? line.data() : pixels + from * static_cast<size_t>(src.width()) * 4;
                     for (int x = 0; x < newWidth; ++x) {
                         float* a = acc.data() + static_cast<size_t>(x) * 4;
                         const float* p = s + static_cast<size_t>(x * ix) * 4;

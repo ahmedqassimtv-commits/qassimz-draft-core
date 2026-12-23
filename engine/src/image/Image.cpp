@@ -1,5 +1,6 @@
 #include "qd/image/Image.h"
 
+#include <cstring>
 #include <algorithm>
 #include <array>
 #include <map>
@@ -181,21 +182,20 @@ Image Image::uninitialized(int width, int height) {
 }
 
 Color Image::pixel(int x, int y) const {
-    const float* p = m_pixels.data() + (static_cast<size_t>(y) * m_width + x) * 4;
+    const float* p = data() + (static_cast<size_t>(y) * m_width + x) * 4;
     return {p[0], p[1], p[2], p[3]};
 }
 
 void Image::setPixel(int x, int y, Color c) {
-    m_srgb8Stale.set();
-    float* p = m_pixels.data() + (static_cast<size_t>(y) * m_width + x) * 4;
+    float* p = data() + (static_cast<size_t>(y) * m_width + x) * 4;
     p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = c.a;
 }
 
 void Image::fill(Color c) {
-    m_srgb8Stale.set();
+    float* const px = data();
     auto rows = [&](size_t y0, size_t y1) {
-        float* p = m_pixels.data() + y0 * static_cast<size_t>(m_width) * 4;
-        float* e = m_pixels.data() + y1 * static_cast<size_t>(m_width) * 4;
+        float* p = px + y0 * static_cast<size_t>(m_width) * 4;
+        float* e = px + y1 * static_cast<size_t>(m_width) * 4;
         for (; p < e; p += 4) { p[0] = c.r; p[1] = c.g; p[2] = c.b; p[3] = c.a; }
     };
     // Large frames: fill (and fault the fresh pages in) on all cores.
@@ -226,25 +226,16 @@ const std::array<float, 512>& rgba8ToFloatTable() {
     return t;
 }
 
-Image Image::fromRGBA8(std::vector<uint8_t>&& src, int width, int height, int strideBytes) {
-    Image img = fromRGBA8(src.data(), width, height, strideBytes);
-    auto s = std::make_shared<Srgb8>();
-    s->bytes = std::move(src);
-    s->stride = strideBytes;
-    img.m_srgb8 = std::move(s);
-    img.m_srgb8Stale.clear();   // the fill above wrote rows; these 8-bit pixels are exactly what it wrote
-    return img;
-}
-
-Image Image::fromRGBA8(const uint8_t* src, int width, int height, int strideBytes) {
-    Image img = Image::uninitialized(width, height);
+namespace {
+void expandRows(const uint8_t* src, int width, int height, int strideBytes, float* dst) {
     const auto& lut = srgbLut();
+    const auto& alpha = rgba8ToFloatTable();
     JobSystem::instance().parallelFor(0, static_cast<size_t>(height), 16, [&](size_t y0, size_t y1) {
         for (size_t y = y0; y < y1; ++y) {
             const uint8_t* s = src + y * static_cast<size_t>(strideBytes);
-            float* d = img.row(static_cast<int>(y));
+            float* d = dst + y * static_cast<size_t>(width) * 4;
             for (int x = 0; x < width; ++x, s += 4, d += 4) {
-                float a = rgba8ToFloatTable()[256 + s[3]];  // = s[3] / 255 (the GPU expands with this table)
+                const float a = alpha[256 + s[3]];  // = s[3] / 255 (the GPU expands with this table)
                 d[0] = lut[s[0]] * a;
                 d[1] = lut[s[1]] * a;
                 d[2] = lut[s[2]] * a;
@@ -252,10 +243,67 @@ Image Image::fromRGBA8(const uint8_t* src, int width, int height, int strideByte
             }
         }
     });
+}
+
+// One image is expanded by one thread; who else wants it waits. Few locks for all images: expanding takes no other
+// lock, and parallelFor's caller does whatever chunks a busy pool leaves, so nothing here can wait in a circle.
+std::mutex& expandLock(const void* image) {
+    static std::array<std::mutex, 16> locks;
+    return locks[(reinterpret_cast<uintptr_t>(image) >> 6) % locks.size()];
+}
+} // namespace
+
+void Image::expand() const {
+    std::lock_guard lock(expandLock(this));
+    if (!m_unexpanded.get()) return;
+    m_pixels.resize(pixelCount() * 4);
+    expandRows(m_srgb8->bytes.data(), m_width, m_height, m_srgb8->stride, m_pixels.data());
+    m_unexpanded.clear();
+}
+
+Image::Image(const Image& other) { *this = other; }
+
+Image& Image::operator=(const Image& other) {
+    if (this == &other) return *this;
+    std::unique_lock lock(expandLock(&other), std::defer_lock);
+    if (other.m_unexpanded.get()) lock.lock();  // another thread may be filling its floats right now
+    m_width = other.m_width;
+    m_height = other.m_height;
+    m_srgb8 = other.m_srgb8;
+    m_srgb8Stale = other.m_srgb8Stale;
+    const bool unexpanded = other.m_unexpanded.get();
+    if (unexpanded) m_pixels.clear();
+    else m_pixels = other.m_pixels;
+    m_unexpanded = other.m_unexpanded;
+    return *this;
+}
+
+Image Image::fromRGBA8(std::vector<uint8_t>&& src, int width, int height, int strideBytes) {
+    Image img;
+    img.m_width = width;
+    img.m_height = height;
+    auto s = std::make_shared<Srgb8>();
+    s->bytes = std::move(src);
+    s->stride = strideBytes;
+    img.m_srgb8 = std::move(s);
+    if (img.empty()) return img;
+    img.m_unexpanded.set();
+    return img;
+}
+
+Image Image::fromRGBA8(const uint8_t* src, int width, int height, int strideBytes) {
+    Image img = Image::uninitialized(width, height);
+    expandRows(src, width, height, strideBytes, img.data());
     return img;
 }
 
 void Image::toRGBA8(uint8_t* dst, int strideBytes) const {
+    if (const auto src = srgb8Source()) {  // it is 8-bit already
+        for (int y = 0; y < m_height; ++y)
+            std::memcpy(dst + static_cast<size_t>(y) * static_cast<size_t>(strideBytes),
+                        src->bytes.data() + static_cast<size_t>(y) * static_cast<size_t>(src->stride), static_cast<size_t>(m_width) * 4);
+        return;
+    }
     JobSystem::instance().parallelFor(0, static_cast<size_t>(m_height), 16, [&](size_t y0, size_t y1) {
         for (size_t y = y0; y < y1; ++y) {
             const float* s = row(static_cast<int>(y));
