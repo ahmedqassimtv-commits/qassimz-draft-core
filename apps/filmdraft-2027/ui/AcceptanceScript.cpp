@@ -60,6 +60,9 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         createSequence(seqName, w, h, fps, 1);
         if (!m_seq) return "sequence.create: the sequence was not made: " + std::string(qd_last_error());
     } else if (name == "ui.press") {
+        // The controls are those of the last paint, and the steps before this one changed the screen without one: a press
+        // after project.create looked for a panel on the Home screen and found none.
+        (void)m_host.paintNow();
         // A press with no release, so the picture taken afterwards is the interface while the button is held - the only
         // way to see a pressed state, and the only way to prove where the down wash was drawn. x and y are window
         // coordinates, the same numbers a mouse reports, so a step can press empty space in a panel as well as a
@@ -90,6 +93,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
     } else if (name == "ui.release") {
         mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
     } else if (name == "ui.hits") {
+        (void)m_host.paintNow();
         // What the last paint put on screen, as data: id, rectangle and whether it is a container. A picture check that
         // has to press something asks this instead of carrying a coordinate that stops being right when a layout moves.
         for (const auto& h : hitsForTests())
