@@ -105,7 +105,16 @@ std::vector<MenuItem> Editor::labelItems(const std::string& command, int now, co
     return items;
 }
 
-void Editor::paintPanel(const std::string& id, const Rect& bIn) {
+void Editor::paintPanel(const std::string& id, const Rect& body) {
+    if (!m_measure) return paintPanelBody(id, body);
+    const auto began = std::chrono::steady_clock::now();
+    paintPanelBody(id, body);
+    auto& [n, ms] = m_paintCost[id];
+    ++n;
+    ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+}
+
+void Editor::paintPanelBody(const std::string& id, const Rect& bIn) {
     // Board RTL-Rules: "Time: timeline, ruler, playhead, clips, keyframes, scrub bars, transport buttons, monitor
     // footer, timecodes" stay left to right. The panel itself still takes its mirrored place in the workspace; what it
     // draws inside keeps its own direction, so the ruler starts at the panel's left edge and the playhead still runs

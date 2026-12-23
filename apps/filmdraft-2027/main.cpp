@@ -291,10 +291,11 @@ struct FrameStats {
     double paintTotal = 0, paintWorst = 0, tickTotal = 0, tickWorst = 0;
 };
 FrameStats g_frameStats;
+bool g_measuring = false;  // a scripted run is counting, whatever the variable says
 
 bool frameStatsOn() {
     static const bool on = !envVar(L"FILMDRAFT_FRAME_STATS").empty();
-    return on;
+    return on || g_measuring;
 }
 
 // With the variable set the same line also goes to frame-stats.log beside the executable, so a run leaves the number
@@ -313,7 +314,7 @@ void frameStatsToFile(const std::string& line) {
 
 void frameStatsReport() {
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_frameStats.since).count();
-    if (secs < 1.0) return;
+    if (secs < 1.0 || g_measuring) return;
     char line[256];
     std::snprintf(line, sizeof line,
                   "frame stats: %.1f s, %d paints (mean %.1f ms, worst %.1f ms), %d ticks (mean %.2f ms, worst %.2f ms)\n",
@@ -446,6 +447,19 @@ public:
             }
             Sleep(5);
         } while (GetTickCount64() < end);
+    }
+    std::string measured(int ms) override {
+        g_frameStats = FrameStats{};
+        g_measuring = true;
+        settle(ms);
+        g_measuring = false;
+        const auto& s = g_frameStats;
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.since).count();
+        char line[256];
+        std::snprintf(line, sizeof line, "%.1f s, %.1f paints/s (mean %.1f ms, worst %.1f), %.1f ticks/s (mean %.2f ms, worst %.2f)", secs,
+                      s.paints / secs, s.paints ? s.paintTotal / s.paints : 0.0, s.paintWorst, s.ticks / secs,
+                      s.ticks ? s.tickTotal / s.ticks : 0.0, s.tickWorst);
+        return line;
     }
 
 private:

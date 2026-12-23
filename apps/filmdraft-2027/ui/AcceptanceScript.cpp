@@ -98,6 +98,23 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         if (!m_host.shot(path)) return "ui.shot: no picture at " + path;
     } else if (name == "ui.wait") {
         m_host.settle(int(nump(prm, "ms", 500)));
+    } else if (name == "ui.perf") {
+        // { "label": ..., "ms": ... }: what the interface and the playback cost while whatever is going on goes on.
+        const auto playback = [this] { auto j = qd::Json::parse(m_pb ? qd_playback_stats_json(m_pb) : "{}"); return j ? j.value() : qd::Json::object(); };
+        const auto num = [](const qd::Json& j, const char* k) { return j.at(k).isNumber() ? j.at(k).asNumber() : 0.0; };
+        const qd::Json before = playback();
+        m_paintCost.clear();
+        m_measure = true;
+        const std::string cost = m_host.measured(int(nump(prm, "ms", 3000)));
+        m_measure = false;
+        const qd::Json after = playback();
+        std::string line = "ui.perf " + strp(prm, "label") + ": " + cost;
+        for (const char* k : {"frames_shown", "frames_dropped", "frames_rendered"}) line += std::string("  ") + k + "=" + std::to_string(int(num(after, k) - num(before, k)));
+        std::fprintf(stderr, "%s\n    playback %s\n   ", line.c_str(), after.dump(0).c_str());
+        for (const auto& [panel, c] : m_paintCost) std::fprintf(stderr, " %s=%.2fms", panel.c_str(), c.second / std::max(1, c.first));
+        std::fprintf(stderr, "\n");
+    } else if (name == "ui.play") {
+        if (m_pb) nump(prm, "on", 1) != 0 ? (void)qd_playback_play(m_pb, 1.0) : (void)qd_playback_pause(m_pb);
     } else if (name == "ui.command") {
         command(strp(prm, "name"));
     } else if (name == "ui.key") {

@@ -98,6 +98,8 @@ public:
     // For a scripted run: a picture of the window in the middle of the steps, and letting the program run for a while.
     virtual bool shot(const std::string& path) { (void)path; return false; }
     virtual void settle(int ms) { (void)ms; }
+    // Runs for a while and says what it cost: paints and ticks in that time, their mean and worst milliseconds.
+    virtual std::string measured(int ms) { settle(ms); return {}; }
     // A menu as a popup at window point (x, y) (design px); returns the chosen command, "" when dismissed.
     // `barIndex` >= 0: a menu-bar menu (the host lets the pointer slide to the other titles: "\x01<i>").
     // barIndex: the title of the menu bar it opens from, -1 for none, kMenuToTheLeft for one that ends at x (a mirrored
@@ -727,6 +729,9 @@ private:
 
     // ---- panels (Panels.cpp)
     void paintPanel(const std::string& id, const Rect& body);
+    void paintPanelBody(const std::string& id, const Rect& body);
+    std::map<std::string, std::pair<int, double>> m_paintCost;  // a scripted run's ui.perf: paints and ms by panel
+    bool m_measure = false;
     // Color and Audio workspaces (ColorAudio.cpp)
     void paintLumetri(const Rect& b);  // LumetriPanel.cpp
     std::string effectText(const std::string& type, const std::string& key) const;
