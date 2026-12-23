@@ -34,6 +34,7 @@
 #include "qd/media/Media.h"
 #include "qd/fx/Effect.h"
 #include "qd/perf/Profile.h"
+#include "qd/perf/Stages.h"
 #include "qd/project/AutoProxy.h"
 #include "qd/text/GraphicsTemplate.h"
 #include "qd/text/Text.h"
@@ -1646,6 +1647,12 @@ const char* qd_playback_stats_json(qd_playback* pb) {
     j["audio_clock"] = st.audioClock;
     j["backend"] = st.backend;
     j["position"] = pb->engine->position().toDouble();
+    // Where the time goes, in milliseconds of all threads together since the first call, which starts the count.
+    perf::enableStageTiming(true);
+    Json stages = Json::object();
+    const auto spent = perf::stageMillis();
+    for (int i = 0; i < int(perf::Stage::Count); ++i) stages[perf::stageName(perf::Stage(i))] = spent[std::size_t(i)];
+    j["stage_ms"] = stages;
     pb->scratch = j.dump(0);
     return pb->scratch.c_str();
     } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }

@@ -110,6 +110,9 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         const qd::Json after = playback();
         std::string line = "ui.perf " + strp(prm, "label") + ": " + cost;
         for (const char* k : {"frames_shown", "frames_dropped", "frames_rendered"}) line += std::string("  ") + k + "=" + std::to_string(int(num(after, k) - num(before, k)));
+        if (after.at("stage_ms").isObject() && before.at("stage_ms").isObject())
+            for (const char* k : {"decode", "convert", "upload", "gpu", "download"})
+                line += std::string("  ") + k + "=" + std::to_string(int(num(after.at("stage_ms"), k) - num(before.at("stage_ms"), k)));
         std::fprintf(stderr, "%s\n    playback %s\n   ", line.c_str(), after.dump(0).c_str());
         for (const auto& [panel, c] : m_paintCost) std::fprintf(stderr, " %s=%.2fms", panel.c_str(), c.second / std::max(1, c.first));
         std::fprintf(stderr, "\n");

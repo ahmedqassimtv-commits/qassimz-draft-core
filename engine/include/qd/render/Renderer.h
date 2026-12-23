@@ -128,7 +128,7 @@ private:
                                          bool forDisplay = false);
     // Source picture at preview scale (quality), plus its authoring size (what effect parameters are written for).
     Result<ConstImagePtr> clipSource(const Sequence& seq, const Clip& clip, Time t, float quality, int* authorW = nullptr,
-                                     int* authorH = nullptr);
+                                     int* authorH = nullptr, bool forDisplay = false);
     // Source picture at source time ts, with Frame Blending / Optical Flow between source frames.
     Result<ConstImagePtr> interpolatedSource(const Clip& clip, Time ts, const FrameRate& srcRate, const std::string& cacheKey,
                                              const std::function<Result<ConstImagePtr>(Time)>& fetch);

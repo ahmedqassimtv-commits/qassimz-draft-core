@@ -199,7 +199,7 @@ ConstImagePtr offlineFrame(int w, int h, const std::string& name) {
 }  // namespace
 
 Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip, Time t, float quality, int* authorW,
-                                           int* authorH) {
+                                           int* authorH, bool forDisplay) {
     const int w = std::max(1, static_cast<int>(seq.width * quality));
     const int h = std::max(1, static_cast<int>(seq.height * quality));
     auto setAuthor = [&](int aw, int ah) {
@@ -271,7 +271,8 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
         if (auto orig = m_project.media.probe(clip.mediaPath)) { aw = orig.value().width; ah = orig.value().height; }
     // Preview resolution: shrink *before* effects (and in-betweens), so they run on fewer pixels.
     auto fetch = [&](Time at) -> Result<ConstImagePtr> {
-        auto frame = rd->videoFrame(at);
+        const bool sized = forDisplay && quality < 1 && aw > 0 && ah > 0;
+        auto frame = sized ? rd->videoFrameAt(at, std::max(1, int(float(aw) * quality + 0.5f)), std::max(1, int(float(ah) * quality + 0.5f))) : rd->videoFrame(at);
         if (!frame || !frame.value()) return frame;
         ConstImagePtr img = frame.value();
         if (aw <= 0 || ah <= 0) { aw = img->width(); ah = img->height(); }
@@ -282,7 +283,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
     const Time ts = clip.sourceFrameTime(t, seq.frameRate.frameDuration());
     auto img = info.isStill ? fetch(ts)
                             : interpolatedSource(clip, ts, info.frameRate,
-                                                 "media:" + clip.mediaPath + (proxy ? ":proxy:" : ":") + std::to_string(quality), fetch);
+                                                 "media:" + clip.mediaPath + (proxy ? ":proxy:" : ":") + std::to_string(quality) + (forDisplay ? ":shown" : ""), fetch);
     setAuthor(aw, ah);
     return img;
 }
@@ -577,7 +578,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         baseW = cur->width();
         baseH = cur->height();
     } else {
-        auto srcR = clipSource(seq, clip, sampleT, sourceQuality, &aw, &ah);
+        auto srcR = clipSource(seq, clip, sampleT, sourceQuality, &aw, &ah, forDisplay);
         if (!srcR) return srcR.error();
         if (!srcR.value()) return gpu::TexturePtr{};
         cur = dev.uploadImage(*srcR.value());  // 8-bit sources go up as 8-bit

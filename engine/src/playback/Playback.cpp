@@ -145,6 +145,7 @@ void PlaybackEngine::seek(Time t) {
     reanchorLocked(s);
     m_audioDriven = false;
     flushAudioLocked(s);
+    m_passedOver = -1;
     m_seekRequest = frameOf(s);
     m_wakeVideo.notify_all();
 }
@@ -358,7 +359,6 @@ PlaybackStats PlaybackEngine::stats() const {
 // ---------------------------------------------------------------- video thread
 
 void PlaybackEngine::videoLoop(size_t worker) {
-    setThreadUrgency(-1);  // the window keeps answering while the frames ahead are made
     Renderer& renderer = *m_videoRenderers[worker];
     while (!m_quit) {
         // Timeline snapshot first (project lock only, never together with an edit).
@@ -381,6 +381,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             m_fps = fps;
             if (rev != m_framesRevision || m_opt.quality != m_framesQuality) {
                 m_frames.clear();  // an edit or a quality change: everything buffered is stale
+                m_passedOver = -1;
                 m_framesRevision = rev;
                 m_framesQuality = m_opt.quality;
             }
@@ -409,6 +410,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
                 // second (third...) frame, so what is made is made in time and goes by evenly. Making the frame under the
                 // playhead, late every time, showed next to nothing.
                 int from = 0, every = 1;
+                if (!playing || m_passedOver > cur + int64_t(ahead) * stride) m_passedOver = -1;  // paused, edited, or round the loop again
                 if (playing && m_recentMs > 0) {
                     const double frameMs = 1000.0 * stride / std::max(1e-6, m_fps.toDouble() * std::abs(m_rate));
                     const double need = m_recentMs / double(m_videoRenderers.size()) / frameMs;
@@ -426,7 +428,12 @@ void PlaybackEngine::videoLoop(size_t worker) {
                         idx = first + (idx - last - 1);  // wrap around for looping
                         if (idx > last) break;
                     }
-                    if (!m_frames.count(idx) && !m_rendering.count(idx)) return idx;
+                    // A frame that was passed over stays passed over: going back for one makes a long-GOP file start again
+                    // from its last key frame, and everything after it waits. Two frames back is what a reader keeps.
+                    if (playing && dir > 0 && idx >= cur && idx < m_passedOver - 2 * stride) continue;
+                    if (m_frames.count(idx) || m_rendering.count(idx)) continue;
+                    if (every > 1) m_passedOver = std::max(m_passedOver, idx);
+                    return idx;
                 }
                 return -1;
             };
@@ -474,7 +481,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
 // ---------------------------------------------------------------- audio thread
 
 void PlaybackEngine::audioLoop() {
-    setThreadUrgency(1);  // a late picture is not noticed, a gap in the sound is
+    putThreadFirst();  // a late picture is not noticed, a gap in the sound is
     const int sr = m_opt.audio.sampleRate, ch = m_opt.audio.channels;
     const size_t capFrames = m_ring.size() / size_t(ch);
     const size_t aheadFrames = std::min(capFrames, size_t(m_opt.audioAheadSec * sr));
@@ -536,7 +543,7 @@ void PlaybackEngine::audioLoop() {
         // came too late altogether is followed by one far enough ahead to be in time.
         const int64_t late = m_audioCursor - start;
         if (late >= mixed && mixed > 0) {
-            // As far as it takes, up to a second: opening the sound of a 4K file on a busy computer is that slow.
+            // As far as it takes, up to a second: opening a file on a slow disk or a busy computer can be that slow.
             lead = std::min<int64_t>(sr, late * 2);
             continue;
         }
