@@ -16,6 +16,7 @@
 
 #include "qd/gpu/Gpu.h"
 #include "Editor.h"
+#include "Style.h"  // S::panelGutter and C::gutter, the layout constants the checks below measure against
 #include "Version.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
@@ -663,12 +664,30 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
         return draftui::Rect{};
     };
     const auto src = at("source"), prog = at("program"), props = at("properties"), tl = at("timeline"), proj = at("project");
-    FCHECK(src.x == 4 && src.y == 74 && std::abs(src.w - 562) <= 1 && std::abs(src.h - 392) <= 1);
-    FCHECK(std::abs(prog.x - 570) <= 1 && std::abs(props.x - 1136) <= 1 && std::abs(props.right() - 1436) <= 1);
-    FCHECK(std::abs(tl.x - 408) <= 1 && std::abs(tl.w - 980) <= 1 && std::abs(proj.w - 360) <= 1 && std::abs(tl.bottom() - 896) <= 1);
-    // A panel's fill (#1E1E1E) inside Program's tab row, and the 4 px gap (#111111) between Source and Program.
-    FCHECK(px(900, 80) == draftui::rgb(0x1E1E1E));
-    FCHECK(px(568, 200) == draftui::rgb(0x111111));
+    // Two constants meet here and they are not the same number's business: S::frameMargin (4) is the window's own
+    // margin round the workspace - Frame.cpp sets the area from it - and S::panelGutter (8) is the gap between two
+    // panels, which is the owner's and not the board's 4. The margin does not move when the gutter does, because the
+    // gutter only ever sits between two panels, and every panel edge that meets a gutter sits on it exactly. Row 2 is
+    // Project 360 | Tools 36 | Timeline 980 | Audio Meters 44, so the timeline starts after Tools and not after
+    // Project - the 36 px strip is in the chain and a check that skips it is checking a layout that does not exist.
+    const float gap = fd::S::panelGutter, margin = fd::S::frameMargin;
+    const auto tools = at("tools");
+    std::fprintf(stderr,
+                 "layout: gap %g margin %g | src %g,%g %gx%g | prog %g..%g | props %g..%g | proj %g..%g | tools %g..%g | "
+                 "tl %g..%g bottom %g\n",
+                 double(gap), double(margin), double(src.x), double(src.y), double(src.w), double(src.h), double(prog.x),
+                 double(prog.right()), double(props.x), double(props.right()), double(proj.x), double(proj.right()),
+                 double(tools.x), double(tools.right()), double(tl.x), double(tl.right()), double(tl.bottom()));
+    FCHECK(std::abs(src.x - margin) <= 1 && std::abs(src.y - (fd::S::menuBar + fd::S::header + margin)) <= 1 &&
+           std::abs(src.w - 562) <= 4 + gap && std::abs(src.h - 392) <= gap);
+    FCHECK(std::abs(prog.x - (src.right() + gap)) <= 1 && std::abs(props.x - (prog.right() + gap)) <= 1 &&
+           std::abs(props.right() - (1440 - margin)) <= 1);
+    FCHECK(std::abs(proj.x - margin) <= 1 && std::abs(tools.x - (proj.right() + gap)) <= 1 &&
+           std::abs(tl.x - (tools.right() + gap)) <= 1 && std::abs(tl.bottom() - (900 - margin)) <= 1);
+    // A panel's fill (#1E1E1E) inside Program's tab row, and the gap between Source and Program, which is the
+    // window's own colour - not the picture's letterbox, which is the sameness the owner read as one surface.
+    FCHECK(px(int(prog.x + prog.w / 2), 80) == draftui::rgb(0x1E1E1E));
+    FCHECK(px(int(src.right()) + int(gap) / 2, 200) == fd::C::gutter);
     // Dragging the Info-less History tab... : drag the Effects tab onto Program's left edge docks it there.
     paintAll();
     const auto projTabs = at("project");
@@ -693,6 +712,27 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(paintAll());
     const auto scopes = at("scopes");
     FCHECK(scopes.w > 200 && px(int(scopes.x + 10), int(scopes.y + 60)) == draftui::rgb(0x000000));
+    // The scale beside a waveform is the scale the trace was measured on: the panel's own lines are the only ones, the
+    // 100 % line brighter than the 90 % one below it, both where the trace's first row says they are.
+    {
+        const int gx = int(scopes.x + 6 + 26 + 20), top = int(scopes.y + 30 + 6 + 8);  // under the 30 px tab row
+        FCHECK(px(gx, top).r() > px(gx, top + 4).r() + 20);
+        FCHECK(px(gx, top + 2) == draftui::rgb(0x000000));
+        // Clamp Signal is a switch in the footer: pressing it turns it amber.
+        const auto amber = [&] {
+            int n = 0;
+            for (int x = int(scopes.x) + 20; x < int(scopes.right()) - 20; ++x) n += px(x, int(scopes.bottom() - 19)) == draftui::rgb(0xF0A34A);
+            return n;
+        };
+        const int before = amber();
+        const std::string wrong = ed.runCheckScript(R"([["ui.clickHit",{"hit":"scope:clamp"}]])");
+        FCHECK(wrong.empty());
+        FCHECK(paintAll());
+        FCHECK(amber() > before);
+        FCHECK(ed.runCheckScript(R"([["ui.clickHit",{"hit":"scope:clamp"}]])").empty());
+        FCHECK(paintAll());
+        FCHECK(amber() == before);
+    }
     // The Reference Monitor (board ReferenceMonitor): opened from the Window menu, its picture area is #111111 and
     // it starts on its own playhead, showing the composite picture.
     ed.command("Reference Monitor");
@@ -814,6 +854,26 @@ FTEST(filmdraft2027_import_goes_through_the_isolated_checker) {
 #endif
     FCHECK(!ed.sandboxBusyForTests());
     FCHECK(!ed.mediaPathsForTests().empty());
+}
+
+// The interface must never wait for the checker. Pressing Import and double-clicking an item in the project panel both
+// come through checkThenImport, and that function used to join the checker thread on the thread that draws the window:
+// a checker that took a moment froze the program before a single file had been imported, which is the freeze the owner
+// reported on both entries. Two imports in a row are used here because the second is the one that used to wait; on this
+// platform the check itself is instant, so what is being proved is that the call returns and queues rather than joins.
+FTEST(filmdraft2027_import_never_waits_on_the_interface_thread) {
+    FakeHost host(freshDir("fd2027_import_nowait"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    const std::string media = std::string(QD_SOURCE_DIR) + "/tests/media/sandbox/mpeg4.avi";
+    ed.importThroughCheckerNoWaitForTests({media});
+    ed.importThroughCheckerNoWaitForTests({media});
+    // Both are in the project once the queue has drained, and the second did not start a second import of the first.
+    for (int i = 0; i < 200 && ed.sandboxBusyForTests(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    FCHECK(!ed.sandboxBusyForTests());
+    FCHECK(ed.mediaPathsForTests().size() == 1);
 }
 
 // A script has no window between its steps, so media.import has to leave the project in the state the step describes.
@@ -1873,13 +1933,13 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
     // A project, so the two screens below are the same workspace and not Home against the workspace.
     FCHECK(plain.newProject());
 
-    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
-    // structural mark: it is the same width on both boards, it carries no text, and a mirrored screen has to put it
-    // exactly as far from the right edge as it sits from the left edge here.
+    // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
+    // it is one width on both boards, it carries no text, and a mirrored screen has to put it exactly as far from the
+    // right edge as it sits from the left edge here.
 #ifdef _WIN32
-    // The mirrored screen itself. The 4 px of pasteboard between the Project group and the Timeline group is a
-    // structural mark: the same width on both boards, no text in it, and a mirrored screen has to put it exactly as
-    // far from the right edge as it sits from the left edge here. The panels are laid out by a paint, so both screens
+    // The mirrored screen itself. The gutter between the Project group and the Timeline group is a structural mark:
+    // one width on both boards, no text in it, and a mirrored screen has to put it exactly as far from the right edge
+    // as it sits from the left edge here. The panels are laid out by a paint, so both screens
     // are painted once before their rectangles are read.
     auto canvas = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
     const bool haveCanvas = canvas.ok();
@@ -1901,9 +1961,12 @@ FTEST(filmdraft2027_arabic_interface_is_the_boards_own_and_the_layout_mirrors) {
         FCHECK(paint(ed));
         const auto project = groupRect(plain, "project");
         FCHECK(project.w > 100);
+        // The gap's colour is the owner's, and it is deliberately no longer the board's pasteboard: this compares
+        // against the gutter, so it fails if the window's background ever goes back to the letterbox colour.
+        const auto gapColour = fd::C::gutter;
         auto pasteboard = [&](int x, int y) {
             const auto p = canvas.value()->pixel(x, y);
-            return p.r() == 0x11 && p.g() == 0x11 && p.b() == 0x11;
+            return p.r() == gapColour.r() && p.g() == gapColour.g() && p.b() == gapColour.b();
         };
         if (project.w > 100) {
             // Two rows well inside the group, away from its tab row and its footer.

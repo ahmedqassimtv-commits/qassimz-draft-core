@@ -9,6 +9,7 @@ using namespace draftui;
 Color Editor::T(Color c) const { return m_colors ? m_colors(c) : c; }
 
 Color Editor::accentColorForTests() const { return T(C::accent); }
+Color Editor::gutter() const { return m_theme == "light" ? C::gutterLight : C::gutter; }
 
 void Editor::text(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
     if (!m_c || s.empty()) return;
