@@ -322,6 +322,27 @@ PTEST(reader_serves_out_of_order_frames_exactly) {
     PCHECK(exact);
 }
 
+PTEST(reader_makes_a_smaller_frame_from_the_start) {
+    if (!mediaBackendAvailable()) return;
+    const std::string m = testMedia();
+    if (m.empty()) return;
+    auto r = openMediaReader(m);
+    PCHECK(r.ok());
+    if (!r) return;
+    const Time t = Rational(10, 25);
+    // The same picture as the whole frame made smaller, whichever of the two was asked for first.
+    auto small = r.value()->videoFrameAt(t, 160, 90);
+    auto whole = r.value()->videoFrame(t);
+    PCHECK(small.ok() && whole.ok());
+    if (!small || !whole) return;
+    PCHECK(small.value()->width() == 160 && small.value()->height() == 90);
+    PCHECK(whole.value()->width() == 320 && whole.value()->height() == 180);
+    PCHECK(ops::meanAbsDiff(*small.value(), ops::resize(*whole.value(), 160, 90)) < 0.02f);
+    // Never larger than the file has.
+    auto large = r.value()->videoFrameAt(t, 640, 360);
+    PCHECK(large.ok() && large.value()->width() == 320);
+}
+
 PTEST(playback_parallel_workers_render_exact_frames) {
     if (!mediaBackendAvailable()) return;
     Fixture fx;

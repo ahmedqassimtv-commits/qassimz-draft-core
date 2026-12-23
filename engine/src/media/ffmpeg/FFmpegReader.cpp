@@ -268,7 +268,7 @@ public:
         }
         if (m_ctx && key == m_key) return m_ctx.get();
         m_ctx.reset(sws_getContext(f.width, f.height, static_cast<AVPixelFormat>(f.format), outWidth, outHeight, dst,
-                                   SWS_BICUBIC, nullptr, nullptr, nullptr));
+                                   outWidth < f.width ? SWS_BILINEAR : SWS_BICUBIC, nullptr, nullptr, nullptr));
         m_key = key;
         if (m_ctx && yuv)
             sws_setColorspaceDetails(m_ctx.get(), sws_getCoefficients(key.matrix), key.fullRange ? 1 : 0,
@@ -524,13 +524,21 @@ public:
     // Decoding goes in order and one frame at a time; turning a decoded frame into a picture does not, and for 4K it is
     // the longer half. So only the decoder is behind the lock: playback's workers convert side by side, and the frames a
     // jump passes over are kept as they were decoded and never converted unless someone asks for them.
-    Result<ConstImagePtr> videoFrame(Time t) override {
+    Result<ConstImagePtr> videoFrame(Time t) override { return frameAt(t, 0, 0); }
+    Result<ConstImagePtr> videoFrameAt(Time t, int width, int height) override {
+        const bool smaller = width > 0 && height > 0 && width < m_info.width && height < m_info.height && !m_info.isStill;
+        return smaller ? frameAt(t, width, height) : frameAt(t, 0, 0);
+    }
+
+    // width 0: the frame's own size.
+    Result<ConstImagePtr> frameAt(Time t, int width, int height) {
         std::unique_lock lock(m_videoMutex);
         if (!m_video) return makeError("no video stream");
         auto found = decoded(t.toDouble());
         if (!found) return found.error();
         const DecodedPtr d = found.value();
         if (d->image) return d->image;
+        if (width && d->small && d->small->width() == width && d->small->height() == height) return d->small;
         const std::shared_ptr<AVFrame> frame = d->frame;  // held: whoever converts it first lets go of it
         lock.unlock();
         std::unique_ptr<FrameToRgb> toRgb;
@@ -542,16 +550,21 @@ public:
             }
         }
         if (!toRgb) toRgb = std::make_unique<FrameToRgb>();
-        ConstImagePtr img = convert(frame.get(), *toRgb);
+        ConstImagePtr img = convert(frame.get(), *toRgb, width, height);
         {
             std::lock_guard lk(m_convertMutex);
             m_converters.push_back(std::move(toRgb));
         }
         if (!img) return makeError("no colour conversion for " + m_info.path);
         lock.lock();
+        if (width) {
+            d->small = img;
+            return img;
+        }
         if (!d->image) {
             d->image = std::move(img);
             d->frame.reset();
+            d->small.reset();
         }
         return d->image;
     }
@@ -560,7 +573,7 @@ public:
     struct Decoded {
         double pts = 0;
         std::shared_ptr<AVFrame> frame;  // until it has been converted
-        ConstImagePtr image;
+        ConstImagePtr image, small;      // whole, and at the size a window last asked for
     };
     using DecodedPtr = std::shared_ptr<Decoded>;
 
@@ -721,14 +734,21 @@ private:
     }
 
     // The frame as linear light in the working space; nullptr when its pixel format cannot be converted.
-    ConstImagePtr convert(AVFrame* f, FrameToRgb& toRgb) {
+    // width x height: the size it is wanted at, as it is shown; 0 for its own.
+    ConstImagePtr convert(AVFrame* f, FrameToRgb& toRgb, int width, int height) {
         perf::ScopedStage stage(perf::Stage::Convert);
         const auto fmt = static_cast<AVPixelFormat>(f->format);
         const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(fmt);
-        const auto [w, h] = m_presentation.squared(f->width, f->height);
-        const auto [outW, outH] = m_presentation.shown(f->width, f->height);
+        auto [w, h] = m_presentation.squared(f->width, f->height);
+        auto [outW, outH] = m_presentation.shown(f->width, f->height);
+        const bool planarFloat = fmt == AV_PIX_FMT_GBRPF32LE || fmt == AV_PIX_FMT_GBRAPF32LE;
+        if (width && !planarFloat) {
+            const bool onItsSide = m_presentation.a == 0;
+            w = onItsSide ? height : width, h = onItsSide ? width : height;
+            outW = width, outH = height;
+        }
         std::shared_ptr<Image> img;
-        if (fmt == AV_PIX_FMT_GBRPF32LE || fmt == AV_PIX_FMT_GBRAPF32LE) {
+        if (planarFloat) {
             // Scene-linear float (OpenEXR): planar G, B, R, (A). EXR stores premultiplied colour.
             img = std::make_shared<Image>(f->width, f->height);
             const bool alpha = fmt == AV_PIX_FMT_GBRAPF32LE;
