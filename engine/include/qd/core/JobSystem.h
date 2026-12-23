@@ -15,6 +15,10 @@
 
 namespace qd {
 
+// How soon the calling thread is given the processor when there is not enough of it: 1 before the rest, -1 after them,
+// 0 as usual. On Windows only; elsewhere it needs rights a program does not have, and does nothing.
+void setThreadUrgency(int urgency);
+
 class JobSystem {
 public:
     explicit JobSystem(unsigned threadCount = 0);

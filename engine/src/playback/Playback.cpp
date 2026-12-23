@@ -6,6 +6,7 @@
 #include <cstring>
 #include <shared_mutex>
 
+#include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
 #include "qd/perf/Profile.h"
 
@@ -357,6 +358,7 @@ PlaybackStats PlaybackEngine::stats() const {
 // ---------------------------------------------------------------- video thread
 
 void PlaybackEngine::videoLoop(size_t worker) {
+    setThreadUrgency(-1);  // the window keeps answering while the frames ahead are made
     Renderer& renderer = *m_videoRenderers[worker];
     while (!m_quit) {
         // Timeline snapshot first (project lock only, never together with an edit).
@@ -472,6 +474,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
 // ---------------------------------------------------------------- audio thread
 
 void PlaybackEngine::audioLoop() {
+    setThreadUrgency(1);  // a late picture is not noticed, a gap in the sound is
     const int sr = m_opt.audio.sampleRate, ch = m_opt.audio.channels;
     const size_t capFrames = m_ring.size() / size_t(ch);
     const size_t aheadFrames = std::min(capFrames, size_t(m_opt.audioAheadSec * sr));
@@ -533,7 +536,8 @@ void PlaybackEngine::audioLoop() {
         // came too late altogether is followed by one far enough ahead to be in time.
         const int64_t late = m_audioCursor - start;
         if (late >= mixed && mixed > 0) {
-            lead = std::min<int64_t>(sr / 4, late * 2);
+            // As far as it takes, up to a second: opening the sound of a 4K file on a busy computer is that slow.
+            lead = std::min<int64_t>(sr, late * 2);
             continue;
         }
         for (; m_audioCursor < start; ++m_audioCursor, ++m_ringFill)  // still to come before a block mixed ahead: silence

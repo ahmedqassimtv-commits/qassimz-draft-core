@@ -3,7 +3,22 @@
 #include <algorithm>
 #include <exception>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 namespace qd {
+
+void setThreadUrgency([[maybe_unused]] int urgency) {
+#ifdef _WIN32
+    ::SetThreadPriority(::GetCurrentThread(), urgency > 0   ? THREAD_PRIORITY_ABOVE_NORMAL
+                                              : urgency < 0 ? THREAD_PRIORITY_BELOW_NORMAL
+                                                            : THREAD_PRIORITY_NORMAL);
+#endif
+}
 
 JobSystem::JobSystem(unsigned threadCount) {
     if (threadCount == 0) {
