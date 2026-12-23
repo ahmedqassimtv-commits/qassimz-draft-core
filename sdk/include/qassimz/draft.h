@@ -28,6 +28,9 @@
 #  define QD_API __attribute__((visibility("default")))
 #endif
 
+/* Photo documents: qd_photo_* */
+#include "draft_photo.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -161,6 +164,13 @@ QD_API int qd_adobe_effects_scan_installed(void);          /* every installed pl
 QD_API const char* qd_plugin_folders_json(void);            /* ["folder", ...] that exist on this machine, in scan order */
 QD_API const char* qd_adobe_effects_status_json(void);       /* {"effects":[{path,name,nodeType,error,missingSuites...}]} */
 
+/* ---- installed effects. An effect is a folder: <effects>/<id>/effect.json beside the module the manifest names.
+   Copying the folder in is the install, deleting it is the uninstall. Call qd_effects_scan at start-up, before any
+   rendering. The user's folder is read first and the program's own second: an id the user installed wins over the
+   same id shipped. A folder that does not read is refused and listed, never fatal. */
+QD_API int qd_effects_scan(const char* user_directory, const char* shipped_directory); /* accepted count, or -1 */
+QD_API const char* qd_effects_json(void);   /* {"effects":[{id,name,version,category,folder}],"refused":[{path,reason}]} */
+
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);
@@ -198,6 +208,14 @@ QD_API qd_id qd_clip_add_adjustment(qd_project* p, qd_id seq, qd_id track, doubl
                                     const char* name);
 QD_API int qd_clip_remove(qd_project* p, qd_id seq, qd_id clip);
 QD_API int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double new_start, qd_id new_track /* 0 = same */);
+/* A move that is allowed to land on top of what is already there, as dragging a clip onto its neighbour does in
+ * Premiere: the parts of the target track's clips that the moved clip's span covers are trimmed away (a clip the move
+ * lands inside becomes two pieces), a clip the move covers completely is removed, the clip moves to new_start, and the
+ * whole thing is one undo step. new_track is a track id, and 0 means the track the clip is already on - the same rule
+ * qd_clip_move uses. No other track is touched, and the timeline invariant still holds when it returns: this operation
+ * satisfies it rather than being exempted from it. 1 on success; 0 with qd_last_error otherwise. */
+QD_API int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double new_start,
+                                  qd_id new_track /* 0 = same */);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
 QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time);
 /* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x).
@@ -442,6 +460,24 @@ QD_API int qd_panel_remove(qd_project* p, const qd_id* ids, int count); /* bins 
  * the whole file. peaks = NULL to get how many there are. Returns the count written, or 0 with qd_last_error()
  * (no sound in the file). Opens its own decoder: safe on any thread. */
 QD_API int qd_media_waveform(const char* path, int points_per_second, float* peaks, int max_points);
+/* The picture of a file's sound at any zoom, measured from its samples. Opening returns at once and measures on a thread
+ * of its own; what is ready can be drawn meanwhile. cache_dir (may be NULL) keeps the measurement, so a file is read
+ * once and again only when it changes. NULL for an empty path. */
+typedef struct qd_waveform qd_waveform;
+typedef struct qd_peak {
+    float low, high;  /* the extremes of the samples under the column; 1 is full scale */
+    float rms;
+} qd_peak;
+QD_API qd_waveform* qd_waveform_open(const char* path, const char* cache_dir);
+QD_API void qd_waveform_free(qd_waveform* w); /* stops the measuring first */
+/* 1 measured, 0 still measuring, -1 failed (qd_waveform_error). Any pointer may be NULL. ready: seconds measured. */
+QD_API int qd_waveform_status(qd_waveform* w, double* seconds, double* ready, int* channels, int* rate);
+QD_API const char* qd_waveform_error(qd_waveform* w);
+/* Goes up whenever a drawing made before would now come out different. */
+QD_API unsigned qd_waveform_revision(qd_waveform* w);
+/* The peaks of `columns` even parts of [from, to) seconds of a channel (0 left, 1 right). Never waits: closer in than
+ * the measurement goes, the samples are read on the thread and the revision goes up when they are there. */
+QD_API int qd_waveform_columns(qd_waveform* w, int channel, double from, double to, int columns, qd_peak* out);
 /* A still of a media file for thumbnails, fitted inside max_w x max_h (aspect kept), as RGBA8. Opens its own
  * decoder, so it is safe to call from any thread while playback runs. rgba = NULL to query the size.
  * Returns 1, or 0 with qd_last_error() (audio-only files have no picture). */
@@ -659,6 +695,10 @@ QD_API int qd_clip_set_frame_interpolation(qd_project* p, qd_id seq, qd_id clip,
 
 /* ---- Scopes and loudness */
 /* Engine-drawn scope of the frame at `time`: kind = "waveform", "parade", "rgb", "vectorscope" or "histogram".
+ * "trace:<name>" draws the measurement alone, with no scale and no labels, for an interface that draws its own: the first
+ * row is the top of the range and the last the bottom. Names: luma (-20 to 120 %), rgb, yc, yc-luma, parade-rgb,
+ * parade-yuv, parade-rgb-white, parade-yuv-white (0 to 100 %), vector-yuv, vector-hls, vector-shadows, vector-midtones,
+ * vector-highlights, histogram. Then any of ";clamp" (values outside 0 to 100 % count at the edge), ";601", ";2020".
  * rgba: width x height (the vectorscope is square: min(width, height)), straight alpha. */
 QD_API int qd_render_scope(qd_project* p, qd_id seq, double time, const char* kind, int width, int height,
                            uint8_t* rgba, int stride);

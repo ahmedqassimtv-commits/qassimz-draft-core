@@ -2,10 +2,47 @@
 #include "qd/render/Analysis.h"
 
 #include <algorithm>
+#include <cmath>
+#include <string_view>
+#include <utility>
 
 namespace qd {
 
+namespace {
+constexpr unsigned kTraceShift = 8, kClampBit = 1u << 16, kMatrixShift = 17;
+
+bool traceFromName(std::string_view n, ScopeKind& out) {
+    static constexpr std::pair<std::string_view, scopes::Trace> kNames[] = {
+        {"luma", scopes::Trace::Luma}, {"rgb", scopes::Trace::Rgb}, {"yc", scopes::Trace::Yc}, {"yc-luma", scopes::Trace::YcNoChroma},
+        {"parade-rgb", scopes::Trace::ParadeRgb}, {"parade-yuv", scopes::Trace::ParadeYuv},
+        {"parade-rgb-white", scopes::Trace::ParadeRgbWhite}, {"parade-yuv-white", scopes::Trace::ParadeYuvWhite},
+        {"vector-yuv", scopes::Trace::VectorYuv}, {"vector-hls", scopes::Trace::VectorHls},
+        {"vector-shadows", scopes::Trace::VectorShadows}, {"vector-midtones", scopes::Trace::VectorMidtones},
+        {"vector-highlights", scopes::Trace::VectorHighlights}, {"histogram", scopes::Trace::Histogram}};
+    std::string_view rest;
+    if (const auto at = n.find(';'); at != n.npos) {
+        rest = n.substr(at + 1);
+        n = n.substr(0, at);
+    }
+    const auto found = std::find_if(std::begin(kNames), std::end(kNames), [n](const auto& k) { return k.first == n; });
+    if (found == std::end(kNames)) return false;
+    unsigned v = static_cast<unsigned>(ScopeKind::Trace) | (static_cast<unsigned>(found->second) << kTraceShift);
+    while (!rest.empty()) {
+        const auto at = rest.find(';');
+        const std::string_view word = rest.substr(0, at);
+        if (word == "clamp") v |= kClampBit;
+        else if (word == "601") v |= static_cast<unsigned>(scopes::Matrix::Rec601) << kMatrixShift;
+        else if (word == "2020") v |= static_cast<unsigned>(scopes::Matrix::Rec2020) << kMatrixShift;
+        else return false;
+        rest = at == rest.npos ? std::string_view() : rest.substr(at + 1);
+    }
+    out = static_cast<ScopeKind>(v);
+    return true;
+}
+} // namespace
+
 bool scopeKindFromName(const std::string& n, ScopeKind& out) {
+    if (n.rfind("trace:", 0) == 0) return traceFromName(std::string_view(n).substr(6), out);
     if (n == "waveform" || n == "luma") out = ScopeKind::Waveform;
     else if (n == "parade") out = ScopeKind::RgbParade;
     else if (n == "rgb") out = ScopeKind::RgbWaveform;
@@ -22,7 +59,16 @@ Result<Image> renderScope(Renderer& renderer, const Sequence& seq, Time t, Scope
     auto frame = renderer.renderFrame(seq, t, rs);
     if (!frame) return frame.error();
     const Image& img = *frame.value();
+    if (const auto v = static_cast<unsigned>(kind); (v & 0xFFu) == static_cast<unsigned>(ScopeKind::Trace)) {
+        scopes::TraceOptions opt;
+        opt.clamp = (v & kClampBit) != 0;
+        opt.matrix = static_cast<scopes::Matrix>((v >> kMatrixShift) & 3u);
+        // Half a million pixels are more than a scope can show: a larger frame is sampled down to that, evenly.
+        opt.step = std::max(1, static_cast<int>(std::sqrt(static_cast<double>(img.width()) * img.height() / 5.0e5)));
+        return scopes::drawTrace(img, static_cast<scopes::Trace>((v >> kTraceShift) & 0xFFu), width, height, opt);
+    }
     switch (kind) {
+        case ScopeKind::Trace: break;  // answered above
         case ScopeKind::Waveform:
             return scopes::drawWaveform(scopes::waveform(img, std::min(img.width(), width)), scopes::WaveformMode::Luma, width, height);
         case ScopeKind::RgbParade:

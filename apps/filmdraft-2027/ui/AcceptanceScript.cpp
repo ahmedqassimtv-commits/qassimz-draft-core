@@ -45,6 +45,12 @@ std::string slashed(const fs::path& p) {
 std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, const qd::Json& prm) {
     auto selectedClip = [this]() -> qd_id { return m_selected.empty() ? qd_id(0) : *m_selected.begin(); };
 
+    // The effects sweep lives in its own file: it is a survey of the whole catalog rather than a step of the job.
+    if (name == "effects.sweep") return runEffectsSweep(prm);
+    // One effect, added and read back, with every id and answer printed: the sweep's single case, so a disagreement
+    // between the add and the clip's report can be seen without a 129-effect run.
+    if (name == "effects.probe") return runEffectsProbe(prm);
+
     if (name == "sequence.create") {
         // A new sequence at the size and rate the job is delivered at: 1080p 25 here.
         const std::string seqName = strp(prm, "name").empty() ? "Acceptance" : strp(prm, "name");
@@ -89,6 +95,10 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         for (const auto& h : hitsForTests())
             std::fprintf(stderr, "ui.hit: %s %g,%g %gx%g container=%d\n", h.id.c_str(), double(h.r.x), double(h.r.y),
                          double(h.r.w), double(h.r.h), h.container ? 1 : 0);
+    } else if (name == "zoom.set") {
+        // The timeline's zoom, by the same percentage the ladder offers: 0 is Fit, 100 is the fit zoom, 400 is four
+        // times it. A step names a percentage so a picture can show the timeline at a zoom the owner can ask for.
+        setZoomPercent(nump(prm, "percent", 0));
     } else if (name == "playhead.set") {
         if (!m_project) return "playhead.set: no project";
         seek(nump(prm, "seconds", 0));
