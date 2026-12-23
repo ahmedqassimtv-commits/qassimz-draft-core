@@ -300,6 +300,7 @@ void Editor::loadPrefs() {
     auto j = Json::parse(ss.str());
     m_prefs = j && j.value().isObject() ? j.value() : Json::object();
     applyInterfaceFonts();
+    applyAccent();
 }
 
 // Appearance > Interface font / Numbers font: any family in the fonts folder (so a font an update adds there can
@@ -360,6 +361,11 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
         for (const auto& f : interfaceFontChoices())
             if (f != boardValue) o.push_back(f);
     }
+    else if (label == "Accent colour") {
+        // The boards' amber is the default; the token blue is the other. A list, so another colour is one entry.
+        o.clear();
+        for (const auto& c : accentChoices()) o.push_back(c.label);
+    }
     else if (label == "Paragraph direction") o = {"Automatic", "Right-to-left", "Left-to-right"};
     else if (label == "Indeterminate media timebase") o = {"23.976 fps", "24.00 fps", "25.00 fps", "29.97 fps", "30.00 fps", "50.00 fps", "59.94 fps", "60.00 fps"};
     else if (label == "Timecode") o = {"Use media source", "Generate from 00:00:00:00"};
@@ -386,6 +392,7 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
 
 // A board value that names the Mac, as it is on this computer.
 std::string Editor::prefDefault(const std::string& page, const std::string& label, const std::string& boardValue) {
+    if (label == "Accent colour") return accentChoices().front().label;  // the boards' amber
     if (label == "Device class") return "Windows Audio (WASAPI)";
     if (label == "Default output" || label == "Audio device" || label == "Master clock") {
         auto j = Json::parse(qd_audio_devices_json());
@@ -518,13 +525,6 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
                         [this, id = std::string(kIds[i])](const Mouse&) { setTheme(id); };
                     sx += wSeg + 6;
                 }
-                break;
-            }
-            if (page == "Appearance" && w.label == "Accent colour") {
-                // The board says "Light Cuts amber (fixed)": a fixed value is written as one, not offered as a choice
-                // that would store a setting nothing reads.
-                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
-                text(w.value, {r.x, r.y + 5, card.right() - 16 - r.x, 14}, 12, C::text);
                 break;
             }
             const std::string why = prefWhyNot(key);

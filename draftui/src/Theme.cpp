@@ -97,7 +97,7 @@ float ThemeTokens::px(std::string_view section, std::string_view token, float fa
     return out;
 }
 
-std::function<Color(Color)> ThemeTokens::boardColors(std::string_view theme) const {
+std::function<Color(Color)> ThemeTokens::boardColors(std::string_view theme, std::string_view accent) const {
     if (theme == "amber" || !hasTheme(theme)) return {};
     // Each opaque colour of the dark theme -> the token holding it; the grey ramp first (color-gray-*), so a grey
     // moves to the same step of the target theme's ramp.
@@ -107,7 +107,9 @@ std::function<Color(Color)> ThemeTokens::boardColors(std::string_view theme) con
         if (c.a() == 0xFF && token.rfind("color-gray-", 0) == 0) tokenOf.emplace(c.rgba, token);
     for (const auto& [token, c] : dark)
         if (c.a() == 0xFF) tokenOf.emplace(c.rgba, token);
-    for (const Accent& a : kAccents) tokenOf[a.amber.rgba] = a.token;
+    // The boards' amber is the default accent and stays as it is; the token accent replaces it.
+    if (accent != "amber")
+        for (const Accent& a : kAccents) tokenOf[a.amber.rgba] = a.token;
     tokenOf[rgb(0x1C1206).rgba] = "on-accent-text-color";
     std::map<std::uint32_t, Color> map;
     for (const auto& [rgbaKey, token] : tokenOf) map[rgbaKey] = color(theme, token, Color{rgbaKey});

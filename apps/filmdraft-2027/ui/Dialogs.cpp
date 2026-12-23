@@ -619,6 +619,7 @@ void Editor::acceptDialog() {
     } else if (m_dialog->kind == "preferences") {
         savePrefs();
         applyInterfaceFonts();  // Appearance > Interface font / Numbers font take effect at OK
+        applyAccent();          // and so does the accent colour
         m_dialog.reset();
         m_editId.clear();
         m_editText = nullptr;

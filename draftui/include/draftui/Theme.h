@@ -29,8 +29,10 @@ public:
     Color color(std::string_view theme, std::string_view token, Color fallback = {0}) const;
     // A size token in px from a metrics section ("spacing", "sizing", "radii", "borders"), or `fallback`.
     float px(std::string_view section, std::string_view token, float fallback) const;
-    // Colour map for the design boards in `theme` (identity for "amber").
-    std::function<Color(Color)> boardColors(std::string_view theme) const;
+    // Colour map for the design boards in `theme` (identity for "amber"). `accent` says what the boards' amber
+    // accent becomes: "amber" keeps the boards' own #F0A34A, "blue" (or any other name) maps it to the theme's
+    // accent tokens, which is what the program used to do for every theme.
+    std::function<Color(Color)> boardColors(std::string_view theme, std::string_view accent = "blue") const;
 
 private:
     std::map<std::string, std::map<std::string, Color, std::less<>>, std::less<>> m_themes;

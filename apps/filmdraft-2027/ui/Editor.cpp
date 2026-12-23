@@ -91,8 +91,8 @@ bool Editor::load(std::string& error) {
     if (auto t = ThemeTokens::load(m_paths.tokens)) {
         std::string saved;
         std::ifstream in(u8path(m_host.settingsDir()) / "theme.txt");
-        if (std::getline(in, saved) && t.value().hasTheme(saved)) m_theme = saved;
-        m_colors = t.value().boardColors(m_theme);
+        if (std::getline(in, saved) && t.value().hasTheme(saved) && saved != "amber") m_theme = saved;
+        m_colors = t.value().boardColors(m_theme, accentId());
     }
     // Home's "New in 2027" cards that were put away, beside the theme and the recent list.
     {
@@ -140,11 +140,32 @@ void Editor::dismissNews(const std::string& id) {
     m_host.invalidate();
 }
 
+const std::vector<Editor::AccentChoice>& Editor::accentChoices() {
+    // The first entry is the default, and it is the amber the design boards are drawn in.
+    static const std::vector<AccentChoice> list = {{"Amber", "amber"}, {"Blue", "blue"}};
+    return list;
+}
+
+std::string Editor::accentId() const {
+    const std::string label = prefString("Appearance", "Accent colour", accentChoices().front().label);
+    for (const auto& c : accentChoices())
+        if (label == c.label) return c.id;
+    return accentChoices().front().id;
+}
+
+void Editor::applyAccent() { rebuildColors(); }
+
+void Editor::rebuildColors() {
+    if (auto t = ThemeTokens::load(m_paths.tokens)) m_colors = t.value().boardColors(m_theme, accentId());
+    m_host.invalidate();
+}
+
 void Editor::setTheme(const std::string& name) {
     auto t = ThemeTokens::load(m_paths.tokens);
     if (!t || !t.value().hasTheme(name)) return;
     m_theme = name;
-    m_colors = t.value().boardColors(name);
+    m_colors = t.value().boardColors(name, accentId());
+    // The file is written the way main writes it now: one step, and a write that cannot happen is said out loud.
     writeOwned(u8str(u8path(m_host.settingsDir()) / "theme.txt"), name + "\n", "the theme");
     m_host.invalidate();
 }
