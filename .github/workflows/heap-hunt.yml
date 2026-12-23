@@ -1,0 +1,76 @@
+name: Heap hunt
+
+# Issue 194: qcore-host-hop-probe sometimes ends with 0xc0000374 (a damaged heap) on Windows. Windows notices the damage
+# long after the write that did it, so the ordinary crash says nothing. Here the probe runs under full page heap: every
+# block ends at a page that cannot be touched, so the first wrong write stops at its own line, and cdb prints the stack.
+on:
+  workflow_dispatch:
+  push:
+    branches: [fix/host-heap-194]
+    paths: ['qcore/engine/qcore-host/**', 'qcore/engine/qcore-ipc/**', '.github/workflows/heap-hunt.yml']
+
+concurrency:
+  group: heap-hunt-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  hunt:
+    name: The host probe under page heap
+    runs-on: windows-2025
+    timeout-minutes: 180
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - run: cmake --preset windows-release -DQD_WITH_GPU=OFF
+      - run: cmake --build --preset windows-release --target qcore-host-hop-probe
+      - name: Run it many times, plain and then under page heap
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem build\windows-release -Recurse -Filter qcore-host-hop-probe.exe | Select-Object -First 1
+          $name = $exe.Name; $dumps = "$PWD\dumps"; New-Item -ItemType Directory -Force $dumps | Out-Null
+          $wer = "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\$name"
+          New-Item -Force $wer | Out-Null
+          Set-ItemProperty $wer DumpFolder $dumps; Set-ItemProperty $wer DumpType 2 -Type DWord; Set-ItemProperty $wer DumpCount 6 -Type DWord
+          $ifeo = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$name"
+          $cdb = @("${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          Write-Host "cdb: $cdb"
+          $bad = 0
+          foreach ($mode in 'page heap', 'plain') {
+            if ($mode -eq 'page heap') { New-Item -Force $ifeo | Out-Null; Set-ItemProperty $ifeo GlobalFlag 0x02000000 -Type DWord; Set-ItemProperty $ifeo PageHeapFlags 3 -Type DWord }
+            else { Remove-Item -Recurse -Force $ifeo }
+            for ($i = 1; $i -le 12; $i++) {
+              $p = Start-Process -FilePath $exe.FullName -PassThru -NoNewWindow -RedirectStandardOutput "out-$i.txt"
+              $null = $p.Handle
+              if (-not $p.WaitForExit(400000)) { $p.Kill(); Write-Host "$mode $i did not finish"; continue }
+              Write-Host ("{0} {1}: exit 0x{2:x8}" -f $mode, $i, $p.ExitCode)
+              if ($p.ExitCode -lt 0) { $bad++; Get-Content "out-$i.txt" -Tail 6 }
+              if ($bad -ge 4) { break }
+            }
+          }
+          Start-Sleep 5
+          foreach ($d in Get-ChildItem $dumps -Filter *.dmp) {
+            Write-Host "::group::$($d.Name) $([int]($d.Length/1MB)) MB"
+            if ($cdb) { & $cdb -z $d.FullName -y "$($exe.DirectoryName);srv*C:\sym*https://msdl.microsoft.com/download/symbols" -c ".lines; .ecxr; kv 60; !analyze -v; !heap -p -a @rcx; ~*k 30; q" }
+            Write-Host "::endgroup::"
+          }
+          if ($bad) { Write-Error "$bad runs ended with a crash"; exit 1 }
