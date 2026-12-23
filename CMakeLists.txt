@@ -106,7 +106,7 @@ if(MSVC)
   target_compile_options(qd_core PRIVATE /W4 /permissive- /utf-8 /bigobj)
   target_compile_definitions(qd_core PUBLIC NOMINMAX _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
 else()
-  target_compile_options(qd_core PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  target_compile_options(qd_core PRIVATE -Wall -Wextra)
 endif()
 
 if(QD_WITH_FFMPEG)
