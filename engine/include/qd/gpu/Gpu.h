@@ -111,6 +111,9 @@ enum PixelOp : int {
 };
 
 std::vector<AdapterInfo> enumerateAdapters();
+// Which to try first: a card of its own before one built into the processor, of two alike the one with more memory, and a
+// card drawn in software last. Each entry is an AdapterInfo::index.
+std::vector<int> adapterOrder(std::vector<AdapterInfo> adapters);
 // index < 0: pick best (discrete > integrated > software). Returns null if no GPU/driver.
 DevicePtr createDevice(int index = -1);
 // Shared engine-wide device (lazily created; null when unavailable).

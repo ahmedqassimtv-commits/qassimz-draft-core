@@ -2141,15 +2141,16 @@ void Editor::tick() {
         std::lock_guard lk(m_audio->m);
         device = m_audio->out;
     }
-    if (device) {
-        const Json st = parse(qd_audio_output_stats_json(device));
+    // Read only while something moves them: at rest this was a page of text written and read sixty times a second.
+    if (device && (playing || m_peaks[0] > 1e-4f || m_peaks[1] > 1e-4f || m_peakHold[0] > 0 || m_peakHold[1] > 0)) {
+        const Json st = playing ? parse(qd_audio_output_stats_json(device)) : Json::object();
         for (std::size_t ch = 0; ch < 2; ++ch) {
             float v = 0;
             if (playing && st.at("peak").isArray() && st.at("peak").size() > ch) v = float(st.at("peak").asArray()[ch].asNumber());
-            const float before = m_peaks[ch];
+            const float before = m_peaks[ch], held = m_peakHold[ch];
             m_peaks[ch] = std::max(v, m_peaks[ch] * 0.86f);
             m_peakHold[ch] = std::max(v, m_peakHold[ch] - 0.004f);
-            if (std::fabs(before - m_peaks[ch]) > 1e-4f) moved = true;
+            if (std::fabs(before - m_peaks[ch]) > 1e-4f || held != m_peakHold[ch]) moved = true;
         }
     }
     // A device that never answers must not leave the program silent without saying so: after a few seconds the sound

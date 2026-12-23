@@ -656,25 +656,21 @@ std::vector<AdapterInfo> enumerateAdapters() {
 }
 
 DevicePtr createDevice(int index) {
-    auto devs = physicalDevices();
-    if (devs.empty()) return nullptr;
-    if (index < 0) {
-        int bestScore = -1;
-        for (size_t i = 0; i < devs.size(); ++i) {
-            AdapterInfo a = describe(devs[i], static_cast<int>(i));
-            int score = a.discrete ? 3 : a.software ? 1 : 2;
-            if (score > bestScore) { bestScore = score; index = static_cast<int>(i); }
+    const auto devs = physicalDevices();
+    if (index >= static_cast<int>(devs.size())) return nullptr;
+    std::vector<int> order{index};
+    if (index < 0) order = adapterOrder(enumerateAdapters());
+    for (const int i : order) {
+        if (i >= static_cast<int>(devs.size())) continue;
+        auto d = std::make_shared<VulkanDevice>();
+        try {
+            if (d->init(devs[static_cast<size_t>(i)], i)) return d;
+            QD_WARN("GPU: {} cannot be used", describe(devs[static_cast<size_t>(i)], i).name);
+        } catch (const std::exception& e) {  // a driver that answers and then has no memory to give, or goes away
+            QD_WARN("GPU: {} cannot be used: {}", describe(devs[static_cast<size_t>(i)], i).name, e.what());
         }
     }
-    if (index >= static_cast<int>(devs.size())) return nullptr;
-    auto d = std::make_shared<VulkanDevice>();
-    try {
-        if (!d->init(devs[static_cast<size_t>(index)], index)) return nullptr;
-    } catch (const std::exception& e) {  // a driver that answers and then has no memory to give, or goes away
-        QD_WARN("GPU: {} cannot be used: {}", describe(devs[static_cast<size_t>(index)], index).name, e.what());
-        return nullptr;
-    }
-    return d;
+    return nullptr;
 }
 
 } // namespace qd::gpu

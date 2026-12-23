@@ -151,3 +151,18 @@ MTEST(memory_a_card_that_runs_out_gives_the_frame_to_the_processor) {
         MCHECK(goes ? card->asked == asked : card->asked > asked);
     }
 }
+
+MTEST(the_best_graphics_card_is_tried_first_and_the_others_after_it) {
+    const auto card = [](int index, bool discrete, bool software, uint64_t memory) {
+        gpu::AdapterInfo a;
+        a.index = index, a.discrete = discrete, a.software = software, a.memoryBytes = memory;
+        return a;
+    };
+    using Order = std::vector<int>;
+    // A laptop: the processor's own graphics listed first, with more (shared) memory than the card beside it.
+    MCHECK((gpu::adapterOrder({card(0, false, false, 16 * GiB), card(1, true, false, 4 * GiB)}) == Order{1, 0}));
+    // Two cards: the bigger one, wherever it is listed. Software only when there is nothing else.
+    MCHECK((gpu::adapterOrder({card(0, false, true, 32 * GiB), card(1, true, false, 2 * GiB), card(2, true, false, 8 * GiB)}) == Order{2, 1, 0}));
+    MCHECK((gpu::adapterOrder({card(0, false, true, 8 * GiB)}) == Order{0}));
+    MCHECK(gpu::adapterOrder({}).empty());
+}

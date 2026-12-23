@@ -103,6 +103,17 @@ std::atomic<int> g_syncCreations{0};
 
 int synchronousDeviceCreations() { return g_syncCreations.load(std::memory_order_relaxed); }
 
+std::vector<int> adapterOrder(std::vector<AdapterInfo> adapters) {
+    const auto kind = [](const AdapterInfo& a) { return a.software ? 0 : a.discrete ? 2 : 1; };
+    std::ranges::stable_sort(adapters, [&](const AdapterInfo& a, const AdapterInfo& b) {
+        return kind(a) != kind(b) ? kind(a) > kind(b) : a.memoryBytes > b.memoryBytes;
+    });
+    std::vector<int> order;
+    order.reserve(adapters.size());
+    for (const auto& a : adapters) order.push_back(a.index);
+    return order;
+}
+
 DevicePtr defaultDevice() {
     g_syncCreations.fetch_add(1, std::memory_order_relaxed);
     std::lock_guard lock(g_mutex);
