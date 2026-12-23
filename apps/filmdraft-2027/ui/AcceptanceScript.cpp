@@ -81,7 +81,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         // follows the pointer in the ruler is then in both, and what is left between them is the press.
         if (nump(prm, "down", 1) == 0) {
             mouseMove(float(px), float(py), 0, false);
-            return {};
+            return std::string();  // done: an empty optional reads as an unknown step
         }
         mouseDown(float(px), float(py), 0, false, 0);
         // What the press landed on, and what it would be drawn on. A picture of a press on empty space changes nothing

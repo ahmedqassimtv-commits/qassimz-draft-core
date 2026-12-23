@@ -1136,7 +1136,9 @@ jobs:
               # Home, there is no panel to press, and the pair photographs a screen that has no panels in it.
               $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
               $media = $media -replace '\\', '/'
-              $json = '[["project.create",{"name":"Press"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}]]'
+              # The wait is for what arrives by itself after an import - the clip's pictures and its sound, and the line in the
+              # strip of hints that goes after six seconds - so the only thing that can differ between the pair is the press.
+              $json = '[["project.create",{"name":"Press"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["ui.wait",{"ms":8000}]]'
               # Written out by hand: ConvertTo-Json unwraps a one-element array to the element, and the script reader
               # then sees a bare pair instead of a list of steps ("a step is not [name, params]") - which is how the
               # first run of this step produced two identical pictures and passed.
