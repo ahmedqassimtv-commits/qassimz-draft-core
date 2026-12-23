@@ -2,6 +2,7 @@
 #include <cmath>
 #include <exception>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -9,6 +10,13 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 #include "qd/core/Json.h"
 
@@ -310,9 +318,42 @@ void qdTestRegister(const char* name, std::function<void()> fn) { registry().emp
     if (!ok) { ++g_failed; std::printf("  FAIL %s:%d: %s\n", file, line, expr); }
 }
 
+#ifdef _WIN32
+// A test that takes the process down says where: the module and the offset in it of every frame, to be looked up in
+// the linker's map. (Written with the C library alone, which may be all that still works.)
+static LONG WINAPI sayWhereItCrashed(EXCEPTION_POINTERS* e) {
+    const auto say = [](const char* what, DWORD64 at) {
+        HMODULE m = nullptr;
+        char path[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(at), &m))
+            GetModuleFileNameA(m, path, MAX_PATH);
+        const char* name = std::strrchr(path, '\\');
+        std::printf("  %s %s+0x%llx\n", what, name ? name + 1 : path, static_cast<unsigned long long>(m ? at - reinterpret_cast<DWORD64>(m) : at));
+    };
+    std::printf("\nCRASH 0x%08lx thread %lu address 0x%llx\n", e->ExceptionRecord->ExceptionCode, GetCurrentThreadId(),
+                e->ExceptionRecord->NumberParameters > 1 ? static_cast<unsigned long long>(e->ExceptionRecord->ExceptionInformation[1]) : 0ull);
+    CONTEXT c = *e->ContextRecord;
+    for (int i = 0; i < 48 && c.Rip; ++i) {
+        say("at", c.Rip);
+        DWORD64 base = 0, frame = 0;
+        void* data = nullptr;
+        if (PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c.Rip, &base, nullptr)) {
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, f, &c, &data, &frame, nullptr);
+        } else {  // a leaf: the return address is on top of the stack
+            c.Rip = *reinterpret_cast<DWORD64*>(c.Rsp);
+            c.Rsp += 8;
+        }
+    }
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#endif
+
 int main(int argc, char** argv) {
     // Every line reaches the log at once: a test that crashes the process still shows which one it was.
     std::setvbuf(stdout, nullptr, _IONBF, 0);
+#ifdef _WIN32
+    SetUnhandledExceptionFilter(sayWhereItCrashed);
+#endif
     Log::setLevel(LogLevel::Warn);
     setDecodeCalibrationFile("");  // tests measure decoders in memory only, never touching the user's choices
     const std::string filter = argc > 1 ? argv[1] : "";  // qd-tests playback  -> only tests whose name contains it

@@ -465,6 +465,9 @@ if(QD_BUILD_TESTS)
   if(MSVC)
     target_compile_options(qd-tests PRIVATE /utf-8 /bigobj)
     target_sources(qd-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/utf8.manifest)
+    # A crash is reported as module and offset (tests/test_main.cpp); the maps say which function that is. Not installed.
+    target_link_options(qd-tests PRIVATE /MAP)
+    target_link_options(EffectDraftCore PRIVATE /MAP)
   endif()
   # Fixtures that live in the source tree (e.g. qcore's first-frame clip for the isolated worker tests).
   target_compile_definitions(qd-tests PRIVATE QD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
