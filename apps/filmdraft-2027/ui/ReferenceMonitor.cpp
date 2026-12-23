@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -54,7 +55,17 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     if (m_ref.gang == 0) m_ref.time = std::clamp(m_ref.time, 0.0, std::max(0.0, m_duration));
     const float footer = m_ref.transport ? 76.f : 52.f;
     const Rect pic{b.x, b.y, b.w, std::max(40.f, b.h - footer)};
-    m_c->fillRect(pic, rgb(0x111111));
+    // The same line the two monitors print, under its own name: the Reference Monitor is a tab beside Program, so a
+    // check that wants the seam next to Source has to be able to find it when this tab is the one showing.
+    if (std::getenv("FILMDRAFT_LOG_PANELS"))
+        std::fprintf(stderr, "panel picture: ref %g,%g %gx%g panel=%g,%g %gx%g gap=%g gutter=%02X%02X%02X\n", double(pic.x),
+                     double(pic.y), double(pic.w), double(pic.h), double(b.x), double(b.y), double(b.w), double(b.h),
+                     double(S::panelGutter), int(gutter().r()), int(gutter().g()), int(gutter().b()));
+    // The letterbox follows the theme, like every other monitor's: the Source and Program monitors fill their picture
+    // with T(C::pasteboard), and this one filled it with a raw #111111. On the dark theme the two are the same
+    // colour and the difference is invisible; on the light theme the theme map turns #111111 into #FFFFFF, so this
+    // panel alone stayed a black rectangle beside two white ones.
+    m_c->fillRect(pic, T(C::pasteboard));
     const Rect inner{pic.x + 6, pic.y + 6, pic.w - 12, pic.h - 12};
     // the picture or the scopes, rendered again when the time, the view or the size changes
     const long long key = std::llround(time * 1000) * 131 + m_ref.view * 7 + static_cast<long long>(inner.w) * 1000003 + static_cast<long long>(inner.h) +

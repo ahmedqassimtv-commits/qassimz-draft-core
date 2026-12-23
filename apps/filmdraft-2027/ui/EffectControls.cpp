@@ -201,10 +201,10 @@ void Editor::paintEffectControls(const Rect& b) {
         qd_clip_set_motion(m_project, m_seq, clip, prop, x, yv, keyed ? local : -1, 0);
         refreshClip();
     };
-    auto toggle = [this, clip, local, refreshClip, &mo](const char* prop, bool on, double x, double yv) {
+    // No &mo: this handler is stored in the hit table and can be called after this frame's ci is gone.
+    auto toggle = [this, clip, local, refreshClip](const char* prop, bool on, double x, double yv) {
         if (on) qd_clip_clear_keyframes(m_project, m_seq, clip, 0, prop);
         else qd_clip_set_motion(m_project, m_seq, clip, prop, x, yv, local, 0);
-        (void)mo;
         refreshClip();
         edited();
     };

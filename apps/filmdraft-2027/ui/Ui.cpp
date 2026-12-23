@@ -8,6 +8,8 @@ using namespace draftui;
 
 Color Editor::T(Color c) const { return m_colors ? m_colors(c) : c; }
 
+Color Editor::gutter() const { return m_theme == "light" ? C::gutterLight : C::gutter; }
+
 void Editor::text(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
     if (!m_c || s.empty()) return;
     // Arabic interface: the boards' own wording, in the Arabic font, with the board's +2 px for Arabic body text.
