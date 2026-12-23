@@ -48,7 +48,7 @@ namespace {
 using namespace draftui;
 
 constexpr UINT kMsgPost = WM_APP + 10;
-constexpr UINT_PTR kTimer = 1, kShotTimer = 2, kShotMenuTimer = 3;
+constexpr UINT_PTR kTimer = 1, kShotTimer = 2, kShotMenuTimer = 3, kFrontTimer = 4;
 
 std::wstring wide(std::string_view s) {
     if (s.empty()) return {};
@@ -487,6 +487,26 @@ private:
 
 AppShell* g_shell = nullptr;
 
+// A program started from another window (Explorer, a terminal, an installer) is not given the right to take the
+// foreground, so ShowWindow alone leaves the new window behind the one that launched it. This is the supported
+// sequence: attach to the foreground thread's input queue, which is what makes SetForegroundWindow allowed, bring the
+// window to the top of the z-order and activate it, then detach at once. If the system still refuses - it does when
+// the foreground window belongs to another process that is not responding - one retry is scheduled shortly after,
+// which is the nudge that lands once that window has finished what it was doing.
+void bringToFront(HWND hwnd) {
+    if (!hwnd) return;
+    const HWND fg = GetForegroundWindow();
+    if (fg == hwnd) return;
+    const DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    const DWORD myThread = GetCurrentThreadId();
+    const bool attached = fgThread && fgThread != myThread && AttachThreadInput(fgThread, myThread, TRUE) != 0;
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    SetActiveWindow(hwnd);
+    if (attached) AttachThreadInput(fgThread, myThread, FALSE);
+    if (GetForegroundWindow() != hwnd) SetTimer(hwnd, kFrontTimer, 120, nullptr);  // one retry, then let it be
+}
+
 // ---------------------------------------------------------------- splash: what really loads
 void AppShell::showSplash(HINSTANCE inst) {
     WNDCLASSEXW wc{sizeof wc};
@@ -710,6 +730,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // A run that asked for a size (FILMDRAFT_SIZE) opens normally at that size: maximising overrides the size the
     // window was created with, which is why every picture of this screen came back at the desktop's own size.
     ShowWindow(m_hwnd, seamVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+    bringToFront(m_hwnd);  // the splash has just gone: come to the front of the window that launched us
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
     // the check's steps failed (the reason is written beside the picture).
@@ -1276,6 +1297,11 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         if (LOWORD(l) == HTCLIENT) { SetCursor(m_cursor); return TRUE; }
         break;
     case WM_TIMER:
+        if (w == kFrontTimer) {
+            KillTimer(m_hwnd, kFrontTimer);
+            bringToFront(m_hwnd);
+            return 0;
+        }
         if (!m_scriptAfterPaint.empty()) {
             const std::string steps = m_scriptAfterPaint;
             m_scriptAfterPaint.clear();
