@@ -446,6 +446,10 @@ public:
         const auto end = GetTickCount64() + ULONGLONG(std::max(0, ms));
         do {
             for (MSG msg; PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);) {
+                if (msg.message == WM_QUIT) {  // for the program's own loop: taken here, the program never ended
+                    PostQuitMessage(int(msg.wParam));
+                    return;
+                }
                 // The run's own pointer is the only one: a mouse moving over the window would hover and click in it.
                 if ((msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST) || msg.message == WM_MOUSELEAVE) continue;
                 TranslateMessage(&msg);
@@ -513,6 +517,7 @@ private:
         return m_shotScreen ? saveScreenPng(m_hwnd, path) : saveWindowPng(m_hwnd, path);
     }
     std::string m_checkError;   // FILMDRAFT_SCRIPT's failure, if any
+    bool m_scriptRuns = false;       // its steps are being done now
     std::string m_scriptAfterPaint;  // FILMDRAFT_SCRIPT held back until the window has painted once
     int m_exitCode = 0;
     HINSTANCE m_inst = nullptr;
@@ -1430,7 +1435,9 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         if (!m_scriptAfterPaint.empty()) {
             const std::string steps = m_scriptAfterPaint;
             m_scriptAfterPaint.clear();
+            m_scriptRuns = true;
             m_checkError = m_editor->runCheckScript(steps);
+            m_scriptRuns = false;
             if (!m_shot.empty()) {
                 SetTimer(m_hwnd, kShotTimer, 800, nullptr);  // the picture is after the click
             } else {
@@ -1443,6 +1450,8 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         }
         if (w == kShotTimer) {
             KillTimer(m_hwnd, kShotTimer);
+            // A step that waits lets this timer through: the picture is of the end of the steps, which set it again.
+            if (m_scriptRuns) return 0;
             if (!m_shotMenu.empty() && m_editor && !m_menuPressed) {
                 // Press the control first: its menu opens inside its own modal loop, which keeps pumping this window's
                 // timers, so a second timer takes the picture and closes the menu.
