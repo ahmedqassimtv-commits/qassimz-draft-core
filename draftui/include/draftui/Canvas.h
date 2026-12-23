@@ -85,6 +85,9 @@ public:
     // A photo that fills r whatever its shape (cut, never stretched), with rounded corners. `zoom` (1 = just filling) and
     // `focus` (0..1 of what is left over, 0.5 the middle) move by less than a pixel, so a slow travel does not shake.
     void drawPhoto(const std::string& path, const Rect& r, float radius, float zoom = 1, Point focus = {0.5f, 0.5f}, float opacity = 1);
+    // The same from pixels (RGBA8), kept and stamped as drawImage keeps them.
+    void drawPhoto(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, float radius, float zoom, Point focus, float opacity,
+                   std::string_view slot, std::uint64_t stamp);
     // r filled from `top` to `bottom`, for words over a picture.
     void fillFade(const Rect& r, float radius, Color top, Color bottom);
     void line(Point a, Point b, float width, Color c);  // whole-pixel line for vertical / horizontal rules

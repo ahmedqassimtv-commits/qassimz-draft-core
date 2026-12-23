@@ -15,6 +15,7 @@
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -693,6 +694,13 @@ private:
     // FirstRun.cpp: the one step of board FirstRun that is drawn (Workspace), and the end of it.
     void paintFirstRun(float w, float h);
     void paintFirstRunCard(int i, const Rect& r, float in, double t);
+    // A stretch of a timeline as the timeline draws one, playing at `at` of an eight-second loop.
+    struct DemoClip { double from, to; const char* name; const char* photo; };  // photo: the picture along the clip, or none
+    struct DemoTrack { const char* label; float h; int colour; const std::uint8_t* sound; std::vector<DemoClip> clips; };  // colour: of kLabels
+    void paintDemoTimeline(const Rect& r, const std::vector<DemoTrack>& tracks, double at, float show);
+    void paintDemoColour(const Rect& panel, float show);
+    void gradeDemo(double t);  // the photo of the Color card through its three wheels
+    void drawColourWheel(const Rect& w, double dx, double dy, const std::function<Color(Color)>& tone);
     bool firstRunKey(int vk);
     void finishFirstRun(bool skipped);
     bool m_firstRun = false;
@@ -702,6 +710,14 @@ private:
         bool on = false;
         std::chrono::steady_clock::time_point since{}, last{};
         std::array<float, 4> open{};
+        // The Color card's picture: read off the interface thread, graded again whenever the wheels have moved.
+        struct Photo { std::vector<std::uint8_t> px; int w = 0, h = 0; };
+        std::future<Photo> reading;
+        Photo flat, graded;
+        std::vector<std::uint8_t> parade;
+        std::array<std::array<double, 2>, 3> wheel{}, made{{{9, 9}, {9, 9}, {9, 9}}};  // where they stand; what `graded` was made with
+        std::uint64_t stamp = 0;
+        bool held = false;  // the person has taken a wheel: they stay where they are put
     } m_firstRunView;
     void paintMenuBar(float w);
     void paintHeader(float w);

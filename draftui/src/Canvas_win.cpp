@@ -104,6 +104,8 @@ struct Canvas::Impl {
     ComPtr<ID2D1Bitmap> picture(const std::string& path);
     // Pixels as a bitmap of this target, into the one given when it has the same size.
     ComPtr<ID2D1Bitmap> upload(const std::uint8_t* rgba, int width, int height, int stride, ComPtr<ID2D1Bitmap> into);
+    ID2D1Bitmap* stamped(const std::uint8_t* rgba, int width, int height, int stride, std::string_view slot, std::uint64_t stamp);
+    void fillPhoto(ID2D1Bitmap* bmp, const Rect& r, float radius, float zoom, Point focus, float opacity);
     void drawFitted(ID2D1Bitmap* bmp, int width, int height, const Rect& r);  // whole, in the middle of r
     struct Kept {
         ComPtr<ID2D1Bitmap> bitmap;
@@ -234,15 +236,18 @@ void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stri
 
 void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, std::string_view slot, std::uint64_t stamp) {
     if (!rgba || width <= 0 || height <= 0) return;
-    auto& kept = m->pictures[std::string(slot)];
-    const bool same = kept.bitmap && kept.stamp == stamp && kept.width == width && kept.height == height;
-    if (!same) {
-        kept.bitmap = m->upload(rgba, width, height, stride, kept.bitmap);
+    if (ID2D1Bitmap* bmp = m->stamped(rgba, width, height, stride, slot, stamp)) m->drawFitted(bmp, width, height, r);
+}
+
+ID2D1Bitmap* Canvas::Impl::stamped(const std::uint8_t* rgba, int width, int height, int stride, std::string_view slot, std::uint64_t stamp) {
+    auto& kept = pictures[std::string(slot)];
+    if (!(kept.bitmap && kept.stamp == stamp && kept.width == width && kept.height == height)) {
+        kept.bitmap = upload(rgba, width, height, stride, kept.bitmap);
         kept.stamp = stamp;
         kept.width = width;
         kept.height = height;
     }
-    if (kept.bitmap) m->drawFitted(kept.bitmap.Get(), width, height, r);
+    return kept.bitmap.Get();
 }
 
 // A picture file as a bitmap of this target, decoded once and kept; null when it cannot be read.
@@ -290,21 +295,30 @@ void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity
                           D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 }
 
-void Canvas::drawPhoto(const std::string& path, const Rect& r, float radius, float zoom, Point focus, float opacity) {
-    const auto bmp = m->picture(path);
-    if (!bmp) return drawImageFile(path, r, opacity);  // the placeholder
-    const D2D1_RECT_F px = m->pixelRect(r);
+void Canvas::Impl::fillPhoto(ID2D1Bitmap* bmp, const Rect& r, float radius, float zoom, Point focus, float opacity) {
+    const D2D1_RECT_F px = pixelRect(r);
     const D2D1_SIZE_F size = bmp->GetSize();
     if (size.width <= 0 || size.height <= 0 || px.right <= px.left) return;
     const float w = px.right - px.left, h = px.bottom - px.top;
     const float k = std::max(w / size.width, h / size.height) * std::max(1.0f, zoom);
     ComPtr<ID2D1BitmapBrush> b;
     const auto how = D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
-    if (FAILED(m->target->CreateBitmapBrush(bmp.Get(), how, D2D1::BrushProperties(std::clamp(opacity, 0.0f, 1.0f)), &b))) return;
+    if (FAILED(target->CreateBitmapBrush(bmp, how, D2D1::BrushProperties(std::clamp(opacity, 0.0f, 1.0f)), &b))) return;
     b->SetTransform(D2D1::Matrix3x2F::Scale(k, k) *
                     D2D1::Matrix3x2F::Translation(px.left - (size.width * k - w) * focus.x, px.top - (size.height * k - h) * focus.y));
-    const float rad = radius * m->scale.factor();
-    m->target->FillRoundedRectangle(D2D1::RoundedRect(px, rad, rad), b.Get());
+    const float rad = radius * scale.factor();
+    target->FillRoundedRectangle(D2D1::RoundedRect(px, rad, rad), b.Get());
+}
+
+void Canvas::drawPhoto(const std::string& path, const Rect& r, float radius, float zoom, Point focus, float opacity) {
+    if (const auto bmp = m->picture(path)) m->fillPhoto(bmp.Get(), r, radius, zoom, focus, opacity);
+    else drawImageFile(path, r, opacity);  // the placeholder
+}
+
+void Canvas::drawPhoto(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, float radius, float zoom, Point focus, float opacity,
+                       std::string_view slot, std::uint64_t stamp) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    if (ID2D1Bitmap* bmp = m->stamped(rgba, width, height, stride, slot, stamp)) m->fillPhoto(bmp, r, radius, zoom, focus, opacity);
 }
 
 void Canvas::fillFade(const Rect& r, float radius, Color top, Color bottom) {

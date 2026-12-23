@@ -62,6 +62,21 @@ Color hueColour(double turn, double sat = 1, double value = 1) {
 }
 }  // namespace
 
+// A colour wheel with its balance at dx, dy (-1..1, up is positive): the panel's, and the first-run screen's.
+void Editor::drawColourWheel(const Rect& w, double dx, double dy, const std::function<Color(Color)>& tone) {
+    const float r = w.w / 2, cx = w.x + r, cy = w.y + r, ring = std::min(9.f, r * 0.2f), reach = r - ring - 3;
+    for (int a = 0; a < 72; ++a) {  // the ring: red to the right, going round the way the hues do
+        const double t0 = a * 5 * 3.14159265 / 180, t1 = (a + 1.15) * 5 * 3.14159265 / 180;
+        const auto at = [&](double t, float q) { return Canvas::Point{cx + float(std::cos(t)) * q, cy - float(std::sin(t)) * q}; };
+        const Color hue = hueColour(a / 72.0, 0.85, 0.92), faint = tone(rgb(0xFFFFFF));
+        m_c->fillPolygon({at(t0, r), at(t1, r), at(t1, r - ring), at(t0, r - ring)}, Color{(hue.rgba & 0xFFFFFF00u) | faint.a()});
+    }
+    m_c->fillRoundRect({cx - r + ring + 1, cy - r + ring + 1, 2 * (r - ring - 1), 2 * (r - ring - 1)}, r - ring - 1, tone(C::field));
+    m_c->fillRect({cx - 4, cy, 9, 1}, tone(C::sliderTrack));
+    m_c->fillRect({cx, cy - 4, 1, 9}, tone(C::sliderTrack));
+    m_c->strokeRoundRect({cx + float(dx) * reach - 4.5f, cy - float(dy) * reach - 4.5f, 9, 9}, 4.5f, 2, tone(C::textStrong));
+}
+
 std::string Editor::effectText(const std::string& type, const std::string& key) const {
     if (m_clipInfo.isObject())
         for (const auto& fx : m_clipInfo.at("effects").asArray())
@@ -452,20 +467,11 @@ void Editor::paintLumetri(const Rect& b) {
         for (std::size_t i = 0; i < 3; ++i) {
             const std::string range = ranges[i].first;
             const Rect w{left + float(i) * (ww + step), y + 4, ww, ww};
-            const float cx = w.x + ww / 2, cy = w.y + ww / 2, r = ww / 2;
-            for (int a = 0; a < 72; ++a) {  // the ring: red to the right, going round the way the hues do
-                const double t0 = a * 5 * 3.14159265 / 180, t1 = (a + 1.15) * 5 * 3.14159265 / 180;
-                const auto at = [&](double t, float q) { return Canvas::Point{cx + float(std::cos(t)) * q, cy - float(std::sin(t)) * q}; };
-                m_c->fillPolygon({at(t0, r), at(t1, r), at(t1, r - 9), at(t0, r - 9)}, hueColour(a / 72.0, 0.85, 0.92));
-            }
-            m_c->fillRoundRect({cx - r + 10, cy - r + 10, 2 * r - 20, 2 * r - 20}, r - 10, T(C::field));
-            m_c->fillRect({cx - 4, cy, 9, 1}, T(C::sliderTrack));
-            m_c->fillRect({cx, cy - 4, 1, 9}, T(C::sliderTrack));
             const double red = effectParam(kWheels, range + "Red", 0), green = effectParam(kWheels, range + "Green", 0), blue = effectParam(kWheels, range + "Blue", 0);
             // Where the balance pushes: red right, green up to the left, blue down to the left.
             const double dx = (red - 0.5 * (green + blue)) / 100, dy = 0.8660254 * (green - blue) / 100;
-            const float reach = r - 12;
-            m_c->strokeRoundRect({cx + float(dx) * reach - 4.5f, cy - float(dy) * reach - 4.5f, 9, 9}, 4.5f, 2, T(C::textStrong));
+            const float reach = w.w / 2 - 12;
+            drawColourWheel(w, dx, dy, [this](Color c) { return T(c); });
             text(ranges[i].second, {w.x - 10, w.bottom() + 6, ww + 20, 14}, 11.5f, C::textMuted, 400, 1);
             auto& h = hit(w, "lum:wheel:" + range, Cursor::Hand);
             h.tip = "Drag towards a colour; double-click puts it back";
