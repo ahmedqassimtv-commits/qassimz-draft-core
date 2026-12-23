@@ -84,9 +84,17 @@ def main():
                     continue
                 p = os.path.join(d, f)
                 text = open(p, encoding='utf-8', errors='replace').read()
-                if 'windows.h' not in text.lower():
+                named = 'windows.h' in text.lower()
+                if not named and not f.endswith('.h'):
                     continue
                 code = strip(text)
+                # near and far are macros that expand to nothing, so a variable of that name vanishes. A header is read
+                # after windows.h in some program or other, whatever it includes itself.
+                for m in re.finditer(r'\b(near|far)\s*[=;,)&|<>+*/-]', code):
+                    print(f'{os.path.relpath(p, ROOT)}: "{m.group(1)}" is a macro in windows.h')
+                    bad += 1
+                if not named:
+                    continue
                 for m in macros.finditer(code):
                     word = m.group(1)
                     before = code[max(0, m.start() - 6):m.start()]

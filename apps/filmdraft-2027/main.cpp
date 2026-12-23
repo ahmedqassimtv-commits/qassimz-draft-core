@@ -1443,7 +1443,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_hwnd);
             return 0;
         }
-        if (std::exchange(m_paintAgain, false)) InvalidateRect(m_hwnd, nullptr, FALSE);
+        if (m_paintAgain.exchange(false)) InvalidateRect(m_hwnd, nullptr, FALSE);
         g_beat.fetch_add(1, std::memory_order_relaxed);  // the watchdog's sign that the interface thread is alive
         // FILMDRAFT_CLICK: click a control once it has been laid out, so a picture can show what it opens. The click is
         // posted rather than sent, so the modal menu it opens runs its own loop while this timer keeps ticking.
