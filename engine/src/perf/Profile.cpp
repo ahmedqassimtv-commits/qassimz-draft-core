@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <mutex>
 
+#include "qd/core/MemoryBudget.h"
 #include "qd/core/SystemInfo.h"
 #include "qd/gpu/Gpu.h"
 #include "qd/media/Media.h"
@@ -71,8 +72,7 @@ Profile profileFor(const Machine& m) {
 
     p.framesAhead = p.tier == Tier::Low ? 12 : p.tier == Tier::Mid ? 24 : p.tier == Tier::High ? 36 : 48;
 
-    // Frame cache: an eighth of RAM, between 256 MB and 8 GB.
-    p.frameCacheBytes = std::clamp<uint64_t>(m.ramBytes / 8, 256 * MiB, 8 * GiB);
+    p.frameCacheBytes = memory::pictureBudgetFor(m.ramBytes);  // for the whole program: see MemoryBudget.h
 
     // Proxies: only for media heavier than this machine plays back comfortably.
     switch (p.tier) {

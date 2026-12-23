@@ -81,9 +81,9 @@ FTEST(perf_profile_workers_cache_proxies_codecs) {
     FCHECK(gpu.preferGpuRender && gpu.renderWorkers == 2);
     FCHECK(profileFor(machine(12, 64, true, true, 12)).renderWorkers == 3);
     // Cache: RAM / 8, clamped to 256 MB .. 8 GB.
-    FCHECK(gpu.frameCacheBytes == 2 * GB);
-    FCHECK(profileFor(machine(2, 1, false, false, 0)).frameCacheBytes == 256ull << 20);
-    FCHECK(profileFor(machine(32, 256, true, true, 24)).frameCacheBytes == 8 * GB);
+    FCHECK(gpu.frameCacheBytes == GB / 2);
+    FCHECK(profileFor(machine(2, 1, false, false, 0)).frameCacheBytes == 192ull << 20);
+    FCHECK(profileFor(machine(32, 256, true, true, 24)).frameCacheBytes == 2 * GB);
     // Proxies follow the tier.
     FCHECK(gpu.autoProxies && gpu.proxyAboveHeight == 1440 && gpu.proxyHeight == 720);
     const auto low = profileFor(machine(2, 8, false, false, 0));

@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -52,9 +53,19 @@ struct Dispatch {
     int groupsX = 1, groupsY = 1;
 };
 
+// The card said no: the driver was reset or the card went away (lost: this Device is of no more use), or the picture is
+// larger than it can bind. A card that is out of memory throws std::bad_alloc, as memory does everywhere.
+class DeviceError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 class Device {
 public:
     virtual ~Device() = default;
+    virtual bool lost() const { return false; }
+    // Gives back the memory kept for the next frame. For a program that has stopped playing, or that nobody looks at.
+    virtual void releaseIdleMemory() {}
     virtual const AdapterInfo& info() const = 0;
 
     virtual TexturePtr create(int w, int h) = 0;
@@ -104,6 +115,9 @@ std::vector<AdapterInfo> enumerateAdapters();
 DevicePtr createDevice(int index = -1);
 // Shared engine-wide device (lazily created; null when unavailable).
 DevicePtr defaultDevice();
+// The device to go on with after `lost` was lost: a new one, or none when the card does not come back or keeps being
+// lost (three in one run), and everything is rendered on the processor from then on.
+DevicePtr replaceLostDevice(const DevicePtr& lost);
 // The shared device only if it has already been created. Never creates one, so a caller that must not block on a
 // driver - the interface thread, inside a paint - can ask whether the GPU is ready and carry on without it.
 DevicePtr defaultDeviceIfReady();

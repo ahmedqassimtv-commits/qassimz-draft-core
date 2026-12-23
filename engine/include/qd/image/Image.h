@@ -21,9 +21,10 @@ namespace detail {
 // faulting them in on every frame cost more than decoding it. Blocks under 4 MB use the normal heap.
 void* frameAlloc(size_t bytes);
 void frameFree(void* p, size_t bytes) noexcept;
-// Most bytes kept for reuse (default 1 GB; the performance profile may change it). 0 disables reuse.
+// Most bytes kept for reuse (by default what suits this computer: memory::recycledLimitFor). 0 disables reuse.
 void setFramePoolLimit(size_t bytes);
 size_t framePoolBytes();
+void releaseFramePool();  // the blocks waiting now; the limit stays
 } // namespace detail
 
 // Allocator for pixels: leaves new elements uninitialised (a UHD float frame is 133 MB, and zeroing it
@@ -57,6 +58,10 @@ public:
     int width() const { return m_width; }
     int height() const { return m_height; }
     bool empty() const { return m_width <= 0 || m_height <= 0; }
+    // What it takes in memory now: an 8-bit picture that nobody has asked the floats of takes a quarter.
+    size_t memoryBytes() const {
+        return (m_unexpanded.get() ? 0 : pixelCount() * 4 * sizeof(float)) + (m_srgb8 ? m_srgb8->bytes.size() : 0);
+    }
     size_t pixelCount() const { return static_cast<size_t>(m_width) * static_cast<size_t>(m_height); }
 
     // Writable access marks the 8-bit source below as stale (the pixels may change). Only an atomic flag is

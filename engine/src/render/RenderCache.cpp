@@ -11,6 +11,7 @@
 #include <shared_mutex>
 #include <thread>
 
+#include "qd/core/MemoryBudget.h"
 #include "qd/core/Log.h"
 #include "qd/media/FrameCodec.h"
 #include "qd/perf/Profile.h"
@@ -253,7 +254,7 @@ Result<PreviewResult> renderPreviews(Project& project, const Sequence& seq, Time
     std::mutex qm;
     std::condition_variable qcv;
     std::deque<Pending> queue;
-    const size_t maxQueued = size_t(encoders) + 2;
+    const size_t maxQueued = memory::picturesThatFit(uint64_t(seq.width) * uint64_t(seq.height) * 4 * sizeof(float), size_t(encoders) + 2, 2);
     int renderersLeft = workers;
     std::atomic<size_t> next{0}, done{0};
     std::atomic<int64_t> rendered{0}, failed{0};

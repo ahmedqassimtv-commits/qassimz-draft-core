@@ -8,6 +8,7 @@
 
 #include "qd/gpu/Gpu.h"
 #include "qd/core/JobSystem.h"
+#include "qd/core/Log.h"
 #include "qd/perf/Stages.h"
 
 namespace qd::gpu {
@@ -108,6 +109,19 @@ DevicePtr defaultDevice() {
     if (!g_tried) {
         g_tried = true;
         g_device = createDevice(-1);
+    }
+    return g_device;
+}
+
+DevicePtr replaceLostDevice(const DevicePtr& lost) {
+    std::lock_guard lock(g_mutex);
+    if (g_device && g_device != lost && !g_device->lost()) return g_device;  // another thread has seen to it
+    static int replaced = 0;
+    if (g_device == lost || (g_device && g_device->lost())) {
+        g_device = nullptr;
+        if (replaced++ < 3) g_device = createDevice(-1);
+        if (g_device) QD_WARN("the graphics device was reset; going on with a new one");
+        else QD_ERROR("the graphics device is gone; rendering goes on on the processor");
     }
     return g_device;
 }
