@@ -127,20 +127,22 @@ DTEST(decode_colour_full_range_video_keeps_its_blacks_and_whites) {
 DTEST(decode_colour_an_export_read_back_has_the_colour_that_was_exported) {
     int worst = 0;
     for (const EncodeMatrix matrix : {EncodeMatrix::BT709, EncodeMatrix::BT2020NCL})
-        for (const EncodeRange range : {EncodeRange::Limited, EncodeRange::Full})
-            for (const Rgb& c : kColours) {
-                EncodeSettings es;
-                es.width = 320;
-                es.height = 180;
-                es.videoCodec = "prores_ks";
-                es.profile = "hq";
-                es.matrix = matrix;
-                es.range = range;
-                if (range == EncodeRange::Full) es.videoCodec = "ffv1";  // ProRes is video range by definition
-                const std::string ext = range == EncodeRange::Full ? "back.mkv" : "back.mov";
-                worst = std::max(worst, apart(throughExport((fs::path(dir()) / ext).string(), es, c), c));
-            }
-    std::printf("  export and read back: at most %d of 255 apart\n", worst);
+        for (const EncodeRange range : {EncodeRange::Limited, EncodeRange::Full}) {
+            EncodeSettings es;
+            es.width = 320;
+            es.height = 180;
+            es.matrix = matrix;
+            es.range = range;
+            const bool full = range == EncodeRange::Full;  // ProRes is video range by definition
+            es.videoCodec = full ? "ffv1" : "prores_ks";
+            es.profile = full ? "" : "hq";
+            const std::string path = (fs::path(dir()) / (full ? "back.mkv" : "back.mov")).string();
+            int apartHere = 0;
+            for (const Rgb& c : kColours) apartHere = std::max(apartHere, apart(throughExport(path, es, c), c));
+            std::printf("  %s, %s, exported and read back: at most %d of 255 apart\n", es.videoCodec.c_str(),
+                        matrix == EncodeMatrix::BT709 ? "BT.709" : "BT.2020", apartHere);
+            worst = std::max(worst, apartHere);
+        }
     DCHECK(worst <= 4);
 }
 #endif

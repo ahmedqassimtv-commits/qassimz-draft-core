@@ -215,6 +215,11 @@ public:
         m_vframe->format = inFmt;
         m_vframe->width = s.width;
         m_vframe->height = s.height;
+        // On the frame as well as the encoder: ProRes writes the frame's own tags into every picture it codes.
+        m_vframe->color_primaries = m_venc->color_primaries;
+        m_vframe->color_trc = m_venc->color_trc;
+        m_vframe->colorspace = m_venc->colorspace;
+        m_vframe->color_range = m_venc->color_range;
         av_frame_get_buffer(m_vframe, 0);
         m_sws = sws_getContext(s.width, s.height, AV_PIX_FMT_RGBA, s.width, s.height, inFmt,
                                SWS_BICUBIC, nullptr, nullptr, nullptr);

@@ -220,7 +220,8 @@ class FrameToRgb {
 public:
     // The converter for this frame, rebuilt only when the frame's shape or coding changes. nullptr when swscale has
     // no conversion for the format.
-    SwsContext* prepare(const AVFrame& f, const MediaInfo& info, AVPixelFormat dst) {
+    // Some decoders leave the frame's own tags empty where the file has them, so `file` is asked second.
+    SwsContext* prepare(const AVFrame& f, const AVCodecParameters& file, const MediaInfo& info, AVPixelFormat dst) {
         Key key{f.width, f.height, f.format, dst, SWS_CS_DEFAULT, false};
         const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(f.format));
         // RGB has no matrix, a palette holds RGB, and grey has no colour difference to convert: swscale's own handling
@@ -228,8 +229,9 @@ public:
         const bool yuv = d && d->nb_components >= 3 && !(d->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)) &&
                          f.format != AV_PIX_FMT_XYZ12LE && f.format != AV_PIX_FMT_XYZ12BE;
         if (yuv) {
-            key.matrix = matrixOf(f, info);
-            key.fullRange = f.color_range == AVCOL_RANGE_JPEG || isJpegRangeFormat(f.format);
+            const AVColorRange range = f.color_range != AVCOL_RANGE_UNSPECIFIED ? f.color_range : file.color_range;
+            key.matrix = matrixOf(f, file, info);
+            key.fullRange = range == AVCOL_RANGE_JPEG || isJpegRangeFormat(f.format);
         }
         if (m_ctx && key == m_key) return m_ctx.get();
         m_ctx.reset(sws_getContext(f.width, f.height, static_cast<AVPixelFormat>(f.format), f.width, f.height, dst,
@@ -254,8 +256,8 @@ private:
                fmt == AV_PIX_FMT_YUVJ440P || fmt == AV_PIX_FMT_YUVJ411P;
     }
 
-    static int matrixOf(const AVFrame& f, const MediaInfo& info) {
-        switch (f.colorspace) {
+    static int matrixOf(const AVFrame& f, const AVCodecParameters& file, const MediaInfo& info) {
+        switch (f.colorspace != AVCOL_SPC_UNSPECIFIED ? f.colorspace : file.color_space) {
             case AVCOL_SPC_BT709: return SWS_CS_ITU709;
             case AVCOL_SPC_BT470BG:
             case AVCOL_SPC_SMPTE170M: return SWS_CS_ITU601;
@@ -558,7 +560,7 @@ private:
             }
         } else if (desc && desc->comp[0].depth > 8) {
             // High bit depth (16-bit PNG/TIFF, 10-bit video): keep the precision.
-            SwsContext* sws = m_toRgb.prepare(*f, m_info, AV_PIX_FMT_RGBA64LE);
+            SwsContext* sws = m_toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA64LE);
             if (!sws) return nullptr;
             // swscale's SIMD writes whole vectors: rows are padded to 64 bytes plus slack after the last one,
             // or widths that aren't a multiple of 8 write past the end of the buffer.
@@ -582,7 +584,7 @@ private:
                 }
             }
         } else {
-            SwsContext* sws = m_toRgb.prepare(*f, m_info, AV_PIX_FMT_RGBA);
+            SwsContext* sws = m_toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA);
             if (!sws) return nullptr;
             const int stride8 = ((f->width * 4 + 63) / 64) * 64;  // padded rows (see above)
             std::vector<uint8_t> rgba(static_cast<size_t>(stride8) * f->height + 128);
