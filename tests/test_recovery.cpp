@@ -5,6 +5,7 @@
 #include <fstream>
 #include <functional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 
 #include "qassimz/draft.h"
@@ -94,6 +95,20 @@ RTEST(safe_save_package_replaces_document_and_refuses_folders) {
     { std::ofstream(dir / "sub" / "mine.txt") << "mine"; }
     RCHECK(!writeFileAtomic(u8(dir / "sub"), "not a file").ok());
     RCHECK(fs::is_directory(dir / "sub") && readAll(dir / "sub" / "mine.txt") == "mine");
+    RCHECK(tempLeftovers(dir) == 0);
+}
+
+RTEST(safe_save_that_throws_half_way_keeps_the_document_and_leaves_no_temp_files) {
+    const auto dir = freshDir("throws");
+    const auto file = u8(dir / "film.fdproj");
+    RCHECK(writeFileAtomic(file, "mine").ok());
+    auto r = writeFileAtomic(file, [](const FileSink& sink) -> Result<void> {
+        (void)sink("half", 4);
+        throw std::runtime_error("no more memory");
+    });
+    RCHECK(!r.ok());
+    if (!r) RCHECK(r.error().message.find("no more memory") != std::string::npos);
+    RCHECK(readAll(dir / "film.fdproj") == "mine");
     RCHECK(tempLeftovers(dir) == 0);
 }
 

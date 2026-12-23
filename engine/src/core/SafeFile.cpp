@@ -1,6 +1,7 @@
 #include "qd/core/SafeFile.h"
 
 #include <cstdint>
+#include <exception>
 #include <span>
 
 #include "qcore/storage/atomic_file.hpp"
@@ -26,11 +27,17 @@ Result<void> writeFileAtomic(const std::string& path, const std::function<Result
     std::string why;  // the producer's own reason, when it is the one that failed
     auto r = qcore::storage::write_file_atomic_streamed(target, [&](const qcore::storage::atomic_write_sink& append) {
         qcore::result<void> written = qcore::result<void>::ok();
-        const auto made = produce([&](const void* data, std::size_t size) -> Result<void> {
+        const FileSink sink = [&](const void* data, std::size_t size) -> Result<void> {
             written = append(std::span<const std::uint8_t>(static_cast<const std::uint8_t*>(data), size));
             if (!written.has_value()) return makeError(written.error().message);
             return {};
-        });
+        };
+        Result<void> made;
+        try {
+            made = produce(sink);
+        } catch (const std::exception& e) {  // out of memory half way: the temp file still has to go
+            made = makeError("cannot write " + path + ": " + e.what());
+        }
         if (!made && written.has_value()) {
             why = made.error().message;
             return qcore::result<void>::err(qcore::error{qcore::storage::errors::kStorageIoFailed, why, "qd.safe_file"});
