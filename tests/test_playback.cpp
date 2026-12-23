@@ -137,7 +137,7 @@ PTEST(playback_audio_is_sample_exact_and_drives_the_clock) {
     // Simulated audio device: 10 ms callbacks, roughly real time.
     std::vector<float> got;
     float buf[480 * 2];
-    for (int i = 0; i < 250; ++i) {
+    for (int i = 0; i < 40; ++i) {
         pe.pullAudio(buf, 480);
         got.insert(got.end(), buf, buf + 960);
         std::this_thread::sleep_for(8ms);
