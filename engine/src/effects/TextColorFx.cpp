@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <sstream>
 
+#include "qd/graph/Remembered.h"
 #include "qd/color/ColorManagement.h"
 #include "qd/core/Log.h"
 #include "qd/gpu/Gpu.h"
@@ -43,13 +44,14 @@ public:
 
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         ImagePtr out = in[0] ? std::make_shared<Image>(*in[0]) : std::make_shared<Image>(ctx.outWidth(), ctx.outHeight());
-        if (!ensureRasterized(ctx)) return out;
+        const auto image = rasterized(ctx);
+        if (!image) return out;
         const Time t = ctx.time;
-        const Vec2 c(m_image->width() * 0.5f, m_image->height() * 0.5f);
+        const Vec2 c(image->width() * 0.5f, image->height() * 0.5f);
         const float s = getFloat("scale", t);
         const Mat3 xf = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", t))) *
                         Mat3::scale({s, s}) * Mat3::translate(c * -1.0f);
-        ops::composite(*out, *m_image, xf, getFloat("opacity", t));
+        ops::composite(*out, *image, xf, getFloat("opacity", t));
         return out;
     }
 
@@ -57,23 +59,24 @@ public:
 
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
         gpu::TexturePtr out = in[0] ? dev.copy(*in[0]) : dev.create(ctx.outWidth(), ctx.outHeight());
-        if (!ensureRasterized(ctx)) return out;
+        const auto image = rasterized(ctx);
+        if (!image) return out;
         const Time t = ctx.time;
-        const Vec2 c(m_image->width() * 0.5f, m_image->height() * 0.5f);
+        const Vec2 c(image->width() * 0.5f, image->height() * 0.5f);
         const float s = getFloat("scale", t);
         const Mat3 xf = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", t))) *
                         Mat3::scale({s, s}) * Mat3::translate(c * -1.0f);
-        auto glyphTex = dev.upload(*m_image);
+        auto glyphTex = dev.upload(*image);
         dev.composite(*out, *glyphTex, xf, getFloat("opacity", t), BlendMode::Normal);
         return out;
     }
 
 private:
-    bool ensureRasterized(const RenderContext& ctx) {
+    std::shared_ptr<const Image> rasterized(const RenderContext& ctx) {
         const Time t = ctx.time;
         text::TextStyle st;
         st.text = getString("text");
-        if (st.text.empty()) return false;
+        if (st.text.empty()) return nullptr;
         st.family = getString("font");
         st.weight = kWeights[std::clamp(int(std::lround(getFloat("weight", t))), 0, 5)];
         st.size = px("size", ctx);
@@ -99,20 +102,15 @@ private:
             << st.stroke.b << ',' << st.stroke.a << '|' << st.shadow.r << ',' << st.shadow.g << ',' << st.shadow.b << ','
             << st.shadow.a << '|' << st.shadowOffset.x << ',' << st.shadowOffset.y << '|' << st.shadowBlur << '|' << al << dir
             << '|' << st.maxWidth << '|' << st.lineSpacing << '|' << st.tracking << '|' << st.reveal;
-        if (key.str() != m_key) {
+        return m_image.get(key.str(), [&]() -> std::shared_ptr<const Image> {
             auto r = text::render(st);
-            if (!r) {
-                QD_WARN("text: {}", r.error().message);
-                return false;
-            }
-            m_image = std::make_shared<Image>(std::move(r.value()));
-            m_key = key.str();
-        }
-        return static_cast<bool>(m_image);
+            if (r) return std::make_shared<const Image>(std::move(r.value()));
+            QD_WARN("text: {}", r.error().message);
+            return nullptr;
+        });
     }
 
-    std::string m_key;
-    std::shared_ptr<Image> m_image;
+    Remembered<Image> m_image;
 };
 
 std::vector<std::string> spaceNames() {
@@ -232,7 +230,7 @@ public:
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         if (!in[0]) return nullptr;
         auto out = std::make_shared<Image>(*in[0]);
-        const auto overlay = ensureOverlay(ctx);
+        const auto overlay = overlayFor(ctx);
         if (!overlay) return out;
         ops::composite(*out, *overlay, placement(ctx, *overlay), 1.0f);
         return out;
@@ -241,7 +239,7 @@ public:
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
         if (!in[0]) return nullptr;
         auto out = dev.copy(*in[0]);
-        const auto overlay = ensureOverlay(ctx);
+        const auto overlay = overlayFor(ctx);
         if (!overlay) return out;
         auto tex = dev.upload(*overlay);
         dev.composite(*out, *tex, placement(ctx, *overlay), 1.0f, BlendMode::Normal);
@@ -249,7 +247,7 @@ public:
     }
 
 private:
-    std::shared_ptr<Image> ensureOverlay(const RenderContext& ctx) {
+    std::shared_ptr<const Image> overlayFor(const RenderContext& ctx) {
         const int disp = std::clamp(static_cast<int>(std::lround(getFloat("display", ctx.time))), 0, 3);
         std::string label;
         if (disp == 2) label = !ctx.mediaFileName.empty() ? ctx.mediaFileName : (!ctx.clipName.empty() ? ctx.clipName : "Clip");
@@ -260,11 +258,7 @@ private:
         const float bgOp = clamp01(getFloat("opacity", ctx.time) / 100.0f);
         std::ostringstream key;
         key << label << '|' << fontSize << '|' << bgOp;
-        if (key.str() != m_key) {
-            m_image = renderBurnInLabel(label, fontSize, bgOp, false);
-            m_key = key.str();
-        }
-        return m_image;
+        return m_image.get(key.str(), [&] { return renderBurnInLabel(label, fontSize, bgOp, false); });
     }
     Mat3 placement(const RenderContext& ctx, const Image& overlay) const {
         const Vec2 pos = pxv("position", ctx);
@@ -274,8 +268,7 @@ private:
         return Mat3::translate({pos.x - ax, pos.y - ay});
     }
 
-    std::string m_key;
-    std::shared_ptr<Image> m_image;
+    Remembered<Image> m_image;
 };
 
 class TimecodeFx final : public Node {
@@ -293,7 +286,7 @@ public:
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         if (!in[0]) return nullptr;
         auto out = std::make_shared<Image>(*in[0]);
-        const auto overlay = ensureOverlay(ctx);
+        const auto overlay = overlayFor(ctx);
         if (!overlay) return out;
         ops::composite(*out, *overlay, placement(ctx, *overlay), 1.0f);
         return out;
@@ -302,7 +295,7 @@ public:
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
         if (!in[0]) return nullptr;
         auto out = dev.copy(*in[0]);
-        const auto overlay = ensureOverlay(ctx);
+        const auto overlay = overlayFor(ctx);
         if (!overlay) return out;
         auto tex = dev.upload(*overlay);
         dev.composite(*out, *tex, placement(ctx, *overlay), 1.0f, BlendMode::Normal);
@@ -310,7 +303,7 @@ public:
     }
 
 private:
-    std::shared_ptr<Image> ensureOverlay(const RenderContext& ctx) {
+    std::shared_ptr<const Image> overlayFor(const RenderContext& ctx) {
         const int srcMode = std::clamp(static_cast<int>(std::lround(getFloat("source", ctx.time))), 0, 2);
         const int dispIdx = std::clamp(static_cast<int>(std::lround(getFloat("time_display", ctx.time))), 0, 6);
         const int fmt = std::clamp(static_cast<int>(std::lround(getFloat("format", ctx.time))), 0, 3);
@@ -327,19 +320,14 @@ private:
         const bool fieldDot = getFloat("field_symbol", ctx.time) > 0.5f;
         std::ostringstream key;
         key << label << '|' << fontSize << '|' << bgOp << '|' << (fieldDot ? 1 : 0);
-        if (key.str() != m_key) {
-            m_image = renderBurnInLabel(label, fontSize, bgOp, fieldDot);
-            m_key = key.str();
-        }
-        return m_image;
+        return m_image.get(key.str(), [&] { return renderBurnInLabel(label, fontSize, bgOp, fieldDot); });
     }
     Mat3 placement(const RenderContext& ctx, const Image& overlay) const {
         const Vec2 pos = pxv("position", ctx);
         return Mat3::translate({pos.x - overlay.width() * 0.5f, pos.y - overlay.height() * 0.5f});
     }
 
-    std::string m_key;
-    std::shared_ptr<Image> m_image;
+    Remembered<Image> m_image;
 };
 
 template <typename T> NodeRegistry::Factory make() { return [] { return std::make_shared<T>(); }; }

@@ -815,8 +815,12 @@ FTEST(filmdraft2027_audio_device_answering_late_is_disposed_by_the_opener) {
     fd::Editor::AudioSlot late;
     late.opening = true;
     late.closed = true;  // stopPlayback ran while the device was answering
+    auto* playing = reinterpret_cast<qd_playback*>(std::uintptr_t(2));
+    late.pb = playing;
     FCHECK(fd::audioSlotDeliversAfterTheEditorLetGo(late, fake));  // the opener closes it
     FCHECK(late.out == nullptr);
+    FCHECK(late.pb == playing);  // not freed yet: the device is pulling sound out of it until it has been closed
+    late.pb = nullptr;
     FCHECK(!late.opening);
 
     fd::Editor::AudioSlot gaveUp;

@@ -77,6 +77,12 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
             py = cy;
         }
         if (px < 0 || py < 0) return "ui.press: x and y are needed";
+        // { "down": 0 } puts the pointer there and presses nothing: the picture a held one is compared with. The line that
+        // follows the pointer in the ruler is then in both, and what is left between them is the press.
+        if (nump(prm, "down", 1) == 0) {
+            mouseMove(float(px), float(py), 0, false);
+            return {};
+        }
         mouseDown(float(px), float(py), 0, false, 0);
         // What the press landed on, and what it would be drawn on. A picture of a press on empty space changes nothing
         // at all, which is the point - so the step has to say the press happened and where, or the two pictures being
