@@ -105,8 +105,8 @@ std::vector<std::string> Editor::textLayerTexts() {
 }
 
 // A new text layer at the playhead on the topmost video track that is free there (or a new one), 3 s long.
-void Editor::addTextLayer(const std::string& text, bool caption) {
-    if (!m_project || !m_seq) return;
+qd_id Editor::addTextLayer(const std::string& text, bool caption) {
+    if (!m_project || !m_seq) return 0;
     std::vector<std::size_t> video;
     for (std::size_t i = 0; i < m_tracks.size(); ++i)
         if (m_tracks[i].video) video.push_back(i);
@@ -119,7 +119,7 @@ void Editor::addTextLayer(const std::string& text, bool caption) {
         if (!busy && !m_tracks[*it].locked) track = m_tracks[*it].id;
     }
     if (!track) track = qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
-    if (!track) return;
+    if (!track) return 0;
     int w = 1920, h = 1080;
     std::tie(w, h) = sequenceSize();
     // Captions sit low in the frame at a reading size; a title is centred and larger. Both come from Preferences >
@@ -130,9 +130,17 @@ void Editor::addTextLayer(const std::string& text, bool caption) {
     Json node = Json::object();
     node["type"] = "fx.generate.text";
     node["id"] = "1";
+    // A graph's parameters are animated properties, so a number is written as the property's own object
+    // ({"value": n}). A bare number is not read at all and the node keeps its default, which is how a new text layer
+    // used to come out at the node's 96 px in the middle of the frame whatever the sequence was.
+    auto animated = [](Json v) {
+        Json o = Json::object();
+        o["value"] = std::move(v);
+        return o;
+    };
     Json params = Json::object();
     params["text"] = text;
-    params["size"] = size;
+    params["size"] = animated(Json(size));
     // Default font: the board writes it as family and weight ("Barlow SemiBold"); the text node takes the family and a
     // weight choice, so the two are split here rather than handed over as one name that no font has.
     {
@@ -148,18 +156,18 @@ void Editor::addTextLayer(const std::string& text, bool caption) {
             }
         }
         if (!font.empty()) params["font"] = font;
-        params["weight"] = weight;
+        params["weight"] = animated(Json(double(weight)));
     }
     // Paragraph direction: Automatic / Right-to-Left / Left-to-Right, as the text node's own choice.
     {
         const std::string d = prefString("Graphics", "Paragraph direction", "Automatic");
-        params["direction"] = d == "Right-to-Left" ? 1 : d == "Left-to-Right" ? 2 : 0;
+        params["direction"] = animated(Json(double(d == "Right-to-Left" ? 1 : d == "Left-to-Right" ? 2 : 0)));
     }
     Json pos = Json::array();
     pos.push(double(w) / 2);
     pos.push(y);
-    params["position"] = std::move(pos);
-    params["max_width"] = w * 0.8;
+    params["position"] = animated(std::move(pos));
+    params["max_width"] = animated(Json(w * 0.8));
     node["params"] = std::move(params);
     Json graph = Json::object();
     Json nodes = Json::array();
@@ -170,10 +178,11 @@ void Editor::addTextLayer(const std::string& text, bool caption) {
     const qd_id clip = qd_clip_add_generator(m_project, m_seq, track, graph.dump().c_str(), m_position, len, caption ? "Caption" : "Text");
     if (!clip) {
         m_host.ask(caption ? "Captions" : "Graphics", std::string("The layer was not added:\n") + qd_last_error(), 1);
-        return;
+        return 0;
     }
     m_selected = {clip};
     edited();
+    return clip;
 }
 
 // ---------------------------------------------------------------- Text / Captions (board Captions, left column)
@@ -260,7 +269,13 @@ void Editor::paintTextPanel(const Rect& b, bool captions) {
             refresh();
         };
         hh.dbl = [this, layer, captions](const Mouse&) {
-            askText(captions ? "Edit Caption" : "Edit Text", layer.text, [this, layer](const std::string& t) {
+            // A title opens in the Title tool (board TitleEdit), where its box and handles sit over the frame; a
+            // caption has no box or handles on any board, so its words are edited in place.
+            if (!captions) {
+                openTitleTool(layer.clip);
+                return;
+            }
+            askText("Edit Caption", layer.text, [this, layer](const std::string& t) {
                 qd_effect_set_string(m_project, m_seq, layer.clip, layer.node, "text", t.c_str());
                 edited();
             });
@@ -555,6 +570,12 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
                     idx = i;
             if (idx < 0) return "media.open: no such item";
             openInSource(idx);
+        } else if (name == "title.open") {
+            // The Title tool on a new title, the way Graphics and Titles > New Layer > Text opens it, so the run can
+            // take a picture of the screen. The words are the board's own sample when the step gives them.
+            const std::string nm = str("name"), rl = str("role");
+            if (const qd_id clip = addTitleGraphic(nm.empty() ? "Title" : nm, rl)) openTitleTool(clip);
+            if (!m_dialog || m_dialog->kind != "title-edit") return "title.open: the Title tool did not open";
         } else if (name == "panel.open") {
             // A panel from the Window menu: opened where the layout puts it, and shown.
             const std::string panel = str("panel");

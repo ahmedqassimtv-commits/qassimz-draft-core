@@ -126,12 +126,13 @@ FTEST(filmdraft2027_menus_are_the_boards_bound_to_commands) {
     FCHECK(ed.key(fd::KeyEnter, 0));  // OK: the sequence of the first preset (3840 x 2160, 25 fps)
     FCHECK(ed.dialogOpen().empty());
     FCHECK(ed.sequenceSize() == std::make_pair(3840, 2160));
-    // Graphics and Titles > New Layer > Text: the text dialog, then a text layer at the playhead whose text the
-    // Text panel lists (board Captions) and whose words the Essential Graphics edits.
+    // Graphics and Titles > New Layer > Text: a text layer at the playhead, opened in the Title tool (board
+    // TitleEdit), whose text the Text panel lists (board Captions) and whose words the Essential Graphics edits.
     ed.command("layer:text");
-    FCHECK(ed.dialogOpen() == "edit-text");
-    FCHECK(ed.key(fd::KeyEnter, 0));  // OK with the offered "Title"
-    FCHECK(ed.dialogOpen().empty());
+    FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(ed.key(fd::KeyEnter, 0));  // Enter takes the words and leaves the tool open
+    FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
     FCHECK(ed.textLayerTexts() == std::vector<std::string>{"Title"});
     auto help = ed.barItems(8);
     FCHECK(row(help, "About FilmDraft Pro…") && row(help, "About FilmDraft Pro…")->enabled && help.back().label == "Sign In…");
@@ -1467,6 +1468,63 @@ FTEST(filmdraft2027_add_tracks_asks_for_both_counts_and_adds_them) {
     int v3 = 0, a3 = 0;
     tracks(v3, a3);
     FCHECK(v3 == v2 && a3 == a2);
+}
+
+FTEST(filmdraft2027_the_title_tool_edits_the_graphic_the_board_draws) {
+    // Board TitleEdit: a title is one graphic - the dark plate, the amber bar, the role line and the name - so the
+    // whole lower third moves and scales as one object, and the tool writes the nodes the engine really has.
+    FakeHost host(freshDir("fd2027_title"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    // A sequence of its own, so where the title sits in the frame is known: 3840 x 2160.
+    ed.command("Sequence…");
+    FCHECK(ed.dialogOpen() == "new-sequence" && ed.key(fd::KeyEnter, 0));
+    FCHECK(ed.sequenceSize() == std::make_pair(3840, 2160));
+    FCHECK(ed.enabledForTests("layer:text"));
+    ed.command("layer:text");
+    FCHECK(ed.dialogOpen() == "title-edit");  // the screen, not a question about the words
+    FCHECK(ed.titleClipForTests() != 0);
+    FCHECK(ed.titleToolForTests() == 1);  // the board's amber pill is behind the Type tool
+    // The graphic's four nodes, and the plate where the board draws it: the board's card px mapped into a 3840 x 2160
+    // frame. The board puts the plate's left edge 92.88 px into its 724 px picture (12.8 %) and its top 293.22 px
+    // down (72.0 %), 151.36 x 54 px (20.9 % x 13.3 % of the picture).
+    const auto plate = ed.titlePlateForTests();
+    FCHECK(plate.size() == 4);
+    const double wantX = (110.88 - 18.0) / 724.0 * 3840.0, wantY = (339.22 - 46.0) / 407.25 * 2160.0;
+    const double wantW = 151.36 / 724.0 * 3840.0, wantH = 54.0 / 407.25 * 2160.0;
+    FCHECK(std::abs(plate[0] - wantX) < 1.0 && std::abs(plate[1] - wantY) < 1.0);
+    FCHECK(std::abs(plate[2] - wantW) < 1.0 && std::abs(plate[3] - wantH) < 1.0);
+    // The name's own size: the board's 22 px in its 724 px picture, so 22 / 724 * 3840 = 116.7 in this frame.
+    const double nameSize = ed.titleNumForTests("size");
+    FCHECK(std::abs(nameSize - 22.0 / 724.0 * 3840.0) < 1.0);
+    const double nx = ed.titleNumForTests("position.x"), ny = ed.titleNumForTests("position.y");
+    FCHECK(std::abs(nx - (wantX + wantW / 2)) < 1.0);  // the two lines are centred on the plate
+    FCHECK(ny > wantY && ny < wantY + wantH);
+    // Typed words reach the engine, and the tool stays open
+    (*ed.dialogTextForTests())["text"] = "Karim Saleh";
+    (*ed.dialogTextForTests())["role"] = "Boat captain · Aswan";
+    FCHECK(ed.key(fd::KeyEnter, 0));
+    FCHECK(ed.dialogOpen() == "title-edit");
+    // The box moves the whole graphic: the plate and the name both shift by the same amount, so their spacing holds
+    ed.titleMoveForTests(120.0, -80.0);
+    const auto moved = ed.titlePlateForTests();
+    FCHECK(std::abs(moved[0] - (wantX + 120.0)) < 1.0 && std::abs(moved[1] - (wantY - 80.0)) < 1.0);
+    FCHECK(std::abs(ed.titleNumForTests("position.x") - (nx + 120.0)) < 1.0);
+    FCHECK(std::abs(ed.titleNumForTests("position.y") - (ny - 80.0)) < 1.0);
+    // A corner scales every part about the centre: the plate doubles, and so does the name
+    ed.titleScaleForTests(2.0);
+    const auto scaled = ed.titlePlateForTests();
+    FCHECK(std::abs(scaled[2] - wantW * 2.0) < 2.0 && std::abs(scaled[3] - wantH * 2.0) < 2.0);
+    FCHECK(std::abs(ed.titleNumForTests("size") - nameSize * 2.0) < 1.0);
+    // The side handles set both lines' text box width
+    ed.titleSetWidthForTests(900);
+    FCHECK(std::abs(ed.titleNumForTests("max_width") - 900.0) < 1.0);
+    // Escape closes the tool; the graphic stays
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
+    // The Text panel lists the graphic once, by its name (the name node is the first Text node in the graph)
+    FCHECK(ed.textLayerTexts().size() == 1 && ed.textLayerTexts()[0] == "Karim Saleh");
 }
 
 FTEST(filmdraft2027_make_subsequence_holds_the_marked_range) {

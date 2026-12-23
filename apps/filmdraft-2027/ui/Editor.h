@@ -397,6 +397,17 @@ public:
     // What a string is drawn as, by the same rule text() uses.
     std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
     double positionForTests() const { return m_position; }
+    // The Title tool's own writes, for the tests (a handle drag needs a painted window; these are what it calls)
+    void titleMoveForTests(double dx, double dy) { moveTitleGroup(m_title, dx, dy); }
+    void titleScaleForTests(double k) {
+        scaleTitleGroup(m_title, m_title.plateX + m_title.plateW / 2, m_title.plateY + m_title.plateH / 2, k);
+    }
+    void titleSetWidthForTests(double w) { setTitleWidth(w); }
+    double titleNumForTests(const char* key) const;  // the name line's own values, from the engine
+    std::vector<double> titlePlateForTests() const;  // the plate: x, y, w, h
+    qd_id titleClipForTests() const { return m_titleClip; }
+    int titleToolForTests() const { return m_titleTool; }
+    std::string titleDumpForTests() const;
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
     int accountGate() const { return m_gate; }
@@ -589,7 +600,7 @@ private:
     std::vector<TextLayer> textLayers();
     void paintTextPanel(const Rect& b, bool captions);
     void paintEssentialGraphics(const Rect& b);
-    void addTextLayer(const std::string& text, bool caption);
+    qd_id addTextLayer(const std::string& text, bool caption);  // the new clip, or 0
     void sliderRow(const std::string& id, const Rect& row, const char* label, double value, double lo, double hi, const std::string& shown,
                    std::function<void(double)> set, std::function<void()> done, bool enabled, float trackX, float trackW);
     qd_id clipEffect(const std::string& type, bool create);
@@ -890,6 +901,42 @@ private:
     void paintNewProject(const Rect& card);
     void paintNewSequence(const Rect& card);
     void paintPreferences(const Rect& card);
+    // ---- the Title tool (TitleEdit.cpp, board TitleEdit): one graphic of four nodes - the plate, the amber bar,
+    // the role line and the name - so the whole lower third moves and scales as one object
+    struct TitleState {
+        bool ok = false;
+        qd_id plate = 0, bar = 0, name = 0, role = 0;  // the graphic's nodes, by id
+        double plateX = 0, plateY = 0, plateW = 0, plateH = 0;
+        double barX = 0, barY = 0, barW = 0, barH = 0;
+        double nameX = 0, nameY = 0, nameSize = 0, nameW = 0;
+        double roleX = 0, roleY = 0, roleSize = 0, roleW = 0;
+        std::string nameText, roleText;
+    };
+    struct TitleDragState {
+        float mx = 0, my = 0;  // where the drag started, in card px
+        double x = 0, y = 0, maxWidth = 0;
+        double scale = 1;      // sequence px per card px at that moment
+    };
+    qd_id m_titleClip = 0;
+    qd_id m_titleTrack = 0;  // the track a new title goes on
+    int m_titleTool = 1;     // 0 Select, 1 Type, 2 Box, 3 Pen (the board's four tools)
+    TitleState m_title;
+    TitleDragState m_titleDrag;
+    Rect m_titleBlock;  // where the graphic's box is drawn (for the hit targets and the tests)
+    float m_titleScale = 1;
+    qd_id addTitleGraphic(const std::string& name, const std::string& role);
+    void openTitleTool(qd_id clip);
+    void refreshTitleLayer();
+    std::string titleTextNow() const;
+    std::string titleRoleNow() const;
+    void commitTitleText();
+    void paintTitleEdit(const Rect& card);
+    Rect titleGroupBox(const Rect& picture) const;
+    void startTitleMove(const Mouse& m);
+    void startTitleResize(const Mouse& m, bool width);
+    void moveTitleGroup(const TitleState& from, double dx, double dy);
+    void scaleTitleGroup(const TitleState& from, double cx, double cy, double k);
+    void setTitleWidth(double width);
     Rect dialogFrame(const Rect& card, const std::string& title);
     void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});

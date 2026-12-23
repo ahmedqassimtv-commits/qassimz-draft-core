@@ -253,6 +253,21 @@ FTEST(filmdraft_selection_and_edit_points_from_the_keyboard) {
     FCHECK(t.ed.key(fd::KeyDown, kShift) && near(t.ed.positionForTests(), 1));
 }
 
+// Ctrl+T makes a title and opens it in the Title tool, ready to type. One Escape closes the tool and keeps the title.
+FTEST(filmdraft_ctrl_t_makes_a_title_and_opens_the_title_tool) {
+    Cut t("fd_keys_title");
+    FCHECK(t.ed.dialogOpen().empty());
+    FCHECK(t.ed.key('T', kCtrl));
+    FCHECK(t.ed.dialogOpen() == "title-edit");
+    const qd_id title = t.ed.titleClipForTests();
+    FCHECK(title != 0 && title != t.a && title != t.b && title != t.c);
+    FCHECK(t.at(title).length > 0);
+    t.ed.key(fd::KeyEscape, 0);
+    FCHECK(t.ed.dialogOpen().empty());
+    FCHECK(t.at(title).length > 0);
+    FCHECK(is(t.at(t.a), 0, 2) && is(t.at(t.b), 2, 2) && is(t.at(t.c), 4, 2));  // the cut under it is as it was
+}
+
 // A key a person set for themselves stays theirs when a later version gives that key a command of its own.
 FTEST(filmdraft_a_persons_own_key_is_not_taken_by_a_new_default) {
     const std::string dir = freshDir("fd_keys_mine");
