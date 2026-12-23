@@ -1,6 +1,9 @@
 // Draft Core engine (EffectDraft Suite) - text title generator and colour-space effects.
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
+#include <format>
+#include <optional>
 #include <sstream>
 
 #include "qd/graph/Remembered.h"
@@ -44,14 +47,8 @@ public:
 
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         ImagePtr out = in[0] ? std::make_shared<Image>(*in[0]) : std::make_shared<Image>(ctx.outWidth(), ctx.outHeight());
-        const auto image = rasterized(ctx);
-        if (!image) return out;
-        const Time t = ctx.time;
-        const Vec2 c(image->width() * 0.5f, image->height() * 0.5f);
-        const float s = getFloat("scale", t);
-        const Mat3 xf = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", t))) *
-                        Mat3::scale({s, s}) * Mat3::translate(c * -1.0f);
-        ops::composite(*out, *image, xf, getFloat("opacity", t));
+        if (const auto drawn = letters(ctx, out->width(), out->height()))
+            ops::composite(*out, drawn->image, drawn->place, getFloat("opacity", ctx.time));
         return out;
     }
 
@@ -59,24 +56,100 @@ public:
 
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
         gpu::TexturePtr out = in[0] ? dev.copy(*in[0]) : dev.create(ctx.outWidth(), ctx.outHeight());
-        const auto image = rasterized(ctx);
-        if (!image) return out;
-        const Time t = ctx.time;
-        const Vec2 c(image->width() * 0.5f, image->height() * 0.5f);
-        const float s = getFloat("scale", t);
-        const Mat3 xf = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", t))) *
-                        Mat3::scale({s, s}) * Mat3::translate(c * -1.0f);
-        auto glyphTex = dev.upload(*image);
-        dev.composite(*out, *glyphTex, xf, getFloat("opacity", t), BlendMode::Normal);
+        if (const auto drawn = letters(ctx, out->width(), out->height())) {
+            const auto glyphs = dev.upload(drawn->image);
+            dev.composite(*out, *glyphs, drawn->place, getFloat("opacity", ctx.time), BlendMode::Normal);
+        }
         return out;
     }
 
 private:
-    std::shared_ptr<const Image> rasterized(const RenderContext& ctx) {
+    struct Raster {
+        Image image;
+        Vec2 origin;  // where the layout begins in it
+    };
+    struct Placed {
+        const Image& image;
+        Mat3 place;                          // picture -> frame
+        std::shared_ptr<const Raster> held;  // keeps `image`
+    };
+
+    // The letters, and where they go. A block much bigger than the frame - rolling credits, or huge letters - is drawn only
+    // where the frame shows it: all of it could be gigabytes, and more than a graphics card takes in one piece.
+    std::optional<Placed> letters(const RenderContext& ctx, int frameW, int frameH) {
+        text::TextStyle st = style(ctx);
+        if (st.text.empty()) return std::nullopt;
+        const Time t = ctx.time;
+        const float s = getFloat("scale", t);
+        const Mat3 turn = Mat3::translate(pxv("position", ctx)) * Mat3::rotate(degToRad(getFloat("rotation", t)));
+        const double most = std::max(4.0e6, 2.0 * frameW * frameH);
+
+        std::string look = keyOf(st);
+        auto block = measured(look, st);
+        if (!block) return std::nullopt;
+        std::optional<text::Part> part;
+        float enlarge = 1.0f;  // letters drawn smaller than asked, and by how much
+        if (double(block->width) * block->height > most) {
+            part = shown(*block, turn * Mat3::scale({s, s}), frameW, frameH);
+            if (!part) return std::nullopt;  // none of it is in the frame
+            const double area = double(part->x1 - part->x0) * (part->y1 - part->y0);
+            if (area > most) {  // a huge block shown tiny: smaller letters look the same
+                const float k = float(std::sqrt(most / area));
+                enlarge = 1.0f / k;
+                for (float* v : {&st.size, &st.strokeWidth, &st.shadowOffset.x, &st.shadowOffset.y, &st.shadowBlur, &st.maxWidth, &st.tracking}) *v *= k;
+                look = keyOf(st);
+                block = measured(look, st);
+                if (!block) return std::nullopt;
+                part = shown(*block, turn * Mat3::scale({s * enlarge, s * enlarge}), frameW, frameH);
+                if (!part) return std::nullopt;
+            }
+        }
+        std::string key = look;
+        if (part) key += std::format("|{},{},{},{}", part->x0, part->y0, part->x1, part->y1);
+        // Drawn again only when the look changes (position, scale, rotation and opacity animate for free).
+        auto raster = m_raster.get(key, [&]() -> std::shared_ptr<const Raster> {
+            Vec2 origin;
+            auto r = text::render(st, &origin, part ? &*part : nullptr);
+            if (r) return std::make_shared<const Raster>(Raster{std::move(r.value()), origin});
+            QD_WARN("text: {}", r.error().message);
+            return nullptr;
+        });
+        if (!raster) return std::nullopt;
+        const Vec2 centre(raster->origin.x - float(block->pad) + float(block->width) * 0.5f,
+                          raster->origin.y - float(block->pad) + float(block->height) * 0.5f);
+        const Image& image = raster->image;
+        return Placed{image, turn * Mat3::scale({s * enlarge, s * enlarge}) * Mat3::translate(centre * -1.0f), std::move(raster)};
+    }
+
+    std::shared_ptr<const text::Block> measured(const std::string& look, const text::TextStyle& st) {
+        return m_block.get(look, [&]() -> std::shared_ptr<const text::Block> {
+            auto b = text::measure(st);
+            if (b) return std::make_shared<const text::Block>(b.value());
+            QD_WARN("text: {}", b.error().message);
+            return nullptr;
+        });
+    }
+
+    // The part of a block that lands in the frame. Its edges move in steps, so a slow roll does not redraw it every frame.
+    static std::optional<text::Part> shown(const text::Block& b, const Mat3& place, int frameW, int frameH) {
+        Mat3 back;
+        if (!place.inverse(back)) return std::nullopt;
+        const Vec2 centre(float(b.width) * 0.5f, float(b.height) * 0.5f);
+        float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+        for (const Vec2 corner : {Vec2(-1, -1), Vec2(float(frameW + 1), -1), Vec2(-1, float(frameH + 1)), Vec2(float(frameW + 1), float(frameH + 1))}) {
+            const Vec2 p = back.apply(corner) + centre;
+            x0 = std::min(x0, p.x), x1 = std::max(x1, p.x), y0 = std::min(y0, p.y), y1 = std::max(y1, p.y);
+        }
+        if (!(x1 > 0 && y1 > 0 && x0 < float(b.width) && y0 < float(b.height))) return std::nullopt;
+        const auto down = [](float v) { return int(std::floor(std::max(v - 2.0f, 0.0f) / 256.0f)) * 256; };
+        const auto up = [](float v, int most) { return int(std::min(std::ceil((v + 2.0f) / 256.0f) * 256.0f, float(most))); };
+        return text::Part{down(x0), down(y0), up(x1, b.width), up(y1, b.height)};
+    }
+
+    text::TextStyle style(const RenderContext& ctx) {
         const Time t = ctx.time;
         text::TextStyle st;
         st.text = getString("text");
-        if (st.text.empty()) return nullptr;
         st.family = getString("font");
         st.weight = kWeights[std::clamp(int(std::lround(getFloat("weight", t))), 0, 5)];
         st.size = px("size", ctx);
@@ -95,22 +168,18 @@ private:
         st.tracking = px("tracking", ctx);
         st.reveal = getFloat("reveal", t);
 
-        // Re-rasterise only when the look changes (position/scale/rotation/opacity animate for free).
-        std::ostringstream key;
-        key << st.text << '|' << st.family << '|' << st.weight << '|' << st.size << '|' << st.fill.r << ',' << st.fill.g << ','
-            << st.fill.b << ',' << st.fill.a << '|' << st.strokeWidth << '|' << st.stroke.r << ',' << st.stroke.g << ','
-            << st.stroke.b << ',' << st.stroke.a << '|' << st.shadow.r << ',' << st.shadow.g << ',' << st.shadow.b << ','
-            << st.shadow.a << '|' << st.shadowOffset.x << ',' << st.shadowOffset.y << '|' << st.shadowBlur << '|' << al << dir
-            << '|' << st.maxWidth << '|' << st.lineSpacing << '|' << st.tracking << '|' << st.reveal;
-        return m_image.get(key.str(), [&]() -> std::shared_ptr<const Image> {
-            auto r = text::render(st);
-            if (r) return std::make_shared<const Image>(std::move(r.value()));
-            QD_WARN("text: {}", r.error().message);
-            return nullptr;
-        });
+        return st;
     }
 
-    Remembered<Image> m_image;
+    static std::string keyOf(const text::TextStyle& st) {
+        const auto colour = [](const Color& c) { return std::format("{},{},{},{}", c.r, c.g, c.b, c.a); };
+        return std::format("{}|{}|{}|{}|{}|{}|{}|{}|{},{}|{}|{}{}|{}|{}|{}|{}", st.text, st.family, st.weight, st.size, colour(st.fill),
+                           st.strokeWidth, colour(st.stroke), colour(st.shadow), st.shadowOffset.x, st.shadowOffset.y, st.shadowBlur,
+                           int(st.align), int(st.direction), st.maxWidth, st.lineSpacing, st.tracking, st.reveal);
+    }
+
+    Remembered<text::Block> m_block;
+    Remembered<Raster> m_raster;
 };
 
 std::vector<std::string> spaceNames() {

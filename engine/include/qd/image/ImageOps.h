@@ -38,36 +38,36 @@ void composite(Image& dst, const Image& src, const Mat3& transform, float opacit
                BlendMode mode = BlendMode::Normal);
 
 // Normalized gaussian kernel weights used by CPU and GPU blur (identical results).
-std::vector<float> gaussianWeights(float radius);
+[[nodiscard]] std::vector<float> gaussianWeights(float radius);
 
 // Separable gaussian blur. radius in pixels (sigma = radius / 3 ... effectively radius ~ 3 sigma).
-Image gaussianBlur(const Image& src, float radius);
+[[nodiscard]] Image gaussianBlur(const Image& src, float radius);
 
 // In-place color correction (works on un-premultiplied color, keeps alpha).
 void colorAdjust(Image& img, const ColorAdjust& adj);
 
 // Linear mix of two equally sized images: result = a*(1-t) + b*t.
-Image mix(const Image& a, const Image& b, float t);
+[[nodiscard]] Image mix(const Image& a, const Image& b, float t);
 
 // Multiply all channels (including alpha) by opacity (premultiplied fade).
 void fade(Image& img, float opacity);
 
 // Resize to a new size with bilinear filtering (box prefilter when downscaling by >2x).
-Image resize(const Image& src, int newWidth, int newHeight);
+[[nodiscard]] Image resize(const Image& src, int newWidth, int newHeight);
 // The same for a small picture of a large one: the average of what each pixel covers, on the calling thread alone, so
 // that thumbnails being made in the background leave the other cores to playback. At less than half it is resize().
-Image thumbnail(const Image& src, int width, int height);
+[[nodiscard]] Image thumbnail(const Image& src, int width, int height);
 
 // Simple procedural generators (useful for tests, titles backgrounds, solids).
-Image solid(int w, int h, Color c);
-Image linearGradient(int w, int h, Color from, Color to, bool vertical = false);
-Image checkerboard(int w, int h, int cell, Color a, Color b);
+[[nodiscard]] Image solid(int w, int h, Color c);
+[[nodiscard]] Image linearGradient(int w, int h, Color from, Color to, bool vertical = false);
+[[nodiscard]] Image checkerboard(int w, int h, int cell, Color a, Color b);
 // Filled anti-aliased circle / rectangle shapes (shape layers).
 void drawCircle(Image& dst, Vec2 center, float radius, Color c);
 void drawRect(Image& dst, Vec2 topLeft, Vec2 size, Color c);
 
 // Mean absolute difference per channel (for tests / regression checking).
-float meanAbsDiff(const Image& a, const Image& b);
+[[nodiscard]] float meanAbsDiff(const Image& a, const Image& b);
 
 } // namespace ops
 } // namespace qd

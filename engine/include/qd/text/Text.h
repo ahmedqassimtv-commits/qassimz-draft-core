@@ -72,8 +72,18 @@ std::vector<std::string> fontFeatures(const std::string& fontPath);  // OpenType
 
 // Layout and rendering ------------------------------------------------------------------------
 Result<Layout> layout(const TextStyle& style);
+// The whole picture of a text block: its size in pixels, and how far inside it the layout begins (room for stroke and shadow).
+struct Block {
+    int width = 0, height = 0, pad = 0;
+};
+Result<Block> measure(const TextStyle& style);
+// Pixels of that picture, as [x0, x1) by [y0, y1).
+struct Part {
+    int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
 // Renders the text block (premultiplied linear RGBA). `origin` (optional) receives the position of the
-// layout's top-left inside the returned image (it is padded for stroke and shadow).
-Result<Image> render(const TextStyle& style, Vec2* origin = nullptr);
+// layout's top-left inside the returned image (it is padded for stroke and shadow). With `part`, only that part of the
+// picture is right to the pixel; what comes back reaches a little further when a shadow needs it, and `origin` says where it lies.
+Result<Image> render(const TextStyle& style, Vec2* origin = nullptr, const Part* part = nullptr);
 
 } // namespace qd::text

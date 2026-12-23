@@ -5,6 +5,9 @@
 #include <array>
 #include <algorithm>
 #include <cmath>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <xmmintrin.h>
+#endif
 
 #include "qd/graph/Remembered.h"
 #include "qd/color/Grade.h"
@@ -286,196 +289,198 @@ private:
 
 // ================================================================ geometric (CPU)
 // Inverse mapping: for each output pixel, where in the source do we sample?
+// One picture's settings, worked out once from the time and handed round: playback renders several frames of a clip at
+// once through the same node, so nothing about a frame may be kept in the node.
+using WarpSettings = std::array<float, 16>;
+
 class WarpNode : public Node {
 public:
-    enum class Edge { Transparent, Clamp, Wrap, Mirror };
-    explicit WarpNode(std::string type) : Node(std::move(type), 1) {}
+    enum class Edge { Transparent, Clamp, Wrap };
+    WarpNode(std::string type, int gpuMode, Edge edge = Edge::Transparent)
+        : Node(std::move(type), 1), m_gpuMode(gpuMode), m_edge(edge) {}
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
         if (!in[0]) return nullptr;
         const Image& src = *in[0];
-        q = ctx.quality;  // pixel-unit parameters are scaled by this in prepare()
-        prepare(ctx.time, src.width(), src.height());
-        auto out = std::make_shared<Image>(Image::uninitialized(src.width(), src.height()));
         const int w = src.width(), h = src.height();
+        const WarpSettings s = settings(ctx.time, ctx.quality, w, h);
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        const float* const from = src.data();
+        float* const to = out->data();
         JobSystem::instance().parallelFor(0, size_t(h), 8, [&](size_t y0, size_t y1) {
             for (size_t y = y0; y < y1; ++y)
-                for (int x = 0; x < w; ++x) {
-                    Vec2 s = map(Vec2(x + 0.5f, float(y) + 0.5f), w, h);
-                    out->setPixel(x, int(y), fetch(src, s));
-                }
+                for (int x = 0; x < w; ++x)
+                    fetch(from, w, h, map(s, Vec2(float(x) + 0.5f, float(y) + 0.5f), w, h), to + (y * size_t(w) + size_t(x)) * 4);
         });
         return out;
     }
-    bool supportsGpu() const override { return gpuMode() >= 0; }
+    bool supportsGpu() const override { return true; }
     gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
         if (!in[0]) return nullptr;
         gpu::Texture& src = *in[0];
-        q = ctx.quality;
-        prepare(ctx.time, src.width(), src.height());
-        struct { int w, h, mode, edge; float p[16]; } pc{src.width(), src.height(), gpuMode(), int(edge), {}};
-        gpuParams(pc.p);
+        struct { int w, h, mode, edge; WarpSettings p; } pc{src.width(), src.height(), m_gpuMode, int(m_edge),
+                                                            settings(ctx.time, ctx.quality, src.width(), src.height())};
         auto out = dev.create(src.width(), src.height());
         dev.dispatch({"warp", {out.get(), &src}, &pc, sizeof(pc), {}, (src.width() + 15) / 16, (src.height() + 15) / 16});
         return out;
     }
 
 protected:
-    virtual void prepare(Time /*t*/, int /*w*/, int /*h*/) {}
-    virtual Vec2 map(Vec2 dst, int w, int h) = 0;
-    // GPU kernel "warp" (engine/shaders/warp.comp): which mapping, and its parameters after prepare().
-    virtual int gpuMode() const { return -1; }
-    virtual void gpuParams(float p[16]) const { (void)p; }
-    Edge edge = Edge::Transparent;
-    float q = 1.0f;
+    // What engine/shaders/warp.comp calls p[], and map() reads too. `q`: how much smaller than the sequence the picture is.
+    virtual WarpSettings settings(Time t, float q, int w, int h) = 0;
+    virtual Vec2 map(const WarpSettings& s, Vec2 dst, int w, int h) const = 0;
 
 private:
-    Color fetch(const Image& src, Vec2 p) const {
-        const float w = float(src.width()), h = float(src.height());
-        auto wrap = [](float v, float n) { v = std::fmod(v, n); return v < 0 ? v + n : v; };
-        auto mirror = [](float v, float n) { float m = std::fmod(std::fabs(v), 2 * n); return m > n ? 2 * n - m : m; };
-        switch (edge) {
-            case Edge::Clamp: p = {std::clamp(p.x, 0.5f, w - 0.5f), std::clamp(p.y, 0.5f, h - 0.5f)}; break;
-            case Edge::Wrap: p = {wrap(p.x, w), wrap(p.y, h)}; break;
-            case Edge::Mirror: p = {mirror(p.x, w), mirror(p.y, h)}; break;
-            default: break;
+    // Bilinear, pixel centres at +0.5.
+    void fetch(const float* from, int w, int h, Vec2 p, float* to) const {
+        const auto wrap = [](float v, float n) { v = std::fmod(v, n); return v < 0 ? v + n : v; };
+        if (m_edge == Edge::Clamp) p = {std::clamp(p.x, 0.5f, float(w) - 0.5f), std::clamp(p.y, 0.5f, float(h) - 0.5f)};
+        else if (m_edge == Edge::Wrap) p = {wrap(p.x, float(w)), wrap(p.y, float(h))};
+        // Nothing of the picture there (and a number too big for an int, or not one at all, stops here).
+        if (!(p.x > -1.0f && p.y > -1.0f && p.x < float(w) + 1.0f && p.y < float(h) + 1.0f)) {
+            to[0] = to[1] = to[2] = to[3] = 0.0f;
+            return;
         }
-        return src.sample(p.x, p.y);
+        const float fx = p.x - 0.5f, fy = p.y - 0.5f;
+        const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+        const float tx = fx - float(x0), ty = fy - float(y0);
+        static constexpr float kNothing[4] = {0, 0, 0, 0};
+        const auto at = [&](int x, int y) -> const float* {
+            if (m_edge == Edge::Wrap) x = x < 0 ? x + w : x >= w ? x - w : x, y = y < 0 ? y + h : y >= h ? y - h : y;
+            if (x < 0 || y < 0 || x >= w || y >= h) return kNothing;
+            return from + (size_t(y) * size_t(w) + size_t(x)) * 4;
+        };
+        const float *a = at(x0, y0), *b = at(x0 + 1, y0), *c = at(x0, y0 + 1), *d = at(x0 + 1, y0 + 1);
+        for (int i = 0; i < 4; ++i) {
+            const float top = a[i] + (b[i] - a[i]) * tx, low = c[i] + (d[i] - c[i]) * tx;
+            to[i] = top + (low - top) * ty;
+        }
     }
+
+    int m_gpuMode;
+    Edge m_edge;
 };
 
 class MirrorFx final : public WarpNode {
 public:
-    MirrorFx() : WarpNode("fx.distort.mirror") {
+    MirrorFx() : WarpNode("fx.distort.mirror", 0) {
         addVec2("center", "Reflection Center", {960, 540});
         addFloat("angle", "Reflection Angle", 0, -360, 360);
     }
-    void prepare(Time t, int, int) override { c = getVec2("center", t) * q; a = degToRad(getFloat("angle", t)); }
-    int gpuMode() const override { return 0; }
-    void gpuParams(float p[16]) const override { p[0] = c.x; p[1] = c.y; p[2] = a; }
-    Vec2 map(Vec2 p, int, int) override {
-        Vec2 n{std::cos(a), std::sin(a)};
-        float d = (p.x - c.x) * n.x + (p.y - c.y) * n.y;
+    WarpSettings settings(Time t, float q, int, int) override {
+        const Vec2 c = getVec2("center", t) * q;
+        return {c.x, c.y, degToRad(getFloat("angle", t))};
+    }
+    Vec2 map(const WarpSettings& s, Vec2 p, int, int) const override {
+        const Vec2 n{std::cos(s[2]), std::sin(s[2])};
+        const float d = (p.x - s[0]) * n.x + (p.y - s[1]) * n.y;
         return d > 0 ? Vec2{p.x - 2 * d * n.x, p.y - 2 * d * n.y} : p;
     }
-    Vec2 c; float a = 0;
 };
 class OffsetFx final : public WarpNode {
 public:
-    OffsetFx() : WarpNode("fx.distort.offset") { addVec2("shift", "Shift Center To", {0, 0}); edge = Edge::Wrap; }
-    void prepare(Time t, int, int) override { s = getVec2("shift", t) * q; }
-    int gpuMode() const override { return 1; }
-    void gpuParams(float p[16]) const override { p[0] = s.x; p[1] = s.y; }
-    Vec2 map(Vec2 p, int, int) override { return p - s; }
-    Vec2 s;
+    OffsetFx() : WarpNode("fx.distort.offset", 1, Edge::Wrap) { addVec2("shift", "Shift Center To", {0, 0}); }
+    WarpSettings settings(Time t, float q, int, int) override {
+        const Vec2 s = getVec2("shift", t) * q;
+        return {s.x, s.y};
+    }
+    Vec2 map(const WarpSettings& s, Vec2 p, int, int) const override { return p - Vec2{s[0], s[1]}; }
 };
 class FlipFx final : public WarpNode {
 public:
-    FlipFx() : WarpNode("fx.transform.flip") { addBool("horizontal", "Horizontal", true); addBool("vertical", "Vertical", false); }
-    void prepare(Time t, int, int) override { hz = getFloat("horizontal", t) > 0.5f; vt = getFloat("vertical", t) > 0.5f; }
-    int gpuMode() const override { return 2; }
-    void gpuParams(float p[16]) const override { p[0] = hz ? 1.f : 0.f; p[1] = vt ? 1.f : 0.f; }
-    Vec2 map(Vec2 p, int w, int h) override { return {hz ? w - p.x : p.x, vt ? h - p.y : p.y}; }
-    bool hz = true, vt = false;
+    FlipFx() : WarpNode("fx.transform.flip", 2) { addBool("horizontal", "Horizontal", true); addBool("vertical", "Vertical", false); }
+    WarpSettings settings(Time t, float, int, int) override {
+        return {getFloat("horizontal", t) > 0.5f ? 1.0f : 0.0f, getFloat("vertical", t) > 0.5f ? 1.0f : 0.0f};
+    }
+    Vec2 map(const WarpSettings& s, Vec2 p, int w, int h) const override {
+        return {s[0] > 0.5f ? float(w) - p.x : p.x, s[1] > 0.5f ? float(h) - p.y : p.y};
+    }
 };
 class LensDistortionFx final : public WarpNode {
 public:
-    LensDistortionFx() : WarpNode("fx.distort.lens_distortion") { addFloat("curvature", "Curvature", -20, -100, 100); }
-    void prepare(Time t, int, int) override { k = getFloat("curvature", t) / 100.0f; }
-    int gpuMode() const override { return 3; }
-    void gpuParams(float p[16]) const override { p[0] = k; }
-    Vec2 map(Vec2 p, int w, int h) override {
-        Vec2 c{w * 0.5f, h * 0.5f};
-        float r = std::sqrt(c.x * c.x + c.y * c.y);
-        Vec2 d = (p - c) * (1.0f / r);
-        float r2 = d.x * d.x + d.y * d.y;
-        return c + d * (r * (1 + k * r2));
+    LensDistortionFx() : WarpNode("fx.distort.lens_distortion", 3) { addFloat("curvature", "Curvature", -20, -100, 100); }
+    WarpSettings settings(Time t, float, int, int) override { return {getFloat("curvature", t) / 100.0f}; }
+    Vec2 map(const WarpSettings& s, Vec2 p, int w, int h) const override {
+        const Vec2 c{w * 0.5f, h * 0.5f};
+        const float r = std::sqrt(c.x * c.x + c.y * c.y);
+        const Vec2 d = (p - c) * (1.0f / r);
+        const float r2 = d.x * d.x + d.y * d.y;
+        return c + d * (r * (1 + s[0] * r2));
     }
-    float k = 0;
 };
 class TwirlFx final : public WarpNode {
 public:
-    TwirlFx() : WarpNode("fx.distort.twirl") {
+    TwirlFx() : WarpNode("fx.distort.twirl", 4) {
         addFloat("angle", "Angle", 90, -1080, 1080);
         addFloat("radius", "Twirl Radius", 300, 1, 4000);
         addVec2("center", "Twirl Center", {960, 540});
     }
-    void prepare(Time t, int, int) override { a = degToRad(getFloat("angle", t)); r = getFloat("radius", t) * q; c = getVec2("center", t) * q; }
-    int gpuMode() const override { return 4; }
-    void gpuParams(float p[16]) const override { p[0] = a; p[1] = r; p[2] = c.x; p[3] = c.y; }
-    Vec2 map(Vec2 p, int, int) override {
-        Vec2 d = p - c;
-        float dist = d.length();
-        if (dist >= r) return p;
-        float t = 1 - dist / r, th = a * t * t;
-        float cs = std::cos(th), sn = std::sin(th);
+    WarpSettings settings(Time t, float q, int, int) override {
+        const Vec2 c = getVec2("center", t) * q;
+        return {degToRad(getFloat("angle", t)), getFloat("radius", t) * q, c.x, c.y};
+    }
+    Vec2 map(const WarpSettings& s, Vec2 p, int, int) const override {
+        const Vec2 c{s[2], s[3]}, d = p - c;
+        const float dist = d.length();
+        if (dist >= s[1]) return p;
+        const float t = 1 - dist / s[1], th = s[0] * t * t, cs = std::cos(th), sn = std::sin(th);
         return c + Vec2{d.x * cs - d.y * sn, d.x * sn + d.y * cs};
     }
-    float a = 0, r = 1; Vec2 c;
 };
 class WaveWarpFx final : public WarpNode {
 public:
-    WaveWarpFx() : WarpNode("fx.distort.wave_warp") {
+    WaveWarpFx() : WarpNode("fx.distort.wave_warp", 5, Edge::Clamp) {
         addFloat("height", "Wave Height", 10, 0, 500);
         addFloat("width", "Wave Width", 40, 1, 2000);
         addFloat("direction", "Direction", 90, -360, 360);
         addFloat("speed", "Wave Speed", 1, -20, 20);
-        edge = Edge::Clamp;
     }
-    void prepare(Time t, int, int) override {
-        ht = getFloat("height", t) * q; wd = getFloat("width", t) * q; dir = degToRad(getFloat("direction", t));
-        phase = static_cast<float>(t.toDouble()) * getFloat("speed", t) * 2 * kPi;
+    WarpSettings settings(Time t, float q, int, int) override {
+        return {getFloat("height", t) * q, getFloat("width", t) * q, degToRad(getFloat("direction", t)),
+                static_cast<float>(t.toDouble()) * getFloat("speed", t) * 2 * kPi};
     }
-    int gpuMode() const override { return 5; }
-    void gpuParams(float p[16]) const override { p[0] = ht; p[1] = wd; p[2] = dir; p[3] = phase; }
-    Vec2 map(Vec2 p, int, int) override {
-        Vec2 axis{std::cos(dir), std::sin(dir)};          // propagation direction
-        float along = p.x * axis.x + p.y * axis.y;
-        float off = ht * std::sin(along / wd * 2 * kPi - phase);
-        return p + Vec2{-axis.y, axis.x} * off;
+    Vec2 map(const WarpSettings& s, Vec2 p, int, int) const override {
+        const Vec2 axis{std::cos(s[2]), std::sin(s[2])};  // propagation direction
+        const float along = p.x * axis.x + p.y * axis.y;
+        return p + Vec2{-axis.y, axis.x} * (s[0] * std::sin(along / s[1] * 2 * kPi - s[3]));
     }
-    float ht = 0, wd = 1, dir = 0, phase = 0;
 };
 class SpherizeFx final : public WarpNode {
 public:
-    SpherizeFx() : WarpNode("fx.distort.spherize") {
+    SpherizeFx() : WarpNode("fx.distort.spherize", 6) {
         addFloat("radius", "Radius", 300, 1, 4000);
         addVec2("center", "Center of Sphere", {960, 540});
         addFloat("amount", "Amount", 1, -1, 1);
     }
-    void prepare(Time t, int, int) override { r = getFloat("radius", t) * q; c = getVec2("center", t) * q; amt = getFloat("amount", t); }
-    int gpuMode() const override { return 6; }
-    void gpuParams(float p[16]) const override { p[0] = r; p[1] = c.x; p[2] = c.y; p[3] = amt; }
-    Vec2 map(Vec2 p, int, int) override {
-        Vec2 d = p - c;
-        float dist = d.length() / r;
-        if (dist >= 1 || dist <= 0) return p;
-        float f = std::pow(dist, 1 + amt) / dist; // >1 amt bulges, <0 pinches
-        return c + d * f;
+    WarpSettings settings(Time t, float q, int, int) override {
+        const Vec2 c = getVec2("center", t) * q;
+        return {getFloat("radius", t) * q, c.x, c.y, getFloat("amount", t)};
     }
-    float r = 1, amt = 1; Vec2 c;
+    Vec2 map(const WarpSettings& s, Vec2 p, int, int) const override {
+        const Vec2 c{s[1], s[2]}, d = p - c;
+        const float dist = d.length() / s[0];
+        if (dist >= 1 || dist <= 0) return p;
+        return c + d * (std::pow(dist, 1 + s[3]) / dist);  // >1 amt bulges, <0 pinches
+    }
 };
 class CornerPinFx final : public WarpNode {
 public:
-    CornerPinFx() : WarpNode("fx.perspective.corner_pin") {
+    CornerPinFx() : WarpNode("fx.perspective.corner_pin", 7) {
         addVec2("ul", "Upper Left", {0, 0}); addVec2("ur", "Upper Right", {1920, 0});
         addVec2("ll", "Lower Left", {0, 1080}); addVec2("lr", "Lower Right", {1920, 1080});
     }
-    void prepare(Time t, int w, int h) override {
+    WarpSettings settings(Time t, float q, int w, int h) override {
         // Homography from output quad -> source rectangle (inverse mapping).
-        Vec2 quad[4] = {getVec2("ul", t) * this->q, getVec2("ur", t) * this->q, getVec2("lr", t) * this->q,
-                        getVec2("ll", t) * this->q};
-        Vec2 s[4] = {{0, 0}, {float(w), 0}, {float(w), float(h)}, {0, float(h)}};
-        solve(quad, s);
+        const Vec2 quad[4] = {getVec2("ul", t) * q, getVec2("ur", t) * q, getVec2("lr", t) * q, getVec2("ll", t) * q};
+        const Vec2 s[4] = {{0, 0}, {float(w), 0}, {float(w), float(h)}, {0, float(h)}};
+        return solve(quad, s);
     }
-    int gpuMode() const override { return 7; }
-    void gpuParams(float p[16]) const override { std::copy(H, H + 8, p); }
-    Vec2 map(Vec2 p, int, int) override {
-        float d = H[6] * p.x + H[7] * p.y + 1;
+    Vec2 map(const WarpSettings& s, Vec2 p, int, int) const override {
+        const float d = s[6] * p.x + s[7] * p.y + 1;
         if (std::fabs(d) < 1e-9f) return {-1e9f, -1e9f};
-        return {(H[0] * p.x + H[1] * p.y + H[2]) / d, (H[3] * p.x + H[4] * p.y + H[5]) / d};
+        return {(s[0] * p.x + s[1] * p.y + s[2]) / d, (s[3] * p.x + s[4] * p.y + s[5]) / d};
     }
 private:
-    void solve(const Vec2 a[4], const Vec2 b[4]) {
+    static WarpSettings solve(const Vec2 a[4], const Vec2 b[4]) {
         double M[8][9];
         for (int i = 0; i < 4; ++i) {
             double x = a[i].x, y = a[i].y, u = b[i].x, v = b[i].y;
@@ -488,25 +493,23 @@ private:
             int piv = c;
             for (int r = c + 1; r < 8; ++r) if (std::fabs(M[r][c]) > std::fabs(M[piv][c])) piv = r;
             std::swap(M[c], M[piv]);
-            if (std::fabs(M[c][c]) < 1e-12) { for (int k = 0; k < 8; ++k) H[k] = (k == 0 || k == 4) ? 1.f : 0.f; return; }
+            if (std::fabs(M[c][c]) < 1e-12) return {1, 0, 0, 0, 1};  // corners in one line: the picture as it was
             for (int r = 0; r < 8; ++r) {
                 if (r == c) continue;
                 double f = M[r][c] / M[c][c];
                 for (int k = c; k < 9; ++k) M[r][k] -= f * M[c][k];
             }
         }
-        for (int k = 0; k < 8; ++k) H[k] = static_cast<float>(M[k][8] / M[k][k]);
+        WarpSettings s{};
+        for (size_t k = 0; k < 8; ++k) s[k] = static_cast<float>(M[k][8] / M[k][k]);
+        return s;
     }
-    float H[8] = {1, 0, 0, 0, 1, 0, 0, 0};
 };
 class ReplicateFx final : public WarpNode {
 public:
-    ReplicateFx() : WarpNode("fx.stylize.replicate") { addFloat("count", "Count", 2, 1, 16); edge = Edge::Wrap; }
-    void prepare(Time t, int, int) override { n = std::max(1.0f, std::round(getFloat("count", t))); }
-    int gpuMode() const override { return 8; }
-    void gpuParams(float p[16]) const override { p[0] = n; }
-    Vec2 map(Vec2 p, int, int) override { return p * n; }
-    float n = 2;
+    ReplicateFx() : WarpNode("fx.stylize.replicate", 8, Edge::Wrap) { addFloat("count", "Count", 2, 1, 16); }
+    WarpSettings settings(Time t, float, int, int) override { return {std::max(1.0f, std::round(getFloat("count", t)))}; }
+    Vec2 map(const WarpSettings& s, Vec2 p, int, int) const override { return p * s[0]; }
 };
 
 // Runs engine/shaders/stylize.comp. Output is src-sized, or ow x oh for the mosaic block pass.
@@ -712,6 +715,48 @@ public:
 };
 
 // ================================================================ convolution / sampling (CPU)
+// Each pixel becomes the mean of the picture at the same few offsets from it (bilinear, the edge pixels going on outside).
+// The offsets being the same everywhere, their weights are too: whole rows are added up at a time.
+void averageAtOffsets(const Image& src, Image& out, std::span<const Vec2> offsets) {
+    const int w = src.width(), h = src.height();
+    const float* const from = src.data();
+    float* const to = out.data();
+    const float share = 1.0f / float(offsets.size());
+    JobSystem::instance().parallelFor(0, size_t(h), 8, [&](size_t ya, size_t yb) {
+        for (size_t y = ya; y < yb; ++y) {
+            float* const o = to + y * size_t(w) * 4;
+            std::fill_n(o, size_t(w) * 4, 0.0f);
+            for (const Vec2 by : offsets) {
+                const float sy = std::clamp(float(y) + by.y, 0.0f, float(h - 1));
+                const int y0 = int(sy), y1 = std::min(y0 + 1, h - 1);
+                const float ty = sy - float(y0);
+                const float *a = from + size_t(y0) * size_t(w) * 4, *b = from + size_t(y1) * size_t(w) * 4;
+                const int shift = int(std::floor(by.x));
+                const float tx = by.x - float(shift);
+                const float w00 = (1 - tx) * (1 - ty) * share, w10 = tx * (1 - ty) * share, w01 = (1 - tx) * ty * share, w11 = tx * ty * share;
+                // Where both columns are inside the picture; outside that the edge column stands in.
+                const int in0 = std::clamp(-shift, 0, w), in1 = std::clamp(w - 1 - shift, in0, w);
+                const auto edge = [&](int x) {
+                    const float sx = std::clamp(float(x) + by.x, 0.0f, float(w - 1));
+                    const int x0 = int(sx), x1 = std::min(x0 + 1, w - 1);
+                    const float u = sx - float(x0);
+                    for (int c = 0; c < 4; ++c) {
+                        const float top = a[x0 * 4 + c] + (a[x1 * 4 + c] - a[x0 * 4 + c]) * u;
+                        const float low = b[x0 * 4 + c] + (b[x1 * 4 + c] - b[x0 * 4 + c]) * u;
+                        o[x * 4 + c] += (top + (low - top) * ty) * share;
+                    }
+                };
+                for (int x = 0; x < in0; ++x) edge(x);
+                const float *pa = a + (in0 + shift) * 4, *pb = b + (in0 + shift) * 4;
+                float* const po = o + in0 * 4;
+                const int n = (in1 - in0) * 4;
+                for (int i = 0; i < n; ++i) po[i] += pa[i] * w00 + pa[i + 4] * w10 + pb[i] * w01 + pb[i + 4] * w11;
+                for (int x = in1; x < w; ++x) edge(x);
+            }
+        }
+    });
+}
+
 class DirectionalBlurFx final : public Node {
 public:
     DirectionalBlurFx() : Node("fx.blur.directional", 1) {
@@ -724,20 +769,10 @@ public:
         float len = getFloat("length", ctx.time) * ctx.quality, a = degToRad(getFloat("direction", ctx.time));
         if (len < 0.5f) return copyOf(in[0]);
         Vec2 dir{std::sin(a), -std::cos(a)}; // 0 deg = vertical, like the NLE convention
-        int n = std::max(2, static_cast<int>(len));
-        auto out = std::make_shared<Image>(s.width(), s.height());
-        for (int y = 0; y < s.height(); ++y)
-            for (int x = 0; x < s.width(); ++x) {
-                Color acc;
-                acc.a = 0;
-                for (int i = 0; i < n; ++i) {
-                    float t = (i / float(n - 1) - 0.5f) * len;
-                    float sx = std::clamp(x + 0.5f + dir.x * t, 0.5f, s.width() - 0.5f);
-                    float sy = std::clamp(y + 0.5f + dir.y * t, 0.5f, s.height() - 0.5f);
-                    acc = acc + s.sample(sx, sy);
-                }
-                out->setPixel(x, y, acc * (1.0f / n));
-            }
+        std::vector<Vec2> along(size_t(std::max(2, static_cast<int>(len))));
+        for (size_t i = 0; i < along.size(); ++i) along[i] = dir * ((float(i) / float(along.size() - 1) - 0.5f) * len);
+        auto out = std::make_shared<Image>(Image::uninitialized(s.width(), s.height()));
+        averageAtOffsets(s, *out, along);
         return out;
     }
     bool supportsGpu() const override { return true; }
@@ -759,20 +794,31 @@ public:
         const Image& s = *in[0];
         Vec2 c = getVec2("center", ctx.time) * ctx.quality;
         float amt = getFloat("amount", ctx.time) / 100.0f;
-        const int n = 24;
-        auto out = std::make_shared<Image>(s.width(), s.height());
-        for (int y = 0; y < s.height(); ++y)
-            for (int x = 0; x < s.width(); ++x) {
-                Color acc;
-                acc.a = 0;
-                Vec2 p{x + 0.5f, y + 0.5f};
-                for (int i = 0; i < n; ++i) {
-                    float k = 1 - amt * (i / float(n - 1)) * 0.5f;
-                    Vec2 q = c + (p - c) * k;
-                    acc = acc + s.sample(std::clamp(q.x, 0.5f, s.width() - 0.5f), std::clamp(q.y, 0.5f, s.height() - 0.5f));
+        constexpr int n = 24;
+        const int w = s.width(), h = s.height();
+        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        const float* const from = s.data();
+        float* const to = out->data();
+        JobSystem::instance().parallelFor(0, size_t(h), 8, [&](size_t y0, size_t y1) {
+            for (size_t y = y0; y < y1; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const Vec2 p{float(x) + 0.5f, float(y) + 0.5f};
+                    float sum[4] = {0, 0, 0, 0};
+                    for (int i = 0; i < n; ++i) {
+                        const Vec2 at = c + (p - c) * (1 - amt * (float(i) / float(n - 1)) * 0.5f);
+                        const float sx = std::clamp(at.x - 0.5f, 0.0f, float(w - 1)), sy = std::clamp(at.y - 0.5f, 0.0f, float(h - 1));
+                        const int ix = int(sx), iy = int(sy);
+                        const float tx = sx - float(ix), ty = sy - float(iy);
+                        const float* a = from + (size_t(iy) * size_t(w) + size_t(ix)) * 4;
+                        const float* b = iy + 1 < h ? a + size_t(w) * 4 : a;
+                        const int next = ix + 1 < w ? 4 : 0;
+                        const float w00 = (1 - tx) * (1 - ty), w10 = tx * (1 - ty), w01 = (1 - tx) * ty, w11 = tx * ty;
+                        for (int k = 0; k < 4; ++k) sum[k] += a[k] * w00 + a[k + next] * w10 + b[k] * w01 + b[k + next] * w11;
+                    }
+                    float* o = to + (y * size_t(w) + size_t(x)) * 4;
+                    for (int k = 0; k < 4; ++k) o[k] = sum[k] * (1.0f / n);
                 }
-                out->setPixel(x, y, acc * (1.0f / n));
-            }
+        });
         return out;
     }
     bool supportsGpu() const override { return true; }
@@ -1527,7 +1573,7 @@ public:
                     shadow->setPixel(x, static_cast<int>(y), {lr * sa, lg * sa, lb * sa, sa});
                 }
         });
-        if (soft > 0.01f) ops::gaussianBlur(*shadow, soft);
+        if (soft > 0.01f) *shadow = ops::gaussianBlur(*shadow, soft);
         if (only) return shadow;
 
         auto out = std::make_shared<Image>(Image::uninitialized(w, h));
@@ -1582,8 +1628,7 @@ public:
 
         const Image& src = *in[0];
         const int w = src.width(), h = src.height();
-        Image blurred(src);
-        ops::gaussianBlur(blurred, thick);
+        const Image blurred = ops::gaussianBlur(src, thick);
 
         const float rad = degToRad(getFloat("light_angle", ctx.time));
         const float stepLen = std::max(1.0f, thick * 0.5f);
@@ -1651,31 +1696,15 @@ public:
         const int ir = std::clamp(static_cast<int>(std::ceil(r)), 1, 6);
         const float step = r / static_cast<float>(ir);
         const Image& src = *in[0];
-        const int w = src.width(), h = src.height();
-        auto out = std::make_shared<Image>(Image::uninitialized(w, h));
-        JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
-            for (size_t y = y0; y < y1; ++y)
-                for (int x = 0; x < w; ++x) {
-                    const Vec2 c{x + 0.5f, static_cast<float>(y) + 0.5f};
-                    Color acc{0, 0, 0, 0};
-                    int count = 0;
-                    for (int dy = -ir; dy <= ir; ++dy) {
-                        const float fy = static_cast<float>(dy) * step;
-                        const float afy = std::fabs(fy);
-                        for (int dx = -ir; dx <= ir; ++dx) {
-                            const float fx = static_cast<float>(dx) * step;
-                            const float afx = std::fabs(fx);
-                            const float hexDist = std::max(afx, afx * 0.5f + afy * 0.8660254f);
-                            if (hexDist <= r + 0.001f) {
-                                acc = acc + sampleClampedImg(src, {c.x + fx, c.y + fy});
-                                ++count;
-                            }
-                        }
-                    }
-                    out->setPixel(x, static_cast<int>(y),
-                                  count > 0 ? acc * (1.0f / static_cast<float>(count)) : src.pixel(x, static_cast<int>(y)));
-                }
-        });
+        std::vector<Vec2> blades;  // a six-sided opening
+        for (int dy = -ir; dy <= ir; ++dy)
+            for (int dx = -ir; dx <= ir; ++dx) {
+                const Vec2 at{static_cast<float>(dx) * step, static_cast<float>(dy) * step};
+                const float ax = std::fabs(at.x), ay = std::fabs(at.y);
+                if (std::max(ax, ax * 0.5f + ay * 0.8660254f) <= r + 0.001f) blades.push_back(at);
+            }
+        auto out = std::make_shared<Image>(Image::uninitialized(src.width(), src.height()));
+        averageAtOffsets(src, *out, blades);
         return out;
     }
     bool supportsGpu() const override { return true; }
@@ -1688,6 +1717,37 @@ public:
         return batch1Kernel(dev, *in[0], 3, 0, {r, step, static_cast<float>(ir)});
     }
 };
+
+// The middle one of an odd number of pixels, each channel by itself. Of any n/2 + 2 values neither the smallest nor the
+// largest can be the middle of all n: they are put aside, the next one comes in, until one is left. No branches, so the
+// four channels go together.
+void medianOf(float (*v)[4], int n, float mid[4]) {
+    const auto order = [&](int a, int b) {  // v[a] <= v[b], channel by channel
+#if defined(_M_X64) || defined(__SSE2__)
+        const __m128 p = _mm_load_ps(v[a]), q = _mm_load_ps(v[b]);
+        _mm_store_ps(v[a], _mm_min_ps(p, q));
+        _mm_store_ps(v[b], _mm_max_ps(p, q));
+#else
+        for (int c = 0; c < 4; ++c) {
+            const float p = v[a][c], q = v[b][c];
+            v[a][c] = std::min(p, q), v[b][c] = std::max(p, q);
+        }
+#endif
+    };
+    int first = 0, last = n / 2 + 1, next = last + 1;  // the values held: [first, last]
+    while (last > first) {
+        // Smaller ones to the front half, then the smallest to the front and the largest to the back.
+        const int held = last - first + 1;
+        for (int i = 0; i < held / 2; ++i) order(first + i, last - i);
+        const int half = held / 2 + (held & 1);
+        for (int i = 1; i < half; ++i) order(first, first + i);
+        for (int i = held - half; i < held - 1; ++i) order(first + i, last);
+        ++first;
+        if (next < n) std::copy_n(v[next++], 4, v[last]);
+        else --last;
+    }
+    std::copy_n(v[first], 4, mid);
+}
 
 class MedianFx final : public Node {
 public:
@@ -1705,47 +1765,33 @@ public:
         const Image& src = *in[0];
         const int w = src.width(), h = src.height();
         auto out = std::make_shared<Image>(Image::uninitialized(w, h));
+        const float* const from = src.data();
+        float* const to = out->data();
         JobSystem::instance().parallelFor(0, static_cast<size_t>(h), 8, [&](size_t y0, size_t y1) {
-            float vr[49], vg[49], vb[49], va[49];
-            for (size_t y = y0; y < y1; ++y)
+            // The columns and rows each pixel looks at are the same steps away for all of them.
+            alignas(16) float seen[49][4];
+            for (size_t y = y0; y < y1; ++y) {
+                const float* rows[7];
+                for (int dy = -k; dy <= k; ++dy)
+                    rows[dy + k] = from + size_t(std::clamp(static_cast<int>(std::floor(float(y) + float(dy) * step + 0.5f)), 0, h - 1)) * size_t(w) * 4;
                 for (int x = 0; x < w; ++x) {
+                    int cols[7];
+                    for (int dx = -k; dx <= k; ++dx)
+                        cols[dx + k] = std::clamp(static_cast<int>(std::floor(float(x) + float(dx) * step + 0.5f)), 0, w - 1) * 4;
                     int n = 0;
-                    for (int dy = -k; dy <= k; ++dy) {
-                        const int sy = std::clamp(static_cast<int>(std::floor(static_cast<float>(y) + dy * step + 0.5f)),
-                                                  0, h - 1);
-                        for (int dx = -k; dx <= k; ++dx) {
-                            const int sx = std::clamp(static_cast<int>(std::floor(static_cast<float>(x) + dx * step + 0.5f)),
-                                                      0, w - 1);
-                            const Color q = src.pixel(sx, sy);
-                            const float invA = q.a > 1e-6f ? 1.0f / q.a : 0.0f;
-                            vr[n] = q.r * invA;
-                            vg[n] = q.g * invA;
-                            vb[n] = q.b * invA;
-                            va[n] = q.a;
-                            ++n;
+                    for (int j = 0; j <= 2 * k; ++j)
+                        for (int i = 0; i <= 2 * k; ++i, ++n) {
+                            const float* q = rows[j] + cols[i];
+                            const float invA = q[3] > 1e-6f ? 1.0f / q[3] : 0.0f;
+                            seen[n][0] = q[0] * invA, seen[n][1] = q[1] * invA, seen[n][2] = q[2] * invA, seen[n][3] = q[3];
                         }
-                    }
-                    for (int i = 1; i < n; ++i) {
-                        const float kr = vr[i], kg = vg[i], kb = vb[i], ka = va[i];
-                        int j = i - 1;
-                        while (j >= 0 && vr[j] > kr) { vr[j + 1] = vr[j]; --j; }
-                        vr[j + 1] = kr;
-                        j = i - 1;
-                        while (j >= 0 && vg[j] > kg) { vg[j + 1] = vg[j]; --j; }
-                        vg[j + 1] = kg;
-                        j = i - 1;
-                        while (j >= 0 && vb[j] > kb) { vb[j + 1] = vb[j]; --j; }
-                        vb[j + 1] = kb;
-                        if (opAlpha) {
-                            j = i - 1;
-                            while (j >= 0 && va[j] > ka) { va[j + 1] = va[j]; --j; }
-                            va[j + 1] = ka;
-                        }
-                    }
-                    const int mid = n / 2;
-                    const float outA = opAlpha ? va[mid] : src.pixel(x, static_cast<int>(y)).a;
-                    out->setPixel(x, static_cast<int>(y), {vr[mid] * outA, vg[mid] * outA, vb[mid] * outA, outA});
+                    float mid[4];
+                    medianOf(seen, n, mid);
+                    const float outA = opAlpha ? mid[3] : from[(y * size_t(w) + size_t(x)) * 4 + 3];
+                    float* o = to + (y * size_t(w) + size_t(x)) * 4;
+                    o[0] = mid[0] * outA, o[1] = mid[1] * outA, o[2] = mid[2] * outA, o[3] = outA;
                 }
+            }
         });
         return out;
     }
