@@ -1157,6 +1157,7 @@ int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+} // extern "C": C++ helpers below
 namespace {
 // A copy of a clip as it is now, and the sequence it is in. The copy may be looked at for as long as it takes; whatever
 // reads the sequence itself (a nested one, or what lies under an adjustment) does it through see(), under the lock.
@@ -1187,6 +1188,7 @@ std::optional<Looked> lookAt(qd_project* p, qd_id seq, qd_id clip, qd_id effect)
 }
 Time inside(const Clip& c, double time) { return secs(std::clamp(time, c.start.toDouble(), std::max(c.start.toDouble(), c.end().toDouble() - 0.001))); }
 }  // namespace
+extern "C" {
 
 qd_id qd_sequence_grade(qd_project* p, qd_id seq) {
     try {
