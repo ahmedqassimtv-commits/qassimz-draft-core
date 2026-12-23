@@ -79,13 +79,22 @@ struct Demux {
     }
 
     // allowHardware: attach a GPU decoder when one opens for this stream (the reader decides when to ask).
-    Result<void> open(const std::string& path, AVMediaType type, bool allowHardware = false) {
+    // same: this stream of this file as it was opened before.
+    Result<void> open(const std::string& path, AVMediaType type, bool allowHardware = false, const Demux* same = nullptr) {
         if (auto opened = openInput(&fmt, path, "open '" + path + "'"); !opened) return opened;
-        if (int e = avformat_find_stream_info(fmt, nullptr); e < 0) return makeError("stream info: " + ffErr(e));
         const AVCodec* codec = nullptr;
-        index = av_find_best_stream(fmt, type, -1, -1, &codec, 0);
-        if (index < 0 || !codec) return makeError("no stream of requested type");
-        stream = fmt->streams[index];
+        if (same && alreadyKnown(*same)) {
+            index = same->index;
+            codec = same->dec->codec;
+            stream = fmt->streams[index];
+            if (int e = avcodec_parameters_copy(stream->codecpar, same->stream->codecpar); e < 0) return makeError("stream info: " + ffErr(e));
+            stream->start_time = same->stream->start_time;
+        } else {
+            if (int e = avformat_find_stream_info(fmt, nullptr); e < 0) return makeError("stream info: " + ffErr(e));
+            index = av_find_best_stream(fmt, type, -1, -1, &codec, 0);
+            if (index < 0 || !codec) return makeError("no stream of requested type");
+            stream = fmt->streams[index];
+        }
         // Discard other streams so the demuxer doesn't waste time on them.
         for (unsigned i = 0; i < fmt->nb_streams; ++i)
             if (static_cast<int>(i) != index) fmt->streams[i]->discard = AVDISCARD_ALL;
@@ -101,6 +110,16 @@ struct Demux {
         }
         if (int e = avcodec_open2(dec, codec, nullptr); e < 0) return makeError("codec open: " + ffErr(e));
         return {};
+    }
+
+    // Finding out what a file holds decodes the first pictures of it, which for a 4K file takes longer than the sound
+    // that is waiting lasts. MP4 and MOV say in their header where every packet is, so a second opening has nothing to
+    // find out; other containers are probed each time.
+    bool alreadyKnown(const Demux& same) const {
+        return same.fmt && same.stream && same.dec && std::strncmp(fmt->iformat->name, "mov", 3) == 0 &&
+               same.fmt->nb_streams == fmt->nb_streams &&
+               fmt->streams[same.index]->codecpar->codec_id == same.stream->codecpar->codec_id &&
+               fmt->streams[same.index]->id == same.stream->id;
     }
 
     double startSeconds() const {
@@ -682,7 +701,7 @@ private:
 
     Result<std::unique_ptr<Demux>> openAudio() const {
         auto a = std::make_unique<Demux>();
-        if (auto r = a->open(m_audioPath, AVMEDIA_TYPE_AUDIO); !r) return r.error();
+        if (auto r = a->open(m_audioPath, AVMEDIA_TYPE_AUDIO, false, m_audio.get()); !r) return r.error();
         a->origin = m_audioOrigin;
         return a;
     }

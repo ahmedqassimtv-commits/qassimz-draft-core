@@ -12,11 +12,9 @@
 
 namespace qd {
 
-void setThreadUrgency([[maybe_unused]] int urgency) {
+void putThreadFirst() {
 #ifdef _WIN32
-    ::SetThreadPriority(::GetCurrentThread(), urgency > 0   ? THREAD_PRIORITY_ABOVE_NORMAL
-                                              : urgency < 0 ? THREAD_PRIORITY_BELOW_NORMAL
-                                                            : THREAD_PRIORITY_NORMAL);
+    ::SetThreadPriority(::GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #endif
 }
 
