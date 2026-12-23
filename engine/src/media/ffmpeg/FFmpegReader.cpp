@@ -11,10 +11,15 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <deque>
 #include <mutex>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 #include "FFmpegCommon.h"
 #include "FFmpegHw.h"
@@ -220,9 +225,11 @@ class FrameToRgb {
 public:
     // The converter for this frame, rebuilt only when the frame's shape or coding changes. nullptr when swscale has
     // no conversion for the format.
+    // `outWidth` x `outHeight` is the size it comes out at: the frame's own, or that with its pixels made square.
     // Some decoders leave the frame's own tags empty where the file has them, so `file` is asked second.
-    SwsContext* prepare(const AVFrame& f, const AVCodecParameters& file, const MediaInfo& info, AVPixelFormat dst) {
-        Key key{f.width, f.height, f.format, dst, SWS_CS_DEFAULT, false};
+    SwsContext* prepare(const AVFrame& f, const AVCodecParameters& file, const MediaInfo& info, AVPixelFormat dst,
+                        int outWidth, int outHeight) {
+        Key key{f.width, f.height, outWidth, outHeight, f.format, dst, SWS_CS_DEFAULT, false};
         const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(f.format));
         // RGB has no matrix, a palette holds RGB, and grey has no colour difference to convert: swscale's own handling
         // of those stays as it is.
@@ -234,7 +241,7 @@ public:
             key.fullRange = range == AVCOL_RANGE_JPEG || isJpegRangeFormat(f.format);
         }
         if (m_ctx && key == m_key) return m_ctx.get();
-        m_ctx.reset(sws_getContext(f.width, f.height, static_cast<AVPixelFormat>(f.format), f.width, f.height, dst,
+        m_ctx.reset(sws_getContext(f.width, f.height, static_cast<AVPixelFormat>(f.format), outWidth, outHeight, dst,
                                    SWS_BICUBIC, nullptr, nullptr, nullptr));
         m_key = key;
         if (m_ctx && yuv)
@@ -245,7 +252,7 @@ public:
 
 private:
     struct Key {
-        int width = 0, height = 0, src = 0, dst = 0, matrix = 0;
+        int width = 0, height = 0, outWidth = 0, outHeight = 0, src = 0, dst = 0, matrix = 0;
         bool fullRange = false;
         bool operator==(const Key&) const = default;
     };
@@ -277,6 +284,89 @@ private:
     std::unique_ptr<SwsContext, Free> m_ctx;
     Key m_key;
 };
+
+// How a file asks to be shown: turned or mirrored (a phone held upright records a sideways picture and says so), and
+// with pixels that are not square (DV, HDV, anamorphic). The reader hands out frames that are already upright with
+// square pixels, and MediaInfo gives that size, so nothing after it has to know.
+struct Presentation {
+    // Where a coded pixel goes: x' = a x + c y, y' = b x + d y, moved back to start at 0. Each is -1, 0 or 1.
+    int a = 1, b = 0, c = 0, d = 1;
+    AVRational pixelAspect{1, 1};
+
+    bool turned() const { return a != 1 || d != 1; }
+    bool squarePixels() const { return pixelAspect.num == pixelAspect.den; }
+    bool asCoded() const { return !turned() && squarePixels(); }
+
+    // The coded picture with its pixels made square. The short axis is stretched, so no detail is thrown away.
+    std::pair<int, int> squared(int w, int h) const {
+        if (pixelAspect.num > pixelAspect.den) w = static_cast<int>(av_rescale(w, pixelAspect.num, pixelAspect.den));
+        else if (pixelAspect.num < pixelAspect.den) h = static_cast<int>(av_rescale(h, pixelAspect.den, pixelAspect.num));
+        return {w, h};
+    }
+    std::pair<int, int> shown(int w, int h) const {
+        const auto [sw, sh] = squared(w, h);
+        return a == 0 ? std::pair{sh, sw} : std::pair{sw, sh};
+    }
+
+    // The EXIF number for the same turn (1..8), which is how a photo says it.
+    int exifOrientation() const {
+        if (a != 0) return a > 0 ? (d > 0 ? 1 : 4) : (d > 0 ? 2 : 3);
+        return b > 0 ? (c > 0 ? 5 : 6) : (c > 0 ? 8 : 7);
+    }
+};
+
+Presentation presentationOf(AVFormatContext* fmt, AVStream* stream) {
+    Presentation p;
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(60, 31, 102)
+    const AVPacketSideData* sd = av_packet_side_data_get(stream->codecpar->coded_side_data, stream->codecpar->nb_coded_side_data,
+                                                         AV_PKT_DATA_DISPLAYMATRIX);
+    const uint8_t* bytes = sd ? sd->data : nullptr;
+    const size_t size = sd ? sd->size : 0;
+#else
+    size_t size = 0;
+    const uint8_t* bytes = av_stream_get_side_data(stream, AV_PKT_DATA_DISPLAYMATRIX, &size);
+#endif
+    if (bytes && size >= 9 * sizeof(int32_t)) {
+        std::array<int32_t, 9> m{};
+        std::memcpy(m.data(), bytes, sizeof m);
+        const double scale = std::max({std::abs(double(m[0])), std::abs(double(m[1])), std::abs(double(m[3])), std::abs(double(m[4]))});
+        auto unit = [&](int32_t v) { return scale > 0 ? static_cast<int>(std::lround(v / scale)) : 0; };
+        const int a = unit(m[0]), b = unit(m[1]), c = unit(m[3]), d = unit(m[4]);
+        // Quarter turns and mirrors, which is what cameras write. Any other angle leaves the picture as it was coded.
+        const bool upright = a != 0 && d != 0 && b == 0 && c == 0, sideways = a == 0 && d == 0 && b != 0 && c != 0;
+        if (upright || sideways) { p.a = a; p.b = b; p.c = c; p.d = d; }
+    }
+    const AVRational sar = av_guess_sample_aspect_ratio(fmt, stream, nullptr);
+    if (sar.num > 0 && sar.den > 0) {
+        // Within one per cent is rounding in the tag, not a shape; past four to one, or to a picture larger than video
+        // comes, is a broken tag - and one that would ask for that much memory.
+        constexpr int kLargestSide = 16384;
+        const double r = av_q2d(sar);
+        if (r > 0.25 && r < 4.0 && std::abs(r - 1.0) > 0.01) {
+            p.pixelAspect = sar;
+            const auto [w, h] = p.squared(stream->codecpar->width, stream->codecpar->height);
+            if (std::max(w, h) > kLargestSide) p.pixelAspect = {1, 1};
+        }
+    }
+    return p;
+}
+
+// Turns a picture of w x h pixels, `stride` pixels a row, into its shown position (rows of the result are packed).
+// In tiles, because a quarter turn reads down the columns.
+template <typename Pixel>
+std::vector<Pixel> turn(const std::vector<Pixel>& src, int w, int h, size_t stride, const Presentation& p) {
+    const int outW = p.a == 0 ? h : w, outH = p.a == 0 ? w : h;
+    std::vector<Pixel> out(static_cast<size_t>(outW) * static_cast<size_t>(outH));
+    const int x0 = (p.a < 0 ? w - 1 : 0) + (p.c < 0 ? h - 1 : 0), y0 = (p.b < 0 ? w - 1 : 0) + (p.d < 0 ? h - 1 : 0);
+    constexpr int kTile = 64;
+    for (int ty = 0; ty < h; ty += kTile)
+        for (int tx = 0; tx < w; tx += kTile)
+            for (int y = ty; y < std::min(h, ty + kTile); ++y)
+                for (int x = tx; x < std::min(w, tx + kTile); ++x)
+                    out[static_cast<size_t>(y0 + p.b * x + p.d * y) * static_cast<size_t>(outW) + static_cast<size_t>(x0 + p.a * x + p.c * y)] =
+                        src[static_cast<size_t>(y) * stride + static_cast<size_t>(x)];
+    return out;
+}
 
 class FFmpegReader final : public MediaReader {
 public:
@@ -319,6 +409,13 @@ public:
             m_info.videoDecoder = m_info.videoCodec + (v->hwDevice.empty() ? "" : " (" + v->hwDevice + ")");
             const std::string fmtName = v->fmt->iformat->name;
             const bool pipe = fmtName.size() > 5 && fmtName.compare(fmtName.size() - 5, 5, "_pipe") == 0;
+            // Photos have their own reader, which has already dealt with this; a JPEG's density is not a pixel shape.
+            const bool picture = pipe || fmtName == "image2" || fmtName == "png" || (v->stream->disposition & AV_DISPOSITION_ATTACHED_PIC);
+            if (!picture) {
+                m_presentation = presentationOf(v->fmt, v->stream);
+                std::tie(m_info.width, m_info.height) = m_presentation.shown(v->dec->width, v->dec->height);
+                m_info.orientation = m_presentation.exifOrientation();
+            }
             m_info.isStill = pipe || fmtName == "image2" || fmtName == "png" || v->stream->nb_frames == 1 ||
                              (v->stream->disposition & AV_DISPOSITION_ATTACHED_PIC);
             if (m_info.isStill) m_info.duration = Time{};
@@ -356,12 +453,14 @@ public:
 
     // ---- smart rendering: compressed frames, from a demuxer of their own (decoding is not disturbed)
     Result<CompressedFormat> compressedFormat() override {
+        if (!m_presentation.asCoded()) return makeError("the frames are shown turned or with other pixels than they are coded");
         std::lock_guard lk(m_rawMutex);
         if (auto r = openRaw(); !r) return r.error();
         return m_rawFormat;
     }
 
     Result<CompressedFrame> compressedVideo(Time t) override {
+        if (!m_presentation.asCoded()) return makeError("the frames are shown turned or with other pixels than they are coded");
         std::lock_guard lk(m_rawMutex);
         if (auto r = openRaw(); !r) return r.error();
         const double fps = m_info.frameRate.fps.toDouble();
@@ -545,6 +644,8 @@ private:
         perf::ScopedStage stage(perf::Stage::Convert);
         const auto fmt = static_cast<AVPixelFormat>(f->format);
         const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(fmt);
+        const auto [w, h] = m_presentation.squared(f->width, f->height);
+        const auto [outW, outH] = m_presentation.shown(f->width, f->height);
         std::shared_ptr<Image> img;
         if (fmt == AV_PIX_FMT_GBRPF32LE || fmt == AV_PIX_FMT_GBRAPF32LE) {
             // Scene-linear float (OpenEXR): planar G, B, R, (A). EXR stores premultiplied colour.
@@ -560,38 +661,51 @@ private:
             }
         } else if (desc && desc->comp[0].depth > 8) {
             // High bit depth (16-bit PNG/TIFF, 10-bit video): keep the precision.
-            SwsContext* sws = m_toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA64LE);
+            SwsContext* sws = m_toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA64LE, w, h);
             if (!sws) return nullptr;
             // swscale's SIMD writes whole vectors: rows are padded to 64 bytes plus slack after the last one,
             // or widths that aren't a multiple of 8 write past the end of the buffer.
-            const int stride16 = ((f->width * 8 + 63) / 64) * 64;
-            std::vector<uint16_t> px((static_cast<size_t>(stride16) * f->height + 128) / 2);
+            int stride16 = ((w * 8 + 63) / 64) * 64;
+            std::vector<uint64_t> px((static_cast<size_t>(stride16) * h + 128) / 8);  // one RGBA pixel each
             uint8_t* dst[4] = {reinterpret_cast<uint8_t*>(px.data()), nullptr, nullptr, nullptr};
             int dstStride[4] = {stride16, 0, 0, 0};
             sws_scale(sws, f->data, f->linesize, 0, f->height, dst, dstStride);
+            if (m_presentation.turned()) {
+                px = turn(px, w, h, static_cast<size_t>(stride16) / 8, m_presentation);
+                stride16 = outW * 8;
+            }
             static const std::vector<float> lut = [] {
                 std::vector<float> t(65536);
                 for (int i = 0; i < 65536; ++i) t[i] = srgbToLinear(i / 65535.0f);
                 return t;
             }();
-            img = std::make_shared<Image>(Image::uninitialized(f->width, f->height));
-            for (int y = 0; y < f->height; ++y) {
-                const uint16_t* s = px.data() + static_cast<size_t>(y) * (stride16 / 2);
+            img = std::make_shared<Image>(Image::uninitialized(outW, outH));
+            for (int y = 0; y < outH; ++y) {
+                const uint16_t* s = reinterpret_cast<const uint16_t*>(px.data()) + static_cast<size_t>(y) * (stride16 / 2);
                 float* d = img->row(y);
-                for (int x = 0; x < f->width; ++x, s += 4, d += 4) {
+                for (int x = 0; x < outW; ++x, s += 4, d += 4) {
                     float a = s[3] / 65535.0f;
                     d[0] = lut[s[0]] * a; d[1] = lut[s[1]] * a; d[2] = lut[s[2]] * a; d[3] = a;
                 }
             }
         } else {
-            SwsContext* sws = m_toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA);
+            SwsContext* sws = m_toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA, w, h);
             if (!sws) return nullptr;
-            const int stride8 = ((f->width * 4 + 63) / 64) * 64;  // padded rows (see above)
-            std::vector<uint8_t> rgba(static_cast<size_t>(stride8) * f->height + 128);
+            const int stride8 = ((w * 4 + 63) / 64) * 64;  // padded rows (see above)
+            std::vector<uint8_t> rgba(static_cast<size_t>(stride8) * h + 128);
             uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
             int dstStride[4] = {stride8, 0, 0, 0};
             sws_scale(sws, f->data, f->linesize, 0, f->height, dst, dstStride);
-            img = std::make_shared<Image>(Image::fromRGBA8(std::move(rgba), f->width, f->height, stride8));
+            if (m_presentation.turned()) {
+                std::vector<uint32_t> px(rgba.size() / 4);
+                std::memcpy(px.data(), rgba.data(), px.size() * 4);
+                px = turn(px, w, h, static_cast<size_t>(stride8) / 4, m_presentation);
+                rgba.resize(px.size() * 4);
+                std::memcpy(rgba.data(), px.data(), rgba.size());
+                img = std::make_shared<Image>(Image::fromRGBA8(std::move(rgba), outW, outH, outW * 4));
+            } else {
+                img = std::make_shared<Image>(Image::fromRGBA8(std::move(rgba), w, h, stride8));
+            }
         }
         // Embedded ICC profile (photos from cameras/phones: Display P3, Adobe RGB...) -> working space.
         if (AVFrameSideData* sd = av_frame_get_side_data(f, AV_FRAME_DATA_ICC_PROFILE)) {
@@ -661,6 +775,7 @@ private:
     CompressedFormat m_rawFormat;
 
     MediaInfo m_info;
+    Presentation m_presentation;
     std::unique_ptr<Demux> m_video, m_audio;
     std::mutex m_videoMutex, m_audioMutex;
     FrameToRgb m_toRgb;
