@@ -609,7 +609,7 @@ public:
         }
         // Frames within this many of the target are kept too: the next requests are likely for them.
         if (m_recentLimit == 0) {
-            const double frameBytes = double(std::max(1, m_info.width)) * std::max(1, m_info.height) * 16.0;
+            const double frameBytes = double(std::max(1, m_info.width)) * std::max(1, m_info.height) * 8.0;
             m_recentLimit = size_t(std::clamp(512.0 * 1024 * 1024 / frameBytes, 2.0, 8.0));
         }
         const double keepFrom = target - double(m_recentLimit) * frameDur;
