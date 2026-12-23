@@ -211,6 +211,71 @@ bool autoChoosesGpu(const std::string& path, const Demux& cpu) {
 
 } // namespace
 
+// Decoded frame -> RGB with the matrix and range the frame was coded with.
+//
+// swscale converts with BT.601 unless it is told otherwise, whatever the frame says about itself, so HD video (BT.709)
+// and UHD HDR (BT.2020) came out with the wrong greens and reds, and an export of an untouched clip did not match its
+// source: the writer converts back with the matrix it declares.
+class FrameToRgb {
+public:
+    // The converter for this frame, rebuilt only when the frame's shape or coding changes. nullptr when swscale has
+    // no conversion for the format.
+    SwsContext* prepare(const AVFrame& f, const MediaInfo& info, AVPixelFormat dst) {
+        Key key{f.width, f.height, f.format, dst, SWS_CS_DEFAULT, false};
+        const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(f.format));
+        // RGB has no matrix, a palette holds RGB, and grey has no colour difference to convert: swscale's own handling
+        // of those stays as it is.
+        const bool yuv = d && d->nb_components >= 3 && !(d->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)) &&
+                         f.format != AV_PIX_FMT_XYZ12LE && f.format != AV_PIX_FMT_XYZ12BE;
+        if (yuv) {
+            key.matrix = matrixOf(f, info);
+            key.fullRange = f.color_range == AVCOL_RANGE_JPEG || isJpegRangeFormat(f.format);
+        }
+        if (m_ctx && key == m_key) return m_ctx.get();
+        m_ctx.reset(sws_getContext(f.width, f.height, static_cast<AVPixelFormat>(f.format), f.width, f.height, dst,
+                                   SWS_BICUBIC, nullptr, nullptr, nullptr));
+        m_key = key;
+        if (m_ctx && yuv)
+            sws_setColorspaceDetails(m_ctx.get(), sws_getCoefficients(key.matrix), key.fullRange ? 1 : 0,
+                                     sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+        return m_ctx.get();
+    }
+
+private:
+    struct Key {
+        int width = 0, height = 0, src = 0, dst = 0, matrix = 0;
+        bool fullRange = false;
+        bool operator==(const Key&) const = default;
+    };
+    struct Free { void operator()(SwsContext* c) const { sws_freeContext(c); } };
+
+    static bool isJpegRangeFormat(int fmt) {
+        return fmt == AV_PIX_FMT_YUVJ420P || fmt == AV_PIX_FMT_YUVJ422P || fmt == AV_PIX_FMT_YUVJ444P ||
+               fmt == AV_PIX_FMT_YUVJ440P || fmt == AV_PIX_FMT_YUVJ411P;
+    }
+
+    static int matrixOf(const AVFrame& f, const MediaInfo& info) {
+        switch (f.colorspace) {
+            case AVCOL_SPC_BT709: return SWS_CS_ITU709;
+            case AVCOL_SPC_BT470BG:
+            case AVCOL_SPC_SMPTE170M: return SWS_CS_ITU601;
+            case AVCOL_SPC_SMPTE240M: return SWS_CS_SMPTE240M;
+            case AVCOL_SPC_FCC: return SWS_CS_FCC;
+            case AVCOL_SPC_BT2020_NCL:
+            case AVCOL_SPC_BT2020_CL: return SWS_CS_BT2020;
+            default: break;
+        }
+        // Not said. HDR and wide-gamut material is BT.2020; the rest goes by size, the way players and editors read
+        // it: high definition is BT.709, standard definition is BT.601.
+        if (info.colorPrimaries == "bt2020" || info.colorTransfer == "smpte2084" || info.colorTransfer == "arib-std-b67")
+            return SWS_CS_BT2020;
+        return f.width >= 1280 || f.height > 576 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+    }
+
+    std::unique_ptr<SwsContext, Free> m_ctx;
+    Key m_key;
+};
+
 class FFmpegReader final : public MediaReader {
 public:
     Result<void> open(const std::string& path) {
@@ -282,7 +347,6 @@ public:
     }
 
     ~FFmpegReader() override {
-        if (m_sws) sws_freeContext(m_sws);
         if (m_swr) swr_free(&m_swr);
         av_packet_free(&m_rawPkt);
         if (m_raw) avformat_close_input(&m_raw);
@@ -335,6 +399,7 @@ public:
             if (!m_video->next()) return makeError("could not decode image " + m_info.path);
             m_lastPts = 0;
             m_lastImage = convert(m_video->frame);
+            if (!m_lastImage) return makeError("no colour conversion for " + m_info.path);
             return m_lastImage;
         }
         const double target = t.toDouble();
@@ -378,7 +443,8 @@ public:
                 av_frame_unref(held);
                 av_frame_ref(held, m_video->frame);
                 if (pts + frameDur > target + 1e-6) break; // this frame covers target
-                if (pts >= keepFrom - 1e-6) remember(pts, convert(m_video->frame));
+                if (pts >= keepFrom - 1e-6)
+                    if (auto img = convert(m_video->frame)) remember(pts, std::move(img));
             }
         }
         if (!have) {
@@ -389,6 +455,7 @@ public:
         m_lastPts = pts;
         m_lastImage = convert(held);
         av_frame_free(&held);
+        if (!m_lastImage) return makeError("no colour conversion for " + m_info.path);
         remember(pts, m_lastImage);
         return m_lastImage;
     }
@@ -471,6 +538,7 @@ private:
         return {};
     }
 
+    // The frame as linear light in the working space; nullptr when its pixel format cannot be converted.
     ConstImagePtr convert(AVFrame* f) {
         perf::ScopedStage stage(perf::Stage::Convert);
         const auto fmt = static_cast<AVPixelFormat>(f->format);
@@ -490,15 +558,15 @@ private:
             }
         } else if (desc && desc->comp[0].depth > 8) {
             // High bit depth (16-bit PNG/TIFF, 10-bit video): keep the precision.
-            m_sws = sws_getCachedContext(m_sws, f->width, f->height, fmt, f->width, f->height, AV_PIX_FMT_RGBA64LE,
-                                         SWS_BICUBIC, nullptr, nullptr, nullptr);
+            SwsContext* sws = m_toRgb.prepare(*f, m_info, AV_PIX_FMT_RGBA64LE);
+            if (!sws) return nullptr;
             // swscale's SIMD writes whole vectors: rows are padded to 64 bytes plus slack after the last one,
             // or widths that aren't a multiple of 8 write past the end of the buffer.
             const int stride16 = ((f->width * 8 + 63) / 64) * 64;
             std::vector<uint16_t> px((static_cast<size_t>(stride16) * f->height + 128) / 2);
             uint8_t* dst[4] = {reinterpret_cast<uint8_t*>(px.data()), nullptr, nullptr, nullptr};
             int dstStride[4] = {stride16, 0, 0, 0};
-            sws_scale(m_sws, f->data, f->linesize, 0, f->height, dst, dstStride);
+            sws_scale(sws, f->data, f->linesize, 0, f->height, dst, dstStride);
             static const std::vector<float> lut = [] {
                 std::vector<float> t(65536);
                 for (int i = 0; i < 65536; ++i) t[i] = srgbToLinear(i / 65535.0f);
@@ -514,13 +582,13 @@ private:
                 }
             }
         } else {
-            m_sws = sws_getCachedContext(m_sws, f->width, f->height, fmt, f->width, f->height, AV_PIX_FMT_RGBA,
-                                         SWS_BICUBIC, nullptr, nullptr, nullptr);
+            SwsContext* sws = m_toRgb.prepare(*f, m_info, AV_PIX_FMT_RGBA);
+            if (!sws) return nullptr;
             const int stride8 = ((f->width * 4 + 63) / 64) * 64;  // padded rows (see above)
             std::vector<uint8_t> rgba(static_cast<size_t>(stride8) * f->height + 128);
             uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
             int dstStride[4] = {stride8, 0, 0, 0};
-            sws_scale(m_sws, f->data, f->linesize, 0, f->height, dst, dstStride);
+            sws_scale(sws, f->data, f->linesize, 0, f->height, dst, dstStride);
             img = std::make_shared<Image>(Image::fromRGBA8(std::move(rgba), f->width, f->height, stride8));
         }
         // Embedded ICC profile (photos from cameras/phones: Display P3, Adobe RGB...) -> working space.
@@ -593,7 +661,7 @@ private:
     MediaInfo m_info;
     std::unique_ptr<Demux> m_video, m_audio;
     std::mutex m_videoMutex, m_audioMutex;
-    SwsContext* m_sws = nullptr;
+    FrameToRgb m_toRgb;
     ConstImagePtr m_lastImage;
     double m_lastPts = -1;
     std::deque<std::pair<double, ConstImagePtr>> m_recent; // last converted frames (pts, image)
