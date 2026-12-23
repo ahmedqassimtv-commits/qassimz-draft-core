@@ -14,7 +14,9 @@ extern "C" {
 #include <chrono>
 #include <cmath>
 #include <deque>
+#include <limits>
 #include <mutex>
+#include <optional>
 
 #include "FFmpegCommon.h"
 #include "FFmpegHw.h"
@@ -59,6 +61,8 @@ struct Demux {
     AVPixelFormat hwFormat = AV_PIX_FMT_NONE; // GPU surface format when decoding on the GPU
     std::string hwDevice;                     // "d3d11va", "cuda"... (empty = CPU)
     bool eof = false;
+    // Where this stream's time 0 is, in the file's own seconds, when that is not its first packet: see openAudio().
+    std::optional<double> origin;
     bool timed = false;  // count decode time in the stage timing (the video stream)
 
     ~Demux() {
@@ -95,10 +99,13 @@ struct Demux {
     }
 
     double startSeconds() const {
+        return origin ? *origin : ownStart();
+    }
+    double ownStart() const {
         return stream->start_time != AV_NOPTS_VALUE ? stream->start_time * av_q2d(stream->time_base) : 0.0;
     }
 
-    // Seconds (relative to stream start) of the current decoded frame.
+    // Seconds (relative to startSeconds()) of the current decoded frame.
     double framePts() const {
         int64_t ts = frame->best_effort_timestamp;
         if (ts == AV_NOPTS_VALUE) ts = frame->pts;
@@ -265,14 +272,18 @@ public:
             v->timed = true;
             m_video = std::move(v);
         }
-        auto a = std::make_unique<Demux>();
-        if (a->open(path, AVMEDIA_TYPE_AUDIO)) {
+        // The sound is timed from the picture's first frame, which is time 0 of the media. The two streams of a file
+        // need not start together - a transport stream, a screen recording, a file cut without coding it again - and
+        // timing each one from its own first packet moved the sound by the difference. Cover art is not a picture the
+        // sound goes with.
+        if (m_video && !m_info.isStill) m_audioOrigin = m_video->ownStart();
+        m_audioPath = path;
+        if (auto a = openAudio()) {
             m_info.hasAudio = true;
-            m_info.sampleRate = a->dec->sample_rate;
-            m_info.channels = a->dec->ch_layout.nb_channels;
-            m_info.audioCodec = a->dec->codec->name;
-            m_audio = std::move(a);
-            m_audioPath = path;
+            m_info.sampleRate = a.value()->dec->sample_rate;
+            m_info.channels = a.value()->dec->ch_layout.nb_channels;
+            m_info.audioCodec = a.value()->dec->codec->name;
+            m_audio = std::move(a.value());
         }
         if (!m_info.hasVideo && !m_info.hasAudio) return makeError("no audio or video streams in " + path);
         QD_INFO("opened {} ({}x{} {:.3f}fps {}, audio {}Hz x{}) duration {:.2f}s", path, m_info.width,
@@ -410,34 +421,42 @@ public:
         const int64_t startSample = static_cast<int64_t>(std::llround(start.toDouble() * fmt.sampleRate));
         // Reposition if the request isn't contiguous with what we buffered.
         const int64_t fifoFrames = static_cast<int64_t>(m_fifo.size() / fmt.channels);
-        const bool covered = m_fifoStart >= 0 && startSample >= m_fifoStart && startSample <= m_fifoStart + fifoFrames;
+        // Before the first sound of the file there is nothing to go back for: it is silence, not a missed range.
+        const bool beforeSound = m_fifoStart != kNoSamples && m_fifoStart == m_firstSample && startSample < m_fifoStart;
+        const bool covered = beforeSound ||
+                             (m_fifoStart != kNoSamples && startSample >= m_fifoStart && startSample <= m_fifoStart + fifoFrames);
         if (!covered) {
             const double seekTo = start.toDouble() - 0.1; // 100 ms pre-roll: decoder warm-up is discarded
             // Every jump starts from a fresh decoder: a flushed one keeps a little state (AAC priming is only
             // skipped on a fresh decoder, and other state survives avcodec_flush_buffers), so the same range
             // would decode slightly differently depending on what was read before - playback, scrubbing and
             // export must agree sample for sample. Opening costs a few milliseconds.
-            auto fresh = std::make_unique<Demux>();
-            if (auto r = fresh->open(m_audioPath, AVMEDIA_TYPE_AUDIO); !r) return r.error();
-            m_audio = std::move(fresh);
+            auto fresh = openAudio();
+            if (!fresh) return fresh.error();
+            m_audio = std::move(fresh.value());
             if (auto r = setupResampler(fmt); !r) return r.error();
-            if (seekTo > 0.0) m_audio->seek(seekTo);
+            m_fromTop = seekTo <= 0.0;
+            if (!m_fromTop) m_audio->seek(seekTo);
             m_fifo.clear();
-            m_fifoStart = -1; // unknown until first decoded frame
+            m_fifoStart = kNoSamples; // unknown until first decoded frame
+            m_firstSample = kNoSamples;
         }
         const int ch = fmt.channels;
         // Fill FIFO until it covers [startSample, startSample + frames).
-        while (m_fifoStart < 0 || m_fifoStart + static_cast<int64_t>(m_fifo.size() / ch) < startSample + static_cast<int64_t>(frames)) {
+        while (m_fifoStart == kNoSamples || m_fifoStart + static_cast<int64_t>(m_fifo.size() / ch) < startSample + static_cast<int64_t>(frames)) {
             if (!m_audio->next()) break;
             AVFrame* f = m_audio->frame;
-            if (m_fifoStart < 0) m_fifoStart = static_cast<int64_t>(std::llround(m_audio->framePts() * fmt.sampleRate));
+            if (m_fifoStart == kNoSamples) {
+                m_fifoStart = static_cast<int64_t>(std::llround(m_audio->framePts() * fmt.sampleRate));
+                if (m_fromTop) m_firstSample = m_fifoStart;
+            }
             int outCount = swr_get_out_samples(m_swr, f->nb_samples);
             std::vector<float> tmp(static_cast<size_t>(std::max(outCount, 0)) * ch + 64);
             uint8_t* outPtr = reinterpret_cast<uint8_t*>(tmp.data());
             int got = swr_convert(m_swr, &outPtr, outCount, const_cast<const uint8_t**>(f->extended_data), f->nb_samples);
             if (got > 0) m_fifo.insert(m_fifo.end(), tmp.begin(), tmp.begin() + static_cast<size_t>(got) * ch);
         }
-        if (m_fifoStart < 0) return out;
+        if (m_fifoStart == kNoSamples) return out;
         // Copy the overlapping region into the output.
         for (size_t i = 0; i < frames; ++i) {
             int64_t s = startSample + static_cast<int64_t>(i) - m_fifoStart;
@@ -457,6 +476,13 @@ public:
 private:
     std::string m_audioPath;
 
+    Result<std::unique_ptr<Demux>> openAudio() const {
+        auto a = std::make_unique<Demux>();
+        if (auto r = a->open(m_audioPath, AVMEDIA_TYPE_AUDIO); !r) return r.error();
+        a->origin = m_audioOrigin;
+        return a;
+    }
+
     Result<void> setupResampler(AudioFormat fmt) {
         if (m_swr) swr_free(&m_swr);
         AVChannelLayout outLayout;
@@ -467,7 +493,7 @@ private:
         if (e < 0 || swr_init(m_swr) < 0) return makeError("resampler init failed");
         m_outFmt = fmt;
         m_fifo.clear();
-        m_fifoStart = -1;
+        m_fifoStart = kNoSamples;
         return {};
     }
 
@@ -602,7 +628,12 @@ private:
     SwrContext* m_swr = nullptr;
     AudioFormat m_outFmt{0, 0};
     std::vector<float> m_fifo; // interleaved resampled samples
-    int64_t m_fifoStart = -1;  // sample index of m_fifo[0]
+    // Sample index of m_fifo[0]. Negative when the sound starts before the picture.
+    static constexpr int64_t kNoSamples = std::numeric_limits<int64_t>::min();
+    int64_t m_fifoStart = kNoSamples;
+    bool m_fromTop = false;              // the sound decoder has read from the top of the file
+    int64_t m_firstSample = kNoSamples;  // where the sound of the file starts, once it has been decoded from its top
+    std::optional<double> m_audioOrigin;
 };
 
 } // namespace
