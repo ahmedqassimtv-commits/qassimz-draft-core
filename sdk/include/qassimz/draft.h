@@ -460,6 +460,24 @@ QD_API int qd_panel_remove(qd_project* p, const qd_id* ids, int count); /* bins 
  * the whole file. peaks = NULL to get how many there are. Returns the count written, or 0 with qd_last_error()
  * (no sound in the file). Opens its own decoder: safe on any thread. */
 QD_API int qd_media_waveform(const char* path, int points_per_second, float* peaks, int max_points);
+/* The picture of a file's sound at any zoom, measured from its samples. Opening returns at once and measures on a thread
+ * of its own; what is ready can be drawn meanwhile. cache_dir (may be NULL) keeps the measurement, so a file is read
+ * once and again only when it changes. NULL for an empty path. */
+typedef struct qd_waveform qd_waveform;
+typedef struct qd_peak {
+    float low, high;  /* the extremes of the samples under the column; 1 is full scale */
+    float rms;
+} qd_peak;
+QD_API qd_waveform* qd_waveform_open(const char* path, const char* cache_dir);
+QD_API void qd_waveform_free(qd_waveform* w); /* stops the measuring first */
+/* 1 measured, 0 still measuring, -1 failed (qd_waveform_error). Any pointer may be NULL. ready: seconds measured. */
+QD_API int qd_waveform_status(qd_waveform* w, double* seconds, double* ready, int* channels, int* rate);
+QD_API const char* qd_waveform_error(qd_waveform* w);
+/* Goes up whenever a drawing made before would now come out different. */
+QD_API unsigned qd_waveform_revision(qd_waveform* w);
+/* The peaks of `columns` even parts of [from, to) seconds of a channel (0 left, 1 right). Never waits: closer in than
+ * the measurement goes, the samples are read on the thread and the revision goes up when they are there. */
+QD_API int qd_waveform_columns(qd_waveform* w, int channel, double from, double to, int columns, qd_peak* out);
 /* A still of a media file for thumbnails, fitted inside max_w x max_h (aspect kept), as RGBA8. Opens its own
  * decoder, so it is safe to call from any thread while playback runs. rgba = NULL to query the size.
  * Returns 1, or 0 with qd_last_error() (audio-only files have no picture). */
@@ -677,6 +695,10 @@ QD_API int qd_clip_set_frame_interpolation(qd_project* p, qd_id seq, qd_id clip,
 
 /* ---- Scopes and loudness */
 /* Engine-drawn scope of the frame at `time`: kind = "waveform", "parade", "rgb", "vectorscope" or "histogram".
+ * "trace:<name>" draws the measurement alone, with no scale and no labels, for an interface that draws its own: the first
+ * row is the top of the range and the last the bottom. Names: luma (-20 to 120 %), rgb, yc, yc-luma, parade-rgb,
+ * parade-yuv, parade-rgb-white, parade-yuv-white (0 to 100 %), vector-yuv, vector-hls, vector-shadows, vector-midtones,
+ * vector-highlights, histogram. Then any of ";clamp" (values outside 0 to 100 % count at the edge), ";601", ";2020".
  * rgba: width x height (the vectorscope is square: min(width, height)), straight alpha. */
 QD_API int qd_render_scope(qd_project* p, qd_id seq, double time, const char* kind, int width, int height,
                            uint8_t* rgba, int stride);

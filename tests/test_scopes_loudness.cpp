@@ -119,6 +119,169 @@ STEST(scopes_draw_and_render_from_a_sequence) {
     SCHECK(!scopeKindFromName("nope", k));
 }
 
+namespace {
+// How bright a trace is at a point, and the row where a column is brightest.
+float lit(const Image& t, int x, int y) { const Color c = t.pixel(x, y); return std::max({c.r, c.g, c.b}); }
+int brightestRow(const Image& t, int x) {
+    int at = 0;
+    for (int y = 1; y < t.height(); ++y) if (lit(t, x, y) > lit(t, x, at)) at = y;
+    return at;
+}
+} // namespace
+
+STEST(a_waveform_trace_puts_every_level_on_the_row_its_range_says) {
+    using scopes::Trace;
+    for (float v : {0.0f, 0.18f, 0.5f, 0.75f, 1.0f}) {
+        const Image img(64, 36, display(v, v, v));
+        // 0..100 % over 101 rows: one row to a percent, white on the first and black on the last.
+        const Image rgb = scopes::drawTrace(img, Trace::Rgb, 90, 101);
+        SCHECK(brightestRow(rgb, 45) == int(std::lround(100 - v * 100)));
+        // The luma waveform runs -20..120, so the same level sits lower down the taller scale.
+        const Image luma = scopes::drawTrace(img, Trace::Luma, 90, 141);
+        SCHECK(brightestRow(luma, 45) == int(std::lround(120 - v * 100)));
+    }
+    const auto r = scopes::traceRange(Trace::Luma);
+    SCHECK(r.low == -20 && r.high == 120 && scopes::traceRange(Trace::ParadeYuv).high == 100);
+}
+
+STEST(a_trace_keeps_left_and_right_and_its_channels_apart) {
+    using scopes::Trace;
+    Image img(200, 50, display(0, 0, 0));
+    for (int y = 0; y < 50; ++y) for (int x = 100; x < 200; ++x) img.setPixel(x, y, display(1, 0.5f, 0));
+    const Image rgb = scopes::drawTrace(img, Trace::Rgb, 200, 101);
+    SCHECK(brightestRow(rgb, 50) == 100);
+    SCHECK(rgb.pixel(150, 0).r > 0.5f && rgb.pixel(150, 0).g < 0.01f);  // red is full on the right half only
+    SCHECK(rgb.pixel(150, 50).g > 0.5f && rgb.pixel(150, 100).b > 0.5f && rgb.pixel(50, 0).r < 0.01f);
+    // The parade gives each channel a third, each third the whole picture across.
+    const Image parade = scopes::drawTrace(img, Trace::ParadeRgb, 300, 101);
+    SCHECK(brightestRow(parade, 25) == 100 && brightestRow(parade, 75) == 0);
+    SCHECK(brightestRow(parade, 175) == 50 && brightestRow(parade, 275) == 100);
+    // Neutral colours put Cb and Cr on the middle row of a Y'CbCr parade.
+    const Image grey = scopes::drawTrace(Image(60, 40, display(0.3f, 0.3f, 0.3f)), Trace::ParadeYuv, 300, 101);
+    SCHECK(brightestRow(grey, 50) == 70 && brightestRow(grey, 150) == 50 && brightestRow(grey, 250) == 50);
+    // The YC waveform's chroma is as far above the luma as below it.
+    const Image yc = scopes::drawTrace(Image(60, 40, display(0.6f, 0.5f, 0.5f)), Trace::Yc, 60, 1001);
+    const scopes::Signal s = scopes::signalOf(display(0.6f, 0.5f, 0.5f));
+    const float c = std::sqrt(s.cb * s.cb + s.cr * s.cr);
+    SCHECK(lit(yc, 30, int(std::lround(1000 - s.y * 1000))) > 0.5f);
+    SCHECK(lit(yc, 30, int(std::lround(1000 - (s.y + c) * 1000))) > 0.3f && lit(yc, 30, int(std::lround(1000 - (s.y - c) * 1000))) > 0.3f);
+    SCHECK(lit(scopes::drawTrace(Image(60, 40, display(0.6f, 0.5f, 0.5f)), Trace::YcNoChroma, 60, 1001), 30,
+               int(std::lround(1000 - (s.y + c) * 1000))) < 0.01f);
+}
+
+STEST(clamping_counts_what_is_outside_at_the_edge_and_not_clamping_leaves_it_out) {
+    using scopes::Trace;
+    const Image over(64, 36, Color(2, 2, 2, 1));
+    scopes::TraceOptions clamp;
+    clamp.clamp = true;
+    SCHECK(lit(scopes::drawTrace(over, Trace::Rgb, 64, 101, clamp), 30, 0) > 0.5f);
+    const Image open = scopes::drawTrace(over, Trace::Rgb, 64, 101);
+    SCHECK(lit(open, 30, brightestRow(open, 30)) < 0.01f);
+    // The luma waveform has a place for it, above its 100 % line.
+    const Image mild(64, 36, Color(1.2f, 1.2f, 1.2f, 1));
+    SCHECK(brightestRow(scopes::drawTrace(mild, Trace::Luma, 64, 141), 30) < 20);
+    SCHECK(brightestRow(scopes::drawTrace(mild, Trace::Luma, 64, 141, clamp), 30) == 20);
+}
+
+STEST(a_point_is_as_bright_whatever_else_is_in_the_picture) {
+    // Dividing by the busiest point dimmed the whole trace when a black bar was added; the share of an even spread
+    // does not.
+    using scopes::Trace;
+    auto ramp = [](bool bar) {
+        Image img(256, 256, display(0, 0, 0));
+        for (int y = 0; y < 256; ++y)
+            for (int x = 0; x < 256; ++x) {
+                const float v = bar && x < 32 ? 0.0f : float(y) / 255;
+                img.setPixel(x, y, display(v, v, v));
+            }
+        return img;
+    };
+    const float plain = lit(scopes::drawTrace(ramp(false), Trace::Rgb, 256, 256), 200, 128);
+    const float with = lit(scopes::drawTrace(ramp(true), Trace::Rgb, 256, 256), 200, 128);
+    SCHECK(plain > 0.02f && std::fabs(plain - with) < 1e-5f);
+}
+
+STEST(a_vectorscope_trace_lands_on_the_targets_of_its_matrix) {
+    using scopes::Trace;
+    const int size = 400;
+    auto brightest = [&](const Image& t) {
+        // Compared with the same disc and nothing on it, so the disc's own tint does not count.
+        const Image empty = scopes::drawTrace(Image(8, 8, Color(0, 0, 0, 1)), Trace::VectorYuv, size, size);
+        // The middle of what is lit: a point is drawn softened, a few pixels across.
+        double sx = 0, sy = 0, sum = 0;
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x) {
+                const double d = t.pixel(x, y).g - empty.pixel(x, y).g;
+                if (std::abs(x - size / 2) + std::abs(y - size / 2) <= 6 || d < 0.2) continue;
+                sx += d * x; sy += d * y; sum += d;
+            }
+        const int bx = int(std::lround(sx / std::max(sum, 1e-9))), by = int(std::lround(sy / std::max(sum, 1e-9)));
+        return std::pair{bx, by};
+    };
+    const float k = scopes::kVectorScale * size;
+    struct Primary { float r, g, b; };
+    for (const Primary p : {Primary{0.75f, 0, 0}, Primary{0, 0.75f, 0}, Primary{0, 0, 0.75f}, Primary{0.75f, 0.75f, 0}})
+        for (auto m : {scopes::Matrix::Rec709, scopes::Matrix::Rec601}) {
+            const float kr = m == scopes::Matrix::Rec709 ? 0.2126f : 0.299f, kb = m == scopes::Matrix::Rec709 ? 0.0722f : 0.114f;
+            const float y = kr * p.r + (1 - kr - kb) * p.g + kb * p.b;
+            scopes::TraceOptions opt;
+            opt.matrix = m;
+            const auto at = brightest(scopes::drawTrace(Image(32, 32, display(p.r, p.g, p.b)), Trace::VectorYuv, size, size, opt));
+            SCHECK(std::abs(at.first - int(size / 2 + (p.b - y) / (2 * (1 - kb)) * k)) <= 1);
+            SCHECK(std::abs(at.second - int(size / 2 - (p.r - y) / (2 * (1 - kr)) * k)) <= 1);
+        }
+    // HLS: full saturation at half of the scale from the centre, red straight up, whatever the lightness.
+    auto up = [&](const Image& t, float sat) { return t.pixel(size / 2, int(size / 2 - 0.5f * sat * k) ).g; };
+    SCHECK(up(scopes::drawTrace(Image(32, 32, display(1, 0, 0)), Trace::VectorHls, size, size), 1) > 0.5f);
+    SCHECK(up(scopes::drawTrace(Image(32, 32, display(0.3f, 0, 0)), Trace::VectorHls, size, size), 1) > 0.5f);
+    // By tonal range every pixel is in exactly one of the three.
+    Image img(30, 10, display(0.2f, 0.1f, 0.1f));
+    for (int y = 0; y < 10; ++y) for (int x = 10; x < 30; ++x) img.setPixel(x, y, x < 20 ? display(0.6f, 0.5f, 0.5f) : display(1, 0.9f, 0.9f));
+    int shown = 0;
+    for (auto t : {Trace::VectorShadows, Trace::VectorMidtones, Trace::VectorHighlights}) {
+        const Image v = scopes::drawTrace(img, t, size, size);
+        for (int y = 40; y < size - 40; ++y) for (int x = 40; x < size - 40; ++x) shown += v.pixel(x, y).g > 0.9f;
+    }
+    SCHECK(shown > 0 && shown < 120);
+}
+
+STEST(the_histogram_trace_reads_back_which_channels_are_where) {
+    using scopes::Trace;
+    Image img(100, 10, display(1, 0, 0));
+    for (int y = 0; y < 10; ++y) for (int x = 50; x < 100; ++x) img.setPixel(x, y, display(0.5f, 0.5f, 0.5f));
+    const Image h = scopes::drawTrace(img, Trace::Histogram, 80, 101);
+    std::vector<uint8_t> px(80 * 101 * 4);
+    h.toRGBA8(px.data(), 80 * 4);
+    auto at = [&](int row, int c) { return px[size_t(row * 80 + 79) * 4 + size_t(c)] >= 150; };
+    SCHECK(at(0, 0) && !at(0, 1) && !at(0, 2));      // only red reaches 100 %
+    SCHECK(at(50, 0) && at(50, 1) && at(50, 2));     // all three at 50 %
+    SCHECK(!at(100, 0) && at(100, 1) && at(100, 2)); // green and blue at 0
+    SCHECK(!at(25, 0) && !at(25, 1) && !at(25, 2));
+}
+
+STEST(traces_have_names_and_a_wrong_one_is_refused) {
+    ScopeKind a, b;
+    SCHECK(scopeKindFromName("trace:luma", a) && scopeKindFromName("trace:luma;clamp;601", b) && a != b);
+    for (const char* bad : {"trace:", "trace:lumen", "trace:luma;loud", "luma;clamp"}) {
+        SCHECK(!scopeKindFromName(bad, a));
+    }
+    auto project = std::make_shared<Project>();
+    Editor ed(project);
+    auto seq = project->addSequence("S", 320, 180, FrameRate{Rational(25)});
+    auto v1 = ed.addTrack(*seq, TrackType::Video).value();
+    NodeGraph g;
+    g.setOutput(g.add(NodeRegistry::instance().create("source.gradient")));
+    MUST(ed.addGeneratorClip(*seq, v1->id, std::make_shared<NodeGraph>(g), Rational(0), Rational(2)));
+    Renderer r(*project);
+    for (const char* n : {"luma", "rgb", "yc", "yc-luma", "parade-rgb", "parade-yuv", "parade-rgb-white", "parade-yuv-white", "vector-yuv",
+                          "vector-hls", "vector-shadows", "vector-midtones", "vector-highlights", "histogram"}) {
+        ScopeKind k;
+        SCHECK(scopeKindFromName(std::string("trace:") + n + ";clamp;2020", k));
+        auto img = renderScope(r, *seq, Rational(1), k, 256, 160);
+        SCHECK(img.ok() && img.value().height() == 160 && img.value().width() == (std::string(n).rfind("vector", 0) == 0 ? 160 : 256));
+    }
+}
+
 STEST(loudness_matches_ebu_tech_3341_reference_signals) {
     for (int rate : {48000, 44100}) {
         audio::LoudnessMeter m(rate, 2);
