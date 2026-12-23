@@ -1,4 +1,5 @@
 // Compact GPU transfers: 8-bit uploads expanded on the card, half-float downloads.
+#include <array>
 #include <thread>
 #include <cstring>
 #include <atomic>
@@ -138,4 +139,28 @@ GTEST(gpu_half_download_keeps_range_and_precision) {
     GCHECK(worstRel <= 1e-3f);           // 10-bit mantissa (within one half step, any rounding mode)
     GCHECK(worstAbs <= 4.0f * 1e-3f);    // largest values (4.0): one half step
     GCHECK(std::abs(half.pixel(64, 64).g - 4.0f) < 1e-6f);  // overs survive
+}
+
+// A thumbnail is the average of what it covers: the light of the picture is kept, from 8 bits as from floats, and a
+// size that does not divide the picture leaves nothing out.
+GTEST(image_thumbnail_keeps_the_light) {
+    const int w = 640, h = 360;
+    std::vector<uint8_t> px(size_t(w) * h * 4);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            uint8_t* p = &px[(size_t(y) * w + size_t(x)) * 4];
+            p[0] = uint8_t(x * 255 / w), p[1] = uint8_t(y * 255 / h), p[2] = uint8_t((x / 3 + y) % 2 * 255), p[3] = 255;
+        }
+    const Image floats = Image::fromRGBA8(px.data(), w, h, w * 4), bytes = Image::fromRGBA8(std::move(px), w, h, w * 4);
+    const auto mean = [](const Image& i) {
+        double m[4] = {};
+        for (size_t n = 0; n < i.pixelCount() * 4; ++n) m[n % 4] += i.data()[n];
+        return std::array<double, 4>{m[0] / double(i.pixelCount()), m[1] / double(i.pixelCount()), m[2] / double(i.pixelCount()), m[3] / double(i.pixelCount())};
+    };
+    const Image a = ops::thumbnail(bytes, 97, 55), b = ops::thumbnail(floats, 97, 55);
+    GCHECK(a.width() == 97 && a.height() == 55);
+    GCHECK(std::memcmp(a.data(), b.data(), a.pixelCount() * 16) == 0);
+    const auto full = mean(floats), small = mean(a);
+    for (size_t c = 0; c < 4; ++c) GCHECK(std::abs(full[c] - small[c]) < 0.004);
+    GCHECK(ops::thumbnail(floats, 500, 300).width() == 500);
 }

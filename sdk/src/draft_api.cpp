@@ -1924,7 +1924,7 @@ int qd_media_thumbnail(const char* path, double time, int maxW, int maxH, uint8_
     if (!frame || !frame.value()) return frame ? fail("no frame at that time") : fail(frame);
     const Image& src = *frame.value();
     if (src.width() == w && src.height() == h) src.toRGBA8(rgba, stride);
-    else ops::resize(src, w, h).toRGBA8(rgba, stride);
+    else ops::thumbnail(src, w, h).toRGBA8(rgba, stride);
     return 1;
 }
 

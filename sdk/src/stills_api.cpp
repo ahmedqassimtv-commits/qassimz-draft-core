@@ -96,7 +96,7 @@ struct qd_stills {
         s.px.resize(static_cast<std::size_t>(s.w) * static_cast<std::size_t>(s.h) * 4);
         const qd::Image& src = *frame.value();
         if (src.width() == s.w && src.height() == s.h) src.toRGBA8(s.px.data(), s.w * 4);
-        else qd::ops::resize(src, s.w, s.h).toRGBA8(s.px.data(), s.w * 4);
+        else qd::ops::thumbnail(src, s.w, s.h).toRGBA8(s.px.data(), s.w * 4);
         return s;
     }
 
