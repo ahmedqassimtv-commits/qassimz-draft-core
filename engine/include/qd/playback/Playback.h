@@ -94,6 +94,8 @@ public:
     // Consumers ---------------------------------------------------------------------------
     // Frame for the current playhead: never blocks. `frameIndex` receives the frame actually shown.
     ConstImagePtr frame(int64_t* frameIndex = nullptr);
+    // The number of the picture frame() hands out now: another number whenever it is another picture. 0 = none.
+    uint64_t picture();
     // Audio device callback: fills `frames` interleaved float frames (silence when paused/underrun).
     size_t pullAudio(float* interleaved, size_t frames);
     // Blocks until the frame at the playhead is rendered (for tests, exports of a still, thumbnails).
@@ -149,6 +151,8 @@ private:
     uint64_t m_framesRevision = 0;
     float m_framesQuality = 0;
     ConstImagePtr m_lastShown;
+    ConstImagePtr m_numbered;       // the picture m_pictureNumber was given to (held, so its address is not used again)
+    uint64_t m_pictureNumber = 0;
     int64_t m_lastShownIndex = -1;
     int64_t m_lastCountedIndex = -1;
 

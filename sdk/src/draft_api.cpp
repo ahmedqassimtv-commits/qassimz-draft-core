@@ -123,6 +123,7 @@ struct qd_project {
 
     bool usePreviews = false;               // qd_export_use_previews
     std::atomic<bool> cancelPreviews{false};
+    std::atomic<bool> cancelExport{false};  // qd_export_cancel
 
     explicit qd_project(ProjectPtr p)
         : project(std::move(p)), editor(std::make_unique<Editor>(project)),
@@ -1541,6 +1542,11 @@ long long qd_playback_frame(qd_playback* pb, uint8_t* rgba, int stride, int* w, 
     return idx;
     } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
 }
+unsigned long long qd_playback_picture(qd_playback* pb) {
+    try {
+        return pb ? pb->engine->picture() : 0;
+    } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
+}
 size_t qd_playback_pull_audio(qd_playback* pb, float* out, size_t frames) { return pb && out ? pb->engine->pullAudio(out, frames) : 0; }
 struct qd_audio_output {
     std::unique_ptr<AudioOutput> output;
@@ -2291,6 +2297,36 @@ int qd_export_frame(qd_project* p, qd_id seq, double time, const char* path) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+} // extern "C": a C++ helper
+namespace {
+// The one file an export writes. What a cancelled one leaves behind plays in no program, so it does not stay in the
+// folder looking like a film; a file that was there before and has not been touched yet is left alone.
+class ExportedFile {
+public:
+    explicit ExportedFile(const std::string& path)
+        : m_path(std::u8string(reinterpret_cast<const char8_t*>(path.data()), path.size())), m_before(written()) {}
+    void removeUnfinished() const {
+        const auto now = written();
+        std::error_code ec;
+        if (now && now != m_before) std::filesystem::remove(m_path, ec);
+    }
+
+private:
+    using Stamp = std::pair<std::filesystem::file_time_type, std::uintmax_t>;
+    std::optional<Stamp> written() const {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(m_path, ec)) return std::nullopt;
+        const auto at = std::filesystem::last_write_time(m_path, ec);
+        if (ec) return std::nullopt;
+        const auto size = std::filesystem::file_size(m_path, ec);
+        return ec ? std::nullopt : std::optional<Stamp>({at, size});
+    }
+    std::filesystem::path m_path;
+    std::optional<Stamp> m_before;
+};
+}  // namespace
+extern "C" {
+
 int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_fn progress, void* user) {
     try {
     auto s = seqOf(p, seq);
@@ -2298,8 +2334,13 @@ int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_f
     Renderer::ExportOptions o;
     o.encode.crf = crf > 0 ? crf : 20;
     o.usePreviews = p->usePreviews;
+    p->cancelExport = false;
+    o.cancel = &p->cancelExport;
     if (progress) o.onProgress = [=](double v) { progress(v, user); };
-    auto r = p->renderer->exportSequence(*s, path ? path : "out.mp4", o);
+    const std::string out = path ? path : "out.mp4";
+    const ExportedFile file(out);
+    auto r = p->renderer->exportSequence(*s, out, o);
+    if (!r && p->cancelExport) file.removeUnfinished();
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
@@ -2401,6 +2442,9 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     eo.rangeStart = secs(o->from);
     if (o->to > o->from) eo.rangeEnd = secs(o->to);
     if (progress) eo.onProgress = [=](double v) { progress(v, user); };
+    p->cancelExport = false;
+    eo.cancel = &p->cancelExport;
+    const ExportedFile file(o->path);
     // The sound settings the page shows. 0 or "" means the format's own, so a page that offers nothing but the
     // format still exports what it always did.
     if (o->audio_bitrate > 0) eo.encode.audioBitrate = o->audio_bitrate;
@@ -2422,6 +2466,7 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
         if (o->crf > 0) eo.encode.crf = o->crf;
         auto r = p->renderer->exportSequence(*s, o->path, eo);
         report(f->codec);
+        if (!r && p->cancelExport) file.removeUnfinished();
         return r ? 1 : fail(r);
     }
     if (f->group == "sequence") {
@@ -2467,7 +2512,12 @@ int qd_export_run(qd_project* p, qd_id seq, const qd_export_options* o, char* en
     if (o->crf > 0) eo.encode.crf = o->crf;
     eo.onEncoder = [&](const std::string& name) { report(name); };
     auto r = p->renderer->exportSequence(*s, o->path, eo);
+    if (!r && p->cancelExport) file.removeUnfinished();
     return r ? 1 : fail(r);
+}
+
+void qd_export_cancel(qd_project* p) {
+    if (p) p->cancelExport = true;
 }
 
 qd_id qd_export_queue_add(qd_project* p, qd_id seq, const qd_export_options* o) {

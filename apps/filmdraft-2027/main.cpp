@@ -1541,10 +1541,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_CLOSE:
-        if (m_editor->exporting()) {
-            ask("FilmDraft Pro", "Wait for the export to finish.", 1, {});
-            return 0;
-        }
+        if (!m_editor->mayStopWork()) return 0;  // it comes back here by itself once the work has stopped
         if (!m_editor->canClose()) return 0;
         DestroyWindow(m_hwnd);
         return 0;

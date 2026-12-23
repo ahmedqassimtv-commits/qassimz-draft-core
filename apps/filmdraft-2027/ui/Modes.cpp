@@ -659,6 +659,7 @@ void Editor::exportFromPage() {
     if (m_pb) qd_playback_pause(m_pb);
     m_exporting = true;
     m_exportProgress = 0;
+    beginWork("Exporting", u8s(u8p(path).filename()));
     if (m_exportThread.joinable()) m_exportThread.join();
     const std::string id = f.id, name = base;
     const int crf = q.crf, hardware = m_exportChoice["encoding"] == 0 ? 1 : 0;
@@ -698,7 +699,7 @@ void Editor::exportFromPage() {
         const int ok = qd_export_run(m_project, m_seq, &o, encoder, int(sizeof encoder),
                                      [](double p, void* user) {
                                          auto* e = static_cast<Ctx*>(user)->e;
-                                         e->m_host.post([e, p] { e->m_exportProgress = p; e->m_host.invalidate(); });
+                                         e->m_host.post([e, p] { e->m_exportProgress = p; e->sendCancel(); e->m_host.invalidate(); });
                                      },
                                      &ctx);
         const std::string err = ok == 1 ? std::string() : std::string(qd_last_error());
@@ -706,6 +707,8 @@ void Editor::exportFromPage() {
             if (m_exportThread.joinable()) m_exportThread.join();
             m_exporting = false;
             m_host.invalidate();
+            const WorkEnd end = endWork();
+            if (end == WorkEnd::Quitting || (end == WorkEnd::Cancelled && !err.empty())) return;
             logEvent(err.empty() ? "Export finished" : "Export failed", err.empty() ? u8s(u8p(path).filename()) : err);
             if (!err.empty()) m_host.ask("Export", "The export failed:\n" + err, 1);
             else if (m_host.ask("Export", "Exported:\n" + path + "\n\nShow it in its folder?", 2, {"Show", "Close"}) == 0) m_host.reveal(path);

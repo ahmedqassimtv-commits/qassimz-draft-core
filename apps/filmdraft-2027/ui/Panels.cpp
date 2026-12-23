@@ -204,9 +204,12 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     int& fw = program ? m_frameW : m_src.w;
     int& fh = program ? m_frameH : m_src.h;
     long long& fi = program ? m_frameIndex : m_src.index;
+    unsigned long long& picture = program ? m_framePicture : m_src.picture;
     if (pb) {
         int w = 0, h = 0;
-        if (qd_playback_frame(pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
+        const unsigned long long now = qd_playback_picture(pb);
+        if ((now != picture || frame.empty()) && now != 0 && qd_playback_frame(pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
+            picture = now;
             if (w != fw || h != fh || frame.empty()) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
             fw = w;
             fh = h;
@@ -223,7 +226,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         float w = inner.w, h = float(w / aspect);
         if (h > inner.h) { h = inner.h; w = float(h * aspect); }
         m_c->fillRect({inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h}, T(C::black));
-        m_c->drawImage(frame.data(), fw, fh, fw * 4, inner);
+        m_c->drawImage(frame.data(), fw, fh, fw * 4, inner, program ? "program" : "source", picture);
         if (program) {
             m_picture = {inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h};
             if (!m_pick.empty()) {

@@ -234,6 +234,10 @@ bool Editor::dialogKey(int vk, unsigned mods) {
         m_host.invalidate();
         return true;
     }
+    if (m_dialog && m_dialog->kind == "work") {  // nothing but Escape means anything on it
+        if (vk == KeyEscape) cancelWork();
+        return true;
+    }
     if (vk == KeyEscape) {
         m_typing.reset();
         if (!m_editId.empty()) { m_editId.clear(); m_editText = nullptr; }
@@ -359,6 +363,7 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
              m_dialog->kind == "export-frame")
         paintClipDialog(card);
+    else if (m_dialog->kind == "work") paintWork(card);
     else if (m_dialog->kind == "add-tracks") {
         Dialog& d = *m_dialog;
         const Rect body = dialogFrame(card, "Add Tracks");
@@ -433,6 +438,79 @@ void Editor::makeSubsequence() {
 }
 
 // Sequence > Add Tracks: the two numbers Premiere asks for, and nothing else.
+// ---------------------------------------------------------------- an export or a render while it runs
+// Premiere's: a card with the name, how far it is, about how long is left, and Cancel (Escape does the same).
+void Editor::beginWork(const std::string& title, const std::string& what) {
+    m_work = {title, what, std::chrono::steady_clock::now(), false, false};
+    Dialog d;
+    d.kind = "work";
+    d.w = 420;
+    d.h = 186;
+    d.openedAt = std::chrono::steady_clock::now();
+    m_dialog = d;
+    m_editId.clear();
+    m_editText = nullptr;
+    m_host.invalidate();
+}
+
+void Editor::cancelWork() {
+    if (!m_project || m_work.cancelled || (!m_exporting && !m_rendering)) return;
+    m_work.cancelled = true;
+    sendCancel();
+    m_host.invalidate();
+}
+
+void Editor::sendCancel() {
+    if (!m_work.cancelled || !m_project) return;
+    if (m_exporting) qd_export_cancel(m_project);
+    if (m_rendering) qd_render_previews_cancel(m_project);
+}
+
+Editor::WorkEnd Editor::endWork() {
+    if (m_dialog && m_dialog->kind == "work") m_dialog.reset();
+    const bool cancelled = m_work.cancelled, quit = m_work.thenQuit;
+    if (cancelled) logEvent(m_work.title + " cancelled", m_work.what);
+    m_work = {};
+    if (quit) m_host.quit();
+    return quit ? WorkEnd::Quitting : cancelled ? WorkEnd::Cancelled : WorkEnd::Finished;
+}
+
+bool Editor::mayStopWork() {
+    if (!m_exporting && !m_rendering) return true;
+    if (m_work.thenQuit) return false;  // it is on its way
+    const std::string what = m_exporting ? "An export is still running. Stop it and quit?" : "A render is still running. Stop it and quit?";
+    if (m_host.ask("FilmDraft Pro", what, 2, {"Stop and Quit", "Keep Going"}) != 0) return false;
+    if (!m_exporting && !m_rendering) return true;  // it finished while the question was up
+    m_work.thenQuit = true;
+    cancelWork();
+    return false;
+}
+
+void Editor::paintWork(const Rect& card) {
+    const Rect body = dialogFrame(card, m_work.title);
+    const float done = std::clamp(m_exporting ? float(m_exportProgress) : float(m_renderProgress), 0.f, 1.f);
+    text(m_work.what, {body.x + 16, body.y + 16, body.w - 32, 16}, 13, C::textStrong);
+    const Rect bar{body.x + 16, body.y + 44, body.w - 32, 6};
+    m_c->fillRoundRect(bar, 3, T(C::sliderTrack));
+    if (done > 0) m_c->fillRoundRect({bar.x, bar.y, std::max(6.f, bar.w * done), bar.h}, 3, T(C::accent));
+    text(std::to_string(int(done * 100)) + " %", {bar.x, bar.bottom() + 10, 80, 14}, 12, C::text);
+    // The time left once there is enough behind it to say something true.
+    const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_work.since).count();
+    std::string left;
+    if (m_work.cancelled) left = shownText("Stopping…");
+    else if (done > 0.02f && spent > 2) {
+        const int s = int(std::lround(spent / done * (1 - done)));
+        char clock[32];
+        std::snprintf(clock, sizeof clock, "%d:%02d", s / 60, s % 60);
+        left = shownText("Time left") + "  " + clock;
+    }
+    text(left, {bar.right() - 220, bar.bottom() + 10, 220, 14}, 12, C::textMuted, 400, 2);
+    if (!m_work.cancelled) {
+        const float bw = std::max(64.f, measure("Cancel", 12, 600) + 28);
+        dialogButton("work:cancel", {card.right() - 16 - bw, card.bottom() - 37, bw, 24}, "Cancel", false, [this] { cancelWork(); });
+    }
+}
+
 void Editor::askAddTracks() {
     Dialog d;
     d.kind = "add-tracks";

@@ -18,6 +18,8 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace draftui {
@@ -100,6 +102,15 @@ struct Canvas::Impl {
     }
     ComPtr<IDWriteTextFormat> format(const TextStyle& style);
     ComPtr<ID2D1Bitmap> picture(const std::string& path);
+    // Pixels as a bitmap of this target, into the one given when it has the same size.
+    ComPtr<ID2D1Bitmap> upload(const std::uint8_t* rgba, int width, int height, int stride, ComPtr<ID2D1Bitmap> into);
+    void drawFitted(ID2D1Bitmap* bmp, int width, int height, const Rect& r);  // whole, in the middle of r
+    struct Kept {
+        ComPtr<ID2D1Bitmap> bitmap;
+        std::uint64_t stamp = 0;
+        int width = 0, height = 0;
+    };
+    std::unordered_map<std::string, Kept> pictures;  // the monitors' pictures, by the place they are shown in
     D2D1_RECT_F pixelRect(const Rect& r) const {
         const PixelRect p = mirrorPixels(scale.snap(r));
         return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
@@ -179,29 +190,59 @@ void Canvas::setScale(Scale scale) {
 void Canvas::setMirror(bool on) { m->mirror = on; }
 bool Canvas::mirror() const { return m->mirror; }
 
-void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
-    if (!rgba || width <= 0 || height <= 0) return;
-    m->frame.resize(std::size_t(width) * std::size_t(height) * 4);
-    for (int y = 0; y < height; ++y) {  // RGBA -> BGRA (opaque video: no premultiplication needed)
-        const std::uint8_t* src = rgba + std::size_t(y) * std::size_t(stride);
-        std::uint8_t* dst = &m->frame[std::size_t(y) * std::size_t(width) * 4];
-        for (int x = 0; x < width; ++x) {
-            dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = src[3];
-            src += 4; dst += 4;
-        }
+namespace {
+// RGBA -> BGRA, a whole pixel at a time (opaque video: nothing to premultiply), in a form the compiler vectorises.
+void swapRedAndBlue(const std::uint8_t* from, std::uint8_t* to, int width) {
+    for (int x = 0; x < width; ++x) {
+        std::uint32_t v;
+        std::memcpy(&v, from + std::size_t(x) * 4, 4);
+        v = (v & 0xFF00FF00u) | ((v >> 16) & 0xFFu) | ((v & 0xFFu) << 16);
+        std::memcpy(to + std::size_t(x) * 4, &v, 4);
+    }
+}
+}  // namespace
+
+ComPtr<ID2D1Bitmap> Canvas::Impl::upload(const std::uint8_t* rgba, int width, int height, int stride, ComPtr<ID2D1Bitmap> into) {
+    frame.resize(std::size_t(width) * std::size_t(height) * 4);
+    for (int y = 0; y < height; ++y)
+        swapRedAndBlue(rgba + std::size_t(y) * std::size_t(stride), &frame[std::size_t(y) * std::size_t(width) * 4], width);
+    if (into) {
+        const D2D1_SIZE_U had = into->GetPixelSize();
+        if (had.width == UINT32(width) && had.height == UINT32(height) &&
+            SUCCEEDED(into->CopyFromMemory(nullptr, frame.data(), UINT32(width) * 4)))
+            return into;
     }
     ComPtr<ID2D1Bitmap> bmp;
     const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    if (FAILED(m->target->CreateBitmap(D2D1::SizeU(UINT32(width), UINT32(height)), m->frame.data(), UINT32(width) * 4,
-                                       props, &bmp)))
-        return;
-    const D2D1_RECT_F box = m->pixelRect(r);
+    if (FAILED(target->CreateBitmap(D2D1::SizeU(UINT32(width), UINT32(height)), frame.data(), UINT32(width) * 4, props, &bmp))) return {};
+    return bmp;
+}
+
+void Canvas::Impl::drawFitted(ID2D1Bitmap* bmp, int width, int height, const Rect& r) {
+    const D2D1_RECT_F box = pixelRect(r);
     const float bw = box.right - box.left, bh = box.bottom - box.top;
     const float k = std::min(bw / float(width), bh / float(height));
     const float w = float(width) * k, h = float(height) * k;
     const float x = std::round(box.left + (bw - w) / 2), y = std::round(box.top + (bh - h) / 2);
-    m->target->DrawBitmap(bmp.Get(), D2D1::RectF(x, y, x + std::round(w), y + std::round(h)), 1.0f,
-                          D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    target->DrawBitmap(bmp, D2D1::RectF(x, y, x + std::round(w), y + std::round(h)), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+}
+
+void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    if (const auto bmp = m->upload(rgba, width, height, stride, {})) m->drawFitted(bmp.Get(), width, height, r);
+}
+
+void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, std::string_view slot, std::uint64_t stamp) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    auto& kept = m->pictures[std::string(slot)];
+    const bool same = kept.bitmap && kept.stamp == stamp && kept.width == width && kept.height == height;
+    if (!same) {
+        kept.bitmap = m->upload(rgba, width, height, stride, kept.bitmap);
+        kept.stamp = stamp;
+        kept.width = width;
+        kept.height = height;
+    }
+    if (kept.bitmap) m->drawFitted(kept.bitmap.Get(), width, height, r);
 }
 
 // A picture file as a bitmap of this target, decoded once and kept; null when it cannot be read.

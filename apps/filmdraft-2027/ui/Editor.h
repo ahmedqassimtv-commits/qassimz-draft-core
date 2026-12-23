@@ -195,7 +195,12 @@ public:
 
     // Export progress / end, thumbnails ready (posted from worker threads through Host::post).
     bool exporting() const { return m_exporting; }
+    void exportForTests() { exportMedia(); }
+    void renderForTests(double from, double to) { renderPreviews(from, to); }
     bool rendering() const { return m_rendering; }  // the preview render on its worker
+    // The window is closing: true when nothing is running. While an export or a render runs the person is asked once
+    // whether to stop it; a yes stops it and closes the window as soon as it has let go (false until then).
+    bool mayStopWork();
     // The same render call on this thread, for the suite: the worker is a wrapper around it, and a test that
     // waited on a thread would be testing the scheduler as much as the render.
     void renderNowForTests(double from, double to) {
@@ -652,6 +657,7 @@ private:
         std::vector<std::uint8_t> frame;
         int w = 0, h = 0;
         long long index = -2;
+        unsigned long long picture = 0, seen = 0;  // as m_framePicture and m_seenPicture
         bool hasVideo = false, hasAudio = false;
         bool offline = false;  // the project's media is not on this computer (board States: Media Offline)
     };
@@ -1159,6 +1165,18 @@ private:
     void normalizeMixTrack();  // Clip > Audio Options > Normalize Mix Track
     bool autoDuck(double level, double under, double fade, std::string& why);  // Clip > Audio Options > Auto Ducking
     void makeSubsequence();   // Sequence > Make Subsequence: the marked range as its own sequence
+    // The card over the window while an export or a render runs: how far it is, how long is left, and Cancel.
+    void beginWork(const std::string& title, const std::string& what);
+    void cancelWork();
+    void sendCancel();     // to the engine; again with every step it reports, as one sent before it began is forgotten
+    enum class WorkEnd { Finished, Cancelled, Quitting };
+    WorkEnd endWork();     // takes the card away; Quitting has already asked the window to close
+    void paintWork(const Rect& card);
+    struct Work {
+        std::string title, what;
+        std::chrono::steady_clock::time_point since{};
+        bool cancelled = false, thenQuit = false;
+    } m_work;
     void askAddTracks();      // Sequence > Add Tracks: how many video and how many audio
     void acceptAddTracks();
     void acceptDialog();  // the amber button / Enter
@@ -1595,6 +1613,8 @@ private:
     std::vector<std::uint8_t> m_frame;
     int m_frameW = 0, m_frameH = 0;
     long long m_frameIndex = -2;
+    unsigned long long m_framePicture = 0;  // qd_playback_picture of what m_frame holds
+    unsigned long long m_seenPicture = 0;   // and of the one tick() has asked a paint for
     int m_soundKind = 0, m_scopeBright = 1, m_scopeDepth = 32;
     unsigned m_scopeShow = 4;  // Lumetri Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
     bool m_scopeWaveRgb = false;

@@ -205,9 +205,15 @@ PTEST(playback_shows_edits_and_survives_concurrent_editing) {
     pe.seek(Rational(10, 25));
     PCHECK(pe.waitForFrame(10, 5000));
     auto before = pe.frame();
+    const uint64_t numbered = pe.picture();
+    PCHECK(numbered != 0 && pe.picture() == numbered);
     // Edit while paused: the program monitor updates by itself.
     PCHECK(fx.editor->modifyClip(*fx.seq, fx.clip->id, "Opacity", [](Clip& c) { c.motion.opacity.set(0.25f); }).ok());
     PCHECK(waitUntil([&] { auto f = pe.frame(); return f && before && ops::meanAbsDiff(*f, *before) > 0.01f; }, 3000));
+    // The number a window copies by: another one for the edited picture, the same one while nothing changes.
+    const uint64_t edited = pe.picture();
+    PCHECK(edited != 0 && edited != numbered);
+    PCHECK(pe.picture() == edited);
 
     // Stress: edits, undo/redo on one thread, playback + display + audio device on others.
     pe.play();

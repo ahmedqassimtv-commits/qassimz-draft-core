@@ -253,6 +253,17 @@ ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
     return m_lastShown;
 }
 
+uint64_t PlaybackEngine::picture() {
+    const ConstImagePtr now = frame(nullptr);
+    if (!now) return 0;
+    std::lock_guard lk(m_mutex);
+    if (now != m_numbered) {
+        m_numbered = now;
+        ++m_pictureNumber;
+    }
+    return m_pictureNumber;
+}
+
 size_t PlaybackEngine::pullAudio(float* out, size_t frames) {
     size_t heard = 0;
     {

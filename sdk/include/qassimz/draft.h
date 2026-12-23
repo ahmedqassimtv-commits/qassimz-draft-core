@@ -378,6 +378,9 @@ QD_API double qd_playback_position(qd_playback* pb);
 /* Current frame as RGBA8 (never blocks). rgba may be NULL to query the size. Returns the frame index or -1. */
 QD_API long long qd_playback_frame(qd_playback* pb, uint8_t* rgba, int stride, int* w, int* h);
 QD_API size_t qd_playback_pull_audio(qd_playback* pb, float* interleaved, size_t frames);
+/* A number that changes whenever qd_playback_frame would hand out another picture, an edit of the same frame included.
+ * A window that keeps it copies and uploads a picture once, not in every paint. 0 = no picture yet. */
+QD_API unsigned long long qd_playback_picture(qd_playback* pb);
 QD_API const char* qd_playback_stats_json(qd_playback* pb);
 
 /* ---- sound out of the speakers (Windows: WASAPI). The output pulls the playback's audio on the device's own
@@ -631,6 +634,9 @@ QD_API int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view
 /* H.264 with the best encoder of this build; never GPL encoders (unless the engine was built for development
  * with QD_DEVELOPMENT_GPL_ENCODERS). Fails, with qd_last_error, when no H.264 encoder exists: never another coding. */
 QD_API int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_fn progress, void* user);
+/* Stops qd_export and qd_export_run from another thread: the call returns 0 ("export cancelled") and a file it had
+ * begun is removed. */
+QD_API void qd_export_cancel(qd_project* p);
 /* Export Frame: the sequence's frame at `time` (seconds), full size, written to `path`; the format comes from
  * the extension (.png .jpg .tif .webp .exr .psd). Returns 1, or 0 (qd_last_error). */
 QD_API int qd_export_frame(qd_project* p, qd_id seq, double time, const char* path);

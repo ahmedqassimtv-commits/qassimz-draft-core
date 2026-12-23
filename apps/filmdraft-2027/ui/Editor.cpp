@@ -61,7 +61,11 @@ Editor::Editor(Host& host, Paths paths) : m_host(host), m_paths(std::move(paths)
 Editor::~Editor() {
     if (!m_dirty) endRecovery();  // nothing unsaved: no snapshot to offer next time (CrashRecovery.cpp)
     if (m_recoveryOn) qd_recovery_close();
+    // The project is about to be freed: an export or a render that still reads it is stopped, not waited out.
+    if (m_project && m_exporting) qd_export_cancel(m_project);
+    if (m_project && m_rendering) qd_render_previews_cancel(m_project);
     if (m_exportThread.joinable()) m_exportThread.join();
+    if (m_renderThread.joinable()) m_renderThread.join();
     if (m_sandboxThread.joinable()) m_sandboxThread.join();
     if (m_sandboxStart.joinable()) m_sandboxStart.join();
     for (auto& t : m_threads)
@@ -685,6 +689,7 @@ void Editor::stopPlayback() {
     if (m_pb && !openerOwnsPlayback) qd_playback_free(m_pb);
     m_pb = nullptr;
     m_frameIndex = -2;
+    m_framePicture = 0;
 }
 
 void Editor::seek(double t) {
@@ -1113,8 +1118,10 @@ void Editor::addMarker() {
 // in as it goes.
 void Editor::renderPreviews(double from, double to) {
     if (m_rendering || !m_project || to <= from) return;
+    if (m_pb) qd_playback_pause(m_pb);
     m_rendering = true;
     m_renderProgress = 0.f;
+    beginWork("Rendering", timelineName());
     if (m_renderThread.joinable()) m_renderThread.join();
     m_renderThread = std::thread([this, from, to] {
         struct Ctx { Editor* e; };
@@ -1124,6 +1131,7 @@ void Editor::renderPreviews(double from, double to) {
                                      auto* e = static_cast<Ctx*>(user)->e;
                                      e->m_host.post([e, p] {
                                          e->m_renderProgress = float(p);
+                                         e->sendCancel();
                                          e->m_host.invalidate();
                                      });
                                  },
@@ -1134,6 +1142,7 @@ void Editor::renderPreviews(double from, double to) {
                 m_renderThread.join();
             m_rendering = false;
             m_renderProgress = 1.f;
+            (void)endWork();  // what was rendered before a cancel stays and plays, as green on the ruler
             m_host.invalidate();
         });
     });
@@ -1280,6 +1289,7 @@ void Editor::exportMedia() {
     if (m_pb) qd_playback_pause(m_pb);
     m_exporting = true;
     m_exportProgress = 0;
+    beginWork("Exporting", u8str(u8path(path).filename()));
     if (m_exportThread.joinable()) m_exportThread.join();
     m_exportThread = std::thread([this, path] {
         struct Ctx { Editor* e; };
@@ -1287,7 +1297,7 @@ void Editor::exportMedia() {
         const int ok = qd_export(m_project, m_seq, path.c_str(), 18,
                                  [](double p, void* user) {
                                      auto* e = static_cast<Ctx*>(user)->e;
-                                     e->m_host.post([e, p] { e->m_exportProgress = p; e->m_host.invalidate(); });
+                                     e->m_host.post([e, p] { e->m_exportProgress = p; e->sendCancel(); e->m_host.invalidate(); });
                                  },
                                  &ctx);
         const std::string err = ok == 1 ? std::string() : lastError();
@@ -1295,6 +1305,8 @@ void Editor::exportMedia() {
             if (m_exportThread.joinable()) m_exportThread.join();
             m_exporting = false;
             m_host.invalidate();
+            const WorkEnd end = endWork();
+            if (end == WorkEnd::Quitting || (end == WorkEnd::Cancelled && !err.empty())) return;
             logEvent(err.empty() ? "Export finished" : "Export failed", err.empty() ? u8str(u8path(path).filename()) : err);
             if (!err.empty()) m_host.ask("Export", "The export failed:\n" + err, 1);
             else if (m_host.ask("Export", "Exported:\n" + path + "\n\nShow it in its folder?", 2) == 0) m_host.reveal(path);
@@ -2095,7 +2107,9 @@ void Editor::tick() {
         const double p = qd_playback_position(m_pb);
         int fw = 0, fh = 0;
         const long long idx = qd_playback_frame(m_pb, nullptr, 0, &fw, &fh);
-        if (p != m_position || idx != m_frameIndex) {
+        const unsigned long long picture = qd_playback_picture(m_pb);  // the same frame after an edit counts too
+        if (p != m_position || idx != m_frameIndex || picture != m_seenPicture) {
+            m_seenPicture = picture;
             m_position = p;
             followPlayhead();
             // Preferences › Timeline › Playback auto-scrolling: Page Scroll (default), Smooth Scroll, No Scroll
@@ -2110,7 +2124,9 @@ void Editor::tick() {
         const double p = qd_playback_position(m_src.pb);
         int fw = 0, fh = 0;
         const long long idx = qd_playback_frame(m_src.pb, nullptr, 0, &fw, &fh);
-        if (p != m_src.position || idx != m_src.index) {
+        const unsigned long long picture = qd_playback_picture(m_src.pb);
+        if (p != m_src.position || idx != m_src.index || picture != m_src.seen) {
+            m_src.seen = picture;
             m_src.position = p;
             repaint = true;
         }

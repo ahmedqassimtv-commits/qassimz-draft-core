@@ -14,6 +14,7 @@
 #include <tuple>
 #include <utility>
 #include <vector>
+#include <mutex>
 
 #include "Editor.h"
 #include "Style.h"
@@ -56,15 +57,34 @@ struct FakeHost : fd::Host {
     void setCursor(fd::Cursor) override {}
     void capture(bool) override {}
     std::vector<std::string> openFiles(const std::string&, const std::vector<fd::FileType>&, bool) override { return {}; }
-    std::string saveFile(const std::string&, const std::vector<fd::FileType>&, const std::string&, const std::string&) override { return {}; }
+    std::string saveFile(const std::string&, const std::vector<fd::FileType>&, const std::string&, const std::string&) override { return saveTo; }
+    std::string saveTo;              // what the save dialog answers
+    int answer = 1;                  // what ask() answers
     std::vector<std::string> asks;  // every dialog the interface put in front of the person, in order
     int ask(const std::string& title, const std::string& message, int, const std::vector<std::string>&) override {
         asks.push_back(title + ": " + message);
-        return 1;
+        return answer;
     }
     void about() override {}
-    void post(std::function<void()> fn) override { fn(); }
-    void quit() override {}
+    // Inline by default; `queued` keeps them for pump(), as the window's own message queue does.
+    bool queued = false;
+    std::mutex postedMutex;
+    std::vector<std::function<void()>> posted;
+    void post(std::function<void()> fn) override {
+        if (!queued) { fn(); return; }
+        std::lock_guard lock(postedMutex);
+        posted.push_back(std::move(fn));
+    }
+    void pump() {
+        std::vector<std::function<void()>> now;
+        {
+            std::lock_guard lock(postedMutex);
+            now.swap(posted);
+        }
+        for (auto& fn : now) fn();
+    }
+    int quits = 0;
+    void quit() override { ++quits; }
     void reveal(const std::string&) override {}
     std::string settingsDir() override { return dir; }
     std::string chooseFolder(const std::string&, const std::string&) override { return {}; }
@@ -1058,4 +1078,63 @@ FTEST(filmdraft_a_press_lands_where_it_is_drawn_when_mirrored) {
     d.ed.mouseUp(rx + 60, ry, 0);
     d.paint();
     FCHECK(d.ed.positionForTests() > before);
+}// Waits for an export or a render to let go, running what it posts, and says whether it did in time.
+bool workEnds(Cut& t) {
+    for (int i = 0; i < 6000 && (t.ed.exporting() || t.ed.rendering()); ++i) {
+        t.host.pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return !t.ed.exporting() && !t.ed.rendering();
+}
+
+// Export Media, then Escape: it stops, nothing half written is left, and a cancel is not reported as a failure.
+FTEST(filmdraft_an_export_can_be_cancelled) {
+    Cut t("qd-hands-cancel-export");
+    t.host.queued = true;
+    t.host.saveTo = t.host.dir + "/film.mp4";
+    t.ed.exportForTests();
+    FCHECK(t.ed.exporting());
+    FCHECK(t.ed.key(fd::KeySpace, 0));  // the card takes the keys: nothing plays or cuts under it
+    FCHECK(t.ed.key(fd::KeyEscape, 0));
+    FCHECK(workEnds(t));
+    FCHECK(t.host.asks.empty());
+    FCHECK(!fs::exists(t.host.saveTo));
+    FCHECK(t.host.quits == 0);
+}
+
+// Closing the window during an export asks once; No keeps going, Yes stops it and then closes by itself.
+FTEST(filmdraft_quitting_during_an_export_stops_it_and_quits) {
+    Cut t("qd-hands-quit-export");
+    t.host.queued = true;
+    FCHECK(t.ed.mayStopWork());  // nothing running: nothing asked
+    FCHECK(t.host.asks.empty());
+    t.host.saveTo = t.host.dir + "/film.mp4";
+    t.ed.exportForTests();
+    t.host.answer = 1;
+    FCHECK(!t.ed.mayStopWork());
+    FCHECK(t.ed.exporting());
+    t.host.answer = 0;
+    FCHECK(!t.ed.mayStopWork());
+    FCHECK(!t.ed.mayStopWork());  // a second press of X while it stops does not ask again
+    FCHECK(t.host.asks.size() == 2);
+    FCHECK(workEnds(t));
+    FCHECK(t.host.quits == 1);
+    FCHECK(t.ed.mayStopWork());
+    FCHECK(t.host.asks.size() == 2);
+}
+
+// The same for Render In to Out; and an editor that goes away mid-render does not wait for the end of it or crash.
+FTEST(filmdraft_a_render_can_be_cancelled_and_left) {
+    {
+        Cut t("qd-hands-cancel-render");
+        t.host.queued = true;
+        t.ed.renderForTests(0, 6);
+        FCHECK(t.ed.rendering());
+        FCHECK(t.ed.key(fd::KeyEscape, 0));
+        FCHECK(workEnds(t));
+        FCHECK(t.host.asks.empty());
+    }
+    Cut left("qd-hands-leave-render");
+    left.host.queued = true;
+    left.ed.renderForTests(0, 6);
 }

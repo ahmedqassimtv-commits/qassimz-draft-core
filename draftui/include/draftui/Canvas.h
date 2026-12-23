@@ -76,6 +76,9 @@ public:
     qd::Result<void> text(std::string_view utf8, const Rect& box, const TextStyle& style);
     // RGBA8 pixels (a video frame, a thumbnail) fitted inside r with their aspect kept, centred.
     void drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r);
+    // The same, for a picture that is drawn again in most paints: `slot` names the place it is shown in and `stamp` the
+    // picture. The pixels are read and sent to the graphics card only when the stamp is another one than last time.
+    void drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, std::string_view slot, std::uint64_t stamp);
     void fillPolygon(const std::vector<Point>& points, Color c);
     // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
     void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);
