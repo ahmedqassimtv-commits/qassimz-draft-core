@@ -335,9 +335,15 @@ Presentation presentationOf(AVFormatContext* fmt, AVStream* stream) {
     }
     const AVRational sar = av_guess_sample_aspect_ratio(fmt, stream, nullptr);
     if (sar.num > 0 && sar.den > 0) {
-        // Within one per cent is rounding in the tag, not a shape; past four to one is a broken tag.
+        // Within one per cent is rounding in the tag, not a shape; past four to one, or to a picture larger than video
+        // comes, is a broken tag - and one that would ask for that much memory.
+        constexpr int kLargestSide = 16384;
         const double r = av_q2d(sar);
-        if (r > 0.25 && r < 4.0 && std::abs(r - 1.0) > 0.01) p.pixelAspect = sar;
+        if (r > 0.25 && r < 4.0 && std::abs(r - 1.0) > 0.01) {
+            p.pixelAspect = sar;
+            const auto [w, h] = p.squared(stream->codecpar->width, stream->codecpar->height);
+            if (std::max(w, h) > kLargestSide) p.pixelAspect = {1, 1};
+        }
     }
     return p;
 }
