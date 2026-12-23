@@ -38,9 +38,9 @@ inline double valueAt(const std::vector<Point>& points, double time, double with
 
 // The points with one more at `time`, where the line is unless `value` says otherwise. Returns its place. A point that
 // is already there takes the value.
-inline std::size_t put(std::vector<Point>& points, double time, double value, double near) {
+inline std::size_t put(std::vector<Point>& points, double time, double value, double close) {
     for (std::size_t i = 0; i < points.size(); ++i)
-        if (std::fabs(points[i].time - time) < near) {
+        if (std::fabs(points[i].time - time) < close) {
             points[i].value = value;
             return i;
         }
