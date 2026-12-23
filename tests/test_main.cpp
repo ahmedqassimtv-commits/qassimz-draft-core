@@ -126,10 +126,11 @@ TEST(job_system_parallel_for_rethrows_on_the_caller) {
     }
     CHECK(threw);
     // Every chunk still ran before the exception came back: a throw in one chunk must not leave the others undone.
+    // Counted in items: how many chunks sixteen items make depends on how many cores the machine has.
     std::atomic<int> ran{0};
     try {
-        JobSystem::instance().parallelFor(0, 16, 1, [&](size_t a, size_t) {
-            ran.fetch_add(1);
+        JobSystem::instance().parallelFor(0, 16, 1, [&](size_t a, size_t b) {
+            ran.fetch_add(static_cast<int>(b - a));
             if (a == 0) throw std::runtime_error("first chunk threw");
         });
     } catch (const std::runtime_error&) {
