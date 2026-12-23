@@ -337,13 +337,20 @@ public:
     int run();
     // One frame into the window's target, the same path WM_PAINT takes.
     void paintFrame();
+    std::atomic<bool> m_painting{false}, m_paintAgain{false};  // see invalidate()
     // A throw inside the paint used to leave the window procedure as an unhandled exception, which Windows turns
     // into 0xC000041D and the program is gone with no word about what it was drawing. It is a line in events.log now,
     // and the program keeps running. The window procedures are guarded separately, in guardedProc.
     void paintFailure(const std::string& what);
 
     // fd::Host
-    void invalidate() override { if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE); }
+    // Asked for while the window is being painted (an animation always wants one more frame), it waits for the next tick.
+    // Windows hands out WM_TIMER only when nothing is left to paint, so a paint that asked for the next one at once kept
+    // a core busy and stopped the clock: the meters, the saving and the scripts all stood still until the motion ended.
+    void invalidate() override {
+        if (m_painting) m_paintAgain = true;
+        else if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
     bool paintNow() override {
         if (!m_hwnd || !m_canvas || !m_editor) return false;
         paintFrame();
@@ -1338,6 +1345,7 @@ void AppShell::paintFrame() {
     RECT rc{};
     GetClientRect(m_hwnd, &rc);
     m_canvas->begin();
+    m_painting = true;
     try {
         m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
     } catch (const std::exception& e) {
@@ -1345,6 +1353,7 @@ void AppShell::paintFrame() {
     } catch (...) {
         paintFailure("an unknown exception");
     }
+    m_painting = false;
     if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
         if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
             m_canvas = std::move(c.value());
@@ -1434,6 +1443,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_hwnd);
             return 0;
         }
+        if (std::exchange(m_paintAgain, false)) InvalidateRect(m_hwnd, nullptr, FALSE);
         g_beat.fetch_add(1, std::memory_order_relaxed);  // the watchdog's sign that the interface thread is alive
         // FILMDRAFT_CLICK: click a control once it has been laid out, so a picture can show what it opens. The click is
         // posted rather than sent, so the modal menu it opens runs its own loop while this timer keeps ticking.
