@@ -21,6 +21,7 @@ namespace {
 
 using qcore::storage::atomic_write_options;
 using qcore::storage::detail::cleanup_orphan_temps_with_backend;
+using qcore::storage::detail::write_file_atomic_streamed_with_backend;
 using qcore::storage::detail::write_file_atomic_with_backend;
 using qcore::storage::tests::fake_io_backend;
 
@@ -450,6 +451,66 @@ TEST_F(AtomicFileTest, AtomicFileArabicFilenameRoundTrip) {
   ASSERT_TRUE(cleaned.has_value()) << cleaned.error().to_string();
   EXPECT_TRUE(std::filesystem::exists(target));
   EXPECT_FALSE(std::filesystem::exists(orphan));
+}
+
+TEST_F(AtomicFileTest, StreamedWriteJoinsItsPartsInOrder) {
+  const auto target = dir_ / "data.bin";
+  auto result = write_file_atomic_streamed_with_backend(
+      fake_, target,
+      [](const qcore::storage::atomic_write_sink& append) {
+        for (const char* part : {"one ", "two ", "three"}) {
+          auto r = append(bytes_of(part));
+          if (!r.has_value()) {
+            return r;
+          }
+        }
+        return qcore::result<void>::ok();
+      },
+      {});
+  ASSERT_TRUE(result.has_value());
+  EXPECT_EQ(read_file(target), "one two three");
+  EXPECT_TRUE(temp_files_in(dir_).empty());
+}
+
+TEST_F(AtomicFileTest, StreamedProducerErrorKeepsOriginalAndCleansTemp) {
+  const auto target = dir_ / "data.bin";
+  ASSERT_TRUE(
+      write_file_atomic_with_backend(fake_, target, bytes_of("old"), {})
+          .has_value());
+  auto result = write_file_atomic_streamed_with_backend(
+      fake_, target,
+      [](const qcore::storage::atomic_write_sink& append) {
+        (void)append(bytes_of("half of it"));
+        return qcore::result<void>::err(
+            qcore::error{qcore::storage::errors::kStorageIoFailed,
+                         "the source went away", "test"});
+      },
+      {});
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().message, "the source went away");
+  EXPECT_EQ(read_file(target), "old");
+  EXPECT_TRUE(temp_files_in(dir_).empty());
+}
+
+TEST_F(AtomicFileTest, StreamedWriteFailureIsNotCommittedWhenTheProducerIgnoresIt) {
+  const auto target = dir_ / "data.bin";
+  ASSERT_TRUE(
+      write_file_atomic_with_backend(fake_, target, bytes_of("old"), {})
+          .has_value());
+  fake_.fail_write_after_bytes = 2;
+  fake_.write_failure_code = qcore::storage::errors::kStorageDiskFull;
+  auto result = write_file_atomic_streamed_with_backend(
+      fake_, target,
+      [](const qcore::storage::atomic_write_sink& append) {
+        (void)append(bytes_of("first part"));
+        (void)append(bytes_of("second part"));
+        return qcore::result<void>::ok();
+      },
+      {});
+  ASSERT_FALSE(result.has_value());
+  EXPECT_EQ(result.error().code, qcore::storage::errors::kStorageDiskFull);
+  EXPECT_EQ(read_file(target), "old");
+  EXPECT_TRUE(temp_files_in(dir_).empty());
 }
 
 TEST_F(AtomicFileTest, EmptyPayloadWritesEmptyFile) {

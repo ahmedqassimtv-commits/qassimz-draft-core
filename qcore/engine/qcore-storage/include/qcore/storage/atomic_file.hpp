@@ -18,6 +18,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 
 #include "qcore/result.hpp"
@@ -43,6 +44,19 @@ struct atomic_write_options {
 // missing parent).
 qcore::result<void> write_file_atomic(
     const std::filesystem::path& path, std::span<const std::uint8_t> data,
+    const atomic_write_options& options = {});
+
+// Appends the next bytes of the file being written. A failed append is final:
+// the producer returns the error it was given.
+using atomic_write_sink =
+    std::function<qcore::result<void>(std::span<const std::uint8_t>)>;
+
+// The same protocol for content that does not fit in memory: `produce` is
+// called once and hands the bytes to the sink in order. Nothing replaces the
+// target unless `produce` succeeds; its error is returned as it is.
+qcore::result<void> write_file_atomic_streamed(
+    const std::filesystem::path& path,
+    const std::function<qcore::result<void>(const atomic_write_sink&)>& produce,
     const atomic_write_options& options = {});
 
 // Removes orphaned atomic-write temp files (`*.qtmp-*`) directly inside

@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <span>
 #include <system_error>
 #include <vector>
@@ -151,6 +152,12 @@ int classify_parent_stat_error(const std::error_code& ec,
 qcore::result<void> write_file_atomic_with_backend(
     io_backend& backend, const std::filesystem::path& path,
     std::span<const std::uint8_t> data,
+    const atomic_write_options& options);
+
+// The streamed form; the span form above is one append of this one.
+qcore::result<void> write_file_atomic_streamed_with_backend(
+    io_backend& backend, const std::filesystem::path& path,
+    const std::function<qcore::result<void>(const atomic_write_sink&)>& produce,
     const atomic_write_options& options);
 
 qcore::result<void> cleanup_orphan_temps_with_backend(

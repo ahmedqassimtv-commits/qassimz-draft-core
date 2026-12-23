@@ -8,6 +8,7 @@
 // leaves either the old file intact or the new one complete, never a half-written document.
 #include <cstddef>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -20,6 +21,11 @@ std::filesystem::path pathFromUtf8(std::string_view utf8);
 
 Result<void> writeFileAtomic(const std::string& path, const void* data, std::size_t size);
 Result<void> writeFileAtomic(const std::string& path, std::string_view text);
+
+// The same write for a document too large to hold in memory: `produce` hands the bytes over in order, and the old
+// file is replaced only if it succeeds.
+using FileSink = std::function<Result<void>(const void* data, std::size_t size)>;
+Result<void> writeFileAtomic(const std::string& path, const std::function<Result<void>(const FileSink&)>& produce);
 
 // Removes temp files left by a write that was interrupted (call once per folder at start-up).
 void cleanupInterruptedWrites(const std::string& directory);

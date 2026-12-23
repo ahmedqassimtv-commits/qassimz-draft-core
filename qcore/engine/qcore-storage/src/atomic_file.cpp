@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -190,6 +191,20 @@ qcore::result<void> write_file_atomic_with_backend(
     io_backend& backend, const std::filesystem::path& path,
     std::span<const std::uint8_t> data,
     const atomic_write_options& options) {
+  return write_file_atomic_streamed_with_backend(
+      backend, path,
+      [data](const atomic_write_sink& append) { return append(data); },
+      options);
+}
+
+qcore::result<void> write_file_atomic_streamed_with_backend(
+    io_backend& backend, const std::filesystem::path& path,
+    const std::function<qcore::result<void>(const atomic_write_sink&)>& produce,
+    const atomic_write_options& options) {
+  if (!produce) {
+    return qcore::result<void>::err(storage_error(
+        qcore::errors::kInvalidArgument, "atomic write has no producer"));
+  }
   if (!valid_options(options)) {
     return qcore::result<void>::err(storage_error(
         qcore::errors::kInvalidArgument, "invalid atomic_write_options"));
@@ -272,7 +287,18 @@ qcore::result<void> write_file_atomic_with_backend(
   auto cleanup_temp = [&backend, &temp]() { (void)backend.remove(temp); };
   qcore::security::unique_file_handle handle = std::move(created).take_value();
 
-  auto written = backend.write_all(handle, data);
+  // A producer that swallows a failed append must not commit a file with a
+  // hole in it: the first failure is kept here and decides the outcome.
+  qcore::result<void> appended = qcore::result<void>::ok();
+  auto written = produce([&](std::span<const std::uint8_t> bytes) {
+    if (appended.has_value()) {
+      appended = backend.write_all(handle, bytes);
+    }
+    return appended;
+  });
+  if (!appended.has_value()) {
+    written = appended;
+  }
   if (!written.has_value()) {
     (void)backend.close(handle);
     cleanup_temp();
@@ -325,6 +351,14 @@ qcore::result<void> write_file_atomic(const std::filesystem::path& path,
                                       const atomic_write_options& options) {
   return detail::write_file_atomic_with_backend(detail::default_io_backend(),
                                                 path, data, options);
+}
+
+qcore::result<void> write_file_atomic_streamed(
+    const std::filesystem::path& path,
+    const std::function<qcore::result<void>(const atomic_write_sink&)>& produce,
+    const atomic_write_options& options) {
+  return detail::write_file_atomic_streamed_with_backend(
+      detail::default_io_backend(), path, produce, options);
 }
 
 qcore::result<void> cleanup_orphan_temps(
