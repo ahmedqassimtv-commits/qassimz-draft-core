@@ -646,16 +646,17 @@ void Editor::startPlayback() {
     m_audioWarned = false;
     qd_playback* pb = m_pb;
     // The chosen default output, by the device id the engine knows it by (the page lists device names).
-    std::string device;
-    if (const std::string want = prefString("Audio Hardware", "Default output", ""); !want.empty()) {
-        if (const auto j = Json::parse(qd_audio_devices_json()); j && j.value().isArray())
-            for (const auto& d : j.value().asArray())
-                if (d.at("name").isString() && d.at("name").asString() == want) {
-                    device = d.at("id").isString() ? d.at("id").asString() : std::string();
-                    break;
-                }
-    }
-    std::thread([slot, pb, device] {
+    // Finding it lists the devices, which can take a second, so the opener does that too.
+    const std::string want = prefString("Audio Hardware", "Default output", "");
+    std::thread([slot, pb, want] {
+        std::string device;
+        if (!want.empty())
+            if (const auto j = Json::parse(qd_audio_devices_json()); j && j.value().isArray())
+                for (const auto& d : j.value().asArray())
+                    if (d.at("name").isString() && d.at("name").asString() == want) {
+                        device = d.at("id").isString() ? d.at("id").asString() : std::string();
+                        break;
+                    }
         qd_audio_output* out = qd_audio_output_open(pb, device.empty() ? nullptr : device.c_str());
         std::lock_guard lk(slot->m);
         if (audioDeliverLocked(*slot, out) && out) qd_audio_output_close(out);
@@ -1631,7 +1632,13 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
-        if (checked(cmd)) workspaceCall("workspace.close", "\"panel\":\"" + it->second + "\"");
+        // A panel that is open behind another tab comes to the front; only one that is in front already closes.
+        const auto group = std::find_if(m_groups.begin(), m_groups.end(), [&](const Group& g) {
+            return std::find(g.panels.begin(), g.panels.end(), it->second) != g.panels.end();
+        });
+        const bool behind = group != m_groups.end() && group->panels[std::size_t(std::clamp(group->active, 0, int(group->panels.size()) - 1))] != it->second;
+        if (checked(cmd) && behind) workspaceCall("workspace.activate", "\"panel\":\"" + it->second + "\"");
+        else if (checked(cmd)) workspaceCall("workspace.close", "\"panel\":\"" + it->second + "\"");
         else {
             // Where a panel goes when the board does not draw it: the monitors open beside the Program monitor, the
             // panels of the right column beside Properties. The board's own placement still wins when it has one.
@@ -2069,6 +2076,10 @@ void Editor::animatingFor(float ms) {
 
 void Editor::tick() {
     colourTick();
+    {
+        std::lock_guard lk(m_devices->m);
+        if (std::exchange(m_devices->fresh, false)) m_host.invalidate();
+    }
     autoSave();
     keepRecoveryCopy();
     if (!m_hover.empty() && !m_tipShown && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {

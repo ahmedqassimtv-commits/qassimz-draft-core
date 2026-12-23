@@ -59,6 +59,15 @@ double num(const Json& node, const char* key, double fallback) {
     return p && p->at("value").isNumber() ? p->at("value").asNumber() : fallback;
 }
 
+// The plate a name and a role need, never narrower than `least`: the lines by their letters at Barlow's average
+// width (SemiBold, and Regular a little narrower), and the board's 12 px of its 22 px name on both sides.
+double titlePlateWidth(double least, const std::string& name, double nameSize, const std::string& role, double roleSize) {
+    const auto wide = [](const std::string& s, double size) {
+        return double(std::count_if(s.begin(), s.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; })) * size * 0.525;
+    };
+    return std::max(least, std::max(wide(name, nameSize), wide(role, roleSize) * 0.88) + 2 * 12.0 / 22.0 * nameSize);
+}
+
 std::string str(const Json& node, const char* key, const std::string& fallback) {
     const Json* p = paramOf(node, key);
     return p && p->at("value").isString() ? p->at("value").asString() : fallback;
@@ -127,10 +136,11 @@ qd_id Editor::addTitleGraphic(const std::string& name, const std::string& role) 
     const auto fs = [w](float cardPx) { return double(cardPx) / kPicW * double(w); };
 
     const double nameSize = fs(kNameSize), roleSize = fs(kRoleSize);
-    const double plateX = fx(kPlateX), plateY = fy(kPlateY), plateW = fs(kPlateW), plateH = fs(kPlateH);
+    const double plateX = fx(kPlateX), plateY = fy(kPlateY), plateH = fs(kPlateH);
     const double barX = fx(kBarX), barY = fy(kBarY), barW = fs(kBarW), barH = fs(kBarH);
     // A text node is placed by its middle, and the board's two lines are centred in the plate, so both are placed on
-    // the plate's centre.
+    // the plate's centre. A longer line than the board's takes a wider plate instead of running over its edges.
+    const double plateW = titlePlateWidth(fs(kPlateW), name, nameSize, role, roleSize);
     const double lineCx = plateX + plateW / 2.0;
     const double nameCy = fy(kNameY) + fs(kNameH) / 2.0, roleCy = fy(kRoleY) + fs(kRoleH) / 2.0;
 
@@ -149,7 +159,8 @@ qd_id Editor::addTitleGraphic(const std::string& name, const std::string& role) 
     nameParams["weight"] = animatedNum(3);  // SemiBold, as the board's 600
     nameParams["fill"] = animatedColor(1, 1, 1, 1);
     nameParams["align"] = animatedNum(0);      // centred, as the board's two lines are in the plate
-    nameParams["direction"] = animatedNum(2);  // left to right
+    nameParams["direction"] = animatedNum(0);  // as its own first letter reads: an Arabic name is written from the right
+    nameParams["font"] = std::string("Barlow");  // the board's; without one the engine takes its own default
     nameParams["position"] = animatedVec(lineCx, nameCy);
     nameParams["max_width"] = animatedNum(plateW * 1.2);
 
@@ -172,7 +183,8 @@ qd_id Editor::addTitleGraphic(const std::string& name, const std::string& role) 
     roleParams["fill"] = animatedColor(srgbToLinear(0xF0 / 255.0), srgbToLinear(0xA3 / 255.0),
                                         srgbToLinear(0x4A / 255.0), 1.0);  // the board's #F0A34A
     roleParams["align"] = animatedNum(0);
-    roleParams["direction"] = animatedNum(2);
+    roleParams["direction"] = animatedNum(0);
+    roleParams["font"] = std::string("Barlow");
     roleParams["position"] = animatedVec(lineCx, roleCy);
     roleParams["max_width"] = animatedNum(plateW * 1.2);
 
@@ -332,6 +344,18 @@ void Editor::commitTitleText() {
         qd_effect_set_string(m_project, m_seq, m_titleClip, m_title.role, "text", r.c_str())) {
         m_title.roleText = r;
         changed = true;
+    }
+    // The plate grows with a line it can no longer hold, and both lines stay in its middle.
+    const double wide = titlePlateWidth(m_title.plateW, m_title.nameText, m_title.nameSize, m_title.roleText, m_title.roleSize);
+    if (changed && m_title.plate && wide > m_title.plateW + 0.5) {
+        const double by = (wide - m_title.plateW) / 2;
+        const double size[2] = {wide, m_title.plateH};
+        const double namePos[2] = {m_title.nameX + by, m_title.nameY}, rolePos[2] = {m_title.roleX + by, m_title.roleY};
+        qd_effect_set(m_project, m_seq, m_titleClip, m_title.plate, "size", size, 2, -1);
+        qd_effect_set(m_project, m_seq, m_titleClip, m_title.name, "position", namePos, 2, -1);
+        if (m_title.role) qd_effect_set(m_project, m_seq, m_titleClip, m_title.role, "position", rolePos, 2, -1);
+        setTitleWidth(wide * 1.2);
+        refreshTitleLayer();
     }
     if (changed) edited();
 }

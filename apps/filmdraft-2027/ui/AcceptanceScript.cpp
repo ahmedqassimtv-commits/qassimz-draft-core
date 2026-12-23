@@ -112,6 +112,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         m_prefs[prefName] = prm.at("value");
         applyLanguage();
         rebuildColors();
+        savePrefs();  // opening Preferences reads them again
     } else if (name == "ui.theme") {
         setTheme(strp(prm, "name"));
     } else if (name == "ui.hover" || name == "ui.drag") {
@@ -153,8 +154,10 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         // By index into the timeline's own clip list, so a step names the clip the window shows.
         const int idx = int(nump(prm, "index", -1));
         if (idx < 0 || std::size_t(idx) >= m_clips.size()) return "clip.select: no clip at index " + std::to_string(idx);
+        const double start = m_clips[std::size_t(idx)].start;
         m_selected = {m_clips[std::size_t(idx)].id};
-        seek(m_clips[std::size_t(idx)].start);
+        seek(start);
+        refresh();  // the panels show the clip, as after a click on it
     } else if (name == "clip.split") {
         // Split at the playhead, on every unlocked track (Premiere's Ctrl+K with nothing selected).
         if (!m_project) return "clip.split: no project";

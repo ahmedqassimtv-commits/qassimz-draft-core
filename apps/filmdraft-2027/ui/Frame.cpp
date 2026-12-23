@@ -485,7 +485,7 @@ void Editor::paintHome(float w, float h) {
         m_c->strokeRoundRect(card, 8, 1, T(C::panelRing));
         m_c->fillRoundRect({card.x + 12, card.y + 12, 32, 32}, 6, T(rgba(0xF0A34A26)));
         const Rect cardTitle{card.x + 54, card.y + 12, 240, 15};
-        iconOnLabel(n.icon, card.x + 20, cardTitle, 16, C::accent);
+        icon(n.icon, {card.x + 20, card.y + 20, 16, 16}, C::accent);  // the middle of its tile
         text(n.title, cardTitle, 13, C::textStrong, 600);
         TextStyle body;
         body.size = 12;
@@ -682,6 +682,13 @@ void Editor::paintGroup(const Group& g) {
     float x = r.x + S::tabX;
     bool overflow = false;
     std::vector<int> hidden;
+    const auto tabNeed = [&](int i) {
+        const std::string& p = g.panels[std::size_t(i)];
+        return (p == "timeline" ? 16.f : 0.f) + std::min(measure(panelTitle(p), 12), r.w - 60) + 6 + S::tabMenuIcon;
+    };
+    // The panel in front always has its tab in the row: the ones before it give way when there is no room for all.
+    const int front = std::clamp(g.active, 0, int(g.panels.size()) - 1);
+    const float frontNeed = tabNeed(front) + S::tabGap;
     for (int i = 0; i < int(g.panels.size()); ++i) {
         const std::string& p = g.panels[std::size_t(i)];
         const std::string title = panelTitle(p);
@@ -689,7 +696,8 @@ void Editor::paintGroup(const Group& g) {
         const float tw = std::min(measure(title, 12), r.w - 60);
         const float lead = isTimeline ? 16.f : 0.f;  // the sequence tab's close button (C-Tabs)
         const float need = lead + tw + 6 + S::tabMenuIcon;
-        if (overflow || x + need > r.right() - 40) {
+        const float keep = i < front ? frontNeed : 0;
+        if (i != front && (overflow || x + need + keep > r.right() - 40)) {
             overflow = true;
             hidden.push_back(i);
             continue;

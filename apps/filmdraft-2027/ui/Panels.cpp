@@ -917,8 +917,8 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
             mark -= 16;
             const Rect badge{mark, y + th - 15, 15, 13};
             m_c->fillRoundRect(badge, 2, rgba(0x000000CC));
-            m_c->strokeRoundRect(badge, 2, 1, sound ? T(C::text) : T(C::accent));
-            icon(sound ? "wave-audio" : "film", {badge.x + 2, badge.y + 1, 11, 11}, sound ? C::text : C::accent);
+            m_c->strokeRoundRect(badge, 2, 1, sound ? C::text : T(C::accent));  // the chip is dark in every theme
+            m_c->drawSvg(m_paths.icons + (sound ? "/wave-audio.svg" : "/film.svg"), {badge.x + 2, badge.y + 1, 11, 11}, sound ? C::text : T(C::accent));
         }
         std::string d = m.still ? std::string() : timecode(m.duration, m.fps > 0 ? m.fps : m_fps);
         while (d.size() > 4 && (d[0] == '0' || d[0] == ':')) d.erase(0, 1);  // 5:00, 57:37:19

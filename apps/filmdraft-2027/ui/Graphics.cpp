@@ -521,7 +521,7 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             // Every imported item on the timeline, one after another (as dropping them on an empty timeline does).
             std::vector<std::string> paths;
             for (const auto& m : m_media) paths.push_back(m.path);
-            if (!paths.empty()) sequenceFromFiles(paths, "Sequence 01");
+            if (!paths.empty()) sequenceFromFiles(paths, "Sequence 01"), edited();
         } else if (name == "ui.clickHit") {
             // A real click on a real region: the same mouseDown/mouseUp the window sends, at the centre of what the
             // last paint registered. It is how a CI run reaches an interactive handler the other steps skip.

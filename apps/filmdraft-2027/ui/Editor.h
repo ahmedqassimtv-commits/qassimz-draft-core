@@ -510,6 +510,7 @@ public:
     }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
+    bool checkedForTests(const std::string& cmd) const { return checked(cmd); }
     int accountGate() const { return m_gate; }
     bool signInShown() const { return m_requireSignIn && m_gate != 0; }
     void startAccount();  // at launch: the stored session, checked; checks in with the server when it is time
@@ -1548,6 +1549,17 @@ public:
         bool gaveUp = false;            // the wait is over: play silently, do not open another one for this playback
     };
     std::shared_ptr<AudioSlot> m_audio;
+    // The sound devices, asked for off the interface thread: Windows can take a second to list them, and Preferences
+    // read the list several times in every paint, which froze the program on a page with one. The page shows what is
+    // known and is painted again when the answer comes; the list is asked for again when it is older than a few seconds.
+    struct DeviceList {
+        std::mutex m;
+        qd::Json devices = qd::Json::array();
+        bool asking = false, fresh = false;
+        std::chrono::steady_clock::time_point at{};
+    };
+    std::shared_ptr<DeviceList> m_devices = std::make_shared<DeviceList>();
+    qd::Json audioDevices();
     std::chrono::steady_clock::time_point m_audioAsked;  // when the open was started
     bool m_audioWarned = false;                          // the one thing said when the device does not answer
     // For the test: what the opener does when the device answers after the editor has let go. Returns true when the

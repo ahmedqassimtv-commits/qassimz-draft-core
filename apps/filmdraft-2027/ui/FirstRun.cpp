@@ -1,6 +1,6 @@
 // FilmDraft Pro 2027 - first run (board FirstRun, its drawn Workspace step): which workspace the program opens in,
-// and whether tips are shown while working. The board draws four steps; only the Workspace step has a board, so the
-// step list shows the one step that exists and the program goes straight from it to Home.
+// and whether tips are shown while working. The board draws four steps; only the Workspace step has a board, so it is
+// asked as one question and the program goes straight from it to Home.
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -19,9 +19,11 @@ constexpr float kRadioY = 300.47f;
 constexpr float kCardsX[4] = {216, 411, 606, 801};
 constexpr float kCheckY = 390.47f;
 constexpr float kCheckX = 216;
-constexpr float kBackX = 855.11f, kBackW = 47.8f, kButtonY = 439.47f, kContinueX = 912.91f, kContinueW = 71.09f;
-constexpr float kStepY = 495.47f, kStepW = 197.5f, kStepH = 92, kStepX = 397.5f;
+constexpr float kButtonY = 439.47f, kContinueX = 912.91f, kContinueW = 71.09f;
+constexpr float kStepY = 495.47f;
 constexpr float kDotsY = 447.47f;
+constexpr float kTopY = 90.53f, kBottomY = 475.47f;  // the card, without the line that counted the steps
+constexpr float kSkipW = 57.77f, kSkipX = kContinueX - 16 - kSkipW;  // where Back was
 const char* kWorkspaces[4] = {"Editing", "Color", "Audio", "Captions and Graphics"};
 }  // namespace
 
@@ -35,29 +37,30 @@ void Editor::paintFirstRun(float w, float h) {
     }
     const Board& bd = *m_firstRunBoard;
     const float zoom = std::min({1.f, (w - 40) / kCardW, (h - 40) / kCardH});
-    const float ox = std::round((w - kCardW * zoom) / 2), oy = std::round((h - kCardH * zoom) / 2);
+    const float ox = std::round((w - kCardW * zoom) / 2), oy = std::round(h / 2 - (kTopY + kBottomY) / 2 * zoom);
     auto sx = [&](float v) { return ox + v * zoom; };
     auto sy = [&](float v) { return oy + v * zoom; };
     auto near = [](float a, float b) { return std::abs(a - b) < 0.75f; };
     // What the program draws live: the card rings and radios (the choice), the one checkbox it can honour, the
     // buttons, the step list, the step label and the progress bar. Everything else is the board.
     auto skip = [&](const BoardItem& it) {
+        // One question is asked, so nothing that counts steps is drawn: the label, the dots, Back, and the row of step
+        // cards under the card. The board's backdrop is a picture with that row in it, so it goes too and the window
+        // is one plain ground from edge to edge.
+        if (it.r.y >= kStepY - 1) return true;
+        if (it.r.w > 1100) return true;
         if (it.kind == BoardItem::Kind::Text) {
-            static const char* kHidden[] = {"STEP 2 OF 4", "Step 1 · done", "Welcome", "Sign in, or continue offline",
-                                            "Step 2",          "Workspace",      "Pick where you start",
-                                            "Step 3",          "Media and cache", "Where proxies and cache go",
-                                            "Step 4",          "First project",  "Open the sample project or start new",
-                                            "Back",            "Continue",       "Show tips while I work",
+            static const char* kHidden[] = {"STEP 2 OF 4", "Skip setup", "Back", "Continue", "Show tips while I work",
                                             "Use Premiere Pro keyboard shortcuts", "Turn on GPU acceleration"};
             for (const char* s : kHidden)
                 if (it.text == s) return true;
             return false;
         }
         if (it.kind == BoardItem::Kind::Box) {
+            if (near(it.r.w, 820) && it.r.h > 100) return true;                  // the card itself, drawn below
             if (near(it.r.y, kCardsY) && near(it.r.w, kCardBoxW)) return true;  // a card's ring
             if (near(it.r.y, kRadioY) && near(it.r.w, 14)) return true;         // a card's radio
             if (near(it.r.y, kCheckY) && near(it.r.w, 14)) return true;         // a checkbox
-            if (near(it.r.y, kStepY) && near(it.r.w, kStepW)) return true;      // a step card
             if (near(it.r.y, kButtonY) && it.r.h < 30) return true;             // Back / Continue
             if (near(it.r.y, kDotsY)) return true;                              // the progress dots
             return false;
@@ -65,10 +68,11 @@ void Editor::paintFirstRun(float w, float h) {
         if (it.kind == BoardItem::Kind::Image) return near(it.r.y, 392.47f) && near(it.r.w, 10);  // a check glyph
         return false;
     };
+    m_c->fillRect({0, 0, w, h}, T(rgb(0x111111)));
+    const Rect sheet{sx(190), sy(kTopY), 820 * zoom, (kBottomY - kTopY) * zoom};
+    m_c->fillRoundRect(sheet, 10 * zoom, T(C::panel));
+    m_c->strokeRoundRect(sheet, 10 * zoom, 1, T(C::panelRing));
     drawBoard(*m_c, bd, ox, oy, zoom, skip, nullptr);
-
-    // STEP 1 OF 1: the one step this build has (the board's flow has four; three have no board).
-    text("STEP 1 OF 1", {sx(216), sy(96), 200 * zoom, 14 * zoom}, 11 * zoom, C::accent, 600);
 
     // The four workspaces as the board's cards; the chosen one takes the board's own selected ring and radio.
     for (int i = 0; i < 4; ++i) {
@@ -120,26 +124,13 @@ void Editor::paintFirstRun(float w, float h) {
         };
     }
 
-    // Back has nothing to go back to (this is the first step), so it is drawn disabled, as on the board's colours.
-    const Rect back{sx(kBackX), sy(kButtonY), kBackW * zoom, 24 * zoom};
-    m_c->fillRoundRect(back, 12 * zoom, T(C::control));
-    text("Back", {back.x, back.y + 4 * zoom, back.w, 15 * zoom}, 12 * zoom, C::textOff, 400, 1);
     const Rect cont{sx(kContinueX), sy(kButtonY), kContinueW * zoom, 24 * zoom};
     m_c->fillRoundRect(cont, 12 * zoom, T(hot("fr:continue") ? rgb(0xF5B366) : C::accent));
     text("Continue", {cont.x, cont.y + 4 * zoom, cont.w, 15 * zoom}, 12 * zoom, C::onAccent, 600, 1);
     hit(cont, "fr:continue", Cursor::Hand).down = [this](const Mouse&) { finishFirstRun(false); };
-    hit({sx(787.34f), sy(kButtonY), 58 * zoom, 24 * zoom}, "fr:skip", Cursor::Hand).down = [this](const Mouse&) { finishFirstRun(true); };
-
-    // The step list: the one step that exists, in the board's step-2 card.
-    const Rect step{sx(kStepX), sy(kStepY), kStepW * zoom, kStepH * zoom};
-    m_c->fillRoundRect(step, 6 * zoom, T(rgb(0x1E1E1E)));
-    m_c->strokeRoundRect(step, 6 * zoom, 1, T(C::accent));
-    text("Step 1", {sx(kStepX + 12), sy(kStepY + 11), 120 * zoom, 13 * zoom}, 11 * zoom, C::accent);
-    text("Workspace", {sx(kStepX + 12), sy(kStepY + 31), 160 * zoom, 14 * zoom}, 12 * zoom, C::textStrong);
-    text("Pick where you start", {sx(kStepX + 12), sy(kStepY + 51), 180 * zoom, 14 * zoom}, 11.5f * zoom, C::textFaint);
-
-    // The progress bar: one step, so one amber segment (the board's four dots mark four steps).
-    m_c->fillRoundRect({sx(216), sy(kDotsY), 28 * zoom, 8 * zoom}, 4 * zoom, T(C::accent));
+    const Rect skipR{sx(kSkipX), sy(kButtonY), kSkipW * zoom, 24 * zoom};
+    text("Skip setup", {skipR.x - 20 * zoom, skipR.y + 4 * zoom, skipR.w + 20 * zoom, 15 * zoom}, 12 * zoom, hot("fr:skip") ? C::textStrong : C::text, 400, 2);
+    hit(skipR, "fr:skip", Cursor::Hand).down = [this](const Mouse&) { finishFirstRun(true); };
 }
 
 void Editor::finishFirstRun(bool skipped) {

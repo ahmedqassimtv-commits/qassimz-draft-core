@@ -1493,6 +1493,40 @@ FTEST(filmdraft2027_add_tracks_asks_for_both_counts_and_adds_them) {
     FCHECK(v3 == v2 && a3 == a2);
 }
 
+FTEST(filmdraft2027_a_long_name_takes_a_wider_plate) {
+    FakeHost host(freshDir("fd2027_title_long"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    ed.command("Sequence…");
+    FCHECK(ed.key(fd::KeyEnter, 0));
+    ed.command("layer:text");
+    const auto before = ed.titlePlateForTests();
+    FCHECK(before.size() == 4);
+    (*ed.dialogTextForTests())["text"] = "Abdelrahman Mohamed Elsharkawy";
+    FCHECK(ed.key(fd::KeyEnter, 0));
+    const auto after = ed.titlePlateForTests();
+    FCHECK(after.size() == 4 && after[2] > before[2] * 1.8);
+    FCHECK(std::abs(after[0] - before[0]) < 1.0);  // it grows to the right; the bar stays where it is
+    FCHECK(std::abs(ed.titleNumForTests("position.x") - (after[0] + after[2] / 2)) < 1.0);
+}
+
+// Window > a panel that is open behind another tab brings it to the front; it used to close it.
+FTEST(filmdraft2027_the_window_menu_brings_a_hidden_panel_to_the_front) {
+    FakeHost host(freshDir("fd2027_window_front"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    ed.command("History");  // the layout is worked out (a window's first paint does it)
+    FCHECK(ed.checkedForTests("Effect Controls"));
+    ed.command("Effect Controls");
+    FCHECK(ed.checkedForTests("Effect Controls"));   // still there
+    ed.command("Effect Controls");
+    FCHECK(!ed.checkedForTests("Effect Controls"));  // it was in front, so now it closes
+}
+
 FTEST(filmdraft2027_the_title_tool_edits_the_graphic_the_board_draws) {
     // Board TitleEdit: a title is one graphic - the dark plate, the amber bar, the role line and the name - so the
     // whole lower third moves and scales as one object, and the tool writes the nodes the engine really has.
@@ -1530,6 +1564,7 @@ FTEST(filmdraft2027_the_title_tool_edits_the_graphic_the_board_draws) {
     (*ed.dialogTextForTests())["role"] = "Boat captain · Aswan";
     FCHECK(ed.key(fd::KeyEnter, 0));
     FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(std::abs(ed.titlePlateForTests()[2] - wantW) < 1.0);  // the board's own words fit the board's plate
     // The box moves the whole graphic: the plate and the name both shift by the same amount, so their spacing holds
     ed.titleMoveForTests(120.0, -80.0);
     const auto moved = ed.titlePlateForTests();

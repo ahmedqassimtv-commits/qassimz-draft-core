@@ -424,9 +424,12 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
                                     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, style.size * scale, L"",
                                     &format)))
         return nullptr;
-    format->SetTextAlignment(style.align == Align::Center     ? DWRITE_TEXT_ALIGNMENT_CENTER
-                             : style.align == Align::Trailing ? DWRITE_TEXT_ALIGNMENT_TRAILING
-                                                              : DWRITE_TEXT_ALIGNMENT_LEADING);
+    // Align says the side of the box; DirectWrite's leading side is the right one when the line reads from the right.
+    const bool right = (style.align == Align::Trailing) != style.fromRight;
+    format->SetTextAlignment(style.align == Align::Center ? DWRITE_TEXT_ALIGNMENT_CENTER
+                             : right                      ? DWRITE_TEXT_ALIGNMENT_TRAILING
+                                                          : DWRITE_TEXT_ALIGNMENT_LEADING);
+    if (style.fromRight) format->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
     format->SetParagraphAlignment(style.wrap ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     format->SetWordWrapping(style.wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
     if (style.ellipsis) {
@@ -449,7 +452,8 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
 ComPtr<IDWriteTextFormat> Canvas::Impl::format(const TextStyle& style) {
     const std::string key = std::string(style.family) + "|" + std::to_string(style.size * scale.factor()) + "|" +
                             std::to_string(int(style.weight)) + "|" + std::to_string(int(style.align)) + "|" +
-                            std::to_string(style.wrap) + "|" + std::to_string(style.lineHeight) + "|" + std::to_string(style.ellipsis);
+                            std::to_string(style.wrap) + "|" + std::to_string(style.lineHeight) + "|" + std::to_string(style.ellipsis) +
+                            "|" + std::to_string(style.fromRight);
     auto& f = formats[key];
     if (!f) f = makeFormat(dwrite.Get(), fonts.Get(), fallback.Get(), style, scale.factor());
     return f;
@@ -485,6 +489,7 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     if (m->mirror) st.align = style.align == Align::Leading ? Align::Trailing
                              : style.align == Align::Trailing ? Align::Leading
                                                               : Align::Center;
+    st.fromRight = readsFromRight(utf8);
     ComPtr<IDWriteTextFormat> format = m->format(st);
     if (!format) return qd::makeError("draftui: text format");
     HRESULT h = S_OK;

@@ -27,7 +27,12 @@ struct TextStyle {
     bool wrap = false;       // break lines at the box's width (top-aligned); otherwise one line, centred vertically
     float lineHeight = 0;    // design px between baselines when wrapping (0 = the font's own)
     bool ellipsis = false;   // a line too long for its box ends in "…" instead of being cut
+    bool fromRight = false;  // the line reads from the right; Canvas::text sets it from the text (readsFromRight)
 };
+
+// A line reads the way its first letter does: "المشروع: Tour 20" starts at the right with the Arabic word, and its
+// full stop, brackets and numbers fall where an Arabic reader looks for them. Digits and signs do not decide.
+bool readsFromRight(std::string_view utf8);
 
 class Canvas {
 public:

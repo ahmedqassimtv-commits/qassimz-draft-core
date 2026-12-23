@@ -438,8 +438,11 @@ public:
         const auto end = GetTickCount64() + ULONGLONG(std::max(0, ms));
         do {
             for (MSG msg; PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);) {
+                // The run's own pointer is the only one: a mouse moving over the window would hover and click in it.
+                if ((msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST) || msg.message == WM_MOUSELEAVE) continue;
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
+                if (GetTickCount64() >= end) break;  // an animation always has one more frame to paint
             }
             Sleep(5);
         } while (GetTickCount64() < end);
