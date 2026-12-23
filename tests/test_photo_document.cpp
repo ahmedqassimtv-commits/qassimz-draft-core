@@ -497,7 +497,9 @@ PTEST(photo_effects_keep_to_the_shape) {
     // Strokes stand where they are told, whole pixels wide.
     for (const auto& [side, first, last] : std::initializer_list<std::tuple<const char*, int, int>>{{"outside", 80, 82}, {"inside", 77, 79}}) {
         Document d = square();
-        PCHECK(did(d, "effect.set", (std::string(R"({"effect":"stroke","colour":"#0000FF","size":3,"side":")") + side + "\"}").c_str()));
+        // Built outside the check: MSVC 14.44 misreads a raw string next to an escaped quote inside a macro's argument.
+        const std::string stroke = std::string(R"({"effect":"stroke","colour":"#0000FF","size":3,"side":")") + side + "\"}";
+        PCHECK(did(d, "effect.set", stroke.c_str()));
         PCHECK(at(d, first, 60) == (Px{0, 0, 255, 255}) && at(d, last, 60) == (Px{0, 0, 255, 255}) && at(d, first - 1, 60)[2] == 20 && at(d, last + 1, 60)[2] == (last == 82 ? 255 : 255));
     }
     // An overlay takes the edge's softness and leaves nothing of the colour under it.
