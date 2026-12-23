@@ -158,7 +158,7 @@ void Editor::timelineView(float x, float y) {
     line();
     row("Show Audio Waveforms");
     row("Rectified Audio Waveforms");
-    row("Logarithmic Waveform Scaling", false);
+    row("Logarithmic Waveform Scaling");
     row("Show Volume Line");
     row("Show Audio Names");
     line();
@@ -177,7 +177,7 @@ void Editor::timelineView(float x, float y) {
     const std::string c = menu(items, x, y);
     if (c.rfind("view:", 0) == 0) {
         const std::string what = c.substr(5);
-        static const std::set<std::string> off{"Show Clip Durations", "Show Opacity Line", "Fill Tracks", "Logarithmic Waveform Scaling", "Thumbnails at Both Ends", "Thumbnails Along the Clip"};
+        static const std::set<std::string> off{"Show Clip Durations", "Show Opacity Line", "Fill Tracks", "Thumbnails at Both Ends", "Thumbnails Along the Clip"};
         const bool on = !shows(what.c_str(), !off.count(what));
         m_prefs[prefKey("Timeline view", what)] = on;
         if (on && what == "Thumbnails at Both Ends") m_prefs[prefKey("Timeline view", "Thumbnails Along the Clip")] = false;

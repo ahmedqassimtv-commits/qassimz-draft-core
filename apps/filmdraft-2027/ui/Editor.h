@@ -1395,7 +1395,8 @@ private:
     std::string hintText() const;
     void paintHints(const Rect& r);
     Rect m_tlTracks;
-    float m_videoHeight = 1, m_audioHeight = 1;
+    static constexpr float kAudioHeight = 1.6f;  // of a track: room for a waveform that can be read under the clip's name
+    float m_videoHeight = 1, m_audioHeight = kAudioHeight;
     struct StillsCloser { void operator()(qd_stills* s) const { qd_stills_free(s); } };
     std::unique_ptr<qd_stills, StillsCloser> m_stills;  // the pictures on the clips
     void paintPictures(const ClipView& c, const Rect& area);
@@ -1617,7 +1618,7 @@ private:
     std::string m_projectPath, m_projectName = "Untitled", m_seqName = "Sequence 01";
     bool m_dirty = false;    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
     int m_seqW = 1920, m_seqH = 1080;
-    float m_quality = 0.5f;  // Program playback resolution: 1/2 (Premiere's default)
+    float m_quality = 1.f, m_sourceQuality = 1.f;  // playback resolution of the Program and Source monitors: Full until a person asks for less
     std::vector<TrackView> m_tracks;
     std::vector<ClipView> m_clips;
     std::vector<MediaView> m_media;

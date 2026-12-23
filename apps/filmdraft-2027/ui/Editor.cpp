@@ -1043,7 +1043,7 @@ void Editor::openInSource(int index) {
     qd_clip_add_media_linked(m_src.project, m_src.seq, m_src.hasVideo ? v : 0, m_src.hasAudio ? a : 0, m.path.c_str(), 0, 0,
                              m_src.duration, ids, 4);
     scriptTrace("openInSource: clip added");
-    m_src.pb = qd_playback_create(m_src.project, m_src.seq, 0.5f);
+    m_src.pb = qd_playback_create(m_src.project, m_src.seq, m_sourceQuality);
     scriptTrace("openInSource: playback created");
     if (m_src.pb) qd_playback_seek(m_src.pb, 0);
     scriptTrace("openInSource: sought");

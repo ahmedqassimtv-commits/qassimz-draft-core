@@ -703,7 +703,7 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
         qd_waveform_columns(held.get(), ch, c.sourceIn + from, c.sourceIn + to, all, m_waveColumns.data());
         if (c.reverse) std::reverse(m_waveColumns.begin(), m_waveColumns.end());
         if (standing)
-            waveform::drawStanding(m_waveColumns, reach, rows, 1.f, body, shows("Logarithmic Waveform Scaling", false), m_wavePixels);
+            waveform::drawStanding(m_waveColumns, reach, rows, 1.f, body, shows("Logarithmic Waveform Scaling"), m_wavePixels);
         else
             waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, m_wavePixels);
         m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, {x0, wave.y + float(ch) * lane + (lane - float(rows) / k), float(columns) / k, float(rows) / k});

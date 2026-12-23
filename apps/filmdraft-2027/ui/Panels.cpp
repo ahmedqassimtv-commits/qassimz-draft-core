@@ -326,9 +326,8 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         }
         command(menu(items, fitX, y1 + 26));
     });
-    const std::string q = program ? qualityLabel(m_quality) : "1/2";
+    const std::string q = qualityLabel(program ? m_quality : m_sourceQuality);
     dropdown(side + ":quality", {chipX, y1 + 4, chipW, 20}, q, [this, program, chipX, y1] {
-        if (!program) return;
         std::vector<MenuItem> items;
         // The resolutions the engine can render at. The playback quality is a multiplier on the frame's size, so 1/8
         // and 1/16 are real sizes the engine renders, not labels: a render at 0.125 comes back one eighth as wide.
@@ -338,10 +337,15 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             MenuItem it;
             it.label = label;
             it.command = cmd;
-            it.checked = checked(cmd);
+            it.checked = program ? checked(cmd) : std::string(qualityLabel(m_sourceQuality)) == label;
             items.push_back(it);
         }
-        command(menu(items, chipX, y1 + 26));
+        const std::string chosen = menu(items, chipX, y1 + 26);
+        if (program) return command(chosen);
+        if (chosen.rfind("quality:", 0) != 0) return;
+        m_sourceQuality = std::stof(chosen.substr(8));
+        if (m_src.pb) qd_playback_set_quality(m_src.pb, m_sourceQuality);
+        m_host.invalidate();
     });
     const auto monitorMenu = [this](float x, float y) {
         if (const Menu* m = m_menus.contextMenu("PROGRAM MONITOR")) {
@@ -1500,7 +1504,7 @@ void Editor::paintTimeline(const Rect& b) {
                     (pictures ? m_videoHeight : m_audioHeight) = std::clamp(h0 * std::pow(2.f, (top ? mm.y - y0 : y0 - mm.y) / 60.f), 0.6f, 6.f);
                 }, nullptr, Cursor::SizeNS);
             };
-            end.dbl = [this, pictures](const Mouse&) { (pictures ? m_videoHeight : m_audioHeight) = 1; };
+            end.dbl = [this, pictures](const Mouse&) { (pictures ? m_videoHeight : m_audioHeight) = pictures ? 1.f : kAudioHeight; };
         }
     }
     // The line between them moves; a double-click puts it back where the tracks want it.
