@@ -1,0 +1,197 @@
+// The mouse pointer over a timeline: what a press would do at this place, and the picture that says so.
+//
+// One rule and one set of pictures for every program with a timeline (FilmDraft, AudioDraft, MotionDraft). The rule is
+// a plain function of where the pointer is, which tool is chosen and which modifiers are held, so the picture and the
+// edit cannot disagree: the program asks `pointerAt` on every move for the picture and once on the press for the edit.
+//
+// The pictures are drawn here from shapes at the size the screen asks for, so they are sharp from 100 % to 500 %.
+// Colour carries the same meaning everywhere: coral leaves the rest of the timeline where it is, amber moves it.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace pointer {
+
+enum class Edit {
+    None,          // empty track
+    Move,          // the clip's middle
+    TrimIn, TrimOut,      // one edge, a gap is left
+    RippleIn, RippleOut,  // one edge, everything after follows
+    Roll,          // the cut between two clips
+    StretchIn, StretchOut,
+    Slip, Slide,
+    Cut, CutAll,   // one track, every track
+    SelectForward, SelectForwardTrack, SelectBack, SelectBackTrack,
+    Copy,          // drag with Alt
+    Insert,        // drop with Ctrl
+    Pan, Zoom, ZoomOut, Text, Pen,
+};
+
+enum Mods : unsigned { Shift = 1, Ctrl = 2, Alt = 4 };
+
+struct Place {
+    float x = 0;                        // the pointer
+    bool overClip = false;
+    float clipLeft = 0, clipRight = 0;  // the clip under it, on screen
+    bool touchesLeft = false, touchesRight = false;  // another clip starts or ends exactly at that edge
+};
+
+// How far an edge reaches into its clip. A wide clip gives a comfortable 8 px; a narrow one gives up a quarter of
+// itself on each side, so its middle can always be picked up and dragged.
+inline float edgeReach(float clipWidth) { return std::clamp(clipWidth / 4.f, 1.5f, 8.f); }
+
+// The cut itself, for a roll. Kept to a quarter of the reach: editors complain that a wide roll zone takes the place
+// where they expect a ripple, so the ripple keeps three quarters of the edge.
+inline float rollReach(float clipWidth) { return std::max(1.f, edgeReach(clipWidth) / 4.f); }
+
+inline Edit pointerAt(std::string_view tool, unsigned mods, const Place& p) {
+    if (tool == "hand") return Edit::Pan;
+    if (tool == "zoom") return mods & Alt ? Edit::ZoomOut : Edit::Zoom;
+    if (tool == "type") return Edit::Text;
+    if (tool == "track") return mods & Shift ? Edit::SelectForwardTrack : Edit::SelectForward;
+    if (tool == "track-back") return mods & Shift ? Edit::SelectBackTrack : Edit::SelectBack;
+    if (!p.overClip) return Edit::None;
+    if (tool == "blade") return mods & Shift ? Edit::CutAll : Edit::Cut;
+    if (tool == "slip") return Edit::Slip;
+    if (tool == "slide") return Edit::Slide;
+    if (tool == "pen") return Edit::Pen;
+
+    const float width = std::max(0.f, p.clipRight - p.clipLeft);
+    const float left = p.x - p.clipLeft, right = p.clipRight - p.x, reach = edgeReach(width);
+    const bool in = left < reach && left <= right, out = !in && right < reach;
+    if (!in && !out) return tool == "select" && (mods & Alt) ? Edit::Copy : Edit::Move;
+
+    const bool shared = in ? p.touchesLeft : p.touchesRight;
+    const bool onCut = shared && (in ? left : right) < rollReach(width);
+    if (tool == "roll") return shared ? Edit::Roll : in ? Edit::TrimIn : Edit::TrimOut;
+    if (tool == "stretch") return in ? Edit::StretchIn : Edit::StretchOut;
+    // Ripple Edit and Selection are each other's opposite: Ctrl turns one into the other for as long as it is held.
+    const bool ripple = (tool == "ripple") != ((mods & Ctrl) != 0);
+    if (tool == "select" && (mods & Ctrl) && onCut) return Edit::Roll;
+    if (ripple) return in ? Edit::RippleIn : Edit::RippleOut;
+    return in ? Edit::TrimIn : Edit::TrimOut;
+}
+
+// ---------------------------------------------------------------- the pictures
+
+struct Picture {
+    int width = 0, height = 0, hotX = 0, hotY = 0;
+    std::vector<std::uint8_t> rgba;  // straight alpha
+    bool empty() const { return rgba.empty(); }
+};
+
+namespace detail {
+struct P { float x, y; };
+struct Shape { std::vector<P> points; std::uint32_t colour; };
+
+inline constexpr std::uint32_t kCoral = 0xFF6B57, kAmber = 0xF6A545, kWhite = 0xFFFFFF, kEdge = 0x101010;
+
+inline bool inside(const std::vector<P>& s, float x, float y) {
+    bool in = false;
+    for (std::size_t i = 0, j = s.size() - 1; i < s.size(); j = i++)
+        if ((s[i].y > y) != (s[j].y > y) && x < (s[j].x - s[i].x) * (y - s[i].y) / (s[j].y - s[i].y) + s[i].x) in = !in;
+    return in;
+}
+inline float distance(const std::vector<P>& s, float x, float y) {
+    float best = 1e9f;
+    for (std::size_t i = 0, j = s.size() - 1; i < s.size(); j = i++) {
+        const float dx = s[i].x - s[j].x, dy = s[i].y - s[j].y, len = dx * dx + dy * dy;
+        const float t = len > 0 ? std::clamp(((x - s[j].x) * dx + (y - s[j].y) * dy) / len, 0.f, 1.f) : 0.f;
+        best = std::min(best, std::hypot(x - s[j].x - t * dx, y - s[j].y - t * dy));
+    }
+    return best;
+}
+inline Shape box(float x, float y, float w, float h, std::uint32_t c) { return {{{x, y}, {x + w, y}, {x + w, y + h}, {x, y + h}}, c}; }
+// A bracket 14 tall whose back is at x and whose arms point to `side` (+1 right, -1 left).
+inline Shape bracket(float x, int side, std::uint32_t c) {
+    const float s = float(side);
+    return {{{x, 9}, {x + 5 * s, 9}, {x + 5 * s, 11}, {x + 2 * s, 11}, {x + 2 * s, 21}, {x + 5 * s, 21}, {x + 5 * s, 23}, {x, 23}}, c};
+}
+// A horizontal arrow from `from` to its tip at `to`.
+inline Shape arrow(float from, float to, float y, std::uint32_t c) {
+    const float s = to > from ? 1.f : -1.f, neck = to - 4 * s;
+    return {{{from, y - 1}, {neck, y - 1}, {neck, y - 4}, {to, y}, {neck, y + 4}, {neck, y + 1}, {from, y + 1}}, c};
+}
+inline Shape hand(float x, float y, std::uint32_t c) {  // the plain arrow pointer, its tip at (x, y)
+    return {{{x, y}, {x, y + 14}, {x + 3.4f, y + 10.8f}, {x + 5.8f, y + 16}, {x + 8.2f, y + 15}, {x + 5.8f, y + 9.8f}, {x + 10, y + 9.6f}}, c};
+}
+// A razor blade lying flat: cut corners at both ends and the slot in its middle. Its cutting edge is at y.
+inline std::vector<Shape> blade(float x, float y) {
+    return {box(x - 4.5f, y + 3.1f, 9, 1.4f, kEdge),
+            {{{x - 9, y}, {x + 9, y}, {x + 9, y + 2}, {x + 11, y + 2}, {x + 11, y + 5.6f}, {x + 9, y + 5.6f}, {x + 9, y + 7.6f}, {x - 9, y + 7.6f},
+              {x - 9, y + 5.6f}, {x - 11, y + 5.6f}, {x - 11, y + 2}, {x - 9, y + 2}}, kWhite}};
+}
+inline std::vector<Shape> shapes(Edit e) {
+    switch (e) {
+    case Edit::TrimIn: return {bracket(16, 1, kCoral), arrow(23, 30, 16, kCoral)};
+    case Edit::TrimOut: return {bracket(16, -1, kCoral), arrow(9, 2, 16, kCoral)};
+    case Edit::RippleIn: return {bracket(16, 1, kAmber), arrow(23, 30, 16, kAmber)};
+    case Edit::RippleOut: return {bracket(16, -1, kAmber), arrow(9, 2, 16, kAmber)};
+    case Edit::Roll:
+        return {bracket(15, -1, kCoral), bracket(17, 1, kCoral), arrow(8, 1.5f, 16, kCoral), arrow(24, 30.5f, 16, kCoral)};
+    case Edit::StretchIn: return {box(15, 7, 2, 18, kCoral), arrow(20, 29, 12, kCoral), arrow(29, 20, 20, kCoral)};
+    case Edit::StretchOut: return {box(15, 7, 2, 18, kCoral), arrow(12, 3, 12, kCoral), arrow(3, 12, 20, kCoral)};
+    case Edit::Slip: return {box(5, 8, 2, 16, kWhite), box(25, 8, 2, 16, kWhite), arrow(15, 9, 16, kWhite), arrow(17, 23, 16, kWhite)};
+    case Edit::Slide: return {box(12, 8, 2, 16, kWhite), box(18, 8, 2, 16, kWhite), arrow(9.5f, 2.5f, 16, kWhite), arrow(22.5f, 29.5f, 16, kWhite)};
+    case Edit::Cut: {
+        std::vector<Shape> v = blade(16, 16);
+        v.push_back(box(15.25f, 3, 1.5f, 11, kWhite));
+        return v;
+    }
+    case Edit::CutAll: {  // two blades, one over the other: every track at once
+        std::vector<Shape> v = blade(16, 13);
+        const auto under = blade(16, 21.5f);
+        v.insert(v.end(), under.begin(), under.end());
+        v.push_back(box(15.25f, 2.5f, 1.5f, 8.5f, kWhite));
+        return v;
+    }
+    case Edit::SelectForward: return {arrow(6, 26, 12, kWhite), arrow(6, 26, 21, kWhite)};
+    case Edit::SelectForwardTrack: return {arrow(6, 26, 16, kWhite)};
+    case Edit::SelectBack: return {arrow(26, 6, 12, kWhite), arrow(26, 6, 21, kWhite)};
+    case Edit::SelectBackTrack: return {arrow(26, 6, 16, kWhite)};
+    case Edit::Copy: return {hand(8, 5, kWhite), box(20, 21.25f, 8, 1.5f, kAmber), box(23.25f, 18, 1.5f, 8, kAmber)};
+    case Edit::Insert: return {hand(8, 5, kWhite), box(19, 18, 1.5f, 9, kAmber), arrow(22, 30, 22.5f, kAmber)};
+    default: return {};  // the system's own pointer says it
+    }
+}
+}  // namespace detail
+
+// The picture for an edit at `scale` (1 = 100 %, 32 px). Empty when the system's own pointer already says it.
+inline Picture draw(Edit e, float scale) {
+    const auto shapes = detail::shapes(e);
+    Picture out;
+    if (shapes.empty()) return out;
+    scale = std::clamp(scale, 1.f, 8.f);
+    const int n = int(std::lround(32 * scale));
+    out.width = out.height = n;
+    const bool tip = e == Edit::Copy || e == Edit::Insert, blade = e == Edit::Cut || e == Edit::CutAll;
+    out.hotX = int(std::lround((tip ? 8 : 16) * scale));
+    out.hotY = int(std::lround((tip ? 5 : blade ? 4 : 16) * scale));
+    out.rgba.assign(std::size_t(n) * std::size_t(n) * 4, 0);
+    constexpr int kSub = 4;
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            float r = 0, g = 0, b = 0, a = 0;
+            for (int s = 0; s < kSub * kSub; ++s) {
+                const float px = (float(x) + (float(s % kSub) + 0.5f) / kSub) / scale, py = (float(y) + (float(s / kSub) + 0.5f) / kSub) / scale;
+                std::int64_t colour = -1;
+                for (const auto& shape : shapes)
+                    if (detail::inside(shape.points, px, py)) { colour = shape.colour; break; }
+                    // a dark line around every shape: it has to read on a light clip as well as on a dark track
+                    else if (colour < 0 && detail::distance(shape.points, px, py) < 1.f) colour = detail::kEdge;
+                if (colour < 0) continue;
+                r += float((colour >> 16) & 255); g += float((colour >> 8) & 255); b += float(colour & 255); a += 1;
+            }
+            if (a <= 0) continue;
+            std::uint8_t* d = &out.rgba[(std::size_t(y) * std::size_t(n) + std::size_t(x)) * 4];
+            d[0] = std::uint8_t(std::lround(r / a)); d[1] = std::uint8_t(std::lround(g / a)); d[2] = std::uint8_t(std::lround(b / a));
+            d[3] = std::uint8_t(std::lround(a * 255 / (kSub * kSub)));
+        }
+    return out;
+}
+
+}  // namespace pointer

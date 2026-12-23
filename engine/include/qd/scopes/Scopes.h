@@ -8,6 +8,7 @@
 //   Waveform     columns x levels; level axis covers -10 .. 110 IRE (overs and unders stay visible)
 //   Parade       the same per channel, drawn side by side
 //   Vectorscope  Cb (x) / Cr (y) density, 75 % colour-bar targets and the skin-tone line
+//   Trace        any of the above without a scale of its own, see drawTrace
 //   Histogram    256 bins per channel and luma, 0 .. 100 %
 #include <array>
 #include <cstdint>
@@ -66,5 +67,31 @@ Image drawHistogram(const Histogram& h, int width, int height);
 // 75 % colour-bar targets (R, Mg, B, Cy, G, Yl) as Cb/Cr, for graticules and tests.
 struct Target { const char* name; float cb, cr; };
 std::array<Target, 6> barTargets75();
+
+// ---- traces: the measurement alone, for an interface that draws its own scale
+//
+// The pictures above carry a graticule and labels of their own. An interface that draws a scale beside one of them has
+// two scales, and they disagree as soon as their ranges differ. A trace has none: the first row is exactly the top of
+// the range and the last row the bottom, so whoever draws the scale is the only one saying what a height means.
+enum class Trace {
+    Luma, Rgb, Yc, YcNoChroma,                          // waveforms, one across the picture's width
+    ParadeRgb, ParadeYuv, ParadeRgbWhite, ParadeYuvWhite,  // three side by side
+    VectorYuv, VectorHls, VectorShadows, VectorMidtones, VectorHighlights,
+    Histogram,                                          // level goes up, count goes left from the right edge
+};
+enum class Matrix { Rec709, Rec601, Rec2020 };
+struct TraceOptions {
+    bool clamp = false;                // values outside 0..100 % are counted at the edge instead of left out
+    Matrix matrix = Matrix::Rec709;    // luma weights of Y'CbCr
+    int step = 1;                      // every step-th pixel in x and y
+};
+// The range a waveform trace covers from its last row to its first, in percent: the luma waveform reads -20..120 so
+// overs and unders have a place, everything else 0..100. A Y'CbCr parade draws Cb and Cr around 50.
+struct TraceRange { float low, high; };
+TraceRange traceRange(Trace kind);
+// The centre of a vectorscope is the centre of the picture, and Cb/Cr of +-0.5 is this fraction of its width away, so
+// the 100 % primaries sit inside the disc with room for their names.
+constexpr float kVectorScale = 0.74f;
+Image drawTrace(const Image& img, Trace kind, int width, int height, const TraceOptions& opt = {});
 
 } // namespace qd::scopes

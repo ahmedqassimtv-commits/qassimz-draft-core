@@ -325,6 +325,9 @@ void Editor::openDialog(const std::string& kind) {
 }
 
 void Editor::paintDialog(float w, float h) {
+    // The Button Editor lives in this layer, not inside the monitor that opens it: drawn after every panel, outside
+    // their clips, so it is free to be its own size and to overlap whatever it needs to.
+    if (m_btnEdit.open) paintButtonEditor(w, h);
     if (!m_dialog) return;
     if (m_dialog->kind == "palette") {  // the palette dims only below the header (board CommandPalette)
         paintPalette(w, h);

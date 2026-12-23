@@ -2,6 +2,7 @@
 // audio track: pan, mute, solo, level), Timecode (the playhead large, the sequence's duration, In to Out, source
 // timecode, frame), Progress (what is running: the export, proxies being made) and Events (what happened: imports
 // that failed, frame rate mismatches, exports).
+#include "Events.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -41,6 +42,10 @@ void Editor::logEvent(const std::string& title, const std::string& detail) {
     std::strftime(hm, sizeof hm, "%H:%M", std::localtime(&t));
     m_events.insert(m_events.begin(), EventItem{title, detail, hm});
     if (m_events.size() > 200) m_events.pop_back();
+    // The panel is a window on the last 200 things that happened; a message that only exists there is gone once it
+    // scrolls away or the program closes. Every event also goes to the file, through the same writer a command-line
+    // run uses, so there is one format and one place to look.
+    appendEventLine(m_host.settingsDir(), title, detail);
     m_host.invalidate();
 }
 

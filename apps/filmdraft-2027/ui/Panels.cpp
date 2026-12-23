@@ -165,6 +165,13 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     } else if (!program) {
         text(m_project ? "Double-click a clip in Project to open it here" : "", {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::textOff, 400, 1);
     }
+    // Each monitor's picture rectangle and the panel it sits in, printed when asked, so a check can crop the seam
+    // between two panels instead of guessing where the boundary is: the gap the owner keeps rejecting is the one
+    // between the panels, and the picture's own margin inside one of them is not part of it.
+    if (std::getenv("FILMDRAFT_LOG_PANELS"))
+        std::fprintf(stderr, "panel picture: %s %g,%g %gx%g panel=%g,%g %gx%g gap=%g gutter=%02X%02X%02X\n", side.c_str(),
+                     double(pic.x), double(pic.y), double(pic.w), double(pic.h), double(b.x), double(b.y), double(b.w),
+                     double(b.h), double(S::panelGutter), int(gutter().r()), int(gutter().g()), int(gutter().b()));
     auto& ph = hit(pic, side + ":pic");
     ph.down = [this, program](const Mouse&) { m_sourceActive = !program; m_focus = program ? "program" : "source"; };
     ph.dbl = [this, program](const Mouse&) { m_sourceActive = !program; togglePlay(); };
@@ -189,16 +196,22 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // first - both monitors drew `00:00:00:...`. The text starts at the same place and the gap to Fit is measured
     // from the string, so nothing moves; the box only stops eliding its own content.
     text(tcPos, {b.x + 10, y1 + 7, tcw + 5, 14}, 12, C::accent, 400, 0, true);
-    dropdown(side + ":fit", {fitX, y1 + 4, fitW, 20}, "Fit", [this, fitX, y1] {
+    // The ladder is real: every row sets a zoom, 100 % being the zoom that fits the sequence, and the chip says which
+    // one is showing. Until this existed every row but Fit was greyed out - a menu that looked like a control and
+    // could not do anything, which is also why the zoom felt broken rather than disabled.
+    dropdown(side + ":fit", {fitX, y1 + 4, fitW, 20}, zoomLabel(), [this, fitX, y1] {
         std::vector<MenuItem> items;
-        for (const char* z : {"Fit", "10%", "25%", "50%", "75%", "100%", "150%", "200%", "400%"}) {
+        const double fit = fitPxPerSec();
+        const double now = fit > 0 ? m_pxPerSec / fit * 100.0 : 100.0;
+        for (double pct : {0.0, 10.0, 25.0, 50.0, 75.0, 100.0, 150.0, 200.0, 400.0}) {
             MenuItem it;
-            it.label = z;
-            it.enabled = std::string_view(z) == "Fit";
-            it.checked = it.enabled;
+            it.label = pct == 0 ? "Fit" : std::to_string(int(pct)) + "%";
+            it.command = pct == 0 ? std::string("zoom:set:0") : "zoom:set:" + std::to_string(int(pct));
+            it.enabled = true;
+            it.checked = pct == 0 ? std::abs(now - 100.0) < 1.0 : std::abs(now - pct) < 1.0;
             items.push_back(it);
         }
-        menu(items, fitX, y1 + 26);
+        command(menu(items, fitX, y1 + 26));
     });
     const std::string q = program ? qualityLabel(m_quality) : "1/2";
     dropdown(side + ":quality", {chipX, y1 + 4, chipW, 20}, q, [this, program, chipX, y1] {
@@ -298,7 +311,9 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     }
     iconButton(side + ":buttons", "plus", {b.right() - 30, y1 + 50, 22, 22}, 12, C::text,
                [this, program] { if (m_btnEdit.open) closeButtonEditor(false); else openButtonEditor(program); }, true, C::control);
-    if (editing) paintButtonEditor(pic);
+    // The card is drawn in the overlay layer, above every panel (paintDialog), so it is never clipped to this panel.
+    // All that is needed here is where this monitor's picture is, so the card can sit over it.
+    if (editing) m_btnEdit.anchor = pic;
 }
 
 // ---------------------------------------------------------------- Project (Main)
@@ -598,15 +613,16 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
             // Dragging an item onto the timeline places it there (Overwrite on the track under the pointer).
             startDrag(
                 [this, m0](const Mouse& mm) {
-                    if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_dragPanel = "media";
+                    if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Media;
                 },
                 [this, i](const Mouse& mm) {
-                    if (m_dragPanel != "media") return;
-                    m_dragPanel.clear();
+                    if (m_carried != Carried::Media) return;
+                    m_carried = Carried::None;
                     if (!inside(m_tlArea, mm.x, mm.y) || i >= int(m_media.size())) return;
                     const MediaView md = m_media[std::size_t(i)];
                     if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
                         for (const auto& c : m_clips) {
+                            if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it is not drawn or hit
                             const TrackView& t = m_tracks[c.track];
                             const float ry = m_tlArea.y + t.y - m_trackScroll;
                             if (mm.y >= ry && mm.y < ry + t.h && mm.x >= timeToX(c.start) && mm.x < timeToX(c.start + c.duration)) {
@@ -864,7 +880,26 @@ void Editor::paintTimeline(const Rect& b) {
                 m_c->strokeRoundRect({gx0 + 1, ry + 2, std::max(2.f, gx1 - gx0 - 2), t.h - 4}, 2, 1.5f, T(C::accent));
             }
     }
+    // Thumbnails are asked for before any clip is drawn: askThumb can rebuild the clip and media lists, and a reference
+    // into m_clips held across that rebuild is a dangling read. That is the access violation this function took inside
+    // WM_PAINT (0xC0000005, stack: paintTimeline <- paintPanel <- paintGroup <- paintWorkspace).
     for (const ClipView& c : m_clips) {
+        if (c.media.empty()) continue;
+        bool have = false;
+        {
+            std::lock_guard lock(m_thumbMutex);
+            have = !m_thumbs[c.media].px.empty();
+        }
+        if (have) continue;
+        for (const auto& m : m_media)
+            if (m.path == c.media) {
+                askThumb(m);
+                break;
+            }
+    }
+    for (const ClipView& c : m_clips) {
+        // A clip whose track index outlived its track is not drawn: indexing m_tracks with it is a read past the end.
+        if (c.track >= m_tracks.size()) continue;
         const TrackView& t = m_tracks[c.track];
         const bool dragging = m_dragClip == c.id && m_dragMoved;
         const double start = dragging ? m_dragStart : c.start;
@@ -887,13 +922,13 @@ void Editor::paintTimeline(const Rect& b) {
         m_c->fillRoundRect(r, 2, dim(fill));
         const bool expanded = t.h > 40;
         // A video clip shows its first frame on an open track; an audio clip its file's sound.
-        const std::string& mediaPath = c.media;
+        const std::string mediaPath = c.media;  // a copy: nothing below may hold a reference into m_clips
         if (t.video && expanded && !mediaPath.empty()) {
-            for (const auto& m : m_media)
-                if (m.path == mediaPath) askThumb(m);
             std::lock_guard lock(m_thumbMutex);
             const Thumb& th = m_thumbs[mediaPath];
-            if (!th.px.empty()) {
+            // The picture is only drawn when the buffer really holds w x h pixels: a thumbnail whose size and buffer
+            // disagree would be read past its end by drawImage, which is an access violation, not a wrong picture.
+            if (!th.px.empty() && th.w > 0 && th.h > 0 && th.px.size() >= std::size_t(th.w) * std::size_t(th.h) * 4) {
                 const float tw = std::min(r.w, (t.h - 2) * 16.f / 9.f);
                 m_c->pushClip({r.x, r.y, tw, r.h});
                 m_c->drawImage(th.px.data(), th.w, th.h, th.w * 4, {r.x, r.y, tw, r.h});
@@ -945,22 +980,62 @@ void Editor::paintTimeline(const Rect& b) {
     ch.down = [this, tracks](const Mouse& m) { timelineDown(m, tracks, false); };
     ch.dbl = [this, tracks](const Mouse& m) { timelineDown(m, tracks, true); };
     ch.right = [this, tracks](const Mouse& m) {
+        // The clip is found first and acted on after the loop: refresh() rebuilds m_clips and m_tracks, so nothing may
+        // hold a reference into either across it, and a clip whose track index outlived its track must not index
+        // m_tracks at all.
+        qd_id target = 0;
         for (const auto& c : m_clips) {
+            if (c.track >= m_tracks.size()) continue;
             const TrackView& t = m_tracks[c.track];
             const float ry = tracks.y + t.y - m_trackScroll;
             if (m.y >= ry && m.y < ry + t.h && m.x >= timeToX(c.start) && m.x < timeToX(c.start + c.duration)) {
-                if (!m_selected.count(c.id)) { m_selected = {c.id}; refresh(); }
-                clipMenu(c.id, m.x, m.y);
-                return;
+                target = c.id;
+                break;
             }
         }
+        if (target == 0) return;
+        if (!m_selected.count(target)) { m_selected = {target}; refresh(); }
+        clipMenu(target, m.x, m.y);
     };
     ch.wheel = rh.wheel;
     // Scrollbars (C-MeterScroll): vertical on the right, the zoom bar along the bottom.
     const float vx = b.right() - S::vScroll;
+    float contentH = 0;
+    for (const TrackView& t : m_tracks) contentH += t.h;
+    const float maxTrackScroll = std::max(0.f, contentH - tracks.h);
     m_c->strokeRoundRect({vx + 3, tracks.y + 4, 8, 8}, 4, 1.5f, T(C::textMuted));
-    m_c->fillRoundRect({vx + 5, tracks.y + 14, 4, tracks.h - 28}, 2, T(C::controlRaised));
+    // The groove and the handle: the track list has been drawn with a full-length bar and nothing that moves it, so
+    // the one control that scrolls the tracks did nothing at all when the owner dragged it.
+    const float grooveY = tracks.y + 16, grooveH = std::max(2.f, tracks.h - 32);
+    m_c->fillRoundRect({vx + 6, grooveY, 2, grooveH}, 1, T(C::control));
+    const float knobH = maxTrackScroll > 0 ? std::max(18.f, grooveH * tracks.h / std::max(tracks.h, contentH)) : grooveH;
+    const float knobY = grooveY + (maxTrackScroll > 0 ? (grooveH - knobH) * (m_trackScroll / maxTrackScroll) : 0.f);
+    m_c->fillRoundRect({vx + 4, knobY, 6, knobH}, 3, T(C::controlRaised));
     m_c->strokeRoundRect({vx + 3, tracks.bottom() - 12, 8, 8}, 4, 1.5f, T(C::textMuted));
+    auto& vup = hit({vx + 1, tracks.y + 2, 12, 12}, "tl:vup", Cursor::Hand);
+    vup.down = [this, maxTrackScroll](const Mouse&) {
+        m_trackScroll = std::clamp(m_trackScroll - 24.f, 0.f, maxTrackScroll);
+        m_host.invalidate();
+    };
+    auto& vdown = hit({vx + 1, tracks.bottom() - 14, 12, 12}, "tl:vdown", Cursor::Hand);
+    vdown.down = [this, maxTrackScroll](const Mouse&) {
+        m_trackScroll = std::clamp(m_trackScroll + 24.f, 0.f, maxTrackScroll);
+        m_host.invalidate();
+    };
+    auto& vbar = hit({vx, grooveY, S::vScroll, grooveH}, "tl:vscroll", maxTrackScroll > 0 ? Cursor::Hand : Cursor::Arrow);
+    vbar.down = [this, grooveY, grooveH, maxTrackScroll](const Mouse& m) {
+        // Pressing the groove jumps to that place; the drag then follows the pointer from where it went down, so the
+        // handle does not jump back to the pointer on the first pixel of movement.
+        const float span = std::max(1.f, grooveH);
+        const float target = std::clamp((m.y - grooveY) / span, 0.f, 1.f) * maxTrackScroll;
+        if (std::abs(target - m_trackScroll) > 1.f) { m_trackScroll = target; m_host.invalidate(); }
+        const float from = m_trackScroll;
+        const float startY = m.y;
+        startDrag([this, from, startY, span, maxTrackScroll](const Mouse& mm) {
+            m_trackScroll = std::clamp(from + (mm.y - startY) / span * maxTrackScroll, 0.f, maxTrackScroll);
+            m_host.invalidate();
+        }, nullptr, Cursor::Hand);
+    };
     const float hy = b.bottom() - S::hScroll;
     const float visible = float(m_tlArea.w / m_pxPerSec), total = float(std::max(m_duration + visible * 0.25, double(visible)));
     const Rect hbar{hx + 12, hy + 3, m_tlArea.w - 24, 5};
@@ -968,6 +1043,20 @@ void Editor::paintTimeline(const Rect& b) {
     m_c->fillRoundRect({a, hbar.y, std::min(w, hbar.right() - a), 5}, 3, T(C::controlRaised));
     m_c->strokeRoundRect({a - 10, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
     m_c->strokeRoundRect({std::min(a + w, hbar.right()) + 2, hy + 1, 8, 8}, 4, 1.5f, T(C::textMuted));
+    // The two circles either side of the thumb were drawn and wired to nothing: they look like buttons, and pressing
+    // them did nothing at all. They scroll by one visible page, which is what a scrollbar's arrows do everywhere else.
+    const float page = std::max(0.0, double(m_tlArea.w) / m_pxPerSec * 0.9);
+    const double scrollMax = std::max(0.0, double(total) - double(visible));
+    auto& hleft = hit({a - 12, hy, 12, S::hScroll}, "tl:hleft", Cursor::Hand);
+    hleft.down = [this, page](const Mouse&) {
+        m_scrollSec = std::max(0.0, m_scrollSec - page);
+        m_host.invalidate();
+    };
+    auto& hright = hit({std::min(a + w, hbar.right()) + 2, hy, 12, S::hScroll}, "tl:hright", Cursor::Hand);
+    hright.down = [this, page, scrollMax](const Mouse&) {
+        m_scrollSec = std::min(scrollMax, m_scrollSec + page);
+        m_host.invalidate();
+    };
     auto& sbh = hit({hx, hy - 1, m_tlArea.w, S::hScroll + 2}, "tl:hscroll", Cursor::Hand);
     sbh.down = [this, hbar, total](const Mouse& m) {
         const double grab = m_scrollSec - double(m.x - hbar.x) / hbar.w * total;
@@ -982,6 +1071,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     m_sourceActive = false;
     const ClipView* under = nullptr;
     for (const auto& c : m_clips) {
+        if (c.track >= m_tracks.size()) continue;  // a clip whose track outlived it cannot be under the pointer
         const TrackView& t = m_tracks[c.track];
         const float ry = tracks.y + t.y - m_trackScroll;
         if (m.y >= ry && m.y < ry + t.h && m.x >= timeToX(c.start) && m.x < timeToX(c.start + c.duration)) under = &c;
@@ -1013,7 +1103,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
             double s = 0;
             if (qd_snap(m_project, m_seq, at, 6 / m_pxPerSec, m_position, 0, &s) == 1) at = s;
         }
-        if (!m_tracks[c.track].locked && qd_clip_split(m_project, m_seq, c.id, at)) edited();
+        if (c.track < m_tracks.size() && !m_tracks[c.track].locked && qd_clip_split(m_project, m_seq, c.id, at)) edited();
         return;
     }
     if (dbl) {  // double-click: the clip's source in the Source monitor
@@ -1028,7 +1118,9 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
         m_selected = {c.id};
     }
     refresh();
-    if (m_tracks[c.track].locked || m_exporting) return;
+    // The track may be gone by now: refresh() above rebuilt the lists from the project, so the index is checked
+    // again before it is used. A clip whose track is gone is treated as locked, which is what it is in effect.
+    if (c.track >= m_tracks.size() || m_tracks[c.track].locked || m_exporting) return;
     // Trim at an edge (6 px), else move; snapping to edges, markers and the playhead.
     const float x0 = float(timeToX(c.start)), x1 = float(timeToX(c.start + c.duration));
     const int edge = m.x - x0 < 6 ? 0 : x1 - m.x < 6 ? 1 : -1;
@@ -1086,7 +1178,12 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
     },
     [this, id](const Mouse&) {
         m_dragClip = 0;
-        if (m_dragMoved && qd_clip_move(m_project, m_seq, id, m_dragStart, 0) != 1) m_host.ask("Move", qd_last_error(), 1);
+        // A clip dropped on another clip on the same track lands where it was dropped and covers it: the move
+        // overwrites the covered part of whatever it lands on, the way an editor does, instead of being refused with
+        // "clips would overlap on V1". The engine's rule is unchanged - this call trims the covered clips, moves this
+        // one, and then runs the same invariant. The dialog is left for a move that genuinely cannot be made at all.
+        if (m_dragMoved && qd_clip_move_overwrite(m_project, m_seq, id, m_dragStart, 0) != 1)
+            m_host.ask("Move", qd_last_error(), 1);
         if (m_dragMoved) edited();
     },
     Cursor::Arrow);
@@ -1183,7 +1280,10 @@ void Editor::paintProperties(const Rect& b) {
                         {b.x + 10, b.y + b.h / 2 - h / 2, b.w - 20, h}, st);
         return;
     }
-    const Json& ci = m_clipInfo;
+    // A copy, not a reference. Everything below may call setMotion(), which replaces m_clipInfo with a fresh read;
+    // a reference into the old tree then pointed at freed memory and the rest of the paint - or the drag still
+    // running from this paint - read it. That is the 0xC0000005 in Json::at under mouseMove.
+    const Json ci = m_clipInfo;
     const Json& mo = ci.at("motion");
     const qd_id clip = std::strtoull(ci.at("id").asString().c_str(), nullptr, 10);
     bool isVideo = true;
@@ -1213,9 +1313,16 @@ void Editor::paintProperties(const Rect& b) {
     const double local = m_position - ci.at("start").asNumber();
     const bool animatedAny = mo.at("animated").size() > 0;
     (void)animatedAny;
-    auto isAnimated = [&](const char* prop) {
-        for (const auto& a : mo.at("animated").asArray())
-            if (a.asString() == prop) return true;
+    // Owned by value: a slider's drag lambda captures this by copy and outlives the paint, so it must not hold a
+    // reference into ci, which lives only for this frame.
+    const std::vector<std::string> animNames = [&mo] {
+        std::vector<std::string> n;
+        for (const auto& a : mo.at("animated").asArray()) n.push_back(a.asString());
+        return n;
+    }();
+    auto isAnimated = [animNames](const char* prop) {
+        for (const auto& a : animNames)
+            if (a == prop) return true;
         return false;
     };
     // A property row: label, slider (62 px track, 12 px knob), value (amber, right), keyframe toggle.
