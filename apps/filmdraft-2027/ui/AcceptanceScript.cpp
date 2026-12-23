@@ -59,6 +59,46 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         if (w <= 0 || h <= 0 || fps <= 0) return "sequence.create: width, height and fps must be positive";
         createSequence(seqName, w, h, fps, 1);
         if (!m_seq) return "sequence.create: the sequence was not made: " + std::string(qd_last_error());
+    } else if (name == "ui.press") {
+        // The controls are those of the last paint, and the steps before this one changed the screen without one: a press
+        // after project.create looked for a panel on the Home screen and found none.
+        (void)m_host.paintNow();
+        // A press with no release, so the picture taken afterwards is the interface while the button is held - the only
+        // way to see a pressed state, and the only way to prove where the down wash was drawn. x and y are window
+        // coordinates, the same numbers a mouse reports, so a step can press empty space in a panel as well as a
+        // control. Pair it with ui.release to photograph the same spot afterwards.
+        double px = nump(prm, "x", -1), py = nump(prm, "y", -1);
+        // { "container": 1 } presses empty panel space: the largest panel container with nothing on top of it, found
+        // in the drawn interface. A guessed coordinate stops being a press on a panel the moment the layout moves.
+        if (nump(prm, "container", 0) != 0) {
+            float cx = 0, cy = 0;
+            if (!emptyPanelPointForTests(&cx, &cy)) return "ui.press: no empty panel space on this screen";
+            px = cx;
+            py = cy;
+        }
+        if (px < 0 || py < 0) return "ui.press: x and y are needed";
+        mouseDown(float(px), float(py), 0, false, 0);
+        // What the press landed on, and what it would be drawn on. A picture of a press on empty space changes nothing
+        // at all, which is the point - so the step has to say the press happened and where, or the two pictures being
+        // identical would prove nothing.
+        std::string under;
+        bool container = false;
+        if (!hitAtForTests(float(px), float(py), &under, &container)) return "ui.press: nothing is under the pointer";
+        // The control's own rectangle goes on the line too: the picture check needs somewhere to say the wash stayed
+        // inside it, and a pair of pictures that differ anywhere else is two screens, not one screen and a press.
+        float rx = 0, ry = 0, rw = 0, rh = 0;
+        hitRectAtForTests(float(px), float(py), &rx, &ry, &rw, &rh);
+        std::fprintf(stderr, "ui.press: under=%s container=%d pressed=%s rect=%.0f,%.0f,%.0f,%.0f\n", under.c_str(),
+                     container ? 1 : 0, m_pressed.empty() ? "-" : m_pressed.c_str(), rx, ry, rw, rh);
+    } else if (name == "ui.release") {
+        mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
+    } else if (name == "ui.hits") {
+        (void)m_host.paintNow();
+        // What the last paint put on screen, as data: id, rectangle and whether it is a container. A picture check that
+        // has to press something asks this instead of carrying a coordinate that stops being right when a layout moves.
+        for (const auto& h : hitsForTests())
+            std::fprintf(stderr, "ui.hit: %s %g,%g %gx%g container=%d\n", h.id.c_str(), double(h.r.x), double(h.r.y),
+                         double(h.r.w), double(h.r.h), h.container ? 1 : 0);
     } else if (name == "zoom.set") {
         // The timeline's zoom, by the same percentage the ladder offers: 0 is Fit, 100 is the fit zoom, 400 is four
         // times it. A step names a percentage so a picture can show the timeline at a zoom the owner can ask for.

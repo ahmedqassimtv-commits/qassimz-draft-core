@@ -242,6 +242,69 @@ public:
     void refreshForTests() { refresh(); }
     // A Slip or Slide drag of `delta` seconds on a clip, through the same path the mouse takes.
     const std::string& toolForTests() const { return m_tool; }
+    // What the pressed look would be drawn on: empty when the press is not on a control.
+    const std::string& pressedForTests() const { return m_pressed; }
+    // The top-most hit at a point after the last paint, so a test can press a real spot rather than a name it guessed.
+    bool hitAtForTests(float x, float y, std::string* id, bool* container) const {
+        for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
+            if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
+            if (id) *id = it->id;
+            if (container) *container = it->container;
+            return true;
+        }
+        return false;
+    }
+    // A point inside the largest panel container with nothing drawn on top of it: the spot an owner's press on empty
+    // panel space lands. Chosen from the interface that was actually drawn, not from a coordinate someone guessed, so a
+    // layout change moves the press with the panels instead of leaving it pointing at nothing. The centre is not enough:
+    // a panel's centre usually has a clip or a control on it, so the container is walked on a coarse grid until a point
+    // is found where the container itself is what the pointer is over.
+    // Every hit the last paint registered, for a check that has to know what is on screen rather than guess.
+    const auto& hitsForTests() const { return m_hits; }
+    bool emptyPanelPointForTests(float* px, float* py) const {
+        // Every container, largest first, and inside each one the first point where the container itself is what the
+        // pointer is over. The largest container alone is not enough: on a real workspace it is the timeline, whose whole
+        // face is covered by its own clip area, so the search has to be able to move on to the next panel.
+        std::vector<const Hit*> containers;
+        for (const auto& h : m_hits)
+            if (h.container) containers.push_back(&h);
+        std::sort(containers.begin(), containers.end(), [](const Hit* a, const Hit* b) {
+            return (a->r.right() - a->r.x) * (a->r.bottom() - a->r.y) > (b->r.right() - b->r.x) * (b->r.bottom() - b->r.y);
+        });
+        for (const Hit* c : containers) {
+            const float inset = 6;
+            const float x0 = c->r.x + inset, x1 = c->r.right() - inset;
+            const float y0 = c->r.y + inset, y1 = c->r.bottom() - inset;
+            if (x1 <= x0 || y1 <= y0) continue;
+            for (int j = 1; j <= 11; ++j) {
+                for (int i = 1; i <= 11; ++i) {
+                    const float cx = x0 + (x1 - x0) * float(i) / 12.0f;
+                    const float cy = y0 + (y1 - y0) * float(j) / 12.0f;
+                    std::string top;
+                    bool cont = false;
+                    if (!hitAtForTests(cx, cy, &top, &cont)) continue;
+                    if (!cont || top != c->id) continue;
+                    if (px) *px = cx;
+                    if (py) *py = cy;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    // The rectangle of the top-most hit at a point. A picture check uses it to say the pressed look stayed inside the
+    // control the press landed on, instead of somewhere else on the same screen.
+    bool hitRectAtForTests(float x, float y, float* rx, float* ry, float* rw, float* rh) const {
+        for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
+            if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
+            if (rx) *rx = it->r.x;
+            if (ry) *ry = it->r.y;
+            if (rw) *rw = it->r.right() - it->r.x;
+            if (rh) *rh = it->r.bottom() - it->r.y;
+            return true;
+        }
+        return false;
+    }
     bool toolDragForTests(const std::string& tool, qd_id clip, double delta) {
         m_tool = tool;
         return toolDragClip(clip, delta);
@@ -370,6 +433,10 @@ private:
     struct Hit {
         Rect r;
         std::string id;
+        // A container is a hit that covers an area so presses inside it reach the panel (its background, its group
+        // body) - not a control. A container never takes the pressed look: the wash belongs to the control under the
+        // pointer, and a container's rectangle is the whole panel or the whole group.
+        bool container = false;
         Cursor cursor = Cursor::Arrow;
         std::function<void(const Mouse&)> down, dbl, right;
         std::function<void(float notches, unsigned mods)> wheel;

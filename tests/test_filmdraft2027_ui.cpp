@@ -623,6 +623,63 @@ FTEST(filmdraft2027_check_script_makes_and_saves_a_project) {
 #ifdef _WIN32
 #include "draftui/Canvas.h"
 
+FTEST(filmdraft2027_the_press_look_belongs_to_the_control_under_the_pointer) {
+    FakeHost host(freshDir("fd2027_press"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    auto c = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
+    const bool haveCanvas = c.ok();
+    FCHECK(haveCanvas);
+    draftui::Canvas* canvasPtr = haveCanvas ? c.value().get() : nullptr;
+    FCHECK(!haveCanvas || canvasPtr->loadFonts(QD_DRAFTUI_FONTS).ok());
+    if (canvasPtr) {
+        canvasPtr->begin();
+        ed.paint(*canvasPtr, 1440, 900);
+        (void)canvasPtr->end();
+    }
+    // The pressed look belongs to the control under the pointer and to nothing else. It is drawn from m_pressed, and
+    // a press anywhere no control answered used to end on the group's body - the hit that carries the focus handler -
+    // so the down wash was filled over the whole group. That is the shadow the owner saw across the interface while
+    // he held the button, and it is why it cleared the moment he let go.
+    std::string bodyId;
+    float bodyX = -1, bodyY = -1;
+    for (float gy = 90; gy < 880 && bodyX < 0; gy += 30)
+        for (float gx = 8; gx < 1430; gx += 30) {
+            std::string id;
+            bool container = false;
+            if (!ed.hitAtForTests(gx, gy, &id, &container)) continue;
+            if (!container) continue;
+            bodyId = id;
+            bodyX = gx;
+            bodyY = gy;
+            break;
+        }
+    FCHECK(bodyX >= 0);                       // a panel's own area is registered, and it is a container
+    ed.mouseDown(bodyX, bodyY, 0, false, 0);
+    FCHECK(ed.pressedForTests().empty());      // pressing a container takes no pressed look at all
+    ed.mouseUp(bodyX, bodyY, 0);
+    // A control still goes down on its own id, and the id is gone on release.
+    std::string ctlId;
+    float ctlX = -1, ctlY = -1;
+    for (float gy = 90; gy < 880 && ctlX < 0; gy += 17)
+        for (float gx = 8; gx < 1430; gx += 17) {
+            std::string id;
+            bool container = true;
+            if (!ed.hitAtForTests(gx, gy, &id, &container) || container) continue;
+            ctlId = id;
+            ctlX = gx;
+            ctlY = gy;
+            break;
+        }
+    FCHECK(ctlX >= 0);
+    ed.mouseDown(ctlX, ctlY, 0, false, 0);
+    FCHECK(ed.pressedForTests() == ctlId);     // the control under the pointer is the one that goes down
+    ed.mouseUp(ctlX, ctlY, 0);
+    FCHECK(ed.pressedForTests().empty());      // and it is gone the moment the button is released
+}
+
 FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FakeHost host(freshDir("fd2027_frame"));
     fd::Editor ed(host, paths());

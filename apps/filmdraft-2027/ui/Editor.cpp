@@ -1776,16 +1776,24 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
     m_mouse = {x, y, mods};
     // The handler is copied before it runs: a menu or dialog it opens repaints, which rebuilds the hit list.
     std::function<void(const Mouse&)> fn;
+    // The pressed look belongs to the control under the pointer and to nothing else. The walk takes the handler from
+    // the first hit that has one, and it used to take the pressed id from the same hit - so a press anywhere no
+    // control had a handler (a panel's background, a strip, empty space in the workspace) ended on the group body and
+    // washed the whole group with the down colour. That is the shadow the owner sees across the interface while the
+    // button is held. The id now comes from the top-most hit under the pointer that is a control; a container never
+    // takes it.
+    const Hit* under = nullptr;
     for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it) {
         if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
+        if (!under && !it->container) under = &*it;
         if (button == 1) {
-            if (it->right) { m_pressed = it->id; fn = it->right; }
+            if (it->right) fn = it->right;
             continue;  // a right click goes to whatever under it has a menu
         }
-        m_pressed = it->id;
         if (dbl && it->dbl) fn = it->dbl;
         else if (it->down) fn = it->down;
     }
+    m_pressed = under ? under->id : std::string();
     const std::string editing = m_editId;
     // The press is drawn before the handler runs, so the control goes down while the button is held even when the
     // handler does nothing visible until release.
