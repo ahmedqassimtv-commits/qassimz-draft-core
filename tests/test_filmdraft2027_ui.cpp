@@ -852,7 +852,16 @@ FTEST(filmdraft2027_a_render_never_creates_the_graphics_device) {
     qd_gpu_prepare();
     const int ready = qd_gpu_ready();
     FCHECK(ready == 0 || ready == 1);
+    // It goes on to compile what the effects run on, and says when there is nothing left to wait for.
+    bool prepared = false;
+    for (int i = 0; i < 6000 && !prepared; ++i) {
+        const auto now = qd::Json::parse(qd_gpu_status_json());
+        prepared = now.ok() && now.value().at("prepared").asBool();
+        if (!prepared) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    FCHECK(prepared);
     const auto st = qd::Json::parse(qd_gpu_status_json());
+    if (st) FCHECK(st.value().at("compiled").asNumber() == st.value().at("kernels").asNumber());
     FCHECK(st && st.value().isObject());
     FCHECK(st.value().contains("ready") && st.value().contains("error"));
     FCHECK(st.value().at("ready").isBool());

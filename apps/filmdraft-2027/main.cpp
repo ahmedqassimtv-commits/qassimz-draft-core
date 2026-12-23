@@ -693,6 +693,15 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     }
     splashStep("Finding audio devices…", 0.75f);
     (void)qd_audio_devices_json();
+    // What the effects run on is made ready here, not when the first of them is dropped on a clip. A driver that does not
+    // answer keeps nobody waiting: after a while the program opens, and the rest goes on behind it.
+    for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20); std::chrono::steady_clock::now() < until;) {
+        const auto j = qd::Json::parse(qd_gpu_status_json());
+        if (!j || !j.value().at("prepared").isBool() || j.value().at("prepared").asBool()) break;
+        const double all = std::max(1.0, j.value().at("kernels").asNumber());
+        splashStep("Preparing effects on the graphics card…", 0.76f + 0.13f * float(j.value().at("compiled").asNumber() / all));
+        std::this_thread::sleep_for(std::chrono::milliseconds(30));
+    }
 
     WNDCLASSEXW wc{sizeof wc};
     wc.style = CS_DBLCLKS;

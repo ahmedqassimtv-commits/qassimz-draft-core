@@ -62,6 +62,10 @@ public:
     virtual Image download(Texture& tex) = 0; // waits for queued work
     virtual void dispatch(const Dispatch& d) = 0;
     virtual void finish() = 0;                // submit queued work and wait
+    // The kernels are compiled for this card when each is first used, which is where a first effect hesitates. A program
+    // that is still starting has them compiled ahead, one at a time, so work that is already going is let through between.
+    virtual int kernelCount() const { return 0; }
+    virtual void prepareKernel([[maybe_unused]] int index) {}
     // Raw bytes on the device, for compact transfers (the texture's size is nominal: bytes / 16 x 1).
     virtual TexturePtr uploadBytes(const void* data, size_t bytes) = 0;
     virtual TexturePtr createBytes(size_t bytes) = 0;

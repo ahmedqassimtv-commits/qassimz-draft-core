@@ -2163,6 +2163,8 @@ const char* qd_undo_name(qd_project* p) {
 namespace {
 std::mutex g_gpuMutex;
 std::string g_gpuError;   // why the device could not be made, once we know
+std::atomic<int> g_gpuKernels{0}, g_gpuCompiled{0};
+std::atomic<bool> g_gpuPrepared{false};  // the device exists, or never will, and its kernels are compiled
 bool g_gpuStarted = false;
 }  // namespace
 
@@ -2190,8 +2192,14 @@ void qd_gpu_prepare(void) {
     }
     std::thread([] {
         const qd::gpu::DevicePtr dev = qd::gpu::defaultDevice();  // may block on the driver; not the interface thread
-        std::lock_guard lock(g_gpuMutex);
-        if (!dev) g_gpuError = "the graphics device could not be created";
+        if (dev) {
+            g_gpuKernels = dev->kernelCount();
+            for (int i = 0; i < g_gpuKernels; ++i, ++g_gpuCompiled) dev->prepareKernel(i);
+        } else {
+            std::lock_guard lock(g_gpuMutex);
+            g_gpuError = "the graphics device could not be created";
+        }
+        g_gpuPrepared = true;
     }).detach();
     } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
 }
@@ -2203,6 +2211,9 @@ const char* qd_gpu_status_json(void) {
     static thread_local std::string out;
     qd::Json j = qd::Json::object();
     j["ready"] = qd_gpu_ready() != 0;
+    j["prepared"] = g_gpuPrepared.load();
+    j["kernels"] = double(g_gpuKernels.load());
+    j["compiled"] = double(g_gpuCompiled.load());
     {
         std::lock_guard lock(g_gpuMutex);
         j["error"] = g_gpuError;

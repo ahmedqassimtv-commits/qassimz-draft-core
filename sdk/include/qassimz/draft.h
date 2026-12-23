@@ -534,7 +534,9 @@ QD_API int qd_frame_export_image(qd_project* p, qd_id seq, double time, const ch
  * Creating a GPU device can block for a long time on a driver, so the program must never do it from a thread that has
  * to stay responsive. qd_gpu_prepare starts creating the shared device on a worker and returns at once (idempotent);
  * qd_gpu_ready answers whether it exists and never creates one; qd_gpu_status_json says {"ready","error"} so the
- * program can tell the user why the picture is missing instead of showing a blank monitor. */
+ * program can tell the user why the picture is missing instead of showing a blank monitor. The worker goes on to
+ * compile the kernels the effects run on, so the first of them does not wait: "compiled" of "kernels", and "prepared"
+ * once there is nothing left to wait for, with a device or without one. */
 QD_API void qd_gpu_prepare(void);
 QD_API int qd_gpu_ready(void);
 QD_API const char* qd_gpu_status_json(void);
