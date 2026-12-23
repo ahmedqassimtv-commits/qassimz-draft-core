@@ -236,6 +236,7 @@ ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
             if (ub != m_frames.begin()) {
                 --ub;
                 if (m_lastShownIndex < 0 || ub->first > m_lastShownIndex || !m_lastShown || !playing) {
+                    if (playing && ub->first != m_lastShownIndex) ++m_stats.framesShown;
                     m_lastShown = ub->second;
                     m_lastShownIndex = ub->first;
                 }
@@ -323,9 +324,10 @@ size_t PlaybackEngine::pullAudioLocked(float* out, size_t frames) {
     if (got < frames) {
         std::memset(out + got * size_t(ch), 0, (frames - got) * size_t(ch) * sizeof(float));
         ++m_stats.audioUnderruns;
-        // Skip the samples we couldn't play so the mix stays aligned with the clock.
+        // Skip the samples we couldn't play so the mix stays aligned with the clock. The block being mixed now stays
+        // good for whatever of it is still to come: throwing it away here meant that a mix slower than one pull (a
+        // decoder being opened) was thrown away every time, and the sound never came back.
         m_audioCursor += int64_t(frames - got);
-        ++m_audioGeneration;
     }
     m_samplesSinceAnchor += frames;
     m_anchorWall = Clock::now();  // last pull time (device watchdog)
@@ -401,8 +403,22 @@ void PlaybackEngine::videoLoop(size_t worker) {
                     if (d < -m_opt.framesBehind || d > int64_t(ahead) * stride) it = m_frames.erase(it);
                     else ++it;
                 }
-                for (int k = 0; k <= ahead; ++k) {
+                // Slower than real time with nothing in hand: aim past the playhead by what a frame takes, and at every
+                // second (third...) frame, so what is made is made in time and goes by evenly. Making the frame under the
+                // playhead, late every time, showed next to nothing.
+                int from = 0, every = 1;
+                if (playing && m_recentMs > 0) {
+                    const double frameMs = 1000.0 * stride / std::max(1e-6, m_fps.toDouble() * std::abs(m_rate));
+                    const double need = m_recentMs / double(m_videoRenderers.size()) / frameMs;
+                    const auto inHand = std::count_if(m_frames.begin(), m_frames.end(), [&](const auto& f) { return (f.first - cur) * dir > 0; });
+                    if (need > 1.02 && inHand < 4) {
+                        every = std::clamp(int(std::ceil(need)), 2, 12);
+                        from = std::min(ahead, int(std::ceil(m_recentMs / frameMs)));
+                    }
+                }
+                for (int k = from; k <= ahead; ++k) {
                     int64_t idx = cur + int64_t(dir) * k * stride;
+                    if (every > 1 && (idx / stride) % every != 0) continue;
                     if (idx > last || idx < first) {
                         if (!(playing && m_opt.loop && dir > 0)) break;
                         idx = first + (idx - last - 1);  // wrap around for looping
@@ -446,6 +462,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
         m_frames[target] = r.value();
         ++m_stats.framesRendered;
         m_renderMsTotal += ms;
+        m_recentMs = m_recentMs > 0 ? m_recentMs * 0.8 + ms * 0.2 : ms;
         m_stats.backend = renderer.lastBackend();
         if (m_seekRequest == target) m_seekRequest.reset();
         m_frameReady.notify_all();
@@ -458,8 +475,9 @@ void PlaybackEngine::audioLoop() {
     const int sr = m_opt.audio.sampleRate, ch = m_opt.audio.channels;
     const size_t capFrames = m_ring.size() / size_t(ch);
     const size_t aheadFrames = std::min(capFrames, size_t(m_opt.audioAheadSec * sr));
+    int64_t lead = 0;  // how far past the ring's end the next block is mixed, to catch up with a device that has run dry
     while (!m_quit) {
-        int64_t start;
+        int64_t start;  // may be ahead of the ring's end: see `lead`
         size_t block;
         uint64_t gen;
         {
@@ -477,8 +495,9 @@ void PlaybackEngine::audioLoop() {
             m_wakeAudio.wait_for(lk, std::chrono::milliseconds(20), [&] { return m_quit || needWork(); });
             if (m_quit) break;
             if (!needWork()) continue;
-            start = m_audioCursor;
-            block = std::min(kAudioBlock, capFrames - m_ringFill);
+            if (lead > 0 && m_ringFill + size_t(lead) + kAudioBlock > capFrames) lead = 0;
+            start = m_audioCursor + lead;
+            block = std::min(kAudioBlock, capFrames - m_ringFill - size_t(lead));
             gen = m_audioGeneration;
         }
         Result<AudioBuffer> buf = makeError("not rendered");
@@ -489,11 +508,14 @@ void PlaybackEngine::audioLoop() {
             buf = m_audioRenderer.renderAudio(*m_seq, Rational(start, sr), block);
         }
         std::lock_guard lk(m_mutex);
-        if (gen != m_audioGeneration) continue;  // flushed (seek/underrun) while we were mixing
+        if (gen != m_audioGeneration) {  // flushed (a seek) while we were mixing
+            lead = 0;
+            continue;
+        }
         if (rev != m_audioRevision) {
             if (m_audioRevision != 0 && m_ringFill > 0) {
                 // Edited while playing: re-mix from the read head so the change is heard right away.
-                m_audioCursor = start - int64_t(m_ringFill);
+                m_audioCursor -= int64_t(m_ringFill);
                 m_ringRead = m_ringFill = 0;
                 m_audioRevision = rev;
                 ++m_audioGeneration;
@@ -506,13 +528,22 @@ void PlaybackEngine::audioLoop() {
             continue;
         }
         const AudioBuffer& b = buf.value();
-        const size_t n = std::min(block, b.frames());
-        for (size_t i = 0; i < n; ++i) {
-            const size_t dst = ((m_ringRead + m_ringFill + i) % capFrames) * size_t(ch);
-            for (int c = 0; c < ch; ++c) m_ring[dst + size_t(c)] = c < b.channels() ? b.data()[i * size_t(b.channels()) + size_t(c)] : 0.0f;
+        const int64_t mixed = int64_t(std::min(block, b.frames()));
+        // The device may have run dry and moved on while this was mixed: what it has passed is dropped, and a block that
+        // came too late altogether is followed by one far enough ahead to be in time.
+        const int64_t late = m_audioCursor - start;
+        if (late >= mixed && mixed > 0) {
+            lead = std::min<int64_t>(sr / 4, late * 2);
+            continue;
         }
-        m_ringFill += n;
-        m_audioCursor = start + int64_t(n);
+        for (; m_audioCursor < start; ++m_audioCursor, ++m_ringFill)  // still to come before a block mixed ahead: silence
+            std::fill_n(&m_ring[((m_ringRead + m_ringFill) % capFrames) * size_t(ch)], ch, 0.0f);
+        lead = 0;
+        for (int64_t i = std::max<int64_t>(0, late); i < mixed; ++i, ++m_ringFill) {
+            const size_t dst = ((m_ringRead + m_ringFill) % capFrames) * size_t(ch);
+            for (int c = 0; c < ch; ++c) m_ring[dst + size_t(c)] = c < b.channels() ? b.data()[size_t(i) * size_t(b.channels()) + size_t(c)] : 0.0f;
+        }
+        m_audioCursor = start + mixed;
     }
 }
 

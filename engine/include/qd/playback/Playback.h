@@ -147,6 +147,7 @@ private:
 
     // video buffer (m_mutex)
     std::map<int64_t, ConstImagePtr> m_frames;
+    double m_recentMs = 0;          // what a frame has been taking lately
     std::set<int64_t> m_rendering;  // frames a worker is rendering right now
     uint64_t m_framesRevision = 0;
     float m_framesQuality = 0;

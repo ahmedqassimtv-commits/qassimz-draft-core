@@ -163,6 +163,37 @@ PTEST(playback_audio_is_sample_exact_and_drives_the_clock) {
     PCHECK(peak == 0.0f);
 }
 
+// A device that takes sound faster than it can be mixed at first (a decoder still opening) runs dry, and then hears the
+// mix again, in step with the clock: every callback used to throw away the block being made for it, for ever.
+PTEST(playback_sound_comes_back_after_running_dry) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    pe.play();
+    std::vector<float> got;
+    float buf[480 * 2];
+    for (int burst = 0; burst < 3; ++burst) {
+        for (int i = 0; i < 20; ++i) {  // no waiting: twenty callbacks at once, more than is ready
+            pe.pullAudio(buf, 480);
+            got.insert(got.end(), buf, buf + 960);
+        }
+        for (int i = 0; i < 25; ++i) {
+            std::this_thread::sleep_for(10ms);
+            pe.pullAudio(buf, 480);
+            got.insert(got.end(), buf, buf + 960);
+        }
+    }
+    Renderer direct(*fx.project);
+    auto ref = direct.renderAudio(*fx.seq, Rational(0, 1), got.size() / 2);
+    PCHECK(ref.ok());
+    if (!ref) return;
+    double worst = 0;
+    for (size_t i = got.size() - 5 * 960; i < got.size(); ++i) worst = std::max(worst, double(std::abs(got[i] - ref.value().samples()[i])));
+    PCHECK(worst < 1e-5);
+    PCHECK(pe.stats().audioUnderruns < 100);
+}
+
 PTEST(playback_ranges_loop_and_reverse) {
     if (!mediaBackendAvailable()) return;
     Fixture fx;

@@ -534,11 +534,28 @@ gpu::DevicePtr Renderer::gpuDevice() {
 }
 
 Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Clip& clip,
-                                               Time t, float quality) {
+                                               Time t, float quality, bool forDisplay) {
     int aw = 0, ah = 0;
     const Time sampleT = posterizedTimelineTime(seq, clip, t);
     const int cw = std::max(1, static_cast<int>(seq.width * quality));
     const int ch = std::max(1, static_cast<int>(seq.height * quality));
+    // A picture for a window from a source that is shown at half its size or less (4K footage in an HD sequence): it is
+    // worked on at the size it is shown, a power of two smaller, as a preview at half resolution is.
+    float sourceQuality = quality;
+    if (forDisplay && clip.kind == Clip::Kind::Media)
+        if (auto reader = mediaReader(clip.mediaPath); reader && reader.value()->info().width > 0 && reader.value()->info().height > 0) {
+            const auto needsWhole = [](const NodePtr& fx) {
+                const std::string type = fx->typeName();
+                return type == "fx.keying.track_matte_key" || type == "fx.time.echo" || type == "fx.distort.warp_stabilizer";
+            };
+            int fullW = reader.value()->info().width, fullH = reader.value()->info().height;
+            if (usesProxies() && !m_project.media.proxyFor(clip.mediaPath).empty())  // its size is the original's
+                if (auto original = m_project.media.probe(clip.mediaPath)) fullW = original.value().width, fullH = original.value().height;
+            const Vec2 user = clip.motion.scale.valueAt(clip.localTime(t));
+            const float shown = std::min(float(seq.width) / float(std::max(1, fullW)), float(seq.height) / float(std::max(1, fullH))) * std::max(std::abs(user.x), std::abs(user.y));
+            if (std::none_of(clip.effects.begin(), clip.effects.end(), needsWhole))
+                for (float s = shown; s <= 0.5f && sourceQuality > quality * 0.13f; s *= 2) sourceQuality *= 0.5f;
+        }
     gpu::TexturePtr cur;
     int baseW = 0, baseH = 0;
     if (clip.kind == Clip::Kind::Generator) {
@@ -560,7 +577,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         baseW = cur->width();
         baseH = cur->height();
     } else {
-        auto srcR = clipSource(seq, clip, sampleT, quality, &aw, &ah);
+        auto srcR = clipSource(seq, clip, sampleT, sourceQuality, &aw, &ah);
         if (!srcR) return srcR.error();
         if (!srcR.value()) return gpu::TexturePtr{};
         cur = dev.uploadImage(*srcR.value());  // 8-bit sources go up as 8-bit
@@ -574,7 +591,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         ctx.rate = seq.frameRate;
         ctx.width = aw;
         ctx.height = ah;
-        ctx.quality = quality;
+        ctx.quality = sourceQuality;
         ctx.clipName = clip.name;
         ctx.sequenceName = seq.name;
         ctx.mediaFileName = std::filesystem::path(clip.mediaPath).filename().string();
@@ -641,7 +658,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     Vec2 userScale = clip.motion.scale.valueAt(lt);
     tr.scale = {userScale.x * fit, userScale.y * fit};
     tr.rotationDeg = clip.motion.rotation.valueAt(lt);
-    tr.anchor = Vec2{cur->width() * 0.5f, cur->height() * 0.5f} + clip.motion.anchor.valueAt(lt) * quality;
+    tr.anchor = Vec2{cur->width() * 0.5f, cur->height() * 0.5f} + clip.motion.anchor.valueAt(lt) * sourceQuality;
     tr.position = Vec2{cw * 0.5f, ch * 0.5f} + clip.motion.position.valueAt(lt) * quality;
     dev.composite(*layer, *cur, tr.matrix(), 1.0f, BlendMode::Normal);
 
@@ -650,7 +667,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         gpu::TexturePtr prevTex;
         if (ClipPtr prev = track.clipBefore(clip)) {
             Time pt = std::min(t, prev->end() - seq.frameRate.frameDuration());
-            auto pr = clipLayerGpu(dev, seq, track, *prev, pt, quality);
+            auto pr = clipLayerGpu(dev, seq, track, *prev, pt, quality, forDisplay);
             if (pr) prevTex = pr.value();
         }
         if (!prevTex) prevTex = dev.create(cw, ch);
@@ -690,7 +707,7 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
             applyAdjustmentGpu(dev, seq, *clip, canvas, ft, rs.quality);
             continue;
         }
-        auto layer = clipLayerGpu(dev, seq, *track, *clip, ft, rs.quality);
+        auto layer = clipLayerGpu(dev, seq, *track, *clip, ft, rs.quality, rs.forDisplay && t_nestDepth == 0);
         if (!layer) {
             QD_WARN("clip '{}' failed to render on GPU: {}", clip->name, layer.error().message);
             continue;

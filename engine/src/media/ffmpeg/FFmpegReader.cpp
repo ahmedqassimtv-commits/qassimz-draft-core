@@ -502,31 +502,77 @@ public:
 
     const MediaInfo& info() const override { return m_info; }
 
+    // Decoding goes in order and one frame at a time; turning a decoded frame into a picture does not, and for 4K it is
+    // the longer half. So only the decoder is behind the lock: playback's workers convert side by side, and the frames a
+    // jump passes over are kept as they were decoded and never converted unless someone asks for them.
     Result<ConstImagePtr> videoFrame(Time t) override {
-        std::lock_guard lock(m_videoMutex);
+        std::unique_lock lock(m_videoMutex);
         if (!m_video) return makeError("no video stream");
+        auto found = decoded(t.toDouble());
+        if (!found) return found.error();
+        const DecodedPtr d = found.value();
+        if (d->image) return d->image;
+        const std::shared_ptr<AVFrame> frame = d->frame;  // held: whoever converts it first lets go of it
+        lock.unlock();
+        std::unique_ptr<FrameToRgb> toRgb;
+        {
+            std::lock_guard lk(m_convertMutex);
+            if (!m_converters.empty()) {
+                toRgb = std::move(m_converters.back());
+                m_converters.pop_back();
+            }
+        }
+        if (!toRgb) toRgb = std::make_unique<FrameToRgb>();
+        ConstImagePtr img = convert(frame.get(), *toRgb);
+        {
+            std::lock_guard lk(m_convertMutex);
+            m_converters.push_back(std::move(toRgb));
+        }
+        if (!img) return makeError("no colour conversion for " + m_info.path);
+        lock.lock();
+        if (!d->image) {
+            d->image = std::move(img);
+            d->frame.reset();
+        }
+        return d->image;
+    }
+
+    struct FreeFrame { void operator()(AVFrame* f) const { av_frame_free(&f); } };
+    struct Decoded {
+        double pts = 0;
+        std::shared_ptr<AVFrame> frame;  // until it has been converted
+        ConstImagePtr image;
+    };
+    using DecodedPtr = std::shared_ptr<Decoded>;
+
+    // The decoded frame that covers `target` seconds. Under m_videoMutex.
+    Result<DecodedPtr> decoded(double target) {
+        const auto keep = [this](double pts) {
+            auto d = std::make_shared<Decoded>();
+            d->pts = pts;
+            d->frame = std::shared_ptr<AVFrame>(av_frame_alloc(), FreeFrame{});
+            av_frame_ref(d->frame.get(), m_video->frame);
+            return d;
+        };
         if (m_info.isStill) {
-            if (m_lastImage) return m_lastImage;
+            if (m_last) return m_last;
             m_video->seek(0);
             if (!m_video->next()) return makeError("could not decode image " + m_info.path);
-            m_lastPts = 0;
-            m_lastImage = convert(m_video->frame);
-            if (!m_lastImage) return makeError("no colour conversion for " + m_info.path);
-            return m_lastImage;
+            m_last = keep(0);
+            return m_last;
         }
-        const double target = t.toDouble();
         const double frameDur = m_info.frameRate.frameDuration().toDouble();
 
-        // Cached: one of the last few converted frames covers t. Playback renders several frames at once,
+        // Cached: one of the last few frames covers t. Playback renders several frames at once,
         // so requests arrive slightly out of order; serving them from here avoids a seek per frame.
-        for (const auto& [rp, img] : m_recent)
-            if (target >= rp - 1e-6 && target < rp + frameDur - 1e-6) return img;
+        for (const auto& d : m_recent)
+            if (target >= d->pts - 1e-6 && target < d->pts + frameDur - 1e-6) return d;
 
         // Seek when going backwards or jumping far ahead; otherwise decode forward (fast playback).
         bool sought = false;
-        if (!m_lastImage || target < m_lastPts || target > m_lastPts + 2.0) {
+        if (!m_last || target < m_last->pts || target > m_last->pts + 2.0) {
             m_video->seek(target);
-            m_lastImage.reset();
+            m_last.reset();
             sought = true;
         }
         // Frames within this many of the target are kept too: the next requests are likely for them.
@@ -535,47 +581,37 @@ public:
             m_recentLimit = size_t(std::clamp(512.0 * 1024 * 1024 / frameBytes, 2.0, 8.0));
         }
         const double keepFrom = target - double(m_recentLimit) * frameDur;
-        bool have = false;
-        double pts = 0;
-        // Keep a reference to the last decoded frame: when the decoder runs dry (target at or past the
-        // last frame) avcodec_receive_frame has already emptied m_video->frame.
-        AVFrame* held = av_frame_alloc();
+        // The last decoded frame: when the decoder runs dry (target at or past the last frame) avcodec_receive_frame has
+        // already emptied m_video->frame.
+        DecodedPtr held;
         // A seek can land past the last packet, and then nothing decodes at all: every MPEG-TS shorter than a few
         // seconds does this, so asking such a file for its own first frame failed. One retry from the top of the
         // file is right in both cases: an in-range target is decoded forward to, and a target past the end lands
         // on the last frame instead of an error.
-        for (int attempt = 0; attempt < 2 && !have; ++attempt) {
+        for (int attempt = 0; attempt < 2 && !held; ++attempt) {
             if (attempt == 1) {
                 if (!sought) break;
                 m_video->rewind();
             }
             while (m_video->next()) {
-                pts = m_video->framePts();
-                have = true;
-                av_frame_unref(held);
-                av_frame_ref(held, m_video->frame);
-                if (pts + frameDur > target + 1e-6) break; // this frame covers target
-                if (pts >= keepFrom - 1e-6)
-                    if (auto img = convert(m_video->frame)) remember(pts, std::move(img));
+                held = keep(m_video->framePts());
+                if (held->pts + frameDur > target + 1e-6) break; // this frame covers target
+                if (held->pts >= keepFrom - 1e-6) remember(held);
             }
         }
-        if (!have) {
-            av_frame_free(&held);
-            if (m_lastImage) return m_lastImage; // past the end: hold last frame
+        if (!held) {
+            if (m_last) return m_last; // past the end: hold last frame
             return makeError("could not decode frame");
         }
-        m_lastPts = pts;
-        m_lastImage = convert(held);
-        av_frame_free(&held);
-        if (!m_lastImage) return makeError("no colour conversion for " + m_info.path);
-        remember(pts, m_lastImage);
-        return m_lastImage;
+        m_last = held;
+        remember(held);
+        return held;
     }
 
-    void remember(double pts, ConstImagePtr img) {
+    void remember(const DecodedPtr& d) {
         for (auto& r : m_recent)
-            if (std::abs(r.first - pts) < 1e-6) { r.second = std::move(img); return; }
-        m_recent.emplace_back(pts, std::move(img));
+            if (std::abs(r->pts - d->pts) < 1e-6) { r = d; return; }
+        m_recent.push_back(d);
         while (m_recent.size() > m_recentLimit) m_recent.pop_front();
     }
 
@@ -666,7 +702,7 @@ private:
     }
 
     // The frame as linear light in the working space; nullptr when its pixel format cannot be converted.
-    ConstImagePtr convert(AVFrame* f) {
+    ConstImagePtr convert(AVFrame* f, FrameToRgb& toRgb) {
         perf::ScopedStage stage(perf::Stage::Convert);
         const auto fmt = static_cast<AVPixelFormat>(f->format);
         const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(fmt);
@@ -687,7 +723,7 @@ private:
             }
         } else if (desc && desc->comp[0].depth > 8) {
             // High bit depth (16-bit PNG/TIFF, 10-bit video): keep the precision.
-            SwsContext* sws = m_toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA64LE, w, h);
+            SwsContext* sws = toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA64LE, w, h);
             if (!sws) return nullptr;
             // swscale's SIMD writes whole vectors: rows are padded to 64 bytes plus slack after the last one,
             // or widths that aren't a multiple of 8 write past the end of the buffer.
@@ -715,7 +751,7 @@ private:
                 }
             }
         } else {
-            SwsContext* sws = m_toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA, w, h);
+            SwsContext* sws = toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA, w, h);
             if (!sws) return nullptr;
             const int stride8 = ((w * 4 + 63) / 64) * 64;  // padded rows (see above)
             std::vector<uint8_t> rgba(static_cast<size_t>(stride8) * h + 128);
@@ -735,7 +771,7 @@ private:
         }
         // Embedded ICC profile (photos from cameras/phones: Display P3, Adobe RGB...) -> working space.
         if (AVFrameSideData* sd = av_frame_get_side_data(f, AV_FRAME_DATA_ICC_PROFILE)) {
-            if (m_info.iccProfile.empty()) m_info.iccProfile.assign(sd->data, sd->data + sd->size);
+            if (std::lock_guard lk(m_convertMutex); m_info.iccProfile.empty()) m_info.iccProfile.assign(sd->data, sd->data + sd->size);
             if (auto r = color::applyIccProfile(*img, sd->data, sd->size); !r)
                 QD_WARN("ICC profile ignored: {}", r.error().message);
         }
@@ -804,10 +840,10 @@ private:
     Presentation m_presentation;
     std::unique_ptr<Demux> m_video, m_audio;
     std::mutex m_videoMutex, m_audioMutex;
-    FrameToRgb m_toRgb;
-    ConstImagePtr m_lastImage;
-    double m_lastPts = -1;
-    std::deque<std::pair<double, ConstImagePtr>> m_recent; // last converted frames (pts, image)
+    std::mutex m_convertMutex;                             // the two below, and the colour profile found on the way
+    std::vector<std::unique_ptr<FrameToRgb>> m_converters; // idle ones: as many as ever converted at once
+    DecodedPtr m_last;                                     // where the decoder stands
+    std::deque<DecodedPtr> m_recent;                       // the last few frames
     size_t m_recentLimit = 0;                              // set from the frame size on first use
 
     SwrContext* m_swr = nullptr;
