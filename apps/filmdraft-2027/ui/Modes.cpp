@@ -561,7 +561,8 @@ void Editor::paintExportPage(const Rect& a) {
     const bool h264 = moving && row->codec == "h264";
     const std::vector<int> widths = exportWidths(m_seqW, m_seqH);
     m_exportChoice["size"] = std::clamp(m_exportChoice["size"], 0, int(widths.size()) - 1);
-    double mbps = 0;
+    // What the file will take, whether or not its section is open.
+    const double mbps = !moving ? 0 : byProfile ? 147.0 * m_seqW * m_seqH / (1920.0 * 1080.0) * m_fps / 24.0 : m_exportNumber["target"];
     if (section("Video", "video", moving)) {
         heading("Basic Video Settings");
         const Rect match{fx + fw - 104, ry - 24, 104, 22};
@@ -607,7 +608,6 @@ void Editor::paintExportPage(const Rect& a) {
             label("Bitrate");
             fixedField(ry, "Set by the format's profile", "");
             ry += 34;
-            mbps = 147.0 * m_seqW * m_seqH / (1920.0 * 1080.0) * m_fps / 24.0;
         } else {
             text("Bitrate Encoding", {lx, ry + 5, 100, 14}, 12, C::textMuted);
             choiceField("exp:rate", {fx, ry, fw, 24}, {"CBR", "VBR, 1 pass"}, m_exportChoice["rate"]);
@@ -619,7 +619,6 @@ void Editor::paintExportPage(const Rect& a) {
                 number("Maximum Bitrate [Mbps]", "most", 0.2, 240, false);
             }
             ry += 6;
-            mbps = m_exportNumber["target"];
             heading("Advanced Settings");
             checkBox("exp:keys", lx, ry, m_exportFlags["keys"], "Key Frame Distance", true);
             ry += 26;
@@ -639,16 +638,17 @@ void Editor::paintExportPage(const Rect& a) {
             audioCodecs.push_back(o.codec);
         }
     const bool hasSound = !audioLabels.empty();
-    double kbps = 0;
+    m_exportChoice["aformat"] = std::clamp(m_exportChoice["aformat"], 0, std::max(0, int(audioLabels.size()) - 1));
+    m_exportChoice["abitrate"] = std::clamp(m_exportChoice["abitrate"], 0, int(std::size(kAudioKbps)) - 1);
+    // A lossless coding carries the samples themselves: a bit rate means nothing to it, so it is not offered.
+    const std::string audioCodec = hasSound ? audioCodecs[std::size_t(m_exportChoice["aformat"])] : std::string();
+    const bool lossy = audioCodec == "aac" || audioCodec == "libmp3lame" || audioCodec == "libopus" || audioCodec == "libvorbis";
+    const double kbps = !hasSound ? 0 : lossy ? kAudioKbps[std::size_t(m_exportChoice["abitrate"])] : 1536;
     if (section("Audio", "audio", hasSound)) {
         heading("Audio Format Settings");
-        m_exportChoice["aformat"] = std::clamp(m_exportChoice["aformat"], 0, int(audioLabels.size()) - 1);
         label("Audio Format");
         choiceField("exp:aformat", {fx, ry, fw, 24}, audioLabels, m_exportChoice["aformat"]);
         ry += 32;
-        // A lossless coding carries the samples themselves: a bit rate means nothing to it, so it is not offered.
-        const std::string audioCodec = audioCodecs[std::size_t(m_exportChoice["aformat"])];
-        const bool lossy = audioCodec == "aac" || audioCodec == "libmp3lame" || audioCodec == "libopus" || audioCodec == "libvorbis";
         heading("Basic Audio Settings");
         label("Sample Rate");
         if (audioCodec == "libopus") fixedField(ry, "48000 Hz", "");
@@ -662,12 +662,9 @@ void Editor::paintExportPage(const Rect& a) {
         if (lossy) {
             std::vector<std::string> rates;
             for (const int r : kAudioKbps) rates.push_back(std::to_string(r));
-            m_exportChoice["abitrate"] = std::clamp(m_exportChoice["abitrate"], 0, int(rates.size()) - 1);
             choiceField("exp:abitrate", {fx, ry, fw, 24}, rates, m_exportChoice["abitrate"]);
-            kbps = kAudioKbps[std::size_t(m_exportChoice["abitrate"])];
         } else {
             fixedField(ry, "Uncompressed", "");
-            kbps = 1536;
         }
         ry += 28;
     }
