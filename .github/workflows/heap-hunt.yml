@@ -42,7 +42,8 @@ jobs:
         with:
           arch: x64
       - run: cmake --preset windows-release -DQD_WITH_GPU=OFF
-      - run: cmake --build --preset windows-release --target qcore-host-hop-probe
+      # the whole tree: the host starts the worker and reads the pages that other targets put beside it
+      - run: cmake --build --preset windows-release
       - name: Run it many times, plain and then under page heap
         shell: pwsh
         run: |
@@ -54,7 +55,7 @@ jobs:
           $ifeo = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\$name"
           $cdb = @("${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
           Write-Host "cdb: $cdb"
-          $bad = 0
+          $bad = 0; $idle = 0
           foreach ($mode in 'page heap', 'plain') {
             if ($mode -eq 'page heap') { New-Item -Force $ifeo | Out-Null; Set-ItemProperty $ifeo GlobalFlag 0x02000000 -Type DWord; Set-ItemProperty $ifeo PageHeapFlags 3 -Type DWord }
             else { Remove-Item -Recurse -Force $ifeo }
@@ -64,6 +65,7 @@ jobs:
               if (-not $p.WaitForExit(400000)) { $p.Kill(); Write-Host "$mode $i did not finish"; continue }
               Write-Host ("{0} {1}: exit 0x{2:x8}" -f $mode, $i, $p.ExitCode)
               if ($p.ExitCode -lt 0) { $bad++; Get-Content "out-$i.txt" -Tail 6 }
+              elseif ($p.ExitCode -ne 0) { $idle++; if ($idle -le 2) { Get-Content "out-$i.txt" -TotalCount 14 | ForEach-Object { $_.Substring(0, [Math]::Min(400, $_.Length)) } } }
               if ($bad -ge 4) { break }
             }
           }
@@ -73,4 +75,5 @@ jobs:
             if ($cdb) { & $cdb -z $d.FullName -y "$($exe.DirectoryName);srv*C:\sym*https://msdl.microsoft.com/download/symbols" -c ".lines; .ecxr; kv 60; !analyze -v; !heap -p -a @rcx; ~*k 30; q" }
             Write-Host "::endgroup::"
           }
+          if ($idle) { Write-Error "$idle runs failed without a crash: the host did not start, so they prove nothing"; exit 1 }
           if ($bad) { Write-Error "$bad runs ended with a crash"; exit 1 }
