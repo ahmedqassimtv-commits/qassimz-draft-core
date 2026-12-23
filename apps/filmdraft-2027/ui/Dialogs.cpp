@@ -437,7 +437,7 @@ void Editor::askAddTracks() {
     Dialog d;
     d.kind = "add-tracks";
     d.w = 300;
-    d.h = 150;
+    d.h = 182;
     d.title = "Add Tracks";
     d.text["video"] = "1";
     d.text["audio"] = "1";

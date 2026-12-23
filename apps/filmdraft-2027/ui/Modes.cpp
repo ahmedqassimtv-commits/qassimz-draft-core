@@ -364,6 +364,7 @@ const std::vector<Editor::ExportRow>& Editor::exportRows() {
                 r.hardware = f.at("hardware").asBool();
                 r.qualityControl = f.at("qualityControl").asBool();
                 r.qualityReason = f.at("qualityReason").asString();
+                r.gpuQuality = f.at("gpuQuality").asBool();
                 for (const auto& a : f.at("audioOptions").asArray()) r.audioOptions.push_back({a.at("codec").asString(), a.at("label").asString()});
                 rows.push_back(std::move(r));
             }
@@ -507,7 +508,8 @@ void Editor::paintExportPage(const Rect& a) {
     // The format's own encoder decides whether the quality setting can do anything: OpenH264, the LGPL build's
     // software H.264, ignores it completely (measured: two qualities, the same file). Rather than draw a control that
     // changes nothing, the page says why in place.
-    if (row && !row->qualityControl) {
+    const bool onGpu = row && row->gpuQuality && m_exportChoice["encoding"] == 0;
+    if (row && !row->qualityControl && !onGpu) {
         label("Quality");
         fixedField(ry, "fixed by the encoder", row->qualityReason);
         ry += 40;
@@ -587,12 +589,12 @@ void Editor::paintExportPage(const Rect& a) {
         if (!m_frame.empty() && m_frameIndex >= 0) m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, picture);
     }
     const float by = pv.bottom() - 65 - 30;
-    text(tc(m_position, m_fps), {pv.x + 20, by - 5, 80, 14}, 12, C::accent, 400, 0, true);
-    const Rect bar{pv.x + 99, by, pv.w - 99 - 102, 3};
+    text(tc(m_position, m_fps), {pv.x + 20, by - 5, 100, 14}, 12, C::accent, 400, 0, true);
+    const Rect bar{pv.x + 124, by, pv.w - 248, 3};
     m_c->fillRoundRect(bar, 2, T(C::sliderTrack));
     const float k = m_duration > 0 ? float(std::clamp(m_position / m_duration, 0.0, 1.0)) : 0;
     m_c->fillRect({bar.x, bar.y, bar.w * k, 3}, T(C::accent));
-    text(tc(m_duration, m_fps), {pv.right() - 93, by - 5, 80, 14}, 12, C::textMuted, 400, 0, true);
+    text(tc(m_duration, m_fps), {pv.right() - 120, by - 5, 100, 14}, 12, C::textMuted, 400, 2, true);
     hit({bar.x, by - 8, bar.w, 19}, "exp:scrub", Cursor::Hand).down = [this, bar](const Mouse& m) {
         auto go = [this, bar](const Mouse& mm) { seek(std::clamp((mm.x - bar.x) / bar.w, 0.f, 1.f) * m_duration); };
         go(m);

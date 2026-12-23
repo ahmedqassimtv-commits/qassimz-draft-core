@@ -99,6 +99,7 @@ struct Canvas::Impl {
         return p;
     }
     ComPtr<IDWriteTextFormat> format(const TextStyle& style);
+    ComPtr<ID2D1Bitmap> picture(const std::string& path);
     D2D1_RECT_F pixelRect(const Rect& r) const {
         const PixelRect p = mirrorPixels(scale.snap(r));
         return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
@@ -203,41 +204,79 @@ void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stri
                           D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 }
 
-void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
-    auto& bmp = m->images[path];
+// A picture file as a bitmap of this target, decoded once and kept; null when it cannot be read.
+ComPtr<ID2D1Bitmap> Canvas::Impl::picture(const std::string& path) {
+    auto& bmp = images[path];
     if (!bmp) {
-        if (!m->wic) CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m->wic));
+        if (!wic) CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
         ComPtr<IWICBitmapDecoder> dec;
         ComPtr<IWICBitmapFrameDecode> frame;
         ComPtr<IWICFormatConverter> conv;
         // From the sealed pack when the program has one, else from disk (assets::read decides).
         const auto bytes = assets::read(path);
         ComPtr<IWICStream> stream;
-        if (!bytes || bytes->empty() || !m->wic || FAILED(m->wic->CreateStream(&stream)) ||
+        if (!bytes || bytes->empty() || !wic || FAILED(wic->CreateStream(&stream)) ||
             FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes->data()), DWORD(bytes->size()))) ||
-            FAILED(m->wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &dec)) ||
-            FAILED(dec->GetFrame(0, &frame)) || FAILED(m->wic->CreateFormatConverter(&conv)) ||
+            FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &dec)) ||
+            FAILED(dec->GetFrame(0, &frame)) || FAILED(wic->CreateFormatConverter(&conv)) ||
             FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                                     WICBitmapPaletteTypeCustom)) ||
-            FAILED(m->target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp))) {
+            FAILED(target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp))) {
             // A picture that cannot be decoded draws a placeholder, not nothing. An empty rectangle reads as a design
             // choice, which is how 231 .webp board assets drew as nothing on every machine without the Store's WebP
             // package and reached the owner's screen before anyone saw it. The line in the log is the part that makes
             // the next one ours to find: written once per path, not once per frame.
-            if (m->undecodable.insert(path).second)
+            if (undecodable.insert(path).second)
                 std::fprintf(stderr, "drawImageFile: %s could not be decoded; drawing a placeholder\n", path.c_str());
-            const Color back = rgba(0x2A2A2AFF), mark = rgba(0xFFFFFF33);
-            fillRect(r, back);
-            strokeRect(r, 1, mark);
-            const float ix = std::max(2.f, r.w * 0.25f), iy = std::max(2.f, r.h * 0.25f);
-            line({r.x + ix, r.y + iy}, {r.right() - ix, r.bottom() - iy}, 1, mark);
-            line({r.right() - ix, r.y + iy}, {r.x + ix, r.bottom() - iy}, 1, mark);
-            return;
         }
+    }
+    return bmp;
+}
+
+void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
+    const auto bmp = m->picture(path);
+    if (!bmp) {
+        const Color back = rgba(0x2A2A2AFF), mark = rgba(0xFFFFFF33);
+        fillRect(r, back);
+        strokeRect(r, 1, mark);
+        const float ix = std::max(2.f, r.w * 0.25f), iy = std::max(2.f, r.h * 0.25f);
+        line({r.x + ix, r.y + iy}, {r.right() - ix, r.bottom() - iy}, 1, mark);
+        line({r.right() - ix, r.y + iy}, {r.x + ix, r.bottom() - iy}, 1, mark);
+        return;
     }
     // Exact edges: the picture covers the same device pixels its rectangle would.
     m->target->DrawBitmap(bmp.Get(), m->pixelRect(r), std::clamp(opacity, 0.0f, 1.0f),
                           D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+}
+
+void Canvas::drawPhoto(const std::string& path, const Rect& r, float radius, float zoom, Point focus, float opacity) {
+    const auto bmp = m->picture(path);
+    if (!bmp) return drawImageFile(path, r, opacity);  // the placeholder
+    const D2D1_RECT_F px = m->pixelRect(r);
+    const D2D1_SIZE_F size = bmp->GetSize();
+    if (size.width <= 0 || size.height <= 0 || px.right <= px.left) return;
+    const float w = px.right - px.left, h = px.bottom - px.top;
+    const float k = std::max(w / size.width, h / size.height) * std::max(1.0f, zoom);
+    ComPtr<ID2D1BitmapBrush> b;
+    const auto how = D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    if (FAILED(m->target->CreateBitmapBrush(bmp.Get(), how, D2D1::BrushProperties(std::clamp(opacity, 0.0f, 1.0f)), &b))) return;
+    b->SetTransform(D2D1::Matrix3x2F::Scale(k, k) *
+                    D2D1::Matrix3x2F::Translation(px.left - (size.width * k - w) * focus.x, px.top - (size.height * k - h) * focus.y));
+    const float rad = radius * m->scale.factor();
+    m->target->FillRoundedRectangle(D2D1::RoundedRect(px, rad, rad), b.Get());
+}
+
+void Canvas::fillFade(const Rect& r, float radius, Color top, Color bottom) {
+    const D2D1_RECT_F px = m->pixelRect(r);
+    const D2D1_GRADIENT_STOP stops[2] = {{0.0f, toD2D(top)}, {1.0f, toD2D(bottom)}};
+    ComPtr<ID2D1GradientStopCollection> list;
+    ComPtr<ID2D1LinearGradientBrush> b;
+    if (FAILED(m->target->CreateGradientStopCollection(stops, 2, &list)) ||
+        FAILED(m->target->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(px.left, px.top), D2D1::Point2F(px.left, px.bottom)), list.Get(), &b)))
+        return;
+    const float rad = radius * m->scale.factor();
+    m->target->FillRoundedRectangle(D2D1::RoundedRect(px, rad, rad), b.Get());
 }
 
 void Canvas::fillPolygon(const std::vector<Point>& points, Color c) {

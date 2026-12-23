@@ -41,6 +41,9 @@ struct ExportFormat {
     // qualityReason instead of offering a control that does nothing.
     bool qualityControl = true;
     std::string qualityReason;
+    // A GPU encoder for this row opened on this machine, and every one of them takes a quality number: while the
+    // export is allowed the GPU the quality control does its work, whatever the software encoder can do.
+    bool gpuQuality = false;
     // This row's picture is written by the separate GPL encoder process (encoder-gpl/): that is where software
     // H.264 and H.265 with a real quality setting come from on an LGPL build. False for every row the engine's own
     // encoders write. When the program is not installed the row is unavailable with the reason, never quietly

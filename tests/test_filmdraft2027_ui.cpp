@@ -1804,8 +1804,10 @@ FTEST(filmdraft2027_first_run_is_the_workspace_step) {
         std::string err;
         FCHECK(ed.load(err));
         FCHECK(ed.firstRunShown());  // a fresh settings folder: the step is shown before Home
-        ed.firstRunChoose(2);        // Audio
-        ed.firstRunFinish(false);
+        FCHECK(ed.key(fd::KeyRight, 0) && ed.key(fd::KeyRight, 0) && ed.key(fd::KeyRight, 0) && ed.key(fd::KeyRight, 0));
+        FCHECK(ed.firstRunChoice() == 3);  // the last one: the arrows stop there
+        FCHECK(ed.key(fd::KeyLeft, 0) && ed.firstRunChoice() == 2);  // Audio
+        FCHECK(ed.key(fd::KeyEnter, 0));
         FCHECK(!ed.firstRunShown());
     }
     {  // what was recorded: the step is done and the tips setting is kept

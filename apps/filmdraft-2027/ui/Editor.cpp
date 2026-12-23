@@ -2048,6 +2048,7 @@ bool Editor::key(int vk, unsigned mods) {
         }
         return dialogKey(vk, mods);
     }
+    if (m_firstRun && !m_dialog) return firstRunKey(vk);
     if (m_dialog && m_dialog->kind == "shortcuts" && shortcutsDialogKey(vk, mods)) return true;
     if (paletteKey(vk, mods)) return true;
     if (m_drag && m_drag->cancel && vk == KeyEscape) {

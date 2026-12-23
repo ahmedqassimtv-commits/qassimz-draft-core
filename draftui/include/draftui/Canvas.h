@@ -79,6 +79,11 @@ public:
     void fillPolygon(const std::vector<Point>& points, Color c);
     // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
     void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);
+    // A photo that fills r whatever its shape (cut, never stretched), with rounded corners. `zoom` (1 = just filling) and
+    // `focus` (0..1 of what is left over, 0.5 the middle) move by less than a pixel, so a slow travel does not shake.
+    void drawPhoto(const std::string& path, const Rect& r, float radius, float zoom = 1, Point focus = {0.5f, 0.5f}, float opacity = 1);
+    // r filled from `top` to `bottom`, for words over a picture.
+    void fillFade(const Rect& r, float radius, Color top, Color bottom);
     void line(Point a, Point b, float width, Color c);  // whole-pixel line for vertical / horizontal rules
     // An icon of the design's set (an SVG file, UTF-8 path, drawn with "currentColor" = c) filling r. False when
     // the file cannot be read or Windows cannot draw SVG (before Windows 10 1703).

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <array>
 #include <chrono>
 #include <ctime>
 #include <filesystem>
@@ -221,6 +222,7 @@ public:
     bool firstRunShown() const { return m_firstRun; }
     void firstRunChoose(int i) { m_firstRunWorkspace = i; }
     void firstRunFinish(bool skip) { finishFirstRun(skip); }
+    int firstRunChoice() const { return m_firstRunWorkspace; }
     // The Project panel as the tests see it (board ProjectList): one line per row,
     // "depth|bin|name|frameRate|mediaStart|mediaDuration|videoInfo|codec", and the header that was clicked.
     std::vector<std::string> projectListRows();
@@ -682,11 +684,17 @@ private:
     void paintHome(float w, float h);
     // FirstRun.cpp: the one step of board FirstRun that is drawn (Workspace), and the end of it.
     void paintFirstRun(float w, float h);
+    void paintFirstRunCard(int i, const Rect& r, float in, double t);
+    bool firstRunKey(int vk);
     void finishFirstRun(bool skipped);
     bool m_firstRun = false;
     int m_firstRunWorkspace = 0;
     bool m_firstRunTips = true;
-    std::shared_ptr<draftui::Board> m_firstRunBoard;
+    struct FirstRunView {  // how far each of the four has opened, and since when the screen is up
+        bool on = false;
+        std::chrono::steady_clock::time_point since{}, last{};
+        std::array<float, 4> open{};
+    } m_firstRunView;
     void paintMenuBar(float w);
     void paintHeader(float w);
     void paintWorkspace(const Rect& area);
@@ -1684,6 +1692,7 @@ private:
         // Whether this format's encoder has a quality setting at all, and the sentence to show when it has none.
         bool qualityControl = true;
         std::string qualityReason;
+        bool gpuQuality = false;  // the quality counts while the GPU may encode, even when the software encoder has none
     };
     const std::vector<ExportRow>& exportRows();
     // The format the page last showed: when it changes, the settings that belong to the old one are reset to the new
