@@ -108,7 +108,7 @@ public:
     // Read green frames from the project's render cache (on by default; export turns it off).
     void setUseDiskCache(bool on) { m_useDiskCache = on; }
     // Bump when the render math changes: frames stored by older engines then no longer match (back to red).
-    static constexpr uint64_t kSignatureVersion = 1;
+    static constexpr uint64_t kSignatureVersion = 2;
 
     // Which backend the last renderFrame() used ("GPU: <name>", "CPU" or "render cache").
     const std::string& lastBackend() const { return m_lastBackend; }
