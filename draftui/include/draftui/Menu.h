@@ -77,6 +77,7 @@ struct PopupOptions {
     std::string fontsDir, iconsDir;
     std::function<Color(Color)> colors;
     std::function<int(int screenX, int screenY)> barSwitch;
+    bool toTheLeft = false;  // it ends at the place given instead of starting there (an interface that reads from the right)
 };
 // popupMenu's answer "\x02+1" / "\x02-1": Right / Left was pressed with nothing to open: the next / previous menu
 // of the bar.

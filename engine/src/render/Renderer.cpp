@@ -287,6 +287,73 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
     return img;
 }
 
+Result<ConstImagePtr> Renderer::effectInput(const Sequence& seq, const Clip& clip, ObjectId effect, Time t, float quality, int* authorW, int* authorH) {
+    int aw = seq.width, ah = seq.height;
+    ConstImagePtr img;
+    if (clip.kind == Clip::Kind::Adjustment) {  // what it covers: the frame without it and what lies over it
+        auto below = std::make_shared<Sequence>(seq);
+        below->id = generateId();  // another picture than the sequence's own in every cache
+        below->grade = Sequence().grade;
+        for (std::size_t i = 0; i < seq.videoTracks.size(); ++i)
+            if (std::any_of(seq.videoTracks[i]->clips.begin(), seq.videoTracks[i]->clips.end(), [&](const ClipPtr& c) { return c->id == clip.id; })) below->videoTracks.resize(i);
+        auto r = renderFrame(*below, t, {quality});
+        if (!r) return r;
+        img = r.value();
+    } else {
+        auto r = clipSource(seq, clip, t, quality, &aw, &ah);
+        if (!r) return r;
+        img = r.value();
+    }
+    if (!img) return ConstImagePtr{};
+    if (authorW) *authorW = aw;
+    if (authorH) *authorH = ah;
+    RenderContext ctx;
+    ctx.time = clip.localTime(t);
+    ctx.rate = seq.frameRate;
+    ctx.width = aw, ctx.height = ah, ctx.quality = quality;
+    for (const auto& fx : clip.effects) {
+        if (fx->id() == effect) return img;
+        if (!fx->enabled()) continue;
+        if (ImagePtr out = runMasked(*fx, ctx, img)) img = out;
+    }
+    return img;
+}
+
+Result<ConstImagePtr> Renderer::maskView(const Sequence& seq, const Clip& clip, ObjectId effect, ObjectId mask, Time t, float quality) {
+    const auto fx = std::find_if(clip.effects.begin(), clip.effects.end(), [&](const NodePtr& e) { return e->id() == effect; });
+    if (fx == clip.effects.end()) return makeError("effect not found");
+    int aw = 0, ah = 0;
+    auto in = effectInput(seq, clip, effect, t, quality, &aw, &ah);
+    if (!in) return in;
+    if (!in.value()) return makeError("this clip shows no picture here");
+    std::vector<mask::Mask> masks = (*fx)->masks();
+    if (mask) std::erase_if(masks, [&](const mask::Mask& m) { return m.id != mask; });
+    if (mask && !masks.empty()) masks[0].blend = mask::Blend::Add, masks[0].enabled = true;
+    const Image& pic = *in.value();
+    const Vec2 grown{(float(pic.width()) - float(aw) * quality) / 2, (float(pic.height()) - float(ah) * quality) / 2};
+    const auto k = mask::choice(masks, clip.localTime(t), quality, pic, grown);
+    Image white = Image::uninitialized(pic.width(), pic.height());
+    float* o = white.data();
+    for (std::size_t i = 0; i < k.size(); ++i) o[i * 4] = o[i * 4 + 1] = o[i * 4 + 2] = o[i * 4 + 3] = k[i];
+    const int cw = std::max(1, int(float(seq.width) * quality)), ch = std::max(1, int(float(seq.height) * quality));
+    auto out = std::make_shared<Image>(cw, ch);
+    if (clip.kind == Clip::Kind::Adjustment) {
+        ops::composite(*out, white, Mat3{}, 1.0f, BlendMode::Normal);
+        return ConstImagePtr(out);
+    }
+    const Time lt = clip.localTime(t);
+    const float baseW = float(aw) * quality, baseH = float(ah) * quality;
+    const float fit = clip.kind == Clip::Kind::Generator ? float(cw) / baseW : std::min(float(cw) / baseW, float(ch) / baseH);
+    Transform2D tr;
+    const Vec2 scale = clip.motion.scale.valueAt(lt);
+    tr.scale = {scale.x * fit, scale.y * fit};
+    tr.rotationDeg = clip.motion.rotation.valueAt(lt);
+    tr.anchor = Vec2{float(pic.width()) * 0.5f, float(pic.height()) * 0.5f} + clip.motion.anchor.valueAt(lt) * quality;
+    tr.position = Vec2{float(cw) * 0.5f, float(ch) * 0.5f} + clip.motion.position.valueAt(lt) * quality;
+    ops::composite(*out, white, tr.matrix(), 1.0f, BlendMode::Normal);
+    return ConstImagePtr(out);
+}
+
 // An adjustment layer carries no picture of its own: its effect chain runs over the composite of the video tracks
 // below it, and its output becomes that composite for the tracks above. Both renderers share this rule.
 static void applyAdjustmentCpu(const Sequence& seq, const Clip& clip, ImagePtr& canvas, Time t, float quality) {
@@ -306,8 +373,7 @@ static void applyAdjustmentCpu(const Sequence& seq, const Clip& clip, ImagePtr& 
     for (const auto& fx : clip.effects) {
         if (!fx->enabled()) continue;
         ctx.maxGrow = growAllowance(w, h, src->width(), src->height());
-        ConstImagePtr in[1] = {src};
-        if (ImagePtr out = fx->process(ctx, in)) src = out;
+        if (ImagePtr out = runMasked(*fx, ctx, src)) src = out;
     }
     if (src == canvas) return;
     // An effect that grew the image (a glow spilling past the edge) must not shift the layers above it.
@@ -333,15 +399,9 @@ static void applyAdjustmentGpu(gpu::Device& dev, const Sequence& seq, const Clip
     for (const auto& fx : clip.effects) {
         if (!fx->enabled()) continue;
         ctx.maxGrow = growAllowance(w, h, cur->width(), cur->height());
-        gpu::TexturePtr next;
-        if (fx->supportsGpu()) {
-            gpu::Texture* in[1] = {cur.get()};
-            next = fx->processGpu(dev, ctx, in);
-        }
+        gpu::TexturePtr next = runMaskedGpu(dev, *fx, ctx, *cur);
         if (!next) {  // no GPU kernel: the same CPU fallback the per-clip chain uses
-            ConstImagePtr img = std::make_shared<Image>(dev.download(*cur));
-            ConstImagePtr in[1] = {img};
-            if (ImagePtr out = fx->process(ctx, in)) next = dev.upload(*out);
+            if (ImagePtr out = runMasked(*fx, ctx, std::make_shared<Image>(dev.download(*cur)))) next = dev.upload(*out);
         }
         if (next) cur = next;
     }
@@ -422,8 +482,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
                 }
             }
             populateTemporalExternals(*fx, ctx);
-            ConstImagePtr in[1] = {src};
-            ImagePtr out = fx->process(ctx, in);
+            ImagePtr out = runMasked(*fx, ctx, src);
             ctx.externals.erase("track_matte");
             clearTemporalExternals(ctx);
             if (out) src = out;
@@ -559,21 +618,11 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                 if (auto pr = clipSource(seq, clip, tp, quality); pr && pr.value()) ctx.externals["stab_prev"] = pr.value();
                 if (auto nr = clipSource(seq, clip, tn, quality); nr && nr.value()) ctx.externals["stab_next"] = nr.value();
             }
-            gpu::TexturePtr next;
-            if (fx->supportsGpu()) {
-                if (matteTex) {
-                    gpu::Texture* in[2] = {cur.get(), matteTex.get()};
-                    next = fx->processGpu(dev, ctx, in);
-                } else {
-                    gpu::Texture* in[1] = {cur.get()};
-                    next = fx->processGpu(dev, ctx, in);
-                }
-            }
+            gpu::TexturePtr next = runMaskedGpu(dev, *fx, ctx, *cur, matteTex.get());
             if (!next) { // CPU fallback for effects without a GPU kernel (identical result, slower)
                 ConstImagePtr img = std::make_shared<Image>(dev.download(*cur));
                 if (matteTex) ctx.externals["track_matte"] = std::make_shared<Image>(dev.download(*matteTex));
-                ConstImagePtr in[1] = {img};
-                if (ImagePtr out = fx->process(ctx, in)) next = dev.upload(*out);
+                if (ImagePtr out = runMasked(*fx, ctx, img)) next = dev.upload(*out);
                 ctx.externals.erase("track_matte");
             }
             for (int k = 1; k <= 16; ++k) ctx.externals.erase("echo_" + std::to_string(k));
@@ -648,8 +697,9 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         }
         if (!layer.value()) continue;
         const Time lt = clip->localTime(ft);
-        dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)), clip->motion.blend);
+        dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(lt), clip->motion.blend);
     }
+    applyAdjustmentGpu(dev, seq, seq.gradeClip(), canvas, ft, rs.quality);
     // Back as half floats: half the traffic, unpacked straight from transfer memory (rounding ~5e-4 relative,
     // far below what a 10-bit export or the display keeps).
     return ConstImagePtr(std::make_shared<Image>(dev.downloadHalf(*canvas)));
@@ -731,9 +781,10 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
         }
         if (!layer.value()) continue;
         const Time lt = clip->localTime(ft);
-        ops::composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)),
+        ops::composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(lt),
                        clip->motion.blend);
     }
+    applyAdjustmentCpu(seq, seq.gradeClip(), canvas, ft, rs.quality);
     m_cache.put(key, canvas);
     remember();
     return ConstImagePtr(canvas);
@@ -857,6 +908,19 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             float g1 = audio::dbToGain(clip->volumeDb.valueAt(clip->localTime(oe)));
             AudioBuffer slice(static_cast<size_t>(i1 - i0), fmt.channels);
             audio::mixInto(slice, buf.value(), g0, g1, clip->pan);
+            if (clip->fadeIn > Time{} || clip->fadeOut > Time{}) {  // a sine keeps the loudness of a fade even
+                float* sd = slice.data();
+                const double from = clip->localTime(os).toDouble(), length = clip->duration.toDouble();
+                double in = std::max(0.0, clip->fadeIn.toDouble()), out = std::max(0.0, clip->fadeOut.toDouble());
+                if (in + out > length) { const double k = length / (in + out); in *= k; out *= k; }
+                for (size_t k = 0; k < slice.frames(); ++k) {
+                    const double t = from + static_cast<double>(k) / fmt.sampleRate;
+                    if (t >= in && t <= length - out) continue;
+                    const double v = std::clamp(std::min(in > 0 ? t / in : 1.0, out > 0 ? (length - t) / out : 1.0), 0.0, 1.0);
+                    const float g = static_cast<float>(std::sin(v * 1.5707963267948966));
+                    for (int c = 0; c < fmt.channels; ++c) sd[k * static_cast<size_t>(fmt.channels) + static_cast<size_t>(c)] *= g;
+                }
+            }
             // Audio transition-in envelope (Constant Gain / Constant Power / Exponential Fade).
             if (clip->transitionIn && clip->transitionIn->duration > Rational(0) &&
                 clip->transitionIn->type.rfind("atrans.", 0) == 0) {
@@ -1134,6 +1198,8 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
 
 bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string* path, Time* sourceTime) {
     const Time t = seq.frameRate.timeOfFrame(frame);
+    for (const auto& fx : seq.gradeClip().effects)
+        if (fx->enabled()) return false;
     const Clip* only = nullptr;
     for (const auto& track : seq.videoTracks) {
         if (track->muted) continue;
@@ -1151,7 +1217,7 @@ bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string
     if (c.transitionIn && lt < c.transitionIn->duration) return false;
     const Vec2 pos = c.motion.position.valueAt(lt), scale = c.motion.scale.valueAt(lt), anchor = c.motion.anchor.valueAt(lt);
     if (pos.x != 0 || pos.y != 0 || scale.x != 1 || scale.y != 1 || anchor.x != 0 || anchor.y != 0) return false;
-    if (c.motion.rotation.valueAt(lt) != 0 || c.motion.opacity.valueAt(lt) < 1.0f || c.motion.blend != BlendMode::Normal) return false;
+    if (c.motion.rotation.valueAt(lt) != 0 || c.motion.opacity.valueAt(lt) < 1.0f || c.fadeAt(lt) < 1.0f || c.motion.blend != BlendMode::Normal) return false;
     auto info = m_project.media.probe(c.mediaPath);
     if (!info || !info.value().hasVideo || info.value().isStill) return false;
     const MediaInfo& mi = info.value();
@@ -1274,6 +1340,7 @@ uint64_t Renderer::signatureAt(const Sequence& seq, Time t, int depth, int* weig
         h = hashKey(h, lh, uint64_t(layers), 0);
     }
     *weight += std::max(0, layers - 1);
+    if (!seq.gradeClip().effects.empty()) h = hashKey(h, clipPart(seq.gradeClip(), t), 0x67726164, 0);
     return h;
 }
 

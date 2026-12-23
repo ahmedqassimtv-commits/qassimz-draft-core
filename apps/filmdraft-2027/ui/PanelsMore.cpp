@@ -254,7 +254,7 @@ void Editor::paintMetadata(const Rect& b) {
     };
     section("Clip: " + name);
     row("Name", name, true);
-    row("Label", label > 0 && label <= 8 ? std::string(kLabels[label - 1].name) : "None", false);
+    row("Label", label > 0 && label <= int(std::size(kLabels)) ? std::string(kLabels[label - 1].name) : "None", false);
     row("Media Start", tc(0, m_fps), false);
     row("Description", "", true);
     row("Scene", "", true);

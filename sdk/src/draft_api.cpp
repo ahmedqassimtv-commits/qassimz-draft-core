@@ -11,9 +11,11 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
+#include <tuple>
 
 #include "qd/gpu/Gpu.h"
 #include "qd/image/ImageOps.h"
@@ -26,6 +28,9 @@
 #include "qd/interop/Psd.h"
 #include "qd/interop/Interchange.h"
 #include "qd/color/ColorManagement.h"
+#include "qd/color/Grade.h"
+#include "qd/effects/Mask.h"
+#include "qd/effects/ObjectSelect.h"
 #include "qd/media/Media.h"
 #include "qd/fx/Effect.h"
 #include "qd/perf/Profile.h"
@@ -56,6 +61,23 @@ using namespace qd;
 
 struct qd_project;
 namespace {
+template <typename P>
+Json keyframeKinds(const P& prop);
+// The points of a value over time, as qd_clip_set_curve takes them.
+Json curveJson(const AnimatedProperty<float>& prop) {
+    const Json kinds = keyframeKinds(prop);
+    Json out = Json::array();
+    std::size_t i = 0;
+    for (const auto& k : prop.keyframes()) {
+        Json one = Json::array();
+        one.push(k.time.toDouble());
+        one.push(double(k.value));
+        one.push(kinds.asArray()[i++].asNumber());
+        for (const float v : {k.easing.x1, k.easing.y1, k.easing.x2, k.easing.y2}) one.push(double(v));
+        out.push(std::move(one));
+    }
+    return out;
+}
 // A keyframe's interpolation as Effect Controls draws it: 0 linear, 1 bezier, 4 hold, 5 ease in, 6 ease out.
 template <typename P>
 Json keyframeKinds(const P& prop) {
@@ -137,6 +159,13 @@ Clip* clipOf(qd_project* p, Sequence& s, qd_id id) {
     auto [t, c] = s.findClip(id);
     if (!c) g_error = "clip not found";
     return c.get();
+}
+
+// Looks at the project while nothing in it can change.
+template <typename Fn>
+auto see(qd_project* p, Fn&& look) {
+    std::shared_lock pl(p->project->lock);
+    return look();
 }
 
 void copyImage(const Image& img, uint8_t* rgba, int stride) {
@@ -719,6 +748,112 @@ int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double new_star
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clips_place(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count, int copy, qd_id* out_ids,
+                   int max_ids) {
+    return qd_clips_place_how(p, seq, clips, starts, tracks, count, copy ? 1 : 0, out_ids, max_ids);
+}
+
+int qd_clips_place_how(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count, int how,
+                       qd_id* out_ids, int max_ids) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || !starts || count < 1) return fail("nothing to place");
+    std::vector<qd::Editor::Placement> places;
+    for (int i = 0; i < count; ++i) places.push_back({clips[i], secs(starts[i]), tracks ? tracks[i] : 0});
+    auto r = p->editor->placeClips(*s, std::move(places), (how & 1) != 0, {(how & 2) != 0, (how & 4) != 0, (how & 8) != 0});
+    if (!r) return fail(r);
+    for (int i = 0; out_ids && i < max_ids && i < int(r.value().size()); ++i) out_ids[i] = r.value()[std::size_t(i)];
+    return int(r.value().size());
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clips_remove(qd_project* p, qd_id seq, const qd_id* clips, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || count < 1) return fail("nothing to remove");
+    auto r = p->editor->removeClips(*s, {clips, clips + count});
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_clips_copy_json(qd_project* p, qd_id seq, const qd_id* clips, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || count < 1) { fail("nothing to copy"); return ""; }
+    std::shared_lock guard(p->project->lock);
+    g_scratch = p->editor->copyClips(*s, {clips, clips + count}).dump(0);
+    return g_scratch.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
+}
+
+int qd_clips_paste(qd_project* p, qd_id seq, const char* clips_json, double at, qd_id video_track, qd_id audio_track, int insert,
+                   qd_id* out_ids, int max_ids) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips_json) return fail("nothing to paste");
+    auto j = Json::parse(clips_json);
+    if (!j) return fail("the clipboard cannot be read");
+    auto r = p->editor->pasteClips(*s, j.value(), secs(at), video_track, audio_track, insert != 0);
+    if (!r) return fail(r);
+    for (int i = 0; out_ids && i < max_ids && i < int(r.value().size()); ++i) out_ids[i] = r.value()[std::size_t(i)];
+    return int(r.value().size());
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clips_group(qd_project* p, qd_id seq, const qd_id* clips, int count, int on) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || count < 1) return fail("no clips");
+    auto r = p->editor->groupClips(*s, {clips, clips + count}, on != 0);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clips_set_label(qd_project* p, qd_id seq, const qd_id* clips, int count, int label) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || count < 1) return fail("no clips");
+    auto r = p->editor->labelClips(*s, {clips, clips + count}, label);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_track_set_label(qd_project* p, qd_id seq, qd_id track, int label) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return fail("sequence not found");
+    auto r = p->editor->labelTrack(*s, track, label);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_track_rename(qd_project* p, qd_id seq, qd_id track, const char* name) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return fail("sequence not found");
+    auto r = p->editor->renameTrack(*s, track, name ? name : "");
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return fail("sequence not found");
+    auto r = p->editor->renameClip(*s, clip, name ? name : "");
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_tracks_remove(qd_project* p, qd_id seq, const qd_id* tracks, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !tracks || count < 1) return fail("no tracks");
+    auto r = p->editor->removeTracks(*s, {tracks, tracks + count});
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double start, double dur) {
     try {
     auto s = seqOf(p, seq);
@@ -774,12 +909,43 @@ int qd_clip_set_blend(qd_project* p, qd_id seq, qd_id clip, const char* mode) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clip_set_curve(qd_project* p, qd_id seq, qd_id clip, const char* prop, const qd_curve_point* points, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const std::string key = prop ? prop : "";
+    const bool volume = key == "volume";
+    if (!volume && key != "opacity") return fail("curve: volume or opacity");
+    if (count < 0 || (count > 0 && !points)) return fail("no points");
+    std::vector<qd_curve_point> all(points, points + count);
+    for (const auto& k : all) {
+        if (!std::isfinite(k.time) || !std::isfinite(k.value)) return fail("a point is not a number");
+        if (k.kind != 0 && k.kind != 1 && k.kind != 4 && k.kind != 5 && k.kind != 6) return fail("point kind: 0, 1, 4, 5 or 6");
+        for (const float x : {k.x1, k.x2})
+            if (!(x >= 0 && x <= 1)) return fail("a curve runs forward in time");
+        if (!std::isfinite(k.y1) || !std::isfinite(k.y2)) return fail("a point is not a number");
+    }
+    auto r = p->editor->modifyClip(*s, clip, volume ? "Volume" : "Opacity", [&](Clip& c) {
+        AnimatedProperty<float>& a = volume ? c.volumeDb : c.motion.opacity;
+        if (all.empty() && a.isAnimated()) a.set(a.keyframes().front().value);
+        a.clearKeyframes();
+        for (const auto& k : all) {
+            const bool own = k.x1 != 0 || k.y1 != 0 || k.x2 != 0 || k.y2 != 0;
+            const Easing ease = k.kind == 5 ? Easing::easeIn() : k.kind == 6 ? Easing::easeOut() : k.kind != 1 ? Easing{} : own ? Easing{k.x1, k.y1, k.x2, k.y2} : Easing::easeInOut();
+            const double value = volume ? std::clamp(k.value, -96.0, 15.0) : std::clamp(k.value, 0.0, 1.0);
+            a.setKeyframe(secs(k.time), float(value), k.kind == 4 ? Interpolation::Hold : k.kind == 0 ? Interpolation::Linear : Interpolation::Bezier, ease);
+        }
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, double time) {
     try {
     auto s = seqOf(p, seq);
     if (!s) return 0;
     auto r = p->editor->modifyClip(*s, clip, "Volume", [=](Clip& c) {
-        if (time < 0) c.volumeDb.set(float(db)); else c.volumeDb.setKeyframe(secs(time), float(db));
+        if (time < 0) c.volumeDb.set(float(db)); else c.volumeDb.putKeyframe(secs(time), float(db));
     });
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
@@ -809,6 +975,20 @@ int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* tracks, int 
     if (!s) return 0;
     if (!tracks || count <= 0) return fail("no angles");
     auto r = p->editor->switchAngle(*s, std::vector<ObjectId>(tracks, tracks + count), active, secs(at));
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_set_fades(qd_project* p, qd_id seq, qd_id clip, double in, double out) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clipOf(p, *s, clip)) return 0;
+    if (!std::isfinite(in) || !std::isfinite(out)) return fail("a fade needs a length");
+    auto r = p->editor->modifyClip(*s, clip, "Fade", [=](Clip& c) {
+        const double length = c.duration.toDouble();
+        if (in >= 0) c.fadeIn = secs(std::min(in, length));
+        if (out >= 0) c.fadeOut = secs(std::min(out, length));
+    });
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
@@ -848,6 +1028,56 @@ int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+// An effect of a clip - of its picture or of its sound - by its id: switched off and on, moved in the order it is applied
+// in, removed, or put back to the values it came with. Each is one undo step.
+int qd_clip_effect_edit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* what, int value) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clipOf(p, *s, clip)) return fail("clip not found");
+    const std::string op = what ? what : "";
+    if (op != "enable" && op != "move" && op != "remove" && op != "reset") return fail("unknown edit '" + op + "'");
+    bool found = false;
+    auto apply = [&](auto& chain, auto fresh, auto on) {
+        const auto it = std::find_if(chain.begin(), chain.end(), [&](const auto& e) { return e->id() == effect; });
+        if (it == chain.end()) return;
+        found = true;
+        if (op == "enable") on(**it);
+        else if (op == "remove") chain.erase(it);
+        else if (op == "reset") { if (auto n = fresh(**it)) *it = n; }
+        else {
+            auto held = *it;
+            chain.erase(it);
+            chain.insert(chain.begin() + std::clamp<std::ptrdiff_t>(value, 0, std::ptrdiff_t(chain.size())), held);
+        }
+    };
+    const char* label = op == "enable" ? (value ? "Turn Effect On" : "Turn Effect Off") : op == "move" ? "Reorder Effects" : op == "remove" ? "Remove Effect" : "Reset Effect";
+    auto r = p->editor->modifyClip(*s, clip, label, [&](Clip& c) {
+        apply(c.effects,
+              [](const Node& e) -> NodePtr {
+                  NodePtr n = NodeRegistry::instance().create(e.typeName());
+                  if (!n) return nullptr;
+                  Json j = n->toJson();
+                  j["id"] = e.toJson().at("id");
+                  j["enabled"] = e.enabled();
+                  return nodeFromJson(j);
+              },
+              [&](Node& e) { e.setEnabled(value != 0); });
+        apply(c.audioEffects,
+              [](const AudioEffect& e) -> AudioEffectPtr {
+                  AudioEffectPtr n = AudioEffectRegistry::instance().create(e.type());
+                  if (!n) return nullptr;
+                  Json j = n->toJson();
+                  j["id"] = e.toJson().at("id");
+                  j["enabled"] = e.enabled();
+                  return audioEffectFromJson(j);
+              },
+              [&](AudioEffect& e) { e.setEnabled(value != 0); });
+    });
+    if (!r) return fail(r);
+    return found ? 1 : fail("effect not found");
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 } // extern "C"
 namespace {
 // An effect of the clip, or a node of its generator graph (a Text layer), by id.
@@ -872,6 +1102,376 @@ int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const
         if (Node* e = clipNode(cl, effect)) e->setName(n);
     });
     return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_curve_samples(const char* points, int wrap, int flat, int count, float* out) {
+    if (!out || count < 2 || count > 65536) return fail("invalid curve request");
+    try {
+        grade::curveSamples(grade::curvePoints(points ? points : ""), wrap != 0, flat != 0, out, static_cast<size_t>(count));
+        return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_white_balance_for(double r, double g, double b, double* temperature, double* tint) {
+    if (!temperature || !tint || !std::isfinite(r + g + b)) return fail("invalid colour");
+    float t = 0, i = 0;
+    grade::balanceFor({float(r), float(g), float(b)}, t, i);
+    *temperature = t;
+    *tint = i;
+    return 1;
+}
+
+int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone* out) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !out) return s ? fail("no place for the result") : 0;
+    std::string path;
+    double at = 0;
+    {
+        std::shared_lock pl(p->project->lock);
+        Clip* c = clipOf(p, *s, clip);
+        if (!c) return 0;
+        if (c->mediaPath.empty()) return fail("this clip has no picture file to measure");
+        const Time t = secs(std::clamp(time, c->start.toDouble(), std::max(c->start.toDouble(), c->end().toDouble() - 0.001)));
+        path = c->mediaPath;
+        at = c->sourceTime(t).toDouble();
+    }
+    auto reader = openMediaReader(path);
+    if (!reader) return fail(reader);
+    const MediaInfo& info = reader.value()->info();
+    if (!info.hasVideo) return fail("no picture in this file");
+    auto frame = reader.value()->videoFrame(secs(info.isStill ? 0.0 : std::clamp(at, 0.0, std::max(0.0, info.duration.toDouble() - 0.05))));
+    if (!frame || !frame.value()) return frame ? fail("no frame at that time") : fail(frame);
+    const Image& img = *frame.value();
+    const int step = std::max(1, int(std::sqrt(double(img.width()) * img.height() / 20000)));
+    std::vector<grade::Rgb> pixels;
+    for (int y = step / 2; y < img.height(); y += step)
+        for (int x = step / 2; x < img.width(); x += step) {
+            const float* px = img.row(y) + x * 4;
+            if (px[3] > 0.5f) pixels.push_back({px[0] / px[3], px[1] / px[3], px[2] / px[3]});
+        }
+    const grade::Basic b = grade::autoTone(pixels);
+    *out = {b.temperature, b.tint, b.exposure, b.contrast, b.highlights, b.shadows, b.whites, b.blacks, b.saturation};
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+namespace {
+// A copy of a clip as it is now, and the sequence it is in. The copy may be looked at for as long as it takes; whatever
+// reads the sequence itself (a nested one, or what lies under an adjustment) does it through see(), under the lock.
+struct Looked {
+    std::shared_ptr<Sequence> seq;
+    ClipPtr clip;
+    NodePtr effect;
+};
+std::optional<Looked> lookAt(qd_project* p, qd_id seq, qd_id clip, qd_id effect) {
+    auto s = seqOf(p, seq);
+    if (!s) return std::nullopt;
+    std::shared_lock pl(p->project->lock);
+    Clip* c = clipOf(p, *s, clip);
+    if (!c) return std::nullopt;
+    Looked l{s, c->clone(), nullptr};
+    l.clip->id = c->id;
+    if (effect) {
+        const auto e = std::find_if(c->effects.begin(), c->effects.end(), [&](const NodePtr& n) { return n->id() == effect; });
+        if (e == c->effects.end()) {
+            fail("effect not found");
+            return std::nullopt;
+        }
+        const std::size_t at = std::size_t(e - c->effects.begin());
+        for (std::size_t i = 0; i < l.clip->effects.size() && i < c->effects.size(); ++i) l.clip->effects[i]->setId(c->effects[i]->id());
+        l.effect = l.clip->effects.at(at);
+    }
+    return l;
+}
+Time inside(const Clip& c, double time) { return secs(std::clamp(time, c.start.toDouble(), std::max(c.start.toDouble(), c.end().toDouble() - 0.001))); }
+}  // namespace
+
+qd_id qd_sequence_grade(qd_project* p, qd_id seq) {
+    try {
+    const auto s = seqOf(p, seq);
+    if (!s) return 0;
+    std::shared_lock pl(p->project->lock);
+    return s->gradeClip().id;
+    } catch (const std::exception& e) { fail(e.what()); return 0; } catch (...) { fail("unhandled exception"); return 0; }
+}
+
+const char* qd_effect_copy(qd_project* p, qd_id seq, qd_id clip, qd_id effect) {
+    static thread_local std::string text;
+    text.clear();
+    try {
+    const auto s = seqOf(p, seq);
+    if (!s) return text.c_str();
+    std::shared_lock pl(p->project->lock);
+    if (Clip* c = clipOf(p, *s, clip)) {
+        if (const Node* n = clipNode(*c, effect)) text = n->toJson().dump(0);
+        else fail("effect not found");
+    }
+    } catch (const std::exception& e) { fail(e.what()); } catch (...) { fail("unhandled exception"); }
+    return text.c_str();
+}
+
+qd_id qd_effect_paste(qd_project* p, qd_id seq, qd_id clip, const char* effect_text, int at) {
+    try {
+    const auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const auto j = Json::parse(effect_text ? effect_text : "");
+    if (!j || !j.value().isObject()) return fail("this is not an effect"), 0;
+    const NodePtr n = nodeFromJson(j.value());
+    if (!n || n->inputCount() != 1) return fail("this effect is not known here"), 0;
+    n->setId(generateId());
+    for (auto& m : n->masks()) m.id = generateId();
+    const Json kept = n->toJson();  // every redo makes its own copy
+    const auto r = p->editor->modifyClip(*s, clip, "Paste effect", [=](Clip& c) {
+        const std::size_t place = at < 0 ? c.effects.size() : std::min(std::size_t(at), c.effects.size());
+        c.effects.insert(c.effects.begin() + std::ptrdiff_t(place), nodeFromJson(kept));
+    });
+    if (!r) return fail(r), 0;
+    return n->id();
+    } catch (const std::exception& e) { fail(e.what()); return 0; } catch (...) { fail("unhandled exception"); return 0; }
+}
+
+int qd_clip_effects_on(qd_project* p, qd_id seq, qd_id clip, double time, unsigned char* rgba, int width, int height) {
+    try {
+    if (!rgba || width < 1 || height < 1 || width > 4096 || height > 4096) return fail("no picture");
+    const auto l = lookAt(p, seq, clip, 0);
+    if (!l) return 0;
+    if (l->clip->effects.empty()) return 1;
+    int w = width;
+    if (l->clip->kind == Clip::Kind::Media)
+        if (const auto mi = p->project->media.probe(l->clip->mediaPath); mi && mi.value().hasVideo) w = mi.value().width;
+    RenderContext ctx;
+    ctx.time = l->clip->localTime(inside(*l->clip, time));
+    ctx.rate = l->seq->frameRate;
+    ctx.quality = float(width) / float(std::max(w, 1));
+    ctx.width = w, ctx.height = int(std::lround(float(height) / ctx.quality));
+    ConstImagePtr img = std::make_shared<Image>(Image::fromRGBA8(rgba, width, height, width * 4));
+    for (const auto& fx : l->clip->effects)
+        if (fx->enabled() && fx->typeName().rfind("fx.time.", 0) != 0 && fx->typeName() != "fx.keying.track_matte_key" && fx->typeName() != "fx.distort.warp_stabilizer")
+            if (const ImagePtr out = runMasked(*fx, ctx, img); out && out->width() == width && out->height() == height) img = out;
+    img->toRGBA8(rgba, width * 4);
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_main_hues(qd_project* p, qd_id seq, qd_id clip, double time, double* hues, int max) {
+    try {
+    if (!hues || max < 1) return fail("no place for the result");
+    const auto l = lookAt(p, seq, clip, 0);
+    if (!l) return 0;
+    Renderer r(*p->project);
+    const auto pic = see(p, [&] { return r.effectInput(*l->seq, *l->clip, l->clip->effects.empty() ? 0 : l->clip->effects.front()->id(), inside(*l->clip, time), 0.25f, nullptr, nullptr); });
+    if (!pic) return fail(pic);
+    if (!pic.value()) return fail("this clip has no picture");
+    std::vector<grade::Rgb> px;
+    const Image& i = *pic.value();
+    for (std::size_t k = 0; k < i.pixelCount(); k += std::max<std::size_t>(1, i.pixelCount() / 40000))
+        if (const float* c = i.data() + k * 4; c[3] > 0.5f) px.push_back({c[0] / c[3], c[1] / c[3], c[2] / c[3]});
+    const auto found = grade::mainHues(px, std::size_t(max));
+    std::copy(found.begin(), found.end(), hues);
+    return int(found.size());
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_effect_set_masks(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* masks_json) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    Clip* c = clipOf(p, *s, clip);
+    if (!c || !clipNode(*c, effect)) return c ? fail("effect not found") : 0;
+    const auto j = Json::parse(masks_json ? masks_json : "[]");
+    if (!j || !j.value().isArray()) return fail("masks are a list");
+    std::vector<mask::Mask> list;
+    for (const auto& m : j.value().asArray()) {
+        list.push_back(mask::Mask::fromJson(m));
+        if (list.back().drawn() && list.back().shape.staticValue().outlines.empty() && !list.back().shape.isAnimated()) return fail("a drawn mask needs an outline");
+    }
+    const auto r = p->editor->modifyClip(*s, clip, "Masks", [=](Clip& cl) {
+        if (Node* e = clipNode(cl, effect)) e->masks() = list;
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+namespace {
+int changeMask(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id id, const std::function<void(mask::Mask&)>& change) {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const Clip* c = clipOf(p, *s, clip);
+    if (!c) return 0;
+    const Node* e = clipNode(*const_cast<Clip*>(c), effect);
+    if (!e || std::none_of(e->masks().begin(), e->masks().end(), [&](const mask::Mask& m) { return m.id == id; })) return fail("mask not found");
+    const auto r = p->editor->modifyClip(*s, clip, "Mask", [=](Clip& cl) {
+        if (Node* n = clipNode(cl, effect))
+            for (auto& m : n->masks())
+                if (m.id == id) change(m);
+    });
+    return r ? 1 : fail(r);
+}
+const auto putAt = [](auto& to, const auto& v, double time) {
+    if (time < 0) to.clearKeyframes(), to.set(v);
+    else to.putKeyframe(secs(time), v);
+};
+}  // namespace
+
+int qd_mask_set_shape(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, const char* shape, double time) {
+    try {
+    const auto to = mask::shapeFrom(shape ? shape : "");
+    if (to.outlines.empty() || std::isnan(time)) return fail("this is not an outline");
+    return changeMask(p, seq, clip, effect, mask, [=](mask::Mask& m) { putAt(m.shape, to, time); });
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_mask_set_value(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, const char* what, double value, double time) {
+    try {
+    const std::string w = what ? what : "";
+    if (!std::isfinite(value) || std::isnan(time) || (w != "feather" && w != "expansion" && w != "opacity")) return fail("a mask has no such value");
+    return changeMask(p, seq, clip, effect, mask, [=](mask::Mask& m) { putAt(w == "feather" ? m.feather : w == "expansion" ? m.expansion : m.opacity, float(value), time); });
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_mask_view(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, double time, int width, int height, unsigned char* out) {
+    try {
+    if (!out || width < 1 || height < 1 || width > 16384 || height > 16384) return fail("no place for the result");
+    const auto l = lookAt(p, seq, clip, effect);
+    if (!l) return 0;
+    Renderer r(*p->project);
+    const float quality = std::clamp(float(width) / float(l->seq->width), 0.02f, 1.f);
+    const auto v = see(p, [&] { return r.maskView(*l->seq, *l->clip, effect, mask, inside(*l->clip, time), quality); });
+    if (!v) return fail(v);
+    const Image img = v.value()->width() == width && v.value()->height() == height ? *v.value() : ops::resize(*v.value(), width, height);
+    const float* px = std::as_const(img).data();
+    for (std::size_t i = 0; i < img.pixelCount(); ++i) out[i] = static_cast<unsigned char>(std::lround(std::clamp(px[i * 4 + 3], 0.f, 1.f) * 255));
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+namespace {
+// Big enough to find an edge in, and no bigger.
+float lookQuality(const Looked& l, int size) { return std::clamp(1.5f * float(size) / float(std::max(l.seq->width, l.seq->height)), 0.05f, 1.f); }
+}  // namespace
+
+int qd_effect_input_color(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double x, double y, double* r, double* g, double* b) {
+    try {
+    if (!r || !g || !b) return fail("no place for the result");
+    const auto l = lookAt(p, seq, clip, effect);
+    if (!l) return 0;
+    Renderer look(*p->project);
+    int w = 0, h = 0;
+    const auto in = see(p, [&] { return look.effectInput(*l->seq, *l->clip, effect, inside(*l->clip, time), 0.5f, &w, &h); });
+    if (!in) return fail(in);
+    if (!in.value()) return fail("this clip has no picture");
+    const Image& i = *in.value();
+    const int cx = int(x * i.width() / std::max(w, 1)), cy = int(y * i.height() / std::max(h, 1));
+    double sum[4]{};
+    for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx) {
+            const Color c = i.pixel(std::clamp(cx + dx, 0, i.width() - 1), std::clamp(cy + dy, 0, i.height() - 1));
+            sum[0] += c.r, sum[1] += c.g, sum[2] += c.b, sum[3] += c.a;
+        }
+    if (sum[3] < 1e-3) return fail("the picture is clear there");
+    *r = linearToSrgb(float(std::max(sum[0] / sum[3], 0.0))), *g = linearToSrgb(float(std::max(sum[1] / sum[3], 0.0))), *b = linearToSrgb(float(std::max(sum[2] / sum[3], 0.0)));
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_object_find(qd_project* p, qd_id seq, qd_id clip, double time, const double* points, int count, int take, const char* shape) {
+    static thread_local std::string text;
+    text.clear();
+    try {
+    if (!points || count < 1 || count > 100000) return fail("show where the object is first"), text.c_str();
+    const auto l = lookAt(p, seq, clip, 0);
+    if (!l) return text.c_str();
+    Renderer r(*p->project);
+    int w = 0, h = 0;
+    const auto pic = see(p, [&] { return r.effectInput(*l->seq, *l->clip, l->clip->effects.empty() ? 0 : l->clip->effects.front()->id(), inside(*l->clip, time), lookQuality(*l, object::kBetter), &w, &h); });
+    if (!pic) return fail(pic), text.c_str();
+    if (!pic.value()) return fail("this clip has no picture"), text.c_str();
+    object::Hint hint;
+    hint.take = take != 0;
+    for (int i = 0; i < count; ++i) hint.around.push_back({float(points[i * 2]), float(points[i * 2 + 1])});
+    object::Matte before;
+    if (const auto was = mask::shapeFrom(shape ? shape : ""); !was.outlines.empty()) before = object::matteOf(was, float(w), float(h));
+    text = mask::shapeText(object::outline(object::find(*pic.value(), float(w) / float(pic.value()->width()), hint, before), float(w), float(h)));
+    } catch (const std::exception& e) { fail(e.what()); } catch (...) { fail("unhandled exception"); }
+    return text.c_str();
+}
+
+const char* qd_mask_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, double from, double to, int how, int better,
+                  int (*progress)(double done, void* user), void* user) {
+    static thread_local std::string text;
+    text.clear();
+    const auto none = [](auto&& why) { return fail(why), text.c_str(); };
+    try {
+    const auto l = lookAt(p, seq, clip, effect);
+    if (!l) return text.c_str();
+    const auto m = std::find_if(l->effect->masks().begin(), l->effect->masks().end(), [&](const mask::Mask& x) { return x.id == mask; });
+    if (m == l->effect->masks().end()) return none("mask not found");
+    if (!m->drawn()) return none("this mask follows its colour by itself");
+    const FrameRate rate = l->seq->frameRate;
+    const std::int64_t first = rate.frameAt(inside(*l->clip, from)), last = rate.frameAt(inside(*l->clip, to)), step = last < first ? -1 : 1;
+    const int size = better ? object::kBetter : object::kFaster;
+    const float quality = lookQuality(*l, size);
+    Renderer r(*p->project);
+    int w = 0, h = 0;
+    const auto picture = [&](std::int64_t f) { return see(p, [&] { return r.effectInput(*l->seq, *l->clip, effect, std::max(rate.timeOfFrame(f), l->clip->start), quality, &w, &h); }); };
+    const auto local = [&](std::int64_t f) { return l->clip->localTime(std::max(rate.timeOfFrame(f), l->clip->start)); };
+    auto was = picture(first);
+    if (!was) return none(was);
+    if (!was.value()) return none("this clip has no picture");
+    mask::Shape shape = m->shape.valueAt(local(first));
+    const bool found = m->kind == mask::Kind::Object;
+    object::Matte matte;
+    if (found) matte = object::matteOf(shape, float(w), float(h), size);
+    std::vector<std::pair<Time, mask::Shape>> keys{{local(first), shape}};
+    std::string lost;
+    for (std::int64_t f = first; f != last; f += step) {
+        if (progress && !progress(double(std::abs(f - first)) / double(std::max<std::int64_t>(std::abs(last - first), 1)), user)) break;
+        const auto now = picture(f + step);
+        if (!now || !now.value()) break;
+        if (found) {
+            matte = object::follow(*was.value(), *now.value(), matte, size);
+            shape = object::outline(matte, float(w), float(h));
+            if (shape.outlines.empty()) { lost = "the object left the picture"; break; }
+        } else {
+            const auto by = object::motion(*was.value(), *now.value(), shape, float(w) / float(now.value()->width()), how ? object::Moves::PositionScaleRotation : object::Moves::Position, size);
+            if (!by) { lost = "there is nothing inside the mask to follow"; break; }
+            shape = mask::moved(shape, *by);
+        }
+        keys.emplace_back(local(f + step), shape);
+        was = now;
+    }
+    if (keys.size() < 2) return none(lost.empty() ? std::string("nothing was followed") : lost);
+    Json out = Json::object(), list = Json::array();
+    out["start"] = timeToJson(l->clip->start), out["in"] = timeToJson(l->clip->sourceIn), out["speed"] = timeToJson(l->clip->speed);
+    for (const auto& [t, v] : keys) {
+        Json k = Json::object();
+        k["t"] = timeToJson(t), k["v"] = mask::shapeText(v), k["hold"] = found;
+        list.push(std::move(k));
+    }
+    out["keys"] = std::move(list);
+    text = out.dump(0);
+    if (progress) progress(1, user);
+    return text.c_str();
+    } catch (const std::exception& e) { return none(e.what()); } catch (...) { return none("unhandled exception"); }
+}
+
+int qd_mask_take_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, const char* track) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    const Clip* c = clipOf(p, *s, clip);
+    if (!c) return 0;
+    const auto j = Json::parse(track ? track : "");
+    if (!j || !j.value().at("keys").isArray()) return fail("this is not a track");
+    const Json& t = j.value();
+    if (timeFromJson(t.at("start")) != c->start || timeFromJson(t.at("in")) != c->sourceIn || timeFromJson(t.at("speed")) != c->speed) return fail("the clip was moved or cut while its mask was being tracked");
+    std::vector<std::tuple<Time, mask::Shape, Interpolation>> keys;
+    for (const auto& k : t.at("keys").asArray())
+        if (auto v = mask::shapeFrom(k.at("v").asString()); !v.outlines.empty()) keys.emplace_back(timeFromJson(k.at("t")), std::move(v), k.at("hold").asBool() ? Interpolation::Hold : Interpolation::Linear);
+    if (keys.empty()) return fail("nothing was followed");
+    return changeMask(p, seq, clip, effect, mask, [=](mask::Mask& m) { for (const auto& [at, v, way] : keys) m.shape.setKeyframe(at, v, way); });
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
@@ -1527,6 +2127,13 @@ const char* qd_ui_token_themes_json(void) {
 }
 
 void qd_history_clear(qd_project* p) { if (p) p->editor->history().clear(); }
+void qd_history_group(qd_project* p, int open, const char* label) {
+    try {
+    if (!p) return;
+    if (open) p->editor->history().openGroup();
+    else p->editor->history().closeGroup(label ? label : "");
+    } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
+}
 int qd_undo(qd_project* p) { return p && p->editor->undo() ? 1 : fail("nothing to undo"); }
 int qd_redo(qd_project* p) { return p && p->editor->redo() ? 1 : fail("nothing to redo"); }
 const char* qd_undo_name(qd_project* p) {
@@ -2694,6 +3301,8 @@ Json timelineJson(const Sequence& s) {
         for (const auto& t : list) {
             Json tj = Json::object();
             tj["id"] = Json(t->id); tj["name"] = t->name; tj["muted"] = t->muted; tj["locked"] = t->locked;
+            tj["syncLocked"] = t->syncLocked;
+            if (t->label) tj["label"] = t->label;
             tj["solo"] = t->solo; tj["volumeDb"] = double(t->volumeDb); tj["pan"] = double(t->pan);
             Json cs = Json::array();
             for (const auto& c : t->clips) {
@@ -2709,6 +3318,15 @@ Json timelineJson(const Sequence& s) {
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
                 cj["enabled"] = c->enabled;
+                if (c->group) cj["group"] = Json(c->group);
+                if (c->label) cj["label"] = c->label;
+                cj["volumeDb"] = double(c->volumeDb.valueAt(Time{}));
+                cj["volumeAnimated"] = c->volumeDb.isAnimated();
+                cj["opacity"] = double(c->motion.opacity.valueAt(Time{}));
+                if (c->fadeIn > Time{}) cj["fadeIn"] = c->fadeIn.toDouble();
+                if (c->fadeOut > Time{}) cj["fadeOut"] = c->fadeOut.toDouble();
+                if (c->volumeDb.isAnimated()) cj["volumeCurve"] = curveJson(c->volumeDb);
+                if (c->motion.opacity.isAnimated()) cj["opacityCurve"] = curveJson(c->motion.opacity);
                 cj["timeRemapped"] = !c->timeRemap.empty();
                 Json fx = Json::array();
                 for (const auto& e : c->effects) fx.push(e->typeName());
@@ -2911,10 +3529,27 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         j["motion"] = std::move(mo);
         j["volumeDb"] = double(c->volumeDb.valueAt(local));
         j["pan"] = double(c->pan);
+        // The size a mask or a position on this clip is written in.
+        int pw = s->width, ph = s->height;
+        if (c->kind == Clip::Kind::Media)
+            if (const auto mi = p->project->media.probe(c->mediaPath); mi && mi.value().hasVideo) pw = mi.value().width, ph = mi.value().height;
+        j["pictureWidth"] = pw, j["pictureHeight"] = ph;
         auto nodeJson = [&](const NodePtr& e) {
             Json ej = Json::object();
             ej["id"] = Json(e->id()); ej["type"] = e->typeName();
             ej["name"] = e->typeName();
+            ej["enabled"] = e->enabled();
+            if (!e->name().empty()) ej["given"] = e->name();
+            if (!e->masks().empty()) {
+                Json list = Json::array();
+                for (const auto& m : e->masks()) {
+                    Json mj = m.toJson();
+                    if (m.drawn()) mj["shapeNow"] = mask::shapeText(m.shape.valueAt(local)), mj["featherNow"] = double(m.feather.valueAt(local)), mj["expansionNow"] = double(m.expansion.valueAt(local));
+                    mj["opacityNow"] = double(m.opacity.valueAt(local));
+                    list.push(std::move(mj));
+                }
+                ej["masks"] = std::move(list);
+            }
             for (const auto& en : NodeRegistry::instance().entries())
                 if (en.type == e->typeName()) ej["name"] = en.displayName;
             Json ps = Json::array();
@@ -2976,6 +3611,17 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
             Json ps = Json::object();
             for (const auto& [key, prm] : e->params()) ps[key] = double(prm.value.valueAt(local));
             ej["params"] = std::move(ps);
+            Json info = Json::array();  // the same parameters with their names and limits, in the effect's own order
+            for (const auto& [key, prm] : e->params()) {
+                Json pj = Json::object();
+                pj["key"] = key; pj["label"] = prm.label.empty() ? key : prm.label; pj["unit"] = prm.unit;
+                pj["min"] = double(prm.minValue); pj["max"] = double(prm.maxValue); pj["value"] = double(prm.value.valueAt(local));
+                info.push(std::move(pj));
+            }
+            ej["info"] = std::move(info);
+            ej["name"] = e->type();
+            for (const auto& en : AudioEffectRegistry::instance().entries())
+                if (en.type == e->type()) ej["name"] = en.displayName;
             afx.push(std::move(ej));
         }
         j["audioEffects"] = std::move(afx);

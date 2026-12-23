@@ -74,6 +74,7 @@ void Editor::paintAudioClipMixer(const Rect& b) {
         const bool selected = clip && m_selected.count(clip);
         const Rect s{x, b.y + 10, cw, b.h - 20};
         m_c->fillRoundRect(s, 4, T(selected ? C::accentSoft : rgb(0x232323)));
+        if (t.colour) m_c->fillRect({s.x, s.y, s.w, 4}, T(kLabels[std::size_t(std::min<int>(t.colour, int(std::size(kLabels))) - 1)].clip));  // the track's colour
         const double pan = info.isObject() ? info.at("pan").asNumber() : 0;
         const double db = info.isObject() ? info.at("volumeDb").asNumber() : 0;
         const bool enabled = !info.isObject() || info.at("enabled").asBool();
@@ -125,14 +126,14 @@ void Editor::paintAudioClipMixer(const Rect& b) {
             auto& h = hit({kx - 14, ft - 6, 28, fb - ft + 12}, "acm:fader:" + std::to_string(clip), Cursor::SizeNS);
             h.down = [this, clip, ft, fb](const Mouse& m) {
                 auto set = [this, clip, ft, fb](const Mouse& mm) {
-                    qd_clip_set_volume(m_project, m_seq, clip, 15 - std::clamp(double(mm.y - ft) / (fb - ft), 0.0, 1.0) * 75, -1);
+                    setVolumeHere(clip, 15 - std::clamp(double(mm.y - ft) / (fb - ft), 0.0, 1.0) * 75);
                     m_host.invalidate();
                 };
                 set(m);
                 startDrag(set, [this](const Mouse&) { edited(); }, Cursor::SizeNS);
             };
             h.dbl = [this, clip](const Mouse&) {
-                qd_clip_set_volume(m_project, m_seq, clip, 0, -1);
+                setVolumeHere(clip, 0);
                 edited();
             };
         }

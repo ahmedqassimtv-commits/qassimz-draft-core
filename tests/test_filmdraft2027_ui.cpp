@@ -473,25 +473,25 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
     // OK keeps it in preferences.json
     {
         const auto bar = ed.barForTests(true);
-        FCHECK(bar.size() == 12 && bar.front() == "Add Marker" && bar.back() == "compare");
+        FCHECK(bar.size() == 13 && bar.front() == "Add Marker" && bar.back() == "compare");
         ed.openButtonEditorForTests(true);
         FCHECK(ed.buttonEditorOpen());
         ed.dragButtonForTests("Clear In", -1, 0, 0);  // dropped away from the bar: nothing added
-        FCHECK(ed.barForTests(true).size() == 12);
+        FCHECK(ed.barForTests(true).size() == 13);
         const std::size_t lift = std::size_t(std::find(bar.begin(), bar.end(), "Lift") - bar.begin());
         ed.dragButtonForTests("Lift", int(lift), -1000, -1000);  // dragged out of the bar: removed
-        FCHECK(ed.barForTests(true).size() == 11);
+        FCHECK(ed.barForTests(true).size() == 12);
         ed.closeButtonEditorForTests(false);
-        FCHECK(ed.barForTests(true).size() == 12 && !ed.buttonEditorOpen());
+        FCHECK(ed.barForTests(true).size() == 13 && !ed.buttonEditorOpen());
         ed.openButtonEditorForTests(true);
         ed.dragButtonForTests("Lift", int(lift), -1000, -1000);
         ed.closeButtonEditorForTests(true);
-        FCHECK(ed.barForTests(true).size() == 11);
+        FCHECK(ed.barForTests(true).size() == 12);
         FakeHost host2(dir);
         fd::Editor again(host2, paths());
         FCHECK(again.load(err));
         const auto kept = again.barForTests(true);
-        FCHECK(kept.size() == 11 && std::find(kept.begin(), kept.end(), "Lift") == kept.end());
+        FCHECK(kept.size() == 12 && std::find(kept.begin(), kept.end(), "Lift") == kept.end());
     }
     ed.command("Keyboard Shortcuts…");
     FCHECK(ed.dialogOpen() == "shortcuts");
@@ -726,8 +726,8 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     // margin round the workspace - Frame.cpp sets the area from it - and S::panelGutter (8) is the gap between two
     // panels, which is the owner's and not the board's 4. The margin does not move when the gutter does, because the
     // gutter only ever sits between two panels, and every panel edge that meets a gutter sits on it exactly. Row 2 is
-    // Project 360 | Tools 36 | Timeline 980 | Audio Meters 44, so the timeline starts after Tools and not after
-    // Project - the 36 px strip is in the chain and a check that skips it is checking a layout that does not exist.
+    // Project 384 | Tools 48 | Timeline 912 | Audio Meters 76, so the timeline starts after Tools and not after
+    // Project - the 48 px strip is in the chain and a check that skips it is checking a layout that does not exist.
     const float gap = fd::S::panelGutter, margin = fd::S::frameMargin;
     const auto tools = at("tools");
     std::fprintf(stderr,

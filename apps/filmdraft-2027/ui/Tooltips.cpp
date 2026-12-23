@@ -28,7 +28,7 @@ void Editor::paintTooltip(float w, float h) {
     if (!m_tipShown || m_hover.empty() || m_drag || m_openBar >= 0) return;
     const Hit* hov = nullptr;
     for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it)
-        if (it->id == m_hover && m_mouse.x >= it->r.x && m_mouse.y >= it->r.y && m_mouse.x < it->r.right() && m_mouse.y < it->r.bottom()) {
+        if (it->id == m_hover && under(*it, m_mouse.x, m_mouse.y)) {
             hov = &*it;
             break;
         }
@@ -42,7 +42,7 @@ void Editor::paintTooltip(float w, float h) {
         const double at = xToTime(m_mouse.x);
         for (const auto& c : m_clips) {
             const TrackView& t = m_tracks[c.track];
-            const float ty = m_tlArea.y + t.y - m_trackScroll;
+            const float ty = m_tlArea.y + t.y;
             if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
             title = c.name;
             lines.push_back("Start " + tcText(c.start, m_fps) + " · End " + tcText(c.start + c.duration, m_fps));
@@ -68,7 +68,7 @@ void Editor::paintTooltip(float w, float h) {
     const float maxW = 280, pad = 9;
     const float titleW = measure(title, 11.5f, 600) + (keys.empty() ? 0 : measure(keys, 10.5f) + 18);
     float bw = titleW;
-    for (const auto& l : lines) bw = std::max(bw, std::min(maxW - 2 * pad, measure(l, l.size() > 40 ? 11.5f : 10.5f)));
+    for (const auto& l : lines) bw = std::max(bw, std::min(maxW - 2 * pad, measure(l, 11.5f) + 1));
     if (!why.empty()) bw = std::max(bw, measure(why, 11.5f));
     bw = std::min(maxW - 2 * pad, bw) + 2 * pad;
     float bh = 27;
@@ -80,6 +80,7 @@ void Editor::paintTooltip(float w, float h) {
         bh += n * 15;
     }
     if (!why.empty()) bh += 18;
+    if (m_mirrored != hov->mirrored) anchor.x = m_w - anchor.x - anchor.w;  // the tooltip is drawn with the rest of the screen
     float x = std::clamp(anchor.x, 4.f, w - bw - 4);
     float y = anchor.bottom() + 6;
     if (y + bh > h - 4) y = anchor.y - 6 - bh;

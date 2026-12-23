@@ -60,12 +60,24 @@ public:
         }
     }
 
+    // A new value at `time`; a keyframe already there keeps its way to the next one.
+    void putKeyframe(Time time, T value) {
+        for (auto& k : m_keys)
+            if (k.time == time) { k.value = value; return; }
+        setKeyframe(time, value);
+    }
+
     bool removeKeyframe(Time time) {
         auto n = std::erase_if(m_keys, [&](const Keyframe<T>& k) { return k.time == time; });
         return n > 0;
     }
 
     void clearKeyframes() { m_keys.clear(); }
+
+    // Every keyframe later by `by` (earlier when negative).
+    void shiftKeyframes(Time by) {
+        for (auto& k : m_keys) k.time = k.time + by;
+    }
 
     // The keyframe within `tolerance` of `time` (Effect Controls' right-click): its interpolation, or removed.
     bool setInterpolationNear(Time time, Time tolerance, Interpolation interp, Easing ease) {

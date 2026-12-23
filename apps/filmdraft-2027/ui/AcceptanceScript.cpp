@@ -92,6 +92,49 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
                      container ? 1 : 0, m_pressed.empty() ? "-" : m_pressed.c_str(), rx, ry, rw, rh);
     } else if (name == "ui.release") {
         mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
+    } else if (name == "ui.shot") {
+        const std::string path = strp(prm, "path");
+        m_host.settle(int(nump(prm, "after", 400)));
+        if (!m_host.shot(path)) return "ui.shot: no picture at " + path;
+    } else if (name == "ui.wait") {
+        m_host.settle(int(nump(prm, "ms", 500)));
+    } else if (name == "ui.command") {
+        command(strp(prm, "name"));
+    } else if (name == "ui.key") {
+        (void)key(int(nump(prm, "vk", 0)), unsigned(nump(prm, "mods", 0)));
+    } else if (name == "ui.type") {
+        const std::string said = strp(prm, "text");
+        for (const char ch : said) (void)character(std::uint32_t(static_cast<unsigned char>(ch)));
+    } else if (name == "ui.pref") {
+        // One preference as the page writes it: { "key": "Appearance/Interface language", "value": ... }.
+        const std::string prefName = strp(prm, "key");
+        if (prefName.empty()) return "ui.pref: no key";
+        m_prefs[prefName] = prm.at("value");
+        applyLanguage();
+        rebuildColors();
+    } else if (name == "ui.theme") {
+        setTheme(strp(prm, "name"));
+    } else if (name == "ui.hover" || name == "ui.drag") {
+        // The pointer on a control of the last paint, by the start of its id, at a fraction of its box (the middle by
+        // default); a drag then carries it dx, dy in steps, and "hold" leaves the button down for a picture.
+        (void)m_host.paintNow();
+        const std::string prefix = strp(prm, "hit");
+        const Hit* found = nullptr;
+        for (const auto& h : m_hits)
+            if (h.id.rfind(prefix, 0) == 0) { found = &h; break; }
+        if (!found) return name + ": nothing was drawn with the id " + prefix;
+        const float x = float(found->r.x + found->r.w * nump(prm, "fx", 0.5)), y = float(found->r.y + found->r.h * nump(prm, "fy", 0.5));
+        const unsigned mods = unsigned(nump(prm, "mods", 0));
+        mouseMove(x, y, mods, false);
+        if (name == "ui.drag") {
+            const float dx = float(nump(prm, "dx", 0)), dy = float(nump(prm, "dy", 0));
+            mouseDown(x, y, 0, false, mods);
+            for (int i = 1; i <= 8; ++i) {
+                mouseMove(x + dx * float(i) / 8, y + dy * float(i) / 8, mods, true);
+                m_host.settle(16);
+            }
+            if (nump(prm, "hold", 0) == 0) mouseUp(x + dx, y + dy, 0);
+        }
     } else if (name == "ui.hits") {
         (void)m_host.paintNow();
         // What the last paint put on screen, as data: id, rectangle and whether it is a container. A picture check that

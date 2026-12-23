@@ -24,7 +24,7 @@ enum class Edit {
     Roll,          // the cut between two clips
     StretchIn, StretchOut,
     Slip, Slide,
-    Cut, CutAll,   // one track, every track
+    Cut, CutAll, NoCut,  // one track, every track, nothing under the blade
     SelectForward, SelectForwardTrack, SelectBack, SelectBackTrack,
     Copy,          // drag with Alt
     Insert,        // drop with Ctrl
@@ -54,8 +54,8 @@ inline Edit pointerAt(std::string_view tool, unsigned mods, const Place& p) {
     if (tool == "type") return Edit::Text;
     if (tool == "track") return mods & Shift ? Edit::SelectForwardTrack : Edit::SelectForward;
     if (tool == "track-back") return mods & Shift ? Edit::SelectBackTrack : Edit::SelectBack;
+    if (tool == "blade") return !p.overClip ? Edit::NoCut : mods & Shift ? Edit::CutAll : Edit::Cut;
     if (!p.overClip) return Edit::None;
-    if (tool == "blade") return mods & Shift ? Edit::CutAll : Edit::Cut;
     if (tool == "slip") return Edit::Slip;
     if (tool == "slide") return Edit::Slide;
     if (tool == "pen") return Edit::Pen;
@@ -63,7 +63,7 @@ inline Edit pointerAt(std::string_view tool, unsigned mods, const Place& p) {
     const float width = std::max(0.f, p.clipRight - p.clipLeft);
     const float left = p.x - p.clipLeft, right = p.clipRight - p.x, reach = edgeReach(width);
     const bool in = left < reach && left <= right, out = !in && right < reach;
-    if (!in && !out) return tool == "select" && (mods & Alt) ? Edit::Copy : Edit::Move;
+    if (!in && !out) return tool == "select" && (mods & Alt) && !(mods & Ctrl) ? Edit::Copy : Edit::Move;
 
     const bool shared = in ? p.touchesLeft : p.touchesRight;
     const bool onCut = shared && (in ? left : right) < rollReach(width);
@@ -119,11 +119,21 @@ inline Shape arrow(float from, float to, float y, std::uint32_t c) {
 inline Shape hand(float x, float y, std::uint32_t c) {  // the plain arrow pointer, its tip at (x, y)
     return {{{x, y}, {x, y + 14}, {x + 3.4f, y + 10.8f}, {x + 5.8f, y + 16}, {x + 8.2f, y + 15}, {x + 5.8f, y + 9.8f}, {x + 10, y + 9.6f}}, c};
 }
-// A razor blade lying flat: cut corners at both ends and the slot in its middle. Its cutting edge is at y.
-inline std::vector<Shape> blade(float x, float y) {
-    return {box(x - 4.5f, y + 3.1f, 9, 1.4f, kEdge),
-            {{{x - 9, y}, {x + 9, y}, {x + 9, y + 2}, {x + 11, y + 2}, {x + 11, y + 5.6f}, {x + 9, y + 5.6f}, {x + 9, y + 7.6f}, {x - 9, y + 7.6f},
-              {x - 9, y + 5.6f}, {x - 11, y + 5.6f}, {x - 11, y + 2}, {x - 9, y + 2}}, kWhite}};
+// A safety-razor blade held at a slant, its lowest left corner on the cut at (x, y): notched ends, a slot along its
+// middle. The first shapes are drawn over the later ones.
+inline std::vector<Shape> blade(float x, float y, std::uint32_t c, float size = 1) {
+    constexpr float k = 0.70710678f, half = 10, wide = 5.5f;
+    const float cx = x + (half + wide) * k * size, cy = y + (half - wide) * k * size;
+    const auto put = [&](std::initializer_list<P> flat, std::uint32_t colour) {
+        Shape s{{}, colour};
+        for (const P& p : flat) s.points.push_back({cx + (p.x - p.y) * k * size, cy + (p.x + p.y) * k * size});
+        return s;
+    };
+    return {put({{-4.6f, -0.7f}, {4.6f, -0.7f}, {4.6f, 0.7f}, {-4.6f, 0.7f}}, kEdge),
+            put({{-5.4f, -1.7f}, {-3.8f, -1.7f}, {-3.8f, 1.7f}, {-5.4f, 1.7f}}, kEdge),
+            put({{3.8f, -1.7f}, {5.4f, -1.7f}, {5.4f, 1.7f}, {3.8f, 1.7f}}, kEdge),
+            put({{-half, -wide}, {half, -wide}, {half, -2.6f}, {half - 1.8f, -2.6f}, {half - 1.8f, 2.6f}, {half, 2.6f}, {half, wide}, {-half, wide},
+                 {-half, 2.6f}, {1.8f - half, 2.6f}, {1.8f - half, -2.6f}, {-half, -2.6f}}, c)};
 }
 inline std::vector<Shape> shapes(Edit e) {
     switch (e) {
@@ -137,16 +147,22 @@ inline std::vector<Shape> shapes(Edit e) {
     case Edit::StretchOut: return {box(15, 7, 2, 18, kCoral), arrow(12, 3, 12, kCoral), arrow(3, 12, 20, kCoral)};
     case Edit::Slip: return {box(5, 8, 2, 16, kWhite), box(25, 8, 2, 16, kWhite), arrow(15, 9, 16, kWhite), arrow(17, 23, 16, kWhite)};
     case Edit::Slide: return {box(12, 8, 2, 16, kWhite), box(18, 8, 2, 16, kWhite), arrow(9.5f, 2.5f, 16, kWhite), arrow(22.5f, 29.5f, 16, kWhite)};
-    case Edit::Cut: {
-        std::vector<Shape> v = blade(16, 16);
-        v.push_back(box(15.25f, 3, 1.5f, 11, kWhite));
+    case Edit::Cut: {  // the line is where it cuts
+        std::vector<Shape> v = blade(5.5f, 13, kWhite);
+        v.push_back(box(4.75f, 3, 1.5f, 26, kWhite));
         return v;
     }
-    case Edit::CutAll: {  // two blades, one over the other: every track at once
-        std::vector<Shape> v = blade(16, 13);
-        const auto under = blade(16, 21.5f);
+    case Edit::CutAll: {  // two blades on one line: every track at once
+        std::vector<Shape> v = blade(5.5f, 9, kWhite, 0.76f);
+        const auto under = blade(5.5f, 18.5f, kWhite, 0.76f);
         v.insert(v.end(), under.begin(), under.end());
-        v.push_back(box(15.25f, 2.5f, 1.5f, 8.5f, kWhite));
+        v.push_back(box(4.75f, 2, 1.5f, 28, kWhite));
+        return v;
+    }
+    case Edit::NoCut: {  // nothing here to cut
+        std::vector<Shape> v{{{{8, 26.5f}, {25.5f, 5}, {27, 6.2f}, {9.5f, 27.7f}}, kCoral}};
+        const auto under = blade(5.5f, 13, 0x8A8A8A);
+        v.insert(v.end(), under.begin(), under.end());
         return v;
     }
     case Edit::SelectForward: return {arrow(6, 26, 12, kWhite), arrow(6, 26, 21, kWhite)};
@@ -168,9 +184,9 @@ inline Picture draw(Edit e, float scale) {
     scale = std::clamp(scale, 1.f, 8.f);
     const int n = int(std::lround(32 * scale));
     out.width = out.height = n;
-    const bool tip = e == Edit::Copy || e == Edit::Insert, blade = e == Edit::Cut || e == Edit::CutAll;
-    out.hotX = int(std::lround((tip ? 8 : 16) * scale));
-    out.hotY = int(std::lround((tip ? 5 : blade ? 4 : 16) * scale));
+    const bool tip = e == Edit::Copy || e == Edit::Insert, blade = e == Edit::Cut || e == Edit::CutAll || e == Edit::NoCut;
+    out.hotX = int(std::lround((tip ? 8 : blade ? 5.5f : 16) * scale));
+    out.hotY = int(std::lround((tip ? 5 : 16) * scale));
     out.rgba.assign(std::size_t(n) * std::size_t(n) * 4, 0);
     constexpr int kSub = 4;
     for (int y = 0; y < n; ++y)

@@ -259,7 +259,8 @@ MXTEST(export_matrix_every_sound_a_row_offers_is_written) {
             eo.encode.profile = f.profile;
             eo.encode.audioCodec = a.codec;
             eo.encode.withAudio = true;
-            eo.encode.hardware = HardwareMode::Off;
+            // A row with only a GPU encoder here (HEVC on a Radeon) has no software one to fall back to: off refuses it.
+            eo.encode.hardware = f.hardware ? HardwareMode::Auto : HardwareMode::Off;
             eo.rangeEnd = Rational(1, 1);
             auto res = r.exportSequence(*clip.seq, path, eo);
             if (!res) std::printf("  %s with %s: %s\n", f.id.c_str(), a.codec.c_str(), res.error().message.c_str());

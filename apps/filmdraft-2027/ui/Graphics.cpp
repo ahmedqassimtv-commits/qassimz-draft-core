@@ -118,7 +118,7 @@ qd_id Editor::addTextLayer(const std::string& text, bool caption) {
         });
         if (!busy && !m_tracks[*it].locked) track = m_tracks[*it].id;
     }
-    if (!track) track = qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
+    if (!track) track = addTrack(m_seq, true);
     if (!track) return 0;
     int w = 1920, h = 1080;
     std::tie(w, h) = sequenceSize();

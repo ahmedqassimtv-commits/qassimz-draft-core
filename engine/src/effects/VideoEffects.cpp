@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "qd/color/Grade.h"
 #include "qd/core/JobSystem.h"
 #include "qd/effects/PixelOps.h"
 #include "qd/gpu/Gpu.h"
@@ -193,8 +194,51 @@ public:
         addFloat("vibrance", "Vibrance", 0, -100, 100);
     }
     void pack(Time t, float p[16], std::vector<float>&) override {
-        const char* n[10] = {"temperature", "tint", "exposure", "contrast", "highlights", "shadows", "whites", "blacks", "saturation", "vibrance"};
-        for (int i = 0; i < 10; ++i) p[i] = getFloat(n[i], t);
+        const auto v = [&](const char* key) { return getFloat(key, t); };
+        grade::pack({v("temperature"), v("tint"), v("exposure"), v("contrast"), v("highlights"), v("shadows"), v("whites"), v("blacks"), v("saturation"), v("vibrance")}, p);
+    }
+};
+// RGB curves and the five colour curves of Lumetri, one kernel. The lines are kept as their points.
+class GradeCurvesFx final : public PixelOpNode {
+public:
+    GradeCurvesFx() : PixelOpNode("fx.color.lumetri_curves", gpu::OpGradeCurves) {
+        for (std::size_t i = 0; i < std::size(kCurves); ++i) addString(kCurves[i].key, kCurves[i].label, i < 4 ? "0,0;1,1" : "");
+    }
+    void pack(Time, float[16], std::vector<float>& table) override {
+        table.resize(grade::kCurveCount * grade::kCurveSize);
+        for (std::size_t i = 0; i < std::size(kCurves); ++i)
+            grade::curveSamples(grade::curvePoints(getString(kCurves[i].key)), i >= grade::HueSat && i <= grade::HueLuma, i >= grade::HueSat, table.data() + i * grade::kCurveSize);
+    }
+private:
+    struct Named { const char *key, *label; };
+    static constexpr Named kCurves[grade::kCurveCount] = {{"master", "Master"}, {"red", "Red"}, {"green", "Green"}, {"blue", "Blue"}, {"hueSat", "Hue vs Sat"},
+        {"hueHue", "Hue vs Hue"}, {"hueLuma", "Hue vs Luma"}, {"lumaSat", "Luma vs Sat"}, {"satSat", "Sat vs Sat"}};
+};
+class HslSecondaryFx final : public PixelOpNode {
+public:
+    HslSecondaryFx() : PixelOpNode("fx.color.hsl_secondary", gpu::OpHslSecondary) {
+        addFloat("hue", "Hue", 0, 0, 360);
+        addFloat("hueRange", "Hue Range", 180, 0, 180);
+        addFloat("hueSoft", "Hue Softness", 10, 0, 90);
+        for (const auto& [k, l] : {std::pair{"sat", "Saturation"}, std::pair{"luma", "Luma"}}) {
+            addFloat(std::string(k) + "Low", std::string(l) + " Low", 0, 0, 100);
+            addFloat(std::string(k) + "High", std::string(l) + " High", 100, 0, 100);
+            addFloat(std::string(k) + "Soft", std::string(l) + " Softness", 10, 0, 50);
+        }
+        addBool("invert", "Invert Mask", false);
+        addChoice("show", "Show", {"Picture", "Color/Gray", "Color/Black", "White/Black"}, 0);
+        addFloat("temperature", "Temperature", 0, -100, 100);
+        addFloat("tint", "Tint", 0, -100, 100);
+        addFloat("exposure", "Exposure", 0, -4, 4);
+        addFloat("contrast", "Contrast", 0, -100, 100);
+        addFloat("saturation", "Saturation", 100, 0, 200);
+    }
+    void pack(Time t, float p[16], std::vector<float>& table) override {
+        const auto v = [&](const char* key) { return getFloat(key, t); };
+        grade::pack(grade::Key{v("hue"), v("hueRange"), v("hueSoft"), v("satLow"), v("satHigh"), v("satSoft"), v("lumaLow"), v("lumaHigh"), v("lumaSoft"), v("invert") > 0.5f},
+                    static_cast<int>(std::lround(v("show"))), p);
+        table.resize(16);
+        grade::pack({.temperature = v("temperature"), .tint = v("tint"), .exposure = v("exposure"), .contrast = v("contrast"), .saturation = v("saturation")}, table.data());
     }
 };
 class ColorBalanceFx final : public PixelOpNode {
@@ -203,12 +247,14 @@ public:
         const char* r[3] = {"shadow", "midtone", "highlight"};
         const char* c[3] = {"Red", "Green", "Blue"};
         for (auto rr : r) for (auto cc : c) addFloat(std::string(rr) + cc, std::string(rr) + " " + cc + " Balance", 0, -100, 100);
+        addBool("preserveLuminosity", "Preserve Luminosity", false);
     }
     void pack(Time t, float p[16], std::vector<float>&) override {
         const char* r[3] = {"shadow", "midtone", "highlight"};
         const char* c[3] = {"Red", "Green", "Blue"};
         int k = 0;
         for (auto rr : r) for (auto cc : c) p[k++] = getFloat(std::string(rr) + cc, t);
+        p[9] = getFloat("preserveLuminosity", t);
     }
 };
 class VibranceFx final : public PixelOpNode {
@@ -477,6 +523,158 @@ gpu::TexturePtr stylizeKernel(gpu::Device& dev, gpu::Texture& src, int mode, std
     dev.dispatch({"stylize", tex, &pc, sizeof(pc), {}, (gw + 15) / 16, (gh + 15) / 16});
     return out;
 }
+
+// Color Mode: a whole grade in one effect - tone and colour for the picture, its shadows, its highlights and one range of
+// the user's own, up to eight colours shifted, then texture and sharpness. What is at rest costs nothing.
+class ColorModeFx final : public Node {
+public:
+    ColorModeFx() : Node("fx.color.mode", 1) {
+        for (const auto& [k, l] : kParts) {
+            const std::string p = k, n = l;
+            const auto name = [&](const char* what) { return n.empty() ? std::string(what) : n + " " + what; };
+            addFloat(p + "contrast", name("Contrast"), 1, 0, 3);
+            addFloat(p + "pivot", name("Pivot"), 0, -0.4f, 0.4f);
+            addFloat(p + "exposure", name("Exposure"), 0, -5, 5);
+            addFloat(p + "black", name("Black"), 0, -1, 1);
+            addFloat(p + "temperature", name("Temperature"), 0, -100, 100);
+            addFloat(p + "tint", name("Tint"), 0, -100, 100);
+            addFloat(p + "balanceX", name("Balance Blue"), 0, -1, 1);
+            addFloat(p + "balanceY", name("Balance Red"), 0, -1, 1);
+            addFloat(p + "saturation", name("Saturation"), 1, 0, 3);
+        }
+        addFloat("rangeLow", "Range Low", 0.35f, 0, 1);
+        addFloat("rangeHigh", "Range High", 0.65f, 0, 1);
+        addFloat("rangeSoft", "Range Softness", 0.15f, 0, 0.5f);
+        for (int i = 1; i <= kShifts; ++i) {
+            const std::string p = "hue" + std::to_string(i), n = "Color " + std::to_string(i);
+            addFloat(p, n, -1, -1, 360);  // below 0: not there
+            addFloat(p + "Sat", n + " Saturation Shift", 0, -1, 1);
+            addFloat(p + "Turn", n + " Hue Shift", 0, -1, 1);
+            addFloat(p + "Luma", n + " Luma Shift", 0, -1, 1);
+        }
+        addFloat("texture", "Texture", 0, -100, 100);
+        addFloat("textureSize", "Texture Size", 8, 1, 60);
+        addFloat("sharpness", "Sharpness", 0, -100, 100);
+        addFloat("sharpnessSize", "Sharpness Size", 1.2f, 0.3f, 10);
+        addFloat("sharpnessThreshold", "Sharpness Threshold", 0, 0, 0.2f);
+        addBool("toneOff", "Color & Contrast Off", false);
+        addBool("shiftOff", "Color Shift Off", false);
+        addBool("detailOff", "Detail Off", false);
+        for (const char* k : kSilent) addBool(std::string(k) + "Off", std::string(k) + " Off", false);
+    }
+    ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {
+        if (!in[0]) return nullptr;
+        ImagePtr out = copyOf(in[0]);
+        std::vector<float> table;
+        if (tone(ctx.time, table)) fx::applyPixelOp(*out, gpu::OpColorMode, std::array<float, 16>{}, table);
+        if (shifts(ctx.time, table)) fx::applyPixelOp(*out, gpu::OpGradeCurves, std::array<float, 16>{}, table);
+        const Detail d = detail(ctx);
+        const auto eachLuma = [&](const Image& second, const std::function<float(float, const float*)>& to) {
+            float* o = out->data();
+            const float* s = second.data();
+            JobSystem::instance().parallelFor(0, out->pixelCount(), 16384, [&](std::size_t from, std::size_t end) {
+                for (std::size_t i = from * 4; i < end * 4; i += 4) {
+                    const float y = o[i + 3] > 0 ? (0.2126f * o[i] + 0.7152f * o[i + 1] + 0.0722f * o[i + 2]) / o[i + 3] : 0;
+                    if (y <= 1e-7f) continue;
+                    const float k = srgbToLinear(std::max(to(linearToSrgb(y), s + i), 0.f)) / y;
+                    for (std::size_t c = 0; c < 3; ++c) o[i + c] *= k;
+                }
+            });
+        };
+        if (d.texture != 1) {
+            Image m = *out;
+            fx::applyPixelOp(m, gpu::OpDetailMoments, std::array<float, 16>{});
+            m = ops::gaussianBlur(m, d.size);
+            fx::applyPixelOp(m, gpu::OpDetailLine, std::array<float, 16>{kEdge});
+            m = ops::gaussianBlur(m, d.size);
+            eachLuma(m, [&](float e, const float* l) { const float base = l[0] * e + l[1]; return base + (e - base) * d.texture; });
+        }
+        if (d.sharp != 0) {
+            const Image blur = ops::gaussianBlur(*out, d.sharpSize);
+            eachLuma(blur, [&](float e, const float* b) {
+                const float y = b[3] > 0 ? (0.2126f * b[0] + 0.7152f * b[1] + 0.0722f * b[2]) / b[3] : 0, by = e - (y > 0 ? linearToSrgb(y) : 0);
+                return e + by * d.sharp * (d.threshold > 0 ? std::clamp(std::fabs(by) / d.threshold, 0.f, 1.f) : 1.f);
+            });
+        }
+        return out;
+    }
+    bool supportsGpu() const override { return true; }
+    gpu::TexturePtr processGpu(gpu::Device& dev, const RenderContext& ctx, std::span<gpu::Texture* const> in) override {
+        if (!in[0]) return nullptr;
+        auto out = dev.copy(*in[0]);
+        std::vector<float> table;
+        const std::array<float, 16> none{};
+        if (tone(ctx.time, table)) dev.pixelOp(*out, gpu::OpColorMode, none, table);
+        if (shifts(ctx.time, table)) dev.pixelOp(*out, gpu::OpGradeCurves, none, table);
+        const Detail d = detail(ctx);
+        if (d.texture != 1) {
+            auto m = dev.copy(*out);
+            dev.pixelOp(*m, gpu::OpDetailMoments, none);
+            m = dev.gaussianBlur(*m, d.size);
+            dev.pixelOp(*m, gpu::OpDetailLine, std::array<float, 16>{kEdge});
+            m = dev.gaussianBlur(*m, d.size);
+            out = stylizeKernel(dev, *out, 9, {d.texture}, m.get());
+        }
+        if (d.sharp != 0) {
+            auto blur = dev.gaussianBlur(*out, d.sharpSize);
+            out = stylizeKernel(dev, *out, 10, {d.sharp, d.threshold}, blur.get());
+        }
+        return out;
+    }
+
+private:
+    static constexpr int kShifts = 8;
+    static constexpr float kEdge = 0.0016f;  // a step of 4 % of the range is an edge; what is smaller is texture
+    static constexpr std::pair<const char*, const char*> kParts[grade::kModeParts] = {{"", ""}, {"sh.", "Shadows"}, {"hi.", "Highlights"}, {"my.", "Range"}};
+    static constexpr const char* kSilent[] = {"contrast", "exposure", "temperature", "balance", "saturation", "sat", "turn", "luma", "texture", "sharpness"};
+    struct Detail { float texture, size, sharp, sharpSize, threshold; };
+
+    bool off(const char* key, Time t) const { return getFloat(std::string(key) + "Off", t) > 0.5f; }
+    bool tone(Time t, std::vector<float>& table) const {
+        if (off("tone", t)) return false;
+        grade::ModePart parts[grade::kModeParts];
+        bool work = false;
+        for (std::size_t z = 0; z < grade::kModeParts; ++z) {
+            const auto v = [&](const char* key) { return getFloat(std::string(kParts[z].first) + key, t); };
+            grade::ModePart& p = parts[z];
+            if (!off("temperature", t)) p.temperature = v("temperature"), p.tint = v("tint");
+            if (!off("balance", t)) p.balanceX = v("balanceX"), p.balanceY = v("balanceY");
+            if (!off("exposure", t)) p.exposure = v("exposure"), p.black = v("black");
+            if (!off("contrast", t)) p.contrast = v("contrast"), p.pivot = v("pivot");
+            if (!off("saturation", t)) p.saturation = v("saturation");
+            p.low = getFloat("rangeLow", t), p.high = getFloat("rangeHigh", t), p.soft = getFloat("rangeSoft", t);
+            work = work || !p.rests();
+        }
+        if (!work) return false;
+        table.resize(grade::kModeParts * grade::kModeSize);
+        grade::pack(parts, table.data());
+        return true;
+    }
+    bool shifts(Time t, std::vector<float>& table) const {
+        if (off("shift", t)) return false;
+        std::vector<grade::Shift> s;
+        for (int i = 1; i <= kShifts; ++i) {
+            const std::string p = "hue" + std::to_string(i);
+            if (const float hue = getFloat(p, t); hue >= 0)
+                s.push_back({hue, off("sat", t) ? 0 : getFloat(p + "Sat", t), off("turn", t) ? 0 : getFloat(p + "Turn", t), off("luma", t) ? 0 : getFloat(p + "Luma", t)});
+        }
+        std::vector<grade::CurvePoint> lines[3];
+        grade::shiftCurves(s, lines);
+        if (lines[0].empty()) return false;
+        table.resize(grade::kCurveCount * grade::kCurveSize);
+        for (std::size_t i = 0; i < grade::kCurveCount; ++i) {
+            const bool hue = i >= grade::HueSat && i <= grade::HueLuma;
+            grade::curveSamples(hue ? lines[i - grade::HueSat] : std::vector<grade::CurvePoint>{}, hue, i >= grade::HueSat, table.data() + i * grade::kCurveSize);
+        }
+        return true;
+    }
+    Detail detail(const RenderContext& ctx) const {
+        const Time t = ctx.time;
+        if (off("detail", t)) return {1, 0, 0, 0, 0};
+        const float k = off("texture", t) ? 0 : getFloat("texture", t) / 100, s = off("sharpness", t) ? 0 : getFloat("sharpness", t) / 100;
+        return {k < 0 ? 1 + std::max(k, -1.f) : 1 + 2 * k, std::max(px("textureSize", ctx) * 3, 1.f), s < 0 ? std::max(s, -1.f) : 2 * s, std::max(px("sharpnessSize", ctx) * 3, 0.5f), getFloat("sharpnessThreshold", t)};
+    }
+};
 
 class CropFx final : public Node {
 public:
@@ -2014,6 +2212,9 @@ void registerVideoEffects(NodeRegistry& r) {
     // Color Correction / Adjust / Image Control / Channel
     r.add("fx.color.lumetri_basic", "Lumetri Basic Correction", "Color Correction", make<LumetriFx>(), "Lumetri Color");
     r.add("fx.color.rgb_curves", "RGB Curves", "Color Correction", make<CurvesFx>(), "RGB Curves");
+    r.add("fx.color.mode", "Color Mode", "Color Correction", make<ColorModeFx>());
+    r.add("fx.color.lumetri_curves", "Lumetri Curves", "Color Correction", make<GradeCurvesFx>(), "Lumetri Color (Curves)");
+    r.add("fx.color.hsl_secondary", "HSL Secondary", "Color Correction", make<HslSecondaryFx>(), "Lumetri Color (HSL Secondary)");
     r.add("fx.color.lut", "Apply LUT (.cube)", "Color Correction", make<LutFx>(), "Lumetri Color (Input LUT)");
     r.add("fx.color.brightness_contrast", "Brightness & Contrast", "Color Correction", make<BrightContrastFx>(), "Brightness & Contrast");
     r.add("fx.color.color_balance", "Color Balance", "Color Correction", make<ColorBalanceFx>(), "Color Balance");

@@ -196,3 +196,33 @@ WTEST(a_drawn_waveform_fills_the_pixels_its_numbers_say) {
     waveform::draw(c, 101, 2.0f, look, px);
     WCHECK(at(0, 1)[3] == 255 && at(0, 99)[3] == 255 && px.size() == 101 * 4 * 4);
 }
+
+// A tone drawn closer than its own cycle is a solid block, not a comb; a pause stays a pause and starts where it starts.
+WTEST(a_standing_waveform_has_no_gaps_inside_a_sound_and_keeps_its_edges) {
+    constexpr int kColumns = 400, kFrom = 100, kTo = 300;
+    constexpr double kEach = 0.0005;  // half a millisecond a column
+    const int reach = waveform::reachOf(kEach);
+    WCHECK(reach == 13);
+    WCHECK(waveform::reachOf(0.02) == 0 && waveform::reachOf(0.00002) == 0);  // far out, and close enough to see a cycle
+    std::vector<qd_peak> c(std::size_t(kColumns + 2 * reach));
+    for (int i = kFrom; i < kTo; ++i) {
+        const float v = float(0.8 * std::sin(2 * 3.14159265358979 * 100 * (i - kFrom + 0.5) * kEach));  // 100 Hz
+        c[std::size_t(i + reach)] = {std::min(v, 0.f), std::max(v, 0.f), std::fabs(v)};
+    }
+    std::vector<std::uint8_t> px;
+    constexpr int kRows = 100;
+    waveform::drawStanding(c, reach, kRows, 1.0f, draftui::rgb(0x80C0FF), false, px);
+    WCHECK(px.size() == std::size_t(kColumns) * kRows * 4);
+    const auto tall = [&](int x) {
+        int n = 0;
+        for (int y = 0; y < kRows; ++y) n += px[(std::size_t(y) * kColumns + std::size_t(x)) * 4 + 3] != 0;
+        return n;
+    };
+    int least = kRows, most = 0;
+    for (int x = kFrom + 8; x < kTo - 8; ++x) {
+        least = std::min(least, tall(x));
+        most = std::max(most, tall(x));
+    }
+    WCHECK(least >= 78 && most <= 80);
+    WCHECK(tall(kFrom - 1) == 1 && tall(kTo) == 1 && tall(10) == 1 && tall(390) == 1);  // nothing leaks into the silence
+}

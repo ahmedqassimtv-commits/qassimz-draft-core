@@ -229,7 +229,13 @@ bool Editor::dialogKey(int vk, unsigned mods) {
         default: break;
         }
     }
+    if (!m_dialog && m_typing && m_editId == m_typing->id && (vk == KeyEnter || vk == KeyTab)) {
+        commitTyping();
+        m_host.invalidate();
+        return true;
+    }
     if (vk == KeyEscape) {
+        m_typing.reset();
         if (!m_editId.empty()) { m_editId.clear(); m_editText = nullptr; }
         else {
             if (m_dialog && m_dialog->kind == "title-edit") commitTitleText();  // the words typed are kept
@@ -251,7 +257,9 @@ void Editor::dialogButton(const std::string& id, const Rect& r, std::string_view
     const bool h = hot(id);
     m_c->fillRoundRect(r, 12, T(primary ? (h ? rgb(0xF5B366) : C::accent) : (h ? C::controlRaised : C::control)));
     text(label, r, 12, primary ? C::onAccent : C::textStrong, primary ? 600 : 400, 1);
-    hit(r, id).down = [action = std::move(action)](const Mouse&) { if (action) action(); };
+    auto& target = hit(r, id);
+    target.round = r.h / 2;
+    target.down = [action = std::move(action)](const Mouse&) { if (action) action(); };
 }
 
 Rect Editor::dialogFrame(const Rect& card, const std::string& title) {
@@ -363,6 +371,16 @@ void Editor::paintDialog(float w, float h) {
         d.primary = [this] { acceptDialog(); };
         dialogButton("at:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
     }
+    else if (m_dialog->kind == "delete-tracks") {
+        Dialog& d = *m_dialog;
+        const Rect body = dialogFrame(card, "Delete Tracks");
+        checkBox("dt:video", body.x + 16, body.y + 16, d.flag["video"], "All empty video tracks");
+        checkBox("dt:audio", body.x + 16, body.y + 44, d.flag["audio"], "All empty audio tracks");
+        const float by = card.bottom() - 37;
+        dialogButton("dt:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); });
+        d.primary = [this] { acceptDialog(); };
+        dialogButton("dt:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+    }
     else if (m_dialog->kind == "edit-text") {
         Dialog& d = *m_dialog;
         const Rect body = dialogFrame(card, d.title);
@@ -438,8 +456,8 @@ void Editor::acceptAddTracks() {
     m_editId.clear();
     m_editText = nullptr;
     if (video == 0 && audio == 0) return;
-    for (int i = 0; i < video; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
-    for (int i = 0; i < audio; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
+    for (int i = 0; i < video; ++i) addTrack(m_seq, true);
+    for (int i = 0; i < audio; ++i) addTrack(m_seq, false);
     edited();
 }
 
@@ -584,6 +602,11 @@ void Editor::acceptNewSequence() {
 
 void Editor::acceptDialog() {
     if (!m_dialog) return;
+    const Step oneStep(*this);
+    if (m_dialog->kind == "delete-tracks") {
+        acceptDeleteTracks();
+        return;
+    }
     if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
         m_dialog->kind == "export-frame") {
         acceptClipDialog();
@@ -642,8 +665,8 @@ void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, i
         return;
     }
     if (Json::parse(qd_sequence_tracks_json(m_project, seq)).value().size() == 0) {
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_VIDEO);
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_AUDIO);
+        for (int i = 0; i < 3; ++i) addTrack(seq, true);
+        for (int i = 0; i < 3; ++i) addTrack(seq, false);
     }
     stopPlayback();
     m_seq = seq;

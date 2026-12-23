@@ -29,6 +29,8 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include <iterator>
 #include <chrono>
@@ -348,6 +350,7 @@ public:
     }
     std::string popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) override;
     void setCursor(fd::Cursor c) override;
+    bool setEditPointer(pointer::Edit e) override;
     void capture(bool on) override { if (on) SetCapture(m_hwnd); else ReleaseCapture(); }
     std::vector<std::string> openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) override;
     std::string saveFile(const std::string& title, const std::vector<fd::FileType>& types, const std::string& ext,
@@ -425,7 +428,22 @@ public:
     void reveal(const std::string& path) override {
         ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + wide(path) + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
     }
-    std::string settingsDir() override { return knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro"; }
+    std::string settingsDir() override {
+        // FILMDRAFT_SETTINGS: a scripted run keeps its settings in a folder of its own, not in the user's.
+        if (const std::wstring own = seamVar(L"FILMDRAFT_SETTINGS"); !own.empty()) return utf8(own);
+        return knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro";
+    }
+    bool shot(const std::string& path) override { return paintNow() && boardShot(wide(path)); }
+    void settle(int ms) override {
+        const auto end = GetTickCount64() + ULONGLONG(std::max(0, ms));
+        do {
+            for (MSG msg; PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            Sleep(5);
+        } while (GetTickCount64() < end);
+    }
 
 private:
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
@@ -482,6 +500,9 @@ private:
     std::string m_splashText = "Starting…";
     float m_splashProgress = 0;
     HCURSOR m_cursor = LoadCursorW(nullptr, IDC_ARROW);
+    // The timeline's pointers, drawn once for each screen scale and kept (apps/shared/EditPointer.h).
+    struct CursorCloser { void operator()(HCURSOR c) const { if (c) DestroyCursor(c); } };
+    std::map<std::pair<int, int>, std::unique_ptr<std::remove_pointer_t<HCURSOR>, CursorCloser>> m_editCursors;
     bool m_tracking = false;
 };
 
@@ -770,6 +791,7 @@ std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, flo
     o.owner = m_hwnd;
     o.fontsDir = m_paths.fonts;
     o.iconsDir = m_paths.icons;
+    o.toTheLeft = barIndex == fd::kMenuToTheLeft || (barIndex >= 0 && m_editor && m_editor->rtlLayout());
     if (barIndex >= 0)
         o.barSwitch = [this, barIndex](int sx, int sy) {
             POINT p{sx, sy};
@@ -788,12 +810,69 @@ void AppShell::setCursor(fd::Cursor c) {
     case fd::Cursor::SizeNS: id = IDC_SIZENS; break;
     case fd::Cursor::Move: id = IDC_SIZEALL; break;
     case fd::Cursor::IBeam: id = IDC_IBEAM; break;
+    case fd::Cursor::Cross:
     case fd::Cursor::Blade: id = IDC_CROSS; break;
     case fd::Cursor::No: id = IDC_NO; break;
     default: break;
     }
     m_cursor = LoadCursorW(nullptr, id);
     SetCursor(m_cursor);
+}
+
+bool AppShell::setEditPointer(pointer::Edit e) {
+    if (e == pointer::Edit::Pan || e == pointer::Edit::Text || e == pointer::Edit::Zoom || e == pointer::Edit::ZoomOut || e == pointer::Edit::Pen ||
+        e == pointer::Edit::None || e == pointer::Edit::Move) {
+        const wchar_t* id = e == pointer::Edit::Pan ? IDC_HAND : e == pointer::Edit::Text ? IDC_IBEAM
+                          : e == pointer::Edit::Zoom || e == pointer::Edit::ZoomOut || e == pointer::Edit::Pen ? IDC_CROSS : IDC_ARROW;
+        m_cursor = LoadCursorW(nullptr, id);
+        SetCursor(m_cursor);
+        return true;
+    }
+    const float scale = m_scale.factor();
+    auto& held = m_editCursors[{int(e), int(std::lround(scale * 100))}];
+    if (!held) {
+        const pointer::Picture p = pointer::draw(e, scale);
+        if (p.empty()) return false;
+        // a 32-bit colour bitmap with its own alpha; Windows wants a mask beside it and does not use it
+        BITMAPV5HEADER h{};
+        h.bV5Size = sizeof h;
+        h.bV5Width = p.width;
+        h.bV5Height = -p.height;  // top row first
+        h.bV5Planes = 1;
+        h.bV5BitCount = 32;
+        h.bV5Compression = BI_BITFIELDS;
+        h.bV5RedMask = 0x00FF0000;
+        h.bV5GreenMask = 0x0000FF00;
+        h.bV5BlueMask = 0x000000FF;
+        h.bV5AlphaMask = 0xFF000000;
+        void* bits = nullptr;
+        HDC dc = GetDC(nullptr);
+        HBITMAP colour = CreateDIBSection(dc, reinterpret_cast<const BITMAPINFO*>(&h), DIB_RGB_COLORS, &bits, nullptr, 0);
+        ReleaseDC(nullptr, dc);
+        HBITMAP mask = CreateBitmap(p.width, p.height, 1, 1, nullptr);
+        if (colour && mask && bits) {
+            auto* out = static_cast<std::uint8_t*>(bits);
+            for (std::size_t i = 0; i + 3 < p.rgba.size(); i += 4) {
+                out[i] = p.rgba[i + 2];
+                out[i + 1] = p.rgba[i + 1];
+                out[i + 2] = p.rgba[i];
+                out[i + 3] = p.rgba[i + 3];
+            }
+            ICONINFO info{};
+            info.fIcon = FALSE;
+            info.xHotspot = DWORD(p.hotX);
+            info.yHotspot = DWORD(p.hotY);
+            info.hbmMask = mask;
+            info.hbmColor = colour;
+            held.reset(static_cast<HCURSOR>(CreateIconIndirect(&info)));
+        }
+        if (colour) DeleteObject(colour);
+        if (mask) DeleteObject(mask);
+        if (!held) return false;
+    }
+    m_cursor = held.get();
+    SetCursor(m_cursor);
+    return true;
 }
 
 std::vector<std::string> AppShell::openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) {
@@ -1404,7 +1483,13 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         m_editor->wheel(p.x / f(), p.y / f(), GET_WHEEL_DELTA_WPARAM(w) / 120.0f, mods());
         return 0;
     }
+    case WM_KEYUP: case WM_SYSKEYUP:
+        if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) break;
+        m_editor->modifiers(mods());
+        if (w == VK_MENU) return 0;  // Alt let go after a drag or a zoom does not move the focus to a menu
+        break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        if ((w == VK_CONTROL || w == VK_SHIFT || w == VK_MENU) && !(l & (1 << 30))) m_editor->modifiers(mods());
         if (m_editor->key(int(w), mods())) return 0;
         break;
     case WM_CHAR: {
