@@ -61,14 +61,18 @@ class temp_folder {
     static int counter = 0;
     const auto stamp = std::chrono::steady_clock::now().time_since_epoch();
     std::error_code ec;
-    path_ = fs::temp_directory_path(ec) /
-            ("fontdraft-ui-staging-" +
-             std::to_string(
-                 std::chrono::duration_cast<std::chrono::microseconds>(stamp)
-                     .count()) +
-             "-" + std::to_string(++counter));
-    fs::remove_all(path_, ec);
-    fs::create_directories(path_, ec);
+    // The name has to be unique across processes, not only within this one: ctest runs each case as its own
+    // process, several at a time, and two of them starting in the same microsecond used to build the same path -
+    // then one case's remove_all deleted the other's source folder mid-copy and staging failed for no reason
+    // (UiStaging.ReadablePanelPassesThePreflightCheck, run 50472938664, TSAN job). create_directory is atomic, so
+    // the first process to make the name keeps it and the next one tries again.
+    for (int attempt = 0; attempt < 64; ++attempt) {
+      path_ = fs::temp_directory_path(ec) /
+              ("fontdraft-ui-staging-" +
+               std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(stamp).count()) + "-" +
+               std::to_string(++counter));
+      if (fs::create_directory(path_, ec)) return;
+    }
   }
   ~temp_folder() noexcept {
     try {

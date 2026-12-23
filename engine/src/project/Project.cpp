@@ -2,12 +2,14 @@
 #include "qd/core/SafeFile.h"
 
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <sstream>
 
 #include "qd/core/Log.h"
 #include "qd/project/Package.h"
 #include "qd/render/Renderer.h"
+#include "qd/text/GraphicsTemplate.h"
 
 #include <filesystem>
 
@@ -146,6 +148,23 @@ SequencePtr Project::findSequence(ObjectId id) const {
     return nullptr;
 }
 
+int Project::sequenceToOpen() const {
+    if (sequences.empty()) return -1;
+    // The sequence the file recorded, when it is still there.
+    if (activeSequence)
+        for (std::size_t i = 0; i < sequences.size(); ++i)
+            if (sequences[i]->id == activeSequence) return static_cast<int>(i);
+    // A file that recorded nothing - one written before this was saved - opens on the work rather than on the empty
+    // default sequence that usually sits first in the list.
+    for (std::size_t i = 0; i < sequences.size(); ++i) {
+        const auto& s = *sequences[i];
+        for (const auto* list : {&s.videoTracks, &s.audioTracks})
+            for (const auto& t : *list)
+                if (!t->clips.empty()) return static_cast<int>(i);
+    }
+    return 0;
+}
+
 bool Project::sequenceUses(const Sequence& outer, ObjectId target) const {
     std::vector<const Sequence*> stack{&outer};
     std::vector<ObjectId> seen;
@@ -169,6 +188,7 @@ Json Project::toJson() const {
     j["format"] = "qassimz-draft-project";
     j["version"] = 1;
     j["name"] = name;
+    if (activeSequence) j["active_sequence"] = Json(activeSequence);
     Json seqs = Json::array();
     for (const auto& s : sequences) seqs.push(s->toJson());
     j["sequences"] = std::move(seqs);
@@ -191,9 +211,10 @@ Result<void> Project::save(const std::string& path) const {
 }
 
 Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {
-    if (j.at("format").asString() != "qassimz-draft-project") return makeError("not a Qassimz Draft project");
+    if (j.at("format").asString() != "qassimz-draft-project") return makeError("not a Draft Core project");
     auto p = std::make_shared<Project>();
     p->name = j.at("name").asString();
+    p->activeSequence = j.at("active_sequence").asU64(0);
     for (const auto& sj : j.at("sequences").asArray()) {
         auto s = Sequence::fromJson(sj);
         if (!s) return s.error();
@@ -345,6 +366,31 @@ private:
     TrackPtr m_track;
 };
 
+// Removing a track is AddTrackCommand's mirror: undo puts the same track back where it was, so the clips on it (if
+// any survived the emptiness rule) come back with it.
+class RemoveTrackCommand final : public Command {
+public:
+    RemoveTrackCommand(Sequence& seq, TrackPtr t, std::size_t index) : m_seq(seq), m_track(std::move(t)), m_index(index) {}
+    std::string name() const override { return "Remove Track"; }
+    Result<void> redo() override {
+        auto& list = m_track->type == TrackType::Video ? m_seq.videoTracks : m_seq.audioTracks;
+        if (m_index < list.size() && list[m_index] == m_track) list.erase(list.begin() + std::ptrdiff_t(m_index));
+        else std::erase(list, m_track);
+        m_seq.touch();
+        return {};
+    }
+    void undo() override {
+        auto& list = m_track->type == TrackType::Video ? m_seq.videoTracks : m_seq.audioTracks;
+        list.insert(list.begin() + std::ptrdiff_t(std::min(m_index, list.size())), m_track);
+        m_seq.touch();
+    }
+
+private:
+    Sequence& m_seq;
+    TrackPtr m_track;
+    std::size_t m_index;
+};
+
 // A track edit that also adds a sequence to the project (Nest). Undo removes both.
 class AddSequenceCommand final : public Command {
 public:
@@ -381,6 +427,19 @@ Result<TrackPtr> Editor::addTrack(Sequence& seq, TrackType type, const std::stri
     t->name = trackName.empty() ? (type == TrackType::Video ? "V" : "A") + std::to_string(n) : trackName;
     if (auto r = m_history.push(std::make_unique<AddTrackCommand>(seq, t)); !r) return r.error();
     return t;
+}
+
+Result<void> Editor::removeTrack(Sequence& seq, ObjectId trackId) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track) return makeError("track not found");
+    // A track that still holds clips is not removed: the caller moves or deletes them first. This is what keeps a
+    // multicam sequence from silently losing an angle that has already been cut.
+    if (!track->clips.empty()) return makeError("track is not empty");
+    const auto& same = track->type == TrackType::Video ? seq.videoTracks : seq.audioTracks;
+    const auto it = std::find(same.begin(), same.end(), track);
+    const std::size_t index = std::size_t(it - same.begin());
+    if (auto r = m_history.push(std::make_unique<RemoveTrackCommand>(seq, track, index)); !r) return r.error();
+    return {};
 }
 
 Result<ClipPtr> Editor::addMediaClip(Sequence& seq, ObjectId trackId, const std::string& path, Time start,
@@ -429,6 +488,127 @@ Result<ClipPtr> Editor::addGeneratorClip(Sequence& seq, ObjectId trackId, std::s
         auto copy = Clip::fromJson(clip->toJson());
         if (!copy) return copy.error();
         track->clips.push_back(copy.value());
+        track->sortClips();
+        seq.touch();
+        return {};
+    });
+    if (auto r = m_history.push(std::move(cmd)); !r) return r.error();
+    return track->findClip(clip->id);
+}
+
+Result<ClipPtr> Editor::addTemplateClip(Sequence& seq, ObjectId trackId, const std::string& templateIdOrJson,
+                                        const Json& overrides, Time start, double duration) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track || track->type != TrackType::Video) return makeError("video track not found");
+    if (track->locked) return makeError("track is locked");
+    auto tpl = resolveGraphicsTemplate(templateIdOrJson);
+    if (!tpl) return tpl.error();
+    auto inst = tpl.value().instantiate(overrides, duration, seq.width, seq.height);
+    if (!inst) return inst.error();
+    const Time dur(static_cast<int64_t>(std::llround(inst.value().duration * 1000000.0)), 1000000);
+    if (dur <= Time{}) return makeError("template clip has no duration");
+    if (track->overlaps(start, start + dur)) return makeError("clip overlaps an existing clip");
+    auto clip = std::make_shared<Clip>();
+    clip->kind = Clip::Kind::Generator;
+    clip->name = tpl.value().name;
+    clip->generator = std::move(inst.value().graph);
+    clip->templateId = tpl.value().id;
+    clip->templateState = std::move(inst.value().state);
+    clip->start = start;
+    clip->duration = dur;
+    clip->useAudio = false;
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Add Graphics Template", seq, std::vector<TrackPtr>{track},
+                                                      [=, &seq]() -> Result<void> {
+                                                          auto copy = Clip::fromJson(clip->toJson());
+                                                          if (!copy) return copy.error();
+                                                          track->clips.push_back(copy.value());
+                                                          track->sortClips();
+                                                          seq.touch();
+                                                          return {};
+                                                      });
+    if (auto r = m_history.push(std::move(cmd)); !r) return r.error();
+    return track->findClip(clip->id);
+}
+
+Result<void> Editor::updateTemplateClipSlots(Sequence& seq, ObjectId clipId, const Json& overrides) {
+    auto [track, existing] = seq.findClip(clipId);
+    if (!track || !existing) return makeError("clip not found");
+    if (track->locked) return makeError("track is locked");
+    if (existing->kind != Clip::Kind::Generator || !existing->generator || !existing->templateState.isObject())
+        return makeError("clip is not a graphics template");
+
+    // Dry-run on a deep copy so a bad override or overlap leaves the timeline untouched.
+    auto probe = Clip::fromJson(existing->toJson());
+    if (!probe) return probe.error();
+    Time newDur = probe.value()->duration;
+    if (auto r = applyTemplateSlots(*probe.value()->generator, probe.value()->templateState, overrides, &newDur); !r)
+        return r.error();
+    if (newDur != probe.value()->duration) {
+        if (track->overlaps(probe.value()->start, probe.value()->start + newDur, clipId))
+            return makeError("new template duration overlaps an existing clip");
+        probe.value()->duration = newDur;
+    }
+    const Json updatedJson = probe.value()->toJson();
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Edit Graphics Template", seq, std::vector<TrackPtr>{track},
+                                                      [=, &seq]() -> Result<void> {
+                                                          auto c = track->findClip(clipId);
+                                                          if (!c) return makeError("clip not found");
+                                                          auto next = Clip::fromJson(updatedJson);
+                                                          if (!next) return next.error();
+                                                          *c = *next.value();
+                                                          track->sortClips();
+                                                          seq.touch();
+                                                          return {};
+                                                      });
+    return m_history.push(std::move(cmd));
+}
+
+Result<ClipPtr> Editor::addAdjustmentClip(Sequence& seq, ObjectId trackId, Time start, Time duration,
+                                         const std::string& clipName) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track || track->type != TrackType::Video) return makeError("video track not found");
+    if (track->locked) return makeError("track is locked");
+    if (duration <= Time{}) return makeError("clip has no duration");
+    if (track->overlaps(start, start + duration)) return makeError("clip overlaps an existing clip");
+    auto clip = std::make_shared<Clip>();
+    clip->kind = Clip::Kind::Adjustment;
+    clip->name = clipName.empty() ? "Adjustment Layer" : clipName;
+    clip->start = start;
+    clip->duration = duration;
+    clip->useAudio = false;  // it has nothing of its own to play; its effects are picture only
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Add Adjustment Layer", seq, std::vector<TrackPtr>{track}, [=, &seq]() -> Result<void> {
+        auto copy = Clip::fromJson(clip->toJson());
+        if (!copy) return copy.error();
+        track->clips.push_back(copy.value());
+        track->sortClips();
+        seq.touch();
+        return {};
+    });
+    if (auto r = m_history.push(std::move(cmd)); !r) return r.error();
+    return track->findClip(clip->id);
+}
+
+Result<ClipPtr> Editor::addClipCopy(Sequence& seq, ObjectId trackId, const Clip& source, Time start,
+                                   std::optional<Time> duration) {
+    TrackPtr track = seq.findTrack(trackId);
+    if (!track) return makeError("track not found");
+    if (track->locked) return makeError("track is locked");
+    auto copied = Clip::fromJson(source.toJson());
+    if (!copied) return copied.error();
+    ClipPtr clip = copied.value();
+    clip->id = generateId();
+    clip->linkGroup = 0;  // a link group is the clips of one sequence: the copy is not part of that group
+    clip->start = start;
+    if (duration) clip->duration = *duration;
+    if (clip->duration <= Time{}) return makeError("clip has no duration");
+    // A track carries one medium: the copy keeps the half the target track can play.
+    if (track->type == TrackType::Audio) clip->useVideo = false;
+    if (track->type == TrackType::Video) clip->useAudio = false;
+    if (track->overlaps(clip->start, clip->end())) return makeError("clip overlaps an existing clip");
+    auto cmd = std::make_unique<TrackSnapshotCommand>("Copy Clip", seq, std::vector<TrackPtr>{track}, [=, &seq]() -> Result<void> {
+        auto again = Clip::fromJson(clip->toJson());
+        if (!again) return again.error();
+        track->clips.push_back(again.value());
         track->sortClips();
         seq.touch();
         return {};

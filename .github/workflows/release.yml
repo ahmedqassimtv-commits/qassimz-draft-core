@@ -1,0 +1,138 @@
+# Release build: the app, and the separate GPL encoder process beside it.
+#
+# Manual only, and deliberately not a required check. It builds a GPL FFmpeg (with x264 and x265) for the encoder
+# process, which takes tens of minutes and changes nothing on a pull request; what guards every pull request is the
+# boundary gate in ci.yml, which proves from the build files that the engine never builds, links or includes that
+# folder. This workflow is the release path: it stages the process beside the program, publishes its source beside the
+# binary, and refuses to finish if the process cannot encode both codings.
+#
+# Why the process ships at all: on an LGPL build the software H.264 encoder is OpenH264, which has no quality setting,
+# and there is no software H.265 encoder. The rows that need a real quality setting are written by this program, and
+# the engine only uses it where it is installed. See encoder-gpl/BUILD.md.
+name: release (manual; builds the app and stages the GPL encoder process)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version for the artifact name, e.g. 27.0.1"
+        required: true
+        default: "27.0.1"
+
+jobs:
+  windows-release:
+    name: Build the app and the encoder process, stage both
+    runs-on: windows-2025
+    timeout-minutes: 300
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure and build the app
+        run: |
+          cmake --preset windows-release -DQD_WITH_GPU=ON
+          cmake --build --preset windows-release
+
+      - name: Install the app into dist
+        run: cmake --install build/windows-release --prefix dist
+
+      # The picture-and-script seams are not in a release build. In one without QD_UI_TEST_SEAMS every name in that
+      # family reads as unset, so a run that sets FILMDRAFT_SHOT writes no picture and a run that sets FILMDRAFT_SCRIPT
+      # does not act on it and does not exit on it. This is the proof that matters for the binary a person installs:
+      # the CI build has the seams on, and nothing else checks that the release build does not.
+      - name: The release build has no picture or script seam
+        shell: pwsh
+        run: |
+          $exe = Get-Item dist\FilmDraftPro2027.exe
+          $shot = Join-Path $env:RUNNER_TEMP 'release-shot.png'
+          $script = Join-Path $env:RUNNER_TEMP 'release-script.json'
+          Set-Content -Path $script -Value '[["project.create",{"name":"Release","location":"C:/release"}]]'
+          $env:FILMDRAFT_SHOT = $shot
+          $env:FILMDRAFT_SCRIPT = $script
+          $p = Start-Process -FilePath $exe.FullName -PassThru
+          Start-Sleep -Seconds 25
+          $alive = -not $p.HasExited
+          if ($alive) { $p.Kill() }
+          if (Test-Path $shot) { Write-Error 'the release build wrote a picture: the picture seam is compiled in'; exit 1 }
+          if (-not $alive) { Write-Error 'the release build acted on FILMDRAFT_SCRIPT and exited: the script seam is compiled in'; exit 1 }
+          Write-Host 'the release build ignored FILMDRAFT_SHOT and FILMDRAFT_SCRIPT: no picture, still running'
+
+      # The engine must still be LGPL with the process staged beside it: the gate reads the build files, and the
+      # licence check reads the FFmpeg the app actually loads.
+      - name: The engine still links no GPL component
+        run: |
+          python tools/ci/check_encoder_boundary.py --self-test
+          python tools/ci/check_encoder_boundary.py
+          python tools/ci/check_linked_ffmpeg.py build/windows-release/qdraft-cli.exe
+
+      - name: Build the GPL encoder process and stage it beside the app
+        shell: pwsh
+        run: pwsh tools/release/build-gpl-encoder.ps1 -Dist dist -Triplet x64-windows-release
+
+      - name: The staged process answers the probe the engine uses
+        shell: pwsh
+        run: |
+          $exe = "dist\draft-gpl-encoder.exe"
+          if (-not (Test-Path $exe)) { Write-Error "the encoder process was not staged"; exit 1 }
+          $probe = & $exe --probe
+          Write-Host $probe
+          if ($probe -notmatch '"libx264":true' -or $probe -notmatch '"libx265":true') {
+            Write-Error "the staged process cannot encode both codings"; exit 1
+          }
+
+      - name: The source travels with the binary
+        shell: pwsh
+        run: |
+          $lic = "dist\Common\licenses\encoder-gpl"
+          foreach ($f in @("encoder-gpl-source.zip", "LICENSE.txt", "BUILD.md", "README.md", "PROTOCOL.md")) {
+            if (-not (Test-Path (Join-Path $lic $f))) { Write-Error "missing $f beside the binary"; exit 1 }
+          }
+          $size = (Get-Item (Join-Path $lic "encoder-gpl-source.zip")).Length
+          Write-Host "encoder-gpl-source.zip: $size bytes"
+          if ($size -lt 1000) { Write-Error "the source archive is empty"; exit 1 }
+
+      # The installer is the thing the user downloads: it is compiled here, from the tree the steps above staged, by
+      # the same script the pull-request job runs, so a release cannot ship a setup that was never built.
+      - name: Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Compile the setup
+        shell: pwsh
+        run: pwsh tools/release/build-setup.ps1 -Dist dist
+
+      - name: Keep the staged release
+        uses: actions/upload-artifact@v4
+        with:
+          name: effect-draft-${{ inputs.version }}-windows-x64
+          path: |
+            dist
+            installer/Output/*.exe
+          if-no-files-found: error
+
+      - name: Save built libraries
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}

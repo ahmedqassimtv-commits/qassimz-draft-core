@@ -51,7 +51,7 @@ struct Presentation {
 const std::map<std::string, Presentation>& presentation() {
     static const std::map<std::string, Presentation> p = {
         {"draft-space", {"Install, update and launch the apps", "#4069FD", {}, "Draft Space/DraftSpace.exe"}},
-        {"filmdraft-pro", {"Video editing", "#4069FD", {".qdmovie", ".prproj", ".xml", ".fcpxml", ".edl", ".otio"}, "FilmDraft Pro/FilmDraftPro.exe"}},
+        {"filmdraft-pro", {"Video editing", "#4069FD", {".qdmovie", ".prproj", ".xml", ".fcpxml", ".edl", ".otio"}, "FilmDraft Pro/FilmDraftPro2027.exe"}},
         {"motion-draft-pro", {"Motion graphics & VFX", "#9B5CF6", {".aep"}, "Motion Draft Pro/MotionDraftPro.exe"}},
         {"foto-draft", {"Photo editing & design", "#14B8A6", {".psd", ".psb"}, "Foto Draft/FotoDraft.exe"}},
         {"sound-draft", {"Audio editing & mixing", "#2D9D78", {".sesx"}, "Sound Draft/SoundDraft.exe"}},
@@ -121,7 +121,7 @@ Result<AppFolders> appFolders(const std::string& suiteRoot, const std::string& a
 
 // ---------------------------------------------------------------- feed & plan
 Result<std::vector<Release>> parseFeed(const Json& feed) {
-    if (feed.at("format").asString() != "qassimz-draft-feed") return makeError("not a Qassimz Draft update feed");
+    if (feed.at("format").asString() != "qassimz-draft-feed") return makeError("not an EffectDraft Suite update feed");
     std::vector<Release> out;
     for (const auto& r : feed.at("releases").asArray()) {
         Release rel;

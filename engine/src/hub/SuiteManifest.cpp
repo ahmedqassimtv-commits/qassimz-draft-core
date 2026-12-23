@@ -1,4 +1,4 @@
-// Draft Core engine - the Effect Draft suite manifest: every app, in qcore::app's manifest format. Parsed and
+// Draft Core engine - the FilmDraft Pro suite manifest: every app, in qcore::app's manifest format. Parsed and
 // validated by qcore::app::app_registry when the engine first needs it (hub/Hub.cpp); a test parses it too.
 #include <string>
 
@@ -6,11 +6,11 @@ namespace qd::hub::detail {
 
 extern const char* const kSuiteManifest = R"({
   "schemaVersion": "1.0.0",
-  "suiteName": "Effect Draft",
+  "suiteName": "EffectDraft Suite",
   "apps": [
     {
       "id": "draft-space",
-      "displayName": "Draft Space",
+      "displayName": "EffectDraft Suite",
       "adobeEquivalent": "Creative Cloud Desktop",
       "category": "manager",
       "wave": 0,
@@ -22,7 +22,7 @@ extern const char* const kSuiteManifest = R"({
     },
     {
       "id": "filmdraft-pro",
-      "displayName": "FilmDraft Pro",
+      "displayName": "FilmDraft Pro 2027",
       "adobeEquivalent": "Adobe Premiere Pro",
       "category": "creative",
       "wave": 1,
@@ -34,7 +34,7 @@ extern const char* const kSuiteManifest = R"({
     },
     {
       "id": "motion-draft-pro",
-      "displayName": "Motion Draft Pro",
+      "displayName": "MotionDraft Pro",
       "adobeEquivalent": "Adobe After Effects",
       "category": "creative",
       "wave": 2,
@@ -46,7 +46,7 @@ extern const char* const kSuiteManifest = R"({
     },
     {
       "id": "foto-draft",
-      "displayName": "Foto Draft",
+      "displayName": "FotoDraft",
       "adobeEquivalent": "Adobe Photoshop",
       "category": "creative",
       "wave": 2,
@@ -58,7 +58,7 @@ extern const char* const kSuiteManifest = R"({
     },
     {
       "id": "sound-draft",
-      "displayName": "Sound Draft",
+      "displayName": "AudioDraft",
       "adobeEquivalent": "Adobe Audition",
       "category": "creative",
       "wave": 2,

@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - sequence renderer (video + audio) and exporter.
+// Draft Core engine (EffectDraft Suite) - sequence renderer (video + audio) and exporter.
 //
 // Render pipeline per frame:
 //   for each video track (V1 bottom -> Vn top):
@@ -17,6 +17,7 @@
 
 #include "qd/gpu/Gpu.h"
 #include "qd/image/FrameInterp.h"
+#include "qd/media/ImageSequence.h"
 #include "qd/project/Project.h"
 #include "qd/render/RenderCache.h"
 
@@ -83,6 +84,8 @@ public:
     // The sound of the sequence and nothing else: no picture is rendered, and the file has one audio stream
     // (settings.audioOnly and settings.audioCodec say which coding). Writes in blocks of a tenth of a second.
     Result<void> exportAudioOnly(const Sequence& seq, const std::string& path, ExportOptions opts);
+    // An image sequence instead of a video file: one still per frame of the range, numbered from settings.
+    Result<void> exportImageSequence(const Sequence& seq, const ImageSequenceSettings& settings, ExportOptions opts);
 
     FrameCache& cache() { return m_cache; }
 

@@ -10,15 +10,39 @@ QD_API/dllimport switch in force, so the DLL links but the app cannot find the s
 
 Declared-but-missing is an error. Exported-but-undeclared is an error too: the header is then lying about the
 surface, and the next person to build against it gets a link error instead of a compile error.
+
+A header the given one includes from its own folder ("draft_photo.h") is part of the same promise and is read with it.
 """
+import os
 import re
 import subprocess
 import sys
+import tempfile
 
 DECL = re.compile(r"^QD_API\s+(?P<ret>.+?)\b(?P<name>[A-Za-z_]\w*)\s*\(")
 # dumpbin /exports row: "          1    0 000012345 qd_version" (x64 names are undecorated; 32-bit ones carry
 # a leading underscore, and forwarders carry "= MODULE.name").
 ROW = re.compile(r"^\s*\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(?P<name>[A-Za-z_@$?][\w@$?]*)")
+
+
+INCLUDE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)
+
+
+def read_header(path, seen=None):
+    """The header's text with the headers it includes from its own folder, each once."""
+    seen = set() if seen is None else seen
+    path = os.path.normpath(path)
+    if path in seen:
+        return ""
+    seen.add(path)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    parts = [text]
+    for name in INCLUDE.findall(text):
+        beside = os.path.join(os.path.dirname(path), name)
+        if os.path.isfile(beside):
+            parts.append(read_header(beside, seen))
+    return "\n".join(parts)
 
 
 def declared(header_text):
@@ -74,7 +98,7 @@ def compare(header_text, dumpbin_text):
 
 
 def run(header_path, dumpbin_path):
-    header_text = open(header_path, encoding="utf-8", errors="replace").read()
+    header_text = read_header(header_path)
     dumpbin_text = open(dumpbin_path, encoding="utf-8", errors="replace").read()
     want, have, missing, extra = compare(header_text, dumpbin_text)
     ok = True
@@ -109,11 +133,11 @@ QD_API int qd_account_device_id(char* out, size_t n);
 """
 
 SELF_DUMPBIN = """\
-Dump of file QassimzDraftCore.dll
+Dump of file EffectDraftCore.dll
 
 File Type: DLL
 
-  Section contains the following exports for QassimzDraftCore.dll
+  Section contains the following exports for EffectDraftCore.dll
 
     00000000 characteristics
     6A000000 time date stamp
@@ -164,6 +188,16 @@ def self_test():
     else:
         print("self-test FAILED (empty): an empty dumpbin read was accepted")
         ok = False
+    # A header beside the main one counts: without this every function in it would read as "exported, not declared".
+    with tempfile.TemporaryDirectory() as folder:
+        main_header, beside = os.path.join(folder, "main.h"), os.path.join(folder, "part.h")
+        with open(main_header, "w", encoding="utf-8") as f:
+            f.write('#include <stdint.h>\n#include "part.h"\n#include "not_here.h"\nQD_API int qd_one(void);\n')
+        with open(beside, "w", encoding="utf-8") as f:
+            f.write('#include "main.h"\nQD_API int qd_two(void);\n')
+        if sorted(declared(read_header(main_header))) != ["qd_one", "qd_two"]:
+            print("self-test FAILED (include): the header beside the main one was not read once")
+            ok = False
     print("export gate self-test: " + ("ok" if ok else "FAILED"))
     return 0 if ok else 1
 

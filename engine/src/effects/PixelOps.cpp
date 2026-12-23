@@ -212,6 +212,73 @@ void pixel(int op, const float* p, std::span<const float> tbl, float* px, int x,
             e = {l + (e.r - l) * f, l + (e.g - l) * f, l + (e.b - l) * f};
             break;
         }
+        case 21: {
+            float ex = std::clamp(p[0], 0.1f, 20.0f) / 10.0f;
+            e = {std::pow(c01(e.r), ex), std::pow(c01(e.g), ex), std::pow(c01(e.b), ex)};
+            break;
+        }
+        case 22: {
+            float l = luma({c01(e.r), c01(e.g), c01(e.b)});
+            float b = p[0], wh = std::max(p[1], b + 1e-4f), soft = std::max(p[2], 0.0f);
+            float v = soft <= 1e-5f
+                          ? ((l >= b && l <= wh) ? 1.0f : 0.0f)
+                          : smooth01(b - soft, b + soft, l) * (1.0f - smooth01(wh - soft, wh + soft, l));
+            if (p[3] > 0.5f) v = 1.0f - v;
+            e = {v, v, v};
+            break;
+        }
+        case 23: {
+            if (p[4] > 0.5f && (static_cast<float>(x) + 0.5f) / static_cast<float>(w) < p[5] / 100.0f) break;
+            float k = p[1] / 100.0f;
+            float br = p[0] / 100.0f;
+            e = {(e.r - 0.5f) * k + 0.5f + br, (e.g - 0.5f) * k + 0.5f + br, (e.b - 0.5f) * k + 0.5f + br};
+            if (std::fabs(p[2]) > 1e-5f) {
+                V3 hsl = rgb2hsl({c01(e.r), c01(e.g), c01(e.b)});
+                hsl.r = fract(hsl.r + p[2] / 360.0f);
+                e = hsl2rgb(hsl);
+            }
+            float l = luma(e);
+            float sf = p[3] / 100.0f;
+            e = {l + (e.r - l) * sf, l + (e.g - l) * sf, l + (e.b - l) * sf};
+            break;
+        }
+        case 24: {
+            V3 ec{c01(e.r), c01(e.g), c01(e.b)};
+            float dr = ec.r - p[0], dg = ec.g - p[1], db = ec.b - p[2];
+            float dist = std::sqrt(dr * dr + dg * dg + db * db) / 1.7320508f;
+            float sim = p[3] / 100.0f;
+            float feather = std::max(sim * 0.25f, 0.02f);
+            float keep = 1.0f - smooth01(std::max(0.0f, sim - feather * 0.5f), sim + feather * 0.5f, dist);
+            if (p[4] > 0.5f) keep = 1.0f - keep;
+            float g = luma(ec);
+            e = {mixf(g, ec.r, keep), mixf(g, ec.g, keep), mixf(g, ec.b, keep)};
+            break;
+        }
+        case 25: {
+            V3 ec{c01(e.r), c01(e.g), c01(e.b)};
+            V3 srcHsl = rgb2hsl(ec);
+            V3 fromHsl = rgb2hsl({p[0], p[1], p[2]});
+            V3 toHsl = rgb2hsl({p[3], p[4], p[5]});
+            float dh = std::fabs(srcHsl.r - fromHsl.r);
+            if (dh > 0.5f) dh = 1.0f - dh;
+            float tol = p[8] / 100.0f * 0.5f;
+            float soft = std::max(p[9] / 100.0f * 0.25f, 1e-4f);
+            float matte = 1.0f - smooth01(tol, tol + soft, dh);
+            if (fromHsl.g > 0.05f) matte *= smooth01(0.02f, 0.12f, srcHsl.g);
+            if (p[10] > 0.5f) {
+                e = {matte, matte, matte};
+                break;
+            }
+            int mode = static_cast<int>(p[6] + 0.5f);
+            bool tf = p[7] > 0.5f;
+            V3 dstHsl = srcHsl;
+            dstHsl.r = tf ? fract(srcHsl.r + (toHsl.r - fromHsl.r)) : toHsl.r;
+            if (mode == 2 || mode == 3) dstHsl.g = tf ? c01(srcHsl.g + (toHsl.g - fromHsl.g)) : toHsl.g;
+            if (mode == 1 || mode == 3) dstHsl.b = tf ? c01(srcHsl.b + (toHsl.b - fromHsl.b)) : toHsl.b;
+            V3 repl = hsl2rgb(dstHsl);
+            e = {mixf(ec.r, repl.r, matte), mixf(ec.g, repl.g, matte), mixf(ec.b, repl.b, matte)};
+            break;
+        }
         default: return;
     }
     V3 out = lin({std::max(e.r, 0.f), std::max(e.g, 0.f), std::max(e.b, 0.f)});

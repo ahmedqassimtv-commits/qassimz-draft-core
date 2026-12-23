@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - text engine implementation.
+// Draft Core engine (EffectDraft Suite) - text engine implementation.
 #include "qd/text/Text.h"
 
 #include <algorithm>
@@ -14,6 +14,7 @@
 #include FT_GLYPH_H
 #include FT_STROKER_H
 #include <hb.h>
+#include <hb-ot.h>
 
 #include "qd/core/Log.h"
 #include "FontLocator.h"
@@ -74,12 +75,13 @@ struct Shaped {
 };
 
 // Shapes text[a, b) with the whole paragraph as context (so Arabic joining sees its neighbours).
-std::vector<Shaped> shape(hb_font_t* font, const std::u32string& para, size_t a, size_t b, bool rtl) {
+std::vector<Shaped> shape(hb_font_t* font, const std::u32string& para, size_t a, size_t b, bool rtl,
+                          const std::vector<hb_feature_t>& features) {
     hb_buffer_t* buf = hb_buffer_create();
     hb_buffer_add_utf32(buf, reinterpret_cast<const uint32_t*>(para.data()), int(para.size()), unsigned(a), int(b - a));
     hb_buffer_set_direction(buf, rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
     hb_buffer_guess_segment_properties(buf);
-    hb_shape(font, buf, nullptr, 0);
+    hb_shape(font, buf, features.data(), unsigned(features.size()));
     unsigned n = 0;
     hb_glyph_info_t* info = hb_buffer_get_glyph_infos(buf, &n);
     hb_glyph_position_t* pos = hb_buffer_get_glyph_positions(buf, &n);
@@ -88,6 +90,19 @@ std::vector<Shaped> shape(hb_font_t* font, const std::u32string& para, size_t a,
         out[i] = {info[i].codepoint, info[i].cluster, pos[i].x_advance / 64.0f, pos[i].x_offset / 64.0f, pos[i].y_offset / 64.0f};
     hb_buffer_destroy(buf);
     return out;  // visual order (left -> right)
+}
+
+// The features that reach the paragraph starting at code point `base`, in its own positions (HarfBuzz counts clusters).
+std::vector<hb_feature_t> featuresFor(const std::vector<Feature>& all, size_t base, size_t length) {
+    std::vector<hb_feature_t> out;
+    for (const Feature& f : all) {
+        if (f.tag.size() != 4 || f.end <= f.begin || f.end <= base || f.begin >= base + length) continue;
+        const size_t from = f.begin > base ? f.begin - base : 0;
+        const size_t to = f.end - base;
+        out.push_back({hb_tag_from_string(f.tag.data(), 4), f.value, unsigned(from),
+                       to >= length ? HB_FEATURE_GLOBAL_END : unsigned(to)});
+    }
+    return out;
 }
 
 bool isSpace(char32_t c) { return c == U' ' || c == U'\t' || c == 0x3000 || c == 0x00A0; }
@@ -138,6 +153,27 @@ std::vector<std::string> fontFamilies() {
     std::lock_guard lock(g_mutex);
     lib();
     std::vector<std::string> out = fonts_os::families();
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+std::vector<std::string> fontFeatures(const std::string& fontPath) {
+    std::lock_guard lock(g_mutex);
+    auto font = lib().font(fontPath);
+    if (!font) return {};
+    std::vector<std::string> out;
+    for (const hb_tag_t table : {HB_OT_TAG_GSUB, HB_OT_TAG_GPOS}) {
+        hb_face_t* face = hb_font_get_face(font.value()->hb);
+        std::vector<hb_tag_t> tags(hb_ot_layout_table_get_feature_tags(face, table, 0, nullptr, nullptr));
+        unsigned count = unsigned(tags.size());
+        hb_ot_layout_table_get_feature_tags(face, table, 0, &count, tags.data());
+        for (const hb_tag_t tag : tags) {
+            char name[4];
+            hb_tag_to_string(tag, name);
+            out.emplace_back(name, 4);
+        }
+    }
     std::sort(out.begin(), out.end());
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
@@ -194,9 +230,12 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
         if (c == U'\n') paras.emplace_back(); else paras.back().push_back(c);
     }
     int orderBase = 0;
+    size_t textBase = 0;  // where the paragraph starts in the text, line breaks counted
     for (size_t pi = 0; pi < paras.size(); ++pi) {
         const std::u32string& p = paras[pi];
         const size_t n = p.size();
+        const std::vector<hb_feature_t> features = featuresFor(st.features, textBase, n);
+        textBase += n + 1;
         FriBidiParType base = st.direction == Direction::RTL ? FRIBIDI_PAR_RTL
                               : st.direction == Direction::LTR ? FRIBIDI_PAR_LTR : FRIBIDI_PAR_ON;
         std::vector<FriBidiLevel> lv(n);
@@ -226,7 +265,7 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
         // Character widths (for wrapping), from shaping each level run of the paragraph.
         std::vector<float> cw(n, 0.0f);
         for (const Run& r : levelRuns(lv, fontOf, 0, n))
-            for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1)) cw[g.cluster] += g.advance;
+            for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) cw[g.cluster] += g.advance;
         auto trackAfter = [&](size_t i) {
             if (st.tracking == 0 || i + 1 >= n) return 0.0f;
             return (joinsArabic(p[i]) && joinsArabic(p[i + 1])) ? 0.0f : st.tracking;  // don't break Arabic joins
@@ -263,7 +302,7 @@ Result<Layout> layoutLocked(const TextStyle& st, const std::string& fontPath) {
             visualOrder(runs);
             float x = 0;
             for (const Run& r : runs) {
-                for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1)) {
+                for (const Shaped& g : shape(hbFonts[size_t(r.font)], p, r.a, r.b, r.level & 1, features)) {
                     PlacedGlyph pg;
                     pg.glyph = g.glyph;
                     pg.x = x + g.dx;

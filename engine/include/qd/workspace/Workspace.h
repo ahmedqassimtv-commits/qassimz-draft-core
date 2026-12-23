@@ -1,10 +1,10 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - workspace & docking model.
+// Draft Core engine (EffectDraft Suite) - workspace & docking model.
 //
 // The engine owns the workspace (like Adobe's shared workspace module): which panels exist,
 // how they are docked, the preset workspaces (Edit, Color, Audio...), and docking rules.
 // The UI shell (native or HTML) only *draws* the rectangles computed here and forwards
-// drag & drop. This keeps every Qassimz Draft app behaving identically.
+// drag & drop. This keeps every EffectDraft Suite app behaving identically.
 //
 // Layout tree:
 //   Split  { horizontal|vertical, children[], ratios[] }

@@ -4,11 +4,12 @@ packs and what the program needs to start on a clean machine.
 
     check_dist.py <dist> [--windows] [--with-app]
 
-Always: the engine in the app folder, Common\\ui (splash, tokens), Common\\Panels.
+Always: the engine beside the program at the install root, and Common\\ui\\tokens.
 --windows: FFmpeg DLLs beside the engine, the isolated worker with its pinned codecs and pin list, a licence
            file per third-party component including FFmpeg's, and no test framework DLL shipped.
---with-app: FilmDraftPro(.exe), Qt's licence and, on Windows, the Qt runtime windeployqt put beside it (without the
-            QML debugging plugins) and the Visual C++ runtime installer the setup runs.
+--with-app: FilmDraft Pro 2027 (FilmDraftPro2027.exe), its sealed interface ui.edpak (no loose fonts, boards, tokens, icons or menus), the
+            file types' icons and, on Windows, the Visual C++ runtime installer the setup runs. The frozen Qt program
+            (FilmDraftPro.exe) is not part of a release: shipping it fails the gate.
 """
 import sys
 from pathlib import Path
@@ -20,7 +21,7 @@ def main(argv: list) -> int:
         return 2
     dist = Path(argv[0])
     windows, with_app = "--windows" in argv, "--with-app" in argv
-    app = dist / "FilmDraft Pro"
+    app = dist  # the install prefix is the program's own folder
     problems = []
 
     def need(path: Path, what: str):
@@ -31,10 +32,8 @@ def main(argv: list) -> int:
         if not list(folder.glob(pattern)):
             problems.append(f"missing {what}: {folder.name}/{pattern}")
 
-    need_glob(app, "QassimzDraftCore.dll" if windows else "libQassimzDraftCore.so*", "the engine")
-    need(dist / "Common" / "ui" / "splash", "the start-up screen")
+    need_glob(app, "EffectDraftCore.dll" if windows else "libEffectDraftCore.so*", "the engine")
     need(dist / "Common" / "ui" / "tokens", "the design tokens")
-    need(dist / "Common" / "Panels", "the built-in panels")
     if windows:
         for lib in ("avcodec", "avformat", "avutil", "swscale", "swresample"):
             need_glob(app, f"{lib}-*.dll", f"FFmpeg {lib}")
@@ -46,24 +45,22 @@ def main(argv: list) -> int:
         if shipped_tests:
             problems.append("test framework DLLs shipped: " + ", ".join(shipped_tests))
     if with_app:
-        need(app / ("FilmDraftPro.exe" if windows else "FilmDraftPro"), "FilmDraft Pro")
+        # FilmDraft Pro 2027 (DraftUI): the program, what it draws with, and the file types' icons.
         if windows:
-            need(app / "Qt6Core.dll", "the Qt runtime (windeployqt)")
-            need(app / "qml", "the Qt Quick modules (windeployqt)")
-            need(app / "vc_redist.x64.exe", "the Visual C++ runtime installer (the setup runs it)")
-            if (app / "qmltooling").exists():
-                problems.append("Qt's QML debugging plugins shipped: qmltooling")
-        need(dist / "Common" / "licenses" / "qt.txt", "Qt's licence (LGPL-3.0)")
-        if windows:
-            # FilmDraft Pro 2027 (DraftUI): the program, what it draws with, and the file types' icons.
             need(app / "FilmDraftPro2027.exe", "FilmDraft Pro 2027")
-            for folder, what in (("fonts", "the interface fonts"), ("boards", "the design boards"), ("tokens", "the design tokens"),
-                                 ("icons", "the icon set"), ("menus", "the menus")):
-                need(app / folder, what)
-            need(app / "menus" / "menus.json", "the menus made from the boards")
-            need(app / "fx" / "fx_specs.json", "the effects read from the FX boards")
+            need(app / "vc_redist.x64.exe", "the Visual C++ runtime installer (the setup runs it)")
+            # The interface is sealed in ui.edpak (fonts, boards, tokens, icons, menus, effect specs); none of it
+            # may be shipped as loose files the user can open (owner, 20 Dec 2026). Font licences stay readable.
+            need(app / "ui.edpak", "the sealed interface (ui.edpak)")
+            for folder in ("fonts", "boards", "tokens", "icons", "menus", "fx"):
+                if (app / folder).exists():
+                    problems.append(f"loose interface folder shipped: {folder}/ (it belongs inside ui.edpak)")
+            need_glob(app / "licenses" / "fonts", "OFL-*.txt", "the font licences")
             for ext in ("fdproj", "fdkeys", "fdpreset", "fdfx", "fdfxp", "fdlook", "fdgt"):
                 need(app / "filetypes" / f"{ext}.ico", f"the .{ext} icon")
+        # The frozen Qt program was replaced by FilmDraft Pro 2027 and is not shipped any more (tag qt-frozen-reference).
+        if (app / "FilmDraftPro.exe").exists():
+            problems.append("the frozen Qt program is shipped: FilmDraftPro.exe")
 
     for p in problems:
         print(f"install layout: {p}", file=sys.stderr)

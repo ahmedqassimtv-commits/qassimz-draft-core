@@ -1,8 +1,9 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - text engine.
+// Draft Core engine (EffectDraft Suite) - text engine.
 // Proper Arabic (and any script): FriBidi for the Unicode bidirectional algorithm (RTL/LTR mixing,
 // numbers inside Arabic), HarfBuzz for shaping (letter joining, ligatures like لا, marks/tashkeel,
 // kerning), FreeType for outlines with sub-pixel positioning, fontconfig to find fonts by family.
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -14,6 +15,14 @@ namespace qd::text {
 
 enum class Align { Start, Center, End, Left, Right };  // Start/End follow the paragraph direction
 enum class Direction { Auto, LTR, RTL };
+
+// One OpenType feature of the font, for the whole text or for some of its characters (salt, swsh, ss01, dlig, onum, ...).
+struct Feature {
+    std::string tag;       // four letters, as the font names it
+    unsigned value = 1;    // 0 turns it off; for a feature with several alternates, which one (from 1)
+    size_t begin = 0;      // code points of TextStyle::text, '\n' counted and '\r' not
+    size_t end = SIZE_MAX; // not included
+};
 
 struct TextStyle {
     std::string text;                  // UTF-8; '\n' starts a new paragraph
@@ -32,6 +41,7 @@ struct TextStyle {
     Color shadow = Color(0, 0, 0, 0.6f);
     Vec2 shadowOffset = {0, 0};        // zero offset and zero blur = no shadow
     float shadowBlur = 0;
+    std::vector<Feature> features;     // over the font's own defaults; a tag that is not four characters is skipped
     float reveal = 1;                  // typewriter: fraction of characters shown, in reading order
 };
 
@@ -58,6 +68,7 @@ struct Layout {
 // Fonts --------------------------------------------------------------------------------------
 std::string resolveFont(const std::string& family, int weight = 400, bool italic = false);
 std::vector<std::string> fontFamilies();  // installed families (for the Font menu)
+std::vector<std::string> fontFeatures(const std::string& fontPath);  // OpenType tags in the font, sorted (for the type panel)
 
 // Layout and rendering ------------------------------------------------------------------------
 Result<Layout> layout(const TextStyle& style);

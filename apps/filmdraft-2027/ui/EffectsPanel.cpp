@@ -11,6 +11,7 @@
 #include <map>
 #include <sstream>
 
+#include "draftui/Assets.h"
 #include "Editor.h"
 #include "Style.h"
 
@@ -44,10 +45,9 @@ bool matches(const std::string& name, const std::string& search) {
 const Json* Editor::fxSpec(const std::string& type) {
     if (!m_fxSpecsLoaded) {
         m_fxSpecsLoaded = true;
-        std::ifstream in(std::filesystem::path(m_paths.boards).parent_path() / "fx" / "fx_specs.json", std::ios::binary);
-        std::stringstream ss;
-        ss << in.rdbuf();
-        if (auto j = Json::parse(ss.str()); j && j.value().isArray())
+        const auto specs = draftui::assets::readText(
+            (std::filesystem::path(m_paths.boards).parent_path() / "fx" / "fx_specs.json").generic_string());
+        if (auto j = Json::parse(specs.value_or("")); j && j.value().isArray())
             for (const auto& s : j.value().asArray())
                 if (s.at("engine").isString()) m_fxSpecs[s.at("engine").asString()] = s;
     }
@@ -121,8 +121,7 @@ void Editor::paintEffects(const Rect& b) {
         else if (hot(id)) m_c->fillRect({b.x, y - 3, b.w, 22}, T(C::hoverFill));
         const Json* spec = fxSpec(it.type);
         const std::string s = spec ? spec->at("slug").asString() : slug(it.name);
-        std::error_code ec;
-        const bool own = std::filesystem::exists(std::filesystem::path(m_paths.icons) / "effects" / (s + ".svg"), ec);
+        const bool own = draftui::assets::exists(m_paths.icons + "/effects/" + s + ".svg");
         const std::string ic = own ? "effects/" + s : it.kind == "audio" ? "effects/fx-audio" : it.kind == "transition" ? "effects/fx-transition" : "effects/fx-video";
         icon(ic, {b.x + 54 + indent - 28, y, 13, 13}, sel ? C::onAccent : C::textMuted);
         text(it.name, {b.x + 73 + indent - 28, y - 1, b.w - 170 - indent, 14}, 12, sel ? C::onAccent : C::text);
@@ -139,11 +138,11 @@ void Editor::paintEffects(const Rect& b) {
         h.down = [this, item](const Mouse& m0) {
             m_fxSelected = item.type;
             startDrag([this, m0](const Mouse& mm) {
-                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_dragPanel = "effect";
+                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Effect;
             },
                       [this, item](const Mouse& mm) {
-                          if (m_dragPanel != "effect") return;
-                          m_dragPanel.clear();
+                          if (m_carried != Carried::Effect) return;
+                          m_carried = Carried::None;
                           if (!inside(m_tlArea, mm.x, mm.y)) return;
                           const double at = xToTime(mm.x);
                           for (const auto& c : m_clips) {

@@ -1,0 +1,202 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Draft Core - Batch 1 neighbourhood and procedural effects.
+// GPU mirror of DropShadowFx, BevelAlphaFx, CameraBlurFx, MedianFx, FilmGrainFx
+// in engine/src/effects/VideoEffects.cpp. Keep both in sync.
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+layout(push_constant) uniform P {
+    int w, h, mode;
+    uint seed;
+    float p0, p1, p2, p3, p4, p5, p6, p7;
+} pc;
+
+vec4 fetch1(int x, int y) {
+    if (x < 0 || y < 0 || x >= pc.w || y >= pc.h) return vec4(0.0);
+    return load1(y * pc.w + x);
+}
+vec4 fetch1Clamped(int x, int y) {
+    return load1(clamp(y, 0, pc.h - 1) * pc.w + clamp(x, 0, pc.w - 1));
+}
+vec4 fetch2Clamped(int x, int y) {
+    return load2(clamp(y, 0, pc.h - 1) * pc.w + clamp(x, 0, pc.w - 1));
+}
+vec4 sample1Bilinear(vec2 q) {
+    vec2 f = q - 0.5;
+    ivec2 i0 = ivec2(floor(f));
+    vec2 t = f - vec2(i0);
+    return mix(mix(fetch1(i0.x, i0.y), fetch1(i0.x + 1, i0.y), t.x),
+               mix(fetch1(i0.x, i0.y + 1), fetch1(i0.x + 1, i0.y + 1), t.x), t.y);
+}
+vec4 sample1Clamped(vec2 q) {
+    vec2 cq = vec2(clamp(q.x, 0.5, float(pc.w) - 0.5), clamp(q.y, 0.5, float(pc.h) - 0.5));
+    vec2 f = cq - 0.5;
+    ivec2 i0 = ivec2(floor(f));
+    vec2 t = f - vec2(i0);
+    return mix(mix(fetch1Clamped(i0.x, i0.y), fetch1Clamped(i0.x + 1, i0.y), t.x),
+               mix(fetch1Clamped(i0.x, i0.y + 1), fetch1Clamped(i0.x + 1, i0.y + 1), t.x), t.y);
+}
+float sample2AlphaClamped(vec2 q) {
+    vec2 cq = vec2(clamp(q.x, 0.5, float(pc.w) - 0.5), clamp(q.y, 0.5, float(pc.h) - 0.5));
+    vec2 f = cq - 0.5;
+    ivec2 i0 = ivec2(floor(f));
+    vec2 t = f - vec2(i0);
+    float a00 = fetch2Clamped(i0.x, i0.y).a;
+    float a10 = fetch2Clamped(i0.x + 1, i0.y).a;
+    float a01 = fetch2Clamped(i0.x, i0.y + 1).a;
+    float a11 = fetch2Clamped(i0.x + 1, i0.y + 1).a;
+    return mix(mix(a00, a10, t.x), mix(a01, a11, t.x), t.y);
+}
+float toEnc1(float v) { return v <= 0.0 ? 0.0 : (v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1.0 / 2.4) - 0.055); }
+float toLin1(float v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+
+uint hash32(uint x) {
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+float cellNoise(int gx, int gy, uint chSeed) {
+    uint h = hash32(uint(gy) * 73856093u ^ uint(gx) * 19349663u ^ chSeed);
+    return float(h & 0xFFFFu) / 65535.0 * 2.0 - 1.0;
+}
+float sampleGrain(float u, float v, float softness, uint chSeed) {
+    int gx = int(floor(u));
+    int gy = int(floor(v));
+    float sharp = cellNoise(gx, gy, chSeed);
+    if (softness <= 1e-4) return sharp;
+    float fx = u - float(gx);
+    float fy = v - float(gy);
+    float n00 = cellNoise(gx, gy, chSeed);
+    float n10 = cellNoise(gx + 1, gy, chSeed);
+    float n01 = cellNoise(gx, gy + 1, chSeed);
+    float n11 = cellNoise(gx + 1, gy + 1, chSeed);
+    float soft = mix(mix(n00, n10, fx), mix(n01, n11, fx), fy);
+    return mix(sharp, soft, softness);
+}
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= pc.w || pos.y >= pc.h) return;
+    int idx = pos.y * pc.w + pos.x;
+    vec2 c = vec2(pos) + 0.5;
+
+    if (pc.mode == 0) {
+        // Drop Shadow pass 1: offset alpha silhouette
+        float sa = sample1Bilinear(c - vec2(pc.p0, pc.p1)).a * pc.p5;
+        store0(idx, vec4(pc.p2 * sa, pc.p3 * sa, pc.p4 * sa, sa));
+        return;
+    }
+    if (pc.mode == 1) {
+        // Drop Shadow pass 2: composite src (binding 1) over blurred shadow (binding 2)
+        vec4 src = load1(idx);
+        vec4 sh = load2(idx);
+        store0(idx, src + sh * (1.0 - src.a));
+        return;
+    }
+    if (pc.mode == 2) {
+        // Bevel Alpha: directional lighting from blurred alpha (binding 2)
+        vec4 src = load1(idx);
+        if (src.a <= 1e-6) { store0(idx, src); return; }
+        vec2 step = vec2(pc.p0, pc.p1);
+        float aPlus = sample2AlphaClamped(c + step);
+        float aMinus = sample2AlphaClamped(c - step);
+        float diff = aPlus - aMinus;
+        float s = clamp(abs(diff) * pc.p5 * 2.0, 0.0, 1.0);
+        vec3 rgb = src.rgb / src.a;
+        if (diff > 0.0) rgb = mix(rgb, vec3(pc.p2, pc.p3, pc.p4), s);
+        else rgb = mix(rgb, vec3(0.0), s);
+        store0(idx, vec4(rgb * src.a, src.a));
+        return;
+    }
+    if (pc.mode == 3) {
+        // Camera Blur: 6-blade polygonal bokeh convolution
+        int ir = int(pc.p2);
+        float step = pc.p1;
+        float r = pc.p0;
+        vec4 acc = vec4(0.0);
+        int count = 0;
+        for (int dy = -ir; dy <= ir; ++dy) {
+            float fy = float(dy) * step;
+            float afy = abs(fy);
+            for (int dx = -ir; dx <= ir; ++dx) {
+                float fx = float(dx) * step;
+                float afx = abs(fx);
+                float hexDist = max(afx, afx * 0.5 + afy * 0.8660254);
+                if (hexDist <= r + 0.001) {
+                    acc += sample1Clamped(c + vec2(fx, fy));
+                    ++count;
+                }
+            }
+        }
+        store0(idx, count > 0 ? acc / float(count) : load1(idx));
+        return;
+    }
+    if (pc.mode == 4) {
+        // Median filter over (2k+1)^2 grid (k in 1..3, max 49 samples)
+        int k = int(pc.p1);
+        float step = pc.p0;
+        bool opAlpha = pc.p2 > 0.5;
+        int n = 0;
+        float vr[49], vg[49], vb[49], va[49];
+        for (int dy = -k; dy <= k; ++dy) {
+            int sy = clamp(int(floor(float(pos.y) + float(dy) * step + 0.5)), 0, pc.h - 1);
+            for (int dx = -k; dx <= k; ++dx) {
+                int sx = clamp(int(floor(float(pos.x) + float(dx) * step + 0.5)), 0, pc.w - 1);
+                vec4 q = load1(sy * pc.w + sx);
+                float invA = q.a > 1e-6 ? 1.0 / q.a : 0.0;
+                vr[n] = q.r * invA;
+                vg[n] = q.g * invA;
+                vb[n] = q.b * invA;
+                va[n] = q.a;
+                ++n;
+            }
+        }
+        // Insertion sort per channel
+        for (int i = 1; i < n; ++i) {
+            float kr = vr[i], kg = vg[i], kb = vb[i], ka = va[i];
+            int j = i - 1;
+            while (j >= 0 && vr[j] > kr) { vr[j + 1] = vr[j]; --j; }
+            vr[j + 1] = kr;
+            j = i - 1;
+            while (j >= 0 && vg[j] > kg) { vg[j + 1] = vg[j]; --j; }
+            vg[j + 1] = kg;
+            j = i - 1;
+            while (j >= 0 && vb[j] > kb) { vb[j + 1] = vb[j]; --j; }
+            vb[j + 1] = kb;
+            if (opAlpha) {
+                j = i - 1;
+                while (j >= 0 && va[j] > ka) { va[j + 1] = va[j]; --j; }
+                va[j + 1] = ka;
+            }
+        }
+        int mid = n / 2;
+        float outA = opAlpha ? va[mid] : load1(idx).a;
+        store0(idx, vec4(vr[mid] * outA, vg[mid] * outA, vb[mid] * outA, outA));
+        return;
+    }
+    if (pc.mode == 5) {
+        // Film Grain: per-frame seeded value noise with size, softness, saturation
+        vec4 src = load1(idx);
+        if (src.a <= 1e-6) { store0(idx, src); return; }
+        float amt = pc.p0 * 0.35;
+        float cell = max(pc.p1, 0.5);
+        float soft = pc.p2;
+        float sat = pc.p3;
+        float u = (float(pos.x) + 0.5) / cell;
+        float v = (float(pos.y) + 0.5) / cell;
+        float n0 = sampleGrain(u, v, soft, pc.seed);
+        float nr = mix(n0, sampleGrain(u, v, soft, pc.seed ^ 0x9e3779b9u), sat);
+        float ng = mix(n0, sampleGrain(u, v, soft, pc.seed ^ 0x85ebca6bu), sat);
+        float nb = mix(n0, sampleGrain(u, v, soft, pc.seed ^ 0xc2b2ae35u), sat);
+        vec3 lin = src.rgb / src.a;
+        vec3 e = vec3(toEnc1(lin.r), toEnc1(lin.g), toEnc1(lin.b));
+        e = clamp(e + vec3(nr, ng, nb) * amt, 0.0, 1.0);
+        vec3 outLin = vec3(toLin1(e.r), toLin1(e.g), toLin1(e.b));
+        store0(idx, vec4(outLin * src.a, src.a));
+        return;
+    }
+    store0(idx, load1(idx));
+}

@@ -1,11 +1,11 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - native document format.
+// Draft Core engine (EffectDraft Suite) - native document format.
 //
 // File extensions (one container format, different "kind" in the manifest):
 //   .fdproj    FilmDraft Pro (video editing project; earlier versions wrote .qdmovie, still read)
-//   .qdmotion  Motion Draft Pro (motion graphics composition)
-//   .qdphoto   Foto Draft (layered image document)
-//   .qdsound   Sound Draft (audio session)
+//   .qdmotion  MotionDraft Pro (motion graphics composition)
+//   .qdphoto   FotoDraft (layered image document)
+//   .qdsound   AudioDraft (audio session)
 //   .qdraft    generic / any app
 //
 // Container: ZIP (deflate), the same proven approach as .docx/.sketch/.fig-style formats:

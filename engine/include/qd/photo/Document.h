@@ -1,0 +1,250 @@
+#pragma once
+// Draft Core engine - a photo document: the tree of layers, what is selected, and the history. It is what FotoDraft
+// edits on the desktop (through sdk/include/qassimz/draft_photo.h) and in the browser (the same code in web/), so an
+// edit, an undo or a saved file means the same thing in both.
+//
+// A layer holds shared, unchanging pixels (Raster); copying the tree copies pointers. The history is therefore a list
+// of whole states: undo is an assignment, and nothing has to know how to reverse itself.
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "qd/core/Result.h"
+#include "qd/photo/Compositor.h"
+#include "qd/photo/Effects.h"
+#include "qd/photo/Geometry.h"
+#include "qd/photo/Paint.h"
+#include "qd/photo/Raster.h"
+
+namespace qd::photo {
+
+using LayerId = uint32_t;
+enum class Kind : uint8_t { Pixel, Group, Adjustment, Text, Shape };
+
+struct LayerMask {
+    std::shared_ptr<const Raster> grey;
+    int x = 0, y = 0;
+    bool enabled = true, linked = true;
+    float density = 1;
+};
+
+struct ShapeSpec {
+    enum class Type : uint8_t { Rectangle, Ellipse, Line, Path } type = Type::Rectangle;
+    float w = 0, h = 0, radius = 0;
+    bool filled = true;
+    Colour fill{0, 0, 0, 255}, stroke{0, 0, 0, 255};
+    float strokeWidth = 0;
+    enum class Side : uint8_t { Center, Inside, Outside } side = Side::Center;  // where the stroke runs
+    std::vector<Contour> path;  // Path: its outline
+    bool evenOdd = false;       // Path: overlaps are holes
+    friend bool operator==(const ShapeSpec&, const ShapeSpec&) = default;
+};
+
+struct TextSpec {
+    std::string text, family = "Vazirmatn";
+    int weight = 400;
+    bool italic = false;
+    float size = 72;      // pixels
+    float leading = 1.2f; // of the size
+    float tracking = 0;   // thousandths of the size
+    float boxWidth = 0;   // above 0: lines break inside it
+    std::string align = "start";  // start | center | end
+    Colour colour{0, 0, 0, 255};
+    friend bool operator==(const TextSpec&, const TextSpec&) = default;
+};
+// Draws a text at `scale` with its box's top-left at (0, 0). The platform brings it: the engine's own text on the
+// desktop, the page's in the browser.
+using TextPainter = std::function<Result<Raster>(const TextSpec&, float scale)>;
+
+struct Layer {
+    LayerId id = 0;
+    Kind kind = Kind::Pixel;
+    std::string name;
+    bool visible = true, locked = false, lockAlpha = false, clipped = false, open = true;
+    bool clipsTogether = true;  // what is clipped to it blends with it as a group
+    float opacity = 1, fill = 1;
+    Blend blend = Blend::Normal;  // PassThrough for a new group
+    std::shared_ptr<const Raster> pixels;  // null for groups and adjustments
+    int x = 0, y = 0;                      // where the raster's (0, 0) is in the document
+    std::optional<LayerMask> mask;
+    std::shared_ptr<const Adjuster> adjuster;
+    Adjustment adjust;
+    ShapeSpec shape;
+    TextSpec text;
+    Affine at;  // text and shapes: from their own space to the document
+    std::vector<Layer> children;  // bottom to top
+    std::shared_ptr<const Effects> effects;        // null: none
+    mutable std::shared_ptr<EffectCovers> covers;  // what they are drawn with, made when first drawn
+};
+
+struct State {
+    int width = 0, height = 0;
+    std::vector<Layer> layers;        // bottom to top
+    std::vector<LayerId> selected;    // the last one is the active layer
+    bool onMask = false;              // paint goes on the active layer's mask
+    std::shared_ptr<const Raster> selection;  // null: nothing is selected, so everything may be touched
+};
+
+enum class Combine : uint8_t { New, Add, Subtract, Intersect };
+enum class MaskFrom : uint8_t { White, Black, Selection };
+
+// What part of the document to draw, and how large.
+struct View {
+    double zoom = 1;       // screen pixels per document pixel
+    double x = 0, y = 0;   // where the document's corner is on screen
+    int width = 0, height = 0;
+    int ants = -1;         // 0 and up: the selection's dashed outline, moved along by this many pixels
+    float antsScale = 1;   // the dash grows with the monitor's scale
+};
+
+class Document {
+public:
+    Document(int width, int height);
+    explicit Document(State state, std::string label);
+
+    const State& state() const noexcept { return m_now; }
+    int width() const noexcept { return m_now.width; }
+    int height() const noexcept { return m_now.height; }
+    Rect area() const noexcept { return {0, 0, m_now.width, m_now.height}; }
+    void setTextPainter(TextPainter painter) { m_text = std::move(painter); }
+
+    // ---- the tree
+    const Layer* find(LayerId id) const;
+    const Layer* active() const;
+    size_t layerCount() const;
+    Rect bounds(LayerId id) const;  // what the layer (or a group's layers) really covers, in document pixels
+    LayerId layerAt(Point p) const;  // the topmost visible one with something there; 0 = none
+    LayerId add(Layer layer);       // above the active layer, or inside it when it is an open group; becomes active
+    Result<void> select(std::vector<LayerId> ids, bool onMask = false);
+    Result<void> remove();          // the selected layers
+    Result<void> duplicate();
+    Result<void> group();
+    Result<void> ungroup();
+    Result<void> place(LayerId id, LayerId parent, int index);  // parent 0: the top level; index from the bottom
+    Result<void> shift(int by);     // the active layer up or down among its neighbours; +-1000 for the ends
+    Result<void> mergeDown();       // the active layer into the one below, or a group into one layer
+    Result<void> flattenAll();
+    Result<void> stampVisible();    // a new layer with the picture as it looks
+    Result<void> rasterize();
+    // Changes a layer in place. Its pixels must be replaced, never written through.
+    Result<void> change(LayerId id, const std::function<void(Layer&)>& fn);
+    Result<void> nudge(int dx, int dy);  // the selected layers, with their linked masks
+    Result<void> addMask(MaskFrom from);
+    Result<void> removeMask(bool apply);
+    Result<void> setAdjustment(LayerId id, Adjustment a);
+    Result<void> setText(LayerId id, const TextSpec& spec);
+    Result<void> setShape(LayerId id, const ShapeSpec& spec);
+    Result<void> setEffects(LayerId id, Effects effects);
+    Result<void> bakeEffects();     // the active layer's effects become its pixels
+    LayerId addAdjustment(std::string_view type);
+    Result<LayerId> addText(const TextSpec& spec, Point at);
+    Result<LayerId> addShape(const ShapeSpec& spec, Point at);
+    LayerId addPixels(std::string name, const Rect& r, const uint8_t* rgba);
+
+    // ---- the selection (document coordinates)
+    void setSelection(std::optional<Raster> grey, Combine how = Combine::New, float feather = 0);
+    void invertSelection();
+    Result<void> reselect();
+    Result<void> modifySelection(std::string_view how, float amount);  // feather | expand | contract | smooth | border
+    Result<void> selectFromLayer(LayerId id);
+    Result<void> selectSimilar(Point at, int tolerance, bool contiguous, bool allLayers, Combine how);
+    Rect selectionBox() const;
+
+    // ---- pixels: on the active layer, or its mask when that is what is chosen
+    Result<void> fillWith(Colour colour);
+    Result<void> clearPixels();
+    Result<void> bucket(Point at, int tolerance, bool contiguous, Colour colour);
+    Result<void> drawGradient(GradientKind kind, Point from, Point to, Colour a, Colour b);
+    Result<void> applyAdjustment(const Adjustment& a);
+    Result<void> applyBlur(float radius);
+    Result<void> applySharpen(float radius, float amount);
+    // The selected pixels of the active layer, or of the picture as it looks: straight RGBA for `at`, for a clipboard.
+    Result<std::vector<uint8_t>> copyPixels(bool merged, Rect& at) const;
+    Result<void> liftSelection(bool cut);  // the selected pixels as a layer of their own
+    // A stroke from down to up. Clone copies from `cloneFrom` further away (an offset).
+    Result<void> strokeBegin(Ink ink, const Brush& brush, Colour colour, Point at, float pressure = 1, Point cloneFrom = {});
+    void strokeTo(Point at, float pressure = 1);
+    bool strokeEnd();  // false when nothing was painted
+    bool stroking() const noexcept { return m_stroke != nullptr; }
+
+    // ---- moving pixels: every call starts again from the picture as it was at begin
+    Result<void> transformBegin();
+    Result<void> transformTo(const Affine& m);
+    void transformEnd(bool keep);
+    bool transforming() const noexcept { return m_before.has_value(); }
+
+    // ---- the whole picture
+    Result<void> crop(Rect r, bool deleteOutside);
+    Result<void> resizeCanvas(int w, int h, float anchorX, float anchorY);  // anchors 0..1
+    Result<void> resizeImage(int w, int h);
+    Result<void> turn(int quarters);
+    Result<void> flip(bool horizontal);
+
+    // ---- history
+    void commit(std::string label);
+    bool undo();
+    bool redo();
+    bool goTo(size_t index);
+    // The document as it is now, history aside: a command that fails half way puts it back.
+    using Checkpoint = State;
+    Checkpoint checkpoint() const { return m_now; }
+    void restore(const Checkpoint& c);
+    size_t historyIndex() const noexcept { return m_at; }
+    std::vector<std::string> historyLabels() const;
+    size_t savedIndex() const noexcept { return m_saved; }
+    void markSaved() noexcept { m_saved = m_at; }
+    bool dirty() const noexcept { return m_at != m_saved; }
+    static constexpr size_t kHistory = 100;
+
+    // ---- pictures of it
+    std::vector<uint8_t> flat(const Rect& r) const;  // straight RGBA over transparent
+    // Straight RGBA, view.width * view.height: the picture over the checkerboard, clear outside the document.
+    void draw(const View& view, uint8_t* rgba);
+    // The layer (or, with `mask`, its mask) fitted into w * h, over the checkerboard.
+    void thumbnail(LayerId id, bool mask, int w, int h, uint8_t* rgba) const;
+
+private:
+    struct Entry {
+        std::string label;
+        State state;
+    };
+    struct Target;  // where paint goes
+
+    Layer* findNow(LayerId id);
+    Result<Target> target();
+    std::vector<LayerId> tops() const;  // the selected layers without those inside another selected one
+    Result<void> repaint(Layer& layer);  // text and shapes from their description
+    void transformAll(std::vector<Layer>& layers, const Affine& m);
+    void moveLayer(Layer& layer, const Affine& m);
+    void touch(const Rect& r);
+    void touchAll();
+    std::vector<Layer*> chainTo(LayerId id);  // from the top level down to the layer
+    std::string freeName(std::string_view stem) const;
+
+    State m_now;
+    std::vector<Entry> m_history;
+    size_t m_at = 0, m_saved = 0;
+    LayerId m_nextId = 1;
+    std::shared_ptr<const Raster> m_lastSelection;
+    TextPainter m_text;
+
+    std::unique_ptr<Stroke> m_stroke;
+    Rect m_strokeBox;
+    std::optional<State> m_before;  // while transforming
+
+    using ViewTile = std::shared_ptr<const std::vector<uint8_t>>;
+    std::map<std::array<int, 3>, ViewTile> m_view;  // (level, ty, tx): what is on screen, already flattened
+};
+
+// The compositor's nodes for a tree. They point into `layers`, which must outlive them.
+std::vector<Node> nodesOf(const std::vector<Layer>& layers, int level = 0);
+Raster shapePixels(const ShapeSpec& s, const Affine& at);
+
+} // namespace qd::photo

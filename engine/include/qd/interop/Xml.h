@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - small XML DOM (parse + write), no external dependency.
+// Draft Core engine (EffectDraft Suite) - small XML DOM (parse + write), no external dependency.
 // Enough for interchange files: elements, attributes, text, CDATA, entities, comments, PIs, DOCTYPE.
 #include <memory>
 #include <string>

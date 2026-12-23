@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - video scopes (see Scopes.h).
+// Draft Core engine (EffectDraft Suite) - video scopes (see Scopes.h).
 #include "qd/scopes/Scopes.h"
 
 #include <algorithm>
@@ -304,6 +304,288 @@ Image drawHistogram(const Histogram& h, int width, int height) {
         }
     }
     return img;
+}
+
+// ---------------------------------------------------------------- traces
+namespace {
+
+struct Weights { float r, g, b; };
+Weights weightsOf(Matrix m) {
+    switch (m) {
+        case Matrix::Rec601: return {0.299f, 0.587f, 0.114f};
+        case Matrix::Rec2020: return {0.2627f, 0.6780f, 0.0593f};
+        case Matrix::Rec709: break;
+    }
+    return {kKr, kKg, kKb};
+}
+
+struct Rgb { float r, g, b; };  // display values
+Color fromDisplay(Rgb c) {
+    auto v = [](float x) { return srgbToLinear(std::clamp(x, 0.0f, 1.0f)); };
+    return Color(v(c.r), v(c.g), v(c.b), 1);
+}
+
+// Brightness of a point from its share of what an even spread would put there. The share does not depend on what else
+// is in the picture, so a black bar at the top of a frame does not dim the rest of it and the trace does not flicker
+// while a clip plays, which is what dividing by the busiest point does.
+float glow(float share, float gain) { return 1.0f - std::exp(-share * gain); }
+
+// Most footage arrives in 8 bits, so on a trace taller than its 256 codes whole rows can never be hit and an even sky is
+// drawn as stripes. Each row is averaged over the height one code covers, which joins them and moves nothing: the
+// weights are the same above and below. `rows` values in each of `columns`.
+void joinCodes(std::vector<float>& v, int rows, int columns, float rowsPerCode) {
+    const int reach = static_cast<int>(std::ceil(rowsPerCode));
+    if (reach < 1 || rowsPerCode <= 0.75f) return;
+    std::vector<float> weight(static_cast<size_t>(reach) + 1);
+    float sum = 0;
+    for (int i = 0; i <= reach; ++i) {
+        weight[static_cast<size_t>(i)] = std::max(0.0f, 1.0f - static_cast<float>(i) / (rowsPerCode + 1.0f));
+        sum += weight[static_cast<size_t>(i)] * (i ? 2.0f : 1.0f);
+    }
+    std::vector<float> column(static_cast<size_t>(rows));
+    for (int x = 0; x < columns; ++x) {
+        auto at = [&](int y) -> float& { return v[static_cast<size_t>(y) * static_cast<size_t>(columns) + static_cast<size_t>(x)]; };
+        for (int y = 0; y < rows; ++y) column[static_cast<size_t>(y)] = at(y);
+        for (int y = 0; y < rows; ++y) {
+            float t = 0;
+            for (int i = -reach; i <= reach; ++i)
+                if (y + i >= 0 && y + i < rows) t += column[static_cast<size_t>(y + i)] * weight[static_cast<size_t>(std::abs(i))];
+            at(y) = t / sum;
+        }
+    }
+}
+
+// Up to three channels drawn over the whole width (waveforms) or side by side (parades).
+Image drawLanes(const Image& img, Trace kind, int width, int height, const TraceOptions& opt) {
+    const Weights w = weightsOf(opt.matrix);
+    const TraceRange range = traceRange(kind);
+    const bool parade = kind == Trace::ParadeRgb || kind == Trace::ParadeYuv || kind == Trace::ParadeRgbWhite || kind == Trace::ParadeYuvWhite;
+    const bool yuv = kind == Trace::ParadeYuv || kind == Trace::ParadeYuvWhite;
+    constexpr Rgb white{0.95f, 1.0f, 0.95f}, red{1.0f, 0.12f, 0.10f}, green{0.12f, 1.0f, 0.12f}, blue{0.14f, 0.20f, 1.0f},
+        chroma{0.25f, 0.45f, 1.0f}, difference{1.0f, 0.27f, 0.30f};
+    std::vector<Rgb> colours;
+    switch (kind) {
+        case Trace::Rgb: colours = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}; break;  // these three add up to white where they agree
+        case Trace::Yc: colours = {{1.0f, 0.98f, 0.85f}, chroma}; break;
+        case Trace::ParadeRgb: colours = {red, green, blue}; break;
+        case Trace::ParadeYuv: colours = {white, chroma, difference}; break;
+        case Trace::ParadeRgbWhite:
+        case Trace::ParadeYuvWhite: colours = {white, white, white}; break;
+        default: colours = {white}; break;
+    }
+    const int lanes = static_cast<int>(colours.size());
+    const int laneW = parade ? width / lanes : width;
+    const int cols = std::max(1, std::min(laneW, img.width()));
+    const size_t cells = static_cast<size_t>(cols) * static_cast<size_t>(height);
+    std::vector<std::vector<uint32_t>> counts(static_cast<size_t>(lanes), std::vector<uint32_t>(cells));
+    const int step = std::max(1, opt.step), iw = img.width();
+    forRows(img.height(), step, counts,
+        [&](auto& acc, int y) {
+            const float* p = img.row(y);
+            for (int x = 0; x < iw; x += step) {
+                const Signal s = signalOf(Color(p[x * 4], p[x * 4 + 1], p[x * 4 + 2], p[x * 4 + 3]));
+                const float luma = w.r * s.r + w.g * s.g + w.b * s.b;
+                const size_t col = static_cast<size_t>(static_cast<int64_t>(x) * cols / iw);
+                auto put = [&](size_t lane, float v) {
+                    v *= 100.0f;
+                    if (opt.clamp) v = std::clamp(v, 0.0f, 100.0f);
+                    const float at = (range.high - v) / (range.high - range.low) * static_cast<float>(height - 1);
+                    if (!(at > -0.5f && at < static_cast<float>(height) - 0.5f)) return;
+                    ++acc[lane][static_cast<size_t>(at + 0.5f) * static_cast<size_t>(cols) + col];
+                };
+                const float cb = (s.b - luma) / (2.0f * (1.0f - w.b)), cr = (s.r - luma) / (2.0f * (1.0f - w.r));
+                if (kind == Trace::Rgb || kind == Trace::ParadeRgb || kind == Trace::ParadeRgbWhite) {
+                    put(0, s.r); put(1, s.g); put(2, s.b);
+                } else if (yuv) {
+                    put(0, luma); put(1, cb + 0.5f); put(2, cr + 0.5f);
+                } else {
+                    put(0, luma);
+                    // The chroma of a composite signal rides on its luma, as far above it as below.
+                    if (kind == Trace::Yc) {
+                        const float c = std::sqrt(cb * cb + cr * cr);
+                        put(1, luma + c); put(1, luma - c);
+                    }
+                }
+            }
+        },
+        [&](const auto& acc) { for (size_t l = 0; l < counts.size(); ++l) addInto(counts[l], acc[l]); });
+    Image out(width, height, Color(0, 0, 0, 1));
+    const float samples = static_cast<float>((img.height() + step - 1) / step) * static_cast<float>((iw + step - 1) / step);
+    const float even = samples / static_cast<float>(cells);  // a picture with every level in every column
+    for (int l = 0; l < lanes; ++l) {
+        const Rgb c = colours[static_cast<size_t>(l)];
+        const int left = parade ? l * laneW : 0;
+        std::vector<float> smooth(counts[static_cast<size_t>(l)].begin(), counts[static_cast<size_t>(l)].end());
+        joinCodes(smooth, height, cols, static_cast<float>(height - 1) * 100.0f / (range.high - range.low) / 255.0f);
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < laneW; ++x) {
+                // Fewer columns than pixels: neighbours are blended, so a small picture gives a smooth trace, not bars.
+                const float fx = (static_cast<float>(x) + 0.5f) * static_cast<float>(cols) / static_cast<float>(laneW) - 0.5f;
+                const int x0 = std::clamp(static_cast<int>(std::floor(fx)), 0, cols - 1), x1 = std::min(x0 + 1, cols - 1);
+                const float t = std::clamp(fx - static_cast<float>(x0), 0.0f, 1.0f);
+                const float* row = smooth.data() + static_cast<size_t>(y) * static_cast<size_t>(cols);
+                const float n = row[x0] * (1 - t) + row[x1] * t;
+                if (n <= 0) continue;
+                const float d = glow(n / even, 0.6f);
+                const Color add = fromDisplay({c.r * d, c.g * d, c.b * d});
+                plotAdd(out, left + x, y, add.r, add.g, add.b);
+            }
+    }
+    return out;
+}
+
+Rgb hueColour(float hue) {  // 0..1, full saturation
+    auto ch = [hue](float shift) {
+        const float t = std::fabs(std::fmod(hue + shift, 1.0f) * 6.0f - 3.0f) - 1.0f;
+        return std::clamp(t, 0.0f, 1.0f);
+    };
+    return {ch(1.0f), ch(2.0f / 3.0f), ch(1.0f / 3.0f)};
+}
+
+Image drawVector(const Image& img, Trace kind, int size, const TraceOptions& opt) {
+    const Weights w = weightsOf(opt.matrix);
+    const bool hls = kind == Trace::VectorHls, ranged = kind == Trace::VectorShadows || kind == Trace::VectorMidtones || kind == Trace::VectorHighlights;
+    const size_t n = static_cast<size_t>(size) * static_cast<size_t>(size);
+    const float c = static_cast<float>(size) * 0.5f, scale = static_cast<float>(size) * kVectorScale;
+    struct Acc { std::vector<uint32_t> at; uint64_t pixels = 0; };
+    Acc total{std::vector<uint32_t>(n), 0};
+    const int step = std::max(1, opt.step), iw = img.width();
+    forRows(img.height(), step, total,
+        [&](Acc& acc, int y) {
+            const float* p = img.row(y);
+            for (int x = 0; x < iw; x += step) {
+                Signal s = signalOf(Color(p[x * 4], p[x * 4 + 1], p[x * 4 + 2], p[x * 4 + 3]));
+                if (opt.clamp || hls) {
+                    s.r = std::clamp(s.r, 0.0f, 1.0f); s.g = std::clamp(s.g, 0.0f, 1.0f); s.b = std::clamp(s.b, 0.0f, 1.0f);
+                }
+                const float luma = w.r * s.r + w.g * s.g + w.b * s.b;
+                // The three ranges split the scale in thirds, each pixel in exactly one of them.
+                if (ranged) {
+                    const Trace of = luma < 1.0f / 3 ? Trace::VectorShadows : luma < 2.0f / 3 ? Trace::VectorMidtones : Trace::VectorHighlights;
+                    if (of != kind) { ++acc.pixels; continue; }
+                }
+                float dx = 0, dy = 0;
+                if (hls) {
+                    const float hi = std::max({s.r, s.g, s.b}), lo = std::min({s.r, s.g, s.b}), d = hi - lo, sum = hi + lo;
+                    if (d > 1e-6f) {
+                        const float sat = d / std::max(1e-6f, sum > 1.0f ? 2.0f - sum : sum);
+                        float h = hi == s.r ? (s.g - s.b) / d : hi == s.g ? 2.0f + (s.b - s.r) / d : 4.0f + (s.r - s.g) / d;
+                        // Red at the top and the hues the way the Y'CbCr scope turns, so the two read alike.
+                        const float a = (h / 6.0f + 0.25f) * 6.28318531f;
+                        dx = std::cos(a) * std::min(sat, 1.0f) * 0.5f;
+                        dy = std::sin(a) * std::min(sat, 1.0f) * 0.5f;
+                    }
+                } else {
+                    dx = (s.b - luma) / (2.0f * (1.0f - w.b));
+                    dy = (s.r - luma) / (2.0f * (1.0f - w.r));
+                }
+                const int px = static_cast<int>(std::floor(c + dx * scale)), py = static_cast<int>(std::floor(c - dy * scale));
+                ++acc.pixels;
+                if (px >= 0 && py >= 0 && px < size && py < size) ++acc.at[static_cast<size_t>(py) * static_cast<size_t>(size) + static_cast<size_t>(px)];
+            }
+        },
+        [&](const Acc& acc) { addInto(total.at, acc.at); total.pixels += acc.pixels; });
+    Image out(size, size, Color(0, 0, 0, 0));
+    const float even = std::max(1.0f, static_cast<float>(total.pixels)) / static_cast<float>(n);
+    const float ring = std::max(1.5f, c * 0.013f);
+    auto count = [&](int x, int y) {
+        return x < 0 || y < 0 || x >= size || y >= size ? 0.0f : static_cast<float>(total.at[static_cast<size_t>(y) * static_cast<size_t>(size) + static_cast<size_t>(x)]);
+    };
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            const float dx = static_cast<float>(x) + 0.5f - c, dy = c - static_cast<float>(y) - 0.5f, r = std::sqrt(dx * dx + dy * dy);
+            const float cover = std::clamp(c - r, 0.0f, 1.0f);
+            if (cover <= 0) continue;
+            // The disc tells which way each colour lies: tinted by its own Cb/Cr, or a hue ring round black.
+            Rgb back{};
+            const float k = std::min(r / c, 1.0f);
+            if (hls || ranged) {
+                float hue = std::atan2(dy, dx) / 6.28318531f - (hls ? 0.25f : 103.0f / 360.0f);
+                hue -= std::floor(hue);
+                const float on = std::clamp(r - (c - ring - 1.0f), 0.0f, 1.0f);
+                const Rgb h = hueColour(hue);
+                back = {h.r * 0.9f * on, h.g * 0.9f * on, h.b * 0.9f * on};
+            } else {
+                const float cb = dx / c * 0.5f, cr = dy / c * 0.5f, base = 0.13f, tint = 0.09f * k;
+                back = {base + tint * 1.5748f * cr, base - tint * (0.1873f * cb + 0.4681f * cr), base + tint * 1.8556f * cb};
+            }
+            float sum = 0;
+            for (int j = -1; j <= 1; ++j)
+                for (int i = -1; i <= 1; ++i) sum += count(x + i, y + j) * static_cast<float>((2 - std::abs(i)) * (2 - std::abs(j)));
+            const float d = glow(sum / 16.0f / even, 0.35f);
+            const Color px = fromDisplay({back.r + (1 - back.r) * d, back.g + (1 - back.g) * d, back.b + (1 - back.b) * d});
+            out.setPixel(x, y, Color(px.r * cover, px.g * cover, px.b * cover, cover));
+        }
+    return out;
+}
+
+// Level up the side, count from the right edge. Where channels overlap the colour says which ones: every colour here
+// has a channel above 150 of 255 exactly when that channel is present, so the picture can be read back.
+Image drawHistogramTrace(const Image& img, int width, int height, const TraceOptions& opt) {
+    const int step = std::max(1, opt.step), iw = img.width();
+    std::vector<std::vector<uint32_t>> bins(3, std::vector<uint32_t>(static_cast<size_t>(height)));
+    forRows(img.height(), step, bins,
+        [&](auto& acc, int y) {
+            const float* p = img.row(y);
+            for (int x = 0; x < iw; x += step) {
+                const Signal s = signalOf(Color(p[x * 4], p[x * 4 + 1], p[x * 4 + 2], p[x * 4 + 3]));
+                const float v[3] = {s.r, s.g, s.b};
+                for (size_t c = 0; c < 3; ++c) {
+                    const float q = opt.clamp ? std::clamp(v[c], 0.0f, 1.0f) : v[c];
+                    if (q < -1e-4f || q > 1.0001f) continue;
+                    ++acc[c][static_cast<size_t>(std::clamp(static_cast<int>((1.0f - q) * static_cast<float>(height - 1) + 0.5f), 0, height - 1))];
+                }
+            }
+        },
+        [&](const auto& acc) { for (size_t c = 0; c < 3; ++c) addInto(bins[c], acc[c]); });
+    // The busiest level between the ends sets the width, so clipped black or white does not flatten everything else.
+    std::vector<std::vector<float>> smooth;
+    for (const auto& ch : bins) {
+        smooth.emplace_back(ch.begin(), ch.end());
+        joinCodes(smooth.back(), height, 1, static_cast<float>(height - 1) / 255.0f);
+    }
+    const size_t edge = static_cast<size_t>(height) / 100 + 2;
+    float peak = 0;
+    for (const auto& ch : smooth)
+        for (size_t y = edge; y + edge < ch.size(); ++y) peak = std::max(peak, ch[y]);
+    if (peak <= 0)
+        for (const auto& ch : smooth) peak = std::max(peak, *std::max_element(ch.begin(), ch.end()));
+    Image out(width, height, Color(0, 0, 0, 1));
+    if (peak <= 0) return out;
+    static constexpr Rgb kMix[8] = {{0, 0, 0}, {216, 42, 32}, {46, 188, 52}, {209, 187, 41}, {64, 100, 232}, {222, 44, 178}, {48, 200, 208}, {158, 158, 158}};
+    for (int y = 0; y < height; ++y) {
+        int reach[3];
+        for (size_t c = 0; c < 3; ++c) {
+            const float n = smooth[c][static_cast<size_t>(y)];
+            // One pixel is left for a level that is there at all, and none for one that is only next to it.
+            reach[c] = std::max(bins[c][static_cast<size_t>(y)] ? 1 : 0, static_cast<int>(std::min(1.0f, n / peak) * static_cast<float>(width)));
+        }
+        const int most = std::max({reach[0], reach[1], reach[2]});
+        for (int i = 0; i < most; ++i) {
+            const size_t mix = (i < reach[0] ? 1u : 0u) | (i < reach[1] ? 2u : 0u) | (i < reach[2] ? 4u : 0u);
+            const Rgb m = kMix[mix];
+            out.setPixel(width - 1 - i, y, fromDisplay({m.r / 255, m.g / 255, m.b / 255}));
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+TraceRange traceRange(Trace kind) {
+    return kind == Trace::Luma ? TraceRange{-20.0f, 120.0f} : TraceRange{0.0f, 100.0f};
+}
+
+Image drawTrace(const Image& img, Trace kind, int width, int height, const TraceOptions& opt) {
+    width = std::max(1, width);
+    height = std::max(2, height);
+    if (img.width() <= 0 || img.height() <= 0) return Image(width, height, Color(0, 0, 0, 1));
+    switch (kind) {
+        case Trace::VectorYuv: case Trace::VectorHls: case Trace::VectorShadows: case Trace::VectorMidtones: case Trace::VectorHighlights:
+            return drawVector(img, kind, std::max(16, std::min(width, height)), opt);
+        case Trace::Histogram: return drawHistogramTrace(img, width, height, opt);
+        default: return drawLanes(img, kind, width, height, opt);
+    }
 }
 
 } // namespace qd::scopes

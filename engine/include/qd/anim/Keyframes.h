@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - keyframe animation (After Effects style).
+// Draft Core engine (EffectDraft Suite) - keyframe animation (After Effects style).
 // Every animatable parameter in the engine (opacity, position, blur radius, colors...)
 // is an AnimatedProperty<T>. Interpolation: hold, linear, or cubic-bezier easing.
 #include <algorithm>

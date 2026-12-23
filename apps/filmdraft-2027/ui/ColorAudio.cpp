@@ -3,6 +3,7 @@
 // scopes of the frame at the playhead), the Audio Track Mixer (each track's volume, pan, mute, solo) and Essential
 // Sound (the clip's repair and clarity as real audio effects, loudness matched to a target).
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -62,6 +63,7 @@ void Editor::reloadClip() {
                           std::to_string(*m_selected.begin()) + "\",\"time\":" + std::to_string(m_position) + "}}";
     m_clipInfo = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read")).value().at("result");
     if (m_pb) qd_playback_seek(m_pb, m_position);
+    m_scopeKey = -1;  // the scopes follow the control while it is dragged, not only when it is let go
     m_dirty = true;
 }
 
@@ -241,10 +243,47 @@ void Editor::paintLumetri(const Rect& b) {
 }
 
 // ---------------------------------------------------------------- Lumetri Scopes (boards Scopes, Scopes-*)
-// The scopes shown side by side, chosen in the panel's menu (the wrench): Vectorscope YUV, Histogram, Parade (RGB),
-// Waveform (Luma or RGB) - the engine's scopes of the frame at the playhead. The scale reads 8 Bit (0-255) or Float
-// (0-100). What the engine does not draw yet (Vectorscope HLS, YC waveform, tonal ranges, HDR, clamping) is in the
-// menu, disabled.
+// The engine measures (qd_render_scope "trace:...": the trace alone, its first row the top of the range) and this draws
+// every line, box and number over it. The numbers used to be drawn over a picture that carried a scale of its own with
+// another range, so a level read here was not the level measured.
+namespace {
+// What the panel shows, in m_scopeShow: one bit for each scope and the choices of the panel's menu above them.
+namespace scope {
+constexpr unsigned kYuv = 1, kHistogram = 2, kParade = 4, kWaveform = 8, kHls = 16, kShown = 31;
+constexpr unsigned kYcShift = 8, kParadeShift = 10, kTonal = 1u << 12, kMatrixShift = 13, kClamp = 1u << 15;
+constexpr unsigned field(unsigned v, unsigned shift) { return (v >> shift) & 3u; }
+constexpr unsigned withField(unsigned v, unsigned shift, unsigned to) { return (v & ~(3u << shift)) | (to << shift); }
+
+struct Cell {
+    std::string trace;            // the engine's name for it
+    std::string label;            // above the disc, when there are three of them
+    enum Kind { Lanes, Disc, Histogram } kind;
+    double low = 0, high = 100;   // percent, last row to first
+};
+
+struct Target { const char* name; double cb, cr; Color colour; };
+// The primaries and secondaries at 100 % for the matrix the trace was measured with.
+std::array<Target, 6> targets(unsigned matrix) {
+    const double kr = matrix == 1 ? 0.299 : matrix == 2 ? 0.2627 : 0.2126, kb = matrix == 1 ? 0.114 : matrix == 2 ? 0.0593 : 0.0722;
+    auto of = [=](const char* n, double r, double g, double b, std::uint32_t c) {
+        const double y = kr * r + (1 - kr - kb) * g + kb * b;
+        return Target{n, (b - y) / (2 * (1 - kb)), (r - y) / (2 * (1 - kr)), rgb(c)};
+    };
+    return {of("R", 1, 0, 0, 0xB53B36), of("Mg", 1, 0, 1, 0xA233A6), of("B", 0, 0, 1, 0x3340B0),
+            of("Cy", 0, 1, 1, 0x2F98A0), of("G", 0, 1, 0, 0x2F9A45), of("Yl", 1, 1, 0, 0xA39F33)};
+}
+std::array<Target, 6> hlsTargets() {
+    auto t = targets(0);
+    const double turn[6] = {90, 30, 330, 270, 210, 150};
+    for (std::size_t i = 0; i < t.size(); ++i) {
+        t[i].cb = 0.5 * std::cos(turn[i] * 3.14159265 / 180);
+        t[i].cr = 0.5 * std::sin(turn[i] * 3.14159265 / 180);
+    }
+    return t;
+}
+}  // namespace scope
+}  // namespace
+
 void Editor::paintScopes(const Rect& b) {
     // the source: the clip under the playhead on the topmost video track
     std::string src;
@@ -259,12 +298,50 @@ void Editor::paintScopes(const Rect& b) {
         const long long fr = std::llround(m_position * m_fps);
         char tc[64];
         std::snprintf(tc, sizeof tc, "%02lld:%02lld:%02lld:%02lld", fr / (3600LL * f), fr / (60LL * f) % 60, fr / f % 60, fr % f);
-        text("Source: " + src + ": " + tc, {b.x + 150, b.y - 22, b.w - 184, 13}, 11, C::textFaint, 400, 2);
+src += " · " + std::string(tc);
     }
-    // the panel's menu
-    const Rect wrench{b.right() - 26, b.y - 26, 22, 22};
-    icon("wrench", {wrench.x + 4, wrench.y + 4, 14, 14}, C::textMuted);
-    hit(wrench, "scope:menu", Cursor::Hand).down = [this, wrench](const Mouse&) {
+    const unsigned matrix = scope::field(m_scopeShow, scope::kMatrixShift), yc = scope::field(m_scopeShow, scope::kYcShift),
+                   parade = scope::field(m_scopeShow, scope::kParadeShift);
+    const bool tonal = m_scopeShow & scope::kTonal, clamp = m_scopeShow & scope::kClamp;
+    const char* spaces[] = {"Rec. 709", "Rec. 601", "Rec. 2020"};
+    m_c->fillRect(b, rgb(0x111111));
+
+    // ---- footer: the matrix on the left; the menu, Clamp Signal and the scale on the right
+    const float fy = b.bottom() - 27;
+    m_c->fillRect({b.x, fy, b.w, 27}, T(C::panel));
+    const std::string depth = m_scopeDepth == 8 ? "8 Bit" : "Float";
+    float x = b.right() - 14;
+    icon("chevron-down", {x - 10, fy + 9, 10, 10}, C::textMuted);
+    x -= 14 + measure("Float", 11);
+    const Rect depthBox{x - 4, fy + 3, b.right() - 6 - x, 21};
+    text(depth, {x, fy + 7, measure("Float", 11) + 2, 13}, 11, C::text);
+    x -= 14;
+    const float clampW = measure("Clamp Signal", 11);
+    x -= clampW;
+    text("Clamp Signal", {x, fy + 7, clampW + 2, 13}, 11, C::textMuted);
+    x -= 19;
+    const Rect box{x, fy + 6.5f, 14, 14};
+    if (clamp) {
+        m_c->fillRoundRect(box, 3, T(C::accent));
+        icon("check", {box.x + 2, box.y + 2, 10, 10}, C::onAccent);
+    } else {
+        m_c->strokeRoundRect(box, 3, 1.5f, T(C::textMuted));
+    }
+    hit({box.x - 4, fy + 3, 27 + clampW, 21}, "scope:clamp", Cursor::Hand).down = [this](const Mouse&) {
+        m_scopeShow ^= scope::kClamp;
+        m_host.invalidate();
+    };
+    const Rect wrench{box.x - 32, fy + 2.5f, 22, 22};
+    if (hot("scope:menu")) m_c->fillRoundRect(wrench, 3, T(C::hoverFill));
+    icon("wrench", {wrench.x + 4.5f, wrench.y + 4.5f, 13, 13}, C::textMuted);
+    const std::string left = tonal && (m_scopeShow & scope::kYuv) ? "By tonal range · " + std::string(spaces[matrix]) : spaces[matrix];
+    // What is measured is named beside it, when the whole name fits: the panel is clipped to its own body, so the line
+    // that was meant for its title bar was never seen.
+    const float room = wrench.x - b.x - 24;
+    if (room > measure(left, 11)) text(left, {b.x + 12, fy + 7, room, 13}, 11, C::textMuted);
+    if (const float from = measure(left, 11) + 20; !src.empty() && room - from > measure(src, 11))
+        text(src, {b.x + 12 + from, fy + 7, room - from, 13}, 11, C::textFaint);
+    auto openMenu = [this, matrix, yc, parade, tonal](float mx, float my, bool scaleOnly) {
         auto item = [](const char* label, const std::string& cmd, bool checked, bool enabled = true) {
             MenuItem it;
             it.label = label;
@@ -282,79 +359,226 @@ void Editor::paintScopes(const Rect& b) {
             it.items = std::move(items);
             return it;
         };
+        const unsigned shown = m_scopeShow & scope::kShown;
+        auto only = [&](unsigned v) { return "preset:" + std::to_string(v); };
+        auto on = [&](unsigned v) { return "show:" + std::to_string(v); };
+        const char* waveName[] = {"Waveform (Luma)", "", "Waveform (YC)", "Waveform (YC no Chroma)"};
+        const char* paradeName[] = {"Parade (RGB)", "Parade (YUV)", "Parade (RGB-White)", "Parade (YUV-White)"};
+        // HDR reads brightness in nits, which needs a sequence that is mastered in it: shown and off until there is one.
+        const std::vector<MenuItem> scales = {item("8 Bit", "depth:8", m_scopeDepth == 8), item("Float", "depth:32", m_scopeDepth == 32),
+                                              item("HDR", "", false, false)};
         std::vector<MenuItem> items = {
-            item("Vectorscope HLS", "", false, false), item("Vectorscope YUV", "show:0", m_scopeShow & 1u), item("Histogram", "show:1", m_scopeShow & 2u),
-            item("Parade (RGB)", "show:2", m_scopeShow & 4u), item("Waveform (Luma)", "show:3", m_scopeShow & 8u), sep,
-            sub("Presets", {item("Vectorscope and Waveform", "preset:9", m_scopeShow == 9), item("Parade and Vectorscope", "preset:5", m_scopeShow == 5),
-                            item("All", "preset:15", m_scopeShow == 15)}),
-            sub("Waveform Type", {item("Luma", "wave:0", !m_scopeWaveRgb), item("RGB", "wave:1", m_scopeWaveRgb), item("YC", "", false, false)}),
-            sub("Parade Type", {item("RGB", "", true)}),
-            sub("Vectorscope Display", {item("Normal", "", true), item("By tonal range", "", false, false)}),
-            sub("Colour Space", {item("Rec. 709", "", true)}),
+            item("Vectorscope HLS", on(scope::kHls), shown & scope::kHls), item("Vectorscope YUV", on(scope::kYuv), shown & scope::kYuv),
+            item("Histogram", on(scope::kHistogram), shown & scope::kHistogram), item(paradeName[parade], on(scope::kParade), shown & scope::kParade),
+            item(m_scopeWaveRgb ? "Waveform (RGB)" : waveName[yc], on(scope::kWaveform), shown & scope::kWaveform), sep,
+            sub("Presets", {item("Vectorscope and Waveform", only(9), shown == 9), item("Parade and Vectorscope", only(5), shown == 5),
+                            item("Parade and Waveform", only(12), shown == 12), item("All", only(15), shown == 15)}),
+            sub("Waveform Type", {item("RGB", "wave:1", m_scopeWaveRgb), item("Luma", "wave:0", !m_scopeWaveRgb && yc == 0),
+                                  item("YC", "wave:2", !m_scopeWaveRgb && yc == 2), item("YC no Chroma", "wave:3", !m_scopeWaveRgb && yc == 3)}),
+            sub("Parade Type", {item("RGB", "parade:0", parade == 0), item("YUV", "parade:1", parade == 1),
+                                item("RGB-White", "parade:2", parade == 2), item("YUV-White", "parade:3", parade == 3)}),
+            sub("Vectorscope Display", {item("Normal", "tonal:0", !tonal), item("By tonal range", "tonal:1", tonal)}),
+            sub("Colour Space", {item("Rec. 601", "matrix:1", matrix == 1), item("Rec. 709", "matrix:0", matrix == 0),
+                                 item("Rec. 2020", "matrix:2", matrix == 2)}),
             sub("Brightness", {item("Bright", "bright:0", m_scopeBright == 0), item("Normal", "bright:1", m_scopeBright == 1),
                                item("Dimmed", "bright:2", m_scopeBright == 2)}),
-            sep, item("8 Bit", "depth:8", m_scopeDepth == 8), item("Float", "depth:32", m_scopeDepth == 32), item("HDR", "", false, false)};
-        const std::string c = menu(items, wrench.x - 190, wrench.bottom() + 2);
-        if (c.rfind("show:", 0) == 0) {
-            m_scopeShow ^= 1u << std::stoi(c.substr(5));
-            if (!m_scopeShow) m_scopeShow = 4;
-        } else if (c.rfind("preset:", 0) == 0) m_scopeShow = unsigned(std::stoi(c.substr(7)));
-        else if (c.rfind("wave:", 0) == 0) m_scopeWaveRgb = c == "wave:1";
-        else if (c.rfind("bright:", 0) == 0) m_scopeBright = std::stoi(c.substr(7));
-        else if (c.rfind("depth:", 0) == 0) m_scopeDepth = std::stoi(c.substr(6));
-        m_scopeKey = -1;
+            sep};
+        items.insert(items.end(), scales.begin(), scales.end());
+        const std::string c = menu(scaleOnly ? scales : items, mx, my);
+        const auto colon = c.find(':');
+        if (colon == std::string::npos) return;
+        const std::string what = c.substr(0, colon);
+        const unsigned v = unsigned(std::stoul(c.substr(colon + 1)));
+        if (what == "show") {
+            if ((m_scopeShow ^ v) & scope::kShown) m_scopeShow ^= v;  // the last one shown stays
+        } else if (what == "preset") m_scopeShow = (m_scopeShow & ~scope::kShown) | v;
+        else if (what == "wave") {
+            m_scopeWaveRgb = v == 1;
+            m_scopeShow = scope::withField(m_scopeShow, scope::kYcShift, v == 1 ? 0 : v);
+        } else if (what == "parade") m_scopeShow = scope::withField(m_scopeShow, scope::kParadeShift, v);
+        else if (what == "matrix") m_scopeShow = scope::withField(m_scopeShow, scope::kMatrixShift, v);
+        else if (what == "tonal") m_scopeShow = v ? m_scopeShow | scope::kTonal : m_scopeShow & ~scope::kTonal;
+        else if (what == "bright") m_scopeBright = int(v);
+        else if (what == "depth") {
+            // 8 Bit cannot hold what is outside 0..255, so choosing it clamps, as the board shows; Float keeps it.
+            m_scopeDepth = int(v);
+            m_scopeShow = v == 8 ? m_scopeShow | scope::kClamp : m_scopeShow & ~scope::kClamp;
+        }
+        m_host.invalidate();
     };
-    m_c->fillRect(b, rgb(0x111111));
-    const Rect area{b.x + 6, b.y + 6, b.w - 12, b.h - 36};
-    // footer: Clamp Signal (not drawn by the engine yet) and the scale
-    const float fy = b.bottom() - 24;
-    m_c->strokeRoundRect({b.right() - 146, fy, 14, 14}, 3, 1.5f, T(C::textOff));
-    text("Clamp Signal", {b.right() - 127, fy, 80, 13}, 11, C::textOff);
-    text(m_scopeDepth == 8 ? "8 Bit" : "Float", {b.right() - 51, fy, 45, 13}, 11, C::text);
+    hit(wrench, "scope:menu", Cursor::Hand).down = [openMenu, wrench](const Mouse&) { openMenu(wrench.x - 60, wrench.y, false); };
+    hit(depthBox, "scope:depth", Cursor::Hand).down = [openMenu, depthBox](const Mouse&) { openMenu(depthBox.x, depthBox.y, true); };
     if (!m_project) return;
-    // the shown scopes, side by side (the vectorscope square)
-    std::vector<int> kinds;  // 0 vectorscope, 1 histogram, 2 parade, 3 waveform
-    for (int i : {2, 3, 0, 1})
-        if (m_scopeShow & (1u << i)) kinds.push_back(i);
-    const float gap = 6, each = (area.w - gap * float(kinds.size() - 1)) / float(kinds.size());
-    if (m_scopes.size() != kinds.size()) m_scopes.assign(kinds.size(), {});
-    const long long key = (m_frameIndex << 8) ^ (static_cast<long long>(area.w) << 20) ^ (static_cast<long long>(area.h) << 36) ^
-                          (long long)m_scopeShow ^ (m_scopeWaveRgb ? 1LL << 7 : 0);
-    const bool again = key != m_scopeKey;
-    m_scopeKey = key;
+
+    // ---- what is shown, in the boards' order
+    std::vector<scope::Cell> cells;
+    const char* waves[] = {"luma", "", "yc", "yc-luma"};
+    const char* parades[] = {"parade-rgb", "parade-yuv", "parade-rgb-white", "parade-yuv-white"};
+    if (m_scopeShow & scope::kParade) cells.push_back({parades[parade], "", scope::Cell::Lanes});
+    if (m_scopeShow & scope::kWaveform) {
+        const bool luma = !m_scopeWaveRgb && yc == 0;
+        cells.push_back({m_scopeWaveRgb ? "rgb" : waves[yc], "", scope::Cell::Lanes, luma ? -20.0 : 0.0, luma ? 120.0 : 100.0});
+    }
+    if (m_scopeShow & scope::kHistogram) cells.push_back({"histogram", "", scope::Cell::Histogram});
+    if (m_scopeShow & scope::kYuv) {
+        if (tonal)
+            for (const auto& [t, l] : {std::pair{"vector-shadows", "Shadows"}, std::pair{"vector-midtones", "Midtones"}, std::pair{"vector-highlights", "Highlights"}})
+                cells.push_back({t, l, scope::Cell::Disc});
+        else cells.push_back({"vector-yuv", "", scope::Cell::Disc});
+    }
+    if (m_scopeShow & scope::kHls) cells.push_back({"vector-hls", tonal ? "HLS" : "", scope::Cell::Disc});
+
+    // The grid whose cells are the largest at the shape a scope is read at (a little wider than tall).
+    const Rect area{b.x + 6, b.y + 6, b.w - 12, fy - b.y - 12};
+    if (area.w < 40 || area.h < 40 || cells.empty()) return;
+    const float gap = 10;
+    int cols = 1;
+    float best = 0;
+    for (int c = 1; c <= int(cells.size()); ++c) {
+        const int rows = (int(cells.size()) + c - 1) / c;
+        const float w = (area.w - gap * float(c - 1)) / float(c), h = (area.h - gap * float(rows - 1)) / float(rows);
+        const float size = std::min(w / 1.35f, h);
+        if (size > best + 0.5f) { best = size; cols = c; }
+    }
+    const int rows = (int(cells.size()) + cols - 1) / cols;
+    const float cw = (area.w - gap * float(cols - 1)) / float(cols), ch = (area.h - gap * float(rows - 1)) / float(rows);
+
+    // Measured again when the frame, the edit or the way it is shown changes. The frame number alone is the place on
+    // the timeline, so grading the frame the playhead stands on left the scopes showing the picture before the grade.
+    std::size_t key = 0;
+    auto mix = [&key](std::size_t v) { key ^= v + 0x9E3779B97F4A7C15ull + (key << 6) + (key >> 2); };
+    for (const std::size_t v : {std::size_t(std::llround(m_position * m_fps)), std::size_t(m_changesSinceSave), std::size_t(m_scopeShow),
+                                std::size_t(m_scopeWaveRgb), std::size_t(std::lround(cw)), std::size_t(std::lround(ch)), std::size_t(m_seq)})
+        mix(v);
+    const long long now = static_cast<long long>(key >> 1);
+    const bool again = now != m_scopeKey;
+    m_scopeKey = now;
+    if (m_scopes.size() != cells.size()) m_scopes.assign(cells.size(), {});
     const float dim = m_scopeBright == 0 ? 1.f : m_scopeBright == 1 ? 0.85f : 0.6f;
-    for (std::size_t i = 0; i < kinds.size(); ++i) {
-        const Rect r{area.x + float(i) * (each + gap), area.y, each, area.h};
-        m_c->fillRect(r, C::black);
-        const bool scale = kinds[i] == 2 || kinds[i] == 3;
-        const Rect img = scale ? Rect{r.x + 28, r.y + 8, r.w - 34, r.h - 16} : Rect{r.x + 4, r.y + 4, r.w - 8, r.h - 8};
-        const int w = std::max(32, int(img.w)), h = std::max(32, int(img.h));
-        const char* names[] = {"vectorscope", "histogram", "parade", m_scopeWaveRgb ? "rgb" : "waveform"};
+
+    // A trace runs left to right with the picture whatever the interface's direction: the mirroring stops at the cells.
+    const bool mirrored = m_c->mirror();
+    if (mirrored) m_c->setMirror(false);
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        const auto& cell = cells[i];
+        Rect r{area.x + float(int(i) % cols) * (cw + gap), area.y + float(int(i) / cols) * (ch + gap), cw, ch};
+        if (mirrored) r.x = m_w - r.x - r.w;
+        r = {std::round(r.x), std::round(r.y), std::round(r.w), std::round(r.h)};
+        // where the trace goes inside the cell
+        const bool wide = r.w >= 190;
+        const float labels = cell.label.empty() ? 0 : 20;
+        Rect img = r;
+        if (cell.kind == scope::Cell::Lanes) img = {r.x + 26, r.y + 8, r.w - (wide ? 56 : 32), r.h - 16};
+        else if (cell.kind == scope::Cell::Histogram) img = {r.x + 6, r.y + 20, r.w - 26, r.h - 40};
+        else {
+            // The names stand outside the disc, so they never touch the boxes inside it.
+            const float room = std::min(r.w, r.h - labels), side = room - (room >= 170 ? 44 : 8);
+            img = {std::round(r.x + (r.w - side) / 2), std::round(r.y + labels + (r.h - labels - side) / 2), side, side};
+        }
+        if (img.w < 24 || img.h < 24) continue;
+        const float scale = std::max(1.f, float(m_c->scale().factor()));
+        const int w = int(std::lround(img.w * scale)), h = int(std::lround(img.h * scale));
         auto& sc = m_scopes[i];
         if (again || sc.w != w || sc.h != h) {
             sc.w = w;
             sc.h = h;
             sc.rgba.assign(std::size_t(w) * std::size_t(h) * 4, 0);
-            if (qd_render_scope(m_project, m_seq, m_position, names[kinds[i]], w, h, sc.rgba.data(), w * 4) != 1) sc.rgba.clear();
-            if (dim < 1.f)
-                for (std::size_t p = 3; p < sc.rgba.size(); p += 4) sc.rgba[p] = std::uint8_t(sc.rgba[p] * dim);
+            const std::string name = "trace:" + cell.trace + (clamp ? ";clamp" : "") + (matrix == 1 ? ";601" : matrix == 2 ? ";2020" : "");
+            if (qd_render_scope(m_project, m_seq, m_position, name.c_str(), w, h, sc.rgba.data(), w * 4) != 1) sc.rgba.clear();
         }
-        if (scale)
-            for (int v = 0; v <= 100; v += 20) {
-                const float yy = img.bottom() - float(v) / 100 * img.h;
-                const std::string label = m_scopeDepth == 8 ? std::to_string(int(std::lround(v * 2.55))) : std::to_string(v);
-                text(label, {r.x + 2, yy - 5, 22, 10}, 8.5f, C::textFaint, 400, 2, true);
-                m_c->fillRect({img.x, yy, img.w, 1}, rgba(0xFFFFFF14));
-            }
+        // The histogram's colours are its reading, so only the traces are dimmed.
+        const Color grid = rgba(0xFFFFFF1C), strong = rgba(0xFFFFFF3C), number = C::textMuted;
+        if (cell.kind != scope::Cell::Disc) m_c->fillRect(r, cell.kind == scope::Cell::Histogram ? rgb(0x161616) : C::black);
         if (!sc.rgba.empty()) {
-            if (kinds[i] == 0) {  // square, centred
-                const float side = std::min(img.w, img.h);
-                m_c->drawImage(sc.rgba.data(), sc.w, sc.h, sc.w * 4, {img.x + (img.w - side) / 2, img.y + (img.h - side) / 2, side, side});
-            } else {
-                m_c->drawImage(sc.rgba.data(), sc.w, sc.h, sc.w * 4, img);
+            m_c->drawImage(sc.rgba.data(), sc.w, sc.h, sc.w * 4, img);
+            if (dim < 1.f && cell.kind == scope::Cell::Lanes) m_c->fillRect(img, rgba(std::uint32_t(std::lround((1 - dim) * 255))));
+        } else if (cell.kind != scope::Cell::Disc) m_c->fillRect(img, C::black);
+
+        if (cell.kind == scope::Cell::Lanes) {
+            // A line every 10 %, or as many as leave the numbers apart.
+            const double span = cell.high - cell.low;
+            const double step = img.h / float(span / 10) >= 13 ? 10 : img.h / float(span / 20) >= 13 ? 20 : 50;
+            for (double v = std::ceil(cell.low / step) * step; v <= cell.high + 0.01; v += step) {
+                const float yy = std::round(img.y + float((cell.high - v) / span) * (img.h - 1));
+                m_c->fillRect({img.x, yy, img.w, 1}, v == 0 || v == 100 ? strong : grid);
+                text(std::to_string(int(v)), {r.x, yy - 6, 22, 12}, 9.5f, number, 400, 2, true);
+                if (!wide) continue;
+                char right[16];
+                if (m_scopeDepth == 8) std::snprintf(right, sizeof right, "%d", int(std::lround(v * 2.55)));
+                else std::snprintf(right, sizeof right, "%.1f", v / 100 + 0.0);
+                text(right, {img.right() + 4, yy - 6, 26, 12}, 9.5f, number, 400, 0, true);
             }
+        } else if (cell.kind == scope::Cell::Histogram) {
+            m_c->fillRect({img.right() + 2, img.y, 1, img.h}, rgba(0xFFFFFF55));
+            // The highest and lowest level each channel reaches, read back from the rows of the trace.
+            int top[3] = {-1, -1, -1}, low[3] = {-1, -1, -1};
+            for (int y = 0; y < sc.h && !sc.rgba.empty(); ++y) {
+                const std::uint8_t* px = sc.rgba.data() + (std::size_t(y) * std::size_t(sc.w) + std::size_t(sc.w - 1)) * 4;
+                for (int c = 0; c < 3; ++c)
+                    if (px[c] >= 150) {
+                        if (top[c] < 0) top[c] = y;
+                        low[c] = y;
+                    }
+            }
+            const Color colours[3] = {rgb(0xE5484D), rgb(0x3FBF4A), rgb(0x4F7BFF)};
+            for (const bool atTop : {true, false}) {
+                float nx = r.right() - 6;
+                for (int c = 2; c >= 0; --c) {
+                    const int row = atTop ? top[c] : low[c];
+                    char t[16] = "—";
+                    const double v = row < 0 ? 0 : 1.0 - double(row) / std::max(1, sc.h - 1);
+                    if (row >= 0) std::snprintf(t, sizeof t, m_scopeDepth == 8 ? "%.0f" : "%.2f", m_scopeDepth == 8 ? v * 255 : v);
+                    const float tw = measure(t, 9.5f, 400, true);
+                    nx -= tw;
+                    text(t, {nx, atTop ? r.y + 4 : r.bottom() - 16, tw + 2, 12}, 9.5f, colours[c], 400, 0, true);
+                    nx -= 8;
+                }
+            }
+        } else {
+            const bool hls = cell.trace == "vector-hls", rings = hls || !cell.label.empty();
+            if (!cell.label.empty()) text(cell.label, {r.x + 4, r.y + 3, r.w - 8, 14}, 11, C::textMuted);
+            const float cx = img.x + img.w / 2, cy = img.y + img.h / 2, radius = img.w / 2, k = img.w * 0.74f;
+            const bool named = std::min(r.w, r.h - labels) >= 170;
+            const auto marks = hls ? scope::hlsTargets() : scope::targets(matrix);
+            auto at = [&](double cb, double cr, float m) { return Canvas::Point{cx + float(cb) * k * m, cy - float(cr) * k * m}; };
+            // the I and Q axes: skin lies along I, whoever's it is
+            for (const double deg : {123.0, 33.0}) {
+                const float dx = float(std::cos(deg * 3.14159265 / 180)) * radius, dy = float(std::sin(deg * 3.14159265 / 180)) * radius;
+                if (!hls) m_c->polyline({{cx - dx, cy + dy}, {cx + dx, cy - dy}}, 1, rgba(0xFFFFFF30));
+            }
+            if (rings) {
+                for (int ring = 1; ring <= 4; ++ring) {
+                    const float rr = k * 0.125f * float(ring);
+                    m_c->strokeRoundRect({cx - rr, cy - rr, rr * 2, rr * 2}, rr, 1, rgba(0xFFFFFF16));
+                }
+                m_c->fillRect({cx - radius + 4, std::round(cy), radius * 2 - 8, 1}, rgba(0xFFFFFF16));
+                m_c->fillRect({std::round(cx), cy - radius + 4, 1, radius * 2 - 8}, rgba(0xFFFFFF16));
+            } else {
+                std::vector<Canvas::Point> hexagon;
+                for (const auto& t : marks) hexagon.push_back(at(t.cb, t.cr, 0.75f));
+                hexagon.push_back(hexagon.front());
+                m_c->polyline(hexagon, 1, rgba(0xFFFFFF38));
+            }
+            for (const auto& t : marks) {
+                const float turn = float(std::atan2(t.cr, t.cb));
+                for (const auto& [m, half] : {std::pair{1.0f, radius * 0.036f}, std::pair{0.75f, radius * 0.026f}}) {
+                    const Canvas::Point p = at(t.cb, t.cr, m);
+                    const float ax = std::cos(turn) * half, ay = -std::sin(turn) * half;
+                    m_c->polyline({{p.x + ax - ay, p.y + ay + ax}, {p.x - ax - ay, p.y - ay + ax}, {p.x - ax + ay, p.y - ay - ax},
+                                   {p.x + ax + ay, p.y + ay - ax}, {p.x + ax - ay, p.y + ay + ax}}, 1, t.colour);
+                }
+                if (!named) continue;
+                const float rr = radius + 11;
+                text(t.name, {cx + std::cos(turn) * rr - 12, cy - std::sin(turn) * rr - 7, 24, 14}, 10.5f, C::textMuted, 400, 1);
+            }
+            if (!hls && named)
+                for (const auto& [name, deg] : {std::pair{"Q", 33.0}, std::pair{"-I", 303.0}}) {
+                    const double a = deg * 3.14159265 / 180;
+                    text(name, {cx + float(std::cos(a)) * (radius + 11) - 12, cy - float(std::sin(a)) * (radius + 11) - 7, 24, 14}, 10.5f, C::textMuted, 400, 1);
+                }
         }
     }
+    if (mirrored) m_c->setMirror(true);
 }
 
 // ---------------------------------------------------------------- Audio Track Mixer (board Audio, top left)
@@ -467,10 +691,15 @@ void Editor::paintEssentialSound(const Rect& b) {
     }
     m_c->fillRect({b.x, b.y + 98, b.w, 1}, T(C::barBorder));
     float y = b.y + 99;
-    auto findFx = [&](const std::string& type) -> std::pair<qd_id, const Json*> {
+    // The effect's params by value, not a pointer into m_clipInfo. The pointer was safe only because the caller read
+    // it before anything could re-read the clip; every setter in this panel calls reloadClip(), which replaces
+    // m_clipInfo, and a pointer taken before that read freed memory after it - the same shape that killed the
+    // Properties panel. A copy cannot go stale, and it is a handful of numbers.
+    auto findFx = [&](const std::string& type) -> std::pair<qd_id, Json> {
         for (const auto& fx : m_clipInfo.at("audioEffects").asArray())
-            if (fx.at("type").asString() == type) return {idOf(fx.at("id")), &fx};
-        return {0, nullptr};
+            if (fx.at("type").asString() == type)
+                return {idOf(fx.at("id")), fx.contains("params") ? fx.at("params") : Json()};
+        return {0, Json()};
     };
     auto sectionHead = [&](const char* title, bool on) {
         text(title, {b.x + 27, y + 11, b.w - 70, 14}, 12, C::textStrong, 600);
@@ -506,8 +735,8 @@ void Editor::paintEssentialSound(const Rect& b) {
     m_c->fillRect({b.x, y - 1, b.w, 1}, T(C::barBorder));
     // Repair: each a real audio effect on the clip (added when moved off zero).
     auto fxSlider = [&](const char* label, const std::string& type, const char* key, double lo, double hi, double def, const char* fmt, bool available) {
-        const auto [fid, fj] = findFx(type);
-        const double v = fj && fj->at("params").contains(key) ? fj->at("params").at(key).asNumber() : def;
+        const auto [fid, params] = findFx(type);
+        const double v = params.isObject() && params.contains(key) ? params.at(key).asNumber() : def;
         char shown[32];
         std::snprintf(shown, sizeof shown, fmt, v);
         sliderRow("es:" + type + key, {b.x + 10, y, b.w - 20, 22}, label, v, lo, hi, shown,

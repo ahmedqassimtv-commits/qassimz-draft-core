@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <memory>
+#include <thread>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -11,7 +13,9 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <sstream>
+#include <string_view>
 
 #include "Style.h"
 #include "draftui/Theme.h"
@@ -46,7 +50,7 @@ std::string readFile(const std::string& path) {
 }
 }  // namespace
 
-const std::vector<FileType> kProjectTypes{{"FilmDraft Pro project", "*.fdproj"}, {"Earlier FilmDraft project", "*.qdmovie"}};
+const std::vector<FileType> kProjectTypes{{"FilmDraft Pro project", "*.fdproj"}, {"Earlier FilmDraft Pro project", "*.qdmovie"}};
 const std::vector<FileType> kOpenTypes{{"Projects", "*.fdproj;*.qdmovie;*.prproj;*.xml;*.fcpxml;*.edl;*.otio"},
                                        {"FilmDraft Pro project", "*.fdproj"}, {"Premiere Pro project", "*.prproj"},
                                        {"Edit lists (XML, FCPXML, EDL, OTIO)", "*.xml;*.fcpxml;*.edl;*.otio"}};
@@ -57,6 +61,8 @@ Editor::~Editor() {
     if (!m_dirty) endRecovery();  // nothing unsaved: no snapshot to offer next time (CrashRecovery.cpp)
     if (m_recoveryOn) qd_recovery_close();
     if (m_exportThread.joinable()) m_exportThread.join();
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    if (m_sandboxStart.joinable()) m_sandboxStart.join();
     for (auto& t : m_threads)
         if (t.joinable()) t.join();
     closeSource();
@@ -65,8 +71,16 @@ Editor::~Editor() {
 }
 
 bool Editor::load(std::string& error) {
+    // The menus are popup windows of their own, and a throw inside their window procedure would end the process with
+    // 0xC000041D and nothing written down. draftui catches it and hands it here, so it lands in the same event log as
+    // every other failure - one writer, one file.
+    draftui::setMenuErrorReporter([this](const std::string& what) { logEvent("Menu", what); });
     loadPrefs();
+    applyLanguage();  // Arabic strings and the mirrored layout, from Preferences > Appearance
     loadShortcuts();
+    // First run: until the board FirstRun's Workspace step has been finished on this computer.
+    m_firstRun = prefString("General", "First run", "") != "done";
+    m_firstRunTips = prefBool("General", "Show tool tips", true);
     auto menus = MenuSet::load(m_paths.menus);
     if (!menus) {
         error = menus.error().message;
@@ -80,13 +94,19 @@ bool Editor::load(std::string& error) {
         if (std::getline(in, saved) && t.value().hasTheme(saved)) m_theme = saved;
         m_colors = t.value().boardColors(m_theme);
     }
+    // Home's "New in 2027" cards that were put away, beside the theme and the recent list.
+    {
+        std::ifstream in(u8path(m_host.settingsDir()) / "home-news.txt");
+        for (std::string line; std::getline(in, line);)
+            if (!line.empty()) m_dismissedNews.insert(line);
+    }
     // The workspace: the last one used (saved on every change), else the Editing preset of the board "Main".
     const std::string saved = readFile(u8str(u8path(m_host.settingsDir()) / "Workspaces" / (m_workspaceName + ".json")));
     if (auto j = Json::parse(saved); j && j.value().contains("layout")) m_workspace = j.value();
     if (m_workspace.isNull() || !workspaceCall("workspace.layout", "")) {
         m_workspace = Json();
         const Json r = parse(qd_bridge_call(nullptr, ("{\"id\":1,\"method\":\"workspace.layout\",\"params\":{\"app\":\"effect\",\"name\":\"" +
-                                                       m_workspaceName + "\",\"width\":1432,\"height\":822,\"gutter\":4}}").c_str(), ""));
+                                                       m_workspaceName + "\",\"width\":1432,\"height\":822,\"gutter\":" + std::to_string(int(S::panelGutter)) + "}}").c_str(), ""));
         if (!r.contains("result")) {
             error = "the Editing workspace could not be made: " + r.at("error").asString();
             return false;
@@ -100,22 +120,41 @@ bool Editor::load(std::string& error) {
     return true;
 }
 
+namespace {
+// The four cards the board draws in Home's "New in 2027" column, in its order. An id is what is written down when a
+// card is put away, so it must not change when a card's wording does.
+const char* const kNewsIds[] = {"object-mask", "enhance-speech", "text-based-editing", "auto-reframe"};
+}  // namespace
+
+bool Editor::homeNewsColumnShown() const {
+    for (const char* id : kNewsIds)
+        if (!newsDismissed(id)) return true;
+    return false;
+}
+
+void Editor::dismissNews(const std::string& id) {
+    if (!m_dismissedNews.insert(id).second) return;
+    std::string text;
+    for (const auto& d : m_dismissedNews) text += d + "\n";
+    writeOwned(u8str(u8path(m_host.settingsDir()) / "home-news.txt"), text, "the news cards this computer has put away");
+    m_host.invalidate();
+}
+
 void Editor::setTheme(const std::string& name) {
     auto t = ThemeTokens::load(m_paths.tokens);
     if (!t || !t.value().hasTheme(name)) return;
     m_theme = name;
     m_colors = t.value().boardColors(name);
-    std::error_code ec;
-    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
-    std::ofstream(u8path(m_host.settingsDir()) / "theme.txt", std::ios::trunc) << name << "\n";
+    writeOwned(u8str(u8path(m_host.settingsDir()) / "theme.txt"), name + "\n", "the theme");
     m_host.invalidate();
 }
 
 // ---------------------------------------------------------------- workspace through the engine
 bool Editor::workspaceCall(const std::string& method, const std::string& extra) {
     char size[96];
-    std::snprintf(size, sizeof size, "\"width\":%d,\"height\":%d,\"gutter\":4", int(std::lround(std::max(1.f, m_area.w))),
-                  int(std::lround(std::max(1.f, m_area.h))));
+    std::snprintf(size, sizeof size, "\"width\":%d,\"height\":%d,\"gutter\":%d",
+                  int(std::lround(std::max(1.f, m_area.w))), int(std::lround(std::max(1.f, m_area.h))),
+                  int(S::panelGutter));
     const std::string req = "{\"id\":1,\"method\":\"" + method + "\",\"params\":{\"workspace\":" + m_workspace.dump(0) + "," +
                             size + (extra.empty() ? "" : "," + extra) + "}}";
     const Json r = parse(qd_bridge_call(nullptr, req.c_str(), ""));
@@ -163,7 +202,7 @@ void Editor::saveWorkspace() {
     std::error_code ec;
     const auto dir = u8path(m_host.settingsDir()) / "Workspaces";
     std::filesystem::create_directories(dir, ec);
-    std::ofstream(dir / (m_workspaceName + ".json"), std::ios::trunc) << m_workspace.dump(1);
+    writeOwned(dir / (m_workspaceName + ".json"), m_workspace.dump(1), "the workspace");
 }
 
 void Editor::switchWorkspace(const std::string& name) {
@@ -217,6 +256,8 @@ bool Editor::newProject() {
     m_scrollSec = 0;
     m_in = m_out = -1;
     m_home = false;
+    applyRenderBackend();  // Preferences > Graphics: the renderer chosen there applies to the project that just opened
+    m_firstRun = false;  // a project means first run is behind us (board FirstRun)
     refresh();
     startPlayback();
     return true;
@@ -224,7 +265,7 @@ bool Editor::newProject() {
 
 bool Editor::openProject(const std::string& path) {
     if (!canClose()) return false;
-    // A FilmDraft project opens; a Premiere project or an edit list (XML, FCPXML, EDL, OTIO) is imported into a new,
+    // A FilmDraft Pro project opens; a Premiere project or an edit list (XML, FCPXML, EDL, OTIO) is imported into a new,
     // untitled one.
     std::string ext = u8str(u8path(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
@@ -245,7 +286,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     stopPlayback();
     if (m_project) qd_project_free(m_project);
     m_project = p;
-    m_seq = qd_sequence_at(m_project, 0);
+    m_seq = qd_project_active_sequence(m_project);
     if (!m_seq) {
         m_seq = qd_sequence_add(m_project, "Sequence 01", 1920, 1080, 25, 1);
         for (int i = 0; i < 3; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
@@ -259,6 +300,7 @@ bool Editor::adoptProject(qd_project* p, const std::string& path, const std::str
     m_selectedMedia = -1;
     m_in = m_out = -1;
     m_home = false;
+    m_firstRun = false;  // a project means first run is behind us (board FirstRun)
     refresh();
     startPlayback();
     zoomToSequence();
@@ -316,6 +358,7 @@ void Editor::save(bool as) {
         path = m_host.saveFile(as ? "Save Project As" : "Save Project", {kProjectTypes.front()}, "fdproj", m_projectName);
         if (path.empty()) return;
     }
+    if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
     if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) {
         m_host.ask("Save", "The project was not saved:\n" + lastError(), 1);
         return;
@@ -327,6 +370,24 @@ void Editor::save(bool as) {
     m_dirty = false;
     savedForRecovery();  // the file now holds everything (CrashRecovery.cpp)
     m_host.invalidate();
+}
+
+// Every document the interface owns goes through here: the engine writes it in one step (a temp file beside the
+// target, flushed, then replaced), so a crash or a full disk leaves the old file or the new one and never half of
+// either, and a failure is reported once per path instead of being dropped.
+bool Editor::writeOwned(const std::string& path, const std::string& text, const char* what) {
+    if (qd_file_write_atomic(path.c_str(), text.data(), int(text.size())) == 1) return true;
+    reportWriteFailure(path, what);
+    return false;
+}
+
+bool Editor::writeOwned(const std::filesystem::path& path, const std::string& text, const char* what) {
+    return writeOwned(u8str(path), text, what);
+}
+
+void Editor::reportWriteFailure(const std::string& path, const char* what) {
+    if (!m_writeWarned.insert(path).second) return;  // once per path: a full disk is not a dialog per repaint
+    m_host.ask("Save", std::string("Could not save ") + what + ":\n" + lastError() + "\n\n" + path, 1);
 }
 
 std::vector<std::string> Editor::recent() const {
@@ -341,10 +402,9 @@ void Editor::rememberRecent(const std::string& path) {
     auto list = recent();
     list.erase(std::remove(list.begin(), list.end(), path), list.end());
     list.insert(list.begin(), path);
-    std::error_code ec;
-    std::filesystem::create_directories(u8path(m_host.settingsDir()), ec);
-    std::ofstream out(u8path(m_host.settingsDir()) / "recent.txt", std::ios::trunc);
-    for (std::size_t i = 0; i < list.size() && i < 12; ++i) out << list[i] << "\n";
+    std::string text;
+    for (std::size_t i = 0; i < list.size() && i < 12; ++i) text += list[i] + "\n";
+    writeOwned(u8str(u8path(m_host.settingsDir()) / "recent.txt"), text, "the recent projects list");
 }
 
 // ---------------------------------------------------------------- the sequence
@@ -407,7 +467,16 @@ void Editor::refresh() {
     take(tl.at("videoTracks"), true);
     take(tl.at("audioTracks"), false);
     m_media.clear();
+    m_bins.clear();
     const Json panel = parse(qd_panel_json(m_project));
+    // The bins first (board ProjectList shows them as rows with their items under them).
+    for (const Json& it : panel.at("bins").isArray() ? panel.at("bins").asArray() : Json::Array{}) {
+        BinView b;
+        b.id = idOf(it.at("id"));
+        b.name = it.at("name").asString();
+        b.parent = idOf(it.at("parent"));
+        m_bins.push_back(std::move(b));
+    }
     for (const Json& it : panel.at("items").isArray() ? panel.at("items").asArray() : Json::Array{}) {
         if (it.at("kind").isString() && it.at("kind").asString() == "bin") continue;
         MediaView m;
@@ -419,6 +488,13 @@ void Editor::refresh() {
         m.hasVideo = it.at("hasVideo").asBool() || m.still;
         m.hasAudio = it.at("hasAudio").asBool();
         m.label = int(it.at("label").asInt());
+        m.bin = idOf(it.at("bin"));
+        m.fps = it.at("fps").asNumber();
+        m.width = int(it.at("width").asInt());
+        m.height = int(it.at("height").asInt());
+        m.sampleRate = int(it.at("sampleRate").asInt());
+        m.videoCodec = it.at("videoCodec").isString() ? it.at("videoCodec").asString() : std::string();
+        m.audioCodec = it.at("audioCodec").isString() ? it.at("audioCodec").asString() : std::string();
         const Json& on = it.at("online");
         m.online = on.isNumber() ? on.asNumber() != 0 : on.asBool(true);
         m_media.push_back(m);
@@ -457,7 +533,11 @@ void Editor::autoSave() {
     std::strftime(stamp, sizeof stamp, "%Y-%m-%d_%H-%M-%S", std::localtime(&t));
     const std::string base = m_projectName.empty() ? "Untitled" : m_projectName;
     const std::string path = u8str(u8path(folder) / (base + "-auto-" + stamp + ".fdproj"));
-    if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) return;
+    if (m_seq) qd_project_set_active_sequence(m_project, m_seq);
+    if (qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1) {
+        reportWriteFailure(path, "the automatic save copy");
+        return;
+    }
     // keep the newest versions of this project
     const int keep = std::max(1, std::atoi(prefString("Auto Save", "Keep versions", "20").c_str()));
     std::vector<std::filesystem::path> mine;
@@ -476,19 +556,78 @@ void Editor::edited() {
     if (m_pb) qd_playback_seek(m_pb, m_position);  // the picture under the playhead may have changed
 }
 
+namespace {
+// What the opener does with the device when it answers, with the slot's lock held: hand it over, or close it itself
+// because the editor has already let go. Returns true when the caller must close the handle it was given.
+bool audioDeliverLocked(Editor::AudioSlot& slot, qd_audio_output* out) {
+    slot.opening = false;
+    if (slot.closed) {
+        // The editor let go while the device was answering: the handle and the playback are ours to dispose of.
+        if (slot.pb) {
+            qd_playback_free(slot.pb);
+            slot.pb = nullptr;
+        }
+        return true;
+    }
+    if (slot.gaveUp) return true;  // too late to be useful; the picture is already playing silently
+    slot.out = out;
+    return false;
+}
+}  // namespace
+
+bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_output* out) {
+    return audioDeliverLocked(slot, out);
+}
+
 void Editor::startPlayback() {
     if (m_pb || !m_seq) return;
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
     if (!m_pb) return;
-    m_audio = qd_audio_output_open(m_pb, nullptr);
+    // The device is opened on its own thread. Opening one can block on hardware - a busy or exclusive-mode device holds
+    // it until it answers - and a user's machine with real hardware hung here on every project open, while a runner
+    // with no audio device never does. The picture never waits for the sound: playback runs silently until the device
+    // answers, and the interface thread is never inside the call.
+    auto slot = std::make_shared<AudioSlot>();
+    slot->pb = m_pb;
+    m_audio = slot;
+    m_audioAsked = std::chrono::steady_clock::now();
+    m_audioWarned = false;
+    qd_playback* pb = m_pb;
+    // The chosen default output, by the device id the engine knows it by (the page lists device names).
+    std::string device;
+    if (const std::string want = prefString("Audio Hardware", "Default output", ""); !want.empty()) {
+        if (const auto j = Json::parse(qd_audio_devices_json()); j && j.value().isArray())
+            for (const auto& d : j.value().asArray())
+                if (d.at("name").isString() && d.at("name").asString() == want) {
+                    device = d.at("id").isString() ? d.at("id").asString() : std::string();
+                    break;
+                }
+    }
+    std::thread([slot, pb, device] {
+        qd_audio_output* out = qd_audio_output_open(pb, device.empty() ? nullptr : device.c_str());
+        std::lock_guard lk(slot->m);
+        if (audioDeliverLocked(*slot, out) && out) qd_audio_output_close(out);
+    }).detach();
     qd_playback_seek(m_pb, 0);
     m_position = 0;
 }
 
 void Editor::stopPlayback() {
-    if (m_audio) qd_audio_output_close(m_audio);
-    m_audio = nullptr;
-    if (m_pb) qd_playback_free(m_pb);
+    bool openerOwnsPlayback = false;
+    if (m_audio) {
+        const std::shared_ptr<AudioSlot> slot = m_audio;
+        m_audio.reset();
+        std::lock_guard lk(slot->m);
+        slot->closed = true;
+        if (slot->out) {
+            qd_audio_output_close(slot->out);
+            slot->out = nullptr;
+        }
+        // Still opening: the opener frees the playback when it answers, so this side must not.
+        openerOwnsPlayback = slot->opening;
+        if (!openerOwnsPlayback) slot->pb = nullptr;
+    }
+    if (m_pb && !openerOwnsPlayback) qd_playback_free(m_pb);
     m_pb = nullptr;
     m_frameIndex = -2;
 }
@@ -542,7 +681,18 @@ void Editor::split() {
 }
 
 void Editor::removeSelected(bool ripple) {
-    if (m_selected.empty() || m_exporting) return;
+    if (m_exporting) return;
+    // Ripple Delete with a gap selected closes it, as in Premiere: everything after it on that track moves left.
+    if (ripple && m_selected.empty() && m_gap.track) {
+        const qd_id track = m_gap.track;
+        const double at = m_gap.at;
+        m_gap = {};
+        if (qd_track_close_gap(m_project, m_seq, track, at) != 1)
+            m_host.ask("FilmDraft Pro", "The gap was not closed:\n" + lastError(), 1);
+        edited();
+        return;
+    }
+    if (m_selected.empty()) return;
     std::vector<qd_id> ids(m_selected.begin(), m_selected.end());
     bool ok = false;
     if (ripple) ok = qd_clips_ripple_delete(m_project, m_seq, ids.data(), int(ids.size())) >= 0;
@@ -564,7 +714,7 @@ void Editor::importDialog() {
         "Import", {{"All supported media", "*.mp4;*.mov;*.mkv;*.avi;*.mxf;*.webm;*.m4v;*.mts;*.wav;*.mp3;*.aac;*.m4a;*.flac;*.aif;*.aiff;*.png;*.jpg;*.jpeg;*.tif;*.tiff;*.psd;*.exr;*.webp"},
                    {"All files", "*.*"}},
         true);
-    importFiles(files);
+    checkThenImport(files);
 }
 
 void Editor::importFiles(const std::vector<std::string>& paths) {
@@ -592,12 +742,169 @@ void Editor::importFiles(const std::vector<std::string>& paths) {
     edited();
 }
 
+// ---- the isolated media checker (issue #75). The program must never read a file in-process before the worker has
+// answered for it, and it must never wait for that answer on the thread that draws the window. So: the worker is
+// started once, on a thread; each import is checked file by file on a thread; and the verdicts are collected on the
+// interface thread, which imports only what the worker answered for. Until this existed, importFiles below - which is
+// now the "already checked" path - ran straight from the interface thread, so a slow or hostile file froze the window
+// for as long as the engine's 20 s ceiling.
+void Editor::startSandbox() {
+    if (m_sandboxState != 0) return;
+    m_sandboxState = 3;  // starting
+    std::error_code ec;
+    const std::string dir = m_host.settingsDir() + "/Sandbox";
+    std::filesystem::create_directories(u8path(dir), ec);
+    m_sandboxStart = std::thread([this, dir] {
+        const int ok = qd_sandbox_start(dir.c_str());
+        if (ok != 1) {
+            const char* why = qd_last_error();
+            std::lock_guard lock(m_sandboxLock);
+            m_sandboxWhy = why ? why : "";
+        }
+        m_sandboxState = ok == 1 ? 1 : 2;
+        m_host.post([this] { m_host.invalidate(); });
+    });
+}
+
+// The checker thread's answer to its own failure: the file it was on is refused with the reason, so the import ends
+// with a sentence the interface can show instead of the process ending with nothing.
+void Editor::refuseOnCheckerFailure(const std::string& why) {
+    std::lock_guard lock(m_sandboxLock);
+    SandboxVerdict sv;
+    sv.path = m_sandboxCurrent;
+    sv.verdict = QD_SANDBOX_CRASHED;
+    sv.reason = "the media checker failed: " + why;
+    m_sandboxDone.push_back(std::move(sv));
+    m_sandboxPending.clear();
+}
+
+void Editor::checkThenImport(const std::vector<std::string>& paths) {
+    if (paths.empty() || m_exporting || !m_project) return;
+    startSandbox();
+    // One import at a time, and the interface never waits for it. The join that used to be here ran on the thread that
+    // draws the window, so a checker that took a moment froze the program - which is the freeze the owner reported on
+    // the Import button and on a double-click in the project panel, both of which come through here before a single
+    // file has been imported. A second import while the checker is working is added to what the running thread checks
+    // next. Only a scripted run waits, in checkThenImportAndWait below, and a script has no window to keep alive.
+    bool start = false;
+    {
+        std::lock_guard lock(m_sandboxLock);
+        m_sandboxPending.insert(m_sandboxPending.end(), paths.begin(), paths.end());
+        m_sandboxTotal += paths.size();
+        m_sandboxBusy = true;
+        if (!m_sandboxRunning.exchange(true)) start = true;
+    }
+    if (!start) return;
+    // The previous thread has finished (m_sandboxRunning was false), so this join returns at once.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    m_sandboxThread = std::thread([this] {
+        // An exception that leaves this thread ends the whole program: std::terminate, no message, no dump the user
+        // can find. Pressing Import would sometimes close the program outright, and this is the only thread the import
+        // starts. Whatever goes wrong in the checker becomes a refused file with its own words, which the interface
+        // already shows and logs, and the drain is still posted so the window settles instead of staying busy.
+        try {
+        if (m_sandboxStart.joinable()) m_sandboxStart.join();
+        for (;;) {
+            std::string p;
+            {
+                std::lock_guard lock(m_sandboxLock);
+                if (m_sandboxPending.empty()) break;
+                p = m_sandboxPending.front();
+                m_sandboxPending.erase(m_sandboxPending.begin());
+                m_sandboxCurrent = p;
+            }
+            qd_sandbox_frame f{};
+            const int v = qd_sandbox_first_frame(p.c_str(), &f);
+            SandboxVerdict sv;
+            sv.path = p;
+            sv.verdict = v;
+            sv.reason = f.reason ? f.reason : "";
+            {
+                std::lock_guard lock(m_sandboxLock);
+                m_sandboxDone.push_back(std::move(sv));
+            }
+            ++m_sandboxFinished;
+            m_host.post([this] { drainSandbox(); });
+        }
+        } catch (const std::exception& e) {
+            refuseOnCheckerFailure(e.what());
+        } catch (...) {
+            refuseOnCheckerFailure("an exception with no message");
+        }
+        m_sandboxBusy = false;
+        m_sandboxRunning = false;
+        m_host.post([this] { drainSandbox(); });
+    });
+}
+
+void Editor::checkThenImportAndWait(const std::vector<std::string>& paths) {
+    checkThenImport(paths);
+    // checkThenImport's worker joins the start thread before it asks the worker about any file, so joining the worker
+    // is the whole wait: every verdict is in m_sandboxDone by the time it returns. Draining here applies them on this
+    // thread instead of waiting for a window to paint.
+    if (m_sandboxThread.joinable()) m_sandboxThread.join();
+    drainSandbox();
+}
+
+void Editor::drainSandbox() {
+    std::vector<SandboxVerdict> done;
+    {
+        std::lock_guard lock(m_sandboxLock);
+        done.swap(m_sandboxDone);
+    }
+    if (done.empty()) {
+        m_host.invalidate();
+        return;
+    }
+    std::vector<std::string> accepted;
+    std::string refused;
+    for (const auto& d : done) {
+        // Unsupported means the worker read the file safely and cannot decode it yet; the import decides what to do
+        // with a kind it does not know, as it always has. Unavailable means there is no worker on this platform or it
+        // failed verification: the file is imported in-process as before, and the log says so once.
+        if (d.verdict == QD_SANDBOX_OK || d.verdict == QD_SANDBOX_UNSUPPORTED) {
+            accepted.push_back(d.path);
+        } else if (d.verdict == QD_SANDBOX_UNAVAILABLE) {
+            {
+                std::lock_guard lock(m_sandboxLock);
+                if (m_sandboxState == 2 && m_sandboxWhy.empty()) m_sandboxWhy = d.reason;
+            }
+            accepted.push_back(d.path);
+        } else {
+            refused += "\n" + u8str(u8path(d.path).filename()) + ": " + d.reason;
+            logEvent("Media not imported", u8str(u8path(d.path).filename()) + " · " + d.reason);
+        }
+    }
+    {
+        std::lock_guard lock(m_sandboxLock);
+        if (m_sandboxState == 2 && !m_sandboxWhy.empty() && !m_sandboxLogged) {
+            m_sandboxLogged = true;
+            logEvent("Isolated media checker",
+                     "not available on this computer, so files are read in-process: " + m_sandboxWhy);
+        }
+    }
+    if (!accepted.empty()) {
+        const std::size_t before = m_media.size();
+        importFiles(accepted);
+        if (m_sandboxSelectFirst) {
+            m_sandboxSelectFirst = false;
+            if (m_media.size() > before) m_selectedMedia = int(before);
+        }
+    }
+    if (!refused.empty())
+        m_host.ask("Import", "Some files were not imported: they made the isolated media checker stop. They may be "
+                             "damaged or crafted to attack the program." + refused, 1);
+    m_host.invalidate();
+}
+
 void Editor::dropFiles(const std::vector<std::string>& paths, float, float) {
     if (!m_project && !newProject()) return;
     const std::size_t before = m_media.size();
-    importFiles(paths);
     m_focus = "project";
-    if (m_media.size() > before) m_selectedMedia = int(before);
+    // The files are checked first, so the selection is made when they arrive rather than here.
+    m_sandboxSelectFirst = true;
+    m_sandboxSelectFrom = before;
+    checkThenImport(paths);
 }
 
 void Editor::askThumb(const MediaView& m) {
@@ -613,8 +920,12 @@ void Editor::askThumb(const MediaView& m) {
         int w = 0, h = 0;
         std::vector<std::uint8_t> px;
         if (qd_media_thumbnail(path.c_str(), at, 320, 180, nullptr, 0, &w, &h) == 1) {
-            px.resize(std::size_t(w) * std::size_t(h) * 4);
-            if (qd_media_thumbnail(path.c_str(), at, 320, 180, px.data(), w * 4, &w, &h) != 1) px.clear();
+            const int allocW = w, allocH = h;
+            px.resize(std::size_t(allocW) * std::size_t(allocH) * 4);
+            // The second call reports the size it actually wrote. If that is not the size the buffer was made for, the
+            // buffer no longer matches the picture and a paint would read past its end - so it is dropped instead.
+            if (qd_media_thumbnail(path.c_str(), at, 320, 180, px.data(), allocW * 4, &w, &h) != 1 || w != allocW || h != allocH)
+                px.clear();
         }
         {
             std::lock_guard lock(m_thumbMutex);
@@ -639,6 +950,17 @@ void Editor::openInSource(int index) {
     const MediaView m = m_media[std::size_t(index)];
     closeSource();
     qd_media_info info{};
+    if (!m.online) {
+        // Board States: the Source monitor shows Media Offline, the file's name and where it was, and Link Media…
+        m_src.path = m.path;
+        m_src.name = m.name;
+        m_src.offline = true;
+        m_sourceActive = true;
+        m_host.invalidate();
+        return;
+    }
+    // Each call traced: the double-click hung inside this function and the trace named the click but not the call.
+    scriptTrace("openInSource: probing %s", m.path.c_str());
     if (!qd_media_probe(m.path.c_str(), &info)) {
         m_host.ask("Source", "The file cannot be read:\n" + lastError(), 1);
         return;
@@ -650,6 +972,7 @@ void Editor::openInSource(int index) {
     m_src.hasVideo = info.has_video != 0;
     m_src.hasAudio = info.has_audio != 0;
     // Its own little project: the file alone on V1 / A1, played by its own playback (with its sound).
+    scriptTrace("openInSource: probed");
     m_src.project = qd_project_new("Source");
     const int fpsNum = int(std::lround(m_src.fps * 1000)), fpsDen = 1000;
     m_src.seq = qd_sequence_add(m_src.project, "Source", info.width > 0 ? info.width : 1920, info.height > 0 ? info.height : 1080,
@@ -657,11 +980,21 @@ void Editor::openInSource(int index) {
     const qd_id v = qd_track_add(m_src.project, m_src.seq, QD_TRACK_VIDEO);
     const qd_id a = qd_track_add(m_src.project, m_src.seq, QD_TRACK_AUDIO);
     qd_id ids[4];
+    scriptTrace("openInSource: tracks added");
     qd_clip_add_media_linked(m_src.project, m_src.seq, m_src.hasVideo ? v : 0, m_src.hasAudio ? a : 0, m.path.c_str(), 0, 0,
                              m_src.duration, ids, 4);
+    scriptTrace("openInSource: clip added");
     m_src.pb = qd_playback_create(m_src.project, m_src.seq, 0.5f);
+    scriptTrace("openInSource: playback created");
     if (m_src.pb) qd_playback_seek(m_src.pb, 0);
+    scriptTrace("openInSource: sought");
     m_sourceActive = true;
+    // Opening a clip belongs in the Source monitor, so that is where the program shows it: the panel becomes the visible
+    // tab of whatever stack holds it, and if the workspace has no Source panel at all it is docked beside the Program
+    // monitor - never left to dock into whichever stack is largest, which is the timeline's, where a clip has no place.
+    workspaceCall("workspace.open", "\"panel\":\"source\",\"near\":\"program\"");
+    workspaceCall("workspace.activate", "\"panel\":\"source\"");
+    m_focus = "source";
     m_host.invalidate();
 }
 
@@ -715,14 +1048,176 @@ void Editor::markIn(bool program, bool out) {
 void Editor::addMarker() {
     if (!m_project) return;
     const std::string j = "{\"time\":" + std::to_string(m_position) + ",\"color\":\"green\",\"type\":\"comment\"}";
-    if (qd_marker_add(m_project, m_seq, 0, j.c_str())) edited();
+    const qd_id id = qd_marker_add(m_project, m_seq, 0, j.c_str());
+    if (!id) return;
+    m_selectedMarker = std::to_string(id);
+    edited();
+}
+
+// Sequence > Render In to Out and Render Selection: qd_render_previews blocks until every frame is stored, so it
+// runs on a worker with the same progress report the export uses; the interface stays live and the render bar fills
+// in as it goes.
+void Editor::renderPreviews(double from, double to) {
+    if (m_rendering || !m_project || to <= from) return;
+    m_rendering = true;
+    m_renderProgress = 0.f;
+    if (m_renderThread.joinable()) m_renderThread.join();
+    m_renderThread = std::thread([this, from, to] {
+        struct Ctx { Editor* e; };
+        Ctx ctx{this};
+        (void)qd_render_previews(m_project, m_seq, from, to, 0,
+                                 [](double p, void* user) {
+                                     auto* e = static_cast<Ctx*>(user)->e;
+                                     e->m_host.post([e, p] {
+                                         e->m_renderProgress = float(p);
+                                         e->m_host.invalidate();
+                                     });
+                                 },
+                                 &ctx);
+        m_host.post([this] {
+            // A host that runs the post inline would be joining this very thread: only join from another one.
+            if (m_renderThread.joinable() && m_renderThread.get_id() != std::this_thread::get_id())
+                m_renderThread.join();
+            m_rendering = false;
+            m_renderProgress = 1.f;
+            m_host.invalidate();
+        });
+    });
+}
+
+// Sequence > Delete Render Files In to Out: the stored frames over In to Out, gone. The render bar on the ruler is
+// what shows them, so it is repainted.
+void Editor::deleteRenderFilesInToOut() {
+    if (!m_project || m_in < 0 || m_out <= m_in) return;
+    const int removed = qd_render_cache_delete(m_project, m_seq, m_in, m_out);
+    if (removed > 0) m_host.invalidate();
+}
+
+// Edit > Duplicate: a copy of each selected clip, directly after it on its own track, with the same source range.
+void Editor::duplicateSelected() {
+    if (!m_project) return;
+    std::set<qd_id> made;
+    const std::vector<ClipView> clips = m_clips;  // adding changes m_clips
+    for (const auto& c : clips) {
+        if (!m_selected.count(c.id) || c.track >= m_tracks.size() || c.kind != "media" || c.media.empty()) continue;
+        const qd_id id = qd_clip_add_media(m_project, m_seq, m_tracks[c.track].id, c.media.c_str(),
+                                           c.start + c.duration, c.sourceIn, c.duration);
+        if (id) made.insert(id);
+    }
+    if (made.empty()) return;
+    m_selected = made;  // the copies are what a second Duplicate would copy
+    edited();
+}
+
+// Clip > Extend Selected Edit to Playhead: the out edge of each selected clip, out to the playhead. A clip that
+// already reaches past it is left alone, so the command never shortens anything.
+void Editor::extendEditToPlayhead() {
+    if (!m_project) return;
+    bool any = false;
+    for (const auto& c : m_clips) {
+        if (!m_selected.count(c.id)) continue;
+        if (m_position <= c.start + c.duration + 1e-9) continue;
+        if (qd_clip_trim(m_project, m_seq, c.id, c.start, m_position - c.start) == 1) any = true;
+    }
+    if (any) edited();
+}
+
+bool Editor::anySelectedOnTrack(bool video) const {
+    for (const auto& c : m_clips)
+        if (m_selected.count(c.id) && c.track < m_tracks.size() && m_tracks[c.track].video == video) return true;
+    return false;
+}
+
+// Clip > Apply Video/Audio Transition: the cross dissolve the engine ships, at each selected clip's in point. A clip
+// shorter than the default takes half of itself, so the transition always fits inside the clip it belongs to.
+void Editor::applyTransition(bool video) {
+    if (!m_project || m_selected.empty()) return;
+    bool any = false;
+    for (const auto& c : m_clips) {
+        if (!m_selected.count(c.id) || c.track >= m_tracks.size() || m_tracks[c.track].video != video) continue;
+        const double len = std::min(1.0, c.duration * 0.5);
+        if (len <= 0) continue;
+        if (qd_clip_set_transition(m_project, m_seq, c.id, "transition.dissolve", len) == 1) any = true;
+    }
+    if (any) edited();
+}
+
+// A marker over the selection, In to Out on the sequence (Premiere's Mark Selection): it keeps its range through
+// an edit before it, where a point marker at the same place would not.
+void Editor::markSelection() {
+    if (!m_project || m_in < 0 || m_out <= m_in) return;
+    const std::string j = "{\"time\":" + std::to_string(m_in) + ",\"duration\":" + std::to_string(m_out - m_in) +
+                          ",\"color\":\"green\",\"type\":\"comment\"}";
+    const qd_id id = qd_marker_add(m_project, m_seq, 0, j.c_str());
+    if (!id) return;
+    m_selectedMarker = std::to_string(id);
+    edited();
+}
+
+int Editor::selectedMarkerRow() const {
+    if (m_selectedMarker.empty()) return -1;
+    for (std::size_t i = 0; i < m_markers.size(); ++i)
+        if (m_markers[i].at("id").asString() == m_selectedMarker) return int(i);
+    return -1;
+}
+
+void Editor::clearSelectedMarker() {
+    const int row = selectedMarkerRow();
+    if (!m_project || row < 0) return;
+    qd_marker_remove(m_project, m_seq, 0, idOf(m_markers[std::size_t(row)].at("id")));
+    m_selectedMarker.clear();
+    edited();
+}
+
+// The comment, in the text dialog the graphics layers already use. Everything else about the marker is carried over
+// unchanged, so editing the words cannot move the marker or change its colour.
+void Editor::editSelectedMarker() {
+    const int row = selectedMarkerRow();
+    if (!m_project || row < 0) return;
+    const Json mk = m_markers[std::size_t(row)];
+    const std::string comment = mk.at("comment").isString() ? mk.at("comment").asString() : "";
+    askText("Edit Marker", comment, [this, mk](const std::string& t) {
+        const std::string j = "{\"id\":\"" + mk.at("id").asString() + "\",\"time\":" +
+                              std::to_string(mk.at("time").asNumber()) +
+                              ",\"duration\":" + std::to_string(mk.at("duration").asNumber()) +
+                              ",\"color\":\"" + mk.at("color").asString() + "\",\"type\":\"" +
+                              (mk.at("type").isString() ? mk.at("type").asString() : "comment") +
+                              "\",\"comment\":" + Json(t).dump() + "}";
+        if (qd_marker_update(m_project, m_seq, 0, j.c_str()) == 1) edited();
+    });
+}
+
+double Editor::fitPxPerSec() const {
+    if (m_tlArea.w <= 0 || m_duration <= 0) return 16;
+    return std::max(0.5, double(m_tlArea.w - 40) / m_duration);
 }
 
 void Editor::zoomToSequence() {
     if (m_tlArea.w <= 0) return;
     m_scrollSec = 0;
-    m_pxPerSec = m_duration > 0 ? std::max(0.5, double(m_tlArea.w - 40) / m_duration) : 16;
+    m_pxPerSec = fitPxPerSec();
     m_host.invalidate();
+}
+
+void Editor::setZoomPercent(double percent) {
+    if (percent <= 0) {  // Fit
+        zoomToSequence();
+        return;
+    }
+    // The playhead stays where it is on screen: zooming about the left edge would throw away the place the owner was
+    // working at, which is the same defect as a control that answers only where you are not looking.
+    const double anchor = m_scrollSec + double(m_tlArea.w) / 2.0 / m_pxPerSec;
+    m_pxPerSec = std::clamp(fitPxPerSec() * percent / 100.0, 0.5, 4000.0);
+    m_scrollSec = std::max(0.0, anchor - double(m_tlArea.w) / 2.0 / m_pxPerSec);
+    m_host.invalidate();
+}
+
+std::string Editor::zoomLabel() const {
+    const double fit = fitPxPerSec();
+    if (fit <= 0) return "Fit";
+    const double pct = m_pxPerSec / fit * 100.0;
+    if (std::abs(pct - 100.0) < 1.0) return "Fit";
+    return std::to_string(int(std::lround(pct))) + "%";
 }
 
 void Editor::exportMedia() {
@@ -767,10 +1262,145 @@ const std::map<std::string, std::string, std::less<>> kPanelOf{
     {"Effect Controls", "effect_controls"}, {"Effects", "effects"}, {"Essential Graphics", "essential_graphics"},
     {"Essential Sound", "essential_sound"}, {"Events", "events"}, {"History", "history"}, {"Info", "info"},
     {"Lumetri Color", "lumetri_color"}, {"Lumetri Scopes", "scopes"}, {"Markers", "markers"}, {"Media Browser", "media_browser"},
-    {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Progress", "progress"}, {"Project", "project"},
+    {"Metadata", "metadata"}, {"Program Monitor", "program"}, {"Export Queue", "export_queue"}, {"Progress", "progress"}, {"Project", "project"},
     {"Reference Monitor", "reference_monitor"}, {"Source Monitor", "source"}, {"Text", "text"}, {"Timecode", "timecode"},
     {"Timelines", "timeline"}, {"Tools", "tools"}};
 }  // namespace
+
+namespace {
+// Why a command the menus show cannot run. Two tables, because the two answers are different work:
+//   notPossible - the engine has no way to do it at all (no C API call exists for it)
+//   notWired    - the engine can do it and the program does not call it yet (the call is named)
+// A command in neither table is disabled by the state of the project (nothing selected, nothing to undo); the state
+// is answered below. Every disabled row carries one of the three, which the test
+// filmdraft2027_every_disabled_command_says_why enforces.
+const std::map<std::string, std::string, std::less<>>& notPossible() {
+    static const std::map<std::string, std::string, std::less<>> t{
+        {"Render Audio", "the render cache holds picture frames; there is no separate audio render"},
+        {"Render Effects In to Out", "the render pass stores only the frames that need it; there is no separate effects-only pass"},
+        {"Capture…", "capturing from a device is not in the engine yet"},
+        {"Batch Capture…", "capturing from a device is not in the engine yet"},
+        {"Import from Media Browser", "there is no media browser to import from yet"},
+        {"Project Manager…", "consolidating and trimming a project is not in the engine yet"},
+        {"Find…", "searching a project is not in the engine yet"},
+        {"Find Faces", "face detection is not in the engine yet"},
+        {"Edit Original", "opening a clip in the program that made it is not in the engine yet"},
+        {"Make Offline…", "the engine has no offline state for media yet"},
+        {"Make Subclip…", "subclips are not in the engine yet"},
+        {"Edit Subclip…", "subclips are not in the engine yet"},
+        {"Scene Edit Detection…", "content analysis is not in the engine yet"},
+        {"Analyze Content…", "content analysis is not in the engine yet"},
+        {"Group", "grouping clips is not in the engine yet (linking is)"},
+        {"Ungroup", "grouping clips is not in the engine yet (linking is)"},
+        {"Merge Clips…", "merging clips is not in the engine yet"},
+        {"Sequence Settings…", "a sequence's settings cannot be changed after it is made yet"},
+        {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
+        {"Delete Tracks…", "the engine adds a track but cannot remove one yet"},
+        {"Add Chapter Marker…", "the engine's markers have no chapter kind yet"},
+        {"Add Segmentation Marker…", "the engine's markers have no segmentation kind yet"},
+        {"Install Graphics Template…", "graphics templates are not in the engine yet"},
+        {"Upgrade Caption to Graphic", "graphics templates are not in the engine yet"},
+        {"Export As Graphics Template…", "graphics templates are not in the engine yet"},
+        {"Replace Fonts in Projects…", "the engine lists fonts but cannot replace them yet"},
+    };
+    return t;
+}
+
+const std::map<std::string, std::string, std::less<>>& notWired() {
+    static const std::map<std::string, std::string, std::less<>> t{
+        {"Close", "not wired yet: qd_project_free closes the open project"},
+        {"Close All Projects", "not wired yet: qd_project_free closes the open project"},
+        {"Refresh All Projects", "not wired yet: qd_project_open re-reads it"},
+        {"Save All", "not wired yet: qd_project_save saves the open project"},
+        {"Cut", "not wired yet: the program has no clipboard (the engine splits and removes clips)"},
+        {"Paste", "not wired yet: the program has no clipboard"},
+        {"Paste Insert", "not wired yet: the program has no clipboard"},
+        {"Rename…", "not wired yet: the engine renames bins, not clips"},
+        {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
+        {"Selection Follows Playhead", "not wired yet: the program's own setting"},
+        {"Show Through Edits", "not wired yet: the program's own view setting"},
+        {"Ripple Sequence Markers", "not wired yet: qd_marker_update moves them one by one"},
+        {"Show Rulers", "not wired yet: the program has no rulers"},
+        {"Show Guides", "not wired yet: the program has no guides"},
+        {"Lock Guides", "not wired yet: the program has no guides"},
+        {"Add Guide…", "not wired yet: the program has no guides"},
+        {"Clear Guides", "not wired yet: the program has no guides"},
+        {"Snap in Program Monitor", "not wired yet: qd_snap snaps in the timeline"},
+        {"Workspaces Bar", "not wired yet: the workspace layout is the engine's"},
+        {"FilmDraft Pro Help…", "not wired yet: no help content is shipped"},
+        {"Learn", "not wired yet: no help content is shipped"},
+        {"What's New in 2027", "not wired yet: no help content is shipped"},
+        {"Release Notes", "not wired yet: no help content is shipped"},
+        {"Updates…", "not wired yet: there is no update check"},
+        {"Show Logs", "not wired yet: the program keeps no log the interface can show"},
+        {"Copy System Info", "not wired yet: qd_hardware_info_json has the facts"},
+        {"Send Feedback…", "not wired yet: there is nowhere to send it"},
+    };
+    return t;
+}
+
+const std::string* lookUp(const std::map<std::string, std::string, std::less<>>& m, const std::string& k) {
+    const auto it = m.find(k);
+    return it == m.end() ? nullptr : &it->second;
+}
+}  // namespace
+
+std::string Editor::disabledReason(const std::string& cmd) const {
+    if (enabled(cmd)) return {};
+    if (const std::string* r = lookUp(notPossible(), cmd)) return *r;
+    if (const std::string* r = lookUp(notWired(), cmd)) return *r;
+    // Disabled by the state of the project: say which state.
+    if (!m_project) return "open or make a project first";
+    if (m_exporting) return "wait for the export to finish";
+    if (cmd == "Revert") return m_projectPath.empty() ? "this project has not been saved yet" : "there are no unsaved changes";
+    if (cmd == "Undo") return "nothing to undo";
+    if (cmd == "Redo") return "nothing to redo";
+    if (cmd == "Trim Edit" || cmd == "Multi-Camera View") return "open a sequence first";
+    if (cmd.rfind("Select Camera ", 0) == 0) return "turn on Multi-Camera View first";
+    if (cmd == "Media…") return m_duration > 0 ? "wait for the export to finish" : "open a sequence with something in it first";
+    if (cmd == "Select All") return "there is nothing in the timeline";
+    if (cmd == "Link Media…") return "every clip's media is online";
+    if (cmd == "Speed/Duration…")
+        return m_selected.empty() ? "select a clip first" : "a generator has no media speed to change";
+    if (cmd == "Create Proxies…") return "there is no video media to make proxies for";
+    if (cmd == "export-frame" || cmd == "Export Frame") return "open a sequence first";
+    if (cmd == "Insert" || cmd == "Overwrite") return "open something in the Source Monitor first";
+    if (cmd == "Add Edit" || cmd == "Add Edit to All Tracks") return "there is nothing in the timeline";
+    if (cmd == "Lift" || cmd == "Extract") return "set In and Out points first";
+    if (cmd == "Go to Next Marker" || cmd == "Go to Previous Marker" || cmd == "Clear Markers") return "there are no markers";
+    if (cmd == "Mark Selection") return "set In and Out points first";
+    if (cmd == "Clear Selected Marker" || cmd == "Edit Marker…")
+        return m_markers.empty() ? "there are no markers" : "select a marker in the Markers panel first";
+    if (cmd == "Match Frame") return "there is nothing in the timeline";
+    if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame")
+        return "select one clip and open its media in the Source Monitor first";
+    if (cmd == "From Bin") return "select one Project item first";
+    if (cmd == "layer:text" || cmd == "layer:caption") return "open a sequence first";
+    if (cmd == "Ripple Delete") return "select a clip, or click an empty stretch of a track to select the gap";
+    if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
+        return "select a clip first";
+    if (cmd == "Audio Gain…") return "select a clip first";
+    if (cmd == "Enable" || cmd == "Duplicate") return "select a clip first";
+    if (cmd == "Add Tracks…") return "open a sequence first";
+    if (cmd == "Make Subsequence") return m_seq == 0 ? "open a sequence first" : "mark an in and an out first";
+    if (cmd == "Copy") return "select a clip first";
+    if (cmd == "Create Multi-Camera Source Sequence…") return "select two or more clips first";
+    if (cmd == "Normalize Mix Track…") return "select a clip on an audio track first";
+    if (cmd == "Auto Ducking…") return "select a clip on an audio track first";
+    if (cmd == "Paste Attributes…")
+        return !m_attrClip.filled ? "copy a clip first"
+             : m_attrClip.sequence != m_seq ? "copy a clip in this sequence first"
+             : m_selected.empty() ? "select a clip first" : "";
+    if (cmd == "Remove Attributes…") return "select a clip first";
+    if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out") return "set In and Out points first";
+    if (cmd == "Render Selection") return "select a clip first";
+    if (cmd == "Extend Selected Edit to Playhead") return "select a clip that ends before the playhead";
+    if (cmd == "Apply Video Transition") return "select a video clip first";
+    if (cmd == "Apply Audio Transition") return "select an audio clip first";
+    if (cmd == "Apply Default Transitions to Selection") return "select a clip first";
+    if (cmd == "Reverse Match Frame") return "open a clip in the Source Monitor first";
+    return {};  // nothing known: the test fails on this rather than the row staying silent
+}
 
 bool Editor::enabled(const std::string& cmd) const {
     const bool p = m_project != nullptr, idle = !m_exporting;
@@ -790,11 +1420,33 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd.rfind("Select Camera ", 0) == 0) return m_multicam.on;
     if (cmd == "Media…") return idle && m_duration > 0;
     if (cmd == "Undo" || cmd == "Redo") return idle;
-    if (cmd == "Clear" || cmd == "Ripple Delete" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" ||
-        cmd == "Cut" || cmd == "Rename…")
+    if (cmd == "Ripple Delete") return idle && (!m_selected.empty() || m_gap.track != 0);
+    if (cmd == "Clear" || cmd == "Deselect All" || cmd == "Unlink" || cmd == "Nest…" || cmd == "Cut" || cmd == "Rename…")
         return idle && !m_selected.empty();
     if (cmd == "Select All") return !m_clips.empty();
     if (cmd == "Audio Gain…") return idle && !m_selected.empty();
+    if (cmd == "Enable" || cmd == "Duplicate") return idle && !m_selected.empty();
+    if (cmd == "Add Tracks…") return idle && m_seq != 0;
+    if (cmd == "Make Subsequence") return idle && m_seq != 0 && m_in >= 0 && m_out > m_in;
+    if (cmd == "Copy") return idle && !m_selected.empty();
+    if (cmd == "Create Multi-Camera Source Sequence…") return idle && m_selected.size() >= 2;
+    if (cmd == "Normalize Mix Track…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
+    if (cmd == "Auto Ducking…") return idle && !m_selected.empty() && trackOfClip(*m_selected.begin()) != 0;
+    if (cmd == "Paste Attributes…")
+        return idle && !m_selected.empty() && m_attrClip.filled && m_attrClip.sequence == m_seq;
+    if (cmd == "Remove Attributes…") return idle && !m_selected.empty();
+    if (cmd == "Delete Render Files In to Out" || cmd == "Render In to Out")
+        return idle && !m_rendering && m_in >= 0 && m_out > m_in;
+    if (cmd == "Render Selection") return idle && !m_rendering && !m_selected.empty();
+    if (cmd == "Extend Selected Edit to Playhead") {
+        return idle && std::any_of(m_clips.begin(), m_clips.end(), [this](const ClipView& c) {
+                   return m_selected.count(c.id) && m_position > c.start + c.duration + 1e-9;
+               });
+    }
+    if (cmd == "Apply Video Transition") return idle && anySelectedOnTrack(true);
+    if (cmd == "Apply Audio Transition") return idle && anySelectedOnTrack(false);
+    if (cmd == "Apply Default Transitions to Selection") return idle && !m_selected.empty();
+    if (cmd == "Reverse Match Frame") return idle && !m_src.path.empty();
     if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame") return idle && m_selected.size() == 1 && !m_src.path.empty();
     if (cmd == "From Bin") return idle && m_selected.size() == 1 && m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size();
     if (cmd == "Link Media…") return std::any_of(m_media.begin(), m_media.end(), [](const MediaView& m) { return !m.online; });
@@ -805,11 +1457,15 @@ bool Editor::enabled(const std::string& cmd) const {
     if (cmd == "Insert" || cmd == "Overwrite") return idle && !m_src.path.empty();
     if (cmd == "Add Edit" || cmd == "Add Edit to All Tracks") return idle && !m_clips.empty();
     if (cmd == "Lift" || cmd == "Extract") return idle && m_in >= 0 && m_out > m_in;
-    if (cmd == "Zoom In" || cmd == "Zoom Out" || cmd == "Snap in Timeline" || cmd == "Linked Selection") return true;
+    if (cmd == "Zoom In" || cmd == "Zoom Out" || cmd == "Snap in Timeline" || cmd == "Linked Selection" ||
+        cmd == "High Quality Playback")
+        return true;
     if (cmd == "Mark In" || cmd == "Mark Out" || cmd == "Add Marker" || cmd == "Go to In" || cmd == "Go to Out" ||
         cmd == "Clear In" || cmd == "Clear Out" || cmd == "Clear In and Out" || cmd == "Mark Clip")
         return true;
     if (cmd == "Go to Next Marker" || cmd == "Go to Previous Marker" || cmd == "Clear Markers") return !m_markers.empty();
+    if (cmd == "Mark Selection") return idle && m_in >= 0 && m_out > m_in;
+    if (cmd == "Clear Selected Marker" || cmd == "Edit Marker…") return idle && selectedMarkerRow() >= 0;
     if (cmd == "Match Frame") return !m_clips.empty();
     if (cmd == "Delete Render Files") return true;
     return false;
@@ -817,6 +1473,7 @@ bool Editor::enabled(const std::string& cmd) const {
 
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "High Quality Playback") return m_quality > 0.75f;
     if (cmd == "Multi-Camera View") return m_multicam.on;
     if (cmd.rfind("Select Camera ", 0) == 0) return activeAngle() + 1 == std::atoi(cmd.c_str() + 14);
     if (cmd == "Linked Selection") return m_linked;
@@ -836,6 +1493,15 @@ bool Editor::checked(const std::string& cmd) const {
         };
         return has(m_workspace.at("layout"));
     }
+    return false;
+}
+
+bool Editor::openPanelById(const std::string& id) {
+    for (const auto& [label, panel] : kPanelOf)
+        if (panel == id) {
+            command(label);
+            return true;
+        }
     return false;
 }
 
@@ -879,7 +1545,18 @@ void Editor::command(const std::string& cmd) {
     }
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
         if (checked(cmd)) workspaceCall("workspace.close", "\"panel\":\"" + it->second + "\"");
-        else workspaceCall("workspace.open", "\"panel\":\"" + it->second + "\"");
+        else {
+            // Where a panel goes when the board does not draw it: the monitors open beside the Program monitor, the
+            // panels of the right column beside Properties. The board's own placement still wins when it has one.
+            static const std::map<std::string, std::string, std::less<>> kPanelNear{
+                {"source", "program"},        {"reference_monitor", "program"}, {"effect_controls", "source"},
+                {"audio_clip_mixer", "source"}, {"metadata", "source"},         {"timeline", "program"},
+                {"essential_graphics", "properties"}, {"lumetri_color", "properties"}, {"scopes", "properties"},
+                {"essential_sound", "properties"}, {"audio_mixer", "essential_sound"}, {"events", "project"}};
+            const auto near = kPanelNear.find(it->second);
+            workspaceCall("workspace.open", "\"panel\":\"" + it->second +
+                                                 (near == kPanelNear.end() ? "" : "\",\"near\":\"" + near->second) + "\"");
+        }
         saveWorkspace();
         m_host.invalidate();
         return;
@@ -894,6 +1571,7 @@ void Editor::command(const std::string& cmd) {
             stopPlayback();
             if (m_project) qd_project_free(m_project);
             m_project = nullptr;
+            m_attrClip = AttrClipboard{};  // attributes of a closed project are not pasted into the next one
             m_dirty = false;
             m_home = true;
             m_host.invalidate();
@@ -904,6 +1582,7 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Save As…") { save(true); return; }
     if (cmd == "Save a Copy…") {
         const std::string path = m_host.saveFile("Save a Copy", {kProjectTypes.front()}, "fdproj", m_projectName + " copy");
+        if (!path.empty() && m_seq) qd_project_set_active_sequence(m_project, m_seq);
         if (!path.empty() && qd_project_save(m_project, path.c_str(), QD_DOC_MOVIE, 0) != 1)
             m_host.ask("Save a Copy", "The copy was not saved:\n" + lastError(), 1);
         return;
@@ -929,7 +1608,13 @@ void Editor::command(const std::string& cmd) {
         if (qd_clips_unlink(m_project, m_seq, ids.data(), int(ids.size())) >= 0) edited();
         return;
     }
+    if (cmd == "Copy") { copyAttributes(); return; }
+    if (cmd == "Create Multi-Camera Source Sequence…") { openClipDialog("multicam"); return; }
+    if (cmd == "Normalize Mix Track…") { openClipDialog("normalize-track"); return; }
+    if (cmd == "Auto Ducking…") { openClipDialog("auto-duck"); return; }
+    if (cmd == "Paste Attributes…") { openClipDialog("paste-attrs"); return; }
     if (cmd == "Nest…") { openClipDialog("nest"); return; }
+    if (cmd == "Remove Attributes…") { openClipDialog("remove-attrs"); return; }
     if (cmd == "Link Media…") { openLinkMedia(); return; }
     if (cmd == "From Source Monitor" || cmd == "From Source Monitor, Match Frame" || cmd == "From Bin") { replaceSelected(cmd); return; }
     if (cmd == "Speed/Duration…") { openClipDialog("speed"); return; }
@@ -948,6 +1633,12 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Lift") { liftExtract(false); return; }
     if (cmd == "Extract") { liftExtract(true); return; }
+    // The zoom ladder: "zoom:set:<percent>", 0 for Fit. One command so the menu, a shortcut and a test all take the
+    // same path, and so the ladder cannot drift from what the chip says it is showing.
+    if (cmd.rfind("zoom:set:", 0) == 0) {
+        setZoomPercent(std::atof(cmd.c_str() + 9));
+        return;
+    }
     if (cmd == "Zoom In") { m_pxPerSec = std::min(2000.0, m_pxPerSec * 1.5); m_host.invalidate(); return; }
     if (cmd == "Zoom Out") { m_pxPerSec = std::max(0.5, m_pxPerSec / 1.5); m_host.invalidate(); return; }
     if (cmd == "Snap in Timeline") { m_snap = !m_snap; m_host.invalidate(); return; }
@@ -973,6 +1664,9 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Add Marker") { addMarker(); return; }
+    if (cmd == "Mark Selection") { markSelection(); return; }
+    if (cmd == "Clear Selected Marker") { clearSelectedMarker(); return; }
+    if (cmd == "Edit Marker…") { editSelectedMarker(); return; }
     if (cmd == "Go to Next Marker" || cmd == "Go to Previous Marker") {
         const bool next = cmd == "Go to Next Marker";
         double best = next ? 1e18 : -1;
@@ -987,6 +1681,53 @@ void Editor::command(const std::string& cmd) {
     if (cmd == "Clear Markers") {
         for (const auto& m : m_markers) qd_marker_remove(m_project, m_seq, 0, idOf(m.at("id")));
         edited();
+        return;
+    }
+    if (cmd == "High Quality Playback") {  // Premiere's: the frame as it will be exported, or half of it while scrubbing
+        m_quality = m_quality > 0.75f ? 0.5f : 1.0f;
+        if (m_pb) qd_playback_set_quality(m_pb, m_quality);
+        m_host.invalidate();
+        return;
+    }
+    if (cmd == "Make Subsequence") { makeSubsequence(); return; }
+    if (cmd == "Add Tracks…") { askAddTracks(); return; }
+    if (cmd == "Duplicate") { duplicateSelected(); return; }
+    if (cmd == "Delete Render Files In to Out") { deleteRenderFilesInToOut(); return; }
+    if (cmd == "Render In to Out") { renderPreviews(m_in, m_out); return; }
+    if (cmd == "Render Selection") {
+        double from = -1, to = -1;
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id)) {
+                if (from < 0 || c.start < from) from = c.start;
+                if (to < 0 || c.start + c.duration > to) to = c.start + c.duration;
+            }
+        renderPreviews(from, to);
+        return;
+    }
+    if (cmd == "Extend Selected Edit to Playhead") { extendEditToPlayhead(); return; }
+    if (cmd == "Apply Video Transition") { applyTransition(true); return; }
+    if (cmd == "Apply Audio Transition") { applyTransition(false); return; }
+    if (cmd == "Apply Default Transitions to Selection") { applyTransition(true); applyTransition(false); return; }
+    if (cmd == "Enable") {  // Clip > Enable: off when every selected clip is on, on when any of them is off
+        if (m_selected.empty()) return;
+        bool all = true;
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id) && !c.enabled) all = false;
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id)) qd_clip_set_enabled(m_project, m_seq, c.id, all ? 0 : 1);
+        edited();
+        return;
+    }
+    if (cmd == "Reverse Match Frame") {  // the Source monitor's frame, back where the sequence uses it
+        if (m_src.path.empty()) return;
+        const Json found = parse(qd_reverse_match_frame_json(m_project, m_seq, m_src.path.c_str(), m_src.position));
+        double best = -1;
+        for (const auto& m : found.isArray() ? found.asArray() : Json::Array{}) {
+            const double t = m.at("time").asNumber();
+            if (best < 0 || std::fabs(t - m_position) < std::fabs(best - m_position)) best = t;
+        }
+        if (best < 0) { m_host.ask("Reverse Match Frame", "That frame is not used in this sequence.", 1); return; }
+        seek(best);
         return;
     }
     if (cmd == "Match Frame") {
@@ -1046,6 +1787,9 @@ void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
         else if (it->down) fn = it->down;
     }
     const std::string editing = m_editId;
+    // The press is drawn before the handler runs, so the control goes down while the button is held even when the
+    // handler does nothing visible until release.
+    if (!m_pressed.empty()) m_host.invalidate();
     if (fn) fn(m_mouse);
     // A click anywhere but the field being typed in ends the typing.
     if (!editing.empty() && m_editId == editing && m_pressed != editing) {
@@ -1088,6 +1832,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
 void Editor::mouseUp(float x, float y, int) {
     m_mouse.x = x;
     m_mouse.y = y;
+    if (!m_pressed.empty()) m_host.invalidate();  // back up on release
     m_pressed.clear();
     if (m_drag) {
         auto d = std::move(*m_drag);
@@ -1138,6 +1883,15 @@ bool Editor::key(int vk, unsigned mods) {
     return shortcutKey(vk, mods);
 }
 
+// Ask for frames for as long as a change is settling: the timer paints, tick() invalidates while the clock says a
+// change is still running, and the invalidating stops by itself when the last one is done.
+void Editor::animatingFor(float ms) {
+    if (ms <= 0.0f || reducedMotion()) return;
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<int>(ms));
+    if (until > m_motionUntil) m_motionUntil = until;
+    m_host.invalidate();
+}
+
 void Editor::tick() {
     autoSave();
     keepRecoveryCopy();
@@ -1170,8 +1924,13 @@ void Editor::tick() {
         }
     }
     // Audio meters: the device's peaks, held and falling as Premiere's do.
+    qd_audio_output* device = nullptr;
     if (m_audio) {
-        const Json st = parse(qd_audio_output_stats_json(m_audio));
+        std::lock_guard lk(m_audio->m);
+        device = m_audio->out;
+    }
+    if (device) {
+        const Json st = parse(qd_audio_output_stats_json(device));
         const bool playing = m_pb && qd_playback_is_playing(m_pb);
         for (std::size_t ch = 0; ch < 2; ++ch) {
             float v = 0;
@@ -1182,6 +1941,26 @@ void Editor::tick() {
             if (std::fabs(before - m_peaks[ch]) > 1e-4f) repaint = true;
         }
     }
+    // A device that never answers must not leave the program silent without saying so: after a few seconds the sound
+    // is given up for this playback, once, and the picture carries on.
+    if (m_audio && !m_audioWarned) {
+        bool opening = false;
+        {
+            std::lock_guard lk(m_audio->m);
+            opening = m_audio->opening;
+        }
+        if (opening && std::chrono::steady_clock::now() - m_audioAsked > std::chrono::seconds(4)) {
+            m_audioWarned = true;
+            {
+                std::lock_guard lk(m_audio->m);
+                m_audio->gaveUp = true;
+            }
+            logEvent("No sound: the audio device did not answer",
+                     "Playback continues without audio, and the device is not tried again for this sequence.");
+        }
+    }
+
+    if (std::chrono::steady_clock::now() < m_motionUntil) repaint = true;  // a change is still settling
     if (repaint) m_host.invalidate();
 }
 

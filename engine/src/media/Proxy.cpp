@@ -1,17 +1,20 @@
-// Draft Core engine (Qassimz Draft) - proxy generation.
+// Draft Core engine (EffectDraft Suite) - proxy generation.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 
 #include "qd/image/ImageOps.h"
+#include "qd/media/EncoderAvailability.h"
 #include "qd/project/Project.h"
 
 namespace qd {
 
 namespace {
 
-const char* codecLabel(const std::string& c) { return c == "prores" ? "ProRes Proxy" : c == "dnxhr" ? "DNxHR LB" : "H.264"; }
+const char* codecLabel(const std::string& c) {
+    return c == "prores" ? "ProRes Proxy" : c == "dnxhr" ? "DNxHR LB" : c == "hevc" ? "H.265 (HEVC)" : "H.264";
+}
 
 // FNV-1a of the absolute source path: tells apart files with the same name in different folders.
 std::string pathHash(const std::string& source) {
@@ -34,12 +37,25 @@ std::string partPathFor(const std::string& out) {
 
 } // namespace
 
-bool validProxyCodec(const std::string& codec) { return codec == "h264" || codec == "prores" || codec == "dnxhr"; }
+bool validProxyCodec(const std::string& codec) {
+    return codec == "h264" || codec == "hevc" || codec == "prores" || codec == "dnxhr";
+}
+
+std::string proxyCodecUnavailable(const std::string& codec, bool* hardware) {
+    if (codec == "prores" || codec == "dnxhr") {  // FFmpeg's own encoders, in every build that has FFmpeg
+        if (hardware) *hardware = false;
+        return {};
+    }
+    if (codec != "h264" && codec != "hevc") return "there is no proxy coding called " + codec;
+    // The export rows' own answer, asked here rather than answered twice: H.265 is offered only where a hardware
+    // encoder opened or the separate GPL encoder process is there, and never through libx265 in a closed build.
+    return familyUnavailableReason(codec, hardware);
+}
 
 const std::vector<ProxyPreset>& proxyPresets() {
     static const std::vector<ProxyPreset> presets = [] {
         std::vector<ProxyPreset> v;
-        for (const char* codec : {"h264", "prores", "dnxhr"})
+        for (const char* codec : {"h264", "hevc", "prores", "dnxhr"})
             for (int h : {540, 720, 1080})
                 v.push_back({std::string(codec) + "-" + std::to_string(h),
                              std::string(codecLabel(codec)) + " " + std::to_string(h) + "p", ProxyFormat{h, codec}});
@@ -56,7 +72,7 @@ const ProxyPreset* findProxyPreset(const std::string& id) {
 
 std::string proxyPathFor(const std::string& source, const std::string& outDir, const ProxyFormat& format) {
     namespace fs = std::filesystem;
-    const char* ext = format.codec == "h264" ? ".mp4" : ".mov";
+    const char* ext = (format.codec == "h264" || format.codec == "hevc") ? ".mp4" : ".mov";
     const std::string codec = format.codec == "h264" ? "" : "_" + format.codec;
     return (fs::path(outDir) / (fs::path(source).stem().string() + "_" + pathHash(source) + "_proxy_" +
                                 std::to_string(format.height) + "p" + codec + ext))
@@ -111,6 +127,10 @@ Result<std::string> createProxyFile(const std::string& source, const std::string
                                     std::function<void(double)> onProgress, const std::atomic<bool>* cancel) {
     namespace fs = std::filesystem;
     if (!validProxyCodec(format.codec)) return makeError("unknown proxy codec: " + format.codec);
+    // A coding this machine cannot encode here is refused with the reason before any file is made, the same way an
+    // export row refuses: never a proxy in another coding under the name that was asked for.
+    if (const std::string why = proxyCodecUnavailable(format.codec, nullptr); !why.empty())
+        return makeError("cannot write a " + format.codec + " proxy: " + why);
     auto rr = openMediaReader(source);
     if (!rr) return rr.error();
     MediaReader& in = *rr.value();
@@ -128,7 +148,9 @@ Result<std::string> createProxyFile(const std::string& source, const std::string
     es.frameRate = info.frameRate;
     es.crf = 26;
     es.preset = "veryfast";
-    if (format.codec == "prores") {
+    if (format.codec == "hevc") {
+        es.videoCodec = "hevc";  // the family: a hardware encoder when one opened here, the GPL process otherwise
+    } else if (format.codec == "prores") {
         es.videoCodec = "prores_ks";  // FFmpeg's own encoder (LGPL)
         es.profile = "proxy";
         es.videoBitrate = 0;

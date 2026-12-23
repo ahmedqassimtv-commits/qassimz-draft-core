@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - Premiere-style editing: linked clips, trim tools, ripple, three-point edits.
+// Draft Core engine (EffectDraft Suite) - Premiere-style editing: linked clips, trim tools, ripple, three-point edits.
 //
 // Every operation runs inside Editor::edit: it changes the live tracks, then the whole timeline is checked
 // (sorted, no overlaps, nothing before 0, no clip past its media). Anything wrong refuses the whole edit and
@@ -531,6 +531,29 @@ Result<std::vector<ClipPtr>> Editor::overwriteEdit(Sequence& seq, const EditSour
     return placeSource(seq, src, at, videoTrack, audioTrack, false);
 }
 
+Result<void> Editor::moveOverwrite(Sequence& seq, ObjectId clipId, Time newStart, ObjectId newTrackId) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    TrackPtr dest = newTrackId ? seq.findTrack(newTrackId) : track;
+    if (!dest || dest->type != track->type) return makeError("invalid destination track");
+    if (dest->locked || track->locked) return makeError("track is locked");
+    if (newStart < Time{}) return makeError("cannot move before 0");
+    const Time from = newStart;
+    const Time to = newStart + clip->duration;
+    return edit(seq, "Move Clip (Overwrite)", [this, &seq, src = track, dest, clipId, from, to]() -> Result<void> {
+        ClipPtr c = src->findClip(clipId);
+        if (!c) return makeError("clip vanished");
+        // Out of the way first: a clip that overwrote its own new span would be trimmed by its own move.
+        std::erase(src->clips, c);
+        src->sortClips();
+        clearRange(*dest, from, to);
+        c->start = from;
+        dest->clips.push_back(c);
+        dest->sortClips();
+        return checkTimeline(seq, m_project->media);
+    });
+}
+
 Result<void> Editor::liftRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds) {
     if (out <= in) return makeError("out must be after in");
     std::vector<TrackPtr> tracks;
@@ -727,6 +750,25 @@ Result<void> Editor::replaceClipSource(Sequence& seq, ObjectId clipId, const std
 Result<size_t> Editor::relinkMedia(const std::string& oldPath, const std::string& newPath) {
     auto info = m_project->media.probe(newPath);
     if (!info) return info.error();
+    // The new file has to be able to stand in for the old one before anything is rebound: it must carry the stream the
+    // track plays, and it must be long enough for the part of the clip the timeline uses. Refusing here keeps the
+    // project exactly as it was, which is better than binding a file that will render black or fall short.
+    const MediaInfo& ni = info.value();
+    for (const auto& seqPtr : m_project->sequences) {
+        const Sequence& seq = *seqPtr;
+        for (const auto& t : allTracks(seq))
+            for (const auto& c : t->clips) {
+                if (c->kind != Clip::Kind::Media || c->mediaPath != oldPath) continue;
+                const bool video = t->type == TrackType::Video;
+                if (video && !ni.hasVideo) return makeError("the new file has no video, and " + c->name + " plays video");
+                if (!video && !ni.hasAudio) return makeError("the new file has no sound, and " + c->name + " plays sound");
+                if (ni.isStill || ni.duration <= Time{}) continue;  // a still has no length of its own
+                const Time used = c->sourceIn + c->duration * c->speed;
+                if (used > ni.duration)
+                    return makeError("the new file is " + std::to_string(ni.duration.toDouble()) + " s long and " + c->name +
+                                     " needs " + std::to_string(used.toDouble()) + " s of it");
+            }
+    }
     size_t changed = 0;
     for (const auto& seqPtr : m_project->sequences) {
         Sequence& seq = *seqPtr;

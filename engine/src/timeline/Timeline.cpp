@@ -249,7 +249,11 @@ Json Clip::toJson() const {
     Json j = Json::object();
     j["id"] = Json(id);
     j["name"] = name;
-    j["kind"] = kind == Kind::Media ? "media" : kind == Kind::Linked ? "linked" : kind == Kind::Nested ? "nested" : "generator";
+    j["kind"] = kind == Kind::Media       ? "media"
+              : kind == Kind::Linked      ? "linked"
+              : kind == Kind::Nested      ? "nested"
+              : kind == Kind::Adjustment  ? "adjustment"
+                                          : "generator";
     j["start"] = timeToJson(start);
     j["duration"] = timeToJson(duration);
     j["sourceIn"] = timeToJson(sourceIn);
@@ -271,6 +275,8 @@ Json Clip::toJson() const {
         j["useAudio"] = useAudio;
     } else if (generator) {
         j["generator"] = generator->toJson();
+        if (!templateId.empty()) j["templateId"] = templateId;
+        if (templateState.isObject()) j["templateState"] = templateState;
     }
     if (speed != Rational(1)) j["speed"] = timeToJson(speed);
     if (reverse) j["reverse"] = true;
@@ -310,10 +316,11 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->id = j.at("id").asU64(c->id);
     c->name = j.at("name").asString();
     const std::string kindStr = j.at("kind").asString();
-    c->kind = kindStr == "generator" ? Kind::Generator
-              : kindStr == "linked"  ? Kind::Linked
-              : kindStr == "nested"  ? Kind::Nested
-                                     : Kind::Media;
+    c->kind = kindStr == "generator"  ? Kind::Generator
+              : kindStr == "linked"   ? Kind::Linked
+              : kindStr == "nested"   ? Kind::Nested
+              : kindStr == "adjustment" ? Kind::Adjustment
+                                      : Kind::Media;
     c->nestedSequence = j.at("nestedSequence").asU64();
     c->linkGroup = j.at("link").asU64();
     if (auto ms = markersFromJson(j.at("markers")); ms) c->markers = ms.value();
@@ -343,6 +350,8 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         if (!g) return g.error();
         c->generator = std::make_shared<NodeGraph>(std::move(g.value()));
     }
+    c->templateId = j.at("templateId").asString();
+    if (j.contains("templateState") && j.at("templateState").isObject()) c->templateState = j.at("templateState");
     const Json& m = j.at("motion");
     if (m.isObject()) {
         c->motion.position.fromJson(m.at("position"));

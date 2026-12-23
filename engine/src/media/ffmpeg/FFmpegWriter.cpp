@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - FFmpeg encoding backend (export).
+// Draft Core engine (EffectDraft Suite) - FFmpeg encoding backend (export).
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -69,6 +69,13 @@ AVColorTransferCharacteristic avTransfer(EncodeTransfer t) {
 
 AVColorSpace avMatrix(EncodeMatrix m) { return m == EncodeMatrix::BT2020NCL ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709; }
 int swsMatrix(EncodeMatrix m) { return m == EncodeMatrix::BT2020NCL ? SWS_CS_BT2020 : SWS_CS_ITU709; }
+
+// The smallest frame an encoder accepts. Its own error does not say the size is the reason, so the writer does.
+struct MinimumSize {
+    const char* encoder;
+    int width, height;
+};
+constexpr MinimumSize kMinimumSizes[] = {{"libsvtav1", 64, 64}, {"dnxhd", 256, 120}};
 
 class FFmpegWriter final : public MediaWriter {
 public:
@@ -162,11 +169,48 @@ public:
             m_encoderHw = cand.hardware;
             break;
         }
-        if (!vc) return makeError("no video encoder could be opened: " + tried);
+        if (!vc) {
+            // An encoder that refuses the frame size says so in its own log and nowhere else ("Source Height must be
+            // at least 64", "Input dimensions too small"): without this, a small sequence reads as a broken project
+            // instead of a size the coding cannot take.
+            std::string tooSmall;
+            for (const auto& cand : ffhw::encoderCandidates(s))
+                for (const auto& m : kMinimumSizes)
+                    if (cand.name == m.encoder && (s.width < m.width || s.height < m.height))
+                        tooSmall += std::string(m.encoder) + " needs at least " + std::to_string(m.width) + "x" +
+                                   std::to_string(m.height) + ", this export is " + std::to_string(s.width) + "x" +
+                                   std::to_string(s.height) + "; ";
+            if (!tooSmall.empty()) return makeError("no video encoder could be opened: " + tooSmall + "tried " + tried);
+            if (tried.empty()) {
+                // Nothing was tried at all, so the old message ended at its own colon: "no video encoder could be
+                // opened: " - which is what the owner read on a machine whose GPU encodes HEVC perfectly well. Name
+                // the coding, say what was ruled out and why, and name the encoder that would have done it.
+                const std::string& c = s.videoCodec;
+                const char* software = (c == "hevc" || c == "h265")   ? "libx265"
+                                       : (c == "h264" || c == "avc")  ? "libx264"
+                                       : (c == "av1")                 ? "libsvtav1 or libaom-av1"
+                                                                      : "the software encoder";
+                std::string why = "this build has no " + c + " encoder for this export: ";
+                if (s.hardware == HardwareMode::Off)
+                    why += "hardware encoding is switched off for it, ";
+                else
+                    why += "no GPU encoder for it opened on this machine, ";
+                if (!s.allowGpl)
+                    why += std::string("and the software one (") + software +
+                           ") is GPL and lives in the separate encoder program, which this build does not use";
+                else
+                    why += std::string("and the software one (") + software + ") is not in this build";
+                return makeError(why);
+            }
+            return makeError("no video encoder could be opened: " + tried);
+        }
         if (!tried.empty()) QD_INFO("encoders skipped: {}", tried);
         m_vst = avformat_new_stream(m_fmt, nullptr);
         avcodec_parameters_from_context(m_vst->codecpar, m_venc);
         m_vst->time_base = m_venc->time_base;
+        // The frame rate on the stream, not only in the encoder: MXF takes its edit rate from here and refuses the
+        // header with "Unsupported frame rate 0/0" without it (seen on MXF + DNxHR).
+        m_vst->avg_frame_rate = m_vst->r_frame_rate = m_venc->framerate;
         m_vframe = av_frame_alloc();
         m_vframe->format = inFmt;
         m_vframe->width = s.width;

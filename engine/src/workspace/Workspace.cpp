@@ -50,9 +50,11 @@ std::vector<std::unique_ptr<Node>> kids(T&&... n) {
 
 std::string childPath(const std::string& p, size_t i) { return p.empty() ? std::to_string(i) : p + "/" + std::to_string(i); }
 
-// The smallest width / height a node can take: a stack the largest minimum of its panels, a split the sum of its
-// children along its axis (plus gutters) and their largest minimum across it.
-std::pair<int, int> minSize(const Node& n, int gutter) {
+// The smallest width / height a node asks its neighbours for: a stack the largest minimum of its panels, a split the
+// largest minimum of its children - in both directions. A split does not ask for the sum along its axis, because that
+// made a group grow when a panel was docked inside it: Effects dropped under Properties pushed the whole top row down
+// and left the timeline a sliver. The place a panel is dropped on is the only place that gives it room.
+std::pair<int, int> minSize(const Node& n) {
     if (n.type == Node::Type::Stack) {
         int w = 0, h = 0;
         for (const auto& p : n.panels) {
@@ -62,26 +64,25 @@ std::pair<int, int> minSize(const Node& n, int gutter) {
         }
         return {w, h};
     }
-    int along = 0, across = 0;
+    int w = 0, h = 0;
     for (const auto& c : n.children) {
-        const auto [w, h] = minSize(*c, gutter);
-        along += n.horizontal ? w : h;
-        across = std::max(across, n.horizontal ? h : w);
+        const auto [cw, ch] = minSize(*c);
+        w = std::max(w, cw);
+        h = std::max(h, ch);
     }
-    along += gutter * std::max(0, int(n.children.size()) - 1);
-    return n.horizontal ? std::pair{along, across} : std::pair{across, along};
+    return {w, h};
 }
 
 // Each child's length along a split of `total` px: its ratio, then raised to its minimum, the space taken from the
 // children that have room above theirs (in proportion to that room). When the minimums do not fit at all, the
 // ratios alone decide.
-std::vector<int> childLengths(const Node& n, int total, int gutter) {
+std::vector<int> childLengths(const Node& n, int total) {
     const size_t count = n.children.size();
     std::vector<double> len(count), mins(count);
     double minSum = 0;
     for (size_t i = 0; i < count; ++i) {
         len[i] = total * double(n.ratios[i]);
-        const auto [w, h] = minSize(*n.children[i], gutter);
+        const auto [w, h] = minSize(*n.children[i]);
         mins[i] = n.horizontal ? w : h;
         minSum += mins[i];
     }
@@ -116,7 +117,7 @@ void layoutRec(const Node& n, Rect r, int gutter, const std::string& path, std::
     }
     const int count = static_cast<int>(n.children.size());
     const int total = (n.horizontal ? r.w : r.h) - gutter * std::max(0, count - 1);
-    const std::vector<int> sizes = childLengths(n, std::max(0, total), gutter);
+    const std::vector<int> sizes = childLengths(n, std::max(0, total));
     int pos = n.horizontal ? r.x : r.y;
     for (int i = 0; i < count; ++i) {
         const int size = sizes[static_cast<size_t>(i)];
@@ -134,7 +135,7 @@ bool rectOf(const Node& n, const Node* target, Rect r, int gutter, Rect& out) {
     if (&n == target) { out = r; return true; }
     if (n.type == Node::Type::Stack) return false;
     const int count = static_cast<int>(n.children.size());
-    const std::vector<int> sizes = childLengths(n, std::max(0, (n.horizontal ? r.w : r.h) - gutter * (count - 1)), gutter);
+    const std::vector<int> sizes = childLengths(n, std::max(0, (n.horizontal ? r.w : r.h) - gutter * (count - 1)));
     int pos = n.horizontal ? r.x : r.y;
     for (int i = 0; i < count; ++i) {
         const int size = sizes[static_cast<size_t>(i)];
@@ -332,13 +333,9 @@ bool Workspace::dock(const std::string& panel, const std::string& stackPath, Doc
         const bool before = zone == DockZone::Left || zone == DockZone::Top;
         size_t idx = 0;
         Node* parent = findParent(root.get(), target, idx);
-        if (parent && parent->horizontal == horizontal) {
-            float half = parent->ratios[idx] / 2;
-            parent->ratios[idx] = half;
-            size_t at = before ? idx : idx + 1;
-            parent->children.insert(parent->children.begin() + static_cast<ptrdiff_t>(at), stack({panel}));
-            parent->ratios.insert(parent->ratios.begin() + static_cast<ptrdiff_t>(at), half);
-        } else {
+        {
+            // The two share the target's own place, also when its split runs the same way: put beside it in that split,
+            // the newcomer would take part in sharing the whole row and move groups nobody touched.
             // Replace target with a new split [target, new] (or [new, target]).
             std::unique_ptr<Node>* slot = parent ? &parent->children[idx] : &root;
             std::unique_ptr<Node> old = std::move(*slot);
@@ -382,18 +379,46 @@ bool Workspace::resize(const std::string& splitPath, int index, float ratio) {
     return true;
 }
 
+namespace {
+// The app whose presets include this workspace name: the catalogue of panels is per app, and so is the board layout.
+const char* appOf(const std::string& name) {
+    for (const char* app : {"effect", "motion", "foto", "sound"})
+        for (const auto& n : presetNames(app))
+            if (n == name) return app;
+    return "";
+}
+
+}  // namespace
+
 bool Workspace::open(const std::string& panel, const std::string& near) {
     if (!root) {
         root = stack({panel});
         return true;
     }
     if (contains(panel)) return activate(panel);
-    // The stack that holds `near`, else the largest stack in a 1920 x 1080 frame.
+    // Where the board puts the panel. A monitor opens beside the Program monitor, a panel of the right column opens in
+    // the right column - the largest stack is only the last resort, for a panel the board does not place at all. Without
+    // this every panel opened from the Window menu landed in the timeline's tabs, which is nowhere.
     std::string path;
-    int bestArea = -1;
-    for (const auto& pr : layout(1920, 1080)) {
-        if (!near.empty() && pr.panel == near) { path = pr.stackPath; break; }
-        if (pr.visible && pr.rect.w * pr.rect.h > bestArea) { bestArea = pr.rect.w * pr.rect.h; path = pr.stackPath; }
+    if (const char* app = appOf(name); *app) {
+        if (auto home = preset(app, name); home) {
+            for (const auto& pr : home.value().layout(1920, 1080))
+                if (pr.panel == panel) {
+                    path = pr.stackPath;
+                    break;
+                }
+        }
+    }
+    if (path.empty() && !near.empty())
+        for (const auto& pr : layout(1920, 1080))
+            if (pr.panel == near) {
+                path = pr.stackPath;
+                break;
+            }
+    if (path.empty()) {
+        int bestArea = -1;
+        for (const auto& pr : layout(1920, 1080))
+            if (pr.visible && pr.rect.w * pr.rect.h > bestArea) { bestArea = pr.rect.w * pr.rect.h; path = pr.stackPath; }
     }
     Node* target = nodeAt(path);
     if (!target || target->type != Node::Type::Stack) return false;
@@ -425,13 +450,13 @@ bool Workspace::resizeTo(const std::string& splitPath, int index, int position, 
     Rect area{};
     if (!rectOf(*root, n, {0, 0, width, height}, gutter, area)) return false;
     const int count = static_cast<int>(n->children.size());
-    const std::vector<int> lens = childLengths(*n, std::max(0, (n->horizontal ? area.w : area.h) - gutter * (count - 1)), gutter);
+    const std::vector<int> lens = childLengths(*n, std::max(0, (n->horizontal ? area.w : area.h) - gutter * (count - 1)));
     int start = n->horizontal ? area.x : area.y;
     for (int i = 0; i < index; ++i) start += lens[static_cast<size_t>(i)] + gutter;
     const int span = lens[static_cast<size_t>(index)] + lens[static_cast<size_t>(index) + 1];  // both children together
     if (span <= 0) return false;
-    const auto [aw, ah] = minSize(*n->children[static_cast<size_t>(index)], gutter);
-    const auto [bw, bh] = minSize(*n->children[static_cast<size_t>(index) + 1], gutter);
+    const auto [aw, ah] = minSize(*n->children[static_cast<size_t>(index)]);
+    const auto [bw, bh] = minSize(*n->children[static_cast<size_t>(index) + 1]);
     const int minA = std::min(n->horizontal ? aw : ah, span), minB = n->horizontal ? bw : bh;
     const int lenA = std::clamp(position - start, minA, std::max(minA, span - minB));
     const float pair = n->ratios[static_cast<size_t>(index)] + n->ratios[static_cast<size_t>(index) + 1];
@@ -488,7 +513,7 @@ const std::vector<PanelType>& panelTypes() {
         {"audio_clip_effect_editor", "Audio Clip Effect Editor", "native", 240, 200, {"effect"}},
         {"audio_track_effect_editor", "Audio Track Effect Editor", "native", 240, 200, {"effect"}},
         {"metadata", "Metadata", "native", 220, 160, {"effect"}},          {"events", "Events", "native", 200, 120, {"effect"}},
-        {"progress", "Progress", "native", 200, 120, {"effect"}},          {"text", "Text", "native", 260, 200, {"effect"}},
+        {"progress", "Progress", "native", 200, 120, {"effect"}}, {"export_queue", "Export Queue", "native", 300, 200, {"effect"}},          {"text", "Text", "native", 260, 200, {"effect"}},
         {"timecode", "Timecode", "native", 200, 80, {"effect"}},           {"capture", "Capture", "native", 320, 220, {"effect"}},
         {"captions", "Captions", "native", 260, 200, {"effect"}},          {"graphics", "Graphics", "native", 260, 200, {"effect"}},
         {"graph_editor", "Graph Editor", "native", 400, 200, {"effect", "motion"}},
@@ -496,16 +521,16 @@ const std::vector<PanelType>& panelTypes() {
         {"export_presets", "Export Presets", "native", 220, 200, {"effect", "motion", "sound"}},
         {"export_settings", "Export Settings", "native", 320, 300, {"effect", "motion", "sound"}},
         {"render_queue", "Render Queue", "native", 400, 140, {"effect", "motion"}}, {"export_preview", "Export Preview", "native", 320, 200, {"effect", "motion"}},
-        // Motion Draft Pro
+        // MotionDraft Pro
         {"composition", "Composition", "native", 320, 200, {"motion"}},   {"layer_timeline", "Layers", "native", 400, 160, {"motion"}},
         {"effects_presets", "Effects & Presets", "native", 220, 200, {"motion"}}, {"character", "Character", "native", 220, 200, {"motion", "foto"}},
         {"align", "Align", "native", 200, 100, {"motion", "foto"}},
-        // Foto Draft
+        // FotoDraft
         {"canvas", "Canvas", "native", 320, 200, {"foto"}},              {"layers", "Layers", "native", 220, 200, {"foto"}},
         {"adjustments", "Adjustments", "native", 220, 160, {"foto"}},
         {"brushes", "Brushes", "native", 220, 160, {"foto"}},             {"color_picker", "Color", "native", 220, 160, {"foto"}},
         {"navigator", "Navigator", "native", 200, 140, {"foto"}},
-        // Sound Draft
+        // AudioDraft
         {"files", "Files", "native", 220, 160, {"sound"}},               {"multitrack", "Multitrack Editor", "native", 400, 200, {"sound"}},
         {"waveform", "Waveform Editor", "native", 400, 200, {"sound"}},   {"spectral", "Spectral Display", "native", 400, 160, {"sound"}},
         {"effects_rack", "Effects Rack", "native", 260, 240, {"sound"}},  {"mixer", "Mixer", "native", 400, 200, {"sound"}},

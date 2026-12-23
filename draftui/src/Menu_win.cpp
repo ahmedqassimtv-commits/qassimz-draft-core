@@ -5,8 +5,10 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "draftui/Menu.h"
@@ -39,7 +41,26 @@ void paint(Level& lv, const PopupOptions& opt) {
     (void)lv.canvas->end();
 }
 
+std::function<void(const std::string&)> g_report;
+
+// One line per distinct failure: a menu that throws on every paint would otherwise fill the log with one sentence.
+void reportOnce(UINT m, const char* what) {
+    static std::vector<std::pair<UINT, std::string>> seen;
+    const std::pair<UINT, std::string> key{m, what ? what : ""};
+    if (std::find(seen.begin(), seen.end(), key) != seen.end()) return;
+    seen.push_back(key);
+    if (!g_report) return;
+    char number[16];
+    std::snprintf(number, sizeof number, "0x%04X", unsigned(m));
+    g_report(std::string("Menu window procedure failed: message ") + number + " (" + std::to_string(unsigned(m)) +
+             "): " + (what ? what : "unknown exception"));
+}
+
 LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    // A throw must not cross into Windows: it ends the process with 0xC000041D - what the picture runs were dying of -
+    // and leaves nothing but an exit code. Everything is caught here, said once in the event log with the message that
+    // threw and the exception's own words, and answered as "nothing happened" so the menu stays alive.
+    try {
     if (m == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
     if (m == WM_PAINT) {
         PAINTSTRUCT ps;
@@ -53,6 +74,13 @@ LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     }
     if (m == WM_ERASEBKGND) return 1;
     return DefWindowProcW(h, m, w, l);
+    } catch (const std::exception& e) {
+        reportOnce(m, e.what());
+        return 0;
+    } catch (...) {
+        reportOnce(m, "an exception with no words");
+        return 0;
+    }
 }
 
 void registerClass() {
@@ -149,6 +177,8 @@ std::string chosen(const MenuItem& it) { return it.command.empty() ? it.label : 
 
 }  // namespace
 
+void setMenuErrorReporter(std::function<void(const std::string&)> reporter) { g_report = std::move(reporter); }
+
 std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int screenY, const PopupOptions& options) {
     registerClass();
     Run run;
@@ -158,6 +188,11 @@ std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int scree
     std::string result;
     bool done = false;
     MSG msg;
+    // The press that opened this menu is still down when the loop starts, so its release arrives here. A release over a
+    // row used to be read as a choice, and the menu therefore closed the instant it appeared, on whatever row happened
+    // to be under the pointer - the owner's "it closes by itself before I can pick anything". A release now chooses a
+    // row only when the press being released began inside the menu.
+    bool pressedInside = false;
     while (!done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
         POINT pt{};
         GetCursorPos(&pt);
@@ -184,8 +219,12 @@ std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int scree
         case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
         case WM_NCLBUTTONDOWN: case WM_NCRBUTTONDOWN:
             if (levelAt(run, pt) < 0) done = true;  // outside: closes, nothing chosen (on the bar title too)
+            else pressedInside = true;              // a press of the menu's own, whose release may choose a row
             continue;
         case WM_LBUTTONUP: case WM_RBUTTONUP: {
+            const bool chose = pressedInside;
+            pressedInside = false;
+            if (!chose) continue;  // the release of the press that opened the menu: not a choice
             const int li = levelAt(run, pt);
             if (li < 0) continue;
             Level& lv = *run.levels[std::size_t(li)];

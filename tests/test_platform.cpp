@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <map>
+#include <string>
+#include <utility>
 #include <vector>
 #include <filesystem>
 #include <fstream>
@@ -34,6 +37,32 @@ PTEST(workspace_presets_layout_and_docking) {
             auto again = ws::Workspace::fromJson(w.value().toJson());
             PCHECK(again.ok() && again.value().layout(1920, 1080).size() == w.value().layout(1920, 1080).size());
         }
+
+    {
+        // Opening a panel puts it where the board puts it. Every panel opened from the Window menu used to land in the
+        // largest stack, which is the timeline's, so a Reference Monitor or a clip turned up as a tab beside the
+        // sequence. A panel the board does not place still falls back to the largest stack.
+        auto e = ws::preset("effect", "Editing").value();
+        auto stackOf = [](ws::Workspace& x, const std::string& panel) {
+            std::string path;
+            for (const auto& pr : x.layout(1920, 1080))
+                if (pr.panel == panel) path = pr.stackPath;
+            return path;
+        };
+        const std::string srcHome = stackOf(e, "source"), progHome = stackOf(e, "program");
+        const std::string tlHome = stackOf(e, "timeline"), propsHome = stackOf(e, "properties");
+        PCHECK(!srcHome.empty() && !tlHome.empty() && srcHome != tlHome);
+        PCHECK(e.close("source") && !e.contains("source"));
+        PCHECK(e.open("source") && stackOf(e, "source") == srcHome);
+        // The board does not draw the Reference Monitor in this layout, so it goes where the program asks - beside the
+        // Program monitor - and never into the timeline's tabs, which is where it used to land.
+        PCHECK(e.open("reference_monitor", "program") && stackOf(e, "reference_monitor") == progHome);
+        PCHECK(stackOf(e, "reference_monitor") != tlHome);
+        // A hidden panel opens as its own stack's visible tab.
+        PCHECK(e.close("properties") && e.open("properties") && stackOf(e, "properties") == propsHome);
+        // A panel the board does not place has no home, so it goes to the largest stack rather than nowhere.
+        PCHECK(e.open("nowhere_panel") && e.contains("nowhere_panel"));
+    }
 
     auto w = ws::preset("effect", "Editing").value();
     // Editing is the board "Main": its panels fill 1432 x 822 (from 4,74 to 1436,896) with 4 px gaps, and the
@@ -200,10 +229,10 @@ PTEST(hub_suite_registry_comes_from_the_validated_manifest) {
     const hub::AppInfo* space = hub::findApp("draft-space");
     const hub::AppInfo* film = hub::findApp("filmdraft-pro");
     PCHECK(space && space->wave == 0 && space->status == "active" && space->adobeEquivalent == "Creative Cloud Desktop");
-    PCHECK(film && film->name == "FilmDraft Pro" && film->wave == 1 && film->status == "active");
+    PCHECK(film && film->name == "FilmDraft Pro 2027" && film->wave == 1 && film->status == "active");
     PCHECK(film && !film->extensions.empty() && film->extensions.front() == ".fdproj" &&
            std::find(film->extensions.begin(), film->extensions.end(), ".qdmovie") != film->extensions.end());
-    PCHECK(film && film->executable == "FilmDraft Pro/FilmDraftPro.exe" && film->adobeEquivalent == "Adobe Premiere Pro");
+    PCHECK(film && film->executable == "FilmDraft Pro/FilmDraftPro2027.exe" && film->adobeEquivalent == "Adobe Premiere Pro");
     for (const char* planned : {"motion-draft-pro", "foto-draft", "sound-draft"}) {
         const hub::AppInfo* a = hub::findApp(planned);
         PCHECK(a && a->status == "planned" && a->wave == 2 && !a->role.empty() && !a->accent.empty());
@@ -223,6 +252,39 @@ PTEST(hub_suite_registry_comes_from_the_validated_manifest) {
 
 // The workspace through the C API, as FilmDraft Pro 2027 uses it: the caller keeps the JSON and sends it back.
 #include "qassimz/draft.h"
+// A panel docked beside a group takes its room from that group alone: every other panel stays where it was, to the pixel,
+// at every window size. The drop used to push its neighbours when the two minimums did not fit side by side.
+PTEST(workspace_docking_splits_only_the_place_it_lands_on) {
+    using namespace qd::ws;
+    for (const auto& [w, h] : {std::pair{1272, 640}, {1912, 1000}, {2552, 1360}, {3832, 2080}})
+        for (const char* onto : {"properties", "program", "timeline", "project"})
+            for (const DockZone zone : {DockZone::Left, DockZone::Right, DockZone::Top, DockZone::Bottom}) {
+                auto made = preset("effect", "Editing");
+                PCHECK(bool(made));
+                if (!made) return;
+                Workspace ws = std::move(made.value());
+                std::map<std::string, Rect> before;
+                std::string target;
+                Rect place{};
+                for (const auto& p : ws.layout(w, h, 6)) {
+                    before[p.panel] = p.rect;
+                    if (p.panel == onto) { target = p.stackPath; place = p.rect; }
+                }
+                PCHECK(ws.dock("effects", target, zone));
+                for (const auto& p : ws.layout(w, h, 6)) {
+                    const Rect& was = before[p.panel];
+                    const bool there = was.x == place.x && was.y == place.y;  // a tab of the group it landed on
+                    if (p.panel == "effects" || there) {
+                        PCHECK(p.rect.x >= place.x - 1 && p.rect.y >= place.y - 1 && p.rect.x + p.rect.w <= place.x + place.w + 1 &&
+                               p.rect.y + p.rect.h <= place.y + place.h + 1);
+                    } else {
+                        PCHECK(std::abs(p.rect.x - was.x) <= 1 && std::abs(p.rect.y - was.y) <= 1 && std::abs(p.rect.w - was.w) <= 1 &&
+                               std::abs(p.rect.h - was.h) <= 1);
+                    }
+                }
+            }
+}
+
 PTEST(workspace_bridge_methods) {
     auto call = [](const std::string& method, const std::string& params) {
         const std::string req = "{\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}";
@@ -290,6 +352,32 @@ PTEST(bridge_clip_get_for_properties) {
     PCHECK(h1.at("steps").size() >= 5 && h1.at("done").asInt() == int64_t(h1.at("steps").size()));
     const Json h2 = hist("history.goto", "{\"done\":1}");
     PCHECK(h2.at("done").asInt() == 1 && h2.at("steps").size() == h1.at("steps").size());
+    qd_project_free(p);
+}
+
+// An id sent as a number: the engine's ids pass 2^53, where a JSON number stops being exact, so the request is refused
+// with a sentence that names the parameter instead of being answered "sequence not found" for an object that is there.
+PTEST(bridge_refuses_an_id_sent_as_a_number) {
+    qd_project* p = qd_project_new("Ids");
+    const qd_id seq = qd_sequence_add(p, "Sequence 01", 1920, 1080, 25, 1);
+    PCHECK(seq != 0);
+    const std::string numeric = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":4612705536289276004,\"clip\":1}}";
+    auto r = Json::parse(qd_bridge_call(p, numeric.c_str(), "project.read"));
+    PCHECK(r.ok());
+    if (r) {
+        const Json& answer = r.value();
+        PCHECK(answer.at("result").isNull());
+        const std::string why = answer.at("error").asString();
+        PCHECK(why.find("'sequence'") != std::string::npos);
+        PCHECK(why.find("2^53") != std::string::npos && why.find("strings") != std::string::npos);
+    }
+    // The same id as a string is read, and reaches the project: it is not found because it is not this sequence's id,
+    // which is a different answer from the one above.
+    const std::string asText = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" +
+                               std::to_string(seq) + "\",\"clip\":\"1\"}}";
+    auto r2 = Json::parse(qd_bridge_call(p, asText.c_str(), "project.read"));
+    PCHECK(r2.ok());
+    if (r2) PCHECK(r2.value().at("error").asString().find("2^53") == std::string::npos);
     qd_project_free(p);
 }
 
@@ -446,5 +534,40 @@ PTEST(multicam_switch_angle_cuts_and_shows_one_angle) {
         const auto late = centre(6.0);
         PCHECK(late[0] > 200 && late[2] < 50);
     }
+    qd_project_free(p);
+}
+
+PTEST(track_remove_takes_an_empty_track_and_refuses_a_full_one) {
+    // qd_track_remove exists so a sequence can be built with exactly the tracks it needs (a multicam sequence has one
+    // video track per angle). It refuses a track that still holds clips rather than removing them with it, and undo
+    // puts the track back.
+    qd_project* p = qd_project_new("Tracks");
+    const qd_id seq = qd_sequence_add(p, "Sequence 01", 1920, 1080, 25, 1);
+    PCHECK(seq != 0);
+    const qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id v2 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    PCHECK(v1 != 0 && v2 != 0);
+    const qd_id clip = qd_clip_add_generator(p, seq, v1, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                             0.0, 2.0, "Matte");
+    PCHECK(clip != 0);
+    const auto trackCount = [&](const char* key) {
+        auto r = Json::parse(qd_sequence_tracks_json(p, seq));
+        int n = 0;
+        if (r)
+            for (const Json& t : r.value().asArray())
+                if (t.at("kind").asString() == key) ++n;
+        return n;
+    };
+    const int videosBefore = trackCount("video");
+    // The empty one goes.
+    PCHECK(qd_track_remove(p, seq, v2) == 1);
+    PCHECK(trackCount("video") == videosBefore - 1);
+    // The one with a clip on it does not, and says why.
+    PCHECK(qd_track_remove(p, seq, v1) == 0);
+    PCHECK(std::string(qd_last_error()).find("not empty") != std::string::npos);
+    PCHECK(trackCount("video") == videosBefore - 1);
+    // Undo puts it back where it was.
+    PCHECK(qd_undo(p) == 1);
+    PCHECK(trackCount("video") == videosBefore);
     qd_project_free(p);
 }

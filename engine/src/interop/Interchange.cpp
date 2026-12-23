@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - interchange: FCP7 XML, FCPXML, CMX 3600 EDL, OTIO, .prproj.
+// Draft Core engine (EffectDraft Suite) - interchange: FCP7 XML, FCPXML, CMX 3600 EDL, OTIO, .prproj.
 #include "qd/interop/Interchange.h"
 
 #include <algorithm>
@@ -22,6 +22,7 @@
 #include "qd/graph/NodeGraph.h"
 #include "qd/interop/Xml.h"
 #include "qd/media/Media.h"
+#include "qcore/base/input_limits.hpp"
 #include "qcore/interchange/formats.hpp"
 
 namespace qd::interchange {
@@ -75,11 +76,6 @@ Rational fromSeconds(double s, Rational fps) {  // snapped to the frame grid
     if (!std::isfinite(s) || std::fabs(s) > kMaxImportNumber || fps.num <= 0) return Rational(0);
     const Rational fd = fps.inverse();
     return Rational(int64_t(std::llround(s / fd.toDouble()))) * fd;
-}
-
-std::string readText(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
 }
 
 // UTF-8 std::string <-> fs::path without going through the Windows ANSI code page.
@@ -689,7 +685,7 @@ void xmemlFilters(Element& item, const Clip& c, const Sequence& seq, Rational fp
             Element& fx = filter.add("effect");
             fx.addText("name", an ? *an : n->typeName());
             fx.addText("effectid", an ? *an : n->typeName());
-            fx.addText("effectcategory", "Qassimz Draft");
+            fx.addText("effectcategory", "FilmDraft Pro 2027");
             fx.addText("effecttype", "filter");
             fx.addText("mediatype", "video");
             for (const auto& [key, p] : n->params())
@@ -1199,7 +1195,7 @@ std::string exportFcpxml(const Sequence& seq) {
         res.add("effect").set("id", titleId).set("name", "Basic Title")
             .set("uid", ".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti");
 
-    Element& sq = root.add("library").add("event").set("name", "Qassimz Draft").add("project").set("name", seq.name)
+    Element& sq = root.add("library").add("event").set("name", "FilmDraft Pro 2027").add("project").set("name", seq.name)
                       .add("sequence");
     sq.set("format", "r1").set("duration", fcpTimeStr(seq.duration())).set("tcStart", "0s").set("tcFormat", "NDF")
         .set("audioLayout", "stereo").set("audioRate", "48k");
@@ -2557,7 +2553,11 @@ Result<ProjectPtr> importFile(const std::string& path, ImportReport* report, For
     if (format == Format::PremiereProject) return importPrprojFile(path, rep);
     std::error_code ec;
     if (!fs::exists(utf8Path(path), ec)) return makeError("file not found: " + path);
-    const std::string text = readText(path);
+    // The door: one limit for every interchange file, checked against the file's own size before anything is read.
+    std::string text;
+    std::string readError;
+    if (!qcore::base::read_file_whole(path, qcore::base::kMaxInterchangeBytes, text, readError))
+        return makeError(readError);
     if (format == Format::FCP7Xml) {
         if (text.find("<fcpxml") != std::string::npos) return importFcpxml(text, base, rep);
         return importFcp7Xml(text, base, rep);

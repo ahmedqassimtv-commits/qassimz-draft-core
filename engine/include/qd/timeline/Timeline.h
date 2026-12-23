@@ -1,5 +1,5 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - editing data model (Premiere-style NLE timeline).
+// Draft Core engine (EffectDraft Suite) - editing data model (Premiere-style NLE timeline).
 //
 //   Project
 //     └─ Sequence (resolution, frame rate, audio format)
@@ -89,7 +89,9 @@ bool validMarkerColor(const std::string& c);
 
 class Clip {
 public:
-    enum class Kind { Media, Generator, Linked, Nested };
+    // Adjustment: no source of its own. Its effects are applied to the composite of the video tracks below it,
+    // inside its own time range (Premiere's adjustment layer).
+    enum class Kind { Media, Generator, Linked, Nested, Adjustment };
 
     ObjectId id = generateId();
     std::string name;
@@ -107,6 +109,9 @@ public:
 
     // Generator clips (titles, shapes, solids, procedural backgrounds).
     std::shared_ptr<NodeGraph> generator;
+    // Optional Essential Graphics template metadata & slot state (preserves editable slots across save/load).
+    std::string templateId;
+    Json templateState;
 
     // Linked clips ("Draft Link", like Dynamic Link): a live reference to a sequence/composition
     // inside another document (.qdmotion inside .qdmovie and vice versa). Edits in the other app

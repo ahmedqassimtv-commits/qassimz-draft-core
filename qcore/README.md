@@ -1,8 +1,8 @@
-# QASSIMZ Core & QASSIMZ Draft Suite
+# QASSIMZ Core & EffectDraft Suite
 
 **Version:** `0.3.0` (`main`) · **Language:** Native C++20 · **Platform:** Windows (Win32 + WebView2) & Linux (headless engine CI) · **Build:** CMake + Ninja + vcpkg · **CI:** 18 required checks (test counts are pinned in `.github/scripts/expected_counts.json`)
 
-**QASSIMZ Core** is a hardened, native C++20 desktop platform and shared media engine powering **QASSIMZ Draft** — a modular suite of standalone creative applications modeled on the workflow architecture of Adobe Creative Cloud (independent specialized apps, shared runtime & IPC worker, Live Link, shared libraries, unified plugin model, and suite manager).
+**QASSIMZ Core** is a hardened, native C++20 desktop platform and shared media engine powering **EffectDraft Suite** — a modular suite of standalone creative applications modeled on the workflow architecture of Adobe Creative Cloud (independent specialized apps, shared runtime & IPC worker, Live Link, shared libraries, unified plugin model, and suite manager).
 
 ---
 
@@ -11,11 +11,11 @@
 ```mermaid
 flowchart TB
     subgraph L5["Layer 5: Standalone Applications (apps/)"]
-        Hub["QASSIMZ Draft<br/>(Suite Manager)"]
-        W1["Wave 1: PhotoDraft · VectorDraft · FontDraft"]
-        W2["Wave 2: FilmCraft · AudioDraft · MediaDraft · AssetDraft"]
+        Hub["EffectDraft Suite<br/>(Suite Manager)"]
+        W1["Wave 1: FotoDraft · VectorDraft · FontDraft"]
+        W2["Wave 2: FilmDraft Pro · AudioDraft · DraftEncoder · AssetDraft"]
         W3["Wave 3: EffectDraft · LightDraft"]
-        W4["Wave 4: PageDraft · DocDraft · UIDraft"]
+        W4["Wave 4: LayoutDraft · PDFDraft · InterfaceDraft"]
     end
 
     subgraph L4["Layer 4: Shared UI & Desktop Host"]
@@ -72,19 +72,23 @@ flowchart TB
 
 | Application | Adobe Equivalent | Domain | Wave | Current Maturity |
 |---|---|---|---|---|
-| **QASSIMZ Draft** (`qassimz-draft`) | Creative Cloud Desktop | Launcher, updates, licensing, fonts, plugins, assets | Wave 0 | L0 (Planned) |
-| **PhotoDraft** (`photodraft`) | Adobe Photoshop | Raster imaging, layers, masks, retouching | Wave 1 | L0 (Planned) |
+| **EffectDraft Suite** (`qassimz-draft`) | Creative Cloud Desktop | Launcher, updates, licensing, fonts, plugins, assets | Wave 0 | L0 (Planned) |
+| **FotoDraft** (`photodraft`) | Adobe Photoshop | Raster imaging, layers, masks, retouching | Wave 1 | L0 (Planned) |
 | **VectorDraft** (`vectordraft`) | Adobe Illustrator | Vector paths, artboards, typography, SVG/PDF | Wave 1 | L0 (Planned) |
 | **FontDraft** (`fontdraft`) | Adobe Fonts | Local font indexing, preview, variable axes, activation | Wave 1 | **L1 (Active on `main`)** |
-| **MediaDraft** (`mediadraft`) | Adobe Media Encoder | Background encoding queue, presets, watch folders | Wave 2 | L0 (Planned) |
+| **DraftEncoder** (`mediadraft`) | Adobe Media Encoder | Background encoding queue, presets, watch folders | Wave 2 | L0 (Planned) |
 | **AssetDraft** (`assetdraft`) | Adobe Bridge | Universal asset browser, XMP metadata, review | Wave 2 | L0 (Planned) |
-| **FilmCraft** (`filmcraft`) | Adobe Premiere Pro | Non-linear video editing (NLE), timeline, export | Wave 2 | L0 (Planned) |
+| **FilmDraft Pro** (`filmcraft`) | Adobe Premiere Pro | Non-linear video editing (NLE), timeline, export | Wave 2 | L0 (Planned) |
 | **AudioDraft** (`audiodraft`) | Adobe Audition | Waveform & multitrack audio editing, DSP, mixing | Wave 2 | L0 (Planned) |
 | **EffectDraft** (`effectdraft`) | Adobe After Effects | Motion graphics, VFX compositing, keyframes | Wave 3 | L0 (Planned) |
 | **LightDraft** (`lightdraft`) | Adobe Lightroom Classic | Photo catalog, RAW development, non-destructive grading | Wave 3 | L0 (Planned) |
-| **PageDraft** (`pagedraft`) | Adobe InDesign | Multi-page layout, publishing, print PDF | Wave 4 | L0 (Planned) |
-| **DocDraft** (`docdraft`) | Adobe Acrobat Pro | PDF creation, editing, forms, redaction, signing | Wave 4 | L0 (Planned) |
-| **UIDraft** (`uidraft`) | Adobe XD | UI/UX components, auto-layout, prototyping | Wave 4 | L0 (Planned) |
+| **LayoutDraft** (`pagedraft`) | Adobe InDesign | Multi-page layout, publishing, print PDF | Wave 4 | L0 (Planned) |
+| **PDFDraft** (`docdraft`) | Adobe Acrobat Pro | PDF creation, editing, forms, redaction, signing | Wave 4 | L0 (Planned) |
+| **InterfaceDraft** (`uidraft`) | Adobe XD | UI/UX components, auto-layout, prototyping | Wave 4 | L0 (Planned) |
+
+Display names are the settled ones (20 Dec 2026, listed with what each program does in the root [README](../README.md)).
+The ids in the first column are technical: installed copies read them, so they never change with a display name.
+`FontDraft` and `LightDraft` are not among the settled names and their place in the family is open.
 
 Internal platform binaries (not user-facing products): `apps/qassimz-host`, `apps/qassimz-ipc-worker`, `apps/qassimz-smoke`, `apps/webview-smoke`.
 

@@ -1,0 +1,159 @@
+name: fotodraft
+
+# FotoDraft 2027 on Windows: the program is built, started, worked with the pointer, and photographed. Its interface
+# library is also in qd-tests, which ci.yml runs everywhere; what only Windows can say is whether the real program opens
+# a window, draws it with Direct2D and DirectWrite, and comes out of a job with the right files.
+on:
+  pull_request:
+    paths: ['apps/fotodraft-2027/**', 'apps/shared/**', 'engine/include/qd/photo/**', 'engine/src/photo/**', 'engine/src/interop/Psd*', 'sdk/include/qassimz/draft_photo.h', 'sdk/src/photo_*', 'draftui/src/**', 'draftui/include/**', '.github/workflows/fotodraft.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fotodraft-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: FotoDraft builds, runs and draws (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 120
+    env:
+      VCPKG_ROOT: C:\vcpkg-qd
+      VCPKG_DEFAULT_BINARY_CACHE: C:\vcpkg-cache
+      VCPKG_DISABLE_METRICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: vcpkg
+        shell: pwsh
+        run: |
+          git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+          & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          New-Item -ItemType Directory -Force $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+      - name: Restore built libraries
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg-cache
+          key: vcpkg-win-${{ hashFiles('vcpkg.json', 'cmake/triplets/**', 'qcore/vcpkg.json') }}
+          restore-keys: vcpkg-win-
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Configure
+        run: cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=ON
+      - name: Build
+        run: cmake --build --preset windows-release --target FotoDraft2027
+      - name: The program works and is photographed
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FotoDraft2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FotoDraft2027.exe was not built'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $out = Join-Path $PWD 'pictures'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $photo = (Resolve-Path design\effectdraft-suite-2027\assets\photos\felucca.jpg).Path -replace '\\', '/'
+          $text = Get-Content apps\fotodraft-2027\pictures.json -Raw -Encoding UTF8
+          $text = $text.Replace('{photo}', $photo).Replace('{out}', ($out -replace '\\', '/'))
+          $scenes = $text | ConvertFrom-Json
+          $failed = $false
+          foreach ($scene in $scenes.PSObject.Properties) {
+            foreach ($size in @('1440x900', '1024x640')) {
+              if ($size -eq '1024x640' -and $scene.Name -notin @('start', 'edit')) { continue }
+              $name = "$($scene.Name)-$size"
+              # A step list of one step must stay a list of lists, so the text is cut out of the file, not written again.
+              $steps = ConvertTo-Json -InputObject @($scene.Value) -Depth 12 -Compress
+              [System.IO.File]::WriteAllText("$out\$name.json", $steps, (New-Object System.Text.UTF8Encoding($false)))
+              $env:FOTODRAFT_SCRIPT = "$out\$name.json"
+              $env:FOTODRAFT_SHOT = "$out\$name.png"
+              $env:FOTODRAFT_SIZE = $size
+              $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput "$out\$name.log" -RedirectStandardError "$out\$name.err"
+              if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $name"; $failed = $true; continue }
+              Get-Content "$out\$name.err" -ErrorAction SilentlyContinue | Write-Host
+              if ($p.ExitCode -ne 0) { Write-Host "$name ended with $($p.ExitCode)"; $failed = $true }
+              if (-not (Test-Path "$out\$name.png")) { Write-Host "$name left no picture"; $failed = $true; continue }
+              $bmp = [System.Drawing.Bitmap]::FromFile("$out\$name.png")
+              try {
+                $colours = @{}
+                for ($y = 0; $y -lt $bmp.Height; $y += 7) { for ($x = 0; $x -lt $bmp.Width; $x += 7) { $colours[$bmp.GetPixel($x, $y).ToArgb()] = 1 } }
+                Write-Host "$name $($bmp.Width)x$($bmp.Height), $($colours.Count) colours"
+                if ($colours.Count -lt 12) { Write-Host "$name is blank"; $failed = $true }
+              } finally { $bmp.Dispose() }
+            }
+          }
+          foreach ($f in @('job.ftd', 'job.psd')) { if (-not (Test-Path "$out\$f") -or (Get-Item "$out\$f").Length -lt 1000) { Write-Host "$f was not saved"; $failed = $true } }
+          if ($failed) { Write-Error 'FotoDraft did not come out of its job; the lines above say where'; exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fotodraft-pictures
+          path: pictures/**
+          if-no-files-found: warn
+      # What a person runs is built without the test seams, as FilmDraft's release is.
+      - name: Build the program without its test seams
+        run: |
+          cmake --preset windows-release -DQD_WITH_GPU=OFF -DQD_UI_TEST_SEAMS=OFF
+          cmake --build --preset windows-release --target FotoDraft2027
+      # The program itself, to try on a computer: unpack and run FotoDraft2027.exe.
+      - name: Gather the program
+        shell: pwsh
+        run: |
+          $b = 'build\windows-release'
+          New-Item -ItemType Directory -Force FotoDraft2027 | Out-Null
+          Copy-Item "$b\FotoDraft2027.exe", "$b\EffectDraftCore.dll" FotoDraft2027
+          Copy-Item "$b\fonts", "$b\fotodraft" FotoDraft2027 -Recurse
+          Copy-Item "$b\*.dll" FotoDraft2027 -ErrorAction SilentlyContinue
+          Get-ChildItem "$b\vcpkg_installed\x64-windows-release\bin\*.dll" | Where-Object { -not (Test-Path "FotoDraft2027\$($_.Name)") } | Copy-Item -Destination FotoDraft2027
+          # Started from where it was gathered, with nothing else on the path: what is missing here is missing for him.
+          $photo = (Resolve-Path design\effectdraft-suite-2027\assets\photos\felucca.jpg).Path
+          $env:FOTODRAFT_SCRIPT = ''
+          $env:FOTODRAFT_SHOT = "$PWD\alone.png"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          Add-Type -TypeDefinition @'
+          using System; using System.Runtime.InteropServices; using System.Text;
+          public static class Win {
+            [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+            [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint f, UIntPtr n);
+            [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr h);
+            [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr h);
+            // What Explorer sends when files are let go over a window.
+            public static bool Drop(IntPtr window, string path) {
+              byte[] name = Encoding.Unicode.GetBytes(path + "\0\0");
+              IntPtr mem = GlobalAlloc(0x42, (UIntPtr)(uint)(20 + name.Length)), at = GlobalLock(mem);
+              Marshal.WriteInt32(at, 0, 20); Marshal.WriteInt32(at, 16, 1);
+              Marshal.Copy(name, 0, IntPtr.Add(at, 20), name.Length);
+              GlobalUnlock(mem);
+              return PostMessageW(window, 0x233, mem, IntPtr.Zero);
+            }
+          }
+          '@
+          $p = Start-Process -FilePath FotoDraft2027\FotoDraft2027.exe -PassThru
+          # The opening screen first, then the program's own window.
+          $title = ''; $seen = $false
+          for ($i = 0; $i -lt 1500; $i++) { Start-Sleep -Milliseconds 20; $p.Refresh(); if ($p.HasExited) { break }; $title = $p.MainWindowTitle; if ($title -eq 'FotoDraft is opening') { $seen = $true }; if ($title -eq 'FotoDraft') { break } }
+          Write-Host "the opening screen was seen: $seen"
+          if ($p.HasExited) { Write-Error "the gathered program ended with $($p.ExitCode)"; exit 1 }
+          if ($title -ne 'FotoDraft') { $p.Kill(); Write-Error 'the gathered program opened no window'; exit 1 }
+          if (-not $seen) { $p.Kill(); Write-Error 'the opening screen did not show'; exit 1 }
+          Start-Sleep -Seconds 1; $p.Refresh()
+          Write-Host "opened: $title"
+          if (-not [Win]::Drop($p.MainWindowHandle, $photo)) { $p.Kill(); Write-Error 'the drop could not be sent'; exit 1 }
+          for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Milliseconds 500; $p.Refresh(); $title = $p.MainWindowTitle; if ($title -like 'felucca*') { break } }
+          Write-Host "after the drop: $title"
+          if ($title -notlike 'felucca*') { $p.Kill(); Write-Error 'a picture dropped on the window did not open'; exit 1 }
+          # Closed as a person closes it. The arrangement and the recent picture are then on disk.
+          if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(15000)) { $p.Kill(); Write-Error 'the program did not close'; exit 1 }
+          if ($p.ExitCode -ne 0) { Write-Error "the program ended with $($p.ExitCode)"; exit 1 }
+          if (Test-Path "$PWD\alone.png") { Write-Error 'the program people get wrote a picture: the test seams are compiled in'; exit 1 }
+          $kept = Join-Path $env:LOCALAPPDATA 'FotoDraft\settings.json'
+          if (-not (Test-Path $kept) -or -not ((Get-Content $kept -Raw) -match 'felucca')) { Write-Error 'the settings were not kept'; exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FotoDraft2027-windows
+          path: FotoDraft2027/**
+          retention-days: 14

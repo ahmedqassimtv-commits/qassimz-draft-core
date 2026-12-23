@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- FilmDraft Pro app icon: the amber symbol on the interface background colour (#111111). -->
-  <rect x="40" y="40" width="944" height="944" rx="212" fill="#111111"/>
-  <rect x="41.5" y="41.5" width="941" height="941" rx="210.5" fill="none" stroke="#ffffff" stroke-opacity="0.10" stroke-width="3"/>
-  <g transform="translate(272 272)">
-    <path fill="#f0a34a" fill-rule="evenodd" d="M0 0H480V480H0Z M184 0H240L120 480H64Z M360 0H416L296 480H240Z"/>
-  </g>
-</svg>

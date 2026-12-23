@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - FFmpeg decoding backend.
+// Draft Core engine (EffectDraft Suite) - FFmpeg decoding backend.
 // Each stream (video / audio) owns its own demuxer so they can seek independently,
 // which is how professional NLEs keep scrubbing and audio playback decoupled.
 extern "C" {
@@ -26,10 +26,27 @@ extern "C" {
 #include <libavutil/pixdesc.h>
 }
 #include "qd/perf/Stages.h"
+#include "qcore/base/input_limits.hpp"
 
 namespace qd {
 
 namespace {
+
+// Every open in this file goes through here: only a file on this machine, and a bounded probe. A clip path that
+// carries a scheme is what ffmpeg would read as a URL, so a project written by another program could make this one
+// fetch the network; and a demuxer left to itself reads as much of a file as it likes looking for stream info.
+Result<void> openInput(AVFormatContext** ctx, const std::string& path, const std::string& label) {
+    if (!qcore::base::is_local_path(path))
+        return makeError(label + ": '" + path + "' is not a file on this machine");
+    AVDictionary* options = nullptr;
+    av_dict_set(&options, "protocol_whitelist", "file", 0);
+    av_dict_set_int(&options, "probesize", qcore::base::kMaxMediaProbeBytes, 0);
+    av_dict_set_int(&options, "analyzeduration", qcore::base::kMaxMediaAnalyzeMicroseconds, 0);
+    const int e = avformat_open_input(ctx, path.c_str(), nullptr, &options);
+    av_dict_free(&options);
+    if (e < 0) return makeError(label + ": " + ffErr(e));
+    return {};
+}
 
 struct Demux {
     AVFormatContext* fmt = nullptr;
@@ -54,8 +71,7 @@ struct Demux {
 
     // allowHardware: attach a GPU decoder when one opens for this stream (the reader decides when to ask).
     Result<void> open(const std::string& path, AVMediaType type, bool allowHardware = false) {
-        if (int e = avformat_open_input(&fmt, path.c_str(), nullptr, nullptr); e < 0)
-            return makeError("open '" + path + "': " + ffErr(e));
+        if (auto opened = openInput(&fmt, path, "open '" + path + "'"); !opened) return opened;
         if (int e = avformat_find_stream_info(fmt, nullptr); e < 0) return makeError("stream info: " + ffErr(e));
         const AVCodec* codec = nullptr;
         index = av_find_best_stream(fmt, type, -1, -1, &codec, 0);
@@ -93,6 +109,14 @@ struct Demux {
     void seek(double seconds) {
         int64_t ts = static_cast<int64_t>((seconds + startSeconds()) / av_q2d(stream->time_base));
         av_seek_frame(fmt, index, ts, AVSEEK_FLAG_BACKWARD);
+        avcodec_flush_buffers(dec);
+        eof = false;
+    }
+
+    // Back to the first packet, whatever the file's timestamps start at. A short MPEG-TS cannot seek to its own
+    // start: the byte position the index picks is past the last packet, so the demuxer reports end of file at once.
+    void rewind() {
+        av_seek_frame(fmt, -1, 0, AVSEEK_FLAG_BACKWARD);
         avcodec_flush_buffers(dec);
         eof = false;
     }
@@ -195,8 +219,7 @@ public:
         m_info.path = path;
         // Probe container-level info.
         AVFormatContext* probe = nullptr;
-        if (int e = avformat_open_input(&probe, path.c_str(), nullptr, nullptr); e < 0)
-            return makeError("cannot open '" + path + "': " + ffErr(e));
+        if (auto opened = openInput(&probe, path, "cannot open '" + path + "'"); !opened) return opened;
         avformat_find_stream_info(probe, nullptr);
         if (probe->duration != AV_NOPTS_VALUE) m_info.duration = Rational(probe->duration, AV_TIME_BASE);
         avformat_close_input(&probe);
@@ -323,9 +346,11 @@ public:
             if (target >= rp - 1e-6 && target < rp + frameDur - 1e-6) return img;
 
         // Seek when going backwards or jumping far ahead; otherwise decode forward (fast playback).
+        bool sought = false;
         if (!m_lastImage || target < m_lastPts || target > m_lastPts + 2.0) {
             m_video->seek(target);
             m_lastImage.reset();
+            sought = true;
         }
         // Frames within this many of the target are kept too: the next requests are likely for them.
         if (m_recentLimit == 0) {
@@ -338,13 +363,23 @@ public:
         // Keep a reference to the last decoded frame: when the decoder runs dry (target at or past the
         // last frame) avcodec_receive_frame has already emptied m_video->frame.
         AVFrame* held = av_frame_alloc();
-        while (m_video->next()) {
-            pts = m_video->framePts();
-            have = true;
-            av_frame_unref(held);
-            av_frame_ref(held, m_video->frame);
-            if (pts + frameDur > target + 1e-6) break; // this frame covers target
-            if (pts >= keepFrom - 1e-6) remember(pts, convert(m_video->frame));
+        // A seek can land past the last packet, and then nothing decodes at all: every MPEG-TS shorter than a few
+        // seconds does this, so asking such a file for its own first frame failed. One retry from the top of the
+        // file is right in both cases: an in-range target is decoded forward to, and a target past the end lands
+        // on the last frame instead of an error.
+        for (int attempt = 0; attempt < 2 && !have; ++attempt) {
+            if (attempt == 1) {
+                if (!sought) break;
+                m_video->rewind();
+            }
+            while (m_video->next()) {
+                pts = m_video->framePts();
+                have = true;
+                av_frame_unref(held);
+                av_frame_ref(held, m_video->frame);
+                if (pts + frameDur > target + 1e-6) break; // this frame covers target
+                if (pts >= keepFrom - 1e-6) remember(pts, convert(m_video->frame));
+            }
         }
         if (!have) {
             av_frame_free(&held);
@@ -512,7 +547,7 @@ private:
     Result<void> openRaw() {
         if (m_raw) return {};
         if (!m_info.hasVideo || m_info.isStill) return makeError("no video stream");
-        if (int e = avformat_open_input(&m_raw, m_info.path.c_str(), nullptr, nullptr); e < 0) return makeError("open: " + ffErr(e));
+        if (auto opened = openInput(&m_raw, m_info.path, "open"); !opened) return opened;
         if (int e = avformat_find_stream_info(m_raw, nullptr); e < 0) return makeError("stream info: " + ffErr(e));
         m_rawIndex = av_find_best_stream(m_raw, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
         if (m_rawIndex < 0) return makeError("no video stream");

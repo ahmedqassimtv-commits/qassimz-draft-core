@@ -1,9 +1,10 @@
 #pragma once
-// Draft Core engine (Qassimz Draft) - work-stealing-free but simple and robust thread pool.
+// Draft Core engine (EffectDraft Suite) - work-stealing-free but simple and robust thread pool.
 // Used for parallel pixel processing, background decoding and rendering.
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
+#include <exception>
 #include <functional>
 #include <future>
 #include <memory>
@@ -49,6 +50,9 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_cv;
     bool m_stop = false;
+    // The first exception a job threw on a pool thread, kept so it is not lost. submit() carries its own in the
+    // future; this is for everything enqueued as a plain function.
+    std::exception_ptr m_workerError;
 };
 
 } // namespace qd

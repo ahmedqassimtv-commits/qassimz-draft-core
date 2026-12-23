@@ -98,8 +98,11 @@ void Editor::paintMarkers(const Rect& b) {
         const float h = comment.empty() ? 57.f : 77.f;
         const bool current = std::fabs(m_position - t) < 0.5 / m_fps;
         const std::string id = "mk:" + mk.at("id").asString();
+        const std::string mid = mk.at("id").asString();
+        const bool selected = !m_selectedMarker.empty() && m_selectedMarker == mid;
         if (current) m_c->fillRect({b.x, y, b.w, h}, T(rgba(0xF0A34A1F)));
         else if (hot(id)) m_c->fillRect({b.x, y, b.w, h}, T(C::hoverFill));
+        if (selected) m_c->fillRect({b.x, y, 3, h}, T(C::accent));  // the one Clear Selected Marker and Edit Marker act on
         m_c->fillRect({b.x, y + h - 1, b.w, 1}, T(C::barBorder));
         m_c->fillRoundRect({b.x + 14, y + 12, 10, 10}, 2, markerColor(mk.at("color").asString()));
         const std::string name = mk.at("name").isString() && !mk.at("name").asString().empty() ? mk.at("name").asString() : "Marker";
@@ -112,7 +115,10 @@ void Editor::paintMarkers(const Rect& b) {
         if (!comment.empty()) text(comment, {b.x + 34, y + 51, b.w - 46, 14}, 11.5f, C::textMuted);
         m_c->fillRoundRect({b.right() - 12 - tw, y + 10, tw, 18}, 3, T(C::control));
         text(type, {b.right() - 12 - tw, y + 10, tw, 18}, 10.5f, C::text, 400, 1);
-        hit({b.x, y, b.w, h}, id).down = [this, t](const Mouse&) { seek(t); };
+        hit({b.x, y, b.w, h}, id).down = [this, t, mid](const Mouse&) {
+            m_selectedMarker = mid;
+            seek(t);
+        };
         y += h;
         if (y > b.bottom()) break;
     }
@@ -159,7 +165,7 @@ void Editor::paintInfo(const Rect& b) {
     float y = b.y + 11;
     auto line = [&](const std::string& label, const std::string& value, Color c = C::text) {
         text(label, {b.x + 12, y, 100, 14}, 12, C::textFaint);
-        text(value, {b.x + 116, y, b.w - 126, 14}, 12, c);
+        text(value, {b.x + 116, y, S::fit(b.w - 126), 14}, 12, c);
         y += 22;
     };
     // The selected Project item or clip's media.

@@ -1,4 +1,4 @@
-// Draft Core engine (Qassimz Draft) - Project panel: imported media and bins, their JSON, and the Editor
+// Draft Core engine (EffectDraft Suite) - Project panel: imported media and bins, their JSON, and the Editor
 // operations on them. Each operation is one undo step (a before/after copy of the panel, which is small:
 // names and paths, never media data).
 #include <algorithm>

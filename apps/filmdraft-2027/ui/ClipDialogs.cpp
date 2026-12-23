@@ -35,6 +35,16 @@ std::string tcText(double seconds, double fps) {
 }
 }  // namespace
 
+// The open sequence's name, as the engine reports it.
+std::string Editor::timelineName() const {
+    if (!m_project || m_seq == 0) return {};
+    const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\"}}";
+    const auto r = Json::parse(qd_bridge_call(m_project, req.c_str(), "project.read"));
+    if (!r || !r.value().at("result").isObject()) return {};
+    const Json& n = r.value().at("result").at("name");
+    return n.isString() ? n.asString() : std::string();
+}
+
 Json Editor::clipState(qd_id clip) const {
     const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
                           std::to_string(clip) + "\",\"time\":" + std::to_string(m_position) + "}}";
@@ -66,6 +76,195 @@ void Editor::radio(const std::string& id, float x, float y, bool on, std::string
     else m_c->strokeRoundRect({r.x + 0.75f, r.y + 0.75f, 12.5f, 12.5f}, 6.25f, 1.5f, T(C::textMuted));
     text(label, {x + 22, y, 400, 14}, 12, C::text);
     hit({x, y - 3, 22 + measure(label, 12), 20}, id).down = [pick = std::move(pick)](const Mouse&) { if (pick) pick(); };
+}
+
+// Edit > Copy: Premiere's Copy is what Paste Attributes pastes from, so this keeps the selected clip's attributes as
+// the engine reports them. It is deliberately not a clip on the clipboard: nothing here pastes a clip, and the
+// whole-clip clipboard (Cut/Paste) is a separate piece of work.
+void Editor::copyAttributes() {
+    if (!m_project || m_seq == 0 || m_selected.empty()) return;
+    const qd_id clip = *m_selected.begin();  // with several selected, the first, as Premiere copies the topmost
+    const Json st = clipState(clip);
+    if (!st.isObject()) return;
+    m_attrClip.filled = true;
+    m_attrClip.sequence = m_seq;
+    m_attrClip.clip = clip;
+    m_attrClip.name = st.at("name").isString() ? st.at("name").asString() : std::string();
+    m_attrClip.attrs = st;
+    m_host.invalidate();
+}
+
+// Sequence > Create Multi-Camera Source Sequence: one video track per selected clip, every angle at 0 and the same
+// length, so the multicam view's keys can switch between them. The engine gains qd_track_remove for exactly this:
+// a sequence must end up with one video track per angle, not three with two of them empty.
+void Editor::createMulticam(const std::string& sequenceName) {
+    if (!m_project || m_seq == 0 || m_selected.size() < 2) return;
+    const qd_id source = m_seq;
+    const std::string req = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(source) + "\"}}";
+    const auto r = Json::parse(qd_bridge_call(m_project, req.c_str(), "project.read"));
+    if (!r || !r.value().at("result").isObject()) return;
+    const Json& tl = r.value().at("result");
+    const int w = int(tl.at("width").asNumber(1920)), h = int(tl.at("height").asNumber(1080));
+    const double fps = tl.at("fps").asNumber(25.0);
+    const std::string name = sequenceName.empty()
+                                 ? (tl.at("name").isString() ? tl.at("name").asString() : std::string("Sequence")) + " Multicam"
+                                 : sequenceName;
+    // An angle is the clip the user cut: it is copied into the new sequence, so its own source, effects and speed
+    // come with it. Nothing here reads the clip's kind, which is why a generated angle works as well as footage.
+    std::vector<std::pair<qd_id, double>> angles;  // the clip, and its length
+    for (qd_id c : m_selected) {
+        const Json st = clipState(c);
+        if (!st.isObject()) return;
+        const double length = st.at("duration").asNumber(0.0);
+        if (length <= 0) return;
+        angles.push_back({c, length});
+    }
+    double shortest = angles.front().second;
+    for (const auto& a : angles) shortest = std::min(shortest, a.second);
+    createSequence(name, w, h, int(std::llround(fps * 1000)), 1000);
+    if (m_seq == source) return;  // the new sequence did not open
+    const qd_id made = m_seq;
+    // Exactly one video track per angle: add what is missing, take away what is spare.
+    std::vector<qd_id> videoTracks;
+    const auto tracksJson = Json::parse(qd_sequence_tracks_json(m_project, made));
+    if (tracksJson && tracksJson.value().isArray())
+        for (const Json& t : tracksJson.value().asArray())
+            if (t.at("kind").asString() == "video") {
+                const Json& id = t.at("id");
+                videoTracks.push_back(id.isString() ? std::strtoull(id.asString().c_str(), nullptr, 10) : qd_id(id.asNumber()));
+            }
+    while (videoTracks.size() < angles.size()) videoTracks.push_back(qd_track_add(m_project, made, QD_TRACK_VIDEO));
+    for (std::size_t i = angles.size(); i < videoTracks.size(); ++i) qd_track_remove(m_project, made, videoTracks[i]);
+    videoTracks.resize(angles.size());
+    for (std::size_t i = 0; i < angles.size(); ++i)
+        qd_clip_add_copy(m_project, source, angles[i].first, made, videoTracks[i], 0.0, shortest);
+    m_multicam.renderedAt = -1;
+    edited();
+}
+
+// One audio track's own mix. qd_sequence_measure_loudness measures the whole sequence, so every other audio track is
+// muted for the measurement and put back exactly as it was: a normalize must not leave the mix changed.
+// The audio track a clip sits on, or 0 when the clip is not on an audio track (or is not in the view yet).
+qd_id Editor::trackOfClip(qd_id clip) const {
+    for (const auto& c : m_clips)
+        if (c.id == clip && c.track < m_tracks.size() && !m_tracks[c.track].video) return m_tracks[c.track].id;
+    return 0;
+}
+
+double Editor::measureTrackLufs(qd_id track, bool& ok) {
+    ok = false;
+    if (!m_project || m_seq == 0) return 0;
+    std::vector<qd_id> silenced;  // the tracks this measurement muted, to be put back unmuted
+    for (const auto& t : m_tracks) {
+        if (t.video || t.id == track || t.muted) continue;
+        if (qd_track_set(m_project, m_seq, t.id, "muted", 1) == 1) silenced.push_back(t.id);
+    }
+    qd_loudness l{};
+    const int r = qd_sequence_measure_loudness(m_project, m_seq, m_in >= 0 ? m_in : 0.0, m_out > m_in ? m_out : 0.0, &l);
+    for (qd_id id : silenced) qd_track_set(m_project, m_seq, id, "muted", 0);
+    if (!r) return 0;
+    ok = true;
+    return l.integrated;
+}
+
+// Clip > Audio Options > Auto Ducking: while the other audio tracks are talking, this clip goes down to the level
+// the dialog asks for and comes back to its own level when they stop. The key is measured as momentary loudness
+// (400 ms window) across the clip, with this track muted for the moment it takes and unmuted straight after, the
+// same way Normalize Mix Track measures one track. The result is volume keyframes on the clip, so the ducking can
+// be seen and adjusted in Effect Controls instead of being a hidden switch.
+bool Editor::autoDuck(double level, double under, double fade, std::string& why) {
+    if (!m_project || m_seq == 0 || m_selected.empty()) { why = "select a clip on an audio track first"; return false; }
+    const qd_id clip = *m_selected.begin();
+    const qd_id track = trackOfClip(clip);
+    if (!track) { why = "select a clip on an audio track first"; return false; }
+    if (!std::isfinite(level) || level < -96.0 || level > 15.0) { why = "The ducking level must be between -96 and 15 dB."; return false; }
+    if (!std::isfinite(under) || under < -70.0 || under > 0.0) { why = "The threshold must be between -70 and 0 LUFS."; return false; }
+    if (!std::isfinite(fade) || fade < 0.0 || fade > 2.0) { why = "The fade must be between 0 and 2 seconds."; return false; }
+    const Json st = clipState(clip);
+    const double start = st.at("start").asNumber(0), duration = st.at("duration").asNumber(0);
+    const double base = st.at("volumeDb").asNumber(0);
+    if (duration <= 0) { why = "The clip has no length."; return false; }
+    const Json& existing = st.at("keyframes").at("volume");
+    if (existing.isArray() && !existing.asArray().empty()) {
+        why = "This clip's volume is already keyframed: clear its volume keyframes first, so this does not write over them.";
+        return false;
+    }
+    // The key is what the *other* audio tracks play, so this track is the one muted for the measurement: the
+    // opposite of Normalize Mix Track, which measures this track and mutes the rest.
+    bool wasMuted = false;
+    for (const auto& t : m_tracks)
+        if (!t.video && t.id == track) wasMuted = t.muted;
+    if (!wasMuted && qd_track_set(m_project, m_seq, track, "muted", 1) != 1) { why = lastError(); return false; }
+    const std::string envJson = qd_sequence_loudness_envelope_json(m_project, m_seq, start, start + duration, 0.05);
+    if (!wasMuted) qd_track_set(m_project, m_seq, track, "muted", 0);
+    const auto env = Json::parse(envJson);
+    if (!env || !env.value().at("lufs").isArray()) { why = lastError().empty() ? "The other tracks could not be measured." : lastError(); return false; }
+    const Json& lufs = env.value().at("lufs");
+    const double hop = env.value().at("hop").asNumber(0.05);
+    const double from = env.value().at("from").asNumber(start);
+    const std::size_t n = lufs.asArray().size();
+    std::vector<char> ducked(n, 0);
+    std::size_t ducks = 0;
+    for (std::size_t i = 0; i < n; ++i) {
+        const Json& v = lufs.asArray().at(i);
+        if (v.isNumber() && v.asNumber() >= under) { ducked[i] = 1; ++ducks; }
+    }
+    if (ducks == 0) {
+        why = "Nothing on the other audio tracks went above " + fixed1(under) + " LUFS: there is nothing to duck under.";
+        return false;
+    }
+    // The keyframes. A volume property interpolates between neighbouring keyframes, so a level that has to hold needs
+    // a keyframe at both ends of the hold: one at the start of the run, one where the fade to the next level begins.
+    // Consecutive readings of the same state are one run; a run shorter than the fade is not a duck, so it is dropped.
+    struct Run {
+        double from = 0, to = 0, level = 0;
+    };
+    std::vector<Run> runs;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double at = from + hop * double(i + 1) - start;  // clip-local time of this reading
+        if (at <= 0 || at >= duration) continue;
+        const double lv = ducked[i] ? level : base;
+        if (!runs.empty() && std::fabs(runs.back().level - lv) < 0.05) {
+            runs.back().to = at;
+            continue;
+        }
+        runs.push_back({at, at, lv});
+    }
+    const double minRun = std::max(fade, hop * 2);
+    std::vector<Run> kept;
+    for (const Run& r : runs) {
+        if (r.to - r.from < minRun && !kept.empty() && std::fabs(kept.back().level - r.level) > 0.05) continue;
+        if (!kept.empty() && std::fabs(kept.back().level - r.level) < 0.05) {
+            kept.back().to = r.to;
+            continue;
+        }
+        kept.push_back(r);
+    }
+    if (kept.empty()) { why = "Nothing on the other audio tracks was above " + fixed1(under) + " LUFS for long enough to duck under."; return false; }
+    if (kept.front().from > 0) kept.insert(kept.begin(), {0.0, kept.front().from, base});
+    if (kept.back().to < duration) kept.push_back({kept.back().to, duration, base});
+    std::vector<std::pair<double, double>> keys;  // (clip-local time, level), ascending
+    auto addKey = [&](double at, double db) {
+        at = std::clamp(at, 0.0, duration);
+        if (!keys.empty() && at < keys.back().first) at = keys.back().first;
+        if (!keys.empty() && std::fabs(keys.back().first - at) < 1e-6) { keys.back().second = db; return; }
+        keys.push_back({at, db});
+    };
+    for (std::size_t k = 0; k < kept.size(); ++k) {
+        const Run& r = kept[k];
+        const double before = k == 0 ? r.level : kept[k - 1].level;
+        if (std::fabs(r.level - before) > 0.05) {
+            addKey(r.from - fade, before);
+            addKey(r.from, r.level);
+        } else if (k == 0) {
+            addKey(0.0, r.level);
+        }
+        addKey(r.to - (k + 1 < kept.size() ? fade : 0.0), r.level);
+    }
+    for (const auto& [at, db] : keys)
+        if (qd_clip_set_volume(m_project, m_seq, clip, std::clamp(db, -96.0, 15.0), at) != 1) { why = lastError(); return false; }
+    edited();
+    return true;
 }
 
 void Editor::openClipDialog(const std::string& kind) {
@@ -102,6 +301,44 @@ void Editor::openClipDialog(const std::string& kind) {
         m_editId = "dlg:name";
         m_editText = nullptr;
         m_caret = d.text["name"].size();
+    } else if (kind == "multicam") {
+        if (m_selected.size() < 2) return;
+        m_multicamSource = m_seq;
+        d.w = 400;
+        d.h = 190;
+        const std::string seqName = timelineName();
+        d.text["name"] = (seqName.empty() ? std::string("Sequence") : seqName) + " Multicam";
+        m_editId = "mc:name";
+        m_editText = nullptr;
+        m_caret = d.text["name"].size();
+    } else if (kind == "normalize-track") {
+        if (sel.empty()) return;
+        bool ok = false;
+        const double measured = measureTrackLufs(trackOfClip(sel.front()), ok);
+        if (!ok) return;
+        d.w = 380;
+        d.h = 210;
+        d.text["target"] = "-23.0";
+        d.text["measured"] = fixed1(measured);
+        d.text["track"] = std::to_string(trackOfClip(sel.front()));  // ids are 64-bit: d.choice holds ints
+    } else if (kind == "auto-duck") {
+        if (sel.empty() || !trackOfClip(sel.front())) return;
+        d.w = 460;
+        d.h = 268;
+        d.text["level"] = "-15.0";   // where the clip goes while the other tracks are talking
+        d.text["under"] = "-40.0";   // what counts as talking: momentary loudness at or above this
+        d.text["fade"] = "0.15";
+    } else if (kind == "paste-attrs") {
+        if (sel.empty() || !m_attrClip.filled) return;
+        d.w = 380;
+        d.h = 330;
+        // Everything the clipboard carries is pasted unless it is unticked: that is what Paste Attributes is for.
+        for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects"}) d.flag[k] = true;
+    } else if (kind == "remove-attrs") {
+        if (sel.empty()) return;
+        d.w = 380;
+        d.h = 330;
+        for (const char* k : {"motion", "opacity", "effects", "timeremap", "volume", "audioeffects"}) d.flag[k] = false;
     } else if (kind == "proxies") {
         std::vector<std::string> paths;
         for (const auto& m : m_media)
@@ -141,7 +378,7 @@ void Editor::paintClipDialog(const Rect& card) {
     if (d.kind == "speed") {
         dialogFrame(card, "Clip Speed / Duration");
         text("Speed", {card.x + 16, card.y + 60, 70, 14}, 12, C::textMuted);
-        textField("dlg:speed", {card.x + 94, card.y + 55, 70, 24}, d.text["speed"]);
+        numericField("dlg:speed", {card.x + 94, card.y + 55, 70, 24}, d.text["speed"], 1, 1, 10000, nullptr);
         unit("%", card.x + 170, card.y + 60);
         // Duration follows the speed (the clip keeps its source range)
         double dur = 0;
@@ -171,7 +408,7 @@ void Editor::paintClipDialog(const Rect& card) {
             const float y = card.y + 56 + float(i) * 56;
             radio("dlg:gain" + std::to_string(i), card.x + 16, y, d.choice["mode"] == i, labels[i], [this, i] { m_dialog->choice["mode"] = i; });
             if (i == 3) continue;  // the board has no field under the last choice: both normalizes use the level above
-            textField(std::string("dlg:") + keys[i], {card.x + 38, y + 23, 70, 24}, d.text[keys[i]]);
+            numericField(std::string("dlg:") + keys[i], {card.x + 38, y + 23, 70, 24}, d.text[keys[i]], 0.1, -96, 96, nullptr);
             unit("dB", card.x + 114, y + 28);
         }
         m_c->fillRect({card.x + 16, card.y + 251, card.w - 32, 1}, T(C::fieldRing));
@@ -184,24 +421,89 @@ void Editor::paintClipDialog(const Rect& card) {
         const std::size_t n = m_selected.size();
         text("The " + std::to_string(n) + (n == 1 ? " selected clip becomes" : " selected clips become") + " one clip that opens as its own sequence.",
              {card.x + 16, card.y + 88, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "multicam") {
+        dialogFrame(card, "Create Multi-Camera Source Sequence");
+        text("Name", {card.x + 16, card.y + 60, 50, 14}, 12, C::textMuted);
+        textField("mc:name", {card.x + 74, card.y + 55, card.w - 90, 24}, d.text["name"]);
+        text("Each selected clip becomes one angle: " + std::to_string(m_selected.size()) + " video tracks, all starting at",
+             {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("0 and cut to the shortest of them, so switching angles never shows black.",
+             {card.x + 16, card.y + 108, card.w - 32, 14}, 11.5f, C::textFaint);
+    } else if (d.kind == "normalize-track") {
+        dialogFrame(card, "Normalize Mix Track");
+        text("Target loudness", {card.x + 16, card.y + 60, 120, 14}, 12, C::textMuted);
+        textField("nt:target", {card.x + 140, card.y + 55, 80, 24}, d.text["target"]);
+        text("LUFS", {card.x + 228, card.y + 60, 40, 14}, 12, C::textMuted);
+        text("Measured now: " + d.text["measured"] + " LUFS", {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("The selected track's own mix is measured with the other audio tracks muted for the moment it takes, then",
+             {card.x + 16, card.y + 116, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("the track is moved by the difference. Nothing else on the sequence changes.", {card.x + 16, card.y + 132, card.w - 32, 14},
+             11.5f, C::textFaint);
+    } else if (d.kind == "auto-duck") {
+        dialogFrame(card, "Auto Ducking");
+        text("Duck to", {card.x + 16, card.y + 60, 90, 14}, 12, C::textMuted);
+        textField("ad:level", {card.x + 110, card.y + 55, 70, 24}, d.text["level"]);
+        text("dB while the other audio tracks are above", {card.x + 190, card.y + 60, 220, 14}, 11.5f, C::textFaint);
+        text("Under", {card.x + 16, card.y + 96, 90, 14}, 12, C::textMuted);
+        textField("ad:under", {card.x + 110, card.y + 91, 70, 24}, d.text["under"]);
+        text("LUFS, momentary", {card.x + 190, card.y + 96, 120, 14}, 11.5f, C::textFaint);
+        text("Fade", {card.x + 16, card.y + 132, 90, 14}, 12, C::textMuted);
+        textField("ad:fade", {card.x + 110, card.y + 127, 70, 24}, d.text["fade"]);
+        text("seconds on each step", {card.x + 190, card.y + 132, 160, 14}, 11.5f, C::textFaint);
+        text("Ducks under all the other audio tracks: the key is everything else playing, not a track you name.",
+             {card.x + 16, card.y + 168, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("They are measured with this one muted for the moment it takes, then unmuted. The clip gets volume",
+             {card.x + 16, card.y + 184, card.w - 32, 14}, 11.5f, C::textFaint);
+        text("keyframes where they are talking and its own level where they are not.", {card.x + 16, card.y + 200, card.w - 32, 14},
+             11.5f, C::textFaint);
+    } else if (d.kind == "paste-attrs") {
+        dialogFrame(card, "Paste Attributes");
+        text("From " + (m_attrClip.name.empty() ? std::string("the copied clip") : m_attrClip.name),
+             {card.x + 16, card.y + 52, card.w - 32, 14}, 11.5f, C::textMuted);
+        static const std::pair<const char*, const char*> kPRows[] = {{"motion", "Motion"}, {"opacity", "Opacity"},
+            {"effects", "Video Effects"}, {"timeremap", "Time Remapping"}, {"volume", "Volume"}, {"audioeffects", "Audio Effects"}};
+        for (int i = 0; i < 6; ++i)
+            checkBox(std::string("pa:") + kPRows[i].first, card.x + 16, card.y + 78 + float(i) * 28, d.flag[kPRows[i].first], kPRows[i].second);
+        text("Untick what should not be pasted onto the selected clips.", {card.x + 16, card.y + 250, card.w - 32, 14}, 11.5f,
+             C::textFaint);
+    } else if (d.kind == "remove-attrs") {
+        dialogFrame(card, "Remove Attributes");
+        text("Attributes", {card.x + 16, card.y + 56, 200, 13}, 11, C::textFaint, 600);
+        static const std::pair<const char*, const char*> kRows[] = {{"motion", "Motion"}, {"opacity", "Opacity"},
+            {"effects", "Video Effects"}, {"timeremap", "Time Remapping"}, {"volume", "Volume"}, {"audioeffects", "Audio Effects"}};
+        for (int i = 0; i < 6; ++i)
+            checkBox(std::string("ra:") + kRows[i].first, card.x + 16, card.y + 78 + float(i) * 28, d.flag[kRows[i].first], kRows[i].second);
+        text("Each one goes back to its default on every selected clip.", {card.x + 16, card.y + 250, card.w - 32, 14}, 11.5f,
+             C::textFaint);
     } else if (d.kind == "proxies") {
         dialogFrame(card, "Create Proxies");
         // the engine's proxy presets, grouped by codec (FORMAT) - qd_proxy_presets_json
         const Json presets = Json::parse(qd_proxy_presets_json()).value();
-        const std::vector<std::pair<std::string, std::string>> formats{{"h264", "H.264"}, {"prores", "ProRes"}, {"dnxhr", "DNxHR"}};
+        const std::vector<std::pair<std::string, std::string>> formats{{"h264", "H.264"}, {"hevc", "H.265"}, {"prores", "ProRes"}, {"dnxhr", "DNxHR"}};
         text("FORMAT", {card.x + 16, card.y + 62, 100, 13}, 11, C::textFaint, 600);
-        for (int i = 0; i < 3; ++i)
+        for (int i = 0; i < int(formats.size()); ++i)
             radio("dlg:fmt" + std::to_string(i), card.x + 16, card.y + 86 + float(i) * 24, d.choice["format"] == i, formats[std::size_t(i)].second,
                   [this, i] { m_dialog->choice["format"] = i; m_dialog->choice["preset"] = 0; });
         std::vector<std::string> names, ids;
+        std::string unavailable;  // why this coding cannot be written here, when it cannot
         for (const Json& p : presets.isArray() ? presets.asArray() : Json::Array{})
             if (p.at("codec").asString() == formats[std::size_t(d.choice["format"])].first) {
+                // A coding this machine cannot encode here is not offered: the row would write nothing. The reason
+                // is the export page's own sentence, because both ask one function in the engine.
+                if (!p.at("available").asBool()) {
+                    if (unavailable.empty()) unavailable = p.at("reason").asString();
+                    continue;
+                }
                 names.push_back(p.at("name").asString());
                 ids.push_back(p.at("id").asString());
             }
         d.text["presetId"] = ids.empty() ? std::string() : ids[std::size_t(std::clamp(d.choice["preset"], 0, int(ids.size()) - 1))];
         text("Preset", {card.x + 16, card.y + 162, 70, 14}, 12, C::textMuted);
-        choiceField("dlg:preset", {card.x + 94, card.y + 157, 270, 24}, names, d.choice["preset"]);
+        if (names.empty())
+            text(unavailable.empty() ? "No proxy preset for this format" : unavailable, {card.x + 94, card.y + 157, 270, 40}, 11,
+                 C::textFaint);
+        else
+            choiceField("dlg:preset", {card.x + 94, card.y + 157, 270, 24}, names, d.choice["preset"]);
         text("DESTINATION", {card.x + 16, card.y + 196, 150, 13}, 11, C::textFaint, 600);
         radio("dlg:dest0", card.x + 16, card.y + 220, d.choice["dest"] == 0, "Next to original media, in Proxies folder",
               [this] { m_dialog->choice["dest"] = 0; });
@@ -267,6 +569,68 @@ bool Editor::acceptClipDialog() {
                 if (why.empty()) why = lastError();
             }
         }
+    } else if (d.kind == "multicam") {
+        const std::string name = d.text.at("name");
+        m_dialog.reset();  // the new sequence opens under it, so the dialog goes first
+        m_editId.clear();
+        m_editText = nullptr;
+        createMulticam(name);
+        ok = m_seq != 0 && m_seq != m_multicamSource;
+        if (!ok) why = lastError().empty() ? "The multicam sequence was not made." : lastError();
+        m_host.invalidate();
+        return ok;
+    } else if (d.kind == "normalize-track") {
+        const qd_id track = std::strtoull(d.text.at("track").c_str(), nullptr, 10);
+        const double target = std::atof(d.text.at("target").c_str());
+        // The measurement was taken when the dialog opened and is shown in it: measuring again here would mute the
+        // other tracks a second time for no reason, and the number the user is looking at is the one to move from.
+        const double now = std::atof(d.text.at("measured").c_str());
+        if (!std::isfinite(target) || target < -60.0 || target > 0.0) {
+            ok = false;
+            why = "The target must be between -60 and 0 LUFS.";
+        } else {
+            double current = 0;
+            for (const auto& t : m_tracks)
+                if (!t.video && t.id == track) current = t.volumeDb;
+            const double delta = target - now;
+            ok = std::fabs(delta) < 0.05 ? true
+                                         : qd_track_set_level(m_project, m_seq, track, "volume", std::clamp(current + delta, -96.0, 15.0)) == 1;
+            if (!ok) why = lastError();
+        }
+    } else if (d.kind == "auto-duck") {
+        std::string reason;
+        if (!autoDuck(std::atof(d.text.at("level").c_str()), std::atof(d.text.at("under").c_str()),
+                      std::atof(d.text.at("fade").c_str()), reason)) {
+            ok = false;
+            why = reason.empty() ? "The ducking was not made." : reason;
+        }
+    } else if (d.kind == "paste-attrs") {
+        unsigned what = 0;
+        for (auto [key, bit] : {std::pair<const char*, unsigned>{"motion", 1}, {"opacity", 2}, {"effects", 4},
+                                {"timeremap", 8}, {"volume", 16}, {"audioeffects", 32}})
+            if (d.flag.count(key) && d.flag.at(key)) what |= bit;
+        if (what == 0) {
+            ok = false;
+            why = "Choose at least one attribute to paste.";
+        } else if (!m_attrClip.filled || m_attrClip.sequence != m_seq) {
+            ok = false;
+            why = "Copy a clip in this sequence first.";
+        } else {
+            ok = qd_clips_paste_attributes(m_project, m_seq, m_attrClip.clip, sel.data(), int(sel.size()), what) == 1;
+            if (!ok) why = lastError();
+        }
+    } else if (d.kind == "remove-attrs") {
+        unsigned what = 0;
+        for (auto [key, bit] : {std::pair<const char*, unsigned>{"motion", 1}, {"opacity", 2}, {"effects", 4},
+                                {"timeremap", 8}, {"volume", 16}, {"audioeffects", 32}})
+            if (d.flag.count(key) && d.flag.at(key)) what |= bit;
+        if (what == 0) {
+            ok = false;
+            why = "Choose at least one attribute to remove.";
+        } else {
+            ok = qd_clips_remove_attributes(m_project, m_seq, sel.data(), int(sel.size()), what) == 1;
+            if (!ok) why = lastError();
+        }
     } else if (d.kind == "nest") {
         const std::string name = d.text.at("name");
         ok = qd_clips_nest(m_project, m_seq, sel.data(), int(sel.size()), name.empty() ? nullptr : name.c_str()) != 0;
@@ -290,13 +654,13 @@ bool Editor::acceptClipDialog() {
         const std::filesystem::path file = std::filesystem::path(d.text.at("path")) / (d.text.at("name") + kExt[std::clamp(d.choice.at("format"), 0, 5)]);
         ok = qd_export_frame(m_project, m_seq, m_position, file.string().c_str()) == 1;
         if (!ok) why = lastError();
-        else if (d.flag.at("import")) importFiles({file.string()});
+        else if (d.flag.at("import")) checkThenImport({file.string()});
     }
     m_dialog.reset();
     m_editId.clear();
     m_editText = nullptr;
     if (d.kind != "proxies" && d.kind != "export-frame" && !sel.empty()) edited();
-    if (!ok) m_host.ask(d.kind == "export-frame" ? "Export Frame" : "FilmDraft Pro", why.empty() ? "That did not work." : why, 1);
+    if (!ok) m_host.ask(d.kind == "export-frame" ? "Export Frame" : "FilmDraft Pro 2027", why.empty() ? "That did not work." : why, 1);
     m_host.invalidate();
     return ok;
 }
