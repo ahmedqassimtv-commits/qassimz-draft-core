@@ -1249,6 +1249,7 @@ jobs:
       # that panel. The monitor is narrow at the minimum window, so this is where a card clipped to a panel shows
       # itself - the picture at 1024x640 is the one that matters.
       - name: The Button Editor, over the monitor and whole
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 6
         run: |
@@ -1360,6 +1361,7 @@ jobs:
             button-editor-*.err
           if-no-files-found: warn
       - name: The playback-resolution dropdown, open, as a picture
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 3
         run: |
@@ -1427,6 +1429,7 @@ jobs:
       # pictures have to show the timeline at two zooms the ladder offers - and the step compares them, because two
       # identical pictures are what a menu of dead rows looked like.
       - name: The timeline zoomed out and zoomed in
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 4
         run: |
@@ -1492,6 +1495,7 @@ jobs:
       # themes - the width the gap occupies on screen changes with the panel's own width, and the value of the gap
       # changes with the theme.
       - name: The seam between two monitors, cropped, at three widths and both themes
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 6
         run: |
@@ -1570,6 +1574,7 @@ jobs:
       # The panel does not paint on every run at every size (the tab it lives on is beside Program), so a case that
       # paints nothing is run once more before it counts as a failure.
       - name: The Reference Monitor letterbox follows the theme
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 8
         run: |

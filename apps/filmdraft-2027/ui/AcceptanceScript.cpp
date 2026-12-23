@@ -79,8 +79,9 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         if (px < 0 || py < 0) return "ui.press: x and y are needed";
         // { "down": 0 } puts the pointer there and presses nothing: the picture a held one is compared with. The line that
         // follows the pointer in the ruler is then in both, and what is left between them is the press.
+        // The pointer comes first either way, as a hand brings it: the strip of hints speaks about what is under it.
+        mouseMove(float(px), float(py), 0, false);
         if (nump(prm, "down", 1) == 0) {
-            mouseMove(float(px), float(py), 0, false);
             return std::string();  // done: an empty optional reads as an unknown step
         }
         mouseDown(float(px), float(py), 0, false, 0);
