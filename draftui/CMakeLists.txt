@@ -7,6 +7,7 @@ add_library(draftui STATIC
   src/ResourcePack.cpp
   src/Assets.cpp
   src/Fonts.cpp
+  src/Motion.cpp
   src/Menu.cpp
   $<IF:$<BOOL:${WIN32}>,src/Canvas_win.cpp,src/Canvas_other.cpp>
   $<IF:$<BOOL:${WIN32}>,src/Menu_win.cpp,src/Menu_other.cpp>)

@@ -102,6 +102,16 @@ void main() {
         while (by > 0 && by * pc.h / pc.oh > pos.y) --by;
         while (by + 1 < pc.oh && (by + 1) * pc.h / pc.oh <= pos.y) ++by;
         o = load2(by * pc.ow + bx);
+    } else if (pc.mode == 9) {  // detail of the brightness: binding 2 = its line (q, r); p0 how much of the detail stays
+        vec4 org = load1(i), b = load2(i);
+        o = org;
+        float y = lumOf(org), e = srgbEncode(y), flat_ = b.x * e + b.y;
+        if (y > 1e-7) o.rgb *= srgbDecode(max(flat_ + (e - flat_) * pc.p0, 0.0)) / y;
+    } else if (pc.mode == 10) {  // sharpness of the brightness: binding 2 = blurred; p0 amount, p1 threshold
+        vec4 org = load1(i), b = load2(i);
+        o = org;
+        float y = lumOf(org), e = srgbEncode(y), d = e - srgbEncode(lumOf(b));
+        if (y > 1e-7) o.rgb *= srgbDecode(max(e + d * pc.p0 * (pc.p1 > 0.0 ? clamp(abs(d) / pc.p1, 0.0, 1.0) : 1.0), 0.0)) / y;
     } else {                    // unsharp mask combine: binding 2 = blurred; p0 amount, p1 threshold
         vec4 org = load1(i), b = load2(i);
         o = org;

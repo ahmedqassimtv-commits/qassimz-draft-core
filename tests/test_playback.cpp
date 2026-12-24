@@ -163,6 +163,37 @@ PTEST(playback_audio_is_sample_exact_and_drives_the_clock) {
     PCHECK(peak == 0.0f);
 }
 
+// A device that takes sound faster than it can be mixed at first (a decoder still opening) runs dry, and then hears the
+// mix again, in step with the clock: every callback used to throw away the block being made for it, for ever.
+PTEST(playback_sound_comes_back_after_running_dry) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    pe.play();
+    std::vector<float> got;
+    float buf[480 * 2];
+    for (int burst = 0; burst < 3; ++burst) {
+        for (int i = 0; i < 20; ++i) {  // no waiting: twenty callbacks at once, more than is ready
+            pe.pullAudio(buf, 480);
+            got.insert(got.end(), buf, buf + 960);
+        }
+        for (int i = 0; i < 25; ++i) {
+            std::this_thread::sleep_for(10ms);
+            pe.pullAudio(buf, 480);
+            got.insert(got.end(), buf, buf + 960);
+        }
+    }
+    Renderer direct(*fx.project);
+    auto ref = direct.renderAudio(*fx.seq, Rational(0, 1), got.size() / 2);
+    PCHECK(ref.ok());
+    if (!ref) return;
+    double worst = 0;
+    for (size_t i = got.size() - 5 * 960; i < got.size(); ++i) worst = std::max(worst, double(std::abs(got[i] - ref.value().samples()[i])));
+    PCHECK(worst < 1e-5);
+    PCHECK(pe.stats().audioUnderruns < 100);
+}
+
 PTEST(playback_ranges_loop_and_reverse) {
     if (!mediaBackendAvailable()) return;
     Fixture fx;
@@ -205,9 +236,15 @@ PTEST(playback_shows_edits_and_survives_concurrent_editing) {
     pe.seek(Rational(10, 25));
     PCHECK(pe.waitForFrame(10, 5000));
     auto before = pe.frame();
+    const uint64_t numbered = pe.picture();
+    PCHECK(numbered != 0 && pe.picture() == numbered);
     // Edit while paused: the program monitor updates by itself.
     PCHECK(fx.editor->modifyClip(*fx.seq, fx.clip->id, "Opacity", [](Clip& c) { c.motion.opacity.set(0.25f); }).ok());
     PCHECK(waitUntil([&] { auto f = pe.frame(); return f && before && ops::meanAbsDiff(*f, *before) > 0.01f; }, 3000));
+    // The number a window copies by: another one for the edited picture, the same one while nothing changes.
+    const uint64_t edited = pe.picture();
+    PCHECK(edited != 0 && edited != numbered);
+    PCHECK(pe.picture() == edited);
 
     // Stress: edits, undo/redo on one thread, playback + display + audio device on others.
     pe.play();
@@ -283,6 +320,60 @@ PTEST(reader_serves_out_of_order_frames_exactly) {
         exact = exact && a.ok() && b.ok() && ops::meanAbsDiff(*a.value(), *b.value()) == 0.0f;
     }
     PCHECK(exact);
+}
+
+PTEST(reader_makes_a_smaller_frame_from_the_start) {
+    if (!mediaBackendAvailable()) return;
+    const std::string m = testMedia();
+    if (m.empty()) return;
+    auto r = openMediaReader(m);
+    PCHECK(r.ok());
+    if (!r) return;
+    const Time t = Rational(10, 25);
+    // The same picture as the whole frame made smaller, whichever of the two was asked for first.
+    auto small = r.value()->videoFrameAt(t, 160, 90);
+    auto whole = r.value()->videoFrame(t);
+    PCHECK(small.ok() && whole.ok());
+    if (!small || !whole) return;
+    PCHECK(small.value()->width() == 160 && small.value()->height() == 90);
+    PCHECK(whole.value()->width() == 320 && whole.value()->height() == 180);
+    PCHECK(ops::meanAbsDiff(*small.value(), ops::resize(*whole.value(), 160, 90)) < 0.02f);
+    // Never larger than the file has.
+    auto large = r.value()->videoFrameAt(t, 640, 360);
+    PCHECK(large.ok() && large.value()->width() == 320);
+}
+
+PTEST(one_node_renders_different_frames_on_several_threads) {
+    // Playback's workers share a clip's nodes. A title, a timecode and a clip name keep what they drew last: a thread
+    // that needs another drawing must not take away the one a second thread is still reading.
+    for (const char* type : {"fx.generate.text", "fx.video.timecode", "fx.video.clip_name"}) {
+        const NodePtr node = NodeRegistry::instance().create(type);
+        PCHECK(node != nullptr);
+        if (!node) continue;
+        const auto at = [&](int k) {
+            RenderContext ctx;
+            ctx.time = Rational(k, 25);
+            ctx.width = 320, ctx.height = 180;
+            ctx.quality = 1.0f - 0.1f * float(k % 4);  // another size is another drawing
+            ctx.clipName = "Clip " + std::to_string(k);
+            const std::vector<ConstImagePtr> in{std::make_shared<Image>(320, 180, Color(0.2f, 0.2f, 0.2f, 1))};
+            return node->process(ctx, in);
+        };
+        std::vector<ImagePtr> alone;
+        for (int k = 0; k < 8; ++k) alone.push_back(at(k));
+        std::atomic<int> wrong{0};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < 4; ++t)
+            threads.emplace_back([&, t] {
+                for (int i = 0; i < 250; ++i) {
+                    const int k = (i * 3 + t) % 8;
+                    const ImagePtr got = at(k);
+                    if (!got || ops::meanAbsDiff(*got, *alone[std::size_t(k)]) != 0.0f) ++wrong;
+                }
+            });
+        for (auto& t : threads) t.join();
+        PCHECK(wrong == 0);
+    }
 }
 
 PTEST(playback_parallel_workers_render_exact_frames) {

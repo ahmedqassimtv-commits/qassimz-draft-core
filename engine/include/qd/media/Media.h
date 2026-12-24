@@ -110,6 +110,9 @@ public:
     virtual const MediaInfo& info() const = 0;
     // Frame displayed at media time t (seconds from start). Seeks as needed.
     virtual Result<ConstImagePtr> videoFrame(Time t) = 0;
+    // The frame for a window that shows it at `width` x `height`, smaller than it is: a reader that can make it at that
+    // size from the start does, in a fraction of the time; another gives the whole frame, and the caller resizes it.
+    virtual Result<ConstImagePtr> videoFrameAt(Time t, [[maybe_unused]] int width, [[maybe_unused]] int height) { return videoFrame(t); }
     // Reads `frames` audio frames starting at media time `start`, converted to `fmt`.
     // Missing samples (before start / after end) are zero-filled.
     virtual Result<AudioBuffer> audio(Time start, size_t frames, AudioFormat fmt) = 0;

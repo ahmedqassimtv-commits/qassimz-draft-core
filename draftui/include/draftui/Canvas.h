@@ -27,7 +27,12 @@ struct TextStyle {
     bool wrap = false;       // break lines at the box's width (top-aligned); otherwise one line, centred vertically
     float lineHeight = 0;    // design px between baselines when wrapping (0 = the font's own)
     bool ellipsis = false;   // a line too long for its box ends in "…" instead of being cut
+    bool fromRight = false;  // the line reads from the right; Canvas::text sets it from the text (readsFromRight)
 };
+
+// A line reads the way its first letter does: "المشروع: Tour 20" starts at the right with the Arabic word, and its
+// full stop, brackets and numbers fall where an Arabic reader looks for them. Digits and signs do not decide.
+bool readsFromRight(std::string_view utf8);
 
 class Canvas {
 public:
@@ -71,9 +76,20 @@ public:
     qd::Result<void> text(std::string_view utf8, const Rect& box, const TextStyle& style);
     // RGBA8 pixels (a video frame, a thumbnail) fitted inside r with their aspect kept, centred.
     void drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r);
+    // The same, for a picture that is drawn again in most paints: `slot` names the place it is shown in and `stamp` the
+    // picture. The pixels are read and sent to the graphics card only when the stamp is another one than last time.
+    void drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, std::string_view slot, std::uint64_t stamp);
     void fillPolygon(const std::vector<Point>& points, Color c);
     // A PNG / JPEG file (UTF-8 path) stretched into r, decoded once and kept.
     void drawImageFile(const std::string& path, const Rect& r, float opacity = 1);
+    // A photo that fills r whatever its shape (cut, never stretched), with rounded corners. `zoom` (1 = just filling) and
+    // `focus` (0..1 of what is left over, 0.5 the middle) move by less than a pixel, so a slow travel does not shake.
+    void drawPhoto(const std::string& path, const Rect& r, float radius, float zoom = 1, Point focus = {0.5f, 0.5f}, float opacity = 1);
+    // The same from pixels (RGBA8), kept and stamped as drawImage keeps them.
+    void drawPhoto(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, float radius, float zoom, Point focus, float opacity,
+                   std::string_view slot, std::uint64_t stamp);
+    // r filled from `top` to `bottom`, for words over a picture.
+    void fillFade(const Rect& r, float radius, Color top, Color bottom);
     void line(Point a, Point b, float width, Color c);  // whole-pixel line for vertical / horizontal rules
     // An icon of the design's set (an SVG file, UTF-8 path, drawn with "currentColor" = c) filling r. False when
     // the file cannot be read or Windows cannot draw SVG (before Windows 10 1703).

@@ -254,7 +254,7 @@ void Editor::paintMetadata(const Rect& b) {
     };
     section("Clip: " + name);
     row("Name", name, true);
-    row("Label", label > 0 && label <= 8 ? std::string(kLabels[label - 1].name) : "None", false);
+    row("Label", label > 0 && label <= int(std::size(kLabels)) ? std::string(kLabels[label - 1].name) : "None", false);
     row("Media Start", tc(0, m_fps), false);
     row("Description", "", true);
     row("Scene", "", true);
@@ -415,6 +415,7 @@ void Editor::paintMediaBrowser(const Rect& b) {
     if (dirs.empty() && files.empty()) text("No media in this folder", {area.x, area.y + 40, area.w, 16}, 12, C::textOff, 400, 1);
     m_c->popClip();
     const float content = float((i + cols - 1) / cols) * stepY + 12;
+    hit(area, "mb:area").container = true;  // the panel's background, not a control
     hit(area, "mb:area").wheel = [this, content, area](float n, unsigned) {
         m_browseScroll = std::clamp(m_browseScroll - n * 60, 0.f, std::max(0.f, content - area.h));
     };

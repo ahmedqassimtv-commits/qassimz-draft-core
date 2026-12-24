@@ -2,6 +2,7 @@
 // Remapping, its effects and its Volume, each property with its stopwatch, value, keyframe navigator, and on the
 // right the clip's own little timeline with its keyframes and the playhead.
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -98,11 +99,18 @@ void Editor::paintEffectControls(const Rect& b) {
         startDrag(go, nullptr, Cursor::Hand);
         (void)xOf;
     };
-    // Rows.
-    float y = b.y + 36;
-    m_c->pushClip({b.x, y, b.w, b.bottom() - y});
+    // Rows, from where the list is scrolled to. A row out of sight is counted and neither drawn nor pressed: a press on
+    // the panel below, or on the path above, must never reach a value scrolled under it.
+    const float top = b.y + 31;
+    m_effectScroll = std::clamp(m_effectScroll, 0.f, std::max(0.f, m_effectLength - (b.bottom() - top)));
+    hit({b.x, top, b.w, b.bottom() - top}, "ec:list").wheel = [this](float notches, unsigned) { m_effectScroll -= notches * 48; };
+    float y = b.y + 36 - m_effectScroll;
+    const auto seen = [&](float h) { return y >= top - 2 && y + h <= b.bottom() + h * 0.7f; };
+    m_effectRows.clear();
+    m_effectClip = clip;
+    m_c->pushClip({b.x, top, b.w, b.bottom() - top});
     auto sectionLabel = [&](const char* s) {
-        text(s, {b.x + 10, y, 100, 13}, 11, C::textFaint, 600);
+        if (seen(13)) text(s, {b.x + 10, y, 100, 13}, 11, C::textFaint, 600);
         y += 19;
     };
     // The keyframes' property for the row being drawn (board Keyframes: shapes and the right-click menu).
@@ -113,6 +121,7 @@ void Editor::paintEffectControls(const Rect& b) {
                             std::function<void(double)> scrub, double v0, double perPx, std::function<void()> toggle,
                             std::function<void()> addKey) {
         const Rect row{b.x, y, b.w, 24};
+        if (!seen(24)) { y += 24; return; }
         if (hot("ecrow:" + id)) m_c->fillRect(row, T(kRowSelected));
         iconButton("ec:watch:" + id, "stopwatch", {b.x + 19, y + 3, 18, 18}, 12, animated ? C::accent : C::textMuted, toggle);
         text(label, {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
@@ -175,17 +184,73 @@ void Editor::paintEffectControls(const Rect& b) {
         m_c->fillRect({split, y, 1, 24}, T(kLine));
         y += 24;
     };
-    auto header = [&](const std::string& id, const std::string& name, bool open, bool selected) {
+    // An effect's bar: the triangle opens and closes it, fx turns it off and on, the arrow puts its values back. An added
+    // effect can be picked up by its bar and put above or below the others, and Delete removes the one that is chosen.
+    // Returns whether its rows are to be drawn.
+    struct Bar {
+        std::function<void()> reset;
+        qd_id fx = 0;       // 0: Motion, Opacity, Time Remapping, Volume - always there, always in this order
+        bool on = true;
+        bool audio = false;
+        int place = -1;     // its place among the added effects of its kind
+    };
+    auto header = [&](const std::string& id, const std::string& name, const Bar& bar) -> bool {
+        const bool open = !m_effectsClosed.count(id), chosen = m_effectChosen == id;
         const Rect row{b.x, y, b.w, 26};
-        m_c->fillRect(row, T(selected ? kHeaderOpen : kHeader));
+        if (bar.fx) m_effectRows.push_back({id, bar.fx, bar.audio, bar.place, y});
+        if (!seen(26)) { y += 26; return open; }
+        m_c->fillRect(row, T(chosen ? kHeaderOpen : kHeader));
         icon(open ? "chevron-down" : "chevron-right", {b.x + 8, y + 8, 10, 10}, C::textMuted);
-        text("fx", {b.x + 24, y + 6, 12, 13}, 10, C::accent, 600);
-        text(name, {b.x + 44, y + 6, split - b.x - 130, 14}, 12, C::textStrong, 600);
-        iconButton("ec:reset:" + id, "undo", {split - 24, y + 5, 16, 16}, 12, C::textMuted, nullptr);
+        text(name, {b.x + 44, y + 6, split - b.x - 130, 14}, 12, bar.on ? C::textStrong : C::textOff, 600);
         // the clip's span on the right
         m_c->fillRoundRect({xOf(0), y + 8, xOf(cDur) - xOf(0), 10}, 2, T(kLabels[0].clip));
         m_c->fillRect({split, y, 1, 26}, T(kLine));
+        auto& hh = hit({b.x, y, split - b.x, 26}, "ec:bar:" + id);
+        hh.down = [this, id, bar](const Mouse& m) {
+            m_effectChosen = id;
+            m_focus = "effect_controls";
+            if (!bar.fx) return;
+            const float y0 = m.y;
+            startDrag([this, y0](const Mouse& mm) { if (m_effectDropAt >= 0 || std::fabs(mm.y - y0) > 5) m_effectDropAt = mm.y; },
+                      [this, bar](const Mouse&) { dropEffect(bar.fx, bar.audio, bar.place); }, Cursor::Arrow);
+        };
+        hh.dbl = [this, id](const Mouse&) { if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id); };
+        hh.right = [this, id, bar](const Mouse& m) {
+            m_effectChosen = id;
+            m_focus = "effect_controls";
+            auto item = [](const char* label, const char* cmd, bool enabled, bool checked = false) {
+                MenuItem it;
+                it.label = label;
+                it.command = cmd;
+                it.enabled = enabled;
+                it.checked = checked;
+                return it;
+            };
+            MenuItem sep;
+            sep.separator = true;
+            const std::string pick = menu({item("Enabled", "on", bar.fx != 0, bar.on), item("Reset", "reset", bool(bar.reset)), sep,
+                                           item("Move Up", "up", bar.fx != 0 && bar.place > 0), item("Move Down", "down", bar.fx != 0), sep,
+                                           item("Clear", "clear", bar.fx != 0)}, m.x, m.y);
+            if (pick == "reset") bar.reset();
+            else if (pick == "on") editEffect(bar.fx, "enable", bar.on ? 0 : 1);
+            else if (pick == "up") editEffect(bar.fx, "move", bar.place - 1);
+            else if (pick == "down") editEffect(bar.fx, "move", bar.place + 1);
+            else if (pick == "clear") editEffect(bar.fx, "remove", 0);
+        };
+        hit({b.x + 2, y, 20, 26}, "ec:open:" + id, Cursor::Hand).down = [this, id](const Mouse&) {
+            if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id);
+        };
+        const Rect fx{b.x + 21, y + 4, 18, 18};
+        if (bar.fx && hot("ec:fx:" + id)) m_c->fillRoundRect(fx, 3, T(C::hoverFill));
+        text("fx", {fx.x, y + 6, fx.w, 13}, 10, bar.on ? C::accent : C::textOff, 600, 1);
+        if (!bar.on) m_c->fillRect({fx.x + 3, y + 12.5f, 12, 1}, T(C::textOff));
+        auto& fh = hit(fx, "ec:fx:" + id, bar.fx ? Cursor::Hand : Cursor::Arrow);
+        fh.tip = bar.on ? "Turn this effect off" : "Turn this effect on";
+        if (bar.fx) fh.down = [this, bar](const Mouse&) { editEffect(bar.fx, "enable", bar.on ? 0 : 1); };
+        else fh.tipWhy = "It is part of the clip and cannot be turned off yet.";
+        iconButton("ec:reset:" + id, "undo", {split - 24, y + 5, 16, 16}, 12, bar.reset ? C::textMuted : C::textOff, bar.reset);
         y += 26;
+        return open;
     };
     const Json& mo = ci.at("motion");
     const Json& keys = ci.at("keyframes");
@@ -214,7 +279,14 @@ void Editor::paintEffectControls(const Rect& b) {
     char v[64];
     if (isVideo) {
         sectionLabel("VIDEO");
-        header("motion", "Motion", true, true);
+        const auto still = [this, clip](std::initializer_list<std::pair<const char*, std::array<double, 2>>> values) {
+            for (const auto& [prop, v2] : values) {
+                qd_clip_clear_keyframes(m_project, m_seq, clip, 0, prop);
+                qd_clip_set_motion(m_project, m_seq, clip, prop, v2[0], v2[1], -1, 0);
+            }
+            edited();
+        };
+        if (header("motion", "Motion", {[still] { still({{"position", {0, 0}}, {"scale", {1, 1}}, {"rotation", {0, 0}}, {"anchor", {0, 0}}}); }})) {
         const auto& pos = mo.at("position").asArray();
         const double px = pos[0].asNumber(), py = pos[1].asNumber();
         std::snprintf(v, sizeof v, "%.1f %.1f", px + m_seqW / 2.0, py + m_seqH / 2.0);
@@ -249,7 +321,11 @@ void Editor::paintEffectControls(const Rect& b) {
         kfKinds = &ci.at("keyframeKinds").at("anchor");
         stopwatchRow("anchor", "Anchor Point", v, keys.at("anchor"), aa, [=](double nx) { motion("anchor", nx, ay, aa); }, ax, 1,
                      [=] { toggle("anchor", aa, ax, ay); }, [=] { motion("anchor", ax, ay, true); });
-        header("opacity", "Opacity", true, false);
+        }
+        if (header("opacity", "Opacity", {[this, still, clip] {
+                qd_clip_set_blend(m_project, m_seq, clip, "normal");
+                still({{"opacity", {1, 0}}});
+            }})) {
         const double op = mo.at("opacity").asNumber();
         std::snprintf(v, sizeof v, "%.1f %%", op * 100);
         const bool oa = animated("opacity");
@@ -258,16 +334,54 @@ void Editor::paintEffectControls(const Rect& b) {
         kfKinds = &ci.at("keyframeKinds").at("opacity");
         stopwatchRow("opacity", "Opacity", v, keys.at("opacity"), oa, [=](double o) { motion("opacity", std::clamp(o, 0.0, 1.0), 0, oa); }, op,
                      0.005, [=] { toggle("opacity", oa, op, 0); }, [=] { motion("opacity", op, 0, true); });
-        text("Blend Mode", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
-        std::string blend = mo.at("blend").asString();
-        if (!blend.empty()) blend[0] = char(std::toupper(static_cast<unsigned char>(blend[0])));
-        text(blend + " ▾", {b.x + 156, y + 5, 140, 13}, 11, C::accent, 400, 0, true);
-        m_c->fillRect({split, y, 1, 24}, T(kLine));
+        if (seen(24)) {
+            text("Blend Mode", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
+            const std::string blend = mo.at("blend").asString();
+            const Rect field{b.x + 156, y + 1, std::min(150.f, S::fit(split - b.x - 170)), 22};
+            m_c->fillRoundRect(field, 3, T(C::field));
+            m_c->strokeRoundRect(field, 3, 1, T(hot("ec:blend") ? C::pillRing : C::fieldRing));
+            std::string shown = "Normal";
+            for (const auto& [k, n] : blendModes())
+                if (blend == k) shown = n;
+            text(shown, {field.x + 8, field.y + 4, field.w - 28, 14}, 11.5f, C::text);
+            icon("chevron-down", {field.right() - 17, field.y + 6, 10, 10}, C::textMuted);
+            hit(field, "ec:blend", Cursor::Hand).down = [this, field, blend, clip](const Mouse&) {
+                std::vector<MenuItem> items;
+                for (const auto& [k, n] : blendModes()) {
+                    MenuItem it;
+                    it.label = n;
+                    it.command = k;
+                    it.checked = blend == k;
+                    items.push_back(it);
+                }
+                const std::string c = menu(items, field.x, field.bottom() + 2);
+                if (!c.empty() && qd_clip_set_blend(m_project, m_seq, clip, c.c_str()) == 1) edited();
+            };
+            m_c->fillRect({split, y, 1, 24}, T(kLine));
+        }
         y += 24;
-        header("timeremap", "Time Remapping", false, false);
+        }
+        if (header("timeremap", "Time Remapping", {})) {
+            if (seen(24)) {
+                double speed = 100;
+                bool back = false;
+                for (const auto& c : m_clips)
+                    if (c.id == clip) { speed = c.speed * 100; back = c.reverse; }
+                std::snprintf(v, sizeof v, "%s%.2f %%", back ? "-" : "", speed);
+                text("Speed", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
+                text(v, {b.x + 156, y + 5, 120, 14}, 11, C::accent, 400, 0, true);
+                hit({b.x + 152, y, 120, 24}, "ec:speed", Cursor::Hand).down = [this](const Mouse&) { if (enabled("Speed/Duration…")) command("Speed/Duration…"); };
+                m_c->fillRect({split, y, 1, 24}, T(kLine));
+            }
+            y += 24;
+        }
+        int place = -1;
         for (const auto& fx : ci.at("effects").asArray()) {
             const qd_id fid = std::strtoull(fx.at("id").asString().c_str(), nullptr, 10);
-            header("fx" + fx.at("id").asString(), fx.at("name").asString(), true, false);
+            ++place;
+            if (!header("fx" + fx.at("id").asString(), fx.at("name").asString(),
+                        {[this, fid] { editEffect(fid, "reset", 0); }, fid, fx.at("enabled").asBool(true), false, place}))
+                continue;
             struct RowRef {
                 const Json* param = nullptr;
                 std::string label, value;
@@ -298,6 +412,7 @@ void Editor::paintEffectControls(const Rect& b) {
                 }
             }
             for (const auto& rowRef : rows) {
+                if (!seen(24)) { y += 24; continue; }
                 if (!rowRef.param) {
                     // The board draws this row and the engine has no parameter for it yet: shown, disabled, with why.
                     text(rowRef.label, {b.x + 40, y + 5, 110, 14}, 12, C::textOff);
@@ -365,7 +480,11 @@ void Editor::paintEffectControls(const Rect& b) {
         y += 6;
     }
     sectionLabel("AUDIO");
-    header("volume", "Volume", true, !isVideo);
+    if (header("volume", "Volume", {[this, clip] {
+            qd_clip_clear_keyframes(m_project, m_seq, clip, 0, "volume");
+            qd_clip_set_volume(m_project, m_seq, clip, 0, -1);
+            edited();
+        }})) {
     const double db = ci.at("volumeDb").asNumber();
     std::snprintf(v, sizeof v, "%.1f dB", db);
     const bool va = animated("volume");
@@ -388,6 +507,49 @@ void Editor::paintEffectControls(const Rect& b) {
                      qd_clip_set_volume(m_project, m_seq, clip, db, local);
                      refreshClip();
                  });
+    }
+    if (header("panner", "Panner", {[this, clip] {
+            qd_clip_set_pan(m_project, m_seq, clip, 0);
+            edited();
+        }})) {
+        const double pan = ci.at("pan").asNumber() * 100;
+        std::snprintf(v, sizeof v, "%.1f", pan);
+        kfKinds = nullptr;
+        stopwatchRow("pan", "Balance", v, Json::array(), false,
+                     [this, clip, refreshClip](double p) {
+                         qd_clip_set_pan(m_project, m_seq, clip, std::clamp(p, -100.0, 100.0) / 100);
+                         refreshClip();
+                     },
+                     pan, 0.5, nullptr, nullptr);
+    }
+    int heard = -1;
+    for (const auto& fx : ci.at("audioEffects").isArray() ? ci.at("audioEffects").asArray() : Json::Array{}) {
+        const qd_id fid = std::strtoull(fx.at("id").asString().c_str(), nullptr, 10);
+        ++heard;
+        if (!header("afx" + fx.at("id").asString(), fx.at("name").asString(),
+                    {[this, fid] { editEffect(fid, "reset", 0); }, fid, fx.at("enabled").asBool(true), true, heard}))
+            continue;
+        for (const auto& pj : fx.at("info").isArray() ? fx.at("info").asArray() : Json::Array{}) {
+            const std::string key = pj.at("key").asString(), unit = pj.at("unit").asString();
+            const double value = pj.at("value").asNumber(), lo = pj.at("min").asNumber(), hi = pj.at("max").asNumber();
+            std::snprintf(v, sizeof v, "%.2f%s%s", value, unit.empty() ? "" : " ", unit.c_str());
+            stopwatchRow("afx" + fx.at("id").asString() + key, pj.at("label").asString().c_str(), v, Json::array(), false,
+                         [this, clip, fid, key, lo, hi, refreshClip](double x) {
+                             qd_audio_effect_set(m_project, m_seq, 0, clip, fid, key.c_str(), std::clamp(x, lo, hi), -1);
+                             refreshClip();
+                         },
+                         value, std::max(1e-6, hi - lo) / 300, nullptr, nullptr);
+        }
+    }
+    m_effectLength = y + m_effectScroll - top + 12;
+    // where an effect being carried would go: the line between two bars
+    if (m_effectDropAt >= 0) {
+        float line = -1;
+        for (const auto& row : m_effectRows)
+            if (line < 0 || std::fabs(row.y - m_effectDropAt) < std::fabs(line - m_effectDropAt)) line = row.y;
+        if (std::fabs(y - m_effectDropAt) < std::fabs(line - m_effectDropAt)) line = y;
+        if (line >= 0) m_c->fillRect({b.x, line - 1, split - b.x, 2}, T(C::accent));
+    }
     m_c->popClip();
     // The playhead through the right column.
     if (local >= 0 && local <= cDur) {
@@ -395,6 +557,36 @@ void Editor::paintEffectControls(const Rect& b) {
         m_c->fillRect({px, b.y + 30, 1, b.h - 30}, T(C::accent));
         icon("marker2", {px - 4.5f, b.y + 14, 9, 12}, C::accent);
     }
+}
+
+void Editor::editEffect(qd_id fx, const char* what, int value) {
+    if (!m_project || !m_effectClip) return;
+    if (qd_clip_effect_edit(m_project, m_seq, m_effectClip, fx, what, value) != 1) {
+        logEvent("Effect Controls", qd_last_error());
+        return;
+    }
+    if (std::string_view(what) == "remove") m_effectChosen.clear();
+    edited();
+}
+
+// An effect put down: before the first bar of its own kind that is below the pointer, or after the last.
+void Editor::dropEffect(qd_id fx, bool audio, int from) {
+    const float at = m_effectDropAt;
+    m_effectDropAt = -1;
+    if (at < 0) return;
+    int to = 0;
+    for (const auto& row : m_effectRows)
+        if (row.audio == audio && row.fx != fx && row.y + 13 < at) to = std::max(to, row.place + (row.place > from ? 0 : 1));
+    if (to != from) editEffect(fx, "move", to);
+}
+
+bool Editor::removeChosenEffect() {
+    for (const auto& row : m_effectRows)
+        if (row.id == m_effectChosen) {
+            editEffect(row.fx, "remove", 0);
+            return true;
+        }
+    return false;
 }
 
 // Right-click on a keyframe (board Keyframes): its interpolation, clear, copy, paste at the playhead.

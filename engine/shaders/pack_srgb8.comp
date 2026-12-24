@@ -1,0 +1,20 @@
+#version 450
+// Linear premultiplied float RGBA -> straight sRGB RGBA8 (4 bytes per pixel), what a window shows (Device::downloadSrgb8).
+// Bindings: 0 out (one uint per pixel), 1 in (w x h float RGBA).
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(std430, binding = 0) buffer B0 { uint o[]; };
+layout(std430, binding = 1) readonly buffer B1 { float d1[]; };
+layout(push_constant) uniform P { int w, h, pad0, pad1; } pc;
+vec3 encode(vec3 v) {
+    v = clamp(v, 0.0, 1.0);
+    return mix(1.055 * pow(max(v, vec3(1e-7)), vec3(1.0 / 2.4)) - 0.055, v * 12.92, lessThanEqual(v, vec3(0.0031308)));
+}
+void main() {
+    int x = int(gl_GlobalInvocationID.x), y = int(gl_GlobalInvocationID.y);
+    if (x >= pc.w || y >= pc.h) return;
+    int p = y * pc.w + x, i = p * 4;
+    float a = d1[i + 3];
+    vec3 c = a > 1e-6 ? vec3(d1[i], d1[i + 1], d1[i + 2]) / a : vec3(0.0);
+    uvec4 b = uvec4(vec4(encode(c), clamp(a, 0.0, 1.0)) * 255.0 + 0.5);
+    o[p] = b.r | (b.g << 8) | (b.b << 16) | (b.a << 24);
+}

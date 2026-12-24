@@ -15,6 +15,10 @@
 
 namespace qd {
 
+// The calling thread is given the processor before the others when there is not enough of it: for sound, where a gap is
+// heard. On Windows only; elsewhere it needs rights a program does not have, and does nothing.
+void putThreadFirst();
+
 class JobSystem {
 public:
     explicit JobSystem(unsigned threadCount = 0);

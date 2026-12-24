@@ -28,6 +28,7 @@ enum class RenderBackend { Auto, Cpu, Gpu };
 struct RenderSettings {
     float quality = 1.0f; // 1.0 full res, 0.5 half (preview), 0.25 quarter
     RenderBackend backend = RenderBackend::Auto; // Auto = GPU when a device exists, else CPU
+    bool forDisplay = false;  // only going to a window: the GPU hands it back in 8 bits, which is far quicker to fetch
 };
 
 class FrameCache {
@@ -92,6 +93,11 @@ public:
     // One clip's layer (effects + motion + transition), without other tracks. Used for thumbnails.
     Result<ConstImagePtr> clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality);
 
+    // The picture an effect of the clip is given at t: the source with the effects before it. author: its full size.
+    Result<ConstImagePtr> effectInput(const Sequence& seq, const Clip& clip, ObjectId effect, Time t, float quality, int* authorW, int* authorH);
+    // What the masks of an effect choose (one of them, or all with 0), laid out as the frame at t shows the clip.
+    Result<ConstImagePtr> maskView(const Sequence& seq, const Clip& clip, ObjectId effect, ObjectId mask, Time t, float quality);
+
     // Proxies follow the project's toggle (MediaPool::useProxies) unless this is off: export reads originals.
     void setUseProxies(bool on) { m_useProxies = on; }
     bool usesProxies() const { return m_useProxies && m_project.media.useProxies(); }
@@ -108,7 +114,7 @@ public:
     // Read green frames from the project's render cache (on by default; export turns it off).
     void setUseDiskCache(bool on) { m_useDiskCache = on; }
     // Bump when the render math changes: frames stored by older engines then no longer match (back to red).
-    static constexpr uint64_t kSignatureVersion = 1;
+    static constexpr uint64_t kSignatureVersion = 2;
 
     // Which backend the last renderFrame() used ("GPU: <name>", "CPU" or "render cache").
     const std::string& lastBackend() const { return m_lastBackend; }
@@ -117,10 +123,11 @@ public:
 
 private:
     Result<ConstImagePtr> renderFrameGpu(gpu::Device& dev, const Sequence& seq, Time t, const RenderSettings& rs);
-    Result<gpu::TexturePtr> clipLayerGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality);
+    Result<gpu::TexturePtr> clipLayerGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality,
+                                         bool forDisplay = false);
     // Source picture at preview scale (quality), plus its authoring size (what effect parameters are written for).
     Result<ConstImagePtr> clipSource(const Sequence& seq, const Clip& clip, Time t, float quality, int* authorW = nullptr,
-                                     int* authorH = nullptr);
+                                     int* authorH = nullptr, bool forDisplay = false);
     // Source picture at source time ts, with Frame Blending / Optical Flow between source frames.
     Result<ConstImagePtr> interpolatedSource(const Clip& clip, Time ts, const FrameRate& srcRate, const std::string& cacheKey,
                                              const std::function<Result<ConstImagePtr>(Time)>& fetch);

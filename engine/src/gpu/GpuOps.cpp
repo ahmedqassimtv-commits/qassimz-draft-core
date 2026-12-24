@@ -245,4 +245,27 @@ Image Device::downloadHalf(Texture& tex) {
     });
     return out;
 }
+
+Image Device::downloadSrgb8(Texture& tex) {
+    const int w = tex.width(), h = tex.height();
+    const size_t bytes = size_t(w) * size_t(h) * 4;
+    auto packed = createBytes(bytes);
+    PackParams p{w, h, 0, 0};
+    Dispatch d;
+    d.kernel = "pack_srgb8";
+    d.textures = {packed.get(), &tex};
+    d.params = &p;
+    d.paramsSize = sizeof p;
+    d.groupsX = (w + 15) / 16;
+    d.groupsY = (h + 15) / 16;
+    dispatch(d);
+    if (perf::stageTimingEnabled()) {
+        perf::ScopedStage stage(perf::Stage::GpuWait);
+        finish();
+    }
+    perf::ScopedStage stage(perf::Stage::Download);
+    std::vector<uint8_t> px;
+    downloadBytes(*packed, bytes, [&](const uint8_t* data) { px.assign(data, data + bytes); });
+    return Image::fromRGBA8(std::move(px), w, h, w * 4);
+}
 } // namespace qd::gpu

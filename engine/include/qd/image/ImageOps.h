@@ -54,6 +54,9 @@ void fade(Image& img, float opacity);
 
 // Resize to a new size with bilinear filtering (box prefilter when downscaling by >2x).
 Image resize(const Image& src, int newWidth, int newHeight);
+// The same for a small picture of a large one: the average of what each pixel covers, on the calling thread alone, so
+// that thumbnails being made in the background leave the other cores to playback. At less than half it is resize().
+Image thumbnail(const Image& src, int width, int height);
 
 // Simple procedural generators (useful for tests, titles backgrounds, solids).
 Image solid(int w, int h, Color c);

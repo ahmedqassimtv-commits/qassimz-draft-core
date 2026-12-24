@@ -11,10 +11,17 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <deque>
+#include <limits>
 #include <mutex>
+#include <optional>
+#include <tuple>
+#include <utility>
+#include <vector>
 
 #include "FFmpegCommon.h"
 #include "FFmpegHw.h"
@@ -59,6 +66,8 @@ struct Demux {
     AVPixelFormat hwFormat = AV_PIX_FMT_NONE; // GPU surface format when decoding on the GPU
     std::string hwDevice;                     // "d3d11va", "cuda"... (empty = CPU)
     bool eof = false;
+    // Where this stream's time 0 is, in the file's own seconds, when that is not its first packet: see openAudio().
+    std::optional<double> origin;
     bool timed = false;  // count decode time in the stage timing (the video stream)
 
     ~Demux() {
@@ -70,13 +79,22 @@ struct Demux {
     }
 
     // allowHardware: attach a GPU decoder when one opens for this stream (the reader decides when to ask).
-    Result<void> open(const std::string& path, AVMediaType type, bool allowHardware = false) {
+    // same: this stream of this file as it was opened before.
+    Result<void> open(const std::string& path, AVMediaType type, bool allowHardware = false, const Demux* same = nullptr) {
         if (auto opened = openInput(&fmt, path, "open '" + path + "'"); !opened) return opened;
-        if (int e = avformat_find_stream_info(fmt, nullptr); e < 0) return makeError("stream info: " + ffErr(e));
         const AVCodec* codec = nullptr;
-        index = av_find_best_stream(fmt, type, -1, -1, &codec, 0);
-        if (index < 0 || !codec) return makeError("no stream of requested type");
-        stream = fmt->streams[index];
+        if (same && alreadyKnown(*same)) {
+            index = same->index;
+            codec = same->dec->codec;
+            stream = fmt->streams[index];
+            if (int e = avcodec_parameters_copy(stream->codecpar, same->stream->codecpar); e < 0) return makeError("stream info: " + ffErr(e));
+            stream->start_time = same->stream->start_time;
+        } else {
+            if (int e = avformat_find_stream_info(fmt, nullptr); e < 0) return makeError("stream info: " + ffErr(e));
+            index = av_find_best_stream(fmt, type, -1, -1, &codec, 0);
+            if (index < 0 || !codec) return makeError("no stream of requested type");
+            stream = fmt->streams[index];
+        }
         // Discard other streams so the demuxer doesn't waste time on them.
         for (unsigned i = 0; i < fmt->nb_streams; ++i)
             if (static_cast<int>(i) != index) fmt->streams[i]->discard = AVDISCARD_ALL;
@@ -94,11 +112,24 @@ struct Demux {
         return {};
     }
 
+    // Finding out what a file holds decodes the first pictures of it, which for a 4K file takes longer than the sound
+    // that is waiting lasts. MP4 and MOV say in their header where every packet is, so a second opening has nothing to
+    // find out; other containers are probed each time.
+    bool alreadyKnown(const Demux& same) const {
+        return same.fmt && same.stream && same.dec && std::strncmp(fmt->iformat->name, "mov", 3) == 0 &&
+               same.fmt->nb_streams == fmt->nb_streams &&
+               fmt->streams[same.index]->codecpar->codec_id == same.stream->codecpar->codec_id &&
+               fmt->streams[same.index]->id == same.stream->id;
+    }
+
     double startSeconds() const {
+        return origin ? *origin : ownStart();
+    }
+    double ownStart() const {
         return stream->start_time != AV_NOPTS_VALUE ? stream->start_time * av_q2d(stream->time_base) : 0.0;
     }
 
-    // Seconds (relative to stream start) of the current decoded frame.
+    // Seconds (relative to startSeconds()) of the current decoded frame.
     double framePts() const {
         int64_t ts = frame->best_effort_timestamp;
         if (ts == AV_NOPTS_VALUE) ts = frame->pts;
@@ -211,6 +242,158 @@ bool autoChoosesGpu(const std::string& path, const Demux& cpu) {
 
 } // namespace
 
+// Decoded frame -> RGB with the matrix and range the frame was coded with.
+//
+// swscale converts with BT.601 unless it is told otherwise, whatever the frame says about itself, so HD video (BT.709)
+// and UHD HDR (BT.2020) came out with the wrong greens and reds, and an export of an untouched clip did not match its
+// source: the writer converts back with the matrix it declares.
+class FrameToRgb {
+public:
+    // The converter for this frame, rebuilt only when the frame's shape or coding changes. nullptr when swscale has
+    // no conversion for the format.
+    // `outWidth` x `outHeight` is the size it comes out at: the frame's own, or that with its pixels made square.
+    // Some decoders leave the frame's own tags empty where the file has them, so `file` is asked second.
+    SwsContext* prepare(const AVFrame& f, const AVCodecParameters& file, const MediaInfo& info, AVPixelFormat dst,
+                        int outWidth, int outHeight) {
+        Key key{f.width, f.height, outWidth, outHeight, f.format, dst, SWS_CS_DEFAULT, false};
+        const AVPixFmtDescriptor* d = av_pix_fmt_desc_get(static_cast<AVPixelFormat>(f.format));
+        // RGB has no matrix, a palette holds RGB, and grey has no colour difference to convert: swscale's own handling
+        // of those stays as it is.
+        const bool yuv = d && d->nb_components >= 3 && !(d->flags & (AV_PIX_FMT_FLAG_RGB | AV_PIX_FMT_FLAG_PAL)) &&
+                         f.format != AV_PIX_FMT_XYZ12LE && f.format != AV_PIX_FMT_XYZ12BE;
+        if (yuv) {
+            const AVColorRange range = f.color_range != AVCOL_RANGE_UNSPECIFIED ? f.color_range : file.color_range;
+            key.matrix = matrixOf(f, file, info);
+            key.fullRange = range == AVCOL_RANGE_JPEG || isJpegRangeFormat(f.format);
+        }
+        if (m_ctx && key == m_key) return m_ctx.get();
+        m_ctx.reset(sws_getContext(f.width, f.height, static_cast<AVPixelFormat>(f.format), outWidth, outHeight, dst,
+                                   outWidth < f.width ? SWS_BILINEAR : SWS_BICUBIC, nullptr, nullptr, nullptr));
+        m_key = key;
+        if (m_ctx && yuv)
+            sws_setColorspaceDetails(m_ctx.get(), sws_getCoefficients(key.matrix), key.fullRange ? 1 : 0,
+                                     sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+        return m_ctx.get();
+    }
+
+private:
+    struct Key {
+        int width = 0, height = 0, outWidth = 0, outHeight = 0, src = 0, dst = 0, matrix = 0;
+        bool fullRange = false;
+        bool operator==(const Key&) const = default;
+    };
+    struct Free { void operator()(SwsContext* c) const { sws_freeContext(c); } };
+
+    static bool isJpegRangeFormat(int fmt) {
+        return fmt == AV_PIX_FMT_YUVJ420P || fmt == AV_PIX_FMT_YUVJ422P || fmt == AV_PIX_FMT_YUVJ444P ||
+               fmt == AV_PIX_FMT_YUVJ440P || fmt == AV_PIX_FMT_YUVJ411P;
+    }
+
+    static int matrixOf(const AVFrame& f, const AVCodecParameters& file, const MediaInfo& info) {
+        switch (f.colorspace != AVCOL_SPC_UNSPECIFIED ? f.colorspace : file.color_space) {
+            case AVCOL_SPC_BT709: return SWS_CS_ITU709;
+            case AVCOL_SPC_BT470BG:
+            case AVCOL_SPC_SMPTE170M: return SWS_CS_ITU601;
+            case AVCOL_SPC_SMPTE240M: return SWS_CS_SMPTE240M;
+            case AVCOL_SPC_FCC: return SWS_CS_FCC;
+            case AVCOL_SPC_BT2020_NCL:
+            case AVCOL_SPC_BT2020_CL: return SWS_CS_BT2020;
+            default: break;
+        }
+        // Not said. HDR and wide-gamut material is BT.2020; the rest goes by size, the way players and editors read
+        // it: high definition is BT.709, standard definition is BT.601.
+        if (info.colorPrimaries == "bt2020" || info.colorTransfer == "smpte2084" || info.colorTransfer == "arib-std-b67")
+            return SWS_CS_BT2020;
+        return f.width >= 1280 || f.height > 576 ? SWS_CS_ITU709 : SWS_CS_ITU601;
+    }
+
+    std::unique_ptr<SwsContext, Free> m_ctx;
+    Key m_key;
+};
+
+// How a file asks to be shown: turned or mirrored (a phone held upright records a sideways picture and says so), and
+// with pixels that are not square (DV, HDV, anamorphic). The reader hands out frames that are already upright with
+// square pixels, and MediaInfo gives that size, so nothing after it has to know.
+struct Presentation {
+    // Where a coded pixel goes: x' = a x + c y, y' = b x + d y, moved back to start at 0. Each is -1, 0 or 1.
+    int a = 1, b = 0, c = 0, d = 1;
+    AVRational pixelAspect{1, 1};
+
+    bool turned() const { return a != 1 || d != 1; }
+    bool squarePixels() const { return pixelAspect.num == pixelAspect.den; }
+    bool asCoded() const { return !turned() && squarePixels(); }
+
+    // The coded picture with its pixels made square. The short axis is stretched, so no detail is thrown away.
+    std::pair<int, int> squared(int w, int h) const {
+        if (pixelAspect.num > pixelAspect.den) w = static_cast<int>(av_rescale(w, pixelAspect.num, pixelAspect.den));
+        else if (pixelAspect.num < pixelAspect.den) h = static_cast<int>(av_rescale(h, pixelAspect.den, pixelAspect.num));
+        return {w, h};
+    }
+    std::pair<int, int> shown(int w, int h) const {
+        const auto [sw, sh] = squared(w, h);
+        return a == 0 ? std::pair{sh, sw} : std::pair{sw, sh};
+    }
+
+    // The EXIF number for the same turn (1..8), which is how a photo says it.
+    int exifOrientation() const {
+        if (a != 0) return a > 0 ? (d > 0 ? 1 : 4) : (d > 0 ? 2 : 3);
+        return b > 0 ? (c > 0 ? 5 : 6) : (c > 0 ? 8 : 7);
+    }
+};
+
+Presentation presentationOf(AVFormatContext* fmt, AVStream* stream) {
+    Presentation p;
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(60, 31, 102)
+    const AVPacketSideData* sd = av_packet_side_data_get(stream->codecpar->coded_side_data, stream->codecpar->nb_coded_side_data,
+                                                         AV_PKT_DATA_DISPLAYMATRIX);
+    const uint8_t* bytes = sd ? sd->data : nullptr;
+    const size_t size = sd ? sd->size : 0;
+#else
+    size_t size = 0;
+    const uint8_t* bytes = av_stream_get_side_data(stream, AV_PKT_DATA_DISPLAYMATRIX, &size);
+#endif
+    if (bytes && size >= 9 * sizeof(int32_t)) {
+        std::array<int32_t, 9> m{};
+        std::memcpy(m.data(), bytes, sizeof m);
+        const double scale = std::max({std::abs(double(m[0])), std::abs(double(m[1])), std::abs(double(m[3])), std::abs(double(m[4]))});
+        auto unit = [&](int32_t v) { return scale > 0 ? static_cast<int>(std::lround(v / scale)) : 0; };
+        const int a = unit(m[0]), b = unit(m[1]), c = unit(m[3]), d = unit(m[4]);
+        // Quarter turns and mirrors, which is what cameras write. Any other angle leaves the picture as it was coded.
+        const bool upright = a != 0 && d != 0 && b == 0 && c == 0, sideways = a == 0 && d == 0 && b != 0 && c != 0;
+        if (upright || sideways) { p.a = a; p.b = b; p.c = c; p.d = d; }
+    }
+    const AVRational sar = av_guess_sample_aspect_ratio(fmt, stream, nullptr);
+    if (sar.num > 0 && sar.den > 0) {
+        // Within one per cent is rounding in the tag, not a shape; past four to one, or to a picture larger than video
+        // comes, is a broken tag - and one that would ask for that much memory.
+        constexpr int kLargestSide = 16384;
+        const double r = av_q2d(sar);
+        if (r > 0.25 && r < 4.0 && std::abs(r - 1.0) > 0.01) {
+            p.pixelAspect = sar;
+            const auto [w, h] = p.squared(stream->codecpar->width, stream->codecpar->height);
+            if (std::max(w, h) > kLargestSide) p.pixelAspect = {1, 1};
+        }
+    }
+    return p;
+}
+
+// Turns a picture of w x h pixels, `stride` pixels a row, into its shown position (rows of the result are packed).
+// In tiles, because a quarter turn reads down the columns.
+template <typename Pixel>
+std::vector<Pixel> turn(const std::vector<Pixel>& src, int w, int h, size_t stride, const Presentation& p) {
+    const int outW = p.a == 0 ? h : w, outH = p.a == 0 ? w : h;
+    std::vector<Pixel> out(static_cast<size_t>(outW) * static_cast<size_t>(outH));
+    const int x0 = (p.a < 0 ? w - 1 : 0) + (p.c < 0 ? h - 1 : 0), y0 = (p.b < 0 ? w - 1 : 0) + (p.d < 0 ? h - 1 : 0);
+    constexpr int kTile = 64;
+    for (int ty = 0; ty < h; ty += kTile)
+        for (int tx = 0; tx < w; tx += kTile)
+            for (int y = ty; y < std::min(h, ty + kTile); ++y)
+                for (int x = tx; x < std::min(w, tx + kTile); ++x)
+                    out[static_cast<size_t>(y0 + p.b * x + p.d * y) * static_cast<size_t>(outW) + static_cast<size_t>(x0 + p.a * x + p.c * y)] =
+                        src[static_cast<size_t>(y) * stride + static_cast<size_t>(x)];
+    return out;
+}
+
 class FFmpegReader final : public MediaReader {
 public:
     Result<void> open(const std::string& path) {
@@ -252,6 +435,13 @@ public:
             m_info.videoDecoder = m_info.videoCodec + (v->hwDevice.empty() ? "" : " (" + v->hwDevice + ")");
             const std::string fmtName = v->fmt->iformat->name;
             const bool pipe = fmtName.size() > 5 && fmtName.compare(fmtName.size() - 5, 5, "_pipe") == 0;
+            // Photos have their own reader, which has already dealt with this; a JPEG's density is not a pixel shape.
+            const bool picture = pipe || fmtName == "image2" || fmtName == "png" || (v->stream->disposition & AV_DISPOSITION_ATTACHED_PIC);
+            if (!picture) {
+                m_presentation = presentationOf(v->fmt, v->stream);
+                std::tie(m_info.width, m_info.height) = m_presentation.shown(v->dec->width, v->dec->height);
+                m_info.orientation = m_presentation.exifOrientation();
+            }
             m_info.isStill = pipe || fmtName == "image2" || fmtName == "png" || v->stream->nb_frames == 1 ||
                              (v->stream->disposition & AV_DISPOSITION_ATTACHED_PIC);
             if (m_info.isStill) m_info.duration = Time{};
@@ -265,14 +455,18 @@ public:
             v->timed = true;
             m_video = std::move(v);
         }
-        auto a = std::make_unique<Demux>();
-        if (a->open(path, AVMEDIA_TYPE_AUDIO)) {
+        // The sound is timed from the picture's first frame, which is time 0 of the media. The two streams of a file
+        // need not start together - a transport stream, a screen recording, a file cut without coding it again - and
+        // timing each one from its own first packet moved the sound by the difference. Cover art is not a picture the
+        // sound goes with.
+        if (m_video && !m_info.isStill) m_audioOrigin = m_video->ownStart();
+        m_audioPath = path;
+        if (auto a = openAudio()) {
             m_info.hasAudio = true;
-            m_info.sampleRate = a->dec->sample_rate;
-            m_info.channels = a->dec->ch_layout.nb_channels;
-            m_info.audioCodec = a->dec->codec->name;
-            m_audio = std::move(a);
-            m_audioPath = path;
+            m_info.sampleRate = a.value()->dec->sample_rate;
+            m_info.channels = a.value()->dec->ch_layout.nb_channels;
+            m_info.audioCodec = a.value()->dec->codec->name;
+            m_audio = std::move(a.value());
         }
         if (!m_info.hasVideo && !m_info.hasAudio) return makeError("no audio or video streams in " + path);
         QD_INFO("opened {} ({}x{} {:.3f}fps {}, audio {}Hz x{}) duration {:.2f}s", path, m_info.width,
@@ -282,7 +476,6 @@ public:
     }
 
     ~FFmpegReader() override {
-        if (m_sws) sws_freeContext(m_sws);
         if (m_swr) swr_free(&m_swr);
         av_packet_free(&m_rawPkt);
         if (m_raw) avformat_close_input(&m_raw);
@@ -290,12 +483,14 @@ public:
 
     // ---- smart rendering: compressed frames, from a demuxer of their own (decoding is not disturbed)
     Result<CompressedFormat> compressedFormat() override {
+        if (!m_presentation.asCoded()) return makeError("the frames are shown turned or with other pixels than they are coded");
         std::lock_guard lk(m_rawMutex);
         if (auto r = openRaw(); !r) return r.error();
         return m_rawFormat;
     }
 
     Result<CompressedFrame> compressedVideo(Time t) override {
+        if (!m_presentation.asCoded()) return makeError("the frames are shown turned or with other pixels than they are coded");
         std::lock_guard lk(m_rawMutex);
         if (auto r = openRaw(); !r) return r.error();
         const double fps = m_info.frameRate.fps.toDouble();
@@ -326,77 +521,129 @@ public:
 
     const MediaInfo& info() const override { return m_info; }
 
-    Result<ConstImagePtr> videoFrame(Time t) override {
-        std::lock_guard lock(m_videoMutex);
+    // Decoding goes in order and one frame at a time; turning a decoded frame into a picture does not, and for 4K it is
+    // the longer half. So only the decoder is behind the lock: playback's workers convert side by side, and the frames a
+    // jump passes over are kept as they were decoded and never converted unless someone asks for them.
+    Result<ConstImagePtr> videoFrame(Time t) override { return frameAt(t, 0, 0); }
+    Result<ConstImagePtr> videoFrameAt(Time t, int width, int height) override {
+        const bool smaller = width > 0 && height > 0 && width < m_info.width && height < m_info.height && !m_info.isStill;
+        return smaller ? frameAt(t, width, height) : frameAt(t, 0, 0);
+    }
+
+    // width 0: the frame's own size.
+    Result<ConstImagePtr> frameAt(Time t, int width, int height) {
+        std::unique_lock lock(m_videoMutex);
         if (!m_video) return makeError("no video stream");
+        auto found = decoded(t.toDouble());
+        if (!found) return found.error();
+        const DecodedPtr d = found.value();
+        if (d->image) return d->image;
+        if (width && d->small && d->small->width() == width && d->small->height() == height) return d->small;
+        const std::shared_ptr<AVFrame> frame = d->frame;  // held: whoever converts it first lets go of it
+        lock.unlock();
+        std::unique_ptr<FrameToRgb> toRgb;
+        {
+            std::lock_guard lk(m_convertMutex);
+            if (!m_converters.empty()) {
+                toRgb = std::move(m_converters.back());
+                m_converters.pop_back();
+            }
+        }
+        if (!toRgb) toRgb = std::make_unique<FrameToRgb>();
+        ConstImagePtr img = convert(frame.get(), *toRgb, width, height);
+        {
+            std::lock_guard lk(m_convertMutex);
+            m_converters.push_back(std::move(toRgb));
+        }
+        if (!img) return makeError("no colour conversion for " + m_info.path);
+        lock.lock();
+        if (width) {
+            d->small = img;
+            return img;
+        }
+        if (!d->image) {
+            d->image = std::move(img);
+            d->frame.reset();
+            d->small.reset();
+        }
+        return d->image;
+    }
+
+    struct FreeFrame { void operator()(AVFrame* f) const { av_frame_free(&f); } };
+    struct Decoded {
+        double pts = 0;
+        std::shared_ptr<AVFrame> frame;  // until it has been converted
+        ConstImagePtr image, small;      // whole, and at the size a window last asked for
+    };
+    using DecodedPtr = std::shared_ptr<Decoded>;
+
+    // The decoded frame that covers `target` seconds. Under m_videoMutex.
+    Result<DecodedPtr> decoded(double target) {
+        const auto keep = [this](double pts) {
+            auto d = std::make_shared<Decoded>();
+            d->pts = pts;
+            d->frame = std::shared_ptr<AVFrame>(av_frame_alloc(), FreeFrame{});
+            av_frame_ref(d->frame.get(), m_video->frame);
+            return d;
+        };
         if (m_info.isStill) {
-            if (m_lastImage) return m_lastImage;
+            if (m_last) return m_last;
             m_video->seek(0);
             if (!m_video->next()) return makeError("could not decode image " + m_info.path);
-            m_lastPts = 0;
-            m_lastImage = convert(m_video->frame);
-            return m_lastImage;
+            m_last = keep(0);
+            return m_last;
         }
-        const double target = t.toDouble();
         const double frameDur = m_info.frameRate.frameDuration().toDouble();
 
-        // Cached: one of the last few converted frames covers t. Playback renders several frames at once,
+        // Cached: one of the last few frames covers t. Playback renders several frames at once,
         // so requests arrive slightly out of order; serving them from here avoids a seek per frame.
-        for (const auto& [rp, img] : m_recent)
-            if (target >= rp - 1e-6 && target < rp + frameDur - 1e-6) return img;
+        for (const auto& d : m_recent)
+            if (target >= d->pts - 1e-6 && target < d->pts + frameDur - 1e-6) return d;
 
         // Seek when going backwards or jumping far ahead; otherwise decode forward (fast playback).
         bool sought = false;
-        if (!m_lastImage || target < m_lastPts || target > m_lastPts + 2.0) {
+        if (!m_last || target < m_last->pts || target > m_last->pts + 2.0) {
             m_video->seek(target);
-            m_lastImage.reset();
+            m_last.reset();
             sought = true;
         }
         // Frames within this many of the target are kept too: the next requests are likely for them.
         if (m_recentLimit == 0) {
-            const double frameBytes = double(std::max(1, m_info.width)) * std::max(1, m_info.height) * 16.0;
+            const double frameBytes = double(std::max(1, m_info.width)) * std::max(1, m_info.height) * 8.0;
             m_recentLimit = size_t(std::clamp(512.0 * 1024 * 1024 / frameBytes, 2.0, 8.0));
         }
         const double keepFrom = target - double(m_recentLimit) * frameDur;
-        bool have = false;
-        double pts = 0;
-        // Keep a reference to the last decoded frame: when the decoder runs dry (target at or past the
-        // last frame) avcodec_receive_frame has already emptied m_video->frame.
-        AVFrame* held = av_frame_alloc();
+        // The last decoded frame: when the decoder runs dry (target at or past the last frame) avcodec_receive_frame has
+        // already emptied m_video->frame.
+        DecodedPtr held;
         // A seek can land past the last packet, and then nothing decodes at all: every MPEG-TS shorter than a few
         // seconds does this, so asking such a file for its own first frame failed. One retry from the top of the
         // file is right in both cases: an in-range target is decoded forward to, and a target past the end lands
         // on the last frame instead of an error.
-        for (int attempt = 0; attempt < 2 && !have; ++attempt) {
+        for (int attempt = 0; attempt < 2 && !held; ++attempt) {
             if (attempt == 1) {
                 if (!sought) break;
                 m_video->rewind();
             }
             while (m_video->next()) {
-                pts = m_video->framePts();
-                have = true;
-                av_frame_unref(held);
-                av_frame_ref(held, m_video->frame);
-                if (pts + frameDur > target + 1e-6) break; // this frame covers target
-                if (pts >= keepFrom - 1e-6) remember(pts, convert(m_video->frame));
+                held = keep(m_video->framePts());
+                if (held->pts + frameDur > target + 1e-6) break; // this frame covers target
+                if (held->pts >= keepFrom - 1e-6) remember(held);
             }
         }
-        if (!have) {
-            av_frame_free(&held);
-            if (m_lastImage) return m_lastImage; // past the end: hold last frame
+        if (!held) {
+            if (m_last) return m_last; // past the end: hold last frame
             return makeError("could not decode frame");
         }
-        m_lastPts = pts;
-        m_lastImage = convert(held);
-        av_frame_free(&held);
-        remember(pts, m_lastImage);
-        return m_lastImage;
+        m_last = held;
+        remember(held);
+        return held;
     }
 
-    void remember(double pts, ConstImagePtr img) {
+    void remember(const DecodedPtr& d) {
         for (auto& r : m_recent)
-            if (std::abs(r.first - pts) < 1e-6) { r.second = std::move(img); return; }
-        m_recent.emplace_back(pts, std::move(img));
+            if (std::abs(r->pts - d->pts) < 1e-6) { r = d; return; }
+        m_recent.push_back(d);
         while (m_recent.size() > m_recentLimit) m_recent.pop_front();
     }
 
@@ -410,34 +657,42 @@ public:
         const int64_t startSample = static_cast<int64_t>(std::llround(start.toDouble() * fmt.sampleRate));
         // Reposition if the request isn't contiguous with what we buffered.
         const int64_t fifoFrames = static_cast<int64_t>(m_fifo.size() / fmt.channels);
-        const bool covered = m_fifoStart >= 0 && startSample >= m_fifoStart && startSample <= m_fifoStart + fifoFrames;
+        // Before the first sound of the file there is nothing to go back for: it is silence, not a missed range.
+        const bool beforeSound = m_fifoStart != kNoSamples && m_fifoStart == m_firstSample && startSample < m_fifoStart;
+        const bool covered = beforeSound ||
+                             (m_fifoStart != kNoSamples && startSample >= m_fifoStart && startSample <= m_fifoStart + fifoFrames);
         if (!covered) {
             const double seekTo = start.toDouble() - 0.1; // 100 ms pre-roll: decoder warm-up is discarded
             // Every jump starts from a fresh decoder: a flushed one keeps a little state (AAC priming is only
             // skipped on a fresh decoder, and other state survives avcodec_flush_buffers), so the same range
             // would decode slightly differently depending on what was read before - playback, scrubbing and
             // export must agree sample for sample. Opening costs a few milliseconds.
-            auto fresh = std::make_unique<Demux>();
-            if (auto r = fresh->open(m_audioPath, AVMEDIA_TYPE_AUDIO); !r) return r.error();
-            m_audio = std::move(fresh);
+            auto fresh = openAudio();
+            if (!fresh) return fresh.error();
+            m_audio = std::move(fresh.value());
             if (auto r = setupResampler(fmt); !r) return r.error();
-            if (seekTo > 0.0) m_audio->seek(seekTo);
+            m_fromTop = seekTo <= 0.0;
+            if (!m_fromTop) m_audio->seek(seekTo);
             m_fifo.clear();
-            m_fifoStart = -1; // unknown until first decoded frame
+            m_fifoStart = kNoSamples; // unknown until first decoded frame
+            m_firstSample = kNoSamples;
         }
         const int ch = fmt.channels;
         // Fill FIFO until it covers [startSample, startSample + frames).
-        while (m_fifoStart < 0 || m_fifoStart + static_cast<int64_t>(m_fifo.size() / ch) < startSample + static_cast<int64_t>(frames)) {
+        while (m_fifoStart == kNoSamples || m_fifoStart + static_cast<int64_t>(m_fifo.size() / ch) < startSample + static_cast<int64_t>(frames)) {
             if (!m_audio->next()) break;
             AVFrame* f = m_audio->frame;
-            if (m_fifoStart < 0) m_fifoStart = static_cast<int64_t>(std::llround(m_audio->framePts() * fmt.sampleRate));
+            if (m_fifoStart == kNoSamples) {
+                m_fifoStart = static_cast<int64_t>(std::llround(m_audio->framePts() * fmt.sampleRate));
+                if (m_fromTop) m_firstSample = m_fifoStart;
+            }
             int outCount = swr_get_out_samples(m_swr, f->nb_samples);
             std::vector<float> tmp(static_cast<size_t>(std::max(outCount, 0)) * ch + 64);
             uint8_t* outPtr = reinterpret_cast<uint8_t*>(tmp.data());
             int got = swr_convert(m_swr, &outPtr, outCount, const_cast<const uint8_t**>(f->extended_data), f->nb_samples);
             if (got > 0) m_fifo.insert(m_fifo.end(), tmp.begin(), tmp.begin() + static_cast<size_t>(got) * ch);
         }
-        if (m_fifoStart < 0) return out;
+        if (m_fifoStart == kNoSamples) return out;
         // Copy the overlapping region into the output.
         for (size_t i = 0; i < frames; ++i) {
             int64_t s = startSample + static_cast<int64_t>(i) - m_fifoStart;
@@ -457,6 +712,13 @@ public:
 private:
     std::string m_audioPath;
 
+    Result<std::unique_ptr<Demux>> openAudio() const {
+        auto a = std::make_unique<Demux>();
+        if (auto r = a->open(m_audioPath, AVMEDIA_TYPE_AUDIO, false, m_audio.get()); !r) return r.error();
+        a->origin = m_audioOrigin;
+        return a;
+    }
+
     Result<void> setupResampler(AudioFormat fmt) {
         if (m_swr) swr_free(&m_swr);
         AVChannelLayout outLayout;
@@ -467,16 +729,26 @@ private:
         if (e < 0 || swr_init(m_swr) < 0) return makeError("resampler init failed");
         m_outFmt = fmt;
         m_fifo.clear();
-        m_fifoStart = -1;
+        m_fifoStart = kNoSamples;
         return {};
     }
 
-    ConstImagePtr convert(AVFrame* f) {
+    // The frame as linear light in the working space; nullptr when its pixel format cannot be converted.
+    // width x height: the size it is wanted at, as it is shown; 0 for its own.
+    ConstImagePtr convert(AVFrame* f, FrameToRgb& toRgb, int width, int height) {
         perf::ScopedStage stage(perf::Stage::Convert);
         const auto fmt = static_cast<AVPixelFormat>(f->format);
         const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get(fmt);
+        auto [w, h] = m_presentation.squared(f->width, f->height);
+        auto [outW, outH] = m_presentation.shown(f->width, f->height);
+        const bool planarFloat = fmt == AV_PIX_FMT_GBRPF32LE || fmt == AV_PIX_FMT_GBRAPF32LE;
+        if (width && !planarFloat) {
+            const bool onItsSide = m_presentation.a == 0;
+            w = onItsSide ? height : width, h = onItsSide ? width : height;
+            outW = width, outH = height;
+        }
         std::shared_ptr<Image> img;
-        if (fmt == AV_PIX_FMT_GBRPF32LE || fmt == AV_PIX_FMT_GBRAPF32LE) {
+        if (planarFloat) {
             // Scene-linear float (OpenEXR): planar G, B, R, (A). EXR stores premultiplied colour.
             img = std::make_shared<Image>(f->width, f->height);
             const bool alpha = fmt == AV_PIX_FMT_GBRAPF32LE;
@@ -490,42 +762,55 @@ private:
             }
         } else if (desc && desc->comp[0].depth > 8) {
             // High bit depth (16-bit PNG/TIFF, 10-bit video): keep the precision.
-            m_sws = sws_getCachedContext(m_sws, f->width, f->height, fmt, f->width, f->height, AV_PIX_FMT_RGBA64LE,
-                                         SWS_BICUBIC, nullptr, nullptr, nullptr);
+            SwsContext* sws = toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA64LE, w, h);
+            if (!sws) return nullptr;
             // swscale's SIMD writes whole vectors: rows are padded to 64 bytes plus slack after the last one,
             // or widths that aren't a multiple of 8 write past the end of the buffer.
-            const int stride16 = ((f->width * 8 + 63) / 64) * 64;
-            std::vector<uint16_t> px((static_cast<size_t>(stride16) * f->height + 128) / 2);
+            int stride16 = ((w * 8 + 63) / 64) * 64;
+            std::vector<uint64_t> px((static_cast<size_t>(stride16) * h + 128) / 8);  // one RGBA pixel each
             uint8_t* dst[4] = {reinterpret_cast<uint8_t*>(px.data()), nullptr, nullptr, nullptr};
             int dstStride[4] = {stride16, 0, 0, 0};
-            sws_scale(m_sws, f->data, f->linesize, 0, f->height, dst, dstStride);
+            sws_scale(sws, f->data, f->linesize, 0, f->height, dst, dstStride);
+            if (m_presentation.turned()) {
+                px = turn(px, w, h, static_cast<size_t>(stride16) / 8, m_presentation);
+                stride16 = outW * 8;
+            }
             static const std::vector<float> lut = [] {
                 std::vector<float> t(65536);
                 for (int i = 0; i < 65536; ++i) t[i] = srgbToLinear(i / 65535.0f);
                 return t;
             }();
-            img = std::make_shared<Image>(Image::uninitialized(f->width, f->height));
-            for (int y = 0; y < f->height; ++y) {
-                const uint16_t* s = px.data() + static_cast<size_t>(y) * (stride16 / 2);
+            img = std::make_shared<Image>(Image::uninitialized(outW, outH));
+            for (int y = 0; y < outH; ++y) {
+                const uint16_t* s = reinterpret_cast<const uint16_t*>(px.data()) + static_cast<size_t>(y) * (stride16 / 2);
                 float* d = img->row(y);
-                for (int x = 0; x < f->width; ++x, s += 4, d += 4) {
+                for (int x = 0; x < outW; ++x, s += 4, d += 4) {
                     float a = s[3] / 65535.0f;
                     d[0] = lut[s[0]] * a; d[1] = lut[s[1]] * a; d[2] = lut[s[2]] * a; d[3] = a;
                 }
             }
         } else {
-            m_sws = sws_getCachedContext(m_sws, f->width, f->height, fmt, f->width, f->height, AV_PIX_FMT_RGBA,
-                                         SWS_BICUBIC, nullptr, nullptr, nullptr);
-            const int stride8 = ((f->width * 4 + 63) / 64) * 64;  // padded rows (see above)
-            std::vector<uint8_t> rgba(static_cast<size_t>(stride8) * f->height + 128);
+            SwsContext* sws = toRgb.prepare(*f, *m_video->stream->codecpar, m_info, AV_PIX_FMT_RGBA, w, h);
+            if (!sws) return nullptr;
+            const int stride8 = ((w * 4 + 63) / 64) * 64;  // padded rows (see above)
+            std::vector<uint8_t> rgba(static_cast<size_t>(stride8) * h + 128);
             uint8_t* dst[4] = {rgba.data(), nullptr, nullptr, nullptr};
             int dstStride[4] = {stride8, 0, 0, 0};
-            sws_scale(m_sws, f->data, f->linesize, 0, f->height, dst, dstStride);
-            img = std::make_shared<Image>(Image::fromRGBA8(std::move(rgba), f->width, f->height, stride8));
+            sws_scale(sws, f->data, f->linesize, 0, f->height, dst, dstStride);
+            if (m_presentation.turned()) {
+                std::vector<uint32_t> px(rgba.size() / 4);
+                std::memcpy(px.data(), rgba.data(), px.size() * 4);
+                px = turn(px, w, h, static_cast<size_t>(stride8) / 4, m_presentation);
+                rgba.resize(px.size() * 4);
+                std::memcpy(rgba.data(), px.data(), rgba.size());
+                img = std::make_shared<Image>(Image::fromRGBA8(std::move(rgba), outW, outH, outW * 4));
+            } else {
+                img = std::make_shared<Image>(Image::fromRGBA8(std::move(rgba), w, h, stride8));
+            }
         }
         // Embedded ICC profile (photos from cameras/phones: Display P3, Adobe RGB...) -> working space.
         if (AVFrameSideData* sd = av_frame_get_side_data(f, AV_FRAME_DATA_ICC_PROFILE)) {
-            if (m_info.iccProfile.empty()) m_info.iccProfile.assign(sd->data, sd->data + sd->size);
+            if (std::lock_guard lk(m_convertMutex); m_info.iccProfile.empty()) m_info.iccProfile.assign(sd->data, sd->data + sd->size);
             if (auto r = color::applyIccProfile(*img, sd->data, sd->size); !r)
                 QD_WARN("ICC profile ignored: {}", r.error().message);
         }
@@ -591,18 +876,24 @@ private:
     CompressedFormat m_rawFormat;
 
     MediaInfo m_info;
+    Presentation m_presentation;
     std::unique_ptr<Demux> m_video, m_audio;
     std::mutex m_videoMutex, m_audioMutex;
-    SwsContext* m_sws = nullptr;
-    ConstImagePtr m_lastImage;
-    double m_lastPts = -1;
-    std::deque<std::pair<double, ConstImagePtr>> m_recent; // last converted frames (pts, image)
+    std::mutex m_convertMutex;                             // the two below, and the colour profile found on the way
+    std::vector<std::unique_ptr<FrameToRgb>> m_converters; // idle ones: as many as ever converted at once
+    DecodedPtr m_last;                                     // where the decoder stands
+    std::deque<DecodedPtr> m_recent;                       // the last few frames
     size_t m_recentLimit = 0;                              // set from the frame size on first use
 
     SwrContext* m_swr = nullptr;
     AudioFormat m_outFmt{0, 0};
     std::vector<float> m_fifo; // interleaved resampled samples
-    int64_t m_fifoStart = -1;  // sample index of m_fifo[0]
+    // Sample index of m_fifo[0]. Negative when the sound starts before the picture.
+    static constexpr int64_t kNoSamples = std::numeric_limits<int64_t>::min();
+    int64_t m_fifoStart = kNoSamples;
+    bool m_fromTop = false;              // the sound decoder has read from the top of the file
+    int64_t m_firstSample = kNoSamples;  // where the sound of the file starts, once it has been decoded from its top
+    std::optional<double> m_audioOrigin;
 };
 
 } // namespace

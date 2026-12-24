@@ -148,6 +148,7 @@ if(QD_GPU_ENABLED)
   # Compile every compute shader to SPIR-V and embed it in the engine binary
   # (no loose shader files are shipped -> nothing to tamper with).
   file(GLOB QD_SHADERS ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders/*.comp)
+  file(GLOB QD_SHADER_SHARED ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders/*.glsl)
   set(QD_SHADER_HEADERS "")
   set(QD_SHADER_INCLUDES "")
   set(QD_SHADER_TABLE "")
@@ -159,7 +160,7 @@ if(QD_GPU_ENABLED)
     add_custom_command(OUTPUT ${OUT}
       COMMAND ${GLSLANG_VALIDATOR} -V --target-env vulkan1.1 -I${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders
               --vn spv_${NAME} ${SH} -o ${OUT}
-      DEPENDS ${SH} ${CMAKE_CURRENT_SOURCE_DIR}/engine/shaders/common.glsl
+      DEPENDS ${SH} ${QD_SHADER_SHARED}
       COMMENT "SPIR-V: ${NAME}.comp")
     list(APPEND QD_SHADER_HEADERS ${OUT})
     string(APPEND QD_SHADER_INCLUDES "#include \"spv_${NAME}.h\"\n")
@@ -255,7 +256,7 @@ if(QD_WITH_WHISPER)
 endif()
 
 # ---------------------------------------------------------------- shipped closed binary (C ABI)
-add_library(EffectDraftCore SHARED sdk/src/draft_api.cpp sdk/src/photo_api.cpp sdk/src/photo_files_api.cpp sdk/src/waveform_api.cpp)
+add_library(EffectDraftCore SHARED sdk/src/draft_api.cpp sdk/src/photo_api.cpp sdk/src/photo_files_api.cpp sdk/src/waveform_api.cpp sdk/src/stills_api.cpp)
 target_include_directories(EffectDraftCore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/sdk/include)
 target_link_libraries(EffectDraftCore PRIVATE qd_core)
 target_link_libraries(EffectDraftCore PRIVATE qcore-diagnostics)  # qd_crash_reports_*
@@ -464,6 +465,9 @@ if(QD_BUILD_TESTS)
   if(MSVC)
     target_compile_options(qd-tests PRIVATE /utf-8 /bigobj)
     target_sources(qd-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cmake/utf8.manifest)
+    # A crash is reported as module and offset (tests/test_main.cpp); the maps say which function that is. Not installed.
+    target_link_options(qd-tests PRIVATE /MAP)
+    target_link_options(EffectDraftCore PRIVATE /MAP)
   endif()
   # Fixtures that live in the source tree (e.g. qcore's first-frame clip for the isolated worker tests).
   target_compile_definitions(qd-tests PRIVATE QD_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"

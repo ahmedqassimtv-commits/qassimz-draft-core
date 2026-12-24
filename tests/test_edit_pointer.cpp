@@ -40,6 +40,7 @@ PTEST(edit_pointer_each_tool_has_its_own_edit) {
     PCHECK(pointer::pointerAt("slip", 0, clip(101)) == Edit::Slip);
     PCHECK(pointer::pointerAt("slide", 0, clip(200)) == Edit::Slide);
     PCHECK(pointer::pointerAt("blade", 0, clip(101)) == Edit::Cut);
+    PCHECK(pointer::pointerAt("blade", 0, Place{}) == Edit::NoCut);  // nothing under it: it says so
     PCHECK(pointer::pointerAt("blade", pointer::Shift, clip(101)) == Edit::CutAll);
     PCHECK(pointer::pointerAt("track", 0, Place{}) == Edit::SelectForward);
     PCHECK(pointer::pointerAt("track", pointer::Shift, Place{}) == Edit::SelectForwardTrack);
@@ -81,5 +82,5 @@ PTEST(edit_pointer_pictures_are_whole_and_different) {
             PCHECK(!rim && dark && bright);
             if (scale == 2.f) { all.insert(p.rgba); ++count; }
         }
-    PCHECK(count == 17 && int(all.size()) == count);
+    PCHECK(count == 18 && int(all.size()) == count);
 }

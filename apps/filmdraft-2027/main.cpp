@@ -29,6 +29,8 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 #include <iterator>
 #include <chrono>
@@ -48,7 +50,7 @@ namespace {
 using namespace draftui;
 
 constexpr UINT kMsgPost = WM_APP + 10;
-constexpr UINT_PTR kTimer = 1, kShotTimer = 2, kShotMenuTimer = 3;
+constexpr UINT_PTR kTimer = 1, kShotTimer = 2, kShotMenuTimer = 3, kFrontTimer = 4;
 
 std::wstring wide(std::string_view s) {
     if (s.empty()) return {};
@@ -289,10 +291,11 @@ struct FrameStats {
     double paintTotal = 0, paintWorst = 0, tickTotal = 0, tickWorst = 0;
 };
 FrameStats g_frameStats;
+bool g_measuring = false;  // a scripted run is counting, whatever the variable says
 
 bool frameStatsOn() {
     static const bool on = !envVar(L"FILMDRAFT_FRAME_STATS").empty();
-    return on;
+    return on || g_measuring;
 }
 
 // With the variable set the same line also goes to frame-stats.log beside the executable, so a run leaves the number
@@ -311,7 +314,7 @@ void frameStatsToFile(const std::string& line) {
 
 void frameStatsReport() {
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - g_frameStats.since).count();
-    if (secs < 1.0) return;
+    if (secs < 1.0 || g_measuring) return;
     char line[256];
     std::snprintf(line, sizeof line,
                   "frame stats: %.1f s, %d paints (mean %.1f ms, worst %.1f ms), %d ticks (mean %.2f ms, worst %.2f ms)\n",
@@ -334,13 +337,20 @@ public:
     int run();
     // One frame into the window's target, the same path WM_PAINT takes.
     void paintFrame();
+    std::atomic<bool> m_painting{false}, m_paintAgain{false};  // see invalidate()
     // A throw inside the paint used to leave the window procedure as an unhandled exception, which Windows turns
     // into 0xC000041D and the program is gone with no word about what it was drawing. It is a line in events.log now,
     // and the program keeps running. The window procedures are guarded separately, in guardedProc.
     void paintFailure(const std::string& what);
 
     // fd::Host
-    void invalidate() override { if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE); }
+    // Asked for while the window is being painted (an animation always wants one more frame), it waits for the next tick.
+    // Windows hands out WM_TIMER only when nothing is left to paint, so a paint that asked for the next one at once kept
+    // a core busy and stopped the clock: the meters, the saving and the scripts all stood still until the motion ended.
+    void invalidate() override {
+        if (m_painting) m_paintAgain = true;
+        else if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
     bool paintNow() override {
         if (!m_hwnd || !m_canvas || !m_editor) return false;
         paintFrame();
@@ -348,6 +358,7 @@ public:
     }
     std::string popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) override;
     void setCursor(fd::Cursor c) override;
+    bool setEditPointer(pointer::Edit e) override;
     void capture(bool on) override { if (on) SetCapture(m_hwnd); else ReleaseCapture(); }
     std::vector<std::string> openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) override;
     std::string saveFile(const std::string& title, const std::vector<fd::FileType>& types, const std::string& ext,
@@ -425,7 +436,42 @@ public:
     void reveal(const std::string& path) override {
         ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + wide(path) + L"\"").c_str(), nullptr, SW_SHOWNORMAL);
     }
-    std::string settingsDir() override { return knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro"; }
+    std::string settingsDir() override {
+        // FILMDRAFT_SETTINGS: a scripted run keeps its settings in a folder of its own, not in the user's.
+        if (const std::wstring own = seamVar(L"FILMDRAFT_SETTINGS"); !own.empty()) return utf8(own);
+        return knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro";
+    }
+    bool shot(const std::string& path) override { return paintNow() && boardShot(wide(path)); }
+    void settle(int ms) override {
+        const auto end = GetTickCount64() + ULONGLONG(std::max(0, ms));
+        do {
+            for (MSG msg; PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE);) {
+                if (msg.message == WM_QUIT) {  // for the program's own loop: taken here, the program never ended
+                    PostQuitMessage(int(msg.wParam));
+                    return;
+                }
+                // The run's own pointer is the only one: a mouse moving over the window would hover and click in it.
+                if ((msg.message >= WM_MOUSEFIRST && msg.message <= WM_MOUSELAST) || msg.message == WM_MOUSELEAVE) continue;
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                if (GetTickCount64() >= end) break;  // an animation always has one more frame to paint
+            }
+            Sleep(5);
+        } while (GetTickCount64() < end);
+    }
+    std::string measured(int ms) override {
+        g_frameStats = FrameStats{};
+        g_measuring = true;
+        settle(ms);
+        g_measuring = false;
+        const auto& s = g_frameStats;
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - s.since).count();
+        char line[256];
+        std::snprintf(line, sizeof line, "%.1f s, %.1f paints/s (mean %.1f ms, worst %.1f), %.1f ticks/s (mean %.2f ms, worst %.2f)", secs,
+                      s.paints / secs, s.paints ? s.paintTotal / s.paints : 0.0, s.paintWorst, s.ticks / secs,
+                      s.ticks ? s.tickTotal / s.ticks : 0.0, s.tickWorst);
+        return line;
+    }
 
 private:
     static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l);
@@ -471,6 +517,7 @@ private:
         return m_shotScreen ? saveScreenPng(m_hwnd, path) : saveWindowPng(m_hwnd, path);
     }
     std::string m_checkError;   // FILMDRAFT_SCRIPT's failure, if any
+    bool m_scriptRuns = false;       // its steps are being done now
     std::string m_scriptAfterPaint;  // FILMDRAFT_SCRIPT held back until the window has painted once
     int m_exitCode = 0;
     HINSTANCE m_inst = nullptr;
@@ -482,10 +529,33 @@ private:
     std::string m_splashText = "Starting…";
     float m_splashProgress = 0;
     HCURSOR m_cursor = LoadCursorW(nullptr, IDC_ARROW);
+    // The timeline's pointers, drawn once for each screen scale and kept (apps/shared/EditPointer.h).
+    struct CursorCloser { void operator()(HCURSOR c) const { if (c) DestroyCursor(c); } };
+    std::map<std::pair<int, int>, std::unique_ptr<std::remove_pointer_t<HCURSOR>, CursorCloser>> m_editCursors;
     bool m_tracking = false;
 };
 
 AppShell* g_shell = nullptr;
+
+// A program started from another window (Explorer, a terminal, an installer) is not given the right to take the
+// foreground, so ShowWindow alone leaves the new window behind the one that launched it. This is the supported
+// sequence: attach to the foreground thread's input queue, which is what makes SetForegroundWindow allowed, bring the
+// window to the top of the z-order and activate it, then detach at once. If the system still refuses - it does when
+// the foreground window belongs to another process that is not responding - one retry is scheduled shortly after,
+// which is the nudge that lands once that window has finished what it was doing.
+void bringToFront(HWND hwnd) {
+    if (!hwnd) return;
+    const HWND fg = GetForegroundWindow();
+    if (fg == hwnd) return;
+    const DWORD fgThread = fg ? GetWindowThreadProcessId(fg, nullptr) : 0;
+    const DWORD myThread = GetCurrentThreadId();
+    const bool attached = fgThread && fgThread != myThread && AttachThreadInput(fgThread, myThread, TRUE) != 0;
+    BringWindowToTop(hwnd);
+    SetForegroundWindow(hwnd);
+    SetActiveWindow(hwnd);
+    if (attached) AttachThreadInput(fgThread, myThread, FALSE);
+    if (GetForegroundWindow() != hwnd) SetTimer(hwnd, kFrontTimer, 120, nullptr);  // one retry, then let it be
+}
 
 // ---------------------------------------------------------------- splash: what really loads
 void AppShell::showSplash(HINSTANCE inst) {
@@ -641,7 +711,16 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // FILMDRAFT_SIZE=<w>x<h>: the window opens at that size instead of 1440x900. A picture of the same screen at more
     // than one width needs a way to ask for one; the runner's desktop clamps anything larger, so a step that wants
     // 1440 must say so and check what it got.
-    int winW = 1440, winH = 900;
+    // The program opens filling the screen; this is the window it goes back to when that is undone. It stands in the
+    // middle of the screen's free area and never larger than it: where Windows put it by itself its right edge, with
+    // the close button, was off the screen of a 1600 x 900 or 1366 x 768 display.
+    POINT here{};
+    GetCursorPos(&here);
+    MONITORINFO screen{sizeof screen};
+    if (!GetMonitorInfoW(MonitorFromPoint(here, MONITOR_DEFAULTTONEAREST), &screen)) SystemParametersInfoW(SPI_GETWORKAREA, 0, &screen.rcWork, 0);
+    const int freeW = int(screen.rcWork.right - screen.rcWork.left), freeH = int(screen.rcWork.bottom - screen.rcWork.top);
+    const float dpi = float(GetDpiForSystem()) / 96.0f;
+    int winW = std::min(int(1440 * dpi), freeW), winH = std::min(int(900 * dpi), freeH);
     if (const std::wstring size = seamVar(L"FILMDRAFT_SIZE"); !size.empty()) {
         const std::size_t x = size.find(L'x');
         if (x != std::wstring::npos) {
@@ -649,12 +728,12 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
                 winW = std::max(1024, std::stoi(size.substr(0, x)));   // Size::minWindowWidth / Height: the program's
                 winH = std::max(640, std::stoi(size.substr(x + 1)));   // own floor, so a request below it is the floor
             } catch (const std::exception&) {
-                winW = 1440;
-                winH = 900;
+                std::fprintf(stderr, "FILMDRAFT_SIZE is not <w>x<h>\n");
             }
         }
     }
-    m_hwnd = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FilmDraft Pro", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
+    m_hwnd = CreateWindowExW(WS_EX_ACCEPTFILES, wc.lpszClassName, L"FilmDraft Pro", WS_OVERLAPPEDWINDOW, int(screen.rcWork.left) + std::max(0, (freeW - winW) / 2),
+                             int(screen.rcWork.top) + std::max(0, (freeH - winH) / 2),
                              winW, winH, nullptr, nullptr, inst, nullptr);
     if (!m_hwnd) return false;
     // A dark title bar to match the interface (Windows 10 20H1+ / 11).
@@ -710,6 +789,9 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // A run that asked for a size (FILMDRAFT_SIZE) opens normally at that size: maximising overrides the size the
     // window was created with, which is why every picture of this screen came back at the desktop's own size.
     ShowWindow(m_hwnd, seamVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
+    // The launcher may ask for another state for a program's first window; this one fills the screen whatever was asked.
+    if (seamVar(L"FILMDRAFT_SIZE").empty() && !IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_MAXIMIZE);
+    bringToFront(m_hwnd);  // the splash has just gone: come to the front of the window that launched us
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
     // the check's steps failed (the reason is written beside the picture).
@@ -725,6 +807,14 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         startWatchdog(wide(knownFolder(FOLDERID_LocalAppData) + "\\FilmDraft Pro\\hang.dmp"), seconds);
     }
     return true;
+}
+
+// The next message of a loop inside the program's own. The end of the program comes out of GetMessage once: a loop that
+// takes it hands it on, or the program's own loop would wait for it for ever.
+static bool nextMessage(MSG& msg) {
+    const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
+    if (got == 0) PostQuitMessage(int(msg.wParam));
+    return got > 0;
 }
 
 int AppShell::run() {
@@ -749,6 +839,7 @@ std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, flo
     o.owner = m_hwnd;
     o.fontsDir = m_paths.fonts;
     o.iconsDir = m_paths.icons;
+    o.toTheLeft = barIndex == fd::kMenuToTheLeft || (barIndex >= 0 && m_editor && m_editor->rtlLayout());
     if (barIndex >= 0)
         o.barSwitch = [this, barIndex](int sx, int sy) {
             POINT p{sx, sy};
@@ -767,12 +858,69 @@ void AppShell::setCursor(fd::Cursor c) {
     case fd::Cursor::SizeNS: id = IDC_SIZENS; break;
     case fd::Cursor::Move: id = IDC_SIZEALL; break;
     case fd::Cursor::IBeam: id = IDC_IBEAM; break;
+    case fd::Cursor::Cross:
     case fd::Cursor::Blade: id = IDC_CROSS; break;
     case fd::Cursor::No: id = IDC_NO; break;
     default: break;
     }
     m_cursor = LoadCursorW(nullptr, id);
     SetCursor(m_cursor);
+}
+
+bool AppShell::setEditPointer(pointer::Edit e) {
+    if (e == pointer::Edit::Pan || e == pointer::Edit::Text || e == pointer::Edit::Zoom || e == pointer::Edit::ZoomOut || e == pointer::Edit::Pen ||
+        e == pointer::Edit::None || e == pointer::Edit::Move) {
+        const wchar_t* id = e == pointer::Edit::Pan ? IDC_HAND : e == pointer::Edit::Text ? IDC_IBEAM
+                          : e == pointer::Edit::Zoom || e == pointer::Edit::ZoomOut || e == pointer::Edit::Pen ? IDC_CROSS : IDC_ARROW;
+        m_cursor = LoadCursorW(nullptr, id);
+        SetCursor(m_cursor);
+        return true;
+    }
+    const float scale = m_scale.factor();
+    auto& held = m_editCursors[{int(e), int(std::lround(scale * 100))}];
+    if (!held) {
+        const pointer::Picture p = pointer::draw(e, scale);
+        if (p.empty()) return false;
+        // a 32-bit colour bitmap with its own alpha; Windows wants a mask beside it and does not use it
+        BITMAPV5HEADER h{};
+        h.bV5Size = sizeof h;
+        h.bV5Width = p.width;
+        h.bV5Height = -p.height;  // top row first
+        h.bV5Planes = 1;
+        h.bV5BitCount = 32;
+        h.bV5Compression = BI_BITFIELDS;
+        h.bV5RedMask = 0x00FF0000;
+        h.bV5GreenMask = 0x0000FF00;
+        h.bV5BlueMask = 0x000000FF;
+        h.bV5AlphaMask = 0xFF000000;
+        void* bits = nullptr;
+        HDC dc = GetDC(nullptr);
+        HBITMAP colour = CreateDIBSection(dc, reinterpret_cast<const BITMAPINFO*>(&h), DIB_RGB_COLORS, &bits, nullptr, 0);
+        ReleaseDC(nullptr, dc);
+        HBITMAP mask = CreateBitmap(p.width, p.height, 1, 1, nullptr);
+        if (colour && mask && bits) {
+            auto* out = static_cast<std::uint8_t*>(bits);
+            for (std::size_t i = 0; i + 3 < p.rgba.size(); i += 4) {
+                out[i] = p.rgba[i + 2];
+                out[i + 1] = p.rgba[i + 1];
+                out[i + 2] = p.rgba[i];
+                out[i + 3] = p.rgba[i + 3];
+            }
+            ICONINFO info{};
+            info.fIcon = FALSE;
+            info.xHotspot = DWORD(p.hotX);
+            info.yHotspot = DWORD(p.hotY);
+            info.hbmMask = mask;
+            info.hbmColor = colour;
+            held.reset(static_cast<HCURSOR>(CreateIconIndirect(&info)));
+        }
+        if (colour) DeleteObject(colour);
+        if (mask) DeleteObject(mask);
+        if (!held) return false;
+    }
+    m_cursor = held.get();
+    SetCursor(m_cursor);
+    return true;
 }
 
 std::vector<std::string> AppShell::openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) {
@@ -939,7 +1087,7 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
     SetForegroundWindow(d.hwnd);
     paintAsk(d);
     MSG msg;
-    while (!d.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    while (!d.done && nextMessage(msg)) {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { d.done = true; continue; }
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) { d.result = 0; d.done = true; continue; }
         TranslateMessage(&msg);
@@ -1130,7 +1278,7 @@ void AppShell::about() {
         return;
     }
     MSG msg;
-    while (!d.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    while (!d.done && nextMessage(msg)) {
         if (msg.message == WM_KEYDOWN && (msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN)) { d.done = true; continue; }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
@@ -1221,6 +1369,7 @@ void AppShell::paintFrame() {
     RECT rc{};
     GetClientRect(m_hwnd, &rc);
     m_canvas->begin();
+    m_painting = true;
     try {
         m_editor->paint(*m_canvas, float(rc.right) / f(), float(rc.bottom) / f());
     } catch (const std::exception& e) {
@@ -1228,6 +1377,7 @@ void AppShell::paintFrame() {
     } catch (...) {
         paintFailure("an unknown exception");
     }
+    m_painting = false;
     if (!m_canvas->end()) {  // the graphics device was reset: start the window target again
         if (auto c = Canvas::createForWindow(m_hwnd, m_scale)) {
             m_canvas = std::move(c.value());
@@ -1276,14 +1426,22 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         if (LOWORD(l) == HTCLIENT) { SetCursor(m_cursor); return TRUE; }
         break;
     case WM_TIMER:
+        if (w == kFrontTimer) {
+            KillTimer(m_hwnd, kFrontTimer);
+            bringToFront(m_hwnd);
+            return 0;
+        }
         if (!m_scriptAfterPaint.empty()) {
             const std::string steps = m_scriptAfterPaint;
             m_scriptAfterPaint.clear();
+            m_scriptRuns = true;
             m_checkError = m_editor->runCheckScript(steps);
+            m_scriptRuns = false;
             if (!m_shot.empty()) {
                 SetTimer(m_hwnd, kShotTimer, 800, nullptr);  // the picture is after the click
             } else {
                 // No picture to take: the script was the job, so the program ends here with its answer.
+                if (!m_checkError.empty()) std::fprintf(stderr, "script: %s\n", m_checkError.c_str());
                 m_exitCode = m_checkError.empty() ? 0 : 2;
                 endScriptedRun(m_exitCode);
             }
@@ -1291,6 +1449,8 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         }
         if (w == kShotTimer) {
             KillTimer(m_hwnd, kShotTimer);
+            // A step that waits lets this timer through: the picture is of the end of the steps, which set it again.
+            if (m_scriptRuns) return 0;
             if (!m_shotMenu.empty() && m_editor && !m_menuPressed) {
                 // Press the control first: its menu opens inside its own modal loop, which keeps pumping this window's
                 // timers, so a second timer takes the picture and closes the menu.
@@ -1312,6 +1472,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_hwnd);
             return 0;
         }
+        if (m_paintAgain.exchange(false)) InvalidateRect(m_hwnd, nullptr, FALSE);
         g_beat.fetch_add(1, std::memory_order_relaxed);  // the watchdog's sign that the interface thread is alive
         // FILMDRAFT_CLICK: click a control once it has been laid out, so a picture can show what it opens. The click is
         // posted rather than sent, so the modal menu it opens runs its own loop while this timer keeps ticking.
@@ -1378,7 +1539,13 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         m_editor->wheel(p.x / f(), p.y / f(), GET_WHEEL_DELTA_WPARAM(w) / 120.0f, mods());
         return 0;
     }
+    case WM_KEYUP: case WM_SYSKEYUP:
+        if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) break;
+        m_editor->modifiers(mods());
+        if (w == VK_MENU) return 0;  // Alt let go after a drag or a zoom does not move the focus to a menu
+        break;
     case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        if ((w == VK_CONTROL || w == VK_SHIFT || w == VK_MENU) && !(l & (1 << 30))) m_editor->modifiers(mods());
         if (m_editor->key(int(w), mods())) return 0;
         break;
     case WM_CHAR: {
@@ -1413,10 +1580,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         return 0;
     }
     case WM_CLOSE:
-        if (m_editor->exporting()) {
-            ask("FilmDraft Pro", "Wait for the export to finish.", 1, {});
-            return 0;
-        }
+        if (!m_editor->mayStopWork()) return 0;  // it comes back here by itself once the work has stopped
         if (!m_editor->canClose()) return 0;
         DestroyWindow(m_hwnd);
         return 0;

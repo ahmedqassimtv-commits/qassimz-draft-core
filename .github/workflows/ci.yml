@@ -1023,6 +1023,50 @@ jobs:
             en-*.log
             en-*.err
           if-no-files-found: warn
+      # The Title tool (board TitleEdit): a new text layer opens it, and the picture is the proof of the screen -
+      # the card and its amber ring, the header, the frame with its guides, the layer's box and handles, the tools.
+      - name: The Title tool, as a picture
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+          $steps = @(
+            @('project.create', @{ name = 'Title' }),
+            @('media.import', @{ files = @($media) }),
+            @('sequence.fromMedia', @{}),
+            @('title.open', @{ name = 'Karim Saleh'; role = 'Boat captain · Aswan' })
+          ) | ConvertTo-Json -Depth 5 -Compress
+          Set-Content -Path title-steps.json -Value $steps -Encoding utf8
+          $env:FILMDRAFT_SCRIPT = "$PWD\title-steps.json"
+          $env:FILMDRAFT_SHOT = "$PWD\title.png"
+          $env:FILMDRAFT_SIZE = '1280x800'
+          if (Test-Path title.png) { Remove-Item title.png }
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput title.log -RedirectStandardError title.err
+          $failed = $false
+          try {
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host 'HANG: the program did not close within 90 s'; $failed = $true }
+            elseif (-not (Test-Path title.png)) { Write-Host "the program exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+            elseif (Test-Path title.png.error.txt) { Write-Host 'the script gave its own reason:'; Get-Content title.png.error.txt | Write-Host; $failed = $true }
+          } finally {
+            Write-Host '--- title.log'
+            Get-Content title.log -ErrorAction SilentlyContinue | Write-Host
+            Write-Host '--- title.err'
+            Get-Content title.err -ErrorAction SilentlyContinue | Write-Host
+          }
+          if ($failed) { Write-Error 'the Title tool picture step failed; the program output above says why'; exit 1 }
+      - name: Keep the Title tool picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-title
+          path: |
+            title.png
+            title.log
+            title.err
+          if-no-files-found: warn
       # The same screen in each theme. Switching the theme has to change every surface, not one colour, so both are
       # pictured at the same size and compared: the light picture must not still be dark anywhere.
       - name: Home in the dark and light themes
@@ -1065,10 +1109,147 @@ jobs:
           name: filmdraft2027-themes
           path: home-theme-*.png
           if-no-files-found: warn
+      # The pressed state, held and released, in both themes at the two widths. Holding the button used to wash the
+      # whole panel group with the down colour - the owner saw it as a shadow across the interface, gone the moment he
+      # let go - so the check is the difference between the two pictures: the region that changed while the button was
+      # held. A wash over a group changes most of the window; a pressed control changes its own rectangle, and empty
+      # space changes nothing at all.
+      - name: The pressed state, held and released
+        shell: pwsh
+        timeout-minutes: 8
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          Add-Type -AssemblyName System.Drawing
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          # The press is on the largest panel's own background, with nothing drawn on top of it: the case the owner
+          # reported, a press that is not on a control at all. The point comes from the interface that was drawn
+          # ({ "container": 1 } asks the editor for it), because a guessed coordinate stopped being a press on a
+          # panel the moment a project opened and the layout moved - the first run with a project in it pressed
+          # nothing at all, four times, at both sizes.
+          $cases = @(@{ size = '1440x900' }, @{ size = '1024x640' })
+          $failed = $false
+          foreach ($theme in @('dark', 'light')) {
+            foreach ($c in $cases) {
+              # A project with a clip on the timeline, so the workspace is on screen: without it the program opens on
+              # Home, there is no panel to press, and the pair photographs a screen that has no panels in it.
+              $media = (Resolve-Path 'tests/media/sandbox/h264-4k.mp4').Path
+              $media = $media -replace '\\', '/'
+              # The wait is for what arrives by itself after an import - the clip's pictures and its sound, and the line in the
+              # strip of hints that goes after six seconds - so the only thing that can differ between the pair is the press.
+              $json = '[["project.create",{"name":"Press"}],["media.import",{"files":["' + $media + '"]}],["sequence.fromMedia",{}],["ui.wait",{"ms":8000}]]'
+              # Written out by hand: ConvertTo-Json unwraps a one-element array to the element, and the script reader
+              # then sees a bare pair instead of a list of steps ("a step is not [name, params]") - which is how the
+              # first run of this step produced two identical pictures and passed.
+              # The press step goes after the project steps: a script for the held run, and the pointer in the same place for the
+              # released one, so the two pictures are the same screen with and without a finger on it.
+              # The dump goes in the same script as the press: the log then says what was on screen and where the press
+              # landed, so a press that finds nothing can be fixed from one run instead of another guess.
+              $press = '["ui.hits",{}],["ui.press",{"container":1}]'
+              $steps = $json.Substring(0, $json.Length - 1) + ',' + $press + ']'
+              Set-Content -Path press-steps.json -Value $steps -Encoding utf8
+              $over = $json.Substring(0, $json.Length - 1) + ',["ui.press",{"container":1,"down":0}]]'
+              Set-Content -Path press-over.json -Value $over -Encoding utf8
+              foreach ($state in @('held', 'released')) {
+                $png = "$PWD\press-$theme-$($c.size)-$state.png"
+                Remove-Item $png, "$png.error.txt" -ErrorAction SilentlyContinue
+                Remove-Item (Join-Path $settings 'Recovery') -Recurse -Force -ErrorAction SilentlyContinue
+                $env:FILMDRAFT_THEME = $theme
+                $env:FILMDRAFT_SIZE = $c.size
+                $env:FILMDRAFT_SHOT = $png
+                if ($state -eq 'held') {
+                  $env:FILMDRAFT_SCRIPT = "$PWD\press-steps.json"
+                  $env:FILMDRAFT_SCRIPT_AFTER_PAINT = '1'
+                } else {
+                  # The released picture has to be the same screen with no press: the same project, the pointer over the
+                  # same point (the ruler's line follows it), and no button down.
+                  $env:FILMDRAFT_SCRIPT = "$PWD\press-over.json"
+                  $env:FILMDRAFT_SCRIPT_AFTER_PAINT = '1'
+                }
+                # First run done, so the program opens on the workspace: without this the run shows the welcome
+                # screen and the press lands on that instead of a panel, which is not the case being photographed.
+                $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+                New-Item -ItemType Directory -Force -Path $settings | Out-Null
+                Set-Content -Path (Join-Path $settings 'preferences.json') -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+                $errLog = "$PWD\press-$theme-$($c.size)-$state.err"
+                Remove-Item $errLog -ErrorAction SilentlyContinue
+                $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardError $errLog
+                if (-not $p.WaitForExit(90000)) { $p.Kill(); Write-Host "HANG: $theme $($c.size) $state did not close in 90 s"; $failed = $true }
+                elseif (-not (Test-Path $png)) { Write-Host "$theme $($c.size) $state exited with $($p.ExitCode) and saved no picture"; $failed = $true }
+                elseif (Test-Path "$png.error.txt") {
+                  # The program writes the reason beside the picture when a script step fails. A held picture whose
+                  # press never happened is the failure this step exists to catch, so it cannot pass quietly.
+                  Write-Host "$theme $($c.size) $state`: the script says why:"; Get-Content "$png.error.txt" | Write-Host
+                  $failed = $true
+                }
+              }
+              $heldPath = "$PWD\press-$theme-$($c.size)-held.png"
+              $relPath = "$PWD\press-$theme-$($c.size)-released.png"
+              if (-not (Test-Path $heldPath) -or -not (Test-Path $relPath)) { $failed = $true; continue }
+              $a = [System.Drawing.Bitmap]::FromFile($heldPath)
+              $b = [System.Drawing.Bitmap]::FromFile($relPath)
+              try {
+                if ($a.Width -ne $b.Width -or $a.Height -ne $b.Height) { Write-Host "$theme $($c.size): the two pictures are different sizes"; $failed = $true; continue }
+                # The press must have happened, and it must have landed on a container: that is the case the owner
+                # reported. The line also carries the control's rectangle, which is the only place the wash may be.
+                $said = Get-Content "$PWD\press-$theme-$($c.size)-held.err" -ErrorAction SilentlyContinue | Select-String 'ui.press:' | Select-Object -Last 1
+                if (-not $said) {
+                  Write-Host "$theme $($c.size): the press never reached the editor (no ui.press line)"
+                  # The whole stderr: what the paint registered is in it, and a press that found nothing is fixed from
+                  # that list rather than from another guess.
+                  Get-Content "$PWD\press-$theme-$($c.size)-held.err" -ErrorAction SilentlyContinue | Write-Host
+                  $failed = $true
+                  continue
+                }
+                $line = $said.ToString().Trim()
+                Write-Host "$theme $($c.size): $line"
+                if ($line -notmatch 'container=1') { Write-Host "$theme $($c.size): the press did not land on a container - it is not the case being photographed"; $failed = $true }
+                $pressedControl = $line -match 'pressed=(?!-)'
+                if ($pressedControl) { Write-Host "$theme $($c.size): the press took the pressed id $($Matches[0])" }
+                if ($line -notmatch 'rect=(-?\d+),(-?\d+),(-?\d+),(-?\d+)') { Write-Host "$theme $($c.size): the press line does not say which control it landed on, so the pair cannot be checked"; $failed = $true; continue }
+                # Two pixels of slack: the wash is drawn on the control's edge and antialiasing reaches just outside it.
+                $rx0 = [int]$Matches[1] - 2; $ry0 = [int]$Matches[2] - 2
+                $rx1 = [int]$Matches[1] + [int]$Matches[3] + 2; $ry1 = [int]$Matches[2] + [int]$Matches[4] + 2
+                $x0 = $a.Width; $y0 = $a.Height; $x1 = -1; $y1 = -1; $changed = 0; $outside = 0
+                for ($y = 0; $y -lt $a.Height; $y++) {
+                  for ($x = 0; $x -lt $a.Width; $x++) {
+                    if ($a.GetPixel($x, $y).ToArgb() -eq $b.GetPixel($x, $y).ToArgb()) { continue }
+                    $changed++
+                    if ($x -lt $rx0 -or $x -gt $rx1 -or $y -lt $ry0 -or $y -gt $ry1) { $outside++ }
+                    if ($x -lt $x0) { $x0 = $x }; if ($x -gt $x1) { $x1 = $x }
+                    if ($y -lt $y0) { $y0 = $y }; if ($y -gt $y1) { $y1 = $y }
+                  }
+                }
+                Write-Host "$theme $($c.size): pressing ($($c.x),$($c.y)) changed $changed px, region $($x1 - $x0 + 1)x$($y1 - $y0 + 1) at ($x0,$y0); control rect $($rx1 - $rx0 + 1)x$($ry1 - $ry0 + 1) at ($rx0,$ry0)"
+                # What "the same screen with and without the press" means depends on what the press landed on. On a
+                # control, the pressed look is drawn and must change that control's pixels. On empty panel space,
+                # nothing may be drawn at all - so the two pictures must be identical, and any difference at all is
+                # the wash escaping its control again. Neither case may pass on a pair of different screens.
+                if ($pressedControl -and $changed -eq 0) { Write-Host "$theme $($c.size): the press took the control $pressedControl and drew nothing, so the pressed look is gone rather than fixed"; $failed = $true }
+                if (-not $pressedControl -and $changed -gt 0) { Write-Host "$theme $($c.size): the press landed on a container and still changed $changed px, so a press that is not on a control is drawing something"; $failed = $true }
+                # Everything outside the control has to be identical in both pictures, or the pair is two different
+                # screens and the difference between them says nothing about the pressed look.
+                if ($outside -gt 0) { Write-Host "$theme $($c.size): $outside px differ outside the pressed control, so the pair is not the same screen with and without the press"; $failed = $true }
+              } finally { $a.Dispose(); $b.Dispose() }
+            }
+          }
+          if ($failed) { Write-Error 'the pressed-state pictures are missing or the press reached more than its control; the lines above say which'; exit 1 }
+      - name: Keep the pressed-state pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-press
+          path: |
+            press-*.png
+            press-*.error.txt
+            press-steps.json
+          if-no-files-found: warn
       # The Button Editor is a popup: it opens over the monitor that owns the button bar, and it must not be cut to
       # that panel. The monitor is narrow at the minimum window, so this is where a card clipped to a panel shows
       # itself - the picture at 1024x640 is the one that matters.
       - name: The Button Editor, over the monitor and whole
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 6
         run: |
@@ -1180,6 +1361,7 @@ jobs:
             button-editor-*.err
           if-no-files-found: warn
       - name: The playback-resolution dropdown, open, as a picture
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 3
         run: |
@@ -1247,6 +1429,7 @@ jobs:
       # pictures have to show the timeline at two zooms the ladder offers - and the step compares them, because two
       # identical pictures are what a menu of dead rows looked like.
       - name: The timeline zoomed out and zoomed in
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 4
         run: |
@@ -1312,6 +1495,7 @@ jobs:
       # themes - the width the gap occupies on screen changes with the panel's own width, and the value of the gap
       # changes with the theme.
       - name: The seam between two monitors, cropped, at three widths and both themes
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 6
         run: |
@@ -1390,6 +1574,7 @@ jobs:
       # The panel does not paint on every run at every size (the tab it lives on is beside Program), so a case that
       # paints nothing is run once more before it counts as a failure.
       - name: The Reference Monitor letterbox follows the theme
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
         shell: pwsh
         timeout-minutes: 8
         run: |

@@ -76,172 +76,6 @@ double Editor::effectParam(const std::string& type, const std::string& key, doub
     return fallback;
 }
 
-// ---------------------------------------------------------------- Lumetri Color (board Color, right column)
-void Editor::paintLumetri(const Rect& b) {
-    m_c->fillRect({b.x, b.y + 40, b.w, 1}, T(C::barBorder));
-    if (m_clipInfo.isNull() || !m_clipInfo.isObject()) {
-        text("Select a clip to grade it", {b.x, b.y + 80, b.w, 16}, 12, C::textOff, 400, 1);
-        return;
-    }
-    const qd_id clip = idOf(m_clipInfo.at("id"));
-    text("Main · " + m_clipInfo.at("name").asString(), {b.x + 10, b.y + 13, b.w - 150, 14}, 12, C::textStrong);
-    int which = 0;
-    choiceField("lum:instance", {b.right() - 130, b.y + 8, 120, 24}, {"Lumetri Color"}, which, [](int) {});
-    float y = b.y + 41;
-    const float lx = b.x + 10, tx = b.x + 114, tw = std::max(60.f, b.w - 238);
-    auto section = [&](const char* title, const std::string& type, bool open) {
-        const bool on = type.empty() ? false : clipEffect(type, false) != 0;
-        icon(open ? "chevron-down" : "chevron-right", {lx, y + 13, 11, 11}, C::textMuted);
-        text(title, {lx + 17, y + 11, b.w - 70, 14}, 12, C::textStrong, 600);
-        // The section's switch: on when its effect is on the clip; turning it on adds it.
-        bool v = on;
-        const Rect sw{b.right() - 36, y + 11, 26, 14};
-        m_c->fillRoundRect(sw, 7, T(v ? C::accent : C::sliderTrack));
-        m_c->fillRoundRect({v ? sw.x + 14 : sw.x + 2, sw.y + 2, 10, 10}, 5, T(v ? C::onAccent : C::text));
-        if (!type.empty())
-            hit(sw, "lum:sw:" + type, Cursor::Hand).down = [this, type, clip, on](const Mouse&) {
-                if (on) {
-                    for (const auto& fx : m_clipInfo.at("effects").asArray())
-                        if (fx.at("type").asString() == type) qd_effect_remove(m_project, m_seq, clip, idOf(fx.at("id")));
-                } else {
-                    qd_effect_add(m_project, m_seq, clip, type.c_str());
-                }
-                reloadClip();
-                edited();
-            };
-    };
-    auto param = [&](const char* label, const std::string& type, const char* key, double lo, double hi, double def, const char* fmt) {
-        const double v = effectParam(type, key, def);
-        char shown[32];
-        std::snprintf(shown, sizeof shown, fmt, v);
-        sliderRow("lum:" + type + key, {lx, y, b.w - 20, 22}, label, v, lo, hi, shown,
-                  [this, type, key](double x) {
-                      const qd_id e = clipEffect(type, true);
-                      if (!e) return;
-                      qd_effect_set(m_project, m_seq, idOf(m_clipInfo.at("id")), e, key, &x, 1, -1);
-                      reloadClip();
-                  },
-                  [this] { edited(); }, true, tx, tw);
-        y += 28;
-    };
-    const std::string basic = "fx.color.lumetri_basic";
-    section("Basic Correction", basic, true);
-    y += 39;
-    text("Input LUT", {lx, y + 5, 100, 14}, 12, C::textMuted);
-    // Input LUT: the Apply LUT effect on the clip, with the .cube file chosen here (its name is the path).
-    qd_id lutId = 0;
-    for (const auto& fx : m_clipInfo.at("effects").asArray())
-        if (fx.at("type").asString() == "fx.color.lut") lutId = idOf(fx.at("id"));
-    int lut = lutId ? 1 : 0;
-    std::vector<std::string> lutOptions = {"None", lutId ? "Custom .cube (applied)" : "Custom .cube…"};
-    choiceField("lum:lut", {tx, y, b.right() - 10 - tx, 24}, lutOptions, lut, [this, clip, lutId](int i) {
-        if (i == 0) {
-            if (lutId) qd_effect_remove(m_project, m_seq, clip, lutId);
-        } else {
-            const auto files = m_host.openFiles("Choose a LUT", {{"Cube LUT", "*.cube"}}, false);
-            if (files.empty()) return;
-            qd_id e = lutId ? lutId : qd_effect_add(m_project, m_seq, clip, "fx.color.lut");
-            if (e) qd_effect_set_name(m_project, m_seq, clip, e, files.front().c_str());
-        }
-        reloadClip();
-        edited();
-    });
-    y += 28;
-    text("Auto", {lx, y + 5, 100, 14}, 12, C::textMuted);
-    dialogButton("lum:auto", {tx, y, b.right() - 10 - tx, 24}, "Auto tone", false, nullptr);
-    y += 33;
-    text("WHITE BALANCE", {lx, y, 200, 13}, 11, C::textFaint, 600);
-    y += 24;
-    param("Temperature", basic, "temperature", -100, 100, 0, "%.1f");
-    param("Tint", basic, "tint", -100, 100, 0, "%.1f");
-    text("TONE", {lx, y, 200, 13}, 11, C::textFaint, 600);
-    y += 24;
-    param("Exposure", basic, "exposure", -4, 4, 0, "%.1f");
-    param("Contrast", basic, "contrast", -100, 100, 0, "%.1f");
-    param("Highlights", basic, "highlights", -100, 100, 0, "%.1f");
-    param("Shadows", basic, "shadows", -100, 100, 0, "%.1f");
-    param("Whites", basic, "whites", -100, 100, 0, "%.1f");
-    param("Blacks", basic, "blacks", -100, 100, 0, "%.1f");
-    param("Saturation", basic, "saturation", 0, 200, 100, "%.1f");
-    m_c->fillRect({b.x, y - 1, b.w, 1}, T(C::barBorder));
-    section("Creative", "", true);
-    y += 39;
-    text("Look", {lx, y + 5, 100, 14}, 12, C::textMuted);
-    int look = 0;
-    choiceField("lum:look", {tx, y, b.right() - 10 - tx, 24}, {"None"}, look, [](int) {});
-    y += 28;
-    param("Vibrance", basic, "vibrance", -100, 100, 0, "%.1f");
-    m_c->fillRect({b.x, y - 1, b.w, 1}, T(C::barBorder));
-    section("Curves", "", false);
-    y += 39;
-    m_c->fillRect({b.x, y - 1, b.w, 1}, T(C::barBorder));
-    // Colour wheels: the Color Balance effect's shadows / midtones / highlights, dragged on the wheel.
-    const std::string bal = "fx.color.color_balance";
-    section("Color Wheels & Match", bal, true);
-    y += 36;
-    dialogButton("lum:compare", {lx, y, 116, 24}, "Comparison view", false, nullptr);
-    y += 35;
-    const float ww = std::min(78.f, (b.w - 40) / 3);
-    const char* ranges[] = {"shadow", "midtone", "highlight"};
-    const char* names[] = {"Shadows", "Midtones", "Highlights"};
-    for (int i = 0; i < 3; ++i) {
-        const float wx = lx + float(i) * (ww + (b.w - 20 - 3 * ww) / 2);
-        text(names[i], {wx, y, ww, 14}, 11.5f, C::textMuted, 400, 1);
-        const Rect wheel{wx, y + 19, ww, ww};
-        // the wheel: hue around, white in the middle (drawn as rings of the hue circle)
-        for (int a = 0; a < 36; ++a) {
-            const double t0 = a * 10.0 * 3.14159265 / 180;
-            const float cx = wheel.x + ww / 2, cy = wheel.y + ww / 2, r = ww / 2;
-            const double h = a / 36.0 * 6;
-            const int seg = int(h) % 6;
-            const double f = h - std::floor(h);
-            double rr = 0, gg = 0, bb = 0;
-            switch (seg) {
-            case 0: rr = 1; gg = f; break;
-            case 1: rr = 1 - f; gg = 1; break;
-            case 2: gg = 1; bb = f; break;
-            case 3: gg = 1 - f; bb = 1; break;
-            case 4: rr = f; bb = 1; break;
-            default: rr = 1; bb = 1 - f; break;
-            }
-            const Color hc = rgb((std::uint32_t(rr * 160 + 60) << 16) | (std::uint32_t(gg * 160 + 60) << 8) | std::uint32_t(bb * 160 + 60));
-            const double t1 = (a + 1) * 10.0 * 3.14159265 / 180;
-            m_c->fillPolygon({{cx, cy}, {cx + float(std::cos(t0)) * r, cy + float(std::sin(t0)) * r}, {cx + float(std::cos(t1)) * r, cy + float(std::sin(t1)) * r}}, hc);
-        }
-        m_c->fillRoundRect({wheel.x + ww * 0.2f, wheel.y + ww * 0.2f, ww * 0.6f, ww * 0.6f}, ww * 0.3f, rgba(0x1E1E1E99));
-        const double r0 = effectParam(bal, std::string(ranges[i]) + "Red", 0), g0 = effectParam(bal, std::string(ranges[i]) + "Green", 0),
-                     b0 = effectParam(bal, std::string(ranges[i]) + "Blue", 0);
-        // the puck: where the balance pushes the colour (red right, green up-left, blue down-left)
-        const double px = (r0 - 0.5 * (g0 + b0)) / 100.0, py = (0.866 * (b0 - g0)) / 100.0;
-        const float dx = wheel.x + ww / 2 + float(px) * ww / 2, dy = wheel.y + ww / 2 + float(py) * ww / 2;
-        m_c->fillRoundRect({dx - 4, dy - 4, 8, 8}, 4, C::white);
-        const std::string range = ranges[i];
-        hit(wheel, std::string("lum:wheel:") + range, Cursor::Hand).down = [this, wheel, ww, range, bal](const Mouse& m) {
-            auto set = [this, wheel, ww, range, bal](const Mouse& mm) {
-                const double x = std::clamp((mm.x - (wheel.x + ww / 2)) / (ww / 2), -1.f, 1.f), yv = std::clamp((mm.y - (wheel.y + ww / 2)) / (ww / 2), -1.f, 1.f);
-                // back from the puck to red / green / blue balances (-100..100)
-                const double r = x * 100 * 2 / 3, g = (-x / 3 - yv / 1.732) * 100, bl = (-x / 3 + yv / 1.732) * 100;
-                const qd_id e = clipEffect(bal, true);
-                if (!e) return;
-                const qd_id clip = idOf(m_clipInfo.at("id"));
-                for (auto [c, v] : {std::pair{"Red", r}, std::pair{"Green", g}, std::pair{"Blue", bl}}) {
-                    const double vv = v;
-                    qd_effect_set(m_project, m_seq, clip, e, (range + c).c_str(), &vv, 1, -1);
-                }
-                reloadClip();
-            };
-            set(m);
-            startDrag(set, [this](const Mouse&) { edited(); }, Cursor::Hand);
-        };
-    }
-    y += 19 + ww + 14;
-    m_c->fillRect({b.x, y - 1, b.w, 1}, T(C::barBorder));
-    section("HSL Secondary", "", false);
-    y += 39;
-    m_c->fillRect({b.x, y - 1, b.w, 1}, T(C::barBorder));
-    section("Vignette", "filter.vignette", false);
-}
-
 // ---------------------------------------------------------------- Lumetri Scopes (boards Scopes, Scopes-*)
 // The engine measures (qd_render_scope "trace:...": the trace alone, its first row the top of the range) and this draws
 // every line, box and number over it. The numbers used to be drawn over a picture that carried a scale of its own with
@@ -458,7 +292,7 @@ src += " · " + std::string(tc);
 
     // A trace runs left to right with the picture whatever the interface's direction: the mirroring stops at the cells.
     const bool mirrored = m_c->mirror();
-    if (mirrored) m_c->setMirror(false);
+    if (mirrored) { m_c->setMirror(false); m_mirrored = false; }
     for (std::size_t i = 0; i < cells.size(); ++i) {
         const auto& cell = cells[i];
         Rect r{area.x + float(int(i) % cols) * (cw + gap), area.y + float(int(i) / cols) * (ch + gap), cw, ch};
@@ -578,7 +412,7 @@ src += " · " + std::string(tc);
                 }
         }
     }
-    if (mirrored) m_c->setMirror(true);
+    if (mirrored) { m_c->setMirror(true); m_mirrored = true; }
 }
 
 // ---------------------------------------------------------------- Audio Track Mixer (board Audio, top left)
@@ -594,6 +428,7 @@ void Editor::paintAudioMixer(const Rect& b) {
         const Rect s{x, b.y + 6, cw, b.h - 12};
         m_c->fillRoundRect(s, 4, T(master ? rgb(0x262626) : rgb(0x222222)));
         const TrackView* t = master ? nullptr : &m_tracks[ti];
+        if (t && t->colour) m_c->fillRect({s.x, s.y, s.w, 4}, T(kLabels[std::size_t(std::min<int>(t->colour, int(std::size(kLabels))) - 1)].clip));  // the track's colour
         // pan knob (0 = centre)
         const double pan = t ? t->pan : 0;
         const float kx = s.x + cw / 2, ky = s.y + 70;
@@ -722,7 +557,7 @@ void Editor::paintEssentialSound(const Rect& b) {
         }
         const double target = m_soundKind == 0 ? -14.0 : -18.0;  // dialogue louder than the bed
         const double gain = std::clamp(m_clipInfo.at("volumeDb").asNumber() + (target - l.integrated), -40.0, 15.0);
-        qd_clip_set_volume(m_project, m_seq, clip, gain, -1);
+        addVolume(clip, gain - m_clipInfo.at("volumeDb").asNumber());
         m_lastLufs = target;
         reloadClip();
         edited();
@@ -778,7 +613,7 @@ void Editor::paintEssentialSound(const Rect& b) {
     std::snprintf(dv, sizeof dv, "%.1f dB", db);
     sliderRow("es:level", {b.x + 10, y, b.w - 20, 22}, "Level", db, -40, 15, dv,
               [this, clip](double v) {
-                  qd_clip_set_volume(m_project, m_seq, clip, v, -1);
+                  setVolumeHere(clip, v);
                   reloadClip();
               },
               [this] { edited(); }, true, b.x + 114, 82);

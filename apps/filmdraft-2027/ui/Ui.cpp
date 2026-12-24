@@ -8,6 +8,7 @@ using namespace draftui;
 
 Color Editor::T(Color c) const { return m_colors ? m_colors(c) : c; }
 
+Color Editor::accentColorForTests() const { return T(C::accent); }
 Color Editor::gutter() const { return m_theme == "light" ? C::gutterLight : C::gutter; }
 
 void Editor::text(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
@@ -47,7 +48,19 @@ void Editor::iconOnLabel(std::string_view name, float x, const Rect& labelBox, f
 }
 
 void Editor::icon(std::string_view name, const Rect& r, Color c) {
-    if (m_c) m_c->drawSvg(m_paths.icons + "/" + std::string(name) + ".svg", r, T(c));
+    if (!m_c) return;
+    // A mirrored interface reads from the right, so a drawing that points along the reading points the other way: the
+    // arrows change places, and a list, a sort, an undo have a drawing of their own. Time's own signs (play, step, go
+    // to In) are drawn in panels that are not mirrored, and stay.
+    if (m_rtl && m_mirrored) {
+        if (name == "chevron-right") name = "chevron-left";
+        else if (name == "chevron-left") name = "chevron-right";
+        else if (name == "list") name = "list-rtl";
+        else if (name == "sort") name = "sort-rtl";
+        else if (name == "undo") name = "undo-rtl";
+        else if (name == "reset") name = "reset-rtl";
+    }
+    m_c->drawSvg(m_paths.icons + "/" + std::string(name) + ".svg", r, T(c));
 }
 
 Editor::Hit& Editor::hit(const Rect& r, std::string id, Cursor cursor) {
@@ -55,6 +68,7 @@ Editor::Hit& Editor::hit(const Rect& r, std::string id, Cursor cursor) {
     h.r = r;
     h.id = std::move(id);
     h.cursor = cursor;
+    h.mirrored = m_mirrored;
     m_nextHits.push_back(std::move(h));
     return m_nextHits.back();
 }
@@ -82,14 +96,29 @@ void Editor::dropdown(const std::string& id, const Rect& r, std::string_view lab
     ht.down = [open = std::move(open)](const Mouse&) { if (open) open(); };
 }
 
+// However many edits a drag makes on its way, it is one step to undo. A press that already changes something opens the
+// step first, so the press and the drag after it are undone together.
+void Editor::beginStep() {
+    if (m_dragStep || !m_project) return;
+    m_dragStep = m_project;
+    qd_history_group(m_project, 1, nullptr);
+}
+
+void Editor::endStep() {
+    if (m_dragStep && m_dragStep == m_project) qd_history_group(m_project, 0, nullptr);
+    m_dragStep = nullptr;
+}
+
 void Editor::startDrag(std::function<void(const Mouse&)> move, std::function<void(const Mouse&)> up, Cursor cursor) {
     m_drag = Drag{std::move(move), std::move(up), cursor};
+    m_drag->mirrored = m_handlesMirrored;
+    beginStep();
     m_host.capture(true);
     m_host.setCursor(cursor);
 }
 
 std::string Editor::menu(const std::vector<draftui::MenuItem>& items, float x, float y) {
-    return m_host.popupMenu(items, x, y, -1);
+    return m_handlesMirrored ? m_host.popupMenu(items, m_w - x, y, kMenuToTheLeft) : m_host.popupMenu(items, x, y, -1);
 }
 
 }  // namespace fd

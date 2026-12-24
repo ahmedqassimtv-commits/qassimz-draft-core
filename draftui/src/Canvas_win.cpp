@@ -18,6 +18,8 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace draftui {
@@ -99,6 +101,18 @@ struct Canvas::Impl {
         return p;
     }
     ComPtr<IDWriteTextFormat> format(const TextStyle& style);
+    ComPtr<ID2D1Bitmap> picture(const std::string& path);
+    // Pixels as a bitmap of this target, into the one given when it has the same size.
+    ComPtr<ID2D1Bitmap> upload(const std::uint8_t* rgba, int width, int height, int stride, ComPtr<ID2D1Bitmap> into);
+    ID2D1Bitmap* stamped(const std::uint8_t* rgba, int width, int height, int stride, std::string_view slot, std::uint64_t stamp);
+    void fillPhoto(ID2D1Bitmap* bmp, const Rect& r, float radius, float zoom, Point focus, float opacity);
+    void drawFitted(ID2D1Bitmap* bmp, int width, int height, const Rect& r);  // whole, in the middle of r
+    struct Kept {
+        ComPtr<ID2D1Bitmap> bitmap;
+        std::uint64_t stamp = 0;
+        int width = 0, height = 0;
+    };
+    std::unordered_map<std::string, Kept> pictures;  // the monitors' pictures, by the place they are shown in
     D2D1_RECT_F pixelRect(const Rect& r) const {
         const PixelRect p = mirrorPixels(scale.snap(r));
         return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
@@ -178,66 +192,146 @@ void Canvas::setScale(Scale scale) {
 void Canvas::setMirror(bool on) { m->mirror = on; }
 bool Canvas::mirror() const { return m->mirror; }
 
-void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
-    if (!rgba || width <= 0 || height <= 0) return;
-    m->frame.resize(std::size_t(width) * std::size_t(height) * 4);
-    for (int y = 0; y < height; ++y) {  // RGBA -> BGRA (opaque video: no premultiplication needed)
-        const std::uint8_t* src = rgba + std::size_t(y) * std::size_t(stride);
-        std::uint8_t* dst = &m->frame[std::size_t(y) * std::size_t(width) * 4];
-        for (int x = 0; x < width; ++x) {
-            dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = src[3];
-            src += 4; dst += 4;
-        }
+namespace {
+// RGBA -> BGRA, a whole pixel at a time (opaque video: nothing to premultiply), in a form the compiler vectorises.
+void swapRedAndBlue(const std::uint8_t* from, std::uint8_t* to, int width) {
+    for (int x = 0; x < width; ++x) {
+        std::uint32_t v;
+        std::memcpy(&v, from + std::size_t(x) * 4, 4);
+        v = (v & 0xFF00FF00u) | ((v >> 16) & 0xFFu) | ((v & 0xFFu) << 16);
+        std::memcpy(to + std::size_t(x) * 4, &v, 4);
+    }
+}
+}  // namespace
+
+ComPtr<ID2D1Bitmap> Canvas::Impl::upload(const std::uint8_t* rgba, int width, int height, int stride, ComPtr<ID2D1Bitmap> into) {
+    frame.resize(std::size_t(width) * std::size_t(height) * 4);
+    for (int y = 0; y < height; ++y)
+        swapRedAndBlue(rgba + std::size_t(y) * std::size_t(stride), &frame[std::size_t(y) * std::size_t(width) * 4], width);
+    if (into) {
+        const D2D1_SIZE_U had = into->GetPixelSize();
+        if (had.width == UINT32(width) && had.height == UINT32(height) &&
+            SUCCEEDED(into->CopyFromMemory(nullptr, frame.data(), UINT32(width) * 4)))
+            return into;
     }
     ComPtr<ID2D1Bitmap> bmp;
     const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
-    if (FAILED(m->target->CreateBitmap(D2D1::SizeU(UINT32(width), UINT32(height)), m->frame.data(), UINT32(width) * 4,
-                                       props, &bmp)))
-        return;
-    const D2D1_RECT_F box = m->pixelRect(r);
+    if (FAILED(target->CreateBitmap(D2D1::SizeU(UINT32(width), UINT32(height)), frame.data(), UINT32(width) * 4, props, &bmp))) return {};
+    return bmp;
+}
+
+void Canvas::Impl::drawFitted(ID2D1Bitmap* bmp, int width, int height, const Rect& r) {
+    const D2D1_RECT_F box = pixelRect(r);
     const float bw = box.right - box.left, bh = box.bottom - box.top;
     const float k = std::min(bw / float(width), bh / float(height));
     const float w = float(width) * k, h = float(height) * k;
     const float x = std::round(box.left + (bw - w) / 2), y = std::round(box.top + (bh - h) / 2);
-    m->target->DrawBitmap(bmp.Get(), D2D1::RectF(x, y, x + std::round(w), y + std::round(h)), 1.0f,
-                          D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    target->DrawBitmap(bmp, D2D1::RectF(x, y, x + std::round(w), y + std::round(h)), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 }
 
-void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
-    auto& bmp = m->images[path];
+void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    if (const auto bmp = m->upload(rgba, width, height, stride, {})) m->drawFitted(bmp.Get(), width, height, r);
+}
+
+void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, std::string_view slot, std::uint64_t stamp) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    if (ID2D1Bitmap* bmp = m->stamped(rgba, width, height, stride, slot, stamp)) m->drawFitted(bmp, width, height, r);
+}
+
+ID2D1Bitmap* Canvas::Impl::stamped(const std::uint8_t* rgba, int width, int height, int stride, std::string_view slot, std::uint64_t stamp) {
+    auto& kept = pictures[std::string(slot)];
+    if (!(kept.bitmap && kept.stamp == stamp && kept.width == width && kept.height == height)) {
+        kept.bitmap = upload(rgba, width, height, stride, kept.bitmap);
+        kept.stamp = stamp;
+        kept.width = width;
+        kept.height = height;
+    }
+    return kept.bitmap.Get();
+}
+
+// A picture file as a bitmap of this target, decoded once and kept; null when it cannot be read.
+ComPtr<ID2D1Bitmap> Canvas::Impl::picture(const std::string& path) {
+    auto& bmp = images[path];
     if (!bmp) {
-        if (!m->wic) CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&m->wic));
+        if (!wic) CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic));
         ComPtr<IWICBitmapDecoder> dec;
         ComPtr<IWICBitmapFrameDecode> frame;
         ComPtr<IWICFormatConverter> conv;
         // From the sealed pack when the program has one, else from disk (assets::read decides).
         const auto bytes = assets::read(path);
         ComPtr<IWICStream> stream;
-        if (!bytes || bytes->empty() || !m->wic || FAILED(m->wic->CreateStream(&stream)) ||
+        if (!bytes || bytes->empty() || !wic || FAILED(wic->CreateStream(&stream)) ||
             FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes->data()), DWORD(bytes->size()))) ||
-            FAILED(m->wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &dec)) ||
-            FAILED(dec->GetFrame(0, &frame)) || FAILED(m->wic->CreateFormatConverter(&conv)) ||
+            FAILED(wic->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnLoad, &dec)) ||
+            FAILED(dec->GetFrame(0, &frame)) || FAILED(wic->CreateFormatConverter(&conv)) ||
             FAILED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
                                     WICBitmapPaletteTypeCustom)) ||
-            FAILED(m->target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp))) {
+            FAILED(target->CreateBitmapFromWicBitmap(conv.Get(), nullptr, &bmp))) {
             // A picture that cannot be decoded draws a placeholder, not nothing. An empty rectangle reads as a design
             // choice, which is how 231 .webp board assets drew as nothing on every machine without the Store's WebP
             // package and reached the owner's screen before anyone saw it. The line in the log is the part that makes
             // the next one ours to find: written once per path, not once per frame.
-            if (m->undecodable.insert(path).second)
+            if (undecodable.insert(path).second)
                 std::fprintf(stderr, "drawImageFile: %s could not be decoded; drawing a placeholder\n", path.c_str());
-            const Color back = rgba(0x2A2A2AFF), mark = rgba(0xFFFFFF33);
-            fillRect(r, back);
-            strokeRect(r, 1, mark);
-            const float ix = std::max(2.f, r.w * 0.25f), iy = std::max(2.f, r.h * 0.25f);
-            line({r.x + ix, r.y + iy}, {r.right() - ix, r.bottom() - iy}, 1, mark);
-            line({r.right() - ix, r.y + iy}, {r.x + ix, r.bottom() - iy}, 1, mark);
-            return;
         }
+    }
+    return bmp;
+}
+
+void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
+    const auto bmp = m->picture(path);
+    if (!bmp) {
+        const Color back = rgba(0x2A2A2AFF), mark = rgba(0xFFFFFF33);
+        fillRect(r, back);
+        strokeRect(r, 1, mark);
+        const float ix = std::max(2.f, r.w * 0.25f), iy = std::max(2.f, r.h * 0.25f);
+        line({r.x + ix, r.y + iy}, {r.right() - ix, r.bottom() - iy}, 1, mark);
+        line({r.right() - ix, r.y + iy}, {r.x + ix, r.bottom() - iy}, 1, mark);
+        return;
     }
     // Exact edges: the picture covers the same device pixels its rectangle would.
     m->target->DrawBitmap(bmp.Get(), m->pixelRect(r), std::clamp(opacity, 0.0f, 1.0f),
                           D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+}
+
+void Canvas::Impl::fillPhoto(ID2D1Bitmap* bmp, const Rect& r, float radius, float zoom, Point focus, float opacity) {
+    const D2D1_RECT_F px = pixelRect(r);
+    const D2D1_SIZE_F size = bmp->GetSize();
+    if (size.width <= 0 || size.height <= 0 || px.right <= px.left) return;
+    const float w = px.right - px.left, h = px.bottom - px.top;
+    const float k = std::max(w / size.width, h / size.height) * std::max(1.0f, zoom);
+    ComPtr<ID2D1BitmapBrush> b;
+    const auto how = D2D1::BitmapBrushProperties(D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_CLAMP, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    if (FAILED(target->CreateBitmapBrush(bmp, how, D2D1::BrushProperties(std::clamp(opacity, 0.0f, 1.0f)), &b))) return;
+    b->SetTransform(D2D1::Matrix3x2F::Scale(k, k) *
+                    D2D1::Matrix3x2F::Translation(px.left - (size.width * k - w) * focus.x, px.top - (size.height * k - h) * focus.y));
+    const float rad = radius * scale.factor();
+    target->FillRoundedRectangle(D2D1::RoundedRect(px, rad, rad), b.Get());
+}
+
+void Canvas::drawPhoto(const std::string& path, const Rect& r, float radius, float zoom, Point focus, float opacity) {
+    if (const auto bmp = m->picture(path)) m->fillPhoto(bmp.Get(), r, radius, zoom, focus, opacity);
+    else drawImageFile(path, r, opacity);  // the placeholder
+}
+
+void Canvas::drawPhoto(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, float radius, float zoom, Point focus, float opacity,
+                       std::string_view slot, std::uint64_t stamp) {
+    if (!rgba || width <= 0 || height <= 0) return;
+    if (ID2D1Bitmap* bmp = m->stamped(rgba, width, height, stride, slot, stamp)) m->fillPhoto(bmp, r, radius, zoom, focus, opacity);
+}
+
+void Canvas::fillFade(const Rect& r, float radius, Color top, Color bottom) {
+    const D2D1_RECT_F px = m->pixelRect(r);
+    const D2D1_GRADIENT_STOP stops[2] = {{0.0f, toD2D(top)}, {1.0f, toD2D(bottom)}};
+    ComPtr<ID2D1GradientStopCollection> list;
+    ComPtr<ID2D1LinearGradientBrush> b;
+    if (FAILED(m->target->CreateGradientStopCollection(stops, 2, &list)) ||
+        FAILED(m->target->CreateLinearGradientBrush(
+            D2D1::LinearGradientBrushProperties(D2D1::Point2F(px.left, px.top), D2D1::Point2F(px.left, px.bottom)), list.Get(), &b)))
+        return;
+    const float rad = radius * m->scale.factor();
+    m->target->FillRoundedRectangle(D2D1::RoundedRect(px, rad, rad), b.Get());
 }
 
 void Canvas::fillPolygon(const std::vector<Point>& points, Color c) {
@@ -424,9 +518,12 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
                                     DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, style.size * scale, L"",
                                     &format)))
         return nullptr;
-    format->SetTextAlignment(style.align == Align::Center     ? DWRITE_TEXT_ALIGNMENT_CENTER
-                             : style.align == Align::Trailing ? DWRITE_TEXT_ALIGNMENT_TRAILING
-                                                              : DWRITE_TEXT_ALIGNMENT_LEADING);
+    // Align says the side of the box; DirectWrite's leading side is the right one when the line reads from the right.
+    const bool right = (style.align == Align::Trailing) != style.fromRight;
+    format->SetTextAlignment(style.align == Align::Center ? DWRITE_TEXT_ALIGNMENT_CENTER
+                             : right                      ? DWRITE_TEXT_ALIGNMENT_TRAILING
+                                                          : DWRITE_TEXT_ALIGNMENT_LEADING);
+    if (style.fromRight) format->SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT);
     format->SetParagraphAlignment(style.wrap ? DWRITE_PARAGRAPH_ALIGNMENT_NEAR : DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
     format->SetWordWrapping(style.wrap ? DWRITE_WORD_WRAPPING_WRAP : DWRITE_WORD_WRAPPING_NO_WRAP);
     if (style.ellipsis) {
@@ -449,7 +546,8 @@ ComPtr<IDWriteTextFormat> makeFormat(IDWriteFactory5* dw, IDWriteFontCollection1
 ComPtr<IDWriteTextFormat> Canvas::Impl::format(const TextStyle& style) {
     const std::string key = std::string(style.family) + "|" + std::to_string(style.size * scale.factor()) + "|" +
                             std::to_string(int(style.weight)) + "|" + std::to_string(int(style.align)) + "|" +
-                            std::to_string(style.wrap) + "|" + std::to_string(style.lineHeight) + "|" + std::to_string(style.ellipsis);
+                            std::to_string(style.wrap) + "|" + std::to_string(style.lineHeight) + "|" + std::to_string(style.ellipsis) +
+                            "|" + std::to_string(style.fromRight);
     auto& f = formats[key];
     if (!f) f = makeFormat(dwrite.Get(), fonts.Get(), fallback.Get(), style, scale.factor());
     return f;
@@ -485,6 +583,7 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     if (m->mirror) st.align = style.align == Align::Leading ? Align::Trailing
                              : style.align == Align::Trailing ? Align::Leading
                                                               : Align::Center;
+    st.fromRight = readsFromRight(utf8);
     ComPtr<IDWriteTextFormat> format = m->format(st);
     if (!format) return qd::makeError("draftui: text format");
     HRESULT h = S_OK;

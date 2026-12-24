@@ -66,7 +66,7 @@ PTEST(workspace_presets_layout_and_docking) {
 
     auto w = ws::preset("effect", "Editing").value();
     // Editing is the board "Main": its panels fill 1432 x 822 (from 4,74 to 1436,896) with 4 px gaps, and the
-    // groups land where the board draws them (Source 562 wide, Program 562, Properties 300; Timeline 980).
+    // groups land where the board draws them (Source 562 wide, Program 562, Properties 300; Tools 48, Timeline 912).
     ws::Rect tl{}, src{}, prog{}, props{}, proj{};
     for (const auto& pr : w.layout(1432, 822, ws::kGutter)) {
         if (pr.panel == "timeline") tl = pr.rect;
@@ -76,7 +76,7 @@ PTEST(workspace_presets_layout_and_docking) {
         if (pr.panel == "project") proj = pr.rect;
     }
     PCHECK(std::abs(src.w - 562) <= 1 && std::abs(prog.w - 562) <= 1 && std::abs(props.w - 300) <= 1);
-    PCHECK(std::abs(tl.w - 980) <= 1 && std::abs(proj.w - 360) <= 1 && std::abs(src.h - 392) <= 1 && std::abs(tl.h - 426) <= 1);
+    PCHECK(std::abs(tl.w - 912) <= 1 && std::abs(proj.w - 384) <= 1 && std::abs(src.h - 392) <= 1 && std::abs(tl.h - 426) <= 1);
     PCHECK(prog.x == src.x + src.w + ws::kGutter && tl.y == src.y + src.h + ws::kGutter);
 
     // Drag "history" (not open) onto the right edge of the program monitor -> new split.
@@ -107,7 +107,7 @@ PTEST(workspace_presets_follow_their_boards) {
         for (const auto& pr : w.layout(1432, 822, ws::kGutter)) if (pr.panel == panel) return pr.rect;
         return ws::Rect{};
     };
-    auto color = ws::preset("effect", "Color").value();
+    auto color = ws::preset("effect", "Color with Timeline").value();
     PCHECK(std::abs(at(color, "scopes").w - 330) <= 1 && std::abs(at(color, "program").w - 764) <= 1);
     PCHECK(std::abs(at(color, "lumetri_color").w - 330) <= 1 && at(color, "lumetri_color").h == 822);
     auto audio = ws::preset("effect", "Audio").value();

@@ -92,6 +92,7 @@ const std::vector<std::pair<std::string, std::string>>& defaultKeys() {
         {"Select Previous Panel", "Ctrl+Shift+,"}, {"Workspace 1", "Alt+Shift+1"}, {"Workspace 2", "Alt+Shift+2"},
         {"Workspace 3", "Alt+Shift+3"}, {"Workspace 4", "Alt+Shift+4"}, {"Workspace 5", "Alt+Shift+5"}, {"Workspace 6", "Alt+Shift+6"},
         {"Workspace 7", "Alt+Shift+7"}, {"Workspace 8", "Alt+Shift+8"}, {"Workspace 9", "Alt+Shift+9"},
+        {"Reset to Saved Layout", "Alt+Shift+0"},
         {"FilmDraft Pro Help…", "F1"},
         // Multi-camera
         {"Multi-Camera View", "Shift+0"}, {"Multi-Camera View", "0"}, {"Select Camera 1", "1"}, {"Select Camera 2", "2"}, {"Select Camera 3", "3"},
@@ -107,20 +108,10 @@ const std::map<std::string, std::string, std::less<>>& notYet() {
     static const std::map<std::string, std::string, std::less<>> t{
         {"New Bin", "a bin is made with the folder button under the Project panel for now"},
         {"Audio Channels…", "a clip's audio channels cannot be remapped yet"},
-        {"Track Select Backward Tool", "this tool does not select on the timeline yet"},
-        {"Rolling Edit Tool", "roll an edit with Trim Edit for now; the tool does not act on the timeline yet"},
-        {"Rate Stretch Tool", "change a clip's speed with Speed/Duration for now; the tool does not act on the timeline yet"},
-        {"Zoom Tool", "zoom with = and -, or Alt and the wheel, for now; the tool does not act on the timeline yet"},
         {"Play Around", "playing a stretch around the playhead is not built yet"},
         {"Toggle Audio During Scrubbing", "there is no sound while scrubbing yet"},
         {"Toggle All Source Video", "the source patches are not switches yet"},
         {"Toggle All Source Audio", "the source patches are not switches yet"},
-        {"Increase Video Tracks Height", "tracks have a fixed height for now"},
-        {"Decrease Video Tracks Height", "tracks have a fixed height for now"},
-        {"Increase Audio Tracks Height", "tracks have a fixed height for now"},
-        {"Decrease Audio Tracks Height", "tracks have a fixed height for now"},
-        {"Expand All Tracks", "tracks have a fixed height for now"},
-        {"Minimize All Tracks", "tracks have a fixed height for now"},
         {"Toggle Full Screen", "the Program monitor has no full-screen view yet"},
     };
     return t;
@@ -380,6 +371,7 @@ std::string Editor::commandOfKey(const std::string& keyCombo) const {
 
 // What a shortcut's command does.
 bool Editor::runShortcut(const std::string& cmd) {
+    const Step oneStep(*this);
     if (const auto why = notYet().find(cmd); why != notYet().end()) {
         logEvent(cmd, why->second);
         m_host.invalidate();
@@ -429,13 +421,19 @@ bool Editor::runShortcut(const std::string& cmd) {
         if (right) std::reverse(v.begin(), v.end());
         const bool nudge = head == "Nudge ", slip = head == "Slip ";
         if (nudge && !v.empty()) {
-            double first = v.front().start;
-            for (const auto& c : v) first = std::min(first, c.start);
-            if (first + d < -1e-9) return true;  // nothing goes before the start of the sequence
+            if (v.front().start + d < -1e-9 || v.back().start + d < -1e-9) return true;  // nothing goes before the start
+            std::vector<qd_id> ids;
+            std::vector<double> starts;
+            for (const auto& c : v) {
+                ids.push_back(c.id);
+                starts.push_back(std::max(0.0, c.start + d));
+            }
+            if (qd_clips_place(m_project, m_seq, ids.data(), starts.data(), nullptr, int(ids.size()), 0, nullptr, 0) > 0) edited();
+            else refused(what);
+            return true;
         }
         if (!eachOnce(v, [&](const ClipView& c) {
-                return (nudge  ? qd_clip_move_overwrite(m_project, m_seq, c.id, std::max(0.0, c.start + d), 0)
-                        : slip ? qd_clip_slip(m_project, m_seq, c.id, -d)
+                return (slip ? qd_clip_slip(m_project, m_seq, c.id, -d)
                                : qd_clip_slide(m_project, m_seq, c.id, d)) == 1;
             }))
             refused(what);
@@ -526,8 +524,8 @@ bool Editor::runShortcut(const std::string& cmd) {
     if (cmd == "Shuttle Slow Right") { shuttle(0.25); return true; }
     if (cmd == "Shuttle Slow Left") { shuttle(-0.25); return true; }
     if (cmd == "Show Next Screen" || cmd == "Show Previous Screen") {
-        const double screen = m_pxPerSec > 0 ? double(m_tlArea.w) / m_pxPerSec : 0;
-        m_scrollSec = std::clamp(m_scrollSec + (cmd == "Show Next Screen" ? screen : -screen), 0.0, std::max(m_duration, 0.0));
+        const double screen = zoomGoal() > 0 ? double(m_tlArea.w) / zoomGoal() : 0;
+        viewTo(zoomGoal(), std::clamp(scrollGoal() + (cmd == "Show Next Screen" ? screen : -screen), 0.0, std::max(m_duration, 0.0)));
         m_host.invalidate();
         return true;
     }
@@ -536,6 +534,17 @@ bool Editor::runShortcut(const std::string& cmd) {
         const bool all = std::all_of(m_tracks.begin(), m_tracks.end(), [video](const TrackView& t) { return t.video != video || t.target; });
         for (auto& t : m_tracks)
             if (t.video == video) t.target = !all;
+        m_host.invalidate();
+        return true;
+    }
+    if (cmd == "Expand All Tracks" || cmd == "Minimize All Tracks") {
+        m_videoHeight = m_audioHeight = cmd == "Expand All Tracks" ? 2.f : 0.6f;
+        m_host.invalidate();
+        return true;
+    }
+    if (cmd.find(" Tracks Height") != std::string::npos) {
+        float& h = cmd.find("Video") != std::string::npos ? m_videoHeight : m_audioHeight;
+        h = std::clamp(h * (cmd.rfind("Increase", 0) == 0 ? 1.25f : 0.8f), 0.6f, 6.f);
         m_host.invalidate();
         return true;
     }
@@ -575,7 +584,7 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd == "Maximize Panel") {  // the panel under the pointer, whichever has the keys
         for (const auto& g : m_groups)
-            if (!g.panels.empty() && m_mouse.x >= g.r.x && m_mouse.x < g.r.right() && m_mouse.y >= g.r.y && m_mouse.y < g.r.bottom())
+            if (!g.panels.empty() && mouseIn(m_rtl).x >= g.r.x && mouseIn(m_rtl).x < g.r.right() && m_mouse.y >= g.r.y && m_mouse.y < g.r.bottom())
                 m_focus = g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))];
         command("Maximize Frame");
         return true;
@@ -626,10 +635,15 @@ bool Editor::runShortcut(const std::string& cmd) {
         return true;
     }
     if (cmd == "Ripple Delete") { removeSelected(true); return true; }
-    if (cmd == "Clear") { removeSelected(false); return true; }
+    if (cmd == "Clear" && m_focus == "effect_controls" && removeChosenEffect()) return true;
+    if (cmd == "Clear") { if (!deletePoints()) removeSelected(false); return true; }
     if (cmd == "Razor Tool") return tool("blade");
     if (cmd == "Selection Tool") return tool("select");
     if (cmd == "Track Select Forward Tool") return tool("track");
+    if (cmd == "Track Select Backward Tool") return tool("track-back");
+    if (cmd == "Rolling Edit Tool") return tool("roll");
+    if (cmd == "Rate Stretch Tool") return tool("stretch");
+    if (cmd == "Zoom Tool") return tool("zoom");
     if (cmd == "Ripple Edit Tool") return tool("ripple");
     if (cmd == "Slip Tool") return tool("slip");
     if (cmd == "Slide Tool") return tool("slide");
@@ -659,13 +673,7 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd.rfind("Decrease Clip Volume", 0) == 0 || cmd.rfind("Increase Clip Volume", 0) == 0) {
         const double d = (cmd[0] == 'I' ? 1 : -1) * (cmd.find("Many") != std::string::npos ? 6 : 1);
-        for (qd_id c : m_selected) {
-            const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(m_seq) + "\",\"clip\":\"" +
-                                  std::to_string(c) + "\",\"time\":0}}";
-            auto r = Json::parse(qd_bridge_call(m_project, q.c_str(), "project.read"));
-            if (r && r.value().at("result").isObject())
-                qd_clip_set_volume(m_project, m_seq, c, std::clamp(r.value().at("result").at("volumeDb").asNumber() + d, -96.0, 15.0), -1);
-        }
+        for (qd_id c : m_selected) addVolume(c, d);
         if (!m_selected.empty()) edited();
         return true;
     }

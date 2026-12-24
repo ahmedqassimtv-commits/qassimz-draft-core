@@ -216,6 +216,38 @@ QD_API int qd_clip_move(qd_project* p, qd_id seq, qd_id clip, double new_start, 
  * satisfies it rather than being exempted from it. 1 on success; 0 with qd_last_error otherwise. */
 QD_API int qd_clip_move_overwrite(qd_project* p, qd_id seq, qd_id clip, double new_start,
                                   qd_id new_track /* 0 = same */);
+/* Several clips to new places as one edit and one undo step. They leave their places first, so clips that travel together
+ * never cover each other; what they land on is overwritten; clips linked to them come along by the same amount. tracks:
+ * NULL, or a track id for each (0 = its own). copy: the clips stay and copies are put there. Returns how many clips now
+ * stand in new places and writes their ids to out_ids (may be NULL); 0 with qd_last_error otherwise. */
+QD_API int qd_clips_place(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count,
+                          int copy, qd_id* out_ids, int max_ids);
+/* The same, saying how they leave and land. how: 1 a copy is placed and the clips stay; 2 insert - what is there from the
+ * first new start on makes room (a clip across it is cut) instead of being covered; 4 the hole they leave closes, on
+ * their tracks and on the sync-locked tracks that have nothing in it; 8 with 2 and 4, only the tracks the clips leave and
+ * land on move, so two clips can change places without anything else moving. Starts are given for the timeline as it is
+ * before the hole closes. */
+QD_API int qd_clips_place_how(qd_project* p, qd_id seq, const qd_id* clips, const double* starts, const qd_id* tracks, int count,
+                              int how, qd_id* out_ids, int max_ids);
+/* Several clips, with what is linked to them, removed as one undo step. 1 on success. */
+QD_API int qd_clips_remove(qd_project* p, qd_id seq, const qd_id* clips, int count);
+/* The clipboard. copy: the clips with everything they carry as JSON (valid until the next call), usable after they are
+ * removed and in another sequence of the project. paste: at `at` seconds, the lowest video row on video_track and the first
+ * audio row on audio_track (0 = the rows they came from), tracks added where more are needed; insert 1 makes room, 0
+ * overwrites. One undo step. Returns how many clips were placed (ids in out_ids), 0 with qd_last_error otherwise. */
+QD_API const char* qd_clips_copy_json(qd_project* p, qd_id seq, const qd_id* clips, int count);
+QD_API int qd_clips_paste(qd_project* p, qd_id seq, const char* clips_json, double at, qd_id video_track, qd_id audio_track, int insert,
+                          qd_id* out_ids, int max_ids);
+/* Clips that are picked up together (timeline.get: "group"); on = 0 takes the clips' whole groups apart. */
+QD_API int qd_clips_group(qd_project* p, qd_id seq, const qd_id* clips, int count, int on);
+/* The colour of clips, and of a track: 1..16, or 0 for none of its own. One undo step. timeline.get reports "label" of
+   both where there is one. */
+QD_API int qd_clips_set_label(qd_project* p, qd_id seq, const qd_id* clips, int count, int label);
+QD_API int qd_track_rename(qd_project* p, qd_id seq, qd_id track, const char* name);
+QD_API int qd_track_set_label(qd_project* p, qd_id seq, qd_id track, int label);
+QD_API int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name);
+/* Tracks with the clips on them, as one undo step; one track of each kind always stays. */
+QD_API int qd_tracks_remove(qd_project* p, qd_id seq, const qd_id* tracks, int count);
 QD_API int qd_clip_trim(qd_project* p, qd_id seq, qd_id clip, double new_start, double new_duration);
 QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time);
 /* prop: "position" | "scale" | "anchor" (x,y) | "rotation" | "opacity" (x).
@@ -223,6 +255,14 @@ QD_API qd_id qd_clip_split(qd_project* p, qd_id seq, qd_id clip, double at_time)
 QD_API int qd_clip_set_motion(qd_project* p, qd_id seq, qd_id clip, const char* prop, double x, double y,
                               double time, int ease /* 0 linear, 1 ease in-out, 2 hold */);
 QD_API int qd_clip_set_blend(qd_project* p, qd_id seq, qd_id clip, const char* blend_mode);
+/* One point of a clip's volume (dB) or opacity (0..1) over time, in seconds from the clip's start. kind is the way to the
+   next point: 0 straight, 1 the curve (0,0) (x1,y1) (x2,y2) (1,1) - all four 0 for the usual slow start and end -, 4 none
+   until the next point, 5 slow start, 6 slow end. */
+typedef struct { double time, value; int kind; float x1, y1, x2, y2; } qd_curve_point;
+/* All the points of prop ("volume" or "opacity") at once, as one undo step; count 0 removes them and the first one's
+   value stays. timeline.get reports them as "volumeCurve" and "opacityCurve": [[time, value, kind, x1, y1, x2, y2]]. */
+QD_API int qd_clip_set_curve(qd_project* p, qd_id seq, qd_id clip, const char* prop, const qd_curve_point* points, int count);
+/* time < 0: the value without points; otherwise a point at that time, which keeps its kind if it was there. */
 QD_API int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, double time);
 /* Audio Clip Mixer: the clip's pan (-1 left .. 1 right) and whether it plays (0 = disabled / muted). Undoable. */
 QD_API int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan);
@@ -231,11 +271,17 @@ QD_API int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled
  * (seconds): every angle track is cut there and, until the next cut on any angle track, only that angle's
  * clips are enabled. One undo step. Returns 1, or 0 (qd_last_error). */
 QD_API int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* angle_tracks, int count, qd_id active, double at);
+/* How long a clip takes to come up from nothing and to go back to it, in seconds: opacity for a picture, level for a
+ * sound. 0 is no fade; below 0 leaves that end as it is. Undoable. */
+QD_API int qd_clip_set_fades(qd_project* p, qd_id seq, qd_id clip, double fade_in, double fade_out);
 QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration);
 
 /* ---- effects */
 QD_API qd_id qd_effect_add(qd_project* p, qd_id seq, qd_id clip, const char* effect_type);
 QD_API int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect);
+/* An effect of the clip's picture or sound, by its id, one undo step each. what: "enable" (value 1 on, 0 off), "move" (value
+ * = its new place in the order effects are applied in), "remove", "reset" (the values it came with, no keyframes). */
+QD_API int qd_clip_effect_edit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* what, int value);
 /* The stopwatch turned off: every keyframe of a property goes and it keeps its first keyframe's value. effect = 0:
  * the clip's own "position", "scale", "rotation", "anchor", "opacity" or "volume"; else that effect's parameter. */
 QD_API int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop);
@@ -247,6 +293,64 @@ QD_API int qd_keyframe_set_kind(qd_project* p, qd_id seq, qd_id clip, qd_id effe
 QD_API int qd_keyframe_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* prop, double time);
 QD_API int qd_effect_set(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* param,
                          const double* values, int count /* 1 float, 2 vec2, 4 color */, double time);
+
+/* Grading helpers for a panel. qd_curve_samples: the line through "x,y;x,y;..." (0..1) as the engine reads it, count
+ * values from left to right; wrap for a curve over hue, flat when no points means 0.5 throughout.
+ * qd_white_balance_for: the temperature and tint (-100..100) that make a colour (linear r,g,b) grey.
+ * qd_clip_auto_tone: settings for fx.color.lumetri_basic from the clip's own picture at a sequence time, before any
+ * effect; nothing is changed. All return 1, or 0 with qd_last_error(). */
+typedef struct qd_tone { double temperature, tint, exposure, contrast, highlights, shadows, whites, blacks, saturation; } qd_tone;
+QD_API int qd_curve_samples(const char* points, int wrap, int flat, int count, float* out);
+QD_API int qd_white_balance_for(double r, double g, double b, double* temperature, double* tint);
+QD_API int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone* out);
+
+/* The grade of a whole sequence: a clip that every effect and mask function takes, over the finished frame. It is on no
+ * track, and always there. 0 when there is no such sequence. */
+QD_API qd_id qd_sequence_grade(qd_project* p, qd_id seq);
+/* An effect with everything it carries, as text (valid until the next call), and such an effect put on a clip as its
+ * at-th (-1: the last). One undo step; returns the new effect. */
+QD_API const char* qd_effect_copy(qd_project* p, qd_id seq, qd_id clip, qd_id effect);
+QD_API qd_id qd_effect_paste(qd_project* p, qd_id seq, qd_id clip, const char* effect_text, int at);
+/* A small picture of a clip (straight sRGB RGBA, rows of width * 4 bytes) through the clip's effects at a sequence
+ * time, in place: what a thumbnail of a graded clip shows. Effects that need other frames leave it as it is. */
+QD_API int qd_clip_effects_on(qd_project* p, qd_id seq, qd_id clip, double time, unsigned char* rgba, int width, int height);
+/* The colours a clip's own picture is made of at a sequence time, strongest first: hues in degrees. Returns how many. */
+QD_API int qd_clip_main_hues(qd_project* p, qd_id seq, qd_id clip, double time, double* hues, int max);
+
+/* ---- masks: where in the picture an effect works. Any effect of a clip may carry a list of them; clip.get reports it
+ * as the effect's "masks". Each is an object:
+ *   "id", "name", "kind" ellipse | rectangle | pen | object | hsl | luma, "enabled", "inverted",
+ *   "blend" add | subtract | intersect (with the ones before it), "opacity" (percent);
+ *   drawn ones: "shape", "feather", "expansion" (pixels of the clip's picture);
+ *   hsl and luma: "key" { hue hueRange hueSoft (degrees), satLow satHigh satSoft lumaLow lumaHigh lumaSoft (percent),
+ *   blur (pixels), cleanBlack cleanWhite (percent) }.
+ * shape, opacity, feather and expansion are { "value": v, "keys": [{ "t": time, "v": v, "interp": hold | linear }] };
+ * a shape is text: "x,y,inx,iny,outx,outy;x,y;..." with "|" between outlines, handles as distances from their point.
+ * qd_effect_set_masks replaces the whole list as one undo step. */
+QD_API int qd_effect_set_masks(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* masks_json);
+/* One mask of the list: its outline, or "feather", "expansion" or "opacity", for the whole clip (time < 0) or as a keyframe
+ * at a clip time; a mask that is keyed takes a time below 0 as "all of its keyframes go". One undo step. */
+QD_API int qd_mask_set_shape(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, const char* shape, double time);
+QD_API int qd_mask_set_value(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, const char* what, double value, double time);
+/* What an effect's masks choose in the frame at `time`, as the program monitor shows it: width x height bytes, 0..255.
+ * mask 0: all of them together; else that one alone. */
+QD_API int qd_mask_view(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, double time, int width, int height, unsigned char* out);
+/* The colour an effect is given at a place of the clip's picture (its pixels), around it: straight sRGB, 0..1. What a
+ * colour mask is set from; the picture on the screen has been through the effect already. */
+QD_API int qd_effect_input_color(qd_project* p, qd_id seq, qd_id clip, qd_id effect, double time, double x, double y, double* r, double* g, double* b);
+/* An object found in the clip's picture at `time`. points: x,y pairs in the picture's pixels - a closed line round it,
+ * two for the corners of a box, one for a click on it. take 0: what is inside does not belong to it. shape: the object
+ * so far, or NULL. Returns its outline as shape text (valid until the next call), empty when nothing was found. */
+QD_API const char* qd_object_find(qd_project* p, qd_id seq, qd_id clip, double time, const double* points, int count, int take, const char* shape);
+/* Follows a drawn mask through the clip from `from` to `to` (sequence seconds; backwards when to is before from), one
+ * outline a frame. how: 0 position, 1 position, scale and rotation; an object's outline is found anew on every frame.
+ * better 0: faster. progress returns 0 to stop, and what was followed until then is returned. Nothing is changed, so it
+ * may be called from any thread: the text it returns (valid until this thread's next call; empty with qd_last_error when
+ * nothing was followed) goes to qd_mask_take_track, on the project's own thread, which keys the outlines as one undo
+ * step - unless the clip was moved or cut in the meantime. */
+QD_API const char* qd_mask_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, double from, double to, int how, int better,
+                                 int (*progress)(double done, void* user), void* user);
+QD_API int qd_mask_take_track(qd_project* p, qd_id seq, qd_id clip, qd_id effect, qd_id mask, const char* track);
 
 /* An effect's name; for "fx.color.lut" (Lumetri's Input LUT) the name is the .cube file's path. */
 QD_API int qd_effect_set_name(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* name);
@@ -274,6 +378,9 @@ QD_API double qd_playback_position(qd_playback* pb);
 /* Current frame as RGBA8 (never blocks). rgba may be NULL to query the size. Returns the frame index or -1. */
 QD_API long long qd_playback_frame(qd_playback* pb, uint8_t* rgba, int stride, int* w, int* h);
 QD_API size_t qd_playback_pull_audio(qd_playback* pb, float* interleaved, size_t frames);
+/* A number that changes whenever qd_playback_frame would hand out another picture, an edit of the same frame included.
+ * A window that keeps it copies and uploads a picture once, not in every paint. 0 = no picture yet. */
+QD_API unsigned long long qd_playback_picture(qd_playback* pb);
 QD_API const char* qd_playback_stats_json(qd_playback* pb);
 
 /* ---- sound out of the speakers (Windows: WASAPI). The output pulls the playback's audio on the device's own
@@ -478,6 +585,17 @@ QD_API unsigned qd_waveform_revision(qd_waveform* w);
 /* The peaks of `columns` even parts of [from, to) seconds of a channel (0 left, 1 right). Never waits: closer in than
  * the measurement goes, the samples are read on the thread and the revision goes up when they are there. */
 QD_API int qd_waveform_columns(qd_waveform* w, int channel, double from, double to, int columns, qd_peak* out);
+/* Small pictures of media files for drawing: one thread makes them, `megabytes` of them are kept, and any number of
+ * files share it. Ask on every drawing for what it shows; what is no longer asked for is not made. One thread asks. */
+typedef struct qd_stills qd_stills;
+QD_API qd_stills* qd_stills_new(int megabytes);
+QD_API void qd_stills_free(qd_stills* s);
+/* Goes up whenever a drawing made before would now come out different. */
+QD_API unsigned qd_stills_revision(qd_stills* s);
+/* The picture at `time` seconds, `height` pixels high (never larger than the file's own). Never waits: 1 it is there,
+ * 2 the nearest one within `within` seconds stands in while it is made, 0 none yet, -1 the file has no picture there.
+ * rgba (w*4 bytes a row) stays good until the next call. */
+QD_API int qd_stills_get(qd_stills* s, const char* path, double time, double within, int height, const uint8_t** rgba, int* w, int* h);
 /* A still of a media file for thumbnails, fitted inside max_w x max_h (aspect kept), as RGBA8. Opens its own
  * decoder, so it is safe to call from any thread while playback runs. rgba = NULL to query the size.
  * Returns 1, or 0 with qd_last_error() (audio-only files have no picture). */
@@ -493,6 +611,9 @@ QD_API const char* qd_ui_token_themes_json(void);
 
 /* Forget every undo step (used after building a new project, so its starting state cannot be undone). */
 QD_API void qd_history_clear(qd_project* p);
+/* open = 1 ... open = 0: everything done in between is one undo step, named label (NULL or "" = the first edit's name). A
+ * drag, or a command that edits several clips, is one step to the person who made it. Groups may nest. */
+QD_API void qd_history_group(qd_project* p, int open, const char* label);
 QD_API int qd_undo(qd_project* p);
 QD_API int qd_redo(qd_project* p);
 QD_API const char* qd_undo_name(qd_project* p);
@@ -513,6 +634,9 @@ QD_API int qd_timeline_hit_test(qd_project* p, qd_id seq, const qd_timeline_view
 /* H.264 with the best encoder of this build; never GPL encoders (unless the engine was built for development
  * with QD_DEVELOPMENT_GPL_ENCODERS). Fails, with qd_last_error, when no H.264 encoder exists: never another coding. */
 QD_API int qd_export(qd_project* p, qd_id seq, const char* path, int crf, qd_progress_fn progress, void* user);
+/* Stops qd_export and qd_export_run from another thread: the call returns 0 ("export cancelled") and a file it had
+ * begun is removed. */
+QD_API void qd_export_cancel(qd_project* p);
 /* Export Frame: the sequence's frame at `time` (seconds), full size, written to `path`; the format comes from
  * the extension (.png .jpg .tif .webp .exr .psd). Returns 1, or 0 (qd_last_error). */
 QD_API int qd_export_frame(qd_project* p, qd_id seq, double time, const char* path);

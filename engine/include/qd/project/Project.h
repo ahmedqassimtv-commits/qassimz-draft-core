@@ -200,7 +200,11 @@ public:
     bool redo();
     std::string undoName() const { return canUndo() ? m_commands[m_index - 1]->name() : ""; }
     std::string redoName() const { return canRedo() ? m_commands[m_index]->name() : ""; }
-    void clear() { m_commands.clear(); m_index = 0; }
+    void clear() { m_commands.clear(); m_index = 0; m_grouped = 0; }
+    // Everything pushed between open and close becomes one step with one name ("" keeps the first step's own). Groups
+    // may lie inside each other; the outermost makes the step. A group in which nothing was pushed leaves nothing.
+    void openGroup() { if (m_depth++ == 0) m_grouped = 0; }
+    void closeGroup(const std::string& label = {});
     void setLock(std::shared_mutex* l) { m_lock = l; }
     size_t size() const { return m_commands.size(); }
     // History panel: every step's name, oldest first, and how many of them are done (the rest can be redone).
@@ -217,6 +221,8 @@ private:
     std::vector<std::unique_ptr<Command>> m_commands;
     size_t m_index = 0;
     size_t m_limit = 1000;
+    size_t m_grouped = 0;  // steps made since the group was opened
+    int m_depth = 0;
     std::shared_mutex* m_lock = nullptr;
 };
 
@@ -281,6 +287,24 @@ public:
     // A move that lands on what is already there: the covered span of the destination is overwritten, split where the
     // moved clip starts and ends inside it, and nothing else moves. One undo step, like every other edit here.
     Result<void> moveOverwrite(Sequence& seq, ObjectId clipId, Time newStart, ObjectId newTrack = 0);
+    // The same for several clips at once, as one edit and one undo step: they all leave their places first, so clips
+    // that travel together never cover each other, and clips linked to them come along. `copy` leaves the clips where
+    // they are and puts copies there. Returns the clips now standing in the new places, in the order asked for.
+    struct Placement {
+        ObjectId clip = 0;
+        Time start;
+        ObjectId track = 0;  // 0 = the track it is on
+    };
+    // How they leave and how they land. `insert`: what is there from the first new start on makes room instead of being
+    // covered. `close`: the hole they leave closes, on their own tracks and on every sync-locked track that has nothing
+    // in it. `ownTracks`: both of those touch only the tracks the clips leave and land on (swapping clips about).
+    struct PlaceHow {
+        bool insert = false, close = false, ownTracks = false;
+    };
+    Result<std::vector<ObjectId>> placeClips(Sequence& seq, std::vector<Placement> places, bool copy, PlaceHow how);
+    Result<std::vector<ObjectId>> placeClips(Sequence& seq, std::vector<Placement> places, bool copy) {
+        return placeClips(seq, std::move(places), copy, PlaceHow{});
+    }
     // Trim: change in/out by moving edges (ripple not applied).
     Result<void> trimClip(Sequence& seq, ObjectId clipId, Time newStart, Time newDuration);
     // Razor: split clip at timeline time t; returns new right-hand clip.
@@ -316,6 +340,23 @@ public:
     // Slide tool: the clip moves by delta; its neighbours' cuts follow so nothing else moves.
     Result<void> slideClip(Sequence& seq, ObjectId clipId, Time delta);
     // Ripple Delete: remove the clips and close their gaps.
+    // Several clips (and what is linked to them) removed as one step; the places they had stay empty.
+    Result<void> removeClips(Sequence& seq, const std::vector<ObjectId>& clipIds);
+    // A clipboard's content: the clips with everything they carry, where they lie to one another, and nothing that
+    // depends on the project still holding them - so what was cut, or copied from another sequence, can be put back.
+    Json copyClips(const Sequence& seq, const std::vector<ObjectId>& clipIds) const;
+    // Puts it at `at`, its lowest video row on `videoTrack` and its first audio row on `audioTrack` (0 = the rows it came
+    // from), with tracks added where it needs more. `insert`: what is there makes room instead of being covered.
+    Result<std::vector<ObjectId>> pasteClips(Sequence& seq, const Json& clips, Time at, ObjectId videoTrack, ObjectId audioTrack, bool insert);
+    // Clips of one group are picked up together. Unlike a link it says nothing about their times: each is trimmed alone.
+    Result<void> groupClips(Sequence& seq, const std::vector<ObjectId>& clipIds, bool on);
+    // A colour, 1..16, or 0 for none: on clips, or on a track.
+    Result<void> labelClips(Sequence& seq, const std::vector<ObjectId>& clipIds, int label);
+    Result<void> renameTrack(Sequence& seq, ObjectId trackId, const std::string& name);
+    Result<void> labelTrack(Sequence& seq, ObjectId trackId, int label);
+    Result<void> renameClip(Sequence& seq, ObjectId clipId, const std::string& name);
+    // Tracks with whatever is on them, as one step. One track of each kind always stays.
+    Result<void> removeTracks(Sequence& seq, const std::vector<ObjectId>& trackIds);
     Result<void> rippleDelete(Sequence& seq, const std::vector<ObjectId>& clipIds);
     // Ripple Delete on a gap: the gap on `track` at time `at` closes.
     Result<void> closeGap(Sequence& seq, ObjectId trackId, Time at);

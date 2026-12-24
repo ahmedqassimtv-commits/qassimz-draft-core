@@ -126,12 +126,13 @@ FTEST(filmdraft2027_menus_are_the_boards_bound_to_commands) {
     FCHECK(ed.key(fd::KeyEnter, 0));  // OK: the sequence of the first preset (3840 x 2160, 25 fps)
     FCHECK(ed.dialogOpen().empty());
     FCHECK(ed.sequenceSize() == std::make_pair(3840, 2160));
-    // Graphics and Titles > New Layer > Text: the text dialog, then a text layer at the playhead whose text the
-    // Text panel lists (board Captions) and whose words the Essential Graphics edits.
+    // Graphics and Titles > New Layer > Text: a text layer at the playhead, opened in the Title tool (board
+    // TitleEdit), whose text the Text panel lists (board Captions) and whose words the Essential Graphics edits.
     ed.command("layer:text");
-    FCHECK(ed.dialogOpen() == "edit-text");
-    FCHECK(ed.key(fd::KeyEnter, 0));  // OK with the offered "Title"
-    FCHECK(ed.dialogOpen().empty());
+    FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(ed.key(fd::KeyEnter, 0));  // Enter takes the words and leaves the tool open
+    FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
     FCHECK(ed.textLayerTexts() == std::vector<std::string>{"Title"});
     auto help = ed.barItems(8);
     FCHECK(row(help, "About FilmDraft Pro…") && row(help, "About FilmDraft Pro…")->enabled && help.back().label == "Sign In…");
@@ -472,25 +473,25 @@ FTEST(filmdraft2027_keyboard_shortcuts_are_one_table) {
     // OK keeps it in preferences.json
     {
         const auto bar = ed.barForTests(true);
-        FCHECK(bar.size() == 12 && bar.front() == "Add Marker" && bar.back() == "compare");
+        FCHECK(bar.size() == 13 && bar.front() == "Add Marker" && bar.back() == "compare");
         ed.openButtonEditorForTests(true);
         FCHECK(ed.buttonEditorOpen());
         ed.dragButtonForTests("Clear In", -1, 0, 0);  // dropped away from the bar: nothing added
-        FCHECK(ed.barForTests(true).size() == 12);
+        FCHECK(ed.barForTests(true).size() == 13);
         const std::size_t lift = std::size_t(std::find(bar.begin(), bar.end(), "Lift") - bar.begin());
         ed.dragButtonForTests("Lift", int(lift), -1000, -1000);  // dragged out of the bar: removed
-        FCHECK(ed.barForTests(true).size() == 11);
+        FCHECK(ed.barForTests(true).size() == 12);
         ed.closeButtonEditorForTests(false);
-        FCHECK(ed.barForTests(true).size() == 12 && !ed.buttonEditorOpen());
+        FCHECK(ed.barForTests(true).size() == 13 && !ed.buttonEditorOpen());
         ed.openButtonEditorForTests(true);
         ed.dragButtonForTests("Lift", int(lift), -1000, -1000);
         ed.closeButtonEditorForTests(true);
-        FCHECK(ed.barForTests(true).size() == 11);
+        FCHECK(ed.barForTests(true).size() == 12);
         FakeHost host2(dir);
         fd::Editor again(host2, paths());
         FCHECK(again.load(err));
         const auto kept = again.barForTests(true);
-        FCHECK(kept.size() == 11 && std::find(kept.begin(), kept.end(), "Lift") == kept.end());
+        FCHECK(kept.size() == 12 && std::find(kept.begin(), kept.end(), "Lift") == kept.end());
     }
     ed.command("Keyboard Shortcuts…");
     FCHECK(ed.dialogOpen() == "shortcuts");
@@ -623,6 +624,63 @@ FTEST(filmdraft2027_check_script_makes_and_saves_a_project) {
 #ifdef _WIN32
 #include "draftui/Canvas.h"
 
+FTEST(filmdraft2027_the_press_look_belongs_to_the_control_under_the_pointer) {
+    FakeHost host(freshDir("fd2027_press"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    auto c = draftui::Canvas::create(1440, 900, draftui::Scale(1.0f));
+    const bool haveCanvas = c.ok();
+    FCHECK(haveCanvas);
+    draftui::Canvas* canvasPtr = haveCanvas ? c.value().get() : nullptr;
+    FCHECK(!haveCanvas || canvasPtr->loadFonts(QD_DRAFTUI_FONTS).ok());
+    if (canvasPtr) {
+        canvasPtr->begin();
+        ed.paint(*canvasPtr, 1440, 900);
+        (void)canvasPtr->end();
+    }
+    // The pressed look belongs to the control under the pointer and to nothing else. It is drawn from m_pressed, and
+    // a press anywhere no control answered used to end on the group's body - the hit that carries the focus handler -
+    // so the down wash was filled over the whole group. That is the shadow the owner saw across the interface while
+    // he held the button, and it is why it cleared the moment he let go.
+    std::string bodyId;
+    float bodyX = -1, bodyY = -1;
+    for (float gy = 90; gy < 880 && bodyX < 0; gy += 30)
+        for (float gx = 8; gx < 1430; gx += 30) {
+            std::string id;
+            bool container = false;
+            if (!ed.hitAtForTests(gx, gy, &id, &container)) continue;
+            if (!container) continue;
+            bodyId = id;
+            bodyX = gx;
+            bodyY = gy;
+            break;
+        }
+    FCHECK(bodyX >= 0);                       // a panel's own area is registered, and it is a container
+    ed.mouseDown(bodyX, bodyY, 0, false, 0);
+    FCHECK(ed.pressedForTests().empty());      // pressing a container takes no pressed look at all
+    ed.mouseUp(bodyX, bodyY, 0);
+    // A control still goes down on its own id, and the id is gone on release.
+    std::string ctlId;
+    float ctlX = -1, ctlY = -1;
+    for (float gy = 90; gy < 880 && ctlX < 0; gy += 17)
+        for (float gx = 8; gx < 1430; gx += 17) {
+            std::string id;
+            bool container = true;
+            if (!ed.hitAtForTests(gx, gy, &id, &container) || container) continue;
+            ctlId = id;
+            ctlX = gx;
+            ctlY = gy;
+            break;
+        }
+    FCHECK(ctlX >= 0);
+    ed.mouseDown(ctlX, ctlY, 0, false, 0);
+    FCHECK(ed.pressedForTests() == ctlId);     // the control under the pointer is the one that goes down
+    ed.mouseUp(ctlX, ctlY, 0);
+    FCHECK(ed.pressedForTests().empty());      // and it is gone the moment the button is released
+}
+
 FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FakeHost host(freshDir("fd2027_frame"));
     fd::Editor ed(host, paths());
@@ -668,8 +726,8 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     // margin round the workspace - Frame.cpp sets the area from it - and S::panelGutter (8) is the gap between two
     // panels, which is the owner's and not the board's 4. The margin does not move when the gutter does, because the
     // gutter only ever sits between two panels, and every panel edge that meets a gutter sits on it exactly. Row 2 is
-    // Project 360 | Tools 36 | Timeline 980 | Audio Meters 44, so the timeline starts after Tools and not after
-    // Project - the 36 px strip is in the chain and a check that skips it is checking a layout that does not exist.
+    // Project 384 | Tools 48 | Timeline 912 | Audio Meters 76, so the timeline starts after Tools and not after
+    // Project - the 48 px strip is in the chain and a check that skips it is checking a layout that does not exist.
     const float gap = fd::S::panelGutter, margin = fd::S::frameMargin;
     const auto tools = at("tools");
     std::fprintf(stderr,
@@ -679,11 +737,11 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
                  double(prog.right()), double(props.x), double(props.right()), double(proj.x), double(proj.right()),
                  double(tools.x), double(tools.right()), double(tl.x), double(tl.right()), double(tl.bottom()));
     FCHECK(std::abs(src.x - margin) <= 1 && std::abs(src.y - (fd::S::menuBar + fd::S::header + margin)) <= 1 &&
-           std::abs(src.w - 562) <= 4 + gap && std::abs(src.h - 392) <= gap);
+           std::abs(src.w - 562) <= 4 + gap && std::abs(src.h - (392 - fd::S::hintStrip / 2)) <= gap);  // the strip of hints takes its height from both rows
     FCHECK(std::abs(prog.x - (src.right() + gap)) <= 1 && std::abs(props.x - (prog.right() + gap)) <= 1 &&
            std::abs(props.right() - (1440 - margin)) <= 1);
     FCHECK(std::abs(proj.x - margin) <= 1 && std::abs(tools.x - (proj.right() + gap)) <= 1 &&
-           std::abs(tl.x - (tools.right() + gap)) <= 1 && std::abs(tl.bottom() - (900 - margin)) <= 1);
+           std::abs(tl.x - (tools.right() + gap)) <= 1 && std::abs(tl.bottom() - (900 - margin - fd::S::hintStrip)) <= 1);
     // A panel's fill (#1E1E1E) inside Program's tab row, and the gap between Source and Program, which is the
     // window's own colour - not the picture's letterbox, which is the sameness the owner read as one surface.
     FCHECK(px(int(prog.x + prog.w / 2), 80) == draftui::rgb(0x1E1E1E));
@@ -707,8 +765,8 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(mixer.w > 300 && sound.w > 200);
     FCHECK(px(int(mixer.x + 8), int(mixer.y + 40)) == draftui::rgb(0x222222));
     FCHECK(px(int(mixer.right() - 10), int(mixer.y + 40)) == draftui::rgb(0x262626));
-    // The Color workspace (board Color): Lumetri Color and Lumetri Scopes are drawn (no "coming next" placeholder).
-    ed.command("workspace:Color");
+    // Color with Timeline (board Color): Lumetri Color and Lumetri Scopes are drawn (no "coming next" placeholder).
+    ed.command("workspace:Color with Timeline");
     FCHECK(paintAll());
     const auto scopes = at("scopes");
     FCHECK(scopes.w > 200 && px(int(scopes.x + 10), int(scopes.y + 60)) == draftui::rgb(0x000000));
@@ -757,8 +815,12 @@ FTEST(filmdraft2027_audio_device_answering_late_is_disposed_by_the_opener) {
     fd::Editor::AudioSlot late;
     late.opening = true;
     late.closed = true;  // stopPlayback ran while the device was answering
+    auto* playing = reinterpret_cast<qd_playback*>(std::uintptr_t(2));
+    late.pb = playing;
     FCHECK(fd::audioSlotDeliversAfterTheEditorLetGo(late, fake));  // the opener closes it
     FCHECK(late.out == nullptr);
+    FCHECK(late.pb == playing);  // not freed yet: the device is pulling sound out of it until it has been closed
+    late.pb = nullptr;
     FCHECK(!late.opening);
 
     fd::Editor::AudioSlot gaveUp;
@@ -1092,6 +1154,29 @@ FTEST(filmdraft2027_project_panel_list_and_states) {
     FCHECK(ed.projectListRows().size() == 3);
 }
 
+// Appearance > Accent colour: the boards' amber is the default and the token blue is the other, and the choice goes
+// through the theme's own colour map, so every surface follows it without a single call site knowing which is chosen.
+FTEST(filmdraft2027_the_accent_colour_is_a_setting) {
+    FakeHost host(freshDir("fd2027_accent"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    const auto choices = ed.accentChoicesForTests();
+    FCHECK(choices.size() == 2);
+    FCHECK(choices[0] == "Amber");  // the design boards' own #F0A34A, and the default
+    FCHECK(choices[1] == "Blue");   // the token accent
+    FCHECK(ed.accentIdForTests() == "amber");
+    FCHECK(ed.accentColorForTests().rgba == draftui::rgb(0xF0A34A).rgba);  // the accent token is the boards' amber
+    // The other choice is the token's accent, which is not the amber: the mapping follows the setting.
+    ed.setAccentForTests("Blue");
+    FCHECK(ed.accentIdForTests() == "blue");
+    FCHECK(ed.accentColorForTests().rgba != draftui::rgb(0xF0A34A).rgba);
+    // And back: an unknown label falls back to the default rather than to no colour at all.
+    ed.setAccentForTests("Purple");
+    FCHECK(ed.accentIdForTests() == "amber");
+    FCHECK(ed.accentColorForTests().rgba == draftui::rgb(0xF0A34A).rgba);
+}
+
 // The Properties panel's empty state: the whole sentence, wrapped when the panel is too narrow for one line. It was
 // drawn on one line with an ellipsis, which at the narrowest window reached the owner as "Select a clip in the
 // Timeline to see its prop...". The check is on the style the painter uses: the pixels need a window, and this is the
@@ -1412,6 +1497,98 @@ FTEST(filmdraft2027_add_tracks_asks_for_both_counts_and_adds_them) {
     FCHECK(v3 == v2 && a3 == a2);
 }
 
+FTEST(filmdraft2027_a_long_name_takes_a_wider_plate) {
+    FakeHost host(freshDir("fd2027_title_long"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    ed.command("Sequence…");
+    FCHECK(ed.key(fd::KeyEnter, 0));
+    ed.command("layer:text");
+    const auto before = ed.titlePlateForTests();
+    FCHECK(before.size() == 4);
+    (*ed.dialogTextForTests())["text"] = "Abdelrahman Mohamed Elsharkawy";
+    FCHECK(ed.key(fd::KeyEnter, 0));
+    const auto after = ed.titlePlateForTests();
+    FCHECK(after.size() == 4 && after[2] > before[2] * 1.8);
+    FCHECK(std::abs(after[0] - before[0]) < 1.0);  // it grows to the right; the bar stays where it is
+    FCHECK(std::abs(ed.titleNumForTests("position.x") - (after[0] + after[2] / 2)) < 1.0);
+}
+
+// Window > a panel that is open behind another tab brings it to the front; it used to close it.
+FTEST(filmdraft2027_the_window_menu_brings_a_hidden_panel_to_the_front) {
+    FakeHost host(freshDir("fd2027_window_front"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    ed.command("History");  // the layout is worked out (a window's first paint does it)
+    FCHECK(ed.checkedForTests("Effect Controls"));
+    ed.command("Effect Controls");
+    FCHECK(ed.checkedForTests("Effect Controls"));   // still there
+    ed.command("Effect Controls");
+    FCHECK(!ed.checkedForTests("Effect Controls"));  // it was in front, so now it closes
+}
+
+FTEST(filmdraft2027_the_title_tool_edits_the_graphic_the_board_draws) {
+    // Board TitleEdit: a title is one graphic - the dark plate, the amber bar, the role line and the name - so the
+    // whole lower third moves and scales as one object, and the tool writes the nodes the engine really has.
+    FakeHost host(freshDir("fd2027_title"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    // A sequence of its own, so where the title sits in the frame is known: 3840 x 2160.
+    ed.command("Sequence…");
+    FCHECK(ed.dialogOpen() == "new-sequence" && ed.key(fd::KeyEnter, 0));
+    FCHECK(ed.sequenceSize() == std::make_pair(3840, 2160));
+    FCHECK(ed.enabledForTests("layer:text"));
+    ed.command("layer:text");
+    FCHECK(ed.dialogOpen() == "title-edit");  // the screen, not a question about the words
+    FCHECK(ed.titleClipForTests() != 0);
+    FCHECK(ed.titleToolForTests() == 1);  // the board's amber pill is behind the Type tool
+    // The graphic's four nodes, and the plate where the board draws it: the board's card px mapped into a 3840 x 2160
+    // frame. The board puts the plate's left edge 92.88 px into its 724 px picture (12.8 %) and its top 293.22 px
+    // down (72.0 %), 151.36 x 54 px (20.9 % x 13.3 % of the picture).
+    const auto plate = ed.titlePlateForTests();
+    FCHECK(plate.size() == 4);
+    const double wantX = (110.88 - 18.0) / 724.0 * 3840.0, wantY = (339.22 - 46.0) / 407.25 * 2160.0;
+    const double wantW = 151.36 / 724.0 * 3840.0, wantH = 54.0 / 407.25 * 2160.0;
+    FCHECK(std::abs(plate[0] - wantX) < 1.0 && std::abs(plate[1] - wantY) < 1.0);
+    FCHECK(std::abs(plate[2] - wantW) < 1.0 && std::abs(plate[3] - wantH) < 1.0);
+    // The name's own size: the board's 22 px in its 724 px picture, so 22 / 724 * 3840 = 116.7 in this frame.
+    const double nameSize = ed.titleNumForTests("size");
+    FCHECK(std::abs(nameSize - 22.0 / 724.0 * 3840.0) < 1.0);
+    const double nx = ed.titleNumForTests("position.x"), ny = ed.titleNumForTests("position.y");
+    FCHECK(std::abs(nx - (wantX + wantW / 2)) < 1.0);  // the two lines are centred on the plate
+    FCHECK(ny > wantY && ny < wantY + wantH);
+    // Typed words reach the engine, and the tool stays open
+    (*ed.dialogTextForTests())["text"] = "Karim Saleh";
+    (*ed.dialogTextForTests())["role"] = "Boat captain · Aswan";
+    FCHECK(ed.key(fd::KeyEnter, 0));
+    FCHECK(ed.dialogOpen() == "title-edit");
+    FCHECK(std::abs(ed.titlePlateForTests()[2] - wantW) < 1.0);  // the board's own words fit the board's plate
+    // The box moves the whole graphic: the plate and the name both shift by the same amount, so their spacing holds
+    ed.titleMoveForTests(120.0, -80.0);
+    const auto moved = ed.titlePlateForTests();
+    FCHECK(std::abs(moved[0] - (wantX + 120.0)) < 1.0 && std::abs(moved[1] - (wantY - 80.0)) < 1.0);
+    FCHECK(std::abs(ed.titleNumForTests("position.x") - (nx + 120.0)) < 1.0);
+    FCHECK(std::abs(ed.titleNumForTests("position.y") - (ny - 80.0)) < 1.0);
+    // A corner scales every part about the centre: the plate doubles, and so does the name
+    ed.titleScaleForTests(2.0);
+    const auto scaled = ed.titlePlateForTests();
+    FCHECK(std::abs(scaled[2] - wantW * 2.0) < 2.0 && std::abs(scaled[3] - wantH * 2.0) < 2.0);
+    FCHECK(std::abs(ed.titleNumForTests("size") - nameSize * 2.0) < 1.0);
+    // The side handles set both lines' text box width
+    ed.titleSetWidthForTests(900);
+    FCHECK(std::abs(ed.titleNumForTests("max_width") - 900.0) < 1.0);
+    // Escape closes the tool; the graphic stays
+    FCHECK(ed.key(fd::KeyEscape, 0) && ed.dialogOpen().empty());
+    // The Text panel lists the graphic once, by its name (the name node is the first Text node in the graph)
+    FCHECK(ed.textLayerTexts().size() == 1 && ed.textLayerTexts()[0] == "Karim Saleh");
+}
+
 FTEST(filmdraft2027_make_subsequence_holds_the_marked_range) {
     // Sequence > Make Subsequence: the marked range becomes a sequence of its own, and the clip in it starts at the
     // marked in-point rather than at the head of the source. Two different pictures on the source track make the
@@ -1631,8 +1808,10 @@ FTEST(filmdraft2027_first_run_is_the_workspace_step) {
         std::string err;
         FCHECK(ed.load(err));
         FCHECK(ed.firstRunShown());  // a fresh settings folder: the step is shown before Home
-        ed.firstRunChoose(2);        // Audio
-        ed.firstRunFinish(false);
+        FCHECK(ed.key(fd::KeyRight, 0) && ed.key(fd::KeyRight, 0) && ed.key(fd::KeyRight, 0) && ed.key(fd::KeyRight, 0));
+        FCHECK(ed.firstRunChoice() == 3);  // the last one: the arrows stop there
+        FCHECK(ed.key(fd::KeyLeft, 0) && ed.firstRunChoice() == 2);  // Audio
+        FCHECK(ed.key(fd::KeyEnter, 0));
         FCHECK(!ed.firstRunShown());
     }
     {  // what was recorded: the step is done and the tips setting is kept

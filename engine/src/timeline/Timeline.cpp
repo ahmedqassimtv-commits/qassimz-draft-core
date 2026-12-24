@@ -70,6 +70,41 @@ Result<std::vector<Marker>> markersFromJson(const Json& j) {
 }
 } // namespace
 
+void Clip::shiftKeyframes(Time by) {
+    if (by == Time{}) return;
+    motion.position.shiftKeyframes(by);
+    motion.scale.shiftKeyframes(by);
+    motion.rotation.shiftKeyframes(by);
+    motion.anchor.shiftKeyframes(by);
+    motion.opacity.shiftKeyframes(by);
+    volumeDb.shiftKeyframes(by);
+    for (const auto& e : effects) {
+        for (const auto& [key, unused] : e->params()) {
+            Param& p = e->param(key);
+            p.f.shiftKeyframes(by);
+            p.v2.shiftKeyframes(by);
+            p.c.shiftKeyframes(by);
+        }
+        for (auto& m : e->masks()) m.shiftKeyframes(by);
+    }
+    for (const auto& e : audioEffects)
+        for (const auto& [key, unused] : e->params()) e->param(key).value.shiftKeyframes(by);
+}
+
+float Clip::fadeAt(Time local) const {
+    double in = std::max(0.0, fadeIn.toDouble()), out = std::max(0.0, fadeOut.toDouble());
+    const double length = duration.toDouble(), at = local.toDouble();
+    if (in + out > length && in + out > 0) {
+        const double k = length / (in + out);
+        in *= k;
+        out *= k;
+    }
+    double v = 1;
+    if (in > 0) v = std::min(v, at / in);
+    if (out > 0) v = std::min(v, (length - at) / out);
+    return static_cast<float>(std::clamp(v, 0.0, 1.0));
+}
+
 std::shared_ptr<Clip> Clip::clone() const {
     auto r = fromJson(toJson());
     if (!r) return nullptr;
@@ -259,6 +294,8 @@ Json Clip::toJson() const {
     j["sourceIn"] = timeToJson(sourceIn);
     j["enabled"] = enabled;
     if (linkGroup) j["link"] = Json(linkGroup);
+    if (group) j["group"] = Json(group);
+    if (label) j["label"] = label;
     if (!markers.empty()) j["markers"] = markersToJson(markers);
     if (kind == Kind::Media) {
         j["media"] = mediaPath;
@@ -301,6 +338,8 @@ Json Clip::toJson() const {
         t["duration"] = timeToJson(transitionIn->duration);
         j["transitionIn"] = std::move(t);
     }
+    if (fadeIn > Time{}) j["fadeIn"] = timeToJson(fadeIn);
+    if (fadeOut > Time{}) j["fadeOut"] = timeToJson(fadeOut);
     j["volumeDb"] = volumeDb.toJson();
     j["pan"] = pan;
     if (!audioEffects.empty()) {
@@ -323,6 +362,8 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
                                       : Kind::Media;
     c->nestedSequence = j.at("nestedSequence").asU64();
     c->linkGroup = j.at("link").asU64();
+    c->group = j.at("group").asU64();
+    c->label = std::clamp(int(j.at("label").asNumber(0)), 0, 16);
     if (auto ms = markersFromJson(j.at("markers")); ms) c->markers = ms.value();
     else return ms.error();
     if (j.contains("speed")) {
@@ -372,6 +413,8 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
         t.duration = timeFromJson(j.at("transitionIn").at("duration"));
         c->transitionIn = t;
     }
+    if (j.contains("fadeIn")) c->fadeIn = timeFromJson(j.at("fadeIn"));
+    if (j.contains("fadeOut")) c->fadeOut = timeFromJson(j.at("fadeOut"));
     if (j.contains("volumeDb")) c->volumeDb.fromJson(j.at("volumeDb"));
     c->pan = static_cast<float>(j.at("pan").asNumber());
     for (const auto& aj : j.at("audioEffects").asArray()) {
@@ -434,6 +477,7 @@ Json Track::toJson() const {
     j["locked"] = locked;
     j["solo"] = solo;
     if (!syncLocked) j["syncLocked"] = false;
+    if (label) j["label"] = label;
     j["volumeDb"] = volumeDb;
     j["pan"] = pan;
     if (!audioEffects.empty()) {
@@ -450,6 +494,7 @@ Json Track::toJson() const {
 Result<std::shared_ptr<Track>> Track::fromJson(const Json& j) {
     auto t = std::make_shared<Track>();
     t->syncLocked = j.at("syncLocked").asBool(true);
+    t->label = std::clamp(int(j.at("label").asNumber(0)), 0, 16);
     t->id = j.at("id").asU64(t->id);
     t->name = j.at("name").asString();
     t->type = j.at("type").asString() == "audio" ? TrackType::Audio : TrackType::Video;
@@ -483,10 +528,19 @@ TrackPtr Sequence::findTrack(ObjectId tid) const {
     return nullptr;
 }
 
+Sequence::Sequence() : grade(std::make_shared<Track>()) {
+    auto c = std::make_shared<Clip>();
+    c->kind = Clip::Kind::Adjustment;
+    c->name = "Sequence";
+    c->duration = Time(1000000);
+    grade->clips.push_back(std::move(c));
+}
+
 std::pair<TrackPtr, ClipPtr> Sequence::findClip(ObjectId cid) const {
     for (const auto* list : {&videoTracks, &audioTracks})
         for (const auto& t : *list)
             if (auto c = t->findClip(cid)) return {t, c};
+    if (auto c = grade->findClip(cid)) return {grade, c};
     return {nullptr, nullptr};
 }
 
@@ -506,6 +560,11 @@ Json Sequence::toJson() const {
     j["videoTracks"] = std::move(v);
     j["audioTracks"] = std::move(a);
     if (!markers.empty()) j["markers"] = markersToJson(markers);
+    if (!gradeClip().effects.empty()) {
+        Json g = Json::array();
+        for (const auto& e : gradeClip().effects) g.push(e->toJson());
+        j["grade"] = std::move(g);
+    }
     return j;
 }
 
@@ -533,6 +592,8 @@ Result<std::shared_ptr<Sequence>> Sequence::fromJson(const Json& j) {
     auto ms = markersFromJson(j.at("markers"));
     if (!ms) return ms.error();
     s->markers = ms.value();
+    for (const auto& e : j.at("grade").asArray())
+        if (auto n = nodeFromJson(e)) s->grade->clips.front()->effects.push_back(std::move(n));
     return s;
 }
 

@@ -132,6 +132,11 @@ int main(int argc, char** argv) {
     ctx->gop_size = 2 * fpsNum / (fpsDen > 0 ? fpsDen : 1);
     av_opt_set(ctx->priv_data, "preset", preset.c_str(), 0);
     av_opt_set_int(ctx->priv_data, "crf", crf, 0);
+    // The colour the real program declares and converts with (encoder-gpl/src/main.cpp).
+    ctx->color_primaries = AVCOL_PRI_BT709;
+    ctx->color_trc = AVCOL_TRC_BT709;
+    ctx->colorspace = AVCOL_SPC_BT709;
+    ctx->color_range = AVCOL_RANGE_MPEG;
     if (fmt->oformat->flags & AVFMT_GLOBALHEADER) ctx->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
     if (avcodec_open2(ctx, enc, nullptr) < 0) return fail(std::string("could not open ") + name);
     avcodec_parameters_from_context(st->codecpar, ctx);
@@ -141,6 +146,8 @@ int main(int argc, char** argv) {
 
     SwsContext* sws = sws_getContext(width, height, AV_PIX_FMT_RGBA, width, height, AV_PIX_FMT_YUV420P, SWS_BICUBIC,
                                      nullptr, nullptr, nullptr);
+    const int* bt709 = sws_getCoefficients(SWS_CS_ITU709);
+    sws_setColorspaceDetails(sws, bt709, 1, bt709, 0, 0, 1 << 16, 1 << 16);
     AVFrame* frame = av_frame_alloc();
     frame->format = AV_PIX_FMT_YUV420P;
     frame->width = width;

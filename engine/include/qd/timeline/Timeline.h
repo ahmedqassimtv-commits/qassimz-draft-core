@@ -137,10 +137,16 @@ public:
     ClipMotion motion;
     std::vector<NodePtr> effects; // chain of single-input nodes, applied in clip-local time
     std::optional<Transition> transitionIn;
+    // How long the clip takes to come up from nothing and to go back to it: its picture's opacity, its sound's level.
+    Time fadeIn, fadeOut;
+    // How much of the clip there is at a clip-local time, 0..1. Two fades longer than the clip share it.
+    float fadeAt(Time local) const;
     bool enabled = true;
     // Clips with the same non-zero group are linked (Premiere's video + audio of one file): with linked
     // selection on, they move, trim, split and delete together.
     ObjectId linkGroup = 0;
+    int label = 0;       // the clip's own colour, 1..16; 0 = none of its own
+    ObjectId group = 0;  // clips picked up together (Clip > Group); 0 = none
     std::vector<Marker> markers;  // clip markers, in source time
 
     // Audio
@@ -171,6 +177,10 @@ public:
         return reverse ? sourceIn + (duration - l1) * speed : sourceIn + l0 * speed;
     }
 
+    // Keyframes are counted from the clip's start. When the start moves over the material (a trim, a cut), they are
+    // moved the other way, so each stays on the frame it was put on; those left outside come back with the material.
+    void shiftKeyframes(Time by);
+
     std::shared_ptr<Clip> clone() const; // deep copy with a new id (effects/generator via JSON)
     Json toJson() const;
     static Result<std::shared_ptr<Clip>> fromJson(const Json& j);
@@ -190,6 +200,7 @@ public:
     float volumeDb = 0.0f;
     float pan = 0.0f;
     bool solo = false;
+    int label = 0;  // the track's colour, 1..16; 0 = none
     // Sync lock (Premiere): ripple edits, inserts and extracts elsewhere shift this track too, so it stays
     // in sync. Locked tracks are never changed.
     bool syncLocked = true;
@@ -209,6 +220,7 @@ using TrackPtr = std::shared_ptr<Track>;
 
 class Sequence {
 public:
+    Sequence();
     ObjectId id = generateId();
     std::string name = "Sequence 01";
     int width = 1920, height = 1080;
@@ -219,6 +231,11 @@ public:
     std::vector<TrackPtr> audioTracks; // A1, A2...
 
     std::vector<Marker> markers;  // sequence markers, sorted by time
+
+    // The grade of the sequence: effects over the finished frame, above every track. Kept as an adjustment clip as long
+    // as time on a track of its own that no list of tracks shows, so what works on a clip's effects works on these.
+    TrackPtr grade;
+    const Clip& gradeClip() const { return *grade->clips.front(); }
 
     // Incremented on every change; render caches key on it.
     uint64_t revision = 1;

@@ -1,5 +1,6 @@
 // DraftUI - the font families in a fonts folder, read from the files themselves (the OpenType 'name' table), so
 // the Preferences can offer every font the program ships, and any font an update adds, by its real family name.
+#include "draftui/Canvas.h"
 #include "draftui/Tokens.h"
 
 #include <algorithm>
@@ -90,6 +91,23 @@ std::vector<std::string> fontFamiliesIn(const std::string& folder) {
     std::ranges::sort(out);
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
+}
+
+bool readsFromRight(std::string_view s) {
+    for (std::size_t i = 0; i < s.size();) {
+        const unsigned char c = static_cast<unsigned char>(s[i]);
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) return false;
+        const int more = (c & 0xE0) == 0xC0 ? 1 : (c & 0xF0) == 0xE0 ? 2 : (c & 0xF8) == 0xF0 ? 3 : 0;
+        if (i + std::size_t(more) >= s.size()) return false;
+        unsigned cp = more == 1 ? c & 0x1F : more == 2 ? c & 0x0F : more == 3 ? c & 0x07 : c;
+        for (int k = 1; k <= more; ++k) cp = (cp << 6) | (static_cast<unsigned char>(s[i + std::size_t(k)]) & 0x3F);
+        i += std::size_t(more) + 1;
+        const bool digit = (cp >= 0x0660 && cp <= 0x0669) || (cp >= 0x06F0 && cp <= 0x06F9);
+        const bool sign = cp == 0x060C || cp == 0x061B || cp == 0x061F;
+        if (!digit && !sign && ((cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFEFC))) return true;
+        if (cp >= 0x00C0 && cp < 0x0590) return false;  // Latin with marks, Greek, Cyrillic
+    }
+    return false;
 }
 
 }  // namespace draftui

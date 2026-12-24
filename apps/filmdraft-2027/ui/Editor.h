@@ -5,13 +5,17 @@
 //
 // Screens: Home (board "Home") and Edit (board "Main"): menu bar, header, then the workspace — the engine's docked
 // panel groups (board "Docking") with their tabs, drag and drop, gaps and maximize — and the panels themselves.
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <deque>
+#include <array>
 #include <chrono>
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -21,6 +25,10 @@
 #include <thread>
 #include <vector>
 
+#include "../../shared/Curve.h"
+#include "../../shared/Docking.h"
+#include "../../shared/TimelineView.h"
+#include "../../shared/EditPointer.h"
 #include "draftui/Board.h"
 #include "Motion.h"
 #include "draftui/Canvas.h"
@@ -45,7 +53,9 @@ using draftui::Rect;
 // way, and every resolution the engine can render is named rather than rounded to one of three (Panels.cpp).
 const char* qualityLabel(float quality);
 
-enum class Cursor { Arrow, Hand, SizeWE, SizeNS, Move, IBeam, Blade, No };
+enum class Cursor { Arrow, Hand, SizeWE, SizeNS, Move, IBeam, Blade, No, Cross };
+
+constexpr int kMenuToTheLeft = -2;
 
 enum Mod : unsigned { ModShift = 1, ModCtrl = 2, ModAlt = 4 };
 
@@ -86,10 +96,19 @@ public:
     // last paint registered, and a check script changes what is drawn between its own steps, so the click step asks
     // for a fresh frame. False where there is no window to paint (the tests).
     virtual bool paintNow() { return false; }
+    // For a scripted run: a picture of the window in the middle of the steps, and letting the program run for a while.
+    virtual bool shot(const std::string& path) { (void)path; return false; }
+    virtual void settle(int ms) { (void)ms; }
+    // Runs for a while and says what it cost: paints and ticks in that time, their mean and worst milliseconds.
+    virtual std::string measured(int ms) { settle(ms); return {}; }
     // A menu as a popup at window point (x, y) (design px); returns the chosen command, "" when dismissed.
     // `barIndex` >= 0: a menu-bar menu (the host lets the pointer slide to the other titles: "\x01<i>").
+    // barIndex: the title of the menu bar it opens from, -1 for none, kMenuToTheLeft for one that ends at x (a mirrored
+    // interface opens its menus that way, its bar's too).
     virtual std::string popupMenu(const std::vector<draftui::MenuItem>& items, float x, float y, int barIndex) = 0;
     virtual void setCursor(Cursor c) = 0;
+    // The timeline's own pointer (apps/shared/EditPointer.h). False when the host draws none: setCursor is used then.
+    virtual bool setEditPointer(pointer::Edit) { return false; }
     virtual void capture(bool on) = 0;
     virtual std::vector<std::string> openFiles(const std::string& title, const std::vector<FileType>& types, bool many) = 0;
     virtual std::string saveFile(const std::string& title, const std::vector<FileType>& types, const std::string& ext,
@@ -126,6 +145,13 @@ public:
 
     bool load(std::string& error);  // menus, tokens, workspace, recent projects
     void setTheme(const std::string& name);
+    // Appearance > Accent colour: the boards' amber (#F0A34A, the default) or the token blue. A list, so a third
+    // colour is one entry, and it is the theme's mapping that applies it - no call site knows which one is chosen.
+    struct AccentChoice {
+        const char* label;
+        const char* id;
+    };
+    static const std::vector<AccentChoice>& accentChoices();
     // Home's "New in 2027" column: the owner asked for each card to be dismissible on its own, for the dismissal
     // to survive a restart, and for the column to go - with the Recent table taking its width - when the last card
     // is dismissed. The board draws no close control on these cards, so the control is the one the board already
@@ -160,6 +186,7 @@ public:
     void mouseMove(float x, float y, unsigned mods, bool leftDown);
     void mouseUp(float x, float y, int button);
     void mouseLeave();
+    void modifiers(unsigned mods);  // Ctrl, Shift or Alt went down or up while the pointer stands still
     void wheel(float x, float y, float notches, unsigned mods);
     bool key(int vk, unsigned mods);
     void tick();  // ~60 Hz: playback, meters
@@ -169,7 +196,12 @@ public:
 
     // Export progress / end, thumbnails ready (posted from worker threads through Host::post).
     bool exporting() const { return m_exporting; }
+    void exportForTests() { exportMedia(); }
+    void renderForTests(double from, double to) { renderPreviews(from, to); }
     bool rendering() const { return m_rendering; }  // the preview render on its worker
+    // The window is closing: true when nothing is running. While an export or a render runs the person is asked once
+    // whether to stop it; a yes stops it and closes the window as soon as it has let go (false until then).
+    bool mayStopWork();
     // The same render call on this thread, for the suite: the worker is a wrapper around it, and a test that
     // waited on a thread would be testing the scheduler as much as the render.
     void renderNowForTests(double from, double to) {
@@ -198,6 +230,7 @@ public:
     bool firstRunShown() const { return m_firstRun; }
     void firstRunChoose(int i) { m_firstRunWorkspace = i; }
     void firstRunFinish(bool skip) { finishFirstRun(skip); }
+    int firstRunChoice() const { return m_firstRunWorkspace; }
     // The Project panel as the tests see it (board ProjectList): one line per row,
     // "depth|bin|name|frameRate|mediaStart|mediaDuration|videoInfo|codec", and the header that was clicked.
     std::vector<std::string> projectListRows();
@@ -242,11 +275,87 @@ public:
     void refreshForTests() { refresh(); }
     // A Slip or Slide drag of `delta` seconds on a clip, through the same path the mouse takes.
     const std::string& toolForTests() const { return m_tool; }
+    // What the pressed look would be drawn on: empty when the press is not on a control.
+    const std::string& pressedForTests() const { return m_pressed; }
+    // The top-most hit at a point after the last paint, so a test can press a real spot rather than a name it guessed.
+    bool hitAtForTests(float x, float y, std::string* id, bool* container) const {
+        for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
+            if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
+            if (id) *id = it->id;
+            if (container) *container = it->container;
+            return true;
+        }
+        return false;
+    }
+    // A point inside the largest panel container with nothing drawn on top of it: the spot an owner's press on empty
+    // panel space lands. Chosen from the interface that was actually drawn, not from a coordinate someone guessed, so a
+    // layout change moves the press with the panels instead of leaving it pointing at nothing. The centre is not enough:
+    // a panel's centre usually has a clip or a control on it, so the container is walked on a coarse grid until a point
+    // is found where the container itself is what the pointer is over.
+    // Every hit the last paint registered, for a check that has to know what is on screen rather than guess.
+    const auto& hitsForTests() const { return m_hits; }
+    bool emptyPanelPointForTests(float* px, float* py) const {
+        // Every container, largest first, and inside each one the first point where the container itself is what the
+        // pointer is over. The largest container alone is not enough: on a real workspace it is the timeline, whose whole
+        // face is covered by its own clip area, so the search has to be able to move on to the next panel.
+        std::vector<const Hit*> containers;
+        for (const auto& h : m_hits)
+            if (h.container) containers.push_back(&h);
+        std::sort(containers.begin(), containers.end(), [](const Hit* a, const Hit* b) {
+            return (a->r.right() - a->r.x) * (a->r.bottom() - a->r.y) > (b->r.right() - b->r.x) * (b->r.bottom() - b->r.y);
+        });
+        for (const Hit* c : containers) {
+            const float inset = 6;
+            const float x0 = c->r.x + inset, x1 = c->r.right() - inset;
+            const float y0 = c->r.y + inset, y1 = c->r.bottom() - inset;
+            if (x1 <= x0 || y1 <= y0) continue;
+            for (int j = 1; j <= 11; ++j) {
+                for (int i = 1; i <= 11; ++i) {
+                    const float cx = x0 + (x1 - x0) * float(i) / 12.0f;
+                    const float cy = y0 + (y1 - y0) * float(j) / 12.0f;
+                    std::string top;
+                    bool cont = false;
+                    if (!hitAtForTests(cx, cy, &top, &cont)) continue;
+                    if (!cont || top != c->id) continue;
+                    if (px) *px = cx;
+                    if (py) *py = cy;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    // The rectangle of the top-most hit at a point. A picture check uses it to say the pressed look stayed inside the
+    // control the press landed on, instead of somewhere else on the same screen.
+    bool hitRectAtForTests(float x, float y, float* rx, float* ry, float* rw, float* rh) const {
+        for (auto it = m_hits.rbegin(); it != m_hits.rend(); ++it) {
+            if (x < it->r.x || y < it->r.y || x >= it->r.right() || y >= it->r.bottom()) continue;
+            if (rx) *rx = it->r.x;
+            if (ry) *ry = it->r.y;
+            if (rw) *rw = it->r.right() - it->r.x;
+            if (rh) *rh = it->r.bottom() - it->r.y;
+            return true;
+        }
+        return false;
+    }
     bool toolDragForTests(const std::string& tool, qd_id clip, double delta) {
         m_tool = tool;
         return toolDragClip(clip, delta);
     }
     void reloadPrefsForTests() { loadPrefs(); }
+    // Appearance > Accent colour, as the tests see it: the list, the id the mapping takes, and the colour the accent
+    // token actually comes out as.
+    std::vector<std::string> accentChoicesForTests() const {
+        std::vector<std::string> o;
+        for (const auto& c : accentChoices()) o.push_back(c.label);
+        return o;
+    }
+    std::string accentIdForTests() const { return accentId(); }
+    Color accentColorForTests() const;  // the accent token as the theme maps it, which is the whole point
+    void setAccentForTests(const std::string& label) {
+        m_prefs[prefKey("Appearance", "Accent colour")] = label;
+        applyAccent();
+    }
     std::vector<std::string> interfaceFontChoicesForTests() const { return interfaceFontChoices(); }
     // Opens a panel the way the Window menu does, by its id (the menu supplies the placement hint a bare
     // workspace.open does not). Returns false when no menu row names that panel.
@@ -333,9 +442,85 @@ public:
     bool rtlLayout() const { return m_rtl; }
     // What a string is drawn as, by the same rule text() uses.
     std::string shownForTests(std::string_view s) const { return m_arabic ? arabicShown(s) : std::string(s); }
+    std::vector<curve::Point> curveForTests(qd_id id, bool opacity) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return opacity ? c.opacityCurve : c.volumeCurve;
+        return {};
+    }
+    Rect fadeHandleForTests(qd_id id, bool out) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return fadeHandle(c, out);
+        return {};
+    }
+    Rect lineAreaForTests(qd_id id) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return lineArea(c);
+        return {};
+    }
+    // Where the last paint marked a press, if anywhere.
+    std::optional<Rect> pressMarkForTests() const {
+        for (const auto& h : m_hits)
+            if (h.id == m_pressed) return pressMark(h);
+        return std::nullopt;
+    }
+    std::vector<std::pair<std::string, Rect>> hitPlacesForTests() const {
+        std::vector<std::pair<std::string, Rect>> out;
+        for (const auto& h : m_hits) out.push_back({h.id, h.mirrored ? Rect{m_w - h.r.x - h.r.w, h.r.y, h.r.w, h.r.h} : h.r});  // where it is in the window
+        return out;
+    }
+    draftui::Color clipColourForTests(qd_id id) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return clipLabel(c);
+        return {};
+    }
+    std::pair<float, float> clipPointForTests(qd_id id) const {
+        for (const auto& c : m_clips)
+            if (c.id == id && c.track < m_tracks.size()) return {float(timeToX(c.start + c.duration / 2)), m_tlTracks.y + m_tracks[c.track].y + m_tracks[c.track].h / 2};
+        return {-1, -1};
+    }
     double positionForTests() const { return m_position; }
+    // The Title tool's own writes, for the tests (a handle drag needs a painted window; these are what it calls)
+    void titleMoveForTests(double dx, double dy) { moveTitleGroup(m_title, dx, dy); }
+    void titleScaleForTests(double k) {
+        scaleTitleGroup(m_title, m_title.plateX + m_title.plateW / 2, m_title.plateY + m_title.plateH / 2, k);
+    }
+    void titleSetWidthForTests(double w) { setTitleWidth(w); }
+    double titleNumForTests(const char* key) const;  // the name line's own values, from the engine
+    std::vector<double> titlePlateForTests() const;  // the plate: x, y, w, h
+    qd_id titleClipForTests() const { return m_titleClip; }
+    int titleToolForTests() const { return m_titleTool; }
+    std::string titleDumpForTests() const;
+    // where the last paint put things on the timeline
+    void settleForTests() { while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
+    std::pair<int, int> coveredForTests() const { return m_covered; }
+    bool travellingForTests() const { return m_view.on(); }
+    std::string saidForTests() const { return m_said; }
+    std::string hintForTests() const { return hintText(); }
+    std::set<qd_id> selectedForTests() const { return m_selected; }
+    float timeXForTests(double t) const { return float(timeToX(t)); }
+    float trackYForTests(qd_id id) const {
+        for (const auto& t : m_tracks)
+            if (t.id == id) return m_tlTracks.y + t.y + t.h * 0.7f;
+        return -1;
+    }
+    float trackHeightForTests(qd_id id) const {
+        for (const auto& t : m_tracks)
+            if (t.id == id) return t.h;
+        return 0;
+    }
+    qd_id trackForTests(const std::string& label) const {
+        for (const auto& t : m_tracks)
+            if (t.label == label) return t.id;
+        return 0;
+    }
+    qd_id trackOfForTests(qd_id clip) const {
+        for (const auto& c : m_clips)
+            if (c.id == clip && c.track < m_tracks.size()) return m_tracks[c.track].id;
+        return 0;
+    }
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
+    bool checkedForTests(const std::string& cmd) const { return checked(cmd); }
     int accountGate() const { return m_gate; }
     bool signInShown() const { return m_requireSignIn && m_gate != 0; }
     void startAccount();  // at launch: the stored session, checked; checks in with the server when it is time
@@ -370,16 +555,29 @@ private:
     struct Hit {
         Rect r;
         std::string id;
+        // A container is a hit that covers an area so presses inside it reach the panel (its background, its group
+        // body) - not a control. A container never takes the pressed look: the wash belongs to the control under the
+        // pointer, and a container's rectangle is the whole panel or the whole group.
+        bool container = false;
         Cursor cursor = Cursor::Arrow;
         std::function<void(const Mouse&)> down, dbl, right;
         std::function<void(float notches, unsigned mods)> wheel;
         // Tooltip (board Tooltips): title, keys, a line of description, why it is disabled (amber)
         std::string tip, tipKeys, tipBody, tipWhy;
+        float round = 4;  // its corners, for the mark of a press
+        bool mirrored = false;  // drawn from the right: its place, and the pointer it is given, count from there
     };
+    std::optional<Rect> pressMark(const Hit& h) const;
     struct Drag {
         std::function<void(const Mouse&)> move;
         std::function<void(const Mouse&)> up;
         Cursor cursor = Cursor::Arrow;
+        // A control that may be taken in hand: pressed and let go in one place it goes on following the pointer until
+        // the next press. cancel gives back what was there (Escape).
+        bool stays = false, inHand = false;
+        bool mirrored = false;  // begun in a mirrored panel, whose places it goes on reading
+        float x0 = 0, y0 = 0;
+        std::function<void()> cancel;
     };
     struct Group {
         std::string stack;
@@ -396,7 +594,9 @@ private:
     struct TrackView {
         qd_id id = 0;
         std::string label;
-        bool video = true, muted = false, locked = false, solo = false, target = false;
+        std::string name;  // the one it was given, or nothing
+        int colour = 0;  // its colour, 1..16; label is its short name
+        bool video = true, muted = false, locked = false, solo = false, target = false, synced = true;
         double volumeDb = 0, pan = 0;  // Audio Track Mixer
         float y = 0, h = 0;  // in the timeline's track area
     };
@@ -410,6 +610,12 @@ private:
         bool enabled = true;
         double speed = 1;                      // board ClipTypes: "[150 %]", "[-100 %]" when reversed
         bool reverse = false, remapped = false;
+        qd_id group = 0;
+        int label = 0;  // its own colour, 1..16
+        double volumeDb = 0;
+        double opacity = 1;
+        double fadeIn = 0, fadeOut = 0;
+        std::vector<curve::Point> volumeCurve, opacityCurve;
     };
     struct MediaView {
         qd_id id = 0;
@@ -452,6 +658,7 @@ private:
         std::vector<std::uint8_t> frame;
         int w = 0, h = 0;
         long long index = -2;
+        unsigned long long picture = 0, seen = 0;  // as m_framePicture and m_seenPicture
         bool hasVideo = false, hasAudio = false;
         bool offline = false;  // the project's media is not on this computer (board States: Media Offline)
     };
@@ -477,6 +684,8 @@ private:
     bool iconButton(const std::string& id, std::string_view iconName, const Rect& r, float iconSize, Color c,
                     std::function<void()> action, bool on = false, Color onFill = {0});
     void dropdown(const std::string& id, const Rect& r, std::string_view label, std::function<void()> open);
+    void beginStep();
+    void endStep();
     void startDrag(std::function<void(const Mouse&)> move, std::function<void(const Mouse&)> up, Cursor cursor);
     std::string menu(const std::vector<draftui::MenuItem>& items, float x, float y);
 
@@ -484,11 +693,32 @@ private:
     void paintHome(float w, float h);
     // FirstRun.cpp: the one step of board FirstRun that is drawn (Workspace), and the end of it.
     void paintFirstRun(float w, float h);
+    void paintFirstRunCard(int i, const Rect& r, float in, double t);
+    // A stretch of a timeline as the timeline draws one, playing at `at` of an eight-second loop.
+    struct DemoClip { double from, to; const char* name; const char* photo; };  // photo: the picture along the clip, or none
+    struct DemoTrack { const char* label; float h; int colour; const std::uint8_t* sound; std::vector<DemoClip> clips; };  // colour: of kLabels
+    void paintDemoTimeline(const Rect& r, const std::vector<DemoTrack>& tracks, double at, float show);
+    void paintDemoColour(const Rect& panel, float show);
+    void gradeDemo(double t);  // the photo of the Color card through its three wheels
+    void drawColourWheel(const Rect& w, double dx, double dy, const std::function<Color(Color)>& tone);
+    bool firstRunKey(int vk);
     void finishFirstRun(bool skipped);
     bool m_firstRun = false;
     int m_firstRunWorkspace = 0;
     bool m_firstRunTips = true;
-    std::shared_ptr<draftui::Board> m_firstRunBoard;
+    struct FirstRunView {  // how far each of the four has opened, and since when the screen is up
+        bool on = false;
+        std::chrono::steady_clock::time_point since{}, last{};
+        std::array<float, 4> open{};
+        // The Color card's picture: read off the interface thread, graded again whenever the wheels have moved.
+        struct Photo { std::vector<std::uint8_t> px; int w = 0, h = 0; };
+        std::future<Photo> reading;
+        Photo flat, graded;
+        std::vector<std::uint8_t> parade;
+        std::array<std::array<double, 2>, 3> wheel{}, made{{{9, 9}, {9, 9}, {9, 9}}};  // where they stand; what `graded` was made with
+        std::uint64_t stamp = 0;
+        bool held = false;  // the person has taken a wheel: they stay where they are put
+    } m_firstRunView;
     void paintMenuBar(float w);
     void paintHeader(float w);
     void paintWorkspace(const Rect& area);
@@ -503,13 +733,122 @@ private:
     void panelMenu(const std::string& panel, float x, float y);
     void relayout();
     void saveWorkspace();
+    // Workspace.cpp: panels moved by hand, and workspaces saved, reset, deleted and locked
+    bool workspaceLocked() const;
+    const Group* groupOf(const std::string& panel) const;
+    void carryPanels(std::vector<std::string> panels, const Mouse& m);
+    void findDrop(const Mouse& m);
+    void dropCarried();
+    void paintCarried(docking::Clock::time_point now);
+    void cornerHits();
+    std::vector<std::string> ownWorkspaces() const;
+    void keepWorkspace();
+    void keepWorkspaceAs(const std::string& name);
+    void resetWorkspace();
+    void deleteWorkspace(const std::string& name);
     bool workspaceCall(const std::string& method, const std::string& extra);
     void switchWorkspace(const std::string& name);
 
     // ---- panels (Panels.cpp)
     void paintPanel(const std::string& id, const Rect& body);
+    void paintPanelBody(const std::string& id, const Rect& body);
+    std::map<std::string, std::pair<int, double>> m_paintCost;  // a scripted run's ui.perf: paints and ms by panel
+    bool m_measure = false;
     // Color and Audio workspaces (ColorAudio.cpp)
-    void paintLumetri(const Rect& b);
+    void paintLumetri(const Rect& b);  // LumetriPanel.cpp
+    std::string effectText(const std::string& type, const std::string& key) const;
+    void setEffectNumber(const std::string& type, const std::string& key, double v);
+    // ---- Color Mode (ColorMode.cpp: the controls, the scope, the clips; ColorMasks.cpp: masks and the numbers)
+    struct GridPicture {
+        std::vector<std::uint8_t> px;
+        int w = 0, h = 0, high = 0;
+        unsigned edit = 0;
+        std::string file;
+    };
+    struct ColorMode {
+        qd::Json info;               // clip.get of what is graded, read at every paint that shows it
+        qd_id clip = 0, effect = 0, mask = 0;
+        bool sequence = false;       // the sequence's own grade, not the clip's
+        int part = 0, hue = 0;       // which tones, which colour
+        std::string tool = "select", maskTool = "ellipse";
+        std::string knob, knobKey, knobSide;  // the control in hand
+        std::vector<double> suggested;        // the colours of the picture
+        std::string copied;                   // an adjustment
+        bool direct = true;          // masks are shown on the picture and answer there
+        bool colourTab = true;       // Properties shows the grade
+        bool lasso = true, take = true;
+        std::vector<draftui::Canvas::Point> lassoLine;
+        std::vector<std::array<double, 6>> path;  // a pen mask being drawn: point, handle in, handle out
+        std::optional<std::pair<Mouse, Mouse>> rubber;
+        float scroll = 0, gridScroll = 0, propScroll = 0, propLength = 0;
+        std::vector<std::uint8_t> hud, view;
+        std::string hudKey, viewKey;
+        unsigned hudStamp = 0;
+        int viewW = 0, viewH = 0;
+        std::map<qd_id, GridPicture> pictures;
+    } m_cm;
+    struct ColourWork;
+    std::shared_ptr<ColourWork> m_colourWork;
+    unsigned m_editStamp = 0, m_pictureStamp = 0;  // edits; frames shown on the Program monitor
+    bool m_fineValue = false;
+    void paintColorControls(const Rect& b);
+    void paintColourHud();
+    void paintClipGrid(const Rect& b);
+    void paintMasksOnPicture();
+    void paintColourProperties(const Rect& b);
+    const GridPicture* gridPicture(const ClipView& c, int high, bool& one);
+    bool colourMode() const;  // its controls are on the screen
+    qd_id colourClip() const;
+    void readColour();
+    qd::Json readClip(qd_id clip) const;
+    const qd::Json* colourEffect() const;
+    const qd::Json* colourMask() const;
+    double colourValue(const std::string& key, double rest) const;
+    qd_id colourAdjust();
+    void setColour(const std::string& key, double v);
+    void colourChanged();
+    std::vector<double> colourHues() const;
+    void keepHues(const std::vector<double>& hues);
+    void addHue(double hue);
+    void removeHue(std::size_t i, const std::vector<double>& hues);
+    void addAdjustment(const char* name = nullptr);
+    void pasteAdjustment(const std::string& kept, int at = -1);
+    void adjustmentMenu(qd_id effect, bool on, float x, float y);
+    void addMenu(float x, float y);
+    void autoColour();
+    void holdKnob(const char* id, const std::string& key, const std::string& side, double v, double s, const Mouse& m);
+    bool putMasks(const std::function<void(qd::Json::Array&)>& change);
+    void addMask(const std::string& kind, const std::string& shape, const qd::Json& key);
+    void removeMask(qd_id id);
+    void changeMask(const char* key, const qd::Json& value);
+    void setMaskKey(const std::vector<std::pair<const char*, double>>& values);
+    void setMaskShape(const std::string& shape);
+    void setMaskValue(const char* what, double v);
+    double maskClock() const;
+    void pickedForMask(const std::string& what, float x, float y);
+    void maskColour(const std::string& what, double r, double g, double b);
+    void findObject(const std::vector<std::pair<double, double>>& points, bool take);
+    void trackMask(int way);  // -2 to the start, -1 a frame back, 0 both ways, 1 a frame on, 2 to the end
+    void closePath();
+    bool colourKey(int vk);
+    void colourTick();
+    void stopColourWork();
+    draftui::Color faint(draftui::Color c) const;
+    void diamondAt(const std::string& id, float cx, float cy, bool on, bool some, std::function<void()> act);
+    void numberCell(const std::string& id, float x, float cy, double v, const char* unit, double lo, double hi, double perPx, std::function<void(double)> set);
+    void rangeStrip(const std::string& id, const char* label, const Rect& r, double lo, double hi, double soft, const std::function<draftui::Color(double)>& paint, std::function<void(double, double, double)> put);
+    bool playing() const { return m_pb && qd_playback_is_playing(m_pb); }
+
+    void pickColour(const std::string& what);
+    void colourPicked(float x, float y);
+    void applyAuto(double intensity);
+    struct AutoTone { qd_id clip = 0; qd_tone tone{}; double intensity = 50; };
+    std::optional<AutoTone> m_auto;
+    std::string m_pick;                          // what the next click on the picture is for: "wb", "key", or nothing
+    Rect m_picture{0, 0, 0, 0};                  // the frame on the Program monitor
+    std::pair<std::string, int> m_curveHeld{"", -1};
+    int m_curveChannel = 0;
+    float m_lumScroll = 0, m_lumLength = 0;
     void paintScopes(const Rect& b);
     void paintAudioMixer(const Rect& b);
     void paintEssentialSound(const Rect& b);
@@ -522,7 +861,7 @@ private:
     std::vector<TextLayer> textLayers();
     void paintTextPanel(const Rect& b, bool captions);
     void paintEssentialGraphics(const Rect& b);
-    void addTextLayer(const std::string& text, bool caption);
+    qd_id addTextLayer(const std::string& text, bool caption);  // the new clip, or 0
     void sliderRow(const std::string& id, const Rect& row, const char* label, double value, double lo, double hi, const std::string& shown,
                    std::function<void(double)> set, std::function<void()> done, bool enabled, float trackX, float trackW);
     qd_id clipEffect(const std::string& type, bool create);
@@ -765,11 +1104,41 @@ private:
     void paintProjectNoResults(const Rect& area);
     std::vector<BinView> m_bins;
     std::set<qd_id> m_collapsedBins;
+    qd_id m_openBin = 0;  // the bin the panel is inside; 0 is the project itself
+    std::vector<std::pair<qd_id, Rect>> m_binPlaces;
+    float m_projectScroll = 0, m_projectLength = 0;
+    void openBin(qd_id bin);
+    void carryMedia(int item, const Mouse& m);  // onto the timeline, or into a bin
+    bool oneTake() const { return m_selected.size() == 1 || (m_selected.size() == 2 && isPair()); }
+    bool isPair() const {
+        for (const auto& c : m_clips)
+            if (m_selected.count(c.id)) {
+                const auto with = partnersOf(c);
+                return std::any_of(with.begin(), with.end(), [this](qd_id o) { return m_selected.count(o) != 0; });
+            }
+        return false;
+    }
     int m_sortColumn = 0;  // ProjectList's headers: 0 Name, 1 Frame rate, 2 Media start, 3 Media duration, 4 Video info, 5 Codec
     bool m_sortUp = true;
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
     void paintEffectControls(const Rect& b);
+    void editEffect(qd_id fx, const char* what, int value);
+    void dropEffect(qd_id fx, bool audio, int from);
+    bool removeChosenEffect();
+    static const std::vector<std::pair<std::string, std::string>>& blendModes();  // the engine's name, the shown one
+    struct EffectRow {
+        std::string id;
+        qd_id fx = 0;
+        bool audio = false;
+        int place = 0;
+        float y = 0;
+    };
+    std::vector<EffectRow> m_effectRows;   // the bars of the added effects, as the last paint put them
+    std::set<std::string> m_effectsClosed;
+    std::string m_effectChosen;
+    qd_id m_effectClip = 0;
+    float m_effectScroll = 0, m_effectLength = 0, m_effectDropAt = -1;
     void paintMarkers(const Rect& b);
     void paintHistory(const Rect& b);
     void paintInfo(const Rect& b);
@@ -812,6 +1181,18 @@ private:
     void normalizeMixTrack();  // Clip > Audio Options > Normalize Mix Track
     bool autoDuck(double level, double under, double fade, std::string& why);  // Clip > Audio Options > Auto Ducking
     void makeSubsequence();   // Sequence > Make Subsequence: the marked range as its own sequence
+    // The card over the window while an export or a render runs: how far it is, how long is left, and Cancel.
+    void beginWork(const std::string& title, const std::string& what);
+    void cancelWork();
+    void sendCancel();     // to the engine; again with every step it reports, as one sent before it began is forgotten
+    enum class WorkEnd { Finished, Cancelled, Quitting };
+    WorkEnd endWork();     // takes the card away; Quitting has already asked the window to close
+    void paintWork(const Rect& card);
+    struct Work {
+        std::string title, what;
+        std::chrono::steady_clock::time_point since{};
+        bool cancelled = false, thenQuit = false;
+    } m_work;
     void askAddTracks();      // Sequence > Add Tracks: how many video and how many audio
     void acceptAddTracks();
     void acceptDialog();  // the amber button / Enter
@@ -823,6 +1204,42 @@ private:
     void paintNewProject(const Rect& card);
     void paintNewSequence(const Rect& card);
     void paintPreferences(const Rect& card);
+    // ---- the Title tool (TitleEdit.cpp, board TitleEdit): one graphic of four nodes - the plate, the amber bar,
+    // the role line and the name - so the whole lower third moves and scales as one object
+    struct TitleState {
+        bool ok = false;
+        qd_id plate = 0, bar = 0, name = 0, role = 0;  // the graphic's nodes, by id
+        double plateX = 0, plateY = 0, plateW = 0, plateH = 0;
+        double barX = 0, barY = 0, barW = 0, barH = 0;
+        double nameX = 0, nameY = 0, nameSize = 0, nameW = 0;
+        double roleX = 0, roleY = 0, roleSize = 0, roleW = 0;
+        std::string nameText, roleText;
+    };
+    struct TitleDragState {
+        float mx = 0, my = 0;  // where the drag started, in card px
+        double x = 0, y = 0, maxWidth = 0;
+        double scale = 1;      // sequence px per card px at that moment
+    };
+    qd_id m_titleClip = 0;
+    qd_id m_titleTrack = 0;  // the track a new title goes on
+    int m_titleTool = 1;     // 0 Select, 1 Type, 2 Box, 3 Pen (the board's four tools)
+    TitleState m_title;
+    TitleDragState m_titleDrag;
+    Rect m_titleBlock;  // where the graphic's box is drawn (for the hit targets and the tests)
+    float m_titleScale = 1;
+    qd_id addTitleGraphic(const std::string& name, const std::string& role);
+    void openTitleTool(qd_id clip);
+    void refreshTitleLayer();
+    std::string titleTextNow() const;
+    std::string titleRoleNow() const;
+    void commitTitleText();
+    void paintTitleEdit(const Rect& card);
+    Rect titleGroupBox(const Rect& picture) const;
+    void startTitleMove(const Mouse& m);
+    void startTitleResize(const Mouse& m, bool width);
+    void moveTitleGroup(const TitleState& from, double dx, double dy);
+    void scaleTitleGroup(const TitleState& from, double cx, double cy, double k);
+    void setTitleWidth(double width);
     Rect dialogFrame(const Rect& card, const std::string& title);
     void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});
@@ -871,6 +1288,122 @@ private:
     void paintEffects(const Rect& b);
     void paintEmpty(const Rect& b, std::string_view title);
     void timelineDown(const Mouse& m, const Rect& tracks, bool dbl);
+    // TimelineEdit.cpp: what the pointer would do here, the edit under the hand while it is made, and its end
+    const ClipView* clipAt(float x, float y, const Rect& tracks) const;
+    pointer::Edit editAt(const Mouse& m) const;
+    struct Placed {
+        double start = 0, duration = 0;
+        std::size_t track = 0;
+    };
+    Placed placed(const ClipView& c) const;
+    void paintTimelineGesture(const Rect& tracks);
+    void paintWaveform(const ClipView& c, const Rect& wave, Color colour);
+    void beginGesture(const Mouse& m, const Rect& tracks, const ClipView& c, pointer::Edit edit);
+    void moveGesture(const Mouse& m);
+    void endGesture();
+    double onFrame(double t) const { return std::round(t * m_fps) / std::max(1.0, m_fps); }
+    double gestureLimit(double delta) const;
+    std::vector<qd_id> partnersOf(const ClipView& c) const;  // the picture and the sound of one take, side by side
+    struct Gesture {
+        bool on = false, moved = false, copy = false;
+        pointer::Edit edit = pointer::Edit::None;
+        ClipView clip;
+        std::set<qd_id> clips, partners;
+        double grab = 0, delta = 0;
+        int trackShift = 0;
+        bool insert = false, close = false, swap = false;  // Ctrl while dropping, Ctrl when picked up, Ctrl+Alt
+        std::optional<Rect> box;  // choosing clips with a rectangle
+    };
+    Gesture m_gesture;
+    Placed targetOf(const ClipView& c) const;  // where a clip being carried would land
+    // Everything done while one of these lives is one undo step.
+    struct Step {
+        explicit Step(Editor& e) : ed(e), p(e.m_project) { if (p) qd_history_group(p, 1, nullptr); }
+        ~Step() { if (p && ed.m_project == p) qd_history_group(p, 0, nullptr); }
+        Step(const Step&) = delete;
+        Step& operator=(const Step&) = delete;
+        Editor& ed;
+        qd_project* p;
+    };
+    qd_project* m_dragStep = nullptr;  // the project a drag opened its undo step in
+    // TimelineClips.cpp: clipboard, groups, tracks, what the timeline shows
+    std::string m_clipboard;
+    void copyClips();
+    void cutClips();
+    void pasteClips(bool insert);
+    void withGroups(std::set<qd_id>& ids) const;
+    void groupSelected(bool on);
+    void askDeleteTracks();
+    void acceptDeleteTracks();
+    void deleteTracks(std::vector<qd_id> ids);
+    void timelineView(float x, float y);  // the wrench
+    bool shows(const char* what, bool fallback = true) const { return prefBool("Timeline view", what, fallback); }
+    void followPlayhead();
+    double cutTime(float x) const;
+    int labelPref(const std::string& what) const;
+    qd_id addTrack(qd_id sequence, bool video);
+    void paintLabelsPage(const Rect& card);
+    Color clipLabel(const ClipView& c) const;  // the colour a clip is drawn in
+    std::vector<draftui::MenuItem> labelItems(const std::string& command, int now, const char* none) const;
+    bool throughEdit(const ClipView& a, const ClipView& b) const;
+    // The line on a clip: its volume on a sound track, its opacity on a picture track (TimelineLines.cpp).
+    struct LineHit {
+        const ClipView* clip = nullptr;
+        Rect area;
+        bool opacity = false, onLine = false;
+        int point = -1;  // the point under the pointer
+    };
+    bool hasLine(const ClipView& c) const;
+    Rect lineArea(const ClipView& c) const;
+    std::optional<LineHit> lineAt(const Mouse& m) const;
+    float lineY(bool opacity, double value, const Rect& area) const;
+    double lineValue(bool opacity, float y, const Rect& area) const;
+    void pressLine(const Mouse& m, const LineHit& hit);
+    void dragPoints(const Mouse& m, qd_id clip, const Rect& area, bool opacity, std::vector<curve::Point> from, std::set<std::size_t> which, std::size_t held, bool sideways);
+    bool setCurve(qd_id clip, bool opacity, const std::vector<curve::Point>& points);
+    void paintLine(const ClipView& c, const Rect& area);
+    void lineMenu(const LineHit& hit, float x, float y);
+    bool deletePoints();
+    void addVolume(qd_id clip, double db);           // the whole line higher or lower, points and all
+    void setVolumeHere(qd_id clip, double db);       // a point at the playhead where the volume moves, else the one value
+    struct { qd_id clip = 0; bool opacity = false; std::vector<double> times; } m_points;  // the chosen points
+    struct Reading { bool opacity = false; double value = 0, time = -1; };
+    // The fade at a clip's end: a handle in its upper corner, pulled into the clip for as long as the fade lasts.
+    struct FadeHit { const ClipView* clip; bool out; };
+    std::optional<FadeHit> fadeAt(const Mouse& m) const;
+    // An open track's header (TrackHeader.cpp): its name, and the keyframes of the line on its clips.
+    void paintTrackKeys(std::size_t track, float left, float cy);
+    const ClipView* clipUnderPlayhead(std::size_t track) const;
+    std::vector<double> trackKeys(std::size_t track) const;  // where the line bends, in sequence time
+    void jumpToKey(std::size_t track, int direction);
+    void toggleKey(std::size_t track);
+    void keysMenu(std::size_t track, float x, float y);
+    // Voice-over: the microphone recorded onto a track while the sequence plays.
+    struct CaptureCloser { void operator()(qd_audio_capture* c) const { qd_audio_capture_free(c); } };
+    struct Voice { std::unique_ptr<qd_audio_capture, CaptureCloser> capture; qd_id track = 0; double from = 0; std::string path; };
+    std::optional<Voice> m_voice;
+    void startVoice(std::size_t track);
+    void finishVoice(bool keep);
+    Rect fadeHandle(const ClipView& c, bool out) const;
+    void pressFade(const Mouse& m, const FadeHit& hit);
+    void paintFades(const ClipView& c, const Rect& area);
+    double m_fadeNow = -1;  // the length shown beside the pointer while one is pulled
+    std::optional<Reading> m_lineNow;  // shown beside the pointer while the line is dragged
+    void say(std::string what);         // one line in the strip under the panels, for a few seconds
+    std::string m_said;
+    std::chrono::steady_clock::time_point m_saidAt{};
+    std::string hintText() const;
+    void paintHints(const Rect& r);
+    Rect m_tlTracks;
+    static constexpr float kAudioHeight = 1.6f;  // of a track: room for a waveform that can be read under the clip's name
+    float m_videoHeight = 1, m_audioHeight = kAudioHeight;
+    struct StillsCloser { void operator()(qd_stills* s) const { qd_stills_free(s); } };
+    std::unique_ptr<qd_stills, StillsCloser> m_stills;  // the pictures on the clips
+    void paintPictures(const ClipView& c, const Rect& area);
+    struct WaveCloser { void operator()(qd_waveform* w) const { qd_waveform_free(w); } };
+    std::map<std::string, std::unique_ptr<qd_waveform, WaveCloser>> m_waves;
+    std::vector<qd_peak> m_waveColumns;
+    std::vector<std::uint8_t> m_wavePixels;
     void clipMenu(qd_id clip, float x, float y);
     // A gap is the empty stretch between two clips on one track (or from the start to the first clip).
     // [from, to) of the gap on `track` that contains `at`; false when `at` is on a clip or after the last one.
@@ -879,6 +1412,28 @@ private:
     bool toolDragClip(qd_id clip, double delta);  // end of a Slip / Slide drag
     void trackMenu(std::size_t track, float x, float y);
     void projectItemMenu(int item, float x, float y);
+    // The view a zoom or a scroll starts from: where the last one is going, so quick presses add up.
+    double zoomGoal() const { return m_view.on() ? 1 / m_view.to().perPixel : m_pxPerSec; }
+    double scrollGoal() const { return m_view.on() ? m_view.to().scroll : m_scrollSec; }
+    void viewTo(double pxPerSec, double scroll);
+    void zoomAbout(double pxPerSec, double at);  // `at` stays where it is on screen
+    void stepView();
+    double zoomAnchor() const;
+    bool edgeScroll(double seconds);
+    struct Drop {  // where a file dragged over the timeline would go
+        qd_id video = 0, audio = 0;
+        double at = 0, length = 0;
+    };
+    // What a drop would cover: the stretches of other clips that would go, and how many of those clips cannot be seen now.
+    struct Covered {
+        struct Part { std::size_t track; double from, to; };
+        std::vector<Part> parts;
+        int clips = 0, unseen = 0;
+    };
+    Covered coveredBy(const std::vector<Covered::Part>& places, const std::set<qd_id>& moving) const;
+    void paintCovered(const Covered& c, const Rect& tracks);
+    std::string coveredText(const Covered& c) const;
+    std::optional<Drop> mediaDrop(int item, const Mouse& m);
     double timeToX(double t) const { return m_tlArea.x + (t - m_scrollSec) * m_pxPerSec; }
     double xToTime(float x) const { return std::max(0.0, m_scrollSec + double(x - m_tlArea.x) / m_pxPerSec); }
     std::string panelTitle(const std::string& id) const;
@@ -959,7 +1514,12 @@ private:
     Paths m_paths;
     Canvas* m_c = nullptr;  // during paint
     std::function<Color(Color)> m_colors;
-    std::string m_theme = "amber";
+    // Dark and light only: the accent is a setting of its own, so "amber" is no longer a theme - a saved one falls
+    // back to dark, which draws the same greys the boards do with the accent on top.
+    std::string m_theme = "dark";
+    std::string accentId() const;  // the stored label as the id the mapping takes; unknown or unset is amber
+    void applyAccent();            // rebuild the colour map with the chosen accent
+    void rebuildColors();
     draftui::MenuSet m_menus;
 
     // frame state
@@ -972,7 +1532,14 @@ private:
     // deque never moves an element that is already in it, so a reference stays valid for the whole paint.
     std::deque<Hit> m_hits, m_nextHits;
     std::string m_hover, m_pressed;
-    Mouse m_mouse;
+    Mouse m_mouse;               // where the pointer is in the window
+    bool m_handlesMirrored = false;  // the handler that runs now belongs to a mirrored part of the screen
+    // The pointer as a mirrored part of the screen sees it. Drawing is mirrored by the canvas; the pointer is not.
+    Mouse mouseIn(bool mirrored) const { return mirrored ? Mouse{m_w - m_mouse.x, m_mouse.y, m_mouse.mods} : m_mouse; }
+    bool under(const Hit& h, float x, float y) const {
+        if (h.mirrored) x = m_w - x;
+        return x >= h.r.x && y >= h.r.y && x < h.r.right() && y < h.r.bottom();
+    }
     bool m_mouseIn = false;
     std::optional<Drag> m_drag;
     std::vector<std::pair<Rect, int>> m_barTitles;  // menu-bar titles, for sliding between open menus
@@ -986,6 +1553,7 @@ private:
     Rect m_area;
     float m_layoutW = -1, m_layoutH = -1;
     bool m_layoutDirty = true;
+    bool m_layoutFollow = false;  // the next layout is the window's own (a resize, another workspace): nothing glides
     std::string m_focus = "timeline";  // the focused panel (amber ring on its group)
     std::string m_maximized;           // ` : the stack shown alone
     // panel drag and drop
@@ -1000,6 +1568,16 @@ private:
     float m_dragX0 = 0, m_dragY0 = 0;
     Rect m_dropPreview;
     std::string m_dropStack, m_dropZone;
+    std::vector<std::string> m_dragGroup;  // everything being carried: one tab, or a whole group
+    int m_dropIndex = -1;                  // the place among the tabs, when m_dropZone is "tabs"
+    struct TabPlace {
+        std::string stack, panel;
+        int index = 0;
+        Rect r;
+    };
+    std::vector<TabPlace> m_tabs;  // where the last paint put each tab
+    docking::Light m_light;
+    docking::Glide m_glide;
 
     // engine
     qd_project* m_project = nullptr;
@@ -1019,6 +1597,17 @@ public:
         bool gaveUp = false;            // the wait is over: play silently, do not open another one for this playback
     };
     std::shared_ptr<AudioSlot> m_audio;
+    // The sound devices, asked for off the interface thread: Windows can take a second to list them, and Preferences
+    // read the list several times in every paint, which froze the program on a page with one. The page shows what is
+    // known and is painted again when the answer comes; the list is asked for again when it is older than a few seconds.
+    struct DeviceList {
+        std::mutex m;
+        qd::Json devices = qd::Json::array();
+        bool asking = false, fresh = false;
+        std::chrono::steady_clock::time_point at{};
+    };
+    std::shared_ptr<DeviceList> m_devices = std::make_shared<DeviceList>();
+    qd::Json audioDevices();
     std::chrono::steady_clock::time_point m_audioAsked;  // when the open was started
     bool m_audioWarned = false;                          // the one thing said when the device does not answer
     // For the test: what the opener does when the device answers after the editor has let go. Returns true when the
@@ -1029,7 +1618,7 @@ private:
     std::string m_projectPath, m_projectName = "Untitled", m_seqName = "Sequence 01";
     bool m_dirty = false;    double m_fps = 25, m_duration = 0, m_position = 0, m_in = -1, m_out = -1;
     int m_seqW = 1920, m_seqH = 1080;
-    float m_quality = 0.5f;  // Program playback resolution: 1/2 (Premiere's default)
+    float m_quality = 1.f, m_sourceQuality = 1.f;  // playback resolution of the Program and Source monitors: Full until a person asks for less
     std::vector<TrackView> m_tracks;
     std::vector<ClipView> m_clips;
     std::vector<MediaView> m_media;
@@ -1041,6 +1630,8 @@ private:
     std::vector<std::uint8_t> m_frame;
     int m_frameW = 0, m_frameH = 0;
     long long m_frameIndex = -2;
+    unsigned long long m_framePicture = 0;  // qd_playback_picture of what m_frame holds
+    unsigned long long m_seenPicture = 0;   // and of the one tick() has asked a paint for
     int m_soundKind = 0, m_scopeBright = 1, m_scopeDepth = 32;
     unsigned m_scopeShow = 4;  // Lumetri Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
     bool m_scopeWaveRgb = false;
@@ -1059,16 +1650,33 @@ private:
     bool m_sourceActive = false;  // keys go to Source (last clicked monitor)
 
     // timeline view
-    double m_pxPerSec = 16, m_scrollSec = 0;
-    float m_trackScroll = 0;
+    double m_pxPerSec = 16, m_scrollSec = 0;  // what is on screen
+    timeline::Travel m_view;                  // where a zoom or a scroll is taking it
+    std::optional<double> m_snapLine;         // the time the hand has just snapped to
+    bool m_scrubbing = false;                 // the playhead is being dragged along the ruler
+    std::chrono::steady_clock::time_point m_lastTick{};
+    std::chrono::steady_clock::time_point m_lastRepaint{};  // the last one tick() asked for
+    float m_trackScrollMax = 0;
+    std::pair<int, int> m_covered{0, 0};      // clips the drop being made would cover, and how many are out of sight
+    // The picture tracks and the sound tracks are two views, one over the other: V1 stands on the line between them and A1
+    // hangs from it, and each scrolls and grows by itself. TrackView::y is where a track is now.
+    float m_videoScroll = 0, m_audioScroll = 0;  // away from the line, in px
+    float m_audioScrollMax = 0;
+    float m_split = -1;                          // the line, as a share of the height; below 0: where the tracks put it
+    Rect m_videoLanes, m_audioLanes;             // on screen
+    const Rect& lanesOf(const TrackView& t) const { return t.video ? m_videoLanes : m_audioLanes; }
+    bool onTrack(const TrackView& t, float y) const {
+        const float top = m_tlTracks.y + t.y;
+        const Rect& v = lanesOf(t);
+        return y >= top && y < top + t.h && y >= v.y && y < v.bottom();
+    }
+    void scrollTracks(bool video, float by);
+    void clipHits(std::size_t from, const Rect& to);  // controls drawn since `from` answer only inside `to`
     Rect m_tlArea;  // the clips area (right of the headers, under the ruler)
     bool m_snap = true, m_linked = true;
     std::string m_tool = "select";
     bool m_gpuReported = false;  // the one thing said when no graphics device could be created
     struct { qd_id track = 0; double at = 0; } m_gap;  // the selected gap, if any
-    qd_id m_dragClip = 0;
-    double m_dragStart = 0, m_dragOffset = 0;
-    bool m_dragMoved = false;
     // project panel
     std::string m_search;
     bool m_listView = false;
@@ -1080,6 +1688,24 @@ private:
     std::optional<Dialog> m_dialog;
     std::string m_editId;  // the text field being typed in
     std::size_t m_caret = 0;
+    // A number typed into a panel: written when Enter, Tab or a click elsewhere ends the typing; Escape drops it.
+    struct Typing {
+        std::string id, text;
+        double lo = 0, hi = 0;
+        std::function<void(double)> set;
+    };
+    std::optional<Typing> m_typing;
+    void commitTyping();
+    float valueCell(const std::string& id, float x, float cy, double value, const char* unit, double lo, double hi, double perPx, bool on,
+                    std::function<void(double)> set);
+    float m_propScroll = 0, m_propLength = 0;
+    std::set<std::string> m_propFolded;  // the parts of Properties that are not as they are at first
+    bool m_scaleLinked = true;
+    bool m_mirrored = false;  // what is being drawn now runs from the right
+    // The stretch of a monitor's ruler on screen, as parts of the whole, and the length it was set for.
+    struct MonitorView { double from = 0, to = 1, of = -1; };
+    MonitorView m_monitorView[2];
+    bool safeMargins() const { return prefBool("Monitor", "Safe Margins", false); }
     std::string* m_editText = nullptr;
 
     // Info / Metadata: what each file is (probed once)
@@ -1109,6 +1735,7 @@ private:
         // Whether this format's encoder has a quality setting at all, and the sentence to show when it has none.
         bool qualityControl = true;
         std::string qualityReason;
+        bool gpuQuality = false;  // the quality counts while the GPU may encode, even when the software encoder has none
     };
     const std::vector<ExportRow>& exportRows();
     // The format the page last showed: when it changes, the settings that belong to the old one are reset to the new

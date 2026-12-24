@@ -14,6 +14,7 @@
 
 #include "qd/anim/Keyframes.h"
 #include "qd/core/Id.h"
+#include "qd/effects/Mask.h"
 #include "qd/image/Image.h"
 
 namespace qd {
@@ -72,6 +73,11 @@ public:
     bool enabled() const { return m_enabled; }
     void setEnabled(bool e) { m_enabled = e; }
 
+    // Where in the picture this effect works; none: everywhere. Kept beside the parameters, and applied by whoever runs
+    // the effect (runMasked, runMaskedGpu), so no effect has to know about them.
+    std::vector<mask::Mask>& masks() { return m_masks; }
+    const std::vector<mask::Mask>& masks() const { return m_masks; }
+
     // Produce the output image. `inputs` has inputCount() entries (may be null if unconnected).
     virtual ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> inputs) = 0;
 
@@ -117,7 +123,13 @@ private:
     int m_inputCount = 0;
     bool m_enabled = true;
     std::map<std::string, Param> m_params;
+    std::vector<mask::Mask> m_masks;
 };
+
+// One effect of a chain on a picture, with its masks. Null: the effect had nothing to say, the picture stays.
+ImagePtr runMasked(Node& fx, const RenderContext& ctx, const ConstImagePtr& in);
+// The same on the graphics card. extra: a second picture some effects take. Null: this effect has no kernel for it.
+gpu::TexturePtr runMaskedGpu(gpu::Device& dev, Node& fx, const RenderContext& ctx, gpu::Texture& in, gpu::Texture* extra = nullptr);
 
 using NodePtr = std::shared_ptr<Node>;
 

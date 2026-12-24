@@ -229,9 +229,22 @@ bool Editor::dialogKey(int vk, unsigned mods) {
         default: break;
         }
     }
+    if (!m_dialog && m_typing && m_editId == m_typing->id && (vk == KeyEnter || vk == KeyTab)) {
+        commitTyping();
+        m_host.invalidate();
+        return true;
+    }
+    if (m_dialog && m_dialog->kind == "work") {  // nothing but Escape means anything on it
+        if (vk == KeyEscape) cancelWork();
+        return true;
+    }
     if (vk == KeyEscape) {
+        m_typing.reset();
         if (!m_editId.empty()) { m_editId.clear(); m_editText = nullptr; }
-        else m_dialog.reset();
+        else {
+            if (m_dialog && m_dialog->kind == "title-edit") commitTitleText();  // the words typed are kept
+            m_dialog.reset();
+        }
     } else if (vk == KeyEnter) {
         if (m_dialog) acceptDialog();
         else { m_editId.clear(); m_editText = nullptr; }
@@ -248,7 +261,9 @@ void Editor::dialogButton(const std::string& id, const Rect& r, std::string_view
     const bool h = hot(id);
     m_c->fillRoundRect(r, 12, T(primary ? (h ? rgb(0xF5B366) : C::accent) : (h ? C::controlRaised : C::control)));
     text(label, r, 12, primary ? C::onAccent : C::textStrong, primary ? 600 : 400, 1);
-    hit(r, id).down = [action = std::move(action)](const Mouse&) { if (action) action(); };
+    auto& target = hit(r, id);
+    target.round = r.h / 2;
+    target.down = [action = std::move(action)](const Mouse&) { if (action) action(); };
 }
 
 Rect Editor::dialogFrame(const Rect& card, const std::string& title) {
@@ -344,9 +359,11 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "shortcuts") paintShortcuts(card);
     else if (m_dialog->kind == "link-media") paintLinkMedia(card);
     else if (m_dialog->kind == "crash") paintCrashRecovery(card);
+    else if (m_dialog->kind == "title-edit") paintTitleEdit(card);
     else if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
              m_dialog->kind == "export-frame")
         paintClipDialog(card);
+    else if (m_dialog->kind == "work") paintWork(card);
     else if (m_dialog->kind == "add-tracks") {
         Dialog& d = *m_dialog;
         const Rect body = dialogFrame(card, "Add Tracks");
@@ -358,6 +375,16 @@ void Editor::paintDialog(float w, float h) {
         dialogButton("at:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
         d.primary = [this] { acceptDialog(); };
         dialogButton("at:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+    }
+    else if (m_dialog->kind == "delete-tracks") {
+        Dialog& d = *m_dialog;
+        const Rect body = dialogFrame(card, "Delete Tracks");
+        checkBox("dt:video", body.x + 16, body.y + 16, d.flag["video"], "All empty video tracks");
+        checkBox("dt:audio", body.x + 16, body.y + 44, d.flag["audio"], "All empty audio tracks");
+        const float by = card.bottom() - 37;
+        dialogButton("dt:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); });
+        d.primary = [this] { acceptDialog(); };
+        dialogButton("dt:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
     }
     else if (m_dialog->kind == "edit-text") {
         Dialog& d = *m_dialog;
@@ -411,11 +438,84 @@ void Editor::makeSubsequence() {
 }
 
 // Sequence > Add Tracks: the two numbers Premiere asks for, and nothing else.
+// ---------------------------------------------------------------- an export or a render while it runs
+// Premiere's: a card with the name, how far it is, about how long is left, and Cancel (Escape does the same).
+void Editor::beginWork(const std::string& title, const std::string& what) {
+    m_work = {title, what, std::chrono::steady_clock::now(), false, false};
+    Dialog d;
+    d.kind = "work";
+    d.w = 420;
+    d.h = 186;
+    d.openedAt = std::chrono::steady_clock::now();
+    m_dialog = d;
+    m_editId.clear();
+    m_editText = nullptr;
+    m_host.invalidate();
+}
+
+void Editor::cancelWork() {
+    if (!m_project || m_work.cancelled || (!m_exporting && !m_rendering)) return;
+    m_work.cancelled = true;
+    sendCancel();
+    m_host.invalidate();
+}
+
+void Editor::sendCancel() {
+    if (!m_work.cancelled || !m_project) return;
+    if (m_exporting) qd_export_cancel(m_project);
+    if (m_rendering) qd_render_previews_cancel(m_project);
+}
+
+Editor::WorkEnd Editor::endWork() {
+    if (m_dialog && m_dialog->kind == "work") m_dialog.reset();
+    const bool cancelled = m_work.cancelled, quit = m_work.thenQuit;
+    if (cancelled) logEvent(m_work.title + " cancelled", m_work.what);
+    m_work = {};
+    if (quit) m_host.quit();
+    return quit ? WorkEnd::Quitting : cancelled ? WorkEnd::Cancelled : WorkEnd::Finished;
+}
+
+bool Editor::mayStopWork() {
+    if (!m_exporting && !m_rendering) return true;
+    if (m_work.thenQuit) return false;  // it is on its way
+    const std::string what = m_exporting ? "An export is still running. Stop it and quit?" : "A render is still running. Stop it and quit?";
+    if (m_host.ask("FilmDraft Pro", what, 2, {"Stop and Quit", "Keep Going"}) != 0) return false;
+    if (!m_exporting && !m_rendering) return true;  // it finished while the question was up
+    m_work.thenQuit = true;
+    cancelWork();
+    return false;
+}
+
+void Editor::paintWork(const Rect& card) {
+    const Rect body = dialogFrame(card, m_work.title);
+    const float done = std::clamp(m_exporting ? float(m_exportProgress) : float(m_renderProgress), 0.f, 1.f);
+    text(m_work.what, {body.x + 16, body.y + 16, body.w - 32, 16}, 13, C::textStrong);
+    const Rect bar{body.x + 16, body.y + 44, body.w - 32, 6};
+    m_c->fillRoundRect(bar, 3, T(C::sliderTrack));
+    if (done > 0) m_c->fillRoundRect({bar.x, bar.y, std::max(6.f, bar.w * done), bar.h}, 3, T(C::accent));
+    text(std::to_string(int(done * 100)) + " %", {bar.x, bar.bottom() + 10, 80, 14}, 12, C::text);
+    // The time left once there is enough behind it to say something true.
+    const double spent = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_work.since).count();
+    std::string left;
+    if (m_work.cancelled) left = shownText("Stopping…");
+    else if (done > 0.02f && spent > 2) {
+        const int s = int(std::lround(spent / done * (1 - done)));
+        char clock[32];
+        std::snprintf(clock, sizeof clock, "%d:%02d", s / 60, s % 60);
+        left = shownText("Time left") + "  " + clock;
+    }
+    text(left, {bar.right() - 220, bar.bottom() + 10, 220, 14}, 12, C::textMuted, 400, 2);
+    if (!m_work.cancelled) {
+        const float bw = std::max(64.f, measure("Cancel", 12, 600) + 28);
+        dialogButton("work:cancel", {card.right() - 16 - bw, card.bottom() - 37, bw, 24}, "Cancel", false, [this] { cancelWork(); });
+    }
+}
+
 void Editor::askAddTracks() {
     Dialog d;
     d.kind = "add-tracks";
     d.w = 300;
-    d.h = 150;
+    d.h = 182;
     d.title = "Add Tracks";
     d.text["video"] = "1";
     d.text["audio"] = "1";
@@ -434,8 +534,8 @@ void Editor::acceptAddTracks() {
     m_editId.clear();
     m_editText = nullptr;
     if (video == 0 && audio == 0) return;
-    for (int i = 0; i < video; ++i) qd_track_add(m_project, m_seq, QD_TRACK_VIDEO);
-    for (int i = 0; i < audio; ++i) qd_track_add(m_project, m_seq, QD_TRACK_AUDIO);
+    for (int i = 0; i < video; ++i) addTrack(m_seq, true);
+    for (int i = 0; i < audio; ++i) addTrack(m_seq, false);
     edited();
 }
 
@@ -580,6 +680,11 @@ void Editor::acceptNewSequence() {
 
 void Editor::acceptDialog() {
     if (!m_dialog) return;
+    const Step oneStep(*this);
+    if (m_dialog->kind == "delete-tracks") {
+        acceptDeleteTracks();
+        return;
+    }
     if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
         m_dialog->kind == "export-frame") {
         acceptClipDialog();
@@ -591,6 +696,15 @@ void Editor::acceptDialog() {
     }
     if (m_dialog->kind == "link-media") {
         locateLinkRow();
+        return;
+    }
+    if (m_dialog->kind == "title-edit") {
+        // Enter takes the words being typed and leaves the tool open (Escape closes it): the tool is where a title is
+        // written, so taking the words must not throw the person out of it.
+        commitTitleText();
+        m_editId.clear();
+        m_editText = nullptr;
+        m_host.invalidate();
         return;
     }
     if (m_dialog->kind == "add-tracks") {
@@ -606,6 +720,7 @@ void Editor::acceptDialog() {
     } else if (m_dialog->kind == "preferences") {
         savePrefs();
         applyInterfaceFonts();  // Appearance > Interface font / Numbers font take effect at OK
+        applyAccent();          // and so does the accent colour
         m_dialog.reset();
         m_editId.clear();
         m_editText = nullptr;
@@ -628,8 +743,8 @@ void Editor::createSequence(const std::string& name, int w, int h, int fpsNum, i
         return;
     }
     if (Json::parse(qd_sequence_tracks_json(m_project, seq)).value().size() == 0) {
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_VIDEO);
-        for (int i = 0; i < 3; ++i) qd_track_add(m_project, seq, QD_TRACK_AUDIO);
+        for (int i = 0; i < 3; ++i) addTrack(seq, true);
+        for (int i = 0; i < 3; ++i) addTrack(seq, false);
     }
     stopPlayback();
     m_seq = seq;

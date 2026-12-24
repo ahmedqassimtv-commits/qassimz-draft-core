@@ -252,12 +252,50 @@ Result<void> UndoStack::push(std::unique_ptr<Command> cmd) {
     m_commands.push_back(std::move(cmd));
     if (m_commands.size() > m_limit) m_commands.erase(m_commands.begin());
     m_index = m_commands.size();
+    if (m_depth > 0) m_grouped = std::min(m_grouped + 1, m_index);
     changed.emit();
     return {};
 }
 
+namespace {
+class GroupCommand final : public Command {
+public:
+    GroupCommand(std::string label, std::vector<std::unique_ptr<Command>> steps) : m_label(std::move(label)), m_steps(std::move(steps)) {}
+    std::string name() const override { return m_label; }
+    Result<void> redo() override {
+        for (std::size_t i = 0; i < m_steps.size(); ++i)
+            if (auto r = m_steps[i]->redo(); !r) {
+                while (i > 0) m_steps[--i]->undo();
+                return r;
+            }
+        return {};
+    }
+    void undo() override {
+        for (auto it = m_steps.rbegin(); it != m_steps.rend(); ++it) (*it)->undo();
+    }
+
+private:
+    std::string m_label;
+    std::vector<std::unique_ptr<Command>> m_steps;
+};
+}  // namespace
+
+void UndoStack::closeGroup(const std::string& label) {
+    if (m_depth == 0 || --m_depth > 0) return;
+    const std::size_t n = std::min(std::exchange(m_grouped, 0), m_index);
+    if (n == 0 || (n == 1 && label.empty())) return;
+    m_commands.resize(m_index);  // a push had already dropped anything after it
+    std::vector<std::unique_ptr<Command>> steps(std::make_move_iterator(m_commands.end() - std::ptrdiff_t(n)), std::make_move_iterator(m_commands.end()));
+    m_commands.resize(m_index - n);
+    std::string name = label.empty() ? steps.front()->name() : label;
+    m_commands.push_back(std::make_unique<GroupCommand>(std::move(name), std::move(steps)));
+    m_index = m_commands.size();
+    changed.emit();
+}
+
 bool UndoStack::undo() {
     if (!canUndo()) return false;
+    if (m_grouped > 0) --m_grouped;
     {
         std::unique_lock<std::shared_mutex> guard;
         if (m_lock) guard = std::unique_lock(*m_lock);
@@ -307,6 +345,7 @@ private:
     struct Snapshot {
         std::vector<std::vector<ClipPtr>> tracks;
         std::vector<Marker> markers;
+        std::vector<int> labels;  // the tracks' colours
         bool empty() const { return tracks.empty() && markers.empty(); }
         void push_back(std::vector<ClipPtr> v) { tracks.push_back(std::move(v)); }
         const std::vector<ClipPtr>& operator[](size_t i) const { return tracks[i]; }
@@ -316,6 +355,7 @@ private:
         Snapshot s;
         s.markers = m_seq.markers;
         for (const auto& t : m_tracks) {
+            s.labels.push_back(t->label);
             std::vector<ClipPtr> copy;
             for (const auto& c : t->clips) {
                 auto r = Clip::fromJson(c->toJson()); // deep copy, same ids
@@ -328,6 +368,7 @@ private:
 
     void restore(const Snapshot& s) {
         for (size_t i = 0; i < m_tracks.size(); ++i) {
+            m_tracks[i]->label = s.labels[i];
             m_tracks[i]->clips.clear();
             for (const auto& c : s[i]) {
                 auto r = Clip::fromJson(c->toJson());
@@ -439,6 +480,25 @@ Result<void> Editor::removeTrack(Sequence& seq, ObjectId trackId) {
     const auto it = std::find(same.begin(), same.end(), track);
     const std::size_t index = std::size_t(it - same.begin());
     if (auto r = m_history.push(std::make_unique<RemoveTrackCommand>(seq, track, index)); !r) return r.error();
+    return {};
+}
+
+Result<void> Editor::removeTracks(Sequence& seq, const std::vector<ObjectId>& trackIds) {
+    std::size_t video = seq.videoTracks.size(), audio = seq.audioTracks.size();
+    std::vector<std::pair<TrackPtr, std::size_t>> gone;
+    for (const auto* list : {&seq.videoTracks, &seq.audioTracks})
+        for (std::size_t i = list->size(); i-- > 0;) {  // from the end, so each index is still right when it goes
+            const TrackPtr& t = (*list)[i];
+            if (std::find(trackIds.begin(), trackIds.end(), t->id) == trackIds.end()) continue;
+            if (t->locked) return makeError("track is locked");
+            --(t->type == TrackType::Video ? video : audio);
+            gone.emplace_back(t, i);
+        }
+    if (gone.empty()) return makeError("track not found");
+    if (video == 0 || audio == 0) return makeError("a sequence keeps one video track and one audio track");
+    m_history.openGroup();
+    for (const auto& [t, i] : gone) (void)m_history.push(std::make_unique<RemoveTrackCommand>(seq, t, i));
+    m_history.closeGroup(gone.size() > 1 ? "Delete Tracks" : "Delete Track");
     return {};
 }
 
@@ -927,6 +987,7 @@ Result<void> Editor::trimClip(Sequence& seq, ObjectId clipId, Time newStart, Tim
             c->sourceIn = newSourceIn;
             c->start = newStart;
             c->duration = newDuration;
+            c->shiftKeyframes(Time{} - l0);
             track->sortClips();
             seq.touch();
             return {};
@@ -949,6 +1010,8 @@ Result<ClipPtr> Editor::splitClip(Sequence& seq, ObjectId clipId, Time t) {
             const Time cut = t - left->start;
             right->sourceIn = left->sourceInFor(cut, left->duration);
             right->transitionIn.reset();
+            right->fadeIn = left->fadeOut = Time{};
+            right->shiftKeyframes(Time{} - cut);
             if (!left->timeRemap.empty()) {
                 right->timeRemap = left->timeRemap.slice(cut, left->duration);
                 left->timeRemap = left->timeRemap.slice(Time{}, cut);

@@ -215,6 +215,12 @@ namespace {
 // The settings the program actually reads. A control whose key is not here and has no reason below is one nobody has
 // decided about yet, and the test names it.
 const std::set<std::string, std::less<>> kReadByCode{
+    "Labels/Audio",
+    "Labels/Graphic",
+    "Labels/New audio tracks",
+    "Labels/New video tracks",
+    "Labels/Sequence",
+    "Labels/Video",
     "Auto Save/Automatically save projects",
     "Auto Save/Auto Save also saves the current project",
     "Auto Save/Keep versions",
@@ -300,6 +306,7 @@ void Editor::loadPrefs() {
     auto j = Json::parse(ss.str());
     m_prefs = j && j.value().isObject() ? j.value() : Json::object();
     applyInterfaceFonts();
+    applyAccent();
 }
 
 // Appearance > Interface font / Numbers font: any family in the fonts folder (so a font an update adds there can
@@ -332,14 +339,30 @@ bool Editor::prefBool(const std::string& page, const std::string& label, bool fa
     return m_prefs.isObject() && m_prefs.contains(k) && m_prefs.at(k).isBool() ? m_prefs.at(k).asBool() : fallback;
 }
 
+Json Editor::audioDevices() {
+    const auto now = std::chrono::steady_clock::now();
+    std::lock_guard lk(m_devices->m);
+    if (!m_devices->asking && now - m_devices->at > std::chrono::seconds(5)) {
+        m_devices->asking = true;
+        std::thread([list = m_devices] {
+            const auto j = Json::parse(qd_audio_devices_json());
+            std::lock_guard lk(list->m);
+            if (j && j.value().isArray()) list->devices = j.value();
+            list->at = std::chrono::steady_clock::now();
+            list->asking = false;
+            list->fresh = true;  // tick() paints the page again
+        }).detach();
+    }
+    return m_devices->devices;
+}
+
 // The choices a dropdown offers: the board's value first, then the others the setting has.
 std::vector<std::string> Editor::prefChoices(const std::string& page, const std::string& label, const std::string& boardValue) {
     std::vector<std::string> o;
-    auto devices = [] {
+    auto devices = [this] {
         std::vector<std::string> names;
-        auto j = Json::parse(qd_audio_devices_json());
-        if (j && j.value().isArray())
-            for (const auto& d : j.value().asArray()) names.push_back(d.at("name").asString());
+        const Json known = audioDevices();
+        for (const auto& d : known.asArray()) names.push_back(d.at("name").asString());
         if (names.empty()) names.push_back("Default output");
         return names;
     };
@@ -359,6 +382,11 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
         o = {boardValue};
         for (const auto& f : interfaceFontChoices())
             if (f != boardValue) o.push_back(f);
+    }
+    else if (label == "Accent colour") {
+        // The boards' amber is the default; the token blue is the other. A list, so another colour is one entry.
+        o.clear();
+        for (const auto& c : accentChoices()) o.push_back(c.label);
     }
     else if (label == "Paragraph direction") o = {"Automatic", "Right-to-left", "Left-to-right"};
     else if (label == "Indeterminate media timebase") o = {"23.976 fps", "24.00 fps", "25.00 fps", "29.97 fps", "30.00 fps", "50.00 fps", "59.94 fps", "60.00 fps"};
@@ -386,13 +414,13 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
 
 // A board value that names the Mac, as it is on this computer.
 std::string Editor::prefDefault(const std::string& page, const std::string& label, const std::string& boardValue) {
+    if (label == "Accent colour") return accentChoices().front().label;  // the boards' amber
     if (label == "Device class") return "Windows Audio (WASAPI)";
     if (label == "Default output" || label == "Audio device" || label == "Master clock") {
-        auto j = Json::parse(qd_audio_devices_json());
         std::string name = "Default output";
-        if (j && j.value().isArray())
-            for (const auto& d : j.value().asArray())
-                if (d.at("default").isBool() && d.at("default").asBool()) name = d.at("name").asString();
+        const Json known = audioDevices();
+        for (const auto& d : known.asArray())
+            if (d.at("default").isBool() && d.at("default").asBool()) name = d.at("name").asString();
         return label == "Master clock" ? "Out: " + name : name;
     }
     if (label == "Default input") return "Default microphone";
@@ -424,8 +452,7 @@ const char* Editor::prefPageWhy(const std::string& page) {
     static const std::map<std::string, const char*, std::less<>> kPageWhy{
         {"Capture", "The program does not record yet, so nothing on this page can act."},
         {"Collaboration", "There is no sharing or review service behind these settings yet."},
-        {"Transcription", "There is no speech recognition in the program yet, so nothing here can act."},
-        {"Labels", "The panels draw the design's own label colours, so a colour chosen here would change nothing."}};
+        {"Transcription", "There is no speech recognition in the program yet, so nothing here can act."}};
     // Answered once: the boards and the code do not change while the program runs, and this is asked for all sixteen
     // pages on every paint.
     static std::map<std::string, std::string, std::less<>> cache;
@@ -449,7 +476,51 @@ const char* Editor::prefPageWhy(const std::string& page) {
     return cache.emplace(page, why).first->second.c_str();
 }
 
+// Preferences > Labels: the sixteen colours, what a new track starts in, and what a clip is when nothing chose for it.
+void Editor::paintLabelsPage(const Rect& card) {
+    const float x = card.x + 206, edge = card.right() - 16;
+    const auto row = [&](const char* name, const char* key, const char* none, float y) {
+        const int now = labelPref(key);
+        const Rect r{x + 228, y, edge - x - 228, S::control};
+        const std::string id = std::string("pref:Labels/") + key;
+        text(name, {x, y, 216, r.h}, 12, C::textMuted);
+        m_c->fillRoundRect(r, 4, T(C::field));
+        m_c->strokeRoundRect(r, 4, 1, T(hot(id) ? C::pillRing : C::fieldRing));
+        float tx = r.x + 8;
+        if (now) {
+            m_c->fillRoundRect({tx, y + 6, 12, 12}, 2, T(kLabels[std::size_t(now - 1)].clip));
+            tx += 20;
+        }
+        text(now ? std::string(kLabels[std::size_t(now - 1)].name) : none, {tx, y, r.right() - tx - 26, r.h}, 12, now ? C::text : C::textMuted);
+        icon("chevron-down", {r.right() - 18, y + 7, 10, 10}, C::textMuted);
+        hit(r, id, Cursor::Hand).down = [this, r, now, none, key = std::string(key)](const Mouse&) {
+            const std::string c = menu(labelItems("pref:", now, none), r.x, r.bottom() + 2);
+            if (c.rfind("pref:", 0) == 0) m_prefs[prefKey("Labels", key)] = double(std::stoi(c.substr(5)));
+        };
+    };
+    float y = card.y + 58;
+    const auto header = [&](const char* s) {
+        text(s, {x, y, 400, 13}, 11, C::textFaint, 600);
+        y += 25;
+    };
+    header("NEW TRACKS");
+    for (const auto& [name, key] : {std::pair{"Video tracks", "New video tracks"}, std::pair{"Audio tracks", "New audio tracks"}}) row(name, key, "None", y), y += 32;
+    text("A track that is there already changes from a right-click on its header.", {x, y, edge - x, 14}, 11, C::textFaint);
+    y += 36;
+    header("LABEL DEFAULTS");
+    for (const auto& [name, key] : {std::pair{"Video", "Video"}, std::pair{"Audio", "Audio"}, std::pair{"Sequence", "Sequence"}, std::pair{"Graphic", "Graphic"}}) row(name, key, "Standard", y), y += 32;
+    y += 14;
+    header("COLOURS");
+    const float wide = (edge - x) / 4;
+    for (std::size_t i = 0; i < std::size(kLabels); ++i) {
+        const float cx = x + float(i % 4) * wide, cy = y + float(i / 4) * 28;
+        m_c->fillRoundRect({cx, cy + 1, 14, 14}, 3, T(kLabels[i].clip));
+        text(std::string(kLabels[i].name), {cx + 22, cy, wide - 30, 16}, 12, C::textMuted);
+    }
+}
+
 void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
+    if (page == "Labels") return paintLabelsPage(card);
     std::string name = "Prefs-";
     for (char ch : page)
         if (ch != ' ') name += ch;
@@ -492,41 +563,45 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
                         applyRenderBackend();
                     });
     }
+    // Appearance: the board writes the accent as a fixed value under an old name. Here it is a choice, and the theme
+    // is chosen in the row above it.
+    const auto drawnHere = [&](const PrefWidget& w) {
+        return page == "Appearance" && (w.kind == PrefWidget::Swatch || (w.kind == PrefWidget::Text && w.r.y > 220 && w.r.y < 240));
+    };
+    if (page == "Appearance") {
+        const float cx = 514 + ox, labelW = cx - card.x - 212;
+        text("Theme", {card.x + 206, 227 + oy, labelW, 14}, 12, C::textMuted);
+        float sx = cx;
+        for (const auto& [name, id] : {std::pair{"Dark", "dark"}, std::pair{"Light", "light"}}) {
+            const bool on = m_theme == id;
+            const Rect seg{sx, 222 + oy, 74, 24};
+            m_c->fillRoundRect(seg, 4, T(on ? C::accent : C::control));
+            text(name, {seg.x, seg.y + 5, seg.w, 14}, 12, on ? C::onAccent : C::text, on ? 600 : 400, 1);
+            hit(seg, std::string("pref:theme:") + id, Cursor::Hand).down = [this, id = std::string(id)](const Mouse&) { setTheme(id); };
+            sx += seg.w + 6;
+        }
+        const std::string key = prefKey(page, "Accent colour"), now = prefString(page, "Accent colour", accentChoices().front().label);
+        std::vector<std::string> opts;
+        for (const auto& c : accentChoices()) opts.push_back(c.label);
+        const auto at0 = std::find(opts.begin(), opts.end(), now);
+        text("Accent colour", {card.x + 206, 258 + oy, labelW, 14}, 12, C::textMuted);
+        int shown = at0 == opts.end() ? 0 : int(at0 - opts.begin());
+        choiceField("pref:" + key, {cx, 253 + oy, 370, 24}, opts, shown, [this, key, opts](int i) {
+            if (i < 0 || i >= int(opts.size())) return;
+            m_prefs[key] = opts[std::size_t(i)];
+            applyAccent();
+        });
+    }
     Dialog& d = *m_dialog;
     (void)d;
     for (const auto& w : *cache.widgets) {
+        if (drawnHere(w)) continue;
         const std::string key = prefKey(page, w.label);
         const Rect r = at(w.r);
         switch (w.kind) {
         case PrefWidget::Header: text(w.label, {r.x, r.y, 400, 13}, 11, C::textFaint, 600); break;
         case PrefWidget::Text: text(liveText(page, w.label), {r.x, r.y, card.right() - 16 - r.x, w.size + 3}, w.size, w.colour, w.weight); break;
         case PrefWidget::Choice: {
-            if (page == "Appearance" && w.label == "Accent colour") {
-                // The theme selector: the colour sets in the tokens file. It changes colours only - the board's
-                // metrics are the same for every set - and the choice is kept (Editor::setTheme writes theme.txt).
-                const Rect tr{w.r.x + ox, 227 + oy, w.r.w, 14};  // the free slot: unshifted, above the Accent row
-                text("Theme", {card.x + 206, tr.y + 1, tr.x - card.x - 212, 14}, 12, C::textMuted);
-                static const char* kNames[] = {"Dark", "Light"};
-                static const char* kIds[] = {"dark", "light"};
-                float sx = tr.x;
-                for (int i = 0; i < 2; ++i) {
-                    const float wSeg = 74;
-                    const bool on = m_theme == kIds[i];
-                    m_c->fillRoundRect({sx, tr.y - 4, wSeg, 22}, 4, T(on ? C::accent : C::control));
-                    text(kNames[i], {sx, tr.y + 1, wSeg, 14}, 11.5f, on ? C::onAccent : C::text, on ? 600 : 400, 1);
-                    hit({sx, tr.y - 4, wSeg, 22}, std::string("pref:theme:") + kIds[i], Cursor::Hand).down =
-                        [this, id = std::string(kIds[i])](const Mouse&) { setTheme(id); };
-                    sx += wSeg + 6;
-                }
-                break;
-            }
-            if (page == "Appearance" && w.label == "Accent colour") {
-                // The board says "Light Cuts amber (fixed)": a fixed value is written as one, not offered as a choice
-                // that would store a setting nothing reads.
-                text(w.label, {card.x + 206, r.y + 5, r.x - card.x - 212, 14}, 12, C::textMuted);
-                text(w.value, {r.x, r.y + 5, card.right() - 16 - r.x, 14}, 12, C::text);
-                break;
-            }
             const std::string why = prefWhyNot(key);
             const std::string def = prefDefault(page, w.label, w.value);
             if (!why.empty()) {

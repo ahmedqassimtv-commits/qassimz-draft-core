@@ -59,6 +59,117 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         if (w <= 0 || h <= 0 || fps <= 0) return "sequence.create: width, height and fps must be positive";
         createSequence(seqName, w, h, fps, 1);
         if (!m_seq) return "sequence.create: the sequence was not made: " + std::string(qd_last_error());
+    } else if (name == "ui.press") {
+        // The controls are those of the last paint, and the steps before this one changed the screen without one: a press
+        // after project.create looked for a panel on the Home screen and found none.
+        (void)m_host.paintNow();
+        // A press with no release, so the picture taken afterwards is the interface while the button is held - the only
+        // way to see a pressed state, and the only way to prove where the down wash was drawn. x and y are window
+        // coordinates, the same numbers a mouse reports, so a step can press empty space in a panel as well as a
+        // control. Pair it with ui.release to photograph the same spot afterwards.
+        double px = nump(prm, "x", -1), py = nump(prm, "y", -1);
+        // { "container": 1 } presses empty panel space: the largest panel container with nothing on top of it, found
+        // in the drawn interface. A guessed coordinate stops being a press on a panel the moment the layout moves.
+        if (nump(prm, "container", 0) != 0) {
+            float cx = 0, cy = 0;
+            if (!emptyPanelPointForTests(&cx, &cy)) return "ui.press: no empty panel space on this screen";
+            px = cx;
+            py = cy;
+        }
+        if (px < 0 || py < 0) return "ui.press: x and y are needed";
+        // { "down": 0 } puts the pointer there and presses nothing: the picture a held one is compared with. The line that
+        // follows the pointer in the ruler is then in both, and what is left between them is the press.
+        // The pointer comes first either way, as a hand brings it: the strip of hints speaks about what is under it.
+        mouseMove(float(px), float(py), 0, false);
+        if (nump(prm, "down", 1) == 0) {
+            return std::string();  // done: an empty optional reads as an unknown step
+        }
+        mouseDown(float(px), float(py), 0, false, 0);
+        // What the press landed on, and what it would be drawn on. A picture of a press on empty space changes nothing
+        // at all, which is the point - so the step has to say the press happened and where, or the two pictures being
+        // identical would prove nothing.
+        std::string under;
+        bool container = false;
+        if (!hitAtForTests(float(px), float(py), &under, &container)) return "ui.press: nothing is under the pointer";
+        // The control's own rectangle goes on the line too: the picture check needs somewhere to say the wash stayed
+        // inside it, and a pair of pictures that differ anywhere else is two screens, not one screen and a press.
+        float rx = 0, ry = 0, rw = 0, rh = 0;
+        hitRectAtForTests(float(px), float(py), &rx, &ry, &rw, &rh);
+        std::fprintf(stderr, "ui.press: under=%s container=%d pressed=%s rect=%.0f,%.0f,%.0f,%.0f\n", under.c_str(),
+                     container ? 1 : 0, m_pressed.empty() ? "-" : m_pressed.c_str(), rx, ry, rw, rh);
+    } else if (name == "ui.release") {
+        mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
+    } else if (name == "ui.shot") {
+        const std::string path = strp(prm, "path");
+        m_host.settle(int(nump(prm, "after", 400)));
+        if (!m_host.shot(path)) return "ui.shot: no picture at " + path;
+    } else if (name == "ui.wait") {
+        m_host.settle(int(nump(prm, "ms", 500)));
+    } else if (name == "ui.perf") {
+        // { "label": ..., "ms": ... }: what the interface and the playback cost while whatever is going on goes on.
+        const auto playback = [this] { auto j = qd::Json::parse(m_pb ? qd_playback_stats_json(m_pb) : "{}"); return j ? j.value() : qd::Json::object(); };
+        const auto num = [](const qd::Json& j, const char* k) { return j.at(k).isNumber() ? j.at(k).asNumber() : 0.0; };
+        const qd::Json before = playback();
+        m_paintCost.clear();
+        m_measure = true;
+        const std::string cost = m_host.measured(int(nump(prm, "ms", 3000)));
+        m_measure = false;
+        const qd::Json after = playback();
+        std::string line = "ui.perf " + strp(prm, "label") + ": " + cost;
+        for (const char* k : {"frames_shown", "frames_dropped", "frames_rendered"}) line += std::string("  ") + k + "=" + std::to_string(int(num(after, k) - num(before, k)));
+        if (after.at("stage_ms").isObject() && before.at("stage_ms").isObject())
+            for (const char* k : {"decode", "convert", "upload", "gpu", "download"})
+                line += std::string("  ") + k + "=" + std::to_string(int(num(after.at("stage_ms"), k) - num(before.at("stage_ms"), k)));
+        std::fprintf(stderr, "%s\n    playback %s\n   ", line.c_str(), after.dump(0).c_str());
+        for (const auto& [panel, c] : m_paintCost) std::fprintf(stderr, " %s=%.2fms", panel.c_str(), c.second / std::max(1, c.first));
+        std::fprintf(stderr, "\n");
+    } else if (name == "ui.play") {
+        if (m_pb) nump(prm, "on", 1) != 0 ? (void)qd_playback_play(m_pb, 1.0) : (void)qd_playback_pause(m_pb);
+    } else if (name == "ui.command") {
+        command(strp(prm, "name"));
+    } else if (name == "ui.key") {
+        (void)key(int(nump(prm, "vk", 0)), unsigned(nump(prm, "mods", 0)));
+    } else if (name == "ui.type") {
+        const std::string said = strp(prm, "text");
+        for (const char ch : said) (void)character(std::uint32_t(static_cast<unsigned char>(ch)));
+    } else if (name == "ui.pref") {
+        // One preference as the page writes it: { "key": "Appearance/Interface language", "value": ... }.
+        const std::string prefName = strp(prm, "key");
+        if (prefName.empty()) return "ui.pref: no key";
+        m_prefs[prefName] = prm.at("value");
+        applyLanguage();
+        rebuildColors();
+        savePrefs();  // opening Preferences reads them again
+    } else if (name == "ui.theme") {
+        setTheme(strp(prm, "name"));
+    } else if (name == "ui.hover" || name == "ui.drag") {
+        // The pointer on a control of the last paint, by the start of its id, at a fraction of its box (the middle by
+        // default); a drag then carries it dx, dy in steps, and "hold" leaves the button down for a picture.
+        (void)m_host.paintNow();
+        const std::string prefix = strp(prm, "hit");
+        const Hit* found = nullptr;
+        for (const auto& h : m_hits)
+            if (h.id.rfind(prefix, 0) == 0) { found = &h; break; }
+        if (!found) return name + ": nothing was drawn with the id " + prefix;
+        const float x = float(found->r.x + found->r.w * nump(prm, "fx", 0.5)), y = float(found->r.y + found->r.h * nump(prm, "fy", 0.5));
+        const unsigned mods = unsigned(nump(prm, "mods", 0));
+        mouseMove(x, y, mods, false);
+        if (name == "ui.drag") {
+            const float dx = float(nump(prm, "dx", 0)), dy = float(nump(prm, "dy", 0));
+            mouseDown(x, y, 0, false, mods);
+            for (int i = 1; i <= 8; ++i) {
+                mouseMove(x + dx * float(i) / 8, y + dy * float(i) / 8, mods, true);
+                m_host.settle(16);
+            }
+            if (nump(prm, "hold", 0) == 0) mouseUp(x + dx, y + dy, 0);
+        }
+    } else if (name == "ui.hits") {
+        (void)m_host.paintNow();
+        // What the last paint put on screen, as data: id, rectangle and whether it is a container. A picture check that
+        // has to press something asks this instead of carrying a coordinate that stops being right when a layout moves.
+        for (const auto& h : hitsForTests())
+            std::fprintf(stderr, "ui.hit: %s %g,%g %gx%g container=%d\n", h.id.c_str(), double(h.r.x), double(h.r.y),
+                         double(h.r.w), double(h.r.h), h.container ? 1 : 0);
     } else if (name == "zoom.set") {
         // The timeline's zoom, by the same percentage the ladder offers: 0 is Fit, 100 is the fit zoom, 400 is four
         // times it. A step names a percentage so a picture can show the timeline at a zoom the owner can ask for.
@@ -70,8 +181,10 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         // By index into the timeline's own clip list, so a step names the clip the window shows.
         const int idx = int(nump(prm, "index", -1));
         if (idx < 0 || std::size_t(idx) >= m_clips.size()) return "clip.select: no clip at index " + std::to_string(idx);
+        const double start = m_clips[std::size_t(idx)].start;
         m_selected = {m_clips[std::size_t(idx)].id};
-        seek(m_clips[std::size_t(idx)].start);
+        seek(start);
+        refresh();  // the panels show the clip, as after a click on it
     } else if (name == "clip.split") {
         // Split at the playhead, on every unlocked track (Premiere's Ctrl+K with nothing selected).
         if (!m_project) return "clip.split: no project";
@@ -165,7 +278,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
             }
         else
             for (const auto& m : m_media) paths.push_back(m.path);
-        if (paths.empty()) return "timeline.place: nothing was imported";
+        if (paths.empty()) return "timeline.place: nothing was imported: " + (m_events.empty() ? std::string("no reason was logged") : m_events.back().title + " " + m_events.back().detail);
         double at = 0;
         for (const auto& path : paths) {
             qd_media_info info{};

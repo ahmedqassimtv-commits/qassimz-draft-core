@@ -202,11 +202,15 @@ void qualitySupport(ExportFormat& f) {
     if (f.group != "video" || f.codec.empty()) return;
     EncodeSettings s;
     s.videoCodec = f.codec;
-    s.hardware = HardwareMode::Off;
     s.allowGpl = false;
     s.width = 320;
     s.height = 180;
     s.frameRate = FrameRate{Rational(25)};
+    s.hardware = HardwareMode::Auto;
+    const HardwareCapabilities caps = hardwareCapabilities();  // probed once, then cached
+    for (const auto& c : ffhw::encoderCandidates(s))
+        if (c.hardware && std::find(caps.encoders.begin(), caps.encoders.end(), c.name) != caps.encoders.end()) f.gpuQuality = true;
+    s.hardware = HardwareMode::Off;
     std::string software;
     for (const auto& c : ffhw::encoderCandidates(s))
         if (!c.hardware) { software = c.name; break; }
@@ -379,6 +383,7 @@ std::string exportFormatsJson() {
             o["reason"] = f.reason;
             o["qualityControl"] = f.qualityControl;
             o["qualityReason"] = f.qualityReason;
+            o["gpuQuality"] = f.gpuQuality;
             o["externalEncoder"] = f.externalEncoder;  // the picture is written by the separate GPL process
             formats.push(std::move(o));
         }

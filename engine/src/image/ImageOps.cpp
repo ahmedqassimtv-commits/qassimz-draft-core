@@ -251,12 +251,28 @@ Image resize(const Image& src, int newWidth, int newHeight) {
     if (ix >= 1 && iy >= 1 && (ix > 1 || iy > 1) && ix * newWidth == src.width() && iy * newHeight == src.height()) {
         Image out(newWidth, newHeight);
         const float inv = 1.0f / float(ix * iy);
+        // A decoded 8-bit frame is read as it is, a row at a time into a buffer that stays in the cache: expanding all of
+        // it to floats first (33 MB for 1080p) cost more than the shrinking.
+        const auto bytes = src.srgb8Source();
+        const float* const pixels = bytes ? nullptr : src.data();
+        const auto& table = rgba8ToFloatTable();
         JobSystem::instance().parallelFor(0, static_cast<size_t>(newHeight), 8, [&](size_t ya, size_t yb) {
-            std::vector<float> acc(static_cast<size_t>(newWidth) * 4);
+            std::vector<float> acc(static_cast<size_t>(newWidth) * 4), line(bytes ? static_cast<size_t>(src.width()) * 4 : 0);
             for (size_t y = ya; y < yb; ++y) {
                 std::fill(acc.begin(), acc.end(), 0.0f);
                 for (int r = 0; r < iy; ++r) {
-                    const float* s = src.row(static_cast<int>(y) * iy + r);
+                    const size_t from = y * static_cast<size_t>(iy) + static_cast<size_t>(r);
+                    if (bytes) {
+                        const uint8_t* b = bytes->bytes.data() + from * static_cast<size_t>(bytes->stride);
+                        for (size_t i = 0; i < line.size(); i += 4, b += 4) {
+                            const float a = table[256 + b[3]];
+                            line[i] = table[b[0]] * a;
+                            line[i + 1] = table[b[1]] * a;
+                            line[i + 2] = table[b[2]] * a;
+                            line[i + 3] = a;
+                        }
+                    }
+                    const float* s = bytes ? line.data() : pixels + from * static_cast<size_t>(src.width()) * 4;
                     for (int x = 0; x < newWidth; ++x) {
                         float* a = acc.data() + static_cast<size_t>(x) * 4;
                         const float* p = s + static_cast<size_t>(x * ix) * 4;
@@ -286,6 +302,53 @@ Image resize(const Image& src, int newWidth, int newHeight) {
             }
         }
     });
+    return out;
+}
+
+Image thumbnail(const Image& src, int width, int height) {
+    width = std::max(1, width);
+    height = std::max(1, height);
+    if (src.empty() || width * 2 > src.width() || height * 2 > src.height()) return resize(src, width, height);
+    const auto bytes = src.srgb8Source();
+    const float* const pixels = bytes ? nullptr : src.data();
+    const auto& table = rgba8ToFloatTable();
+    // Where each column and row of the thumbnail begins in the picture: every pixel is counted once.
+    const auto edges = [](int from, int to) {
+        std::vector<int> e(static_cast<size_t>(to) + 1);
+        for (int i = 0; i <= to; ++i) e[static_cast<size_t>(i)] = static_cast<int>(static_cast<int64_t>(i) * from / to);
+        return e;
+    };
+    const auto xs = edges(src.width(), width), ys = edges(src.height(), height);
+    Image out = Image::uninitialized(width, height);
+    float* d = out.data();
+    std::vector<float> acc(static_cast<size_t>(width) * 4);
+    for (int y = 0; y < height; ++y) {
+        std::fill(acc.begin(), acc.end(), 0.0f);
+        const int y0 = ys[static_cast<size_t>(y)], y1 = ys[static_cast<size_t>(y) + 1];
+        for (int sy = y0; sy < y1; ++sy) {
+            const uint8_t* b = bytes ? bytes->bytes.data() + static_cast<size_t>(sy) * static_cast<size_t>(bytes->stride) : nullptr;
+            const float* p = bytes ? nullptr : pixels + static_cast<size_t>(sy) * static_cast<size_t>(src.width()) * 4;
+            for (int x = 0; x < width; ++x) {
+                float r = 0, g = 0, bl = 0, a = 0;
+                for (int n = xs[static_cast<size_t>(x) + 1] - xs[static_cast<size_t>(x)]; n > 0; --n) {
+                    if (b) {
+                        const float k = table[256 + b[3]];
+                        r += table[b[0]] * k, g += table[b[1]] * k, bl += table[b[2]] * k, a += k;
+                        b += 4;
+                    } else {
+                        r += p[0], g += p[1], bl += p[2], a += p[3];
+                        p += 4;
+                    }
+                }
+                float* to = &acc[static_cast<size_t>(x) * 4];
+                to[0] += r, to[1] += g, to[2] += bl, to[3] += a;
+            }
+        }
+        for (int x = 0; x < width; ++x) {
+            const float inv = 1.0f / static_cast<float>((y1 - y0) * (xs[static_cast<size_t>(x) + 1] - xs[static_cast<size_t>(x)]));
+            for (int c = 0; c < 4; ++c) *d++ = acc[static_cast<size_t>(x * 4 + c)] * inv;
+        }
+    }
     return out;
 }
 

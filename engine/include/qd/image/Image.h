@@ -45,6 +45,11 @@ struct DefaultInitAllocator : std::allocator<T> {
 class Image {
 public:
     Image() = default;
+    Image(const Image& other);
+    Image& operator=(const Image& other);
+    Image(Image&&) noexcept = default;
+    Image& operator=(Image&&) noexcept = default;
+    ~Image() = default;
     Image(int width, int height, Color fill = Color(0, 0, 0, 0));
     // Pixels left uninitialised: only for code that writes every pixel right away.
     static Image uninitialized(int width, int height);
@@ -56,10 +61,10 @@ public:
 
     // Writable access marks the 8-bit source below as stale (the pixels may change). Only an atomic flag is
     // written, so worker threads may each take rows of the same image at once (parallelFor fills do).
-    float* data() { m_srgb8Stale.set(); return m_pixels.data(); }
-    const float* data() const { return m_pixels.data(); }
-    float* row(int y) { m_srgb8Stale.set(); return m_pixels.data() + static_cast<size_t>(y) * m_width * 4; }
-    const float* row(int y) const { return m_pixels.data() + static_cast<size_t>(y) * m_width * 4; }
+    float* data() { expanded(); m_srgb8Stale.set(); return m_pixels.data(); }
+    const float* data() const { expanded(); return m_pixels.data(); }
+    float* row(int y) { return data() + static_cast<size_t>(y) * m_width * 4; }
+    const float* row(int y) const { return data() + static_cast<size_t>(y) * m_width * 4; }
 
     Color pixel(int x, int y) const;
     void setPixel(int x, int y, Color c);
@@ -71,7 +76,8 @@ public:
     // Conversions to/from 8-bit sRGB, straight (non-premultiplied) alpha.
     static Image fromRGBA8(const uint8_t* src, int width, int height, int strideBytes);
     // The same, keeping the 8-bit pixels (decoded 8-bit video): GPU uploads send those 4 bytes per pixel
-    // and expand them on the card with the same table, instead of 16 bytes of float.
+    // and expand them on the card with the same table, instead of 16 bytes of float. The floats themselves are made
+    // when something first asks for them: a frame that only goes to the card and back to a window never needs them.
     static Image fromRGBA8(std::vector<uint8_t>&& src, int width, int height, int strideBytes);
     struct Srgb8 {
         std::vector<uint8_t> bytes;  // straight sRGB RGBA, rows `stride` bytes apart
@@ -87,7 +93,9 @@ public:
 private:
     int m_width = 0;
     int m_height = 0;
-    std::vector<float, DefaultInitAllocator<float>> m_pixels;
+    void expanded() const { if (m_unexpanded.get()) expand(); }
+    void expand() const;
+    mutable std::vector<float, DefaultInitAllocator<float>> m_pixels;  // empty while m_unexpanded
     // Set once anything writes to the pixels. The pointer itself is only assigned while one thread owns the
     // image (construction, fromRGBA8, copies); the flag is what concurrent writers touch.
     struct StaleFlag {
@@ -96,11 +104,12 @@ private:
         StaleFlag(const StaleFlag& o) : v(o.v.load(std::memory_order_relaxed)) {}
         StaleFlag& operator=(const StaleFlag& o) { v.store(o.v.load(std::memory_order_relaxed), std::memory_order_relaxed); return *this; }
         void set() { v.store(true, std::memory_order_relaxed); }
-        void clear() { v.store(false, std::memory_order_relaxed); }
-        bool get() const { return v.load(std::memory_order_relaxed); }
+        void clear() { v.store(false, std::memory_order_release); }
+        bool get() const { return v.load(std::memory_order_acquire); }
     };
     std::shared_ptr<const Srgb8> m_srgb8;
     StaleFlag m_srgb8Stale;
+    mutable StaleFlag m_unexpanded;  // only m_srgb8 holds the picture so far
 };
 
 using ImagePtr = std::shared_ptr<Image>;

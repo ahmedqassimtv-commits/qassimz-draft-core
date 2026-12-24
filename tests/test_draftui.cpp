@@ -20,9 +20,18 @@ DUTEST(draftui_tokens_match_the_design_handoff) {
     DUCHECK(kDark.panel == rgb(0x1E1E1E));
     DUCHECK(kDark.accent == rgb(0xF0A34A));
     DUCHECK(kDark.border.a() == 0x14 && kDark.border.r() == 0xFF);
-    DUCHECK(std::size(kLabels) == 8 && kLabels[0].clip == rgb(0x7A6FD8) && kLabels[0].wave == rgb(0x3D3592));
+    DUCHECK(std::size(kLabels) == 16 && kLabels[0].clip == rgb(0x7A6FD8) && kLabels[0].wave == rgb(0x3D3592));
     DUCHECK(Fonts::ui() == "Barlow" && Fonts::numbers() == "Azeret Mono" && Fonts::arabic == "Vazirmatn");
     DUCHECK(Size::trackHeader == 176 && Size::menuBar == 28 && Size::header == 40 && Size::panelGap == 4);
+}
+
+DUTEST(draftui_a_line_reads_the_way_its_first_letter_does) {
+    DUCHECK(readsFromRight("المشروع: Tour 20"));
+    DUCHECK(readsFromRight("3 عناصر"));  // a number does not decide
+    DUCHECK(readsFromRight("(لا توجد مقاطع)"));
+    DUCHECK(!readsFromRight("Tour 20 مشروع"));
+    DUCHECK(!readsFromRight("Émilie — مشروع"));
+    DUCHECK(!readsFromRight("00:00:01:00") && !readsFromRight("١٢٣") && !readsFromRight(""));
 }
 
 DUTEST(draftui_scale_follows_windows_dpi) {

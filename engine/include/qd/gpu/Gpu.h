@@ -74,6 +74,8 @@ public:
     TexturePtr uploadImage(const Image& img);
     // A frame back as half floats (8 bytes per pixel), unpacked on the CPU from transfer memory.
     Image downloadHalf(Texture& tex);
+    // As a window shows it: straight sRGB, 8 bits a channel, a quarter of the traffic of floats.
+    Image downloadSrgb8(Texture& tex);
 
     // ---- built-in operations (mirror ImageOps 1:1)
     void fill(Texture& dst, Color premultiplied);
@@ -94,6 +96,7 @@ enum PixelOp : int {
     OpLumaKey = 11, OpOpacity = 12, OpVignette = 13, OpExtractHighlights = 14, OpSolarize = 15,
     OpChannelMixer = 16, OpLumetriBasic = 17, OpColorBalance = 18, OpVibrance = 19, OpLut3D = 20,
     OpGammaCorrection = 21, OpExtract = 22, OpProcAmp = 23, OpColorPass = 24, OpChangeToColor = 25,
+    OpGradeCurves = 26, OpHslSecondary = 27, OpColorMode = 28, OpDetailMoments = 29, OpDetailLine = 30,
 };
 
 std::vector<AdapterInfo> enumerateAdapters();
