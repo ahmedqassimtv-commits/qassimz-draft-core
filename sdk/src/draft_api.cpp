@@ -1029,6 +1029,16 @@ int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* tracks, int 
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_sequence_set_angle(qd_project* p, qd_id seq, const qd_id* tracks, int count, qd_id active, double at) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!tracks || count <= 0) return fail("no angles");
+    auto r = p->editor->switchAngle(*s, std::vector<ObjectId>(tracks, tracks + count), active, secs(at), false);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_set_fades(qd_project* p, qd_id seq, qd_id clip, double in, double out) {
     try {
     auto s = seqOf(p, seq);

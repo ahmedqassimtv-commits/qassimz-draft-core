@@ -1067,6 +1067,7 @@ private:
     // Multicam.cpp (board Multicam): Multi-Camera View in the Program monitor
     struct MulticamState {
         bool on = false;
+        bool record = true;  // Multi-Camera Record: presses while playing cut
         long long renderedAt = -1;
         struct Frame {
             std::vector<std::uint8_t> px;
@@ -1077,7 +1078,7 @@ private:
     MulticamState m_multicam;
     std::vector<std::size_t> cameraAngles() const;  // m_tracks indexes of the angles, V1 first
     int activeAngle() const;                         // the angle the program shows at the playhead, or -1
-    bool switchCamera(int index);
+    bool switchCamera(int index, bool cut = false);
     void paintMulticam(const Rect& b);
     // ReferenceMonitor.cpp (board ReferenceMonitor)
     struct RefImage {

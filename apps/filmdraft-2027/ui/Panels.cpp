@@ -489,7 +489,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const Rect r{std::round(cx - S::control / 2), y3 + float(line) * 25, S::control, S::control};
         if (editingBar) m_btnEdit.barCentres.push_back(cx);
         const bool canDo = monitorButtonEnabled(cmd);
-        const bool on = (cmd == "Multi-Camera View" && m_multicam.on) || (cmd == "Trim Edit" && m_trim.active) || (cmd == "Safe Margins" && safeMargins());
+        const bool on = (canDo && checked(cmd)) || (cmd == "Trim Edit" && m_trim.active) || (cmd == "Safe Margins" && safeMargins());
         if (on) m_c->fillRoundRect(r, 4, T(C::controlRaised));
         else if (hot(id) && canDo) m_c->fillRoundRect(r, 4, T(C::hoverFill));
         const float is = S::smallIcon;

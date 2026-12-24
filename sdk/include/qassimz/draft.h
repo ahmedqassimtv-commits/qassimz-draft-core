@@ -282,6 +282,8 @@ QD_API int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled
  * (seconds): every angle track is cut there and, until the next cut on any angle track, only that angle's
  * clips are enabled. One undo step. Returns 1, or 0 (qd_last_error). */
 QD_API int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* angle_tracks, int count, qd_id active, double at);
+/* The same without a cut: the whole shot under `at`, from the edit before it to the one after, shows that angle. */
+QD_API int qd_sequence_set_angle(qd_project* p, qd_id seq, const qd_id* angle_tracks, int count, qd_id active, double at);
 /* How long a clip takes to come up from nothing and to go back to it, in seconds: opacity for a picture, level for a
  * sound. 0 is no fade; below 0 leaves that end as it is. Undoable. */
 QD_API int qd_clip_set_fades(qd_project* p, qd_id seq, qd_id clip, double fade_in, double fade_out);

@@ -394,7 +394,8 @@ public:
     // Multi-camera (board Multicam): the angles are video tracks stacked over the same time. Switching to the
     // angle on `active` at `at` cuts every angle track there and, until the next cut on any angle track (or the
     // end), shows only that angle: its clips are enabled, the other angles' clips disabled. One undo step.
-    Result<void> switchAngle(Sequence& seq, const std::vector<ObjectId>& angleTracks, ObjectId active, Time at);
+    // cut false: the shot under `at` changes its angle as a whole.
+    Result<void> switchAngle(Sequence& seq, const std::vector<ObjectId>& angleTracks, ObjectId active, Time at, bool cut = true);
     // Synchronize (Premiere's Clip > Synchronize): the clips move so they line up with the first one (the
     // reference) by their starts, their ends, their first clip markers, or their sound (cross-correlation of the
     // audio envelopes; the clips must play at normal speed). Linked clips move along. One undo step.

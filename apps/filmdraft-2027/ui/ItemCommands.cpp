@@ -195,6 +195,11 @@ bool Editor::itemCommand(const std::string& cmd) {
         m_prefs[prefKey("Audio", "Play audio while scrubbing")] = on;
         savePrefs();
         say(shownText(on ? "Sound while scrubbing is on" : "Sound while scrubbing is off"));
+    } else if (cmd == "Multi-Camera Record On/Off") {
+        m_multicam.record = !m_multicam.record;
+        m_host.invalidate();
+    } else if (cmd.rfind("Cut to Camera ", 0) == 0) {
+        switchCamera(std::atoi(cmd.c_str() + 14) - 1, true);
     } else if (cmd == "Global FX Mute") {
         m_effectsMuted = !m_effectsMuted;
         if (m_pb) qd_playback_mute_effects(m_pb, m_effectsMuted);
@@ -293,6 +298,8 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
     if (cmd == "Toggle Audio During Scrubbing") return true;
     if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) return idle;
     if (cmd == "Global FX Mute") return m_project && m_seq != 0;
+    if (cmd == "Multi-Camera Record On/Off") return m_project && m_multicam.on;
+    if (cmd.rfind("Cut to Camera ", 0) == 0) return idle && m_multicam.on && std::size_t(std::atoi(cmd.c_str() + 14)) <= cameraAngles().size();
     if (cmd == "Toggle Proxies") return idle && (m_proxiesOn || std::ranges::any_of(m_media, [this](const MediaView& x) { const char* p = qd_proxy_for(m_project, x.path.c_str()); return p && *p; }));
     if (cmd == "Adjustment Layer") return idle && !adjustable().empty();
     if (cmd == "Reveal in Project") return m_project && itemOfSelectedClip() >= 0;
@@ -317,6 +324,8 @@ std::string Editor::itemDisabledReason(const std::string& cmd) const {
     if (m_exporting) return "wait for the export to finish";
     if (m_rendering) return "wait for the render to finish";
     if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") return "select a video clip on a track that is not locked";
+    if (cmd == "Multi-Camera Record On/Off") return "turn on Multi-Camera View first";
+    if (cmd.rfind("Cut to Camera ", 0) == 0) return m_multicam.on ? "there is no such camera" : "turn on Multi-Camera View first";
     if (cmd == "Global FX Mute" || cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return "open a sequence first";
     if (cmd == "Toggle Proxies") return "there are no proxies yet: make them or attach them first";
     if (cmd == "Adjustment Layer") return m_selected.empty() ? "select a video clip first" : "this was made as an adjustment layer: there is no clip under it";

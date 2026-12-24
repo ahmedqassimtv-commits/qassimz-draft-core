@@ -1903,3 +1903,40 @@ FTEST(filmdraft_pauses_are_taken_out_in_one_step) {
     for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
     FCHECK(d.host.asks.empty());
 }
+
+// Multi-camera: a press changes the shot, Ctrl cuts, and the record button is what makes a press while playing a cut.
+FTEST(filmdraft_cameras_are_chosen_for_a_shot_or_cut_to) {
+    Desk d("qd-hands-cameras");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const char* g = R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})";
+    const qd_id v2 = d.ed.trackForTests("V2");
+    for (const double at : {0.0, 2.0, 4.0}) FCHECK(qd_clip_add_generator(p, d.seq, v2, g, at, 2.0, "Second") != 0);
+    d.ed.refreshForTests();
+    FCHECK(!d.ed.enabledForTests("Multi-Camera Record On/Off") && !d.ed.enabledForTests("Cut to Camera 1"));
+    d.ed.command("Multi-Camera View");
+    d.paint();
+    const auto n = d.ed.clipCountForTests();
+    d.ed.seekForTests(3);
+    FCHECK(d.ed.key('1', 0) && d.ed.activeAngleForTests() == 0);
+    FCHECK(d.ed.clipCountForTests() == n);  // B, from 2 to 4, and no cut in it
+    d.ed.key('2', kCtrl);
+    FCHECK(d.ed.activeAngleForTests() == 1 && d.ed.clipCountForTests() == n + 2);  // both cameras cut at 3
+    d.ed.command("Undo");
+    FCHECK(d.ed.clipCountForTests() == n && d.ed.activeAngleForTests() == 0);
+    const auto [x, y] = d.spot("mc:1");
+    d.ed.mouseDown(x, y, 0, false, kCtrl);
+    d.ed.mouseUp(x, y, 0);
+    FCHECK(d.ed.activeAngleForTests() == 1 && d.ed.clipCountForTests() == n + 2);
+    FCHECK(!d.ed.enabledForTests("Cut to Camera 3") && d.ed.checkedForTests("Multi-Camera Record On/Off"));
+    d.ed.command("Multi-Camera Record On/Off");
+    FCHECK(!d.ed.checkedForTests("Multi-Camera Record On/Off"));
+    // A camera that runs on past the shot is cut at its end, so what comes after keeps its camera.
+    for (const double at : {8.0, 10.0}) FCHECK(qd_clip_add_generator(p, d.seq, d.v, g, at, 2.0, "First") != 0);
+    const qd_id whole = qd_clip_add_generator(p, d.seq, v2, g, 8.0, 4.0, "Second");
+    d.ed.refreshForTests();
+    d.ed.seekForTests(9);
+    FCHECK(d.ed.key('1', 0) && d.ed.activeAngleForTests() == 0 && is(d.at(whole), 8, 2));
+    d.ed.seekForTests(11);
+    FCHECK(d.ed.activeAngleForTests() == 1);
+}
