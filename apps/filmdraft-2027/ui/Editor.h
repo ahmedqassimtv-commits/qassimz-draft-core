@@ -293,6 +293,7 @@ public:
         return all;
     }
     std::size_t clipCountForTests() const { return m_clips.size(); }
+    qd_id clipIdAtForTests(std::size_t i) const { return i < m_clips.size() ? m_clips[i].id : 0; }
     void seekForTests(double t) { seek(t); }
     // A Slip or Slide drag of `delta` seconds on a clip, through the same path the mouse takes.
     const std::string& toolForTests() const { return m_tool; }

@@ -1718,6 +1718,10 @@ FTEST(filmdraft_sequences_are_items_of_the_project_panel) {
     d.ed.command("Redo");
     FCHECK(qd_edit_nest(p, d.seq, outer, 6, d.v, 0, 0, nullptr, 0) < 0 && std::string(qd_last_error()).find("contain itself") != std::string::npos);
     FCHECK(qd_sequence_remove(p, d.seq) == 0 && std::string(qd_last_error()).find("lies in") != std::string::npos);
+    d.ed.selectForTests({d.ed.clipIdAtForTests(0)});
+    d.ed.command("Adjustment Layer");
+    FCHECK(clips(outer) == std::vector<std::string>{"adjustment"} && qd_sequence_remove(p, d.seq) == 0);  // it can be itself again
+    d.ed.command("Undo");
     FCHECK(sequences() == 2);
     // With the button off, its clips come instead.
     d.ed.command("Undo");
