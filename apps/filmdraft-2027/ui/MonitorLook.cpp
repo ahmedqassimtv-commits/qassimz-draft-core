@@ -31,7 +31,7 @@ void Editor::lookNearer(LookAt which, const Rect& room, const Rect& picture, flo
     View& l = m_look[which];
     const double px = picture.w, now = l.percent > 0 ? l.percent : 0;
     // From Fit the first step is to the next rung of the ladder above what is shown.
-    const double width = which == LookSource ? std::max(1.0, m_src.w / double(std::max(0.01f, m_sourceQuality))) : std::max(1, m_seqW);
+    const double width = which == LookSource ? std::max(1, m_src.wide) : std::max(1, m_seqW);
     const double shown = now > 0 ? now : px / width * double(m_lookScale) * 100;
     const double to = std::clamp(shown * std::pow(1.2, notches), 5.0, 800.0);
     const Mouse at = mouseIn(m_handlesMirrored);

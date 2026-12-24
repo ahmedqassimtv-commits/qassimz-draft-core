@@ -30,6 +30,7 @@ PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options
     {
         std::shared_lock pl(m_project->lock);
         m_fps = m_seq->frameRate.fps;
+        m_frameW = m_seq->width, m_frameH = m_seq->height;
         m_duration = m_seq->duration().toDouble();
         m_revision = m_seq->revision;
         m_opt.audio = m_seq->audioFormat;  // pullAudio delivers the sequence's format
@@ -227,6 +228,36 @@ void PlaybackEngine::setQuality(float q) {
     m_opt.quality = std::clamp(q, 0.1f, 1.0f);
     m_frames.clear();
     m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::setShownSize(int width, int height) {
+    std::lock_guard lk(m_mutex);
+    const float was = qualityLocked();
+    m_shownW = std::max(0, width), m_shownH = std::max(0, height);
+    if (qualityLocked() != was) m_wakeVideo.notify_all();
+}
+
+float PlaybackEngine::effectiveQuality() const {
+    std::lock_guard lk(m_mutex);
+    return qualityLocked();
+}
+
+float PlaybackEngine::qualityLocked() const {
+    float q = m_opt.quality;
+    if (m_shownW > 0 && m_shownH > 0)
+        for (; q > 0.13f && float(m_frameW) * q * 0.5f >= float(m_shownW) && float(m_frameH) * q * 0.5f >= float(m_shownH);) q *= 0.5f;
+    return q;
+}
+
+std::shared_ptr<const PlaybackEngine::Pictures> PlaybackEngine::picturesAt(Time t) {
+    std::shared_lock pl(m_project->lock);
+    const uint64_t revision = m_seq->revision;
+    std::lock_guard lk(m_picturesMutex);
+    if (m_pictures && m_pictures->revision == revision && t >= m_pictures->from && t < m_pictures->to) return m_pictures;
+    auto made = std::make_shared<Pictures>();
+    made->from = t - Rational(1), made->to = t + Rational(5), made->revision = revision;
+    made->seq = m_seq->picturesOf(made->from, made->to);
+    return m_pictures = std::move(made);
 }
 
 void PlaybackEngine::setMuteEffects(bool on) {
@@ -440,8 +471,10 @@ void PlaybackEngine::videoLoop(size_t worker) {
         uint64_t rev;
         double dur;
         Rational fps;
+        int wide, high;
         {
             std::shared_lock pl(m_project->lock);
+            wide = m_seq->width, high = m_seq->height;
             rev = m_seq->revision;
             dur = m_seq->duration().toDouble();
             fps = m_seq->frameRate.fps;
@@ -455,11 +488,12 @@ void PlaybackEngine::videoLoop(size_t worker) {
             m_revision = rev;
             m_duration = dur;
             m_fps = fps;
-            if (rev != m_framesRevision || m_opt.quality != m_framesQuality) {
+            m_frameW = wide, m_frameH = high;
+            if (rev != m_framesRevision || qualityLocked() != m_framesQuality) {
                 m_frames.clear();  // an edit or a quality change: everything buffered is stale
                 m_passedOver = -1;
                 m_framesRevision = rev;
-                m_framesQuality = m_opt.quality;
+                m_framesQuality = qualityLocked();
             }
             auto pick = [&]() -> int64_t {
                 if (m_duration <= 0) return -1;
@@ -526,7 +560,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
                 }
                 continue;
             }
-            quality = m_opt.quality;
+            quality = qualityLocked();
             muted = m_muteEffects;
             grid = m_grid;
             frameFps = m_fps;  // m_fps is rewritten by every worker under m_mutex: render with a copy
@@ -537,15 +571,21 @@ void PlaybackEngine::videoLoop(size_t worker) {
         Result<ConstImagePtr> r = makeError("not rendered");
         uint64_t renderedRev;
         {
-            std::shared_lock pl(m_project->lock);
-            renderedRev = m_seq->revision;
+            const Time at = Rational(target) * frameFps.inverse();
             RenderSettings rs;
             rs.quality = quality;
             rs.backend = m_opt.backend;
             rs.forDisplay = true;
             rs.muteEffects = muted;
             rs.transparencyGrid = grid;
-            r = renderer.renderFrame(*m_seq, Rational(target) * frameFps.inverse(), rs);
+            if (const auto pictures = picturesAt(at); pictures->seq) {
+                renderedRev = pictures->revision;
+                r = renderer.renderFrame(*pictures->seq, at, rs);
+            } else {  // another sequence is seen in it: the whole project stays as it is meanwhile
+                std::shared_lock pl(m_project->lock);
+                renderedRev = m_seq->revision;
+                r = renderer.renderFrame(*m_seq, at, rs);
+            }
         }
         const double ms = secondsSince(t0) * 1000.0;
         std::unique_lock lk(m_mutex);
@@ -558,7 +598,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
-        if (renderedRev != m_framesRevision || quality != m_opt.quality || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
+        if (renderedRev != m_framesRevision || quality != qualityLocked() || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
         m_frames[target] = r.value();
         m_frameBytes = r.value() ? r.value()->memoryBytes() : 0;
         m_lastRender = Clock::now();

@@ -309,7 +309,7 @@ public:
         for (const auto& m : m_media) o.push_back(m.path);
         return o;
     }
-    void openInSourceForTests(int i) { openInSource(i); }
+    void openInSourceForTests(int i) { openInSource(i); sourceOpened(true); }
     void applyRenderBackend();  // the Graphics page's renderer choice, to the engine
     // The centre of a control as the last paint laid it out (design px): the picture hook clicks a control to open it.
     bool controlPoint(const std::string& id, float* x, float* y) const;
@@ -566,7 +566,7 @@ public:
     int titleToolForTests() const { return m_titleTool; }
     std::string titleDumpForTests() const;
     // where the last paint put things on the timeline
-    void settleForTests() { while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
+    void settleForTests() { sourceOpened(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
     std::pair<int, int> coveredForTests() const { return m_covered; }
     bool travellingForTests() const { return m_view.on(); }
     std::string saidForTests() const { return m_said; }
@@ -760,6 +760,7 @@ private:
         qd_playback* pb = nullptr;
         std::vector<std::uint8_t> frame;
         int w = 0, h = 0;
+        int wide = 1920, high = 1080;  // the file's own; w and h are the picture's as it is made now
         long long index = -2;
         unsigned long long picture = 0, seen = 0;  // as m_framePicture and m_seenPicture
         bool hasVideo = false, hasAudio = false;
@@ -1707,6 +1708,19 @@ private:
     const std::string& sandboxCurrent() const { return m_sandboxCurrent; }
     int sandboxState() const { return m_sandboxState; }  // 0 not started, 3 starting, 1 running, 2 unavailable
     void openInSource(int media);
+    // Reading a file, its sound and its first picture takes as long as the disk and the file take: the parts of the Source
+    // monitor are made on a thread of their own, and put in place by tick(). What it showed before is taken down the same way.
+    struct SourceOpening {
+        SourceMonitor made;
+        std::string error;
+        std::atomic<bool> done{false};
+        std::thread thread;
+        ~SourceOpening() { if (thread.joinable()) thread.join(); }
+    };
+    std::shared_ptr<SourceOpening> m_opening;
+    std::vector<std::future<void>> m_takenDown;
+    void sourceOpened(bool wait = false);
+    void takeDown(SourceMonitor&& s);
     void closeSource();
     void sourceSeek(double t);
     void edit(bool insert);  // Source In..Out to the Program playhead
