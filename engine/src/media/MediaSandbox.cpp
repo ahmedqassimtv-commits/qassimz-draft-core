@@ -45,7 +45,7 @@ std::string describe(const qcore::error& e) {
 }
 
 bool onFixedDrive(const std::filesystem::path& file) {
-    const auto& root = file.root_name().native();
+    const std::wstring root = file.root_name().native();  // a copy: root_name() is gone at the end of this line
     return file.is_absolute() && root.size() == 2U && root[1] == L':' && ::GetDriveTypeW(file.root_path().c_str()) == DRIVE_FIXED;
 }
 
