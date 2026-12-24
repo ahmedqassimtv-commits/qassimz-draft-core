@@ -77,7 +77,8 @@ if(QD_UI_PICTURES AND NOT WIN32)
   add_executable(qd-ui-pictures ${PROJECT_SOURCE_DIR}/tools/draftui/ui_pictures.cpp)
   target_link_libraries(qd-ui-pictures PRIVATE filmdraft2027_ui qd_core EffectDraftCore)
   target_include_directories(qd-ui-pictures PRIVATE ${PROJECT_SOURCE_DIR}/draftui/src)
-  target_compile_definitions(qd-ui-pictures PRIVATE QD_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+  target_compile_definitions(qd-ui-pictures PRIVATE QD_SOURCE_DIR="${PROJECT_SOURCE_DIR}"
+    QD_APP_FONTS="${DRAFTUI_APP_FONTS_DIR}")
 endif()
 
 if(NOT (WIN32 AND MSVC AND QD_BUILD_APPS))
@@ -101,7 +102,7 @@ target_compile_options(FilmDraftPro2027 PRIVATE /Zi)
 target_link_options(FilmDraftPro2027 PRIVATE /DEBUG)
 # The interface fonts beside the program (build and install).
 add_custom_command(TARGET FilmDraftPro2027 POST_BUILD
-  COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${DRAFTUI_APP_FONTS_DIR} $<TARGET_FILE_DIR:FilmDraftPro2027>/fonts
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/boards $<TARGET_FILE_DIR:FilmDraftPro2027>/boards
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/tokens $<TARGET_FILE_DIR:FilmDraftPro2027>/tokens
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${PROJECT_SOURCE_DIR}/draftui/icons $<TARGET_FILE_DIR:FilmDraftPro2027>/icons
@@ -115,18 +116,18 @@ install(TARGETS FilmDraftPro2027 RUNTIME DESTINATION "${QD_INSTALL_APP_DIR}")
 # The glob stays inside draftui/ (a glob naming the source root is refused by check_encoder_boundary.py).
 set(_draftui_dir ${PROJECT_SOURCE_DIR}/draftui)
 file(GLOB_RECURSE _ui_inputs CONFIGURE_DEPENDS
-  ${DRAFTUI_FONTS_DIR}/* ${_draftui_dir}/boards/* ${_draftui_dir}/tokens/*
+  ${DRAFTUI_APP_FONTS_DIR}/* ${_draftui_dir}/boards/* ${_draftui_dir}/tokens/*
   ${_draftui_dir}/icons/* ${_draftui_dir}/menus/* ${_draftui_dir}/fx/*)
 set(_ui_pack ${CMAKE_CURRENT_BINARY_DIR}/ui.edpak)
 add_custom_command(OUTPUT ${_ui_pack}
   COMMAND $<TARGET_FILE:qd-pack> ${_ui_pack}
-    fonts=${DRAFTUI_FONTS_DIR} boards=${PROJECT_SOURCE_DIR}/draftui/boards tokens=${PROJECT_SOURCE_DIR}/draftui/tokens
+    fonts=${DRAFTUI_APP_FONTS_DIR} boards=${PROJECT_SOURCE_DIR}/draftui/boards tokens=${PROJECT_SOURCE_DIR}/draftui/tokens
     icons=${PROJECT_SOURCE_DIR}/draftui/icons menus=${PROJECT_SOURCE_DIR}/draftui/menus fx=${PROJECT_SOURCE_DIR}/draftui/fx
   DEPENDS qd-pack ${_ui_inputs}
   COMMENT "Sealing the interface into ui.edpak"
   VERBATIM)
 add_custom_target(filmdraft2027_ui_pack ALL DEPENDS ${_ui_pack})
 install(FILES ${_ui_pack} DESTINATION "${QD_INSTALL_APP_DIR}")
-install(DIRECTORY ${DRAFTUI_FONTS_DIR}/ DESTINATION "${QD_INSTALL_APP_DIR}/licenses/fonts" FILES_MATCHING PATTERN "*.txt")
+install(DIRECTORY ${DRAFTUI_APP_FONTS_DIR}/ DESTINATION "${QD_INSTALL_APP_DIR}/licenses/fonts" FILES_MATCHING PATTERN "*.txt")
 # The file types' icons (boards FileIcons / FxFileIcons, made by tools/draftui/make_file_icons.py).
 install(DIRECTORY ${PROJECT_SOURCE_DIR}/installer/icons/ DESTINATION "${QD_INSTALL_APP_DIR}/filetypes" FILES_MATCHING PATTERN "*.ico")

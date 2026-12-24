@@ -304,7 +304,7 @@ void Editor::paintExportQueue(const Rect& b) {
                          [this, id = row.id] { qd_export_queue_cancel(m_project, id); });
         } else if (row.canRetry) {
             dialogButton("eq:retry:" + std::to_string(row.id), {b.right() - 70, y + 6, 58, 22}, "Retry", true,
-                         [this, id = row.id] { qd_export_queue_retry(m_project, id); });
+                         [this, id = row.id] { if (qd_export_queue_retry(m_project, id) == 1) m_queueOpen.insert(id); });
         }
         y += rowH;
         if (y > b.bottom()) break;

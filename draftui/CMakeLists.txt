@@ -38,6 +38,23 @@ else()
 endif()
 # The interface fonts (Barlow, Azeret Mono, Vazirmatn, and ZT Nature as a choice) with their licences, for tests and for the installed programs.
 set(DRAFTUI_FONTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/fonts CACHE INTERNAL "DraftUI fonts")
+# Thmanyah Sans, the interface font (owner, 24 Dec 2026). Its licence allows it inside a program only packed or
+# encrypted and forbids putting the files anywhere they can be downloaded, so they are never in this repository: a
+# build that ships it is given the folder of the official .otf files, and only the sealed pack carries them.
+set(QD_HOUSE_FONTS "$ENV{QD_HOUSE_FONTS}" CACHE PATH "Folder of Thmanyah Sans .otf files and their licence; empty = Barlow, Azeret Mono and Vazirmatn")
+file(GLOB _house_fonts CONFIGURE_DEPENDS "${DRAFTUI_FONTS_DIR}/*")
+if(NOT QD_HOUSE_FONTS STREQUAL "")
+  file(GLOB _house CONFIGURE_DEPENDS "${QD_HOUSE_FONTS}/thmanyahsans-*.otf" "${QD_HOUSE_FONTS}/*.txt")
+  foreach(_weight Regular Medium Bold)
+    if(NOT EXISTS "${QD_HOUSE_FONTS}/thmanyahsans-${_weight}.otf")
+      message(FATAL_ERROR "QD_HOUSE_FONTS has no thmanyahsans-${_weight}.otf")
+    endif()
+  endforeach()
+  list(APPEND _house_fonts ${_house})
+endif()
+set(DRAFTUI_APP_FONTS_DIR ${CMAKE_CURRENT_BINARY_DIR}/app-fonts CACHE INTERNAL "The fonts a program is built with")
+file(REMOVE_RECURSE ${DRAFTUI_APP_FONTS_DIR})
+file(COPY ${_house_fonts} DESTINATION ${DRAFTUI_APP_FONTS_DIR})
 
 # --- The sealed resource pack (.edpak) -----------------------------------------------------------------------------
 # The key: a release build passes the secret as -DQD_EDPAK_KEY=<64 hex digits> (or the EDPAK_KEY environment

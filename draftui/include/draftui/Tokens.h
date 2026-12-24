@@ -2,6 +2,8 @@
 // DraftUI - the design tokens of FilmDraft Pro 2027 (docs: FilmDraft Pro 2027 UI handoff, "Colours, fonts and
 // sizes"). Every colour, font and size a DraftUI component draws comes from here; components never spell a value.
 // Sizes are design pixels at 100 % scale (96 DPI); Scale.h turns them into device pixels.
+#include <span>
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <string>
@@ -62,24 +64,39 @@ constexpr LabelColor kLabels[] = {
 // EffectDraft program (owner, 20 Dec 2026); Vazirmatn for Arabic text. The interface and numbers fonts are a
 // setting: any family in the program's fonts folder can be chosen, so a font an update adds there is offered
 // without a code change. Change them only on the interface thread, between paints.
+// Where the fonts folder holds Thmanyah Sans it is the interface, the numbers and the Arabic in one family, as on the
+// website (owner, 24 Dec 2026). Its licence lets a program carry it only sealed inside, so the file is not in the
+// repository and a build without it keeps the fonts above.
 struct Fonts {
     static constexpr std::string_view defaultUi = "Barlow";
     static constexpr std::string_view defaultNumbers = "Azeret Mono";
     static constexpr std::string_view arabic = "Vazirmatn";
+    static constexpr std::string_view house = "thmanyah sans";
+    // The families there are; says whether the house one is among them, and makes it the default when it is.
+    static void offer(std::span<const std::string> families) {
+        state().hasHouse = std::ranges::find(families, house) != families.end();
+    }
+    // Its figures differ in width (a 1 takes little more than half a 0), so a running timecode would shake: they are
+    // set in cells of one width (TextStyle::evenDigits).
+    static bool evenDigits(std::string_view text) noexcept {
+        if (text.starts_with('-') || text.starts_with('+')) text.remove_prefix(1);
+        return numbers() == house && !text.empty() && text[0] >= '0' && text[0] <= '9';  // not in a name: A1, V2
+    }
     static std::string_view ui() noexcept { return state().ui; }
     static std::string_view numbers() noexcept { return state().numbers; }
     // An empty name means the default. Names are kept for the life of the program (a handful at most), so a view
     // a style took earlier never dangles.
     static void set(std::string_view ui, std::string_view numbers) {
         State& s = state();
-        s.ui = s.keep(ui.empty() ? defaultUi : ui);
-        s.numbers = s.keep(numbers.empty() ? defaultNumbers : numbers);
+        s.ui = s.keep(!ui.empty() ? ui : s.hasHouse ? house : defaultUi);
+        s.numbers = s.keep(!numbers.empty() ? numbers : s.hasHouse ? house : defaultNumbers);
     }
     static void reset() { set({}, {}); }
 
 private:
     struct State {
         std::deque<std::string> names;
+        bool hasHouse = false;
         std::string_view ui = defaultUi, numbers = defaultNumbers;
         std::string_view keep(std::string_view n) {
             for (const auto& k : names)

@@ -1202,3 +1202,36 @@ FTEST(filmdraft_the_export_page_writes_what_it_shows) {
     FCHECK(none || (info.width == 1280 && info.height == 720));
     FCHECK(none || (info.channels == 1 && info.sample_rate == 48000));
 }
+
+// Add to Queue: the job is written behind the work with what the page shows, its panel opens, and closing asks while it runs.
+FTEST(filmdraft_the_export_page_can_queue_its_job) {
+    Desk d("qd-hands-export-queue");
+    if (!d.ready) return;  // no drawing on this system
+    const auto press = [&](const std::string& id) {
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    press("mode:Export");
+    press("exp:queue");
+    FCHECK(!d.ed.exporting());  // nothing stands over the work
+    FCHECK(d.ed.checkedForTests("Export Queue"));
+    const auto told = [&] {
+        for (const auto& e : d.ed.eventsForTests())
+            if (e == "Export finished" || e == "Export failed") return e;
+        return std::string();
+    };
+    std::string end;
+    for (int i = 0; i < 6000 && end.empty(); ++i) {
+        d.ed.tick();
+        end = told();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    FCHECK(!end.empty());
+    std::string file;
+    for (const auto& e : fs::recursive_directory_iterator(d.host.dir))
+        if (e.path().extension() == ".mp4") file = e.path().string();
+    FCHECK((end == "Export finished") == !file.empty());  // a machine that writes no H.264 says so instead
+}

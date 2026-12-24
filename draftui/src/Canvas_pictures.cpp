@@ -11,6 +11,7 @@
 #include <pango/pangofc-fontmap.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -136,6 +137,26 @@ struct Canvas::Impl {
         }
         return at->second.surface ? &at->second : nullptr;
     }
+    // Pango puts a letter's extra room half before and half after it.
+    void even(PangoLayout* l, std::string_view s, const TextStyle& st) {
+        TextStyle plain = st;
+        plain.evenDigits = false;
+        std::array<int, 10> wide{};
+        for (int d = 0; d < 10; ++d) {
+            const char c = char('0' + d);
+            pango_layout_get_size(layout({&c, 1}, plain, -1).get(), &wide[std::size_t(d)], nullptr);
+        }
+        const int cell = *std::ranges::max_element(wide);
+        PangoAttrList* list = pango_attr_list_new();
+        for (std::size_t i = 0; i < s.size(); ++i)
+            if (s[i] >= '0' && s[i] <= '9') {
+                PangoAttribute* a = pango_attr_letter_spacing_new(cell - wide[std::size_t(s[i] - '0')]);
+                a->start_index = guint(i), a->end_index = guint(i + 1);
+                pango_attr_list_insert(list, a);
+            }
+        pango_layout_set_attributes(l, list);
+        pango_attr_list_unref(list);
+    }
     Object<PangoLayout> layout(std::string_view s, const TextStyle& st, double widthPx) {
         Object<PangoLayout> l(pango_layout_new(context.get()));
         PangoFontDescription* d = pango_font_description_new();
@@ -148,7 +169,10 @@ struct Canvas::Impl {
         pango_font_description_set_absolute_size(d, double(st.size) * scale.factor() * PANGO_SCALE);
         pango_layout_set_font_description(l.get(), d);
         pango_font_description_free(d);
-        pango_layout_set_text(l.get(), s.data(), int(s.size()));
+        // Pango drops the extra room at the two ends of a line; a space of no width there keeps it.
+        const std::string padded = st.evenDigits ? "\u200B" + std::string(s) + "\u200B" : std::string(s);
+        pango_layout_set_text(l.get(), padded.data(), int(padded.size()));
+        if (st.evenDigits) even(l.get(), padded, st);
         pango_layout_set_auto_dir(l.get(), FALSE);
         if (widthPx >= 0 && (st.wrap || st.ellipsis)) {
             pango_layout_set_width(l.get(), int(widthPx * PANGO_SCALE));

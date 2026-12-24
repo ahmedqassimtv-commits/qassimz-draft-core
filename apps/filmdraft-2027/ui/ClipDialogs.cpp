@@ -395,7 +395,7 @@ void Editor::paintClipDialog(const Rect& card) {
         checkBox("dlg:ripple", card.x + 16, card.y + 183, d.flag["ripple"], "Ripple edit, shifting trailing clips");
         text("Time interpolation", {card.x + 16, card.y + 214, 120, 14}, 12, C::textMuted);
         choiceField("dlg:interp", {card.x + 134, card.y + 209, 230, 24}, {"Frame sampling", "Frame blending", "Optical flow"}, d.choice["interp"]);
-        dialogButton("dlg:reset", {card.x + 16, by, 51, 24}, "Reset", false, [this] {
+        dialogButton("dlg:reset", {card.x + 16, by, std::max(51.0f, std::ceil(measure("Reset", 12)) + 20), 24}, "Reset", false, [this] {
             m_dialog->text["speed"] = "100";
             m_dialog->flag["reverse"] = false;
             m_dialog->choice["interp"] = 0;

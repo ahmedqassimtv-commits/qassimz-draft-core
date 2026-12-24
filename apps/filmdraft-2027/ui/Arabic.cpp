@@ -5,6 +5,7 @@
 // show has no entry, and it is drawn as it is, because the wording of it is the owner's decision and not ours.
 // Media names, project names, file paths, numbers and effect names from third-party packs stay as written, which is
 // what having no entry gives them.
+#include <algorithm>
 #include <string>
 #include <string_view>
 
@@ -68,6 +69,11 @@ constexpr Pair kStrings[] = {
     {"The queue is empty", "القائمة فارغة"},
     {"Pause", "إيقاف مؤقت"},
     {"Clear Finished", "إزالة المنتهي"},
+    {"Add to Queue", "أضف إلى القائمة"},
+    {"Added to the export queue", "أُضيف إلى قائمة التصدير"},
+    {"The export queue has not finished. Stop it?", "قائمة التصدير لم تنتهِ بعد. هل توقفها؟"},
+    {"Stop It", "أوقفها"},
+    {"The export queue already has a job that writes this file. Give this one another name.", "في قائمة التصدير مهمة تكتب هذا الملف. اختر اسمًا آخر."},
     {"Modified", "آخر تعديل"},
     {"Source", "المصدر"},
     {"Settings", "الإعدادات"},
@@ -135,6 +141,7 @@ constexpr Pair kStrings[] = {
     {"Allow comments without sign-in", "السماح بالتعليقات دون تسجيل دخول"},
     {"Text engine", "محرّك النص"},
     {"Vazirmatn shaping (Arabic ready)", "تشكيل Vazirmatn (جاهز للعربية)"},
+    {"The interface font has its own Arabic letters, so Arabic text is already in it.", "خط الواجهة فيه حروف عربية من تصميمه، فالنص العربي مكتوب به بالفعل."},
     {"Install fonts used in templates automatically", "تثبيت خطوط القوالب تلقائيًا"},
     {"Show safe margins when a text layer is selected", "إظهار الهوامش الآمنة عند تحديد طبقة نص"},
     {"Use media source", "حسب مصدر الوسائط"},
@@ -1617,8 +1624,13 @@ std::string arabicShown(std::string_view en) {
     for (const auto& p : kStrings)
         if (p.en == en) return std::string(p.ar);
     for (const auto& p : kPrefixes)
-        if (en.size() > p.en.size() && en.substr(0, p.en.size()) == p.en)
-            return std::string(p.ar) + std::string(en.substr(p.en.size()));
+        if (en.size() > p.en.size() && en.substr(0, p.en.size()) == p.en) {
+            // After an Arabic word a number and its unit ("7.8 GB") would change places; a left-to-right mark holds them.
+            const std::string_view rest = en.substr(p.en.size());
+            const auto letter = [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+            const bool figure = rest[0] >= '0' && rest[0] <= '9' && std::ranges::any_of(rest, letter);
+            return std::string(p.ar) + (figure ? "\u200E" : "") + std::string(rest);
+        }
     return std::string(en);
 }
 

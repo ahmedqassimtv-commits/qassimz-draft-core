@@ -364,6 +364,7 @@ void Editor::replaceSelected(const std::string& how) {
 }
 
 bool Editor::canClose() {
+    if (queueBusy() && m_host.ask("FilmDraft Pro", "The export queue has not finished. Stop it?", 2, {"Stop It", "Keep Going"}) != 0) return false;
     if (!m_dirty || !m_project) return true;
     const int r = m_host.ask("Save changes?", "Save changes to \"" + m_projectName + "\" before closing?\nUnsaved changes will be lost.", 3,
                              {"Save", "Don't Save", "Cancel"});
@@ -1659,7 +1660,8 @@ void Editor::command(const std::string& cmd) {
                 {"source", "program"},        {"reference_monitor", "program"}, {"effect_controls", "source"},
                 {"audio_clip_mixer", "source"}, {"metadata", "source"},         {"timeline", "program"},
                 {"essential_graphics", "properties"}, {"lumetri_color", "properties"}, {"scopes", "properties"},
-                {"essential_sound", "properties"}, {"audio_mixer", "essential_sound"}, {"events", "project"}};
+                {"essential_sound", "properties"}, {"audio_mixer", "essential_sound"}, {"events", "project"},
+                {"export_queue", "properties"}};
             const auto near = kPanelNear.find(it->second);
             workspaceCall("workspace.open", "\"panel\":\"" + it->second +
                                                  (near == kPanelNear.end() ? "" : "\",\"near\":\"" + near->second) + "\"");
@@ -2096,6 +2098,7 @@ void Editor::tick() {
     }
     autoSave();
     keepRecoveryCopy();
+    watchExportQueue();
     if (!m_hover.empty() && !m_tipShown && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {
         m_tipShown = true;
         m_host.invalidate();

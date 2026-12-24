@@ -1,8 +1,10 @@
 // DraftUI foundation: design tokens, design-to-device pixel snapping at 100 % to 300 %, and (Windows) the
 // Direct2D / DirectWrite canvas drawing sharp edges and text in Barlow, Azeret Mono and Vazirmatn.
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "draftui/Canvas.h"
 #include "draftui/Scale.h"
@@ -140,4 +142,33 @@ DUTEST(draftui_interface_fonts_come_from_the_fonts_folder) {
     DUCHECK(before == "Barlow");  // a view taken earlier still reads its name
     Fonts::reset();
     DUCHECK(Fonts::ui() == "Barlow" && Fonts::numbers() == "Azeret Mono");
+}
+
+// Thmanyah Sans is the default where a build carries it, and only there; a font chosen by hand still wins.
+DUTEST(draftui_house_font_is_the_default_where_it_is) {
+    const std::vector<std::string> with{"Barlow", "thmanyah sans"}, without{"Barlow"};
+    Fonts::offer(with);
+    Fonts::reset();
+    DUCHECK(Fonts::ui() == Fonts::house && Fonts::numbers() == Fonts::house);
+    DUCHECK(Fonts::evenDigits("00:01:02:03") && Fonts::evenDigits("-12") && !Fonts::evenDigits("A1") && !Fonts::evenDigits("-"));
+    Fonts::set("Barlow", "Azeret Mono");
+    DUCHECK(Fonts::ui() == "Barlow" && Fonts::numbers() == "Azeret Mono" && !Fonts::evenDigits("12"));
+    Fonts::offer(without);
+    Fonts::reset();
+    DUCHECK(Fonts::ui() == "Barlow" && Fonts::numbers() == "Azeret Mono" && !Fonts::evenDigits("12"));
+}
+
+// Barlow's 1 is narrower than its 0, like Thmanyah's: even digits make every timecode as wide as the next one.
+DUTEST(draftui_even_digits_do_not_shake) {
+    auto made = Canvas::create(200, 60, Scale(1.0f));
+    if (!made) return;
+    Canvas& c = **made;
+    DUCHECK(c.loadFonts(QD_DRAFTUI_FONTS).ok());
+    TextStyle st;
+    st.family = "Barlow";
+    st.size = TypeSize::timecodePanel;
+    DUCHECK(std::fabs(c.measureText("11:11", st) - c.measureText("00:00", st)) > 4);
+    st.evenDigits = true;
+    DUCHECK(std::fabs(c.measureText("11:11", st) - c.measureText("00:00", st)) < 1);
+    DUCHECK(std::fabs(c.measureText("11:11", st) - c.measureText("48:37", st)) < 1);
 }
