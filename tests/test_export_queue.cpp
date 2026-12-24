@@ -188,6 +188,9 @@ EQTEST(export_queue_pause_resume_and_validation) {
         EQCHECK(qd_export_queue_add(p, seq, &badStillExt) == 0);
         qd_export_options badSeq = makeOpts(pOk.c_str(), "still-png");
         EQCHECK(qd_export_queue_add(p, 999999, &badSeq) == 0);
+        qd_export_options badRate = makeOpts(pFmt.c_str(), "mpeg4-avi");
+        badRate.rate_control = 1;  // and no rate
+        EQCHECK(qd_export_queue_add(p, seq, &badRate) == 0);
     }
 
     // Pause keeps queued jobs in waiting state until start() resumes.
@@ -267,4 +270,28 @@ EQTEST(export_queue_active_job_cancellation_cleans_partial_output) {
     qd_project_free(p);
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+
+// What the page sets beyond the format reaches a queued job as it reaches an export run at once.
+EQTEST(export_queue_writes_the_size_the_page_asks_for) {
+    const fs::path dir = queueTestDir("page_settings");
+    qd_project* p = qd_project_new("Queue Page Settings");
+    EQCHECK(p != nullptr);
+    if (!p) return;
+    qd_id seq = qd_sequence_add(p, "Main", 320, 180, 24, 1);
+    qd_id v1 = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    EQCHECK(qd_clip_add_generator(p, seq, v1, solidGraph("[0.2,0.5,0.9,1]").c_str(), 0.0, 0.5, "Blue") != 0);
+    const std::string out = (dir / "small.avi").string();
+    qd_export_options o = makeOpts(out.c_str(), "mpeg4-avi");
+    o.width = 160;
+    o.rate_control = 2;
+    o.target_mbps = 1;
+    o.audio_channels = 1;
+    EQCHECK(qd_export_queue_add(p, seq, &o) != 0);
+    EQCHECK(qd_export_queue_start(p) == 1);
+    EQCHECK(qd_export_queue_wait(p, 30000) == 1);
+    qd_media_info info{};
+    EQCHECK(qd_media_probe(out.c_str(), &info) == 1);
+    EQCHECK(info.width == 160 && info.height == 90 && info.channels == 1);
+    qd_project_free(p);
 }

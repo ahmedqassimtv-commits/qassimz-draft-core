@@ -37,6 +37,8 @@ Result<const ExportFormat*> validateRequest(const ExportJobRequest& req) {
         if (req.path.size() < ext.size() || req.path.compare(req.path.size() - ext.size(), ext.size(), ext) != 0)
             return makeError("a " + f->label + " export writes " + ext + ": '" + req.path + "' does not end in it");
     }
+    EncodeSettings unused;
+    if (auto r = applyPageSettings(req, *f, unused); !r) return r.error();
     return f;
 }
 
@@ -56,6 +58,26 @@ uint64_t measureOutputBytes(const std::string& path, const std::string& group) {
 }
 
 } // namespace
+
+Result<void> applyPageSettings(const ExportJobRequest& req, const ExportFormat& f, EncodeSettings& e) {
+    if (req.audioBitrate > 0) e.audioBitrate = req.audioBitrate;
+    if (req.rateControl < 0 || req.rateControl > 2) return makeError("rate control: 0, 1 or 2");
+    if (req.rateControl) {
+        if (!(req.targetMbps >= 0.1 && req.targetMbps <= 800)) return makeError("the target bit rate is between 0.1 and 800 Mbps");
+        using Rate = EncodeSettings::RateControl;
+        e.rateControl = req.rateControl == 1 ? Rate::Constant : Rate::Variable;
+        e.targetBitrate = std::llround(req.targetMbps * 1e6);
+        e.maxBitrate = std::llround(std::clamp(req.maxMbps, req.targetMbps, 800.0) * 1e6);
+    }
+    if (req.keyFrameDistance > 0) e.gop = std::min(req.keyFrameDistance, 10000);
+    e.audioSampleRate = std::max(0, req.audioSampleRate);
+    e.audioChannels = std::clamp(req.audioChannels, 0, 2);
+    if (const std::string& v = req.videoProfile; !v.empty() && (f.codec == "h264" || f.codec == "libx264")) {
+        if (v != "baseline" && v != "main" && v != "high") return makeError("H.264 profile: baseline, main or high");
+        e.profile = v;
+    }
+    return {};
+}
 
 const char* exportJobStateName(ExportJobState s) {
     switch (s) {
@@ -356,7 +378,9 @@ void ExportQueue::runJob(size_t /*index*/, const Entry& snap) {
                 eo.cancel = snap.cancelFlag.get();
                 eo.usePreviews = snap.req.usePreviews;
                 eo.smartRender = snap.req.smartRender;
-                if (snap.req.audioBitrate > 0) eo.encode.audioBitrate = snap.req.audioBitrate;
+                eo.width = std::max(0, snap.req.width);
+                eo.encode.profile = snap.req.profile.empty() ? f->profile : snap.req.profile;
+                (void)applyPageSettings(snap.req, *f, eo.encode);  // add() has refused what it cannot take
                 eo.onProgress = [&](double p) {
                     const double clamped = std::clamp(p, 0.0, 1.0);
                     const double elapsed =
@@ -405,7 +429,6 @@ void ExportQueue::runJob(size_t /*index*/, const Entry& snap) {
                 } else {
                     eo.encode.videoCodec = f->codec;
                     eo.encode.container = f->container;
-                    eo.encode.profile = snap.req.profile.empty() ? f->profile : snap.req.profile;
                     eo.encode.audioCodec = snap.req.audioCodec.empty() ? f->audioCodec : snap.req.audioCodec;
                     eo.encode.withAudio = !eo.encode.audioCodec.empty();
                     eo.encode.hardware = snap.req.hardware ? HardwareMode::Auto : HardwareMode::Off;

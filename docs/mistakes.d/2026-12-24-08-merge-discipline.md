@@ -1,0 +1,1 @@
+| 2026-12-24 | draft-core (merge discipline) | PR #200 was put down as superseded by the engine's own export queue. The panel was on main and nothing in the program ever added a job to it. | Found just before the PR was closed. | A PR is called superseded only after its additions are looked for on main one by one and what is missing has a place. |

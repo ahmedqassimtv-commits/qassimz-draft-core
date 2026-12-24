@@ -37,9 +37,22 @@ struct ExportJobRequest {
     int bitDepth = 8;               // 8 or 16 for PNG/TIFF
     std::string audioCodec;         // "" -> format default
     int audioBitrate = 0;           // 0 -> 192000
+    // The rest of what an export page sets; 0 or "" = as if it were not there.
+    int rateControl = 0;            // 0 by quality (crf), 1 constant, 2 variable
+    double targetMbps = 0, maxMbps = 0;
+    int keyFrameDistance = 0;
+    std::string videoProfile;       // H.264: baseline, main or high
+    int width = 0;                  // smaller than the sequence's; the height follows
+    int audioSampleRate = 0, audioChannels = 0;
     bool usePreviews = false;
     bool smartRender = true;
 };
+
+struct EncodeSettings;
+struct ExportFormat;
+// Puts the page's rate, key frames, H.264 profile and sound into `e`, or says which of them cannot be. One place for
+// an export run at once and one that waits in the queue, so both write the same file. After e.profile is set.
+Result<void> applyPageSettings(const ExportJobRequest& req, const ExportFormat& f, EncodeSettings& e);
 
 enum class ExportJobState { Waiting, Exporting, Done, Failed, Canceled };
 

@@ -529,6 +529,11 @@ public:
     // Sign-in: the release build opens only signed in (QD_REQUIRE_SIGN_IN); tests set it.
     void requireSignIn(bool on) { m_requireSignIn = on; updateGate(); }
     bool checkedForTests(const std::string& cmd) const { return checked(cmd); }
+    std::vector<std::string> eventsForTests() const {
+        std::vector<std::string> all;
+        for (const auto& e : m_events) all.push_back(e.title);
+        return all;
+    }
     int accountGate() const { return m_gate; }
     bool signInShown() const { return m_requireSignIn && m_gate != 0; }
     void startAccount();  // at launch: the stored session, checked; checks in with the server when it is time
@@ -1292,7 +1297,11 @@ private:
     void paintExportPage(const Rect& area);
     void importChosen();
     void sequenceFromFiles(const std::vector<std::string>& paths, const std::string& name);
-    void exportFromPage();
+    void exportFromPage(bool queued = false);  // queued: it waits its turn in the export queue and editing goes on
+    void watchExportQueue();                   // says what the queue finished, and keeps its panel moving
+    bool queueBusy() const;                    // a job is being written, or waits and will be
+    std::set<qd_id> m_queueOpen;               // the jobs whose end has not been told yet
+    std::chrono::steady_clock::time_point m_queueLooked{};
     void toggleSwitch(const std::string& id, float x, float y, bool& value, bool enabled = true);
     void askProbe(const std::string& path);
     void paintTools(const Rect& b);

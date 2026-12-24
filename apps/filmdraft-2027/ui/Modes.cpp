@@ -749,7 +749,7 @@ void Editor::paintExportPage(const Rect& a) {
     for (const auto& d : dests)
         if (d.available && m_exportFlags[d.key]) outs += (outs.empty() ? "" : " · ") + std::string(d.label);
     text("Outputs", {pv.x + 129, fy + 18, 80, 14}, 11.5f, C::textFaint);
-    text(outs.empty() ? "Nothing chosen" : outs, {pv.x + 129, fy + 33, S::fit(pv.w - 129 - (m_exporting ? 300 : 120)), 16}, 13, C::textStrong);
+    text(outs.empty() ? "Nothing chosen" : outs, {pv.x + 129, fy + 33, S::fit(pv.w - 129 - (m_exporting ? 300 : 254)), 16}, 13, C::textStrong);
     if (m_exporting) {
         const Rect prog{pv.right() - 280, fy + 28, 180, 6};
         m_c->fillRoundRect(prog, 3, T(C::sliderTrack));
@@ -762,9 +762,35 @@ void Editor::paintExportPage(const Rect& a) {
     m_c->fillRoundRect(ex, 16, T(can ? (hot("exp:go") ? rgb(0xF5B366) : C::accent) : C::control));
     text("Export", ex, 13, can ? C::onAccent : C::textOff, 600, 1);
     if (can) hit(ex, "exp:go").down = [this](const Mouse&) { exportFromPage(); };
+    const Rect later{ex.x - 12 - 118, ex.y, 118, 32};
+    m_c->fillRoundRect(later, 16, T(can && hot("exp:queue") ? C::controlRaised : C::control));
+    text("Add to Queue", later, 13, can ? C::text : C::textOff, 400, 1);
+    if (can) hit(later, "exp:queue").down = [this](const Mouse&) { exportFromPage(true); };
 }
 
-void Editor::exportFromPage() {
+bool Editor::queueBusy() const {
+    if (!m_project) return false;
+    const auto q = Json::parse(qd_export_queue_list_json(m_project));
+    if (!q || !q.value().isObject()) return false;
+    const Json& n = q.value().at("counts");
+    return n.at("exporting").asNumber(0) > 0 || (n.at("waiting").asNumber(0) > 0 && !q.value().at("paused").asBool(false));
+}
+
+void Editor::watchExportQueue() {
+    const auto now = std::chrono::steady_clock::now();
+    if (m_queueOpen.empty() || !m_project || now - m_queueLooked < std::chrono::milliseconds(250)) return;
+    m_queueLooked = now;
+    m_host.invalidate();
+    std::set<qd_id> open;
+    for (const ExportQueueRow& row : exportQueueRows(qd_export_queue_list_json(m_project), nullptr)) {
+        if (row.state == "waiting" || row.state == "exporting") open.insert(row.id);
+        else if (m_queueOpen.count(row.id) && row.state != "canceled")
+            logEvent(row.state == "done" ? "Export finished" : "Export failed", row.detail);
+    }
+    m_queueOpen = std::move(open);
+}
+
+void Editor::exportFromPage(bool queued) {
     if (m_exporting || !m_project) return;
     // The format the page shows: the engine's list, filtered the same way the field filtered it.
     const auto& rows = exportRows();
@@ -795,11 +821,17 @@ void Editor::exportFromPage() {
     if (!sequence && fs::exists(u8p(path), ec) &&
         m_host.ask("Export", "\"" + u8s(u8p(path).filename()) + "\" is already there. Replace it?", 2) != 0)
         return;
-    if (m_pb) qd_playback_pause(m_pb);
-    m_exporting = true;
-    m_exportProgress = 0;
-    beginWork("Exporting", u8s(u8p(path).filename()));
-    if (m_exportThread.joinable()) m_exportThread.join();
+    if (queued) {  // two jobs that write one file would leave only the second
+        const auto q = Json::parse(qd_export_queue_list_json(m_project));
+        const bool taken = q && q.value().at("jobs").isArray() && std::ranges::any_of(q.value().at("jobs").asArray(), [&](const Json& j) {
+            const std::string state = j.at("state").asString();
+            return (state == "waiting" || state == "exporting") && j.at("path").asString() == path && (!sequence || j.at("format").asString() == f.id);
+        });
+        if (taken) {
+            m_host.ask("Export", "The export queue already has a job that writes this file. Give this one another name.", 1);
+            return;
+        }
+    }
     const std::string id = f.id, name = base;
     const int hardware = m_exportChoice["encoding"] == 0 ? 1 : 0;
     // The sound the page shows: the coding the container takes, at the bit rate chosen.
@@ -832,10 +864,9 @@ void Editor::exportFromPage() {
     const bool inOut = m_exportChoice["range"] == 1 && m_in >= 0 && m_out > m_in;
     const double from = inOut ? m_in : 0.0;
     const double to = inOut ? m_out : 0.0;
-    m_exportThread = std::thread([this, path, name, id, crf, hardware, from, to, audioCodec, audioBitrate, rest, addToProject] {
-        struct Ctx { Editor* e; };
-        Ctx ctx{this};
-        char encoder[64] = {};
+    // Points into the strings it was made from, which stay where they are for as long as it is used.
+    const auto options = [](const std::string& path, const std::string& name, const std::string& id, const std::string& audioCodec, const Rest& rest,
+                            int crf, int hardware, int audioBitrate, double from, double to) {
         qd_export_options o{};
         o.path = path.c_str();
         o.name = name.c_str();
@@ -860,6 +891,33 @@ void Editor::exportFromPage() {
         o.audio_sample_rate = rest.sampleRate;
         o.audio_channels = rest.channels;
         o.use_previews = rest.previews;
+        return o;
+    };
+    if (queued) {
+        const auto o = options(path, name, id, audioCodec, rest, crf, hardware, audioBitrate, from, to);
+        const qd_id job = qd_export_queue_add(m_project, m_seq, &o);
+        if (!job || qd_export_queue_start(m_project) != 1) {
+            m_host.ask("Export", "The export failed:\n" + std::string(qd_last_error()), 1);
+            return;
+        }
+        m_queueOpen.insert(job);
+        logEvent("Added to the export queue", u8s(u8p(path).filename()));
+        m_mode = "edit";  // the work goes on; the queue's panel is there to be seen
+        if (checked("Export Queue")) workspaceCall("workspace.activate", "\"panel\":\"export_queue\"");
+        else openPanelById("export_queue");
+        m_host.invalidate();
+        return;
+    }
+    if (m_pb) qd_playback_pause(m_pb);
+    m_exporting = true;
+    m_exportProgress = 0;
+    beginWork("Exporting", u8s(u8p(path).filename()));
+    if (m_exportThread.joinable()) m_exportThread.join();
+    m_exportThread = std::thread([this, options, path, name, id, crf, hardware, from, to, audioCodec, audioBitrate, rest, addToProject] {
+        struct Ctx { Editor* e; };
+        Ctx ctx{this};
+        char encoder[64] = {};
+        const auto o = options(path, name, id, audioCodec, rest, crf, hardware, audioBitrate, from, to);
         const int ok = qd_export_run(m_project, m_seq, &o, encoder, int(sizeof encoder),
                                      [](double p, void* user) {
                                          auto* e = static_cast<Ctx*>(user)->e;
