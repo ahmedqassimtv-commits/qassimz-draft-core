@@ -91,7 +91,11 @@ Result<std::vector<Time>> findSceneCuts(const std::string& path, Time from, Time
                                         const std::atomic<bool>* cancel) {
     auto opened = openMediaReader(path);
     if (!opened) return opened.error();
-    MediaReader& reader = *opened.value();
+    return findSceneCuts(*opened.value(), from, to, sensitivity, onProgress, cancel);
+}
+
+Result<std::vector<Time>> findSceneCuts(MediaReader& reader, Time from, Time to, double sensitivity, const std::function<void(double)>& onProgress,
+                                        const std::atomic<bool>* cancel) {
     const MediaInfo& info = reader.info();
     if (!info.hasVideo || info.isStill) return makeError("there is no moving picture in this file");
     if (from < Time{}) from = Time{};

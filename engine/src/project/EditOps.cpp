@@ -529,10 +529,10 @@ constexpr double kMaxSyncSeconds = 600;
 
 // The sound of a clip's part of its media as a loudness envelope: mean |sample| per millisecond, with its slow
 // level taken off (so a quiet and a loud recording of the same sound still match) and scaled to unit energy.
-Result<std::vector<double>> audioEnvelope(const Clip& c) {
+Result<std::vector<double>> audioEnvelope(const Clip& c, const MediaPool& media) {
     if (c.kind != Clip::Kind::Media || c.mediaPath.empty()) return makeError("audio sync needs media clips");
     if (c.hasTimeRemap()) return makeError("audio sync needs clips at normal speed");
-    auto reader = openMediaReader(c.mediaPath);
+    auto reader = media.openOwn(c.mediaPath);
     if (!reader) return reader.error();
     if (!reader.value()->info().hasAudio) return makeError("\"" + c.name + "\" has no sound");
     const int rate = 8000, per = rate / kEnvelopeRate;
@@ -612,10 +612,10 @@ Result<void> Editor::synchronize(Sequence& seq, const std::vector<ObjectId>& cli
             starts[i] = clips[i]->start + (*r - *m);
         }
     } else if (by == SyncPoint::Audio) {
-        auto r = audioEnvelope(*ref);
+        auto r = audioEnvelope(*ref, m_project->media);
         if (!r) return r.error();
         for (std::size_t i = 1; i < clips.size(); ++i) {
-            auto e = audioEnvelope(*clips[i]);
+            auto e = audioEnvelope(*clips[i], m_project->media);
             if (!e) return e.error();
             const long long lag = soundLag(r.value(), e.value());  // its sound comes `lag` ms later than ref's
             starts[i] = ref->start - Time(Rational(lag, kEnvelopeRate));
@@ -1052,6 +1052,7 @@ Result<void> Editor::setClipsAdjust(Sequence& seq, const std::vector<ObjectId>& 
         const auto [track, clip] = seq.findClip(id);
         if (!clip) return makeError("clip not found");
         if (track->type != TrackType::Video) continue;  // the sound that came with it stays a sound
+        if (track->locked) return makeError("track is locked");
         if (on ? clip->kind != Clip::Kind::Adjustment : clip->adjustsAs.has_value()) change.push_back(clip);
     }
     if (change.empty()) return makeError(on ? "no picture to use as an adjustment layer" : "this was made as an adjustment layer: there is no clip under it");
@@ -1298,12 +1299,7 @@ Result<void> Editor::interpretMedia(const std::string& path, const Interpretatio
     // Seconds as it will be shown in one second as it is shown now.
     Rational longer{1};
     if (!info.isStill && how.fps != before.fps) {
-        Rational own = info.frameRate.fps;
-        if (before.fps > Rational(0)) {  // the file's own rate, from under the one it is read at
-            auto raw = openMediaReader(path);
-            if (!raw) return raw.error();
-            own = raw.value()->info().frameRate.fps;
-        }
+        const Rational own = info.fileRate > Rational(0) ? info.fileRate : info.frameRate.fps;  // from under the one it is read at
         if (own <= Rational(0)) return makeError("this file does not say its frame rate");
         longer = info.frameRate.fps / (how.fps > Rational(0) ? how.fps : own);
     }
@@ -1334,6 +1330,7 @@ Result<void> Editor::interpretMedia(const std::string& path, const Interpretatio
                         if (mine(*c)) {
                             c->sourceIn = c->sourceIn * longer;
                             if (c->frameHold) c->frameHold = *c->frameHold * longer;
+                            for (Marker& m : c->markers) m.time = m.time * longer, m.duration = m.duration * longer;  // on their frames
                         }
                 return checkTimeline(seq, m_project->media);
             });

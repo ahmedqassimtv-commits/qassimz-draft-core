@@ -30,6 +30,8 @@ public:
     // Always the original file (export, probing real duration/format).
     Result<MediaReader*> originalReader(const std::string& path);
     Result<MediaInfo> probe(const std::string& path);
+    // A reader of its own for work beside the project (a scan, a measurement), giving the file as the project reads it.
+    Result<std::unique_ptr<MediaReader>> openOwn(const std::string& path) const;
     void clear();
 
     // Proxies: small, edit-friendly copies used for playback (like Premiere's "Toggle Proxies").

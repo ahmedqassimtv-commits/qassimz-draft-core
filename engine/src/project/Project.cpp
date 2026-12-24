@@ -74,6 +74,17 @@ Result<MediaReader*> MediaPool::open(const std::string& path, const std::string&
     return raw;
 }
 
+Result<std::unique_ptr<MediaReader>> MediaPool::openOwn(const std::string& path) const {
+    Interpretation how;
+    {
+        std::lock_guard lock(m_mutex);
+        if (const auto it = m_interpret.find(path); it != m_interpret.end()) how = it->second;
+    }
+    auto r = openMediaReader(path);
+    if (!r) return r.error();
+    return interpreted(std::move(r.value()), how);
+}
+
 Result<MediaInfo> MediaPool::probe(const std::string& path) {
     auto r = originalReader(path);
     if (!r) return r.error();

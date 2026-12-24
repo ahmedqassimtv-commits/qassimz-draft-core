@@ -1224,7 +1224,7 @@ int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone
         path = c->mediaPath;
         at = c->sourceTime(t).toDouble();
     }
-    auto reader = openMediaReader(path);
+    auto reader = p->project->media.openOwn(path);
     if (!reader) return fail(reader);
     const MediaInfo& info = reader.value()->info();
     if (!info.hasVideo) return fail("no picture in this file");
@@ -2178,8 +2178,7 @@ const char* qd_panel_json(qd_project* p) {
             h["fps"] = how->second.fps.toDouble();
             h["ignoreAlpha"] = how->second.ignoreAlpha;
             h["invertAlpha"] = how->second.invertAlpha;
-            if (how->second.fps > Rational(0))
-                if (auto own = openMediaReader(m.path)) h["fileFps"] = own.value()->info().frameRate.fps.toDouble();
+            if (const auto info = p->project->media.probe(m.path); info && info.value().fileRate > Rational(0)) h["fileFps"] = info.value().fileRate.toDouble();
             o["interpret"] = std::move(h);
         }
         auto info = p->project->media.probe(m.path);  // readers are cached by the media pool
@@ -2266,7 +2265,9 @@ int qd_media_scene_cuts(qd_project* p, const char* path, double from, double to,
     try {
     if (!path) { fail("null path"); return -1; }
     if (p) p->cancelPreviews = false;
-    auto r = findSceneCuts(path, secs(std::max(0.0, from)), secs(to), sensitivity, [&](double v) {
+    auto reader = p ? p->project->media.openOwn(path) : openMediaReader(path);
+    if (!reader) { fail(reader); return -1; }
+    auto r = findSceneCuts(*reader.value(), secs(std::max(0.0, from)), secs(to), sensitivity, [&](double v) {
         if (progress) progress(v, user);
     }, p ? &p->cancelPreviews : nullptr);
     if (!r) { fail(r); return -1; }

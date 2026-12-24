@@ -17,6 +17,7 @@ public:
     InterpretedReader(std::unique_ptr<MediaReader> inner, const Interpretation& how) : m_inner(std::move(inner)), m_how(how), m_info(m_inner->info()) {
         if (how.fps > Rational(0) && m_info.hasVideo && !m_info.isStill && m_info.frameRate.fps > Rational(0)) {
             m_rate = how.fps / m_info.frameRate.fps;
+            m_info.fileRate = m_info.frameRate.fps;
             m_info.frameRate = FrameRate{how.fps};
             m_info.duration = m_info.duration / m_rate;
         }

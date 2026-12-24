@@ -221,6 +221,10 @@ STEST(interpret_footage_reads_a_file_at_another_rate) {
         auto r = Renderer(*project).renderFrame(*seq, t, {1.0f, RenderBackend::Cpu});
         return r && r.value() ? r.value()->pixel(96, 54).r : -1.0f;
     };
+    Marker mark;
+    mark.id = generateId();
+    mark.time = Rational(14, 25);
+    clip.value()->markers.push_back(mark);
     const float first = colour(Time(1));
     const auto info = [&] { return project->media.probe(file).value(); };
     const double length = info().duration.toDouble();
@@ -229,6 +233,10 @@ STEST(interpret_footage_reads_a_file_at_another_rate) {
     ClipPtr c = seq->findClip(clip.value()->id).second;
     SCHECK(c && c->start == Time(1) && c->duration == Rational(10, 25) && c->sourceIn == Rational(1, 2));
     SCHECK(std::fabs(colour(Time(1)) - first) < 0.004f);  // the same frame of the file
+    SCHECK(c && c->markers.size() == 1 && c->markers[0].time == Rational(14, 20));  // on its frame
+    SCHECK(info().fileRate == Rational(25));
+    auto own = project->media.openOwn(file);  // what a scan or a measurement reads
+    SCHECK(own.ok() && own.value()->info().frameRate.fps == Rational(20));
     // 0.36 s on, the file has gone 7.2 of its frames and not 9: a darker one than before.
     const float later = colour(Rational(34, 25));
     ed.history().undo();
