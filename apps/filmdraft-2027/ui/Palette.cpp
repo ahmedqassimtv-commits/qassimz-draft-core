@@ -30,6 +30,8 @@ std::string titleCase(const std::string& s) {  // the menu bar's "GRAPHICS AND T
 std::vector<Editor::PaletteItem> Editor::paletteItems(const std::string& query) {
     std::vector<PaletteItem> out;
     const std::string q = lower(query);
+    // Found by the word it is shown with, and by its English one.
+    auto found = [&](const std::string& s) { return lower(s).find(q) != std::string::npos || (m_arabic && lower(arabicShown(s)).find(q) != std::string::npos); };
     // commands: every enabled row of the menu bar, with its path
     std::function<void(const std::vector<MenuItem>&, const std::string&)> walk = [&](const std::vector<MenuItem>& items, const std::string& path) {
         for (const auto& it : items) {
@@ -38,7 +40,7 @@ std::vector<Editor::PaletteItem> Editor::paletteItems(const std::string& query) 
                 walk(it.items, path + " › " + it.label);
                 continue;
             }
-            if (!it.enabled || lower(it.label).find(q) == std::string::npos) continue;
+            if (!it.enabled || !found(it.label)) continue;
             if (q.empty() && it.shortcut.empty()) continue;  // before a word is typed: the commands worth a key
             PaletteItem p;
             p.section = "COMMANDS";
@@ -53,7 +55,7 @@ std::vector<Editor::PaletteItem> Editor::paletteItems(const std::string& query) 
     if (q.empty()) return out;
     // the tools and other keyboard commands that are not in a menu
     for (const auto& [c, k] : m_keys)
-        if (lower(c).find(q) != std::string::npos &&
+        if (found(c) &&
             std::none_of(out.begin(), out.end(), [&](const PaletteItem& o) { return o.label == c; })) {
             PaletteItem p;
             p.section = "COMMANDS";
@@ -72,7 +74,7 @@ std::vector<Editor::PaletteItem> Editor::paletteItems(const std::string& query) 
         if (!catalog.at(group).isArray()) continue;
         for (const auto& e : catalog.at(group).asArray()) {
             const std::string kind = e.at("kind").isString() ? e.at("kind").asString() : (std::string(group) == "audio" ? "audio" : "");
-            if (kind == "generator" || lower(e.at("name").asString()).find(q) == std::string::npos) continue;
+            if (kind == "generator" || !found(e.at("name").asString())) continue;
             PaletteItem p;
             p.section = "EFFECTS";
             p.label = e.at("name").asString();

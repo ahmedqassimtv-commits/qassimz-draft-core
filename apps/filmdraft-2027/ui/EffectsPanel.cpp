@@ -82,7 +82,7 @@ void Editor::paintEffects(const Rect& b) {
     const bool wantGpu = m_fxFilter & 1u, wantYuv = m_fxFilter & 4u, wantFav = m_fxFilter & 8u;
     auto favourite = [this](const std::string& type) { return prefBool("Effects", "favourite:" + type, false); };
     auto add = [&](const std::string& folder, const std::string& cat, Item it) {
-        if (!matches(it.name, m_fxSearch) || (wantGpu && !it.gpu) || wantYuv || (wantFav && !favourite(it.type))) return;
+        if ((!matches(it.name, m_fxSearch) && !(m_arabic && matches(arabicShown(it.name), m_fxSearch))) || (wantGpu && !it.gpu) || wantYuv || (wantFav && !favourite(it.type))) return;
         tree[folder][cat].push_back(std::move(it));
     };
     if (catalog.at("video").isArray())

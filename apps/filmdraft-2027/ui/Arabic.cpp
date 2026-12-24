@@ -8,15 +8,15 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
+#include "ArabicEffects.h"
 #include "Editor.h"
 
 namespace fd {
 
 namespace {
-struct Pair {
-    std::string_view en, ar;
-};
+using Pair = ArabicPair;
 // Read off boards RTL-Home and RTL-Main, pair by pair.
 // The owner's glossary (approved 20 December, page 1 of the string list): one Arabic word per concept, and every
 // other entry follows these. A term corrected here is corrected everywhere it is used, because the table is the only
@@ -1801,10 +1801,15 @@ constexpr Prefix kPrefixes[] = {
 std::string arabicShown(std::string_view en) {
     // The glossary is looked up first: it is the word the owner settled for the concept, so it wins over any other
     // entry that happens to spell the same English word.
-    for (const auto& p : kGlossary)
-        if (p.en == en) return std::string(p.ar);
-    for (const auto& p : kStrings)
-        if (p.en == en) return std::string(p.ar);
+    // The first word to come in for a string stays. (Every line on the screen asks, at every frame: hence a table.)
+    static const auto words = [] {
+        std::unordered_map<std::string_view, std::string_view> all;
+        for (const auto& p : kGlossary) all.emplace(p.en, p.ar);
+        for (const auto& p : kStrings) all.emplace(p.en, p.ar);
+        for (const auto& p : arabicOfEffects()) all.emplace(p.en, p.ar);
+        return all;
+    }();
+    if (const auto it = words.find(en); it != words.end()) return std::string(it->second);
     for (const auto& p : kPrefixes)
         if (en.size() > p.en.size() && en.substr(0, p.en.size()) == p.en) {
             // After an Arabic word a number and its unit ("7.8 GB") would change places; a left-to-right mark holds them.

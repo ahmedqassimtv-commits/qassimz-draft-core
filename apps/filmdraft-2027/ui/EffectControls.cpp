@@ -62,7 +62,11 @@ std::vector<std::string> effectRowPlan(const Json& spec, const std::vector<std::
             used[std::size_t(match)] = true;
             plan.push_back("live:" + std::to_string(match));
         } else {
-            plan.push_back("board:" + row.at("label").asString());
+            // A title and a sentence are drawn as they are. A value without a value is a state the board was drawn in
+            // ("Tracked 412 of 412 frames"): nothing of this clip, so it is not shown.
+            const std::string kind = row.at("kind").isString() ? row.at("kind").asString() : std::string();
+            if (kind == "value" && row.at("value").isString() && row.at("value").asString().empty()) continue;
+            plan.push_back((kind == "heading" ? "head:" : kind == "note" ? "note:" : "board:") + label);
         }
     }
     for (std::size_t i = 0; i < engineLabels.size(); ++i)
