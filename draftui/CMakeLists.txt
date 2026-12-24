@@ -13,6 +13,7 @@ endif()
 add_library(draftui STATIC
   ${DRAFTUI_CANVAS}
   src/Controls.cpp
+  src/Gauges.cpp
   src/Board.cpp
   src/Theme.cpp
   src/ResourcePack.cpp
