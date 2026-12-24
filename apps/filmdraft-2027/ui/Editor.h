@@ -511,6 +511,7 @@ public:
     }
     double positionForTests() const { return m_position; }
     std::string shownTimeForTests(double t) const { return shownTime(t); }
+    std::string shortcutForTests(const std::string& command) const { return shortcutOf(command); }
     // The Title tool's own writes, for the tests (a handle drag needs a painted window; these are what it calls)
     void titleMoveForTests(double dx, double dy) { moveTitleGroup(m_title, dx, dy); }
     void titleScaleForTests(double k) {
@@ -1109,6 +1110,14 @@ private:
     void paintTrimMode(const Rect& b);
     // Shortcuts.cpp
     std::vector<std::pair<std::string, std::string>> m_keys, m_keysBefore;  // command, key
+    // Sets of shortcuts kept under a name (Keyboard Shortcuts > Save As…), in the settings folder.
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> m_keySets;
+    bool m_kbNaming = false;  // Save As… waits for the name
+    std::string shortcutSetsFile() const;
+    void loadShortcutSets();
+    bool saveShortcutSets();
+    std::string shortcutSetNow() const;  // the set the keys are now: "" the program's own, "?" none of them
+    void nameShortcutSet();
     std::string m_kbKey, m_kbAssign, m_kbCommand;
     unsigned m_kbMods = 0;
     float m_kbScroll = 0;

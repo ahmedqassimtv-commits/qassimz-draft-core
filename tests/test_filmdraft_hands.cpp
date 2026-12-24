@@ -65,6 +65,8 @@ struct FakeHost : fd::Host {
     std::vector<std::string> revealed;
     std::string saveFile(const std::string&, const std::vector<fd::FileType>&, const std::string&, const std::string&) override { return saveTo; }
     std::string saveTo;              // what the save dialog answers
+    std::string copied;
+    void copyText(const std::string& text) override { copied = text; }
     int answer = 1;                  // what ask() answers
     std::vector<std::string> asks;  // every dialog the interface put in front of the person, in order
     int ask(const std::string& title, const std::string& message, int, const std::vector<std::string>&) override {
@@ -1752,4 +1754,40 @@ FTEST(filmdraft_sequences_are_items_of_the_project_panel) {
     FCHECK(sequences() == 1 && d.ed.sequenceForTests() == d.seq && d.ed.clipCountForTests() == 3);
     for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
     FCHECK(d.host.asks.empty());
+}
+
+// Keyboard Shortcuts: a set of keys kept under a name, chosen again, copied out and deleted.
+FTEST(filmdraft_sets_of_shortcuts_are_kept_under_names) {
+    Desk d("qd-hands-key-sets");
+    if (!d.ready) return;
+    const auto press = [&](const char* id) { const auto [x, y] = d.spot(id); d.ed.mouseMove(x, y, 0, false); d.ed.mouseDown(x, y, 0, false, 0); d.ed.mouseUp(x, y, 0); d.paint(); };
+    const auto preset = [&](const char* row) { d.host.answers = {row}; press("kb:preset"); };
+    d.ed.command("Keyboard Shortcuts…");
+    d.paint();
+    const std::string own = d.ed.shortcutForTests("Undo");
+    press("kb:cmd:Add Edit");
+    press("kb:clear");  // this set has no key for it
+    FCHECK(d.ed.shortcutForTests("Add Edit").empty());
+    press("kb:saveas");
+    for (const char ch : std::string("Mine")) d.ed.character(static_cast<unsigned char>(ch));
+    d.paint();
+    d.ed.key(fd::KeyEnter, 0);
+    d.paint();
+    preset("0");
+    FCHECK(!d.ed.shortcutForTests("Add Edit").empty() && d.ed.shortcutForTests("Undo") == own);
+    preset("1");
+    FCHECK(d.ed.shortcutForTests("Add Edit").empty() && d.ed.shortcutForTests("Undo") == own);
+    press("kb:copy");
+    FCHECK(d.host.copied.find("Undo\tCtrl+Z\r\n") != std::string::npos);
+    press("kb:ok");
+    d.ed.command("Keyboard Shortcuts…");  // read back from the disk
+    d.paint();
+    d.host.answer = 0;  // yes
+    press("kb:delete");
+    FCHECK(d.host.asks.size() == 1 && d.host.asks[0].find("Mine") != std::string::npos);
+    FCHECK(d.ed.shortcutForTests("Add Edit").empty());  // the keys stay as they are
+    preset("0");
+    FCHECK(!d.ed.shortcutForTests("Add Edit").empty());
+    preset("1");  // gone from the list
+    FCHECK(!d.ed.shortcutForTests("Add Edit").empty());
 }

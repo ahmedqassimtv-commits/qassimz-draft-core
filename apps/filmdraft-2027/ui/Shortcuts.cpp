@@ -342,6 +342,73 @@ void Editor::saveShortcuts() {
     writeOwned(std::filesystem::path(shortcutFile()), root.dump(), "the shortcuts you have set");
 }
 
+std::string Editor::shortcutSetsFile() const {
+    return (std::filesystem::path(m_host.settingsDir()) / "Keyboard Shortcuts" / "Sets.json").string();
+}
+
+void Editor::loadShortcutSets() {
+    m_keySets.clear();
+    std::ifstream in(std::filesystem::path(shortcutSetsFile()), std::ios::binary);
+    if (!in) return;
+    std::stringstream ss;
+    ss << in.rdbuf();
+    const auto j = Json::parse(ss.str());
+    if (!j || !j.value().isObject() || !j.value().at("sets").isObject()) return;
+    for (const auto& [name, commands] : j.value().at("sets").asObject()) {
+        if (name.empty() || !commands.isObject()) continue;
+        auto& set = m_keySets[name];
+        for (const auto& [command, keys] : commands.asObject())
+            if (keys.isArray())
+                for (const Json& k : keys.asArray())
+                    if (k.isString() && !k.asString().empty()) set.emplace_back(currentName(command), k.asString());
+    }
+}
+
+bool Editor::saveShortcutSets() {
+    Json sets = Json::object();
+    for (const auto& [name, keys] : m_keySets) {
+        Json commands = Json::object();
+        for (const auto& [command, key] : keys) {
+            if (!commands.contains(command)) commands[command] = Json::array();
+            commands[command].push(key);
+        }
+        sets[name] = std::move(commands);
+    }
+    Json root = Json::object();
+    root["version"] = 1;
+    root["sets"] = std::move(sets);
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(shortcutSetsFile()).parent_path(), ec);
+    return writeOwned(std::filesystem::path(shortcutSetsFile()), root.dump(), "your sets of shortcuts");
+}
+
+std::string Editor::shortcutSetNow() const {
+    const auto sorted = [](std::vector<std::pair<std::string, std::string>> keys) {
+        std::ranges::sort(keys);
+        return keys;
+    };
+    const auto now = sorted(m_keys);
+    if (now == sorted({defaultKeys().begin(), defaultKeys().end()})) return {};
+    for (const auto& [name, keys] : m_keySets)
+        if (now == sorted(keys)) return name;
+    return "?";
+}
+
+// The name typed after Save As…: the keys as they are now go under it, over a set that had it.
+void Editor::nameShortcutSet() {
+    std::string name = m_dialog ? m_dialog->text["name"] : std::string();
+    name.erase(0, std::min(name.find_first_not_of(' '), name.size()));
+    name.erase(name.find_last_not_of(' ') + 1);
+    if (name.empty() || name == "?" || name == "FilmDraft Pro Default") return;
+    if (m_keySets.count(name) && m_host.ask("Save As", "A set named \"" + name + "\" is there already. Replace it?", 2) != 0) return;
+    m_keySets[name] = m_keys;
+    if (!saveShortcutSets()) return;
+    m_kbNaming = false;
+    m_editId.clear();
+    m_editText = nullptr;
+    m_host.invalidate();
+}
+
 std::string Editor::shortcutOf(const std::string& command) const {
     for (const auto& [c, k] : m_keys)
         if (c == command) return k;
@@ -684,6 +751,8 @@ void Editor::openShortcuts() {
     m_kbKey.clear();
     m_kbMods = 0;
     m_kbAssign.clear();
+    m_kbNaming = false;
+    loadShortcutSets();
     m_dialog = d;
     m_editId.clear();
     m_editText = nullptr;
@@ -692,6 +761,16 @@ void Editor::openShortcuts() {
 
 // While a command's shortcut cell waits for keys, the next key (with its modifiers) is its new shortcut.
 bool Editor::shortcutsDialogKey(int vk, unsigned mods) {
+    if (m_kbNaming) {
+        if (vk == KeyEnter) nameShortcutSet();
+        else if (vk == KeyEscape) {
+            m_kbNaming = false;
+            m_editId.clear();
+            m_editText = nullptr;
+            m_host.invalidate();
+        } else return false;  // the field takes it
+        return true;
+    }
     if (m_kbAssign.empty()) {
         if (vk != KeyEscape || !m_editId.empty()) return false;
         m_keys = m_keysBefore;  // Esc is Cancel
@@ -726,12 +805,50 @@ void Editor::paintShortcuts(const Rect& card) {
     };
     // top row: preset, Save As…, Delete, Copy To Clipboard; keyboard layout
     text("Preset:", R(18, 22, 72, 14), 12 * k, C::text);
-    const bool custom = m_keys != std::vector<std::pair<std::string, std::string>>(defaultKeys().begin(), defaultKeys().end());
-    int preset = 0;
-    choiceField("kb:preset", R(94, 16, 252, 26), {custom ? "Custom" : "FilmDraft Pro Default"}, preset, [](int) {});
-    pill("kb:saveas", R(376, 16, 81, 26), "Save As…", false, nullptr);
-    pill("kb:delete", R(467, 16, 63, 26), "Delete", false, nullptr);
-    pill("kb:copy", R(540, 16, 131, 26), "Copy To Clipboard", false, nullptr);
+    const std::string now = shortcutSetNow();
+    if (m_kbNaming) {
+        textField("kb:name", R(94, 16, 252, 26), d.text["name"], "Name of the set");
+        const bool named = d.text["name"].find_first_not_of(' ') != std::string::npos;
+        pill("kb:saveas", R(376, 16, 81, 26), "Save", named, [this] { nameShortcutSet(); });
+        pill("kb:delete", R(467, 16, 63, 26), "Cancel", true, [this] {
+            m_kbNaming = false;
+            m_editId.clear();
+            m_editText = nullptr;
+        });
+    } else {
+        std::vector<std::string> names{"FilmDraft Pro Default"};
+        for (const auto& [name, keys] : m_keySets) names.push_back(name);
+        int preset = now.empty() ? 0 : int(std::ranges::find(names, now) - names.begin());
+        if (now == "?") names.emplace_back("Custom");
+        choiceField("kb:preset", R(94, 16, 252, 26), names, preset, [this, names](int i) {
+            if (i == 0) m_keys.assign(defaultKeys().begin(), defaultKeys().end());
+            else if (i > 0 && i < int(names.size()))
+                if (const auto set = m_keySets.find(names[std::size_t(i)]); set != m_keySets.end()) m_keys = set->second;
+        });
+        pill("kb:saveas", R(376, 16, 81, 26), "Save As…", true, [this] {
+            m_kbNaming = true;
+            m_kbAssign.clear();
+            const std::string from = shortcutSetNow();
+            std::string& name = m_dialog->text["name"];
+            name = from == "?" ? std::string() : from;
+            m_editId = "kb:name";
+            m_editText = nullptr;
+            m_caret = name.size();
+        });
+        pill("kb:delete", R(467, 16, 63, 26), "Delete", m_keySets.count(now) != 0, [this, now] {
+            if (m_host.ask("Delete", "Delete the set \"" + now + "\"? The keys stay as they are now.", 2) != 0) return;
+            m_keySets.erase(now);
+            saveShortcutSets();
+        });
+    }
+    pill("kb:copy", R(540, 16, 131, 26), "Copy To Clipboard", true, [this] {
+        std::map<std::string, std::string> rows;
+        for (const auto& [command, key] : m_keys) rows[command] += (rows[command].empty() ? "" : ", ") + key;
+        std::string all;
+        for (const auto& [command, keys] : rows) all += command + "\t" + keys + "\r\n";
+        m_host.copyText(all);
+        say(shownText("The list of shortcuts is on the clipboard"));
+    });
     text("Keyboard Layout:", R(1325, 22, 105, 14), 12 * k, C::text);
     int layout = 0;
     choiceField("kb:layout", R(1432, 16, 70, 26), {"en"}, layout, [](int) {});
