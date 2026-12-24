@@ -66,6 +66,8 @@ struct FakeHost : fd::Host {
     std::string saveFile(const std::string&, const std::vector<fd::FileType>&, const std::string&, const std::string&) override { return saveTo; }
     std::string saveTo;              // what the save dialog answers
     std::string copied;
+    std::vector<std::string> raised;
+    void raisePanel(const std::string& panel) override { raised.push_back(panel); }
     void copyText(const std::string& text) override { copied = text; }
     std::string clipboardText() override { return copied; }
     int answer = 1;                  // what ask() answers
@@ -1939,4 +1941,100 @@ FTEST(filmdraft_cameras_are_chosen_for_a_shot_or_cut_to) {
     FCHECK(d.ed.key('1', 0) && d.ed.activeAngleForTests() == 0 && is(d.at(whole), 8, 2));
     d.ed.seekForTests(11);
     FCHECK(d.ed.activeAngleForTests() == 1);
+}
+
+// A panel in a window of its own: undocked, worked in, dragged from into the timeline, and put back.
+FTEST(filmdraft_a_panel_floats_in_its_own_window) {
+    const std::string file = twoShots();
+    Desk d("qd-hands-floating");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const char* files[] = {file.c_str()};
+    (void)qd_media_import(p, files, 1, 0);
+    d.ed.refreshForTests();
+    auto made = draftui::Canvas::create(500, 400, draftui::Scale(1.0f));
+    if (!made) return;
+    auto& window = *made.value();
+    FCHECK(window.loadFonts(QD_DRAFTUI_FONTS).ok());
+    const auto paintIt = [&](const std::string& panel) {
+        window.begin();
+        d.ed.paintFloating(window, panel, 500, 400);
+        FCHECK(window.end().ok());
+    };
+    const auto docked = [&](const std::string& panel) { return !d.tabsOf(panel).empty(); };
+
+    // From its menu; the workspace closes over the place it had, and the menu then offers the way back.
+    const auto [tx, ty] = d.spot("tab:project");
+    d.host.answers = {"Undock Panel"};
+    d.ed.mouseDown(tx, ty, 1, false, 0);
+    d.ed.mouseUp(tx, ty, 1);
+    d.paint();
+    FCHECK(!docked("project") && d.ed.floating().size() == 1 && d.ed.floating()[0].panel == "project" && !d.ed.floating()[0].onScreen);
+    FCHECK(d.ed.checkedForTests("Project"));
+    d.ed.floatMoved("project", 1500, 80, 500, 400);
+    paintIt("project");
+    d.paint();
+    paintIt("project");
+    FCHECK(!d.ed.controlPoint("media:0", nullptr, nullptr));  // not in the program's window
+    d.ed.pointerOn("project");
+    float mx = 0, my = 0;
+    FCHECK(d.ed.controlPoint("media:0", &mx, &my) && mx < 500 && my < 400);
+
+    // Dragged out of its window and let go on a track in the other one.
+    const auto before = d.ed.clipCountForTests();
+    d.ed.mouseMove(mx, my, 0, false);
+    d.ed.mouseDown(mx, my, 0, false, 0);
+    d.ed.mouseMove(mx + 40, my, 0, true);
+    FCHECK(d.ed.dragsAcross());
+    d.ed.pointerOn("");
+    d.paint();
+    const float trackY = d.spot("trk:target:V1").second, at = d.ed.timeXForTests(8);
+    d.ed.mouseMove(at, trackY, 0, true);
+    d.paint();
+    paintIt("project");  // drawing one window leaves the hand where it is
+    d.ed.mouseUp(at, trackY, 0);
+    FCHECK(d.ed.clipCountForTests() == before + 2 && near(qd_sequence_duration(p, d.seq), 10));
+
+    // Its shortcut brings its window to the front; a new start finds it where it stood.
+    FCHECK(d.ed.key('1', kShift) && d.host.raised == std::vector<std::string>{"project"} && d.ed.floating().size() == 1);
+    {
+        fd::Editor again(d.host, paths());
+        std::string err;
+        FCHECK(again.load(err) && again.newProject());
+        FCHECK(again.floating().size() == 1 && again.floating()[0].x == 1500 && again.floating()[0].onScreen);
+    }
+    // A double-click on its tab puts it back beside the panels it was with.
+    d.ed.pointerOn("project");
+    float bx = 0, by = 0;
+    FCHECK(d.ed.controlPoint("tab:project", &bx, &by));
+    d.ed.mouseDown(bx, by, 0, true, 0);
+    d.ed.mouseUp(bx, by, 0);
+    d.paint();
+    FCHECK(docked("project") && d.ed.floating().empty() && d.tabsOf("project").size() > 1);
+
+    // Its tab let go outside the window undocks it there, and carried back in it docks.
+    const auto [px, py] = d.spot("tab:project");
+    d.drag(px, py, 1600, 300);
+    FCHECK(d.ed.floating().size() == 1 && near(d.ed.floating()[0].x, 1540));
+    d.ed.floatMoved("project", 1540, 286, 500, 400);
+    paintIt("project");
+    d.ed.pointerOn("project");
+    FCHECK(d.ed.controlPoint("tab:project", &bx, &by));
+    d.ed.mouseDown(bx, by, 0, false, 0);
+    d.ed.mouseMove(bx + 30, by + 30, 0, true);
+    d.ed.pointerOn("");
+    const auto home = d.group("properties");
+    d.ed.mouseMove(home.x + 12, home.y + 12, 0, true);
+    d.paint();
+    d.ed.mouseUp(home.x + 12, home.y + 12, 0);
+    d.paint();
+    FCHECK(d.ed.floating().empty() && docked("project") && d.group("project").x == d.group("properties").x);
+
+    // A workspace that holds it takes it back.
+    FCHECK(d.ed.undockForTests("effects"));
+    d.ed.command("workspace:Color");
+    d.ed.command("workspace:Editing");
+    d.paint();
+    for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
+    FCHECK(d.host.asks.empty());
 }

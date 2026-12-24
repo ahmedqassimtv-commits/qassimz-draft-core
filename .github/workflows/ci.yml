@@ -1434,6 +1434,47 @@ jobs:
             dropdown.log
             dropdown.err
           if-no-files-found: warn
+      # A panel in a window of its own: the picture is of the screen, so both windows are in it, and the place the window
+      # reports in the settings proves that Windows made it.
+      - name: A floating panel, as a picture
+        if: ${{ !cancelled() }}  # one picture that fails does not hide what the next would say
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $exe = Get-ChildItem -Path build\windows-release -Filter FilmDraftPro2027.exe -Recurse | Select-Object -First 1
+          if (-not $exe) { Write-Error 'FilmDraftPro2027.exe was not produced by this build'; exit 1 }
+          $env:PATH = "$PWD\build\windows-release\vcpkg_installed\x64-windows-release\bin;$env:PATH"
+          $settings = Join-Path $env:LOCALAPPDATA 'FilmDraft Pro'
+          New-Item -ItemType Directory -Force -Path $settings | Out-Null
+          $prefs = Join-Path $settings 'preferences.json'
+          Set-Content -Path $prefs -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          Remove-Item -Recurse -Force (Join-Path $settings 'Recovery') -ErrorAction SilentlyContinue
+          Set-Content -Path float-steps.json -Value '[["project.create",{"name":"Floating"}],["ui.command",{"name":"Undock Panel"}]]' -Encoding utf8
+          $env:FILMDRAFT_SCRIPT = "$PWD\float-steps.json"
+          $env:FILMDRAFT_SCRIPT_AFTER_PAINT = '1'
+          $env:FILMDRAFT_SIZE = '1200x800'
+          $env:FILMDRAFT_SHOT = "$PWD\floating.png"
+          $env:FILMDRAFT_SHOT_SCREEN = '1'
+          $failed = $false
+          $p = Start-Process -FilePath $exe.FullName -PassThru -RedirectStandardOutput floating.log -RedirectStandardError floating.err
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); Write-Host 'HANG: the program did not close within 60 s'; $failed = $true }
+          elseif ($p.ExitCode -ne 0) { Write-Host "the program exited with $($p.ExitCode)"; $failed = $true }
+          if (-not (Test-Path floating.png)) { Write-Host 'no picture was saved'; $failed = $true }
+          $kept = Get-Content -Raw $prefs
+          if ($kept -notmatch 'Workspace/Floating' -or $kept -notmatch '"panel"') { Write-Host "no floating window stood on the screen: $kept"; $failed = $true }
+          Get-Content floating.log, floating.err -ErrorAction SilentlyContinue | Write-Host
+          Set-Content -Path $prefs -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
+          if ($failed) { Write-Error 'the floating panel step failed; the lines above say why'; exit 1 }
+      - name: Keep the floating panel picture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: filmdraft2027-floating
+          path: |
+            floating.png
+            floating.log
+            floating.err
+          if-no-files-found: warn
       # The zoom ladder, at both ends: the same project and clip, zoomed out to a tenth of the fit zoom and in to four
       # times it. A ladder whose rows are all legal is what gives the two zoom controls a range to move over, so the
       # pictures have to show the timeline at two zooms the ladder offers - and the step compares them, because two

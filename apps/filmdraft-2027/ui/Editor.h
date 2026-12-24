@@ -95,6 +95,7 @@ public:
     // Edit Original: a media file in the program this computer opens it with. Files that are not media are not opened.
     virtual void openFile(const std::string& path) { (void)path; }
     virtual void setFullScreen(bool on) { (void)on; }  // the window without its frame, over the whole screen
+    virtual void raisePanel(const std::string& panel) { (void)panel; }  // the window of a floating panel, to the front
     virtual void copyText(const std::string& text) { (void)text; }  // onto the clipboard
     virtual std::string clipboardText() { return {}; }              // the words on it
     virtual void invalidate() = 0;
@@ -200,6 +201,20 @@ public:
     void mouseMove(float x, float y, unsigned mods, bool leftDown);
     void mouseUp(float x, float y, int button);
     void mouseLeave();
+    // A panel in a window of its own (Undock Panel). The host keeps one window for each: it calls pointerOn before what the
+    // pointer does in it, paintFloating to draw it, floatMoved when it has been moved, dockPanel when it is closed.
+    struct Floating {
+        std::string panel, title, beside;  // beside: a panel it was in a group with
+        float x = 0, y = 0, w = 0, h = 0;  // on the screen; until it has stood there, in the program's window
+        bool onScreen = false;
+    };
+    std::vector<Floating> floating() const;  // the windows there should be now
+    void paintFloating(draftui::Canvas& c, const std::string& panel, float width, float height);
+    void pointerOn(const std::string& surface);
+    void floatMoved(const std::string& panel, float x, float y, float w, float h);
+    void dockPanel(const std::string& panel);
+    bool dragsAcross() const { return m_drag && m_carried != Carried::None; }  // what is in the hand can be let go in another window
+    bool undockForTests(const std::string& panel) { return undock(panel); }
     void modifiers(unsigned mods);  // Ctrl, Shift or Alt went down or up while the pointer stands still
     void wheel(float x, float y, float notches, unsigned mods);
     bool key(int vk, unsigned mods);
@@ -1716,6 +1731,31 @@ private:
         return x >= h.r.x && y >= h.r.y && x < h.r.right() && y < h.r.bottom();
     }
     bool m_mouseIn = false;
+    // Floating.cpp: what one window has of its own; "" is the program's window, else the panel that floats in it
+    struct Surface {
+        std::deque<Hit> hits;
+        float w = 0, h = 0;
+        Mouse mouse{-1e5f, -1e5f, 0};
+    };
+    std::map<std::string, Surface> m_surfaces;  // of the ones that are not being worked on
+    std::string m_surface;
+    std::vector<Floating> m_floating;
+    void useSurface(const std::string& surface);
+    struct OnSurface {  // for as long as it lives
+        Editor& ed;
+        std::string was;
+        OnSurface(Editor& e, const std::string& s) : ed(e), was(e.m_surface) { ed.useSurface(s); }
+        ~OnSurface() { ed.useSurface(was.empty() || ed.floats(was) ? was : std::string()); }
+        OnSurface(const OnSurface&) = delete;
+        OnSurface& operator=(const OnSurface&) = delete;
+    };
+    Floating* floats(const std::string& panel);
+    const Floating* floats(const std::string& panel) const;
+    bool here(const std::string& panel) const;  // the panel is in the window the pointer is in
+    bool undock(const std::string& panel, std::optional<Mouse> at = {});
+    void dropFloating(const std::string& panel);
+    void keepFloating();
+    void loadFloating();
     std::optional<Drag> m_drag;
     std::vector<std::pair<Rect, int>> m_barTitles;  // menu-bar titles, for sliding between open menus
     int m_openBar = -1;

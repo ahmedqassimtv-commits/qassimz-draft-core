@@ -35,6 +35,7 @@ void Editor::paint(Canvas& c, float width, float height) {
         std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
         ~Took() { ms += (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count() - ms) * 0.2; }
     } took{m_paintMs};
+    const OnSurface on(*this, "");
     m_paintedPosition = m_position;
     m_c = &c;
     m_w = width;
@@ -615,6 +616,7 @@ std::string Editor::panelTitle(const std::string& id) const {
     for (const auto& g : m_groups)
         for (std::size_t i = 0; i < g.panels.size(); ++i)
             if (g.panels[i] == id) return g.titles[i];
+    if (const Floating* f = floats(id)) return f->title;
     return id;
 }
 
@@ -792,6 +794,10 @@ void Editor::panelMenu(const std::string& panel, float x, float y) {
         if (it.label == "Thumbnails") { it.enabled = panel == "project"; it.checked = panel == "project" && !m_listView; }
         if (it.label == "List") { it.enabled = panel == "project"; it.checked = panel == "project" && m_listView; }
         if (it.label == "Close Panel" || it.label == "Close Other Panels in Group" || it.label == "Maximize Panel") it.enabled = true;
+        if (it.label == "Undock Panel") {
+            it.enabled = true;
+            if (floats(panel)) it.label = it.command = "Dock Panel";
+        }
     }
     if (panel == "lumetri_color") {
         MenuItem line, one;

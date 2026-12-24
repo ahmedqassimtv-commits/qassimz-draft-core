@@ -229,6 +229,8 @@ constexpr Pair kStrings[] = {
     {"Basic", "أساسي"},
     {"Blur & Sharpen", "الضبابية والحدة"},
     {"Channel", "القنوات"},
+    {"The last panel stays in the window", "تبقى آخر لوحة في النافذة"},
+    {"Dock Panel", "إرجاع اللوحة"},
     {"Cut to Camera 8", "قص إلى الكاميرا 8"},
     {"Cut to Camera 7", "قص إلى الكاميرا 7"},
     {"Cut to Camera 6", "قص إلى الكاميرا 6"},

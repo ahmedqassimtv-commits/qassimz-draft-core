@@ -144,16 +144,18 @@ void Editor::paintEffects(const Rect& b) {
                           if (m_carried != Carried::Effect) return;
                           m_carried = Carried::None;
                           // onto Effect Controls: the clip that is shown there
-                          for (const auto& g : m_groups)
-                              if (inside(g.r, mm.x, mm.y) && g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))] == "effect_controls") {
-                                  for (const auto& c : m_clips)
-                                      if (c.id == m_effectClip && c.track < m_tracks.size()) {
-                                          applyEffect(item.type, item.kind, c.id, m_tracks[c.track].id);
-                                          return;
-                                      }
-                                  return;
-                              }
-                          if (!inside(m_tlArea, m_mouse.x, m_mouse.y)) return;  // the timeline is never mirrored
+                          const bool controls = m_surface == "effect_controls" || (m_surface.empty() && std::ranges::any_of(m_groups, [&](const Group& g) {
+                              return inside(g.r, mm.x, mm.y) && g.panels[std::size_t(std::clamp(g.active, 0, int(g.panels.size()) - 1))] == "effect_controls";
+                          }));
+                          if (controls) {
+                              for (const auto& c : m_clips)
+                                  if (c.id == m_effectClip && c.track < m_tracks.size()) {
+                                      applyEffect(item.type, item.kind, c.id, m_tracks[c.track].id);
+                                      return;
+                                  }
+                              return;
+                          }
+                          if (!here("timeline") || !inside(m_tlArea, m_mouse.x, m_mouse.y)) return;  // the timeline is never mirrored
                           const double at = xToTime(m_mouse.x);
                           for (const auto& c : m_clips) {
                               const TrackView& t = m_tracks[c.track];

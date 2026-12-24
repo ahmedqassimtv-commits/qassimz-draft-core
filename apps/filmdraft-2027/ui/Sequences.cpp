@@ -68,7 +68,7 @@ void Editor::paintSequenceTile(const Rect& area, const ProjectRow& r, float x, f
 std::optional<Editor::Drop> Editor::sequenceDrop(const Mouse& mm) {
     m_snapLine.reset();
     const auto s = std::ranges::find(m_sequences, m_pickedSequence, &SequenceView::id);
-    if (s == m_sequences.end() || !m_seq || !inside(m_tlArea, mm.x, mm.y)) return std::nullopt;
+    if (s == m_sequences.end() || !m_seq || !here("timeline") || !inside(m_tlArea, mm.x, mm.y)) return std::nullopt;
     Drop d;
     for (const auto& t : m_tracks)
         if (onTrack(t, mm.y)) (t.video ? d.video : d.audio) = t.id;

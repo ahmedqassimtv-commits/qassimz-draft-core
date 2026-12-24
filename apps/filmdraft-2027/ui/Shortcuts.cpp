@@ -613,7 +613,8 @@ bool Editor::runShortcut(const std::string& cmd) {
             {"Media Browser", "media_browser"}, {"Audio Clip Mixer", "audio_clip_mixer"}};
         if (const auto id = kId.find(cmd); id != kId.end()) {
             if (!checked(id->first)) command(id->first);
-            workspaceCall("workspace.activate", "\"panel\":\"" + id->second + "\"");
+            if (floats(id->second)) m_host.raisePanel(id->second);
+            else workspaceCall("workspace.activate", "\"panel\":\"" + id->second + "\"");
             m_focus = id->second;
             m_sourceActive = id->second == "source" && m_src.pb;
             m_host.invalidate();

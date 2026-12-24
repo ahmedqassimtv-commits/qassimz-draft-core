@@ -48,6 +48,7 @@ void Editor::stepView() {
 // A drag held at the edge of the view brings more of the timeline in, for as long as it is held there.
 bool Editor::edgeScroll(double seconds) {
     if (!m_drag || !m_tlArea.w || !((m_gesture.on && m_gesture.moved) || m_scrubbing || m_carried == Carried::Media || m_carried == Carried::Sequence)) return false;
+    if (!here("timeline")) return false;
     if ((m_carried == Carried::Media || m_carried == Carried::Sequence) && (m_mouse.y < m_tlArea.y || m_mouse.y > m_tlArea.bottom() || m_mouse.x < m_tlArea.x || m_mouse.x > m_tlArea.right())) return false;
     const double by = timeline::edgeSpeed(m_mouse.x, m_tlArea.x, m_tlArea.right()) * seconds / m_pxPerSec;
     const double to = std::max(0.0, m_scrollSec + by);
