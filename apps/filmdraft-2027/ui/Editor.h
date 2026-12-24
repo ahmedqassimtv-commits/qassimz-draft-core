@@ -1949,6 +1949,7 @@ public:
     struct DeviceList {
         std::mutex m;
         qd::Json devices = qd::Json::array();
+        qd::Json inputs = qd::Json::array();  // the microphones
         bool asking = false, fresh = false;
         std::chrono::steady_clock::time_point at{};
     };

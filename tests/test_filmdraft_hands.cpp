@@ -909,6 +909,31 @@ FTEST(filmdraft_an_open_tracks_header_does_its_work) {
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
     d.paint();
     FCHECK(press("trk:mic:A1") && d.ed.clipCountForTests() == clips + 1);
+    // The microphone chosen in Preferences is the one that is recorded: here the engine's silent one, not the one that hums.
+    std::string silent;
+    const auto inputs = qd::Json::parse(qd_audio_capture_devices_json());
+    for (const auto& in : inputs.value().asArray())
+        if (in.at("id").asString() == "virtual:silence") silent = in.at("name").asString();
+    FCHECK(!silent.empty());
+    const auto loudest = [&] {
+        double most = -1;  // no file at all is not silence
+        for (const auto& e : std::filesystem::recursive_directory_iterator(d.host.dir))
+            if (e.path().extension() == ".wav" && e.path().string().find("02") != std::string::npos) {
+                std::ifstream in(e.path(), std::ios::binary);
+                in.seekg(44);
+                for (std::int16_t s; in.read(reinterpret_cast<char*>(&s), 2);) most = std::max(most, std::fabs(double(s)));
+            }
+        return most;
+    };
+    std::ofstream(d.host.dir + "/preferences.json") << "{\"Audio Hardware/Default input\":\"" + silent + "\"}";
+    d.ed.reloadPrefsForTests();
+    d.ed.seekForTests(1.5);
+    d.paint();
+    FCHECK(press("trk:mic:A1"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    d.paint();
+    FCHECK(press("trk:mic:A1") && d.ed.clipCountForTests() >= clips + 2);
+    FCHECK(loudest() == 0);
 #endif
 }
 

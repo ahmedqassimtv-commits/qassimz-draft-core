@@ -136,6 +136,16 @@ void Editor::startVoice(std::size_t track) {
     v.track = m_tracks[track].id;
     v.from = m_position;
     v.path = textOf(file);
+    // The microphone chosen in Preferences, by the id the engine knows it by. One that is not plugged in any more leaves
+    // the computer's own default, and the person is told: a voice recorded by the wrong microphone is found out too late.
+    if (const std::string want = prefString("Audio Hardware", "Default input", ""); v.capture && !want.empty() && want != "Default microphone") {
+        const auto known = qd::Json::parse(qd_audio_capture_devices_json());
+        bool found = false;
+        if (known && known.value().isArray())
+            for (const auto& d : known.value().asArray())
+                if (!found && d.at("name").asString() == want) found = qd_audio_capture_set_device(v.capture.get(), d.at("id").asString().c_str()) == 1;
+        if (!found) say(shownText("The chosen microphone is not connected: recording from the default one"));
+    }
     if (!v.capture || qd_audio_capture_start(v.capture.get(), v.path.c_str(), 48000, 1) != 1) {
         m_host.ask("Voice-over", shownText("The microphone could not be opened: ") + std::string(qd_last_error()), 1);
         return;
