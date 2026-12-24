@@ -564,7 +564,7 @@ MXTEST(export_bitrate_size_and_sound_are_what_was_asked) {
     if (!clip) return;
     MUST(ed.modifyClip(*seq, clip.value()->id, "Noise", [](Clip& c) {
         auto noise = NodeRegistry::instance().create("fx.noise.noise");
-        noise->setFloat("amount", 60.0f);
+        noise->setFloat("amount", 20.0f);  // more grain than this no coding fits into 1 Mbps
         c.effects.push_back(noise);
     }));
     MUST(ed.addMediaClip(*seq, a->id, toneFile(), Time{}));

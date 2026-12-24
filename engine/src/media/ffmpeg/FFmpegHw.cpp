@@ -335,6 +335,9 @@ static void configureRate(AVCodecContext* enc, const std::string& name, const En
         av_opt_set(p, "rate_control", constant ? "cbr" : "pc_vbr", 0);
     } else if (name == "libopenh264") {
         av_opt_set(p, "rc_mode", "bitrate", 0);
+        // Left alone it never goes past quantizer 42, and a grainy picture then comes out several times over the rate.
+        enc->qmin = 12;
+        enc->qmax = 51;
     } else if (name == "libsvtav1") {
         enc->rc_min_rate = 0;  // it takes a target (and a peak only with a quality of its own)
         enc->rc_max_rate = 0;
