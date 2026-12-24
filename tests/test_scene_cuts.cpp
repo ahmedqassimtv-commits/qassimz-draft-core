@@ -261,3 +261,34 @@ STEST(interpret_footage_reads_a_file_at_another_rate) {
     SCHECK(info().frameRate.fps == Rational(20));
     SCHECK(ed.interpretMedia(file, {}).ok() && project->panel.interpret.empty() && info().frameRate.fps == Rational(25));
 }
+
+// Transparency Grid: squares where nothing covers the frame, the clip where it does, and the same on both backends.
+STEST(transparency_grid_shows_where_nothing_is) {
+    const std::string file = film("qd-grid.mp4", [](int) { return ops::solid(192, 108, Color(0.8f, 0.1f, 0.1f, 1)); }, 5);
+    auto project = std::make_shared<Project>();
+    Editor ed(project);
+    auto seq = project->addSequence("S", 192, 108, FrameRate{Rational(25)});
+    if (seq->videoTracks.empty()) SCHECK(ed.addTrack(*seq, TrackType::Video).ok());
+    auto clip = ed.addMediaClip(*seq, seq->videoTracks[0]->id, file, Time(0));
+    SCHECK(clip.ok());
+    if (!clip) return;
+    clip.value()->motion.scale.set({0.5f, 0.5f});
+    seq->touch();
+    Renderer r(*project);
+    ConstImagePtr first;
+    for (const auto backend : {RenderBackend::Cpu, RenderBackend::Gpu}) {
+        if (backend == RenderBackend::Gpu && !gpu::defaultDevice()) continue;
+        RenderSettings rs;
+        rs.backend = backend;
+        const auto plain = r.renderFrame(*seq, Time(0), rs);
+        rs.transparencyGrid = true;
+        const auto grid = r.renderFrame(*seq, Time(0), rs);
+        SCHECK(plain.ok() && grid.ok());
+        if (!plain || !grid) continue;
+        const Color a = grid.value()->pixel(0, 0), b = grid.value()->pixel(2, 0), middle = grid.value()->pixel(96, 54);
+        SCHECK(plain.value()->pixel(0, 0).r < 0.01f && a.a > 0.99f && std::fabs(a.r - b.r) > 0.05f && std::fabs(a.r - a.b) < 1e-3f);
+        SCHECK(std::fabs(middle.r - plain.value()->pixel(96, 54).r) < 1e-3f);
+        if (first) SCHECK(ops::meanAbsDiff(*first, *grid.value()) < 1e-3f);
+        else first = grid.value();
+    }
+}

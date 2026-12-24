@@ -509,6 +509,7 @@ public:
         return items;
     }
     double positionForTests() const { return m_position; }
+    std::string shownTimeForTests(double t) const { return shownTime(t); }
     // The Title tool's own writes, for the tests (a handle drag needs a painted window; these are what it calls)
     void titleMoveForTests(double dx, double dy) { moveTitleGroup(m_title, dx, dy); }
     void titleScaleForTests(double k) {
@@ -1565,6 +1566,8 @@ private:
     bool itemCommand(const std::string& cmd);
     std::optional<bool> itemEnabled(const std::string& cmd) const;
     bool itemChecked(const std::string& cmd) const;
+    std::string shownTime(double seconds) const;
+    int m_seqRate = 48000;  // samples of the sequence in a second
     bool m_effectsMuted = false;  // Global FX Mute: the Program monitor without effects; never saved, never exported
     std::string itemDisabledReason(const std::string& cmd) const;
     static void itemRows(std::vector<draftui::MenuItem>& items, const std::string& of);

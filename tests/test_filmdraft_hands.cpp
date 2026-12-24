@@ -1591,6 +1591,17 @@ FTEST(filmdraft_the_right_click_menus_do_their_work) {
     FCHECK(d.ed.checkedForTests("Global FX Mute"));
     run("Global FX Mute");
 
+    // Transparency Grid and Show Audio Time Units, on and off.
+    d.ed.seekForTests(0.5);
+    FCHECK(d.ed.shownTimeForTests(0.5) == "00:00:00:12");
+    for (const char* cmd : {"Transparency Grid", "Show Audio Time Units"}) {
+        run(cmd);
+        FCHECK(d.ed.checkedForTests(cmd));
+        if (cmd[0] == 'S') FCHECK(d.ed.shownTimeForTests(0.5) == "00:00:00:24000");
+        run(cmd);
+        FCHECK(!d.ed.checkedForTests(cmd));
+    }
+
     // A track's height from its menu, and its name.
     const qd_id v1 = d.ed.trackForTests("V1");
     const auto [tx, ty] = d.spot("trk:target:V1");

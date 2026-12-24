@@ -779,11 +779,24 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     return layer;
 }
 
+// What Transparency Grid shows through: forty squares down the frame.
+static Image chequered(int w, int h) {
+    Image floor(w, h);
+    const int cell = std::max(2, h / 40);
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const float v = (x / cell + y / cell) % 2 ? 0.133f : 0.216f;
+            floor.setPixel(x, y, Color(v, v, v, 1));
+        }
+    return floor;
+}
+
 Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence& seq, Time ft, const RenderSettings& rs) {
     const int w = std::max(1, static_cast<int>(seq.width * rs.quality));
     const int h = std::max(1, static_cast<int>(seq.height * rs.quality));
     auto canvas = dev.create(w, h);
-    const Color bg = seq.background;
+    const bool grid = rs.transparencyGrid && t_nestDepth == 0;
+    const Color bg = grid ? Color(0, 0, 0, 0) : seq.background;
     dev.fill(*canvas, {bg.r * bg.a, bg.g * bg.a, bg.b * bg.a, bg.a});
     for (const auto& track : seq.videoTracks) {
         if (track->muted) continue;
@@ -803,6 +816,11 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
         dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(clip->localTime(ft)), clip->motion.blend);
     }
     applyAdjustmentGpu(dev, seq, seq.gradeClip(), canvas, ft, rs.quality);
+    if (grid) {
+        auto floor = dev.upload(chequered(canvas->width(), canvas->height()));
+        dev.composite(*floor, *canvas, Mat3::identity(), 1.0f, BlendMode::Normal);
+        canvas = floor;
+    }
     if (rs.forDisplay && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.downloadSrgb8(*canvas)));
     // Back as half floats: half the traffic, unpacked straight from transfer memory (rounding ~5e-4 relative,
     // far below what a 10-bit export or the display keeps).
@@ -826,14 +844,14 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
     const int64_t frame = seq.frameRate.frameAt(t);
     const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
                                  static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u) +
-                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u) + (t_muteEffects ? 1u << 23 : 0u));  // proxy frames never stand in for originals
+                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u) + (t_muteEffects ? 1u << 23 : 0u) + (rs.transparencyGrid && t_nestDepth == 0 ? 1u << 24 : 0u));  // proxy frames never stand in for originals
     // Frames that show a Draft Link depend on another document: never serve them from cache.
     const bool hasLink = showsLink(seq, seq.frameRate.timeOfFrame(frame));
     if (!hasLink)
         if (auto cached = m_cache.get(key)) return cached;
     // Disk render cache (green frames), for the outermost sequence only.
     uint64_t diskSig = 0;
-    if (t_nestDepth == 0 && !hasLink && !t_muteEffects && m_project.renderCache) {
+    if (t_nestDepth == 0 && !hasLink && !t_muteEffects && !rs.transparencyGrid && m_project.renderCache) {
         diskSig = frameSignature(seq, frame);
         if (m_useDiskCache && diskSig && m_project.renderCache->contains(diskSig)) {
             if (auto stored = m_project.renderCache->load(diskSig)) {
@@ -888,7 +906,8 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
 
     const int w = std::max(1, static_cast<int>(seq.width * rs.quality));
     const int h = std::max(1, static_cast<int>(seq.height * rs.quality));
-    auto canvas = std::make_shared<Image>(ops::solid(w, h, seq.background));
+    const bool grid = rs.transparencyGrid && t_nestDepth == 0;
+    auto canvas = std::make_shared<Image>(ops::solid(w, h, grid ? Color(0, 0, 0, 0) : seq.background));
     const Time ft = seq.frameRate.timeOfFrame(frame);
 
     for (const auto& track : seq.videoTracks) {
@@ -910,6 +929,11 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
                        clip->motion.blend);
     }
     applyAdjustmentCpu(seq, seq.gradeClip(), canvas, ft, rs.quality);
+    if (grid) {
+        auto floor = std::make_shared<Image>(chequered(w, h));
+        ops::composite(*floor, *canvas, Mat3{}, 1.0f, BlendMode::Normal);
+        canvas = floor;
+    }
     if (rs.forDisplay && t_nestDepth == 0) {
         std::vector<uint8_t> px(size_t(w) * size_t(h) * 4);
         canvas->toRGBA8(px.data(), w * 4);

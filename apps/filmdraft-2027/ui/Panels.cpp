@@ -28,6 +28,15 @@ std::string timecode(double seconds, double fps) {
     return buf;
 }
 
+// A time of the sequence as the monitor and the ruler write it: frames, or samples of the sound (Show Audio Time Units).
+std::string Editor::shownTime(double seconds) const {
+    if (!shows("Show Audio Time Units", false)) return timecode(seconds, m_fps);
+    const long long rate = std::max(1, m_seqRate), all = std::llround(std::max(0.0, seconds) * double(rate)), whole = all / rate;
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%02lld:%02lld:%02lld:%05lld", whole / 3600, whole / 60 % 60, whole % 60, all % rate);
+    return buf;
+}
+
 namespace {
 bool inside(const Rect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.right() && y < r.bottom(); }
 
@@ -306,7 +315,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // duration grouped at the right edge - the duration ending 10 px in, the wrench 12 px before it, the chip 12 px
     // before that. Nothing is padded out to fill the row: the slack sits between the two groups, and at a narrow
     // panel it is the gap that gives, not the string.
-    const std::string tcPos = timecode(pos, fps), tcDur = timecode(dur, fps);
+    const std::string tcPos = program ? shownTime(pos) : timecode(pos, fps), tcDur = program ? shownTime(dur) : timecode(dur, fps);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
     const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = std::ceil(measure(zoomLabel(), 11)) + 30;
     const float chipW = std::max(46.f, std::ceil(measure(qualityLabel(program ? m_quality : m_sourceQuality), 11)) + 28);
@@ -1169,7 +1178,7 @@ void Editor::paintTimeline(const Rect& b) {
         return;
     }
     // Timecode (15 px amber) and the timeline's toggles (23 x 22, #3A3A3A when on).
-    text(timecode(m_position, m_fps), {b.x + S::stripInset, b.y + 2, 140, 18}, 15, C::accent, 400, 0, true);
+    text(shownTime(m_position), {b.x + S::stripInset, b.y + 2, 150, 18}, 15, C::accent, 400, 0, true);
     const float tx = b.x + S::stripInset, ty = b.y + 25;
     const auto place = [tx, ty](int i) { return Rect{tx + float(i) * (S::control + S::controlGap), ty, S::control, S::control}; };
     const auto says = [this](const char* tip, const char* keys, const char* why = "") {
@@ -1209,7 +1218,7 @@ void Editor::paintTimeline(const Rect& b) {
         const float x = float(timeToX(t));
         m_c->fillRect({x, b.y + 42, 1, 9}, T(C::rulerMajor));
         for (int k = 1; k < 5; ++k) m_c->fillRect({float(timeToX(t + stepSec * k / 5)), b.y + 47, 1, 4}, T(C::rulerMinor));
-        text(timecode(t, m_fps), {x + 3, b.y + 17, 80, 11}, 9.5f, C::textMuted, 400, 0, true);
+        text(shownTime(t), {x + 3, b.y + 17, 90, 11}, 9.5f, C::textMuted, 400, 0, true);
     }
     // Render bar (3 px): what plays as it is, should play, may not play in real time, is rendered.
     const Json bar = Json::parse(qd_render_bar_json(m_project, m_seq, m_scrollSec, xToTime(ruler.right()))).value();

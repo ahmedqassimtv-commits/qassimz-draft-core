@@ -391,6 +391,7 @@ QD_API void qd_playback_step(qd_playback* pb, int frames);
 QD_API void qd_playback_set_range(qd_playback* pb, double in, double out); /* negative = no in/out point */
 QD_API void qd_playback_set_loop(qd_playback* pb, int loop);
 QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* 1, 0.5, 0.25 */
+QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* a chequered floor where nothing covers the frame */
 QD_API void qd_playback_mute_effects(qd_playback* pb, int on);             /* Global FX Mute: shown without video effects; exports keep them */
 QD_API void qd_playback_set_latency(qd_playback* pb, double seconds);
 /* The user's audio latency setting in ms (like Premiere's Audio Hardware > Latency), added to the device's own:

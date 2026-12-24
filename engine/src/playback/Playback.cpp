@@ -207,6 +207,14 @@ void PlaybackEngine::setMuteEffects(bool on) {
     m_wakeVideo.notify_all();
 }
 
+void PlaybackEngine::setTransparencyGrid(bool on) {
+    std::lock_guard lk(m_mutex);
+    if (on == m_grid) return;
+    m_grid = on;
+    m_frames.clear();
+    m_wakeVideo.notify_all();
+}
+
 void PlaybackEngine::setOutputLatency(double s) {
     std::lock_guard lk(m_mutex);
     m_latency = std::max(0.0, s);
@@ -401,7 +409,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
         }
         int64_t target = -1;
         float quality;
-        bool muted = false;
+        bool muted = false, grid = false;
         Rational frameFps;
         {
             std::unique_lock lk(m_mutex);
@@ -481,6 +489,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             }
             quality = m_opt.quality;
             muted = m_muteEffects;
+            grid = m_grid;
             frameFps = m_fps;  // m_fps is rewritten by every worker under m_mutex: render with a copy
             m_rendering.insert(target);
         }
@@ -496,6 +505,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             rs.backend = m_opt.backend;
             rs.forDisplay = true;
             rs.muteEffects = muted;
+            rs.transparencyGrid = grid;
             r = renderer.renderFrame(*m_seq, Rational(target) * frameFps.inverse(), rs);
         }
         const double ms = secondsSince(t0) * 1000.0;
@@ -509,7 +519,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
-        if (renderedRev != m_framesRevision || quality != m_opt.quality || muted != m_muteEffects) continue;  // stale by now
+        if (renderedRev != m_framesRevision || quality != m_opt.quality || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
         m_frames[target] = r.value();
         m_frameBytes = r.value() ? r.value()->memoryBytes() : 0;
         m_lastRender = Clock::now();

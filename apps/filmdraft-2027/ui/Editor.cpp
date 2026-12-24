@@ -455,6 +455,8 @@ void Editor::refresh() {
     }
     m_duration = qd_sequence_duration(m_project, m_seq);
     {
+        int w = 0, h = 0, num = 0, den = 0;
+        if (!qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &m_seqRate)) m_seqRate = 48000;
         const Json proxies = parse(qd_proxies_settings_json(m_project));
         m_proxiesOn = proxies.at("enabled").isBool() && proxies.at("enabled").asBool();
     }
@@ -648,6 +650,7 @@ void Editor::startPlayback() {
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
     if (!m_pb) return;
     if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
+    if (shows("Transparency Grid", false)) qd_playback_transparency_grid(m_pb, 1);
     m_pbFormat = {m_seqW, m_seqH, m_fps};
     // The device is opened on its own thread. Opening one can block on hardware - a busy or exclusive-mode device holds
     // it until it answers - and a user's machine with real hardware hung here on every project open, while a runner
@@ -1534,6 +1537,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
     if (cmd == "Adjustment Layer") return itemChecked(cmd);
     if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return shows(cmd.c_str(), false);
     if (cmd == "Toggle Proxies") return m_proxiesOn;
     if (cmd == "Safe Margins") return safeMargins();
     if (cmd == "Ripple Sequence Markers") return shows("Ripple Sequence Markers", false);
