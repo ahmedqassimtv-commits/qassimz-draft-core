@@ -2163,6 +2163,12 @@ void Editor::tick() {
         if (std::exchange(m_devices->fresh, false)) m_host.invalidate();
     }
     sourceOpened();
+    scopesMeasured();
+    if (m_scopeAgain != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() > m_scopeAgain) {
+        m_scopeAgain = {};
+        m_scopeKey = -1;
+        m_host.invalidate();
+    }
     autoSave();
     keepRecoveryCopy();
     watchExportQueue();

@@ -135,10 +135,10 @@ void Editor::paintEffects(const Rect& b) {
         if (spec && !spec->at("description").asString().empty()) h.tipBody = spec->at("description").asString();
         else if (it.kind != "audio") h.tipBody = std::string(it.gpu ? "GPU accelerated · " : "") + "32-bit";
         const Item item = it;
-        h.down = [this, item](const Mouse& m0) {
+        h.down = [this, item, ic](const Mouse& m0) {
             m_fxSelected = item.type;
-            startDrag([this, m0](const Mouse& mm) {
-                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Effect;
+            startDrag([this, m0, name = item.name, ic](const Mouse& mm) {
+                if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Effect, m_carriedName = name, m_carriedIcon = ic;
             },
                       [this, item](const Mouse& mm) {
                           if (m_carried != Carried::Effect) return;
@@ -209,6 +209,32 @@ void Editor::paintEffects(const Rect& b) {
     hit({b.x, b.y + 41, b.w, b.h - 41}, "fx:scroll").wheel = [this, content, b](float notches, unsigned) {
         m_fxScroll = std::clamp(m_fxScroll - notches * 44, 0.f, std::max(0.f, content - (b.h - 49)));
     };
+}
+
+// An effect in the hand is seen in the hand, by its sign and its name, and so is the clip it would go on.
+void Editor::paintCarriedEffect(float w, float h) {
+    if (!m_drag || m_carried != Carried::Effect || m_carriedName.empty()) return;
+    bool lands = false;
+    if (here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y)) {
+        const double at = xToTime(m_mouse.x);
+        for (const auto& c : m_clips) {
+            const TrackView& t = m_tracks[c.track];
+            const float ty = m_tlArea.y + t.y;
+            if (m_mouse.y < ty || m_mouse.y >= ty + t.h || at < c.start || at >= c.start + c.duration) continue;
+            const float x0 = std::max(m_tlArea.x, float(timeToX(c.start))), x1 = std::min(m_tlArea.right(), float(timeToX(c.start + c.duration)));
+            const Rect r{x0, std::max(m_tlArea.y, ty + 1), std::max(2.f, x1 - x0), t.h - 2};
+            const Color a = T(C::accent);
+            m_c->fillRoundRect(r, 2, Color{(a.rgba & 0xFFFFFF00u) | 0x40u});
+            m_c->strokeRoundRect(r, 2, 2, a);
+            lands = true;
+        }
+    }
+    const float wide = measure(shownText(m_carriedName), 12, 600) + 40;
+    const Rect tag{std::min(m_mouse.x + 14, w - wide - 6), std::min(m_mouse.y + 16, h - 32), wide, 26};
+    m_c->fillRoundRect({tag.x, tag.y + 2, tag.w, tag.h}, 5, rgba(0x00000066));
+    m_c->fillRoundRect(tag, 5, T(lands ? C::accent : C::controlRaised));
+    icon(m_carriedIcon, {tag.x + 9, tag.y + 6, 14, 14}, lands ? C::onAccent : C::accent);
+    text(m_carriedName, {tag.x + 29, tag.y + 6, wide - 34, 14}, 12, lands ? C::onAccent : C::textStrong, 600);
 }
 
 void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track) {

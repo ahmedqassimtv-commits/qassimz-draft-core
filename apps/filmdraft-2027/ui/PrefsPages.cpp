@@ -244,6 +244,7 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Graphics/Default size",
     "Graphics/Paragraph direction",
     "Appearance/Interface language",
+    "Appearance/Interface scale",
     "Appearance/Right-to-left panel layout",
     "Appearance/Use Vazirmatn for Arabic text"};
 
@@ -303,6 +304,12 @@ void Editor::applyLanguage() {
     m_arabicFont = prefBool("Appearance", "Use Vazirmatn for Arabic text", true) && draftui::Fonts::ui() != draftui::Fonts::house;
 }
 
+// Of Windows' own scale; a value from before this was a choice, or none, is Windows' own.
+float Editor::interfaceScale() const {
+    const int percent = std::atoi(prefString("Appearance", "Interface scale", "").c_str());
+    return percent >= 50 && percent <= 200 ? float(percent) / 100.f : 1.f;
+}
+
 void Editor::loadPrefs() {
     std::ifstream in(std::filesystem::path(m_host.settingsDir()) / "preferences.json", std::ios::binary);
     std::stringstream ss;
@@ -311,6 +318,7 @@ void Editor::loadPrefs() {
     m_prefs = j && j.value().isObject() ? j.value() : Json::object();
     applyInterfaceFonts();
     applyAccent();
+    m_host.interfaceScaleChanged();
 }
 
 // Appearance > Interface font / Numbers font: any family in the fonts folder (so a font an update adds there can
@@ -329,6 +337,7 @@ void Editor::applyInterfaceFonts() {
 }
 
 void Editor::savePrefs() {
+    m_host.interfaceScaleChanged();
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(m_host.settingsDir()), ec);
     writeOwned(std::filesystem::path(m_host.settingsDir()) / "preferences.json", m_prefs.dump(), "your preferences");
@@ -408,7 +417,7 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
     else if (label == "Optimise rendering for") o = {"Performance", "Memory"};
     else if (label == "Playback auto-scrolling") o = {"Page Scroll", "Smooth Scroll", "No Scroll"};
     else if (label == "Mouse scrolling") o = {"Horizontal", "Vertical"};
-    else if (label == "Interface scale") o = {"100 % (medium)", "System (Windows display scale)"};
+    else if (label == "Interface scale") o = {"System (Windows display scale)", "75 %", "80 %", "90 %", "110 %", "125 %", "150 %"};
     else if (label == "Interface language") o = {"English", "العربية"};
     else if (label == "Language" && page == "Transcription") o = {"Auto detect · English, Arabic", "English", "Arabic"};
     else if (page == "Labels") {  // the label names, as typed on this page

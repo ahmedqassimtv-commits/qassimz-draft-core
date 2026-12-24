@@ -61,6 +61,7 @@ void Editor::paint(Canvas& c, float width, float height) {
     c.clear(gutter());  // the window's gap, darker than the panels and than a picture's letterbox
     if (m_firstRun) {  // board FirstRun, before anything else (FirstRun.cpp)
         paintFirstRun(width, height);
+        paintCarriedEffect(width, height);
         paintTooltip(width, height);
         m_hits.swap(m_nextHits);
         m_c = nullptr;
@@ -121,6 +122,7 @@ void Editor::paint(Canvas& c, float width, float height) {
         const float t = easeOut(progress(m_dialog->openedAt, motion::openMs));
         if (t < 1.0f) m_c->fillRect({0, 0, width, height}, rgba(0x1E1E1E00u | unsigned(std::lround((1.0f - t) * 255.0f))));
     }
+    paintCarriedEffect(width, height);
     paintTooltip(width, height);
     m_hits.swap(m_nextHits);
     m_c = nullptr;

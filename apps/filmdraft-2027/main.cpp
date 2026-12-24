@@ -542,11 +542,22 @@ private:
     void splashStep(const std::string& text, float progress);
     void splashName(const std::string& name);  // what the step is on now, by name
     void paintSplash();
+    std::vector<std::string> m_splashNames;  // all that has been made ready, in its order
     unsigned mods() const {
         return (GetKeyState(VK_SHIFT) < 0 ? fd::ModShift : 0u) | (GetKeyState(VK_CONTROL) < 0 ? fd::ModCtrl : 0u) |
                (GetKeyState(VK_MENU) < 0 ? fd::ModAlt : 0u);
     }
     float f() const { return m_scale.factor(); }
+    // Windows' own scale of the screen, times the person's (Preferences > Appearance > Interface scale).
+    Scale scaleFor(unsigned dpi) const { return Scale(Scale::fromDpi(dpi).factor() * (m_editor ? m_editor->interfaceScale() : 1.f)); }
+    void interfaceScaleChanged() override {
+        if (!m_canvas) return;
+        m_scale = scaleFor(GetDpiForWindow(m_hwnd));
+        m_canvas->setScale(m_scale);
+        for (auto& [panel, p] : m_panels)
+            if (p->canvas) p->scale = scaleFor(GetDpiForWindow(p->hwnd)), p->canvas->setScale(p->scale);
+        invalidate();
+    }
 
     // A panel in a window of its own.
     struct PanelWindow {
@@ -684,6 +695,7 @@ void AppShell::showSplash(HINSTANCE inst) {
 
 void AppShell::splashName(const std::string& name) {
     // Loading never waits for the picture of it: names that pass faster than the screen shows them are not drawn.
+    m_splashNames.push_back(name);
     if (!m_splash || std::chrono::steady_clock::now() - m_splashDrawn < std::chrono::milliseconds(16)) return;
     m_splashText = m_splashStage + " " + name;
     paintSplash();
@@ -693,6 +705,7 @@ void AppShell::splashName(const std::string& name) {
 void AppShell::splashStep(const std::string& text, float progress) {
     m_splashText = m_splashStage = m_editor ? m_editor->shownText(text) : text;
     m_splashProgress = progress;
+    m_splashNames.push_back(m_splashStage);
     if (!m_splash) return;
     paintSplash();
     m_splashDrawn = std::chrono::steady_clock::now();
@@ -717,6 +730,16 @@ void AppShell::paintSplash() {
         t.size = status->size;
         t.color = status->color;
         (void)m_splashCanvas->text(m_splashText, {status->r.x, status->r.y, 400, status->r.h}, t);
+        // Every thing that is ready, one under another: the last ones, the newest at the foot, and how many so far.
+        t.size = 11;
+        constexpr int kLines = 7;
+        for (int i = 0; i < kLines && i < int(m_splashNames.size()); ++i) {
+            t.color = rgba(0xDBDBDB00u | std::uint32_t(0xC8 - i * 0x18));
+            (void)m_splashCanvas->text(m_splashNames[m_splashNames.size() - 1 - std::size_t(i)], {status->r.x, status->r.y - 24 - 16.f * float(i), 300, 14}, t);
+        }
+        t.color = rgb(0x8A8A8A);
+        t.align = draftui::Align::Trailing;
+        (void)m_splashCanvas->text(std::to_string(m_splashNames.size()), {status->r.x + 260, status->r.y, 80, status->r.h}, t);
     }
     for (const auto& it : m_splashBoard.items)
         if (it.kind == BoardItem::Kind::Box && it.r.h <= 3 && it.r.w > 200)
@@ -870,7 +893,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     // A dark title bar to match the interface (Windows 10 20H1+ / 11).
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(m_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
-    m_scale = Scale::fromDpi(GetDpiForWindow(m_hwnd));
+    m_scale = scaleFor(GetDpiForWindow(m_hwnd));
     splashStep("Preparing the workspace…", 0.9f);
     auto c = Canvas::createForWindow(m_hwnd, m_scale);
     if (!c) {
@@ -1656,7 +1679,7 @@ void AppShell::matchPanels() {
         }
         const BOOL dark = TRUE;
         DwmSetWindowAttribute(p->hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
-        p->scale = Scale::fromDpi(GetDpiForWindow(p->hwnd));
+        p->scale = scaleFor(GetDpiForWindow(p->hwnd));
         auto c = Canvas::createForWindow(p->hwnd, p->scale);
         if (!c) {
             DestroyWindow(p->hwnd);
@@ -1718,7 +1741,7 @@ LRESULT AppShell::handlePanel(PanelWindow& p, UINT m, WPARAM w, LPARAM l) {
         InvalidateRect(h, nullptr, FALSE);
         return 0;
     case WM_DPICHANGED: {
-        p.scale = Scale::fromDpi(HIWORD(w));
+        p.scale = scaleFor(HIWORD(w));
         p.canvas->setScale(p.scale);
         const RECT* r = reinterpret_cast<const RECT*>(l);
         SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1774,7 +1797,7 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
         invalidate();
         return 0;
     case WM_DPICHANGED: {
-        m_scale = Scale::fromDpi(HIWORD(w));
+        m_scale = scaleFor(HIWORD(w));
         if (m_canvas) m_canvas->setScale(m_scale);
         const RECT* r = reinterpret_cast<const RECT*>(l);
         SetWindowPos(m_hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);

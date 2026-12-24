@@ -107,6 +107,7 @@ public:
     virtual void raisePanel(const std::string& panel) { (void)panel; }  // the window of a floating panel, to the front
     virtual void copyText(const std::string& text) { (void)text; }  // onto the clipboard
     virtual std::string clipboardText() { return {}; }              // the words on it
+    virtual void interfaceScaleChanged() {}  // read again from the editor
     virtual void invalidate() = 0;
     // Paints the window now, before returning, and says whether it did. The regions a click uses are the ones the
     // last paint registered, and a check script changes what is drawn between its own steps, so the click step asks
@@ -169,6 +170,7 @@ public:
 
     bool load(std::string& error);  // menus, tokens, workspace, recent projects
     void setTheme(const std::string& name);
+    float interfaceScale() const;  // Preferences > Appearance: 1, or what the person chose
     // Appearance > Accent colour: the boards' amber (#F0A34A, the default) or the token blue. A list, so a third
     // colour is one entry, and it is the theme's mapping that applies it - no call site knows which one is chosen.
     struct AccentChoice {
@@ -566,7 +568,7 @@ public:
     int titleToolForTests() const { return m_titleTool; }
     std::string titleDumpForTests() const;
     // where the last paint put things on the timeline
-    void settleForTests() { sourceOpened(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
+    void settleForTests() { sourceOpened(true); scopesMeasured(true); while (m_view.on()) { const auto v = m_view.step({1 / m_pxPerSec, m_scrollSec}, {}, 1, true); m_pxPerSec = 1 / v.perPixel; m_scrollSec = v.scroll; } }
     std::pair<int, int> coveredForTests() const { return m_covered; }
     bool travellingForTests() const { return m_view.on(); }
     std::string saidForTests() const { return m_said; }
@@ -2002,6 +2004,21 @@ private:
         std::vector<std::uint8_t> rgba;
     };
     std::vector<ScopeImage> m_scopes;
+    // Measuring a frame draws it: that is done on a thread of its own, one frame at a time, and the scopes show the last
+    // one that is ready. What came in between is passed over, never queued.
+    struct ScopeWork {
+        struct One { std::size_t cell; std::string name; ScopeImage image; };
+        long long key = 0;
+        std::vector<One> cells;
+        std::atomic<bool> done{false};
+        std::thread thread;
+        ~ScopeWork() { if (thread.joinable()) thread.join(); }
+    };
+    std::unique_ptr<ScopeWork> m_scopeWork;
+    void scopesMeasured(bool wait = false);
+    std::chrono::steady_clock::time_point m_scopeAgain{};  // when one that could not be measured is tried once more
+    void paintCarriedEffect(float w, float h);
+    std::string m_carriedName, m_carriedIcon;
     std::map<qd_id, double> m_matched;  // Essential Sound: the clips matched to a loudness, and to which
     std::set<std::string> m_soundFolded;
     float m_soundPanelScroll = 0, m_soundPanelLength = 0;

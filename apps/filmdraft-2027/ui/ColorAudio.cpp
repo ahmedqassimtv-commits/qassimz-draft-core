@@ -286,8 +286,8 @@ src += " · " + std::string(tc);
         mix(v);
     const long long now = static_cast<long long>(key >> 1);
     const bool again = now != m_scopeKey;
-    m_scopeKey = now;
     if (m_scopes.size() != cells.size()) m_scopes.assign(cells.size(), {});
+    std::vector<ScopeWork::One> wanted;
     const float dim = m_scopeBright == 0 ? 1.f : m_scopeBright == 1 ? 0.85f : 0.6f;
 
     // A trace runs left to right with the picture whatever the interface's direction: the mirroring stops at the cells.
@@ -313,13 +313,8 @@ src += " · " + std::string(tc);
         const float scale = std::max(1.f, float(m_c->scale().factor()));
         const int w = int(std::lround(img.w * scale)), h = int(std::lround(img.h * scale));
         auto& sc = m_scopes[i];
-        if (again || sc.w != w || sc.h != h) {
-            sc.w = w;
-            sc.h = h;
-            sc.rgba.assign(std::size_t(w) * std::size_t(h) * 4, 0);
-            const std::string name = "trace:" + cell.trace + (clamp ? ";clamp" : "") + (matrix == 1 ? ";601" : matrix == 2 ? ";2020" : "");
-            if (qd_render_scope(m_project, m_seq, m_position, name.c_str(), w, h, sc.rgba.data(), w * 4) != 1) sc.rgba.clear();
-        }
+        if (again || sc.w != w || sc.h != h)
+            wanted.push_back({i, "trace:" + cell.trace + (clamp ? ";clamp" : "") + (matrix == 1 ? ";601" : matrix == 2 ? ";2020" : ""), {w, h, {}}});
         // The histogram's colours are its reading, so only the traces are dimmed.
         const Color grid = rgba(0xFFFFFF1C), strong = rgba(0xFFFFFF3C), number = C::textMuted;
         if (cell.kind != scope::Cell::Disc) m_c->fillRect(r, cell.kind == scope::Cell::Histogram ? rgb(0x161616) : C::black);
@@ -412,7 +407,33 @@ src += " · " + std::string(tc);
                 }
         }
     }
+    if (!wanted.empty() && !m_scopeWork) {
+        m_scopeKey = now;
+        m_scopeWork = std::make_unique<ScopeWork>();
+        m_scopeWork->cells = std::move(wanted);
+        m_scopeWork->thread = std::thread([w = m_scopeWork.get(), p = m_project, seq = m_seq, at = m_position] {
+            for (auto& one : w->cells) {
+                auto& im = one.image;
+                im.rgba.assign(std::size_t(im.w) * std::size_t(im.h) * 4, 0);
+                if (qd_render_scope(p, seq, at, one.name.c_str(), im.w, im.h, im.rgba.data(), im.w * 4) != 1) im.rgba.clear();
+            }
+            w->done = true;
+        });
+    }
     if (mirrored) { m_c->setMirror(true); m_mirrored = true; }
+}
+
+void Editor::scopesMeasured(bool wait) {
+    if (!m_scopeWork || (!wait && !m_scopeWork->done)) return;
+    const auto w = std::move(m_scopeWork);
+    w->thread.join();
+    bool missed = false;
+    for (auto& one : w->cells) {
+        if (one.image.rgba.empty()) missed = true;  // the graphics device is still being made, say: the last trace stays
+        else if (one.cell < m_scopes.size()) m_scopes[one.cell] = std::move(one.image);
+    }
+    if (missed) m_scopeAgain = std::chrono::steady_clock::now() + std::chrono::milliseconds(400);
+    m_host.invalidate();
 }
 
 }  // namespace fd
