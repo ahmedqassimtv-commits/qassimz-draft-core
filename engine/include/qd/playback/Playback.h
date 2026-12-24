@@ -80,6 +80,9 @@ public:
     void setLoop(bool loop);
     void setQuality(float quality); // drops buffered frames
     void setMuteEffects(bool on);   // the clips without their effects; drops buffered frames
+    // Moves the playhead as seek() does and, when nothing plays, sounds a twentieth of a second of the mix there: what a
+    // drag along the ruler or a step by a frame is heard as. Pieces follow one another; one is never cut short.
+    void scrub(Time t);
     void setTransparencyGrid(bool on);  // a chequered floor where nothing covers the frame; the same
     void setOutputLatency(double seconds);  // audio device latency (keeps picture in sync with what is heard)
     // The user's own audio latency setting (Premiere: Preferences > Audio Hardware > Latency), added to what the
@@ -112,6 +115,7 @@ private:
     void videoLoop(size_t worker);
     void audioLoop();
     size_t pullAudioLocked(float* interleaved, size_t frames); // m_mutex held
+    size_t pullScrubLocked(float* out, size_t frames);
     double clockSecondsLocked();       // m_mutex held
     double heardSecondsLocked();       // the sound's place, going evenly between the device's calls
     void reanchorLocked(double seconds);
@@ -139,6 +143,9 @@ private:
     uint64_t m_samplesSinceAnchor = 0;                   // pulled by the device since the anchor
     bool m_audioDriven = false;
     bool m_muteEffects = false, m_grid = false;
+    std::vector<float> m_scrub;  // the piece being sounded, faded at both ends
+    std::size_t m_scrubAt = 0;   // the next sample of it, counted over the channels
+    bool m_scrubWanted = false;  // another when it is over and the mix is ready
     int64_t m_devicePiece = 0;                           // samples the device took in its last call
     double m_heard = 0;                                  // heardSecondsLocked: its last answer, and when it was given
     std::chrono::steady_clock::time_point m_heardAt{};

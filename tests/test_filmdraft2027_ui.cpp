@@ -1333,9 +1333,9 @@ FTEST(filmdraft2027_every_preferences_page_opens_or_says_why) {
     FCHECK(std::string(ed.prefPageWhy("Media Cache")).empty());
     FCHECK(std::string(ed.prefPageWhy("Memory")).empty());
     FCHECK(std::string(ed.prefPageWhy("Timeline")).empty());
+    FCHECK(std::string(ed.prefPageWhy("Transcription")).empty());  // the language and the line length captions start with
     // The ones with nothing behind them say so.
     FCHECK(!std::string(ed.prefPageWhy("Capture")).empty());
-    FCHECK(!std::string(ed.prefPageWhy("Transcription")).empty());
     FCHECK(!std::string(ed.prefPageWhy("Collaboration")).empty());
     // Rows inside a working page are greyed with a reason, never hidden: the five Audio Hardware rows that used to be
     // hidden are on the page, each with its reason.

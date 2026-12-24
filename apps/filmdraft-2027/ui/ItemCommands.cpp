@@ -188,6 +188,11 @@ bool Editor::itemCommand(const std::string& cmd) {
         savePrefs();
         if (m_pb && cmd[0] == 'T') qd_playback_transparency_grid(m_pb, shows("Transparency Grid", false));
         m_host.invalidate();
+    } else if (cmd == "Toggle Audio During Scrubbing") {
+        const bool on = !prefBool("Audio", "Play audio while scrubbing", true);
+        m_prefs[prefKey("Audio", "Play audio while scrubbing")] = on;
+        savePrefs();
+        say(shownText(on ? "Sound while scrubbing is on" : "Sound while scrubbing is off"));
     } else if (cmd == "Global FX Mute") {
         m_effectsMuted = !m_effectsMuted;
         if (m_pb) qd_playback_mute_effects(m_pb, m_effectsMuted);
@@ -283,6 +288,7 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
     if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size")
         return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind != "adjustment"; });
     if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return m_project && m_seq != 0;
+    if (cmd == "Toggle Audio During Scrubbing") return true;
     if (cmd == "Global FX Mute") return m_project && m_seq != 0;
     if (cmd == "Toggle Proxies") return idle && (m_proxiesOn || std::ranges::any_of(m_media, [this](const MediaView& x) { const char* p = qd_proxy_for(m_project, x.path.c_str()); return p && *p; }));
     if (cmd == "Adjustment Layer") return idle && !adjustable().empty();

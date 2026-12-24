@@ -215,6 +215,7 @@ namespace {
 // The settings the program actually reads. A control whose key is not here and has no reason below is one nobody has
 // decided about yet, and the test names it.
 const std::set<std::string, std::less<>> kReadByCode{
+    "Audio/Play audio while scrubbing",
     "Transcription/Caption line length",
     "Transcription/Language",
     "Labels/Audio",

@@ -717,6 +717,12 @@ void Editor::seek(double t) {
     m_host.invalidate();
 }
 
+// A drag along a ruler: the playhead goes there, and the sound there is heard for a moment (Play audio while scrubbing).
+void Editor::scrubTo(double t, bool program) {
+    program ? seek(t) : sourceSeek(t);
+    if (qd_playback* pb = program ? m_pb : m_src.pb; pb && prefBool("Audio", "Play audio while scrubbing", true)) qd_playback_scrub(pb, program ? m_position : m_src.position);
+}
+
 void Editor::togglePlay() {
     if (m_voice) return finishVoice(true);
     if (m_sourceActive && m_src.pb) {
@@ -745,7 +751,9 @@ void Editor::shuttle(double rate) {
 
 void Editor::step(int frames) {
     qd_playback* pb = m_sourceActive && m_src.pb ? m_src.pb : m_pb;
-    if (pb) qd_playback_step(pb, frames);
+    if (!pb) return;
+    qd_playback_step(pb, frames);
+    if (prefBool("Audio", "Play audio while scrubbing", true)) qd_playback_scrub(pb, qd_playback_position(pb));
 }
 
 void Editor::split() {
@@ -1537,6 +1545,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
     if (cmd == "Adjustment Layer") return itemChecked(cmd);
     if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Toggle Audio During Scrubbing") return prefBool("Audio", "Play audio while scrubbing", true);
     if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return shows(cmd.c_str(), false);
     if (cmd == "Toggle Proxies") return m_proxiesOn;
     if (cmd == "Safe Margins") return safeMargins();

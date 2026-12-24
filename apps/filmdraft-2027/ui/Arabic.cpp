@@ -229,6 +229,8 @@ constexpr Pair kStrings[] = {
     {"Basic", "أساسي"},
     {"Blur & Sharpen", "الضبابية والحدة"},
     {"Channel", "القنوات"},
+    {"Sound while scrubbing is off", "الصوت أثناء التمرير متوقف"},
+    {"Sound while scrubbing is on", "الصوت أثناء التمرير يعمل"},
     {"This copy of the program was made without speech recognition.", "هذه النسخة من البرنامج بُنيت بدون التعرف على الكلام."},
     {"select a file with sound in the Project panel first", "اختر ملفًا به صوت في لوحة المشروع أولًا"},
     {"there is no sound in the timeline", "لا صوت في الخط الزمني"},

@@ -102,15 +102,6 @@ const std::vector<std::pair<std::string, std::string>>& defaultKeys() {
     return k;
 }
 
-// Keys that are in the set and whose command the program cannot do yet. They stay listed, so the set is the one
-// people know, and pressing one says why nothing moved instead of saying nothing.
-const std::map<std::string, std::string, std::less<>>& notYet() {
-    static const std::map<std::string, std::string, std::less<>> t{
-        {"Toggle Audio During Scrubbing", "there is no sound while scrubbing yet"},
-    };
-    return t;
-}
-
 // Names a set saved by an earlier version may use for a command that has since taken the menus' own name.
 std::string currentName(const std::string& command) {
     if (command == "Extend Selected Edit") return "Extend Selected Edit to Playhead";
@@ -366,11 +357,6 @@ std::string Editor::commandOfKey(const std::string& keyCombo) const {
 // What a shortcut's command does.
 bool Editor::runShortcut(const std::string& cmd) {
     const Step oneStep(*this);
-    if (const auto why = notYet().find(cmd); why != notYet().end()) {
-        logEvent(cmd, why->second);
-        m_host.invalidate();
-        return true;
-    }
     if (const auto can = toolEnabled(cmd)) {
         if (*can) command(cmd);
         else logEvent(cmd, toolDisabledReason(cmd));

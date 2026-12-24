@@ -1566,6 +1566,7 @@ private:
     bool itemCommand(const std::string& cmd);
     std::optional<bool> itemEnabled(const std::string& cmd) const;
     bool itemChecked(const std::string& cmd) const;
+    void scrubTo(double t, bool program);
     std::string shownTime(double seconds) const;
     int m_seqRate = 48000;  // samples of the sequence in a second
     bool m_effectsMuted = false;  // Global FX Mute: the Program monitor without effects; never saved, never exported

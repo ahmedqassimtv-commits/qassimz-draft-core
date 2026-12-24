@@ -425,8 +425,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         m_sourceActive = !program;
         auto go = [this, program, scrub, total, t0, perPx](const Mouse& mm) {
             const double t = std::clamp(t0 + double(mm.x - scrub.x) * perPx, 0.0, total);
-            if (program) seek(t);
-            else sourceSeek(t);
+            scrubTo(t, program);
         };
         go(m);
         startDrag(go, nullptr, Cursor::Hand);
@@ -1255,7 +1254,7 @@ void Editor::paintTimeline(const Rect& b) {
             double at = xToTime(mm.x), s = 0;
             m_snapLine.reset();
             if ((mm.mods & ModShift) && qd_snap(m_project, m_seq, at, 10 / m_pxPerSec, -1, 0, &s) == 1) m_snapLine = at = s;
-            seek(at);
+            scrubTo(at, true);
         };
         to(m);
         m_scrubbing = true;
