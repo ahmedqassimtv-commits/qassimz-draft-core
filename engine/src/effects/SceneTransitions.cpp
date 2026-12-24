@@ -208,7 +208,7 @@ public:
         addFloat("progress", "Progress", 0.5f, 0, 1);
         for (const Setting& s : e.settings) {
             if (s.kind == S::Bool) addBool(s.key, s.label, s.def > 0.5f);
-            else if (s.kind == S::Colour) addColor(s.key, s.label, s.colour);
+            else if (s.kind == S::Colour) addColor(s.key, s.label, s.colour).coded = true;
             else if (s.kind == S::Shape) addChoice(s.key, s.label, {"Circle", "Square", "Diamond", "Triangle"}, 0);
             else addFloat(s.key, s.label, s.def, s.least, s.most);
         }

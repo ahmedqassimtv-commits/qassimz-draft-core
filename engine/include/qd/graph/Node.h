@@ -58,6 +58,7 @@ struct Param {
     AnimatedProperty<Color> c;
     std::string s;                    // String (text, font family, file path): not animated
     std::string unit;                 // what its number counts, for whoever shows it: "%", "°", or nothing
+    bool coded = false;               // Color: written as a picture stores it (sRGB). Without it a colour is light
     int order = 0;                    // its place among the effect's settings, as they were declared (from 1)
 };
 

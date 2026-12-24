@@ -2058,6 +2058,29 @@ FTEST(filmdraft_every_kind_of_setting_is_set_where_it_stands) {
     FCHECK(near(colour()[0], 1) && near(colour()[1], 1) && near(colour()[2], 1));
     d.ed.refreshForTests();
     d.paint();
+    // An effect that keeps its colour as light is given the light of the colour on the card.
+    const qd_id strobe = qd_effect_add(p, d.seq, clip, "fx.stylize.strobe_light");
+    d.ed.refreshForTests();
+    FCHECK(d.ed.pressControl("ec:open:" + id));
+    d.paint();
+    FCHECK(d.ed.pressControl("ec:val:fx" + std::to_string(strobe) + "color"));
+    d.paint();
+    {
+        const auto [hx, hy] = d.spot("colour:hex");
+        d.ed.mouseDown(hx, hy, 0, true, 0);
+        d.ed.mouseUp(hx, hy, 0);
+        d.ed.key('A', fd::ModCtrl);
+        for (const char c : std::string("808080")) d.ed.character(std::uint32_t(c));
+        d.paint();
+    }
+    FCHECK(d.ed.pressControl("dlg:ok"));
+    const auto light = got().at("effects").asArray().at(1).at("params").asArray().at(0);
+    FCHECK(light.at("key").asString() == "color" && near(light.at("value").asArray().at(0).asNumber(), 0.21586));
+    FCHECK(qd_effect_remove(p, d.seq, clip, strobe) == 1);
+    d.ed.refreshForTests();
+    d.paint();
+    FCHECK(d.ed.pressControl("ec:open:" + id));
+    d.paint();
     // On the picture: the cross of the chosen effect goes where it is put, and the setting says where that is.
     FCHECK(d.ed.pressControl("ec:bar:" + id));
     d.ed.mouseUp(0, 0, 0);

@@ -44,6 +44,9 @@ namespace fd {
 const char* prefWhyNot(const std::string& key);
 // Arabic interface (Arabic.cpp): the boards' own strings, and whether a string needs the Arabic font.
 std::string arabicShown(std::string_view en);
+// A colour as a picture stores it (sRGB, 0..1), and as light.
+inline double lightOf(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
+inline double codeOf(double v) { return v <= 0.0031308 ? std::max(0.0, v) * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
 // A control by the start of its id, or by its start and its end with "*" between them (an effect's id is another one every time).
 inline bool hitNamed(std::string_view id, std::string_view wanted) {
     const auto star = wanted.find('*');

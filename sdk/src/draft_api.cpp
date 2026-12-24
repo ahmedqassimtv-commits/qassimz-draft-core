@@ -3950,6 +3950,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
                 }
                 case Param::Type::Color: {
                     pj["type"] = "color";
+                    if (prm.coded) pj["coded"] = true;
                     const Color cv = prm.c.valueAt(local);
                     Json a = Json::array(); a.push(double(cv.r)); a.push(double(cv.g)); a.push(double(cv.b)); a.push(double(cv.a));
                     pj["value"] = std::move(a);

@@ -89,7 +89,7 @@ void Editor::pickMedia(int item, unsigned mods) {
             if (b < a) std::swap(a, b);
             m_picked.clear();
             for (auto it = a; it <= b; ++it)
-                if (!it->bin) m_picked.push_back(m_media[std::size_t(it->item)].id);
+                if (it->item >= 0) m_picked.push_back(m_media[std::size_t(it->item)].id);
         }
     } else if (at == m_picked.end() || m_picked.size() < 2) {
         m_picked = {id};  // one of several already picked is taken with the others
@@ -380,7 +380,7 @@ void Editor::automateToSequence(const Dialog& d) {
     if (items.size() < 2 || d.choice.at("order") == 0) {  // as shown
         std::vector<int> shown;
         for (const ProjectRow& r : projectRows())
-            if (!r.bin && (items.size() < 2 || std::ranges::find(items, r.item) != items.end())) shown.push_back(r.item);
+            if (r.item >= 0 && (items.size() < 2 || std::ranges::find(items, r.item) != items.end())) shown.push_back(r.item);
         items = shown;
     }
     std::erase_if(items, [this](int i) { return !m_media[std::size_t(i)].online; });

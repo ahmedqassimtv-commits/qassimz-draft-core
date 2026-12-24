@@ -86,8 +86,8 @@ public:
 class TintFx final : public PixelOpNode {
 public:
     TintFx() : PixelOpNode("fx.color.tint", gpu::OpTint) {
-        addColor("black", "Map Black To", {0, 0, 0, 1});
-        addColor("white", "Map White To", {1, 1, 1, 1});
+        addColor("black", "Map Black To", {0, 0, 0, 1}).coded = true;
+        addColor("white", "Map White To", {1, 1, 1, 1}).coded = true;
         addFloat("amount", "Amount to Tint", 1, 0, 1);
     }
     void pack(Time t, float p[16], std::vector<float>&) override {
@@ -145,7 +145,7 @@ public:
 class ChromaKeyFx final : public PixelOpNode {
 public:
     ChromaKeyFx() : PixelOpNode("fx.keying.chroma_key", gpu::OpChromaKey) {
-        addColor("key", "Key Color", {0.0f, 0.69f, 0.25f, 1}); // sRGB-encoded green screen
+        addColor("key", "Key Color", {0.0f, 0.69f, 0.25f, 1}).coded = true; // sRGB-encoded green screen
         addFloat("tolerance", "Tolerance", 0.08f, 0, 0.5f);
         addFloat("softness", "Edge Softness", 0.06f, 0, 0.5f);
         addFloat("spill", "Spill Suppression", 0.6f, 0, 1);
@@ -1487,7 +1487,7 @@ public:
 class ColorPassFx final : public PixelOpNode {
 public:
     ColorPassFx() : PixelOpNode("fx.color.color_pass", gpu::OpColorPass) {
-        addColor("color", "Colour", {0.9098f, 0.6314f, 0.2471f, 1.0f}); // #E8A13F
+        addColor("color", "Colour", {0.9098f, 0.6314f, 0.2471f, 1.0f}).coded = true; // #E8A13F
         addFloat("similarity", "Similarity", 20.0f, 0.0f, 100.0f);
         addBool("reverse", "Reverse", false);
     }
@@ -1501,8 +1501,8 @@ public:
 class ChangeToColorFx final : public PixelOpNode {
 public:
     ChangeToColorFx() : PixelOpNode("fx.color.change_to_color", gpu::OpChangeToColor) {
-        addColor("from", "From", {0.9098f, 0.6314f, 0.2471f, 1.0f}); // #E8A13F
-        addColor("to", "To", {0.1843f, 0.5255f, 0.8118f, 1.0f});     // #2F86CF
+        addColor("from", "From", {0.9098f, 0.6314f, 0.2471f, 1.0f}).coded = true; // #E8A13F
+        addColor("to", "To", {0.1843f, 0.5255f, 0.8118f, 1.0f}).coded = true;     // #2F86CF
         addChoice("change", "Change", {"Hue", "Hue & Lightness", "Hue & Saturation", "Hue, Lightness & Saturation"}, 0);
         addChoice("change_by", "Change By", {"Setting to Colour", "Transforming to Colour"}, 0);
         addFloat("hue_tolerance", "Hue Tolerance", 5.0f, 0.0f, 100.0f);

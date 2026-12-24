@@ -655,24 +655,29 @@ void Editor::paintEffectControls(const Rect& b) {
                         });
                     };
                 } else if (type == "color" && now.size() == 4) {
-                    r.draw = [this, id, fid, clip, now, put, key, when](const Rect& at) {
+                    // The card and the dropper speak of colours as a picture stores them; most effects keep them as light.
+                    const bool coded = pj.at("coded").isBool() && pj.at("coded").asBool();
+                    for (std::size_t i = 0; i < 3 && !coded; ++i) now[i] = codeOf(now[i]);
+                    const auto paint = [put, key, when, coded, alpha = now[3]](const std::array<double, 3>& c) {
+                        const auto kept = [coded](double v) { return coded ? v : lightOf(v); };
+                        put(key, {kept(c[0]), kept(c[1]), kept(c[2]), alpha}, when);
+                    };
+                    r.draw = [this, id, fid, clip, now, paint](const Rect& at) {
                         const auto part = [&](std::size_t i) { return std::uint32_t(std::lround(std::clamp(now[i], 0.0, 1.0) * 255)); };
                         const Rect swatch{at.x, at.y + 4, 36, 16};
                         m_c->fillRoundRect(swatch, 3, rgb(part(0) << 16 | part(1) << 8 | part(2)));
                         m_c->strokeRoundRect(swatch, 3, 1, T(hot("ec:val:" + id) ? C::text : C::pillRing));
                         auto& sh = hit(swatch, "ec:val:" + id, Cursor::Hand);
                         sh.tip = "Set color";
-                        sh.down = [this, now, put, key, when](const Mouse&) {
-                            pickFrom({now[0], now[1], now[2]}, [put, key, when, alpha = now[3]](const std::array<double, 3>& c) { put(key, {c[0], c[1], c[2], alpha}, when); });
-                        };
+                        sh.down = [this, now, paint](const Mouse&) { pickFrom({now[0], now[1], now[2]}, paint); };
                         const std::string pick = "ec-colour:" + id;
                         auto& dh = hit({at.x + 42, at.y + 2, 20, 20}, "ec:pick:" + id, Cursor::Hand);
                         if (m_pick == pick || hot("ec:pick:" + id)) m_c->fillRoundRect({at.x + 42, at.y + 2, 20, 20}, 3, T(m_pick == pick ? C::accentSoft : C::hoverFill));
                         icon("dropper", {at.x + 45, at.y + 5, 14, 14}, m_pick == pick ? C::accent : C::textMuted);
                         dh.tip = "Pick the colour";
-                        dh.down = [this, pick, fid, clip, put, key, when, alpha = now[3]](const Mouse&) {
-                            m_colourTaker = {clip, fid, [this, put, key, when, alpha](const std::array<double, 3>& c) {
-                                put(key, {c[0], c[1], c[2], alpha}, when);
+                        dh.down = [this, pick, fid, clip, paint](const Mouse&) {
+                            m_colourTaker = {clip, fid, [this, paint](const std::array<double, 3>& c) {
+                                paint(c);
                                 edited();
                             }};
                             pickColour(pick);

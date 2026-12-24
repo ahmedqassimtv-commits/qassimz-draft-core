@@ -445,7 +445,7 @@ void Editor::paintEssentialGraphics(const Rect& b) {
         y += 36;
     }
     section("Appearance");
-    auto toggle = [&](const std::string& id, bool on, const std::string& label, std::function<void()> act, bool enabled = true) {
+    auto toggle = [&](const std::string& id, bool on, const std::string& label, std::function<void()> act, bool enabled = true, const std::function<void()>& last = nullptr) {
         const Rect box{b.x + 10, y, 14, 14};
         if (on) {
             m_c->fillRoundRect(box, 3, T(C::accent));
@@ -455,27 +455,43 @@ void Editor::paintEssentialGraphics(const Rect& b) {
         }
         text(label, {b.x + 32, y, b.w - 42, 14}, 12, enabled ? C::text : C::textOff);
         if (enabled) hit({b.x + 8, y - 4, b.w - 16, 22}, id, Cursor::Hand).down = [act](const Mouse&) { act(); };
+        if (last) last();
         y += 26;
     };
     const auto fill = colour("fill"), stroke = colour("stroke"), shadow = colour("shadow");
-    char hex[32];
-    std::snprintf(hex, sizeof hex, "Fill · #%02X%02X%02X", int(std::lround(fill[0] * 255)), int(std::lround(fill[1] * 255)), int(std::lround(fill[2] * 255)));
-    toggle("eg:fill", fill[3] > 0, hex, [set, fill, this] {
+    // A tick, and at the end of its line the colour: a press opens the card.
+    const auto swatch = [&](const char* key, const std::array<double, 4>& light) {
+        const std::array<double, 3> now{codeOf(light[0]), codeOf(light[1]), codeOf(light[2])};
+        const Rect r{b.right() - 46, y - 1, 36, 16};
+        const auto part = [&](std::size_t i) { return std::uint32_t(std::lround(std::clamp(now[i], 0.0, 1.0) * 255)); };
+        const std::string id = std::string("eg:colour:") + key;
+        m_c->fillRoundRect(r, 3, rgb(part(0) << 16 | part(1) << 8 | part(2)));
+        m_c->strokeRoundRect(r, 3, 1, T(hot(id) ? C::text : C::pillRing));
+        auto& h = hit(r, id, Cursor::Hand);
+        h.tip = "Set color";
+        h.down = [this, now, set, key, alpha = light[3]](const Mouse&) {
+            pickFrom(now, [this, set, key, alpha](const std::array<double, 3>& c) {
+                set(key, {lightOf(c[0]), lightOf(c[1]), lightOf(c[2]), alpha > 0 ? alpha : 1.0});
+                if (m_pb) qd_playback_seek(m_pb, m_position);
+            });
+        };
+    };
+    toggle("eg:fill", fill[3] > 0, "Fill", [set, fill, this] {
         set("fill", {fill[0], fill[1], fill[2], fill[3] > 0 ? 0.0 : 1.0});
         edited();
-    });
+    }, true, [&] { swatch("fill", fill); });
     const double sw = num("stroke_width", 0);
     toggle("eg:stroke", sw > 0, "Stroke", [set, sw, stroke, this] {
         set("stroke_width", {sw > 0 ? 0.0 : 4.0});
         if (stroke[3] <= 0) set("stroke", {stroke[0], stroke[1], stroke[2], 1.0});
         edited();
-    });
+    }, true, [&] { swatch("stroke", stroke); });
     toggle("eg:background", false, "Background", [] {}, false);  // the Text generator has no background box yet
     toggle("eg:shadow", shadow[3] > 0, "Shadow", [set, shadow, this] {
         set("shadow", {shadow[0], shadow[1], shadow[2], shadow[3] > 0 ? 0.0 : 0.6});
         if (shadow[3] <= 0) set("shadow_offset", {4, 4});
         edited();
-    });
+    }, true, [&] { swatch("shadow", shadow); });
     section("Responsive Design · Time");
     text("Intro", {b.x + 10, y, 80, 14}, 12, C::textOff);
     text(timecodeOf(0, m_fps), {b.x + 94, y + 1, 120, 13}, 11, C::textOff);
