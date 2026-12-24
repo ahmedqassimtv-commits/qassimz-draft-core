@@ -92,6 +92,9 @@ public:
     // Adjustment: no source of its own. Its effects are applied to the composite of the video tracks below it,
     // inside its own time range (Premiere's adjustment layer).
     enum class Kind { Media, Generator, Linked, Nested, Adjustment };
+    // A clip used as an adjustment layer (Premiere's Clip > Adjustment Layer): what it is when it is not. Its own picture
+    // is not shown then, its effects work on what lies below, and it keeps its source for the way back.
+    std::optional<Kind> adjustsAs;
 
     ObjectId id = generateId();
     std::string name;
@@ -158,6 +161,9 @@ public:
     // Audio
     AnimatedProperty<float> volumeDb{0.0f};
     float pan = 0.0f;
+    // Audio Channels: which channel of the file is heard on which side, before anything else is done to the sound.
+    enum class Channels { AsRecorded, LeftOnBoth, RightOnBoth, Swapped, Mono };
+    Channels channels = Channels::AsRecorded;
     std::vector<AudioEffectPtr> audioEffects; // clip audio effects, applied before volume/pan
 
     Time end() const { return start + duration; }

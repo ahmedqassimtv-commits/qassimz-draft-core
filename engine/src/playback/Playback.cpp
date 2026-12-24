@@ -68,6 +68,7 @@ void PlaybackEngine::reanchorLocked(double s) {
     m_anchorSec = s;
     m_anchorWall = Clock::now();
     m_samplesSinceAnchor = 0;
+    m_heardAt = {};
 }
 
 void PlaybackEngine::flushAudioLocked(double s) {
@@ -77,11 +78,26 @@ void PlaybackEngine::flushAudioLocked(double s) {
     m_wakeAudio.notify_all();
 }
 
+// The device takes sound in pieces, ten milliseconds or more at a time, and not evenly. Read as it stands, its clock
+// goes in leaps, and a playhead drawn by it shivers when the timeline is looked at closely. So the time goes at the
+// speed of the wall clock, drawn gently to one piece behind what the device has taken (that piece is only now being
+// heard), and never past what it has taken: when the device stops, the time stops on the last sample it was given.
+double PlaybackEngine::heardSecondsLocked() {
+    const double taken = double(m_samplesSinceAnchor) / m_opt.audio.sampleRate, piece = double(m_devicePiece) / m_opt.audio.sampleRate;
+    const auto now = Clock::now();
+    const double passed = m_heardAt == Clock::time_point{} ? -1 : std::chrono::duration<double>(now - m_heardAt).count();
+    m_heardAt = now;
+    if (passed < 0 || passed > 0.5 || taken - m_heard > 0.12 + piece) return m_heard = taken;  // first asked, or far behind
+    const double going = m_heard + passed;
+    m_heard = std::max(m_heard, std::min(taken, going + (taken - piece - going) * (1 - std::exp(-passed / 0.3))));
+    return m_heard;
+}
+
 double PlaybackEngine::clockSecondsLocked() {
     if (m_state != PlayState::Playing) return m_anchorSec;
     double t;
     if (m_audioDriven && m_rate == 1.0) {
-        t = m_anchorSec + std::max(0.0, double(m_samplesSinceAnchor) / m_opt.audio.sampleRate - m_latency - m_userOffset);
+        t = m_anchorSec + std::max(0.0, heardSecondsLocked() - m_latency - m_userOffset);
     } else {
         t = m_anchorSec + secondsSince(m_anchorWall) * m_rate;
     }
@@ -179,6 +195,14 @@ void PlaybackEngine::setLoop(bool loop) {
 void PlaybackEngine::setQuality(float q) {
     std::lock_guard lk(m_mutex);
     m_opt.quality = std::clamp(q, 0.1f, 1.0f);
+    m_frames.clear();
+    m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::setMuteEffects(bool on) {
+    std::lock_guard lk(m_mutex);
+    if (on == m_muteEffects) return;
+    m_muteEffects = on;
     m_frames.clear();
     m_wakeVideo.notify_all();
 }
@@ -315,6 +339,7 @@ size_t PlaybackEngine::pullAudioLocked(float* out, size_t frames) {
         // Hand the clock to the device. The ring starts at the anchor, so the clock restarts there.
         m_audioDriven = true;
         m_samplesSinceAnchor = 0;
+        m_heardAt = {};
         m_anchorWall = Clock::now();
     }
     const size_t capFrames = m_ring.size() / size_t(ch);
@@ -334,6 +359,7 @@ size_t PlaybackEngine::pullAudioLocked(float* out, size_t frames) {
         m_audioCursor += int64_t(frames - got);
     }
     m_samplesSinceAnchor += frames;
+    m_devicePiece = int64_t(frames);
     m_anchorWall = Clock::now();  // last pull time (device watchdog)
     m_wakeAudio.notify_all();
     m_wakeVideo.notify_all();
@@ -375,6 +401,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
         }
         int64_t target = -1;
         float quality;
+        bool muted = false;
         Rational frameFps;
         {
             std::unique_lock lk(m_mutex);
@@ -453,6 +480,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
                 continue;
             }
             quality = m_opt.quality;
+            muted = m_muteEffects;
             frameFps = m_fps;  // m_fps is rewritten by every worker under m_mutex: render with a copy
             m_rendering.insert(target);
         }
@@ -467,6 +495,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             rs.quality = quality;
             rs.backend = m_opt.backend;
             rs.forDisplay = true;
+            rs.muteEffects = muted;
             r = renderer.renderFrame(*m_seq, Rational(target) * frameFps.inverse(), rs);
         }
         const double ms = secondsSince(t0) * 1000.0;
@@ -480,7 +509,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
-        if (renderedRev != m_framesRevision || quality != m_opt.quality) continue;  // stale by now
+        if (renderedRev != m_framesRevision || quality != m_opt.quality || muted != m_muteEffects) continue;  // stale by now
         m_frames[target] = r.value();
         m_frameBytes = r.value() ? r.value()->memoryBytes() : 0;
         m_lastRender = Clock::now();

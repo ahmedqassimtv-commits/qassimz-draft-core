@@ -2,11 +2,11 @@
 
 > هذا الملف يُولَّد تلقائياً من المحرك نفسه: `python3 tools/gen_effects_doc.py build/qdraft-cli`
 
-- مؤثرات فيديو: **71**
-- انتقالات: **14**
+- مؤثرات فيديو: **75**
+- انتقالات: **104**
 - مولّدات وعُقد تركيب: **7**
 - مؤثرات صوت: **37**
-- تعمل على كرت الشاشة (GPU): **86**، والباقي على المعالج (CPU) بنتائج مطابقة
+- تعمل على كرت الشاشة (GPU): **180**، والباقي على المعالج (CPU) بنتائج مطابقة
 
 عمود "يقابل في أدوبي" هو ما يستخدمه مستورد ملفات بريمير وأفتر إفكتس لتحويل المؤثر تلقائياً إلى مقابله عندنا.
 
@@ -30,6 +30,9 @@
 | Exposure & Color | `filter.color` | — | ✅ |
 | Draft Color Basic Correction | `fx.color.lumetri_basic` | Lumetri Color | ✅ |
 | RGB Curves | `fx.color.rgb_curves` | RGB Curves | ✅ |
+| Color Mode | `fx.color.mode` | — | ✅ |
+| Draft Color Curves | `fx.color.lumetri_curves` | Lumetri Color (Curves) | ✅ |
+| HSL Secondary | `fx.color.hsl_secondary` | Lumetri Color (HSL Secondary) | ✅ |
 | Apply LUT (.cube) | `fx.color.lut` | Lumetri Color (Input LUT) | ✅ |
 | Brightness & Contrast | `fx.color.brightness_contrast` | Brightness & Contrast | ✅ |
 | Color Balance | `fx.color.color_balance` | Color Balance | ✅ |
@@ -161,6 +164,12 @@
 | Posterize Time | `fx.time.posterize_time` | Posterize Time | ✅ |
 | Echo | `fx.time.echo` | Echo | ✅ |
 
+### Technical
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Linear Overlay | `fx.linear.overlay` | — | CPU |
+
 ### Video
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
@@ -181,6 +190,12 @@
 | Additive Dissolve | `transition.additive_dissolve` | Additive Dissolve | ✅ |
 | Cross Dissolve (Display) | `transition.cross_dissolve_gamma` | — | ✅ |
 | Film Dissolve | `transition.film_dissolve` | Film Dissolve | ✅ |
+| Non-Additive Dissolve | `transition.non_additive_dissolve` | Non-Additive Dissolve | ✅ |
+| Blur Dissolve | `transition.blur_dissolve` | Blur Dissolve | ✅ |
+| Burn Alpha | `transition.burn_alpha` | Burn Alpha | ✅ |
+| Dip to Color | `transition.dip_color` | Dip to Color | ✅ |
+| Luma Fade | `transition.luma_fade` | Gradient Wipe | ✅ |
+| Mosaic | `transition.mosaic` | Mosaic | ✅ |
 
 ### Wipe
 
@@ -188,6 +203,26 @@
 |---|---|---|---|
 | Wipe | `transition.wipe` | Wipe | ✅ |
 | Barn Doors | `transition.barn_doors` | Barn Doors | ✅ |
+| Band Wipe | `transition.band_wipe` | Band Wipe | ✅ |
+| Checker Wipe | `transition.checker_wipe` | Checker Wipe | ✅ |
+| Checkerboard | `transition.checkerboard` | CheckerBoard | ✅ |
+| Clock Wipe | `transition.clock_wipe` | Clock Wipe | ✅ |
+| Inset | `transition.inset` | Inset | ✅ |
+| Linear Wipe | `transition.linear_wipe` | Linear Wipe | ✅ |
+| Neon Wipe | `transition.neon_wipe` | Neon Wipe | ✅ |
+| Paint Splatter | `transition.paint_splatter` | Paint Splatter | ✅ |
+| Panel Wipe | `transition.panel_wipe` | Panel Wipe | ✅ |
+| Pinwheel | `transition.pinwheel` | Pinwheel | ✅ |
+| Plateau Wipe | `transition.plateau_wipe` | Plateau Wipe | ✅ |
+| Radial Wipe | `transition.radial_wipe` | Radial Wipe | ✅ |
+| Random Blocks | `transition.random_blocks` | Random Blocks | ✅ |
+| Random Wipe | `transition.random_wipe` | Random Wipe | ✅ |
+| Soft Wipe | `transition.soft_wipe` | Soft Wipe | ✅ |
+| Spiral Boxes | `transition.spiral_boxes` | Spiral Boxes | ✅ |
+| Star Wipe | `transition.star_wipe` | Star Wipe | ✅ |
+| Stretch Wipe | `transition.stretch_wipe` | Stretch Wipe | ✅ |
+| Wedge Wipe | `transition.wedge_wipe` | Wedge Wipe | ✅ |
+| Zig-Zag Blocks | `transition.zigzag_blocks` | Zig-Zag Blocks | ✅ |
 
 ### Light Cuts
 
@@ -201,18 +236,112 @@
 |---|---|---|---|
 | Push | `transition.push` | Push | ✅ |
 | Slide | `transition.slide` | Slide | ✅ |
+| 3D Roll | `transition.roll_3d` | 3D Roll | ✅ |
+| Band Slide | `transition.band_slide` | Band Slide | ✅ |
+| Center Split | `transition.center_split` | Center Split | ✅ |
+| Film Roll | `transition.film_roll` | Film Roll | ✅ |
+| Roll | `transition.roll` | Roll | ✅ |
+| Split | `transition.split` | Split | ✅ |
+| Stretch | `transition.stretch` | Stretch | ✅ |
+| Whip | `transition.whip` | Whip | ✅ |
 
 ### Iris
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Iris Round | `transition.iris_round` | Iris Round | ✅ |
+| Iris Box | `transition.iris_box` | Iris Box | ✅ |
+| Iris Cross | `transition.iris_cross` | Iris Cross | ✅ |
+| Iris Diamond | `transition.iris_diamond` | Iris Diamond | ✅ |
 
 ### Zoom
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Cross Zoom | `transition.cross_zoom` | Cross Zoom | ✅ |
+
+### Animation
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Block Motion | `transition.block_motion` | Cube Spin | ✅ |
+| Flip Motion | `transition.flip_motion` | Flip Over | ✅ |
+| Fold Motion | `transition.fold_motion` | Fold Up | ✅ |
+| Pop Motion | `transition.pop_motion` | Pop Motion | ✅ |
+| Pull Motion | `transition.pull_motion` | Pull Motion | ✅ |
+| Spin Motion | `transition.spin_motion` | Spin Motion | ✅ |
+| Spring Motion | `transition.spring_motion` | Spring Motion | ✅ |
+| Travel Motion | `transition.travel_motion` | Travel Motion | ✅ |
+
+### Grunge & Distort
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Chaos | `transition.chaos` | Chaos | ✅ |
+| Earthquake | `transition.earthquake` | Earthquake | ✅ |
+| Flicker | `transition.flicker` | Flicker | ✅ |
+| Glass | `transition.glass` | Glass | ✅ |
+| Glitch | `transition.glitch` | Glitch | ✅ |
+| Grunge | `transition.grunge` | Grunge | ✅ |
+| Kaleidoscope | `transition.kaleidoscope` | Kaleidoscope | ✅ |
+| Liquid Distortion | `transition.liquid_distortion` | Liquid Distortion | ✅ |
+| TV Power | `transition.tv_power` | TV Power | ✅ |
+| VHS Damage | `transition.vhs_damage` | VHS Damage | ✅ |
+
+### Immersive Video
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| VR Chroma Leaks | `transition.vr_chroma_leaks` | VR Chroma Leaks | ✅ |
+| VR Gradient Wipe | `transition.vr_gradient_wipe` | VR Gradient Wipe | ✅ |
+| VR Iris Wipe | `transition.vr_iris_wipe` | VR Iris Wipe | ✅ |
+| VR Light Leaks | `transition.vr_light_leaks` | VR Light Leaks | ✅ |
+| VR Light Rays | `transition.vr_light_rays` | VR Light Rays | ✅ |
+| VR Mobius Zoom | `transition.vr_mobius_zoom` | VR Mobius Zoom | ✅ |
+| VR Random Blocks | `transition.vr_random_blocks` | VR Random Blocks | ✅ |
+| VR Spherical Blur | `transition.vr_spherical_blur` | VR Spherical Blur | ✅ |
+
+### Lights & Blurs
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Burn Chroma | `transition.burn_chroma` | Burn Chroma | ✅ |
+| Chroma Leaks | `transition.chroma_leaks` | Chroma Leaks | ✅ |
+| Directional Blur | `transition.directional_blur` | Directional Blur | ✅ |
+| Flare | `transition.flare` | Flare | ✅ |
+| Flash | `transition.flash` | Flash | ✅ |
+| Glow | `transition.glow` | Glow | ✅ |
+| Lens Blur | `transition.lens_blur` | Lens Blur | ✅ |
+| Light Leak | `transition.light_leak` | Light Leak | ✅ |
+| Light Sweep | `transition.light_sweep` | Light Sweep | ✅ |
+| Phosphor | `transition.phosphor` | Phosphor | ✅ |
+| Radial Blur | `transition.radial_blur` | Radial Blur | ✅ |
+| Ray | `transition.ray` | Ray | ✅ |
+| Solarize | `transition.solarize` | Solarize | ✅ |
+| Stripe | `transition.stripe` | Stripe | ✅ |
+| Zoom Blur | `transition.zoom_blur` | Zoom Blur | ✅ |
+
+### Smart Tools
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Motion Camera | `transition.motion_camera` | Motion Camera | ✅ |
+| Shape Dissolve | `transition.shape_dissolve` | Shape Dissolve | ✅ |
+| Shape Flow | `transition.shape_flow` | Shape Flow | ✅ |
+
+### Transformers
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| 3D Spin | `transition.spin_3d` | 3D Spin | ✅ |
+| 3D Spinback | `transition.spinback_3d` | 3D Spinback | ✅ |
+| Frame | `transition.frame` | Frame | ✅ |
+| Louver | `transition.louver` | Venetian Blinds | ✅ |
+| Mirror | `transition.mirror` | Mirror | ✅ |
+| Page Peel | `transition.page_peel` | Page Peel | ✅ |
+| Page Turn | `transition.page_turn` | Page Turn | ✅ |
+| Slice | `transition.slice` | Slice | ✅ |
+| Wave | `transition.wave` | Wave | ✅ |
 
 ## المولّدات والتركيب
 
@@ -223,7 +352,7 @@
 | Solid | `source.solid` | Color Matte | ✅ |
 | Gradient | `source.gradient` | — | CPU |
 | External Input | `source.external` | — | CPU |
-| Text (Arabic-ready) | `fx.generate.text` | Text | CPU |
+| Text (Arabic-ready) | `fx.generate.text` | Text | ✅ |
 
 ### Shape
 

@@ -1,3 +1,4 @@
+#include "qd/render/AudioPreview.h"
 #include "qd/render/Renderer.h"
 
 #include <algorithm>
@@ -121,6 +122,12 @@ int growAllowance(int baseW, int baseH, int curW, int curH) {
 // and the backend of the outermost frame is kept so a CPU-only render stays CPU all the way down.
 constexpr int kMaxNestDepth = 16;
 thread_local int t_nestDepth = 0;
+thread_local bool t_muteEffects = false;  // this frame, and the sequences inside it, without effects
+struct MuteScope {
+    bool before = t_muteEffects;
+    explicit MuteScope(bool on) { t_muteEffects = before || on; }
+    ~MuteScope() { t_muteEffects = before; }
+};
 thread_local RenderBackend t_backend = RenderBackend::Auto;
 struct NestScope {
     NestScope() { ++t_nestDepth; }
@@ -140,7 +147,7 @@ Time posterizedTimelineTime(const Sequence& seq, const Clip& clip, Time t) {
     Time lt = clip.localTime(t);
     bool changed = false;
     for (const auto& fx : clip.effects) {
-        if (!fx || !fx->enabled() || fx->typeName() != "fx.time.posterize_time") continue;
+        if (t_muteEffects || !fx || !fx->enabled() || fx->typeName() != "fx.time.posterize_time") continue;
         const float fps = std::clamp(fx->getFloat("frame_rate", lt), 0.1f, 120.0f);
         const int64_t fpsMilli = std::max<int64_t>(100, std::llround(static_cast<double>(fps) * 1000.0));
         const Rational stepDur(1000, fpsMilli);
@@ -310,7 +317,8 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
     auto reader = mediaReader(clip.mediaPath);
     if (!reader) {
         std::error_code ec;
-        const bool missing = !clip.mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip.mediaPath), ec);
+        const bool missing = m_project.media.isOffline(clip.mediaPath) ||
+                             (!clip.mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip.mediaPath), ec));
         if (!missing) return reader.error();  // a file that is there and cannot be read is a real error, not offline
         setAuthor(seq.width, seq.height);
         return offlineFrame(w, h, clip.name);
@@ -426,7 +434,7 @@ static void applyAdjustmentCpu(const Sequence& seq, const Clip& clip, ImagePtr& 
     ctx.sequenceTime = t;
     ctx.mediaTime = clip.localTime(t);
     for (const auto& fx : clip.effects) {
-        if (!fx->enabled()) continue;
+        if (t_muteEffects || !fx->enabled()) continue;
         ctx.maxGrow = growAllowance(w, h, src->width(), src->height());
         if (ImagePtr out = runMasked(*fx, ctx, src)) src = out;
     }
@@ -452,7 +460,7 @@ static void applyAdjustmentGpu(gpu::Device& dev, const Sequence& seq, const Clip
     ctx.sequenceTime = t;
     ctx.mediaTime = clip.localTime(t);
     for (const auto& fx : clip.effects) {
-        if (!fx->enabled()) continue;
+        if (t_muteEffects || !fx->enabled()) continue;
         ctx.maxGrow = growAllowance(w, h, cur->width(), cur->height());
         gpu::TexturePtr next = runMaskedGpu(dev, *fx, ctx, *cur);
         if (!next) {  // no GPU kernel: the same CPU fallback the per-clip chain uses
@@ -462,6 +470,16 @@ static void applyAdjustmentGpu(gpu::Device& dev, const Sequence& seq, const Clip
     }
     if (cur == canvas) return;
     canvas = cur->width() == w && cur->height() == h ? cur : dev.upload(ops::resize(dev.download(*cur), w, h));
+}
+
+// What an effect of the clip is given a frame earlier (at the clip's first frame, a frame later): what "Linear Overlay"
+// compares its own picture with. The effects before it have run on it, or a graded clip would seem to move everywhere.
+ConstImagePtr Renderer::frameBefore(const Sequence& seq, const Clip& clip, const Node& effect, Time t, float quality) {
+    const Time frame = seq.frameRate.frameDuration();
+    const Time at = std::clamp(t > clip.start ? t - frame : t + frame, clip.start, std::max(clip.start, clip.end() - frame));
+    int w = 0, h = 0;
+    auto before = effectInput(seq, clip, effect.id(), at, quality, &w, &h);
+    return before ? before.value() : nullptr;
 }
 
 Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t,
@@ -498,12 +516,15 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
             const Time tn = std::clamp(t + fd, clip.start, maxT);
             if (auto pr = clipSource(seq, clip, tp, quality); pr && pr.value()) ctx.externals["stab_prev"] = pr.value();
             if (auto nr = clipSource(seq, clip, tn, quality); nr && nr.value()) ctx.externals["stab_next"] = nr.value();
+        } else if (fx.typeName() == "fx.linear.overlay") {
+            if (auto before = frameBefore(seq, clip, fx, t, quality)) ctx.externals["previous_frame"] = before;
         }
     };
     auto clearTemporalExternals = [](RenderContext& ctx) {
         for (int k = 1; k <= 16; ++k) ctx.externals.erase("echo_" + std::to_string(k));
         ctx.externals.erase("stab_prev");
         ctx.externals.erase("stab_next");
+        ctx.externals.erase("previous_frame");
     };
 
     if (!clip.effects.empty()) {
@@ -519,7 +540,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
         for (const auto& fx : clip.effects) {
-            if (!fx->enabled()) continue;
+            if (t_muteEffects || !fx->enabled()) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, src->width(), src->height());
             if (fx->typeName() == "fx.keying.track_matte_key") {
                 const int matteIdx = static_cast<int>(std::lround(fx->getFloat("matte", ctx.time)));
@@ -607,7 +628,8 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         if (auto reader = mediaReader(clip.mediaPath); reader && reader.value()->info().width > 0 && reader.value()->info().height > 0) {
             const auto needsWhole = [](const NodePtr& fx) {
                 const std::string type = fx->typeName();
-                return type == "fx.keying.track_matte_key" || type == "fx.time.echo" || type == "fx.distort.warp_stabilizer";
+                return type == "fx.keying.track_matte_key" || type == "fx.time.echo" || type == "fx.distort.warp_stabilizer" ||
+                       type == "fx.linear.overlay";
             };
             int fullW = reader.value()->info().width, fullH = reader.value()->info().height;
             if (usesProxies() && !m_project.media.proxyFor(clip.mediaPath).empty())  // its size is the original's
@@ -659,7 +681,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
         for (const auto& fx : clip.effects) {
-            if (!fx->enabled()) continue;
+            if (t_muteEffects || !fx->enabled()) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, cur->width(), cur->height());
             gpu::TexturePtr matteTex;
             if (fx->typeName() == "fx.keying.track_matte_key") {
@@ -695,6 +717,8 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                 const Time tn = std::clamp(t + fd, clip.start, maxT);
                 if (auto pr = clipSource(seq, clip, tp, quality); pr && pr.value()) ctx.externals["stab_prev"] = pr.value();
                 if (auto nr = clipSource(seq, clip, tn, quality); nr && nr.value()) ctx.externals["stab_next"] = nr.value();
+            } else if (fx->typeName() == "fx.linear.overlay") {
+                if (auto before = frameBefore(seq, clip, *fx, t, quality)) ctx.externals["previous_frame"] = before;
             }
             gpu::TexturePtr next = runMaskedGpu(dev, *fx, ctx, *cur, matteTex.get());
             if (!next) { // CPU fallback for effects without a GPU kernel (identical result, slower)
@@ -706,6 +730,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
             for (int k = 1; k <= 16; ++k) ctx.externals.erase("echo_" + std::to_string(k));
             ctx.externals.erase("stab_prev");
             ctx.externals.erase("stab_next");
+            ctx.externals.erase("previous_frame");
             if (next) cur = next;
         }
     }
@@ -796,18 +821,19 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
 }
 
 Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, const RenderSettings& rs) {
+    const MuteScope muted(rs.muteEffects);
     m_interpOnGpu = rs.backend != RenderBackend::Cpu && gpuDevice() != nullptr;
     const int64_t frame = seq.frameRate.frameAt(t);
     const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
                                  static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u) +
-                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u));  // proxy frames never stand in for originals
+                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u) + (t_muteEffects ? 1u << 23 : 0u));  // proxy frames never stand in for originals
     // Frames that show a Draft Link depend on another document: never serve them from cache.
     const bool hasLink = showsLink(seq, seq.frameRate.timeOfFrame(frame));
     if (!hasLink)
         if (auto cached = m_cache.get(key)) return cached;
     // Disk render cache (green frames), for the outermost sequence only.
     uint64_t diskSig = 0;
-    if (t_nestDepth == 0 && !hasLink && m_project.renderCache) {
+    if (t_nestDepth == 0 && !hasLink && !t_muteEffects && m_project.renderCache) {
         diskSig = frameSignature(seq, frame);
         if (m_useDiskCache && diskSig && m_project.renderCache->contains(diskSig)) {
             if (auto stored = m_project.renderCache->load(diskSig)) {
@@ -966,6 +992,8 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
 }
 
 Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_t frames) {
+    if (m_project.audioPreview && m_useAudioPreview)
+        if (auto ready = m_project.audioPreview->read(m_project, seq, start, frames)) return std::move(*ready);
     return renderAudio(seq, start, frames, seq.audioFormat, true);
 }
 
@@ -996,7 +1024,8 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
                 auto reader = mediaReader(clip->mediaPath);
                 if (!reader) {
                     std::error_code ec;
-                    const bool missing = !clip->mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip->mediaPath), ec);
+                    const bool missing = m_project.media.isOffline(clip->mediaPath) ||
+                                         (!clip->mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip->mediaPath), ec));
                     if (!missing) return reader.error();
                     continue;  // an offline clip plays nothing, so the rest of the mix still exports
                 }
@@ -1004,6 +1033,15 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             }
             auto buf = clipAudio(*clip, os, static_cast<size_t>(i1 - i0), fmt);
             if (!buf) return buf.error();
+            if (clip->channels != Clip::Channels::AsRecorded && fmt.channels >= 2) {
+                float* s = buf.value().data();
+                for (size_t k = 0; k < buf.value().frames(); ++k, s += fmt.channels) {
+                    const float l = s[0], r = s[1];
+                    using C = Clip::Channels;
+                    s[0] = clip->channels == C::LeftOnBoth ? l : clip->channels == C::Mono ? (l + r) * 0.5f : r;
+                    s[1] = clip->channels == C::RightOnBoth ? r : clip->channels == C::Mono ? (l + r) * 0.5f : l;
+                }
+            }
             if (!clip->audioEffects.empty()) {
                 int64_t localSample = static_cast<int64_t>(std::llround(clip->localTime(os).toDouble() * fmt.sampleRate));
                 runAudioChain(clip->audioEffects, buf.value(), fmt.sampleRate, localSample, clip->localTime(os));
@@ -1385,6 +1423,7 @@ uint64_t Renderer::clipHash(const Clip& clip, uint64_t revision) {
 
 uint64_t Renderer::fileIdentity(const std::string& path) {
     namespace fs = std::filesystem;
+    if (m_project.media.isOffline(path)) return hashKey(fnv64(path), 0x6f66666c, 0x696e65, 0);  // it shows the offline card
     const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     {
         std::lock_guard lk(m_sigMutex);

@@ -73,6 +73,20 @@ double parameter(const RenderRequest& request, std::size_t index) {
     return std::isfinite(value) ? value : kDefaults[index];
 }
 
+// linearToSrgb from a table, straight between its entries: a frame asks for it twelve million times. It is off by less
+// than half a step of 8 bits, which is what the pictures come in.
+float encoded(float v) {
+    constexpr int kSteps = 4096;
+    static const std::vector<float> table = [] {
+        std::vector<float> t(kSteps + 2);
+        for (int i = 0; i < kSteps + 2; ++i) t[std::size_t(i)] = linearToSrgb(float(i) / kSteps * (float(i) / kSteps));  // by the root: dark tones lie close
+        return t;
+    }();
+    const float at = std::sqrt(std::clamp(v, 0.0F, 1.0F)) * kSteps;
+    const int i = int(at);
+    return table[std::size_t(i)] + (table[std::size_t(i) + 1] - table[std::size_t(i)]) * (at - float(i));
+}
+
 // The engine keeps linear premultiplied float pixels; the vendored detector compares colours the way a host hands
 // them over (sRGB-encoded, straight alpha), and its Lab conversion expects exactly that.
 linear::Image analysisImage(const SourceFrame& source) {
@@ -83,13 +97,9 @@ linear::Image analysisImage(const SourceFrame& source) {
         for (int x = 0; x < width; ++x) {
             const Color pixel = source.at(x, y);
             const float alpha = std::clamp(pixel.a, 0.0F, 1.0F);
-            linear::Color encoded{};
-            if (alpha > 0.0F) {
-                encoded = {linearToSrgb(std::clamp(pixel.r / alpha, 0.0F, 1.0F)),
-                           linearToSrgb(std::clamp(pixel.g / alpha, 0.0F, 1.0F)),
-                           linearToSrgb(std::clamp(pixel.b / alpha, 0.0F, 1.0F)), alpha};
-            }
-            image.at(x, y) = encoded;
+            linear::Color shown{};
+            if (alpha > 0.0F) shown = {encoded(pixel.r / alpha), encoded(pixel.g / alpha), encoded(pixel.b / alpha), alpha};
+            image.at(x, y) = shown;
         }
     }
     return image;
@@ -210,7 +220,12 @@ public:
 
             for (int y = 0; y < targetRect.height; ++y) {
                 for (int x = 0; x < targetRect.width; ++x) {
-                    request.target.set(x, y, toLinearPremultiplied(drawn.at(x, y)));
+                    // The target holds the source already: only what was drawn is written, so a highlight above white
+                    // and the grain of the picture come through as they went in.
+                    const linear::Color& is = drawn.at(x, y);
+                    const linear::Color& was = analysis.at(x + targetRect.x - sourceRect.x, y + targetRect.y - sourceRect.y);
+                    if (std::fabs(is.r - was.r) + std::fabs(is.g - was.g) + std::fabs(is.b - was.b) + std::fabs(is.a - was.a) > 0.001F)
+                        request.target.set(x, y, toLinearPremultiplied(is));
                 }
             }
             return {};

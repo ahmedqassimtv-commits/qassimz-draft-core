@@ -29,6 +29,7 @@ struct RenderSettings {
     float quality = 1.0f; // 1.0 full res, 0.5 half (preview), 0.25 quarter
     RenderBackend backend = RenderBackend::Auto; // Auto = GPU when a device exists, else CPU
     bool forDisplay = false;  // only going to a window: it comes back in 8 bits, quicker to fetch and a quarter of the memory
+    bool muteEffects = false;  // the clips without their effects (Global FX Mute): to look at, never to export
 };
 
 // Rendered frames kept for the next time they are asked for. Every render thread has a cache of its own, and all of them
@@ -115,6 +116,7 @@ public:
 
     // The picture an effect of the clip is given at t: the source with the effects before it. author: its full size.
     Result<ConstImagePtr> effectInput(const Sequence& seq, const Clip& clip, ObjectId effect, Time t, float quality, int* authorW, int* authorH);
+    ConstImagePtr frameBefore(const Sequence& seq, const Clip& clip, const Node& effect, Time t, float quality);
     // What the masks of an effect choose (one of them, or all with 0), laid out as the frame at t shows the clip.
     Result<ConstImagePtr> maskView(const Sequence& seq, const Clip& clip, ObjectId effect, ObjectId mask, Time t, float quality);
 
@@ -133,6 +135,8 @@ public:
     std::vector<uint64_t> frameSignatures(const Sequence& seq, Time from, Time to);
     // Read green frames from the project's render cache (on by default; export turns it off).
     void setUseDiskCache(bool on) { m_useDiskCache = on; }
+    // Play sound that was mixed ahead of time (AudioPreview.h); off while it is being mixed, and for an export.
+    void setUseAudioPreview(bool on) { m_useAudioPreview = on; }
     // Bump when the render math changes: frames stored by older engines then no longer match (back to red).
     static constexpr uint64_t kSignatureVersion = 2;
 
@@ -174,6 +178,7 @@ private:
     std::vector<FlowEntry> m_flowCache;   // the flows of the last source pairs (slow motion reuses them)
     bool m_interpOnGpu = false;            // this frame renders on the GPU: in-betweens warp there too
     bool m_useDiskCache = true;
+    bool m_useAudioPreview = true;
     ExportStats m_exportStats;
     // Smart rendering: the source file and media time when frame `frame` shows exactly one untouched media
     // clip (no effects, motion, opacity, blend, transition or speed change; source size and rate = sequence's).

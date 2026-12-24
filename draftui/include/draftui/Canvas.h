@@ -3,6 +3,7 @@
 // its own, so components can be drawn and checked pixel by pixel in tests without a window; the window's swap
 // chain uses the same calls. Coordinates are design pixels (Tokens.h); the Canvas applies its Scale and snaps
 // rectangles to whole device pixels (Scale.h), so edges are sharp at 720p to 4K.
+#include <cmath>
 #include <memory>
 #include <string>
 #include <cstdint>
@@ -101,6 +102,9 @@ public:
     float measureText(std::string_view utf8, const TextStyle& style);
 
     Scale scale() const;
+    // The place on whole device pixels nearest to a coordinate. For what moves by itself (a playhead): drawn between two
+    // pixels it goes soft and sharp by turns as it goes.
+    float onPixel(float design) const { return std::round(design * scale().factor()) / scale().factor(); }
     int widthPx() const;
     int heightPx() const;
     Color pixel(int x, int y) const;  // un-premultiplied colour of a device pixel

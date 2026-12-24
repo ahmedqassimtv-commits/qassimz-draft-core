@@ -91,7 +91,7 @@ void Editor::paintEffects(const Rect& b) {
             if (kind == "generator") continue;
             Item it{e.at("type").asString(), e.at("name").asString(), kind == "transition" ? "transition" : "video",
                     e.at("gpu").isBool() && e.at("gpu").asBool()};
-            add(kind == "transition" ? "Video Transitions" : "Video Effects", kind == "transition" ? "" : e.at("category").asString(), it);
+            add(kind == "transition" ? "Video Transitions" : "Video Effects", e.at("category").asString(), it);
         }
     if (catalog.at("audio").isArray())
         for (const auto& e : catalog.at("audio").asArray())

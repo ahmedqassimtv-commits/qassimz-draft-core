@@ -1,0 +1,783 @@
+// FilmDraft Pro 2027 - the tools that work on a project and its media: Find, Sequence Settings, subclips, Merge Clips,
+// Scene Edit Detection, Make Offline, Audio Channels, placing several clips at once, search bins, the freeform view's
+// places, the sound and effects renders, Play Around and the full-screen picture. Each works through the SDK.
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <thread>
+
+#include "Editor.h"
+#include "Style.h"
+
+namespace fd {
+using namespace draftui;
+using qd::Json;
+
+std::string timecode(double seconds, double fps);  // Panels.cpp
+
+namespace {
+std::string lastError() {
+    const char* e = qd_last_error();
+    return e && *e ? e : "That did not work.";
+}
+std::string lower(std::string s) {
+    std::ranges::transform(s, s.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return s;
+}
+bool has(const std::string& text, const std::string& words) { return lower(text).find(lower(words)) != std::string::npos; }
+
+struct Rate { const char* name; int num, den; };
+constexpr Rate kRates[] = {{"23.976 fps", 24000, 1001}, {"24 fps", 24, 1}, {"25 fps", 25, 1}, {"29.97 fps", 30000, 1001}, {"30 fps", 30, 1},
+                           {"50 fps", 50, 1}, {"59.94 fps", 60000, 1001}, {"60 fps", 60, 1}, {"120 fps", 120, 1}};
+constexpr int kSound[] = {32000, 44100, 48000, 88200, 96000};
+constexpr const char* kChannels[] = {"As Recorded", "Left on Both Sides", "Right on Both Sides", "Swap Left and Right", "Mix to Mono"};
+}  // namespace
+
+// "01:02:03:04", "2:10", "75" (frames, as typed in the monitors) in seconds; below 0: not a time.
+double Editor::typedTime(const std::string& s, double fps) {
+    std::vector<int> parts{0};
+    int digits = 0;
+    for (const char c : s) {
+        if (c == ':' || c == ';' || c == '.') parts.push_back(0);
+        else if (c >= '0' && c <= '9' && parts.back() < 1000000) parts.back() = parts.back() * 10 + (c - '0'), ++digits;
+        else if (c != ' ') return -1;
+    }
+    if (!digits || parts.size() > 4) return -1;
+    const double frame = 1.0 / std::max(1.0, fps);
+    double t = parts.back() * frame, unit = 1;
+    for (std::size_t i = parts.size() - 1; i-- > 0; unit *= 60) t += parts[i] * unit;
+    return t;
+}
+
+const Editor::BinView* Editor::binOf(qd_id id) const {
+    const auto it = std::ranges::find(m_bins, id, &BinView::id);
+    return it == m_bins.end() ? nullptr : &*it;
+}
+
+// What a bin shows: what was put in it, or, for a search bin, whatever matches.
+bool Editor::shownIn(const MediaView& m, qd_id bin) const {
+    const BinView* b = binOf(bin);
+    if (!b || b->search.empty()) return m.bin == bin;
+    return has(m.name, b->search) || has(m.videoCodec, b->search) || has(m.audioCodec, b->search);
+}
+
+// ---------------------------------------------------------------- several items at once in the Project panel
+void Editor::pickMedia(int item, unsigned mods) {
+    if (item < 0 || std::size_t(item) >= m_media.size()) return;
+    const qd_id id = m_media[std::size_t(item)].id;
+    const auto at = std::ranges::find(m_picked, id);
+    if (mods & ModCtrl) {
+        if (at != m_picked.end()) {
+            m_picked.erase(at);
+            m_selectedMedia = -1;
+            for (std::size_t i = 0; i < m_media.size() && !m_picked.empty(); ++i)
+                if (m_media[i].id == m_picked.back()) m_selectedMedia = int(i);
+            return;
+        }
+        m_picked.push_back(id);
+    } else if ((mods & ModShift) && m_selectedMedia >= 0) {
+        // From the last one to this one, in the order they are shown.
+        const auto rows = projectRows();
+        const auto place = [&](int i) { return std::ranges::find_if(rows, [i](const ProjectRow& r) { return !r.bin && r.item == i; }); };
+        auto a = place(m_selectedMedia), b = place(item);
+        if (a != rows.end() && b != rows.end()) {
+            if (b < a) std::swap(a, b);
+            m_picked.clear();
+            for (auto it = a; it <= b; ++it)
+                if (!it->bin) m_picked.push_back(m_media[std::size_t(it->item)].id);
+        }
+    } else if (at == m_picked.end() || m_picked.size() < 2) {
+        m_picked = {id};  // one of several already picked is taken with the others
+    }
+    m_selectedMedia = item;
+}
+
+std::vector<int> Editor::pickedMedia() const {
+    std::vector<int> out;
+    for (const qd_id id : m_picked)
+        for (std::size_t i = 0; i < m_media.size(); ++i)
+            if (m_media[i].id == id) out.push_back(int(i));
+    if (m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size() && std::ranges::find(out, m_selectedMedia) == out.end()) out = {m_selectedMedia};
+    if (m_selectedMedia < 0) out.clear();
+    return out;
+}
+
+bool Editor::isPicked(int item) const {
+    return m_selectedMedia >= 0 && (item == m_selectedMedia || std::ranges::find(m_picked, m_media[std::size_t(item)].id) != m_picked.end());
+}
+
+// The files a command on media works on: the Project panel's when the work is there, else those of the selected clips.
+std::vector<std::string> Editor::pickedFiles() const {
+    std::vector<std::string> out;
+    const auto take = [&](const std::string& p) {
+        if (!p.empty() && std::ranges::find(out, p) == out.end()) out.push_back(p);
+    };
+    if (m_focus == "project" || m_selected.empty())
+        for (const int i : pickedMedia()) take(m_media[std::size_t(i)].path);
+    if (out.empty())
+        for (const ClipView& c : m_clips)
+            if (m_selected.count(c.id)) take(c.media);
+    return out;
+}
+
+// ---------------------------------------------------------------- Find
+void Editor::findNext(const std::string& words, bool timeline) {
+    if (words.empty() || !m_project) return;
+    struct Found { std::string kind; qd_id id; };
+    std::vector<Found> found;
+    if (timeline) {
+        std::vector<const ClipView*> on;
+        for (const ClipView& c : m_clips)
+            if (has(c.name, words)) on.push_back(&c);
+        std::ranges::stable_sort(on, {}, &ClipView::start);
+        for (const ClipView* c : on) found.push_back({"clip", c->id});
+    } else {
+        for (const BinView& b : m_bins)
+            if (has(b.name, words)) found.push_back({"bin", b.id});
+        for (const MediaView& m : m_media)
+            if (has(m.name, words) || has(m.path, words)) found.push_back({"item", m.id});
+        const auto info = Json::parse(qd_project_info_json(m_project));
+        if (info && info.value().at("sequences").isArray())
+            for (const Json& s : info.value().at("sequences").asArray())
+                if (has(s.at("name").asString(), words)) found.push_back({"sequence", std::strtoull(s.at("id").asString().c_str(), nullptr, 10)});
+    }
+    if (found.empty()) {
+        if (m_dialog) m_dialog->text["result"] = "Nothing matches.";
+        m_host.invalidate();
+        return;
+    }
+    auto at = std::ranges::find(found, m_foundLast, &Found::id);
+    at = at == found.end() || at + 1 == found.end() ? found.begin() : at + 1;
+    m_foundLast = at->id;
+    if (m_dialog) m_dialog->text["result"] = std::to_string(at - found.begin() + 1) + " / " + std::to_string(found.size());
+    if (at->kind == "clip") {
+        const auto c = std::ranges::find(m_clips, at->id, &ClipView::id);
+        m_selected = {at->id};
+        refresh();
+        if (c != m_clips.end()) seek(std::ranges::find(m_clips, at->id, &ClipView::id)->start);
+        followPlayhead();
+    } else if (at->kind == "sequence") {
+        openSequence(at->id);
+    } else {
+        workspaceCall("workspace.activate", "\"panel\":\"project\"");
+        m_search.clear();
+        if (at->kind == "bin") openBin(at->id);
+        else
+            for (std::size_t i = 0; i < m_media.size(); ++i)
+                if (m_media[i].id == at->id) {
+                    openBin(m_media[i].bin);
+                    m_selectedMedia = int(i);
+                    m_picked = {at->id};
+                    m_showItem = true;
+                }
+    }
+    m_host.invalidate();
+}
+
+void Editor::openSequence(qd_id seq) {
+    if (!m_project || !seq || seq == m_seq) return;
+    stopPlayback();
+    m_seq = seq;
+    m_in = m_out = -1;
+    m_selected.clear();
+    qd_project_set_active_sequence(m_project, seq);
+    refresh();
+    startPlayback();
+    zoomToSequence();
+    m_host.invalidate();
+}
+
+// ---------------------------------------------------------------- subclips
+void Editor::makeSubclip() {
+    std::string path, name;
+    double in = -1, out = -1, fps = m_fps;
+    if (m_sourceActive && !m_src.path.empty() && !m_src.offline && (m_src.in >= 0 || m_src.out >= 0)) {
+        path = m_src.path;
+        name = m_src.name;
+        in = m_src.base + std::max(0.0, m_src.in);
+        out = m_src.base + (m_src.out > m_src.in ? m_src.out : m_src.duration);
+        fps = m_src.fps;
+    } else
+        for (const ClipView& c : m_clips)
+            if (path.empty() && m_selected.count(c.id) && c.kind == "media" && !c.remapped) {
+                path = c.media;
+                name = c.name;
+                in = c.sourceIn;
+                out = c.sourceIn + c.duration * c.speed;
+            }
+    if (path.empty()) return;
+    int n = 1;
+    for (const MediaView& m : m_media) n += m.sub && m.path == path;
+    char number[16];
+    std::snprintf(number, sizeof number, " %03d", n);
+    openSubclipDialog(0, path, name + ".Subclip" + number, in, out, fps);
+}
+
+void Editor::openSubclipDialog(qd_id item, const std::string& path, const std::string& name, double in, double out, double fps) {
+    Dialog d;
+    d.kind = "subclip";
+    d.w = 420;
+    d.h = item ? 240 : 216;
+    d.text["name"] = name;
+    d.text["path"] = path;
+    d.text["in"] = timecode(in, fps);
+    d.text["out"] = timecode(out, fps);
+    d.text["fps"] = std::to_string(fps);
+    d.text["item"] = std::to_string(item);
+    d.flag["whole"] = false;
+    m_dialog = d;
+    m_editId = "dlg:name";
+    m_editText = nullptr;
+    m_caret = name.size();
+    m_host.invalidate();
+}
+
+// ---------------------------------------------------------------- work on a thread of its own
+void Editor::runWork(const std::string& title, const std::string& what, std::function<std::string(const std::function<void(double)>&)> work,
+                     std::function<void(const std::string&)> done) {
+    if (m_rendering || m_exporting || !m_project) return;
+    if (m_pb) qd_playback_pause(m_pb);
+    m_rendering = true;
+    m_renderProgress = 0.f;
+    beginWork(title, what);
+    if (m_renderThread.joinable()) m_renderThread.join();
+    m_renderThread = std::thread([this, title, work = std::move(work), done = std::move(done)] {
+        const std::string why = work([this](double p) {
+            m_host.post([this, p] {
+                m_renderProgress = float(p);
+                sendCancel();
+                m_host.invalidate();
+            });
+        });
+        m_host.post([this, title, why, done] {
+            if (m_renderThread.joinable() && m_renderThread.get_id() != std::this_thread::get_id()) m_renderThread.join();
+            m_rendering = false;
+            m_renderProgress = 1.f;
+            const WorkEnd end = endWork();
+            m_host.invalidate();
+            if (end != WorkEnd::Finished) return;
+            if (done) done(why);
+            else if (!why.empty()) m_host.ask(title, why, 1);
+        });
+    });
+}
+
+void Editor::renderAudio() {
+    const double from = m_in >= 0 && m_out > m_in ? m_in : 0, to = m_in >= 0 && m_out > m_in ? m_out : m_duration;
+    qd_project* p = m_project;
+    const qd_id seq = m_seq;
+    runWork("Rendering the sound", timelineName(), [p, seq, from, to](const std::function<void(double)>& tell) {
+        const auto pass = [](double v, void* user) { (*static_cast<const std::function<void(double)>*>(user))(v); };
+        return qd_render_audio(p, seq, from, to, pass, const_cast<std::function<void(double)>*>(&tell)) == 1 ? std::string() : lastError();
+    }, nullptr);
+}
+
+// ---------------------------------------------------------------- Scene Edit Detection
+void Editor::detectScenes(const std::string& path, double from, double to, double sensitivity, std::function<void(std::vector<double>)> then) {
+    auto cuts = std::make_shared<std::vector<double>>();
+    runWork("Looking for the cuts", std::filesystem::path(path).filename().string(), [this, path, from, to, sensitivity, cuts](const std::function<void(double)>& tell) {
+        std::vector<double> times(20000);
+        const auto pass = [](double v, void* user) { (*static_cast<const std::function<void(double)>*>(user))(v); };
+        const int n = qd_media_scene_cuts(m_project, path.c_str(), from, to, sensitivity, times.data(), int(times.size()), pass,
+                                          const_cast<std::function<void(double)>*>(&tell));
+        if (n < 0) return lastError();
+        times.resize(std::size_t(std::min(n, int(times.size()))));
+        *cuts = std::move(times);
+        return std::string();
+    }, [this, cuts, then](const std::string& why) {
+        if (!why.empty()) m_host.ask("Scene Edit Detection", why, 1);
+        else if (cuts->empty()) m_host.ask("Scene Edit Detection", "No cuts were found: this is one shot.", 1);
+        else then(*cuts);
+    });
+}
+
+void Editor::acceptScenes(const Dialog& d) {
+    const bool cut = d.flag.at("cut"), mark = d.flag.at("mark"), subs = d.flag.at("subs");
+    const double sensitivity = std::clamp(std::atof(d.text.at("sense").c_str()) / 100.0, 0.0, 1.0);
+    const qd_id clip = std::strtoull(d.text.at("clip").c_str(), nullptr, 10);
+    const std::string path = d.text.at("path"), name = d.text.at("name");
+    const double from = std::atof(d.text.at("from").c_str()), to = std::atof(d.text.at("to").c_str());
+    detectScenes(path, from, to, sensitivity, [this, cut, mark, subs, clip, path, name, from, to](const std::vector<double>& cuts) {
+        const Step oneStep(*this);
+        bool ok = true;
+        std::string why;
+        const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+        if (clip && c != m_clips.end()) {
+            std::vector<double> on;
+            for (const double t : cuts) on.push_back(c->reverse ? c->start + (c->sourceIn + c->duration * c->speed - t) / c->speed : c->start + (t - c->sourceIn) / c->speed);
+            if (mark)
+                for (const double t : on) {
+                    const std::string j = "{\"time\":" + std::to_string(t) + ",\"color\":\"green\",\"type\":\"comment\"}";
+                    qd_marker_add(m_project, m_seq, 0, j.c_str());
+                }
+            if (cut && qd_clip_cut_at(m_project, m_seq, clip, on.data(), int(on.size())) < 0) ok = false, why = lastError();
+        }
+        if (subs) {
+            std::vector<double> ends = cuts;
+            ends.push_back(to);
+            double a = from;
+            const qd_id bin = qd_bin_add(m_project, (name + " shots").c_str(), m_openBin && binOf(m_openBin) && binOf(m_openBin)->search.empty() ? m_openBin : 0);
+            for (std::size_t i = 0; i < ends.size() && ok; ++i) {
+                char number[16];
+                std::snprintf(number, sizeof number, " %03d", int(i) + 1);
+                if (ends[i] - a < 1e-6) continue;
+                const qd_id made = qd_subclip_add(m_project, path.c_str(), (name + number).c_str(), a, ends[i]);
+                if (!made) ok = false, why = lastError();
+                else if (bin) qd_panel_move(m_project, &made, 1, bin);
+                a = ends[i];
+            }
+        }
+        edited();
+        logEvent("Scene Edit Detection", std::to_string(cuts.size()) + " cuts");
+        if (!ok) m_host.ask("Scene Edit Detection", why, 1);
+    });
+}
+
+// ---------------------------------------------------------------- several clips to the timeline
+void Editor::automateToSequence(const Dialog& d) {
+    std::vector<int> items = pickedMedia();
+    if (items.size() < 2 || d.choice.at("order") == 0) {  // as shown
+        std::vector<int> shown;
+        for (const ProjectRow& r : projectRows())
+            if (!r.bin && (items.size() < 2 || std::ranges::find(items, r.item) != items.end())) shown.push_back(r.item);
+        items = shown;
+    }
+    std::erase_if(items, [this](int i) { return !m_media[std::size_t(i)].online; });
+    qd_id v = 0, a = 0;
+    for (const TrackView& t : m_tracks) {
+        if (t.locked) continue;
+        qd_id& to = t.video ? v : a;
+        if (!to || t.target) to = !to || !targeted(to) ? t.id : to;
+    }
+    std::vector<double> marks;
+    for (const Json& m : m_markers)
+        if (m.at("time").asNumber() >= m_position - 1e-6) marks.push_back(m.at("time").asNumber());
+    std::ranges::sort(marks);
+    const bool atMarkers = d.choice.at("place") == 1, insert = d.choice.at("how") == 1;
+    const Step oneStep(*this);
+    std::set<qd_id> made;
+    double at = m_position;
+    std::string why;
+    std::size_t n = 0;
+    for (const int i : items) {
+        const MediaView& m = m_media[std::size_t(i)];
+        if (atMarkers) {
+            if (n >= marks.size()) break;
+            at = marks[n];
+        }
+        ++n;
+        const double length = m.duration > 0 && !m.still ? m.duration : std::max(0.04, std::atof(prefString("Timeline", "Still image", "5.00").c_str()));
+        qd_id ids[8];
+        const auto put = insert ? qd_edit_insert : qd_edit_overwrite;
+        const int k = put(m_project, m_seq, m.path.c_str(), m.in, m.in + length, at, m.hasVideo ? v : 0, m.hasAudio ? a : 0, ids, 8);
+        if (k < 0) {
+            why = lastError();
+            break;
+        }
+        for (int j = 0; j < k; ++j) made.insert(ids[j]);
+        at += length;
+    }
+    m_selected = made;
+    refresh();
+    if (d.flag.at("vtrans") && anySelectedOnTrack(true)) applyTransition(true);
+    if (d.flag.at("atrans") && anySelectedOnTrack(false)) applyTransition(false);
+    m_position = at;
+    edited();
+    if (!why.empty()) m_host.ask("Automate to Sequence", "The clip was not placed:\n" + why, 1);
+}
+
+bool Editor::targeted(qd_id track) const {
+    return std::ranges::any_of(m_tracks, [track](const TrackView& t) { return t.id == track && t.target; });
+}
+
+// ---------------------------------------------------------------- dialogs
+bool Editor::isToolDialog(std::string_view kind) {
+    for (const std::string_view k : {"seq-settings", "find", "subclip", "merge", "scenes", "automate", "channels"})
+        if (k == kind) return true;
+    return false;
+}
+
+bool Editor::openToolDialog(const std::string& kind) {
+    Dialog d;
+    d.kind = kind;
+    d.w = 380;
+    if (kind == "seq-settings") {
+        int w = 0, h = 0, num = 0, den = 0, rate = 0;
+        if (!m_seq || !qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &rate)) return false;
+        d.w = 420;
+        d.h = 274;
+        d.text["w"] = std::to_string(w);
+        d.text["h"] = std::to_string(h);
+        d.choice["rate"] = -1;
+        for (int i = 0; i < int(std::size(kRates)); ++i)
+            if (std::fabs(double(num) / den - double(kRates[i].num) / kRates[i].den) < 0.0005) d.choice["rate"] = i;
+        char now[32];
+        std::snprintf(now, sizeof now, "%.3f fps", double(num) / den);
+        d.text["now"] = now;
+        d.text["num"] = std::to_string(num);
+        d.text["den"] = std::to_string(den);
+        d.choice["sound"] = int(std::ranges::find(kSound, rate) - std::begin(kSound)) % int(std::size(kSound));
+        d.flag["scale"] = true;
+    } else if (kind == "find") {
+        d.w = 400;
+        d.h = 186;
+        d.text["words"] = m_foundWords;
+        d.text["result"] = "";
+        d.choice["where"] = m_focus == "timeline" ? 1 : 0;
+        m_foundLast = 0;
+        m_editId = "dlg:words";
+        m_editText = nullptr;
+        m_caret = m_foundWords.size();
+    } else if (kind == "merge") {
+        d.h = 270;
+        d.choice["by"] = 3;
+        d.flag["drop"] = false;
+    } else if (kind == "scenes") {
+        std::string path, name;
+        double from = 0, to = 0;
+        qd_id clip = 0;
+        for (const ClipView& c : m_clips)
+            if (!clip && m_scenesOnTimeline && m_selected.count(c.id) && m_tracks[c.track].video && c.kind == "media" && !c.remapped) {
+                clip = c.id;
+                path = c.media;
+                name = c.name;
+                from = c.sourceIn;
+                to = c.sourceIn + c.duration * c.speed;
+            }
+        if (!clip)
+            if (const auto items = pickedMedia(); !items.empty()) {
+                const MediaView& m = m_media[std::size_t(items.front())];
+                path = m.path;
+                name = m.name;
+                from = m.in;
+                to = m.in + m.duration;
+            }
+        if (path.empty()) return false;
+        d.h = clip ? 236 : 172;
+        d.text["path"] = path;
+        d.text["name"] = name;
+        d.text["from"] = std::to_string(from);
+        d.text["to"] = std::to_string(to);
+        d.text["clip"] = std::to_string(clip);
+        d.text["sense"] = "50";
+        d.flag["cut"] = clip != 0;
+        d.flag["mark"] = false;
+        d.flag["subs"] = clip == 0;
+    } else if (kind == "automate") {
+        d.w = 400;
+        d.h = 268;
+        d.choice["order"] = 0;
+        d.choice["place"] = 0;
+        d.choice["how"] = 0;
+        d.flag["vtrans"] = false;
+        d.flag["atrans"] = false;
+    } else if (kind == "channels") {
+        d.h = 246;
+        for (const ClipView& c : m_clips)
+            if (m_selected.count(c.id) && !m_tracks[c.track].video) d.choice["as"] = int(clipState(c.id).at("channels").asNumber(0));
+    } else {
+        return false;
+    }
+    m_dialog = d;
+    m_host.invalidate();
+    return true;
+}
+
+void Editor::paintToolDialog(const Rect& card) {
+    Dialog& d = *m_dialog;
+    const float x = card.x + 16, by = card.bottom() - 37;
+    const auto row = [&](int i) { return card.y + 55 + float(i) * 34; };
+    const auto label = [&](const char* s, int i) { text(s, {x, row(i) + 5, 110, 14}, 12, C::textMuted); };
+    const Rect wide{card.x + 134, 0, card.w - 150, 24};
+    const auto field = [&](int i, float w = 0) { return Rect{wide.x, row(i), w > 0 ? w : wide.w, 24}; };
+    const char* ok = "OK";
+    if (d.kind == "seq-settings") {
+        dialogFrame(card, "Sequence Settings");
+        label("Frame Size", 0);
+        numericField("dlg:w", field(0, 70), d.text["w"], 2, 16, 16384, nullptr);
+        text("×", {wide.x + 78, row(0) + 5, 12, 14}, 12, C::textFaint, 400, 1);
+        numericField("dlg:h", {wide.x + 98, row(0), 70, 24}, d.text["h"], 2, 16, 16384, nullptr);
+        label("Frame Rate", 1);
+        std::vector<std::string> rates;
+        for (const Rate& r : kRates) rates.push_back(r.name);
+        choiceField("dlg:rate", field(1), rates, d.choice["rate"]);
+        if (d.choice["rate"] < 0) text(d.text["now"], {wide.x + 8, row(1) + 5, 120, 14}, 12, C::text);
+        label("Sample Rate", 2);
+        std::vector<std::string> sounds;
+        for (const int s : kSound) sounds.push_back(std::to_string(s) + " Hz");
+        choiceField("dlg:sound", field(2), sounds, d.choice["sound"]);
+        checkBox("dlg:scale", x, row(3) + 4, d.flag["scale"], "Scale motion effects proportionally");
+        text("Clips keep their times.", {x, row(4) + 2, card.w - 32, 14}, 11, C::textFaint);
+    } else if (d.kind == "find") {
+        dialogFrame(card, "Find");
+        label("Find what", 0);
+        textField("dlg:words", field(0), d.text["words"]);
+        label("Look in", 1);
+        choiceField("dlg:where", field(1), {"Project", "Timeline"}, d.choice["where"]);
+        text(d.text["result"], {x, by + 5, 130, 14}, 12, C::textMuted);
+        ok = "Find Next";
+    } else if (d.kind == "subclip") {
+        const bool edit = d.text["item"] != "0";
+        dialogFrame(card, edit ? "Edit Subclip" : "Make Subclip");
+        label("Name", 0);
+        textField("dlg:name", field(0), d.text["name"]);
+        const bool whole = d.flag["whole"];
+        label("Start", 1);
+        label("End", 2);
+        if (whole) {
+            text(d.text["in"], {wide.x + 8, row(1) + 5, 120, 14}, 12, C::textOff, 400, 0, true);
+            text(d.text["out"], {wide.x + 8, row(2) + 5, 120, 14}, 12, C::textOff, 400, 0, true);
+        } else {
+            textField("dlg:in", field(1, 110), d.text["in"]);
+            textField("dlg:out", field(2, 110), d.text["out"]);
+        }
+        if (edit) checkBox("dlg:whole", x, row(3) + 2, d.flag["whole"], "Convert to the whole file");
+    } else if (d.kind == "merge") {
+        dialogFrame(card, "Merge Clips");
+        const char* ways[] = {"Clip Start", "Clip End", "Clip Marker", "Audio"};
+        text("Synchronize Point", {x, card.y + 56, 200, 13}, 11, C::textFaint, 600);
+        for (int i = 0; i < 4; ++i)
+            radio("dlg:by" + std::to_string(i), x, card.y + 80 + float(i) * 26, d.choice["by"] == i, ways[i], [this, i] { m_dialog->choice["by"] = i; });
+        checkBox("dlg:drop", x, card.y + 192, d.flag["drop"], "Remove the sound that came with the video");
+    } else if (d.kind == "scenes") {
+        const bool clip = d.text["clip"] != "0";
+        dialogFrame(card, clip ? "Scene Edit Detection" : "Analyze Content");
+        if (clip) {
+            checkBox("dlg:cut", x, row(0), d.flag["cut"], "Cut the clip at each cut that is found");
+            checkBox("dlg:mark", x, row(0) + 28, d.flag["mark"], "Put a marker at each cut");
+            checkBox("dlg:subs", x, row(0) + 56, d.flag["subs"], "Make a bin with a subclip for each shot");
+        } else {
+            text("Finds the shots and makes a bin with a subclip for each.", {x, row(0), card.w - 32, 14}, 12, C::textMuted);
+        }
+        const float sy = clip ? row(0) + 90 : row(1);
+        text("Sensitivity", {x, sy + 5, 110, 14}, 12, C::textMuted);
+        numericField("dlg:sense", {wide.x, sy, 70, 24}, d.text["sense"], 5, 0, 100, nullptr);
+        text("%", {wide.x + 78, sy + 5, 20, 14}, 12, C::textFaint);
+        ok = "Analyze";
+    } else if (d.kind == "automate") {
+        dialogFrame(card, "Automate to Sequence");
+        label("Order", 0);
+        choiceField("dlg:order", field(0), {"As Shown", "As Selected"}, d.choice["order"]);
+        label("Placement", 1);
+        choiceField("dlg:place", field(1), {"One After Another", "At the Markers"}, d.choice["place"]);
+        label("Method", 2);
+        choiceField("dlg:how", field(2), {"Overwrite", "Insert"}, d.choice["how"]);
+        checkBox("dlg:vtrans", x, row(3) + 2, d.flag["vtrans"], "Apply Default Video Transition");
+        checkBox("dlg:atrans", x, row(3) + 28, d.flag["atrans"], "Apply Default Audio Transition");
+    } else if (d.kind == "channels") {
+        dialogFrame(card, "Audio Channels");
+        for (int i = 0; i < int(std::size(kChannels)); ++i)
+            radio("dlg:as" + std::to_string(i), x, card.y + 58 + float(i) * 28, d.choice["as"] == i, kChannels[i], [this, i] { m_dialog->choice["as"] = i; });
+    }
+    d.primary = [this] { acceptDialog(); };
+    const float ow = buttonWidth(ok, 38, 600);
+    const Rect okAt{card.right() - 16 - ow, by, ow, 24};
+    const char* away = d.kind == "find" ? "Close" : "Cancel";
+    const float cw = buttonWidth(away, 52, 400);
+    dialogButton("dlg:cancel", {okAt.x - 7 - cw, by, cw, 24}, away, false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
+    dialogButton("dlg:ok", okAt, ok, true, [this] { acceptDialog(); });
+}
+
+bool Editor::acceptToolDialog() {
+    if (!m_dialog) return false;
+    const Dialog d = *m_dialog;
+    if (d.kind == "find") {  // it stays open, for the next one
+        m_foundWords = d.text.at("words");
+        findNext(m_foundWords, d.choice.at("where") == 1);
+        return true;
+    }
+    const auto close = [this] {
+        m_dialog.reset();
+        m_editId.clear();
+        m_editText = nullptr;
+    };
+    const auto say = [this, &d](const std::string& why) {
+        m_host.ask(d.kind == "seq-settings" ? "Sequence Settings" : d.kind == "merge" ? "Merge Clips" : d.kind == "channels" ? "Audio Channels" : "Subclip", why, 1);
+        return false;
+    };
+    if (d.kind == "seq-settings") {
+        const int i = d.choice.at("rate");
+        const int num = i < 0 ? std::atoi(d.text.at("num").c_str()) : kRates[std::size_t(i)].num, den = i < 0 ? std::atoi(d.text.at("den").c_str()) : kRates[std::size_t(i)].den;
+        if (qd_sequence_set_format(m_project, m_seq, std::atoi(d.text.at("w").c_str()), std::atoi(d.text.at("h").c_str()), num, den,
+                                   kSound[std::size_t(d.choice.at("sound"))], d.flag.at("scale")) != 1)
+            return say(lastError());  // the numbers stay to be put right
+        close();
+        newFormat();
+        return true;
+    }
+    if (d.kind == "subclip") {
+        const double fps = std::atof(d.text.at("fps").c_str());
+        const bool whole = d.flag.at("whole");
+        const double in = typedTime(d.text.at("in"), fps), out = typedTime(d.text.at("out"), fps);
+        if (!whole && (in < 0 || out < 0)) return say("Type the times as 00:00:05:00.");
+        const qd_id item = std::strtoull(d.text.at("item").c_str(), nullptr, 10);
+        const bool ok = item ? qd_subclip_edit(m_project, item, d.text.at("name").c_str(), in, out, whole) == 1
+                             : qd_subclip_add(m_project, d.text.at("path").c_str(), d.text.at("name").c_str(), in, out) != 0;
+        if (!ok) return say(lastError());
+        close();
+        edited();
+        return true;
+    }
+    close();
+    if (d.kind == "scenes") acceptScenes(d);
+    else if (d.kind == "automate") automateToSequence(d);
+    else if (d.kind == "merge") {
+        const std::vector<qd_id> sel(m_selected.begin(), m_selected.end());
+        const bool ok = qd_clips_merge(m_project, m_seq, sel.data(), int(sel.size()), d.choice.at("by"), d.flag.at("drop")) == 1;
+        const std::string why = ok ? std::string() : lastError();
+        edited();
+        if (!ok) return say(why);
+    } else if (d.kind == "channels") {
+        const Step oneStep(*this);
+        for (const ClipView& c : std::vector(m_clips))
+            if (m_selected.count(c.id) && !m_tracks[c.track].video && qd_clip_set_channels(m_project, m_seq, c.id, d.choice.at("as")) != 1) return say(lastError());
+        edited();
+    }
+    m_host.invalidate();
+    return true;
+}
+
+// The open sequence has another frame or rate: its playback is made again, at the same place.
+void Editor::newFormat() {
+    const double at = m_position;
+    stopPlayback();
+    edited();
+    startPlayback();
+    seek(at);
+}
+
+// Undo and redo can bring back another frame: the playback is made for one size and rate.
+void Editor::keepFormat() {
+    if (m_pb && m_pbFormat != std::tuple{m_seqW, m_seqH, m_fps}) newFormat();
+}
+
+// ---------------------------------------------------------------- the commands
+bool Editor::toolCommand(const std::string& cmd) {
+    if (cmd == "Sequence Settings…") openToolDialog("seq-settings");
+    else if (cmd == "Find…") openToolDialog("find");
+    else if (cmd == "Merge Clips…") openToolDialog("merge");
+    else if (cmd == "Automate to Sequence…") openToolDialog("automate");
+    else if (cmd == "Audio Channels…") openToolDialog("channels");
+    else if (cmd == "Scene Edit Detection…" || cmd == "Analyze Content…") {
+        m_scenesOnTimeline = cmd[0] == 'S';
+        openToolDialog("scenes");
+    } else if (cmd == "Make Subclip…") makeSubclip();
+    else if (cmd == "Edit Subclip…") {
+        const MediaView& m = m_media[std::size_t(pickedMedia().front())];
+        openSubclipDialog(m.id, m.path, m.name, m.in, m.in + m.duration, m.fps > 0 ? m.fps : m_fps);
+    } else if (cmd == "Refresh All Projects") {
+        const int n = qd_media_refresh(m_project);
+        refresh();
+        if (m_pb) qd_playback_seek(m_pb, m_position);
+        logEvent("Project refreshed", std::to_string(std::max(0, n)) + " files read again");
+    } else if (cmd == "Ripple Sequence Markers") {
+        m_prefs[prefKey("Timeline view", "Ripple Sequence Markers")] = !shows("Ripple Sequence Markers", false);
+        savePrefs();
+        qd_set_ripple_markers(m_project, shows("Ripple Sequence Markers", false));
+        m_host.invalidate();
+    } else if (cmd == "Edit Original") {
+        for (const auto& f : pickedFiles()) m_host.openFile(f);
+    } else if (cmd == "Make Offline…") {
+        const auto files = pickedFiles();
+        if (m_host.ask("Make Offline", "Make this media offline? The clips stay with everything done to them, the files stay on the disk, and Link Media brings them back.", 2,
+                       {"Make Offline", "Cancel"}) != 0)
+            return true;
+        std::vector<const char*> list;
+        for (const auto& f : files) list.push_back(f.c_str());
+        if (qd_media_set_offline(m_project, list.data(), int(list.size()), 1) != 1) m_host.ask("Make Offline", lastError(), 1);
+        closeSource();
+        edited();
+    } else if (cmd == "Import from Media Browser") {
+        importFiles(std::vector<std::string>(m_browsePicked.begin(), m_browsePicked.end()));
+        m_browsePicked.clear();
+    } else if (cmd == "New Search Bin…") {
+        askText("New Search Bin", m_search, [this](const std::string& words) {
+            if (words.empty()) return;
+            if (!qd_search_bin_add(m_project, words.c_str(), 0)) m_host.ask("New Search Bin", lastError(), 1);
+            m_search.clear();
+            edited();
+        });
+    } else if (cmd == "New Bin") {
+        const BinView* in = binOf(m_openBin);
+        if (qd_bin_add(m_project, nullptr, in && in->search.empty() ? in->id : 0)) edited();
+    } else if (cmd == "Render Effects In to Out") renderPreviews(m_in, m_out, true);
+    else if (cmd == "Render Audio") renderAudio();
+    else if (cmd == "Play Around") {
+        if (!m_pb) return true;
+        const double before = std::max(0.0, std::atof(prefString("Playback", "Preroll", "2").c_str())), after = std::max(0.0, std::atof(prefString("Playback", "Postroll", "2").c_str()));
+        const double at = m_position;
+        seek(std::max(0.0, at - (before > 0 ? before : 2)));
+        m_around = {std::min(m_duration, at + (after > 0 ? after : 2)), at};
+        qd_playback_play(m_pb, 1.0);
+    } else if (cmd == "Toggle Full Screen") {
+        m_fullScreen = !m_fullScreen;
+        m_host.setFullScreen(m_fullScreen);
+        m_host.invalidate();
+    } else if (cmd == "Toggle All Source Video" || cmd == "Toggle All Source Audio") {
+        bool& on = m_patch[cmd.ends_with("Audio")];
+        on = !on;
+        m_host.invalidate();
+    } else return itemCommand(cmd);
+    return true;
+}
+
+std::optional<bool> Editor::toolEnabled(const std::string& cmd) const {
+    const bool idle = m_project && !m_exporting && !m_rendering;
+    if (cmd == "Sequence Settings…" || cmd == "Play Around" || cmd == "Toggle Full Screen") return idle && m_seq != 0;
+    if (cmd == "Render Audio") return idle && m_seq != 0 && m_duration > 0;
+    if (cmd == "Render Effects In to Out") return idle && m_in >= 0 && m_out > m_in;
+    if (cmd == "Find…" || cmd == "Refresh All Projects" || cmd == "Ripple Sequence Markers" || cmd == "New Bin" || cmd == "New Search Bin…") return idle;
+    if (cmd == "Toggle All Source Video" || cmd == "Toggle All Source Audio") return m_project != nullptr;
+    if (cmd == "Edit Original" || cmd == "Make Offline…") return idle && !pickedFiles().empty();
+    if (cmd == "Import from Media Browser") return idle && !m_browsePicked.empty();
+    if (cmd == "Automate to Sequence…") return idle && m_seq != 0 && std::ranges::any_of(m_media, &MediaView::online);
+    if (cmd == "Audio Channels…") return idle && anySelectedOnTrack(false);
+    if (cmd == "Merge Clips…") {
+        int pictures = 0, sounds = 0;
+        for (const ClipView& c : m_clips)
+            if (m_selected.count(c.id)) ++(m_tracks[c.track].video ? pictures : sounds);
+        return idle && pictures <= 1 && sounds >= 1 && pictures + sounds >= 2;
+    }
+    if (cmd == "Scene Edit Detection…")
+        return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && m_tracks[c.track].video && c.kind == "media" && !c.remapped; });
+    const auto items = pickedMedia();
+    if (cmd == "Analyze Content…") return idle && !items.empty() && m_media[std::size_t(items.front())].hasVideo && !m_media[std::size_t(items.front())].still && m_media[std::size_t(items.front())].online;
+    if (cmd == "Edit Subclip…") return idle && !items.empty() && m_media[std::size_t(items.front())].sub;
+    if (cmd == "Make Subclip…")
+        return idle && ((m_sourceActive && !m_src.path.empty() && !m_src.offline && (m_src.in >= 0 || m_src.out >= 0)) ||
+                        std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && c.kind == "media" && !c.remapped; }));
+    return itemEnabled(cmd);
+}
+
+std::string Editor::toolDisabledReason(const std::string& cmd) const {
+    if (itemEnabled(cmd)) return itemDisabledReason(cmd);
+    if (!m_project) return "open or make a project first";
+    if (m_exporting) return "wait for the export to finish";
+    if (m_rendering) return "wait for the render to finish";
+    if (cmd == "Render Effects In to Out") return "set In and Out points first";
+    if (cmd == "Render Audio" && m_seq) return "there is nothing in the timeline";
+    if (cmd == "Edit Original" || cmd == "Make Offline…") return "select a clip first";
+    if (cmd == "Import from Media Browser") return "select a file in the Media Browser first";
+    if (cmd == "Automate to Sequence…" && m_seq) return "import some media first";
+    if (cmd == "Audio Channels…") return "select an audio clip first";
+    if (cmd == "Merge Clips…") return "select one video clip and the sound that belongs to it";
+    if (cmd == "Scene Edit Detection…") return "select a video clip first";
+    if (cmd == "Analyze Content…") return "select a video in the Project panel first";
+    if (cmd == "Edit Subclip…") return "select a subclip in the Project panel first";
+    if (cmd == "Make Subclip…") return "select a clip, or set In and Out in the Source Monitor";
+    return "open a sequence first";
+}
+
+// ---------------------------------------------------------------- the picture over the whole screen
+void Editor::paintFullScreen(float w, float h) {
+    m_c->clear(T(C::black));
+    takePicture(true);
+    if (m_pb && !m_frame.empty()) m_c->drawImage(m_frame.data(), m_frameW, m_frameH, m_frameW * 4, {0, 0, w, h}, "program", m_framePicture);
+    hit({0, 0, w, h}, "full:picture").dbl = [this](const Mouse&) { command("Toggle Full Screen"); };
+}
+
+}  // namespace fd

@@ -1,0 +1,231 @@
+// FilmDraft Pro 2027 - what a right click on a clip or on an item of the Project panel offers beyond the menus of the bar:
+// fit to the frame, find it in the Project panel or on the disk, its facts, a sequence made from it, proxies made
+// elsewhere, another file in its place.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+
+#include "Editor.h"
+
+namespace fd {
+std::string timecode(double seconds, double fps);  // Panels.cpp
+namespace {
+const std::vector<FileType> kMedia{{"All files", "*.*"}};
+
+std::string fileName(const std::string& path) {
+    const std::u8string n = std::filesystem::path(std::u8string(path.begin(), path.end())).filename().u8string();
+    return std::string(n.begin(), n.end());
+}
+
+// The rate as the engine writes it: whole, or the 1001 family of television.
+std::pair<int, int> rateOf(double fps) {
+    if (fps <= 0) return {25, 1};
+    if (const double whole = std::round(fps); std::fabs(fps - whole) < 0.002) return {int(whole), 1};
+    if (const double tv = std::ceil(fps); std::fabs(fps - tv * 1000 / 1001) < 0.005) return {int(tv) * 1000, 1001};
+    return {int(std::lround(fps * 1000)), 1000};
+}
+}  // namespace
+
+// The rows whose names say something else in the menu bar, and the one named after another system's file manager.
+void Editor::itemRows(std::vector<draftui::MenuItem>& items, const std::string& of) {
+    for (draftui::MenuItem& it : items) {
+        if (it.label.rfind("Reveal in Finder", 0) == 0) it.label = "Reveal in Explorer…", it.command = of + "Reveal File";
+        if (it.label == "Properties") it.command = of + it.label;
+        if (it.label == "New Search Bin") it.label = "New Search Bin…";
+    }
+}
+
+// The Project item the first selected clip of media comes from; -1: none.
+int Editor::itemOfSelectedClip() const {
+    for (const ClipView& c : m_clips)
+        if (m_selected.count(c.id) && !c.media.empty())
+            for (std::size_t i = 0; i < m_media.size(); ++i)
+                if (m_media[i].path == c.media && !m_media[i].sub) return int(i);
+    return -1;
+}
+
+std::vector<qd_id> Editor::adjustable() const {
+    std::vector<qd_id> out;
+    for (const ClipView& c : m_clips)
+        if (m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && (c.kind != "adjustment" || c.adjusts)) out.push_back(c.id);
+    return out;
+}
+
+void Editor::showProperties(const std::string& name, const std::string& path, const MediaView* m, const ClipView* c) {
+    std::string t = name;
+    const auto line = [&](const std::string& label, const std::string& value) {
+        if (!value.empty()) t += "\n" + shownText(label) + ": " + value;
+    };
+    if (!path.empty()) line("File path", path);
+    std::error_code ec;
+    if (const auto bytes = path.empty() ? 0 : std::filesystem::file_size(std::filesystem::path(std::u8string(path.begin(), path.end())), ec); !ec && bytes > 0) {
+        char size[32];
+        std::snprintf(size, sizeof size, bytes >= 1u << 30 ? "%.2f GB" : "%.1f MB", double(bytes) / (bytes >= 1u << 30 ? 1073741824.0 : 1048576.0));
+        line("File size", size);
+    }
+    if (m) {
+        if (m->hasVideo && m->width > 0) line("Image size", std::to_string(m->width) + " x " + std::to_string(m->height));
+        if (m->hasVideo && !m->still && m->fps > 0) {
+            char rate[24];
+            std::snprintf(rate, sizeof rate, "%.2f fps", m->fps);
+            line("Frame rate", rate);
+        }
+        line("Video codec", m->videoCodec);
+        if (m->hasAudio) line("Audio", m->audioCodec + (m->sampleRate > 0 ? ", " + std::to_string(m->sampleRate) + " Hz" : ""));
+        if (!m->still) line("Media duration", timecode(m->duration, m->fps > 0 ? m->fps : m_fps));
+        if (const char* proxy = qd_proxy_for(m_project, path.c_str()); proxy && *proxy) line("Proxy", proxy);
+    }
+    if (c) {
+        line("Start", timecode(c->start, m_fps));
+        line("Duration", timecode(c->duration, m_fps));
+        if (c->speed != 1 || c->reverse) line("Speed", std::to_string(int(std::lround(c->speed * 100)) * (c->reverse ? -1 : 1)) + " %");
+    }
+    m_host.ask("Properties", t, 1);
+}
+
+void Editor::sequenceFromItem(const MediaView& m) {
+    const auto [num, den] = rateOf(m.hasVideo && !m.still ? m.fps : m_fps);
+    const int w = m.hasVideo && m.width > 0 ? m.width : 1920, h = m.hasVideo && m.height > 0 ? m.height : 1080;
+    const std::string path = m.path, name = m.name;  // making the sequence reads the project again, and `m` goes with it
+    const bool video = m.hasVideo, audio = m.hasAudio;
+    const double in = m.in, length = m.sub || m.still ? m.duration : 0;
+    const qd_id before = m_seq;
+    createSequence(name, w, h, num, den);
+    if (m_seq == before) return;
+    qd_id v = 0, a = 0;
+    for (const TrackView& t : m_tracks) {
+        if (t.label == "V1") v = t.id;
+        if (t.label == "A1") a = t.id;
+    }
+    qd_id made[8];
+    if (qd_clip_add_media_linked(m_project, m_seq, video ? v : 0, audio ? a : 0, path.c_str(), 0, in, length, made, 8) < 1)
+        m_host.ask("New Sequence From Clip", std::string(qd_last_error()), 1);
+    edited();
+}
+
+bool Editor::itemCommand(const std::string& cmd) {
+    if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") {
+        // The engine draws a clip from its full picture and fits it to the frame at 100 %, so nothing is lost either way.
+        for (const ClipView& c : m_clips)
+            if (m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind != "adjustment")
+                if (qd_clip_set_motion(m_project, m_seq, c.id, "scale", 1, 1, -1, 0) != 1) return m_host.ask(cmd, std::string(qd_last_error()), 1), true;
+        edited();
+    } else if (cmd == "Global FX Mute") {
+        m_effectsMuted = !m_effectsMuted;
+        if (m_pb) qd_playback_mute_effects(m_pb, m_effectsMuted);
+        m_host.invalidate();
+    } else if (cmd == "Toggle Proxies") {
+        qd_proxy_enable(m_project, !m_proxiesOn);
+        refresh();
+        if (m_pb) qd_playback_seek(m_pb, m_position);
+        m_host.invalidate();
+    } else if (cmd == "Adjustment Layer") {
+        const auto clips = adjustable();
+        if (qd_clips_set_adjust(m_project, m_seq, clips.data(), int(clips.size()), !itemChecked(cmd)) != 1) m_host.ask(cmd, std::string(qd_last_error()), 1);
+        edited();
+    } else if (cmd == "Reveal in Project") {
+        const int i = itemOfSelectedClip();
+        if (i < 0) return true;
+        m_search.clear();
+        m_openBin = m_media[std::size_t(i)].bin;
+        m_picked = {m_media[std::size_t(i)].id};
+        m_selectedMedia = i;
+        m_projectScroll = 0;
+        workspaceCall(checked("Project") ? "workspace.activate" : "workspace.open", "\"panel\":\"project\"");
+        m_focus = "project";
+        m_host.invalidate();
+    } else if (cmd == "clip:Reveal File" || cmd == "item:Reveal File") {
+        const auto files = pickedFiles();
+        if (!files.empty()) m_host.reveal(files.front());
+    } else if (cmd == "clip:Properties") {
+        for (const ClipView& c : m_clips)
+            if (m_selected.count(c.id)) {
+                const int i = itemOfSelectedClip();
+                showProperties(c.name, c.media, i >= 0 ? &m_media[std::size_t(i)] : nullptr, &c);
+                break;
+            }
+    } else if (cmd == "item:Properties") {
+        const MediaView& m = m_media[std::size_t(pickedMedia().front())];
+        showProperties(m.name, m.path, &m, nullptr);
+    } else if (cmd == "New Sequence From Clip") {
+        sequenceFromItem(m_media[std::size_t(pickedMedia().front())]);
+    } else if (cmd == "Attach Proxies…") {
+        const std::string media = m_media[std::size_t(pickedMedia().front())].path;
+        const auto files = m_host.openFiles("Proxy for \"" + fileName(media) + "\"", kMedia, false);
+        if (files.empty()) return true;
+        if (qd_proxy_attach(m_project, media.c_str(), files.front().c_str()) != 1) m_host.ask("Attach Proxies", std::string(qd_last_error()), 1);
+        else edited();
+    } else if (cmd == "Reconnect Full-Res Media…") {
+        // The small file the edit was made with becomes the proxy of the large one, and the clips take the large one.
+        const std::string small = m_media[std::size_t(pickedMedia().front())].path;
+        const auto files = m_host.openFiles("Full-resolution media for \"" + fileName(small) + "\"", kMedia, false);
+        if (files.empty()) return true;
+        const std::string& full = files.front();
+        if (full == small) return m_host.ask("Reconnect Full-Res Media", "This is the same file.", 1), true;
+        if (qd_proxy_attach(m_project, full.c_str(), small.c_str()) != 1) return m_host.ask("Reconnect Full-Res Media", std::string(qd_last_error()), 1), true;
+        if (qd_media_relink(m_project, small.c_str(), full.c_str()) < 0) {
+            const std::string why = std::string(qd_last_error());
+            qd_proxy_detach(m_project, full.c_str());
+            m_host.ask("Reconnect Full-Res Media", why, 1);
+        }
+        closeSource();
+        edited();
+    } else if (cmd == "Replace Footage…") {
+        const std::string old = m_media[std::size_t(pickedMedia().front())].path;
+        const auto files = m_host.openFiles("Replace \"" + fileName(old) + "\" with", kMedia, false);
+        if (files.empty() || files.front() == old) return true;
+        if (qd_media_relink(m_project, old.c_str(), files.front().c_str()) < 0) m_host.ask("Replace Footage", std::string(qd_last_error()), 1);
+        closeSource();
+        edited();
+    } else return false;
+    return true;
+}
+
+bool Editor::itemChecked(const std::string& cmd) const {
+    if (cmd != "Adjustment Layer") return false;
+    bool any = false;
+    for (const ClipView& c : m_clips)
+        if (m_selected.count(c.id) && m_tracks[c.track].video) {
+            if (c.kind != "adjustment") return false;
+            any = true;
+        }
+    return any;
+}
+
+std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
+    const bool idle = m_project && !m_exporting && !m_rendering;
+    if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size")
+        return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind != "adjustment"; });
+    if (cmd == "Global FX Mute") return m_project && m_seq != 0;
+    if (cmd == "Toggle Proxies") return idle && (m_proxiesOn || std::ranges::any_of(m_media, [this](const MediaView& x) { const char* p = qd_proxy_for(m_project, x.path.c_str()); return p && *p; }));
+    if (cmd == "Adjustment Layer") return idle && !adjustable().empty();
+    if (cmd == "Reveal in Project") return m_project && itemOfSelectedClip() >= 0;
+    if (cmd == "clip:Reveal File" || cmd == "item:Reveal File") return m_project && !pickedFiles().empty();
+    if (cmd == "clip:Properties") return m_project && !m_selected.empty();
+    const auto items = m_project ? pickedMedia() : std::vector<int>{};
+    const MediaView* m = items.empty() ? nullptr : &m_media[std::size_t(items.front())];
+    if (cmd == "item:Properties") return m != nullptr;
+    if (cmd == "New Sequence From Clip") return idle && m && m->online;
+    if (cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return idle && m && m->online && m->hasVideo && !m->still && !m->sub;
+    if (cmd == "Replace Footage…") return idle && m && !m->sub;
+    return {};
+}
+
+std::string Editor::itemDisabledReason(const std::string& cmd) const {
+    if (!m_project) return "open or make a project first";
+    if (m_exporting) return "wait for the export to finish";
+    if (m_rendering) return "wait for the render to finish";
+    if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") return "select a video clip on a track that is not locked";
+    if (cmd == "Global FX Mute") return "open a sequence first";
+    if (cmd == "Toggle Proxies") return "there are no proxies yet: make them or attach them first";
+    if (cmd == "Adjustment Layer") return m_selected.empty() ? "select a video clip first" : "this was made as an adjustment layer: there is no clip under it";
+    if (cmd == "Reveal in Project" || cmd == "clip:Reveal File") return "select a clip of a file first";
+    if (cmd == "clip:Properties") return "select a clip first";
+    if (cmd == "New Sequence From Clip") return "select an online item in the Project panel first";
+    if (cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return "select an online video in the Project panel first";
+    if (cmd == "Replace Footage…") return "select a file in the Project panel first";
+    return "select an item in the Project panel first";
+}
+
+}  // namespace fd

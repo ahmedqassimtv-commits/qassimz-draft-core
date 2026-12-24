@@ -106,13 +106,7 @@ const std::vector<std::pair<std::string, std::string>>& defaultKeys() {
 // people know, and pressing one says why nothing moved instead of saying nothing.
 const std::map<std::string, std::string, std::less<>>& notYet() {
     static const std::map<std::string, std::string, std::less<>> t{
-        {"New Bin", "a bin is made with the folder button under the Project panel for now"},
-        {"Audio Channels…", "a clip's audio channels cannot be remapped yet"},
-        {"Play Around", "playing a stretch around the playhead is not built yet"},
         {"Toggle Audio During Scrubbing", "there is no sound while scrubbing yet"},
-        {"Toggle All Source Video", "the source patches are not switches yet"},
-        {"Toggle All Source Audio", "the source patches are not switches yet"},
-        {"Toggle Full Screen", "the Program monitor has no full-screen view yet"},
     };
     return t;
 }
@@ -377,6 +371,12 @@ bool Editor::runShortcut(const std::string& cmd) {
         m_host.invalidate();
         return true;
     }
+    if (const auto can = toolEnabled(cmd)) {
+        if (*can) command(cmd);
+        else logEvent(cmd, toolDisabledReason(cmd));
+        m_host.invalidate();
+        return true;
+    }
     const double frame = 1.0 / std::max(1.0, m_fps);
     const bool idle = m_project && !m_exporting;
     auto clipNow = [this](qd_id id) -> const ClipView* {
@@ -550,11 +550,6 @@ bool Editor::runShortcut(const std::string& cmd) {
     }
     if (cmd == "Toggle View") { command(m_listView ? "Thumbnails" : "List"); return true; }
     if (cmd == "Thumbnails" || cmd == "List" || cmd == "Close Panel") { command(cmd); return true; }
-    if (cmd == "Render Effects In to Out") {  // the engine has one preview render: the frames that need it
-        if (enabled("Render In to Out")) command("Render In to Out");
-        else logEvent(cmd, disabledReason("Render In to Out"));
-        return true;
-    }
     // Shift+1..9: the panel in front, with the keys going to it. Pressing it again never closes the panel.
     {
         static const std::map<std::string, std::string, std::less<>> kId{

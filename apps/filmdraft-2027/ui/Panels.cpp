@@ -178,6 +178,26 @@ const char* qualityLabel(float quality) {
     return "1/16";
 }
 
+// The newest picture of a monitor's playback, copied when there is a new one.
+void Editor::takePicture(bool program) {
+    qd_playback* pb = program ? m_pb : m_src.pb;
+    if (!pb) return;
+    std::vector<std::uint8_t>& frame = program ? m_frame : m_src.frame;
+    int &fw = program ? m_frameW : m_src.w, &fh = program ? m_frameH : m_src.h;
+    long long& fi = program ? m_frameIndex : m_src.index;
+    unsigned long long& picture = program ? m_framePicture : m_src.picture;
+    int w = 0, h = 0;
+    const unsigned long long now = qd_playback_picture(pb);
+    if ((now == picture && !frame.empty()) || now == 0 || qd_playback_frame(pb, nullptr, 0, &w, &h) < 0 || w <= 0 || h <= 0) return;
+    picture = now;
+    if (w != fw || h != fh || frame.empty()) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
+    fw = w;
+    fh = h;
+    const long long was = fi;
+    fi = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
+    if (program && fi != was) ++m_pictureStamp;
+}
+
 void Editor::paintMonitor(bool program, const Rect& b) {
     if (program && m_trim.active) {  // Trim Mode takes the Program monitor's picture (TrimMode.cpp)
         paintTrimMode(b);
@@ -205,19 +225,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     int& fh = program ? m_frameH : m_src.h;
     long long& fi = program ? m_frameIndex : m_src.index;
     unsigned long long& picture = program ? m_framePicture : m_src.picture;
-    if (pb) {
-        int w = 0, h = 0;
-        const unsigned long long now = qd_playback_picture(pb);
-        if ((now != picture || frame.empty()) && now != 0 && qd_playback_frame(pb, nullptr, 0, &w, &h) >= 0 && w > 0 && h > 0) {
-            picture = now;
-            if (w != fw || h != fh || frame.empty()) frame.assign(std::size_t(w) * std::size_t(h) * 4, 0);
-            fw = w;
-            fh = h;
-            const long long was = fi;
-            fi = qd_playback_frame(pb, frame.data(), w * 4, &w, &h);
-            if (program && fi != was) ++m_pictureStamp;
-        }
-    }
+    takePicture(program);
     const Rect inner = program && m_seq ? insideRulers(pic) : pic;
     bool overPicture = false;  // the masks of a grade and the scope of its control lie on it, above the picture's own hits
     if (pb && !frame.empty() && fi >= 0) {
@@ -399,7 +407,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         }
     }
     if (pos >= t0 - perPx && pos <= t1 + perPx) {
-        const float x = std::round(xOf(pos)) + 0.5f, y = scrub.bottom() - 13;
+        const float x = m_c->onPixel(xOf(pos)) + 0.5f, y = scrub.bottom() - 13;
         m_c->fillPolygon({{x - 5.5f, y}, {x + 5.5f, y}, {x + 5.5f, y + 8}, {x, y + 13}, {x - 5.5f, y + 8}}, T(C::accent));
     }
     m_c->popClip();
@@ -548,9 +556,8 @@ void Editor::paintProject(const Rect& b) {
     const float counted = 86;
     const Rect field{b.x + inset, b.y + 29, std::max(60.f, box.w - counted - 40), 24};
     searchField("prj:search", field, m_search, "Search");
-    iconButton("prj:search-bin", "folder-search", {field.right() + 8, field.y, S::control, S::control}, S::smallIcon, C::textOff, nullptr);
+    iconButton("prj:search-bin", "folder-search", {field.right() + 8, field.y, S::control, S::control}, S::smallIcon, m_project ? C::text : C::textOff, [this] { if (m_project) command("New Search Bin…"); });
     m_nextHits.back().tip = shownText("New search bin");
-    m_nextHits.back().tipWhy = shownText("bins that fill themselves from a search are not built yet");
     if (!m_project) {
         text("No project open", {b.x, b.y + b.h / 2 - 8, b.w, 16}, 12, C::textOff, 400, 1);
         return;
@@ -583,7 +590,7 @@ void Editor::paintProject(const Rect& b) {
         icon("folder-up", {b.x + inset + 3, b.y + 1, S::smallIcon, S::smallIcon}, C::textOff);
         text(projectFileName(), {b.x + inset + 30, b.y + 3, box.w - 34, 14}, 12, C::text);
     }
-    const std::string counts = m_selectedMedia >= 0 ? (m_arabic ? "محدد 1 من " + std::to_string(nMedia) : "1 of " + std::to_string(nMedia) + " selected") : mediaCount;
+    const std::string counts = m_selectedMedia >= 0 ? (m_arabic ? "محدد " + std::to_string(pickedMedia().size()) + " من " + std::to_string(nMedia) : std::to_string(pickedMedia().size()) + " of " + std::to_string(nMedia) + " selected") : mediaCount;
     text(counts, {box.right() - counted - 8, field.y + 5, counted + 2, 14}, 12, C::textMuted, 400, 2);
     m_c->strokeRoundRect(box, 4, 1, T(C::field));
     // The foot: how the items are shown on the left, what is made and done on the right, on one step. A narrow panel
@@ -595,14 +602,14 @@ void Editor::paintProject(const Rect& b) {
     icon("pen", {lx + 3, fy + 3, S::smallIcon, S::smallIcon}, C::renderGreen);
     hit(place(lx), "prj:lock").tip = shownText("This project can be changed");
     iconButton("prj:list", "list", place(lx + step), S::smallIcon, m_listView ? C::textStrong : C::text,
-               [this] { m_listView = true; m_host.invalidate(); }, m_listView, C::controlRaised);
+               [this] { command("List"); }, m_listView, C::controlRaised);
     m_nextHits.back().tip = shownText("List View");
-    iconButton("prj:grid", "grid", place(lx + 2 * step), S::smallIcon, !m_listView ? C::textStrong : C::text,
-               [this] { m_listView = false; m_host.invalidate(); }, !m_listView, C::controlRaised);
+    iconButton("prj:grid", "grid", place(lx + 2 * step), S::smallIcon, !m_listView && !m_freeView ? C::textStrong : C::text,
+               [this] { command("Thumbnails"); }, !m_listView && !m_freeView, C::controlRaised);
     m_nextHits.back().tip = shownText("Icon View");
-    iconButton("prj:freeform", "freeform", place(lx + 3 * step), S::smallIcon, C::textOff, nullptr);
+    iconButton("prj:freeform", "freeform", place(lx + 3 * step), S::smallIcon, m_freeView ? C::textStrong : C::text,
+               [this] { m_freeView = true; m_listView = false; m_host.invalidate(); }, m_freeView, C::controlRaised);
     m_nextHits.back().tip = shownText("Freeform View");
-    m_nextHits.back().tipWhy = shownText("laying clips out freely is not built yet");
     if (const float from = lx + 4 * step + 8, to = std::min(from + 70, rx - 5 * step - 8); to - from >= 40) {
         const Rect track{from, fy + 11, to - from, 2};
         m_c->fillRoundRect(track, 1, T(C::sliderTrack));
@@ -640,9 +647,10 @@ void Editor::paintProject(const Rect& b) {
         m_host.invalidate();
     });
     m_nextHits.back().tip = shownText("Sort Icons");
-    iconButton("prj:sequence", "sequence", place(rx - 4 * step), S::smallIcon, C::textOff, nullptr);
+    iconButton("prj:sequence", "sequence", place(rx - 4 * step), S::smallIcon, toolEnabled("Automate to Sequence…").value_or(false) ? C::text : C::textOff,
+               [this] { if (*toolEnabled("Automate to Sequence…")) command("Automate to Sequence…"); });
     m_nextHits.back().tip = shownText("Automate to Sequence");
-    m_nextHits.back().tipWhy = shownText("placing several clips at once is not built yet");
+    if (!*toolEnabled("Automate to Sequence…")) m_nextHits.back().tipWhy = shownText(toolDisabledReason("Automate to Sequence…"));
     iconButton("prj:find", "search", place(rx - 3 * step), S::smallIcon, C::text, [this] {
         m_editId = "prj:search";
         m_editText = &m_search;
@@ -651,15 +659,15 @@ void Editor::paintProject(const Rect& b) {
     });
     m_nextHits.back().tip = shownText("Find");
     iconButton("prj:bin", "folder", place(rx - 2 * step), S::smallIcon, C::text, [this] {
-        if (qd_bin_add(m_project, nullptr, 0)) edited();
+        command("New Bin");
     });
     m_nextHits.back().tip = shownText("New Bin");
     iconButton("prj:new", "plus", place(rx - step), S::smallIcon, C::text, [this] { importDialog(); });
     m_nextHits.back().tip = shownText("New Item");
     iconButton("prj:trash", "trash", place(rx), S::smallIcon, m_selectedMedia >= 0 ? C::text : C::textOff, [this] {
-        if (m_selectedMedia < 0) return;
-        const qd_id id = m_media[std::size_t(m_selectedMedia)].id;
-        if (qd_panel_remove(m_project, &id, 1) >= 0) { m_selectedMedia = -1; edited(); }
+        std::vector<qd_id> ids;
+        for (const int i : pickedMedia()) ids.push_back(m_media[std::size_t(i)].id);
+        if (!ids.empty() && qd_panel_remove(m_project, ids.data(), int(ids.size())) >= 0) { m_selectedMedia = -1; m_picked.clear(); edited(); }
     });
     m_nextHits.back().tip = shownText("Clear");
     // Body: the list view of board ProjectList, the thumbnails, or board States' empty and no-results tiles.
@@ -673,6 +681,7 @@ void Editor::paintProject(const Rect& b) {
     ah.down = [this](const Mouse&) { m_selectedMedia = -1; m_focus = "project"; };
     ah.dbl = [this](const Mouse&) { importDialog(); };
     m_binPlaces.clear();
+    m_projectArea = area;
     m_c->pushClip(area);
     if (m_media.empty() && m_bins.empty()) {
         paintProjectEmpty(area);
@@ -680,6 +689,7 @@ void Editor::paintProject(const Rect& b) {
         const auto rows = projectRows();
         if (rows.empty()) paintProjectNoResults(area);
         else if (m_listView) paintProjectList(area, rows);
+        else if (m_freeView) paintProjectFree(area, rows);
         else paintProjectGrid(area, rows);
     }
     m_c->popClip();
@@ -767,7 +777,7 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
         std::vector<ProjectRow> items;
         for (int i = 0; i < int(m_media.size()); ++i) {
             const MediaView& m = m_media[std::size_t(i)];
-            if (m.bin != parent) continue;
+            if (!shownIn(m, parent)) continue;
             ProjectRow r;
             r.id = m.id;
             r.item = i;
@@ -829,6 +839,9 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
     // Rows, 26 px apart (board ProjectList): a bin with its disclosure arrow, or an item with the six columns.
     const float firstY = headerY + 20;
     m_projectLength = 22 + 26 * float(rows.size()) + 8;
+    if (std::exchange(m_showItem, false))
+        for (std::size_t i = 0; i < rows.size(); ++i)
+            if (!rows[i].bin && rows[i].item == m_selectedMedia) m_projectScroll = std::clamp(m_projectScroll, 26 * float(i + 2) + 22 - area.h, 26 * float(i));
     float y = headerY + 22 - m_projectScroll;
     m_c->pushClip({area.x, firstY, area.w, area.bottom() - firstY});
     for (const auto& r : rows) {
@@ -836,14 +849,14 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         if (y + 26 < firstY) { y += 26; continue; }
         const Rect row{area.x, y, area.w, 26};
         const std::string id = (r.bin ? "prjbin:" : "media:") + std::to_string(r.bin ? r.id : qd_id(r.item));
-        const bool selected = !r.bin && r.item == m_selectedMedia;
+        const bool selected = !r.bin && isPicked(r.item);
         if (selected) m_c->fillRect(row, T(C::control));
         else if (hot(id)) m_c->fillRect(row, T(C::hoverFill));
         const float x = area.x + 10 + float(r.depth) * 18;
         if (r.bin) {
             const bool open = !m_collapsedBins.count(r.id);
             icon(open ? "chevron-down" : "chevron-right", {x, y + 8, 10, 10}, C::textMuted);
-            icon("folder", {x + 14, y + 7, 12, 12}, C::textMuted);
+            icon(binOf(r.id) && !binOf(r.id)->search.empty() ? "folder-search" : "folder", {x + 14, y + 7, 12, 12}, C::textMuted);
             ownText(r.name, {x + 30, y + 5, std::max(40.f, area.right() - x - 34), 14}, 12, C::text);
         } else {
             ownText(r.name, {x, y + 5, 185, 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
@@ -874,7 +887,7 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
             h.down = [this, item = r.item](const Mouse& m0) { carryMedia(item, m0); };
             h.dbl = [this, item = r.item](const Mouse&) { openInSource(item); };
             h.right = [this, item = r.item](const Mouse& m) {
-                m_selectedMedia = item;
+                if (!isPicked(item)) pickMedia(item, 0);
                 projectItemMenu(item, m.x, m.y);
             };
         }
@@ -888,37 +901,69 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
     const float tw = S::tileW * m_tileZoom, th = S::tileH * m_tileZoom, sx = tw + 21, syStep = th + 43, pad = 11;
     const int cols = std::max(1, int((area.w - 2 * pad + 21) / sx));
     int n = 0;
-    float last = 0;
     for (const auto& r : rows) {
         if (r.depth > 0) continue;  // what is in a bin is seen by opening it
-        if (r.bin) {
-            const float x = area.x + pad + float(n % cols) * sx, y = area.y + 10 + float(n / cols) * syStep - m_projectScroll;
-            last = y + m_projectScroll - area.y + syStep;
-            ++n;
-            if (y > area.bottom() || y + syStep < area.y) continue;
-            const Rect tile{x, y, tw, th};
-            const std::string id = "bin:" + std::to_string(r.id);
-            m_c->fillRoundRect(tile, 3, T(C::control));
-            m_c->strokeRoundRect(tile, 3, hot(id) ? 1.5f : 1.f, T(hot(id) ? C::accent : C::fieldRing));
-            const float side = std::min(34.f, th * 0.55f);
-            icon("folder", {x + (tw - side) / 2, y + (th - side) / 2, side, side}, C::textMuted);
-            std::size_t inside = 0;
-            for (const auto& m : m_media) inside += m.bin == r.id;
-            ownText(r.name, {x, y + th + 9, tw - 24, 14}, 11.5f, C::text);
-            text(std::to_string(inside), {x, y + th + 9, tw, 14}, 11, C::textMuted, 400, 2);
-            m_binPlaces.push_back({r.id, tile});
-            auto& h = hit({tile.x, std::max(tile.y, area.y), tile.w, std::max(0.f, std::min(tile.bottom() + 26, area.bottom()) - std::max(tile.y, area.y))}, id);
-            h.down = [this](const Mouse&) { m_selectedMedia = -1; m_focus = "project"; };
-            h.dbl = [this, bin = r.id](const Mouse&) { openBin(bin); };
-            continue;
+        if (m_showItem && !r.bin && r.item == m_selectedMedia) {
+            m_showItem = false;
+            m_projectScroll = std::clamp(m_projectScroll, float(n / cols + 1) * syStep + 10 - area.h, float(n / cols) * syStep);
         }
+        paintProjectTile(area, r, area.x + pad + float(n % cols) * sx, area.y + 10 + float(n / cols) * syStep - m_projectScroll);
+        ++n;
+    }
+    m_projectLength = float((n + cols - 1) / cols) * syStep + 8;
+}
+
+// Freeform View: each item where it was put; what was never put anywhere follows in rows, as in the grid.
+void Editor::paintProjectFree(const Rect& area, const std::vector<ProjectRow>& rows) {
+    const float tw = S::tileW * m_tileZoom, th = S::tileH * m_tileZoom, pad = 11;
+    const int cols = std::max(1, int((area.w - 2 * pad + 21) / (tw + 21)));
+    float down = 0;
+    int n = 0;
+    const ProjectRow* last = nullptr;  // the selected one lies over the others
+    const auto draw = [&](const ProjectRow& r, int at) {
+        const MediaView* m = r.bin ? nullptr : &m_media[std::size_t(r.item)];
+        const bool placed = m && m->x >= 0 && m->y >= 0;
+        const float x = placed ? std::min(m->x * tw, std::max(0.f, area.w - 2 * pad - tw)) : float(at % cols) * (tw + 21);
+        const float y = placed ? m->y * th : float(at / cols) * (th + 43);
+        down = std::max(down, y + th + 43);
+        paintProjectTile(area, r, area.x + pad + x, area.y + 10 + y - m_projectScroll);
+    };
+    int lastAt = 0;
+    for (const auto& r : rows) {
+        if (r.depth > 0) continue;
+        if (!r.bin && r.item == m_selectedMedia) last = &r, lastAt = n;
+        else draw(r, n);
+        ++n;
+    }
+    if (last) draw(*last, lastAt);
+    m_showItem = false;
+    m_projectLength = down + 8;
+}
+
+void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, float y) {
+    const float tw = S::tileW * m_tileZoom, th = S::tileH * m_tileZoom;
+    if (y > area.bottom() || y + th + 43 < area.y) return;
+    if (r.bin) {
+        const Rect tile{x, y, tw, th};
+        const std::string id = "bin:" + std::to_string(r.id);
+        m_c->fillRoundRect(tile, 3, T(C::control));
+        m_c->strokeRoundRect(tile, 3, hot(id) ? 1.5f : 1.f, T(hot(id) ? C::accent : C::fieldRing));
+        const float side = std::min(34.f, th * 0.55f);
+        const BinView* own = binOf(r.id);
+        icon(own && !own->search.empty() ? "folder-search" : "folder", {x + (tw - side) / 2, y + (th - side) / 2, side, side}, C::textMuted);
+        std::size_t inside = 0;
+        for (const auto& m : m_media) inside += shownIn(m, r.id);
+        ownText(r.name, {x, y + th + 9, tw - 24, 14}, 11.5f, C::text);
+        text(std::to_string(inside), {x, y + th + 9, tw, 14}, 11, C::textMuted, 400, 2);
+        m_binPlaces.push_back({r.id, tile});
+        auto& h = hit({tile.x, std::max(tile.y, area.y), tile.w, std::max(0.f, std::min(tile.bottom() + 26, area.bottom()) - std::max(tile.y, area.y))}, id);
+        h.down = [this](const Mouse&) { m_selectedMedia = -1; m_picked.clear(); m_focus = "project"; };
+        h.dbl = [this, bin = r.id](const Mouse&) { openBin(bin); };
+        return;
+    }
         const int i = r.item;
         const MediaView& m = m_media[std::size_t(i)];
         const std::string id = "media:" + std::to_string(i);
-        const float x = area.x + pad + float(n % cols) * sx, y = area.y + 10 + float(n / cols) * syStep - m_projectScroll;
-        last = y + m_projectScroll - area.y + syStep;
-        ++n;
-        if (y > area.bottom() || y + syStep < area.y) continue;
         Rect tile{x, y, tw, th};
         m_c->fillRoundRect(tile, 3, T(C::black));
         if (m.hasVideo) {
@@ -944,22 +989,21 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
         const float dw = d.empty() ? 0 : std::ceil(measure(d, 11)) + 2;
         ownText(m.name, {x, y + th + 9, tw - dw - 8, 14}, 11.5f, m.online ? C::text : C::renderRed);
         if (!d.empty()) text(d, {x + tw - dw, y + th + 9, dw, 14}, 11, C::textMuted, 400, 2);
-        if (int(i) == m_selectedMedia) m_c->strokeRoundRect(tile, 3, 2, T(C::accent));
+        if (isPicked(i)) m_c->strokeRoundRect(tile, 3, 2, T(C::accent));
         else if (hot(id)) m_c->strokeRoundRect(tile, 3, 1, T(C::textMuted));
         tile.h += 26;
         auto& h = hit({tile.x, std::max(tile.y, area.y), tile.w, std::max(0.f, std::min(tile.bottom(), area.bottom()) - std::max(tile.y, area.y))}, id);
         h.down = [this, i](const Mouse& m0) { carryMedia(i, m0); };
         h.dbl = [this, i](const Mouse&) { openInSource(i); };
         h.right = [this, i](const Mouse& m) {
-            m_selectedMedia = i;
+            if (!isPicked(i)) pickMedia(i, 0);
             projectItemMenu(i, m.x, m.y);
         };
-    }
-    m_projectLength = last + 8;
 }
 
 void Editor::carryMedia(int i, const Mouse& m0) {
-    m_selectedMedia = i;
+    pickMedia(i, m0.mods);
+    if (m_selectedMedia < 0) return;
     m_focus = "project";
     // Dragging an item onto the timeline places it there (Overwrite on the track under the pointer).
     startDrag(
@@ -967,18 +1011,40 @@ void Editor::carryMedia(int i, const Mouse& m0) {
             if (std::hypot(mm.x - m0.x, mm.y - m0.y) > 4) m_carried = Carried::Media;
             if (m_carried == Carried::Media) (void)mediaDrop(m_selectedMedia, m_mouse);  // for the line where it snaps
         },
-        [this, i](const Mouse& seen) {
+        [this, i, m0](const Mouse& seen) {
             const Mouse mm = m_mouse;  // the timeline is never mirrored; the list the file came from may be
-            if (m_carried != Carried::Media) return;
+            if (m_carried != Carried::Media) {  // a plain click on one of several leaves that one
+                if (!(m0.mods & (ModCtrl | ModShift)) && i < int(m_media.size())) m_picked = {m_media[std::size_t(i)].id};
+                return;
+            }
             m_carried = Carried::None;
             m_snapLine.reset();
             if (i >= int(m_media.size())) return;
             for (const auto& place : m_binPlaces)  // onto a bin: into it
                 if (inside(place.second, seen.x, seen.y)) {
-                    const qd_id item = m_media[std::size_t(i)].id;
-                    if (qd_panel_move(m_project, &item, 1, place.first) >= 0) edited();
+                    std::vector<qd_id> ids;
+                    for (const int k : pickedMedia()) ids.push_back(m_media[std::size_t(k)].id);
+                    if (qd_panel_move(m_project, ids.data(), int(ids.size()), place.first) != 1) m_host.ask("Move to Bin", qd_last_error(), 1);
+                    edited();
                     return;
                 }
+            if (m_freeView && inside(m_projectArea, seen.x, seen.y)) {  // laid down where it was let go, the others by as much
+                const float tw = S::tileW * m_tileZoom, th = S::tileH * m_tileZoom;
+                std::vector<qd_id> ids;
+                std::vector<float> xs, ys;
+                for (const int k : pickedMedia()) {
+                    const MediaView& m = m_media[std::size_t(k)];
+                    float px = -1, py = -1;
+                    for (const auto& h : m_hits)
+                        if (h.id == "media:" + std::to_string(k)) px = h.r.x - m_projectArea.x - 11, py = h.r.y - m_projectArea.y - 10 + m_projectScroll;
+                    if (px < 0 && m.x >= 0) px = m.x * tw, py = m.y * th;
+                    ids.push_back(m.id);
+                    xs.push_back(std::max(0.f, px + seen.x - m0.x) / tw);
+                    ys.push_back(std::max(0.f, py + seen.y - m0.y) / th);
+                }
+                if (qd_panel_place(m_project, ids.data(), xs.data(), ys.data(), int(ids.size())) == 1) edited();
+                return;
+            }
             if (!inside(m_tlArea, mm.x, mm.y)) return;
             const MediaView md = m_media[std::size_t(i)];
             if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
@@ -987,7 +1053,7 @@ void Editor::carryMedia(int i, const Mouse& m0) {
                     const TrackView& t = m_tracks[c.track];
                     const float ry = m_tlArea.y + t.y;
                     if (onTrack(t, mm.y) && mm.x >= timeToX(c.start) && mm.x < timeToX(c.start + c.duration)) {
-                        if (qd_clip_replace_source(m_project, m_seq, c.id, md.path.c_str(), 0) != 1)
+                        if (qd_clip_replace_source(m_project, m_seq, c.id, md.path.c_str(), md.in) != 1)
                             m_host.ask("Replace", "The clip was not replaced:\n" + std::string(qd_last_error()), 1);
                         edited();
                         return;
@@ -1000,7 +1066,7 @@ void Editor::carryMedia(int i, const Mouse& m0) {
             qd_id ids[8];
             const bool insert = (mm.mods & ModCtrl) != 0;  // Ctrl: what is there makes room
             const auto put = insert ? qd_edit_insert : qd_edit_overwrite;
-            if (put(m_project, m_seq, md.path.c_str(), 0, drop->length, drop->at, drop->video, drop->audio, ids, 8) < 0)
+            if (put(m_project, m_seq, md.path.c_str(), md.in, md.in + drop->length, drop->at, drop->video, drop->audio, ids, 8) < 0)
                 m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + std::string(qd_last_error()), 1);
             edited();
         },
@@ -1063,16 +1129,16 @@ void Editor::projectItemMenu(int item, float x, float y) {
     const Menu* m = m_menus.contextMenu("PROJECT ITEM");
     if (!m) return;
     auto items = m->items;
+    m_focus = "project";
+    itemRows(items, "item:");
     bind(items);
     for (auto& it : items) {
         if (it.label.rfind("Open in Source", 0) == 0 || it.label == "Open in Source Monitor") { it.command = "src"; it.enabled = true; }
-        if (it.label.rfind("Reveal in", 0) == 0) { it.command = "reveal"; it.enabled = true; }
         if (it.label == "Clear" || it.label == "Delete") { it.command = "remove-item"; it.enabled = true; }
         if (it.label == "Insert" || it.label == "Overwrite") it.enabled = true;
     }
     const std::string c = menu(items, x, y);
     if (c == "src") openInSource(item);
-    else if (c == "reveal") m_host.reveal(m_media[std::size_t(item)].path);
     else if (c == "remove-item") {
         const qd_id id = m_media[std::size_t(item)].id;
         if (qd_panel_remove(m_project, &id, 1) >= 0) { m_selectedMedia = -1; edited(); }
@@ -1129,6 +1195,9 @@ void Editor::paintTimeline(const Rect& b) {
     const Rect tracks{b.x, b.y + 55, b.w - S::vScroll, b.h - 55 - S::hScroll - 2};
     m_tlArea = {hx, tracks.y, ruler.w, tracks.h};
     stepView();
+    // A view that stands, or goes along with the playhead, begins on a whole pixel: all the clips then move by the same
+    // number of pixels, instead of each rounding for itself and trembling against its neighbour.
+    if (!m_view.on()) m_scrollSec = std::max(0.0, std::round(m_scrollSec * m_pxPerSec * m_c->scale().factor()) / m_c->scale().factor() / m_pxPerSec);
     // Ruler: a labelled mark every N s (labels about 80 px apart), four small marks between.
     double stepSec = 1;
     for (double s : {1 / m_fps, 5 / m_fps, 10 / m_fps, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0})
@@ -1245,8 +1314,14 @@ void Editor::paintTimeline(const Rect& b) {
         const bool first = t.label == "V1" || t.label == "A1";
         // Source patch (the Source clip's V1 / A1 goes here), lock, the track's target button, its toggles.
         if (first && !m_src.path.empty()) {
-            m_c->fillRoundRect({b.x + S::headerStep(0) + 2, cy - 10, 20, 20}, 3, T(C::accentSoft));
-            text(t.label, {b.x + S::headerStep(0) + 2, cy - 5.5f, 20, 11}, 9.5f, C::accent, 400, 1, true);
+            const Rect patch{b.x + S::headerStep(0) + 2, cy - 10, 20, 20};
+            const bool on = m_patch[t.video ? 0 : 1];
+            if (on) m_c->fillRoundRect(patch, 3, T(C::accentSoft));
+            else m_c->strokeRoundRect(patch, 3, 1, T(C::fieldRing));
+            text(t.label, {patch.x, cy - 5.5f, 20, 11}, 9.5f, on ? C::accent : C::textOff, 400, 1, true);
+            auto& ph = hit(patch, "trk:patch:" + t.label);
+            ph.tip = shownText(t.video ? "Source video goes here" : "Source audio goes here");
+            ph.down = [this, video = t.video](const Mouse&) { command(video ? "Toggle All Source Video" : "Toggle All Source Audio"); };
         }
         // One row of buttons in the middle; two when the track is open; three when there is height for the keyframes.
         const int rows = t.h >= 64 ? 3 : t.h >= 50 ? 2 : 1;
@@ -1428,18 +1503,19 @@ void Editor::paintTimeline(const Rect& b) {
                 }
     paintTimelineGesture(tracks);
     // The playhead: an amber line through the tracks, two pixels wide with a dark edge so that it reads on any clip.
-    const float px = float(timeToX(m_position));
-    if (px >= m_tlArea.x && px <= m_tlArea.right()) {
-        m_c->fillRect({px - 1.5f, tracks.y, 4, tracks.h}, rgba(0x00000059));
-        m_c->fillRect({px - 0.5f, tracks.y, 2, tracks.h}, T(C::accent));
+    // On whole pixels, line and head together: between two pixels it would blur and sharpen by turns as it goes.
+    const float px = m_c->onPixel(float(timeToX(m_position)));
+    if (px >= m_tlArea.x - 0.5f && px <= m_tlArea.right()) {
+        m_c->fillRect({px - 1, tracks.y, 4, tracks.h}, rgba(0x00000059));
+        m_c->fillRect({px, tracks.y, 2, tracks.h}, T(C::accent));
     }
     m_c->popClip();
     m_c->popClip();
     // Playhead head on the ruler (11 x 16, pointing down).
-    if (px >= m_tlArea.x && px <= m_tlArea.right()) {
+    if (px >= m_tlArea.x - 0.5f && px <= m_tlArea.right()) {
         const float yb = b.y + 54;
-        m_c->fillPolygon({{px - 5, yb - 16}, {px + 6, yb - 16}, {px + 6, yb - 6}, {px + 0.5f, yb}, {px - 5, yb - 6}}, T(C::accent));
-        m_c->fillRect({px - 0.5f, yb - 4, 2, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));
+        m_c->fillPolygon({{px - 5, yb - 16}, {px + 7, yb - 16}, {px + 7, yb - 6}, {px + 1, yb}, {px - 5, yb - 6}}, T(C::accent));
+        m_c->fillRect({px, yb - 4, 2, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));
     }
     // Clip interaction: one hit for the whole lane area (tools decide).
     auto& ch = hit(m_tlArea, "tl:clips", Cursor::Arrow);
@@ -1594,6 +1670,8 @@ void Editor::clipMenu(qd_id, float x, float y) {
     const Menu* m = m_menus.contextMenu("CLIP IN TIMELINE");
     if (!m) return;
     auto items = m->items;
+    m_focus = "timeline";
+    itemRows(items, "clip:");
     bind(items);
     int now = -1;  // the colour they share, if they do
     for (const auto& c : m_clips)
@@ -1610,7 +1688,6 @@ void Editor::clipMenu(qd_id, float x, float y) {
             it.enabled = !m_exporting;
             it.reason.clear();
         }
-    m_focus = "timeline";
     command(menu(items, x, y));
 }
 
@@ -1634,6 +1711,21 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
                 sub.reason.clear();
                 it.reason.clear();
             }
+    // The heights Premiere offers, of the tracks of this kind (pulled by hand they go together too).
+    static const std::map<std::string, float> kHeights{{"Small", 0.6f}, {"Medium", 1.f}, {"Large", 2.f}, {"Extra large", 4.f}};
+    float& height = m_tracks[track].video ? m_videoHeight : m_audioHeight;
+    for (auto& it : items) {
+        const auto can = [](MenuItem& row) { row.enabled = true; row.reason.clear(); };
+        if (it.label == "Rename") can(it);
+        if (it.label != "Track Height") continue;
+        can(it);
+        for (auto& sub : it.items)
+            if (const auto h = kHeights.find(sub.label); h != kHeights.end()) {
+                can(sub);
+                sub.command = "height:" + sub.label;
+                sub.checked = std::fabs(height - h->second) < 0.01f;
+            }
+    }
     MenuItem line, colour;
     line.separator = true;
     colour.label = "Track Colour";
@@ -1662,7 +1754,16 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
         m_host.invalidate();
         return;
     }
-    if (c == "track:Add Track") {
+    if (c.rfind("height:", 0) == 0) {
+        height = kHeights.at(c.substr(7));
+        m_host.invalidate();
+    } else if (c == "track:Rename") {
+        const TrackView& t = m_tracks[track];
+        askText("Rename Track", t.name.empty() ? t.label : t.name, [this, id = t.id](const std::string& name) {
+            if (qd_track_rename(m_project, m_seq, id, name.c_str()) == 1) edited();
+            else m_host.ask("Rename Track", qd_last_error(), 1);
+        });
+    } else if (c == "track:Add Track") {
         addTrack(m_seq, m_tracks[track].video);
         edited();
     } else if (c == "track:Delete Track") {

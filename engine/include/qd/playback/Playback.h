@@ -79,6 +79,7 @@ public:
     void setRange(std::optional<Time> in, std::optional<Time> out);  // in/out points
     void setLoop(bool loop);
     void setQuality(float quality); // drops buffered frames
+    void setMuteEffects(bool on);   // the clips without their effects; drops buffered frames
     void setOutputLatency(double seconds);  // audio device latency (keeps picture in sync with what is heard)
     // The user's own audio latency setting (Premiere: Preferences > Audio Hardware > Latency), added to what the
     // device reports: positive when the sound is heard later than the device says, so the picture waits for it.
@@ -111,6 +112,7 @@ private:
     void audioLoop();
     size_t pullAudioLocked(float* interleaved, size_t frames); // m_mutex held
     double clockSecondsLocked();       // m_mutex held
+    double heardSecondsLocked();       // the sound's place, going evenly between the device's calls
     void reanchorLocked(double seconds);
     void flushAudioLocked(double seconds);
     void updateTimelineInfoLocked();   // duration / revision / fps, under the project lock
@@ -135,6 +137,10 @@ private:
     std::chrono::steady_clock::time_point m_anchorWall;  // wall time at the anchor
     uint64_t m_samplesSinceAnchor = 0;                   // pulled by the device since the anchor
     bool m_audioDriven = false;
+    bool m_muteEffects = false;
+    int64_t m_devicePiece = 0;                           // samples the device took in its last call
+    double m_heard = 0;                                  // heardSecondsLocked: its last answer, and when it was given
+    std::chrono::steady_clock::time_point m_heardAt{};
     double m_latency = 0;
     double m_userOffset = 0;
     std::optional<double> m_in, m_out;

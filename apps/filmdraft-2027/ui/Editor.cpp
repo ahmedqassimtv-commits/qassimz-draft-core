@@ -351,12 +351,13 @@ void Editor::replaceSelected(const std::string& how) {
     if (how == "From Bin") {
         if (m_selectedMedia < 0 || std::size_t(m_selectedMedia) >= m_media.size()) return;
         path = m_media[std::size_t(m_selectedMedia)].path;
+        in = m_media[std::size_t(m_selectedMedia)].in;
     } else {
         path = m_src.path;
-        in = m_src.in >= 0 ? m_src.in : 0;
+        in = m_src.base + std::max(0.0, m_src.in);
         if (how == "From Source Monitor, Match Frame")
             for (const auto& c : m_clips)
-                if (c.id == clip) in = std::max(0.0, m_src.position - (m_position - c.start));
+                if (c.id == clip) in = std::max(0.0, m_src.base + m_src.position - (m_position - c.start));
     }
     if (path.empty()) return;
     if (qd_clip_replace_source(m_project, m_seq, clip, path.c_str(), in) != 1) m_host.ask("Replace With Clip", lastError(), 1);
@@ -443,6 +444,7 @@ void Editor::rememberRecent(const std::string& path) {
 // ---------------------------------------------------------------- the sequence
 void Editor::refresh() {
     if (!m_project) return;
+    qd_set_ripple_markers(m_project, shows("Ripple Sequence Markers", false));
     const Json info = parse(qd_project_info_json(m_project));
     for (const Json& s : info.at("sequences").isArray() ? info.at("sequences").asArray() : Json::Array{}) {
         if (idOf(s.at("id")) != m_seq) continue;
@@ -497,6 +499,7 @@ void Editor::refresh() {
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
                 v.track = m_tracks.size() - 1;
                 v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
+                v.adjusts = c.at("adjustsAs").asBool();
                 v.enabled = !c.at("enabled").isBool() || c.at("enabled").asBool();
                 v.speed = c.at("speed").asNumber(1.0);
                 v.reverse = c.at("reverse").isBool() && c.at("reverse").asBool();
@@ -531,6 +534,7 @@ void Editor::refresh() {
         b.id = idOf(it.at("id"));
         b.name = it.at("name").asString();
         b.parent = idOf(it.at("parent"));
+        if (it.at("search").isString()) b.search = it.at("search").asString();
         m_bins.push_back(std::move(b));
     }
     for (const Json& it : panel.at("items").isArray() ? panel.at("items").asArray() : Json::Array{}) {
@@ -545,6 +549,10 @@ void Editor::refresh() {
         m.hasAudio = it.at("hasAudio").asBool();
         m.label = int(it.at("label").asInt());
         m.bin = idOf(it.at("bin"));
+        m.sub = it.at("subclip").asBool();
+        m.in = it.at("in").asNumber(0);
+        m.x = float(it.at("x").asNumber(-1));
+        m.y = float(it.at("y").asNumber(-1));
         m.fps = it.at("fps").asNumber();
         m.width = int(it.at("width").asInt());
         m.height = int(it.at("height").asInt());
@@ -633,6 +641,8 @@ void Editor::startPlayback() {
     if (m_pb || !m_seq) return;
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
     if (!m_pb) return;
+    if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
+    m_pbFormat = {m_seqW, m_seqH, m_fps};
     // The device is opened on its own thread. Opening one can block on hardware - a busy or exclusive-mode device holds
     // it until it answers - and a user's machine with real hardware hung here on every project open, while a runner
     // with no audio device never does. The picture never waits for the sound: playback runs silently until the device
@@ -764,7 +774,10 @@ void Editor::removeSelected(bool ripple) {
 
 void Editor::undo(bool redo) {
     if (!m_project || m_exporting) return;
-    if ((redo ? qd_redo(m_project) : qd_undo(m_project)) == 1) edited();
+    if ((redo ? qd_redo(m_project) : qd_undo(m_project)) == 1) {
+        edited();
+        keepFormat();
+    }
 }
 
 void Editor::importDialog() {
@@ -1027,7 +1040,8 @@ void Editor::openInSource(int index) {
     }
     m_src.path = m.path;
     m_src.name = m.name;
-    m_src.duration = info.duration > 0 ? info.duration : 5.0;
+    m_src.duration = m.sub ? m.duration : info.duration > 0 ? info.duration : 5.0;
+    m_src.base = m.sub ? m.in : 0;
     m_src.fps = info.fps > 0 ? info.fps : 25;
     m_src.hasVideo = info.has_video != 0;
     m_src.hasAudio = info.has_audio != 0;
@@ -1041,7 +1055,7 @@ void Editor::openInSource(int index) {
     const qd_id a = qd_track_add(m_src.project, m_src.seq, QD_TRACK_AUDIO);
     qd_id ids[4];
     scriptTrace("openInSource: tracks added");
-    qd_clip_add_media_linked(m_src.project, m_src.seq, m_src.hasVideo ? v : 0, m_src.hasAudio ? a : 0, m.path.c_str(), 0, 0,
+    qd_clip_add_media_linked(m_src.project, m_src.seq, m_src.hasVideo ? v : 0, m_src.hasAudio ? a : 0, m.path.c_str(), 0, m_src.base,
                              m_src.duration, ids, 4);
     scriptTrace("openInSource: clip added");
     m_src.pb = qd_playback_create(m_src.project, m_src.seq, m_sourceQuality);
@@ -1071,11 +1085,13 @@ void Editor::edit(bool insert) {
         if (t.target && t.video && !v) v = t.id;
         if (t.target && !t.video && !a) a = t.id;
     }
+    if (!m_patch[0]) v = 0;
+    if (!m_patch[1]) a = 0;
     const double in = m_src.in >= 0 ? m_src.in : 0, out = m_src.out > in ? m_src.out : m_src.duration;
     qd_id ids[8];
-    const int n = insert ? qd_edit_insert(m_project, m_seq, m_src.path.c_str(), in, out, m_position, m_src.hasVideo ? v : 0,
+    const int n = insert ? qd_edit_insert(m_project, m_seq, m_src.path.c_str(), m_src.base + in, m_src.base + out, m_position, m_src.hasVideo ? v : 0,
                                           m_src.hasAudio ? a : 0, ids, 8)
-                         : qd_edit_overwrite(m_project, m_seq, m_src.path.c_str(), in, out, m_position, m_src.hasVideo ? v : 0,
+                         : qd_edit_overwrite(m_project, m_seq, m_src.path.c_str(), m_src.base + in, m_src.base + out, m_position, m_src.hasVideo ? v : 0,
                                              m_src.hasAudio ? a : 0, ids, 8);
     if (n < 0) m_host.ask(insert ? "Insert" : "Overwrite", "The clip was not placed:\n" + lastError(), 1);
     else m_position += out - in;  // the playhead goes to the end of the edit (Premiere)
@@ -1117,17 +1133,17 @@ void Editor::addMarker() {
 // Sequence > Render In to Out and Render Selection: qd_render_previews blocks until every frame is stored, so it
 // runs on a worker with the same progress report the export uses; the interface stays live and the render bar fills
 // in as it goes.
-void Editor::renderPreviews(double from, double to) {
+void Editor::renderPreviews(double from, double to, bool redOnly) {
     if (m_rendering || !m_project || to <= from) return;
     if (m_pb) qd_playback_pause(m_pb);
     m_rendering = true;
     m_renderProgress = 0.f;
     beginWork("Rendering", timelineName());
     if (m_renderThread.joinable()) m_renderThread.join();
-    m_renderThread = std::thread([this, from, to] {
+    m_renderThread = std::thread([this, from, to, redOnly] {
         struct Ctx { Editor* e; };
         Ctx ctx{this};
-        (void)qd_render_previews(m_project, m_seq, from, to, 0,
+        (void)qd_render_previews(m_project, m_seq, from, to, redOnly ? 1 : 0,
                                  [](double p, void* user) {
                                      auto* e = static_cast<Ctx*>(user)->e;
                                      e->m_host.post([e, p] {
@@ -1337,38 +1353,20 @@ namespace {
 // filmdraft2027_every_disabled_command_says_why enforces.
 const std::map<std::string, std::string, std::less<>>& notPossible() {
     static const std::map<std::string, std::string, std::less<>> t{
-        {"Render Audio", "the render cache holds picture frames; there is no separate audio render"},
-        {"Render Effects In to Out", "the render pass stores only the frames that need it; there is no separate effects-only pass"},
         {"Audio Clip Effect Editor", "a sound effect opens in Effect Controls; an editor of its own is not built yet"},
         {"Audio Track Effect Editor", "effects on a whole audio track are not built yet"},
         {"Capture", "capturing from a device is not in the engine yet"},
         {"Capture…", "capturing from a device is not in the engine yet"},
         {"Batch Capture…", "capturing from a device is not in the engine yet"},
-        {"Import from Media Browser", "there is no media browser to import from yet"},
         {"Project Manager…", "consolidating and trimming a project is not in the engine yet"},
-        {"Find…", "searching a project is not in the engine yet"},
+        {"Transcribe", "turning speech into text is not in the interface yet"},
+        {"Interpret Footage…", "reading a file at another frame rate is not in the engine yet"},
         {"Find Faces", "face detection is not in the engine yet"},
-        {"Edit Original", "opening a clip in the program that made it is not in the engine yet"},
-        {"Make Offline…", "the engine has no offline state for media yet"},
-        {"Make Subclip…", "subclips are not in the engine yet"},
-        {"Edit Subclip…", "subclips are not in the engine yet"},
-        {"Scene Edit Detection…", "content analysis is not in the engine yet"},
-        {"Analyze Content…", "content analysis is not in the engine yet"},
-        {"Merge Clips…", "merging clips is not in the engine yet"},
-        {"Sequence Settings…", "a sequence's settings cannot be changed after it is made yet"},
         {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
         {"Install Graphics Template…", "graphics templates are not in the engine yet"},
         {"Upgrade Caption to Graphic", "graphics templates are not in the engine yet"},
         {"Export As Graphics Template…", "graphics templates are not in the engine yet"},
         {"Replace Fonts in Projects…", "the engine lists fonts but cannot replace them yet"},
-    };
-    return t;
-}
-
-const std::map<std::string, std::string, std::less<>>& notWired() {
-    static const std::map<std::string, std::string, std::less<>> t{
-        {"Refresh All Projects", "not wired yet: qd_project_open re-reads it"},
-        {"Ripple Sequence Markers", "not wired yet: qd_marker_update moves them one by one"},
     };
     return t;
 }
@@ -1383,7 +1381,6 @@ std::string Editor::disabledReason(const std::string& cmd) const {
     if (enabled(cmd)) return {};
     if (std::string r = viewDisabledReason(cmd); !r.empty()) return r;
     if (const std::string* r = lookUp(notPossible(), cmd)) return *r;
-    if (const std::string* r = lookUp(notWired(), cmd)) return *r;
     if (cmd == "Delete this Workspace") return "this one comes with the program; only workspaces you saved can be deleted";
     // Disabled by the state of the project: say which state.
     if (!m_project) return "open or make a project first";
@@ -1526,7 +1523,12 @@ bool Editor::enabled(const std::string& cmd) const {
 
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "Adjustment Layer") return itemChecked(cmd);
+    if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Toggle Proxies") return m_proxiesOn;
     if (cmd == "Safe Margins") return safeMargins();
+    if (cmd == "Ripple Sequence Markers") return shows("Ripple Sequence Markers", false);
+    if (cmd == "Toggle Full Screen") return m_fullScreen;
     if (cmd == "Show Rulers") return rulersShown();
     if (cmd == "Show Guides") return guidesShown();
     if (cmd == "Lock Guides") return guidesLocked();
@@ -1854,7 +1856,7 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "Reverse Match Frame") {  // the Source monitor's frame, back where the sequence uses it
         if (m_src.path.empty()) return;
-        const Json found = parse(qd_reverse_match_frame_json(m_project, m_seq, m_src.path.c_str(), m_src.position));
+        const Json found = parse(qd_reverse_match_frame_json(m_project, m_seq, m_src.path.c_str(), m_src.base + m_src.position));
         double best = -1;
         for (const auto& m : found.isArray() ? found.asArray() : Json::Array{}) {
             const double t = m.at("time").asNumber();
@@ -1901,8 +1903,8 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd == "Maximize Panel") { command("Maximize Frame"); return; }
-    if (cmd == "Thumbnails") { m_listView = false; m_host.invalidate(); return; }
-    if (cmd == "List") { m_listView = true; m_host.invalidate(); return; }
+    if (cmd == "Thumbnails") { m_listView = m_freeView = false; m_host.invalidate(); return; }
+    if (cmd == "List") { m_listView = true; m_freeView = false; m_host.invalidate(); return; }
 }
 
 // ---------------------------------------------------------------- input
@@ -2062,6 +2064,7 @@ bool Editor::key(int vk, unsigned mods) {
     }
     if (!m_pick.empty() && vk == KeyEscape) { m_pick.clear(); m_host.invalidate(); return true; }
     if (m_dialog || (!m_editId.empty() && m_editText)) return dialogKey(vk, mods);
+    if (m_fullScreen && vk == KeyEscape) { command("Toggle Full Screen"); return true; }
     if (m_trim.active && vk == KeyEscape) { toggleTrimMode(); return true; }
     if (colourKey(vk)) return true;
     // every other key is the keyboard shortcuts table (Shortcuts.cpp)
@@ -2109,6 +2112,12 @@ void Editor::tick() {
             m_seenPicture = picture;
             m_position = p;
             followPlayhead();
+            if (m_around && (!playing || p >= m_around->first)) {
+                const double back = m_around->second;
+                m_around.reset();
+                qd_playback_pause(m_pb);
+                seek(back);
+            }
             // Preferences › Timeline › Playback auto-scrolling: Page Scroll (default), Smooth Scroll, No Scroll
             const std::string scroll = prefString("Timeline", "Playback auto-scrolling", "Page Scroll");
             if (qd_playback_is_playing(m_pb) && scroll == "Smooth Scroll" && !m_view.on()) m_scrollSec = std::max(0.0, m_position - m_tlArea.w / 2 / m_pxPerSec);
@@ -2165,7 +2174,13 @@ void Editor::tick() {
     }
 
     if (std::chrono::steady_clock::now() < m_motionUntil) repaint = true;  // a change is still settling
-    if (moved && (!playing || now - m_lastRepaint >= std::chrono::milliseconds(33))) repaint = true;
+    if (moved) {
+        // Looked at closely the playhead crosses many pixels in a thirtieth of a second, and goes in leaps. There it is drawn
+        // as often as the screen shows it, as long as the painting stays under a third of this thread's time.
+        const bool crossed = std::fabs(m_position - m_paintedPosition) * m_pxPerSec >= 1;
+        const double wait = !playing ? 0 : crossed ? std::clamp(m_paintMs * 3, 12.0, 33.0) : 33.0;
+        if (std::chrono::duration<double, std::milli>(now - m_lastRepaint).count() >= wait) repaint = true;
+    }
     if (repaint) {
         m_lastRepaint = now;
         m_host.invalidate();

@@ -145,8 +145,12 @@ PTEST(playback_audio_is_sample_exact_and_drives_the_clock) {
     auto st = pe.stats();
     PCHECK(st.audioClock);
     PCHECK(st.audioUnderruns == 0);
-    // Clock = start + samples played.
-    PCHECK(std::abs(pe.position().toDouble() - (0.5 + 40 * 480 / 48000.0)) < 1e-3);
+    // Clock = start + samples played: it comes to rest on exactly that when the device takes no more, and not past it.
+    const double played = 0.5 + 40 * 480 / 48000.0;
+    PCHECK(pe.position().toDouble() <= played + 1e-9);
+    PCHECK(waitUntil([&] { return std::abs(pe.position().toDouble() - played) < 1e-6; }, 1000));
+    std::this_thread::sleep_for(50ms);
+    PCHECK(std::abs(pe.position().toDouble() - played) < 1e-6);
     // The device received exactly the mix of the timeline from 0.5 s.
     Renderer direct(*fx.project);
     auto ref = direct.renderAudio(*fx.seq, Rational(1, 2), 40 * 480);
@@ -161,6 +165,53 @@ PTEST(playback_audio_is_sample_exact_and_drives_the_clock) {
     float peak = 0;
     for (float v : buf) peak = std::max(peak, std::abs(v));
     PCHECK(peak == 0.0f);
+}
+
+// The playhead between the device's calls: it goes with the time and never back, looked at often or as seldom as Windows
+// wakes a thread. Measured against the device's own count, which goes in leaps.
+PTEST(playback_playhead_goes_evenly_between_the_devices_calls) {
+    for (const auto look : {std::chrono::microseconds(2000), std::chrono::microseconds(15600)}) {
+        Fixture f;
+        if (!f.ok) return;
+        PlaybackEngine::Options o;
+        o.quality = 0.25f;
+        PlaybackEngine pb(f.project, f.seq, o);
+        pb.play();
+        // A device that takes 20 ms of sound at a time, and is not on time.
+        std::atomic<bool> stop{false};
+        std::atomic<int> pieces{0};
+        std::thread device([&] {
+            std::vector<float> out(960 * 2);
+            const auto from = std::chrono::steady_clock::now();
+            for (int i = 0; !stop; ++i) {
+                pb.pullAudio(out.data(), 960);
+                ++pieces;
+                std::this_thread::sleep_until(from + std::chrono::milliseconds(20 * (i + 1) + (i % 3) * 5));
+            }
+        });
+        std::this_thread::sleep_for(300ms);
+        double before = pb.position().toDouble(), back = 0, uneven = 0, leaps = 0;
+        int piecesBefore = pieces;
+        const auto began = std::chrono::steady_clock::now();
+        for (auto at = began; at - began < 1200ms;) {  // well before the three seconds of film are over
+            std::this_thread::sleep_for(look);
+            const double now = pb.position().toDouble();
+            const int taken = pieces;
+            const auto t = std::chrono::steady_clock::now();
+            const double passed = std::chrono::duration<double>(t - at).count();
+            back = std::min(back, now - before);
+            uneven += std::fabs(now - before - passed);
+            leaps += std::fabs((taken - piecesBefore) * 0.020 - passed);
+            before = now;
+            piecesBefore = taken;
+            at = t;
+        }
+        stop = true;
+        device.join();
+        PCHECK(back >= 0);
+        PCHECK(uneven < leaps * 0.5);
+        if (uneven >= leaps * 0.5) std::printf("  off by %.0f ms in all, the device by %.0f\n", uneven * 1000, leaps * 1000);
+    }
 }
 
 // A device that takes sound faster than it can be mixed at first (a decoder still opening) runs dry, and then hears the
@@ -473,7 +524,7 @@ PTEST(playback_user_audio_offset_delays_the_picture_by_exactly_that_much) {
     }
     PCHECK(pe.stats().audioClock);
     // Clock = start + samples played - offset.
-    PCHECK(std::abs(pe.position().toDouble() - (0.5 + 20 * 480 / 48000.0 - 0.040)) < 1e-3);
+    PCHECK(waitUntil([&] { return std::abs(pe.position().toDouble() - (0.5 + 20 * 480 / 48000.0 - 0.040)) < 1e-6; }, 1000));
     pe.setUserAudioOffset(5.0);  // kept within a second
     PCHECK(std::abs(pe.userAudioOffset() - 1.0) < 1e-12);
     pe.pause();

@@ -573,7 +573,7 @@ void Editor::paintEffectControls(const Rect& b) {
     m_c->popClip();
     // The playhead through the right column.
     if (local >= 0 && local <= cDur) {
-        const float px = xOf(local);
+        const float px = m_c->onPixel(xOf(local));
         m_c->fillRect({px, b.y + 30, 1, b.h - 30}, T(C::accent));
         icon("marker2", {px - 4.5f, b.y + 14, 9, 12}, C::accent);
     }

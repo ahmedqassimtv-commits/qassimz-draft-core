@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -20,6 +21,9 @@
 #include "Style.h"
 #include "../apps/shared/Curve.h"
 #include "draftui/Canvas.h"
+#include "qd/audio/AudioBuffer.h"
+#include "qd/image/ImageOps.h"
+#include "qd/media/Media.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
 void qdTestCheck(bool ok, const char* expr, const char* file, int line);
@@ -56,7 +60,9 @@ struct FakeHost : fd::Host {
     }
     void setCursor(fd::Cursor) override {}
     void capture(bool) override {}
-    std::vector<std::string> openFiles(const std::string&, const std::vector<fd::FileType>&, bool) override { return {}; }
+    std::vector<std::string> openFiles(const std::string&, const std::vector<fd::FileType>&, bool) override { return std::exchange(opens, {}); }
+    std::vector<std::string> opens;    // what the next open dialog answers
+    std::vector<std::string> revealed;
     std::string saveFile(const std::string&, const std::vector<fd::FileType>&, const std::string&, const std::string&) override { return saveTo; }
     std::string saveTo;              // what the save dialog answers
     int answer = 1;                  // what ask() answers
@@ -85,7 +91,7 @@ struct FakeHost : fd::Host {
     }
     int quits = 0;
     void quit() override { ++quits; }
-    void reveal(const std::string&) override {}
+    void reveal(const std::string& path) override { revealed.push_back(path); }
     std::string settingsDir() override { return dir; }
     std::string chooseFolder(const std::string&, const std::string&) override { return {}; }
     std::string documentsDir() override { return dir; }
@@ -1306,4 +1312,285 @@ FTEST(filmdraft_every_clip_dialog_is_drawn) {
         d.paint();
     }
     FCHECK(opened >= 8);
+}
+
+// A file with a picture that cuts from one shot to another at 1 s, and its sound: 2 s at 25.
+static std::string twoShots(const char* name = "qd-hands-two-shots.mp4", int w0 = 160, int h0 = 90) {
+    const auto p = fs::temp_directory_path() / name;
+    qd::EncodeSettings es;
+    es.width = w0;
+    es.height = h0;
+    es.frameRate = qd::FrameRate{qd::Rational(25)};
+    es.videoCodec = "mpeg4";
+    es.hardware = qd::HardwareMode::Off;
+    es.withAudio = true;
+    es.audioFormat = qd::AudioFormat{48000, 2};
+    auto w = qd::createMediaWriter(p.string(), es);
+    if (!w) return {};
+    const auto tone = qd::audio::sine(300, 1920, 48000);
+    for (int i = 0; i < 50; ++i) {
+        const float k = float(i % 10) * 0.01f;
+        if (!w.value()->writeVideo(qd::ops::solid(w0, h0, i < 25 ? qd::Color(0.7f + k, 0.2f, 0.1f, 1) : qd::Color(0.1f, 0.3f, 0.7f + k, 1))) || !w.value()->writeAudio(tone)) return {};
+    }
+    return w.value()->finish() ? p.string() : std::string();
+}
+
+FTEST(filmdraft_the_project_tools_do_their_work) {
+    const std::string file = twoShots();
+    FCHECK(!file.empty());
+    Desk d("qd-hands-tools");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto settle = [&] {  // work on a thread of its own ends, and what it posted has run
+        for (int i = 0; i < 1500 && (d.ed.workingForTests() || i < 2); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            d.host.pump();
+        }
+        FCHECK(!d.ed.workingForTests());
+        d.paint();
+    };
+    d.host.queued = true;
+    const auto run = [&](const char* cmd) {
+        const bool can = d.ed.enabledForTests(cmd);
+        if (!can) std::printf("  cannot: %s\n", cmd);
+        FCHECK(can);
+        d.ed.command(cmd);
+        d.paint();
+    };
+    const auto press = [&](const char* id, unsigned mods = 0) {
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseMove(x, y, mods, false);
+        d.ed.mouseDown(x, y, 0, false, mods);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    d.ed.importFilesForTests({file});
+    settle();
+    const auto panel = [&] { return qd::Json::parse(qd_panel_json(p)).value(); };
+    const auto items = [&] { return panel().at("items").size(); };
+    FCHECK(items() == 1);
+
+    // Analyze Content: a bin with a subclip for each of the two shots.
+    FCHECK(d.ed.selectMediaForTests(d.ed.mediaPathsForTests().front()));
+    run("Analyze Content…");
+    press("dlg:ok");
+    settle();
+    FCHECK(items() == 3 && panel().at("bins").size() == 1);
+    int subs = 0;
+    const auto analyzed = panel();  // by name: a loop over a part of a value that is gone reads what is no longer there
+    for (const auto& it : analyzed.at("items").asArray())
+        if (it.at("subclip").asBool()) ++subs, FCHECK(std::fabs(it.at("duration").asNumber() - 1.0) < 0.021);
+    FCHECK(subs == 2);
+
+    // Automate to Sequence at the playhead, past what is there: the two subclips one after another.
+    d.ed.seekForTests(6.0);
+    const auto clipsBefore = d.ed.clipCountForTests();
+    run("Automate to Sequence…");
+    press("dlg:ok");
+    const auto placed = d.ed.clipCountForTests();
+    FCHECK(placed > clipsBefore);
+
+    // Sequence Settings, and undo brings the frame back.
+    int w = 0, h = 0, num = 0, den = 0, rate = 0;
+    run("Sequence Settings…");
+    press("dlg:ok");
+    run("Find…");
+    FCHECK(d.ed.dialogForTests() == "find");
+    (*d.ed.dialogTextForTests())["words"] = "two-shots";
+    press("dlg:ok");
+    FCHECK(d.ed.dialogForTests() == "find");  // it stays for the next one
+    press("dlg:cancel");
+    FCHECK(d.ed.dialogForTests().empty());
+
+    // A search bin fills itself.
+    FCHECK(qd_search_bin_add(p, "two-shots", 0) != 0 && qd_search_bin_add(p, "", 0) == 0);
+    d.ed.refreshForTests();
+    d.paint();
+
+    // Scene Edit Detection on a clip of the whole file: one cut more.
+    FCHECK(qd_sequence_format(p, d.seq, &w, &h, &num, &den, &rate) == 1 && w > 0 && rate == 48000);
+    qd_id ids[4];
+    FCHECK(qd_clip_add_media_linked(p, d.seq, d.v, 0, file.c_str(), 20, 0, 0, ids, 4) == 1);
+    d.ed.refreshForTests();
+    d.ed.selectForTests({ids[0]});
+    const auto n = d.ed.clipCountForTests();
+    run("Scene Edit Detection…");
+    press("dlg:ok");
+    settle();
+    FCHECK(d.ed.clipCountForTests() == n + 1);
+    d.ed.command("Undo");
+    FCHECK(d.ed.clipCountForTests() == n);
+
+    // Render Audio, and the mix is there; Make Offline and back.
+    run("Render Audio");
+    settle();
+    FCHECK(qd_audio_rendered(p, d.seq) == 1);
+    d.ed.selectForTests({ids[0]});
+    d.host.answer = 0;
+    run("Make Offline…");
+    FCHECK(!panel().at("items").asArray()[0].at("online").asBool());
+    d.ed.command("Undo");
+    FCHECK(panel().at("items").asArray()[0].at("online").asBool());
+
+    // The switches.
+    run("Ripple Sequence Markers");
+    FCHECK(d.ed.checkedForTests("Ripple Sequence Markers"));
+    run("Ripple Sequence Markers");
+    run("Toggle Full Screen");
+    FCHECK(d.ed.checkedForTests("Toggle Full Screen"));
+    d.ed.key(fd::KeyEscape, 0);
+    FCHECK(!d.ed.checkedForTests("Toggle Full Screen"));
+    d.paint();
+    press("prj:freeform");
+    press("prj:grid");
+    const auto bins = panel().at("bins").size();
+    run("New Bin");
+    FCHECK(panel().at("bins").size() == bins + 1);
+    run("Refresh All Projects");
+    for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
+}
+
+// The playhead of the timeline is the same drawing wherever it stands, on every screen: between two pixels it went soft
+// and sharp by turns as it ran, and trembled when the timeline was looked at closely. Clips keep their distance as well.
+FTEST(filmdraft_the_playhead_is_as_sharp_wherever_it_stands) {
+    for (const float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+        Desk d("fd_hand_playhead");
+        if (!d.ready) return;
+        auto c = draftui::Canvas::create(int(1440 * scale), int(900 * scale), draftui::Scale(scale));
+        FCHECK(c.ok());
+        if (!c) return;
+        d.canvas = std::move(c.value());
+        FCHECK(d.canvas->loadFonts(QD_DRAFTUI_FONTS).ok());
+        d.paint();
+        const int row = int(std::lround((d.spot("tl:ruler").second + 27 - 2) * scale));  // through the point of its head
+        std::vector<unsigned> first;
+        for (int i = 0; i < 24; ++i) {
+            d.ed.seekForTests(1.0 + i * 0.0417);
+            d.paint();
+            const int at = int(std::lround(d.ed.timeXForTests(d.ed.positionForTests()) * scale)), reach = int(8 * scale);
+            std::vector<unsigned> now;
+            for (int x = at - reach; x <= at + reach; ++x) now.push_back(unsigned(d.canvas->pixel(x, row).rgba));
+            if (first.empty()) first = now;
+            FCHECK(now == first);
+            FCHECK(std::set<unsigned>(now.begin(), now.end()).size() > 1);  // it is there
+        }
+    }
+}
+
+// The right-click menus of clips, Project items and track headers.
+FTEST(filmdraft_the_right_click_menus_do_their_work) {
+    const std::string small = twoShots(), large = twoShots("qd-hands-large.mp4", 640, 360), other = twoShots("qd-hands-other.mp4", 320, 180);
+    Desk d("qd-hands-right-click");
+    if (!d.ready || small.empty() || large.empty() || other.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto run = [&](const char* cmd) {
+        const bool can = d.ed.enabledForTests(cmd);
+        if (!can) std::printf("  cannot: %s\n", cmd);
+        FCHECK(can);
+        d.ed.command(cmd);
+        d.paint();
+    };
+    d.ed.importFilesForTests({small});
+    d.ed.refreshForTests();
+    d.paint();
+    FCHECK(d.ed.selectMediaForTests(small));
+
+    // Every row of the two menus says something else than "cannot", or says why.
+    for (const char* menu : {"CLIP IN TIMELINE", "PROJECT ITEM"})
+        for (const auto& it : d.ed.contextItemsForTests(menu))
+            if (!it.separator && !it.enabled) {
+                if (it.reason.empty()) std::printf("  no reason given: %s\n", it.label.c_str());
+                FCHECK(!it.reason.empty());
+            }
+
+    // A sequence as large as the clip, with the clip in it.
+    const qd_id first = d.ed.sequenceForTests();
+    run("New Sequence From Clip");
+    const qd_id made = d.ed.sequenceForTests();
+    FCHECK(made != first);
+    int w = 0, h = 0, num = 0, den = 0, rate = 0;
+    FCHECK(qd_sequence_format(p, made, &w, &h, &num, &den, &rate) == 1 && w == 160 && h == 90 && num == 25 * den);
+    FCHECK(d.ed.clipCountForTests() == 2);  // its picture and its sound
+
+    // Set to Frame Size takes a scale away; Reveal and Properties show the file.
+    const auto timeline = [&] { return qd::Json::parse(qd_bridge_call(p, ("{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(made) + "\"}}").c_str(), "project.read")).value(); };
+    qd_id picture = 0;
+    const auto tl = timeline();
+    for (const auto& t : tl.at("result").at("videoTracks").asArray())
+        for (const auto& c : t.at("clips").asArray()) picture = qd_id(std::stoull(c.at("id").asString()));
+    FCHECK(picture != 0);
+    if (!picture) return;
+    const auto scaleNow = [&] {
+        const auto r = qd::Json::parse(qd_bridge_call(p, ("{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(made) + "\",\"clip\":\"" + std::to_string(picture) + "\",\"time\":0}}").c_str(), "project.read")).value();
+        return r.at("result").at("motion").at("scale").asArray().at(0).asNumber();
+    };
+    FCHECK(qd_clip_set_motion(p, made, picture, "scale", 2.5, 2.5, -1, 0) == 1);
+    d.ed.refreshForTests();
+    d.ed.selectForTests({picture});
+    FCHECK(near(scaleNow(), 2.5));
+    run("Set to Frame Size");
+    FCHECK(near(scaleNow(), 1));
+    d.ed.command("Undo");
+    FCHECK(near(scaleNow(), 2.5));
+    // As an adjustment layer and as itself again; the file comes back with it.
+    const auto kindNow = [&] {
+        const auto t = timeline();
+        std::string k;
+        for (const auto& tr : t.at("result").at("videoTracks").asArray())
+            for (const auto& c : tr.at("clips").asArray()) k = c.at("kind").asString() + " " + c.at("media").asString();
+        return k;
+    };
+    d.ed.selectForTests({picture});
+    run("Adjustment Layer");
+    FCHECK(kindNow() == "adjustment " + small && d.ed.checkedForTests("Adjustment Layer"));
+    run("Adjustment Layer");
+    FCHECK(kindNow() == "media " + small);
+    d.ed.selectForTests({picture});
+    run("clip:Reveal File");
+    FCHECK(!d.host.revealed.empty() && d.host.revealed.back() == small);
+    run("clip:Properties");
+    FCHECK(!d.host.asks.empty() && d.host.asks.back().find("160 x 90") != std::string::npos);
+    run("Reveal in Project");
+    run("item:Properties");
+    FCHECK(d.host.asks.back().find(small) != std::string::npos);
+
+    // The small file becomes the proxy of the large one, and the clip takes the large one.
+    const auto asked = d.host.asks.size();
+    d.host.opens = {large};
+    run("Reconnect Full-Res Media…");
+    FCHECK(d.host.asks.size() == asked);
+    FCHECK(std::string(qd_proxy_for(p, large.c_str())) == small);
+    FCHECK(d.ed.mediaPathsForTests() == std::vector<std::string>{large});
+    // Another file in its place; and a proxy that does not belong to it is refused with the reason.
+    FCHECK(d.ed.selectMediaForTests(large));
+    d.host.opens = {other};
+    run("Replace Footage…");
+    FCHECK(d.ed.mediaPathsForTests() == std::vector<std::string>{other});
+    FCHECK(d.ed.selectMediaForTests(other));
+    d.host.opens = {small};
+    run("Attach Proxies…");
+    FCHECK(std::string(qd_proxy_for(p, other.c_str())) == small && d.host.asks.size() == asked);
+
+    // Proxies on and off, and the effects of the Program monitor.
+    const bool proxies = d.ed.checkedForTests("Toggle Proxies");
+    run("Toggle Proxies");
+    FCHECK(d.ed.checkedForTests("Toggle Proxies") != proxies);
+    run("Global FX Mute");
+    FCHECK(d.ed.checkedForTests("Global FX Mute"));
+    run("Global FX Mute");
+
+    // A track's height from its menu, and its name.
+    const qd_id v1 = d.ed.trackForTests("V1");
+    const auto [tx, ty] = d.spot("trk:target:V1");
+    d.host.answers = {"height:Large"};
+    d.ed.mouseDown(tx, ty, 1, false, 0);
+    d.ed.mouseUp(tx, ty, 1);
+    d.paint();
+    const float tall = d.ed.trackHeightForTests(v1);
+    d.host.answers = {"height:Small"};
+    d.ed.mouseDown(tx, ty, 1, false, 0);
+    d.ed.mouseUp(tx, ty, 1);
+    d.paint();
+    FCHECK(tall > 2 * d.ed.trackHeightForTests(v1));
+    for (std::size_t i = asked; i < d.host.asks.size(); ++i) std::printf("  asked: %s\n", d.host.asks[i].c_str());
 }

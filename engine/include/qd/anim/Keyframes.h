@@ -73,6 +73,12 @@ public:
     }
 
     void clearKeyframes() { m_keys.clear(); }
+    // Every value, with and without keyframes, put through `f`; the times and the ways between them stay.
+    template <typename F>
+    void mapValues(F f) {
+        m_value = f(m_value);
+        for (auto& k : m_keys) k.value = f(k.value);
+    }
 
     // Every keyframe later by `by` (earlier when negative).
     void shiftKeyframes(Time by) {

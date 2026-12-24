@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <set>
 
+#include "qd/media/Media.h"
 #include "qd/project/Project.h"
 
 namespace qd {
@@ -23,7 +24,7 @@ const MediaItem* ProjectPanel::findItem(ObjectId id) const {
 
 const MediaItem* ProjectPanel::findPath(const std::string& path) const {
     for (const auto& m : items)
-        if (m.path == path) return &m;
+        if (m.path == path && !m.isSubclip()) return &m;
     return nullptr;
 }
 
@@ -45,6 +46,7 @@ Json ProjectPanel::toJson() const {
         o["id"] = Json(b.id);
         o["name"] = b.name;
         if (b.parent) o["parent"] = Json(b.parent);
+        if (!b.search.empty()) o["search"] = b.search;
         bj.push(std::move(o));
     }
     Json ij = Json::array();
@@ -55,10 +57,23 @@ Json ProjectPanel::toJson() const {
         o["name"] = m.name;
         if (m.bin) o["bin"] = Json(m.bin);
         if (m.label) o["label"] = static_cast<int64_t>(m.label);
+        if (m.x >= 0 && m.y >= 0) {
+            o["x"] = double(m.x);
+            o["y"] = double(m.y);
+        }
+        if (m.isSubclip()) {
+            o["in"] = timeToJson(m.in);
+            o["out"] = timeToJson(m.out);
+        }
         ij.push(std::move(o));
     }
     j["bins"] = std::move(bj);
     j["items"] = std::move(ij);
+    if (!offline.empty()) {
+        Json oj = Json::array();
+        for (const auto& path : offline) oj.push(path);
+        j["offline"] = std::move(oj);
+    }
     return j;
 }
 
@@ -66,7 +81,7 @@ Result<ProjectPanel> ProjectPanel::fromJson(const Json& j) {
     ProjectPanel p;
     if (j.contains("bins"))
         for (const auto& o : j.at("bins").asArray())
-            p.bins.push_back({o.at("id").asU64(generateId()), o.at("name").asString(), o.at("parent").asU64(0)});
+            p.bins.push_back({o.at("id").asU64(generateId()), o.at("name").asString(), o.at("parent").asU64(0), o.contains("search") ? o.at("search").asString() : std::string()});
     if (j.contains("items"))
         for (const auto& o : j.at("items").asArray()) {
             MediaItem m;
@@ -76,8 +91,19 @@ Result<ProjectPanel> ProjectPanel::fromJson(const Json& j) {
             m.bin = o.at("bin").asU64(0);
             m.label = static_cast<int>(std::clamp<int64_t>(o.at("label").asInt(0), 0, kLabelCount));
             if (m.path.empty()) return makeError("project panel item without a file path");
+            if (o.contains("x") && o.contains("y")) {
+                m.x = float(std::clamp(o.at("x").asNumber(-1), -1.0, 10000.0));
+                m.y = float(std::clamp(o.at("y").asNumber(-1), -1.0, 10000.0));
+            }
+            if (o.contains("out")) {
+                m.in = timeFromJson(o.at("in"));
+                m.out = timeFromJson(o.at("out"));
+                if (m.in < Time{} || m.out <= m.in) return makeError("a subclip without a length");
+            }
             p.items.push_back(std::move(m));
         }
+    if (j.contains("offline"))
+        for (const auto& o : j.at("offline").asArray()) p.offline.insert(o.asString());
     // A bin or item pointing at a bin that is not there goes to the top level rather than vanishing.
     for (auto& b : p.bins)
         if (b.parent && (!p.findBin(b.parent) || b.parent == b.id)) b.parent = 0;
@@ -94,10 +120,17 @@ public:
     PanelCommand(Project& project, std::string label, ProjectPanel after)
         : m_project(project), m_label(std::move(label)), m_before(project.panel), m_after(std::move(after)) {}
     std::string name() const override { return m_label; }
-    Result<void> redo() override { m_project.panel = m_after; return {}; }
-    void undo() override { m_project.panel = m_before; }
+    Result<void> redo() override { show(m_after); return {}; }
+    void undo() override { show(m_before); }
 
 private:
+    void show(const ProjectPanel& panel) {
+        if (m_project.panel.offline != panel.offline) {
+            m_project.media.setOffline(panel.offline);
+            for (const auto& s : m_project.sequences) s->touch();  // what they show changes with it
+        }
+        m_project.panel = panel;
+    }
     Project& m_project;
     std::string m_label;
     ProjectPanel m_before, m_after;
@@ -157,6 +190,92 @@ Result<ImportReport> Editor::importMedia(const std::vector<std::string>& paths, 
     return report;
 }
 
+namespace {
+Result<void> checkPart(const Result<MediaInfo>& info, Time in, Time out) {
+    if (!info) return info.error();
+    if (info.value().isStill) return makeError("a still picture has no parts");
+    if (in < Time{} || out <= in) return makeError("a subclip's end must come after its start");
+    if (out > info.value().duration + Rational(1, 1000)) return makeError("a subclip cannot be longer than its file");
+    return {};
+}
+}  // namespace
+
+Result<ObjectId> Editor::addSubclip(const std::string& path, const std::string& name, Time in, Time out) {
+    if (name.empty()) return makeError("a name cannot be empty");
+    if (auto r = checkPart(m_project->media.probe(path), in, out); !r) return r.error();
+    MediaItem m;
+    m.id = generateId();
+    m.path = path;
+    m.name = name;
+    m.in = in;
+    m.out = out;
+    auto r = editPanel("Make Subclip", [&](ProjectPanel& p) -> Result<void> {
+        if (const MediaItem* whole = p.findPath(path)) m.bin = whole->bin;
+        p.items.push_back(m);
+        return {};
+    });
+    if (!r) return r.error();
+    return m.id;
+}
+
+Result<void> Editor::editSubclip(ObjectId id, const std::string& name, Time in, Time out, bool whole) {
+    if (name.empty()) return makeError("a name cannot be empty");
+    std::string path;
+    {
+        std::shared_lock read(m_project->lock);
+        const MediaItem* m = m_project->panel.findItem(id);
+        if (!m || !m->isSubclip()) return makeError("this is not a subclip");
+        path = m->path;
+        if (whole && m_project->panel.findPath(path)) return makeError("the whole file is in the project already");
+    }
+    if (!whole)
+        if (auto r = checkPart(m_project->media.probe(path), in, out); !r) return r;
+    return editPanel("Edit Subclip", [&](ProjectPanel& p) -> Result<void> {
+        for (auto& m : p.items)
+            if (m.id == id) {
+                m.name = name;
+                m.in = whole ? Time{} : in;
+                m.out = whole ? Time{} : out;
+            }
+        return {};
+    });
+}
+
+Result<void> Editor::setMediaOffline(const std::vector<std::string>& paths, bool offline) {
+    if (paths.empty()) return makeError("no media selected");
+    return editPanel(offline ? "Make Offline" : "Link Media", [&](ProjectPanel& p) -> Result<void> {
+        for (const auto& path : paths) {
+            if (offline) p.offline.insert(path);
+            else p.offline.erase(path);
+        }
+        return {};
+    });
+}
+
+Result<ObjectId> Editor::addSearchBin(const std::string& words, ObjectId parent) {
+    if (words.empty()) return makeError("a search bin needs something to search for");
+    const ObjectId id = generateId();
+    auto r = editPanel("New Search Bin", [&](ProjectPanel& p) -> Result<void> {
+        if (parent && !p.findBin(parent)) return makeError("parent bin is not in the project");
+        p.bins.push_back({id, words, parent, words});
+        return {};
+    });
+    if (!r) return r.error();
+    return id;
+}
+
+Result<void> Editor::placePanelItems(const std::vector<std::pair<ObjectId, std::pair<float, float>>>& places) {
+    return editPanel("Arrange", [&](ProjectPanel& p) -> Result<void> {
+        for (const auto& [id, at] : places)
+            for (auto& m : p.items)
+                if (m.id == id) {
+                    m.x = std::max(0.f, at.first);
+                    m.y = std::max(0.f, at.second);
+                }
+        return {};
+    });
+}
+
 Result<ObjectId> Editor::addBin(const std::string& name, ObjectId parent) {
     const ObjectId id = generateId();
     auto r = editPanel("New Bin", [&](ProjectPanel& p) -> Result<void> {
@@ -169,7 +288,7 @@ Result<ObjectId> Editor::addBin(const std::string& name, ObjectId parent) {
             n = "Bin";
             for (int i = 1; taken(n); ++i) n = std::string("Bin ") + (i < 10 ? "0" : "") + std::to_string(i);
         }
-        p.bins.push_back({id, n, parent});
+        p.bins.push_back({id, n, parent, {}});
         return {};
     });
     if (!r) return r.error();
@@ -201,6 +320,7 @@ Result<void> Editor::setPanelLabel(const std::vector<ObjectId>& ids, int label) 
 Result<void> Editor::movePanelEntries(const std::vector<ObjectId>& ids, ObjectId bin) {
     return editPanel("Move to Bin", [&](ProjectPanel& p) -> Result<void> {
         if (bin && !p.findBin(bin)) return makeError("that bin is not in the project");
+        if (bin && !p.findBin(bin)->search.empty()) return makeError("a search bin fills itself; nothing is put into it");
         int n = 0;
         for (auto& b : p.bins)
             if (std::find(ids.begin(), ids.end(), b.id) != ids.end()) {
