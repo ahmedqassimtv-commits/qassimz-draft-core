@@ -49,6 +49,20 @@ std::string hr(const char* what, HRESULT h) {
 // Arabic script blocks (Arabic, Supplement, Extended-A, Presentation Forms A and B).
 constexpr DWRITE_UNICODE_RANGE kArabic[] = {
     {0x0600, 0x06FF}, {0x0750, 0x077F}, {0x08A0, 0x08FF}, {0xFB50, 0xFDFF}, {0xFE70, 0xFEFF}};
+
+// Left to choose, DirectWrite smooths small text sideways only: the tops and bottoms of round letters stay stepped,
+// which shows most in Arabic and reads as drawn, not set. Symmetric smooths both ways. The screen's own gamma, contrast
+// and ClearType strength stay as the person tuned them in Windows. A failure leaves the target's own choice.
+void smoothText(ID2D1RenderTarget* target, IDWriteFactory5* dwrite, HWND window) {
+    ComPtr<IDWriteRenderingParams> own, smooth;
+    HRESULT h = window ? dwrite->CreateMonitorRenderingParams(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &own)
+                       : dwrite->CreateRenderingParams(&own);
+    if (SUCCEEDED(h))
+        h = static_cast<IDWriteFactory*>(dwrite)->CreateCustomRenderingParams(
+            own->GetGamma(), own->GetEnhancedContrast(), own->GetClearTypeLevel(), own->GetPixelGeometry(),
+            DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, &smooth);
+    if (SUCCEEDED(h)) target->SetTextRenderingParams(smooth.Get());
+}
 }  // namespace
 
 struct Canvas::Impl {
@@ -172,6 +186,7 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::create(int widthPx, int heightPx, Sc
     h = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                             reinterpret_cast<IUnknown**>(impl->dwrite.GetAddressOf()));
     if (FAILED(h)) return qd::makeError(hr("draftui: DirectWrite 5 is not available (Windows 10 1703 or later)", h));
+    smoothText(impl->target.Get(), impl->dwrite.Get(), nullptr);
     return std::unique_ptr<Canvas>(new Canvas(std::move(impl)));
 }
 
@@ -201,6 +216,7 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale
     h = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory5),
                             reinterpret_cast<IUnknown**>(impl->dwrite.GetAddressOf()));
     if (FAILED(h)) return qd::makeError(hr("draftui: DirectWrite 5 is not available (Windows 10 1703 or later)", h));
+    smoothText(impl->target.Get(), impl->dwrite.Get(), hwnd);
     return std::unique_ptr<Canvas>(new Canvas(std::move(impl)));
 }
 
