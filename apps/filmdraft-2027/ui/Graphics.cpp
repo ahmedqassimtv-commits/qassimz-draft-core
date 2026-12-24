@@ -208,14 +208,17 @@ void Editor::paintTextPanel(const Rect& b, bool captions) {
                     });
         });
     } else {
-        // Create captions, Remove pauses and Filler words need speech-to-text, which the engine does not have yet.
+        // Remove pauses and Filler words need the time of each word, which the engine does not give out yet.
         auto off = [&](const char* label, float w) {
             const Rect r{bx, by, w, 24};
             m_c->fillRoundRect(r, 12, T(C::control));
             text(label, r, 12, C::textOff, 400, 1);
             bx += w + 6;
         };
-        off("Create captions", 130);
+        if (enabled("Create Captions…")) {
+            dialogButton("tx:create", {bx, by, 130, 24}, "Create captions", true, [this] { command("Create Captions…"); });
+            bx += 136;
+        } else off("Create captions", 130);
         off("Remove pauses", 128);
         bx = b.x + 10;
         const Rect r{bx, by + 30, 102, 24};

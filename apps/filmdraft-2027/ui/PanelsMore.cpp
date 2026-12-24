@@ -62,20 +62,8 @@ void Editor::searchField(const std::string& id, const Rect& r, std::string& valu
     m_c->fillRoundRect(r, 4, T(C::field));
     m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : C::fieldRing));
     icon("search", {r.x + 8, r.y + 6, 13, 13}, C::textFaint);
-    m_c->pushClip({r.x + 25, r.y, r.w - 30, r.h});
     if (value.empty() && !editing) text(placeholder, {r.x + 27, r.y + 5, r.w - 34, 14}, 12, C::textFaint);
-    else text(value, {r.x + 27, r.y + 5, r.w - 34, 14}, 12, C::text);
-    if (editing) {
-        if (m_editText != &value) m_editText = &value;
-        m_caret = std::min(m_caret, value.size());
-        m_c->fillRect({r.x + 27 + measure(std::string_view(value).substr(0, m_caret), 12), r.y + 5, 1, 14}, T(C::accent));
-    }
-    m_c->popClip();
-    hit(r, id, Cursor::IBeam).down = [this, id, &value](const Mouse&) {
-        m_editId = id;
-        m_editText = &value;
-        m_caret = value.size();
-    };
+    fieldLine(id, value, {r.x + 27, r.y + 5, r.w - 34, 14}, r, 12, C::text);
 }
 
 // ---------------------------------------------------------------- Markers

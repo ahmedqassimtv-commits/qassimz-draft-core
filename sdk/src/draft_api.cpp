@@ -9,6 +9,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -1603,6 +1604,11 @@ void qd_playback_free(qd_playback* pb) { delete pb; }
 void qd_playback_play(qd_playback* pb, double rate) { if (pb) pb->engine->play(rate); }
 void qd_playback_pause(qd_playback* pb) { if (pb) pb->engine->pause(); }
 void qd_playback_seek(qd_playback* pb, double t) { if (pb) pb->engine->seek(secs(t)); }
+void qd_playback_scrub(qd_playback* pb, double t) {
+    try {
+    if (pb) pb->engine->scrub(secs(t));
+    } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
+}
 void qd_playback_step(qd_playback* pb, int n) { if (pb) pb->engine->step(n); }
 void qd_playback_set_range(qd_playback* pb, double in, double out) {
     try {
@@ -1611,6 +1617,7 @@ void qd_playback_set_range(qd_playback* pb, double in, double out) {
 }
 void qd_playback_set_loop(qd_playback* pb, int loop) { if (pb) pb->engine->setLoop(loop != 0); }
 void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->setQuality(q); }
+void qd_playback_transparency_grid(qd_playback* pb, int on) { if (pb) pb->engine->setTransparencyGrid(on != 0); }
 void qd_playback_mute_effects(qd_playback* pb, int on) { if (pb) pb->engine->setMuteEffects(on != 0); }
 void qd_playback_set_latency(qd_playback* pb, double s) { if (pb) pb->engine->setOutputLatency(s); }
 void qd_playback_set_audio_offset_ms(qd_playback* pb, double ms) { if (pb) pb->engine->setUserAudioOffset(ms / 1000.0); }
@@ -2074,6 +2081,9 @@ const char* qd_project_info_json(qd_project* p) {
             o["height"] = static_cast<int64_t>(sp->height);
             o["fps"] = sp->frameRate.fps.toDouble();
             o["duration"] = sp->duration().toDouble();
+            const auto any = [](const auto& tracks) { return std::ranges::any_of(tracks, [](const auto& t) { return !t->clips.empty(); }); };
+            o["hasVideo"] = any(sp->videoTracks);
+            o["hasAudio"] = any(sp->audioTracks);
             seqs.push(std::move(o));
         }
         j["sequences"] = std::move(seqs);
@@ -3587,6 +3597,7 @@ Json timelineJson(const Sequence& s) {
                            : c->kind == Clip::Kind::Adjustment   ? "adjustment"
                                                                  : "generator";
                 if (c->adjustsAs) cj["adjustsAs"] = true;
+                if (c->nestedSequence) cj["nested"] = std::to_string(c->nestedSequence);
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
@@ -4294,6 +4305,33 @@ int qd_edit_overwrite(qd_project* p, qd_id seq, const char* path, double in, dou
     return writeIds(p->editor->overwriteEdit(*s, {path, secs(in), secs(out)}, secs(at), vt, atr), ids, max);
 }
 
+int qd_edit_nest(qd_project* p, qd_id seq, qd_id nested, double at, qd_id vt, qd_id atr, int insert, qd_id* ids, int max) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    if (!nested) { fail("sequence not found"); return -1; }
+    const Editor::EditSource src{{}, Time{}, Time{}, nested};
+    return writeIds(insert ? p->editor->insertEdit(*s, src, secs(at), vt, atr) : p->editor->overwriteEdit(*s, src, secs(at), vt, atr), ids, max);
+    } catch (const std::exception& e) { fail(e.what()); return -1; } catch (...) { fail("unhandled exception"); return -1; }
+}
+
+int qd_sequence_rename(qd_project* p, qd_id seq, const char* name) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->renameSequence(*s, name ? name : "");
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sequence_remove(qd_project* p, qd_id seq) {
+    try {
+    if (!p) return fail("null project");
+    auto r = p->editor->removeSequence(seq);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_edit_lift(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int n) {
     try {
     auto s = seqOf(p, seq);
@@ -4757,6 +4795,28 @@ int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id
         return -1;
     }
     return static_cast<int>(r.value().size());
+}
+
+int qd_captions_import(qd_project* p, qd_id seq, qd_id track, const char* srt_path, const char* options_json) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    if (!srt_path || !*srt_path) { fail("no caption file"); return -1; }
+    const std::string path = srt_path;
+    const std::filesystem::path file(std::u8string(path.begin(), path.end()));
+    std::error_code ec;
+    const auto bytes = std::filesystem::file_size(file, ec);
+    if (ec) { fail("the caption file cannot be read"); return -1; }
+    if (bytes > 16u << 20) { fail("this is too large to be a caption file"); return -1; }
+    std::ifstream in(file, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto segments = parseSrt(text);
+    if (!segments) { fail(segments); return -1; }
+    if (segments.value().empty()) { fail("there are no captions in this file"); return -1; }
+    auto r = applySubtitlesToTimeline(*p->editor, *s, track, segments.value(), parseSubtitleStyle(options_json));
+    if (!r) { fail(r); return -1; }
+    return static_cast<int>(r.value().size());
+    } catch (const std::exception& e) { fail(e.what()); return -1; } catch (...) { fail("unhandled exception"); return -1; }
 }
 
 // ---------------------------------------------------------------- audio capture

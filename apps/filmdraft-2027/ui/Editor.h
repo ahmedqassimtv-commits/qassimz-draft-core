@@ -96,6 +96,7 @@ public:
     virtual void openFile(const std::string& path) { (void)path; }
     virtual void setFullScreen(bool on) { (void)on; }  // the window without its frame, over the whole screen
     virtual void copyText(const std::string& text) { (void)text; }  // onto the clipboard
+    virtual std::string clipboardText() { return {}; }              // the words on it
     virtual void invalidate() = 0;
     // Paints the window now, before returning, and says whether it did. The regions a click uses are the ones the
     // last paint registered, and a check script changes what is drawn between its own steps, so the click step asks
@@ -293,6 +294,7 @@ public:
         return all;
     }
     std::size_t clipCountForTests() const { return m_clips.size(); }
+    qd_id clipIdAtForTests(std::size_t i) const { return i < m_clips.size() ? m_clips[i].id : 0; }
     void seekForTests(double t) { seek(t); }
     // A Slip or Slide drag of `delta` seconds on a clip, through the same path the mouse takes.
     const std::string& toolForTests() const { return m_tool; }
@@ -509,6 +511,10 @@ public:
         return items;
     }
     double positionForTests() const { return m_position; }
+    std::string shownTimeForTests(double t) const { return shownTime(t); }
+    std::string searchForTests() const { return m_search; }
+    float fieldStartForTests() const { return m_fieldStart; }
+    std::string shortcutForTests(const std::string& command) const { return shortcutOf(command); }
     // The Title tool's own writes, for the tests (a handle drag needs a painted window; these are what it calls)
     void titleMoveForTests(double dx, double dy) { moveTitleGroup(m_title, dx, dy); }
     void titleScaleForTests(double k) {
@@ -641,6 +647,7 @@ private:
         std::string name, kind;
         double start = 0, duration = 0, sourceIn = 0;
         std::string media;
+        qd_id nested = 0;  // the sequence it shows
         std::size_t track = 0;
         bool fx = false;
         bool adjusts = false;  // a clip used as an adjustment layer: it can be itself again
@@ -682,11 +689,22 @@ private:
         bool bin = false;
         qd_id id = 0;
         int item = -1;  // index into m_media
+        bool sequence = false;  // id is a sequence of the project
         std::string name, rate, start, duration, video, codec;
         bool offline = false;
         double rateNum = 0, seconds = 0;
         long long pixels = 0;
     };
+    struct SequenceView {
+        qd_id id = 0;
+        std::string name;
+        int width = 0, height = 0;
+        double fps = 25, duration = 0;
+        bool picture = false, sound = false;
+    };
+    std::vector<SequenceView> m_sequences;
+    qd_id m_pickedSequence = 0;   // selected in the Project panel
+    bool m_nestDrops = true;      // a sequence dropped into another goes in as one clip; off: as the clips it holds
     struct Thumb {
         std::vector<std::uint8_t> px;
         int w = 0, h = 0;
@@ -1095,6 +1113,14 @@ private:
     void paintTrimMode(const Rect& b);
     // Shortcuts.cpp
     std::vector<std::pair<std::string, std::string>> m_keys, m_keysBefore;  // command, key
+    // Sets of shortcuts kept under a name (Keyboard Shortcuts > Save As…), in the settings folder.
+    std::map<std::string, std::vector<std::pair<std::string, std::string>>> m_keySets;
+    bool m_kbNaming = false;  // Save As… waits for the name
+    std::string shortcutSetsFile() const;
+    void loadShortcutSets();
+    bool saveShortcutSets();
+    std::string shortcutSetNow() const;  // the set the keys are now: "" the program's own, "?" none of them
+    void nameShortcutSet();
     std::string m_kbKey, m_kbAssign, m_kbCommand;
     unsigned m_kbMods = 0;
     float m_kbScroll = 0;
@@ -1498,6 +1524,17 @@ private:
     void paintCovered(const Covered& c, const Rect& tracks);
     std::string coveredText(const Covered& c) const;
     std::optional<Drop> mediaDrop(int item, const Mouse& m);
+    // Sequences.cpp: the sequences of the project in its panel
+    void paintSequenceTile(const Rect& area, const ProjectRow& r, float x, float y);
+    void sequenceHits(Hit& h, qd_id seq);
+    void sequenceMenu(qd_id seq, float x, float y);
+    std::optional<Drop> sequenceDrop(const Mouse& m);
+    void dropSequence(const Drop& at, bool insert);
+    void removeSequence(qd_id seq);
+    // The Project panel has the keyboard and something is chosen in it: Clear and Rename are for that, not for the timeline.
+    bool projectChosen() const { return m_project && m_focus == "project" && (m_pickedSequence || m_selectedMedia >= 0); }
+    void clearProjectChoice();
+    void renameProjectChoice();
     double timeToX(double t) const { return m_tlArea.x + (t - m_scrollSec) * m_pxPerSec; }
     double xToTime(float x) const { return std::max(0.0, m_scrollSec + double(x - m_tlArea.x) / m_pxPerSec); }
     std::string panelTitle(const std::string& id) const;
@@ -1565,6 +1602,9 @@ private:
     bool itemCommand(const std::string& cmd);
     std::optional<bool> itemEnabled(const std::string& cmd) const;
     bool itemChecked(const std::string& cmd) const;
+    void scrubTo(double t, bool program);
+    std::string shownTime(double seconds) const;
+    int m_seqRate = 48000;  // samples of the sequence in a second
     bool m_effectsMuted = false;  // Global FX Mute: the Program monitor without effects; never saved, never exported
     std::string itemDisabledReason(const std::string& cmd) const;
     static void itemRows(std::vector<draftui::MenuItem>& items, const std::string& of);
@@ -1578,6 +1618,13 @@ private:
     bool openInterpret();  // Interpret Footage
     void paintInterpret(const Rect& card);
     bool acceptInterpret(const Dialog& d);
+    // Transcription.cpp: speech into captions, and captions from a file
+    bool openTranscribe(int item);  // an item of the Project panel, or -1 for the sequence
+    void paintTranscribe(const Rect& card);
+    bool acceptTranscribe(const Dialog& d);
+    void importCaptions();
+    std::string captionStyle(int characters, int lines) const;
+    std::atomic<bool> m_workCancel{false};  // the person asked the work on its own thread to stop
     static double typedTime(const std::string& s, double fps);
     const BinView* binOf(qd_id id) const;
     bool shownIn(const MediaView& m, qd_id bin) const;
@@ -1687,7 +1734,7 @@ private:
     // effect dragged out of the Effects panel used to write their own names into m_dragPanel, which made the screen
     // draw a panel ghost - the Media Browser's title following the pointer while a clip was being carried. The kind is
     // recorded here so the ghost can only ever be a panel.
-    enum class Carried { None, Panel, Media, Effect };
+    enum class Carried { None, Panel, Media, Effect, Sequence };
     Carried m_carried = Carried::None;
     std::string m_dragPanel;
     bool m_dragging = false;
@@ -1816,6 +1863,24 @@ private:
     std::optional<Dialog> m_dialog;
     std::string m_editId;  // the text field being typed in
     std::size_t m_caret = 0;
+    // FieldEdit.cpp: what every field one types in has in common. The selection runs from `anchor` to the caret, and is
+    // over as soon as the caret or the field is another one.
+    struct Selection {
+        std::string id;
+        std::size_t anchor = 0, caret = 0;
+    } m_selection;
+    float m_fieldScroll = 0;  // how far a text longer than its field is drawn past its start
+    std::string m_scrolledId;
+    float m_fieldStart = 0;  // where the text of the field being typed in begins
+    std::pair<std::size_t, std::size_t> selected() const;  // first byte and the one after the last; equal: nothing
+    void moveCaret(std::size_t to, bool extend);
+    void typeInto(const std::string& id, std::string& value);  // begins typing with all of it selected
+    void typeWhenOpen(const std::string& id, const std::string& value);  // the same for a dialog about to be shown
+    bool eraseSelected();
+    bool fieldKey(int vk, unsigned mods);
+    void insertText(const std::string& s);
+    // One line of text at `room`, with the caret and the selection while it is typed in. `secret`: dots.
+    void fieldLine(const std::string& id, std::string& value, const Rect& room, const Rect& press, float size, Color colour, bool secret = false);
     // A number typed into a panel: written when Enter, Tab or a click elsewhere ends the typing; Escape drops it.
     struct Typing {
         std::string id, text;

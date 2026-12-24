@@ -292,7 +292,7 @@ std::vector<MenuItem> Editor::barItems(int index) {
         if (m_account.payload.empty()) items.push_back(row("Sign In…", "account:sign-in"));
         else items.push_back(row("Sign Out (" + m_account.email + ")", "account:sign-out"));
     }
-    if (auto* c = sub("Captions")) c->items = {row("Add Caption", "layer:caption")};
+    if (auto* c = sub("Captions")) c->items = {row("Add Caption", "layer:caption"), row("Create Captions…", "Create Captions…"), row("Import Captions…", "Import Captions…")};
     if (auto* p = sub("Preferences")) {
         p->items.clear();
         for (const char* page : {"General", "Appearance", "Audio", "Audio Hardware", "Auto Save", "Capture", "Collaboration", "Graphics",

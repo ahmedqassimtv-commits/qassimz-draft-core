@@ -28,6 +28,15 @@ std::string timecode(double seconds, double fps) {
     return buf;
 }
 
+// A time of the sequence as the monitor and the ruler write it: frames, or samples of the sound (Show Audio Time Units).
+std::string Editor::shownTime(double seconds) const {
+    if (!shows("Show Audio Time Units", false)) return timecode(seconds, m_fps);
+    const long long rate = std::max(1, m_seqRate), all = std::llround(std::max(0.0, seconds) * double(rate)), whole = all / rate;
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%02lld:%02lld:%02lld:%05lld", whole / 3600, whole / 60 % 60, whole % 60, all % rate);
+    return buf;
+}
+
 namespace {
 bool inside(const Rect& r, float x, float y) { return x >= r.x && y >= r.y && x < r.right() && y < r.bottom(); }
 
@@ -306,7 +315,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // duration grouped at the right edge - the duration ending 10 px in, the wrench 12 px before it, the chip 12 px
     // before that. Nothing is padded out to fill the row: the slack sits between the two groups, and at a narrow
     // panel it is the gap that gives, not the string.
-    const std::string tcPos = timecode(pos, fps), tcDur = timecode(dur, fps);
+    const std::string tcPos = program ? shownTime(pos) : timecode(pos, fps), tcDur = program ? shownTime(dur) : timecode(dur, fps);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
     const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = std::ceil(measure(zoomLabel(), 11)) + 30;
     const float chipW = std::max(46.f, std::ceil(measure(qualityLabel(program ? m_quality : m_sourceQuality), 11)) + 28);
@@ -416,8 +425,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         m_sourceActive = !program;
         auto go = [this, program, scrub, total, t0, perPx](const Mouse& mm) {
             const double t = std::clamp(t0 + double(mm.x - scrub.x) * perPx, 0.0, total);
-            if (program) seek(t);
-            else sourceSeek(t);
+            scrubTo(t, program);
         };
         go(m);
         startDrag(go, nullptr, Cursor::Hand);
@@ -564,7 +572,8 @@ void Editor::paintProject(const Rect& b) {
     }
     // The count is composed, so it is worded here rather than looked up whole: Arabic counts 1, 2, 3 to 10 and 11 up
     // differently, and one table entry could only ever be right for one of them.
-    const std::size_t nMedia = m_media.size();
+    const bool listed = !m_media.empty() || !m_bins.empty() || m_sequences.size() > 1;  // before that the panel says how to start
+    const std::size_t nMedia = m_media.size() + (listed ? m_sequences.size() : 0);
     const std::string mediaCount =
         !m_arabic ? std::to_string(nMedia) + (nMedia == 1 ? " item" : " items")
       : nMedia == 1 ? std::string("عنصر واحد")
@@ -652,10 +661,7 @@ void Editor::paintProject(const Rect& b) {
     m_nextHits.back().tip = shownText("Automate to Sequence");
     if (!*toolEnabled("Automate to Sequence…")) m_nextHits.back().tipWhy = shownText(toolDisabledReason("Automate to Sequence…"));
     iconButton("prj:find", "search", place(rx - 3 * step), S::smallIcon, C::text, [this] {
-        m_editId = "prj:search";
-        m_editText = &m_search;
-        m_caret = m_search.size();
-        m_host.invalidate();
+        typeInto("prj:search", m_search);
     });
     m_nextHits.back().tip = shownText("Find");
     iconButton("prj:bin", "folder", place(rx - 2 * step), S::smallIcon, C::text, [this] {
@@ -664,10 +670,8 @@ void Editor::paintProject(const Rect& b) {
     m_nextHits.back().tip = shownText("New Bin");
     iconButton("prj:new", "plus", place(rx - step), S::smallIcon, C::text, [this] { importDialog(); });
     m_nextHits.back().tip = shownText("New Item");
-    iconButton("prj:trash", "trash", place(rx), S::smallIcon, m_selectedMedia >= 0 ? C::text : C::textOff, [this] {
-        std::vector<qd_id> ids;
-        for (const int i : pickedMedia()) ids.push_back(m_media[std::size_t(i)].id);
-        if (!ids.empty() && qd_panel_remove(m_project, ids.data(), int(ids.size())) >= 0) { m_selectedMedia = -1; m_picked.clear(); edited(); }
+    iconButton("prj:trash", "trash", place(rx), S::smallIcon, m_selectedMedia >= 0 || m_pickedSequence ? C::text : C::textOff, [this] {
+        clearProjectChoice();
     });
     m_nextHits.back().tip = shownText("Clear");
     // Body: the list view of board ProjectList, the thumbnails, or board States' empty and no-results tiles.
@@ -678,12 +682,12 @@ void Editor::paintProject(const Rect& b) {
     // machine with no dialog) rather than opening the clip in the Source monitor.
     auto& ah = hit(area, "prj:area");
     ah.container = true;  // the panel's background, not a control
-    ah.down = [this](const Mouse&) { m_selectedMedia = -1; m_focus = "project"; };
+    ah.down = [this](const Mouse&) { m_selectedMedia = -1; m_pickedSequence = 0; m_focus = "project"; };
     ah.dbl = [this](const Mouse&) { importDialog(); };
     m_binPlaces.clear();
     m_projectArea = area;
     m_c->pushClip(area);
-    if (m_media.empty() && m_bins.empty()) {
+    if (!listed) {
         paintProjectEmpty(area);
     } else {
         const auto rows = projectRows();
@@ -696,7 +700,7 @@ void Editor::paintProject(const Rect& b) {
     // The wheel anywhere over the list or the tiles, above their own hits.
     m_projectScroll = std::clamp(m_projectScroll, 0.f, std::max(0.f, m_projectLength - area.h));
     for (auto& h : m_nextHits)
-        if (h.id == "prj:area" || h.id.rfind("media:", 0) == 0 || h.id.rfind("bin:", 0) == 0 || h.id.rfind("prjbin:", 0) == 0)
+        if (h.id == "prj:area" || h.id.rfind("media:", 0) == 0 || h.id.rfind("seq:", 0) == 0 || h.id.rfind("bin:", 0) == 0 || h.id.rfind("prjbin:", 0) == 0)
             h.wheel = [this](float notches, unsigned) { m_projectScroll = std::max(0.f, m_projectScroll - notches * 60); };
 }
 
@@ -739,6 +743,24 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
         r.pixels = static_cast<long long>(m.width) * m.height;
         r.codec = r.offline ? std::string("Offline") : (m.hasVideo ? m.videoCodec : m.audioCodec);
     };
+    const auto sequenceRow = [&](const SequenceView& s, int depth) {
+        ProjectRow r;
+        r.sequence = true;
+        r.id = s.id;
+        r.depth = depth;
+        r.name = s.name;
+        char rate[32];
+        std::snprintf(rate, sizeof rate, std::fabs(s.fps - std::round(s.fps)) < 0.005 ? "%.0f fps" : "%.2f fps", s.fps);
+        r.rate = rate;
+        r.rateNum = s.fps;
+        r.start = timecode(0, s.fps);
+        r.duration = timecode(s.duration, s.fps);
+        r.seconds = s.duration;
+        r.video = std::to_string(s.width) + "×" + std::to_string(s.height);
+        r.pixels = static_cast<long long>(s.width) * s.height;
+        r.codec = shownText("Sequence");
+        return r;
+    };
     // The column the headers chose; the name breaks a tie, so the order never depends on the project's own order.
     auto less = [this](const ProjectRow& a, const ProjectRow& b) {
         int c = 0;
@@ -765,6 +787,8 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
             fill(r, m);
             rows.push_back(std::move(r));
         }
+        for (const SequenceView& s : m_sequences)
+            if (containsNoCase(s.name, m_search)) rows.push_back(sequenceRow(s, 0));
         std::sort(rows.begin(), rows.end(), less);
         return rows;
     }
@@ -785,6 +809,8 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
             fill(r, m);
             items.push_back(std::move(r));
         }
+        if (!parent)  // sequences lie at the top of the project
+            for (const SequenceView& s : m_sequences) items.push_back(sequenceRow(s, depth));
         std::sort(items.begin(), items.end(), less);
         for (const BinView* b : bins) {
             ProjectRow r;
@@ -804,7 +830,7 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
 std::vector<std::string> Editor::projectListRows() {
     std::vector<std::string> out;
     for (const auto& r : projectRows())
-        out.push_back(std::to_string(r.depth) + "|" + (r.bin ? "bin" : "item") + "|" + r.name + "|" + r.rate + "|" + r.start + "|" +
+        if (!r.sequence) out.push_back(std::to_string(r.depth) + "|" + (r.bin ? "bin" : "item") + "|" + r.name + "|" + r.rate + "|" + r.start + "|" +
                       r.duration + "|" + r.video + "|" + r.codec);
     return out;
 }
@@ -848,8 +874,8 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         if (y > area.bottom()) break;
         if (y + 26 < firstY) { y += 26; continue; }
         const Rect row{area.x, y, area.w, 26};
-        const std::string id = (r.bin ? "prjbin:" : "media:") + std::to_string(r.bin ? r.id : qd_id(r.item));
-        const bool selected = !r.bin && isPicked(r.item);
+        const std::string id = (r.bin ? "prjbin:" : r.sequence ? "seq:" : "media:") + std::to_string(r.bin || r.sequence ? r.id : qd_id(r.item));
+        const bool selected = r.sequence ? r.id == m_pickedSequence : !r.bin && isPicked(r.item);
         if (selected) m_c->fillRect(row, T(C::control));
         else if (hot(id)) m_c->fillRect(row, T(C::hoverFill));
         const float x = area.x + 10 + float(r.depth) * 18;
@@ -859,7 +885,9 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
             icon(binOf(r.id) && !binOf(r.id)->search.empty() ? "folder-search" : "folder", {x + 14, y + 7, 12, 12}, C::textMuted);
             ownText(r.name, {x + 30, y + 5, std::max(40.f, area.right() - x - 34), 14}, 12, C::text);
         } else {
-            ownText(r.name, {x, y + 5, 185, 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
+            if (r.sequence) icon("sequence", {x, y + 7, 12, 12}, r.id == m_seq ? C::accent : C::textMuted);
+            const float nx = r.sequence ? x + 18 : x;
+            ownText(r.name, {nx, y + 5, 185 - (nx - x), 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
             auto cell = [&](float cx, const std::string& s, bool strong = false) {
                 if (area.x + cx > area.right() - 10) return;
                 text(s, {area.x + cx, y + 6, 110, 13}, 11, r.offline ? C::renderRed : strong ? C::text : C::textMuted);
@@ -883,6 +911,8 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
                 m_collapsedBins.erase(id);
                 openBin(id);
             };
+        } else if (r.sequence) {
+            sequenceHits(h, r.id);
         } else {
             h.down = [this, item = r.item](const Mouse& m0) { carryMedia(item, m0); };
             h.dbl = [this, item = r.item](const Mouse&) { openInSource(item); };
@@ -921,7 +951,7 @@ void Editor::paintProjectFree(const Rect& area, const std::vector<ProjectRow>& r
     int n = 0;
     const ProjectRow* last = nullptr;  // the selected one lies over the others
     const auto draw = [&](const ProjectRow& r, int at) {
-        const MediaView* m = r.bin ? nullptr : &m_media[std::size_t(r.item)];
+        const MediaView* m = r.bin || r.sequence ? nullptr : &m_media[std::size_t(r.item)];
         const bool placed = m && m->x >= 0 && m->y >= 0;
         const float x = placed ? std::min(m->x * tw, std::max(0.f, area.w - 2 * pad - tw)) : float(at % cols) * (tw + 21);
         const float y = placed ? m->y * th : float(at / cols) * (th + 43);
@@ -931,7 +961,7 @@ void Editor::paintProjectFree(const Rect& area, const std::vector<ProjectRow>& r
     int lastAt = 0;
     for (const auto& r : rows) {
         if (r.depth > 0) continue;
-        if (!r.bin && r.item == m_selectedMedia) last = &r, lastAt = n;
+        if (!r.bin && !r.sequence && r.item == m_selectedMedia) last = &r, lastAt = n;
         else draw(r, n);
         ++n;
     }
@@ -961,6 +991,7 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
         h.dbl = [this, bin = r.id](const Mouse&) { openBin(bin); };
         return;
     }
+        if (r.sequence) return paintSequenceTile(area, r, x, y);
         const int i = r.item;
         const MediaView& m = m_media[std::size_t(i)];
         const std::string id = "media:" + std::to_string(i);
@@ -1003,6 +1034,7 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
 
 void Editor::carryMedia(int i, const Mouse& m0) {
     pickMedia(i, m0.mods);
+    m_pickedSequence = 0;
     if (m_selectedMedia < 0) return;
     m_focus = "project";
     // Dragging an item onto the timeline places it there (Overwrite on the track under the pointer).
@@ -1111,7 +1143,8 @@ void Editor::paintProjectEmpty(const Rect& area) {
 
 void Editor::paintProjectNoResults(const Rect& area) {
     // Board States: a search with no match. The panel searches every bin already, so the link clears the filter.
-    text("No results for “" + m_search + "”", {area.x, area.y + 40, area.w, 18}, 13, C::textStrong, 600, 1);
+    // The words are set apart (U+2068, U+2069), so Arabic ones in an English line, and the other way round, stay whole.
+    ownText((m_arabic ? "لا توجد نتائج لـ «\u2068" : "No results for “\u2068") + m_search + (m_arabic ? "\u2069»" : "\u2069”"), {area.x, area.y + 40, area.w, 18}, 13, C::textStrong, 600, 1);
     text("Check the spelling, or search all bins.", {area.x + 12, area.y + 64, area.w - 24, 16}, 12, C::textMuted, 400, 1);
     const float w = measure("Search all bins", 12) + 24;
     const Rect all{std::round(area.x + (area.w - w) / 2), area.y + 92, w, 24};
@@ -1139,10 +1172,8 @@ void Editor::projectItemMenu(int item, float x, float y) {
     }
     const std::string c = menu(items, x, y);
     if (c == "src") openInSource(item);
-    else if (c == "remove-item") {
-        const qd_id id = m_media[std::size_t(item)].id;
-        if (qd_panel_remove(m_project, &id, 1) >= 0) { m_selectedMedia = -1; edited(); }
-    } else if (c == "Insert" || c == "Overwrite") {
+    else if (c == "remove-item") clearProjectChoice();
+    else if (c == "Insert" || c == "Overwrite") {
         openInSource(item);
         command(c);
     } else command(c);
@@ -1169,7 +1200,7 @@ void Editor::paintTimeline(const Rect& b) {
         return;
     }
     // Timecode (15 px amber) and the timeline's toggles (23 x 22, #3A3A3A when on).
-    text(timecode(m_position, m_fps), {b.x + S::stripInset, b.y + 2, 140, 18}, 15, C::accent, 400, 0, true);
+    text(shownTime(m_position), {b.x + S::stripInset, b.y + 2, 150, 18}, 15, C::accent, 400, 0, true);
     const float tx = b.x + S::stripInset, ty = b.y + 25;
     const auto place = [tx, ty](int i) { return Rect{tx + float(i) * (S::control + S::controlGap), ty, S::control, S::control}; };
     const auto says = [this](const char* tip, const char* keys, const char* why = "") {
@@ -1177,8 +1208,8 @@ void Editor::paintTimeline(const Rect& b) {
         m_nextHits.back().tipKeys = keys;
         m_nextHits.back().tipWhy = shownText(why);
     };
-    iconButton("tl:nest", "insert", place(0), S::smallIcon, C::textOff, nullptr);
-    says("Insert sequences as nests", "", "a sequence cannot be dragged into another one yet");
+    iconButton("tl:nest", "insert", place(0), S::smallIcon, m_nestDrops ? C::textStrong : C::textMuted, [this] { m_nestDrops = !m_nestDrops; m_host.invalidate(); }, m_nestDrops, C::controlRaised);
+    says(m_nestDrops ? "Sequences go in as one clip" : "Sequences go in as their clips", "");
     iconButton("tl:snap", "snap", place(1), S::smallIcon, m_snap ? C::textStrong : C::textMuted, [this] { command("Snap in Timeline"); }, m_snap, C::controlRaised);
     says("Snap in Timeline", "S");
     iconButton("tl:link", "link", place(2), S::smallIcon, m_linked ? C::textStrong : C::textMuted, [this] { command("Linked Selection"); }, m_linked, C::controlRaised);
@@ -1187,8 +1218,10 @@ void Editor::paintTimeline(const Rect& b) {
     says("Add Marker", "M");
     iconButton("tl:settings", "wrench", place(4), S::smallIcon, C::textMuted, [this, r = place(4)] { timelineView(r.x, r.bottom() + 4); });
     says("Timeline display settings", "");
-    iconButton("tl:captions", "captions", place(5), S::smallIcon, C::textOff, nullptr);
-    says("Caption tracks", "", "captions are clips on a video track for now");
+    const bool canCaption = enabled("Create Captions…");
+    iconButton("tl:captions", "captions", place(5), S::smallIcon, canCaption ? C::textMuted : C::textOff, canCaption ? std::function<void()>([this] { command("Create Captions…"); }) : nullptr);
+    if (canCaption) says("Create Captions", "");
+    else says("Create Captions", "", itemDisabledReason("Create Captions…").c_str());
     // Areas: the headers; ruler to y + 54; tracks under it; scrollbars right (14) and bottom (12).
     const float hx = b.x + S::trackHeaders();
     const Rect ruler{hx, b.y, b.right() - S::vScroll - hx, 54};
@@ -1201,13 +1234,13 @@ void Editor::paintTimeline(const Rect& b) {
     // Ruler: a labelled mark every N s (labels about 80 px apart), four small marks between.
     double stepSec = 1;
     for (double s : {1 / m_fps, 5 / m_fps, 10 / m_fps, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0})
-        if ((stepSec = s) * m_pxPerSec >= 80) break;
+        if ((stepSec = s) * m_pxPerSec >= (shows("Show Audio Time Units", false) ? 100 : 80)) break;  // samples take more room
     m_c->pushClip(ruler);
     for (double t = std::floor(m_scrollSec / stepSec) * stepSec; timeToX(t) < ruler.right(); t += stepSec) {
         const float x = float(timeToX(t));
         m_c->fillRect({x, b.y + 42, 1, 9}, T(C::rulerMajor));
         for (int k = 1; k < 5; ++k) m_c->fillRect({float(timeToX(t + stepSec * k / 5)), b.y + 47, 1, 4}, T(C::rulerMinor));
-        text(timecode(t, m_fps), {x + 3, b.y + 17, 80, 11}, 9.5f, C::textMuted, 400, 0, true);
+        text(shownTime(t), {x + 3, b.y + 17, 90, 11}, 9.5f, C::textMuted, 400, 0, true);
     }
     // Render bar (3 px): what plays as it is, should play, may not play in real time, is rendered.
     const Json bar = Json::parse(qd_render_bar_json(m_project, m_seq, m_scrollSec, xToTime(ruler.right()))).value();
@@ -1244,7 +1277,7 @@ void Editor::paintTimeline(const Rect& b) {
             double at = xToTime(mm.x), s = 0;
             m_snapLine.reset();
             if ((mm.mods & ModShift) && qd_snap(m_project, m_seq, at, 10 / m_pxPerSec, -1, 0, &s) == 1) m_snapLine = at = s;
-            seek(at);
+            scrubTo(at, true);
         };
         to(m);
         m_scrubbing = true;

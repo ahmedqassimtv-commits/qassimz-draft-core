@@ -505,6 +505,52 @@ PTEST(playback_seek_reaches_a_clip_added_while_paused) {
     PCHECK(pe.waitForFrame(50, 5000));
 }
 
+// Dragged along the ruler while nothing plays, the mix under the playhead is heard for a moment, begun and ended softly;
+// then there is silence again, and playing is as it was.
+PTEST(playback_a_drag_along_the_ruler_is_heard) {
+    if (!mediaBackendAvailable()) return;
+    Fixture fx;
+    if (!fx.ok) return;
+    PlaybackEngine pe(fx.project, fx.seq, opts());
+    std::vector<float> heard;
+    float buf[480 * 2];
+    const auto listen = [&](int calls) {
+        heard.clear();
+        for (int i = 0; i < calls; ++i) {
+            pe.pullAudio(buf, 480);
+            heard.insert(heard.end(), buf, buf + 960);
+            std::this_thread::sleep_for(5ms);
+        }
+    };
+    const auto loudest = [&] { float v = 0; for (float s : heard) v = std::max(v, std::fabs(s)); return v; };
+    pe.seek(Rational(1, 2));
+    PCHECK(waitUntil([&] { return pe.stats().bufferedAudioSec >= 0.3; }, 5000));
+    listen(10);
+    PCHECK(loudest() == 0.0f);  // a jump is silent
+    pe.scrub(Rational(1));
+    PCHECK(waitUntil([&] { return pe.stats().bufferedAudioSec >= 0.3; }, 5000));
+    listen(20);
+    size_t sounding = 0;
+    float jump = 0;
+    for (size_t i = 0; i < heard.size(); i += 2) {
+        sounding += heard[i] != 0.0f;
+        if (i) jump = std::max(jump, std::fabs(heard[i] - heard[i - 2]));
+    }
+    PCHECK(loudest() > 0.2f && sounding > 2200 && sounding <= 2400);  // a twentieth of a second
+    PCHECK(jump < 0.06f);  // no click at either end: the tone itself moves 0.023 a sample
+    PCHECK(std::fabs(pe.position().toDouble() - 1.0) < 1e-9);
+    // Many in a row: pieces follow one another whole, and the last is not the end of the sound engine.
+    for (int i = 0; i < 40; ++i) {
+        pe.scrub(Rational(20 + i, 25));
+        pe.pullAudio(buf, 480);
+        std::this_thread::sleep_for(8ms);
+    }
+    pe.play();
+    PCHECK(waitUntil([&] { return pe.stats().bufferedAudioSec >= 0.1; }, 5000));
+    listen(10);
+    PCHECK(loudest() > 0.2f);
+}
+
 // The user's audio latency setting moves the picture back by exactly that much while audio drives the clock.
 PTEST(playback_user_audio_offset_delays_the_picture_by_exactly_that_much) {
     if (!mediaBackendAvailable()) return;

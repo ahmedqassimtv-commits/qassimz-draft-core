@@ -446,15 +446,22 @@ void Editor::refresh() {
     if (!m_project) return;
     qd_set_ripple_markers(m_project, shows("Ripple Sequence Markers", false));
     const Json info = parse(qd_project_info_json(m_project));
+    m_sequences.clear();
     for (const Json& s : info.at("sequences").isArray() ? info.at("sequences").asArray() : Json::Array{}) {
+        m_sequences.push_back({idOf(s.at("id")), s.at("name").asString(), int(s.at("width").asNumber()), int(s.at("height").asNumber()), s.at("fps").asNumber(25), s.at("duration").asNumber(0),
+                               s.at("hasVideo").asBool(), s.at("hasAudio").asBool()});
         if (idOf(s.at("id")) != m_seq) continue;
         m_fps = std::max(1.0, s.at("fps").asNumber(25));
         m_seqW = int(s.at("width").asNumber(1920));
         m_seqH = int(s.at("height").asNumber(1080));
         m_seqName = s.at("name").isString() ? s.at("name").asString() : m_seqName;
     }
+    // The open one can go by a redo of its removal: another takes its place.
+    if (m_seq && !m_sequences.empty() && std::ranges::find(m_sequences, m_seq, &SequenceView::id) == m_sequences.end()) return openSequence(m_sequences.front().id);
     m_duration = qd_sequence_duration(m_project, m_seq);
     {
+        int w = 0, h = 0, num = 0, den = 0;
+        if (!qd_sequence_format(m_project, m_seq, &w, &h, &num, &den, &m_seqRate)) m_seqRate = 48000;
         const Json proxies = parse(qd_proxies_settings_json(m_project));
         m_proxiesOn = proxies.at("enabled").isBool() && proxies.at("enabled").asBool();
     }
@@ -497,6 +504,7 @@ void Editor::refresh() {
                 v.duration = c.at("duration").asNumber();
                 v.sourceIn = c.at("sourceIn").asNumber();
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
+                v.nested = c.at("nested").isNull() ? 0 : idOf(c.at("nested"));
                 v.track = m_tracks.size() - 1;
                 v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
                 v.adjusts = c.at("adjustsAs").asBool();
@@ -648,6 +656,7 @@ void Editor::startPlayback() {
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
     if (!m_pb) return;
     if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
+    if (shows("Transparency Grid", false)) qd_playback_transparency_grid(m_pb, 1);
     m_pbFormat = {m_seqW, m_seqH, m_fps};
     // The device is opened on its own thread. Opening one can block on hardware - a busy or exclusive-mode device holds
     // it until it answers - and a user's machine with real hardware hung here on every project open, while a runner
@@ -714,6 +723,12 @@ void Editor::seek(double t) {
     m_host.invalidate();
 }
 
+// A drag along a ruler: the playhead goes there, and the sound there is heard for a moment (Play audio while scrubbing).
+void Editor::scrubTo(double t, bool program) {
+    program ? seek(t) : sourceSeek(t);
+    if (qd_playback* pb = program ? m_pb : m_src.pb; pb && prefBool("Audio", "Play audio while scrubbing", true)) qd_playback_scrub(pb, program ? m_position : m_src.position);
+}
+
 void Editor::togglePlay() {
     if (m_voice) return finishVoice(true);
     if (m_sourceActive && m_src.pb) {
@@ -742,7 +757,9 @@ void Editor::shuttle(double rate) {
 
 void Editor::step(int frames) {
     qd_playback* pb = m_sourceActive && m_src.pb ? m_src.pb : m_pb;
-    if (pb) qd_playback_step(pb, frames);
+    if (!pb) return;
+    qd_playback_step(pb, frames);
+    if (prefBool("Audio", "Play audio while scrubbing", true)) qd_playback_scrub(pb, qd_playback_position(pb));
 }
 
 void Editor::split() {
@@ -1370,7 +1387,6 @@ const std::map<std::string, std::string, std::less<>>& notPossible() {
         {"Capture…", "capturing from a device is not in the engine yet"},
         {"Batch Capture…", "capturing from a device is not in the engine yet"},
         {"Project Manager…", "consolidating and trimming a project is not in the engine yet"},
-        {"Transcribe", "turning speech into text is not in the interface yet"},
         {"Find Faces", "face detection is not in the engine yet"},
         {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
         {"Install Graphics Template…", "graphics templates are not in the engine yet"},
@@ -1535,6 +1551,8 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
     if (cmd == "Adjustment Layer") return itemChecked(cmd);
     if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Toggle Audio During Scrubbing") return prefBool("Audio", "Play audio while scrubbing", true);
+    if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return shows(cmd.c_str(), false);
     if (cmd == "Toggle Proxies") return m_proxiesOn;
     if (cmd == "Safe Margins") return safeMargins();
     if (cmd == "Ripple Sequence Markers") return shows("Ripple Sequence Markers", false);

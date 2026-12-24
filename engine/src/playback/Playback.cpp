@@ -168,6 +168,35 @@ void PlaybackEngine::seek(Time t) {
     m_wakeVideo.notify_all();
 }
 
+void PlaybackEngine::scrub(Time t) {
+    seek(t);
+    std::lock_guard lk(m_mutex);
+    if (m_state != PlayState::Playing) m_scrubWanted = true;
+}
+
+// The next samples of a scrub into `out`, which is silent.
+size_t PlaybackEngine::pullScrubLocked(float* out, size_t frames) {
+    const std::size_t ch = std::size_t(m_opt.audio.channels), length = std::size_t(m_opt.audio.sampleRate / 20), fade = length / 10, cap = m_ring.size() / ch;
+    size_t done = 0;
+    while (done < frames) {
+        if (m_scrubAt >= m_scrub.size()) {
+            if (!m_scrubWanted || m_ringFill < length) break;  // the mix there is still being made
+            m_scrub.resize(length * ch);
+            for (std::size_t i = 0; i < length; ++i) {
+                const float gain = std::min({1.0f, float(i + 1) / float(fade), float(length - i) / float(fade)});
+                for (std::size_t c = 0; c < ch; ++c) m_scrub[i * ch + c] = gain * m_ring[((m_ringRead + i) % cap) * ch + c];
+            }
+            m_scrubAt = 0;
+            m_scrubWanted = false;
+        }
+        const std::size_t n = std::min((frames - done) * ch, m_scrub.size() - m_scrubAt);
+        std::copy_n(m_scrub.begin() + std::ptrdiff_t(m_scrubAt), n, out + done * ch);
+        m_scrubAt += n;
+        done += n / ch;
+    }
+    return done;
+}
+
 void PlaybackEngine::step(int frames) {
     Time target;
     {
@@ -203,6 +232,14 @@ void PlaybackEngine::setMuteEffects(bool on) {
     std::lock_guard lk(m_mutex);
     if (on == m_muteEffects) return;
     m_muteEffects = on;
+    m_frames.clear();
+    m_wakeVideo.notify_all();
+}
+
+void PlaybackEngine::setTransparencyGrid(bool on) {
+    std::lock_guard lk(m_mutex);
+    if (on == m_grid) return;
+    m_grid = on;
     m_frames.clear();
     m_wakeVideo.notify_all();
 }
@@ -333,8 +370,12 @@ size_t PlaybackEngine::pullAudioLocked(float* out, size_t frames) {
     clockSecondsLocked();  // handles end-of-range before we decide
     if (m_state != PlayState::Playing || m_rate != 1.0) {
         std::memset(out, 0, frames * size_t(ch) * sizeof(float));
+        if (m_state != PlayState::Playing) return pullScrubLocked(out, frames);
         return 0;
     }
+    m_scrubWanted = false;
+    m_scrub.clear();
+    m_scrubAt = 0;
     if (!m_audioDriven) {
         // Hand the clock to the device. The ring starts at the anchor, so the clock restarts there.
         m_audioDriven = true;
@@ -401,7 +442,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
         }
         int64_t target = -1;
         float quality;
-        bool muted = false;
+        bool muted = false, grid = false;
         Rational frameFps;
         {
             std::unique_lock lk(m_mutex);
@@ -481,6 +522,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             }
             quality = m_opt.quality;
             muted = m_muteEffects;
+            grid = m_grid;
             frameFps = m_fps;  // m_fps is rewritten by every worker under m_mutex: render with a copy
             m_rendering.insert(target);
         }
@@ -496,6 +538,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             rs.backend = m_opt.backend;
             rs.forDisplay = true;
             rs.muteEffects = muted;
+            rs.transparencyGrid = grid;
             r = renderer.renderFrame(*m_seq, Rational(target) * frameFps.inverse(), rs);
         }
         const double ms = secondsSince(t0) * 1000.0;
@@ -509,7 +552,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
-        if (renderedRev != m_framesRevision || quality != m_opt.quality || muted != m_muteEffects) continue;  // stale by now
+        if (renderedRev != m_framesRevision || quality != m_opt.quality || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
         m_frames[target] = r.value();
         m_frameBytes = r.value() ? r.value()->memoryBytes() : 0;
         m_lastRender = Clock::now();

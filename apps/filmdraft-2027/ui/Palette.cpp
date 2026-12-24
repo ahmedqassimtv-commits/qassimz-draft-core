@@ -161,10 +161,8 @@ void Editor::paintPalette(float w, float h) {
     std::string& q = d.text["q"];
     if (m_editId != "pal:q") m_editId = "pal:q";
     if (m_editText != &q) m_editText = &q;
-    m_caret = std::min(m_caret, q.size());
     icon("search", {card.x + 16, card.y + 17, 16, 16}, C::textFaint);
-    text(q, {card.x + 40, card.y + 15, card.w - 260, 19}, 15, C::textStrong);
-    m_c->fillRect({card.x + 40 + measure(std::string_view(q).substr(0, m_caret), 15), card.y + 15, 1, 19}, T(C::accent));
+    fieldLine("pal:q", q, {card.x + 40, card.y + 15, card.w - 260, 19}, {card.x + 34, card.y + 8, card.w - 248, 33}, 15, C::textStrong);
     if (q.empty()) text("Type a command or an effect", {card.x + 44, card.y + 16, 300, 18}, 15, C::textOff);
     text("Commands, effects, panels, help", {card.right() - 178, card.y + 17, 170, 13}, 11, C::textOff);
     m_c->fillRect({card.x, card.y + 49, card.w, 1}, T(C::barBorder));

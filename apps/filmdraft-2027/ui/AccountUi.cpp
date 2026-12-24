@@ -212,21 +212,7 @@ void Editor::paintSignIn(float w, float h) {
         const bool editing = m_editId == id;
         m_c->fillRoundRect(r, 4, T(C::field));
         m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : C::fieldRing));
-        std::string dots;
-        if (secret)
-            for (std::size_t i = 0; i < value.size(); ++i) dots += "\xE2\x80\xA2";
-        text(secret ? dots : value, {r.x + 8, r.y + 5, r.w - 16, 14}, 12, C::text);
-        if (editing) {
-            if (m_editText != &value) m_editText = &value;
-            m_caret = std::min(m_caret, value.size());
-            const float cx = r.x + 8 + measure(secret ? std::string_view(dots).substr(0, m_caret * 3) : std::string_view(value).substr(0, m_caret), 12);
-            m_c->fillRect({cx, r.y + 5, 1, 14}, T(C::accent));
-        }
-        hit(r, id, Cursor::IBeam).down = [this, id, &value](const Mouse&) {
-            m_editId = id;
-            m_editText = &value;
-            m_caret = value.size();
-        };
+        fieldLine(id, value, {r.x + 8, r.y + 5, r.w - 16, 14}, r, 12, C::text, secret);
     };
     if (m_gate == 3) {
         text("FilmDraft Pro can't open on this computer", {x + 22, y + 60, 340, 22}, 18, C::textStrong, 700);

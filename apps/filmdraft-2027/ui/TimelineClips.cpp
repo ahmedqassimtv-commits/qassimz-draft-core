@@ -219,6 +219,7 @@ std::string Editor::hintText() const {
         return m_gesture.swap     ? "Let go to put the clip here and close the place it left; only these tracks move."
                : m_gesture.insert ? "Let go to insert: what is here makes room."
                                   : "Let go to overwrite. Ctrl inserts, Alt copies, Ctrl+Alt swaps.";
+    if (m_carried == Carried::Sequence) return m_nestDrops ? "Let go on a track to put the sequence in as one clip. Ctrl inserts." : "Let go on a track to put in the clips of the sequence. Ctrl inserts.";
     if (m_carried == Carried::Media) return "Let go on a track to overwrite. Ctrl inserts, Alt on a clip replaces it.";
     if (m_hover == "tl:ruler") return "Drag to move the playhead; Shift goes from edit to edit.";
     if (m_hover != "tl:clips")

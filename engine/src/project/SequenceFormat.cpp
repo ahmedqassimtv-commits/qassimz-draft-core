@@ -1,5 +1,9 @@
 // Draft Core engine (EffectDraft Suite) - Sequence Settings: the frame, its rate and the sound's rate of a sequence that
-// is already being worked in. Everything stays where it is in time; one undo step.
+// is already being worked in. Everything stays where it is in time; one undo step. Its name and its removal too.
+#include <algorithm>
+#include <iterator>
+#include <utility>
+
 #include "qd/project/Project.h"
 
 namespace qd {
@@ -48,6 +52,37 @@ private:
     std::vector<AnimatedProperty<Vec2>> m_motion;  // where the clips stood, in the order `each` meets them
 };
 
+class NameCommand final : public Command {
+public:
+    NameCommand(Sequence& seq, std::string to) : m_seq(seq), m_from(seq.name), m_to(std::move(to)) {}
+    std::string name() const override { return "Rename Sequence"; }
+    Result<void> redo() override { m_seq.name = m_to; return {}; }
+    void undo() override { m_seq.name = m_from; }
+
+private:
+    Sequence& m_seq;
+    std::string m_from, m_to;
+};
+
+class RemoveCommand final : public Command {
+public:
+    RemoveCommand(Project& project, SequencePtr seq) : m_project(project), m_seq(std::move(seq)) {}
+    std::string name() const override { return "Delete Sequence"; }
+    Result<void> redo() override {
+        const auto at = std::ranges::find(m_project.sequences, m_seq);
+        if (at == m_project.sequences.end()) return makeError("sequence not found");
+        m_at = at - m_project.sequences.begin();
+        m_project.sequences.erase(at);
+        return {};
+    }
+    void undo() override { m_project.sequences.insert(m_project.sequences.begin() + std::min<std::ptrdiff_t>(m_at, std::ssize(m_project.sequences)), m_seq); }
+
+private:
+    Project& m_project;
+    SequencePtr m_seq;  // earlier steps still work on it
+    std::ptrdiff_t m_at = 0;
+};
+
 }  // namespace
 
 Result<void> Editor::setSequenceFormat(Sequence& seq, const Format& to, bool scaleMotion) {
@@ -58,6 +93,21 @@ Result<void> Editor::setSequenceFormat(Sequence& seq, const Format& to, bool sca
     if (to.width == seq.width && to.height == seq.height && to.frameRate.fps == seq.frameRate.fps && to.sampleRate == seq.audioFormat.sampleRate)
         return {};
     return m_history.push(std::make_unique<FormatCommand>(seq, to, scaleMotion));
+}
+
+Result<void> Editor::renameSequence(Sequence& seq, const std::string& name) {
+    if (name.empty()) return makeError("a sequence needs a name");
+    if (name == seq.name) return {};
+    return m_history.push(std::make_unique<NameCommand>(seq, name));
+}
+
+Result<void> Editor::removeSequence(ObjectId id) {
+    const SequencePtr seq = m_project->findSequence(id);
+    if (!seq) return makeError("sequence not found");
+    if (m_project->sequences.size() < 2) return makeError("a project keeps at least one sequence");
+    for (const auto& other : m_project->sequences)
+        if (other != seq && m_project->sequenceUses(*other, id)) return makeError("\"" + seq->name + "\" lies in \"" + other->name + "\"; take it out of there first");
+    return m_history.push(std::make_unique<RemoveCommand>(*m_project, seq));
 }
 
 }  // namespace qd

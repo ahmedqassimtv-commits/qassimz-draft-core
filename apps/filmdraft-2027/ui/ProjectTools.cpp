@@ -230,9 +230,7 @@ void Editor::openSubclipDialog(qd_id item, const std::string& path, const std::s
     d.text["item"] = std::to_string(item);
     d.flag["whole"] = false;
     m_dialog = d;
-    m_editId = "dlg:name";
-    m_editText = nullptr;
-    m_caret = name.size();
+    typeWhenOpen("dlg:name", name);
     m_host.invalidate();
 }
 
@@ -242,6 +240,7 @@ void Editor::runWork(const std::string& title, const std::string& what, std::fun
     if (m_rendering || m_exporting || !m_project) return;
     if (m_pb) qd_playback_pause(m_pb);
     m_rendering = true;
+    m_workCancel = false;
     m_renderProgress = 0.f;
     beginWork(title, what);
     if (m_renderThread.joinable()) m_renderThread.join();
@@ -396,7 +395,7 @@ bool Editor::targeted(qd_id track) const {
 
 // ---------------------------------------------------------------- dialogs
 bool Editor::isToolDialog(std::string_view kind) {
-    for (const std::string_view k : {"seq-settings", "find", "subclip", "merge", "scenes", "automate", "channels", "interpret"})
+    for (const std::string_view k : {"seq-settings", "find", "subclip", "merge", "scenes", "automate", "channels", "interpret", "transcribe"})
         if (k == kind) return true;
     return false;
 }
@@ -429,9 +428,7 @@ bool Editor::openToolDialog(const std::string& kind) {
         d.text["result"] = "";
         d.choice["where"] = m_focus == "timeline" ? 1 : 0;
         m_foundLast = 0;
-        m_editId = "dlg:words";
-        m_editText = nullptr;
-        m_caret = m_foundWords.size();
+        typeWhenOpen("dlg:words", m_foundWords);
     } else if (kind == "merge") {
         d.h = 270;
         d.choice["by"] = 3;
@@ -568,6 +565,10 @@ void Editor::paintToolDialog(const Rect& card) {
         choiceField("dlg:how", field(2), {"Overwrite", "Insert"}, d.choice["how"]);
         checkBox("dlg:vtrans", x, row(3) + 2, d.flag["vtrans"], "Apply Default Video Transition");
         checkBox("dlg:atrans", x, row(3) + 28, d.flag["atrans"], "Apply Default Audio Transition");
+    } else if (d.kind == "transcribe") {
+        dialogFrame(card, d.text["path"].empty() ? "Create Captions" : "Transcribe");
+        paintTranscribe(card);
+        ok = "Create";
     } else if (d.kind == "interpret") {
         dialogFrame(card, "Interpret Footage");
         paintInterpret(card);
@@ -603,6 +604,7 @@ bool Editor::acceptToolDialog() {
         return false;
     };
     if (d.kind == "interpret") return acceptInterpret(d);
+    if (d.kind == "transcribe") return acceptTranscribe(d);
     if (d.kind == "seq-settings") {
         const int i = d.choice.at("rate");
         const int num = i < 0 ? std::atoi(d.text.at("num").c_str()) : kRates[std::size_t(i)].num, den = i < 0 ? std::atoi(d.text.at("den").c_str()) : kRates[std::size_t(i)].den;

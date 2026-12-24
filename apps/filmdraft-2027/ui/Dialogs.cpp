@@ -22,28 +22,6 @@ std::string u8s(const fs::path& p) {
     const auto s = p.u8string();
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
-// UTF-8 helpers for the caret (it moves by code points).
-std::size_t prevCp(const std::string& s, std::size_t i) {
-    if (i == 0) return 0;
-    --i;
-    while (i > 0 && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) --i;
-    return i;
-}
-std::size_t nextCp(const std::string& s, std::size_t i) {
-    if (i >= s.size()) return s.size();
-    ++i;
-    while (i < s.size() && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) ++i;
-    return i;
-}
-std::string utf8(std::uint32_t cp) {
-    std::string o;
-    if (cp < 0x80) o += char(cp);
-    else if (cp < 0x800) { o += char(0xC0 | (cp >> 6)); o += char(0x80 | (cp & 0x3F)); }
-    else if (cp < 0x10000) { o += char(0xE0 | (cp >> 12)); o += char(0x80 | ((cp >> 6) & 0x3F)); o += char(0x80 | (cp & 0x3F)); }
-    else { o += char(0xF0 | (cp >> 18)); o += char(0x80 | ((cp >> 12) & 0x3F)); o += char(0x80 | ((cp >> 6) & 0x3F)); o += char(0x80 | (cp & 0x3F)); }
-    return o;
-}
-
 // The board's sequence presets (NewSequence, NewProject "Template"): name, frame size, rate.
 struct SeqPreset {
     const char* name;
@@ -72,38 +50,14 @@ std::string aspect(int w, int h) {
 }
 }  // namespace
 
-// ---------------------------------------------------------------- text input
-bool Editor::character(std::uint32_t cp) {
-    if (m_editId.empty() || !m_editText) return false;
-    if (cp < 0x20 || cp == 0x7F) return true;  // control characters come as keys
-    const std::string s = utf8(cp);
-    m_editText->insert(std::min(m_caret, m_editText->size()), s);
-    m_caret += s.size();
-    m_host.invalidate();
-    return true;
-}
-
+// ---------------------------------------------------------------- fields
 void Editor::textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder) {
     // C-Field: #111111, radius 4, 1 px #FFFFFF14; the field being typed in has a 1.5 px amber ring.
     const bool editing = m_editId == id;
     m_c->fillRoundRect(r, 4, T(C::field));
     m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : hot(id) ? C::pillRing : C::fieldRing));
-    m_c->pushClip({r.x + 4, r.y, r.w - 8, r.h});
     if (value.empty() && !editing) text(placeholder, {r.x + 8, r.y + 5, r.w - 16, 14}, 12, C::textFaint);
-    else ownText(value, {r.x + 8, r.y + 5, r.w - 16, 14}, 12, C::text);
-    if (editing) {
-        if (m_editText != &value) m_editText = &value;
-        m_caret = std::min(m_caret, value.size());
-        const float cx = r.x + 8 + measure(std::string_view(value).substr(0, m_caret), 12);
-        m_c->fillRect({cx, r.y + 5, 1, 14}, T(C::accent));
-    }
-    m_c->popClip();
-    auto& h = hit(r, id, Cursor::IBeam);
-    h.down = [this, id, &value](const Mouse&) {
-        m_editId = id;
-        m_editText = &value;
-        m_caret = value.size();
-    };
+    fieldLine(id, value, {r.x + 8, r.y + 5, r.w - 16, 14}, r, 12, C::text);
 }
 
 namespace {
@@ -134,13 +88,11 @@ void Editor::numericField(const std::string& id, const Rect& r, std::string& val
     // and letting go still types - the scrub only starts once the pointer has moved - and a field being typed in never
     // scrubs. One rule, in one place, for every number in the program.
     textField(id, r, value);
+    if (m_editId == id) return;  // typing wins: the field takes the pointer
     auto& h = hit(r, id, Cursor::SizeWE);
     auto scrubbing = std::make_shared<bool>(false);
     h.down = [this, id, &value, step, min, max, changed = std::move(changed), scrubbing](const Mouse& m) {
-        if (m_editId == id) return;  // typing wins
-        m_editId = id;
-        m_editText = &value;
-        m_caret = value.size();
+        typeInto(id, value);
         const std::string start = value;
         const float x0 = m.x;
         auto move = [this, id, &value, start, step, min, max, x0, changed, scrubbing](const Mouse& mm) {
@@ -206,29 +158,7 @@ void Editor::choiceField(const std::string& id, const Rect& r, const std::vector
 
 bool Editor::dialogKey(int vk, unsigned mods) {
     if (!m_dialog && (m_editId.empty() || !m_editText)) return false;
-    if (!m_editId.empty() && m_editText) {
-        std::string& t = *m_editText;
-        switch (vk) {
-        case KeyLeft: m_caret = prevCp(t, m_caret); break;
-        case KeyRight: m_caret = nextCp(t, m_caret); break;
-        case KeyHome: m_caret = 0; break;
-        case KeyEnd: m_caret = t.size(); break;
-        case KeyBack:
-            if (m_caret > 0) {
-                const std::size_t a = prevCp(t, m_caret);
-                t.erase(a, m_caret - a);
-                m_caret = a;
-            }
-            break;
-        case KeyDelete:
-            if (m_caret < t.size()) t.erase(m_caret, nextCp(t, m_caret) - m_caret);
-            break;
-        case 'A':
-            if (mods & ModCtrl) { t.clear(); m_caret = 0; }
-            break;
-        default: break;
-        }
-    }
+    if (fieldKey(vk, mods)) return true;
     if (!m_dialog && m_typing && m_editId == m_typing->id && (vk == KeyEnter || vk == KeyTab)) {
         commitTyping();
         m_host.invalidate();
@@ -462,7 +392,7 @@ void Editor::cancelWork() {
 void Editor::sendCancel() {
     if (!m_work.cancelled || !m_project) return;
     if (m_exporting) qd_export_cancel(m_project);
-    if (m_rendering) qd_render_previews_cancel(m_project);
+    if (m_rendering) qd_render_previews_cancel(m_project), m_workCancel = true;
 }
 
 Editor::WorkEnd Editor::endWork() {
@@ -547,9 +477,7 @@ void Editor::askText(const std::string& title, const std::string& value, std::fu
     d.text["value"] = value;
     d.onText = std::move(done);
     m_dialog = d;
-    m_editId = "et:value";  // typing goes straight into the field
-    m_editText = nullptr;
-    m_caret = value.size();
+    typeInto("et:value", m_dialog->text["value"]);  // typing goes straight into the field
     m_host.invalidate();
 }
 

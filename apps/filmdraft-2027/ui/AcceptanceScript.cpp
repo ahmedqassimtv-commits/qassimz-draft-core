@@ -130,8 +130,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
     } else if (name == "ui.key") {
         (void)key(int(nump(prm, "vk", 0)), unsigned(nump(prm, "mods", 0)));
     } else if (name == "ui.type") {
-        const std::string said = strp(prm, "text");
-        for (const char ch : said) (void)character(std::uint32_t(static_cast<unsigned char>(ch)));
+        if (!m_editId.empty()) insertText(strp(prm, "text"));
     } else if (name == "ui.pref") {
         // One preference as the page writes it: { "key": "Appearance/Interface language", "value": ... }.
         const std::string prefName = strp(prm, "key");

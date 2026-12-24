@@ -66,9 +66,17 @@ void smoothText(ID2D1RenderTarget* target, IDWriteFactory5* dwrite, HWND window)
 }  // namespace
 
 struct Canvas::Impl {
+    // First, so it goes last: everything below is COM, and with the last user of COM on this thread gone Windows may
+    // unload the code those objects are released through.
+    struct Com {
+        bool up = false;
+        Com() = default;
+        Com(const Com&) = delete;
+        Com& operator=(const Com&) = delete;
+        ~Com() { if (up) CoUninitialize(); }
+    } com;
     int width = 0, height = 0;
     Scale scale;
-    bool comInitialized = false;
     ComPtr<IWICImagingFactory> wic;
     ComPtr<IWICBitmap> bitmap;
     ComPtr<ID2D1Factory> d2d;
@@ -89,13 +97,6 @@ struct Canvas::Impl {
     ComPtr<IDWriteFontCollection1> fonts;
     ComPtr<IDWriteFontFallback> fallback;
     std::vector<std::uint8_t> pixels;  // premultiplied BGRA, filled by end()
-
-    ~Impl() {
-        target.Reset();
-        bitmap.Reset();
-        wic.Reset();
-        if (comInitialized) CoUninitialize();
-    }
 
     ComPtr<ID2D1SolidColorBrush> brush(Color c) {
         auto& b = brushes[c.rgba];
@@ -169,7 +170,7 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::create(int widthPx, int heightPx, Sc
     impl->height = heightPx;
     impl->scale = scale;
     const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    impl->comInitialized = SUCCEEDED(co);  // RPC_E_CHANGED_MODE: COM is already up on this thread, which is fine
+    impl->com.up = SUCCEEDED(co);  // RPC_E_CHANGED_MODE: COM is already up on this thread, which is fine
     HRESULT h = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&impl->wic));
     if (FAILED(h)) return qd::makeError(hr("draftui: WIC is not available", h));
     h = impl->wic->CreateBitmap(UINT(widthPx), UINT(heightPx), GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad,
@@ -693,6 +694,37 @@ float Canvas::measureText(std::string_view utf8, const TextStyle& style) {
     DWRITE_TEXT_METRICS metrics{};
     if (FAILED(layout->GetMetrics(&metrics))) return 0;
     return metrics.widthIncludingTrailingWhitespace / m->scale.factor();
+}
+
+std::vector<Canvas::Letter> Canvas::letters(std::string_view utf8, const TextStyle& style) {
+    TextStyle st = style;
+    st.align = Align::Leading;
+    st.ellipsis = st.wrap = st.evenDigits = false;
+    st.fromRight = readsFromRight(utf8);
+    const ComPtr<IDWriteTextFormat> format = m->format(st);
+    const std::wstring w = widen(utf8);
+    ComPtr<IDWriteTextLayout> layout;
+    if (!format || w.empty() || FAILED(m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), 100000.0f, 1000.0f, &layout))) return {};
+    std::vector<Letter> out;
+    float left = 1e9f;
+    UINT32 at16 = 0;
+    for (std::size_t i = 0; i < utf8.size() && at16 < w.size();) {
+        std::size_t next = i + 1;
+        while (next < utf8.size() && (static_cast<unsigned char>(utf8[next]) & 0xC0) == 0x80) ++next;
+        Letter l{i, next, 0, 0};
+        float y = 0;
+        DWRITE_HIT_TEST_METRICS metrics{};
+        if (FAILED(layout->HitTestTextPosition(at16, FALSE, &l.first, &y, &metrics)) || FAILED(layout->HitTestTextPosition(at16, TRUE, &l.second, &y, &metrics))) return {};
+        left = std::min({left, l.first, l.second});
+        out.push_back(l);
+        at16 += IS_HIGH_SURROGATE(w[at16]) ? 2 : 1;
+        i = next;
+    }
+    for (Letter& l : out) {
+        l.first = (l.first - left) / m->scale.factor();
+        l.second = (l.second - left) / m->scale.factor();
+    }
+    return out;
 }
 
 void Canvas::strokeRoundRect(const Rect& r, float radius, float width, Color c) {

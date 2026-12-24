@@ -224,7 +224,7 @@ bool Project::sequenceUses(const Sequence& outer, ObjectId target) const {
         for (const auto* list : {&s->videoTracks, &s->audioTracks})
             for (const auto& t : *list)
                 for (const auto& c : t->clips)
-                    if (c->kind == Clip::Kind::Nested)
+                    if (c->nestedSequence)  // of any kind: one used as an adjustment layer can be itself again
                         if (SequencePtr ns = findSequence(c->nestedSequence)) stack.push_back(ns.get());
     }
     return false;

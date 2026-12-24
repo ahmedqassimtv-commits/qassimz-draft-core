@@ -53,11 +53,7 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
         const Rect f{x - 6, cy - 11, std::max(56.f, measure(m_typing->text, 12) + 18), 22};
         m_c->fillRoundRect(f, 3, T(C::field));
         m_c->strokeRoundRect(f, 3, 1.5f, T(C::accent));
-        m_editText = &m_typing->text;
-        m_caret = std::min(m_caret, m_typing->text.size());
-        text(m_typing->text, {x, cy - 7, f.w - 8, 14}, 12, C::text);
-        m_c->fillRect({x + measure(std::string_view(m_typing->text).substr(0, m_caret), 12), cy - 7, 1, 14}, T(C::accent));
-        hit(f, id, Cursor::IBeam);
+        fieldLine(id, m_typing->text, {x, cy - 7, f.w - 10, 14}, f, 12, C::text);
         return f.right();
     }
     const bool over = on && hot(id);
@@ -82,9 +78,7 @@ float Editor::valueCell(const std::string& id, float x, float cy, double value, 
     };
     h.dbl = [this, id, number, lo, hi, set](const Mouse&) {
         m_typing = Typing{id, number, lo, hi, set};
-        m_editId = id;
-        m_editText = &m_typing->text;
-        m_caret = number.size();
+        typeInto(id, m_typing->text);
     };
     return end;
 }

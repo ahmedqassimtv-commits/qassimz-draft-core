@@ -391,6 +391,8 @@ QD_API void qd_playback_step(qd_playback* pb, int frames);
 QD_API void qd_playback_set_range(qd_playback* pb, double in, double out); /* negative = no in/out point */
 QD_API void qd_playback_set_loop(qd_playback* pb, int loop);
 QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* 1, 0.5, 0.25 */
+QD_API void qd_playback_scrub(qd_playback* pb, double seconds);            /* seek, and sound the mix there for a moment when paused */
+QD_API void qd_playback_transparency_grid(qd_playback* pb, int on);        /* a chequered floor where nothing covers the frame */
 QD_API void qd_playback_mute_effects(qd_playback* pb, int on);             /* Global FX Mute: shown without video effects; exports keep them */
 QD_API void qd_playback_set_latency(qd_playback* pb, double seconds);
 /* The user's audio latency setting in ms (like Premiere's Audio Hardware > Latency), added to the device's own:
@@ -862,6 +864,13 @@ QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const cha
                                 qd_id linked_sequence /* 0 = first */, double start);
 
 /* ---- Nested sequences and speed */
+/* The same as qd_edit_insert (insert 1) or qd_edit_overwrite (0) with another sequence of the project: its picture on
+ * video_track and its sound on audio_track, linked. Returns how many clips, or -1. */
+QD_API int qd_edit_nest(qd_project* p, qd_id seq, qd_id nested_sequence, double at, qd_id video_track, qd_id audio_track, int insert,
+                        qd_id* out_ids, int max_ids);
+/* One undo step each. A project keeps one sequence, and one that lies in another is not removed: 0 with the reason. */
+QD_API int qd_sequence_rename(qd_project* p, qd_id seq, const char* name);
+QD_API int qd_sequence_remove(qd_project* p, qd_id seq);
 /* Place another sequence of the same project as one clip. Refuses a sequence that would contain itself. */
 QD_API qd_id qd_clip_add_nested(qd_project* p, qd_id seq, qd_id track, qd_id nested_sequence, double start);
 /* Premiere's "Nest": moves the clips into a new sequence and puts one nested clip in their place.
@@ -969,6 +978,9 @@ QD_API qd_id qd_subtitle_add_clip(qd_project* p, qd_id seq, qd_id track, const c
  * Returns number of subtitle clips added, or -1 on error. */
 QD_API int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id job_id,
                                            const char* options_json);
+/* Captions from a SubRip (.srt) file, on `track` or on a new "Subtitles" track (0). options_json as for
+ * qd_subtitle_add_clip. Returns how many, or -1 on error. */
+QD_API int qd_captions_import(qd_project* p, qd_id seq, qd_id track, const char* srt_path, const char* options_json);
 /* ---- audio capture (WASAPI input on Windows + virtual test devices on Linux/CI) */
 typedef struct qd_audio_capture qd_audio_capture;
 /* JSON array of capture devices: [{"id","name","isDefault","isVirtual","sampleRate","channels"}]. */

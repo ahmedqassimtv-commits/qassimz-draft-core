@@ -300,9 +300,7 @@ void Editor::openClipDialog(const std::string& kind) {
         d.w = 360;
         d.h = 182;
         d.text["name"] = "Nested Sequence " + std::to_string(int(std::count_if(m_media.begin(), m_media.end(), [](const MediaView&) { return true; })) + 1);
-        m_editId = "dlg:name";
-        m_editText = nullptr;
-        m_caret = d.text["name"].size();
+        typeWhenOpen("dlg:name", d.text["name"]);
     } else if (kind == "multicam") {
         if (m_selected.size() < 2) return;
         m_multicamSource = m_seq;
@@ -310,9 +308,7 @@ void Editor::openClipDialog(const std::string& kind) {
         d.h = 190;
         const std::string seqName = timelineName();
         d.text["name"] = (seqName.empty() ? std::string("Sequence") : seqName) + " Multicam";
-        m_editId = "mc:name";
-        m_editText = nullptr;
-        m_caret = d.text["name"].size();
+        typeWhenOpen("mc:name", d.text["name"]);
     } else if (kind == "normalize-track") {
         if (sel.empty()) return;
         bool ok = false;

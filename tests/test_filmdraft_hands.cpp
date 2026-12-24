@@ -65,6 +65,9 @@ struct FakeHost : fd::Host {
     std::vector<std::string> revealed;
     std::string saveFile(const std::string&, const std::vector<fd::FileType>&, const std::string&, const std::string&) override { return saveTo; }
     std::string saveTo;              // what the save dialog answers
+    std::string copied;
+    void copyText(const std::string& text) override { copied = text; }
+    std::string clipboardText() override { return copied; }
     int answer = 1;                  // what ask() answers
     std::vector<std::string> asks;  // every dialog the interface put in front of the person, in order
     int ask(const std::string& title, const std::string& message, int, const std::vector<std::string>&) override {
@@ -1591,6 +1594,17 @@ FTEST(filmdraft_the_right_click_menus_do_their_work) {
     FCHECK(d.ed.checkedForTests("Global FX Mute"));
     run("Global FX Mute");
 
+    // Transparency Grid and Show Audio Time Units, on and off.
+    d.ed.seekForTests(0.5);
+    FCHECK(d.ed.shownTimeForTests(0.5) == "00:00:00:12");
+    for (const char* cmd : {"Transparency Grid", "Show Audio Time Units"}) {
+        run(cmd);
+        FCHECK(d.ed.checkedForTests(cmd));
+        if (cmd[0] == 'S') FCHECK(d.ed.shownTimeForTests(0.5) == "00:00:00:24000");
+        run(cmd);
+        FCHECK(!d.ed.checkedForTests(cmd));
+    }
+
     // A track's height from its menu, and its name.
     const qd_id v1 = d.ed.trackForTests("V1");
     const auto [tx, ty] = d.spot("trk:target:V1");
@@ -1605,4 +1619,229 @@ FTEST(filmdraft_the_right_click_menus_do_their_work) {
     d.paint();
     FCHECK(tall > 2 * d.ed.trackHeightForTests(v1));
     for (std::size_t i = asked; i < d.host.asks.size(); ++i) std::printf("  asked: %s\n", d.host.asks[i].c_str());
+}
+
+// Captions from a file, and the way to captions from speech as far as its question: no model is fetched without a yes.
+FTEST(filmdraft_captions_come_from_a_file_and_speech_asks_first) {
+    const std::string file = twoShots();
+    Desk d("qd-hands-captions");
+    if (!d.ready || file.empty()) return;
+    const auto press = [&](const char* id) { const auto [x, y] = d.spot(id); d.ed.mouseMove(x, y, 0, false); d.ed.mouseDown(x, y, 0, false, 0); d.ed.mouseUp(x, y, 0); d.paint(); };
+    qd_project* p = d.ed.projectForTests();
+    const auto srt = fs::temp_directory_path() / fs::path(u8"qd-ترجمة.srt");
+    std::ofstream(srt, std::ios::binary) << "1\r\n00:00:07,000 --> 00:00:08,500\r\n\xD8\xA3\xD9\x87\xD9\x84\xD8\xA7\r\n\r\n2\r\n00:00:09,000 --> 00:00:10,000\r\nHello there\r\n";
+    const auto name = srt.u8string();
+    d.host.opens = {std::string(name.begin(), name.end())};
+    const auto before = d.ed.clipCountForTests();
+    d.ed.command("Import Captions…");
+    d.paint();
+    FCHECK(d.host.asks.empty() && d.ed.clipCountForTests() == before + 2);
+    const auto texts = d.ed.textLayerTexts();
+    FCHECK(texts.size() == 2 && texts[0] == "\xD8\xA3\xD9\x87\xD9\x84\xD8\xA7" && texts[1] == "Hello there");
+    d.ed.command("Undo");  // all of it is one step
+    FCHECK(d.ed.clipCountForTests() == before);
+
+    FCHECK(!d.ed.enabledForTests("Create Captions…"));  // nothing to listen to
+    qd_id ids[4];
+    const qd_id a1 = d.ed.trackForTests("A1");
+    FCHECK(qd_clip_add_media_linked(p, d.seq, 0, a1, file.c_str(), 0, 0, 0, ids, 4) == 1);
+    d.ed.refreshForTests();
+    qd_transcribe_set_models_dir(freshDir("qd-hands-no-models").c_str());
+    if (qd::Json::parse(qd_transcribe_models_json()).value().at("models").size() == 0) return;
+    FCHECK(d.ed.enabledForTests("Create Captions…"));
+    d.ed.command("Create Captions…");
+    d.paint();
+    FCHECK(d.ed.dialogForTests() == "transcribe");
+    d.host.answer = 1;  // no
+    press("dlg:ok");
+    FCHECK(d.host.asks.size() == 1 && d.host.asks[0].find("181 MB") != std::string::npos);
+    FCHECK(d.ed.dialogForTests() == "transcribe" && !d.ed.workingForTests());
+    press("dlg:cancel");
+    FCHECK(d.ed.dialogForTests().empty());
+    qd_transcribe_set_models_dir(nullptr);
+}
+
+// Sequences lie in the Project panel: opened, put into one another, renamed and deleted there.
+FTEST(filmdraft_sequences_are_items_of_the_project_panel) {
+    Desk d("qd-hands-sequences");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto sequences = [&] { return qd::Json::parse(qd_project_info_json(p)).value().at("sequences").size(); };
+    const auto clips = [&](qd_id seq) {
+        const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+        std::vector<std::string> kinds;
+        for (const auto& t : qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("videoTracks").asArray())
+            for (const auto& c : t.at("clips").asArray()) kinds.push_back(c.at("kind").asString());
+        return kinds;
+    };
+    const qd_id outer = qd_sequence_add(p, "Outer", 1280, 720, 25, 1);
+    FCHECK(qd_track_add(p, outer, QD_TRACK_VIDEO) && qd_track_add(p, outer, QD_TRACK_AUDIO));
+    d.ed.refreshForTests();
+    d.paint();
+    const std::string inner = "seq:" + std::to_string(d.seq), empty = "seq:" + std::to_string(outer);
+    const auto [ox, oy] = d.spot(empty);
+    for (int i = 0; i < 2; ++i) {  // in the list, then as tiles
+        d.ed.command(i ? "Thumbnails" : "List");
+        d.paint();
+        (void)d.spot(inner);
+        (void)d.spot(empty);
+    }
+    d.ed.mouseDown(ox, oy, 0, true, 0);
+    d.ed.mouseUp(ox, oy, 0);
+    d.paint();
+    FCHECK(d.ed.sequenceForTests() == outer && d.ed.clipCountForTests() == 0);
+
+    const auto menu = [&](const std::string& id, const char* what) {
+        const auto [x, y] = d.spot(id);
+        d.host.answers = {what};
+        d.ed.mouseDown(x, y, 1, false, 0);
+        d.ed.mouseUp(x, y, 1);
+        d.paint();
+    };
+    // Dropped on a track it is one clip as long as it is, and one undo takes it out.
+    const auto drop = [&](unsigned mods = 0) {
+        const auto [x, y] = d.spot(inner);
+        const auto [tx, ty] = d.spot("trk:target:V1");
+        d.drag(x, y, d.ed.timeXForTests(0) + 1, ty, mods);
+        (void)tx;
+    };
+    drop();
+    FCHECK(clips(outer) == std::vector<std::string>{"nested"});
+    FCHECK(near(qd_sequence_duration(p, outer), 6));
+    const auto [nestX, nestY] = std::pair{d.ed.timeXForTests(3), d.spot("trk:target:V1").second};
+    d.ed.mouseDown(nestX, nestY, 0, true, 0);  // a double-click on it goes into it
+    d.ed.mouseUp(nestX, nestY, 0);
+    d.paint();
+    FCHECK(d.ed.sequenceForTests() == d.seq);
+    menu(empty, "Open in Timeline");
+    FCHECK(d.ed.sequenceForTests() == outer);
+    // What holds the other cannot go into it, and what lies in another is not deleted.
+    d.ed.command("Undo");
+    FCHECK(clips(outer).empty());
+    d.ed.command("Redo");
+    FCHECK(qd_edit_nest(p, d.seq, outer, 6, d.v, 0, 0, nullptr, 0) < 0 && std::string(qd_last_error()).find("contain itself") != std::string::npos);
+    FCHECK(qd_sequence_remove(p, d.seq) == 0 && std::string(qd_last_error()).find("lies in") != std::string::npos);
+    d.ed.selectForTests({d.ed.clipIdAtForTests(0)});
+    d.ed.command("Adjustment Layer");
+    FCHECK(clips(outer) == std::vector<std::string>{"adjustment"} && qd_sequence_remove(p, d.seq) == 0);  // it can be itself again
+    d.ed.command("Undo");
+    FCHECK(sequences() == 2);
+    // With the button off, its clips come instead.
+    d.ed.command("Undo");
+    const auto [nx, ny] = d.spot("tl:nest");
+    d.ed.mouseDown(nx, ny, 0, false, 0);
+    d.ed.mouseUp(nx, ny, 0);
+    d.paint();
+    drop();
+    FCHECK(clips(outer).size() == 3 && clips(outer)[0] != "nested");
+
+    // Its own menu: a new name, and out of the project; the open one gives its place to the other.
+    FCHECK(qd_sequence_rename(p, outer, "") == 0 && qd_sequence_rename(p, outer, "Film") == 1);
+    menu(empty, "Rename…");
+    FCHECK(d.ed.dialogForTests() == "edit-text");
+    const auto [cx, cy] = d.spot("et:cancel");
+    d.ed.mouseDown(cx, cy, 0, false, 0);
+    d.ed.mouseUp(cx, cy, 0);
+    d.paint();
+    d.ed.command("Clear");  // the panel has the keyboard: the sequence goes, not a clip
+    FCHECK(sequences() == 1 && d.ed.sequenceForTests() == d.seq);
+    FCHECK(qd_sequence_remove(p, d.seq) == 0);  // the last one stays
+    d.ed.command("Undo");
+    FCHECK(sequences() == 2);
+    d.paint();
+    menu(empty, "Open in Timeline");
+    FCHECK(d.ed.sequenceForTests() == outer && d.ed.clipCountForTests() == 3);
+    d.ed.command("Redo");  // the open one goes: the other takes its place
+    FCHECK(sequences() == 1 && d.ed.sequenceForTests() == d.seq && d.ed.clipCountForTests() == 3);
+    for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
+    FCHECK(d.host.asks.empty());
+}
+
+// Keyboard Shortcuts: a set of keys kept under a name, chosen again, copied out and deleted.
+FTEST(filmdraft_sets_of_shortcuts_are_kept_under_names) {
+    Desk d("qd-hands-key-sets");
+    if (!d.ready) return;
+    const auto press = [&](const char* id) { const auto [x, y] = d.spot(id); d.ed.mouseMove(x, y, 0, false); d.ed.mouseDown(x, y, 0, false, 0); d.ed.mouseUp(x, y, 0); d.paint(); };
+    const auto preset = [&](const char* row) { d.host.answers = {row}; press("kb:preset"); };
+    d.ed.command("Keyboard Shortcuts…");
+    d.paint();
+    const std::string own = d.ed.shortcutForTests("Undo");
+    press("kb:cmd:Add Edit");
+    press("kb:clear");  // this set has no key for it
+    FCHECK(d.ed.shortcutForTests("Add Edit").empty());
+    press("kb:saveas");
+    for (const char ch : std::string("Mine")) d.ed.character(static_cast<unsigned char>(ch));
+    d.paint();
+    d.ed.key(fd::KeyEnter, 0);
+    d.paint();
+    preset("0");
+    FCHECK(!d.ed.shortcutForTests("Add Edit").empty() && d.ed.shortcutForTests("Undo") == own);
+    preset("1");
+    FCHECK(d.ed.shortcutForTests("Add Edit").empty() && d.ed.shortcutForTests("Undo") == own);
+    press("kb:copy");
+    FCHECK(d.host.copied.find("Undo\tCtrl+Z\r\n") != std::string::npos);
+    press("kb:ok");
+    d.ed.command("Keyboard Shortcuts…");  // read back from the disk
+    d.paint();
+    d.host.answer = 0;  // yes
+    press("kb:delete");
+    FCHECK(d.host.asks.size() == 1 && d.host.asks[0].find("Mine") != std::string::npos);
+    FCHECK(d.ed.shortcutForTests("Add Edit").empty());  // the keys stay as they are
+    preset("0");
+    FCHECK(!d.ed.shortcutForTests("Add Edit").empty());
+    preset("1");  // gone from the list
+    FCHECK(!d.ed.shortcutForTests("Add Edit").empty());
+}
+
+// A field is typed in as anywhere else: a selection, the clipboard, words, and Arabic with its arrows the right way.
+FTEST(filmdraft_a_field_has_a_selection_and_the_clipboard) {
+    Desk d("qd-hands-fields");
+    if (!d.ready) return;
+    const auto type = [&](const char32_t* s) { for (; *s; ++s) d.ed.character(std::uint32_t(*s)); };
+    const auto field = [&] { return d.ed.searchForTests(); };
+    const auto [x, y] = d.spot("prj:search");
+    const auto click = [&](float px, bool dbl = false) {
+        d.ed.mouseMove(px, y, 0, false);
+        d.paint();
+        d.ed.mouseDown(px, y, 0, dbl, 0);
+        d.ed.mouseUp(px, y, 0);
+        d.paint();
+    };
+    click(x);
+    type(U"first second");
+    d.ed.key(fd::KeyLeft, kCtrl | kShift);
+    type(U"x");
+    FCHECK(field() == "first x");  // typing takes the selection's place
+    d.ed.key('A', kCtrl);
+    FCHECK(field() == "first x");
+    d.ed.key('C', kCtrl);
+    d.ed.key(fd::KeyEnd, 0);
+    d.ed.key('V', kCtrl);
+    FCHECK(field() == "first xfirst x");
+    d.ed.key('A', kCtrl);
+    d.ed.key('X', kCtrl);
+    FCHECK(field().empty() && d.host.copied == "first xfirst x");
+    d.host.copied = "one\r\ntwo\r\n";
+    d.ed.key('V', kCtrl);
+    FCHECK(field() == "one two");
+    d.paint();
+    // The pointer: a double-click takes the word, a press puts the caret where it lands.
+    float left = 0, top = 0;
+    d.ed.controlPoint("prj:search", &left, &top);
+    const float start = d.ed.fieldStartForTests();
+    click(start + 6, true);
+    d.ed.key(fd::KeyDelete, 0);
+    FCHECK(field() == " two");
+    click(start + 1);
+    type(U"\u0623\u0628");
+    FCHECK(field() == "\u0623\u0628 two");  // at the front
+    // Arabic reads from the right: the left arrow goes on, the right one back.
+    d.ed.key('A', kCtrl);
+    type(U"\u0623\u0628\u062C");
+    d.ed.key(fd::KeyRight, 0);
+    type(U"-");
+    FCHECK(field() == "\u0623\u0628-\u062C");
+    d.ed.key(fd::KeyLeft, 0);
+    type(U"!");
+    FCHECK(field() == "\u0623\u0628-\u062C!");
 }

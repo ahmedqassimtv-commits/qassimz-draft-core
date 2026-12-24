@@ -149,6 +149,8 @@ jobs:
         run: python3 tools/ci/check_linked_ffmpeg.py --self-test
       - name: Export gate self-test
         run: python3 tools/ci/check_exports.py --self-test
+      - name: Crash reader self-test
+        run: python3 tools/ci/where_it_crashed.py --self-test
       - name: Register ids
         run: |
           python3 tools/ci/check_register_ids.py --self-test
@@ -472,6 +474,10 @@ jobs:
         run: |
           .\build\windows-release\qd-tests.exe 2>&1 | Tee-Object -FilePath qd-tests.txt
           exit $LASTEXITCODE
+      - name: Which functions it crashed in
+        if: failure()
+        shell: pwsh
+        run: python tools/ci/where_it_crashed.py qd-tests.txt (Get-ChildItem build/windows-release -Recurse -Filter *.map | ForEach-Object FullName)
       - name: Tests (qcore modules)
         shell: pwsh
         run: ctest --test-dir build/windows-release/qcore -j4 --timeout 300 --output-on-failure --output-junit "$PWD/qcore-junit.xml"
@@ -1841,6 +1847,10 @@ jobs:
         run: |
           .\build\windows-gpu\qd-tests.exe 2>&1 | Tee-Object -FilePath qd-tests-gpu.txt
           exit $LASTEXITCODE
+      - name: Which functions it crashed in
+        if: failure()
+        shell: pwsh
+        run: python tools/ci/where_it_crashed.py qd-tests-gpu.txt (Get-ChildItem build/windows-gpu -Recurse -Filter *.map | ForEach-Object FullName)
       # A GPU build runs checks a GPU-less runner skips (the effects and transfer suites return early without a
       # device), so it has its own platform key and its own pinned numbers. It had no count gate at all: a GPU build
       # that silently lost every check still reported a green run.

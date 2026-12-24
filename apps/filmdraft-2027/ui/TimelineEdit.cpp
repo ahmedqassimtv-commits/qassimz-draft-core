@@ -47,8 +47,8 @@ void Editor::stepView() {
 
 // A drag held at the edge of the view brings more of the timeline in, for as long as it is held there.
 bool Editor::edgeScroll(double seconds) {
-    if (!m_drag || !m_tlArea.w || !((m_gesture.on && m_gesture.moved) || m_scrubbing || m_carried == Carried::Media)) return false;
-    if (m_carried == Carried::Media && (m_mouse.y < m_tlArea.y || m_mouse.y > m_tlArea.bottom() || m_mouse.x < m_tlArea.x || m_mouse.x > m_tlArea.right())) return false;
+    if (!m_drag || !m_tlArea.w || !((m_gesture.on && m_gesture.moved) || m_scrubbing || m_carried == Carried::Media || m_carried == Carried::Sequence)) return false;
+    if ((m_carried == Carried::Media || m_carried == Carried::Sequence) && (m_mouse.y < m_tlArea.y || m_mouse.y > m_tlArea.bottom() || m_mouse.x < m_tlArea.x || m_mouse.x > m_tlArea.right())) return false;
     const double by = timeline::edgeSpeed(m_mouse.x, m_tlArea.x, m_tlArea.right()) * seconds / m_pxPerSec;
     const double to = std::max(0.0, m_scrollSec + by);
     if (to == m_scrollSec) return false;
@@ -215,6 +215,7 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
             if (!m_trim.active) toggleTrimMode();
             return;
         }
+        if (c.nested) return openSequence(c.nested);
         int item = -1;  // a clip: its source in the Source monitor, the whole file before a subclip of it
         for (std::size_t i = 0; i < m_media.size(); ++i)
             if (m_media[i].path == c.media && (item < 0 || !m_media[i].sub)) item = int(i);
@@ -554,9 +555,9 @@ void Editor::paintTimelineGesture(const Rect& tracks) {
             }
         }
     }
-    if (m_carried == Carried::Media) {  // a file from the project: the place it would take, on both its tracks
+    if (m_carried == Carried::Media || m_carried == Carried::Sequence) {  // a file or a sequence from the project: the place it would take, on both its tracks
         const auto line = m_snapLine;
-        if (const auto d = mediaDrop(m_selectedMedia, m_mouse)) {
+        if (const auto d = m_carried == Carried::Sequence ? sequenceDrop(m_mouse) : mediaDrop(m_selectedMedia, m_mouse)) {
             const Color a = T(C::accent);
             const float x0 = float(timeToX(d->at)), x1 = float(timeToX(d->at + d->length));
             for (const TrackView& t : m_tracks) {

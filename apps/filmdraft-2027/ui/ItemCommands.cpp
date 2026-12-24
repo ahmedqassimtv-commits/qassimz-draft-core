@@ -177,12 +177,24 @@ bool Editor::acceptInterpret(const Dialog& d) {
 }
 
 bool Editor::itemCommand(const std::string& cmd) {
-    if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") {
+    if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) {
+        cmd == "Clear" ? clearProjectChoice() : renameProjectChoice();
+    } else if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") {
         // The engine draws a clip from its full picture and fits it to the frame at 100 %, so nothing is lost either way.
         for (const ClipView& c : m_clips)
             if (m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind != "adjustment")
                 if (qd_clip_set_motion(m_project, m_seq, c.id, "scale", 1, 1, -1, 0) != 1) return m_host.ask(cmd, std::string(qd_last_error()), 1), true;
         edited();
+    } else if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") {
+        m_prefs[prefKey("Timeline view", cmd)] = !shows(cmd.c_str(), false);
+        savePrefs();
+        if (m_pb && cmd[0] == 'T') qd_playback_transparency_grid(m_pb, shows("Transparency Grid", false));
+        m_host.invalidate();
+    } else if (cmd == "Toggle Audio During Scrubbing") {
+        const bool on = !prefBool("Audio", "Play audio while scrubbing", true);
+        m_prefs[prefKey("Audio", "Play audio while scrubbing")] = on;
+        savePrefs();
+        say(shownText(on ? "Sound while scrubbing is on" : "Sound while scrubbing is off"));
     } else if (cmd == "Global FX Mute") {
         m_effectsMuted = !m_effectsMuted;
         if (m_pb) qd_playback_mute_effects(m_pb, m_effectsMuted);
@@ -222,6 +234,12 @@ bool Editor::itemCommand(const std::string& cmd) {
         showProperties(m.name, m.path, &m, nullptr);
     } else if (cmd == "New Sequence From Clip") {
         sequenceFromItem(m_media[std::size_t(pickedMedia().front())]);
+    } else if (cmd == "Create Captions…") {
+        openTranscribe(-1);
+    } else if (cmd == "Import Captions…") {
+        importCaptions();
+    } else if (cmd == "Transcribe") {
+        openTranscribe(pickedMedia().front());
     } else if (cmd == "Interpret Footage…") {
         openInterpret();
     } else if (cmd == "Attach Proxies…") {
@@ -271,6 +289,9 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
     const bool idle = m_project && !m_exporting && !m_rendering;
     if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size")
         return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind != "adjustment"; });
+    if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return m_project && m_seq != 0;
+    if (cmd == "Toggle Audio During Scrubbing") return true;
+    if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) return idle;
     if (cmd == "Global FX Mute") return m_project && m_seq != 0;
     if (cmd == "Toggle Proxies") return idle && (m_proxiesOn || std::ranges::any_of(m_media, [this](const MediaView& x) { const char* p = qd_proxy_for(m_project, x.path.c_str()); return p && *p; }));
     if (cmd == "Adjustment Layer") return idle && !adjustable().empty();
@@ -281,6 +302,9 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
     const MediaView* m = items.empty() ? nullptr : &m_media[std::size_t(items.front())];
     if (cmd == "item:Properties") return m != nullptr;
     if (cmd == "New Sequence From Clip") return idle && m && m->online;
+    if (cmd == "Create Captions…") return idle && m_seq != 0 && std::ranges::any_of(m_clips, [this](const ClipView& c) { return !m_tracks[c.track].video; });
+    if (cmd == "Import Captions…") return idle && m_seq != 0;
+    if (cmd == "Transcribe") return idle && m && m->online && m->hasAudio && !m->sub;
     if (cmd == "Interpret Footage…") return idle && m && m->online && m->hasVideo;
     if (cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return idle && m && m->online && m->hasVideo && !m->still && !m->sub;
     if (cmd == "Replace Footage…") return idle && m && !m->sub;
@@ -288,16 +312,20 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
 }
 
 std::string Editor::itemDisabledReason(const std::string& cmd) const {
+    if (cmd == "Clear" || cmd == "Rename…") return "wait for the export to finish";
     if (!m_project) return "open or make a project first";
     if (m_exporting) return "wait for the export to finish";
     if (m_rendering) return "wait for the render to finish";
     if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") return "select a video clip on a track that is not locked";
-    if (cmd == "Global FX Mute") return "open a sequence first";
+    if (cmd == "Global FX Mute" || cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return "open a sequence first";
     if (cmd == "Toggle Proxies") return "there are no proxies yet: make them or attach them first";
     if (cmd == "Adjustment Layer") return m_selected.empty() ? "select a video clip first" : "this was made as an adjustment layer: there is no clip under it";
     if (cmd == "Reveal in Project" || cmd == "clip:Reveal File") return "select a clip of a file first";
     if (cmd == "clip:Properties") return "select a clip first";
     if (cmd == "New Sequence From Clip") return "select an online item in the Project panel first";
+    if (cmd == "Create Captions…") return m_seq ? "there is no sound in the timeline" : "open a sequence first";
+    if (cmd == "Import Captions…") return "open a sequence first";
+    if (cmd == "Transcribe") return "select a file with sound in the Project panel first";
     if (cmd == "Interpret Footage…" || cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return "select an online video in the Project panel first";
     if (cmd == "Replace Footage…") return "select a file in the Project panel first";
     return "select an item in the Project panel first";
