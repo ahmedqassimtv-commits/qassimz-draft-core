@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <functional>
 
+#include "draftui/BoardColors.h"
+#include "draftui/Canvas.h"
+#include "draftui/Gauges.h"
 #include "draftui/Theme.h"
 
 using namespace draftui;
@@ -50,4 +53,32 @@ DTTEST(draftui_theme_recolours_the_boards) {
     const Color between = light(rgb(0x1E1E1E));         // between two steps of the ramp: between their targets
     DTCHECK(between.r() <= 0xF8 && between.r() >= 0xE0);
     DTCHECK(light(rgb(0x7A6FD8)) == rgb(0x7A6FD8));     // clip label colours never change
+}
+
+// What a new program gets for nothing: the darkest theme is DraftUI's, and its gauges draw.
+DTTEST(draftui_darkest_is_dark_with_its_grounds_taken_down) {
+    auto t = ThemeTokens::load(QD_SOURCE_DIR "/draftui/tokens/md_tokens.json");
+    DTCHECK(t.ok());
+    if (!t) return;
+    DTCHECK(t->hasTheme(kDarkest) && !t->hasTheme("no such theme"));
+    const auto dark = t->boardColors("dark", "amber"), darkest = t->boardColors(kDarkest, "amber");
+    using P = BoardColors;
+    DTCHECK(darkest(P::panel).r() < dark(P::panel).r() && darkest(P::control).r() < dark(P::control).r());
+    DTCHECK(darkest(P::panel).r() > darkest(P::gutter).r());  // a panel still stands out of the gap
+    DTCHECK(darkest(P::text) == dark(P::text) && darkest(P::accent) == dark(P::accent) && darkest(P::meterGreen) == dark(P::meterGreen));
+}
+
+DTTEST(draftui_gauges_draw_in_any_program) {
+    const Rect g = faderGrip(50, 40);
+    DTCHECK(g.x == 39 && g.y == 32 && g.w == 22 && g.h == 16);
+    auto made = Canvas::create(120, 100, Scale(1.0f));
+    if (!made) return;  // no canvas on this machine
+    Canvas& c = *made.value();
+    c.begin();
+    c.clear(BoardColors::panel);
+    drawKnob(c, {.cx = 30, .cy = 30, .radius = 15, .t = 0.7, .fromMiddle = true}, {});
+    drawFaderLine(c, 70, 10, 80, {});
+    drawFaderGrip(c, 70, 40, false, {});
+    drawLevel(c, {.x = 100, .top = 10, .height = 80, .now = 0.9f, .held = 1.0f}, [](double db) { return 10 + float(-db / 60) * 80; }, {});
+    DTCHECK(c.end().ok());
 }

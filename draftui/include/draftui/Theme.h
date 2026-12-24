@@ -18,6 +18,10 @@
 
 namespace draftui {
 
+// The dark theme with its grounds taken further down, for a dark room; what is written and what is coloured stays. It is
+// worked out and not in the file, so themes() does not list it.
+inline constexpr std::string_view kDarkest = "darkest";
+
 class ThemeTokens {
 public:
     // Reads md_tokens.json. Uses qd::Json (the program or test links its implementation).

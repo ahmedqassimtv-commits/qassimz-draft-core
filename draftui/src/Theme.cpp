@@ -77,10 +77,10 @@ std::vector<std::string> ThemeTokens::themes() const {
     return out;
 }
 
-bool ThemeTokens::hasTheme(std::string_view theme) const { return m_themes.find(theme) != m_themes.end(); }
+bool ThemeTokens::hasTheme(std::string_view theme) const { return m_themes.find(theme == kDarkest ? "dark" : theme) != m_themes.end(); }
 
 Color ThemeTokens::color(std::string_view theme, std::string_view token, Color fallback) const {
-    const auto t = m_themes.find(theme);
+    const auto t = m_themes.find(theme == kDarkest ? "dark" : theme);
     if (t == m_themes.end()) return fallback;
     const auto c = t->second.find(token);
     return c == t->second.end() ? fallback : c->second;
@@ -99,6 +99,14 @@ float ThemeTokens::px(std::string_view section, std::string_view token, float fa
 
 std::function<Color(Color)> ThemeTokens::boardColors(std::string_view theme, std::string_view accent) const {
     if (theme == "amber" || !hasTheme(theme)) return {};
+    if (theme == kDarkest)
+        return [dark = boardColors("dark", accent)](Color c) {
+            const Color as = dark(c);
+            const int top = std::max({as.r(), as.g(), as.b()}), low = std::min({as.r(), as.g(), as.b()});
+            if (as.a() < 0xFF || top - low > 8 || top >= 0x50) return as;
+            const auto down = [top](std::uint8_t v) { return std::uint32_t(std::lround(v * (0.55 + 0.45 * top / 80.0))); };
+            return Color{(down(as.r()) << 24) | (down(as.g()) << 16) | (down(as.b()) << 8) | 0xFFu};
+        };
     // Each opaque colour of the dark theme -> the token holding it; the grey ramp first (color-gray-*), so a grey
     // moves to the same step of the target theme's ramp.
     std::map<std::uint32_t, std::string> tokenOf;

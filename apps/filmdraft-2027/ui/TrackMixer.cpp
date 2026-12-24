@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <set>
 
+#include "draftui/Gauges.h"
 #include "AudioFxRows.h"
 #include "Editor.h"
 #include "Style.h"
@@ -65,23 +66,8 @@ const Json& Editor::soundEffects() {
 // A round control: the arc of what it can be, the part up to its value, and its hand.
 void Editor::paintKnob(const std::string& id, float cx, float cy, float radius, double t, bool fromMiddle, bool live, std::function<void(double)> set,
                        std::function<void()> let, std::function<void()> home) {
-    constexpr double kFrom = 2.35619449, kSweep = 4.71238898;  // from the lower left round to the lower right
-    const auto spot = [&](double at, float r) {
-        const double a = kFrom + at * kSweep;
-        return Canvas::Point{cx + float(std::cos(a)) * r, cy + float(std::sin(a)) * r};
-    };
-    const auto arc = [&](double a, double z, Color c) {
-        if (z - a < 1e-3) return;
-        std::vector<Canvas::Point> way;
-        const int n = std::max(2, int((z - a) * 40));
-        for (int i = 0; i <= n; ++i) way.push_back(spot(a + (z - a) * i / n, radius));
-        m_c->polyline(way, 2.5f, T(c));
-    };
     t = std::clamp(t, 0.0, 1.0);
-    arc(0, 1, C::sliderTrack);
-    arc(fromMiddle ? std::min(0.5, t) : 0, fromMiddle ? std::max(0.5, t) : t, live ? C::accent : C::textOff);
-    m_c->fillRoundRect({cx - radius + 4, cy - radius + 4, 2 * radius - 8, 2 * radius - 8}, radius - 4, T(hot(id) ? C::controlRaised : C::control));
-    m_c->polyline({spot(t, 2), spot(t, radius - 5)}, 2, T(live ? C::textStrong : C::textOff));
+    draftui::drawKnob(*m_c, {cx, cy, radius, t, fromMiddle, hot(id), live}, [this](Color c) { return T(c); });
     if (!live) return;
     auto& h = hit({cx - radius - 2, cy - radius - 2, 2 * radius + 4, 2 * radius + 4}, id, Cursor::SizeNS);
     h.down = [this, t, set, let](const Mouse& m) {
@@ -487,27 +473,14 @@ void Editor::paintAudioMixer(const Rect& b) {
             m_c->fillRect({sx - 2, std::round(yOf(db)), named ? 7.f : 4.f, 1}, T(db == 0 ? C::textMuted : named ? C::rulerMajor : C::rulerMinor));
             if (named) text(db == int(kFloor) ? "-\u221e" : std::to_string(db), {sx + 6, yOf(db) - 6, 22, 12}, 9.5f, db == 0 ? C::text : C::textFaint, 400, 2);
         }
-        m_c->fillRoundRect({fx0 - 2, ft - 4, 4, h + 8}, 2, T(C::field));
+        const auto themed = [this](Color c) { return T(c); };
+        draftui::drawFaderLine(*m_c, fx0, ft, h, themed);
         const StripLevel l = m_stripLevels.count(id) ? m_stripLevels[id] : StripLevel{};
-        for (std::size_t c = 0; c < 2; ++c) {
-            const float bx = mx + float(c) * 12, v = l.now[c], held = l.held[c];
-            m_c->fillRect({bx, ft - 7, 11, 4}, T(held >= 0.9999f ? C::meterRed : C::meterBack));
-            m_c->fillRect({bx, ft, 11, h}, T(C::meterBack));
-            if (v > 0.001f) {
-                const float at = yOf(20 * std::log10(v)), yellow = yOf(-18), red = yOf(-6);
-                m_c->fillRect({bx, std::max(at, yellow), 11, std::max(0.f, ft + h - std::max(at, yellow))}, T(C::meterGreen));
-                if (at < yellow) m_c->fillRect({bx, std::max(at, red), 11, yellow - std::max(at, red)}, T(C::meterYellow));
-                if (at < red) m_c->fillRect({bx, at, 11, red - at}, T(C::meterRed));
-            }
-            if (held > 0.001f) m_c->fillRect({bx, yOf(20 * std::log10(held)) - 1, 11, 2}, T(C::peak));
-        }
+        for (std::size_t c = 0; c < 2; ++c) draftui::drawLevel(*m_c, {.x = mx + float(c) * 12, .top = ft, .height = h, .now = l.now[c], .held = l.held[c]}, yOf, themed);
         const double db = s.at("volumeDb").asNumber();
         const std::string grip = "mix:fader:" + sid;
         const float gy = yOf(db);
-        const Rect g{fx0 - 11, gy - 8, 22, 16};
-        m_c->fillRoundRect({g.x, g.y + 2, g.w, g.h}, 3, rgba(0x00000066));
-        m_c->fillRoundRect(g, 3, T(hot(grip) ? C::textStrong : C::text));
-        m_c->fillRect({g.x + 3, gy - 0.5f, g.w - 6, 1.5f}, T(C::panel));
+        draftui::drawFaderGrip(*m_c, fx0, gy, hot(grip), themed);
         auto& hand = hit({fx0 - 13, ft - 8, 26, h + 16}, grip, Cursor::SizeNS);
         hand.down = [this, s, ft, h, id, gy](const Mouse& m) {
             const float grab = std::fabs(m.y - gy) <= 9 ? m.y - gy : 0;  // on the grip it comes along as it was taken; elsewhere it jumps there
