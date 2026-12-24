@@ -1,6 +1,7 @@
 // Isolated media decoding (stage 3 of the qassimz-core merge). On Windows these run against the real worker the
 // build staged beside qd-tests.exe, with the production posture: digest-pinned binary, AppContainer, pinned codecs.
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -201,6 +202,32 @@ STEST(sandbox_refuses_a_file_reached_through_a_link) {
     if (ec) return;  // creating symbolic links needs Developer Mode or elevation; nothing to test then
     const auto r = started.value()->firstFrame(u8(link));
     SCHECK(r.verdict == SandboxVerdict::Rejected);
+}
+
+STEST(sandbox_follows_a_linked_folder_and_still_refuses_a_linked_file) {
+    const fs::path dir = fs::temp_directory_path() / "qd_sandbox_folder_link";
+    std::error_code ec;
+    fs::remove(dir / "library", ec);  // the junction alone, never what it leads to
+    fs::remove_all(dir, ec);
+    fs::create_directories(dir / "real");
+    fs::copy_file(fixtureClip(), dir / "real" / "clip.mp4", ec);
+    // A junction, which needs no rights a person does not have.
+    const std::string made = "cmd /c mklink /J \"" + (dir / "library").string() + "\" \"" + (dir / "real").string() + "\" >nul";
+    if (std::system(made.c_str()) != 0) return;  // a volume that has none
+    auto started = MediaSandbox::start(u8(sandboxDir("folder-link")));
+    SCHECK(started.ok());
+    if (!started) return;
+    auto& box = *started.value();
+    const auto r = box.firstFrame(u8(dir / "library" / "clip.mp4"));
+    if (r.verdict != SandboxVerdict::Ok) std::printf("  %s\n", r.reason.c_str());
+    SCHECK(r.verdict == SandboxVerdict::Ok && r.width > 0);
+    // What is refused in the real folder is refused through the link: nothing there, a folder, an empty file.
+    SCHECK(box.firstFrame(u8(dir / "library" / "missing.mp4")).verdict == SandboxVerdict::Rejected);
+    fs::create_directories(dir / "real" / "folder.mp4");
+    SCHECK(box.firstFrame(u8(dir / "library" / "folder.mp4")).verdict == SandboxVerdict::Rejected);
+    { std::ofstream(dir / "real" / "empty.mp4"); }
+    SCHECK(box.firstFrame(u8(dir / "library" / "empty.mp4")).verdict == SandboxVerdict::Rejected);
+    fs::remove(dir / "library", ec);
 }
 
 STEST(sandbox_c_api_round_trip) {

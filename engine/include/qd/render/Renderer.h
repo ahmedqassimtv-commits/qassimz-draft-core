@@ -83,6 +83,7 @@ public:
         std::function<void(double progress)> onProgress;
         std::function<void(const std::string& encoder)> onEncoder; // which encoder was picked (GPU or CPU)
         const std::atomic<bool>* cancel = nullptr;
+        int width = 0;  // the file's width when it is less than the sequence's; the height follows. 0 = the sequence's size
         // Frames rendered at the same time while the encoder writes (0 = the performance profile's choice).
         int renderWorkers = 0;
         // Premiere's "Use Previews": green frames come from the render cache instead of being rendered again.

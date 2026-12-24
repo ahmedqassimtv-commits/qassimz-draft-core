@@ -44,6 +44,30 @@ std::string describe(const qcore::error& e) {
     return e.message.empty() ? ("error " + std::to_string(e.code)) : e.message;
 }
 
+bool onFixedDrive(const std::filesystem::path& file) {
+    const auto& root = file.root_name().native();
+    return file.is_absolute() && root.size() == 2U && root[1] == L':' && ::GetDriveTypeW(file.root_path().c_str()) == DRIVE_FIXED;
+}
+
+// Where the file really is. A person keeps whole folders behind a link (a drive that filled up, a library moved to
+// another disk), so the folder is followed to its real place and every check below is then made there: a fixed local
+// drive, no reparse point anywhere on the way, a regular file. The file itself is not followed: a link in place of
+// a file is refused as before. A folder that cannot be followed is left as it was given, for the checks to refuse.
+std::filesystem::path behindFolderLinks(const std::filesystem::path& file) {
+    if (!onFixedDrive(file) || !file.has_filename()) return file;  // nothing off this computer is even asked for
+    const HANDLE raw = ::CreateFileW(file.parent_path().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (raw == INVALID_HANDLE_VALUE) return file;
+    const sec::unique_file_handle folder(raw);
+    std::wstring real(32768, L'\0');
+    const DWORD n = ::GetFinalPathNameByHandleW(folder.native_handle(), real.data(), static_cast<DWORD>(real.size()), FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);
+    if (n == 0 || n >= real.size()) return file;
+    real.resize(n);
+    // \\?\D:\folder is a drive; \\?\UNC\... is another computer, and the drive check refuses it.
+    if (real.rfind(L"\\\\?\\", 0) != 0 || real.size() < 7 || real[5] != L':') return std::filesystem::path(real) / file.filename();
+    return std::filesystem::path(real.substr(4)) / file.filename();
+}
+
 SandboxResult verdict(SandboxVerdict v, std::string reason) {
     SandboxResult r;
     r.verdict = v;
@@ -115,7 +139,7 @@ SandboxStatus MediaSandbox::status() const {
 
 SandboxResult MediaSandbox::firstFrame(const std::string& path, std::chrono::milliseconds timeout) {
     std::lock_guard serial(m_impl->requestMutex);
-    const std::filesystem::path file = pathFromUtf8(path);
+    const std::filesystem::path file = behindFolderLinks(pathFromUtf8(path));
 
     // A worker restarting after an earlier file is waited for (bounded), so a later file is never blamed for
     // a crash it did not cause. Only a worker that was running when this request went out can be "Crashed".
@@ -131,9 +155,7 @@ SandboxResult MediaSandbox::firstFrame(const std::string& path, std::chrono::mil
     }
 
     // The same gate qcore's host applies before granting a file to the worker.
-    const auto root = file.root_name().native();
-    if (!file.is_absolute() || root.size() != 2U || root[1] != L':' ||
-        ::GetDriveTypeW(file.root_path().c_str()) != DRIVE_FIXED)
+    if (!onFixedDrive(file))
         return verdict(SandboxVerdict::Rejected, "only files on a local fixed drive are opened");
     auto opened = sec::open_file_no_reparse(file);
     if (!opened.has_value()) return verdict(SandboxVerdict::Rejected, describe(opened.error()));

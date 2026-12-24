@@ -50,10 +50,23 @@ bool isMedia(const fs::path& p) {
                                  ".flac", ".aif", ".aiff", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".psd", ".exr", ".webp"};
     return std::any_of(std::begin(exts), std::end(exts), [&](const char* x) { return e == x; });
 }
-// Quality steps (CRF and the bitrate it tends to). The formats themselves come from the engine
-// (qd_export_formats_json): the page lists what the engine can write here, never a table of its own.
-struct Quality { const char* label; int crf; double mbpsAt1080; };
-const Quality kQualities[] = {{"High bitrate", 16, 24}, {"Medium bitrate", 20, 12}, {"Low bitrate", 26, 5}};
+// The presets: a rate for 1080p at 30 frames, which follows the size and the rate of the sequence (adaptive), and a size
+// of its own where the name says one. crf: what the same preset asks of a format that is coded by quality.
+struct Preset { const char* label; double target, most; int height, crf; };
+const Preset kPresets[] = {{"Match Source - Adaptive High Bitrate", 10, 12, 0, 18}, {"Match Source - Adaptive Medium Bitrate", 5, 6, 0, 22},
+                           {"Match Source - Adaptive Low Bitrate", 2.5, 3, 0, 26},  {"High Quality 2160p 4K", 10, 12, 2160, 18},
+                           {"High Quality 1080p HD", 16, 20, 1080, 16},             {"High Quality 720p HD", 16, 20, 720, 16}};
+const int kSampleRates[] = {48000, 44100, 32000}, kAudioKbps[] = {320, 256, 192, 160, 128, 96};
+const char* const kProfiles[] = {"high", "main", "baseline"};
+// Even sizes no larger than the sequence, with its proportions: what the renderer makes without inventing pixels.
+std::vector<int> exportWidths(int w, int h) {
+    std::vector<int> out{w};
+    for (const int lines : {2160, 1440, 1080, 720, 540, 480, 360}) {
+        const double wide = double(w) * lines / std::max(1, h);
+        if (lines < h && std::fabs(wide - std::lround(wide)) < 1e-6 && std::lround(wide) % 2 == 0) out.push_back(int(std::lround(wide)));
+    }
+    return out;
+}
 // The four groups the list is shown in, in this order.
 const char* const kGroupOrder[] = {"video", "audio", "sequence", "still"};
 const char* const kGroupNames[] = {"Video", "Audio only", "Image sequence", "Still image"};
@@ -359,6 +372,7 @@ const std::vector<Editor::ExportRow>& Editor::exportRows() {
                 r.label = f.at("label").asString();
                 r.group = group;
                 r.extension = f.at("extension").asString();
+                r.codec = f.at("codec").asString();
                 r.reason = f.at("reason").asString();
                 r.available = f.at("available").asBool();
                 r.hardware = f.at("hardware").asBool();
@@ -371,6 +385,24 @@ const std::vector<Editor::ExportRow>& Editor::exportRows() {
         }
     }
     return rows;
+}
+
+// The preset's numbers for this sequence, put in the fields; after that they are the person's to change.
+void Editor::applyExportPreset() {
+    const Preset& p = kPresets[std::size_t(std::clamp(m_exportChoice["preset"], 0, int(std::size(kPresets)) - 1))];
+    const std::vector<int> widths = exportWidths(m_seqW, m_seqH);
+    int width = m_seqW;
+    for (const int w : widths)
+        if (p.height && std::lround(double(w) * m_seqH / m_seqW) == p.height) width = w;
+    m_exportChoice["size"] = int(std::find(widths.begin(), widths.end(), width) - widths.begin());
+    const double lines = double(width) * m_seqH / m_seqW, load = double(width) * lines / (1920.0 * 1080.0) * std::max(1.0, m_fps / 30.0);
+    // A preset with a size is for that size already, except for 4K, which carries the adaptive rate.
+    const double k = p.height && p.height < 2160 ? 1.0 : std::max(0.1, load);
+    m_exportNumber["target"] = std::clamp(std::round(p.target * k * 10) / 10, 0.2, 240.0);
+    m_exportNumber["most"] = std::clamp(std::round(p.most * k * 10) / 10, 0.2, 240.0);
+    m_exportChoice["rate"] = 1;  // VBR, 1 pass
+    m_exportFlags["keys"] = false;
+    m_exportSize = {m_seqW, m_seqH};
 }
 
 void Editor::paintExportPage(const Rect& a) {
@@ -418,9 +450,13 @@ void Editor::paintExportPage(const Rect& a) {
     });
     ry += 28;
     std::vector<std::string> presets;
-    for (const auto& q : kQualities) presets.push_back(std::string("Match Source · ") + q.label);
+    for (const auto& p : kPresets) presets.push_back(p.label);
+    if (!m_exportNumber.count("target") || m_exportSize != std::pair{m_seqW, m_seqH}) applyExportPreset();
     label("Preset");
-    choiceField("exp:preset", {fx, ry, fw, 24}, presets, m_exportChoice["quality"]);
+    choiceField("exp:preset", {fx, ry, fw, 24}, presets, m_exportChoice["preset"], [this](int i) {
+        m_exportChoice["preset"] = i;
+        applyExportPreset();
+    });
     ry += 28;
     // Format: the engine's list, grouped video / audio-only / image sequence / still, with the extension each one
     // writes. A format this machine cannot run is not offered; the line under the field says which ones and why,
@@ -446,7 +482,7 @@ void Editor::paintExportPage(const Rect& a) {
     if (rowId != m_exportLastFormat) {
         m_exportLastFormat = rowId;
         m_exportChoice["aformat"] = 0;
-        m_exportChoice["abitrate"] = 1;  // 192 kbit/s
+        m_exportChoice["abitrate"] = 0;  // 320 kbps, as Premiere's presets have it
     }
     // A field the engine cannot honour: drawn like a field, muted, with no hit area and the reason under it.
     auto fixedField = [&](float y, const std::string& shown, const std::string& why) {
@@ -484,101 +520,203 @@ void Editor::paintExportPage(const Rect& a) {
         }
     }
     ry += 13;
-    m_c->fillRect({sx, ry - 6, sw, 1}, T(C::barBorder));
-    auto section = [&](const char* s) {
-        icon("chevron-down", {lx + 2, ry + 3, 10, 10}, C::textMuted);
-        text(s, {sx + 27, ry, 200, 14}, 12, C::textStrong, 600);
+    // From here down the settings are longer than the window: they scroll, in the order and with the names Premiere
+    // gives them, so a person who knows that page knows this one. What cannot be done here stays visible and says why.
+    const float listTop = ry - 6;
+    const Rect list{sx, listTop, sw - 1, a.bottom() - listTop};
+    m_c->fillRect({sx, listTop, sw, 1}, T(C::barBorder));
+    m_c->pushClip(list);
+    const std::size_t firstHit = m_nextHits.size();
+    ry = listTop + 6 - m_exportScroll;
+    const float startY = ry;
+    auto section = [&](const char* s, const char* key, bool can = true) {
+        const bool open = can && !m_exportFlags[std::string("shut:") + key];
+        icon(open ? "chevron-down" : "chevron-right", {lx + 2, ry + 3, 10, 10}, C::textMuted);
+        text(s, {sx + 27, ry, 200, 14}, 12, can ? C::textStrong : C::textOff, 600);
+        if (can) hit({sx, ry - 4, sw - 16, 24}, std::string("exp:section:") + key, Cursor::Hand).down = [this, k = std::string("shut:") + key](const Mouse&) { m_exportFlags[k] = !m_exportFlags[k]; };
         ry += 28;
+        return open;
     };
-    section("Video");
-    // The picture is the sequence's: the engine renders it and writes it at the size and rate the sequence has, so
-    // these two say what that is instead of offering a choice that would reach nothing.
-    label("Frame size");
-    char fsz[64];
-    std::snprintf(fsz, sizeof fsz, "%d × %d (the sequence's)", m_seqW, m_seqH);
-    fixedField(ry, fsz, "written at the sequence's size");
-    ry += 40;
-    label("Frame rate");
-    char fr[64];
-    std::snprintf(fr, sizeof fr, "%.3g fps (the sequence's)", m_fps);
-    fixedField(ry, fr, "written at the sequence's rate");
-    ry += 40;
-    const Quality& q = kQualities[std::size_t(std::clamp(m_exportChoice["quality"], 0, 2))];
-    const double mbps = q.mbpsAt1080 * double(m_seqW) * m_seqH / (1920.0 * 1080.0) * (m_exportChoice["format"] == 0 ? 1.0 : 0.6);
-    // The format's own encoder decides whether the quality setting can do anything: OpenH264, the LGPL build's
-    // software H.264, ignores it completely (measured: two qualities, the same file). Rather than draw a control that
-    // changes nothing, the page says why in place.
-    const bool onGpu = row && row->gpuQuality && m_exportChoice["encoding"] == 0;
-    if (row && !row->qualityControl && !onGpu) {
-        label("Quality");
-        fixedField(ry, "fixed by the encoder", row->qualityReason);
-        ry += 40;
-    } else {
-        char br[64];
-        std::snprintf(br, sizeof br, "Constant quality (CRF %d) · about %.0f Mbps", q.crf, mbps);
-        label("Bitrate");
-        choiceField("exp:bitrate", {fx, ry, fw, 24}, presets.empty() ? std::vector<std::string>{} : std::vector<std::string>{br}, m_exportChoice["bitrate"]);
+    auto heading = [&](const char* s) {
+        text(s, {lx, ry + 2, 250, 14}, 11.5f, C::textStrong);
+        ry += 22;
+    };
+    auto divider = [&] {
+        ry += 6;
+        m_c->fillRect({sx, ry, sw, 1}, T(C::barBorder));
+        ry += 12;
+    };
+    auto number = [&](const char* name, const char* key, double lo, double hi, bool whole) {
+        const double v = m_exportNumber[key];
+        char shown[24];
+        std::snprintf(shown, sizeof shown, whole ? "%.0f" : "%.1f", v);
+        text(name, {lx, ry + 1, 160, 14}, 12, C::textMuted);
+        // The low end is where the choices are, so the track is spread by its square root.
+        sliderRow(std::string("exp:") + key, {lx + 150, ry, fx + fw - lx - 150 + 14, 20}, "", std::sqrt(v), std::sqrt(lo), std::sqrt(hi), shown,
+                  [this, key = std::string(key), whole](double r) { m_exportNumber[key] = whole ? std::round(r * r) : std::round(r * r * 10) / 10; }, nullptr, true, lx + 156, 150);
+        ry += 26;
+    };
+    const bool moving = row && row->group == "video";
+    const bool byProfile = moving && (row->codec == "prores_ks" || row->codec == "dnxhd");
+    const bool h264 = moving && row->codec == "h264";
+    const std::vector<int> widths = exportWidths(m_seqW, m_seqH);
+    m_exportChoice["size"] = std::clamp(m_exportChoice["size"], 0, int(widths.size()) - 1);
+    // What the file will take, whether or not its section is open.
+    const double mbps = !moving ? 0 : byProfile ? 147.0 * m_seqW * m_seqH / (1920.0 * 1080.0) * m_fps / 24.0 : m_exportNumber["target"];
+    if (section("Video", "video", moving)) {
+        heading("Basic Video Settings");
+        const Rect match{fx + fw - 104, ry - 24, 104, 22};
+        m_c->fillRoundRect(match, 11, T(hot("exp:match") ? C::controlRaised : C::control));
+        text("Match Source", match, 11.5f, C::textStrong, 400, 1);
+        hit(match, "exp:match", Cursor::Hand).down = [this](const Mouse&) { m_exportChoice["size"] = 0; };
+        label("Frame Size");
+        std::vector<std::string> sizes;
+        for (const int w : widths) sizes.push_back(std::to_string(w) + " x " + std::to_string(std::lround(double(w) * m_seqH / m_seqW)));
+        choiceField("exp:size", {fx, ry, fw, 24}, sizes, m_exportChoice["size"]);
         ry += 28;
+        char fr[64];
+        std::snprintf(fr, sizeof fr, "%.5g", m_fps);
+        label("Frame Rate");
+        fixedField(ry, fr, "the sequence's");
+        ry += 40;
+        label("Field Order");
+        fixedField(ry, "Progressive", "");
+        ry += 28;
+        label("Aspect");
+        fixedField(ry, "Square Pixels (1.0)", "");
+        ry += 32;
+        bool maxDepth = false;
+        checkBox("exp:depth", lx, ry, maxDepth, "Render at Maximum Depth", false);
+        text("this format is written with 8 bits a channel", {lx + 24, ry + 17, sw - 40, 12}, 10.5f, C::textFaint);
+        ry += 38;
+        heading("Encoding Settings");
+        label("Performance");
+        choiceField("exp:encoding", {fx, ry, fw, 24}, {"Hardware Encoding", "Software Encoding"}, m_exportChoice["encoding"]);
+        ry += 28;
+        if (h264) {
+            label("Profile");
+            choiceField("exp:profile", {fx, ry, fw, 24}, {"High", "Main", "Baseline"}, m_exportChoice["profile"]);
+            ry += 28;
+            label("Level");
+            fixedField(ry, "Set by the size and the bitrate", "");
+            ry += 34;
+        } else {
+            ry += 6;
+        }
+        heading("Bitrate Settings");
+        if (byProfile) {
+            label("Bitrate");
+            fixedField(ry, "Set by the format's profile", "");
+            ry += 34;
+        } else {
+            text("Bitrate Encoding", {lx, ry + 5, 100, 14}, 12, C::textMuted);
+            choiceField("exp:rate", {fx, ry, fw, 24}, {"CBR", "VBR, 1 pass"}, m_exportChoice["rate"]);
+            text("VBR, 2 pass: no encoder in this program makes a second pass", {fx, ry + 26, fw, 12}, 10.5f, C::textFaint);
+            ry += 46;
+            number("Target Bitrate [Mbps]", "target", 0.2, 240, false);
+            if (m_exportChoice["rate"] == 1) {
+                m_exportNumber["most"] = std::max(m_exportNumber["most"], m_exportNumber["target"]);
+                number("Maximum Bitrate [Mbps]", "most", 0.2, 240, false);
+            }
+            ry += 6;
+            heading("Advanced Settings");
+            checkBox("exp:keys", lx, ry, m_exportFlags["keys"], "Key Frame Distance", true);
+            ry += 26;
+            if (m_exportFlags["keys"]) {
+                if (!m_exportNumber.count("distance")) m_exportNumber["distance"] = std::round(m_fps * 2);
+                number("Frames", "distance", 1, 300, true);
+            }
+        }
     }
-    label("Encoding");
-    choiceField("exp:encoding", {fx, ry, fw, 24}, {"Hardware (when there is one)", "Software"}, m_exportChoice["encoding"]);
-    ry += 33;
-    bool maxDepth = false;
-    checkBox("exp:depth", lx + 12, ry, maxDepth, "Render at maximum depth", false);
-    text("the render path is 8-bit: a video file cannot carry more", {lx + 12, ry + 18, sw - 40, 12}, 10.5f, C::textFaint);
-    ry += 41;
-    m_c->fillRect({sx, ry - 6, sw, 1}, T(C::barBorder));
-    section("Audio");
+    divider();
     // Only the sound codings this container takes (the list's audioOptions): a container handed one it refuses
     // fails at write header, which is the failure this page exists to prevent.
     std::vector<std::string> audioLabels, audioCodecs;
     if (row)
-        for (const auto& a : row->audioOptions) {
-            audioLabels.push_back(a.label);
-            audioCodecs.push_back(a.codec);
+        for (const auto& o : row->audioOptions) {
+            audioLabels.push_back(o.label.substr(0, o.label.find(" 192")));
+            audioCodecs.push_back(o.codec);
         }
     const bool hasSound = !audioLabels.empty();
-    label("Format");
-    if (hasSound) {
-        m_exportChoice["aformat"] = std::clamp(m_exportChoice["aformat"], 0, int(audioLabels.size()) - 1);
-        choiceField("exp:aformat", {fx, ry, fw, 24}, audioLabels, m_exportChoice["aformat"]);
-        ry += 28;
-    } else {
-        fixedField(ry, "No sound in this format", "");
-        ry += 40;
-    }
-    label("Sample rate");
-    fixedField(ry, "48 kHz (the sequence's)", "written at the sequence's rate");
-    ry += 40;
-    label("Bitrate");
+    m_exportChoice["aformat"] = std::clamp(m_exportChoice["aformat"], 0, std::max(0, int(audioLabels.size()) - 1));
+    m_exportChoice["abitrate"] = std::clamp(m_exportChoice["abitrate"], 0, int(std::size(kAudioKbps)) - 1);
     // A lossless coding carries the samples themselves: a bit rate means nothing to it, so it is not offered.
     const std::string audioCodec = hasSound ? audioCodecs[std::size_t(m_exportChoice["aformat"])] : std::string();
-    const bool lossy = audioCodec == "aac" || audioCodec == "libmp3lame" || audioCodec == "libopus" ||
-                       audioCodec == "libvorbis";
-    if (lossy) {
-        choiceField("exp:abitrate", {fx, ry, fw, 24}, {"128 kbit/s", "192 kbit/s", "256 kbit/s", "320 kbit/s"},
-                    m_exportChoice["abitrate"]);
+    const bool lossy = audioCodec == "aac" || audioCodec == "libmp3lame" || audioCodec == "libopus" || audioCodec == "libvorbis";
+    const double kbps = !hasSound ? 0 : lossy ? kAudioKbps[std::size_t(m_exportChoice["abitrate"])] : 1536;
+    if (section("Audio", "audio", hasSound)) {
+        heading("Audio Format Settings");
+        label("Audio Format");
+        choiceField("exp:aformat", {fx, ry, fw, 24}, audioLabels, m_exportChoice["aformat"]);
+        ry += 32;
+        heading("Basic Audio Settings");
+        label("Sample Rate");
+        if (audioCodec == "libopus") fixedField(ry, "48000 Hz", "");
+        else choiceField("exp:arate", {fx, ry, fw, 24}, {"48000 Hz", "44100 Hz", "32000 Hz"}, m_exportChoice["arate"]);
         ry += 28;
-    } else {
-        fixedField(ry, "Lossless: no bit rate", "");
-        ry += 40;
+        label("Channels");
+        choiceField("exp:channels", {fx, ry, fw, 24}, {"Stereo", "Mono"}, m_exportChoice["channels"]);
+        ry += 32;
+        heading("Bitrate Settings");
+        label("Bitrate [kbps]");
+        if (lossy) {
+            std::vector<std::string> rates;
+            for (const int r : kAudioKbps) rates.push_back(std::to_string(r));
+            choiceField("exp:abitrate", {fx, ry, fw, 24}, rates, m_exportChoice["abitrate"]);
+        } else {
+            fixedField(ry, "Uncompressed", "");
+        }
+        ry += 28;
     }
-    ry += 11;
-    for (const char* s : {"Captions", "Effects", "Metadata", "General"}) {
-        m_c->fillRect({sx, ry - 6, sw, 1}, T(C::barBorder));
-        icon("chevron-right", {lx + 2, ry + 7, 10, 10}, C::textMuted);
-        text(s, {sx + 27, ry + 4, 200, 14}, 12, C::textStrong, 600);
-        ry += 39;
+    divider();
+    for (const char* name : {"Multiplexer", "Captions", "Effects", "Metadata"}) {
+        (void)section(name, name, false);
+        ry -= 6;
+        divider();
     }
+    if (section("General", "general")) {
+        checkBox("exp:import", lx, ry, m_exportFlags["import"], "Import Into Project", true);
+        ry += 24;
+        checkBox("exp:previews", lx, ry, m_exportFlags["previews"], "Use Previews", true);
+        ry += 24;
+        bool proxies = false;
+        checkBox("exp:useproxies", lx, ry, proxies, "Use Proxies", false);
+        text("an export always reads the original media", {lx + 24, ry + 17, sw - 40, 12}, 10.5f, C::textFaint);
+        ry += 36;
+    }
+    m_c->popClip();
+    const float content = ry - startY + 12;
+    m_exportScroll = std::clamp(m_exportScroll, 0.f, std::max(0.f, content - list.h));
+    // What has scrolled under the fixed part cannot be pressed there, and the wheel works over all of it.
+    m_nextHits.erase(std::remove_if(m_nextHits.begin() + std::ptrdiff_t(firstHit), m_nextHits.end(),
+                                    [&](const Hit& h) { return h.r.y + h.r.h / 2 < list.y || h.r.y > list.bottom(); }), m_nextHits.end());
+    const auto roll = [this](float n, unsigned) { m_exportScroll = std::max(0.f, m_exportScroll - n * 48); };
+    for (std::size_t i = firstHit; i < m_nextHits.size(); ++i)
+        if (!m_nextHits[i].wheel) m_nextHits[i].wheel = roll;
+    if (content > list.h) {
+        const float th = std::max(28.f, list.h * list.h / content);
+        m_c->fillRoundRect({sx + sw - 8, list.y + (list.h - th) * (m_exportScroll / (content - list.h)), 4, th}, 2, T(C::controlRaised));
+    }
+    Hit under;
+    under.r = list;
+    under.id = "exp:list";
+    under.wheel = roll;
+    under.mirrored = m_mirrored;
+    m_nextHits.insert(m_nextHits.begin() + std::ptrdiff_t(firstHit), std::move(under));  // under the fields, not over them
     // Preview (the rest): range and scaling, the picture at the preview time, its scrub bar.
     const Rect pv{sx + sw, top, a.right() - sx - sw, a.bottom() - top};
     m_c->fillRect(pv, T(rgb(0x161616)));
     m_c->fillRect({pv.x, top + 40, pv.w, 1}, T(C::barBorder));
-    text("Preview", {pv.x + 16, top + 12, 200, 16}, 13, C::textStrong, 600);
-    text("Range", {pv.right() - 401, top + 13, 44, 14}, 12, C::textMuted);
-    choiceField("exp:range", {pv.right() - 356, top + 8, 150, 24}, {"Entire source", "Source In/Out"}, m_exportChoice["range"]);
-    text("Scaling", {pv.right() - 196, top + 13, 48, 14}, 12, C::textMuted);
-    choiceField("exp:scaling", {pv.right() - 146, top + 8, 130, 24}, {"Scale to fit"}, m_exportChoice["scaling"]);
+    // Narrower, the title goes first and then the words beside the lists, which say what they are themselves.
+    const bool words = pv.w >= 420;
+    const float rangeW = words ? 150.f : (pv.w - 40) / 2, scaleW = words ? 130.f : (pv.w - 40) / 2;
+    if (pv.w >= 500) text("Preview", {pv.x + 16, top + 12, 80, 16}, 13, C::textStrong, 600);
+    if (words) {
+        text("Range", {pv.right() - 401, top + 13, 44, 14}, 12, C::textMuted);
+        text("Scaling", {pv.right() - 196, top + 13, 48, 14}, 12, C::textMuted);
+    }
+    choiceField("exp:range", {words ? pv.right() - 356 : pv.x + 16, top + 8, rangeW, 24}, {"Entire source", "Source In/Out"}, m_exportChoice["range"]);
+    choiceField("exp:scaling", {pv.right() - 16 - scaleW, top + 8, scaleW, 24}, {"Scale to fit"}, m_exportChoice["scaling"]);
     const Rect picture{pv.x + 20, top + 60, pv.w - 40, pv.h - 60 - 65 - 46};
     m_c->fillRect(picture, T(C::pasteboard));
     {
@@ -605,13 +743,13 @@ void Editor::paintExportPage(const Rect& a) {
     m_c->fillRect({pv.x, fy, pv.w, 65}, T(C::bar));
     m_c->fillRect({pv.x, fy, pv.w, 1}, T(C::barBorder));
     const double range = m_exportChoice["range"] == 1 && m_in >= 0 && m_out > m_in ? m_out - m_in : m_duration;
-    text("Estimated file size", {pv.x + 20, fy + 18, 120, 14}, 11.5f, C::textFaint);
-    text(m_duration > 0 ? bytes((mbps + 0.32) * 1e6 / 8 * range) : "—", {pv.x + 20, fy + 33, 120, 16}, 13, C::textStrong);
+    text("Estimated File Size", {pv.x + 20, fy + 18, 120, 14}, 11.5f, C::textFaint);
+    text(m_duration > 0 ? bytes((mbps + kbps / 1000) * 1e6 / 8 * range) : "—", {pv.x + 20, fy + 33, 120, 16}, 13, C::textStrong);
     std::string outs;
     for (const auto& d : dests)
         if (d.available && m_exportFlags[d.key]) outs += (outs.empty() ? "" : " · ") + std::string(d.label);
     text("Outputs", {pv.x + 129, fy + 18, 80, 14}, 11.5f, C::textFaint);
-    text(outs.empty() ? "Nothing chosen" : outs, {pv.x + 129, fy + 33, S::fit(pv.w - 429), 16}, 13, C::textStrong);
+    text(outs.empty() ? "Nothing chosen" : outs, {pv.x + 129, fy + 33, S::fit(pv.w - 129 - (m_exporting ? 300 : 120)), 16}, 13, C::textStrong);
     if (m_exporting) {
         const Rect prog{pv.right() - 280, fy + 28, 180, 6};
         m_c->fillRoundRect(prog, 3, T(C::sliderTrack));
@@ -639,7 +777,8 @@ void Editor::exportFromPage() {
         return;
     }
     const ExportRow& f = *offered[std::size_t(std::clamp(m_exportChoice["format"], 0, int(offered.size()) - 1))];
-    const Quality& q = kQualities[std::size_t(std::clamp(m_exportChoice["quality"], 0, 2))];
+    if (!m_exportNumber.count("target") || m_exportSize != std::pair{m_seqW, m_seqH}) applyExportPreset();
+    const int crf = kPresets[std::size_t(std::clamp(m_exportChoice["preset"], 0, int(std::size(kPresets)) - 1))].crf;
     const fs::path dir = u8p(m_exportText["location"]);
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -662,7 +801,7 @@ void Editor::exportFromPage() {
     beginWork("Exporting", u8s(u8p(path).filename()));
     if (m_exportThread.joinable()) m_exportThread.join();
     const std::string id = f.id, name = base;
-    const int crf = q.crf, hardware = m_exportChoice["encoding"] == 0 ? 1 : 0;
+    const int hardware = m_exportChoice["encoding"] == 0 ? 1 : 0;
     // The sound the page shows: the coding the container takes, at the bit rate chosen.
     std::string audioCodec;
     for (const auto& r : rows) {
@@ -672,12 +811,28 @@ void Editor::exportFromPage() {
         if (!codecs.empty())
             audioCodec = codecs[std::size_t(std::clamp(m_exportChoice["aformat"], 0, int(codecs.size()) - 1))];
     }
-    static const int kBitrates[] = {128000, 192000, 256000, 320000};
-    const int audioBitrate = kBitrates[std::size_t(std::clamp(m_exportChoice["abitrate"], 0, 3))];
+    const int audioBitrate = 1000 * kAudioKbps[std::size_t(std::clamp(m_exportChoice["abitrate"], 0, int(std::size(kAudioKbps)) - 1))];
+    // The rest of what the page shows, as the engine takes it.
+    struct Rest { int rate = 0; double target = 0, most = 0; int keys = 0, width = 0, sampleRate = 0, channels = 0, previews = 0; std::string profile; } rest;
+    if (f.group == "video") {
+        const std::vector<int> widths = exportWidths(m_seqW, m_seqH);
+        rest.width = widths[std::size_t(std::clamp(m_exportChoice["size"], 0, int(widths.size()) - 1))];
+        if (f.codec != "prores_ks" && f.codec != "dnxhd") {
+            rest.rate = m_exportChoice["rate"] == 0 ? 1 : 2;
+            rest.target = m_exportNumber["target"];
+            rest.most = std::max(rest.target, m_exportNumber["most"]);
+            if (m_exportFlags["keys"]) rest.keys = int(m_exportNumber["distance"]);
+        }
+        if (f.codec == "h264") rest.profile = kProfiles[std::size_t(std::clamp(m_exportChoice["profile"], 0, 2))];
+        rest.previews = m_exportFlags["previews"] ? 1 : 0;
+    }
+    if (audioCodec != "libopus") rest.sampleRate = kSampleRates[std::size_t(std::clamp(m_exportChoice["arate"], 0, 2))];
+    rest.channels = m_exportChoice["channels"] == 1 ? 1 : 2;
+    const bool addToProject = m_exportFlags["import"] && !sequence;
     const bool inOut = m_exportChoice["range"] == 1 && m_in >= 0 && m_out > m_in;
     const double from = inOut ? m_in : 0.0;
     const double to = inOut ? m_out : 0.0;
-    m_exportThread = std::thread([this, path, name, id, crf, hardware, from, to, audioCodec, audioBitrate] {
+    m_exportThread = std::thread([this, path, name, id, crf, hardware, from, to, audioCodec, audioBitrate, rest, addToProject] {
         struct Ctx { Editor* e; };
         Ctx ctx{this};
         char encoder[64] = {};
@@ -696,6 +851,15 @@ void Editor::exportFromPage() {
         o.bit_depth = 0;
         o.audio_codec = audioCodec.c_str();
         o.audio_bitrate = audioBitrate;
+        o.rate_control = rest.rate;
+        o.target_mbps = rest.target;
+        o.max_mbps = rest.most;
+        o.key_frame_distance = rest.keys;
+        o.video_profile = rest.profile.c_str();
+        o.width = rest.width;
+        o.audio_sample_rate = rest.sampleRate;
+        o.audio_channels = rest.channels;
+        o.use_previews = rest.previews;
         const int ok = qd_export_run(m_project, m_seq, &o, encoder, int(sizeof encoder),
                                      [](double p, void* user) {
                                          auto* e = static_cast<Ctx*>(user)->e;
@@ -703,12 +867,13 @@ void Editor::exportFromPage() {
                                      },
                                      &ctx);
         const std::string err = ok == 1 ? std::string() : std::string(qd_last_error());
-        m_host.post([this, path, err] {
+        m_host.post([this, path, err, addToProject] {
             if (m_exportThread.joinable()) m_exportThread.join();
             m_exporting = false;
             m_host.invalidate();
             const WorkEnd end = endWork();
             if (end == WorkEnd::Quitting || (end == WorkEnd::Cancelled && !err.empty())) return;
+            if (err.empty() && addToProject) importFiles({path});
             logEvent(err.empty() ? "Export finished" : "Export failed", err.empty() ? u8s(u8p(path).filename()) : err);
             if (!err.empty()) m_host.ask("Export", "The export failed:\n" + err, 1);
             else if (m_host.ask("Export", "Exported:\n" + path + "\n\nShow it in its folder?", 2, {"Show", "Close"}) == 0) m_host.reveal(path);

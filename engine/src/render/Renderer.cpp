@@ -1135,8 +1135,18 @@ Result<void> Renderer::exportImageSequence(const Sequence& seq, const ImageSeque
 Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts) {
     if (opts.encode.audioOnly) return exportAudioOnly(seq, path, opts);
     EncodeSettings es = opts.encode;
-    es.width = seq.width;
-    es.height = seq.height;
+    // Smaller than the sequence (720p of a 1080p edit): rendered at that size, as a preview at a lower resolution is.
+    float quality = 1.0f;
+    if (opts.width > 0 && opts.width < seq.width) {
+        quality = (float(opts.width) + 0.01f) / float(seq.width);
+        es.width = std::max(2, int(float(seq.width) * quality));
+        es.height = std::max(2, int(float(seq.height) * quality));
+        if (es.width % 2 || es.height % 2) return makeError("this size does not come to an even number of lines: " + std::to_string(es.width) + " x " + std::to_string(es.height));
+        opts.smartRender = false;
+    } else {
+        es.width = seq.width;
+        es.height = seq.height;
+    }
     es.frameRate = seq.frameRate;
     es.audioFormat = seq.audioFormat;
     auto writerR = createMediaWriter(path, es);
@@ -1232,7 +1242,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
                         f = ahead.next++;
                     }
                     Result<ConstImagePtr> img = ConstImagePtr{};  // copied by the encoder thread: nothing to render
-                    if (!copyFrame(f)) img = renderers[size_t(i)]->renderFrame(seq, seq.frameRate.timeOfFrame(f), {});
+                    if (!copyFrame(f)) img = renderers[size_t(i)]->renderFrame(seq, seq.frameRate.timeOfFrame(f), {quality});
                     std::lock_guard lk(ahead.m);
                     ahead.done.emplace(f, std::move(img));
                     ahead.cv.notify_all();
@@ -1262,7 +1272,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
             ahead.consumed = f + 1;
             ahead.cv.notify_all();
         } else {
-            img = copyFrame(f) ? Result<ConstImagePtr>(ConstImagePtr{}) : renderFrame(seq, t, {});
+            img = copyFrame(f) ? Result<ConstImagePtr>(ConstImagePtr{}) : renderFrame(seq, t, {quality});
         }
         if (!img) return img.error();
         bool copied = false;
@@ -1276,7 +1286,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
             }
         }
         if (!copied) {
-            if (!img.value()) img = renderFrame(seq, t, {});  // planned as a copy but the copy failed
+            if (!img.value()) img = renderFrame(seq, t, {quality});  // planned as a copy but the copy failed
             if (!img) return img.error();
             if (auto r = writer.writeVideo(*img.value()); !r) return r;
         }

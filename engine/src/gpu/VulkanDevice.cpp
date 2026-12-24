@@ -376,6 +376,13 @@ public:
         return out;
     }
 
+    int kernelCount() const override { return static_cast<int>(std::size(kShaders)); }
+    void prepareKernel(int index) override {
+        if (index < 0 || index >= kernelCount()) return;
+        std::lock_guard lock(m_mutex);
+        (void)pipeline(kShaders[index].name);
+    }
+
     void dispatch(const Dispatch& d) override {
         std::lock_guard lock(m_mutex);
         Pipeline* p = pipeline(d.kernel);

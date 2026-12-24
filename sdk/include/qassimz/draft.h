@@ -534,7 +534,9 @@ QD_API int qd_frame_export_image(qd_project* p, qd_id seq, double time, const ch
  * Creating a GPU device can block for a long time on a driver, so the program must never do it from a thread that has
  * to stay responsive. qd_gpu_prepare starts creating the shared device on a worker and returns at once (idempotent);
  * qd_gpu_ready answers whether it exists and never creates one; qd_gpu_status_json says {"ready","error"} so the
- * program can tell the user why the picture is missing instead of showing a blank monitor. */
+ * program can tell the user why the picture is missing instead of showing a blank monitor. The worker goes on to
+ * compile the kernels the effects run on, so the first of them does not wait: "compiled" of "kernels", and "prepared"
+ * once there is nothing left to wait for, with a device or without one. */
 QD_API void qd_gpu_prepare(void);
 QD_API int qd_gpu_ready(void);
 QD_API const char* qd_gpu_status_json(void);
@@ -682,6 +684,16 @@ typedef struct qd_export_options {
      * coding the format's own audioOptions list contains is accepted; anything else is refused with the reason. */
     const char* audio_codec;
     int audio_bitrate;   /* 0 = 192 kbit/s */
+    /* The rest of what an export page sets. All 0 / NULL = as before these existed. */
+    int rate_control;    /* 0 = by quality (crf), 1 = CBR, 2 = VBR in one pass; an encoder set by a profile ignores it */
+    double target_mbps;  /* for CBR and VBR: megabits a second */
+    double max_mbps;     /* for VBR; under the target = the target */
+    int key_frame_distance; /* frames between key frames; 0 = two seconds */
+    const char* video_profile; /* H.264: "baseline", "main" or "high" ("" = the encoder's choice) */
+    int width;           /* the file's width when smaller than the sequence's (the height follows); 0 = the sequence's */
+    int audio_sample_rate; /* Hz; 0 = the sequence's */
+    int audio_channels;  /* 1 or 2; 0 = the sequence's */
+    int use_previews;    /* 1 = take the rendered previews where there are any */
 } qd_export_options;
 
 /* One export, whatever the format is: a video file, an audio file, an image sequence or a single still. The format

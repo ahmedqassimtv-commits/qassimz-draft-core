@@ -1144,3 +1144,56 @@ FTEST(filmdraft_a_render_can_be_cancelled_and_left) {
     left.host.queued = true;
     left.ed.renderForTests(0, 6);
 }
+
+// The Export page: the settings stand in Premiere's order and scroll, a preset fills the bit rates in, and the file is
+// written at the size, the rate and with the sound the page shows.
+FTEST(filmdraft_the_export_page_writes_what_it_shows) {
+    Desk d("qd-hands-export-page");
+    if (!d.ready) return;  // no drawing on this system
+    const auto press = [&](const std::string& id, const std::string& answer = {}) {
+        if (!answer.empty()) d.host.answers = {answer};
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    const auto shown = [&](const std::string& id) {
+        const auto all = d.ed.hitPlacesForTests();
+        const auto at = std::find_if(all.begin(), all.end(), [&](const auto& h) { return h.first == id; });
+        return at == all.end() ? -1.f : at->second.y;
+    };
+    const auto reveal = [&](const std::string& id) {
+        const auto [x, y] = d.spot("exp:list");
+        for (int i = 0; i < 40 && shown(id) < 0; ++i) {
+            d.ed.wheel(x, y, -1, 0);
+            d.paint();
+        }
+        FCHECK(shown(id) >= 0);
+    };
+    press("mode:Export");
+    FCHECK(shown("exp:preset") >= 0 && shown("exp:size") > shown("exp:preset"));
+    press("exp:preset", "2");  // Adaptive Low Bitrate
+    press("exp:size", "1");    // the next size under the sequence's
+    reveal("exp:rate");
+    press("exp:rate", "0");    // CBR: there is no maximum to set then
+    reveal("exp:target");
+    FCHECK(shown("exp:most") < 0);
+    reveal("exp:channels");
+    press("exp:channels", "1");
+    reveal("exp:previews");
+    // A section closes and opens again from its heading, and the fixed part is never covered by what has scrolled.
+    FCHECK(shown("exp:preset") >= 0 && shown("exp:size") < 0);
+    d.host.queued = true;
+    press("exp:go");
+    FCHECK(workEnds(d));
+    for (const auto& a : d.host.asks) std::printf("  %s\n", a.c_str());
+    std::string file;
+    for (const auto& e : fs::recursive_directory_iterator(d.host.dir))
+        if (e.path().extension() == ".mp4") file = e.path().string();
+    FCHECK(!file.empty());
+    qd_media_info info{};
+    FCHECK(qd_media_probe(file.c_str(), &info) == 1);
+    FCHECK(info.width == 1280 && info.height == 720);
+    FCHECK(info.channels == 1 && info.sample_rate == 48000);
+}

@@ -545,3 +545,58 @@ MXTEST(export_presets_round_trip_and_say_why_one_cannot_run_here) {
     fs::remove_all(other, ec);
     fs::remove(out, ec);
 }
+
+// The bit rate a person sets is the bit rate of the file: CBR and VBR with twice the target write about twice the bytes,
+// at a size below the sequence's when one is asked for, with the sound at the rate and channels asked for.
+MXTEST(export_bitrate_size_and_sound_are_what_was_asked) {
+    if (!mediaBackendAvailable()) return;
+    const ExportFormat* f = findExportFormat("h264-mp4");
+    if (!f || !f->available || !runsUnderThreadSanitizer(*f)) return;
+    auto project = std::make_shared<Project>();
+    Editor ed{project};
+    auto seq = project->addSequence("Rate", 640, 360, FrameRate{Rational(25)});
+    auto v = ed.addTrack(*seq, TrackType::Video).value();
+    auto a = ed.addTrack(*seq, TrackType::Audio).value();
+    auto g = std::make_shared<NodeGraph>();
+    g->setOutput(g->add(NodeRegistry::instance().create("source.gradient")));
+    auto clip = ed.addGeneratorClip(*seq, v->id, std::move(g), Time{}, Rational(3), "Noise");
+    MXCHECK(clip.ok());
+    if (!clip) return;
+    MUST(ed.modifyClip(*seq, clip.value()->id, "Noise", [](Clip& c) {
+        auto noise = NodeRegistry::instance().create("fx.noise.noise");
+        noise->setFloat("amount", 60.0f);
+        c.effects.push_back(noise);
+    }));
+    MUST(ed.addMediaClip(*seq, a->id, toneFile(), Time{}));
+    const auto write = [&](EncodeSettings::RateControl how, int64_t target, int width) -> std::string {
+        const std::string path = (dir() / ("rate_" + std::to_string(int(how)) + "_" + std::to_string(target) + "_" + std::to_string(width) + ".mp4")).string();
+        Renderer r(*project);
+        Renderer::ExportOptions eo;
+        eo.encode.videoCodec = f->codec;
+        eo.encode.container = f->container;
+        eo.encode.rateControl = how;
+        eo.encode.targetBitrate = target;
+        eo.encode.maxBitrate = target * 5 / 4;
+        eo.encode.audioSampleRate = 44100;
+        eo.encode.audioChannels = 1;
+        eo.width = width;
+        auto res = r.exportSequence(*seq, path, eo);
+        if (!res) std::printf("  %s\n", res.error().message.c_str());
+        MXCHECK(res.ok());
+        return path;
+    };
+    using Rate = EncodeSettings::RateControl;
+    std::error_code ec;
+    for (const Rate how : {Rate::Constant, Rate::Variable}) {
+        const double low = double(fs::file_size(write(how, 1'000'000, 0), ec)), high = double(fs::file_size(write(how, 3'000'000, 0), ec));
+        std::printf("  rate %d: %.2f and %.2f Mbps\n", int(how), low * 8 / 3e6, high * 8 / 3e6);
+        MXCHECK(low * 8 / 3 > 0.6e6 && low * 8 / 3 < 1.7e6);
+        MXCHECK(high > low * 1.8 && high * 8 / 3 < 4.5e6);
+    }
+    auto small = openMediaReader(write(Rate::Variable, 2'000'000, 320));
+    MXCHECK(small.ok());
+    if (!small) return;
+    const MediaInfo& i = small.value()->info();
+    MXCHECK(i.width == 320 && i.height == 180);
+    MXCHECK(i.sampleRate == 44100 && i.channels == 1);
+}
