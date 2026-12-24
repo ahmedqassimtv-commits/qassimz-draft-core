@@ -4,9 +4,11 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 
 #include "Editor.h"
+#include "Style.h"
 
 namespace fd {
 std::string timecode(double seconds, double fps);  // Panels.cpp
@@ -17,15 +19,14 @@ std::string fileName(const std::string& path) {
     const std::u8string n = std::filesystem::path(std::u8string(path.begin(), path.end())).filename().u8string();
     return std::string(n.begin(), n.end());
 }
+}  // namespace
 
-// The rate as the engine writes it: whole, or the 1001 family of television.
-std::pair<int, int> rateOf(double fps) {
+std::pair<int, int> Editor::rateOf(double fps) {
     if (fps <= 0) return {25, 1};
     if (const double whole = std::round(fps); std::fabs(fps - whole) < 0.002) return {int(whole), 1};
     if (const double tv = std::ceil(fps); std::fabs(fps - tv * 1000 / 1001) < 0.005) return {int(tv) * 1000, 1001};
     return {int(std::lround(fps * 1000)), 1000};
 }
-}  // namespace
 
 // The rows whose names say something else in the menu bar, and the one named after another system's file manager.
 void Editor::itemRows(std::vector<draftui::MenuItem>& items, const std::string& of) {
@@ -104,6 +105,77 @@ void Editor::sequenceFromItem(const MediaView& m) {
     edited();
 }
 
+double Editor::fileSeconds(const std::string& path) const {
+    for (const MediaView& m : m_media)
+        if (m.path == path && m.assumedFps > 0 && m.fileFps > 0) return m.assumedFps / m.fileFps;
+    return 1;
+}
+
+// ---------------------------------------------------------------- Interpret Footage
+bool Editor::openInterpret() {
+    const MediaView& m = m_media[std::size_t(pickedMedia().front())];
+    Dialog d;
+    d.kind = "interpret";
+    d.w = 400;
+    d.h = 280;
+    char t[24];
+    const double own = m.fileFps > 0 ? m.fileFps : m.fps;
+    std::snprintf(t, sizeof t, "%.3f", own);
+    d.text["own"] = t;
+    std::snprintf(t, sizeof t, "%.3f", m.assumedFps > 0 ? m.assumedFps : own);
+    d.text["fps"] = t;
+    d.text["path"] = m.path;
+    d.text["length"] = std::to_string(m.sub ? 0 : m.duration * (m.fps > 0 ? m.fps : own) / std::max(0.001, own));  // at its own rate
+    d.choice["rate"] = m.assumedFps > 0;
+    d.choice["still"] = m.still;
+    d.choice["alpha"] = m.invertAlpha ? 2 : m.ignoreAlpha ? 1 : 0;
+    m_dialog = d;
+    m_host.invalidate();
+    return true;
+}
+
+void Editor::paintInterpret(const Rect& card) {
+    Dialog& d = *m_dialog;
+    const float x = card.x + 16;
+    text("Frame Rate", {x, card.y + 52, 200, 13}, 11, C::textFaint, 600);
+    const bool still = d.choice["still"] == 1;
+    const double own = std::atof(d.text["own"].c_str()), fps = d.choice["rate"] ? std::atof(d.text["fps"].c_str()) : own;
+    if (still) {
+        text("A still picture has no frame rate.", {x, card.y + 74, card.w - 32, 14}, 12, C::textMuted);
+    } else {
+        char line[80];
+        std::snprintf(line, sizeof line, "%.2f fps", own);
+        radio("dlg:rate0", x, card.y + 72, d.choice["rate"] == 0, "Use the file's own rate", [this] { m_dialog->choice["rate"] = 0; });
+        text(line, {card.x + 230, card.y + 72, 120, 14}, 12, C::textMuted);
+        radio("dlg:rate1", x, card.y + 98, d.choice["rate"] == 1, "Assume this rate", [this] { m_dialog->choice["rate"] = 1; });
+        numericField("dlg:fps", {card.x + 230, card.y + 94, 80, 24}, d.text["fps"], 1, 1, 240, [this] { m_dialog->choice["rate"] = 1; });
+        text("fps", {card.x + 318, card.y + 99, 30, 14}, 12, C::textFaint);
+        if (const double length = std::atof(d.text["length"].c_str()); length > 0 && fps >= 1)
+            text(shownText("Duration") + "  " + timecode(length * own / fps, fps), {x, card.y + 126, card.w - 32, 14}, 11, C::textFaint);
+    }
+    text("Alpha Channel", {x, card.y + 152, 200, 13}, 11, C::textFaint, 600);
+    const char* ways[] = {"Use", "Ignore", "Invert"};
+    for (int i = 0; i < 3; ++i)
+        radio("dlg:alpha" + std::to_string(i), x + float(i) * 110, card.y + 172, d.choice["alpha"] == i, ways[i], [this, i] { m_dialog->choice["alpha"] = i; });
+    text("Clips keep their place and length.", {x, card.y + 202, card.w - 32, 14}, 11, C::textFaint);
+}
+
+bool Editor::acceptInterpret(const Dialog& d) {
+    const bool own = d.choice.at("still") == 1 || d.choice.at("rate") == 0;
+    const auto [num, den] = rateOf(std::atof(d.text.at("fps").c_str()));
+    if (qd_media_interpret(m_project, d.text.at("path").c_str(), own ? 0 : num, den, d.choice.at("alpha") == 1, d.choice.at("alpha") == 2) != 1) {
+        m_host.ask("Interpret Footage", std::string(qd_last_error()), 1);
+        return false;  // the numbers stay to be put right
+    }
+    m_dialog.reset();
+    m_editId.clear();
+    m_editText = nullptr;
+    closeSource();
+    edited();
+    if (m_pb) qd_playback_seek(m_pb, m_position);
+    return true;
+}
+
 bool Editor::itemCommand(const std::string& cmd) {
     if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") {
         // The engine draws a clip from its full picture and fits it to the frame at 100 %, so nothing is lost either way.
@@ -150,6 +222,8 @@ bool Editor::itemCommand(const std::string& cmd) {
         showProperties(m.name, m.path, &m, nullptr);
     } else if (cmd == "New Sequence From Clip") {
         sequenceFromItem(m_media[std::size_t(pickedMedia().front())]);
+    } else if (cmd == "Interpret Footage…") {
+        openInterpret();
     } else if (cmd == "Attach Proxies…") {
         const std::string media = m_media[std::size_t(pickedMedia().front())].path;
         const auto files = m_host.openFiles("Proxy for \"" + fileName(media) + "\"", kMedia, false);
@@ -207,6 +281,7 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
     const MediaView* m = items.empty() ? nullptr : &m_media[std::size_t(items.front())];
     if (cmd == "item:Properties") return m != nullptr;
     if (cmd == "New Sequence From Clip") return idle && m && m->online;
+    if (cmd == "Interpret Footage…") return idle && m && m->online && m->hasVideo;
     if (cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return idle && m && m->online && m->hasVideo && !m->still && !m->sub;
     if (cmd == "Replace Footage…") return idle && m && !m->sub;
     return {};
@@ -223,7 +298,7 @@ std::string Editor::itemDisabledReason(const std::string& cmd) const {
     if (cmd == "Reveal in Project" || cmd == "clip:Reveal File") return "select a clip of a file first";
     if (cmd == "clip:Properties") return "select a clip first";
     if (cmd == "New Sequence From Clip") return "select an online item in the Project panel first";
-    if (cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return "select an online video in the Project panel first";
+    if (cmd == "Interpret Footage…" || cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return "select an online video in the Project panel first";
     if (cmd == "Replace Footage…") return "select a file in the Project panel first";
     return "select an item in the Project panel first";
 }

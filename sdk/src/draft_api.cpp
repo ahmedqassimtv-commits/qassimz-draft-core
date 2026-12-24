@@ -2173,6 +2173,15 @@ const char* qd_panel_json(qd_project* p) {
             o["out"] = m.out.toDouble();
         }
         if (panel.offline.contains(m.path)) o["madeOffline"] = true;
+        if (const auto how = panel.interpret.find(m.path); how != panel.interpret.end()) {
+            Json h = Json::object();
+            h["fps"] = how->second.fps.toDouble();
+            h["ignoreAlpha"] = how->second.ignoreAlpha;
+            h["invertAlpha"] = how->second.invertAlpha;
+            if (how->second.fps > Rational(0))
+                if (auto own = openMediaReader(m.path)) h["fileFps"] = own.value()->info().frameRate.fps.toDouble();
+            o["interpret"] = std::move(h);
+        }
         auto info = p->project->media.probe(m.path);  // readers are cached by the media pool
         o["online"] = static_cast<bool>(info);
         if (info) {
@@ -2228,6 +2237,15 @@ int qd_media_set_offline(qd_project* p, const char* const* paths, int count, int
     for (int i = 0; paths && i < count; ++i)
         if (paths[i]) all.emplace_back(paths[i]);
     auto r = p->editor->setMediaOffline(all, offline != 0);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_media_interpret(qd_project* p, const char* path, int fps_num, int fps_den, int ignore_alpha, int invert_alpha) {
+    try {
+    if (!p || !path) return fail("null project or path");
+    if (fps_num < 0 || (fps_num > 0 && fps_den <= 0)) return fail("a frame rate from 1 to 240");
+    auto r = p->editor->interpretMedia(path, {fps_num > 0 ? Rational(fps_num, fps_den) : Rational(0), ignore_alpha != 0, invert_alpha != 0});
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }

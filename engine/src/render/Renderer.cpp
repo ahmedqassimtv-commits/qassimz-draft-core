@@ -345,7 +345,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
     const Time ts = clip.sourceFrameTime(t, seq.frameRate.frameDuration());
     auto img = info.isStill ? fetch(ts)
                             : interpolatedSource(clip, ts, info.frameRate,
-                                                 "media:" + clip.mediaPath + (proxy ? ":proxy:" : ":") + std::to_string(quality) + (forDisplay ? ":shown" : ""), fetch);
+                                                 "media:" + clip.mediaPath + info.interpretation + (proxy ? ":proxy:" : ":") + std::to_string(quality) + (forDisplay ? ":shown" : ""), fetch);
     setAuthor(aw, ah);
     return img;
 }
@@ -1408,6 +1408,8 @@ uint64_t Renderer::clipHash(const Clip& clip, uint64_t revision) {
     Json j = clip.toJson();
     auto& o = j.asObject();
     for (const char* k : {"id", "name", "start", "volumeDb", "pan", "audioEffects", "useAudio", "maintainPitch", "link", "markers"}) o.erase(k);
+    if (clip.kind == Clip::Kind::Media)  // Interpret Footage changes the picture and not the clip
+        if (const auto info = m_project.media.probe(clip.mediaPath); info && !info.value().interpretation.empty()) o["interpretation"] = info.value().interpretation;
     if (o.count("effects"))
         for (auto& e : o["effects"].asArray())
             if (e.isObject()) e.asObject().erase("id");

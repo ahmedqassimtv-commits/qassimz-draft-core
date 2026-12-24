@@ -396,7 +396,7 @@ bool Editor::targeted(qd_id track) const {
 
 // ---------------------------------------------------------------- dialogs
 bool Editor::isToolDialog(std::string_view kind) {
-    for (const std::string_view k : {"seq-settings", "find", "subclip", "merge", "scenes", "automate", "channels"})
+    for (const std::string_view k : {"seq-settings", "find", "subclip", "merge", "scenes", "automate", "channels", "interpret"})
         if (k == kind) return true;
     return false;
 }
@@ -568,6 +568,9 @@ void Editor::paintToolDialog(const Rect& card) {
         choiceField("dlg:how", field(2), {"Overwrite", "Insert"}, d.choice["how"]);
         checkBox("dlg:vtrans", x, row(3) + 2, d.flag["vtrans"], "Apply Default Video Transition");
         checkBox("dlg:atrans", x, row(3) + 28, d.flag["atrans"], "Apply Default Audio Transition");
+    } else if (d.kind == "interpret") {
+        dialogFrame(card, "Interpret Footage");
+        paintInterpret(card);
     } else if (d.kind == "channels") {
         dialogFrame(card, "Audio Channels");
         for (int i = 0; i < int(std::size(kChannels)); ++i)
@@ -599,6 +602,7 @@ bool Editor::acceptToolDialog() {
         m_host.ask(d.kind == "seq-settings" ? "Sequence Settings" : d.kind == "merge" ? "Merge Clips" : d.kind == "channels" ? "Audio Channels" : "Subclip", why, 1);
         return false;
     };
+    if (d.kind == "interpret") return acceptInterpret(d);
     if (d.kind == "seq-settings") {
         const int i = d.choice.at("rate");
         const int num = i < 0 ? std::atoi(d.text.at("num").c_str()) : kRates[std::size_t(i)].num, den = i < 0 ? std::atoi(d.text.at("den").c_str()) : kRates[std::size_t(i)].den;

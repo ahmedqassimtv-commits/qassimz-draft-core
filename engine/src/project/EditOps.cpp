@@ -1285,6 +1285,64 @@ Result<void> Editor::replaceClipSource(Sequence& seq, ObjectId clipId, const std
     });
 }
 
+Result<void> Editor::interpretMedia(const std::string& path, const Interpretation& how) {
+    if (how.fps < Rational(0) || (how.fps > Rational(0) && (how.fps < Rational(1) || how.fps > Rational(240)))) return makeError("a frame rate from 1 to 240");
+    if (how.ignoreAlpha && how.invertAlpha) return makeError("the alpha is left out or turned round, not both");
+    auto now = m_project->media.probe(path);
+    if (!now) return now.error();
+    const MediaInfo& info = now.value();
+    if (!info.hasVideo) return makeError("this file has no picture");
+    Interpretation before;
+    if (const auto it = m_project->panel.interpret.find(path); it != m_project->panel.interpret.end()) before = it->second;
+    if (before == how) return {};
+    // Seconds as it will be shown in one second as it is shown now.
+    Rational longer{1};
+    if (!info.isStill && how.fps != before.fps) {
+        Rational own = info.frameRate.fps;
+        if (before.fps > Rational(0)) {  // the file's own rate, from under the one it is read at
+            auto raw = openMediaReader(path);
+            if (!raw) return raw.error();
+            own = raw.value()->info().frameRate.fps;
+        }
+        if (own <= Rational(0)) return makeError("this file does not say its frame rate");
+        longer = info.frameRate.fps / (how.fps > Rational(0) ? how.fps : own);
+    }
+    const auto mine = [&](const Clip& c) { return (c.kind == Clip::Kind::Media || c.adjustsAs == Clip::Kind::Media) && c.mediaPath == path; };
+    if (longer != Rational(1))
+        for (const auto& seq : m_project->sequences)
+            for (const auto& t : allTracks(*seq))
+                for (const auto& c : t->clips)
+                    if (mine(*c) && c->timeRemap.empty() && !c->frameHold && c->sourceIn * longer + c->sourceSpan() > info.duration * longer + Rational(1, 1000))
+                        return makeError("at this rate the file is " + std::to_string((info.duration * longer).toDouble()) + " s long, and " + c->name + " in " + seq->name +
+                                         " needs " + std::to_string((c->sourceIn * longer + c->sourceSpan()).toDouble()) + " s of it; make the clip shorter first");
+    m_history.openGroup();
+    auto r = editPanel("Interpret Footage", [&](ProjectPanel& p) -> Result<void> {
+        if (how.plain()) p.interpret.erase(path);
+        else p.interpret[path] = how;
+        for (auto& m : p.items)
+            if (m.path == path && m.isSubclip()) m.in = m.in * longer, m.out = m.out * longer;
+        return {};
+    });
+    if (longer != Rational(1))
+        for (const auto& seqPtr : m_project->sequences) {
+            Sequence& seq = *seqPtr;
+            const auto tracks = allTracks(seq);
+            if (!r || std::none_of(tracks.begin(), tracks.end(), [&](const auto& t) { return std::any_of(t->clips.begin(), t->clips.end(), [&](const ClipPtr& c) { return mine(*c); }); })) continue;
+            r = edit(seq, "Interpret Footage", [this, &seq, mine, longer]() -> Result<void> {
+                for (const auto& t : allTracks(seq))
+                    for (const auto& c : t->clips)
+                        if (mine(*c)) {
+                            c->sourceIn = c->sourceIn * longer;
+                            if (c->frameHold) c->frameHold = *c->frameHold * longer;
+                        }
+                return checkTimeline(seq, m_project->media);
+            });
+        }
+    m_history.closeGroup("Interpret Footage");
+    if (!r) m_history.undo();
+    return r;
+}
+
 Result<size_t> Editor::relinkMedia(const std::string& oldPath, const std::string& newPath) {
     // Linking brings back what was made offline on purpose, also when it is linked to the very same file.
     if (m_project->media.isOffline(newPath) || m_project->media.isOffline(oldPath))

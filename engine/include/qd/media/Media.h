@@ -34,6 +34,7 @@ struct MediaInfo {
     // Stills opened by the qcore image readers (qd/media/StillImage.h):
     std::string imageFormat;          // "png", "jpeg", "tiff", "webp", "psd", "kra"...; empty otherwise
     int orientation = 1;              // EXIF orientation as stored (1..8); the pixels are already upright
+    std::string interpretation;       // Interpret Footage: how it is read when not as the file says ("" when so)
     std::string metadataJson;         // the file's XMP as a qcore::metadata packet; empty when none
 };
 
