@@ -1187,8 +1187,10 @@ void Editor::paintTimeline(const Rect& b) {
     says("Add Marker", "M");
     iconButton("tl:settings", "wrench", place(4), S::smallIcon, C::textMuted, [this, r = place(4)] { timelineView(r.x, r.bottom() + 4); });
     says("Timeline display settings", "");
-    iconButton("tl:captions", "captions", place(5), S::smallIcon, C::textOff, nullptr);
-    says("Caption tracks", "", "captions are clips on a video track for now");
+    const bool canCaption = enabled("Create Captions…");
+    iconButton("tl:captions", "captions", place(5), S::smallIcon, canCaption ? C::textMuted : C::textOff, canCaption ? std::function<void()>([this] { command("Create Captions…"); }) : nullptr);
+    if (canCaption) says("Create Captions", "");
+    else says("Create Captions", "", itemDisabledReason("Create Captions…").c_str());
     // Areas: the headers; ruler to y + 54; tracks under it; scrollbars right (14) and bottom (12).
     const float hx = b.x + S::trackHeaders();
     const Rect ruler{hx, b.y, b.right() - S::vScroll - hx, 54};

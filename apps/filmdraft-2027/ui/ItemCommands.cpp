@@ -222,6 +222,12 @@ bool Editor::itemCommand(const std::string& cmd) {
         showProperties(m.name, m.path, &m, nullptr);
     } else if (cmd == "New Sequence From Clip") {
         sequenceFromItem(m_media[std::size_t(pickedMedia().front())]);
+    } else if (cmd == "Create Captions…") {
+        openTranscribe(-1);
+    } else if (cmd == "Import Captions…") {
+        importCaptions();
+    } else if (cmd == "Transcribe") {
+        openTranscribe(pickedMedia().front());
     } else if (cmd == "Interpret Footage…") {
         openInterpret();
     } else if (cmd == "Attach Proxies…") {
@@ -281,6 +287,9 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
     const MediaView* m = items.empty() ? nullptr : &m_media[std::size_t(items.front())];
     if (cmd == "item:Properties") return m != nullptr;
     if (cmd == "New Sequence From Clip") return idle && m && m->online;
+    if (cmd == "Create Captions…") return idle && m_seq != 0 && std::ranges::any_of(m_clips, [this](const ClipView& c) { return !m_tracks[c.track].video; });
+    if (cmd == "Import Captions…") return idle && m_seq != 0;
+    if (cmd == "Transcribe") return idle && m && m->online && m->hasAudio && !m->sub;
     if (cmd == "Interpret Footage…") return idle && m && m->online && m->hasVideo;
     if (cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return idle && m && m->online && m->hasVideo && !m->still && !m->sub;
     if (cmd == "Replace Footage…") return idle && m && !m->sub;
@@ -298,6 +307,9 @@ std::string Editor::itemDisabledReason(const std::string& cmd) const {
     if (cmd == "Reveal in Project" || cmd == "clip:Reveal File") return "select a clip of a file first";
     if (cmd == "clip:Properties") return "select a clip first";
     if (cmd == "New Sequence From Clip") return "select an online item in the Project panel first";
+    if (cmd == "Create Captions…") return m_seq ? "there is no sound in the timeline" : "open a sequence first";
+    if (cmd == "Import Captions…") return "open a sequence first";
+    if (cmd == "Transcribe") return "select a file with sound in the Project panel first";
     if (cmd == "Interpret Footage…" || cmd == "Attach Proxies…" || cmd == "Reconnect Full-Res Media…") return "select an online video in the Project panel first";
     if (cmd == "Replace Footage…") return "select a file in the Project panel first";
     return "select an item in the Project panel first";

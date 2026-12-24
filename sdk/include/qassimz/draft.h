@@ -969,6 +969,9 @@ QD_API qd_id qd_subtitle_add_clip(qd_project* p, qd_id seq, qd_id track, const c
  * Returns number of subtitle clips added, or -1 on error. */
 QD_API int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id job_id,
                                            const char* options_json);
+/* Captions from a SubRip (.srt) file, on `track` or on a new "Subtitles" track (0). options_json as for
+ * qd_subtitle_add_clip. Returns how many, or -1 on error. */
+QD_API int qd_captions_import(qd_project* p, qd_id seq, qd_id track, const char* srt_path, const char* options_json);
 /* ---- audio capture (WASAPI input on Windows + virtual test devices on Linux/CI) */
 typedef struct qd_audio_capture qd_audio_capture;
 /* JSON array of capture devices: [{"id","name","isDefault","isVirtual","sampleRate","channels"}]. */

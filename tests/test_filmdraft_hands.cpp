@@ -1606,3 +1606,43 @@ FTEST(filmdraft_the_right_click_menus_do_their_work) {
     FCHECK(tall > 2 * d.ed.trackHeightForTests(v1));
     for (std::size_t i = asked; i < d.host.asks.size(); ++i) std::printf("  asked: %s\n", d.host.asks[i].c_str());
 }
+
+// Captions from a file, and the way to captions from speech as far as its question: no model is fetched without a yes.
+FTEST(filmdraft_captions_come_from_a_file_and_speech_asks_first) {
+    const std::string file = twoShots();
+    Desk d("qd-hands-captions");
+    if (!d.ready || file.empty()) return;
+    const auto press = [&](const char* id) { const auto [x, y] = d.spot(id); d.ed.mouseMove(x, y, 0, false); d.ed.mouseDown(x, y, 0, false, 0); d.ed.mouseUp(x, y, 0); d.paint(); };
+    qd_project* p = d.ed.projectForTests();
+    const auto srt = fs::temp_directory_path() / fs::path(u8"qd-ترجمة.srt");
+    std::ofstream(srt, std::ios::binary) << "1\r\n00:00:07,000 --> 00:00:08,500\r\n\xD8\xA3\xD9\x87\xD9\x84\xD8\xA7\r\n\r\n2\r\n00:00:09,000 --> 00:00:10,000\r\nHello there\r\n";
+    const auto name = srt.u8string();
+    d.host.opens = {std::string(name.begin(), name.end())};
+    const auto before = d.ed.clipCountForTests();
+    d.ed.command("Import Captions…");
+    d.paint();
+    FCHECK(d.host.asks.empty() && d.ed.clipCountForTests() == before + 2);
+    const auto texts = d.ed.textLayerTexts();
+    FCHECK(texts.size() == 2 && texts[0] == "\xD8\xA3\xD9\x87\xD9\x84\xD8\xA7" && texts[1] == "Hello there");
+    d.ed.command("Undo");  // all of it is one step
+    FCHECK(d.ed.clipCountForTests() == before);
+
+    FCHECK(!d.ed.enabledForTests("Create Captions…"));  // nothing to listen to
+    qd_id ids[4];
+    const qd_id a1 = d.ed.trackForTests("A1");
+    FCHECK(qd_clip_add_media_linked(p, d.seq, 0, a1, file.c_str(), 0, 0, 0, ids, 4) == 1);
+    d.ed.refreshForTests();
+    qd_transcribe_set_models_dir(freshDir("qd-hands-no-models").c_str());
+    if (qd::Json::parse(qd_transcribe_models_json()).value().at("models").size() == 0) return;
+    FCHECK(d.ed.enabledForTests("Create Captions…"));
+    d.ed.command("Create Captions…");
+    d.paint();
+    FCHECK(d.ed.dialogForTests() == "transcribe");
+    d.host.answer = 1;  // no
+    press("dlg:ok");
+    FCHECK(d.host.asks.size() == 1 && d.host.asks[0].find("181 MB") != std::string::npos);
+    FCHECK(d.ed.dialogForTests() == "transcribe" && !d.ed.workingForTests());
+    press("dlg:cancel");
+    FCHECK(d.ed.dialogForTests().empty());
+    qd_transcribe_set_models_dir(nullptr);
+}

@@ -462,7 +462,7 @@ void Editor::cancelWork() {
 void Editor::sendCancel() {
     if (!m_work.cancelled || !m_project) return;
     if (m_exporting) qd_export_cancel(m_project);
-    if (m_rendering) qd_render_previews_cancel(m_project);
+    if (m_rendering) qd_render_previews_cancel(m_project), m_workCancel = true;
 }
 
 Editor::WorkEnd Editor::endWork() {

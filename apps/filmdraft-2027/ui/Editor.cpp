@@ -1370,7 +1370,6 @@ const std::map<std::string, std::string, std::less<>>& notPossible() {
         {"Capture…", "capturing from a device is not in the engine yet"},
         {"Batch Capture…", "capturing from a device is not in the engine yet"},
         {"Project Manager…", "consolidating and trimming a project is not in the engine yet"},
-        {"Transcribe", "turning speech into text is not in the interface yet"},
         {"Find Faces", "face detection is not in the engine yet"},
         {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
         {"Install Graphics Template…", "graphics templates are not in the engine yet"},

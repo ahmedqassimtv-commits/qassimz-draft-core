@@ -215,6 +215,8 @@ namespace {
 // The settings the program actually reads. A control whose key is not here and has no reason below is one nobody has
 // decided about yet, and the test names it.
 const std::set<std::string, std::less<>> kReadByCode{
+    "Transcription/Caption line length",
+    "Transcription/Language",
     "Labels/Audio",
     "Labels/Graphic",
     "Labels/New audio tracks",
@@ -455,8 +457,7 @@ const char* Editor::prefPageWhy(const std::string& page) {
     // Sharper reasons where the missing thing is a whole capability rather than a setting nobody reads.
     static const std::map<std::string, const char*, std::less<>> kPageWhy{
         {"Capture", "The program does not record yet, so nothing on this page can act."},
-        {"Collaboration", "There is no sharing or review service behind these settings yet."},
-        {"Transcription", "There is no speech recognition in the program yet, so nothing here can act."}};
+        {"Collaboration", "There is no sharing or review service behind these settings yet."}};
     // Answered once: the boards and the code do not change while the program runs, and this is asked for all sixteen
     // pages on every paint.
     static std::map<std::string, std::string, std::less<>> cache;

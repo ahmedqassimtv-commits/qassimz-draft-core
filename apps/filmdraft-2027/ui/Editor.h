@@ -1578,6 +1578,13 @@ private:
     bool openInterpret();  // Interpret Footage
     void paintInterpret(const Rect& card);
     bool acceptInterpret(const Dialog& d);
+    // Transcription.cpp: speech into captions, and captions from a file
+    bool openTranscribe(int item);  // an item of the Project panel, or -1 for the sequence
+    void paintTranscribe(const Rect& card);
+    bool acceptTranscribe(const Dialog& d);
+    void importCaptions();
+    std::string captionStyle(int characters, int lines) const;
+    std::atomic<bool> m_workCancel{false};  // the person asked the work on its own thread to stop
     static double typedTime(const std::string& s, double fps);
     const BinView* binOf(qd_id id) const;
     bool shownIn(const MediaView& m, qd_id bin) const;

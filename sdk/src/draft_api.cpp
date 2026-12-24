@@ -4759,6 +4759,28 @@ int qd_transcribe_apply_to_timeline(qd_project* p, qd_id seq, qd_id track, qd_id
     return static_cast<int>(r.value().size());
 }
 
+int qd_captions_import(qd_project* p, qd_id seq, qd_id track, const char* srt_path, const char* options_json) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    if (!srt_path || !*srt_path) { fail("no caption file"); return -1; }
+    const std::string path = srt_path;
+    const std::filesystem::path file(std::u8string(path.begin(), path.end()));
+    std::error_code ec;
+    const auto bytes = std::filesystem::file_size(file, ec);
+    if (ec) { fail("the caption file cannot be read"); return -1; }
+    if (bytes > 16u << 20) { fail("this is too large to be a caption file"); return -1; }
+    std::ifstream in(file, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    auto segments = parseSrt(text);
+    if (!segments) { fail(segments); return -1; }
+    if (segments.value().empty()) { fail("there are no captions in this file"); return -1; }
+    auto r = applySubtitlesToTimeline(*p->editor, *s, track, segments.value(), parseSubtitleStyle(options_json));
+    if (!r) { fail(r); return -1; }
+    return static_cast<int>(r.value().size());
+    } catch (const std::exception& e) { fail(e.what()); return -1; } catch (...) { fail("unhandled exception"); return -1; }
+}
+
 // ---------------------------------------------------------------- audio capture
 struct qd_audio_capture {
     AudioCapture impl;
