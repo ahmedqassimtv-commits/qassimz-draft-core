@@ -916,7 +916,7 @@ void Editor::drainSandbox() {
         return;
     }
     std::vector<std::string> accepted;
-    std::string refused;
+    std::string refused, stopped;  // turned away with a reason; and those that stopped the checker, which is a warning
     for (const auto& d : done) {
         // Unsupported means the worker read the file safely and cannot decode it yet; the import decides what to do
         // with a kind it does not know, as it always has. Unavailable means there is no worker on this platform or it
@@ -930,7 +930,7 @@ void Editor::drainSandbox() {
             }
             accepted.push_back(d.path);
         } else {
-            refused += "\n" + u8str(u8path(d.path).filename()) + ": " + d.reason;
+            (d.verdict == QD_SANDBOX_CRASHED ? stopped : refused) += "\n" + u8str(u8path(d.path).filename()) + ": " + d.reason;
             logEvent("Media not imported", u8str(u8path(d.path).filename()) + " · " + d.reason);
         }
     }
@@ -950,9 +950,10 @@ void Editor::drainSandbox() {
             if (m_media.size() > before) m_selectedMedia = int(before);
         }
     }
-    if (!refused.empty())
+    if (!refused.empty()) m_host.ask("Import", "Some files were not imported:" + refused, 1);
+    if (!stopped.empty())
         m_host.ask("Import", "Some files were not imported: they made the isolated media checker stop. They may be "
-                             "damaged or crafted to attack the program." + refused, 1);
+                             "damaged or crafted to attack the program." + stopped, 1);
     m_host.invalidate();
 }
 

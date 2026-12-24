@@ -230,6 +230,29 @@ STEST(sandbox_follows_a_linked_folder_and_still_refuses_a_linked_file) {
     fs::remove(dir / "library", ec);
 }
 
+// Camera files are bigger than 2 GiB as a rule. The clip is the fixture with a sparse tail, which takes no disk space.
+STEST(sandbox_reads_a_file_larger_than_two_gigabytes) {
+    const fs::path big = sandboxDir("big-files") / "long-take.mp4";
+    std::error_code ec;
+    fs::remove(big, ec);
+    fs::copy_file(fixtureClip(), big, ec);
+    // An MP4 box of type "free" that says it runs to the end of the file, so the tail is part of a valid clip.
+    std::ofstream(big, std::ios::binary | std::ios::app).write("\0\0\0\0free", 8);
+    if (std::system(("fsutil sparse setflag \"" + big.string() + "\" >nul").c_str()) != 0) return;  // no sparse files here
+    fs::resize_file(big, std::uintmax_t{5} << 30, ec);
+    if (ec) return;
+    auto started = MediaSandbox::start(u8(sandboxDir("big")));
+    SCHECK(started.ok());
+    if (!started) return;
+    const auto r = started.value()->firstFrame(u8(big));
+    if (r.verdict != SandboxVerdict::Ok) std::printf("  %s\n", r.reason.c_str());
+    SCHECK(r.verdict == SandboxVerdict::Ok && r.width > 0);
+    // Another computer is still never asked, and the answer says why.
+    const auto elsewhere = started.value()->firstFrame("\\\\localhost\\share\\clip.mp4");
+    SCHECK(elsewhere.verdict == SandboxVerdict::Rejected && elsewhere.reason.find("network") != std::string::npos);
+    fs::remove(big, ec);
+}
+
 STEST(sandbox_c_api_round_trip) {
     SCHECK(qd_sandbox_start(u8(sandboxDir("capi")).c_str()) == 1);
     SCHECK(qd_sandbox_start(u8(sandboxDir("capi")).c_str()) == 1);  // already running

@@ -44,17 +44,21 @@ std::string describe(const qcore::error& e) {
     return e.message.empty() ? ("error " + std::to_string(e.code)) : e.message;
 }
 
-bool onFixedDrive(const std::filesystem::path& file) {
+// A disk inside the computer, or a card or stick put into it, which is how footage arrives from a camera. Not another
+// computer: a file there can change hands, or stop answering, while it is being read.
+bool onThisComputer(const std::filesystem::path& file) {
     const std::wstring root = file.root_name().native();  // a copy: root_name() is gone at the end of this line
-    return file.is_absolute() && root.size() == 2U && root[1] == L':' && ::GetDriveTypeW(file.root_path().c_str()) == DRIVE_FIXED;
+    if (!file.is_absolute() || root.size() != 2U || root[1] != L':') return false;
+    const UINT kind = ::GetDriveTypeW(file.root_path().c_str());
+    return kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE;
 }
 
 // Where the file really is. A person keeps whole folders behind a link (a drive that filled up, a library moved to
-// another disk), so the folder is followed to its real place and every check below is then made there: a fixed local
-// drive, no reparse point anywhere on the way, a regular file. The file itself is not followed: a link in place of
+// another disk), so the folder is followed to its real place and every check below is then made there: a drive of
+// this computer, no reparse point anywhere on the way, a regular file. The file itself is not followed: a link in place of
 // a file is refused as before. A folder that cannot be followed is left as it was given, for the checks to refuse.
 std::filesystem::path behindFolderLinks(const std::filesystem::path& file) {
-    if (!onFixedDrive(file) || !file.has_filename()) return file;  // nothing off this computer is even asked for
+    if (!onThisComputer(file) || !file.has_filename()) return file;  // nothing off this computer is even asked for
     const HANDLE raw = ::CreateFileW(file.parent_path().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                      nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (raw == INVALID_HANDLE_VALUE) return file;
@@ -155,16 +159,18 @@ SandboxResult MediaSandbox::firstFrame(const std::string& path, std::chrono::mil
     }
 
     // The same gate qcore's host applies before granting a file to the worker.
-    if (!onFixedDrive(file))
-        return verdict(SandboxVerdict::Rejected, "only files on a local fixed drive are opened");
+    if (!onThisComputer(file))
+        return verdict(SandboxVerdict::Rejected, "the file is on a network drive, not on this computer: copy it to one of its drives first");
     auto opened = sec::open_file_no_reparse(file);
     if (!opened.has_value()) return verdict(SandboxVerdict::Rejected, describe(opened.error()));
     auto input = std::make_shared<sec::unique_file_handle>(std::move(opened).take_value());
     LARGE_INTEGER size{};
     if (::GetFileType(input->native_handle()) != FILE_TYPE_DISK ||
-        ::GetFileSizeEx(input->native_handle(), &size) == FALSE || size.QuadPart <= 0 ||
-        static_cast<std::uint64_t>(size.QuadPart) > ipc::kFirstFrameMaxInput)
-        return verdict(SandboxVerdict::Rejected, "the file is empty, unreadable or larger than 2 GiB");
+        ::GetFileSizeEx(input->native_handle(), &size) == FALSE)
+        return verdict(SandboxVerdict::Rejected, "the file cannot be read");
+    if (size.QuadPart <= 0) return verdict(SandboxVerdict::Rejected, "the file is empty");
+    if (static_cast<std::uint64_t>(size.QuadPart) > ipc::kFirstFrameMaxInput)
+        return verdict(SandboxVerdict::Rejected, "the file is larger than 16 TB");
     auto output = std::make_shared<sec::unique_file_handle>(::CreateFileMappingW(
         INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, ipc::kFirstFrameOutputCapacity, nullptr));
     if (!*output) return verdict(SandboxVerdict::Unavailable, "could not allocate the output section");
