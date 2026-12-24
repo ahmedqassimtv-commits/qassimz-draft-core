@@ -2255,10 +2255,10 @@ template <typename T> NodeRegistry::Factory make() { return [] { return std::mak
 
 void registerVideoEffects(NodeRegistry& r) {
     // Color Correction / Adjust / Image Control / Channel
-    r.add("fx.color.lumetri_basic", "Lumetri Basic Correction", "Color Correction", make<LumetriFx>(), "Lumetri Color");
+    r.add("fx.color.lumetri_basic", "Draft Color Basic Correction", "Color Correction", make<LumetriFx>(), "Lumetri Color");
     r.add("fx.color.rgb_curves", "RGB Curves", "Color Correction", make<CurvesFx>(), "RGB Curves");
     r.add("fx.color.mode", "Color Mode", "Color Correction", make<ColorModeFx>());
-    r.add("fx.color.lumetri_curves", "Lumetri Curves", "Color Correction", make<GradeCurvesFx>(), "Lumetri Color (Curves)");
+    r.add("fx.color.lumetri_curves", "Draft Color Curves", "Color Correction", make<GradeCurvesFx>(), "Lumetri Color (Curves)");
     r.add("fx.color.hsl_secondary", "HSL Secondary", "Color Correction", make<HslSecondaryFx>(), "Lumetri Color (HSL Secondary)");
     r.add("fx.color.lut", "Apply LUT (.cube)", "Color Correction", make<LutFx>(), "Lumetri Color (Input LUT)");
     r.add("fx.color.brightness_contrast", "Brightness & Contrast", "Color Correction", make<BrightContrastFx>(), "Brightness & Contrast");

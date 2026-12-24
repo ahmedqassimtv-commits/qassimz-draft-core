@@ -1654,7 +1654,7 @@ private:
     unsigned long long m_framePicture = 0;  // qd_playback_picture of what m_frame holds
     unsigned long long m_seenPicture = 0;   // and of the one tick() has asked a paint for
     int m_soundKind = 0, m_scopeBright = 1, m_scopeDepth = 32;
-    unsigned m_scopeShow = 4;  // Lumetri Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
+    unsigned m_scopeShow = 4;  // Draft Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
     bool m_scopeWaveRgb = false;
     long long m_scopeKey = -1;
     struct ScopeImage {

@@ -1,5 +1,5 @@
 // FilmDraft Pro 2027 - the Effects panel (board FxPanel): search, the GPU / 32-bit / YUV / favourites filters, the
-// folders of the engine's effects (Audio Effects and Video Effects by category, the transitions, Lumetri Presets),
+// folders of the engine's effects (Audio Effects and Video Effects by category, the transitions, Draft Color Presets),
 // each effect with its icon and badges; double-click applies to the selected clips, dragging onto a clip applies to
 // it, dragging a transition onto a clip sets its transition.
 #include <algorithm>
@@ -185,8 +185,8 @@ void Editor::paintEffects(const Rect& b) {
         };
         y += 22;
     };
-    // the folders in the board's order; Presets and Lumetri Presets hold the presets saved on this computer
-    for (const char* folder : {"Presets", "Lumetri Presets", "Audio Effects", "Audio Transitions", "Video Effects", "Video Transitions"}) {
+    // the folders in the board's order; Presets and Draft Color Presets hold the presets saved on this computer
+    for (const char* folder : {"Presets", "Draft Color Presets", "Audio Effects", "Audio Transitions", "Video Effects", "Video Transitions"}) {
         const auto f = tree.find(folder);
         if (searching && f == tree.end()) continue;
         std::size_t n = 0;
