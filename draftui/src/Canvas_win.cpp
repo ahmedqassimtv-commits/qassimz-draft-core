@@ -636,8 +636,9 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
         DWRITE_LINE_SPACING_METHOD method = DWRITE_LINE_SPACING_METHOD_DEFAULT;
         if (SUCCEEDED(format->GetLineSpacing(&method, &spacing, &baseline)) && spacing > 0) lineSpacing = float(spacing);
     }
-    if (!st.wrap && lineSpacing > box2.bottom - box2.top) {
-        const float grow = (lineSpacing - (box2.bottom - box2.top)) / 2.0f;
+    // One device pixel more than the line: in a box of exactly its height, rounding inside the layout trims it (#202).
+    if (!st.wrap && lineSpacing > 0 && lineSpacing + 1.0f > box2.bottom - box2.top) {
+        const float grow = (lineSpacing + 1.0f - (box2.bottom - box2.top)) / 2.0f;
         box2.top -= grow;
         box2.bottom += grow;
     }
