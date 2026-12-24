@@ -1357,8 +1357,6 @@ const std::map<std::string, std::string, std::less<>>& notPossible() {
         {"Merge Clips…", "merging clips is not in the engine yet"},
         {"Sequence Settings…", "a sequence's settings cannot be changed after it is made yet"},
         {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
-        {"Add Chapter Marker…", "the engine's markers have no chapter kind yet"},
-        {"Add Segmentation Marker…", "the engine's markers have no segmentation kind yet"},
         {"Install Graphics Template…", "graphics templates are not in the engine yet"},
         {"Upgrade Caption to Graphic", "graphics templates are not in the engine yet"},
         {"Export As Graphics Template…", "graphics templates are not in the engine yet"},
@@ -1369,27 +1367,8 @@ const std::map<std::string, std::string, std::less<>>& notPossible() {
 
 const std::map<std::string, std::string, std::less<>>& notWired() {
     static const std::map<std::string, std::string, std::less<>> t{
-        {"Close", "not wired yet: qd_project_free closes the open project"},
-        {"Close All Projects", "not wired yet: qd_project_free closes the open project"},
         {"Refresh All Projects", "not wired yet: qd_project_open re-reads it"},
-        {"Save All", "not wired yet: qd_project_save saves the open project"},
-        {"Synchronize…", "not wired yet: qd_audio_sync_measure_json measures the sync"},
         {"Ripple Sequence Markers", "not wired yet: qd_marker_update moves them one by one"},
-        {"Show Rulers", "not wired yet: the program has no rulers"},
-        {"Show Guides", "not wired yet: the program has no guides"},
-        {"Lock Guides", "not wired yet: the program has no guides"},
-        {"Add Guide…", "not wired yet: the program has no guides"},
-        {"Clear Guides", "not wired yet: the program has no guides"},
-        {"Snap in Program Monitor", "not wired yet: qd_snap snaps in the timeline"},
-        {"Workspaces Bar", "not wired yet: the workspace layout is the engine's"},
-        {"FilmDraft Pro Help…", "not wired yet: no help content is shipped"},
-        {"Learn", "not wired yet: no help content is shipped"},
-        {"What's New in 2027", "not wired yet: no help content is shipped"},
-        {"Release Notes", "not wired yet: no help content is shipped"},
-        {"Updates…", "not wired yet: there is no update check"},
-        {"Show Logs", "not wired yet: the program keeps no log the interface can show"},
-        {"Copy System Info", "not wired yet: qd_hardware_info_json has the facts"},
-        {"Send Feedback…", "not wired yet: there is nowhere to send it"},
     };
     return t;
 }
@@ -1402,6 +1381,7 @@ const std::string* lookUp(const std::map<std::string, std::string, std::less<>>&
 
 std::string Editor::disabledReason(const std::string& cmd) const {
     if (enabled(cmd)) return {};
+    if (std::string r = viewDisabledReason(cmd); !r.empty()) return r;
     if (const std::string* r = lookUp(notPossible(), cmd)) return *r;
     if (const std::string* r = lookUp(notWired(), cmd)) return *r;
     if (cmd == "Delete this Workspace") return "this one comes with the program; only workspaces you saved can be deleted";
@@ -1463,6 +1443,7 @@ std::string Editor::disabledReason(const std::string& cmd) const {
 }
 
 bool Editor::enabled(const std::string& cmd) const {
+    if (const auto known = viewEnabled(cmd)) return *known;
     const bool p = m_project != nullptr, idle = !m_exporting;
     static const std::set<std::string, std::less<>> always{"Open Project…", "Project…", "Exit", "About FilmDraft Pro…",
                                                            "Maximize Frame", "Copy System Info"};
@@ -1546,6 +1527,10 @@ bool Editor::enabled(const std::string& cmd) const {
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
     if (cmd == "Safe Margins") return safeMargins();
+    if (cmd == "Show Rulers") return rulersShown();
+    if (cmd == "Show Guides") return guidesShown();
+    if (cmd == "Lock Guides") return guidesLocked();
+    if (cmd == "Snap in Program Monitor" || cmd == "Workspaces Bar") return shows(cmd.c_str());
     if (cmd == "Selection Follows Playhead") return shows("Selection Follows Playhead", false);
     if (cmd == "Show Through Edits") return shows("Show Through Edits");
     if (cmd == "Lock Workspace") return workspaceLocked();
@@ -1584,6 +1569,7 @@ bool Editor::openPanelById(const std::string& id) {
 void Editor::command(const std::string& cmd) {
     if (cmd.empty()) return;
     const Step oneStep(*this);
+    if (viewCommand(cmd)) return;
     if (cmd.rfind("open:", 0) == 0) { openProject(cmd.substr(5)); return; }
     if (cmd.rfind("theme:", 0) == 0) { setTheme(cmd.substr(6)); return; }
     if (cmd.rfind("workspace:", 0) == 0) { switchWorkspace(cmd.substr(10)); return; }

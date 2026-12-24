@@ -360,8 +360,7 @@ void Editor::paintDialog(float w, float h) {
     else if (m_dialog->kind == "link-media") paintLinkMedia(card);
     else if (m_dialog->kind == "crash") paintCrashRecovery(card);
     else if (m_dialog->kind == "title-edit") paintTitleEdit(card);
-    else if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
-             m_dialog->kind == "export-frame")
+    else if (isClipDialog(m_dialog->kind))
         paintClipDialog(card);
     else if (m_dialog->kind == "work") paintWork(card);
     else if (m_dialog->kind == "add-tracks") {
@@ -372,9 +371,9 @@ void Editor::paintDialog(float w, float h) {
         text("Audio tracks", {body.x + 16, body.y + 50, 130, 14}, 12, C::textMuted);
         textField("at:audio", {body.x + 150, body.y + 44, 70, 24}, d.text["audio"]);
         const float by = card.bottom() - 37;
-        dialogButton("at:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
+        dialogButton("at:cancel", cancelRect(card, by), "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
         d.primary = [this] { acceptDialog(); };
-        dialogButton("at:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+        dialogButton("at:ok", okRect(card, by), "OK", true, [this] { acceptDialog(); });
     }
     else if (m_dialog->kind == "delete-tracks") {
         Dialog& d = *m_dialog;
@@ -382,18 +381,18 @@ void Editor::paintDialog(float w, float h) {
         checkBox("dt:video", body.x + 16, body.y + 16, d.flag["video"], "All empty video tracks");
         checkBox("dt:audio", body.x + 16, body.y + 44, d.flag["audio"], "All empty audio tracks");
         const float by = card.bottom() - 37;
-        dialogButton("dt:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); });
+        dialogButton("dt:cancel", cancelRect(card, by), "Cancel", false, [this] { m_dialog.reset(); });
         d.primary = [this] { acceptDialog(); };
-        dialogButton("dt:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+        dialogButton("dt:ok", okRect(card, by), "OK", true, [this] { acceptDialog(); });
     }
     else if (m_dialog->kind == "edit-text") {
         Dialog& d = *m_dialog;
         const Rect body = dialogFrame(card, d.title);
         textField("et:value", {body.x + 16, body.y + 16, body.w - 32, 24}, d.text["value"]);
         const float by = card.bottom() - 37;
-        dialogButton("et:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
+        dialogButton("et:cancel", cancelRect(card, by), "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; });
         d.primary = [this] { acceptDialog(); };
-        dialogButton("et:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+        dialogButton("et:ok", okRect(card, by), "OK", true, [this] { acceptDialog(); });
     }
 }
 
@@ -685,8 +684,7 @@ void Editor::acceptDialog() {
         acceptDeleteTracks();
         return;
     }
-    if (m_dialog->kind == "speed" || m_dialog->kind == "gain" || m_dialog->kind == "nest" || m_dialog->kind == "proxies" ||
-        m_dialog->kind == "export-frame") {
+    if (isClipDialog(m_dialog->kind)) {
         acceptClipDialog();
         return;
     }
@@ -840,9 +838,9 @@ void Editor::paintNewSequence(const Rect& card) {
     const float by = card.bottom() - 37;
     text("Sequence name", {card.x + 16, by + 5, 110, 14}, 12, C::textMuted);
     textField("ns:name", {card.x + 134, by, 260, 24}, d.text["name"]);
-    dialogButton("ns:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); });
+    dialogButton("ns:cancel", cancelRect(card, by), "Cancel", false, [this] { m_dialog.reset(); m_editId.clear(); });
     d.primary = [this] { acceptDialog(); };
-    dialogButton("ns:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+    dialogButton("ns:ok", okRect(card, by), "OK", true, [this] { acceptDialog(); });
 }
 
 // ---------------------------------------------------------------- Preferences (board Preferences / Prefs-*)
@@ -874,14 +872,14 @@ void Editor::paintPreferences(const Rect& card) {
 
     const float by = card.bottom() - 36;
     dialogButton("pref:help", {card.x + 16, by, 45, 24}, "Help", false, nullptr);
-    dialogButton("pref:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, [this] {
+    dialogButton("pref:cancel", cancelRect(card, by), "Cancel", false, [this] {
         m_prefs = m_prefsBefore;  // what was changed on the pages is put back
         m_dialog.reset();
         m_editId.clear();
         m_editText = nullptr;
     });
     d.primary = [this] { acceptDialog(); };
-    dialogButton("pref:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptDialog(); });
+    dialogButton("pref:ok", okRect(card, by), "OK", true, [this] { acceptDialog(); });
 }
 
 }  // namespace fd

@@ -401,6 +401,7 @@ void Editor::paintHeader(float w) {
     wx -= 30;
     const char* spaces[] = {"Captions and Graphics", "Audio", "Color", "Editing"};
     for (const char* s : spaces) {
+        if (!shows("Workspaces Bar")) break;  // Window > Workspaces Bar; the arrow keeps the list
         const float tw = measure(s, 12);
         const float tx = wx - tw;
         const bool active = m_workspaceName == s;

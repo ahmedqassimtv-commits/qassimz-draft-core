@@ -331,6 +331,20 @@ void frameStatsReport() {
     std::exit(code);
 }
 
+void copyToClipboard(HWND owner, const std::string& text) {
+    const std::wstring w = wide(text);
+    if (!OpenClipboard(owner)) return;
+    EmptyClipboard();
+    if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
+        if (void* at = GlobalLock(mem)) {
+            std::memcpy(at, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+            GlobalUnlock(mem);
+        }
+        if (!SetClipboardData(CF_UNICODETEXT, mem)) GlobalFree(mem);  // Windows owns it once it has taken it
+    }
+    CloseClipboard();
+}
+
 class AppShell final : public fd::Host {
 public:
     bool init(HINSTANCE inst, const std::wstring& openPath);
@@ -425,6 +439,7 @@ public:
         LocalFree(out.pbData);
         return plain;
     }
+    void copyText(const std::string& text) override { copyToClipboard(m_hwnd, text); }
     void openUrl(const std::string& url) override {
         if (url.rfind("https://", 0) == 0) ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
@@ -678,6 +693,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     qd_gpu_prepare();
     splashStep("Checking your account…", 0.25f);
     m_editor->startAccount();  // the release build opens only signed in (AccountUi.cpp)
+    m_editor->startSandbox();  // the media checker starts behind the rest, so the first import does not wait for it
     splashStep("Loading effects…", 0.35f);
     (void)qd_node_types_json();
     splashStep("Loading plug-ins…", 0.55f);
@@ -791,15 +807,19 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         // the start-up screen's picture, then the program ends here (nothing else of the check runs)
         ExitProcess(saveWindowPng(m_splash, shot) ? 0 : 3);
     }
+    // The first frame is drawn while the start-up screen still stands: the fonts, icons and boards it needs are read now,
+    // and the window then opens drawn, not empty.
+    paintFrame();
     splashStep("Ready", 1.0f);
-    if (m_splash) DestroyWindow(m_splash);
-    m_splash = nullptr;
-    m_splashCanvas.reset();
     // A run that asked for a size (FILMDRAFT_SIZE) opens normally at that size: maximising overrides the size the
     // window was created with, which is why every picture of this screen came back at the desktop's own size.
     ShowWindow(m_hwnd, seamVar(L"FILMDRAFT_SIZE").empty() ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
     // The launcher may ask for another state for a program's first window; this one fills the screen whatever was asked.
     if (seamVar(L"FILMDRAFT_SIZE").empty() && !IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_MAXIMIZE);
+    UpdateWindow(m_hwnd);
+    if (m_splash) DestroyWindow(m_splash);
+    m_splash = nullptr;
+    m_splashCanvas.reset();
     bringToFront(m_hwnd);  // the splash has just gone: come to the front of the window that launched us
     SetTimer(m_hwnd, kTimer, 15, nullptr);
     // FILMDRAFT_SHOT: a picture of the window once it has drawn (3 s), then the program closes; exit code 2 when
@@ -1340,16 +1360,7 @@ LRESULT CALLBACK aboutProcBody(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if (o == "Copy system info") {
             std::string info = std::string("FilmDraft Pro 2027 ") + FILMDRAFT_VERSION + "\r\nEngine " + qd_version() +
                                "\r\n" + qd_hardware_info_json() + "\r\n";
-            const std::wstring wi = wide(info);
-            if (OpenClipboard(h)) {
-                EmptyClipboard();
-                if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (wi.size() + 1) * sizeof(wchar_t))) {
-                    std::memcpy(GlobalLock(mem), wi.c_str(), (wi.size() + 1) * sizeof(wchar_t));
-                    GlobalUnlock(mem);
-                    SetClipboardData(CF_UNICODETEXT, mem);
-                }
-                CloseClipboard();
-            }
+            copyToClipboard(h, info);
         }
         return 0;
     }

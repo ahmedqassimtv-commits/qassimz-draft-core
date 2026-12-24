@@ -304,7 +304,7 @@ void Editor::openClipDialog(const std::string& kind) {
     } else if (kind == "multicam") {
         if (m_selected.size() < 2) return;
         m_multicamSource = m_seq;
-        d.w = 400;
+        d.w = 420;
         d.h = 190;
         const std::string seqName = timelineName();
         d.text["name"] = (seqName.empty() ? std::string("Sequence") : seqName) + " Multicam";
@@ -315,8 +315,11 @@ void Editor::openClipDialog(const std::string& kind) {
         if (sel.empty()) return;
         bool ok = false;
         const double measured = measureTrackLufs(trackOfClip(sel.front()), ok);
-        if (!ok) return;
-        d.w = 380;
+        if (!ok || !std::isfinite(measured)) {
+            m_host.ask("Normalize Mix Track", "This track has no sound to measure.", 1);
+            return;
+        }
+        d.w = 420;
         d.h = 210;
         d.text["target"] = "-23.0";
         d.text["measured"] = fixed1(measured);
@@ -363,6 +366,30 @@ void Editor::openClipDialog(const std::string& kind) {
         const std::filesystem::path base = m_projectPath.empty() ? std::filesystem::path(m_host.settingsDir()) : std::filesystem::path(m_projectPath).parent_path();
         d.text["path"] = base.string();
         d.flag["import"] = true;
+    } else if (kind == "sync") {
+        if (sel.size() < 2) return;
+        d.w = 380;
+        d.h = 226;
+        d.choice["by"] = 3;  // the sound: what two cameras of one scene have in common
+    } else if (kind == "frame-hold") {
+        qd_id clip = 0;
+        for (const ClipView& c : m_clips)
+            if (!clip && m_selected.count(c.id) && m_tracks[c.track].video) clip = c.id;
+        if (!clip) return;
+        const Json c = clipState(clip);
+        const bool held = c.contains("frameHold");
+        d.w = 380;
+        d.h = 226;
+        d.flag["on"] = true;
+        d.flag["filters"] = held && c.at("frameHold").at("filters").asBool();
+        d.choice["at"] = 0;
+        d.text["clip"] = std::to_string(clip);
+    } else if (kind == "guide") {
+        if (!m_seq) return;
+        d.w = 340;
+        d.h = 172;
+        d.choice["way"] = 0;
+        d.text["at"] = "50";
     } else {
         return;
     }
@@ -414,6 +441,25 @@ void Editor::paintClipDialog(const Rect& card) {
         m_c->fillRect({card.x + 16, card.y + 251, card.w - 32, 1}, T(C::fieldRing));
         text("Peak amplitude", {card.x + 16, card.y + 265, 150, 14}, 12, C::textMuted);
         text(d.text["peak"], {card.right() - 116, card.y + 265, 100, 14}, 12, C::textStrong, 400, 2);
+    } else if (d.kind == "sync") {
+        dialogFrame(card, "Synchronize Clips");
+        const char* ways[] = {"Clip Start", "Clip End", "Clip Marker", "Audio"};
+        for (int i = 0; i < 4; ++i)
+            radio("dlg:sync" + std::to_string(i), card.x + 16, card.y + 56 + float(i) * 28, d.choice["by"] == i, ways[i], [this, i] { m_dialog->choice["by"] = i; });
+    } else if (d.kind == "frame-hold") {
+        dialogFrame(card, "Frame Hold Options");
+        checkBox("dlg:on", card.x + 16, card.y + 56, d.flag["on"], "Hold On");
+        const char* at[] = {"Playhead", "In Point", "Out Point"};
+        choiceField("dlg:at", {card.x + 134, card.y + 51, 230, 24}, {at[0], at[1], at[2]}, d.choice["at"]);
+        checkBox("dlg:filters", card.x + 16, card.y + 92, d.flag["filters"], "Hold Filters");
+        text("The sound plays on.", {card.x + 16, card.y + 126, card.w - 32, 14}, 11, C::textFaint);
+    } else if (d.kind == "guide") {
+        dialogFrame(card, "Add Guide");
+        text("Orientation", {card.x + 16, card.y + 60, 100, 14}, 12, C::textMuted);
+        choiceField("dlg:way", {card.x + 120, card.y + 55, 204, 24}, {"Vertical", "Horizontal"}, d.choice["way"]);
+        text("Position", {card.x + 16, card.y + 94, 100, 14}, 12, C::textMuted);
+        numericField("dlg:at", {card.x + 120, card.y + 89, 70, 24}, d.text["at"], 1, 0, 100, nullptr);
+        unit("%", card.x + 196, card.y + 94);
     } else if (d.kind == "nest") {
         dialogFrame(card, "Nested Sequence Name");
         text("Name", {card.x + 16, card.y + 60, 50, 14}, 12, C::textMuted);
@@ -425,9 +471,9 @@ void Editor::paintClipDialog(const Rect& card) {
         dialogFrame(card, "Create Multi-Camera Source Sequence");
         text("Name", {card.x + 16, card.y + 60, 50, 14}, 12, C::textMuted);
         textField("mc:name", {card.x + 74, card.y + 55, card.w - 90, 24}, d.text["name"]);
-        text("Each selected clip becomes one angle: " + std::to_string(m_selected.size()) + " video tracks, all starting at",
+        text("Angles, one for each selected clip: " + std::to_string(m_selected.size()),
              {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
-        text("0 and cut to the shortest of them, so switching angles never shows black.",
+        text("They start together and end with the shortest, so none is ever black.",
              {card.x + 16, card.y + 108, card.w - 32, 14}, 11.5f, C::textFaint);
     } else if (d.kind == "normalize-track") {
         dialogFrame(card, "Normalize Mix Track");
@@ -435,9 +481,9 @@ void Editor::paintClipDialog(const Rect& card) {
         textField("nt:target", {card.x + 140, card.y + 55, 80, 24}, d.text["target"]);
         text("LUFS", {card.x + 228, card.y + 60, 40, 14}, 12, C::textMuted);
         text("Measured now: " + d.text["measured"] + " LUFS", {card.x + 16, card.y + 92, card.w - 32, 14}, 11.5f, C::textFaint);
-        text("The selected track's own mix is measured with the other audio tracks muted for the moment it takes, then",
+        text("The track is measured on its own, with the other tracks muted meanwhile, then",
              {card.x + 16, card.y + 116, card.w - 32, 14}, 11.5f, C::textFaint);
-        text("the track is moved by the difference. Nothing else on the sequence changes.", {card.x + 16, card.y + 132, card.w - 32, 14},
+        text("moved by the difference. Nothing else changes.", {card.x + 16, card.y + 132, card.w - 32, 14},
              11.5f, C::textFaint);
     } else if (d.kind == "auto-duck") {
         dialogFrame(card, "Auto Ducking");
@@ -531,8 +577,8 @@ void Editor::paintClipDialog(const Rect& card) {
         checkBox("dlg:import", card.x + 16, card.y + 155, d.flag["import"], "Import into project");
     }
     d.primary = [this] { acceptClipDialog(); };
-    dialogButton("dlg:cancel", {card.right() - 120, by, 59, 24}, "Cancel", false, cancel);
-    dialogButton("dlg:ok", {card.right() - 54, by, 38, 24}, "OK", true, [this] { acceptClipDialog(); });
+    dialogButton("dlg:cancel", cancelRect(card, by), "Cancel", false, cancel);
+    dialogButton("dlg:ok", okRect(card, by), "OK", true, [this] { acceptClipDialog(); });
 }
 
 bool Editor::acceptClipDialog() {
@@ -628,6 +674,31 @@ bool Editor::acceptClipDialog() {
             ok = qd_clips_remove_attributes(m_project, m_seq, sel.data(), int(sel.size()), what) == 1;
             if (!ok) why = lastError();
         }
+    } else if (d.kind == "sync") {
+        // The first clip on the timeline stays where it is and the others come to it.
+        std::vector<qd_id> order;
+        std::vector<const ClipView*> on;
+        for (const ClipView& c : m_clips)
+            if (m_selected.count(c.id)) on.push_back(&c);
+        std::ranges::stable_sort(on, {}, [](const ClipView* c) { return c->start; });
+        for (const ClipView* c : on) order.push_back(c->id);
+        ok = qd_clips_synchronize(m_project, m_seq, order.data(), int(order.size()), d.choice.at("by")) == 1;
+        if (!ok) why = lastError();
+    } else if (d.kind == "frame-hold") {
+        const qd_id clip = std::strtoull(d.text.at("clip").c_str(), nullptr, 10);
+        const auto c = std::ranges::find(m_clips, clip, &ClipView::id);
+        if (c != m_clips.end()) {
+            const double frame = 1.0 / std::max(1.0, m_fps), end = c->start + c->duration - frame;
+            const int at = d.choice.at("at");
+            const double when = at == 1 ? c->start : at == 2 ? end : std::clamp(m_position, c->start, std::max(c->start, end));
+            ok = qd_clip_set_frame_hold(m_project, m_seq, clip, d.flag.at("on"), when, d.flag.at("filters")) == 1;
+            if (!ok) why = lastError();
+        }
+    } else if (d.kind == "guide") {
+        auto all = guides();
+        all.push_back({d.choice.at("way") == 0, std::clamp(std::atof(d.text.at("at").c_str()) / 100.0, 0.0, 1.0)});
+        if (!guidesShown()) command("Show Guides");
+        keepGuides(all);
     } else if (d.kind == "nest") {
         const std::string name = d.text.at("name");
         ok = qd_clips_nest(m_project, m_seq, sel.data(), int(sel.size()), name.empty() ? nullptr : name.c_str()) != 0;
@@ -656,7 +727,7 @@ bool Editor::acceptClipDialog() {
     m_dialog.reset();
     m_editId.clear();
     m_editText = nullptr;
-    if (d.kind != "proxies" && d.kind != "export-frame" && !sel.empty()) edited();
+    if (d.kind != "proxies" && d.kind != "export-frame" && d.kind != "guide" && !sel.empty()) edited();
     if (!ok) m_host.ask(d.kind == "export-frame" ? "Export Frame" : "FilmDraft Pro 2027", why.empty() ? "That did not work." : why, 1);
     m_host.invalidate();
     return ok;
