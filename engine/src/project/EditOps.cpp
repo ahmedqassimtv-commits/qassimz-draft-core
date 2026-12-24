@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <utility>
+#include <ranges>
 #include <set>
 
 #include "qd/media/Media.h"
@@ -1473,6 +1474,33 @@ std::vector<std::pair<ObjectId, Time>> reverseMatchFrame(const Sequence& seq, co
         }
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
     return out;
+}
+
+Result<int> Editor::removeRanges(Sequence& seq, std::vector<std::pair<Time, Time>> ranges, bool close) {
+    const FrameRate rate = seq.frameRate;
+    const auto down = [&](Time t) { return rate.timeOfFrame(rate.frameAt(t)); };
+    const auto up = [&](Time t) { return down(t) == t ? t : rate.timeOfFrame(rate.frameAt(t) + 1); };
+    for (auto& [in, out] : ranges) in = up(std::max(in, Time{})), out = down(out);
+    std::erase_if(ranges, [](const auto& r) { return r.second <= r.first; });
+    std::ranges::sort(ranges);
+    for (std::size_t i = 1; i < ranges.size(); ++i)
+        if (ranges[i].first < ranges[i - 1].second) return makeError("the ranges lie over one another");
+    if (ranges.empty()) return 0;
+    std::set<Track*> open;
+    for (const auto& t : allTracks(seq))
+        if (!t->locked) open.insert(t.get());
+    if (open.empty()) return makeError("every track is locked");
+    auto r = edit(seq, "Remove Pauses", [&, this]() -> Result<void> {
+        for (const auto& [in, out] : std::views::reverse(ranges)) {  // from the end, so the earlier ones stay where they are
+            for (Track* t : open) clearRange(*t, in, out);
+            if (!close) continue;
+            if (auto moved = shiftAfter(open, out, in - out); !moved) return moved;
+            shiftMarkers(seq, m_rippleMarkers, out, in - out);
+        }
+        return checkTimeline(seq, m_project->media);
+    });
+    if (!r) return r.error();
+    return int(ranges.size());
 }
 
 } // namespace qd

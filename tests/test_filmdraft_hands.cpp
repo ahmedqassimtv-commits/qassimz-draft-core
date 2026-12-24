@@ -1845,3 +1845,61 @@ FTEST(filmdraft_a_field_has_a_selection_and_the_clipboard) {
     type(U"!");
     FCHECK(field() == "\u0623\u0628-\u062C!");
 }
+
+// Remove Pauses, from the button to the timeline: talk, room, talk, room, talk.
+FTEST(filmdraft_pauses_are_taken_out_in_one_step) {
+    const auto wav = fs::temp_directory_path() / "qd-hands-talk.wav";
+    {
+        constexpr std::uint32_t rate = 8000, n = rate * 5;
+        std::ofstream out(wav, std::ios::binary);
+        const auto number = [&out](std::uint32_t v, int bytes) { for (int i = 0; i < bytes; ++i) out.put(char(v >> (8 * i) & 0xFF)); };
+        out << "RIFF"; number(36 + 2 * n, 4); out << "WAVEfmt "; number(16, 4); number(1, 2); number(1, 2); number(rate, 4); number(2 * rate, 4); number(2, 2); number(16, 2);
+        out << "data"; number(2 * n, 4);
+        for (std::uint32_t i = 0; i < n; ++i) {
+            const double loud = (i / rate) % 2 == 0 ? 8000 : 60;
+            number(std::uint32_t(std::int16_t(loud * std::sin(double(i) * 0.3))) & 0xFFFF, 2);
+        }
+    }
+    Desk d("qd-hands-pauses");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    FCHECK(!d.ed.enabledForTests("Remove Pauses…"));
+    qd_id ids[4];
+    FCHECK(qd_clip_add_media_linked(p, d.seq, 0, d.ed.trackForTests("A1"), wav.string().c_str(), 0, 0, 0, ids, 4) >= 1);
+    FCHECK(qd_clip_remove(p, d.seq, d.c) == 1);  // a picture with no sound under it would be a pause too
+    d.ed.refreshForTests();
+    const double before = qd_sequence_duration(p, d.seq);
+    const auto run = [&](int then) {
+        d.ed.command("Remove Pauses…");
+        d.paint();
+        FCHECK(d.ed.dialogForTests() == "pauses");
+        if (then) {
+            d.host.answers = {std::to_string(then)};
+            const auto [x, y] = d.spot("dlg:then");
+            d.ed.mouseDown(x, y, 0, false, 0);
+            d.ed.mouseUp(x, y, 0);
+            d.paint();
+        }
+        const auto [x, y] = d.spot("dlg:ok");
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        for (int i = 0; i < 500 && d.ed.workingForTests(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        d.paint();
+    };
+    run(0);
+    // Two pauses of a second, 0.15 s kept on each side: 0.7 s each, on whole frames, out of the picture above too.
+    const double gone = before - qd_sequence_duration(p, d.seq);
+    FCHECK(gone > 1.2 && gone < 1.45);
+    FCHECK(near(gone * 25, std::round(gone * 25)));
+    d.ed.command("Undo");
+    FCHECK(near(qd_sequence_duration(p, d.seq), before));
+    run(1);  // the gaps stay
+    FCHECK(near(qd_sequence_duration(p, d.seq), before));
+    FCHECK(is(d.at(d.a), 0, d.at(d.a).length) && d.at(d.a).length < 1.3);
+    d.ed.command("Undo");
+    run(2);  // only marked
+    FCHECK(qd::Json::parse(qd_markers_json(p, d.seq, 0)).value().size() == 2);
+    FCHECK(near(qd_sequence_duration(p, d.seq), before));
+    for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
+    FCHECK(d.host.asks.empty());
+}

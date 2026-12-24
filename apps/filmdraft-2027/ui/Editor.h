@@ -1593,6 +1593,7 @@ private:
     // ProjectTools.cpp
     static bool isToolDialog(std::string_view kind);
     bool openToolDialog(const std::string& kind);
+    void removePauses(const Dialog& d);
     void paintToolDialog(const draftui::Rect& card);
     bool acceptToolDialog();
     bool toolCommand(const std::string& cmd);

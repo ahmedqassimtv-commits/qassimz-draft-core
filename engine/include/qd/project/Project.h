@@ -437,6 +437,9 @@ public:
     // Lift: empty [in, out) on these tracks (a gap stays). Extract: the same, and the gap closes (ripple).
     Result<void> liftRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds);
     Result<void> extractRange(Sequence& seq, Time in, Time out, const std::vector<ObjectId>& trackIds);
+    // Many ranges at once on every track that is not locked, taken to whole frames inside them; `close`: the gaps go too.
+    // One undo step. How many were taken out.
+    Result<int> removeRanges(Sequence& seq, std::vector<std::pair<Time, Time>> ranges, bool close);
 
     // ---- markers: sequence markers when clipId is 0, else that clip's markers (in its source time)
     Result<ObjectId> addMarker(Sequence& seq, ObjectId clipId, Marker marker);
