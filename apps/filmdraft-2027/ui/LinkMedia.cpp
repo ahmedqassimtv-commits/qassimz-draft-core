@@ -127,7 +127,7 @@ void Editor::paintLinkMedia(const Rect& card) {
         for (const auto& m : m_media)
             if (m.path == r.path) audioOnly = !m.hasVideo;
         icon(audioOnly ? "wave-audio" : "film", {row.x + 12, row.y + 8, 13, 13}, C::textMuted);
-        text(r.name, {row.x + 44, row.y + 8, 184, 14}, 12, C::textStrong);
+        ownText(r.name, {row.x + 44, row.y + 8, 184, 14}, 12, C::textStrong);
         text(r.found ? r.now : r.path, {row.x + 234, row.y + 9, 324, 13}, 10.5f, C::textFaint);
         text(r.found ? "Found" : "Offline", {row.x + 566, row.y + 8, 70, 13}, 11, r.found ? rgb(0x099D59) : rgb(0xE5484D));
         auto& h = hit(row, "lm:row" + std::to_string(i));

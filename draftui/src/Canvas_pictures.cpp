@@ -14,6 +14,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <numbers>
@@ -138,7 +139,11 @@ struct Canvas::Impl {
     Object<PangoLayout> layout(std::string_view s, const TextStyle& st, double widthPx) {
         Object<PangoLayout> l(pango_layout_new(context.get()));
         PangoFontDescription* d = pango_font_description_new();
-        pango_font_description_set_family(d, (std::string(st.family) + "," + std::string(Fonts::arabic)).c_str());
+        // QD_UI_FONT=<family>, QD_UI_ARABIC=<family>, QD_UI_FONTS=<folder>: another typeface, to compare.
+        const auto other = [](const char* name, std::string_view own) { const char* v = std::getenv(name); return v ? std::string(v) : std::string(own); };
+        const std::string arabic = other("QD_UI_ARABIC", Fonts::arabic);
+        const std::string family = st.family == Fonts::arabic ? arabic : other("QD_UI_FONT", st.family);
+        pango_font_description_set_family(d, (family + "," + arabic).c_str());
         pango_font_description_set_weight(d, PangoWeight(int(st.weight)));
         pango_font_description_set_absolute_size(d, double(st.size) * scale.factor() * PANGO_SCALE);
         pango_layout_set_font_description(l.get(), d);
@@ -173,6 +178,7 @@ bool Canvas::mirror() const { return m->mirror; }
 qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     FcConfig* config = FcInitLoadConfigAndFonts();  // the machine's own too, as Windows falls back to its own
     if (!FcConfigAppFontAddDir(config, reinterpret_cast<const FcChar8*>(folder.c_str()))) return qd::makeError("draftui: no font in " + folder);
+    if (const char* more = std::getenv("QD_UI_FONTS")) FcConfigAppFontAddDir(config, reinterpret_cast<const FcChar8*>(more));
     m->map.reset(pango_cairo_font_map_new_for_font_type(CAIRO_FONT_TYPE_FT));
     pango_fc_font_map_set_config(PANGO_FC_FONT_MAP(m->map.get()), config);
     FcConfigDestroy(config);

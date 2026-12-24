@@ -246,7 +246,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     } else if (!program && m_src.offline) {
         // Board States: Media Offline in the Source monitor - the file's name, where it was, and Link Media…
         text("Media Offline", {pic.x, pic.y + pic.h / 2 - 42, pic.w, 28}, 20, C::renderRed, 700, 1);
-        text(m_src.name, {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::text, 400, 1);
+        ownText(m_src.name, {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::text, 400, 1);
         text(m_src.path, {pic.x + 8, pic.y + pic.h / 2 + 12, pic.w - 16, 14}, 11, C::textMuted, 400, 1);
         const float lw = measure("Link Media…", 12, 600) + 32;
         const Rect link{std::round(pic.x + (pic.w - lw) / 2), pic.y + pic.h / 2 + 40, lw, 24};
@@ -842,9 +842,9 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
             const bool open = !m_collapsedBins.count(r.id);
             icon(open ? "chevron-down" : "chevron-right", {x, y + 8, 10, 10}, C::textMuted);
             icon("folder", {x + 14, y + 7, 12, 12}, C::textMuted);
-            text(r.name, {x + 30, y + 5, std::max(40.f, area.right() - x - 34), 14}, 12, C::text);
+            ownText(r.name, {x + 30, y + 5, std::max(40.f, area.right() - x - 34), 14}, 12, C::text);
         } else {
-            text(r.name, {x, y + 5, 185, 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
+            ownText(r.name, {x, y + 5, 185, 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
             auto cell = [&](float cx, const std::string& s, bool strong = false) {
                 if (area.x + cx > area.right() - 10) return;
                 text(s, {area.x + cx, y + 6, 110, 13}, 11, r.offline ? C::renderRed : strong ? C::text : C::textMuted);
@@ -902,7 +902,7 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
             icon("folder", {x + (tw - side) / 2, y + (th - side) / 2, side, side}, C::textMuted);
             std::size_t inside = 0;
             for (const auto& m : m_media) inside += m.bin == r.id;
-            text(r.name, {x, y + th + 9, tw - 24, 14}, 11.5f, C::text);
+            ownText(r.name, {x, y + th + 9, tw - 24, 14}, 11.5f, C::text);
             text(std::to_string(inside), {x, y + th + 9, tw, 14}, 11, C::textMuted, 400, 2);
             m_binPlaces.push_back({r.id, tile});
             auto& h = hit({tile.x, std::max(tile.y, area.y), tile.w, std::max(0.f, std::min(tile.bottom() + 26, area.bottom()) - std::max(tile.y, area.y))}, id);
@@ -940,7 +940,7 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
         std::string d = m.still ? std::string() : timecode(m.duration, m.fps > 0 ? m.fps : m_fps);
         while (d.size() > 4 && (d[0] == '0' || d[0] == ':')) d.erase(0, 1);  // 5:00, 57:37:19
         const float dw = d.empty() ? 0 : std::ceil(measure(d, 11)) + 2;
-        text(m.name, {x, y + th + 9, tw - dw - 8, 14}, 11.5f, m.online ? C::text : C::renderRed);
+        ownText(m.name, {x, y + th + 9, tw - dw - 8, 14}, 11.5f, m.online ? C::text : C::renderRed);
         if (!d.empty()) text(d, {x + tw - dw, y + th + 9, dw, 14}, 11, C::textMuted, 400, 2);
         if (int(i) == m_selectedMedia) m_c->strokeRoundRect(tile, 3, 2, T(C::accent));
         else if (hot(id)) m_c->strokeRoundRect(tile, 3, 1, T(C::textMuted));
@@ -1382,7 +1382,7 @@ void Editor::paintTimeline(const Rect& b) {
         }
         if (c.remapped && t.video) name += " · Time Remapping ▾";
         const Color nameColor = offline ? rgb(0xF2A0A0) : C::white;
-        text(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (c.fx ? 26 : 12)), 13},
+        ownText(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (c.fx ? 26 : 12)), 13},
              t.video ? 11.f : 10.5f, dim(nameColor));
         if (offline && r.w > 40) icon("warn", {r.right() - 34, r.y + 2, 12, 12}, rgb(0xF2A0A0));
         if (!offline && !c.media.empty() && m_proxiesOn && r.w > 90 && proxyFor(c.media)) {  // "PROXY" while a proxy plays

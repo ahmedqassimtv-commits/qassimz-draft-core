@@ -5,6 +5,7 @@
 // The steps are the ones the picture checks use (ui/AcceptanceScript.cpp); every {"ui.shot"} writes <folder>/<path>.png and
 // prints the texts of that screen that are cut by an edge or run into one another. Width and height are device pixels.
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -35,6 +36,11 @@ void report(const std::string& screen, const draftui::TextLog& log) {
         const PixelRect &k = t.ink, &c = t.clip;
         const bool seen = common(k.x, k.x + k.w, c.x, c.x + c.w) > 2 && common(k.y, k.y + k.h, c.y, c.y + c.h) > 2;
         if (!seen) continue;
+        // QD_UI_LATIN=1: what an Arabic interface still says in Latin letters.
+        static const bool latin = std::getenv("QD_UI_LATIN") != nullptr;
+        if (latin && !std::any_of(t.text.begin(), t.text.end(), [](char ch) { return (static_cast<unsigned char>(ch) & 0xF8) == 0xD8; }) &&
+            std::count_if(t.text.begin(), t.text.end(), [](unsigned char ch) { return std::isalpha(ch) != 0; }) > 2)
+            say("NOT ARABIC", t);
         if (k.x < c.x - 1 || k.x + k.w > c.x + c.w + 1) say("CUT SIDE", t);
         if (t.shortened) say("SHORTENED", t);
         else if (!t.wrap && k.w > t.box.w + 2) say("WIDER THAN ITS BOX", t, " (box " + std::to_string(t.box.w) + ")");

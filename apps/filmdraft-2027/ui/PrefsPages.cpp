@@ -186,9 +186,9 @@ std::vector<PrefWidget> parsePage(const Board& b) {
 // A board's sample figure as it is on this computer (installed RAM, the media cache's size).
 std::string Editor::liveText(const std::string& page, const std::string& s) {
     if (page == "Memory") {
-        const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
+        const double total = installedRamGB(), reserved = std::min(std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str()), total * 0.75);
         if (s.rfind("Installed RAM", 0) == 0) return "Installed RAM " + gb(total);
-        if (s.rfind("FilmDraft Pro and other Draft Space apps", 0) == 0) return "FilmDraft Pro and other Draft Space apps " + gb(std::max(0.0, total - reserved));
+        if (s.rfind("FilmDraft Pro and other EffectDraft apps", 0) == 0) return "FilmDraft Pro and other EffectDraft apps " + gb(std::max(0.0, total - reserved));
         if (s.rfind("Other apps", 0) == 0) return "Other apps " + gb(reserved);
     }
     if (page == "Media Cache" && s.rfind("Using ", 0) == 0) {
@@ -675,7 +675,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             break;
         }
         case PrefWidget::Bar: {  // Memory: the part of this computer's RAM the Draft Space apps may use
-            const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
+            const double total = installedRamGB(), reserved = std::min(std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str()), total * 0.75);
             const double k = total > 0 ? std::clamp((total - reserved) / total, 0.0, 1.0) : w.amount;
             m_c->fillRect(r, T(C::sliderTrack));
             m_c->fillRect({r.x, r.y, float(r.w * k), r.h}, T(C::accent));

@@ -828,7 +828,7 @@ void Editor::paintClipGrid(const Rect& b) {
             icon("cm-contrast", {r.right() - 20, r.y + 7, 13, 13}, rgb(0xF0F0F0));
         }
         m_c->strokeRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 2}, 5, here ? 2.f : 1.f, T(here ? C::accent : hot(id) ? C::textMuted : C::fieldRing));
-        text(c.name, {r.x, r.bottom() + 5, r.w, 14}, 11, here ? C::textStrong : C::textMuted);
+        ownText(c.name, {r.x, r.bottom() + 5, r.w, 14}, 11, here ? C::textStrong : C::textMuted);
         auto& h = hit({r.x, r.y, r.w, ch}, id, Cursor::Hand);
         h.tip = c.name;
         h.down = [this, clip = c.id, start = c.start, end = c.start + c.duration](const Mouse&) {

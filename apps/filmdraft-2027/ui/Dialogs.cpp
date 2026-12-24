@@ -90,7 +90,7 @@ void Editor::textField(const std::string& id, const Rect& r, std::string& value,
     m_c->strokeRoundRect(r, 4, editing ? 1.5f : 1.f, T(editing ? C::accent : hot(id) ? C::pillRing : C::fieldRing));
     m_c->pushClip({r.x + 4, r.y, r.w - 8, r.h});
     if (value.empty() && !editing) text(placeholder, {r.x + 8, r.y + 5, r.w - 16, 14}, 12, C::textFaint);
-    else text(value, {r.x + 8, r.y + 5, r.w - 16, 14}, 12, C::text);
+    else ownText(value, {r.x + 8, r.y + 5, r.w - 16, 14}, 12, C::text);
     if (editing) {
         if (m_editText != &value) m_editText = &value;
         m_caret = std::min(m_caret, value.size());

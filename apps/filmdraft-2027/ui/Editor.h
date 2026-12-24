@@ -673,7 +673,10 @@ private:
     // margin - and each theme gets the value that gives it.
     Color gutter() const;
     void text(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
+    void ownText(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
     float measure(std::string_view s, float size, int weight = 400, bool mono = false);
+    bool own(std::string_view s) const;  // a name typed by a person: shown as it is
+    bool m_own = false;
     void icon(std::string_view name, const Rect& r, Color c);
     // An icon drawn beside a label is centred on the label's ink, never on the row or the button it sits in: the
     // label's ink is centred in its own text box (Canvas::text), so the label's centre is that box's centre, and the
