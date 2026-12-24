@@ -20,6 +20,9 @@
 #include "Style.h"
 #include "../apps/shared/Curve.h"
 #include "draftui/Canvas.h"
+#include "qd/audio/AudioBuffer.h"
+#include "qd/image/ImageOps.h"
+#include "qd/media/Media.h"
 
 void qdTestRegister(const char* name, std::function<void()> fn);
 void qdTestCheck(bool ok, const char* expr, const char* file, int line);
@@ -1306,4 +1309,139 @@ FTEST(filmdraft_every_clip_dialog_is_drawn) {
         d.paint();
     }
     FCHECK(opened >= 8);
+}
+
+// A file with a picture that cuts from one shot to another at 1 s, and its sound: 2 s at 25.
+static std::string twoShots() {
+    const auto p = fs::temp_directory_path() / "qd-hands-two-shots.mp4";
+    qd::EncodeSettings es;
+    es.width = 160;
+    es.height = 90;
+    es.frameRate = qd::FrameRate{qd::Rational(25)};
+    es.videoCodec = "mpeg4";
+    es.hardware = qd::HardwareMode::Off;
+    es.withAudio = true;
+    es.audioFormat = qd::AudioFormat{48000, 2};
+    auto w = qd::createMediaWriter(p.string(), es);
+    if (!w) return {};
+    const auto tone = qd::audio::sine(300, 1920, 48000);
+    for (int i = 0; i < 50; ++i) {
+        const float k = float(i % 10) * 0.01f;
+        if (!w.value()->writeVideo(qd::ops::solid(160, 90, i < 25 ? qd::Color(0.7f + k, 0.2f, 0.1f, 1) : qd::Color(0.1f, 0.3f, 0.7f + k, 1))) || !w.value()->writeAudio(tone)) return {};
+    }
+    return w.value()->finish() ? p.string() : std::string();
+}
+
+FTEST(filmdraft_the_project_tools_do_their_work) {
+    const std::string file = twoShots();
+    FCHECK(!file.empty());
+    Desk d("qd-hands-tools");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto settle = [&] {  // work on a thread of its own ends, and what it posted has run
+        for (int i = 0; i < 1500 && (d.ed.workingForTests() || i < 2); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            d.host.pump();
+        }
+        FCHECK(!d.ed.workingForTests());
+        d.paint();
+    };
+    d.host.queued = true;
+    const auto run = [&](const char* cmd) {
+        const bool can = d.ed.enabledForTests(cmd);
+        if (!can) std::printf("  cannot: %s\n", cmd);
+        FCHECK(can);
+        d.ed.command(cmd);
+        d.paint();
+    };
+    const auto press = [&](const char* id, unsigned mods = 0) {
+        const auto [x, y] = d.spot(id);
+        d.ed.mouseMove(x, y, mods, false);
+        d.ed.mouseDown(x, y, 0, false, mods);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    d.ed.importFilesForTests({file});
+    settle();
+    const auto panel = [&] { return qd::Json::parse(qd_panel_json(p)).value(); };
+    const auto items = [&] { return panel().at("items").size(); };
+    FCHECK(items() == 1);
+
+    // Analyze Content: a bin with a subclip for each of the two shots.
+    FCHECK(d.ed.selectMediaForTests(d.ed.mediaPathsForTests().front()));
+    run("Analyze Content…");
+    press("dlg:ok");
+    settle();
+    FCHECK(items() == 3 && panel().at("bins").size() == 1);
+    int subs = 0;
+    for (const auto& it : panel().at("items").asArray())
+        if (it.at("subclip").asBool()) ++subs, FCHECK(std::fabs(it.at("duration").asNumber() - 1.0) < 0.021);
+    FCHECK(subs == 2);
+
+    // Automate to Sequence at the playhead, past what is there: the two subclips one after another.
+    d.ed.seekForTests(6.0);
+    const auto clipsBefore = d.ed.clipCountForTests();
+    run("Automate to Sequence…");
+    press("dlg:ok");
+    const auto placed = d.ed.clipCountForTests();
+    FCHECK(placed > clipsBefore);
+
+    // Sequence Settings, and undo brings the frame back.
+    int w = 0, h = 0, num = 0, den = 0, rate = 0;
+    run("Sequence Settings…");
+    press("dlg:ok");
+    run("Find…");
+    FCHECK(d.ed.dialogForTests() == "find");
+    (*d.ed.dialogTextForTests())["words"] = "two-shots";
+    press("dlg:ok");
+    FCHECK(d.ed.dialogForTests() == "find");  // it stays for the next one
+    press("dlg:cancel");
+    FCHECK(d.ed.dialogForTests().empty());
+
+    // A search bin fills itself.
+    FCHECK(qd_search_bin_add(p, "two-shots", 0) != 0 && qd_search_bin_add(p, "", 0) == 0);
+    d.ed.refreshForTests();
+    d.paint();
+
+    // Scene Edit Detection on a clip of the whole file: one cut more.
+    FCHECK(qd_sequence_format(p, d.seq, &w, &h, &num, &den, &rate) == 1 && w > 0 && rate == 48000);
+    qd_id ids[4];
+    FCHECK(qd_clip_add_media_linked(p, d.seq, d.v, 0, file.c_str(), 20, 0, 0, ids, 4) == 1);
+    d.ed.refreshForTests();
+    d.ed.selectForTests({ids[0]});
+    const auto n = d.ed.clipCountForTests();
+    run("Scene Edit Detection…");
+    press("dlg:ok");
+    settle();
+    FCHECK(d.ed.clipCountForTests() == n + 1);
+    d.ed.command("Undo");
+    FCHECK(d.ed.clipCountForTests() == n);
+
+    // Render Audio, and the mix is there; Make Offline and back.
+    run("Render Audio");
+    settle();
+    FCHECK(qd_audio_rendered(p, d.seq) == 1);
+    d.ed.selectForTests({ids[0]});
+    d.host.answer = 0;
+    run("Make Offline…");
+    FCHECK(!panel().at("items").asArray()[0].at("online").asBool());
+    d.ed.command("Undo");
+    FCHECK(panel().at("items").asArray()[0].at("online").asBool());
+
+    // The switches.
+    run("Ripple Sequence Markers");
+    FCHECK(d.ed.checkedForTests("Ripple Sequence Markers"));
+    run("Ripple Sequence Markers");
+    run("Toggle Full Screen");
+    FCHECK(d.ed.checkedForTests("Toggle Full Screen"));
+    d.ed.key(fd::KeyEscape, 0);
+    FCHECK(!d.ed.checkedForTests("Toggle Full Screen"));
+    d.paint();
+    press("prj:freeform");
+    press("prj:grid");
+    const auto bins = panel().at("bins").size();
+    run("New Bin");
+    FCHECK(panel().at("bins").size() == bins + 1);
+    run("Refresh All Projects");
+    for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
 }

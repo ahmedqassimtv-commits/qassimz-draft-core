@@ -215,8 +215,10 @@ void Editor::timelineDown(const Mouse& m, const Rect& tracks, bool dbl) {
             if (!m_trim.active) toggleTrimMode();
             return;
         }
-        for (std::size_t i = 0; i < m_media.size(); ++i)  // a clip: its source in the Source monitor
-            if (m_media[i].path == c.media) openInSource(int(i));
+        int item = -1;  // a clip: its source in the Source monitor, the whole file before a subclip of it
+        for (std::size_t i = 0; i < m_media.size(); ++i)
+            if (m_media[i].path == c.media && (item < 0 || !m_media[i].sub)) item = int(i);
+        openInSource(item);
         return;
     }
     const std::vector<qd_id> with = edit == E::Copy ? std::vector<qd_id>{} : partnersOf(c);

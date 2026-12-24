@@ -47,18 +47,25 @@ Look lookAt(const Image& img) {
 
 double changeBetween(const Look& a, const Look& b) {
     double place = 0, spread = 0;
-    for (std::size_t i = 0; i < a.grid.size(); ++i) place += std::fabs(double(a.grid[i]) - b.grid[i]) * (i % 3 == 0 ? 1.0 : 1.5);
-    for (std::size_t i = 0; i < a.spread.size(); ++i) spread += std::fabs(double(a.spread[i]) - b.spread[i]);
-    place /= double(kW * kH) * 4.0;
-    spread /= 6.0;  // three spreads that differ by two at most
-    return std::clamp(place * 2.0 + spread * 0.5, 0.0, 1.0);
+    for (std::size_t i = 0; i < a.grid.size(); ++i) place += std::fabs(double(a.grid[i]) - b.grid[i]) * (i % 3 == 0 ? 1.0 : 0.5);
+    // How far the values moved, not how many changed their step: a flat picture that grows a little lighter moved a little.
+    for (std::size_t c = 0; c < 3; ++c) {
+        double below = 0;
+        for (std::size_t i = 0; i < std::size_t(kBins); ++i) {
+            below += double(a.spread[c * std::size_t(kBins) + i]) - b.spread[c * std::size_t(kBins) + i];
+            spread += std::fabs(below);
+        }
+    }
+    place /= double(kW * kH);
+    spread /= double(kBins) * 3.0;
+    return std::clamp(place * 1.5 + spread * 0.5, 0.0, 1.0);
 }
 
 }  // namespace
 
 std::vector<std::size_t> cutsIn(const std::vector<double>& changes, double sensitivity) {
     const double s = std::clamp(sensitivity, 0.0, 1.0);
-    const double least = 0.16 - 0.12 * s;   // smaller changes than this are never cuts
+    const double least = 0.18 - 0.12 * s;   // smaller changes than this are never cuts
     const double above = 5.0 - 3.0 * s;     // how many times the changes around it a cut is
     constexpr std::size_t kAround = 6;
     std::vector<std::size_t> out;

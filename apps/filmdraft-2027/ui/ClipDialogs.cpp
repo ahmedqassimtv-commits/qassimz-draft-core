@@ -268,6 +268,7 @@ bool Editor::autoDuck(double level, double under, double fade, std::string& why)
 }
 
 void Editor::openClipDialog(const std::string& kind) {
+    if (isToolDialog(kind)) return void(openToolDialog(kind));
     Dialog d;
     d.kind = kind;
     std::vector<qd_id> sel(m_selected.begin(), m_selected.end());
@@ -399,6 +400,7 @@ void Editor::openClipDialog(const std::string& kind) {
 
 void Editor::paintClipDialog(const Rect& card) {
     Dialog& d = *m_dialog;
+    if (isToolDialog(d.kind)) return paintToolDialog(card);
     const float by = card.bottom() - 37;
     auto cancel = [this] { m_dialog.reset(); m_editId.clear(); m_editText = nullptr; };
     auto unit = [this](const std::string& s, float x, float y) { text(s, {x, y, 30, 14}, 12, C::textFaint); };
@@ -583,6 +585,7 @@ void Editor::paintClipDialog(const Rect& card) {
 
 bool Editor::acceptClipDialog() {
     if (!m_dialog) return false;
+    if (isToolDialog(m_dialog->kind)) return acceptToolDialog();
     const Dialog d = *m_dialog;
     std::vector<qd_id> sel(m_selected.begin(), m_selected.end());
     bool ok = true;

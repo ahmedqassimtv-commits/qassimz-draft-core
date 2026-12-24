@@ -601,10 +601,10 @@ QD_API int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double i
 QD_API int qd_media_set_offline(qd_project* p, const char* const* paths, int count, int offline);
 /* Reads again every file that changed on disk, or could not be read before. Returns how many were let go. */
 QD_API int qd_media_refresh(qd_project* p);
-/* Scene Edit Detection: the media times in [from, to) where a new shot begins, into times. sensitivity 0..1. *cancel, when
- * given, is read as it goes: not 0 stops it. Opens its own decoder: any thread. Returns how many there are, or -1. */
-QD_API int qd_media_scene_cuts(const char* path, double from, double to, double sensitivity, double* times, int max_times,
-                               const volatile int* cancel, qd_progress_fn progress, void* user);
+/* Scene Edit Detection: the media times in [from, to) where a new shot begins, into times. sensitivity 0..1.
+ * Blocks, on its own decoder; qd_render_previews_cancel of `p` stops it (p may be NULL). Returns how many, or -1. */
+QD_API int qd_media_scene_cuts(qd_project* p, const char* path, double from, double to, double sensitivity, double* times, int max_times,
+                               qd_progress_fn progress, void* user);
 QD_API int qd_panel_rename(qd_project* p, qd_id id, const char* name);
 QD_API int qd_panel_set_label(qd_project* p, const qd_id* items, int count, int label /* 0 = none, 1..16 */);
 QD_API int qd_panel_move(qd_project* p, const qd_id* ids, int count, qd_id bin);

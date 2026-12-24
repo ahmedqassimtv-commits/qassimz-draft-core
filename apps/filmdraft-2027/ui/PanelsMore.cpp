@@ -391,9 +391,15 @@ void Editor::paintMediaBrowser(const Rect& b) {
             if (!t.px.empty()) m_c->drawImage(t.px.data(), t.w, t.h, t.w * 4, r);
             else if (t.asked) icon("wave-audio", {r.x + r.w / 2 - 14, r.y + r.h / 2 - 14, 28, 28}, C::textFaint);
         }
-        if (hot(id)) m_c->strokeRoundRect(r, 4, 1, T(C::textMuted));
+        if (m_browsePicked.count(path)) m_c->strokeRoundRect(r, 4, 2, T(C::accent));
+        else if (hot(id)) m_c->strokeRoundRect(r, 4, 1, T(C::textMuted));
         text(u8s(f.path().filename()), {r.x, r.bottom() + 4, r.w, 13}, 11, C::text);
         auto& h = hit({r.x, r.y, r.w, r.h + 18}, id);
+        h.down = [this, path](const Mouse& m) {
+            if (!(m.mods & ModCtrl)) m_browsePicked = {path};
+            else if (!m_browsePicked.erase(path)) m_browsePicked.insert(path);
+            m_focus = "media_browser";
+        };
         h.dbl = [this, path](const Mouse&) {
             if (!m_project && !newProject()) return;
             importFiles({path});

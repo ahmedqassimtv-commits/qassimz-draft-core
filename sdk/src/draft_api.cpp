@@ -2233,15 +2233,14 @@ int qd_media_refresh(qd_project* p) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
-int qd_media_scene_cuts(const char* path, double from, double to, double sensitivity, double* times, int max_times,
-                        const volatile int* cancel, qd_progress_fn progress, void* user) {
+int qd_media_scene_cuts(qd_project* p, const char* path, double from, double to, double sensitivity, double* times, int max_times,
+                        qd_progress_fn progress, void* user) {
     try {
     if (!path) { fail("null path"); return -1; }
-    std::atomic<bool> stop{cancel && *cancel};
+    if (p) p->cancelPreviews = false;
     auto r = findSceneCuts(path, secs(std::max(0.0, from)), secs(to), sensitivity, [&](double v) {
-        if (cancel && *cancel) stop = true;
         if (progress) progress(v, user);
-    }, &stop);
+    }, p ? &p->cancelPreviews : nullptr);
     if (!r) { fail(r); return -1; }
     const auto& cuts = r.value();
     for (int i = 0; times && i < max_times && i < int(cuts.size()); ++i) times[i] = cuts[std::size_t(i)].toDouble();

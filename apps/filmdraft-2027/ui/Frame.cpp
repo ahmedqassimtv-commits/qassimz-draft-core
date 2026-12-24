@@ -44,6 +44,13 @@ void Editor::paint(Canvas& c, float width, float height) {
         m_hits.swap(m_nextHits);
         return;
     }
+    if (m_fullScreen && m_seq && !m_home) {
+        c.setMirror(m_mirrored = false);
+        paintFullScreen(width, height);
+        m_hits.swap(m_nextHits);
+        m_c = nullptr;
+        return;
+    }
     c.clear(gutter());  // the window's gap, darker than the panels and than a picture's letterbox
     if (m_firstRun) {  // board FirstRun, before anything else (FirstRun.cpp)
         paintFirstRun(width, height);

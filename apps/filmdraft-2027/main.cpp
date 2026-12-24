@@ -443,6 +443,36 @@ public:
     void openUrl(const std::string& url) override {
         if (url.rfind("https://", 0) == 0) ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
+    void openFile(const std::string& path) override {
+        // A project can name any file; only what is media is handed to Windows to open.
+        static constexpr const wchar_t* kMedia[] = {L".mp4", L".mov", L".m4v", L".mkv", L".avi", L".mxf", L".webm", L".mts", L".m2ts", L".mpg", L".mpeg",
+                                                    L".wav", L".mp3", L".aac", L".m4a", L".flac", L".aif", L".aiff", L".ogg", L".opus",
+                                                    L".png", L".jpg", L".jpeg", L".tif", L".tiff", L".webp", L".bmp", L".gif", L".psd", L".exr", L".tga", L".dpx"};
+        const std::filesystem::path file(wide(path));
+        const std::wstring ext = file.extension().wstring();
+        if (!file.is_absolute() || std::none_of(std::begin(kMedia), std::end(kMedia), [&](const wchar_t* e) { return _wcsicmp(e, ext.c_str()) == 0; })) return reveal(path);
+        if (INT_PTR(ShellExecuteW(m_hwnd, L"edit", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32 &&
+            INT_PTR(ShellExecuteW(m_hwnd, L"open", file.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+            reveal(path);
+    }
+    void setFullScreen(bool on) override {
+        if (on == m_full) return;
+        if (on) {
+            MONITORINFO info{sizeof info};
+            m_before.length = sizeof m_before;
+            if (!GetWindowPlacement(m_hwnd, &m_before) || !GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &info)) return;
+            m_styleBefore = GetWindowLongPtrW(m_hwnd, GWL_STYLE);
+            m_full = true;
+            SetWindowLongPtrW(m_hwnd, GWL_STYLE, m_styleBefore & ~LONG_PTR(WS_OVERLAPPEDWINDOW));
+            SetWindowPos(m_hwnd, HWND_TOP, info.rcMonitor.left, info.rcMonitor.top, info.rcMonitor.right - info.rcMonitor.left,
+                         info.rcMonitor.bottom - info.rcMonitor.top, SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        } else {
+            m_full = false;
+            SetWindowLongPtrW(m_hwnd, GWL_STYLE, m_styleBefore);
+            SetWindowPlacement(m_hwnd, &m_before);
+            SetWindowPos(m_hwnd, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+        }
+    }
     void about() override;
     void post(std::function<void()> fn) override {
         PostMessageW(m_hwnd, kMsgPost, 0, reinterpret_cast<LPARAM>(new std::function<void()>(std::move(fn))));
@@ -504,6 +534,9 @@ private:
     float f() const { return m_scale.factor(); }
 
     HWND m_hwnd = nullptr, m_splash = nullptr;
+    bool m_full = false;             // the picture over the whole screen, and what the window was before
+    LONG_PTR m_styleBefore = 0;
+    WINDOWPLACEMENT m_before{};
     std::wstring m_shot;        // FILMDRAFT_SHOT
     bool m_shotScreen = false;  // FILMDRAFT_SHOT_SCREEN: capture the screen, so an open menu is in the picture
     std::wstring m_clickTarget; // FILMDRAFT_CLICK: the control to click once drawn (e.g. "program:quality")

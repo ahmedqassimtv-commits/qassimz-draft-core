@@ -195,7 +195,7 @@ bool Editor::viewCommand(const std::string& cmd) {
     else if (cmd == "What's New in 2027" || cmd == "Release Notes") m_host.openUrl(std::string(kSite) + "/apps/filmdraft-pro/");
     else if (cmd == "Updates…") m_host.openUrl(std::string(kSite) + "/suite/");
     else if (cmd == "Send Feedback…") m_host.openUrl(std::string(kSite) + "/contact/");
-    else return false;
+    else return toolCommand(cmd);
     return true;
 }
 
@@ -212,11 +212,12 @@ std::optional<bool> Editor::viewEnabled(const std::string& cmd) const {
     if (cmd == "Frame Hold Options…") return idle && anySelectedOnTrack(true);
     if (cmd == "Add Frame Hold") return idle && oneSelectedAtPlayhead();
     if (cmd == "Add Chapter Marker…" || cmd == "Add Segmentation Marker…") return idle && m_seq != 0;
-    return {};
+    return toolEnabled(cmd);
 }
 
 std::string Editor::viewDisabledReason(const std::string& cmd) const {
     if (!viewEnabled(cmd)) return {};
+    if (toolEnabled(cmd)) return toolDisabledReason(cmd);
     if (!m_project) return "open or make a project first";
     if (m_exporting) return "wait for the export to finish";
     if (!m_seq) return "open a sequence first";

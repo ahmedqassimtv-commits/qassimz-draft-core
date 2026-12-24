@@ -785,7 +785,13 @@ void Editor::watchExportQueue() {
     for (const ExportQueueRow& row : exportQueueRows(qd_export_queue_list_json(m_project), nullptr)) {
         if (row.state == "waiting" || row.state == "exporting") open.insert(row.id);
         else if (m_queueOpen.count(row.id) && row.state != "canceled")
+        {
             logEvent(row.state == "done" ? "Export finished" : "Export failed", row.detail);
+            if (const auto it = m_queueImports.find(row.id); it != m_queueImports.end()) {
+                if (row.state == "done") importFiles({it->second});
+                m_queueImports.erase(it);
+            }
+        }
     }
     m_queueOpen = std::move(open);
 }
@@ -901,6 +907,7 @@ void Editor::exportFromPage(bool queued) {
             return;
         }
         m_queueOpen.insert(job);
+        if (addToProject) m_queueImports[job] = path;
         logEvent("Added to the export queue", u8s(u8p(path).filename()));
         m_mode = "edit";  // the work goes on; the queue's panel is there to be seen
         if (checked("Export Queue")) workspaceCall("workspace.activate", "\"panel\":\"export_queue\"");

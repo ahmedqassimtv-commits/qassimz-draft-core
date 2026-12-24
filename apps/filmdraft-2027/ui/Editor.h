@@ -17,6 +17,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <tuple>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -91,6 +92,9 @@ public:
     virtual std::string protect(const std::string& plain) { return plain; }
     virtual std::string unprotect(const std::string& sealed) { return sealed; }
     virtual void openUrl(const std::string& url) { (void)url; }
+    // Edit Original: a media file in the program this computer opens it with. Files that are not media are not opened.
+    virtual void openFile(const std::string& path) { (void)path; }
+    virtual void setFullScreen(bool on) { (void)on; }  // the window without its frame, over the whole screen
     virtual void copyText(const std::string& text) { (void)text; }  // onto the clipboard
     virtual void invalidate() = 0;
     // Paints the window now, before returning, and says whether it did. The regions a click uses are the ones the
@@ -493,6 +497,8 @@ public:
             if (c.id == id && c.track < m_tracks.size()) return {float(timeToX(c.start + c.duration / 2)), m_tlTracks.y + m_tracks[c.track].y + m_tracks[c.track].h / 2};
         return {-1, -1};
     }
+    bool workingForTests() const { return m_rendering || m_exporting; }
+    std::string dialogForTests() const { return m_dialog ? m_dialog->kind : std::string(); }
     double positionForTests() const { return m_position; }
     // The Title tool's own writes, for the tests (a handle drag needs a painted window; these are what it calls)
     void titleMoveForTests(double dx, double dy) { moveTitleGroup(m_title, dx, dy); }
@@ -649,10 +655,14 @@ private:
         double fps = 0;
         int width = 0, height = 0, sampleRate = 0;
         std::string videoCodec, audioCodec;
+        bool sub = false;      // a subclip: `duration` seconds of the file from `in`
+        double in = 0;
+        float x = -1, y = -1;  // its place in the freeform view, in tiles
     };
     struct BinView {
         qd_id id = 0, parent = 0;
         std::string name;
+        std::string search;  // a search bin shows what matches these words
     };
     // One row of the Project panel's list view (board ProjectList): a bin, or an item with its six columns.
     struct ProjectRow {
@@ -673,6 +683,7 @@ private:
     struct SourceMonitor {
         std::string path, name;
         double duration = 0, position = 0, in = -1, out = -1, fps = 25;
+        double base = 0;  // where in the file it begins: a subclip's start
         qd_project* project = nullptr;
         qd_id seq = 0;
         qd_playback* pb = nullptr;
@@ -980,7 +991,7 @@ private:
         for (const std::string_view k : {"speed", "gain", "nest", "proxies", "export-frame", "multicam", "normalize-track", "auto-duck", "paste-attrs",
                                          "remove-attrs", "sync", "frame-hold", "guide"})
             if (k == kind) return true;
-        return false;
+        return isToolDialog(kind);
     }
     void paintClipDialog(const Rect& card);
     bool acceptClipDialog();
@@ -1530,7 +1541,53 @@ private:
     void markIn(bool program, bool out);
     void addMarker();
     void deleteRenderFilesInToOut();  // the stored frames over In to Out, gone
-    void renderPreviews(double from, double to);  // render and store what does not play, on a worker
+    // ProjectTools.cpp
+    static bool isToolDialog(std::string_view kind);
+    bool openToolDialog(const std::string& kind);
+    void paintToolDialog(const draftui::Rect& card);
+    bool acceptToolDialog();
+    bool toolCommand(const std::string& cmd);
+    std::optional<bool> toolEnabled(const std::string& cmd) const;
+    std::string toolDisabledReason(const std::string& cmd) const;
+    static double typedTime(const std::string& s, double fps);
+    const BinView* binOf(qd_id id) const;
+    bool shownIn(const MediaView& m, qd_id bin) const;
+    void pickMedia(int item, unsigned mods);
+    std::vector<int> pickedMedia() const;  // the items picked in the Project panel, in the order they were picked
+    bool isPicked(int item) const;
+    std::vector<std::string> pickedFiles() const;
+    std::vector<qd_id> m_picked;
+    void findNext(const std::string& words, bool timeline);
+    std::string m_foundWords;
+    qd_id m_foundLast = 0;
+    bool m_showItem = false;  // the next paint of the Project panel scrolls to the selected item
+    void openSequence(qd_id seq);
+    void makeSubclip();
+    void openSubclipDialog(qd_id item, const std::string& path, const std::string& name, double in, double out, double fps);
+    // Work on a thread of its own, with its progress and Cancel. `work` answers "" or what went wrong.
+    void runWork(const std::string& title, const std::string& what, std::function<std::string(const std::function<void(double)>&)> work,
+                 std::function<void(const std::string&)> done);
+    void renderAudio();
+    void detectScenes(const std::string& path, double from, double to, double sensitivity, std::function<void(std::vector<double>)> then);
+    bool m_scenesOnTimeline = true;
+    void automateToSequence(const Dialog& d);
+    void acceptScenes(const Dialog& d);
+    bool targeted(qd_id track) const;
+    void newFormat();
+    void keepFormat();
+    std::tuple<int, int, double> m_pbFormat{};  // what the playback was made for
+    std::set<std::string> m_browsePicked;  // files picked in the Media Browser
+    std::optional<std::pair<double, double>> m_around;  // Play Around: where it stops, and where the playhead goes back to
+    bool m_fullScreen = false;
+    void paintFullScreen(float w, float h);
+    void takePicture(bool program);
+    bool m_patch[2] = {true, true};  // the Source clip's picture and sound go to the timeline
+    bool m_freeView = false;         // Freeform View of the Project panel
+    Rect m_projectArea{};
+    void paintProjectTile(const Rect& area, const ProjectRow& r, float x, float y);
+    void paintProjectFree(const Rect& area, const std::vector<ProjectRow>& rows);
+    std::map<qd_id, std::string> m_queueImports;  // queued exports whose file comes into the project
+    void renderPreviews(double from, double to, bool redOnly = false);  // render and store what does not play, on a worker
     float renderProgress() const { return m_renderProgress; }
     void duplicateSelected();      // a copy of each selected clip, after it on its own track
     void extendEditToPlayhead();   // the selected clips' out edge, out to the playhead
