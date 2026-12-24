@@ -1463,6 +1463,8 @@ jobs:
           $kept = Get-Content -Raw $prefs
           if ($kept -notmatch 'Workspace/Floating' -or $kept -notmatch '"panel"') { Write-Host "no floating window stood on the screen: $kept"; $failed = $true }
           Get-Content floating.log, floating.err -ErrorAction SilentlyContinue | Write-Host
+          # The layout it kept has a hole where the panel was: the steps after this one start from the program's own.
+          Remove-Item -Recurse -Force (Join-Path $settings 'Workspaces') -ErrorAction SilentlyContinue
           Set-Content -Path $prefs -Value '{"General/First run":"done"}' -Encoding utf8 -NoNewline
           if ($failed) { Write-Error 'the floating panel step failed; the lines above say why'; exit 1 }
       - name: Keep the floating panel picture
