@@ -86,6 +86,7 @@ void Editor::findDrop(const Mouse& m) {
     m_dropZone.clear();
     m_dropStack.clear();
     m_dropIndex = -1;
+    if (!m_surface.empty() || m_mouse.x < 0 || m_mouse.y < 0 || m_mouse.x >= m_w || m_mouse.y >= m_h) return;  // not in the program's window
     // Over a tab row: a tab of that group, between the two tabs the pointer is between.
     for (const auto& g : m_groups) {
         const Rect row{g.r.x, g.r.y, g.r.w, S::tabRow};
@@ -129,6 +130,10 @@ void Editor::findDrop(const Mouse& m) {
 }
 
 void Editor::dropCarried() {
+    if (m_dropZone.empty() && m_surface.empty() && m_dragGroup.size() == 1 && (m_mouse.x < 0 || m_mouse.y < 0 || m_mouse.x >= m_w || m_mouse.y >= m_h)) {
+        undock(std::string(m_dragGroup.front()), m_mouse);  // let go outside: a window of its own
+        return;
+    }
     if (m_dropZone.empty() || m_dragGroup.empty()) return;
     const std::vector<std::string> carried = m_dragGroup;
     const std::string first = carried.front();

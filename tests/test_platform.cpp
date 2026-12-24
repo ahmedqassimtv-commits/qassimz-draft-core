@@ -522,6 +522,13 @@ PTEST(multicam_switch_angle_cuts_and_shows_one_angle) {
     PCHECK(qd_render_track_frame(p, seq, v1, 6.0, 1.0f, px.data(), 320 * 4, &w, &h) == 1);
     PCHECK(px[(90 * 320 + 160) * 4] > 200);
     PCHECK(qd_sequence_switch_angle(p, seq, angles, 2, 12345, 1.0) == 0);  // not an angle
+    // Without a cut the whole shot changes: from the edit at 4 s to the end, and no clip more.
+    const auto clipsNow = [&] { return qd::Json::parse(qd_bridge_call(p, ("{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}").c_str(), "project.read")).value().at("result").at("videoTracks").asArray().at(0).at("clips").size(); };
+    const auto had = clipsNow();
+    PCHECK(qd_sequence_set_angle(p, seq, angles, 2, v1, 6.5) == 1);
+    PCHECK(clipsNow() == had);
+    PCHECK(centre(4.2)[0] > 200 && centre(7.5)[0] > 200);
+    PCHECK(qd_undo(p) == 1);
     PCHECK(qd_undo(p) == 1);  // one step: the last switch, and only that one
     {
         // Angle 1 from 0 s is back at 3 s (the switch at 2 s is gone), and the cut to angle 2 at 4 s is still there.

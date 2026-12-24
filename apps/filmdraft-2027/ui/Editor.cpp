@@ -85,6 +85,7 @@ bool Editor::load(std::string& error) {
     loadShortcuts();
     // First run: until the board FirstRun's Workspace step has been finished on this computer.
     m_firstRun = prefString("General", "First run", "") != "done";
+    loadFloating();
     m_firstRunTips = prefBool("General", "Show tool tips", true);
     auto menus = MenuSet::load(m_paths.menus);
     if (!menus) {
@@ -209,6 +210,9 @@ bool Editor::workspaceCall(const std::string& method, const std::string& extra) 
         g.panels.push_back(pr.at("panel").asString());
         g.titles.push_back(pr.at("title").asString());
     }
+    for (const auto& g : m_groups)  // a layout that holds a floating panel takes it back
+        for (const auto& p : g.panels)
+            if (floats(p)) dropFloating(p);
     m_gaps.clear();
     for (const auto& gj : res.at("gaps").asArray())
         m_gaps.push_back({gj.at("split").asString(), int(gj.at("index").asInt()), gj.at("horizontal").asBool(),
@@ -1551,6 +1555,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
     if (cmd == "Adjustment Layer") return itemChecked(cmd);
     if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Multi-Camera Record On/Off") return m_multicam.record;
     if (cmd == "Toggle Audio During Scrubbing") return prefBool("Audio", "Play audio while scrubbing", true);
     if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return shows(cmd.c_str(), false);
     if (cmd == "Toggle Proxies") return m_proxiesOn;
@@ -1571,6 +1576,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd.rfind("theme:", 0) == 0) return cmd.substr(6) == m_theme;
     if (cmd.rfind("workspace:", 0) == 0) return cmd.substr(10) == m_workspaceName;
     if (cmd.rfind("quality:", 0) == 0) return std::fabs(std::stof(cmd.substr(8)) - m_quality) < 1e-3;
+    if (auto it = kPanelOf.find(cmd); it != kPanelOf.end() && floats(it->second)) return true;
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
         // In the workspace: in one of the layout's stacks.
         std::function<bool(const Json&)> has = [&](const Json& n) {
@@ -1660,6 +1666,11 @@ void Editor::command(const std::string& cmd) {
             qd_panel_set_label(m_project, &id, 1, label);
             edited();
         }
+        return;
+    }
+    if (auto it = kPanelOf.find(cmd); it != kPanelOf.end() && floats(it->second)) {
+        m_focus = it->second;
+        m_host.raisePanel(it->second);
         return;
     }
     if (auto it = kPanelOf.find(cmd); it != kPanelOf.end()) {
@@ -1915,6 +1926,16 @@ void Editor::command(const std::string& cmd) {
     }
     if (cmd == "About FilmDraft Pro…") { m_host.about(); return; }
     // Panel ≡ menu and tab rows
+    if (cmd == "Undock Panel") {
+        if (!undock(m_focus)) say(shownText("The last panel stays in the window"));
+        return;
+    }
+    if (cmd == "Dock Panel") { dockPanel(m_focus); return; }
+    if (cmd == "Close Panel" && floats(m_focus)) {
+        dropFloating(std::string(m_focus));
+        m_host.invalidate();
+        return;
+    }
     if (cmd == "Close Panel") {
         workspaceCall("workspace.close", "\"panel\":\"" + m_focus + "\"");
         saveWorkspace();
@@ -1938,6 +1959,7 @@ void Editor::command(const std::string& cmd) {
 // ---------------------------------------------------------------- input
 void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
     m_mouse = {x, y, mods};
+    if (!m_surface.empty() && m_dialog) return;  // a dialog of the program's window is waiting
     if (m_drag && m_drag->inHand) {  // this press puts down the control that is in hand, and does nothing else
         m_drag->stays = false;
         mouseUp(x, y, button);
@@ -2059,6 +2081,7 @@ void Editor::modifiers(unsigned mods) {
 }
 
 void Editor::wheel(float x, float y, float notches, unsigned mods) {
+    if (!m_surface.empty() && m_dialog) return;
     std::function<void(float, unsigned)> fn;
     for (auto it = m_hits.rbegin(); it != m_hits.rend() && !fn; ++it)
         if (under(*it, x, y) && it->wheel) fn = it->wheel;

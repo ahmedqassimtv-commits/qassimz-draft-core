@@ -2,6 +2,7 @@
 // Scene Edit Detection, Make Offline, Audio Channels, placing several clips at once, search bins, the freeform view's
 // places, the sound and effects renders, Play Around and the full-screen picture. Each works through the SDK.
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -88,7 +89,7 @@ void Editor::pickMedia(int item, unsigned mods) {
             if (b < a) std::swap(a, b);
             m_picked.clear();
             for (auto it = a; it <= b; ++it)
-                if (!it->bin) m_picked.push_back(m_media[std::size_t(it->item)].id);
+                if (it->item >= 0) m_picked.push_back(m_media[std::size_t(it->item)].id);
         }
     } else if (at == m_picked.end() || m_picked.size() < 2) {
         m_picked = {id};  // one of several already picked is taken with the others
@@ -294,6 +295,43 @@ void Editor::detectScenes(const std::string& path, double from, double to, doubl
     });
 }
 
+// ---------------------------------------------------------------- Remove Pauses
+void Editor::removePauses(const Dialog& d) {
+    const double shortest = std::clamp(std::atof(d.text.at("shortest").c_str()), 0.1, 10.0), keep = std::clamp(std::atof(d.text.at("keep").c_str()), 0.0, 2.0);
+    const double below = std::array{0.0, -30.0, -40.0, -50.0}[std::size_t(std::clamp(d.choice.at("below"), 0, 3))];
+    const int then = d.choice.at("then");
+    const bool part = m_in >= 0 && m_out > m_in;
+    auto found = std::make_shared<std::vector<double>>();
+    runWork("Listening for pauses", timelineName(), [p = m_project, seq = m_seq, from = part ? m_in : 0.0, to = part ? m_out : 0.0, below, shortest, keep, found](const std::function<void(double)>& tell) {
+        found->resize(2 * 50000);
+        const auto pass = [](double v, void* user) { (*static_cast<const std::function<void(double)>*>(user))(v); };
+        const int n = qd_sequence_pauses(p, seq, from, to, below, shortest, keep, found->data(), int(found->size() / 2), pass, const_cast<std::function<void(double)>*>(&tell));
+        found->resize(2 * std::size_t(std::clamp(n, 0, int(found->size() / 2))));
+        return n < 0 ? lastError() : std::string();
+    }, [this, found, then](const std::string& why) {
+        if (!why.empty() || found->empty()) {
+            m_host.ask("Remove Pauses", why.empty() ? "No pause as long as that was found." : why, 1);
+            return;
+        }
+        int n = int(found->size() / 2);
+        if (then == 2) {
+            const Step oneStep(*this);
+            for (std::size_t i = 0; i < found->size(); i += 2) {
+                const std::string j = "{\"time\":" + std::to_string((*found)[i]) + ",\"duration\":" + std::to_string((*found)[i + 1] - (*found)[i]) + ",\"color\":\"orange\",\"type\":\"comment\",\"name\":\"Pause\"}";
+                qd_marker_add(m_project, m_seq, 0, j.c_str());
+            }
+        } else if (n = qd_edit_remove_ranges(m_project, m_seq, found->data(), n, then == 0); n < 0) {
+            m_host.ask("Remove Pauses", lastError(), 1);
+            return;
+        }
+        const double before = m_duration;
+        edited();
+        std::string told = shownText(then == 2 ? "Pauses marked" : "Pauses removed") + ": " + std::to_string(n);
+        if (before - m_duration > 1e-6) told += "  ·  " + shownText("shorter by") + " " + timecode(before - m_duration, m_fps);
+        this->say(told);
+    });
+}
+
 void Editor::acceptScenes(const Dialog& d) {
     const bool cut = d.flag.at("cut"), mark = d.flag.at("mark"), subs = d.flag.at("subs");
     const double sensitivity = std::clamp(std::atof(d.text.at("sense").c_str()) / 100.0, 0.0, 1.0);
@@ -342,7 +380,7 @@ void Editor::automateToSequence(const Dialog& d) {
     if (items.size() < 2 || d.choice.at("order") == 0) {  // as shown
         std::vector<int> shown;
         for (const ProjectRow& r : projectRows())
-            if (!r.bin && (items.size() < 2 || std::ranges::find(items, r.item) != items.end())) shown.push_back(r.item);
+            if (r.item >= 0 && (items.size() < 2 || std::ranges::find(items, r.item) != items.end())) shown.push_back(r.item);
         items = shown;
     }
     std::erase_if(items, [this](int i) { return !m_media[std::size_t(i)].online; });
@@ -395,7 +433,7 @@ bool Editor::targeted(qd_id track) const {
 
 // ---------------------------------------------------------------- dialogs
 bool Editor::isToolDialog(std::string_view kind) {
-    for (const std::string_view k : {"seq-settings", "find", "subclip", "merge", "scenes", "automate", "channels", "interpret", "transcribe"})
+    for (const std::string_view k : {"seq-settings", "find", "subclip", "merge", "scenes", "automate", "channels", "interpret", "transcribe", "pauses"})
         if (k == kind) return true;
     return false;
 }
@@ -433,6 +471,11 @@ bool Editor::openToolDialog(const std::string& kind) {
         d.h = 270;
         d.choice["by"] = 3;
         d.flag["drop"] = false;
+    } else if (kind == "pauses") {
+        d.w = 420;
+        d.h = 270;
+        d.text["shortest"] = "0.50";
+        d.text["keep"] = "0.15";
     } else if (kind == "scenes") {
         std::string path, name;
         double from = 0, to = 0;
@@ -565,6 +608,20 @@ void Editor::paintToolDialog(const Rect& card) {
         choiceField("dlg:how", field(2), {"Overwrite", "Insert"}, d.choice["how"]);
         checkBox("dlg:vtrans", x, row(3) + 2, d.flag["vtrans"], "Apply Default Video Transition");
         checkBox("dlg:atrans", x, row(3) + 28, d.flag["atrans"], "Apply Default Audio Transition");
+    } else if (d.kind == "pauses") {
+        dialogFrame(card, "Remove Pauses");
+        label("Shortest pause", 0);
+        numericField("dlg:shortest", {wide.x, row(0), 70, 24}, d.text["shortest"], 0.05, 0.1, 10, nullptr);
+        text("seconds", {wide.x + 78, row(0) + 5, 90, 14}, 12, C::textFaint);
+        label("Keep each side", 1);
+        numericField("dlg:keep", {wide.x, row(1), 70, 24}, d.text["keep"], 0.01, 0, 2, nullptr);
+        text("seconds", {wide.x + 78, row(1) + 5, 90, 14}, 12, C::textFaint);
+        label("Quieter than", 2);
+        choiceField("dlg:below", {wide.x, row(2), wide.w, 24}, {"Found from the sound", "-30 dB", "-40 dB", "-50 dB"}, d.choice["below"]);
+        label("Then", 3);
+        choiceField("dlg:then", {wide.x, row(3), wide.w, 24}, {"Remove them and close the gaps", "Remove them and leave the gaps", "Only mark them"}, d.choice["then"]);
+        text(m_in >= 0 && m_out > m_in ? "Between the In and Out points, on every track that is not locked." : "On every track that is not locked.", {x, row(4) + 2, card.w - 32, 14}, 11, C::textFaint);
+        ok = d.choice["then"] == 2 ? "Mark" : "Remove";
     } else if (d.kind == "transcribe") {
         dialogFrame(card, d.text["path"].empty() ? "Create Captions" : "Transcribe");
         paintTranscribe(card);
@@ -630,6 +687,7 @@ bool Editor::acceptToolDialog() {
     }
     close();
     if (d.kind == "scenes") acceptScenes(d);
+    else if (d.kind == "pauses") removePauses(d);
     else if (d.kind == "automate") automateToSequence(d);
     else if (d.kind == "merge") {
         const std::vector<qd_id> sel(m_selected.begin(), m_selected.end());
@@ -666,6 +724,7 @@ bool Editor::toolCommand(const std::string& cmd) {
     if (cmd == "Sequence Settings…") openToolDialog("seq-settings");
     else if (cmd == "Find…") openToolDialog("find");
     else if (cmd == "Merge Clips…") openToolDialog("merge");
+    else if (cmd == "Remove Pauses…") openToolDialog("pauses");
     else if (cmd == "Automate to Sequence…") openToolDialog("automate");
     else if (cmd == "Audio Channels…") openToolDialog("channels");
     else if (cmd == "Scene Edit Detection…" || cmd == "Analyze Content…") {
@@ -734,6 +793,7 @@ bool Editor::toolCommand(const std::string& cmd) {
 std::optional<bool> Editor::toolEnabled(const std::string& cmd) const {
     const bool idle = m_project && !m_exporting && !m_rendering;
     if (cmd == "Sequence Settings…" || cmd == "Play Around" || cmd == "Toggle Full Screen") return idle && m_seq != 0;
+    if (cmd == "Remove Pauses…") return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return !m_tracks[c.track].video; });
     if (cmd == "Render Audio") return idle && m_seq != 0 && m_duration > 0;
     if (cmd == "Render Effects In to Out") return idle && m_in >= 0 && m_out > m_in;
     if (cmd == "Find…" || cmd == "Refresh All Projects" || cmd == "Ripple Sequence Markers" || cmd == "New Bin" || cmd == "New Search Bin…") return idle;
@@ -765,6 +825,7 @@ std::string Editor::toolDisabledReason(const std::string& cmd) const {
     if (m_exporting) return "wait for the export to finish";
     if (m_rendering) return "wait for the render to finish";
     if (cmd == "Render Effects In to Out") return "set In and Out points first";
+    if (cmd == "Remove Pauses…") return "there is no sound in the timeline";
     if (cmd == "Render Audio" && m_seq) return "there is nothing in the timeline";
     if (cmd == "Edit Original" || cmd == "Make Offline…") return "select a clip first";
     if (cmd == "Import from Media Browser") return "select a file in the Media Browser first";

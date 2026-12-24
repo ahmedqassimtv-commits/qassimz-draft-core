@@ -489,7 +489,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const Rect r{std::round(cx - S::control / 2), y3 + float(line) * 25, S::control, S::control};
         if (editingBar) m_btnEdit.barCentres.push_back(cx);
         const bool canDo = monitorButtonEnabled(cmd);
-        const bool on = (cmd == "Multi-Camera View" && m_multicam.on) || (cmd == "Trim Edit" && m_trim.active) || (cmd == "Safe Margins" && safeMargins());
+        const bool on = (canDo && checked(cmd)) || (cmd == "Trim Edit" && m_trim.active) || (cmd == "Safe Margins" && safeMargins());
         if (on) m_c->fillRoundRect(r, 4, T(C::controlRaised));
         else if (hot(id) && canDo) m_c->fillRoundRect(r, 4, T(C::hoverFill));
         const float is = S::smallIcon;
@@ -1053,14 +1053,14 @@ void Editor::carryMedia(int i, const Mouse& m0) {
             m_snapLine.reset();
             if (i >= int(m_media.size())) return;
             for (const auto& place : m_binPlaces)  // onto a bin: into it
-                if (inside(place.second, seen.x, seen.y)) {
+                if (here("project") && inside(place.second, seen.x, seen.y)) {
                     std::vector<qd_id> ids;
                     for (const int k : pickedMedia()) ids.push_back(m_media[std::size_t(k)].id);
                     if (qd_panel_move(m_project, ids.data(), int(ids.size()), place.first) != 1) m_host.ask("Move to Bin", qd_last_error(), 1);
                     edited();
                     return;
                 }
-            if (m_freeView && inside(m_projectArea, seen.x, seen.y)) {  // laid down where it was let go, the others by as much
+            if (m_freeView && here("project") && inside(m_projectArea, seen.x, seen.y)) {  // laid down where it was let go, the others by as much
                 const float tw = S::tileW * m_tileZoom, th = S::tileH * m_tileZoom;
                 std::vector<qd_id> ids;
                 std::vector<float> xs, ys;
@@ -1077,7 +1077,7 @@ void Editor::carryMedia(int i, const Mouse& m0) {
                 if (qd_panel_place(m_project, ids.data(), xs.data(), ys.data(), int(ids.size())) == 1) edited();
                 return;
             }
-            if (!inside(m_tlArea, mm.x, mm.y)) return;
+            if (!here("timeline") || !inside(m_tlArea, mm.x, mm.y)) return;
             const MediaView md = m_media[std::size_t(i)];
             if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
                 for (const auto& c : m_clips) {
@@ -1107,7 +1107,7 @@ void Editor::carryMedia(int i, const Mouse& m0) {
 
 std::optional<Editor::Drop> Editor::mediaDrop(int item, const Mouse& mm) {
     m_snapLine.reset();
-    if (item < 0 || item >= int(m_media.size()) || !m_seq || !inside(m_tlArea, mm.x, mm.y)) return std::nullopt;
+    if (item < 0 || item >= int(m_media.size()) || !m_seq || !here("timeline") || !inside(m_tlArea, mm.x, mm.y)) return std::nullopt;
     const MediaView& md = m_media[std::size_t(item)];
     Drop d;
     for (const auto& t : m_tracks)

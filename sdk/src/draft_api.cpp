@@ -1,10 +1,12 @@
 // EffectDraft Suite - C ABI implementation. The only translation unit whose symbols are exported.
+#include "qd/audio/Pauses.h"
 #include "qd/media/ExportSelfCheck.h"
 #include "qassimz/draft.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <numeric>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -1023,6 +1025,16 @@ int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* tracks, int 
     if (!s) return 0;
     if (!tracks || count <= 0) return fail("no angles");
     auto r = p->editor->switchAngle(*s, std::vector<ObjectId>(tracks, tracks + count), active, secs(at));
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sequence_set_angle(qd_project* p, qd_id seq, const qd_id* tracks, int count, qd_id active, double at) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!tracks || count <= 0) return fail("no angles");
+    auto r = p->editor->switchAngle(*s, std::vector<ObjectId>(tracks, tracks + count), active, secs(at), false);
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
@@ -4339,6 +4351,63 @@ int qd_edit_lift(qd_project* p, qd_id seq, double in, double out, const qd_id* t
     auto r = p->editor->liftRange(*s, secs(in), secs(out), idList(tracks, n));
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sequence_pauses(qd_project* p, qd_id seq, double from, double to, double below, double shortest, double keep, double* in_out, int max,
+                       qd_progress_fn progress, void* user) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    p->cancelPreviews = false;
+    constexpr int kRate = 16000, kBlock = 160;  // ten milliseconds
+    double end = 0;
+    {
+        std::shared_lock pl(p->project->lock);
+        end = s->duration().toDouble();
+    }
+    const double a = std::clamp(from, 0.0, end), b = to > a ? std::min(to, end) : end;
+    const auto blocks = std::size_t((b - a) * kRate / kBlock);
+    if (!blocks) { fail("there is nothing to listen to"); return -1; }
+    std::vector<float> levels;
+    levels.reserve(blocks);
+    constexpr std::size_t kAtOnce = 1000;  // ten seconds, and the project is free between two of them
+    while (levels.size() < blocks) {
+        if (p->cancelPreviews) { fail("stopped"); return -1; }
+        const std::size_t n = std::min(kAtOnce, blocks - levels.size());
+        std::shared_lock pl(p->project->lock);
+        auto buf = p->renderer->renderAudio(*s, secs(a) + Rational(std::int64_t(levels.size()) * kBlock, kRate), n * kBlock, AudioFormat{kRate, 1});
+        if (!buf) { fail(buf); return -1; }
+        const float* x = buf.value().data();
+        for (std::size_t i = 0; i < n; ++i, x += kBlock) levels.push_back(std::sqrt(std::inner_product(x, x + kBlock, x, 0.0f) / float(kBlock)));
+        if (progress) progress(double(levels.size()) / double(blocks), user);
+    }
+    PauseOptions options;
+    if (below < 0) options.below = below;
+    options.shortest = shortest;
+    options.keep = keep;
+    const auto found = pausesIn(levels, double(kBlock) / kRate, options);
+    for (std::size_t i = 0; in_out && i < found.size() && i < std::size_t(std::max(0, max)); ++i) {
+        in_out[2 * i] = a + found[i].first;
+        in_out[2 * i + 1] = a + found[i].second;
+    }
+    return int(found.size());
+    } catch (const std::exception& e) { fail(e.what()); return -1; } catch (...) { fail("unhandled exception"); return -1; }
+}
+
+int qd_edit_remove_ranges(qd_project* p, qd_id seq, const double* in_out, int count, int close) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    if (!in_out || count < 0) { fail("no ranges"); return -1; }
+    std::vector<std::pair<Time, Time>> ranges;
+    for (int i = 0; i < count; ++i) {
+        if (!std::isfinite(in_out[2 * i]) || !std::isfinite(in_out[2 * i + 1])) { fail("a range is not a time"); return -1; }
+        ranges.emplace_back(secs(in_out[2 * i]), secs(in_out[2 * i + 1]));
+    }
+    auto r = p->editor->removeRanges(*s, std::move(ranges), close != 0);
+    if (!r) { fail(r); return -1; }
+    return r.value();
+    } catch (const std::exception& e) { fail(e.what()); return -1; } catch (...) { fail("unhandled exception"); return -1; }
 }
 
 int qd_edit_extract(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int n) {

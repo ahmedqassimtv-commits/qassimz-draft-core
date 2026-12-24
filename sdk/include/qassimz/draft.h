@@ -282,6 +282,8 @@ QD_API int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled
  * (seconds): every angle track is cut there and, until the next cut on any angle track, only that angle's
  * clips are enabled. One undo step. Returns 1, or 0 (qd_last_error). */
 QD_API int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* angle_tracks, int count, qd_id active, double at);
+/* The same without a cut: the whole shot under `at`, from the edit before it to the one after, shows that angle. */
+QD_API int qd_sequence_set_angle(qd_project* p, qd_id seq, const qd_id* angle_tracks, int count, qd_id active, double at);
 /* How long a clip takes to come up from nothing and to go back to it, in seconds: opacity for a picture, level for a
  * sound. 0 is no fade; below 0 leaves that end as it is. Undoable. */
 QD_API int qd_clip_set_fades(qd_project* p, qd_id seq, qd_id clip, double fade_in, double fade_out);
@@ -503,6 +505,14 @@ QD_API int qd_edit_overwrite(qd_project* p, qd_id seq, const char* path, double 
 /* Lift leaves a gap; Extract closes it (ripple). tracks: the targeted tracks. */
 QD_API int qd_edit_lift(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int count);
 QD_API int qd_edit_extract(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int count);
+/* Where nobody speaks in [from, to) of the sequence's sound, as pairs of seconds into in_out. below_db: quieter than this is
+ * a pause, 0 = found from the sound itself. shortest and keep (left on each side of the talk) in seconds. Blocks;
+ * qd_render_previews_cancel stops it. Returns how many pauses, or -1. */
+QD_API int qd_sequence_pauses(qd_project* p, qd_id seq, double from, double to, double below_db, double shortest, double keep, double* in_out,
+                              int max_pauses, qd_progress_fn progress, void* user);
+/* Takes those ranges out of every track that is not locked, on whole frames; close 1 closes the gaps. One undo step.
+ * Returns how many, or -1. */
+QD_API int qd_edit_remove_ranges(qd_project* p, qd_id seq, const double* in_out, int count, int close);
 
 /* ---- markers: clip = 0 for sequence markers, else that clip's markers (their time is in source seconds).
  * JSON: {"id": "...", "time": 2.5, "duration": 0, "name": "", "comment": "", "color": "green|red|purple|orange|

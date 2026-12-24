@@ -1,9 +1,12 @@
 // Premiere-style editing: linked clips, ripple / roll / slip / slide, ripple delete, gaps, insert / overwrite,
 // lift / extract; every edit is checked and undoable as one step.
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <vector>
 
+#include "qd/audio/Pauses.h"
 #include "qd/image/ImageOps.h"
 #include "qd/project/Project.h"
 
@@ -367,4 +370,30 @@ ETEST(edit_subclips_and_media_made_offline) {
     ECHECK(tl.ed.undo() && tl.project->media.probe(path).ok());
     ECHECK(tl.ed.redo() && !tl.project->media.probe(path).ok());
     ECHECK(tl.ed.relinkMedia(path, path).ok() && tl.project->media.probe(path).ok());
+}
+
+// Remove Pauses: the pauses are told from the room by the sound itself, and all of them go in one step.
+ETEST(pauses_are_found_between_the_words) {
+    const auto speech = [](float room, float voice) {  // one second of talk, one of the room, three times over; a click in the second pause
+        std::vector<float> v;
+        for (int i = 0; i < 600; ++i) v.push_back((i / 100) % 2 == 0 ? voice : room);
+        v[350] = voice;
+        return v;
+    };
+    PauseOptions o;
+    for (const float room : {0.0f, 0.001f, 0.01f}) {  // silence, a quiet room, a noisy one
+        const auto p = pausesIn(speech(room, 0.1f), 0.01, o);
+        ECHECK(p.size() == 3);
+        if (p.size() != 3) continue;
+        ECHECK(std::fabs(p[0].first - 1.15) < 1e-6 && std::fabs(p[0].second - 1.85) < 1e-6);
+        ECHECK(std::fabs(p[1].first - 3.15) < 1e-6 && std::fabs(p[1].second - 3.85) < 1e-6);  // the click did not end it
+        ECHECK(std::fabs(p[2].second - 6.0) < 1e-6);  // nothing to lead into at the end
+    }
+    ECHECK(pausesIn(std::vector<float>(500, 0.1f), 0.01, o).empty());  // one level throughout
+    ECHECK(pausesIn({}, 0.01, o).empty());
+    o.shortest = 1.5;
+    ECHECK(pausesIn(speech(0.001f, 0.1f), 0.01, o).empty());
+    o.shortest = 0.5;
+    o.below = -10;  // quieter than this is all of it
+    ECHECK(pausesIn(speech(0.001f, 0.1f), 0.01, o).size() == 1);
 }

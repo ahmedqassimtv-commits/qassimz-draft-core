@@ -1,8 +1,8 @@
 // FilmDraft Pro 2027 - Multi-Camera View in the Program monitor (board Multicam). The angles are the sequence's
 // video tracks that hold clips (V1 = angle 1): each is drawn alone on the left (qd_render_track_frame), the
-// program on the right. Clicking an angle or pressing its number cuts every angle track at the playhead and
-// shows that angle from there (qd_sequence_switch_angle, one undo step); while playing the footer says the cuts
-// are being recorded. The angle on screen at the playhead has a white label.
+// program on the right. Clicking an angle or pressing its number shows that angle for the whole shot
+// under the playhead (qd_sequence_set_angle); with Ctrl it cuts there and shows it from the playhead on
+// (qd_sequence_switch_angle), and so does every press while playing with Multi-Camera Record on, which the footer says. The angle on screen at the playhead has a white label.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -42,13 +42,16 @@ int Editor::activeAngle() const {
     return active;
 }
 
-bool Editor::switchCamera(int index) {
+// Stopped, the whole shot under the playhead changes its angle; `cut` (Ctrl) or playing with the record button on, it changes
+// from the playhead on.
+bool Editor::switchCamera(int index, bool cut) {
     const auto angles = cameraAngles();
     if (!m_project || index < 0 || std::size_t(index) >= angles.size()) return false;
     std::vector<qd_id> ids;
     ids.reserve(angles.size());
     for (std::size_t t : angles) ids.push_back(m_tracks[t].id);
-    if (qd_sequence_switch_angle(m_project, m_seq, ids.data(), int(ids.size()), ids[std::size_t(index)], m_position) != 1) return false;
+    const bool live = m_multicam.record && m_pb && qd_playback_is_playing(m_pb);
+    if ((cut || live ? qd_sequence_switch_angle : qd_sequence_set_angle)(m_project, m_seq, ids.data(), int(ids.size()), ids[std::size_t(index)], m_position) != 1) return false;
     m_dirty = true;
     m_multicam.renderedAt = -1;
     refresh();
@@ -99,9 +102,10 @@ void Editor::paintMulticam(const Rect& b) {
         text(label, {cell.x + 12, cell.bottom() - 22, lw - 12, 13}, 11, i == active ? rgb(0xFFFFFF) : C::text);
         if (i == active) m_c->strokeRect(cell, 1.5f, T(C::accent));
         auto& h = hit(cell, "mc:" + std::to_string(i), Cursor::Hand);
-        h.down = [this, i](const Mouse&) { switchCamera(i); };
+        h.down = [this, i](const Mouse& m) { switchCamera(i, m.mods & ModCtrl); };
         h.tip = "Camera " + std::to_string(i + 1);
         h.tipKeys = std::to_string(i + 1);
+        h.tipBody = shownText("Ctrl cuts here; while playing with the record button on, every press is a cut");
     }
     if (n == 0)
         text("Stack the camera angles on video tracks V1, V2, … to switch between them here",
@@ -128,7 +132,7 @@ void Editor::paintMulticam(const Rect& b) {
     // footer: timecode (amber), "Recording cuts" (red, while playing), duration
     const float fy = b.bottom() - footer + 8;
     text(tcOf(m_position, m_fps), {pr.x, fy, 90, 14}, 12, C::accent, 400, 0, true);
-    if (m_pb && qd_playback_is_playing(m_pb) && n > 0) {
+    if (m_multicam.record && m_pb && qd_playback_is_playing(m_pb) && n > 0) {
         const std::string rec = "Recording cuts · press 1–" + std::to_string(n);
         const float rw = measure(rec, 11.5f);
         const float rx = pr.x + pr.w / 2 - rw / 2;

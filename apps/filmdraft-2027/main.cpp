@@ -375,7 +375,7 @@ public:
     // a core busy and stopped the clock: the meters, the saving and the scripts all stood still until the motion ended.
     void invalidate() override {
         if (m_painting) m_paintAgain = true;
-        else if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
+        else repaintAll();
     }
     bool paintNow() override {
         if (!m_hwnd || !m_canvas || !m_editor) return false;
@@ -385,7 +385,8 @@ public:
     std::string popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) override;
     void setCursor(fd::Cursor c) override;
     bool setEditPointer(pointer::Edit e) override;
-    void capture(bool on) override { if (on) SetCapture(m_hwnd); else ReleaseCapture(); }
+    void capture(bool on) override { if (on) SetCapture(activeWindow()); else ReleaseCapture(); }
+    void raisePanel(const std::string& panel) override;
     std::vector<std::string> openFiles(const std::string& title, const std::vector<fd::FileType>& types, bool many) override;
     std::string saveFile(const std::string& title, const std::vector<fd::FileType>& types, const std::string& ext,
                          const std::string& name) override;
@@ -546,6 +547,39 @@ private:
     }
     float f() const { return m_scale.factor(); }
 
+    // A panel in a window of its own.
+    struct PanelWindow {
+        std::string panel;
+        std::wstring title;
+        HWND hwnd = nullptr;
+        std::unique_ptr<Canvas> canvas;
+        Scale scale;
+    };
+    std::map<std::string, std::unique_ptr<PanelWindow>> m_panels;
+    HWND m_active = nullptr;   // the window the pointer last did something in: menus and drags belong to it
+    HWND m_tracked = nullptr;  // the one that tells when the pointer leaves it
+    int m_panelsOff = 0;       // questions that wait for an answer
+    HWND activeWindow() { return m_active && (m_active == m_hwnd || panelWindow(m_active)) ? m_active : m_hwnd; }
+    PanelWindow* panelWindow(HWND h);
+    void repaintAll() {
+        if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
+        for (const auto& [panel, p] : m_panels) InvalidateRect(p->hwnd, nullptr, FALSE);
+    }
+    void matchPanels();
+    void paintPanelWindow(PanelWindow& p);
+    void panelsEnabled(bool on);
+    struct PanelsWait {  // while a question of the program's own is on the screen
+        AppShell& shell;
+        explicit PanelsWait(AppShell& s) : shell(s) { shell.panelsEnabled(false); }
+        ~PanelsWait() { shell.panelsEnabled(true); }
+        PanelsWait(const PanelsWait&) = delete;
+        PanelsWait& operator=(const PanelsWait&) = delete;
+    };
+    static LRESULT CALLBACK panelProc(HWND h, UINT m, WPARAM w, LPARAM l);
+    LRESULT handlePanel(PanelWindow& p, UINT m, WPARAM w, LPARAM l);
+    void pointer(HWND from, UINT m, WPARAM w, LPARAM l);
+    bool takeKey(UINT m, WPARAM w, LPARAM l);
+
     HWND m_hwnd = nullptr, m_splash = nullptr;
     bool m_full = false;             // the picture over the whole screen, and what the window was before
     LONG_PTR m_styleBefore = 0;
@@ -593,7 +627,6 @@ private:
     // The timeline's pointers, drawn once for each screen scale and kept (apps/shared/EditPointer.h).
     struct CursorCloser { void operator()(HCURSOR c) const { if (c) DestroyCursor(c); } };
     std::map<std::pair<int, int>, std::unique_ptr<std::remove_pointer_t<HCURSOR>, CursorCloser>> m_editCursors;
-    bool m_tracking = false;
 };
 
 AppShell* g_shell = nullptr;
@@ -778,6 +811,10 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
     wc.lpszClassName = L"FilmDraftPro2027";
     RegisterClassExW(&wc);
+    WNDCLASSEXW panels = wc;
+    panels.lpfnWndProc = &AppShell::panelProc;
+    panels.lpszClassName = L"FilmDraftPro2027Panel";
+    RegisterClassExW(&panels);
     // The title bar carries the logo and the name (Windows draws them), as in Adobe's programs.
     // FILMDRAFT_SIZE=<w>x<h>: the window opens at that size instead of 1440x900. A picture of the same screen at more
     // than one width needs a way to ask for one; the runner's desktop clamps anything larger, so a step that wants
@@ -908,10 +945,13 @@ int AppShell::run() {
 
 // ---------------------------------------------------------------- host services
 std::string AppShell::popupMenu(const std::vector<MenuItem>& items, float x, float y, int barIndex) {
-    POINT pt{LONG(std::lround(x * f())), LONG(std::lround(y * f()))};
-    ClientToScreen(m_hwnd, &pt);
+    const HWND owner = activeWindow();
+    const PanelWindow* panel = panelWindow(owner);
+    const float k = panel ? panel->scale.factor() : f();
+    POINT pt{LONG(std::lround(x * k)), LONG(std::lround(y * k))};
+    ClientToScreen(owner, &pt);
     PopupOptions o;
-    o.owner = m_hwnd;
+    o.owner = owner;
     o.fontsDir = m_paths.fonts;
     o.iconsDir = m_paths.icons;
     o.toTheLeft = barIndex == fd::kMenuToTheLeft || (barIndex >= 0 && m_editor && m_editor->rtlLayout());
@@ -1012,6 +1052,7 @@ std::vector<std::string> AppShell::openFiles(const std::string& title, const std
     DWORD opts = 0;
     dlg->GetOptions(&opts);
     dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | (many ? FOS_ALLOWMULTISELECT : 0));
+    const PanelsWait wait(*this);
     if (SUCCEEDED(dlg->Show(m_hwnd))) {
         IShellItemArray* items = nullptr;
         if (SUCCEEDED(dlg->GetResults(&items))) {
@@ -1050,6 +1091,7 @@ std::string AppShell::saveFile(const std::string& title, const std::vector<fd::F
     DWORD opts = 0;
     dlg->GetOptions(&opts);
     dlg->SetOptions(opts | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT);
+    const PanelsWait wait(*this);
     if (SUCCEEDED(dlg->Show(m_hwnd))) {
         IShellItem* it = nullptr;
         PWSTR p = nullptr;
@@ -1156,6 +1198,7 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
     }
     d.canvas = std::move(c.value());
     (void)d.canvas->loadFonts(m_paths.fonts);
+    const PanelsWait wait(*this);
     const bool wasEnabled = IsWindowEnabled(m_hwnd) != FALSE;
     EnableWindow(m_hwnd, FALSE);
     ShowWindow(d.hwnd, SW_SHOW);
@@ -1228,6 +1271,7 @@ std::string AppShell::chooseFolder(const std::string& title, const std::string& 
         dlg->SetFolder(folder);
         folder->Release();
     }
+    const PanelsWait wait(*this);
     if (SUCCEEDED(dlg->Show(m_hwnd))) {
         IShellItem* it = nullptr;
         PWSTR p = nullptr;
@@ -1335,6 +1379,7 @@ void AppShell::about() {
     d.canvas = std::move(c.value());
     (void)d.canvas->loadFonts(m_paths.fonts);
     // The board draws its pictures from boards/: the logo is one of them.
+    const PanelsWait wait(*this);
     EnableWindow(m_hwnd, FALSE);
     ShowWindow(d.hwnd, SW_SHOW);
     paintAbout(d);
@@ -1452,6 +1497,235 @@ void AppShell::paintFrame() {
     }
 }
 
+// What the mouse does in the program's window or in a panel's. Something held in the hand that can be let go in another of
+// them is over the window under the pointer, whichever took the press.
+void AppShell::pointer(HWND from, UINT m, WPARAM w, LPARAM l) {
+    if (!m_editor) return;
+    POINT at{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    if (m == WM_MOUSELEAVE) at = {};
+    HWND over = from;
+    if (m == WM_MOUSEWHEEL) ScreenToClient(from, &at);
+    else if ((m == WM_MOUSEMOVE || m == WM_LBUTTONUP || m == WM_RBUTTONUP) && m_editor->dragsAcross()) {
+        POINT screen = at;
+        ClientToScreen(from, &screen);
+        const HWND hit = WindowFromPoint(screen);
+        if (hit != from && (hit == m_hwnd || panelWindow(hit))) {
+            over = hit;
+            at = screen;
+            ScreenToClient(over, &at);
+        }
+    }
+    PanelWindow* p = panelWindow(over);
+    const float k = p ? p->scale.factor() : f();
+    const std::string surface = p ? p->panel : std::string();  // a copy: what follows can close the window
+    m_active = over;
+    m_editor->pointerOn(surface);
+    const float x = float(at.x) / k, y = float(at.y) / k;
+    switch (m) {
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN:
+        SetFocus(from);
+        m_editor->mouseDown(x, y, m == WM_RBUTTONDOWN ? 1 : 0, m == WM_LBUTTONDBLCLK, mods());
+        break;
+    case WM_LBUTTONUP: case WM_RBUTTONUP: m_editor->mouseUp(x, y, m == WM_RBUTTONUP ? 1 : 0); break;
+    case WM_MOUSEMOVE:
+        if (m_tracked != from) {
+            TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, from, 0};
+            if (TrackMouseEvent(&t)) m_tracked = from;
+        }
+        m_editor->mouseMove(x, y, mods(), (w & MK_LBUTTON) != 0);
+        break;
+    case WM_MOUSELEAVE:
+        if (m_tracked == from) m_tracked = nullptr;
+        m_editor->mouseLeave();
+        break;
+    case WM_MOUSEWHEEL: m_editor->wheel(x, y, GET_WHEEL_DELTA_WPARAM(w) / 120.0f, mods()); break;
+    }
+}
+
+bool AppShell::takeKey(UINT m, WPARAM w, LPARAM l) {
+    switch (m) {
+    case WM_KEYUP: case WM_SYSKEYUP:
+        if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) break;
+        m_editor->modifiers(mods());
+        if (w == VK_MENU) return true;  // Alt let go after a drag or a zoom does not move the focus to a menu
+        break;
+    case WM_KEYDOWN: case WM_SYSKEYDOWN:
+        if ((w == VK_CONTROL || w == VK_SHIFT || w == VK_MENU) && !(l & (1 << 30))) m_editor->modifiers(mods());
+        if (m_editor->key(int(w), mods())) return true;
+        break;
+    case WM_CHAR: {
+        // UTF-16 to code points (a pair arrives as two messages).
+        static wchar_t high = 0;
+        const wchar_t ch = wchar_t(w);
+        if (ch >= 0xD800 && ch <= 0xDBFF) { high = ch; return true; }
+        std::uint32_t cp = ch;
+        if (ch >= 0xDC00 && ch <= 0xDFFF && high) { cp = 0x10000 + ((std::uint32_t(high) - 0xD800) << 10) + (ch - 0xDC00); high = 0; }
+        m_editor->character(cp);
+        return true;
+    }
+    case WM_SYSCHAR:
+        return true;  // no beep for Alt combinations the interface handles
+    }
+    return false;
+}
+
+// ---------------------------------------------------------------- panels in windows of their own (ui/Floating.cpp)
+AppShell::PanelWindow* AppShell::panelWindow(HWND h) {
+    const auto at = std::ranges::find_if(m_panels, [h](const auto& p) { return p.second->hwnd == h; });
+    return h && at != m_panels.end() ? at->second.get() : nullptr;
+}
+
+void AppShell::raisePanel(const std::string& panel) {
+    const auto at = m_panels.find(panel);
+    if (at == m_panels.end()) return;
+    if (IsIconic(at->second->hwnd)) ShowWindow(at->second->hwnd, SW_RESTORE);
+    SetForegroundWindow(at->second->hwnd);
+}
+
+void AppShell::panelsEnabled(bool on) {
+    m_panelsOff += on ? -1 : 1;
+    for (const auto& [panel, p] : m_panels) EnableWindow(p->hwnd, m_panelsOff == 0);
+}
+
+// Makes the windows that should be there and closes the ones that should not. Called by the timer, never from inside
+// one of those windows' own messages.
+void AppShell::matchPanels() {
+    const auto wanted = m_editor->floating();
+    for (auto it = m_panels.begin(); it != m_panels.end();) {
+        if (std::ranges::any_of(wanted, [&](const auto& f) { return f.panel == it->first; })) { ++it; continue; }
+        const std::unique_ptr<PanelWindow> gone = std::move(it->second);
+        it = m_panels.erase(it);
+        if (m_active == gone->hwnd) m_active = m_hwnd;
+        if (m_tracked == gone->hwnd) m_tracked = nullptr;
+        DestroyWindow(gone->hwnd);
+    }
+    for (const auto& want : wanted) {
+        const std::wstring title = wide(want.title);
+        if (const auto at = m_panels.find(want.panel); at != m_panels.end()) {
+            if (at->second->title != title) SetWindowTextW(at->second->hwnd, (at->second->title = title).c_str());
+            continue;
+        }
+        constexpr DWORD kStyle = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_CLIPCHILDREN;
+        RECT r{LONG(want.x), LONG(want.y), LONG(want.x + want.w), LONG(want.y + want.h)};
+        if (!want.onScreen) {  // its place in this window, with the frame around it
+            POINT at{LONG(want.x * f()), LONG(want.y * f())};
+            ClientToScreen(m_hwnd, &at);
+            r = {at.x, at.y, at.x + LONG(want.w * f()), at.y + LONG(want.h * f())};
+            AdjustWindowRectExForDpi(&r, kStyle, FALSE, 0, GetDpiForWindow(m_hwnd));
+        }
+        // On a screen that is there: one can have been unplugged since.
+        MONITORINFO screen{sizeof screen};
+        if (GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &screen)) {
+            const RECT& free = screen.rcWork;
+            const LONG w = std::min(r.right - r.left, free.right - free.left), h = std::min(r.bottom - r.top, free.bottom - free.top);
+            r.left = std::clamp(r.left, free.left, free.right - w);
+            r.top = std::clamp(r.top, free.top, free.bottom - h);
+            r.right = r.left + w;
+            r.bottom = r.top + h;
+        }
+        auto p = std::make_unique<PanelWindow>();
+        p->panel = want.panel;
+        p->title = title;
+        p->hwnd = CreateWindowExW(0, L"FilmDraftPro2027Panel", title.c_str(), kStyle, r.left, r.top, r.right - r.left, r.bottom - r.top, m_hwnd, nullptr, m_inst, nullptr);
+        if (!p->hwnd) {
+            m_editor->dockPanel(want.panel);
+            continue;
+        }
+        const BOOL dark = TRUE;
+        DwmSetWindowAttribute(p->hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof dark);
+        p->scale = Scale::fromDpi(GetDpiForWindow(p->hwnd));
+        auto c = Canvas::createForWindow(p->hwnd, p->scale);
+        if (!c) {
+            DestroyWindow(p->hwnd);
+            paintFailure(c.error().message);
+            m_editor->dockPanel(want.panel);
+            continue;
+        }
+        p->canvas = std::move(c.value());
+        (void)p->canvas->loadFonts(m_paths.fonts);
+        const HWND made = p->hwnd;
+        m_panels[want.panel] = std::move(p);
+        if (m_panelsOff) EnableWindow(made, FALSE);
+        m_editor->floatMoved(want.panel, float(r.left), float(r.top), float(r.right - r.left), float(r.bottom - r.top));
+        ShowWindow(made, SW_SHOWNOACTIVATE);
+    }
+}
+
+void AppShell::paintPanelWindow(PanelWindow& p) {
+    RECT rc{};
+    GetClientRect(p.hwnd, &rc);
+    if (!p.canvas || rc.right <= 0 || rc.bottom <= 0) return;
+    const float k = p.scale.factor();
+    p.canvas->begin();
+    const bool inside = m_painting.exchange(true);
+    try {
+        m_editor->paintFloating(*p.canvas, p.panel, float(rc.right) / k, float(rc.bottom) / k);
+    } catch (const std::exception& e) {
+        paintFailure(e.what());
+    } catch (...) {
+        paintFailure("an unknown exception");
+    }
+    m_painting = inside;
+    if (!p.canvas->end())  // the graphics device was reset: start the window target again
+        if (auto c = Canvas::createForWindow(p.hwnd, p.scale)) {
+            p.canvas = std::move(c.value());
+            (void)p.canvas->loadFonts(m_paths.fonts);
+        }
+}
+
+LRESULT CALLBACK AppShell::panelProc(HWND h, UINT m, WPARAM w, LPARAM l) {
+    PanelWindow* p = g_shell && g_shell->m_editor ? g_shell->panelWindow(h) : nullptr;
+    if (!p) return DefWindowProcW(h, m, w, l);
+    return guardedProc("panel window", m, [&] { return g_shell->handlePanel(*p, m, w, l); });
+}
+
+LRESULT AppShell::handlePanel(PanelWindow& p, UINT m, WPARAM w, LPARAM l) {
+    const HWND h = p.hwnd;
+    switch (m) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        paintPanelWindow(p);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND: return 1;
+    case WM_SIZE:
+        p.canvas->resize(LOWORD(l), HIWORD(l));
+        InvalidateRect(h, nullptr, FALSE);
+        return 0;
+    case WM_DPICHANGED: {
+        p.scale = Scale::fromDpi(HIWORD(w));
+        p.canvas->setScale(p.scale);
+        const RECT* r = reinterpret_cast<const RECT*>(l);
+        SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+    }
+    case WM_GETMINMAXINFO:
+        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {LONG(260 * p.scale.factor()), LONG(180 * p.scale.factor())};
+        return 0;
+    case WM_EXITSIZEMOVE: {
+        RECT r{};
+        if (GetWindowRect(h, &r)) m_editor->floatMoved(p.panel, float(r.left), float(r.top), float(r.right - r.left), float(r.bottom - r.top));
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT) { SetCursor(m_cursor); return TRUE; }
+        break;
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MOUSEMOVE: case WM_MOUSELEAVE:
+    case WM_MOUSEWHEEL:
+        pointer(h, m, w, l);
+        return 0;
+    case WM_KEYUP: case WM_SYSKEYUP: case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_CHAR: case WM_SYSCHAR:
+        if (takeKey(m, w, l)) return 0;
+        break;
+    case WM_CLOSE:  // back where it was; the timer takes the window away
+        m_editor->dockPanel(std::string(p.panel));
+        return 0;
+    }
+    return DefWindowProcW(h, m, w, l);
+}
+
 LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_PAINT: {
@@ -1538,7 +1812,8 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             DestroyWindow(m_hwnd);
             return 0;
         }
-        if (m_paintAgain.exchange(false)) InvalidateRect(m_hwnd, nullptr, FALSE);
+        if (m_paintAgain.exchange(false)) repaintAll();
+        if (m_editor) matchPanels();
         g_beat.fetch_add(1, std::memory_order_relaxed);  // the watchdog's sign that the interface thread is alive
         // FILMDRAFT_CLICK: click a control once it has been laid out, so a picture can show what it opens. The click is
         // posted rather than sent, so the modal menu it opens runs its own loop while this timer keeps ticking.
@@ -1579,53 +1854,15 @@ LRESULT AppShell::handle(UINT m, WPARAM w, LPARAM l) {
             m_editor->tick();
         }
         return 0;
-    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN:
-        SetFocus(m_hwnd);
-        m_editor->mouseDown(GET_X_LPARAM(l) / f(), GET_Y_LPARAM(l) / f(), m == WM_RBUTTONDOWN ? 1 : 0, m == WM_LBUTTONDBLCLK, mods());
-        return 0;
-    case WM_LBUTTONUP: case WM_RBUTTONUP:
-        m_editor->mouseUp(GET_X_LPARAM(l) / f(), GET_Y_LPARAM(l) / f(), m == WM_RBUTTONUP ? 1 : 0);
-        return 0;
-    case WM_MOUSEMOVE:
-        if (!m_tracking) {
-            TRACKMOUSEEVENT t{sizeof t, TME_LEAVE, m_hwnd, 0};
-            m_tracking = TrackMouseEvent(&t) != FALSE;
-        }
-        m_editor->mouseMove(GET_X_LPARAM(l) / f(), GET_Y_LPARAM(l) / f(), mods(), (w & MK_LBUTTON) != 0);
-        return 0;
-    case WM_MOUSELEAVE:
-        m_tracking = false;
-        m_editor->mouseLeave();
+    case WM_LBUTTONDOWN: case WM_LBUTTONDBLCLK: case WM_RBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MOUSEMOVE: case WM_MOUSELEAVE:
+    case WM_MOUSEWHEEL:
+        pointer(m_hwnd, m, w, l);
         return 0;
     case WM_CAPTURECHANGED:
         return 0;
-    case WM_MOUSEWHEEL: {
-        POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
-        ScreenToClient(m_hwnd, &p);
-        m_editor->wheel(p.x / f(), p.y / f(), GET_WHEEL_DELTA_WPARAM(w) / 120.0f, mods());
-        return 0;
-    }
-    case WM_KEYUP: case WM_SYSKEYUP:
-        if (w != VK_CONTROL && w != VK_SHIFT && w != VK_MENU) break;
-        m_editor->modifiers(mods());
-        if (w == VK_MENU) return 0;  // Alt let go after a drag or a zoom does not move the focus to a menu
+    case WM_KEYUP: case WM_SYSKEYUP: case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_CHAR: case WM_SYSCHAR:
+        if (takeKey(m, w, l)) return 0;
         break;
-    case WM_KEYDOWN: case WM_SYSKEYDOWN:
-        if ((w == VK_CONTROL || w == VK_SHIFT || w == VK_MENU) && !(l & (1 << 30))) m_editor->modifiers(mods());
-        if (m_editor->key(int(w), mods())) return 0;
-        break;
-    case WM_CHAR: {
-        // UTF-16 to code points (a pair arrives as two messages).
-        static wchar_t high = 0;
-        const wchar_t ch = wchar_t(w);
-        if (ch >= 0xD800 && ch <= 0xDBFF) { high = ch; return 0; }
-        std::uint32_t cp = ch;
-        if (ch >= 0xDC00 && ch <= 0xDFFF && high) { cp = 0x10000 + ((std::uint32_t(high) - 0xD800) << 10) + (ch - 0xDC00); high = 0; }
-        m_editor->character(cp);
-        return 0;
-    }
-    case WM_SYSCHAR:
-        return 0;  // no beep for Alt combinations the interface handles
     case WM_DROPFILES: {
         HDROP drop = reinterpret_cast<HDROP>(w);
         POINT p{};

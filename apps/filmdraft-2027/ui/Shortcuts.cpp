@@ -97,7 +97,9 @@ const std::vector<std::pair<std::string, std::string>>& defaultKeys() {
         // Multi-camera
         {"Multi-Camera View", "Shift+0"}, {"Multi-Camera View", "0"}, {"Select Camera 1", "1"}, {"Select Camera 2", "2"}, {"Select Camera 3", "3"},
         {"Select Camera 4", "4"}, {"Select Camera 5", "5"}, {"Select Camera 6", "6"}, {"Select Camera 7", "7"}, {"Select Camera 8", "8"},
-        {"Select Camera 9", "9"},
+        {"Select Camera 9", "9"}, {"Cut to Camera 1", "Ctrl+1"}, {"Cut to Camera 2", "Ctrl+2"}, {"Cut to Camera 3", "Ctrl+3"},
+        {"Cut to Camera 4", "Ctrl+4"}, {"Cut to Camera 5", "Ctrl+5"}, {"Cut to Camera 6", "Ctrl+6"}, {"Cut to Camera 7", "Ctrl+7"},
+        {"Cut to Camera 8", "Ctrl+8"},
     };
     return k;
 }
@@ -611,7 +613,8 @@ bool Editor::runShortcut(const std::string& cmd) {
             {"Media Browser", "media_browser"}, {"Audio Clip Mixer", "audio_clip_mixer"}};
         if (const auto id = kId.find(cmd); id != kId.end()) {
             if (!checked(id->first)) command(id->first);
-            workspaceCall("workspace.activate", "\"panel\":\"" + id->second + "\"");
+            if (floats(id->second)) m_host.raisePanel(id->second);
+            else workspaceCall("workspace.activate", "\"panel\":\"" + id->second + "\"");
             m_focus = id->second;
             m_sourceActive = id->second == "source" && m_src.pb;
             m_host.invalidate();
