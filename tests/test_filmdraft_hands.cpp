@@ -1375,7 +1375,8 @@ FTEST(filmdraft_the_project_tools_do_their_work) {
     settle();
     FCHECK(items() == 3 && panel().at("bins").size() == 1);
     int subs = 0;
-    for (const auto& it : panel().at("items").asArray())
+    const auto analyzed = panel();  // by name: a loop over a part of a value that is gone reads what is no longer there
+    for (const auto& it : analyzed.at("items").asArray())
         if (it.at("subclip").asBool()) ++subs, FCHECK(std::fabs(it.at("duration").asNumber() - 1.0) < 0.021);
     FCHECK(subs == 2);
 
