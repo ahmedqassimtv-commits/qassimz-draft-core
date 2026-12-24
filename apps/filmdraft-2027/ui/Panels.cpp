@@ -407,7 +407,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         }
     }
     if (pos >= t0 - perPx && pos <= t1 + perPx) {
-        const float x = std::round(xOf(pos)) + 0.5f, y = scrub.bottom() - 13;
+        const float x = m_c->onPixel(xOf(pos)) + 0.5f, y = scrub.bottom() - 13;
         m_c->fillPolygon({{x - 5.5f, y}, {x + 5.5f, y}, {x + 5.5f, y + 8}, {x, y + 13}, {x - 5.5f, y + 8}}, T(C::accent));
     }
     m_c->popClip();
@@ -1195,6 +1195,9 @@ void Editor::paintTimeline(const Rect& b) {
     const Rect tracks{b.x, b.y + 55, b.w - S::vScroll, b.h - 55 - S::hScroll - 2};
     m_tlArea = {hx, tracks.y, ruler.w, tracks.h};
     stepView();
+    // A view that stands, or goes along with the playhead, begins on a whole pixel: all the clips then move by the same
+    // number of pixels, instead of each rounding for itself and trembling against its neighbour.
+    if (!m_view.on()) m_scrollSec = std::max(0.0, std::round(m_scrollSec * m_pxPerSec * m_c->scale().factor()) / m_c->scale().factor() / m_pxPerSec);
     // Ruler: a labelled mark every N s (labels about 80 px apart), four small marks between.
     double stepSec = 1;
     for (double s : {1 / m_fps, 5 / m_fps, 10 / m_fps, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0})
@@ -1500,18 +1503,19 @@ void Editor::paintTimeline(const Rect& b) {
                 }
     paintTimelineGesture(tracks);
     // The playhead: an amber line through the tracks, two pixels wide with a dark edge so that it reads on any clip.
-    const float px = float(timeToX(m_position));
-    if (px >= m_tlArea.x && px <= m_tlArea.right()) {
-        m_c->fillRect({px - 1.5f, tracks.y, 4, tracks.h}, rgba(0x00000059));
-        m_c->fillRect({px - 0.5f, tracks.y, 2, tracks.h}, T(C::accent));
+    // On whole pixels, line and head together: between two pixels it would blur and sharpen by turns as it goes.
+    const float px = m_c->onPixel(float(timeToX(m_position)) - 1);
+    if (px + 1 >= m_tlArea.x && px <= m_tlArea.right()) {
+        m_c->fillRect({px - 1, tracks.y, 4, tracks.h}, rgba(0x00000059));
+        m_c->fillRect({px, tracks.y, 2, tracks.h}, T(C::accent));
     }
     m_c->popClip();
     m_c->popClip();
     // Playhead head on the ruler (11 x 16, pointing down).
-    if (px >= m_tlArea.x && px <= m_tlArea.right()) {
+    if (px + 1 >= m_tlArea.x && px <= m_tlArea.right()) {
         const float yb = b.y + 54;
-        m_c->fillPolygon({{px - 5, yb - 16}, {px + 6, yb - 16}, {px + 6, yb - 6}, {px + 0.5f, yb}, {px - 5, yb - 6}}, T(C::accent));
-        m_c->fillRect({px - 0.5f, yb - 4, 2, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));
+        m_c->fillPolygon({{px - 5, yb - 16}, {px + 7, yb - 16}, {px + 7, yb - 6}, {px + 1, yb}, {px - 5, yb - 6}}, T(C::accent));
+        m_c->fillRect({px, yb - 4, 2, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));
     }
     // Clip interaction: one hit for the whole lane area (tools decide).
     auto& ch = hit(m_tlArea, "tl:clips", Cursor::Arrow);

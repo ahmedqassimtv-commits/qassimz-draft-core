@@ -44,15 +44,21 @@ public:
     double asNumber(double def = 0) const { return isNumber() ? std::get<double>(m_v) : def; }
     int64_t asInt(int64_t def = 0) const { return isNumber() ? static_cast<int64_t>(std::get<double>(m_v)) : def; }
     uint64_t asU64(uint64_t def = 0) const;
-    const std::string& asString() const;
-    const Array& asArray() const;
-    const Object& asObject() const;
-    Array& asArray();
-    Object& asObject();
+    // A part of a value that is about to go is handed over, not referred to: `for (auto& x : parse(s).at("k").asArray())`
+    // would otherwise loop over what is no longer there.
+    const std::string& asString() const&;
+    const Array& asArray() const&;
+    const Object& asObject() const&;
+    Array& asArray() &;
+    Object& asObject() &;
+    std::string asString() && { return std::as_const(*this).asString(); }
+    Array asArray() && { return std::as_const(*this).asArray(); }
+    Object asObject() && { return std::as_const(*this).asObject(); }
 
     // Object access: operator[] creates (converting null to object), at() returns null if absent.
     Json& operator[](const std::string& key);
-    const Json& at(const std::string& key) const;
+    const Json& at(const std::string& key) const&;
+    Json at(const std::string& key) && { return std::as_const(*this).at(key); }
     bool contains(const std::string& key) const;
     void push(Json v);
     size_t size() const;

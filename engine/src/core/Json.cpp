@@ -196,15 +196,15 @@ uint64_t Json::asU64(uint64_t def) const {
     return def;
 }
 
-const std::string& Json::asString() const { return isString() ? std::get<std::string>(m_v) : kEmptyString; }
-const Json::Array& Json::asArray() const { return isArray() ? std::get<Array>(m_v) : kEmptyArray; }
-const Json::Object& Json::asObject() const { return isObject() ? std::get<Object>(m_v) : kEmptyObject; }
-Json::Array& Json::asArray() { if (!isArray()) m_v = Array{}; return std::get<Array>(m_v); }
-Json::Object& Json::asObject() { if (!isObject()) m_v = Object{}; return std::get<Object>(m_v); }
+const std::string& Json::asString() const& { return isString() ? std::get<std::string>(m_v) : kEmptyString; }
+const Json::Array& Json::asArray() const& { return isArray() ? std::get<Array>(m_v) : kEmptyArray; }
+const Json::Object& Json::asObject() const& { return isObject() ? std::get<Object>(m_v) : kEmptyObject; }
+Json::Array& Json::asArray() & { if (!isArray()) m_v = Array{}; return std::get<Array>(m_v); }
+Json::Object& Json::asObject() & { if (!isObject()) m_v = Object{}; return std::get<Object>(m_v); }
 
 Json& Json::operator[](const std::string& key) { return asObject()[key]; }
 
-const Json& Json::at(const std::string& key) const {
+const Json& Json::at(const std::string& key) const& {
     if (!isObject()) return kNull;
     const auto& o = std::get<Object>(m_v);
     auto it = o.find(key);

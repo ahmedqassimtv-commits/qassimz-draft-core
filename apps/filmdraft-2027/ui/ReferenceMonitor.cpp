@@ -181,7 +181,7 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     // the scrub bar (its own playhead when not ganged)
     const Rect bar{b.x + 10, y1 + 30, b.w - 20, 12};
     m_c->fillRect({bar.x, bar.y + 4, bar.w, 2}, T(C::sliderTrack));
-    const float px = bar.x + float(dur > 0 ? time / dur : 0) * bar.w;
+    const float px = m_c->onPixel(bar.x + float(dur > 0 ? time / dur : 0) * bar.w);
     m_c->fillPolygon({{px - 4, bar.y}, {px + 4, bar.y}, {px + 4, bar.y + 6}, {px, bar.y + 10}, {px - 4, bar.y + 6}}, T(C::accent));
     if (m_ref.gang == 0) {
         auto& sh = hit({bar.x, bar.y - 4, bar.w, bar.h + 8}, "ref:scrub", Cursor::SizeWE);

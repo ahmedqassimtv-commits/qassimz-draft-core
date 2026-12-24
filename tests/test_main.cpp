@@ -69,6 +69,18 @@ TEST(rational_time_is_exact) {
     CHECK(toTimecode(Rational(3661), FrameRate{Rational(25)}) == "01:01:01:00");
 }
 
+TEST(json_part_of_a_value_that_is_gone_is_kept) {
+    // Each of these used to refer into the value `Json::parse` returned, which is gone when its line ends.
+    const std::string text = R"({"list":[{"n":"a name too long to be kept inside the string itself"},{"n":"b"}],"deep":{"k":{"x":7}}})";
+    size_t turns = 0;
+    for (const auto& e : Json::parse(text).value().at("list").asArray()) turns += e.at("n").asString().size() > 0;
+    CHECK(turns == 2);
+    const Json& deep = Json::parse(text).value().at("deep").at("k");
+    CHECK(deep.at("x").asNumber() == 7);
+    const auto& list = Json::parse(text).value().at("list").asArray();
+    CHECK(list.size() == 2 && list[1].at("n").asString() == "b");
+}
+
 TEST(json_roundtrip_and_unicode) {
     auto r = Json::parse(R"({"a":[1,2.5,true,null],"s":"مرحبا","id":"18446744073709551615"})");
     CHECK(r.ok());

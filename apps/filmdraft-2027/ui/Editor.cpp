@@ -2167,7 +2167,13 @@ void Editor::tick() {
     }
 
     if (std::chrono::steady_clock::now() < m_motionUntil) repaint = true;  // a change is still settling
-    if (moved && (!playing || now - m_lastRepaint >= std::chrono::milliseconds(33))) repaint = true;
+    if (moved) {
+        // Looked at closely the playhead crosses many pixels in a thirtieth of a second, and goes in leaps. There it is drawn
+        // as often as the screen shows it, as long as the painting stays under a third of this thread's time.
+        const bool crossed = std::fabs(m_position - m_paintedPosition) * m_pxPerSec >= 1;
+        const double wait = !playing ? 0 : crossed ? std::clamp(m_paintMs * 3, 12.0, 33.0) : 33.0;
+        if (std::chrono::duration<double, std::milli>(now - m_lastRepaint).count() >= wait) repaint = true;
+    }
     if (repaint) {
         m_lastRepaint = now;
         m_host.invalidate();

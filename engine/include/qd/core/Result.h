@@ -20,8 +20,9 @@ public:
     bool ok() const { return std::holds_alternative<T>(m_data); }
     explicit operator bool() const { return ok(); }
 
-    T& value() { assert(ok()); return std::get<T>(m_data); }
-    const T& value() const { assert(ok()); return std::get<T>(m_data); }
+    T& value() & { assert(ok()); return std::get<T>(m_data); }
+    T value() && { assert(ok()); return std::move(std::get<T>(m_data)); }  // a part of what is about to go is handed over
+    const T& value() const& { assert(ok()); return std::get<T>(m_data); }
     T* operator->() { return &value(); }
     T& operator*() { return value(); }
 

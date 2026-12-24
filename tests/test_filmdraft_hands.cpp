@@ -10,6 +10,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -1444,4 +1445,31 @@ FTEST(filmdraft_the_project_tools_do_their_work) {
     FCHECK(panel().at("bins").size() == bins + 1);
     run("Refresh All Projects");
     for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
+}
+
+// The playhead of the timeline is the same drawing wherever it stands, on every screen: between two pixels it went soft
+// and sharp by turns as it ran, and trembled when the timeline was looked at closely. Clips keep their distance as well.
+FTEST(filmdraft_the_playhead_is_as_sharp_wherever_it_stands) {
+    for (const float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+        Desk d("fd_hand_playhead");
+        if (!d.ready) return;
+        auto c = draftui::Canvas::create(int(1440 * scale), int(900 * scale), draftui::Scale(scale));
+        FCHECK(c.ok());
+        if (!c) return;
+        d.canvas = std::move(c.value());
+        FCHECK(d.canvas->loadFonts(QD_DRAFTUI_FONTS).ok());
+        d.paint();
+        const int row = int(std::lround((d.spot("tl:ruler").second + 27 - 2) * scale));  // through the point of its head
+        std::vector<unsigned> first;
+        for (int i = 0; i < 24; ++i) {
+            d.ed.seekForTests(1.0 + i * 0.0417);
+            d.paint();
+            const int at = int(std::lround((d.ed.timeXForTests(d.ed.positionForTests()) - 1) * scale)), reach = int(8 * scale);
+            std::vector<unsigned> now;
+            for (int x = at - reach; x <= at + reach; ++x) now.push_back(unsigned(d.canvas->pixel(x, row).rgba));
+            if (first.empty()) first = now;
+            FCHECK(now == first);
+            FCHECK(std::set<unsigned>(now.begin(), now.end()).size() > 1);  // it is there
+        }
+    }
 }

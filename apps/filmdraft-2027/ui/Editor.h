@@ -499,6 +499,14 @@ public:
     }
     bool workingForTests() const { return m_rendering || m_exporting; }
     std::string dialogForTests() const { return m_dialog ? m_dialog->kind : std::string(); }
+    // A right-click menu as it would open now, by the start of its title.
+    std::vector<draftui::MenuItem> contextItemsForTests(const std::string& name) {
+        const draftui::Menu* m = m_menus.contextMenu(name);
+        if (!m) return {};
+        auto items = m->items;
+        bind(items);
+        return items;
+    }
     double positionForTests() const { return m_position; }
     // The Title tool's own writes, for the tests (a handle drag needs a painted window; these are what it calls)
     void titleMoveForTests(double dx, double dy) { moveTitleGroup(m_title, dx, dy); }
@@ -1753,6 +1761,8 @@ private:
     bool m_scrubbing = false;                 // the playhead is being dragged along the ruler
     std::chrono::steady_clock::time_point m_lastTick{};
     std::chrono::steady_clock::time_point m_lastRepaint{};  // the last one tick() asked for
+    double m_paintMs = 8;          // what a paint of the window has been taking
+    double m_paintedPosition = -1;  // where the playhead was in the last one
     float m_trackScrollMax = 0;
     std::pair<int, int> m_covered{0, 0};      // clips the drop being made would cover, and how many are out of sight
     // The picture tracks and the sound tracks are two views, one over the other: V1 stands on the line between them and A1

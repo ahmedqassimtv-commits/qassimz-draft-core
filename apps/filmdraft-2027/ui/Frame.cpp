@@ -30,6 +30,12 @@ std::string u8name(const std::string& path, bool stem) {
 }  // namespace
 
 void Editor::paint(Canvas& c, float width, float height) {
+    struct Took {
+        double& ms;
+        std::chrono::steady_clock::time_point from = std::chrono::steady_clock::now();
+        ~Took() { ms += (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count() - ms) * 0.2; }
+    } took{m_paintMs};
+    m_paintedPosition = m_position;
     m_c = &c;
     m_w = width;
     m_h = height;

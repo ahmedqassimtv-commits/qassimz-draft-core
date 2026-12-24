@@ -111,6 +111,7 @@ private:
     void audioLoop();
     size_t pullAudioLocked(float* interleaved, size_t frames); // m_mutex held
     double clockSecondsLocked();       // m_mutex held
+    double heardSecondsLocked();       // the sound's place, going evenly between the device's calls
     void reanchorLocked(double seconds);
     void flushAudioLocked(double seconds);
     void updateTimelineInfoLocked();   // duration / revision / fps, under the project lock
@@ -135,6 +136,9 @@ private:
     std::chrono::steady_clock::time_point m_anchorWall;  // wall time at the anchor
     uint64_t m_samplesSinceAnchor = 0;                   // pulled by the device since the anchor
     bool m_audioDriven = false;
+    int64_t m_devicePiece = 0;                           // samples the device took in its last call
+    double m_heard = 0;                                  // heardSecondsLocked: its last answer, and when it was given
+    std::chrono::steady_clock::time_point m_heardAt{};
     double m_latency = 0;
     double m_userOffset = 0;
     std::optional<double> m_in, m_out;
