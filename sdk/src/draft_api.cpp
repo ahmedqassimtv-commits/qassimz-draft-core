@@ -2081,6 +2081,9 @@ const char* qd_project_info_json(qd_project* p) {
             o["height"] = static_cast<int64_t>(sp->height);
             o["fps"] = sp->frameRate.fps.toDouble();
             o["duration"] = sp->duration().toDouble();
+            const auto any = [](const auto& tracks) { return std::ranges::any_of(tracks, [](const auto& t) { return !t->clips.empty(); }); };
+            o["hasVideo"] = any(sp->videoTracks);
+            o["hasAudio"] = any(sp->audioTracks);
             seqs.push(std::move(o));
         }
         j["sequences"] = std::move(seqs);
@@ -3594,6 +3597,7 @@ Json timelineJson(const Sequence& s) {
                            : c->kind == Clip::Kind::Adjustment   ? "adjustment"
                                                                  : "generator";
                 if (c->adjustsAs) cj["adjustsAs"] = true;
+                if (c->nestedSequence) cj["nested"] = std::to_string(c->nestedSequence);
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
@@ -4299,6 +4303,33 @@ int qd_edit_overwrite(qd_project* p, qd_id seq, const char* path, double in, dou
     auto s = seqOf(p, seq);
     if (!s || !path) return -1;
     return writeIds(p->editor->overwriteEdit(*s, {path, secs(in), secs(out)}, secs(at), vt, atr), ids, max);
+}
+
+int qd_edit_nest(qd_project* p, qd_id seq, qd_id nested, double at, qd_id vt, qd_id atr, int insert, qd_id* ids, int max) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    if (!nested) { fail("sequence not found"); return -1; }
+    const Editor::EditSource src{{}, Time{}, Time{}, nested};
+    return writeIds(insert ? p->editor->insertEdit(*s, src, secs(at), vt, atr) : p->editor->overwriteEdit(*s, src, secs(at), vt, atr), ids, max);
+    } catch (const std::exception& e) { fail(e.what()); return -1; } catch (...) { fail("unhandled exception"); return -1; }
+}
+
+int qd_sequence_rename(qd_project* p, qd_id seq, const char* name) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->renameSequence(*s, name ? name : "");
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sequence_remove(qd_project* p, qd_id seq) {
+    try {
+    if (!p) return fail("null project");
+    auto r = p->editor->removeSequence(seq);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
 int qd_edit_lift(qd_project* p, qd_id seq, double in, double out, const qd_id* tracks, int n) {

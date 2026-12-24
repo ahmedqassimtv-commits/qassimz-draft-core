@@ -572,7 +572,8 @@ void Editor::paintProject(const Rect& b) {
     }
     // The count is composed, so it is worded here rather than looked up whole: Arabic counts 1, 2, 3 to 10 and 11 up
     // differently, and one table entry could only ever be right for one of them.
-    const std::size_t nMedia = m_media.size();
+    const bool listed = !m_media.empty() || !m_bins.empty() || m_sequences.size() > 1;  // before that the panel says how to start
+    const std::size_t nMedia = m_media.size() + (listed ? m_sequences.size() : 0);
     const std::string mediaCount =
         !m_arabic ? std::to_string(nMedia) + (nMedia == 1 ? " item" : " items")
       : nMedia == 1 ? std::string("عنصر واحد")
@@ -672,10 +673,8 @@ void Editor::paintProject(const Rect& b) {
     m_nextHits.back().tip = shownText("New Bin");
     iconButton("prj:new", "plus", place(rx - step), S::smallIcon, C::text, [this] { importDialog(); });
     m_nextHits.back().tip = shownText("New Item");
-    iconButton("prj:trash", "trash", place(rx), S::smallIcon, m_selectedMedia >= 0 ? C::text : C::textOff, [this] {
-        std::vector<qd_id> ids;
-        for (const int i : pickedMedia()) ids.push_back(m_media[std::size_t(i)].id);
-        if (!ids.empty() && qd_panel_remove(m_project, ids.data(), int(ids.size())) >= 0) { m_selectedMedia = -1; m_picked.clear(); edited(); }
+    iconButton("prj:trash", "trash", place(rx), S::smallIcon, m_selectedMedia >= 0 || m_pickedSequence ? C::text : C::textOff, [this] {
+        clearProjectChoice();
     });
     m_nextHits.back().tip = shownText("Clear");
     // Body: the list view of board ProjectList, the thumbnails, or board States' empty and no-results tiles.
@@ -686,12 +685,12 @@ void Editor::paintProject(const Rect& b) {
     // machine with no dialog) rather than opening the clip in the Source monitor.
     auto& ah = hit(area, "prj:area");
     ah.container = true;  // the panel's background, not a control
-    ah.down = [this](const Mouse&) { m_selectedMedia = -1; m_focus = "project"; };
+    ah.down = [this](const Mouse&) { m_selectedMedia = -1; m_pickedSequence = 0; m_focus = "project"; };
     ah.dbl = [this](const Mouse&) { importDialog(); };
     m_binPlaces.clear();
     m_projectArea = area;
     m_c->pushClip(area);
-    if (m_media.empty() && m_bins.empty()) {
+    if (!listed) {
         paintProjectEmpty(area);
     } else {
         const auto rows = projectRows();
@@ -704,7 +703,7 @@ void Editor::paintProject(const Rect& b) {
     // The wheel anywhere over the list or the tiles, above their own hits.
     m_projectScroll = std::clamp(m_projectScroll, 0.f, std::max(0.f, m_projectLength - area.h));
     for (auto& h : m_nextHits)
-        if (h.id == "prj:area" || h.id.rfind("media:", 0) == 0 || h.id.rfind("bin:", 0) == 0 || h.id.rfind("prjbin:", 0) == 0)
+        if (h.id == "prj:area" || h.id.rfind("media:", 0) == 0 || h.id.rfind("seq:", 0) == 0 || h.id.rfind("bin:", 0) == 0 || h.id.rfind("prjbin:", 0) == 0)
             h.wheel = [this](float notches, unsigned) { m_projectScroll = std::max(0.f, m_projectScroll - notches * 60); };
 }
 
@@ -747,6 +746,24 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
         r.pixels = static_cast<long long>(m.width) * m.height;
         r.codec = r.offline ? std::string("Offline") : (m.hasVideo ? m.videoCodec : m.audioCodec);
     };
+    const auto sequenceRow = [&](const SequenceView& s, int depth) {
+        ProjectRow r;
+        r.sequence = true;
+        r.id = s.id;
+        r.depth = depth;
+        r.name = s.name;
+        char rate[32];
+        std::snprintf(rate, sizeof rate, std::fabs(s.fps - std::round(s.fps)) < 0.005 ? "%.0f fps" : "%.2f fps", s.fps);
+        r.rate = rate;
+        r.rateNum = s.fps;
+        r.start = timecode(0, s.fps);
+        r.duration = timecode(s.duration, s.fps);
+        r.seconds = s.duration;
+        r.video = std::to_string(s.width) + "×" + std::to_string(s.height);
+        r.pixels = static_cast<long long>(s.width) * s.height;
+        r.codec = shownText("Sequence");
+        return r;
+    };
     // The column the headers chose; the name breaks a tie, so the order never depends on the project's own order.
     auto less = [this](const ProjectRow& a, const ProjectRow& b) {
         int c = 0;
@@ -773,6 +790,8 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
             fill(r, m);
             rows.push_back(std::move(r));
         }
+        for (const SequenceView& s : m_sequences)
+            if (containsNoCase(s.name, m_search)) rows.push_back(sequenceRow(s, 0));
         std::sort(rows.begin(), rows.end(), less);
         return rows;
     }
@@ -793,6 +812,8 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
             fill(r, m);
             items.push_back(std::move(r));
         }
+        if (!parent)  // sequences lie at the top of the project
+            for (const SequenceView& s : m_sequences) items.push_back(sequenceRow(s, depth));
         std::sort(items.begin(), items.end(), less);
         for (const BinView* b : bins) {
             ProjectRow r;
@@ -812,7 +833,7 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
 std::vector<std::string> Editor::projectListRows() {
     std::vector<std::string> out;
     for (const auto& r : projectRows())
-        out.push_back(std::to_string(r.depth) + "|" + (r.bin ? "bin" : "item") + "|" + r.name + "|" + r.rate + "|" + r.start + "|" +
+        if (!r.sequence) out.push_back(std::to_string(r.depth) + "|" + (r.bin ? "bin" : "item") + "|" + r.name + "|" + r.rate + "|" + r.start + "|" +
                       r.duration + "|" + r.video + "|" + r.codec);
     return out;
 }
@@ -856,8 +877,8 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         if (y > area.bottom()) break;
         if (y + 26 < firstY) { y += 26; continue; }
         const Rect row{area.x, y, area.w, 26};
-        const std::string id = (r.bin ? "prjbin:" : "media:") + std::to_string(r.bin ? r.id : qd_id(r.item));
-        const bool selected = !r.bin && isPicked(r.item);
+        const std::string id = (r.bin ? "prjbin:" : r.sequence ? "seq:" : "media:") + std::to_string(r.bin || r.sequence ? r.id : qd_id(r.item));
+        const bool selected = r.sequence ? r.id == m_pickedSequence : !r.bin && isPicked(r.item);
         if (selected) m_c->fillRect(row, T(C::control));
         else if (hot(id)) m_c->fillRect(row, T(C::hoverFill));
         const float x = area.x + 10 + float(r.depth) * 18;
@@ -867,7 +888,9 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
             icon(binOf(r.id) && !binOf(r.id)->search.empty() ? "folder-search" : "folder", {x + 14, y + 7, 12, 12}, C::textMuted);
             ownText(r.name, {x + 30, y + 5, std::max(40.f, area.right() - x - 34), 14}, 12, C::text);
         } else {
-            ownText(r.name, {x, y + 5, 185, 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
+            if (r.sequence) icon("sequence", {x, y + 7, 12, 12}, r.id == m_seq ? C::accent : C::textMuted);
+            const float nx = r.sequence ? x + 18 : x;
+            ownText(r.name, {nx, y + 5, 185 - (nx - x), 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
             auto cell = [&](float cx, const std::string& s, bool strong = false) {
                 if (area.x + cx > area.right() - 10) return;
                 text(s, {area.x + cx, y + 6, 110, 13}, 11, r.offline ? C::renderRed : strong ? C::text : C::textMuted);
@@ -891,6 +914,8 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
                 m_collapsedBins.erase(id);
                 openBin(id);
             };
+        } else if (r.sequence) {
+            sequenceHits(h, r.id);
         } else {
             h.down = [this, item = r.item](const Mouse& m0) { carryMedia(item, m0); };
             h.dbl = [this, item = r.item](const Mouse&) { openInSource(item); };
@@ -929,7 +954,7 @@ void Editor::paintProjectFree(const Rect& area, const std::vector<ProjectRow>& r
     int n = 0;
     const ProjectRow* last = nullptr;  // the selected one lies over the others
     const auto draw = [&](const ProjectRow& r, int at) {
-        const MediaView* m = r.bin ? nullptr : &m_media[std::size_t(r.item)];
+        const MediaView* m = r.bin || r.sequence ? nullptr : &m_media[std::size_t(r.item)];
         const bool placed = m && m->x >= 0 && m->y >= 0;
         const float x = placed ? std::min(m->x * tw, std::max(0.f, area.w - 2 * pad - tw)) : float(at % cols) * (tw + 21);
         const float y = placed ? m->y * th : float(at / cols) * (th + 43);
@@ -939,7 +964,7 @@ void Editor::paintProjectFree(const Rect& area, const std::vector<ProjectRow>& r
     int lastAt = 0;
     for (const auto& r : rows) {
         if (r.depth > 0) continue;
-        if (!r.bin && r.item == m_selectedMedia) last = &r, lastAt = n;
+        if (!r.bin && !r.sequence && r.item == m_selectedMedia) last = &r, lastAt = n;
         else draw(r, n);
         ++n;
     }
@@ -969,6 +994,7 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
         h.dbl = [this, bin = r.id](const Mouse&) { openBin(bin); };
         return;
     }
+        if (r.sequence) return paintSequenceTile(area, r, x, y);
         const int i = r.item;
         const MediaView& m = m_media[std::size_t(i)];
         const std::string id = "media:" + std::to_string(i);
@@ -1011,6 +1037,7 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
 
 void Editor::carryMedia(int i, const Mouse& m0) {
     pickMedia(i, m0.mods);
+    m_pickedSequence = 0;
     if (m_selectedMedia < 0) return;
     m_focus = "project";
     // Dragging an item onto the timeline places it there (Overwrite on the track under the pointer).
@@ -1147,10 +1174,8 @@ void Editor::projectItemMenu(int item, float x, float y) {
     }
     const std::string c = menu(items, x, y);
     if (c == "src") openInSource(item);
-    else if (c == "remove-item") {
-        const qd_id id = m_media[std::size_t(item)].id;
-        if (qd_panel_remove(m_project, &id, 1) >= 0) { m_selectedMedia = -1; edited(); }
-    } else if (c == "Insert" || c == "Overwrite") {
+    else if (c == "remove-item") clearProjectChoice();
+    else if (c == "Insert" || c == "Overwrite") {
         openInSource(item);
         command(c);
     } else command(c);
@@ -1185,8 +1210,8 @@ void Editor::paintTimeline(const Rect& b) {
         m_nextHits.back().tipKeys = keys;
         m_nextHits.back().tipWhy = shownText(why);
     };
-    iconButton("tl:nest", "insert", place(0), S::smallIcon, C::textOff, nullptr);
-    says("Insert sequences as nests", "", "a sequence cannot be dragged into another one yet");
+    iconButton("tl:nest", "insert", place(0), S::smallIcon, m_nestDrops ? C::textStrong : C::textMuted, [this] { m_nestDrops = !m_nestDrops; m_host.invalidate(); }, m_nestDrops, C::controlRaised);
+    says(m_nestDrops ? "Sequences go in as one clip" : "Sequences go in as their clips", "");
     iconButton("tl:snap", "snap", place(1), S::smallIcon, m_snap ? C::textStrong : C::textMuted, [this] { command("Snap in Timeline"); }, m_snap, C::controlRaised);
     says("Snap in Timeline", "S");
     iconButton("tl:link", "link", place(2), S::smallIcon, m_linked ? C::textStrong : C::textMuted, [this] { command("Linked Selection"); }, m_linked, C::controlRaised);

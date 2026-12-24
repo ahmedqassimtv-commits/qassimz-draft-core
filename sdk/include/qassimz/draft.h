@@ -864,6 +864,13 @@ QD_API qd_id qd_clip_add_linked(qd_project* p, qd_id seq, qd_id track, const cha
                                 qd_id linked_sequence /* 0 = first */, double start);
 
 /* ---- Nested sequences and speed */
+/* The same as qd_edit_insert (insert 1) or qd_edit_overwrite (0) with another sequence of the project: its picture on
+ * video_track and its sound on audio_track, linked. Returns how many clips, or -1. */
+QD_API int qd_edit_nest(qd_project* p, qd_id seq, qd_id nested_sequence, double at, qd_id video_track, qd_id audio_track, int insert,
+                        qd_id* out_ids, int max_ids);
+/* One undo step each. A project keeps one sequence, and one that lies in another is not removed: 0 with the reason. */
+QD_API int qd_sequence_rename(qd_project* p, qd_id seq, const char* name);
+QD_API int qd_sequence_remove(qd_project* p, qd_id seq);
 /* Place another sequence of the same project as one clip. Refuses a sequence that would contain itself. */
 QD_API qd_id qd_clip_add_nested(qd_project* p, qd_id seq, qd_id track, qd_id nested_sequence, double start);
 /* Premiere's "Nest": moves the clips into a new sequence and puts one nested clip in their place.

@@ -722,21 +722,38 @@ Result<void> Editor::setFrameHold(Sequence& seq, ObjectId clipId, bool on, Time 
 
 // ---------------------------------------------------------------- three-point editing
 
-Result<std::vector<ClipPtr>> Editor::placeSource(Sequence& seq, const EditSource& src, Time at, ObjectId videoTrack,
+Result<std::vector<ClipPtr>> Editor::placeSource(Sequence& seq, const EditSource& from, Time at, ObjectId videoTrack,
                                                  ObjectId audioTrack, bool insert) {
-    auto info = m_project->media.probe(src.path);
-    if (!info) return info.error();
+    EditSource src = from;
+    bool picture = false, sound = false;
+    std::string name;
+    if (src.nested) {
+        const SequencePtr inner = m_project->findSequence(src.nested);
+        if (!inner) return makeError("sequence not found");
+        if (inner.get() == &seq || m_project->sequenceUses(*inner, seq.id)) return makeError("a sequence cannot contain itself");
+        const auto any = [](const std::vector<TrackPtr>& tracks) { return std::ranges::any_of(tracks, [](const TrackPtr& t) { return !t->clips.empty(); }); };
+        picture = any(inner->videoTracks);
+        sound = any(inner->audioTracks);
+        if (!picture && !sound) return makeError("this sequence is empty");
+        if (src.out <= Time{} || src.out > inner->duration()) src.out = inner->duration();
+        name = inner->name;
+    } else {
+        auto info = m_project->media.probe(src.path);
+        if (!info) return info.error();
+        picture = info.value().hasVideo;
+        sound = info.value().hasAudio;
+        name = src.path.substr(src.path.find_last_of("/\\") + 1);
+    }
     if (src.out <= src.in) return makeError("source out must be after in");
     if (at < Time{}) return makeError("cannot place before 0");
-    TrackPtr vt = videoTrack && info.value().hasVideo ? seq.findTrack(videoTrack) : nullptr;
-    TrackPtr at_ = audioTrack && info.value().hasAudio ? seq.findTrack(audioTrack) : nullptr;
+    TrackPtr vt = videoTrack && picture ? seq.findTrack(videoTrack) : nullptr;
+    TrackPtr at_ = audioTrack && sound ? seq.findTrack(audioTrack) : nullptr;
     if (vt && vt->type != TrackType::Video) return makeError("video target is not a video track");
     if (at_ && at_->type != TrackType::Audio) return makeError("audio target is not an audio track");
     if (!vt && !at_) return makeError("no target track for this source");
     if ((vt && vt->locked) || (at_ && at_->locked)) return makeError("target track is locked");
     const Time len = src.out - src.in;
     const ObjectId group = vt && at_ ? generateId() : 0;
-    const std::string name = src.path.substr(src.path.find_last_of("/\\") + 1);
     std::vector<ObjectId> made;
     auto r = edit(seq, insert ? "Insert" : "Overwrite", [&, this]() -> Result<void> {
         if (insert) {
@@ -752,7 +769,8 @@ Result<std::vector<ClipPtr>> Editor::placeSource(Sequence& seq, const EditSource
         for (const auto& [track, video] : {std::pair{vt, true}, std::pair{at_, false}}) {
             if (!track) continue;
             auto c = std::make_shared<Clip>();
-            c->kind = Clip::Kind::Media;
+            c->kind = src.nested ? Clip::Kind::Nested : Clip::Kind::Media;
+            c->nestedSequence = src.nested;
             c->mediaPath = src.path;
             c->name = name;
             c->start = at;

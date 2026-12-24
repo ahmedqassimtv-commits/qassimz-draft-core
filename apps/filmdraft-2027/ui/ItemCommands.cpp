@@ -177,7 +177,9 @@ bool Editor::acceptInterpret(const Dialog& d) {
 }
 
 bool Editor::itemCommand(const std::string& cmd) {
-    if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") {
+    if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) {
+        cmd == "Clear" ? clearProjectChoice() : renameProjectChoice();
+    } else if (cmd == "Set to Frame Size" || cmd == "Scale to Frame Size") {
         // The engine draws a clip from its full picture and fits it to the frame at 100 %, so nothing is lost either way.
         for (const ClipView& c : m_clips)
             if (m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind != "adjustment")
@@ -289,6 +291,7 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
         return idle && std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && m_tracks[c.track].video && !m_tracks[c.track].locked && c.kind != "adjustment"; });
     if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return m_project && m_seq != 0;
     if (cmd == "Toggle Audio During Scrubbing") return true;
+    if ((cmd == "Clear" || cmd == "Rename…") && projectChosen()) return idle;
     if (cmd == "Global FX Mute") return m_project && m_seq != 0;
     if (cmd == "Toggle Proxies") return idle && (m_proxiesOn || std::ranges::any_of(m_media, [this](const MediaView& x) { const char* p = qd_proxy_for(m_project, x.path.c_str()); return p && *p; }));
     if (cmd == "Adjustment Layer") return idle && !adjustable().empty();
@@ -309,6 +312,7 @@ std::optional<bool> Editor::itemEnabled(const std::string& cmd) const {
 }
 
 std::string Editor::itemDisabledReason(const std::string& cmd) const {
+    if (cmd == "Clear" || cmd == "Rename…") return "wait for the export to finish";
     if (!m_project) return "open or make a project first";
     if (m_exporting) return "wait for the export to finish";
     if (m_rendering) return "wait for the render to finish";

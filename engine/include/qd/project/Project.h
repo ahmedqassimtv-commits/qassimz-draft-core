@@ -418,11 +418,15 @@ public:
         int sampleRate = 48000;
     };
     Result<void> setSequenceFormat(Sequence& seq, const Format& to, bool scaleMotion);
+    Result<void> renameSequence(Sequence& seq, const std::string& name);
+    // Refused for the last sequence of the project and for one that lies in another.
+    Result<void> removeSequence(ObjectId seq);
 
     // ---- three-point editing: a source range [in, out) placed at `at`
     struct EditSource {
         std::string path;
         Time in, out;
+        ObjectId nested = 0;  // another sequence of the project instead of a file; out 0: to its end
     };
     // Insert: everything at `at` on sync-locked tracks moves right (clips there are cut); the source goes in.
     Result<std::vector<ClipPtr>> insertEdit(Sequence& seq, const EditSource& src, Time at, ObjectId videoTrack,

@@ -642,6 +642,7 @@ private:
         std::string name, kind;
         double start = 0, duration = 0, sourceIn = 0;
         std::string media;
+        qd_id nested = 0;  // the sequence it shows
         std::size_t track = 0;
         bool fx = false;
         bool adjusts = false;  // a clip used as an adjustment layer: it can be itself again
@@ -683,11 +684,22 @@ private:
         bool bin = false;
         qd_id id = 0;
         int item = -1;  // index into m_media
+        bool sequence = false;  // id is a sequence of the project
         std::string name, rate, start, duration, video, codec;
         bool offline = false;
         double rateNum = 0, seconds = 0;
         long long pixels = 0;
     };
+    struct SequenceView {
+        qd_id id = 0;
+        std::string name;
+        int width = 0, height = 0;
+        double fps = 25, duration = 0;
+        bool picture = false, sound = false;
+    };
+    std::vector<SequenceView> m_sequences;
+    qd_id m_pickedSequence = 0;   // selected in the Project panel
+    bool m_nestDrops = true;      // a sequence dropped into another goes in as one clip; off: as the clips it holds
     struct Thumb {
         std::vector<std::uint8_t> px;
         int w = 0, h = 0;
@@ -1499,6 +1511,17 @@ private:
     void paintCovered(const Covered& c, const Rect& tracks);
     std::string coveredText(const Covered& c) const;
     std::optional<Drop> mediaDrop(int item, const Mouse& m);
+    // Sequences.cpp: the sequences of the project in its panel
+    void paintSequenceTile(const Rect& area, const ProjectRow& r, float x, float y);
+    void sequenceHits(Hit& h, qd_id seq);
+    void sequenceMenu(qd_id seq, float x, float y);
+    std::optional<Drop> sequenceDrop(const Mouse& m);
+    void dropSequence(const Drop& at, bool insert);
+    void removeSequence(qd_id seq);
+    // The Project panel has the keyboard and something is chosen in it: Clear and Rename are for that, not for the timeline.
+    bool projectChosen() const { return m_project && m_focus == "project" && (m_pickedSequence || m_selectedMedia >= 0); }
+    void clearProjectChoice();
+    void renameProjectChoice();
     double timeToX(double t) const { return m_tlArea.x + (t - m_scrollSec) * m_pxPerSec; }
     double xToTime(float x) const { return std::max(0.0, m_scrollSec + double(x - m_tlArea.x) / m_pxPerSec); }
     std::string panelTitle(const std::string& id) const;
@@ -1698,7 +1721,7 @@ private:
     // effect dragged out of the Effects panel used to write their own names into m_dragPanel, which made the screen
     // draw a panel ghost - the Media Browser's title following the pointer while a clip was being carried. The kind is
     // recorded here so the ghost can only ever be a panel.
-    enum class Carried { None, Panel, Media, Effect };
+    enum class Carried { None, Panel, Media, Effect, Sequence };
     Carried m_carried = Carried::None;
     std::string m_dragPanel;
     bool m_dragging = false;

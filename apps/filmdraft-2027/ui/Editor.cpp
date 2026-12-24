@@ -446,13 +446,18 @@ void Editor::refresh() {
     if (!m_project) return;
     qd_set_ripple_markers(m_project, shows("Ripple Sequence Markers", false));
     const Json info = parse(qd_project_info_json(m_project));
+    m_sequences.clear();
     for (const Json& s : info.at("sequences").isArray() ? info.at("sequences").asArray() : Json::Array{}) {
+        m_sequences.push_back({idOf(s.at("id")), s.at("name").asString(), int(s.at("width").asNumber()), int(s.at("height").asNumber()), s.at("fps").asNumber(25), s.at("duration").asNumber(0),
+                               s.at("hasVideo").asBool(), s.at("hasAudio").asBool()});
         if (idOf(s.at("id")) != m_seq) continue;
         m_fps = std::max(1.0, s.at("fps").asNumber(25));
         m_seqW = int(s.at("width").asNumber(1920));
         m_seqH = int(s.at("height").asNumber(1080));
         m_seqName = s.at("name").isString() ? s.at("name").asString() : m_seqName;
     }
+    // The open one can go by a redo of its removal: another takes its place.
+    if (m_seq && !m_sequences.empty() && std::ranges::find(m_sequences, m_seq, &SequenceView::id) == m_sequences.end()) return openSequence(m_sequences.front().id);
     m_duration = qd_sequence_duration(m_project, m_seq);
     {
         int w = 0, h = 0, num = 0, den = 0;
@@ -499,6 +504,7 @@ void Editor::refresh() {
                 v.duration = c.at("duration").asNumber();
                 v.sourceIn = c.at("sourceIn").asNumber();
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
+                v.nested = c.at("nested").isNull() ? 0 : idOf(c.at("nested"));
                 v.track = m_tracks.size() - 1;
                 v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
                 v.adjusts = c.at("adjustsAs").asBool();

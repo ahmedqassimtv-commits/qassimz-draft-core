@@ -1657,3 +1657,95 @@ FTEST(filmdraft_captions_come_from_a_file_and_speech_asks_first) {
     FCHECK(d.ed.dialogForTests().empty());
     qd_transcribe_set_models_dir(nullptr);
 }
+
+// Sequences lie in the Project panel: opened, put into one another, renamed and deleted there.
+FTEST(filmdraft_sequences_are_items_of_the_project_panel) {
+    Desk d("qd-hands-sequences");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    const auto sequences = [&] { return qd::Json::parse(qd_project_info_json(p)).value().at("sequences").size(); };
+    const auto clips = [&](qd_id seq) {
+        const std::string q = "{\"id\":1,\"method\":\"timeline.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\"}}";
+        std::vector<std::string> kinds;
+        for (const auto& t : qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result").at("videoTracks").asArray())
+            for (const auto& c : t.at("clips").asArray()) kinds.push_back(c.at("kind").asString());
+        return kinds;
+    };
+    const qd_id outer = qd_sequence_add(p, "Outer", 1280, 720, 25, 1);
+    FCHECK(qd_track_add(p, outer, QD_TRACK_VIDEO) && qd_track_add(p, outer, QD_TRACK_AUDIO));
+    d.ed.refreshForTests();
+    d.paint();
+    const std::string inner = "seq:" + std::to_string(d.seq), empty = "seq:" + std::to_string(outer);
+    const auto [ox, oy] = d.spot(empty);
+    for (int i = 0; i < 2; ++i) {  // in the list, then as tiles
+        d.ed.command(i ? "Thumbnails" : "List");
+        d.paint();
+        (void)d.spot(inner);
+        (void)d.spot(empty);
+    }
+    d.ed.mouseDown(ox, oy, 0, true, 0);
+    d.ed.mouseUp(ox, oy, 0);
+    d.paint();
+    FCHECK(d.ed.sequenceForTests() == outer && d.ed.clipCountForTests() == 0);
+
+    const auto menu = [&](const std::string& id, const char* what) {
+        const auto [x, y] = d.spot(id);
+        d.host.answers = {what};
+        d.ed.mouseDown(x, y, 1, false, 0);
+        d.ed.mouseUp(x, y, 1);
+        d.paint();
+    };
+    // Dropped on a track it is one clip as long as it is, and one undo takes it out.
+    const auto drop = [&](unsigned mods = 0) {
+        const auto [x, y] = d.spot(inner);
+        const auto [tx, ty] = d.spot("trk:target:V1");
+        d.drag(x, y, d.ed.timeXForTests(0) + 1, ty, mods);
+        (void)tx;
+    };
+    drop();
+    FCHECK(clips(outer) == std::vector<std::string>{"nested"});
+    FCHECK(near(qd_sequence_duration(p, outer), 6));
+    const auto [nestX, nestY] = std::pair{d.ed.timeXForTests(3), d.spot("trk:target:V1").second};
+    d.ed.mouseDown(nestX, nestY, 0, true, 0);  // a double-click on it goes into it
+    d.ed.mouseUp(nestX, nestY, 0);
+    d.paint();
+    FCHECK(d.ed.sequenceForTests() == d.seq);
+    menu(empty, "Open in Timeline");
+    FCHECK(d.ed.sequenceForTests() == outer);
+    // What holds the other cannot go into it, and what lies in another is not deleted.
+    d.ed.command("Undo");
+    FCHECK(clips(outer).empty());
+    d.ed.command("Redo");
+    FCHECK(qd_edit_nest(p, d.seq, outer, 6, d.v, 0, 0, nullptr, 0) < 0 && std::string(qd_last_error()).find("contain itself") != std::string::npos);
+    FCHECK(qd_sequence_remove(p, d.seq) == 0 && std::string(qd_last_error()).find("lies in") != std::string::npos);
+    FCHECK(sequences() == 2);
+    // With the button off, its clips come instead.
+    d.ed.command("Undo");
+    const auto [nx, ny] = d.spot("tl:nest");
+    d.ed.mouseDown(nx, ny, 0, false, 0);
+    d.ed.mouseUp(nx, ny, 0);
+    d.paint();
+    drop();
+    FCHECK(clips(outer).size() == 3 && clips(outer)[0] != "nested");
+
+    // Its own menu: a new name, and out of the project; the open one gives its place to the other.
+    FCHECK(qd_sequence_rename(p, outer, "") == 0 && qd_sequence_rename(p, outer, "Film") == 1);
+    menu(empty, "Rename…");
+    FCHECK(d.ed.dialogForTests() == "edit-text");
+    const auto [cx, cy] = d.spot("et:cancel");
+    d.ed.mouseDown(cx, cy, 0, false, 0);
+    d.ed.mouseUp(cx, cy, 0);
+    d.paint();
+    d.ed.command("Clear");  // the panel has the keyboard: the sequence goes, not a clip
+    FCHECK(sequences() == 1 && d.ed.sequenceForTests() == d.seq);
+    FCHECK(qd_sequence_remove(p, d.seq) == 0);  // the last one stays
+    d.ed.command("Undo");
+    FCHECK(sequences() == 2);
+    d.paint();
+    menu(empty, "Open in Timeline");
+    FCHECK(d.ed.sequenceForTests() == outer && d.ed.clipCountForTests() == 3);
+    d.ed.command("Redo");  // the open one goes: the other takes its place
+    FCHECK(sequences() == 1 && d.ed.sequenceForTests() == d.seq && d.ed.clipCountForTests() == 3);
+    for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
+    FCHECK(d.host.asks.empty());
+}
