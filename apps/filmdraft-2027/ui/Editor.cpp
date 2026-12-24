@@ -499,6 +499,7 @@ void Editor::refresh() {
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
                 v.track = m_tracks.size() - 1;
                 v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
+                v.adjusts = c.at("adjustsAs").asBool();
                 v.enabled = !c.at("enabled").isBool() || c.at("enabled").asBool();
                 v.speed = c.at("speed").asNumber(1.0);
                 v.reverse = c.at("reverse").isBool() && c.at("reverse").asBool();
@@ -640,6 +641,7 @@ void Editor::startPlayback() {
     if (m_pb || !m_seq) return;
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
     if (!m_pb) return;
+    if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
     m_pbFormat = {m_seqW, m_seqH, m_fps};
     // The device is opened on its own thread. Opening one can block on hardware - a busy or exclusive-mode device holds
     // it until it answers - and a user's machine with real hardware hung here on every project open, while a runner
@@ -1357,6 +1359,8 @@ const std::map<std::string, std::string, std::less<>>& notPossible() {
         {"Capture…", "capturing from a device is not in the engine yet"},
         {"Batch Capture…", "capturing from a device is not in the engine yet"},
         {"Project Manager…", "consolidating and trimming a project is not in the engine yet"},
+        {"Transcribe", "turning speech into text is not in the interface yet"},
+        {"Interpret Footage…", "reading a file at another frame rate is not in the engine yet"},
         {"Find Faces", "face detection is not in the engine yet"},
         {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
         {"Install Graphics Template…", "graphics templates are not in the engine yet"},
@@ -1519,6 +1523,9 @@ bool Editor::enabled(const std::string& cmd) const {
 
 bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
+    if (cmd == "Adjustment Layer") return itemChecked(cmd);
+    if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Toggle Proxies") return m_proxiesOn;
     if (cmd == "Safe Margins") return safeMargins();
     if (cmd == "Ripple Sequence Markers") return shows("Ripple Sequence Markers", false);
     if (cmd == "Toggle Full Screen") return m_fullScreen;

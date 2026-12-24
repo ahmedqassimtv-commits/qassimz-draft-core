@@ -9,6 +9,7 @@
 #include <numeric>
 #include <map>
 #include <optional>
+#include <utility>
 #include <set>
 
 #include "qd/media/Media.h"
@@ -1041,6 +1042,24 @@ Result<void> Editor::labelClips(Sequence& seq, const std::vector<ObjectId>& clip
         if (!seq.findClip(id).second) return makeError("clip not found");
     return edit(seq, "Label", [&seq, clipIds, label]() -> Result<void> {
         for (ObjectId id : clipIds) seq.findClip(id).second->label = label;
+        return {};
+    });
+}
+
+Result<void> Editor::setClipsAdjust(Sequence& seq, const std::vector<ObjectId>& clipIds, bool on) {
+    std::vector<ClipPtr> change;
+    for (ObjectId id : clipIds) {
+        const auto [track, clip] = seq.findClip(id);
+        if (!clip) return makeError("clip not found");
+        if (track->type != TrackType::Video) continue;  // the sound that came with it stays a sound
+        if (on ? clip->kind != Clip::Kind::Adjustment : clip->adjustsAs.has_value()) change.push_back(clip);
+    }
+    if (change.empty()) return makeError(on ? "no picture to use as an adjustment layer" : "this was made as an adjustment layer: there is no clip under it");
+    return edit(seq, "Adjustment Layer", [change, on]() -> Result<void> {
+        for (const ClipPtr& c : change) {
+            if (on) c->adjustsAs = std::exchange(c->kind, Clip::Kind::Adjustment);
+            else c->kind = *std::exchange(c->adjustsAs, std::nullopt);
+        }
         return {};
     });
 }

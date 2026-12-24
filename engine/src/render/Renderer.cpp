@@ -122,6 +122,12 @@ int growAllowance(int baseW, int baseH, int curW, int curH) {
 // and the backend of the outermost frame is kept so a CPU-only render stays CPU all the way down.
 constexpr int kMaxNestDepth = 16;
 thread_local int t_nestDepth = 0;
+thread_local bool t_muteEffects = false;  // this frame, and the sequences inside it, without effects
+struct MuteScope {
+    bool before = t_muteEffects;
+    explicit MuteScope(bool on) { t_muteEffects = before || on; }
+    ~MuteScope() { t_muteEffects = before; }
+};
 thread_local RenderBackend t_backend = RenderBackend::Auto;
 struct NestScope {
     NestScope() { ++t_nestDepth; }
@@ -141,7 +147,7 @@ Time posterizedTimelineTime(const Sequence& seq, const Clip& clip, Time t) {
     Time lt = clip.localTime(t);
     bool changed = false;
     for (const auto& fx : clip.effects) {
-        if (!fx || !fx->enabled() || fx->typeName() != "fx.time.posterize_time") continue;
+        if (t_muteEffects || !fx || !fx->enabled() || fx->typeName() != "fx.time.posterize_time") continue;
         const float fps = std::clamp(fx->getFloat("frame_rate", lt), 0.1f, 120.0f);
         const int64_t fpsMilli = std::max<int64_t>(100, std::llround(static_cast<double>(fps) * 1000.0));
         const Rational stepDur(1000, fpsMilli);
@@ -428,7 +434,7 @@ static void applyAdjustmentCpu(const Sequence& seq, const Clip& clip, ImagePtr& 
     ctx.sequenceTime = t;
     ctx.mediaTime = clip.localTime(t);
     for (const auto& fx : clip.effects) {
-        if (!fx->enabled()) continue;
+        if (t_muteEffects || !fx->enabled()) continue;
         ctx.maxGrow = growAllowance(w, h, src->width(), src->height());
         if (ImagePtr out = runMasked(*fx, ctx, src)) src = out;
     }
@@ -454,7 +460,7 @@ static void applyAdjustmentGpu(gpu::Device& dev, const Sequence& seq, const Clip
     ctx.sequenceTime = t;
     ctx.mediaTime = clip.localTime(t);
     for (const auto& fx : clip.effects) {
-        if (!fx->enabled()) continue;
+        if (t_muteEffects || !fx->enabled()) continue;
         ctx.maxGrow = growAllowance(w, h, cur->width(), cur->height());
         gpu::TexturePtr next = runMaskedGpu(dev, *fx, ctx, *cur);
         if (!next) {  // no GPU kernel: the same CPU fallback the per-clip chain uses
@@ -534,7 +540,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
         for (const auto& fx : clip.effects) {
-            if (!fx->enabled()) continue;
+            if (t_muteEffects || !fx->enabled()) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, src->width(), src->height());
             if (fx->typeName() == "fx.keying.track_matte_key") {
                 const int matteIdx = static_cast<int>(std::lround(fx->getFloat("matte", ctx.time)));
@@ -675,7 +681,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         ctx.sequenceTime = t;
         ctx.mediaTime = clip.sourceTime(sampleT);
         for (const auto& fx : clip.effects) {
-            if (!fx->enabled()) continue;
+            if (t_muteEffects || !fx->enabled()) continue;
             ctx.maxGrow = growAllowance(baseW, baseH, cur->width(), cur->height());
             gpu::TexturePtr matteTex;
             if (fx->typeName() == "fx.keying.track_matte_key") {
@@ -815,18 +821,19 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
 }
 
 Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, const RenderSettings& rs) {
+    const MuteScope muted(rs.muteEffects);
     m_interpOnGpu = rs.backend != RenderBackend::Cpu && gpuDevice() != nullptr;
     const int64_t frame = seq.frameRate.frameAt(t);
     const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
                                  static_cast<uint64_t>(rs.quality * 1000) + (rs.backend == RenderBackend::Cpu ? 1u << 20 : 0u) +
-                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u));  // proxy frames never stand in for originals
+                                     (usesProxies() ? 1u << 21 : 0u) + (rs.forDisplay ? 1u << 22 : 0u) + (t_muteEffects ? 1u << 23 : 0u));  // proxy frames never stand in for originals
     // Frames that show a Draft Link depend on another document: never serve them from cache.
     const bool hasLink = showsLink(seq, seq.frameRate.timeOfFrame(frame));
     if (!hasLink)
         if (auto cached = m_cache.get(key)) return cached;
     // Disk render cache (green frames), for the outermost sequence only.
     uint64_t diskSig = 0;
-    if (t_nestDepth == 0 && !hasLink && m_project.renderCache) {
+    if (t_nestDepth == 0 && !hasLink && !t_muteEffects && m_project.renderCache) {
         diskSig = frameSignature(seq, frame);
         if (m_useDiskCache && diskSig && m_project.renderCache->contains(diskSig)) {
             if (auto stored = m_project.renderCache->load(diskSig)) {

@@ -504,6 +504,7 @@ public:
         const draftui::Menu* m = m_menus.contextMenu(name);
         if (!m) return {};
         auto items = m->items;
+        itemRows(items, name.rfind("CLIP", 0) == 0 ? "clip:" : "item:");
         bind(items);
         return items;
     }
@@ -642,6 +643,7 @@ private:
         std::string media;
         std::size_t track = 0;
         bool fx = false;
+        bool adjusts = false;  // a clip used as an adjustment layer: it can be itself again
         bool enabled = true;
         double speed = 1;                      // board ClipTypes: "[150 %]", "[-100 %]" when reversed
         bool reverse = false, remapped = false;
@@ -1557,6 +1559,17 @@ private:
     bool toolCommand(const std::string& cmd);
     std::optional<bool> toolEnabled(const std::string& cmd) const;
     std::string toolDisabledReason(const std::string& cmd) const;
+    // ItemCommands.cpp: what the right-click menus of clips and Project items add
+    bool itemCommand(const std::string& cmd);
+    std::optional<bool> itemEnabled(const std::string& cmd) const;
+    bool itemChecked(const std::string& cmd) const;
+    bool m_effectsMuted = false;  // Global FX Mute: the Program monitor without effects; never saved, never exported
+    std::string itemDisabledReason(const std::string& cmd) const;
+    static void itemRows(std::vector<draftui::MenuItem>& items, const std::string& of);
+    int itemOfSelectedClip() const;
+    std::vector<qd_id> adjustable() const;  // the selected pictures Clip > Adjustment Layer works on
+    void showProperties(const std::string& name, const std::string& path, const MediaView* m, const ClipView* c);
+    void sequenceFromItem(const MediaView& m);
     static double typedTime(const std::string& s, double fps);
     const BinView* binOf(qd_id id) const;
     bool shownIn(const MediaView& m, qd_id bin) const;

@@ -280,15 +280,30 @@ TimeRemapCurve TimeRemapCurve::fromJson(const Json& j) {
     return c;
 }
 
+namespace {
+const char* kindName(Clip::Kind k) {
+    switch (k) {
+    case Clip::Kind::Media: return "media";
+    case Clip::Kind::Linked: return "linked";
+    case Clip::Kind::Nested: return "nested";
+    case Clip::Kind::Adjustment: return "adjustment";
+    case Clip::Kind::Generator: break;
+    }
+    return "generator";
+}
+Clip::Kind kindFrom(const std::string& name) {
+    return name == "generator" ? Clip::Kind::Generator : name == "linked" ? Clip::Kind::Linked : name == "nested" ? Clip::Kind::Nested
+         : name == "adjustment" ? Clip::Kind::Adjustment : Clip::Kind::Media;
+}
+}  // namespace
+
 Json Clip::toJson() const {
     Json j = Json::object();
     j["id"] = Json(id);
     j["name"] = name;
-    j["kind"] = kind == Kind::Media       ? "media"
-              : kind == Kind::Linked      ? "linked"
-              : kind == Kind::Nested      ? "nested"
-              : kind == Kind::Adjustment  ? "adjustment"
-                                          : "generator";
+    j["kind"] = kindName(kind);
+    const Kind source = kind == Kind::Adjustment ? adjustsAs.value_or(kind) : kind;  // whose fields are written
+    if (source != kind) j["adjustsAs"] = kindName(source);
     j["start"] = timeToJson(start);
     j["duration"] = timeToJson(duration);
     j["sourceIn"] = timeToJson(sourceIn);
@@ -297,16 +312,16 @@ Json Clip::toJson() const {
     if (group) j["group"] = Json(group);
     if (label) j["label"] = label;
     if (!markers.empty()) j["markers"] = markersToJson(markers);
-    if (kind == Kind::Media) {
+    if (source == Kind::Media) {
         j["media"] = mediaPath;
         j["useVideo"] = useVideo;
         j["useAudio"] = useAudio;
-    } else if (kind == Kind::Linked) {
+    } else if (source == Kind::Linked) {
         j["linkedPath"] = linkedPath;
         j["linkedSequence"] = Json(linkedSequence);
         j["useVideo"] = useVideo;
         j["useAudio"] = useAudio;
-    } else if (kind == Kind::Nested) {
+    } else if (source == Kind::Nested) {
         j["nestedSequence"] = Json(nestedSequence);
         j["useVideo"] = useVideo;
         j["useAudio"] = useAudio;
@@ -362,12 +377,9 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     auto c = std::make_shared<Clip>();
     c->id = j.at("id").asU64(c->id);
     c->name = j.at("name").asString();
-    const std::string kindStr = j.at("kind").asString();
-    c->kind = kindStr == "generator"  ? Kind::Generator
-              : kindStr == "linked"   ? Kind::Linked
-              : kindStr == "nested"   ? Kind::Nested
-              : kindStr == "adjustment" ? Kind::Adjustment
-                                      : Kind::Media;
+    c->kind = kindFrom(j.at("kind").asString());
+    if (c->kind == Kind::Adjustment && j.contains("adjustsAs"))
+        if (const Kind own = kindFrom(j.at("adjustsAs").asString()); own != Kind::Adjustment) c->adjustsAs = own;
     c->nestedSequence = j.at("nestedSequence").asU64();
     c->linkGroup = j.at("link").asU64();
     c->group = j.at("group").asU64();

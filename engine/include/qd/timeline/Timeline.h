@@ -92,6 +92,9 @@ public:
     // Adjustment: no source of its own. Its effects are applied to the composite of the video tracks below it,
     // inside its own time range (Premiere's adjustment layer).
     enum class Kind { Media, Generator, Linked, Nested, Adjustment };
+    // A clip used as an adjustment layer (Premiere's Clip > Adjustment Layer): what it is when it is not. Its own picture
+    // is not shown then, its effects work on what lies below, and it keeps its source for the way back.
+    std::optional<Kind> adjustsAs;
 
     ObjectId id = generateId();
     std::string name;

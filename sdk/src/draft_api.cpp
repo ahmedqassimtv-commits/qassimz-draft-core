@@ -846,6 +846,15 @@ int qd_clips_set_label(qd_project* p, qd_id seq, const qd_id* clips, int count, 
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clips_set_adjust(qd_project* p, qd_id seq, const qd_id* clips, int count, int on) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !clips || count < 1) return fail("no clips");
+    auto r = p->editor->setClipsAdjust(*s, {clips, clips + count}, on != 0);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_track_set_label(qd_project* p, qd_id seq, qd_id track, int label) {
     try {
     auto s = seqOf(p, seq);
@@ -1602,6 +1611,7 @@ void qd_playback_set_range(qd_playback* pb, double in, double out) {
 }
 void qd_playback_set_loop(qd_playback* pb, int loop) { if (pb) pb->engine->setLoop(loop != 0); }
 void qd_playback_set_quality(qd_playback* pb, float q) { if (pb) pb->engine->setQuality(q); }
+void qd_playback_mute_effects(qd_playback* pb, int on) { if (pb) pb->engine->setMuteEffects(on != 0); }
 void qd_playback_set_latency(qd_playback* pb, double s) { if (pb) pb->engine->setOutputLatency(s); }
 void qd_playback_set_audio_offset_ms(qd_playback* pb, double ms) { if (pb) pb->engine->setUserAudioOffset(ms / 1000.0); }
 double qd_playback_audio_offset_ms(qd_playback* pb) { return pb ? pb->engine->userAudioOffset() * 1000.0 : 0.0; }
@@ -3557,6 +3567,7 @@ Json timelineJson(const Sequence& s) {
                            : c->kind == Clip::Kind::Nested       ? "nested"
                            : c->kind == Clip::Kind::Adjustment   ? "adjustment"
                                                                  : "generator";
+                if (c->adjustsAs) cj["adjustsAs"] = true;
                 if (c->kind == Clip::Kind::Nested) cj["nestedSequence"] = Json(c->nestedSequence);
                 cj["speed"] = c->speed.toDouble();
                 cj["reverse"] = c->reverse;
@@ -3726,6 +3737,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
                   : c->kind == Clip::Kind::Nested      ? "nested"
                   : c->kind == Clip::Kind::Adjustment  ? "adjustment"
                                                        : "generator";
+        if (c->adjustsAs) j["adjustsAs"] = true;
         j["start"] = c->start.toDouble(); j["duration"] = c->duration.toDouble(); j["sourceIn"] = c->sourceIn.toDouble();
         j["enabled"] = c->enabled; j["speed"] = c->speed.toDouble(); j["reverse"] = c->reverse;
         j["frameInterpolation"] = c->frameInterpolation == FrameInterpolation::Blending ? 1 : c->frameInterpolation == FrameInterpolation::OpticalFlow ? 2 : 0;

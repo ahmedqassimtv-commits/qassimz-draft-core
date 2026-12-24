@@ -248,6 +248,9 @@ QD_API int qd_clips_group(qd_project* p, qd_id seq, const qd_id* clips, int coun
 /* The colour of clips, and of a track: 1..16, or 0 for none of its own. One undo step. timeline.get reports "label" of
    both where there is one. */
 QD_API int qd_clips_set_label(qd_project* p, qd_id seq, const qd_id* clips, int count, int label);
+/* Clip > Adjustment Layer: pictures used as adjustment layers (their effects work on what is below, their own picture is
+ * not shown), or as themselves again. One undo step. timeline.get and clip.get say "adjustsAs" for a clip so used. */
+QD_API int qd_clips_set_adjust(qd_project* p, qd_id seq, const qd_id* clips, int count, int on);
 QD_API int qd_track_rename(qd_project* p, qd_id seq, qd_id track, const char* name);
 QD_API int qd_track_set_label(qd_project* p, qd_id seq, qd_id track, int label);
 QD_API int qd_clip_rename(qd_project* p, qd_id seq, qd_id clip, const char* name);
@@ -388,6 +391,7 @@ QD_API void qd_playback_step(qd_playback* pb, int frames);
 QD_API void qd_playback_set_range(qd_playback* pb, double in, double out); /* negative = no in/out point */
 QD_API void qd_playback_set_loop(qd_playback* pb, int loop);
 QD_API void qd_playback_set_quality(qd_playback* pb, float quality);       /* 1, 0.5, 0.25 */
+QD_API void qd_playback_mute_effects(qd_playback* pb, int on);             /* Global FX Mute: shown without video effects; exports keep them */
 QD_API void qd_playback_set_latency(qd_playback* pb, double seconds);
 /* The user's audio latency setting in ms (like Premiere's Audio Hardware > Latency), added to the device's own:
    positive when the sound is heard later than the device says, so the picture waits for it. Playback only, never

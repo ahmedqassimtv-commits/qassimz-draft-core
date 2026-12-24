@@ -29,6 +29,7 @@ struct RenderSettings {
     float quality = 1.0f; // 1.0 full res, 0.5 half (preview), 0.25 quarter
     RenderBackend backend = RenderBackend::Auto; // Auto = GPU when a device exists, else CPU
     bool forDisplay = false;  // only going to a window: it comes back in 8 bits, quicker to fetch and a quarter of the memory
+    bool muteEffects = false;  // the clips without their effects (Global FX Mute): to look at, never to export
 };
 
 // Rendered frames kept for the next time they are asked for. Every render thread has a cache of its own, and all of them

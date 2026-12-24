@@ -721,7 +721,7 @@ bool Editor::toolCommand(const std::string& cmd) {
         bool& on = m_patch[cmd.ends_with("Audio")];
         on = !on;
         m_host.invalidate();
-    } else return false;
+    } else return itemCommand(cmd);
     return true;
 }
 
@@ -750,10 +750,11 @@ std::optional<bool> Editor::toolEnabled(const std::string& cmd) const {
     if (cmd == "Make Subclip…")
         return idle && ((m_sourceActive && !m_src.path.empty() && !m_src.offline && (m_src.in >= 0 || m_src.out >= 0)) ||
                         std::ranges::any_of(m_clips, [this](const ClipView& c) { return m_selected.count(c.id) && c.kind == "media" && !c.remapped; }));
-    return {};
+    return itemEnabled(cmd);
 }
 
 std::string Editor::toolDisabledReason(const std::string& cmd) const {
+    if (itemEnabled(cmd)) return itemDisabledReason(cmd);
     if (!m_project) return "open or make a project first";
     if (m_exporting) return "wait for the export to finish";
     if (m_rendering) return "wait for the render to finish";

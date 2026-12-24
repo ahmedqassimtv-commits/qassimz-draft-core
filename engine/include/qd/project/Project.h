@@ -374,6 +374,8 @@ public:
     Result<void> groupClips(Sequence& seq, const std::vector<ObjectId>& clipIds, bool on);
     // A colour, 1..16, or 0 for none: on clips, or on a track.
     Result<void> labelClips(Sequence& seq, const std::vector<ObjectId>& clipIds, int label);
+    // Clips used as adjustment layers, or as themselves again. One made as an adjustment layer has nothing to go back to.
+    Result<void> setClipsAdjust(Sequence& seq, const std::vector<ObjectId>& clipIds, bool on);
     Result<void> renameTrack(Sequence& seq, ObjectId trackId, const std::string& name);
     Result<void> labelTrack(Sequence& seq, ObjectId trackId, int label);
     Result<void> renameClip(Sequence& seq, ObjectId clipId, const std::string& name);

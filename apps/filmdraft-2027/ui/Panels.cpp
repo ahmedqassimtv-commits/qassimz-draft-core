@@ -1129,16 +1129,16 @@ void Editor::projectItemMenu(int item, float x, float y) {
     const Menu* m = m_menus.contextMenu("PROJECT ITEM");
     if (!m) return;
     auto items = m->items;
+    m_focus = "project";
+    itemRows(items, "item:");
     bind(items);
     for (auto& it : items) {
         if (it.label.rfind("Open in Source", 0) == 0 || it.label == "Open in Source Monitor") { it.command = "src"; it.enabled = true; }
-        if (it.label.rfind("Reveal in", 0) == 0) { it.command = "reveal"; it.enabled = true; }
         if (it.label == "Clear" || it.label == "Delete") { it.command = "remove-item"; it.enabled = true; }
         if (it.label == "Insert" || it.label == "Overwrite") it.enabled = true;
     }
     const std::string c = menu(items, x, y);
     if (c == "src") openInSource(item);
-    else if (c == "reveal") m_host.reveal(m_media[std::size_t(item)].path);
     else if (c == "remove-item") {
         const qd_id id = m_media[std::size_t(item)].id;
         if (qd_panel_remove(m_project, &id, 1) >= 0) { m_selectedMedia = -1; edited(); }
@@ -1670,6 +1670,8 @@ void Editor::clipMenu(qd_id, float x, float y) {
     const Menu* m = m_menus.contextMenu("CLIP IN TIMELINE");
     if (!m) return;
     auto items = m->items;
+    m_focus = "timeline";
+    itemRows(items, "clip:");
     bind(items);
     int now = -1;  // the colour they share, if they do
     for (const auto& c : m_clips)
@@ -1686,7 +1688,6 @@ void Editor::clipMenu(qd_id, float x, float y) {
             it.enabled = !m_exporting;
             it.reason.clear();
         }
-    m_focus = "timeline";
     command(menu(items, x, y));
 }
 
@@ -1710,6 +1711,21 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
                 sub.reason.clear();
                 it.reason.clear();
             }
+    // The heights Premiere offers, of the tracks of this kind (pulled by hand they go together too).
+    static const std::map<std::string, float> kHeights{{"Small", 0.6f}, {"Medium", 1.f}, {"Large", 2.f}, {"Extra large", 4.f}};
+    float& height = m_tracks[track].video ? m_videoHeight : m_audioHeight;
+    for (auto& it : items) {
+        const auto can = [](MenuItem& row) { row.enabled = true; row.reason.clear(); };
+        if (it.label == "Rename") can(it);
+        if (it.label != "Track Height") continue;
+        can(it);
+        for (auto& sub : it.items)
+            if (const auto h = kHeights.find(sub.label); h != kHeights.end()) {
+                can(sub);
+                sub.command = "height:" + sub.label;
+                sub.checked = std::fabs(height - h->second) < 0.01f;
+            }
+    }
     MenuItem line, colour;
     line.separator = true;
     colour.label = "Track Colour";
@@ -1738,7 +1754,16 @@ void Editor::trackMenu(std::size_t track, float x, float y) {
         m_host.invalidate();
         return;
     }
-    if (c == "track:Add Track") {
+    if (c.rfind("height:", 0) == 0) {
+        height = kHeights.at(c.substr(7));
+        m_host.invalidate();
+    } else if (c == "track:Rename") {
+        const TrackView& t = m_tracks[track];
+        askText("Rename Track", t.name.empty() ? t.label : t.name, [this, id = t.id](const std::string& name) {
+            if (qd_track_rename(m_project, m_seq, id, name.c_str()) == 1) edited();
+            else m_host.ask("Rename Track", qd_last_error(), 1);
+        });
+    } else if (c == "track:Add Track") {
         addTrack(m_seq, m_tracks[track].video);
         edited();
     } else if (c == "track:Delete Track") {
