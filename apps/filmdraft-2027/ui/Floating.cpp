@@ -46,7 +46,7 @@ bool Editor::here(const std::string& panel) const { return m_surface == (floats(
 std::vector<Editor::Floating> Editor::floating() const {
     if (m_home || m_firstRun || m_fullScreen || m_mode == "import" || m_mode == "export" || signInShown()) return {};  // no workspace, no panels
     std::vector<Floating> out = m_floating;
-    for (Floating& f : out) f.title = shownText(panelTitle(f.panel));
+    for (Floating& f : out) f.title = isSoundWindow(f.panel) ? soundWindowTitle(f.panel) : shownText(panelTitle(f.panel));
     return out;
 }
 
@@ -78,6 +78,7 @@ bool Editor::undock(const std::string& panel, std::optional<Mouse> at) {
 void Editor::dockPanel(const std::string& panel) {
     const Floating* f = floats(panel);
     if (!f) return;
+    if (isSoundWindow(panel)) return dropFloating(panel);  // it has no place in the workspace: it closes
     const std::string beside = f->beside;
     dropFloating(panel);
     workspaceCall("workspace.open", "\"panel\":\"" + panel + "\"" + (!beside.empty() && groupOf(beside) ? ",\"near\":\"" + beside + "\"" : ""));
@@ -106,6 +107,7 @@ void Editor::floatMoved(const std::string& panel, float x, float y, float w, flo
 void Editor::keepFloating() {
     Json all = Json::array();
     for (const Floating& f : m_floating) {
+        if (isSoundWindow(f.panel)) continue;  // it goes with its effect, not with the workspace
         if (!f.onScreen) continue;  // its window reports its place as soon as it stands
         Json o = Json::object();
         o["panel"] = f.panel;
@@ -149,6 +151,15 @@ void Editor::paintFloating(Canvas& c, const std::string& panel, float width, flo
     m_nextHits.clear();
     c.setMirror(m_mirrored = m_rtl);
     c.clear(gutter());
+    if (isSoundWindow(panel)) {  // a scale runs from the left in every language, as the timeline does
+        c.setMirror(m_mirrored = false);
+        c.clear(gutter());
+        paintSoundWindow(panel, {0, 0, width, height});
+        paintTooltip(width, height);
+        m_hits.swap(m_nextHits);
+        m_c = nullptr;
+        return;
+    }
     if (panel == "properties" || panel == "color_controls") readColour();
     Group g;
     g.stack = "float:" + panel;

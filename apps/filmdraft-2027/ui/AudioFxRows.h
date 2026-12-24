@@ -79,7 +79,7 @@ inline std::vector<Row> layout(std::string_view type) {
                 rows.push_back({Kind::Value, std::string("b") + b + k, {}});
         }
         rows.push_back({Kind::Heading, "Output", {}});
-        for (const char* k : {"output_gain", "limiter", "brickwall", "lim_thresh", "lim_attack", "lim_release"}) rows.push_back({Kind::Value, k, {}});
+        for (const char* k : {"output_gain", "limiter", "brickwall", "lim_thresh", "lim_attack", "lim_release", "lim_margin"}) rows.push_back({Kind::Value, k, {}});
         return rows;
     }
     if (type == "afx.graphic_eq") return {{Kind::Graph, "faders", {}}, {Kind::Value, "master", {}}};
@@ -95,7 +95,7 @@ inline std::vector<Row> layout(std::string_view type) {
 
 // The engine parameters a graph already shows and moves, so they are not listed under it a second time.
 inline bool drawnInGraph(std::string_view type, std::string_view key) {
-    if (type == "afx.dynamics_processing") return key.size() > 2 && key[0] == 'p' && key[2] == '_';
+    if (type == "afx.dynamics_processing") return key == "points" || (key.size() > 2 && key[0] == 'p' && key[2] == '_');
     return type == "afx.graphic_eq" && key.substr(0, 4) == "band";
 }
 

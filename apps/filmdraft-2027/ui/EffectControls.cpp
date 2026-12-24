@@ -295,7 +295,7 @@ void Editor::paintEffectControls(const Rect& b) {
                       [this, bar](const Mouse&) { dropEffect(bar.fx, bar.audio, bar.place); }, Cursor::Arrow);
         };
         hh.dbl = [this, id](const Mouse&) { if (!m_effectsClosed.erase(id)) m_effectsClosed.insert(id); };
-        hh.right = [this, id, bar](const Mouse& m) {
+        hh.right = [this, id, bar, clip](const Mouse& m) {
             m_effectChosen = id;
             m_focus = "effect_controls";
             auto item = [](const char* label, const char* cmd, bool enabled, bool checked = false) {
@@ -308,10 +308,11 @@ void Editor::paintEffectControls(const Rect& b) {
             };
             MenuItem sep;
             sep.separator = true;
-            const std::string pick = menu({item("Enabled", "on", bar.fx != 0, bar.on), item("Reset", "reset", bool(bar.reset)), sep,
+            const std::string pick = menu({item("Enabled", "on", bar.fx != 0, bar.on), item("Edit…", "edit", bar.audio), item("Reset", "reset", bool(bar.reset)), sep,
                                            item("Move Up", "up", bar.fx != 0 && bar.place > 0), item("Move Down", "down", bar.fx != 0), sep,
                                            item("Clear", "clear", bar.fx != 0)}, m.x, m.y);
             if (pick == "reset") bar.reset();
+            else if (pick == "edit") openSoundWindow(clip, bar.fx);
             else if (pick == "on") editEffect(bar.fx, "enable", bar.on ? 0 : 1);
             else if (pick == "up") editEffect(bar.fx, "move", bar.place - 1);
             else if (pick == "down") editEffect(bar.fx, "move", bar.place + 1);
@@ -328,6 +329,10 @@ void Editor::paintEffectControls(const Rect& b) {
         fh.tip = bar.on ? "Turn this effect off" : "Turn this effect on";
         if (bar.fx) fh.down = [this, bar](const Mouse&) { editEffect(bar.fx, "enable", bar.on ? 0 : 1); };
         else fh.tipWhy = "It is part of the clip and cannot be turned off yet.";
+        if (bar.audio) {
+            iconButton("ec:window:" + id, "sliders", {split - 46, y + 5, 16, 16}, 12, C::textMuted, [this, clip, fx = bar.fx] { openSoundWindow(clip, fx); });
+            m_nextHits.back().tip = "Open the effect in its own window";
+        }
         iconButton("ec:reset:" + id, "undo", {split - 24, y + 5, 16, 16}, 12, bar.reset ? C::textMuted : C::textOff, bar.reset);
         y += 26;
         return open;
@@ -814,20 +819,21 @@ void Editor::paintEffectControls(const Rect& b) {
                         const std::string n = "p" + std::to_string(i + 1);
                         points[i] = {float(params[n + "_in"].value), float(params[n + "_out"].value)};
                     }
-                    const qd::DynamicsCurve curve(points, params["spline"].value > 0.5);
+                    const std::size_t used = std::clamp<std::size_t>(std::size_t(std::lround(params["points"].value)), 2, points.size());
+                    const qd::DynamicsCurve curve(points, params["spline"].value > 0.5, used);
                     std::vector<Canvas::Point> line;
                     for (int i = 0; i <= 100; ++i) line.push_back({px(i - 100), py(curve.out(float(i - 100)))});
                     m_c->pushClip(in);
                     m_c->line({px(-100), py(-100)}, {px(0), py(0)}, 1, T(C::textOff));  // where nothing is changed
                     m_c->polyline(line, 2, T(C::accent));
                     m_c->popClip();
-                    for (std::size_t i = 0; i < points.size(); ++i) {
+                    for (std::size_t i = 0; i < used; ++i) {
                         const float cx = px(points[i].in), cy = py(points[i].out);
                         const std::string hid = "ec:curve:" + fxId + ":" + std::to_string(i + 1), n = "p" + std::to_string(i + 1);
                         m_c->fillRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, T(hot(hid) ? C::accent : C::knobFill));
                         m_c->strokeRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, 1.5f, T(C::text));
                         // A point stays between its neighbours, so what is held is always the same point of the curve.
-                        const double left = i ? points[i - 1].in : -100.0, rightmost = i + 1 < points.size() ? points[i + 1].in : 0.0;
+                        const double left = i ? points[i - 1].in : -100.0, rightmost = i + 1 < used ? points[i + 1].in : 0.0;
                         auto& ph = hit({cx - 9, cy - 9, 18, 18}, hid, Cursor::Hand);
                         ph.tip = audiofx::shown(points[i].in, {-100, 0, "dB"}) + " > " + audiofx::shown(points[i].out, {-100, 0, "dB"});
                         ph.down = [this, in, n, left, rightmost, send, refreshClip](const Mouse&) {

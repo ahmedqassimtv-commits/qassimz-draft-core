@@ -1366,6 +1366,99 @@ FTEST(filmdraft_the_fx_mark_tells_what_was_done_to_a_clip) {
     FCHECK(marks(picture) == 2);                                                // only the effect
 }
 
+// The Audio Track Mixer, by hand: a fader, a balance, a mute, and what is played writes automation; and the window of a
+// sound effect, whose knobs reach the effect and which goes when the effect goes.
+FTEST(filmdraft_the_track_mixer_and_the_effect_windows_answer_the_hand) {
+    const std::string file = twoShots();
+    FCHECK(!file.empty());
+    Desk d("qd-hands-mixer");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id seq = d.ed.sequenceForTests();
+    d.ed.command("Audio Track Mixer");
+    d.paint();
+    const auto strips = [&] { return qd::Json::parse(qd_mixer_json(p, seq, 0)).value(); };
+    const auto first = strips().asArray().at(0);
+    const std::string id = std::to_string(first.at("id").asU64(0));
+    const qd_id track = first.at("id").asU64(0);
+    const auto pull = [&](const std::string& what, float dx, float dy) {
+        const auto [x, y] = d.spot(what.c_str());
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseMove(x + dx, y + dy, 0, true);
+        d.ed.mouseUp(x + dx, y + dy, 0);
+        d.paint();
+    };
+    pull("mix:pan:" + id, 30, 0);
+    FCHECK(strips().asArray()[0].at("pan").asNumber() > 0.2);
+    pull("mix:fader:" + id, 0, 30);
+    const double after = strips().asArray()[0].at("volumeDb").asNumber();
+    FCHECK(after != 0);
+    FCHECK(qd_undo(p) == 1 && strips().asArray()[0].at("volumeDb").asNumber() == 0);  // one pull, one step
+    d.ed.refreshForTests();
+    d.paint();
+    pull("mix:M:" + id, 0, 0);
+    FCHECK(strips().asArray()[0].at("muted").asBool());
+    pull("mix:M:" + id, 0, 0);
+
+    // A window for an effect of the track.
+    const qd_id fx = qd_audio_effect_add(p, seq, track, 0, "afx.analog_delay");
+    d.ed.refreshForTests();
+    d.ed.openSoundWindowForTests(track, fx);
+    const auto windows = d.ed.floating();
+    FCHECK(windows.size() == 1 && windows[0].title.find("Analog Delay") == 0);
+    if (windows.empty()) return;
+    const std::string panel = windows[0].panel, sw = "sw:" + std::to_string(fx) + ":";
+    const auto show = [&] {
+        d.ed.paintFloating(*d.canvas, panel, windows[0].w, windows[0].h);
+    };
+    const auto setting = [&](const char* key) { return strips().asArray()[0].at("effects").asArray()[0].at("params").at(key).asNumber(); };
+    show();
+    const auto inWindow = [&](const std::string& what, float dx) {
+        d.ed.pointerOn(panel);
+        const auto [x, y] = d.spot(what.c_str());
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseMove(x + dx, y, 0, true);
+        d.ed.mouseUp(x + dx, y, 0);
+        d.ed.pointerOn("");
+        show();
+    };
+    inWindow(sw + "mode2", 0);
+    FCHECK(setting("mode") == 2);
+    inWindow(sw + "wet", 40);
+    FCHECK(setting("wet") > 55);
+    inWindow(sw + "power", 0);
+    FCHECK(!strips().asArray()[0].at("effects").asArray()[0].at("enabled").asBool());
+    FCHECK(qd_clip_effect_edit(p, seq, track, fx, "remove", 0) == 1);
+    d.ed.refreshForTests();
+    d.ed.tick();
+    FCHECK(d.ed.floating().empty());
+
+    // Written while it plays: the hand is heard at once, and leaves keyframes when the sequence stops.
+    if (qd_clip_add_media(p, seq, track, file.c_str(), 0, 0, 0) == 0) return;
+    d.ed.refreshForTests();
+    FCHECK(qd_track_set(p, seq, track, "automation", 2) == 1);
+    d.ed.seekForTests(0);
+    d.paint();
+    pull("mix:go:play", 0, 0);
+    const auto run = [&](int ms) {
+        for (int i = 0; i < ms / 10; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            d.host.pump();
+            d.ed.tick();
+        }
+        d.paint();
+    };
+    FCHECK(d.ed.playingForTests());
+    run(250);
+    pull("mix:fader:" + id, 0, 30);
+    run(250);
+    pull("mix:go:play", 0, 0);
+    run(60);
+    const auto written = strips().asArray()[0];
+    FCHECK(written.at("volumeAnimated").asBool());
+}
+
 FTEST(filmdraft_the_project_tools_do_their_work) {
     const std::string file = twoShots();
     FCHECK(!file.empty());

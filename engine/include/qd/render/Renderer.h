@@ -15,6 +15,7 @@
 #include <mutex>
 #include <unordered_map>
 
+#include "qd/audio/MixMeters.h"
 #include "qd/gpu/Gpu.h"
 #include "qd/image/FrameInterp.h"
 #include "qd/media/ImageSequence.h"
@@ -137,7 +138,10 @@ public:
     // Read green frames from the project's render cache (on by default; export turns it off).
     void setUseDiskCache(bool on) { m_useDiskCache = on; }
     // Play sound that was mixed ahead of time (AudioPreview.h); off while it is being mixed, and for an export.
+    // A clip's own sound at its speed, before its effects and level; silence where it has none.
+    Result<AudioBuffer> clipAudio(const Clip& clip, Time from, size_t frames, const AudioFormat& fmt);
     void setUseAudioPreview(bool on) { m_useAudioPreview = on; }
+    void setMeters(MixMeters* m) { m_meters = m; }  // every mix tells it how loud each strip was; it outlives the renderer
     // Bump when the render math changes: frames stored by older engines then no longer match (back to red).
     static constexpr uint64_t kSignatureVersion = 2;
 
@@ -158,7 +162,6 @@ private:
     Result<ConstImagePtr> interpolatedSource(const Clip& clip, Time ts, const FrameRate& srcRate, const std::string& cacheKey,
                                              const std::function<Result<ConstImagePtr>(Time)>& fetch);
     // One clip's audio for timeline [from, from + frames), speed/reverse applied, before effects and gain.
-    Result<AudioBuffer> clipAudio(const Clip& clip, Time from, size_t frames, const AudioFormat& fmt);
     // Revision of seq combined with every sequence nested in it (render caches key on this).
     uint64_t deepRevision(const Sequence& seq, int depth = 0) const;
     // True if the frame at t shows a Draft Link anywhere (directly or inside a nested sequence).
@@ -180,6 +183,7 @@ private:
     bool m_interpOnGpu = false;            // this frame renders on the GPU: in-betweens warp there too
     bool m_useDiskCache = true;
     bool m_useAudioPreview = true;
+    MixMeters* m_meters = nullptr;
     ExportStats m_exportStats;
     // Smart rendering: the source file and media time when frame `frame` shows exactly one untouched media
     // clip (no effects, motion, opacity, blend, transition or speed change; source size and rate = sequence's).

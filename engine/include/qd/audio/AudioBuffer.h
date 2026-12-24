@@ -2,6 +2,7 @@
 // Draft Core engine (EffectDraft Suite) - audio buffers and mixing.
 // Engine-wide audio format: 32-bit float, interleaved, 48 kHz, stereo (configurable).
 #include <cstddef>
+#include <utility>
 #include <vector>
 
 namespace qd {
@@ -43,6 +44,8 @@ AudioBuffer sine(float freq, size_t frames, int sampleRate, int channels = 2, fl
 // Soft clipper to keep the master bus in range.
 void softClip(AudioBuffer& buf);
 float dbToGain(float db);
+// The points of a line that are needed for it to stay within `tolerance` of what it was, times rising.
+std::vector<std::pair<double, double>> thinned(const std::vector<std::pair<double, double>>& line, double tolerance);
 } // namespace audio
 
 } // namespace qd

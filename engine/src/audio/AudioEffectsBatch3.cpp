@@ -244,6 +244,7 @@ public:
         add("lim_thresh", "Limiter Threshold", 0.0f, -60.0f, 0.0f, "dB");
         add("lim_attack", "Limiter Attack", 0.0f, 0.0f, 500.0f, "ms");
         add("lim_release", "Limiter Release", 60.0f, 5.0f, 5000.0f, "ms");
+        add("lim_margin", "Margin", 0.0f, -30.0f, 0.0f, "dB");
     }
     void reset(int, int ch) override {
         for (LR4Split* x : {&m_x1, &m_x2, &m_x3}) x->reset(ch);
@@ -274,6 +275,7 @@ public:
         const bool limOn = get("limiter") > 0.5f;
         const bool brickwall = get("brickwall") > 0.5f;
         const float ceil = db(get("lim_thresh") + (brickwall ? -0.1f : -0.5f));  // a little under what is asked for
+        const float margin = db(get("lim_margin"));
         const float limAtt = coef(get("lim_attack"), sr), limRel = coef(get("lim_release"), sr);
 
         const int ch = b.channels();
@@ -318,7 +320,7 @@ public:
                 for (int c = 0; c < ch; ++c) {
                     float s = d[i * ch + c] * m_limGain;
                     if (brickwall) s = std::clamp(s, -ceil, ceil);
-                    d[i * ch + c] = s;
+                    d[i * ch + c] = s * margin;
                 }
             }
         }

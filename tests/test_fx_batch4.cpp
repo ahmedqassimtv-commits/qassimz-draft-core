@@ -152,7 +152,7 @@ B4TEST(fx_dynamics_processing_follows_its_curve) {
     B4CHECK(std::fabs(peakDb + 20) < 0.6f);
     // Points given out of order, or on top of one another, still make a curve that only rises, smooth or not.
     for (const bool smooth : {false, true}) {
-        const DynamicsCurve curve({{{0, -10}, {-100, -100}, {-40, -45}, {-40, -20}}}, smooth);
+        const DynamicsCurve curve({{{0, -10}, {-100, -100}, {-40, -45}, {-40, -20}, {}, {}, {}, {}}}, smooth);
         bool rises = true;
         for (float x = -100; x < 0; x += 0.25f) rises = rises && curve.out(x + 0.25f) >= curve.out(x) - 1e-3f;
         B4CHECK(rises && std::fabs(curve.out(0) + 10) < 1e-3f && std::fabs(curve.out(-100) + 100) < 1e-3f);

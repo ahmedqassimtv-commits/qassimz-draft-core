@@ -1026,14 +1026,51 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
     const Time end = start + Rational(static_cast<int64_t>(frames), fmt.sampleRate);
     const int64_t seqStartSample = static_cast<int64_t>(std::llround(start.toDouble() * fmt.sampleRate));
     bool anySolo = false;
-    for (const auto* list : {&seq.videoTracks, &seq.audioTracks})
+    for (const auto* list : {&seq.videoTracks, &seq.audioTracks, &seq.submixes})
         for (const auto& t : *list) anySolo |= t->solo;
+    // Alone: the strip itself, or a submix that its sound ends in.
+    const auto alone = [&](const Track& track) {
+        const Track* t = &track;
+        for (std::size_t steps = 0; t && steps <= seq.submixes.size(); ++steps) {
+            if (t->solo) return true;
+            t = t->output ? seq.findSubmix(t->output).get() : nullptr;
+        }
+        return false;
+    };
 
     // Signal flow (like a hardware console):
     //   clip source (speed/reverse) -> clip audio FX -> clip volume/pan -> track bus -> track FX
-    //   -> track volume/pan -> master
+    //   -> track volume/pan -> submix (its FX, volume and pan) -> mix (its FX, volume and pan)
+    // and a send takes a copy to a submix, from before the track's volume or from after it.
+    const std::vector<TrackPtr> submixes = seq.submixOrder();
+    std::vector<AudioBuffer> into(submixes.size());
+    const auto entry = [&](ObjectId id) -> AudioBuffer* {
+        for (std::size_t i = 0; i < submixes.size(); ++i)
+            if (submixes[i]->id == id) {
+                if (into[i].frames() == 0) into[i] = AudioBuffer(frames, fmt.channels);
+                return &into[i];
+            }
+        return nullptr;
+    };
+    const bool metered = m_meters && master && t_nestDepth == 0;
+    MixMeters::Levels levels;
+    // A strip's sound, with its effects done, through its volume and pan to where it goes.
+    const auto deliver = [&](const Track& strip, const AudioBuffer& sound) {
+        AudioBuffer out(frames, fmt.channels);
+        audio::mixInto(out, sound, audio::dbToGain(strip.volumeAt(start)), audio::dbToGain(strip.volumeAt(end)), strip.panAt(start));
+        for (const Send& s : strip.sends)
+            if (AudioBuffer* to = s.muted ? nullptr : entry(s.to)) {
+                const float g = audio::dbToGain(s.volumeDb);
+                audio::mixInto(*to, s.preFader ? sound : out, g, g, s.pan);
+            }
+        if (metered) levels.push_back({strip.id, MixMeters::peaksOf(out)});
+        AudioBuffer* submix = strip.output ? entry(strip.output) : nullptr;
+        float* d = submix ? submix->data() : mix.data();
+        for (std::size_t k = 0; k < out.samples().size(); ++k) d[k] += out.samples()[k];
+    };
+
     auto mixTrack = [&](const Track& track) -> Result<void> {
-        if (track.muted || (anySolo && !track.solo)) return {};
+        if (track.muted || (anySolo && !alone(track))) return {};
         AudioBuffer bus(frames, fmt.channels);
         bool hasSignal = false;
         for (const auto& clip : track.clips) {
@@ -1125,15 +1162,37 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             hasSignal = true;
         }
         if (!hasSignal) return {};
-        float tg = audio::dbToGain(track.volumeDb);
-        audio::mixInto(mix, bus, tg, tg, track.pan);
+        deliver(track, bus);
         return {};
     };
 
     // Video tracks carry linked audio of their media clips; audio tracks carry audio-only clips.
     for (const auto& t : seq.videoTracks) if (auto r = mixTrack(*t); !r) return r.error();
     for (const auto& t : seq.audioTracks) if (auto r = mixTrack(*t); !r) return r.error();
+    for (std::size_t i = 0; i < submixes.size(); ++i) {
+        const Track& strip = *submixes[i];
+        if (into[i].frames() == 0 && strip.audioEffects.empty()) continue;  // nothing plays into it
+        if (into[i].frames() == 0) into[i] = AudioBuffer(frames, fmt.channels);
+        if (strip.muted) continue;
+        runAudioChain(strip.audioEffects, into[i], fmt.sampleRate, seqStartSample, start);
+        const AudioBuffer sound = std::move(into[i]);
+        into[i] = AudioBuffer();
+        deliver(strip, sound);
+    }
+    const Track& last = *seq.mix;
+    if (last.muted) mix.clear();
+    if (!last.audioEffects.empty()) runAudioChain(last.audioEffects, mix, fmt.sampleRate, seqStartSample, start);
+    const float v0 = last.volumeAt(start), v1 = last.volumeAt(end), turn = last.panAt(start);
+    if (v0 != 0 || v1 != 0 || turn != 0) {
+        AudioBuffer out(frames, fmt.channels);
+        audio::mixInto(out, mix, audio::dbToGain(v0), audio::dbToGain(v1), turn);
+        mix = std::move(out);
+    }
     if (master) audio::softClip(mix);
+    if (metered) {
+        levels.push_back({last.id, MixMeters::peaksOf(mix)});
+        m_meters->add(seqStartSample, static_cast<int64_t>(frames), fmt.sampleRate, std::move(levels));
+    }
     return mix;
 }
 

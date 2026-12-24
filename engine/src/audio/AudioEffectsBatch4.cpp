@@ -151,7 +151,7 @@ private:
 };
 
 // ================================================================ Dynamics Processing
-// Any compressor, expander, limiter or gate, drawn as one curve through four points. Out of the box it changes nothing.
+// Any compressor, expander, limiter or gate, drawn as one curve through its points. Out of the box it changes nothing.
 class DynamicsProcessingFx final : public AudioEffect {
 public:
     DynamicsProcessingFx() : AudioEffect("afx.dynamics_processing") {
@@ -165,6 +165,7 @@ public:
         add("attack", "Attack", 10, 0.1f, 500, "ms");
         add("release", "Release", 100, 5, 5000, "ms");
         add("makeup", "Make-Up Gain", 0, -30, 30, "dB");
+        add("points", "Points", float(DynamicsCurve::kUsual), 2, float(DynamicsCurve::kPoints));
     }
 
 protected:
@@ -175,7 +176,7 @@ protected:
             const std::string n = std::to_string(i + 1);
             points[i] = {get("p" + n + "_in"), get("p" + n + "_out")};
         }
-        const DynamicsCurve curve(points, get("spline") > 0.5f);
+        const DynamicsCurve curve(points, get("spline") > 0.5f, static_cast<std::size_t>(std::lround(get("points"))));
         const float attack = coef(get("attack"), sr), release = coef(get("release"), sr), makeup = get("makeup");
         const int ch = b.channels();
         float* d = b.data();

@@ -661,6 +661,7 @@ bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_outp
 void Editor::startPlayback() {
     if (m_pb || !m_seq) return;
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
+    qd_playback_set_loop(m_pb, shows("Loop", false) ? 1 : 0);
     if (!m_pb) return;
     if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
     if (shows("Transparency Grid", false)) qd_playback_transparency_grid(m_pb, 1);
@@ -1094,6 +1095,7 @@ void Editor::openInSource(int index) {
                              m_src.duration, ids, 4);
     scriptTrace("openInSource: clip added");
     m_src.pb = qd_playback_create(m_src.project, m_src.seq, m_sourceQuality);
+    qd_playback_set_loop(m_src.pb, shows("Loop", false) ? 1 : 0);
     scriptTrace("openInSource: playback created");
     if (m_src.pb) qd_playback_seek(m_src.pb, 0);
     scriptTrace("openInSource: sought");
@@ -1550,6 +1552,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
     if (cmd == "Adjustment Layer") return itemChecked(cmd);
     if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Loop") return shows("Loop", false);
     if (cmd == "Multi-Camera Record On/Off") return m_multicam.record;
     if (cmd == "Toggle Audio During Scrubbing") return prefBool("Audio", "Play audio while scrubbing", true);
     if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return shows(cmd.c_str(), false);
@@ -2182,6 +2185,8 @@ void Editor::tick() {
             repaint = true;
         }
     }
+    if (mixerTick(playing)) moved = true;
+    closeLostSoundWindows();
     // Audio meters: the device's peaks, held and falling as Premiere's do.
     qd_audio_output* device = nullptr;
     if (m_audio) {

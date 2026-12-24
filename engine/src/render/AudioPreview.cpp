@@ -27,16 +27,19 @@ uint64_t mixed(uint64_t h, const std::string& s) {
 bool hear(const Project& project, const Sequence& seq, uint64_t& h, int depth) {
     if (depth > 8) return false;
     h = mixed(h, std::to_string(seq.audioFormat.sampleRate) + "/" + std::to_string(seq.audioFormat.channels));
+    for (const auto& t : seq.submixes) {
+        Json strip = Json::object();
+        strip["id"] = Json(t->id);
+        t->mixerToJson(strip);
+        h = mixed(h, strip.dump(0));
+    }
+    Json master = Json::object();
+    seq.mix->mixerToJson(master);
+    h = mixed(h, master.dump(0));
     for (const auto* list : {&seq.videoTracks, &seq.audioTracks})
         for (const auto& t : *list) {
             Json track = Json::object();
-            track["muted"] = t->muted;
-            track["solo"] = t->solo;
-            track["volume"] = double(t->volumeDb);
-            track["pan"] = double(t->pan);
-            Json fx = Json::array();
-            for (const auto& e : t->audioEffects) fx.push(e->toJson());
-            track["effects"] = std::move(fx);
+            t->mixerToJson(track);
             h = mixed(h, track.dump(0));
             for (const auto& c : t->clips) {
                 if (!c->enabled || !c->useAudio || c->kind == Clip::Kind::Generator || c->kind == Clip::Kind::Adjustment) continue;

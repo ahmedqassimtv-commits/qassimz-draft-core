@@ -40,6 +40,32 @@ void mixInto(AudioBuffer& dst, const AudioBuffer& src, float gainStart, float ga
     }
 }
 
+std::vector<std::pair<double, double>> thinned(const std::vector<std::pair<double, double>>& line, double tolerance) {
+    if (line.size() < 3) return line;
+    std::vector<bool> keep(line.size(), false);
+    keep.front() = keep.back() = true;
+    std::vector<std::pair<std::size_t, std::size_t>> parts{{0, line.size() - 1}};
+    while (!parts.empty()) {
+        const auto [a, b] = parts.back();
+        parts.pop_back();
+        std::size_t worst = a;
+        double most = tolerance;
+        for (std::size_t i = a + 1; i < b; ++i) {
+            const double t = (line[i].first - line[a].first) / (line[b].first - line[a].first);
+            const double off = std::fabs(line[i].second - (line[a].second + (line[b].second - line[a].second) * t));
+            if (off > most) most = off, worst = i;
+        }
+        if (worst == a) continue;
+        keep[worst] = true;
+        parts.push_back({a, worst});
+        parts.push_back({worst, b});
+    }
+    std::vector<std::pair<double, double>> out;
+    for (std::size_t i = 0; i < line.size(); ++i)
+        if (keep[i]) out.push_back(line[i]);
+    return out;
+}
+
 AudioBuffer sine(float freq, size_t frames, int sampleRate, int channels, float amplitude) {
     AudioBuffer b(frames, channels);
     for (size_t f = 0; f < frames; ++f) {

@@ -99,6 +99,41 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
                      container ? 1 : 0, m_pressed.empty() ? "-" : m_pressed.c_str(), rx, ry, rw, rh);
     } else if (name == "ui.release") {
         mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
+    } else if (name == "sound.window") {  // the window of the last sound effect of a clip (the selected one) or of a strip
+        qd_id owner = m_selected.empty() ? 0 : *m_selected.begin();
+        std::string list = "[]";
+        if (!strp(prm, "strip").empty()) {
+            const qd::Json all = qd::Json::parse(qd_mixer_json(m_project, m_seq, 0)).value();
+            for (const qd::Json& s : all.asArray())
+                if (s.at("name").asString() == strp(prm, "strip")) owner = s.at("id").asU64(0), list = s.at("effects").dump(0);
+        } else if (m_clipInfo.at("audioEffects").isArray()) {
+            list = m_clipInfo.at("audioEffects").dump(0);
+        }
+        const qd::Json effects = qd::Json::parse(list).value();
+        if (!owner || effects.size() == 0) return "sound.window: no sound effect there";
+        openSoundWindow(owner, effects.asArray().back().at("id").asU64(0));
+        if (m_floating.empty()) return "sound.window: it did not open";
+    } else if (name == "mixer.set") {  // strip: "A1" or a submix's name; add, output, send: a submix's name; effect: a type
+        const auto strips = qd::Json::parse(qd_mixer_json(m_project, m_seq, 0)).value();
+        const auto named = [&](const std::string& what) {
+            int n = 0;
+            for (const qd::Json& s : strips.asArray()) {
+                if (s.at("kind").asString() == "track" && "A" + std::to_string(++n) == what) return s.at("id").asU64(0);
+                if (s.at("name").asString() == what) return s.at("id").asU64(0);
+            }
+            return std::uint64_t(0);
+        };
+        const qd_id strip = named(strp(prm, "strip"));
+        int ok = 1;
+        if (const std::string add = strp(prm, "add"); !add.empty()) ok = qd_submix_add(m_project, m_seq, add.c_str()) != 0;
+        if (const std::string to = strp(prm, "output"); ok && !to.empty()) ok = qd_track_set_output(m_project, m_seq, strip, named(to));
+        if (const std::string to = strp(prm, "send"); ok && !to.empty()) ok = qd_track_set_send(m_project, m_seq, strip, 0, named(to), nump(prm, "db", 0), 0, 0, 0);
+        if (const std::string fx = strp(prm, "effect"); ok && !fx.empty()) ok = qd_audio_effect_add(m_project, m_seq, strip, 0, fx.c_str()) != 0;
+        if (prm.contains("volume")) ok = ok && qd_track_set_level(m_project, m_seq, strip, "volume", nump(prm, "volume", 0));
+        if (prm.contains("pan")) ok = ok && qd_track_set_level(m_project, m_seq, strip, "pan", nump(prm, "pan", 0));
+        if (prm.contains("automation")) ok = ok && qd_track_set(m_project, m_seq, strip, "automation", int(nump(prm, "automation", 1)));
+        if (!ok) return std::string("mixer.set: ") + qd_last_error();
+        edited();
     } else if (name == "ui.shot") {
         const std::string path = strp(prm, "path");
         m_host.settle(int(nump(prm, "after", 400)));

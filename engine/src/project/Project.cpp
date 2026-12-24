@@ -443,6 +443,67 @@ private:
     Snapshot m_before, m_after;
 };
 
+// What the Audio Track Mixer sets, before and after: every strip's levels, effects and routes, and which submixes there are.
+class MixerCommand final : public Command {
+public:
+    MixerCommand(std::string label, Sequence& seq, std::function<Result<void>()> apply)
+        : m_label(std::move(label)), m_seq(seq), m_apply(std::move(apply)) {}
+    std::string name() const override { return m_label; }
+    Result<void> redo() override {
+        if (m_after) {
+            restore(*m_after);
+            return {};
+        }
+        m_before = capture();
+        if (auto r = m_apply(); !r) {
+            restore(*m_before);
+            return r;
+        }
+        m_after = capture();
+        m_apply = nullptr;
+        m_seq.touch();
+        return {};
+    }
+    void undo() override { restore(*m_before); }
+
+private:
+    struct State {
+        std::vector<TrackPtr> submixes;
+        std::vector<std::pair<TrackPtr, Json>> strips;
+        std::vector<std::string> names;  // of the strips
+    };
+    State capture() const {
+        State s;
+        s.submixes = m_seq.submixes;
+        const auto keep = [&s](const TrackPtr& t) {
+            Json j = Json::object();
+            t->mixerToJson(j);
+            s.strips.emplace_back(t, std::move(j));
+            s.names.push_back(t->name);
+        };
+        for (const auto* list : {&m_seq.videoTracks, &m_seq.audioTracks, &m_seq.submixes})
+            for (const auto& t : *list) keep(t);
+        keep(m_seq.mix);
+        return s;
+    }
+    void restore(const State& s) {
+        m_seq.submixes = s.submixes;
+        for (std::size_t i = 0; i < s.strips.size(); ++i) {
+            const auto& [t, j] = s.strips[i];
+            t->name = s.names[i];
+            Json now = Json::object();
+            t->mixerToJson(now);
+            if (now.dump(0) != j.dump(0)) t->mixerFromJson(j);  // an effect that did not change keeps sounding
+        }
+        m_seq.touch();
+    }
+
+    std::string m_label;
+    Sequence& m_seq;
+    std::function<Result<void>()> m_apply;
+    std::optional<State> m_before, m_after;
+};
+
 class AddTrackCommand final : public Command {
 public:
     AddTrackCommand(Sequence& seq, TrackPtr t) : m_seq(seq), m_track(std::move(t)) {}
@@ -979,6 +1040,68 @@ Result<void> Editor::edit(Sequence& seq, const std::string& label, std::function
         seq.touch();
         return {};
     }));
+}
+
+Result<void> Editor::editMixer(Sequence& seq, const std::string& label, std::function<Result<void>()> apply) {
+    return m_history.push(std::make_unique<MixerCommand>(label, seq, std::move(apply)));
+}
+
+Result<TrackPtr> Editor::addSubmix(Sequence& seq, const std::string& name) {
+    auto t = std::make_shared<Track>();
+    t->type = TrackType::Audio;
+    t->name = name;
+    for (std::size_t n = seq.submixes.size() + 1; t->name.empty(); ++n) {
+        const std::string next = "Submix " + std::to_string(n);
+        if (std::none_of(seq.submixes.begin(), seq.submixes.end(), [&](const TrackPtr& s) { return s->name == next; })) t->name = next;
+    }
+    if (auto r = editMixer(seq, "Add Submix", [&seq, t]() -> Result<void> {
+            seq.submixes.push_back(t);
+            return {};
+        }); !r)
+        return r.error();
+    return t;
+}
+
+Result<void> Editor::removeSubmix(Sequence& seq, ObjectId submix) {
+    if (!seq.findSubmix(submix)) return makeError("submix not found");
+    return editMixer(seq, "Delete Submix", [&seq, submix]() -> Result<void> {
+        for (const auto* list : {&seq.videoTracks, &seq.audioTracks, &seq.submixes})
+            for (const auto& t : *list) {
+                if (t->output == submix) t->output = 0;
+                std::erase_if(t->sends, [&](const Send& s) { return s.to == submix; });
+            }
+        std::erase_if(seq.submixes, [&](const TrackPtr& t) { return t->id == submix; });
+        return {};
+    });
+}
+
+Result<void> Editor::routeStrip(Sequence& seq, ObjectId strip, ObjectId to) {
+    const TrackPtr t = seq.findStrip(strip);
+    if (!t || t == seq.mix) return makeError("track not found");
+    if (to && !seq.findSubmix(to)) return makeError("submix not found");
+    if (to && seq.reaches(to, strip)) return makeError("this submix already plays into that track");
+    return editMixer(seq, "Track Output", [t, to]() -> Result<void> {
+        t->output = to;
+        return {};
+    });
+}
+
+Result<void> Editor::setSend(Sequence& seq, ObjectId strip, std::size_t index, const Send& send) {
+    const TrackPtr t = seq.findStrip(strip);
+    if (!t || t == seq.mix) return makeError("track not found");
+    if (index > t->sends.size() || index >= Sequence::kMaxSends) return makeError("send not found");
+    if (send.to && !seq.findSubmix(send.to)) return makeError("submix not found");
+    if (send.to && seq.reaches(send.to, strip)) return makeError("this submix already plays into that track");
+    return editMixer(seq, send.to ? "Send" : "Remove Send", [t, index, send]() -> Result<void> {
+        if (!send.to) {
+            if (index < t->sends.size()) t->sends.erase(t->sends.begin() + std::ptrdiff_t(index));
+        } else if (index == t->sends.size()) {
+            t->sends.push_back(send);
+        } else {
+            t->sends[index] = send;
+        }
+        return {};
+    });
 }
 
 Result<void> Editor::removeClip(Sequence& seq, ObjectId clipId) {

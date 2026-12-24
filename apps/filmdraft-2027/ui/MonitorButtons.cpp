@@ -22,7 +22,7 @@ const std::vector<Editor::MonitorButton>& Editor::monitorButtons() {
     static const std::vector<MonitorButton> all{
         {"clear-in", "Clear In"}, {"clear-out", "Clear Out"}, {"mark-in", "Mark In"}, {"mark-out", "Mark Out"},
         {"go-prev-edit", "Go to Previous Edit"}, {"go-next-edit", "Go to Next Edit"}, {"go-out", "Go to Out"}, {"go-in", "Go to In"},
-        {"play-in-out", "Play In to Out"},
+        {"play-in-out", "Play In to Out"}, {"loop", "Loop"},
         {"marker2", "Add Marker"}, {"next-marker", "Go to Next Marker"}, {"prev-marker", "Go to Previous Marker"},
         {"step-back", "step:-1"}, {"step-fwd", "step:1"}, {"play", "play"}, {"play-around", "Play Around"},
         {"export", "Media…"}, {"extract", "Extract"},

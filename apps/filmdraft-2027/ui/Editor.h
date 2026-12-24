@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "AudioFxRows.h"
 #include "../../shared/Curve.h"
 #include "../../shared/Docking.h"
 #include "../../shared/TimelineView.h"
@@ -524,6 +525,7 @@ public:
             if (c.id == id) return clipLabel(c);
         return {};
     }
+    void openSoundWindowForTests(qd_id owner, qd_id effect) { openSoundWindow(owner, effect); }
     // The fx mark of a clip: 0 as it came, 1 changed, 2 with effects, 3 both.
     int fxMarkForTests(qd_id id) const {
         for (const auto& c : m_clips)
@@ -547,6 +549,7 @@ public:
         return items;
     }
     double positionForTests() const { return m_position; }
+    bool playingForTests() const { return playing(); }
     std::string shownTimeForTests(double t) const { return shownTime(t); }
     std::string searchForTests() const { return m_search; }
     float fieldStartForTests() const { return m_fieldStart; }
@@ -972,7 +975,75 @@ private:
     int m_curveChannel = 0;
     float m_lumScroll = 0, m_lumLength = 0;
     void paintScopes(const Rect& b);
+    // TrackMixer.cpp
     void paintAudioMixer(const Rect& b);
+    static const qd::Json& soundEffects();  // every sound effect: type, name, category
+    void paintKnob(const std::string& id, float cx, float cy, float radius, double t, bool fromMiddle, bool live, std::function<void(double)> set,
+                   std::function<void()> let, std::function<void()> home);
+    struct StripLevel { std::array<float, 2> heard{}, now{}, held{}; };
+    std::map<qd_id, StripLevel> m_stripLevels;
+    struct Riding {  // a level that is being written while the sequence plays
+        qd_id strip = 0;
+        bool pan = false;
+        int mode = 0;
+        double from = 0, last = 0, value = 0;
+        std::vector<double> points;  // time, value, time, value...
+        bool byHand = false;
+    };
+    std::vector<Riding> m_riding;
+    bool m_mixerPlaying = false;
+    void moveLevel(const qd::Json& strip, bool pan, double v);
+    void releaseLevel(qd_id strip, bool pan);
+    void endRide(std::size_t i);
+    bool mixerTick(bool playing);
+    std::chrono::steady_clock::time_point m_mixerSeen{};
+    std::map<qd_id, std::pair<int, int>> m_mixerPick;  // which slot of a strip is set below, and which of its settings
+    float m_mixerX = 0, m_mixerY = 0;
+    qd_id m_armed = 0;  // the track the mixer records on
+    // SoundWindow.cpp: a window for one sound effect of a clip or of a strip
+    struct SoundParam {
+        std::string label;
+        double value = 0, first = 0;  // first: what it came with
+        audiofx::Limits limits;
+        bool keyed = false;
+    };
+    struct SoundView {
+        qd_id owner = 0, effect = 0;
+        bool strip = false, on = true;  // the owner is a strip of the mixer, not a clip
+        std::string type, name, place;
+        int number = 0;       // its place among the owner's effects
+        double local = 0;     // the playhead, in the owner's own time
+        std::vector<std::string> order;
+        std::map<std::string, SoundParam> params;
+    };
+    std::optional<SoundView> soundView(qd_id owner, qd_id effect) const;
+    void openSoundWindow(qd_id owner, qd_id effect);
+    static bool isSoundWindow(const std::string& panel);
+    std::string soundWindowTitle(const std::string& panel) const;
+    void closeLostSoundWindows();
+    unsigned m_soundStamp = 0;
+    void paintSoundWindow(const std::string& panel, const Rect& b);
+    void paintAnalogDelay(const SoundView& v, const Rect& r);
+    void paintHardLimiter(const SoundView& v, const Rect& r);
+    void paintMultiband(const SoundView& v, const Rect& r);
+    void paintDynamicsCurve(const SoundView& v, const Rect& r);
+    void paintGraphicEq(const SoundView& v, const Rect& r);
+    void sendSound(const SoundView& v, const std::string& key, double value);
+    void soundSlider(const SoundView& v, const std::string& key, const std::string& label, const Rect& r);
+    void soundSwitch(const SoundView& v, const std::string& key, const std::string& label, float x, float y);
+    void soundRadio(const std::string& id, float x, float y, bool on, const std::string& label, std::function<void()> pick);
+    struct SoundSpectrum {
+        std::vector<float> db;
+        double position = -1;
+        unsigned stamp = 0;
+        bool after = false;
+        std::chrono::steady_clock::time_point made{};
+    };
+    std::map<qd_id, SoundSpectrum> m_spectra;
+    const std::vector<float>& soundSpectrum(const SoundView& v, bool after);
+    std::map<qd_id, float> m_soundScroll;
+    std::map<qd_id, bool> m_soundTab;  // Dynamics Processing: Settings instead of the curve
+    std::map<qd_id, int> m_soundPoint;
     void paintEssentialSound(const Rect& b);
     // Captions and Graphics workspace (Graphics.cpp)
     struct TextLayer {

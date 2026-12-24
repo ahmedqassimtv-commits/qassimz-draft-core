@@ -499,22 +499,74 @@ Json Track::toJson() const {
     j["id"] = Json(id);
     j["name"] = name;
     j["type"] = type == TrackType::Video ? "video" : "audio";
-    j["muted"] = muted;
     j["locked"] = locked;
-    j["solo"] = solo;
     if (!syncLocked) j["syncLocked"] = false;
     if (label) j["label"] = label;
-    j["volumeDb"] = volumeDb;
-    j["pan"] = pan;
+    mixerToJson(j);
+    Json cs = Json::array();
+    for (const auto& c : clips) cs.push(c->toJson());
+    j["clips"] = std::move(cs);
+    return j;
+}
+
+namespace {
+constexpr const char* kAutomation[] = {"off", "read", "latch", "touch", "write"};
+
+// A level that has no keyframes is a plain number, as it always was in the file.
+Json levelToJson(const AnimatedProperty<float>& level) { return level.isAnimated() ? level.toJson() : Json(double(level.staticValue())); }
+AnimatedProperty<float> levelFromJson(const Json& j) {
+    AnimatedProperty<float> level = 0.0f;
+    if (j.isObject()) level.fromJson(j);
+    else level.set(static_cast<float>(j.asNumber()));
+    return level;
+}
+}  // namespace
+
+void Track::mixerToJson(Json& j) const {
+    j["muted"] = muted;
+    j["solo"] = solo;
+    j["volumeDb"] = levelToJson(volumeDb);
+    j["pan"] = levelToJson(pan);
+    if (automation != Automation::Read) j["automation"] = kAutomation[static_cast<int>(automation)];
+    if (output) j["output"] = Json(output);
+    if (!sends.empty()) {
+        Json list = Json::array();
+        for (const Send& s : sends) {
+            Json one = Json::object();
+            one["to"] = Json(s.to);
+            one["volumeDb"] = double(s.volumeDb);
+            one["pan"] = double(s.pan);
+            if (s.muted) one["muted"] = true;
+            if (s.preFader) one["preFader"] = true;
+            list.push(std::move(one));
+        }
+        j["sends"] = std::move(list);
+    }
     if (!audioEffects.empty()) {
         Json af = Json::array();
         for (const auto& e : audioEffects) af.push(e->toJson());
         j["audioEffects"] = std::move(af);
     }
-    Json cs = Json::array();
-    for (const auto& c : clips) cs.push(c->toJson());
-    j["clips"] = std::move(cs);
-    return j;
+}
+
+void Track::mixerFromJson(const Json& j) {
+    muted = j.at("muted").asBool();
+    solo = j.at("solo").asBool();
+    volumeDb = levelFromJson(j.at("volumeDb"));
+    pan = levelFromJson(j.at("pan"));
+    automation = Automation::Read;
+    for (int i = 0; i < int(std::size(kAutomation)); ++i)
+        if (j.at("automation").isString() && j.at("automation").asString() == kAutomation[i]) automation = static_cast<Automation>(i);
+    output = j.at("output").asU64(0);
+    sends.clear();
+    for (const Json& one : j.at("sends").asArray()) {
+        if (sends.size() == Sequence::kMaxSends) break;
+        sends.push_back({one.at("to").asU64(0), static_cast<float>(one.at("volumeDb").asNumber()), static_cast<float>(one.at("pan").asNumber()),
+                         one.at("muted").asBool(), one.at("preFader").asBool()});
+    }
+    audioEffects.clear();
+    for (const auto& aj : j.at("audioEffects").asArray())
+        if (auto fx = audioEffectFromJson(aj)) audioEffects.push_back(fx);
 }
 
 Result<std::shared_ptr<Track>> Track::fromJson(const Json& j) {
@@ -524,13 +576,8 @@ Result<std::shared_ptr<Track>> Track::fromJson(const Json& j) {
     t->id = j.at("id").asU64(t->id);
     t->name = j.at("name").asString();
     t->type = j.at("type").asString() == "audio" ? TrackType::Audio : TrackType::Video;
-    t->muted = j.at("muted").asBool();
     t->locked = j.at("locked").asBool();
-    t->solo = j.at("solo").asBool();
-    t->volumeDb = static_cast<float>(j.at("volumeDb").asNumber());
-    t->pan = static_cast<float>(j.at("pan").asNumber());
-    for (const auto& aj : j.at("audioEffects").asArray())
-        if (auto fx = audioEffectFromJson(aj)) t->audioEffects.push_back(fx);
+    t->mixerFromJson(j);
     for (const auto& cj : j.at("clips").asArray()) {
         auto c = Clip::fromJson(cj);
         if (!c) return c.error();
@@ -554,7 +601,52 @@ TrackPtr Sequence::findTrack(ObjectId tid) const {
     return nullptr;
 }
 
-Sequence::Sequence() : grade(std::make_shared<Track>()) {
+TrackPtr Sequence::findSubmix(ObjectId tid) const {
+    for (const auto& t : submixes) if (t->id == tid) return t;
+    return nullptr;
+}
+
+TrackPtr Sequence::findStrip(ObjectId tid) const {
+    if (auto t = findTrack(tid)) return t;
+    if (mix->id == tid) return mix;
+    return findSubmix(tid);
+}
+
+bool Sequence::reaches(ObjectId from, ObjectId to) const {
+    std::vector<ObjectId> ahead{from}, seen;
+    while (!ahead.empty()) {
+        const ObjectId at = ahead.back();
+        ahead.pop_back();
+        if (at == to) return true;
+        if (std::find(seen.begin(), seen.end(), at) != seen.end()) continue;
+        seen.push_back(at);
+        const TrackPtr t = findStrip(at);
+        if (!t) continue;
+        if (t->output) ahead.push_back(t->output);
+        for (const Send& s : t->sends) ahead.push_back(s.to);
+    }
+    return false;
+}
+
+std::vector<TrackPtr> Sequence::submixOrder() const {
+    std::vector<TrackPtr> order, waiting = submixes;
+    const auto feeds = [](const Track& a, ObjectId b) {
+        return a.output == b || std::any_of(a.sends.begin(), a.sends.end(), [b](const Send& s) { return s.to == b; });
+    };
+    while (!waiting.empty()) {
+        auto next = std::find_if(waiting.begin(), waiting.end(), [&](const TrackPtr& t) {
+            return std::none_of(waiting.begin(), waiting.end(), [&](const TrackPtr& other) { return other != t && feeds(*other, t->id); });
+        });
+        if (next == waiting.end()) next = waiting.begin();  // a ring in a damaged file: it still plays
+        order.push_back(*next);
+        waiting.erase(next);
+    }
+    return order;
+}
+
+Sequence::Sequence() : grade(std::make_shared<Track>()), mix(std::make_shared<Track>()) {
+    mix->name = "Mix";
+    mix->type = TrackType::Audio;
     auto c = std::make_shared<Clip>();
     c->kind = Clip::Kind::Adjustment;
     c->name = "Sequence";
@@ -585,6 +677,22 @@ Json Sequence::toJson() const {
     for (const auto& t : audioTracks) a.push(t->toJson());
     j["videoTracks"] = std::move(v);
     j["audioTracks"] = std::move(a);
+    if (!submixes.empty()) {
+        Json list = Json::array();
+        for (const auto& t : submixes) {
+            Json one = Json::object();
+            one["id"] = Json(t->id);
+            one["name"] = t->name;
+            if (t->label) one["label"] = t->label;
+            t->mixerToJson(one);
+            list.push(std::move(one));
+        }
+        j["submixes"] = std::move(list);
+    }
+    Json master = Json::object();
+    master["id"] = Json(mix->id);
+    mix->mixerToJson(master);
+    j["mix"] = std::move(master);
     if (!markers.empty()) j["markers"] = markersToJson(markers);
     if (!gradeClip().effects.empty()) {
         Json g = Json::array();
@@ -614,6 +722,19 @@ Result<std::shared_ptr<Sequence>> Sequence::fromJson(const Json& j) {
         auto t = Track::fromJson(tj);
         if (!t) return t.error();
         s->audioTracks.push_back(t.value());
+    }
+    for (const Json& one : j.at("submixes").asArray()) {
+        auto t = std::make_shared<Track>();
+        t->type = TrackType::Audio;
+        t->id = one.at("id").asU64(t->id);
+        t->name = one.at("name").asString();
+        t->label = std::clamp(int(one.at("label").asNumber(0)), 0, 16);
+        t->mixerFromJson(one);
+        s->submixes.push_back(std::move(t));
+    }
+    if (j.at("mix").isObject()) {
+        s->mix->id = j.at("mix").at("id").asU64(s->mix->id);
+        s->mix->mixerFromJson(j.at("mix"));
     }
     auto ms = markersFromJson(j.at("markers"));
     if (!ms) return ms.error();
