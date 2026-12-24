@@ -1211,7 +1211,7 @@ void Editor::paintTimeline(const Rect& b) {
     // Ruler: a labelled mark every N s (labels about 80 px apart), four small marks between.
     double stepSec = 1;
     for (double s : {1 / m_fps, 5 / m_fps, 10 / m_fps, 0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0})
-        if ((stepSec = s) * m_pxPerSec >= 80) break;
+        if ((stepSec = s) * m_pxPerSec >= (shows("Show Audio Time Units", false) ? 100 : 80)) break;  // samples take more room
     m_c->pushClip(ruler);
     for (double t = std::floor(m_scrollSec / stepSec) * stepSec; timeToX(t) < ruler.right(); t += stepSec) {
         const float x = float(timeToX(t));
