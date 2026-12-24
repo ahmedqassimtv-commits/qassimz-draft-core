@@ -267,11 +267,12 @@ void Editor::paintEssentialSound(const Rect& all) {
             if (same && (strength || k > 0)) which = int(i), much = strength ? n.set.at(strength) / most : k;
         }
         checkBox("es:" + type + ":on", b.x + 14, y + 1, on, label, true, [step, give, off, type, &list, strength, most, fresh = !n.id](bool now) {
-            step([=, &list] {
+            step([now, give, off, type, &list, strength, most, fresh] {
                 if (!now) return off(type);
                 Values set;
                 if (fresh)
-                    for (const auto& [key, v] : list[0].set) set.push_back({key, !strength && std::string_view(key).ends_with("Gain") ? v / 2 : v});
+                    for (const auto& entry : list[0].set)
+                        set.push_back({entry.first, !strength && std::string_view(entry.first).ends_with("Gain") ? entry.second / 2 : entry.second});
                 if (fresh && strength) set.push_back({strength, most * 0.3});
                 give(type, set);
             })();
