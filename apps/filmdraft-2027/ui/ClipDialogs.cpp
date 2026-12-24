@@ -56,10 +56,11 @@ Json Editor::clipState(qd_id clip) const {
 double Editor::clipPeakDb(qd_id clip) const {
     for (const auto& c : m_clips) {
         if (c.id != clip || c.media.empty()) continue;
-        constexpr int kPerSecond = 100;
+        constexpr int kFine = 100;
+        const double kPerSecond = kFine * fileSeconds(c.media);  // points in a second as the project reads the file
         const int points = std::max(1, int(std::ceil((c.sourceIn + c.duration) * kPerSecond)) + 1);
         std::vector<float> peaks(std::size_t(points), 0.f);
-        const int n = qd_media_waveform(c.media.c_str(), kPerSecond, peaks.data(), points);
+        const int n = qd_media_waveform(c.media.c_str(), kFine, peaks.data(), points);
         if (n <= 0) return -INFINITY;
         const int from = std::clamp(int(c.sourceIn * kPerSecond), 0, n), to = std::clamp(int((c.sourceIn + c.duration) * kPerSecond) + 1, from, n);
         float peak = 0;

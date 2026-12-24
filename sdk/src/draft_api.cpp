@@ -1224,7 +1224,7 @@ int qd_clip_auto_tone(qd_project* p, qd_id seq, qd_id clip, double time, qd_tone
         path = c->mediaPath;
         at = c->sourceTime(t).toDouble();
     }
-    auto reader = openMediaReader(path);
+    auto reader = p->project->media.openOwn(path);
     if (!reader) return fail(reader);
     const MediaInfo& info = reader.value()->info();
     if (!info.hasVideo) return fail("no picture in this file");
@@ -2173,6 +2173,14 @@ const char* qd_panel_json(qd_project* p) {
             o["out"] = m.out.toDouble();
         }
         if (panel.offline.contains(m.path)) o["madeOffline"] = true;
+        if (const auto how = panel.interpret.find(m.path); how != panel.interpret.end()) {
+            Json h = Json::object();
+            h["fps"] = how->second.fps.toDouble();
+            h["ignoreAlpha"] = how->second.ignoreAlpha;
+            h["invertAlpha"] = how->second.invertAlpha;
+            if (const auto info = p->project->media.probe(m.path); info && info.value().fileRate > Rational(0)) h["fileFps"] = info.value().fileRate.toDouble();
+            o["interpret"] = std::move(h);
+        }
         auto info = p->project->media.probe(m.path);  // readers are cached by the media pool
         o["online"] = static_cast<bool>(info);
         if (info) {
@@ -2232,6 +2240,15 @@ int qd_media_set_offline(qd_project* p, const char* const* paths, int count, int
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_media_interpret(qd_project* p, const char* path, int fps_num, int fps_den, int ignore_alpha, int invert_alpha) {
+    try {
+    if (!p || !path) return fail("null project or path");
+    if (fps_num < 0 || (fps_num > 0 && fps_den <= 0)) return fail("a frame rate from 1 to 240");
+    auto r = p->editor->interpretMedia(path, {fps_num > 0 ? Rational(fps_num, fps_den) : Rational(0), ignore_alpha != 0, invert_alpha != 0});
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_media_refresh(qd_project* p) {
     try {
     if (!p) return fail("null project");
@@ -2248,7 +2265,9 @@ int qd_media_scene_cuts(qd_project* p, const char* path, double from, double to,
     try {
     if (!path) { fail("null path"); return -1; }
     if (p) p->cancelPreviews = false;
-    auto r = findSceneCuts(path, secs(std::max(0.0, from)), secs(to), sensitivity, [&](double v) {
+    auto reader = p ? p->project->media.openOwn(path) : openMediaReader(path);
+    if (!reader) { fail(reader); return -1; }
+    auto r = findSceneCuts(*reader.value(), secs(std::max(0.0, from)), secs(to), sensitivity, [&](double v) {
         if (progress) progress(v, user);
     }, p ? &p->cancelPreviews : nullptr);
     if (!r) { fail(r); return -1; }

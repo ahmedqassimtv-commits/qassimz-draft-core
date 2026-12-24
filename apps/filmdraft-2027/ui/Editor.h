@@ -667,6 +667,8 @@ private:
         std::string videoCodec, audioCodec;
         bool sub = false;      // a subclip: `duration` seconds of the file from `in`
         double in = 0;
+        double assumedFps = 0, fileFps = 0;  // Interpret Footage: the rate it is read at (0: its own), and its own
+        bool ignoreAlpha = false, invertAlpha = false;
         float x = -1, y = -1;  // its place in the freeform view, in tiles
     };
     struct BinView {
@@ -1570,6 +1572,12 @@ private:
     std::vector<qd_id> adjustable() const;  // the selected pictures Clip > Adjustment Layer works on
     void showProperties(const std::string& name, const std::string& path, const MediaView* m, const ClipView* c);
     void sequenceFromItem(const MediaView& m);
+    // A frame rate as the engine writes it: whole, or the 1001 family of television.
+    static std::pair<int, int> rateOf(double fps);
+    double fileSeconds(const std::string& path) const;  // seconds of the file in one second as the project reads it
+    bool openInterpret();  // Interpret Footage
+    void paintInterpret(const Rect& card);
+    bool acceptInterpret(const Dialog& d);
     static double typedTime(const std::string& s, double fps);
     const BinView* binOf(qd_id id) const;
     bool shownIn(const MediaView& m, qd_id bin) const;

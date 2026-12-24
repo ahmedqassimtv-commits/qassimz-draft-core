@@ -1561,6 +1561,18 @@ FTEST(filmdraft_the_right_click_menus_do_their_work) {
     FCHECK(d.host.asks.size() == asked);
     FCHECK(std::string(qd_proxy_for(p, large.c_str())) == small);
     FCHECK(d.ed.mediaPathsForTests() == std::vector<std::string>{large});
+    // Interpret Footage at half the rate, and at its own again.
+    FCHECK(d.ed.selectMediaForTests(large));
+    const auto fpsNow = [&] { const auto j = qd::Json::parse(qd_panel_json(p)).value(); return j.at("items").asArray().at(0).at("fps").asNumber(); };
+    run("Interpret Footage…");
+    FCHECK(d.ed.dialogForTests() == "interpret");
+    (*d.ed.dialogTextForTests())["fps"] = "12.5";
+    const auto pressed = [&](const char* id) { const auto [px, py] = d.spot(id); d.ed.mouseMove(px, py, 0, false); d.ed.mouseDown(px, py, 0, false, 0); d.ed.mouseUp(px, py, 0); d.paint(); };
+    pressed("dlg:rate1");
+    pressed("dlg:ok");
+    FCHECK(d.ed.dialogForTests().empty() && near(fpsNow(), 12.5));
+    d.ed.command("Undo");
+    FCHECK(near(fpsNow(), 25));
     // Another file in its place; and a proxy that does not belong to it is refused with the reason.
     FCHECK(d.ed.selectMediaForTests(large));
     d.host.opens = {other};

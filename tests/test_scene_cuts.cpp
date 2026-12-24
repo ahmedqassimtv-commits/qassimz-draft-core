@@ -202,3 +202,62 @@ STEST(linear_overlay_on_a_clip_marks_what_moves) {
         SCHECK(stands < goes * 0.05);
     }
 }
+
+// Interpret Footage: 25 frames a second read at 20 is a quarter longer, each frame where it belongs and the sound with it;
+// clips stay and begin on the same frame; undo and the project file keep it all.
+STEST(interpret_footage_reads_a_file_at_another_rate) {
+    const std::string file = film("qd-interpret.mp4", [](int i) { return ops::solid(192, 108, Color(0.1f + 0.02f * float(i), 0.2f, 0.3f, 1)); }, 30);
+    SCHECK(!file.empty());
+    if (file.empty()) return;
+    auto project = std::make_shared<Project>();
+    Editor ed(project);
+    auto seq = project->addSequence("S", 192, 108, FrameRate{Rational(25)});
+    SCHECK(ed.importMedia({file}).ok());
+    if (seq->videoTracks.empty()) SCHECK(ed.addTrack(*seq, TrackType::Video).ok());
+    auto clip = ed.addMediaClip(*seq, seq->videoTracks[0]->id, file, Time(1), Rational(10, 25), Rational(10, 25));
+    SCHECK(clip.ok());
+    if (!clip) return;
+    const auto colour = [&](Time t) {
+        auto r = Renderer(*project).renderFrame(*seq, t, {1.0f, RenderBackend::Cpu});
+        return r && r.value() ? r.value()->pixel(96, 54).r : -1.0f;
+    };
+    Marker mark;
+    mark.id = generateId();
+    mark.time = Rational(14, 25);
+    clip.value()->markers.push_back(mark);
+    const float first = colour(Time(1));
+    const auto info = [&] { return project->media.probe(file).value(); };
+    const double length = info().duration.toDouble();
+    SCHECK(ed.interpretMedia(file, {Rational(20)}).ok());
+    SCHECK(info().frameRate.fps == Rational(20) && std::fabs(info().duration.toDouble() - length * 1.25) < 1e-3);
+    ClipPtr c = seq->findClip(clip.value()->id).second;
+    SCHECK(c && c->start == Time(1) && c->duration == Rational(10, 25) && c->sourceIn == Rational(1, 2));
+    SCHECK(std::fabs(colour(Time(1)) - first) < 0.004f);  // the same frame of the file
+    SCHECK(c && c->markers.size() == 1 && c->markers[0].time == Rational(14, 20));  // on its frame
+    SCHECK(info().fileRate == Rational(25));
+    auto own = project->media.openOwn(file);  // what a scan or a measurement reads
+    SCHECK(own.ok() && own.value()->info().frameRate.fps == Rational(20));
+    // 0.36 s on, the file has gone 7.2 of its frames and not 9: a darker one than before.
+    const float later = colour(Rational(34, 25));
+    ed.history().undo();
+    SCHECK(info().frameRate.fps == Rational(25) && seq->findClip(clip.value()->id).second->sourceIn == Rational(10, 25));
+    SCHECK(colour(Rational(34, 25)) > later + 0.015f);
+    ed.history().redo();
+    // The sound is as long as the picture, and as many periods lower.
+    auto reader = project->media.originalReader(file);
+    SCHECK(reader.ok());
+    if (reader) {
+        auto a = reader.value()->audio(Rational(1, 4), 48000, AudioFormat{48000, 1});
+        SCHECK(a.ok());
+        int turns = 0;
+        if (a) for (size_t i = 1; i < a.value().samples().size(); ++i) turns += a.value().samples()[i - 1] < 0 && a.value().samples()[i] >= 0;
+        SCHECK(std::abs(turns - 352) <= 2);  // 440 Hz at four fifths
+        SCHECK(!reader.value()->compressedFormat());
+    }
+    auto again = Project::fromJson(project->toJson());
+    SCHECK(again.ok() && again.value()->media.probe(file).value().frameRate.fps == Rational(20));
+    // Faster than the clip has film for: refused, and nothing has changed.
+    SCHECK(!ed.interpretMedia(file, {Rational(200)}).ok());
+    SCHECK(info().frameRate.fps == Rational(20));
+    SCHECK(ed.interpretMedia(file, {}).ok() && project->panel.interpret.empty() && info().frameRate.fps == Rational(25));
+}

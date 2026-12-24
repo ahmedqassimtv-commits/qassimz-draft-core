@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "qd/media/Interpretation.h"
 #include "qd/core/Signal.h"
 #include "qd/project/ProjectPanel.h"
 #include "qd/timeline/Timeline.h"
@@ -29,6 +30,8 @@ public:
     // Always the original file (export, probing real duration/format).
     Result<MediaReader*> originalReader(const std::string& path);
     Result<MediaInfo> probe(const std::string& path);
+    // A reader of its own for work beside the project (a scan, a measurement), giving the file as the project reads it.
+    Result<std::unique_ptr<MediaReader>> openOwn(const std::string& path) const;
     void clear();
 
     // Proxies: small, edit-friendly copies used for playback (like Premiere's "Toggle Proxies").
@@ -39,6 +42,8 @@ public:
     // Files that are not to be read although they may be there (Make Offline).
     void setOffline(std::set<std::string> paths);
     bool isOffline(const std::string& path) const;
+    // Files read as something else than they say (Interpret Footage). Opens every file again: call it as refresh().
+    void setInterpretations(std::map<std::string, Interpretation> how);
     // Opens again, when next asked for, every file that changed on disk since it was opened, and every one that could
     // not be opened. Nothing may be reading: call it with the project's lock held for writing. Returns how many.
     size_t refresh();
@@ -47,15 +52,17 @@ public:
     bool useProxies() const { return m_useProxies; }
 
 private:
-    Result<MediaReader*> open(const std::string& path);
+    Result<MediaReader*> open(const std::string& path, const std::string& standsFor = {});  // standsFor: a proxy's original
     mutable std::mutex m_mutex;
     struct Open {
         std::unique_ptr<MediaReader> reader;
         std::filesystem::file_time_type changed;
         std::uintmax_t bytes = 0;
+        std::string path;
     };
     std::map<std::string, Open> m_readers;
     std::set<std::string> m_offline;
+    std::map<std::string, Interpretation> m_interpret;
     std::map<std::string, std::string> m_proxies;
     std::atomic<bool> m_useProxies{false};
 };
@@ -462,6 +469,9 @@ public:
     Result<void> editSubclip(ObjectId id, const std::string& name, Time in, Time out, bool whole);
     // Make Offline, and back: the clips stay with everything done to them and show "Media Offline".
     Result<void> setMediaOffline(const std::vector<std::string>& paths, bool offline);
+    // Interpret Footage. Clips keep their place and length and begin on the same frame of the file; subclips keep their
+    // frames. Refused when a clip would need more of the file than there is at the new rate.
+    Result<void> interpretMedia(const std::string& path, const Interpretation& how);
     // New bin; an empty name gives Premiere's "Bin", "Bin 01", "Bin 02"...
     Result<ObjectId> addBin(const std::string& name = {}, ObjectId parent = 0);
     // A bin that shows whatever in the project matches `words`.

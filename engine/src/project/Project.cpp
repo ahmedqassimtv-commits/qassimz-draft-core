@@ -25,7 +25,7 @@ Result<MediaReader*> MediaPool::reader(const std::string& path) {
             if (p != m_proxies.end()) proxy = p->second;
         }
         if (!proxy.empty()) {
-            auto r = open(proxy);
+            auto r = open(proxy, path);
             if (r) return r;
             QD_WARN("proxy unavailable ({}), using original", proxy);
         }
@@ -53,21 +53,36 @@ std::map<std::string, std::string> MediaPool::proxies() const {
     return m_proxies;
 }
 
-Result<MediaReader*> MediaPool::open(const std::string& path) {
+Result<MediaReader*> MediaPool::open(const std::string& path, const std::string& standsFor) {
     std::lock_guard lock(m_mutex);
-    auto it = m_readers.find(path);
+    const auto how = m_interpret.find(standsFor.empty() ? path : standsFor);  // a proxy is read as its original is
+    const std::string key = how == m_interpret.end() ? path : path + "|" + how->second.tag();
+    auto it = m_readers.find(key);
     if (m_offline.contains(path)) return makeError("this file was made offline");
     if (it != m_readers.end()) return it->second.reader.get();
     auto r = openMediaReader(path);
     if (!r) return r.error();
+    if (how != m_interpret.end()) r.value() = interpreted(std::move(r.value()), how->second);
     MediaReader* raw = r.value().get();
     std::error_code ec;
     const auto file = std::filesystem::u8path(path);
-    Open& o = m_readers[path];
+    Open& o = m_readers[key];
+    o.path = path;
     o.reader = std::move(r.value());
     o.changed = std::filesystem::last_write_time(file, ec);
     o.bytes = std::filesystem::file_size(file, ec);
     return raw;
+}
+
+Result<std::unique_ptr<MediaReader>> MediaPool::openOwn(const std::string& path) const {
+    Interpretation how;
+    {
+        std::lock_guard lock(m_mutex);
+        if (const auto it = m_interpret.find(path); it != m_interpret.end()) how = it->second;
+    }
+    auto r = openMediaReader(path);
+    if (!r) return r.error();
+    return interpreted(std::move(r.value()), how);
 }
 
 Result<MediaInfo> MediaPool::probe(const std::string& path) {
@@ -85,11 +100,17 @@ bool MediaPool::isOffline(const std::string& path) const {
     return m_offline.contains(path);
 }
 
+void MediaPool::setInterpretations(std::map<std::string, Interpretation> how) {
+    std::lock_guard lock(m_mutex);
+    m_interpret = std::move(how);
+    m_readers.clear();
+}
+
 size_t MediaPool::refresh() {
     std::lock_guard lock(m_mutex);
     return std::erase_if(m_readers, [](const auto& one) {
         std::error_code a, b;
-        const auto file = std::filesystem::u8path(one.first);
+        const auto file = std::filesystem::u8path(one.second.path);
         const auto changed = std::filesystem::last_write_time(file, a);
         const auto bytes = std::filesystem::file_size(file, b);
         return a || b || changed != one.second.changed || bytes != one.second.bytes;
@@ -251,6 +272,7 @@ Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {
         if (!panel) return panel.error();
         p->panel = std::move(panel.value());
         p->media.setOffline(p->panel.offline);
+        p->media.setInterpretations(p->panel.interpret);
     }
     if (j.contains("proxies"))
         for (const auto& [o, pv] : j.at("proxies").asObject()) p->media.setProxy(o, pv.asString());

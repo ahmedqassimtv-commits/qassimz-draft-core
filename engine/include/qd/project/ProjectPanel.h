@@ -3,10 +3,12 @@
 // user imported and the bins they sorted it into. Saved with the project. Clips on timelines still refer to
 // media by path; an item here is the media as the user sees it in the panel (name, bin, label colour).
 // Edits go through Editor (one undo step each), never directly.
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
 
+#include "qd/media/Interpretation.h"
 #include "qd/core/Id.h"
 #include "qd/core/Json.h"
 #include "qd/core/Result.h"
@@ -48,6 +50,7 @@ struct ProjectPanel {
     const MediaItem* findPath(const std::string& path) const;  // the item that is the whole file
     // Files made offline on purpose: they are there, or not, and are not read until they are linked again.
     std::set<std::string> offline;
+    std::map<std::string, Interpretation> interpret;  // by path; only what is not plain
     // True if `bin` is `ancestor` or sits somewhere inside it.
     bool binInside(ObjectId bin, ObjectId ancestor) const;
 

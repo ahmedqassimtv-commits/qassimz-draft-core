@@ -603,6 +603,9 @@ QD_API int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double i
 /* Make Offline (offline 1) and back (0): the files are not read although they may be there; clips keep everything done to
  * them. qd_media_relink brings a file back too. One undo step. */
 QD_API int qd_media_set_offline(qd_project* p, const char* const* paths, int count, int offline);
+/* Interpret Footage: the file read at fps_num / fps_den frames a second (0: its own rate), its alpha left out or turned
+ * round. Clips keep their place and length and begin on the same frame. One undo step. qd_panel_json: "interpret". */
+QD_API int qd_media_interpret(qd_project* p, const char* path, int fps_num, int fps_den, int ignore_alpha, int invert_alpha);
 /* Reads again every file that changed on disk, or could not be read before. Returns how many were let go. */
 QD_API int qd_media_refresh(qd_project* p);
 /* Scene Edit Detection: the media times in [from, to) where a new shot begins, into times. sensitivity 0..1.

@@ -74,6 +74,18 @@ Json ProjectPanel::toJson() const {
         for (const auto& path : offline) oj.push(path);
         j["offline"] = std::move(oj);
     }
+    if (!interpret.empty()) {
+        Json ij2 = Json::array();
+        for (const auto& [path, how] : interpret) {
+            Json o = Json::object();
+            o["path"] = path;
+            if (how.fps > Rational(0)) o["fps"] = timeToJson(how.fps);
+            if (how.ignoreAlpha) o["ignoreAlpha"] = true;
+            if (how.invertAlpha) o["invertAlpha"] = true;
+            ij2.push(std::move(o));
+        }
+        j["interpret"] = std::move(ij2);
+    }
     return j;
 }
 
@@ -104,6 +116,15 @@ Result<ProjectPanel> ProjectPanel::fromJson(const Json& j) {
         }
     if (j.contains("offline"))
         for (const auto& o : j.at("offline").asArray()) p.offline.insert(o.asString());
+    if (j.contains("interpret"))
+        for (const auto& o : j.at("interpret").asArray()) {
+            Interpretation how;
+            if (o.contains("fps")) how.fps = timeFromJson(o.at("fps"));
+            if (how.fps < Rational(0) || how.fps > Rational(1000)) return makeError("a file read at an impossible rate");
+            how.ignoreAlpha = o.at("ignoreAlpha").asBool(false);
+            how.invertAlpha = o.at("invertAlpha").asBool(false);
+            if (!how.plain()) p.interpret[o.at("path").asString()] = how;
+        }
     // A bin or item pointing at a bin that is not there goes to the top level rather than vanishing.
     for (auto& b : p.bins)
         if (b.parent && (!p.findBin(b.parent) || b.parent == b.id)) b.parent = 0;
@@ -128,6 +149,10 @@ private:
         if (m_project.panel.offline != panel.offline) {
             m_project.media.setOffline(panel.offline);
             for (const auto& s : m_project.sequences) s->touch();  // what they show changes with it
+        }
+        if (m_project.panel.interpret != panel.interpret) {
+            m_project.media.setInterpretations(panel.interpret);
+            for (const auto& s : m_project.sequences) s->touch();
         }
         m_project.panel = panel;
     }

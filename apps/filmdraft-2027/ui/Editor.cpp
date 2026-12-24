@@ -558,6 +558,12 @@ void Editor::refresh() {
         m.height = int(it.at("height").asInt());
         m.sampleRate = int(it.at("sampleRate").asInt());
         m.videoCodec = it.at("videoCodec").isString() ? it.at("videoCodec").asString() : std::string();
+        if (const Json& how = it.at("interpret"); how.isObject()) {  // Interpret Footage
+            m.assumedFps = how.at("fps").asNumber(0);
+            m.fileFps = how.at("fileFps").asNumber(0);
+            m.ignoreAlpha = how.at("ignoreAlpha").asBool();
+            m.invertAlpha = how.at("invertAlpha").asBool();
+        }
         m.audioCodec = it.at("audioCodec").isString() ? it.at("audioCodec").asString() : std::string();
         const Json& on = it.at("online");
         m.online = on.isNumber() ? on.asNumber() != 0 : on.asBool(true);
@@ -1042,7 +1048,8 @@ void Editor::openInSource(int index) {
     m_src.name = m.name;
     m_src.duration = m.sub ? m.duration : info.duration > 0 ? info.duration : 5.0;
     m_src.base = m.sub ? m.in : 0;
-    m_src.fps = info.fps > 0 ? info.fps : 25;
+    if (m.assumedFps > 0) m_src.duration = m.duration;  // Interpret Footage: as the project reads it
+    m_src.fps = m.assumedFps > 0 ? m.assumedFps : info.fps > 0 ? info.fps : 25;
     m_src.hasVideo = info.has_video != 0;
     m_src.hasAudio = info.has_audio != 0;
     // Its own little project: the file alone on V1 / A1, played by its own playback (with its sound).
@@ -1051,6 +1058,10 @@ void Editor::openInSource(int index) {
     const int fpsNum = int(std::lround(m_src.fps * 1000)), fpsDen = 1000;
     m_src.seq = qd_sequence_add(m_src.project, "Source", info.width > 0 ? info.width : 1920, info.height > 0 ? info.height : 1080,
                                 fpsNum, fpsDen);
+    if (m.assumedFps > 0 || m.ignoreAlpha || m.invertAlpha) {
+        const auto [num, den] = rateOf(m.assumedFps);
+        qd_media_interpret(m_src.project, m.path.c_str(), m.assumedFps > 0 ? num : 0, den, m.ignoreAlpha, m.invertAlpha);
+    }
     const qd_id v = qd_track_add(m_src.project, m_src.seq, QD_TRACK_VIDEO);
     const qd_id a = qd_track_add(m_src.project, m_src.seq, QD_TRACK_AUDIO);
     qd_id ids[4];
@@ -1360,7 +1371,6 @@ const std::map<std::string, std::string, std::less<>>& notPossible() {
         {"Batch Capture…", "capturing from a device is not in the engine yet"},
         {"Project Manager…", "consolidating and trimming a project is not in the engine yet"},
         {"Transcribe", "turning speech into text is not in the interface yet"},
-        {"Interpret Footage…", "reading a file at another frame rate is not in the engine yet"},
         {"Find Faces", "face detection is not in the engine yet"},
         {"Auto Reframe Sequence…", "auto reframe is not in the engine yet"},
         {"Install Graphics Template…", "graphics templates are not in the engine yet"},
