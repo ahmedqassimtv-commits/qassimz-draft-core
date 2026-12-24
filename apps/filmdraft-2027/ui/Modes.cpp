@@ -707,11 +707,16 @@ void Editor::paintExportPage(const Rect& a) {
     const Rect pv{sx + sw, top, a.right() - sx - sw, a.bottom() - top};
     m_c->fillRect(pv, T(rgb(0x161616)));
     m_c->fillRect({pv.x, top + 40, pv.w, 1}, T(C::barBorder));
-    text("Preview", {pv.x + 16, top + 12, 200, 16}, 13, C::textStrong, 600);
-    text("Range", {pv.right() - 401, top + 13, 44, 14}, 12, C::textMuted);
-    choiceField("exp:range", {pv.right() - 356, top + 8, 150, 24}, {"Entire source", "Source In/Out"}, m_exportChoice["range"]);
-    text("Scaling", {pv.right() - 196, top + 13, 48, 14}, 12, C::textMuted);
-    choiceField("exp:scaling", {pv.right() - 146, top + 8, 130, 24}, {"Scale to fit"}, m_exportChoice["scaling"]);
+    // Narrower, the title goes first and then the words beside the lists, which say what they are themselves.
+    const bool words = pv.w >= 420;
+    const float rangeW = words ? 150.f : (pv.w - 40) / 2, scaleW = words ? 130.f : (pv.w - 40) / 2;
+    if (pv.w >= 500) text("Preview", {pv.x + 16, top + 12, 80, 16}, 13, C::textStrong, 600);
+    if (words) {
+        text("Range", {pv.right() - 401, top + 13, 44, 14}, 12, C::textMuted);
+        text("Scaling", {pv.right() - 196, top + 13, 48, 14}, 12, C::textMuted);
+    }
+    choiceField("exp:range", {words ? pv.right() - 356 : pv.x + 16, top + 8, rangeW, 24}, {"Entire source", "Source In/Out"}, m_exportChoice["range"]);
+    choiceField("exp:scaling", {pv.right() - 16 - scaleW, top + 8, scaleW, 24}, {"Scale to fit"}, m_exportChoice["scaling"]);
     const Rect picture{pv.x + 20, top + 60, pv.w - 40, pv.h - 60 - 65 - 46};
     m_c->fillRect(picture, T(C::pasteboard));
     {
@@ -744,7 +749,7 @@ void Editor::paintExportPage(const Rect& a) {
     for (const auto& d : dests)
         if (d.available && m_exportFlags[d.key]) outs += (outs.empty() ? "" : " · ") + std::string(d.label);
     text("Outputs", {pv.x + 129, fy + 18, 80, 14}, 11.5f, C::textFaint);
-    text(outs.empty() ? "Nothing chosen" : outs, {pv.x + 129, fy + 33, S::fit(pv.w - 429), 16}, 13, C::textStrong);
+    text(outs.empty() ? "Nothing chosen" : outs, {pv.x + 129, fy + 33, S::fit(pv.w - 129 - (m_exporting ? 300 : 120)), 16}, 13, C::textStrong);
     if (m_exporting) {
         const Rect prog{pv.right() - 280, fy + 28, 180, 6};
         m_c->fillRoundRect(prog, 3, T(C::sliderTrack));
