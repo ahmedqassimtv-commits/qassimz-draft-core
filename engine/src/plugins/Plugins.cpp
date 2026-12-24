@@ -1,4 +1,5 @@
 // Draft Core engine - third-party plugins (stage 7 of the qassimz-core merge).
+#include "qd/core/Loading.h"
 #include "qd/plugins/Plugins.h"
 
 #include <algorithm>
@@ -194,6 +195,7 @@ Result<void> scan(const std::string& directory) {
     const auto& records = h.registry.records();
     for (std::size_t i = h.recordsSeen; i < records.size(); ++i) {
         const qp::load_record& rec = records[i];
+        loading(rec.name.empty() ? rec.id : rec.name);
         PluginInfo info{rec.id, rec.name, rec.version, rec.path, rec.file_hash, {}, {}, rec.builtin};
         if (const qcore_plugin_effect_v1* fx = h.registry.effect(rec.id)) {
             auto defs = describeParams(*fx);

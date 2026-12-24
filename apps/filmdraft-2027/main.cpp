@@ -539,7 +539,8 @@ private:
     static LRESULT CALLBACK splashProcInner(HWND h, UINT m, WPARAM w, LPARAM l);
     LRESULT handle(UINT m, WPARAM w, LPARAM l);
     void showSplash(HINSTANCE inst);
-    void splashStep(const char* text, float progress);
+    void splashStep(const std::string& text, float progress);
+    void splashName(const std::string& name);  // what the step is on now, by name
     void paintSplash();
     unsigned mods() const {
         return (GetKeyState(VK_SHIFT) < 0 ? fd::ModShift : 0u) | (GetKeyState(VK_CONTROL) < 0 ? fd::ModCtrl : 0u) |
@@ -621,7 +622,8 @@ private:
     fd::Paths m_paths;
     std::unique_ptr<fd::Editor> m_editor;
     Board m_splashBoard;
-    std::string m_splashText = "Starting…";
+    std::string m_splashText = "Starting…", m_splashStage;
+    std::chrono::steady_clock::time_point m_splashDrawn{};
     float m_splashProgress = 0;
     HCURSOR m_cursor = LoadCursorW(nullptr, IDC_ARROW);
     // The timeline's pointers, drawn once for each screen scale and kept (apps/shared/EditPointer.h).
@@ -680,11 +682,20 @@ void AppShell::showSplash(HINSTANCE inst) {
     UpdateWindow(m_splash);
 }
 
-void AppShell::splashStep(const char* text, float progress) {
-    m_splashText = text;
+void AppShell::splashName(const std::string& name) {
+    // Loading never waits for the picture of it: names that pass faster than the screen shows them are not drawn.
+    if (!m_splash || std::chrono::steady_clock::now() - m_splashDrawn < std::chrono::milliseconds(16)) return;
+    m_splashText = m_splashStage + " " + name;
+    paintSplash();
+    m_splashDrawn = std::chrono::steady_clock::now();
+}
+
+void AppShell::splashStep(const std::string& text, float progress) {
+    m_splashText = m_splashStage = m_editor ? m_editor->shownText(text) : text;
     m_splashProgress = progress;
     if (!m_splash) return;
     paintSplash();
+    m_splashDrawn = std::chrono::steady_clock::now();
     MSG msg;
     while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
         TranslateMessage(&msg);
@@ -773,8 +784,11 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     splashStep("Checking your account…", 0.25f);
     m_editor->startAccount();  // the release build opens only signed in (AccountUi.cpp)
     m_editor->startSandbox();  // the media checker starts behind the rest, so the first import does not wait for it
+    qd_on_loading([](const char* name, void* shell) { static_cast<AppShell*>(shell)->splashName(name); }, this);
     splashStep("Loading effects…", 0.35f);
     (void)qd_node_types_json();
+    splashStep("Loading fonts…", 0.48f);
+    (void)qd_fonts_json();
     splashStep("Loading plug-ins…", 0.55f);
     {
         const std::filesystem::path plugins = wide(settingsDir() + "\\Plugins");
@@ -791,8 +805,13 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         if (const int accepted = qd_effects_scan(userEffects.c_str(), shippedEffects.c_str()); accepted < 0)
             std::fprintf(stderr, "effects: %s\n", qd_last_error());
     }
-    splashStep("Finding audio devices…", 0.75f);
-    (void)qd_audio_devices_json();
+    qd_on_loading(nullptr, nullptr);
+    splashStep("Finding audio devices…", 0.72f);
+    if (const auto found = qd::Json::parse(qd_audio_devices_json()); found && found.value().isArray())
+        for (const auto& d : found.value().asArray()) splashName(d.at("name").asString());
+    splashStep("Finding microphones…", 0.74f);
+    if (const auto found = qd::Json::parse(qd_audio_capture_devices_json()); found && found.value().isArray())
+        for (const auto& d : found.value().asArray()) splashName(d.at("name").asString());
     // What the effects run on is made ready here, not when the first of them is dropped on a clip. A driver that does not
     // answer keeps nobody waiting: after a while the program opens, and the rest goes on behind it.
     for (const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20); std::chrono::steady_clock::now() < until;) {
@@ -800,6 +819,10 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         if (!j || !j.value().at("prepared").isBool() || j.value().at("prepared").asBool()) break;
         const double all = std::max(1.0, j.value().at("kernels").asNumber());
         splashStep("Preparing effects on the graphics card…", 0.76f + 0.13f * float(j.value().at("compiled").asNumber() / all));
+        if (j.value().at("kernel").isString()) {
+            m_splashDrawn = {};
+            splashName(j.value().at("kernel").asString());
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
     }
 

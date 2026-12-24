@@ -1352,6 +1352,9 @@ private:
     std::string m_effectChosen;
     qd_id m_effectClip = 0;
     float m_effectScroll = 0, m_effectLength = 0, m_effectDropAt = -1;
+    std::array<double, 2> m_effectSpan{0, 1};  // the part of the clip Effect Controls shows along its timeline
+    qd_id m_effectSpanOf = 0;
+    double m_hearUntil = -1;  // where Play the audio of this clip stops
     void paintMarkers(const Rect& b);
     void paintHistory(const Rect& b);
     void paintInfo(const Rect& b);
@@ -1974,7 +1977,7 @@ private:
     long long m_frameIndex = -2;
     unsigned long long m_framePicture = 0;  // qd_playback_picture of what m_frame holds
     unsigned long long m_seenPicture = 0;   // and of the one tick() has asked a paint for
-    int m_soundKind = 0, m_scopeBright = 1, m_scopeDepth = 32;
+    int m_scopeBright = 1, m_scopeDepth = 32;
     unsigned m_scopeShow = 4;  // Draft Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
     bool m_scopeWaveRgb = false;
     long long m_scopeKey = -1;
@@ -1983,7 +1986,9 @@ private:
         std::vector<std::uint8_t> rgba;
     };
     std::vector<ScopeImage> m_scopes;
-    double m_lastLufs = -100;
+    std::map<qd_id, double> m_matched;  // Essential Sound: the clips matched to a loudness, and to which
+    std::set<std::string> m_soundFolded;
+    float m_soundPanelScroll = 0, m_soundPanelLength = 0;
     std::string m_transcriptSearch;
     float m_textScroll = 0;
     bool m_graphicsEdit = false;

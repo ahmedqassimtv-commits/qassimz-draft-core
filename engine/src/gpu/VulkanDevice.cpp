@@ -377,6 +377,7 @@ public:
     }
 
     int kernelCount() const override { return static_cast<int>(std::size(kShaders)); }
+    std::string kernelName(int index) const override { return index >= 0 && index < kernelCount() ? kShaders[index].name : ""; }
     void prepareKernel(int index) override {
         if (index < 0 || index >= kernelCount()) return;
         std::lock_guard lock(m_mutex);

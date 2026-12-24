@@ -154,6 +154,9 @@ QD_API void qd_sandbox_stop(void);
 /* ---- plugins (stage 7). Video effect plugins built against the qcore plugin ABI become effect nodes
    "plugin.<id>". Call qd_plugins_scan at start-up, before any rendering. Plugins run in this process:
    load only plugins you trust. Adobe effect modules (.aex/.prm) are described, never loaded. */
+/* The opening screen's line: told is called with the name of every effect (qd_node_types_json, qd_effects_scan), plug-in
+ * (qd_plugins_scan) and font (qd_fonts_json) as this thread loads it. NULL stops it. It must not load anything itself. */
+QD_API void qd_on_loading(void (*told)(const char* name, void* user), void* user);
 QD_API int qd_plugins_scan(const char* directory);           /* 1 = scanned (refused files are listed, not errors) */
 QD_API const char* qd_plugins_status_json(void);             /* {"plugins":[...],"refused":[{"path","reason"}]} */
 QD_API const char* qd_adobe_effect_json(const char* path);   /* static description, or NULL (see qd_last_error) */
@@ -297,6 +300,9 @@ QD_API int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan);
 /* Audio Channels: 0 as recorded, 1 the left channel on both sides, 2 the right on both, 3 the two swapped, 4 both mixed
  * into one. clip.get reports "channels". Undoable. */
 QD_API int qd_clip_set_channels(qd_project* p, qd_id seq, qd_id clip, int channels);
+/* What a clip is said to be (Essential Sound): 0 dialogue, 1 music, 2 a sound effect, 3 ambience, -1 nothing yet. clip.get
+ * reports "soundKind". Undoable. */
+QD_API int qd_clip_set_sound_kind(qd_project* p, qd_id seq, qd_id clip, int kind);
 QD_API int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled);
 /* Multi-camera: the angles are video tracks over the same time. Switch to the angle on `active` at `at`
  * (seconds): every angle track is cut there and, until the next cut on any angle track, only that angle's
@@ -601,7 +607,7 @@ QD_API int qd_frame_export_image(qd_project* p, qd_id seq, double time, const ch
  * to stay responsive. qd_gpu_prepare starts creating the shared device on a worker and returns at once (idempotent);
  * qd_gpu_ready answers whether it exists and never creates one; qd_gpu_status_json says {"ready","error"} so the
  * program can tell the user why the picture is missing instead of showing a blank monitor. The worker goes on to
- * compile the kernels the effects run on, so the first of them does not wait: "compiled" of "kernels", and "prepared"
+ * compile the kernels the effects run on, so the first of them does not wait: "compiled" of "kernels" ("kernel" is the one it is on), and "prepared"
  * once there is nothing left to wait for, with a device or without one. */
 QD_API void qd_gpu_prepare(void);
 QD_API int qd_gpu_ready(void);

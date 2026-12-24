@@ -1,4 +1,5 @@
 // EffectDraft Suite - C ABI implementation. The only translation unit whose symbols are exported.
+#include "qd/core/Loading.h"
 #include "qd/audio/Spectrum.h"
 #include "qd/audio/Pauses.h"
 #include "qd/media/ExportSelfCheck.h"
@@ -297,6 +298,7 @@ const char* qd_node_types_json(void) {
     try {
     Json arr = Json::array();
     for (const auto& e : NodeRegistry::instance().entries()) {
+        loading(e.displayName);
         NodePtr n = e.factory();
         Json j = Json::object();
         j["type"] = e.type;
@@ -554,6 +556,11 @@ int qd_sandbox_start(const char* dir) {
     g_sandbox = std::shared_ptr<MediaSandbox>(std::move(r.value()));
     return 1;
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+void qd_on_loading(void (*told)(const char* name, void* user), void* user) {
+    if (told) loadingListener() = [told, user](const std::string& name) { told(name.c_str(), user); };
+    else loadingListener() = nullptr;
 }
 
 int qd_plugins_scan(const char* directory) {
@@ -1103,6 +1110,16 @@ int qd_clip_set_channels(qd_project* p, qd_id seq, qd_id clip, int channels) {
     if (!s) return 0;
     if (channels < 0 || channels > 4) return fail("unknown channel setting");
     auto r = p->editor->modifyClip(*s, clip, "Audio Channels", [=](Clip& c) { c.channels = static_cast<Clip::Channels>(channels); });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_set_sound_kind(qd_project* p, qd_id seq, qd_id clip, int kind) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (kind < -1 || kind > 3) return fail("unknown kind of sound");
+    auto r = p->editor->modifyClip(*s, clip, "Audio Type", [=](Clip& c) { c.soundKind = kind; });
     return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
@@ -1955,7 +1972,10 @@ int qd_frame_export_image(qd_project* p, qd_id seq, double time, const char* pat
 const char* qd_fonts_json(void) {
     try {
     Json a = Json::array();
-    for (auto& f : text::fontFamilies()) a.push(f);
+    for (auto& f : text::fontFamilies()) {
+        loading(f);
+        a.push(f);
+    }
     g_scratch = a.dump(0);
     return g_scratch.c_str();
     } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
@@ -2509,6 +2529,7 @@ namespace {
 std::mutex g_gpuMutex;
 std::string g_gpuError;   // why the device could not be made, once we know
 std::atomic<int> g_gpuKernels{0}, g_gpuCompiled{0};
+std::string g_gpuKernel;  // the one being compiled; under g_gpuMutex
 std::atomic<bool> g_gpuPrepared{false};  // the device exists, or never will, and its kernels are compiled
 bool g_gpuStarted = false;
 }  // namespace
@@ -2539,7 +2560,13 @@ void qd_gpu_prepare(void) {
         const qd::gpu::DevicePtr dev = qd::gpu::defaultDevice();  // may block on the driver; not the interface thread
         if (dev) {
             g_gpuKernels = dev->kernelCount();
-            for (int i = 0; i < g_gpuKernels; ++i, ++g_gpuCompiled) dev->prepareKernel(i);
+            for (int i = 0; i < g_gpuKernels; ++i, ++g_gpuCompiled) {
+                {
+                    std::lock_guard lock(g_gpuMutex);
+                    g_gpuKernel = dev->kernelName(i);
+                }
+                dev->prepareKernel(i);
+            }
         } else {
             std::lock_guard lock(g_gpuMutex);
             g_gpuError = "the graphics device could not be created";
@@ -2562,6 +2589,7 @@ const char* qd_gpu_status_json(void) {
     {
         std::lock_guard lock(g_gpuMutex);
         j["error"] = g_gpuError;
+        j["kernel"] = g_gpuKernel;
     }
     out = j.dump(0);
     return out.c_str();
@@ -4006,6 +4034,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         j["motion"] = std::move(mo);
         j["volumeDb"] = double(c->volumeDb.valueAt(local));
         j["pan"] = double(c->pan);
+        j["soundKind"] = c->soundKind;
         j["channels"] = static_cast<int64_t>(c->channels);
         // The size a mask or a position on this clip is written in.
         int pw = s->width, ph = s->height;

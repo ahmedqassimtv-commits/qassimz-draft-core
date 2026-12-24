@@ -2185,6 +2185,10 @@ void Editor::tick() {
             repaint = true;
         }
     }
+    if (m_hearUntil >= 0 && (!playing || m_position >= m_hearUntil)) {
+        if (playing) qd_playback_pause(m_pb);
+        m_hearUntil = -1;
+    }
     if (mixerTick(playing)) moved = true;
     closeLostSoundWindows();
     // Audio meters: the device's peaks, held and falling as Premiere's do.

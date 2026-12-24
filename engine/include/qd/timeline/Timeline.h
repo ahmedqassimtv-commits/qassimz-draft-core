@@ -164,6 +164,7 @@ public:
     // Audio Channels: which channel of the file is heard on which side, before anything else is done to the sound.
     enum class Channels { AsRecorded, LeftOnBoth, RightOnBoth, Swapped, Mono };
     Channels channels = Channels::AsRecorded;
+    int soundKind = -1;  // what it was said to be (Essential Sound): 0 dialogue, 1 music, 2 an effect, 3 a place; -1 nothing
     std::vector<AudioEffectPtr> audioEffects; // clip audio effects, applied before volume/pan
 
     Time end() const { return start + duration; }

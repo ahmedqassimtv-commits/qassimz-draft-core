@@ -1459,6 +1459,39 @@ FTEST(filmdraft_the_track_mixer_and_the_effect_windows_answer_the_hand) {
     FCHECK(written.at("volumeAnimated").asBool());
 }
 
+// Essential Sound: a clip is said to be speech, its switches are real effects on it, and one switch undone is one step.
+FTEST(filmdraft_essential_sound_puts_real_effects_on_the_clip) {
+    const std::string file = twoShots();
+    FCHECK(!file.empty());
+    Desk d("qd-hands-essential-sound");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id seq = d.ed.sequenceForTests(), track = qd_track_add(p, seq, 1);
+    const qd_id clip = qd_clip_add_media(p, seq, track, file.c_str(), 0, 0, 0);
+    if (!clip) return;
+    d.ed.selectForTests({clip});
+    d.ed.refreshForTests();
+    d.ed.command("Essential Sound");
+    d.paint();
+    const auto info = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    FCHECK(info().at("soundKind").asNumber() == -1);
+    FCHECK(d.ed.pressControl("es:kind:Dialogue"));
+    d.paint();
+    FCHECK(info().at("soundKind").asNumber() == 0);
+    FCHECK(d.ed.pressControl("es:afx.denoise:amount:on"));
+    d.paint();
+    const auto on = info().at("audioEffects");
+    FCHECK(on.size() == 1 && on.asArray()[0].at("type").asString() == "afx.denoise" && on.asArray()[0].at("enabled").asBool());
+    FCHECK(d.ed.pressControl("es:part:Repair:on"));  // the switch of the whole part passes over it, and keeps it
+    d.paint();
+    FCHECK(info().at("audioEffects").size() == 1 && !info().at("audioEffects").asArray()[0].at("enabled").asBool());
+    FCHECK(qd_undo(p) == 1 && info().at("audioEffects").asArray()[0].at("enabled").asBool());
+    FCHECK(qd_undo(p) == 1 && info().at("audioEffects").size() == 0);
+}
+
 FTEST(filmdraft_the_project_tools_do_their_work) {
     const std::string file = twoShots();
     FCHECK(!file.empty());
@@ -2155,6 +2188,11 @@ FTEST(filmdraft_every_kind_of_setting_is_set_where_it_stands) {
     // A colour: the card, a colour typed, OK; and Cancel, which leaves nothing behind.
     d.ed.pressControl("ec:slide:" + id + "magnification");
     d.paint();
+    {  // the rows further down, brought into sight
+        const auto [lx, ly] = d.spot("ec:list");
+        d.ed.wheel(lx, ly, -20, 0);
+        d.paint();
+    }
     const auto colour = [&] { std::vector<double> v; for (const auto& e : setting("color").at("value").asArray()) v.push_back(e.asNumber()); return v; };
     const auto open = [&](const char* hex) {
         FCHECK(d.ed.pressControl(of + "color"));
@@ -2189,6 +2227,11 @@ FTEST(filmdraft_every_kind_of_setting_is_set_where_it_stands) {
     // An effect that keeps its colour as light is given the light of the colour on the card.
     const qd_id strobe = qd_effect_add(p, d.seq, clip, "fx.stylize.strobe_light");
     d.ed.refreshForTests();
+    {
+        const auto [lx, ly] = d.spot("ec:list");
+        d.ed.wheel(lx, ly, 20, 0);
+        d.paint();
+    }
     FCHECK(d.ed.pressControl("ec:open:" + id));
     d.paint();
     FCHECK(d.ed.pressControl("ec:val:fx" + std::to_string(strobe) + "color"));
@@ -2208,6 +2251,10 @@ FTEST(filmdraft_every_kind_of_setting_is_set_where_it_stands) {
     d.ed.refreshForTests();
     d.paint();
     FCHECK(d.ed.pressControl("ec:open:" + id));
+    {
+        const auto [lx, ly] = d.spot("ec:list");
+        d.ed.wheel(lx, ly, 20, 0);
+    }
     d.paint();
     // On the picture: the cross of the chosen effect goes where it is put, and the setting says where that is.
     FCHECK(d.ed.pressControl("ec:bar:" + id));

@@ -1,9 +1,11 @@
 // The Audio Track Mixer: outputs and submixes, sends, automation, the mix strip, and how loud each strip is.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "qassimz/draft.h"
 #include "qd/audio/MixMeters.h"
@@ -191,4 +193,16 @@ MXTEST(mixer_levels_are_told_for_every_strip) {
     };
     MXCHECK(near(level(d.a->id, 0.5), 0.2f) && near(level(d.b->id, 0.5), 0.1f) && near(level(d.seq->mix->id, 0.5), 0.3f));
     MXCHECK(level(d.a->id, 3) == -1.0f);  // nothing was mixed there
+}
+
+// What the opening screen says: the names of what this thread loads, and nothing once it no longer asks.
+MXTEST(loading_is_told_by_name) {
+    std::vector<std::string> names;
+    qd_on_loading([](const char* name, void* user) { static_cast<std::vector<std::string>*>(user)->push_back(name); }, &names);
+    (void)qd_node_types_json();
+    MXCHECK(names.size() > 200 && std::find(names.begin(), names.end(), "Gaussian Blur") != names.end());
+    qd_on_loading(nullptr, nullptr);
+    const std::size_t told = names.size();
+    (void)qd_node_types_json();
+    MXCHECK(names.size() == told);
 }
