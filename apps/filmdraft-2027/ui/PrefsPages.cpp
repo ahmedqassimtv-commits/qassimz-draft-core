@@ -186,9 +186,9 @@ std::vector<PrefWidget> parsePage(const Board& b) {
 // A board's sample figure as it is on this computer (installed RAM, the media cache's size).
 std::string Editor::liveText(const std::string& page, const std::string& s) {
     if (page == "Memory") {
-        const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
+        const double total = installedRamGB(), reserved = std::min(std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str()), total * 0.75);
         if (s.rfind("Installed RAM", 0) == 0) return "Installed RAM " + gb(total);
-        if (s.rfind("FilmDraft Pro and other Draft Space apps", 0) == 0) return "FilmDraft Pro and other Draft Space apps " + gb(std::max(0.0, total - reserved));
+        if (s.rfind("FilmDraft Pro and other EffectDraft apps", 0) == 0) return "FilmDraft Pro and other EffectDraft apps " + gb(std::max(0.0, total - reserved));
         if (s.rfind("Other apps", 0) == 0) return "Other apps " + gb(reserved);
     }
     if (page == "Media Cache" && s.rfind("Using ", 0) == 0) {
@@ -550,13 +550,14 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         // exists, the processor otherwise); GPU forces the device path; Software only renders on the processor, which is
         // the way out when the graphics device is what goes wrong on a machine. The choice reaches the engine through
         // qd_render_set_backend, so it changes which path renders rather than being stored and ignored.
-        const Rect slot = at({286, 105, 182, 20});
-        text("Renderer", {card.x + 206, slot.y + 5, slot.x - card.x - 212, 14}, 12, C::textMuted);
+        // In the row the page's first one had, in the columns of the rows below it.
+        const Rect slot{514 + ox, 100 + oy, 370, 24};
+        text("Renderer", {286 + ox, 105 + oy, slot.x - 286 - ox - 8, 14}, 12, C::textMuted);
         const std::vector<std::string> opts{"Automatic", "GPU", "Software only"};
         const std::string cur = prefString("Graphics", "Renderer", "Automatic");
         const int idx = int(std::find(opts.begin(), opts.end(), cur) - opts.begin());
         int shown = idx >= 0 && idx < int(opts.size()) ? idx : 0;
-        choiceField("pref:Graphics/Renderer", {slot.x, slot.y, 182, 20}, opts, shown,
+        choiceField("pref:Graphics/Renderer", slot, opts, shown,
                     [this, opts](int i) {
                         if (i < 0 || i >= int(opts.size())) return;
                         m_prefs["Graphics/Renderer"] = opts[std::size_t(i)];
@@ -674,7 +675,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             break;
         }
         case PrefWidget::Bar: {  // Memory: the part of this computer's RAM the Draft Space apps may use
-            const double total = installedRamGB(), reserved = std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str());
+            const double total = installedRamGB(), reserved = std::min(std::atof(prefString("Memory", "RAM reserved for other apps", "16").c_str()), total * 0.75);
             const double k = total > 0 ? std::clamp((total - reserved) / total, 0.0, 1.0) : w.amount;
             m_c->fillRect(r, T(C::sliderTrack));
             m_c->fillRect({r.x, r.y, float(r.w * k), r.h}, T(C::accent));

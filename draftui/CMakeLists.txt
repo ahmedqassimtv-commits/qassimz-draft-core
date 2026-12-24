@@ -1,6 +1,17 @@
 # DraftUI - the interface library of the Draft programs (FilmDraft Pro 2027 first, then EffectDraft Suite and the
 # others): Win32 windows, Direct2D drawing, DirectWrite text, the FilmDraft Pro 2027 design tokens.
+# QD_UI_PICTURES (a developer's Linux machine): draws the interface with cairo, so it can be looked at and searched for
+# texts that do not fit without a Windows machine. Off everywhere else; nothing that ships is built with it.
+option(QD_UI_PICTURES "Draw the interface into pictures on Linux (developers only)" OFF)
+if(WIN32)
+  set(DRAFTUI_CANVAS src/Canvas_win.cpp)
+elseif(QD_UI_PICTURES)
+  set(DRAFTUI_CANVAS src/Canvas_pictures.cpp)
+else()
+  set(DRAFTUI_CANVAS src/Canvas_other.cpp)
+endif()
 add_library(draftui STATIC
+  ${DRAFTUI_CANVAS}
   src/Controls.cpp
   src/Board.cpp
   src/Theme.cpp
@@ -9,7 +20,6 @@ add_library(draftui STATIC
   src/Fonts.cpp
   src/Motion.cpp
   src/Menu.cpp
-  $<IF:$<BOOL:${WIN32}>,src/Canvas_win.cpp,src/Canvas_other.cpp>
   $<IF:$<BOOL:${WIN32}>,src/Menu_win.cpp,src/Menu_other.cpp>)
 target_include_directories(draftui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include ${PROJECT_SOURCE_DIR}/engine/include)
 # qcore-base carries the input limits every door reads (qcore/base/input_limits.hpp); the asset reader is one of them.
@@ -83,3 +93,9 @@ endif()
 # qd-pack: seals interface folders into an .edpak (used by a release's install step).
 add_executable(qd-pack tools/qd_pack.cpp)
 target_link_libraries(qd-pack PRIVATE draftui)
+
+if(QD_UI_PICTURES AND NOT WIN32)
+  pkg_check_modules(DRAFTUI_PICTURES REQUIRED IMPORTED_TARGET pangocairo pangoft2 librsvg-2.0 gdk-pixbuf-2.0 fontconfig)
+  target_link_libraries(draftui PRIVATE PkgConfig::DRAFTUI_PICTURES)
+  target_compile_definitions(draftui PUBLIC QD_UI_PICTURES=1)
+endif()

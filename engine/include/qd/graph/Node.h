@@ -127,7 +127,7 @@ private:
 };
 
 // One effect of a chain on a picture, with its masks. Null: the effect had nothing to say, the picture stays.
-ImagePtr runMasked(Node& fx, const RenderContext& ctx, const ConstImagePtr& in);
+[[nodiscard]] ImagePtr runMasked(Node& fx, const RenderContext& ctx, const ConstImagePtr& in);
 // The same on the graphics card. extra: a second picture some effects take. Null: this effect has no kernel for it.
 gpu::TexturePtr runMaskedGpu(gpu::Device& dev, Node& fx, const RenderContext& ctx, gpu::Texture& in, gpu::Texture* extra = nullptr);
 

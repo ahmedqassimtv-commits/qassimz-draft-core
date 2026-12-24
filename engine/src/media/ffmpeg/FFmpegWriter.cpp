@@ -2,6 +2,7 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/audio_fifo.h>
 #include <libavutil/opt.h>
 #include <libavutil/pixdesc.h>
 #include <libswresample/swresample.h>
@@ -85,6 +86,7 @@ public:
         if (!m_finished && m_fmt && m_headerWritten) (void)finish();
         if (m_sws) sws_freeContext(m_sws);
         if (m_swr) swr_free(&m_swr);
+        if (m_converted) av_audio_fifo_free(m_converted);
         av_frame_free(&m_vframe);
         av_frame_free(&m_aframe);
         av_packet_free(&m_pkt);
@@ -251,15 +253,16 @@ public:
         const AVSampleFormat fmt = ffhw::audioSampleFormat(ac);
         if (fmt == AV_SAMPLE_FMT_NONE)
             return makeError("audio encoder '" + name + "' accepts no sample format this build can give it");
-        int rate = s.audioFormat.sampleRate;
+        int rate = s.audioSampleRate > 0 ? s.audioSampleRate : s.audioFormat.sampleRate;
+        const int asked = rate;
         const std::vector<int> rates = ffhw::supportedSampleRates(ac);
         if (!rates.empty() && std::find(rates.begin(), rates.end(), rate) == rates.end()) {
             rate = *std::max_element(rates.begin(), rates.end());
-            QD_INFO("{} does not take {} Hz: the sound is resampled to {} Hz", name, s.audioFormat.sampleRate, rate);
+            QD_INFO("{} does not take {} Hz: the sound is resampled to {} Hz", name, asked, rate);
         }
         m_aenc = avcodec_alloc_context3(ac);
         m_aenc->sample_rate = rate;
-        av_channel_layout_default(&m_aenc->ch_layout, s.audioFormat.channels);
+        av_channel_layout_default(&m_aenc->ch_layout, s.audioChannels > 0 ? s.audioChannels : s.audioFormat.channels);
         m_aenc->sample_fmt = fmt;
         // A bit rate is a target for a lossy encoder; FLAC and PCM carry the samples themselves.
         if (!ffhw::audioEncoderIsLossless(ac) && s.audioBitrate > 0) m_aenc->bit_rate = s.audioBitrate;
@@ -282,6 +285,8 @@ public:
                             AV_SAMPLE_FMT_FLT, s.audioFormat.sampleRate, 0, nullptr);
         av_channel_layout_uninit(&inLayout);
         if (!m_swr || swr_init(m_swr) < 0) return makeError("audio resampler init failed");
+        m_converted = av_audio_fifo_alloc(m_aenc->sample_fmt, m_aenc->ch_layout.nb_channels, m_aframe->nb_samples * 4);
+        if (!m_converted) return makeError("out of memory");
         return {};
     }
 
@@ -369,16 +374,30 @@ public:
     }
 
 private:
+    // The sound in the encoder's rate, channels and format is gathered first and cut into its frames after: a change of
+    // rate gives back another number of samples than it was given, and an encoder takes only whole frames until the last.
     Result<void> flushAudio(bool final) {
-        const int ch = m_settings.audioFormat.channels;
-        const int n = m_aframe->nb_samples;
-        while (m_audioFifo.size() >= static_cast<size_t>(n * ch) || (final && !m_audioFifo.empty())) {
-            int count = std::min<int>(n, static_cast<int>(m_audioFifo.size() / ch));
-            av_frame_make_writable(m_aframe);
+        const int given = static_cast<int>(m_audioFifo.size() / static_cast<size_t>(m_settings.audioFormat.channels));
+        const int most = swr_get_out_samples(m_swr, given);
+        if (most > 0 && (given > 0 || final)) {
+            uint8_t** planes = nullptr;
+            if (av_samples_alloc_array_and_samples(&planes, nullptr, m_aenc->ch_layout.nb_channels, most, m_aenc->sample_fmt, 0) < 0)
+                return makeError("out of memory");
             const uint8_t* in = reinterpret_cast<const uint8_t*>(m_audioFifo.data());
-            int got = swr_convert(m_swr, m_aframe->data, n, &in, count);
-            m_audioFifo.erase(m_audioFifo.begin(), m_audioFifo.begin() + static_cast<ptrdiff_t>(count) * ch);
-            if (got <= 0) continue;
+            int got = given > 0 ? swr_convert(m_swr, planes, most, &in, given) : 0;
+            if (got > 0) got = av_audio_fifo_write(m_converted, reinterpret_cast<void**>(planes), got);
+            if (got >= 0 && final)  // what the resampler still holds
+                if (const int rest = swr_convert(m_swr, planes, most, nullptr, 0); rest > 0) got = av_audio_fifo_write(m_converted, reinterpret_cast<void**>(planes), rest);
+            av_freep(&planes[0]);
+            av_freep(&planes);
+            if (got < 0) return makeError("audio resampler: " + ffErr(got));
+            m_audioFifo.clear();
+        }
+        const int n = m_aframe->nb_samples;
+        while (av_audio_fifo_size(m_converted) >= n || (final && av_audio_fifo_size(m_converted) > 0)) {
+            av_frame_make_writable(m_aframe);
+            const int got = av_audio_fifo_read(m_converted, reinterpret_cast<void**>(m_aframe->extended_data), n);
+            if (got <= 0) return makeError("audio buffer: " + ffErr(got));
             m_aframe->nb_samples = got;
             m_aframe->pts = m_audioPts;
             m_audioPts += got;
@@ -418,6 +437,7 @@ private:
     AVPacket* m_pkt = nullptr;
     SwsContext* m_sws = nullptr;
     SwrContext* m_swr = nullptr;
+    AVAudioFifo* m_converted = nullptr;  // sound ready for the encoder
     std::vector<float> m_audioFifo;
     int64_t m_videoPts = 0, m_audioPts = 0;
     int64_t m_videoOut = 0, m_copied = 0;  // video packets written; of those, copied from sources

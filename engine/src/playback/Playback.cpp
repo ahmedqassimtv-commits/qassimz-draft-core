@@ -8,6 +8,7 @@
 
 #include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
+#include "qd/core/MemoryBudget.h"
 #include "qd/perf/Profile.h"
 
 namespace qd {
@@ -17,6 +18,7 @@ using Clock = std::chrono::steady_clock;
 namespace {
 double secondsSince(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
 constexpr size_t kAudioBlock = 1024;
+constexpr double kIdleSeconds = 20;      // paused with nothing to render for this long: memory kept for speed is given back
 constexpr double kDeviceTimeout = 0.25;  // no pull for this long -> back to the wall clock
 } // namespace
 
@@ -399,7 +401,9 @@ void PlaybackEngine::videoLoop(size_t worker) {
                 const bool playing = m_state == PlayState::Playing;
                 const int dir = playing && m_rate < 0 ? -1 : 1;
                 const int stride = playing ? std::max(1, int(std::floor(std::abs(m_rate)))) : 1;
-                const int ahead = playing ? m_opt.framesAhead : std::max(2, m_opt.framesAhead / 4);
+                // As many ahead as asked for, fewer when a frame is large for this computer's memory.
+                const int most = int(memory::picturesThatFit(m_frameBytes, size_t(std::max(1, m_opt.framesAhead)), 4));
+                const int ahead = playing ? most : std::max(2, most / 4);
                 // Evict frames that fell out of the window (the frame on screen is kept separately).
                 for (auto it = m_frames.begin(); it != m_frames.end();) {
                     const int64_t d = (it->first - cur) * dir;
@@ -440,7 +444,14 @@ void PlaybackEngine::videoLoop(size_t worker) {
             const bool playing = m_state == PlayState::Playing;
             m_wakeVideo.wait_for(lk, std::chrono::milliseconds(playing ? 4 : 50), [&] { return m_quit || (target = pick()) >= 0; });
             if (m_quit) break;
-            if (target < 0) continue;
+            if (target < 0) {
+                if (worker == 0 && !playing && !m_released && m_lastRender != Clock::time_point{} && secondsSince(m_lastRender) > kIdleSeconds) {
+                    m_released = true;
+                    lk.unlock();
+                    renderer.releaseIdleMemory();
+                }
+                continue;
+            }
             quality = m_opt.quality;
             frameFps = m_fps;  // m_fps is rewritten by every worker under m_mutex: render with a copy
             m_rendering.insert(target);
@@ -459,16 +470,21 @@ void PlaybackEngine::videoLoop(size_t worker) {
             r = renderer.renderFrame(*m_seq, Rational(target) * frameFps.inverse(), rs);
         }
         const double ms = secondsSince(t0) * 1000.0;
-        std::lock_guard lk(m_mutex);
+        std::unique_lock lk(m_mutex);
         m_rendering.erase(target);
         m_wakeVideo.notify_all();  // a seek target another worker skipped may be free now
         if (!r) {
             QD_WARN("playback: frame {} failed: {}", target, r.error().message);
             if (m_seekRequest == target) m_seekRequest.reset();
+            lk.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
         if (renderedRev != m_framesRevision || quality != m_opt.quality) continue;  // stale by now
         m_frames[target] = r.value();
+        m_frameBytes = r.value() ? r.value()->memoryBytes() : 0;
+        m_lastRender = Clock::now();
+        m_released = false;
         ++m_stats.framesRendered;
         m_renderMsTotal += ms;
         m_recentMs = m_recentMs > 0 ? m_recentMs * 0.8 + ms * 0.2 : ms;
@@ -515,9 +531,13 @@ void PlaybackEngine::audioLoop() {
         {
             std::shared_lock pl(m_project->lock);
             rev = m_seq->revision;
-            buf = m_audioRenderer.renderAudio(*m_seq, Rational(start, sr), block);
+            try {
+                buf = m_audioRenderer.renderAudio(*m_seq, Rational(start, sr), block);
+            } catch (const std::exception& e) {  // no memory: silence for a moment, not the end of the program
+                buf = makeError(e.what());
+            }
         }
-        std::lock_guard lk(m_mutex);
+        std::unique_lock lk(m_mutex);
         if (gen != m_audioGeneration) {  // flushed (a seek) while we were mixing
             lead = 0;
             continue;
@@ -535,6 +555,8 @@ void PlaybackEngine::audioLoop() {
         }
         if (!buf) {
             QD_WARN("playback: audio failed: {}", buf.error().message);
+            lk.unlock();
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
             continue;
         }
         const AudioBuffer& b = buf.value();

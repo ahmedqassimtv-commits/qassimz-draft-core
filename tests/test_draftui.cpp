@@ -118,7 +118,11 @@ DUTEST(draftui_canvas_loads_zt_nature_and_vazirmatn) {
 #else
 DUTEST(draftui_canvas_says_it_needs_windows) {
     auto made = Canvas::create(10, 10, Scale(1.0f));
+#ifdef QD_UI_PICTURES
+    DUCHECK(made.ok());  // a developer's build that draws into pictures
+#else
     DUCHECK(!made.ok() && made.error().message.find("Windows") != std::string::npos);
+#endif
 }
 #endif
 

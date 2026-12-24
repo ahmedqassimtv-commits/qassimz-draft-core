@@ -28,22 +28,38 @@ enum class RenderBackend { Auto, Cpu, Gpu };
 struct RenderSettings {
     float quality = 1.0f; // 1.0 full res, 0.5 half (preview), 0.25 quarter
     RenderBackend backend = RenderBackend::Auto; // Auto = GPU when a device exists, else CPU
-    bool forDisplay = false;  // only going to a window: the GPU hands it back in 8 bits, which is far quicker to fetch
+    bool forDisplay = false;  // only going to a window: it comes back in 8 bits, quicker to fetch and a quarter of the memory
 };
 
+// Rendered frames kept for the next time they are asked for. Every render thread has a cache of its own, and all of them
+// share one figure for the whole program (memory::pictureLimit): the frame that has waited longest goes first, whichever
+// cache it is in, and a cache nobody uses any more gives its frames up to the ones in use.
 class FrameCache {
 public:
-    explicit FrameCache(size_t maxBytes = size_t(1) << 30) : m_maxBytes(maxBytes) {}
+    FrameCache();
+    ~FrameCache();
+    FrameCache(const FrameCache&) = delete;
+    FrameCache& operator=(const FrameCache&) = delete;
     ConstImagePtr get(uint64_t key);
     void put(uint64_t key, ConstImagePtr img);
     void clear();
-    size_t bytes() const { return m_bytes; }
+    static size_t bytesInAll();  // kept by every cache of the program
 
 private:
+    struct Entry {
+        uint64_t key = 0;
+        ConstImagePtr image;
+        size_t bytes = 0;    // counted when it was put in
+        uint64_t used = 0;   // when it was last asked for, on one clock for every cache
+    };
+    static void makeRoom();
+    uint64_t oldest();       // UINT64_MAX when there is nothing
+    void dropOldest();
+    void drop(std::list<Entry>::iterator it);
+
     std::mutex m_mutex;
-    std::list<std::pair<uint64_t, ConstImagePtr>> m_lru;
-    std::unordered_map<uint64_t, decltype(m_lru)::iterator> m_map;
-    size_t m_bytes = 0, m_maxBytes;
+    std::list<Entry> m_lru;
+    std::unordered_map<uint64_t, std::list<Entry>::iterator> m_map;
 };
 
 class Renderer {
@@ -51,6 +67,7 @@ public:
     explicit Renderer(Project& project) : m_project(project) {}
 
     // Composite the sequence at time t. Output size = sequence size * quality.
+    // Never throws: a computer or a graphics card that runs out of memory is an error to report, on whatever thread.
     Result<ConstImagePtr> renderFrame(const Sequence& seq, Time t, const RenderSettings& rs = {});
     // Mix all audible audio at [start, start + frames).
     Result<AudioBuffer> renderAudio(const Sequence& seq, Time start, size_t frames);
@@ -66,6 +83,7 @@ public:
         std::function<void(double progress)> onProgress;
         std::function<void(const std::string& encoder)> onEncoder; // which encoder was picked (GPU or CPU)
         const std::atomic<bool>* cancel = nullptr;
+        int width = 0;  // the file's width when it is less than the sequence's; the height follows. 0 = the sequence's size
         // Frames rendered at the same time while the encoder writes (0 = the performance profile's choice).
         int renderWorkers = 0;
         // Premiere's "Use Previews": green frames come from the render cache instead of being rendered again.
@@ -89,6 +107,8 @@ public:
     Result<void> exportImageSequence(const Sequence& seq, const ImageSequenceSettings& settings, ExportOptions opts);
 
     FrameCache& cache() { return m_cache; }
+    // Gives back what is only kept to be quick (textures and blocks waiting to be used again); the next frame asks anew.
+    void releaseIdleMemory();
 
     // One clip's layer (effects + motion + transition), without other tracks. Used for thumbnails.
     Result<ConstImagePtr> clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality);
@@ -122,6 +142,7 @@ public:
     gpu::DevicePtr gpuDevice();
 
 private:
+    Result<ConstImagePtr> renderFrameNow(const Sequence& seq, Time t, const RenderSettings& rs);
     Result<ConstImagePtr> renderFrameGpu(gpu::Device& dev, const Sequence& seq, Time t, const RenderSettings& rs);
     Result<gpu::TexturePtr> clipLayerGpu(gpu::Device& dev, const Sequence& seq, const Track& track, const Clip& clip, Time t, float quality,
                                          bool forDisplay = false);
@@ -144,7 +165,7 @@ private:
 
     Project& m_project;
     bool m_useProxies = true;
-    FrameCache m_cache{size_t(512) << 20};
+    FrameCache m_cache;
     // Source frames around an in-between (Frame Blending / Optical Flow): last few, any clip.
     struct InterpEntry { std::string key; int64_t index; ConstImagePtr image; };
     std::mutex m_interpMutex;

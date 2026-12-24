@@ -136,6 +136,14 @@ struct Mouse {
     unsigned mods = 0;
 };
 
+// The rows Effect Controls draws for one effect: the effect's board supplies the rows and their order, the engine
+// supplies the parameters. "live:<index>" is a row the engine drives; "board:<label>" is a row it has nothing behind,
+// which is drawn disabled with its reason rather than hidden. Declared here so a test can hold it to that.
+std::vector<std::string> effectRowPlan(const qd::Json& spec, const std::vector<std::string>& engineLabels);
+// FxNames.cpp: the board's name for a parameter and the engine's name for the same one, generated from the audit's own
+// output. Declared here so the panel and the audit consult the same table.
+const char* fxEngineName(const std::string& type, const std::string& board);
+
 class Editor {
 public:
     Editor(Host& host, Paths paths);
@@ -673,7 +681,10 @@ private:
     // margin - and each theme gets the value that gives it.
     Color gutter() const;
     void text(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
+    void ownText(std::string_view s, const Rect& r, float size, Color c, int weight = 400, int align = 0, bool mono = false);
     float measure(std::string_view s, float size, int weight = 400, bool mono = false);
+    bool own(std::string_view s) const;  // a name typed by a person: shown as it is
+    bool m_own = false;
     void icon(std::string_view name, const Rect& r, Color c);
     // An icon drawn beside a label is centred on the label's ink, never on the row or the button it sits in: the
     // label's ink is centred in its own text box (Canvas::text), so the label's centre is that box's centre, and the
@@ -1078,6 +1089,7 @@ private:
         std::string title, detail, time;
     };
     std::vector<EventItem> m_events;
+    float m_eventsScroll = 0;
     void logEvent(const std::string& title, const std::string& detail);
     void paintAudioClipMixer(const Rect& b);
     void paintTimecode(const Rect& b);
@@ -1723,10 +1735,14 @@ private:
     std::map<std::string, bool> m_importFlags, m_exportFlags;
     std::map<std::string, std::string> m_importText, m_exportText;
     std::map<std::string, int> m_exportChoice;
+    std::map<std::string, double> m_exportNumber;  // the bit rates (Mbps) and the key frame distance
+    std::pair<int, int> m_exportSize{0, 0};        // the sequence the preset's numbers were worked out for
+    float m_exportScroll = 0;
+    void applyExportPreset();
     // What the Export page offers: the engine's own list (qd_export_formats_json), read once. A format this
     // machine cannot run keeps its row here so the page can say why, and is not offered in the list.
     struct ExportRow {
-        std::string id, label, group, extension, reason;
+        std::string id, label, group, extension, reason, codec;
         // The sound codings this container takes, as the engine lists them (codec, label), the default first.
         struct Sound { std::string codec, label; };
         std::vector<Sound> audioOptions;

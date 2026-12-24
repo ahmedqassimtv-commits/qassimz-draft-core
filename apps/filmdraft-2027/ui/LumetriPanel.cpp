@@ -229,7 +229,7 @@ void Editor::paintLumetri(const Rect& b) {
         y += 27;
         return open;
     };
-    const float labelX = left + 34, trackX = std::round(left + std::clamp(b.w * 0.27f, 96.f, 150.f)), valueX = right - 34;
+    const float labelX = left + 34, trackX = std::round(left + std::clamp(b.w * 0.27f, 114.f, 150.f)), valueX = right - 34;
     // A slider the way a colourist reads it: the line shows where the setting leads, the ring where it stands.
     const auto track = [&](const std::string& id, float x0, float x1, float cy, double v, double lo, double hi, double rest, const std::function<Color(double)>& paint, bool can,
                            const std::function<void(double)>& set) {

@@ -397,7 +397,7 @@ PTEST(playback_parallel_workers_render_exact_frames) {
         if (!pe.waitForFrame(f, 5000)) { exact = false; continue; }
         int64_t shown = -1;
         auto img = pe.frame(&shown);
-        auto ref = direct.renderFrame(*fx.seq, Rational(f) / Rational(25), {1.0f, RenderBackend::Cpu});
+        auto ref = direct.renderFrame(*fx.seq, Rational(f) / Rational(25), {1.0f, RenderBackend::Cpu, true});  // as a window gets it: 8 bits
         exact = exact && img && shown == f && ref.ok() && ops::meanAbsDiff(*img, *ref.value()) < 1e-6f;
         ++checked;
     }

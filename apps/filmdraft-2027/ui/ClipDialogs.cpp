@@ -346,7 +346,7 @@ void Editor::openClipDialog(const std::string& kind) {
         if (m_selectedMedia >= 0 && std::size_t(m_selectedMedia) < m_media.size()) paths = {m_media[std::size_t(m_selectedMedia)].path};
         if (paths.empty()) return;
         d.w = 380;
-        d.h = 338;
+        d.h = 366;
         d.choice["format"] = 0;
         d.choice["preset"] = 0;
         d.choice["dest"] = 0;
@@ -419,8 +419,8 @@ void Editor::paintClipDialog(const Rect& card) {
         text("Name", {card.x + 16, card.y + 60, 50, 14}, 12, C::textMuted);
         textField("dlg:name", {card.x + 74, card.y + 55, 240, 24}, d.text["name"]);
         const std::size_t n = m_selected.size();
-        text("The " + std::to_string(n) + (n == 1 ? " selected clip becomes" : " selected clips become") + " one clip that opens as its own sequence.",
-             {card.x + 16, card.y + 88, card.w - 32, 14}, 11.5f, C::textFaint);
+        text(n == 1 ? std::string("The selected clip becomes a sequence of its own.") : "Selected clips that become one sequence: " + std::to_string(n),
+             {card.x + 16, card.y + 88, card.w - 32, 14}, 11, C::textFaint);
     } else if (d.kind == "multicam") {
         dialogFrame(card, "Create Multi-Camera Source Sequence");
         text("Name", {card.x + 16, card.y + 60, 50, 14}, 12, C::textMuted);
@@ -498,22 +498,22 @@ void Editor::paintClipDialog(const Rect& card) {
                 ids.push_back(p.at("id").asString());
             }
         d.text["presetId"] = ids.empty() ? std::string() : ids[std::size_t(std::clamp(d.choice["preset"], 0, int(ids.size()) - 1))];
-        text("Preset", {card.x + 16, card.y + 162, 70, 14}, 12, C::textMuted);
+        text("Preset", {card.x + 16, card.y + 190, 70, 14}, 12, C::textMuted);
         if (names.empty())
-            text(unavailable.empty() ? "No proxy preset for this format" : unavailable, {card.x + 94, card.y + 157, 270, 40}, 11,
+            text(unavailable.empty() ? "No proxy preset for this format" : unavailable, {card.x + 94, card.y + 185, 270, 40}, 11,
                  C::textFaint);
         else
-            choiceField("dlg:preset", {card.x + 94, card.y + 157, 270, 24}, names, d.choice["preset"]);
-        text("DESTINATION", {card.x + 16, card.y + 196, 150, 13}, 11, C::textFaint, 600);
-        radio("dlg:dest0", card.x + 16, card.y + 220, d.choice["dest"] == 0, "Next to original media, in Proxies folder",
+            choiceField("dlg:preset", {card.x + 94, card.y + 185, 270, 24}, names, d.choice["preset"]);
+        text("DESTINATION", {card.x + 16, card.y + 224, 150, 13}, 11, C::textFaint, 600);
+        radio("dlg:dest0", card.x + 16, card.y + 248, d.choice["dest"] == 0, "Next to original media, in Proxies folder",
               [this] { m_dialog->choice["dest"] = 0; });
-        radio("dlg:dest1", card.x + 16, card.y + 244, d.choice["dest"] == 1, d.text["dir"].empty() ? "Browse…" : d.text["dir"], [this] {
+        radio("dlg:dest1", card.x + 16, card.y + 272, d.choice["dest"] == 1, d.text["dir"].empty() ? "Browse…" : d.text["dir"], [this] {
             const std::string dir = m_host.chooseFolder("Proxies folder", m_dialog->text["dir"]);
             if (!dir.empty()) m_dialog->text["dir"] = dir;
             if (!m_dialog->text["dir"].empty()) m_dialog->choice["dest"] = 1;
         });
         const std::string n = d.text["count"];
-        text(n + (n == "1" ? " clip" : " clips") + " · runs in DraftEncoder · editing continues", {card.x + 16, card.y + 268, card.w - 32, 14}, 11.5f,
+        text(n + (n == "1" ? " clip" : " clips") + " · runs in DraftEncoder · editing continues", {card.x + 16, card.y + 296, card.w - 32, 14}, 11.5f,
              C::textFaint);
     } else if (d.kind == "export-frame") {
         dialogFrame(card, "Export Frame");

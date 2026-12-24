@@ -4,11 +4,14 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
+#include <string>
 #include <vector>
 
 #include "qd/perf/Stages.h"
@@ -170,6 +173,10 @@ public:
         m_info = describe(pd, index);
         m_core = std::make_shared<Core>();
         m_core->phys = pd;
+        VkPhysicalDeviceMaintenance3Properties most{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
+        VkPhysicalDeviceProperties2 all{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &most};
+        vkGetPhysicalDeviceProperties2(pd, &all);
+        m_largest = std::min<VkDeviceSize>(all.properties.limits.maxStorageBufferRange, most.maxMemoryAllocationSize);
 
         uint32_t qn = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(pd, &qn, nullptr);
@@ -201,14 +208,14 @@ public:
         VkCommandPoolCreateInfo cpi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         cpi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
         cpi.queueFamilyIndex = m_family;
-        vkCreateCommandPool(m_core->dev, &cpi, nullptr, &m_cmdPool);
+        if (vkCreateCommandPool(m_core->dev, &cpi, nullptr, &m_cmdPool) != VK_SUCCESS) return false;
         VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         cai.commandPool = m_cmdPool;
         cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         cai.commandBufferCount = 1;
-        vkAllocateCommandBuffers(m_core->dev, &cai, &m_cmd);
+        if (vkAllocateCommandBuffers(m_core->dev, &cai, &m_cmd) != VK_SUCCESS) return false;
         VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        vkCreateFence(m_core->dev, &fci, nullptr, &m_fence);
+        if (vkCreateFence(m_core->dev, &fci, nullptr, &m_fence) != VK_SUCCESS) return false;
 
         VkDescriptorSetLayoutBinding b[kBindings];
         for (int i = 0; i < kBindings; ++i)
@@ -216,24 +223,26 @@ public:
         VkDescriptorSetLayoutCreateInfo dl{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         dl.bindingCount = kBindings;
         dl.pBindings = b;
-        vkCreateDescriptorSetLayout(m_core->dev, &dl, nullptr, &m_setLayout);
+        if (vkCreateDescriptorSetLayout(m_core->dev, &dl, nullptr, &m_setLayout) != VK_SUCCESS) return false;
         VkPushConstantRange pcr{VK_SHADER_STAGE_COMPUTE_BIT, 0, 128};
         VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pl.setLayoutCount = 1;
         pl.pSetLayouts = &m_setLayout;
         pl.pushConstantRangeCount = 1;
         pl.pPushConstantRanges = &pcr;
-        vkCreatePipelineLayout(m_core->dev, &pl, nullptr, &m_pipeLayout);
+        if (vkCreatePipelineLayout(m_core->dev, &pl, nullptr, &m_pipeLayout) != VK_SUCCESS) return false;
         VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kMaxSets * kBindings};
         VkDescriptorPoolCreateInfo dpi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         dpi.maxSets = kMaxSets;
         dpi.poolSizeCount = 1;
         dpi.pPoolSizes = &ps;
-        vkCreateDescriptorPool(m_core->dev, &dpi, nullptr, &m_descPool);
+        if (vkCreateDescriptorPool(m_core->dev, &dpi, nullptr, &m_descPool) != VK_SUCCESS) return false;
 
         m_pool = std::make_shared<BufferPool>();
-        // Keep up to a quarter of VRAM (at most 1.5 GB) of free textures for reuse, and 256 MB of staging.
-        m_pool->cap[0] = std::min<VkDeviceSize>(std::max<uint64_t>(m_info.memoryBytes / 4, 256ull << 20), 1536ull << 20);
+        // Free textures kept for reuse: up to a quarter of a card's own memory (at most 1.5 GB), and 256 MB of staging.
+        // A graphics unit inside the processor has none of its own: what it keeps is taken from every other program.
+        m_pool->cap[0] = m_info.discrete ? std::min<VkDeviceSize>(std::max<uint64_t>(m_info.memoryBytes / 4, 256ull << 20), 1536ull << 20)
+                                         : std::min<VkDeviceSize>(std::max<uint64_t>(m_info.memoryBytes / 8, 128ull << 20), 512ull << 20);
         m_pool->cap[1] = 256ull << 20;
         m_dummy = makeBuffer(64, true);
         QD_INFO("GPU: {} ({}, {}, {} MB, {})", m_info.name, m_info.vendor, m_info.api, m_info.memoryBytes >> 20,
@@ -367,6 +376,13 @@ public:
         return out;
     }
 
+    int kernelCount() const override { return static_cast<int>(std::size(kShaders)); }
+    void prepareKernel(int index) override {
+        if (index < 0 || index >= kernelCount()) return;
+        std::lock_guard lock(m_mutex);
+        (void)pipeline(kShaders[index].name);
+    }
+
     void dispatch(const Dispatch& d) override {
         std::lock_guard lock(m_mutex);
         Pipeline* p = pipeline(d.kernel);
@@ -378,7 +394,7 @@ public:
         ai.descriptorSetCount = 1;
         ai.pSetLayouts = &m_setLayout;
         VkDescriptorSet set;
-        vkAllocateDescriptorSets(m_core->dev, &ai, &set);
+        check(vkAllocateDescriptorSets(m_core->dev, &ai, &set), "descriptor set");
         ++m_setsUsed;
 
         BufferPtr table = m_dummy;
@@ -417,6 +433,9 @@ public:
         flushLocked();
     }
 
+    bool lost() const override { return m_lost.load(std::memory_order_relaxed); }
+    void releaseIdleMemory() override { trimPool(); }
+
 private:
     static constexpr uint32_t kMaxSets = 1024;
 
@@ -424,7 +443,7 @@ private:
         if (m_recording) return;
         VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(m_cmd, &bi);
+        check(vkBeginCommandBuffer(m_cmd, &bi), "start of a batch");
         m_recording = true;
     }
 
@@ -483,25 +502,35 @@ private:
     }
 
     void flushLocked() {
+        needDevice();
+        // Also when the driver refuses: the batch is over then too, and what it held must not pile up.
+        struct Over {
+            VulkanDevice& d;
+            ~Over() {
+                vkResetDescriptorPool(d.m_core->dev, d.m_descPool, 0);
+                d.m_setsUsed = 0;
+                d.m_inFlight.clear();
+            }
+        } over{*this};
         if (m_recording) {
-            vkEndCommandBuffer(m_cmd);
+            m_recording = false;  // whatever happens to it, this batch is over
+            check(vkEndCommandBuffer(m_cmd), "end of a batch");
             VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
             si.commandBufferCount = 1;
             si.pCommandBuffers = &m_cmd;
-            vkQueueSubmit(m_queue, 1, &si, m_fence);
-            vkWaitForFences(m_core->dev, 1, &m_fence, VK_TRUE, UINT64_MAX);
-            vkResetFences(m_core->dev, 1, &m_fence);
+            check(vkQueueSubmit(m_queue, 1, &si, m_fence), "submit");
+            check(vkWaitForFences(m_core->dev, 1, &m_fence, VK_TRUE, UINT64_MAX), "wait");
+            check(vkResetFences(m_core->dev, 1, &m_fence), "fence");
             vkResetCommandBuffer(m_cmd, 0);
-            m_recording = false;
         }
-        vkResetDescriptorPool(m_core->dev, m_descPool, 0);
-        m_setsUsed = 0;
-        m_inFlight.clear();
     }
 
     // host = staging/table buffer (always mapped); otherwise a texture (mapped only with zero-copy memory).
     BufferPtr makeBuffer(VkDeviceSize size, bool host) {
+        needDevice();
         size = std::max<VkDeviceSize>(size, 16);
+        // A kernel sees the whole of a buffer. Some cards let it see 128 MB, which a DCI 4K frame is over.
+        if (size > m_largest) throw DeviceError("the picture is larger than this graphics card can work on (" + std::to_string(size >> 20) + " MB)");
         std::weak_ptr<BufferPool> pool = m_pool;
         auto recycle = [pool](Buffer* b) {
             if (auto p = pool.lock(); p && p->give(b)) return;
@@ -519,32 +548,56 @@ private:
         bci.size = size;
         bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        if (vkCreateBuffer(m_core->dev, &bci, nullptr, &b->buf) != VK_SUCCESS) throw std::bad_alloc();
+        check(vkCreateBuffer(m_core->dev, &bci, nullptr, &b->buf), "buffer");
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(m_core->dev, b->buf, &req);
         const auto& pref = host ? m_core->hostPref : m_core->devicePref;
-        VkResult r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
-        for (uint32_t type : pref) {
-            if (!(req.memoryTypeBits & (1u << type))) continue;
-            const auto f = m_core->mem.memoryTypes[type].propertyFlags;
-            if (mapped && !(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
-            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-            mai.allocationSize = req.size;
-            mai.memoryTypeIndex = type;
-            r = vkAllocateMemory(m_core->dev, &mai, nullptr, &b->mem);
-            if (r == VK_SUCCESS) break;
-            // That heap is full: drop the recycled buffers and try once more before the next type.
+        const auto allocate = [&] {
+            VkResult r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+            for (uint32_t type : pref) {
+                if (!(req.memoryTypeBits & (1u << type))) continue;
+                const auto f = m_core->mem.memoryTypes[type].propertyFlags;
+                if (mapped && !(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
+                VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+                mai.allocationSize = req.size;
+                mai.memoryTypeIndex = type;
+                r = vkAllocateMemory(m_core->dev, &mai, nullptr, &b->mem);
+                if (r == VK_SUCCESS || r == VK_ERROR_DEVICE_LOST) break;
+                // That heap is full: drop the recycled buffers and try once more before the next type.
+                if (m_pool) trimPool();
+                r = vkAllocateMemory(m_core->dev, &mai, nullptr, &b->mem);
+                if (r == VK_SUCCESS) break;
+            }
+            return r;
+        };
+        VkResult r = allocate();
+        if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST && !host) {
+            // What the running batch still holds is given back once it is done. (A staging or table buffer is asked for in
+            // the middle of recording a kernel, where the batch cannot be ended.)
+            finish();
             if (m_pool) trimPool();
-            r = vkAllocateMemory(m_core->dev, &mai, nullptr, &b->mem);
-            if (r == VK_SUCCESS) break;
+            r = allocate();
         }
+        if (r == VK_ERROR_DEVICE_LOST) check(r, "allocation");
         if (r != VK_SUCCESS) {
-            QD_ERROR("GPU out of memory allocating {} MB", size >> 20);
+            QD_WARN("GPU out of memory allocating {} MB", size >> 20);
             throw std::bad_alloc();
         }
-        vkBindBufferMemory(m_core->dev, b->buf, b->mem, 0);
-        if (mapped) vkMapMemory(m_core->dev, b->mem, 0, VK_WHOLE_SIZE, 0, &b->mapped);
+        check(vkBindBufferMemory(m_core->dev, b->buf, b->mem, 0), "bind");
+        if (mapped) check(vkMapMemory(m_core->dev, b->mem, 0, VK_WHOLE_SIZE, 0, &b->mapped), "map");
         return BufferPtr(b.release(), recycle);
+    }
+
+    // Every answer of the driver is read. One that means the card is gone is remembered: nothing it holds is of use.
+    void check(VkResult r, const char* what) {
+        if (r == VK_SUCCESS) return;
+        if (r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY) throw std::bad_alloc();
+        if (r == VK_ERROR_DEVICE_LOST) m_lost.store(true, std::memory_order_relaxed);
+        QD_ERROR("GPU: {} failed ({})", what, int(r));
+        throw DeviceError(r == VK_ERROR_DEVICE_LOST ? "the graphics device was reset" : std::string("the graphics driver refused: ") + what);
+    }
+    void needDevice() const {
+        if (m_lost.load(std::memory_order_relaxed)) throw DeviceError("the graphics device was reset");
     }
 
     void trimPool() {
@@ -564,7 +617,7 @@ private:
         VkShaderModuleCreateInfo sm{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         sm.codeSize = blob->size * sizeof(uint32_t);
         sm.pCode = blob->code;
-        vkCreateShaderModule(m_core->dev, &sm, nullptr, &p.module);
+        check(vkCreateShaderModule(m_core->dev, &sm, nullptr, &p.module), "kernel");
         VkComputePipelineCreateInfo cp{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         cp.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
         cp.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
@@ -595,6 +648,8 @@ private:
     BufferPtr m_dummy;
     uint32_t m_setsUsed = 0;
     bool m_recording = false;
+    std::atomic<bool> m_lost{false};
+    VkDeviceSize m_largest = VkDeviceSize(128) << 20;  // the most a kernel can be given in one buffer
     std::recursive_mutex m_mutex;
 };
 
@@ -608,20 +663,21 @@ std::vector<AdapterInfo> enumerateAdapters() {
 }
 
 DevicePtr createDevice(int index) {
-    auto devs = physicalDevices();
-    if (devs.empty()) return nullptr;
-    if (index < 0) {
-        int bestScore = -1;
-        for (size_t i = 0; i < devs.size(); ++i) {
-            AdapterInfo a = describe(devs[i], static_cast<int>(i));
-            int score = a.discrete ? 3 : a.software ? 1 : 2;
-            if (score > bestScore) { bestScore = score; index = static_cast<int>(i); }
+    const auto devs = physicalDevices();
+    if (index >= static_cast<int>(devs.size())) return nullptr;
+    std::vector<int> order{index};
+    if (index < 0) order = adapterOrder(enumerateAdapters());
+    for (const int i : order) {
+        if (i >= static_cast<int>(devs.size())) continue;
+        auto d = std::make_shared<VulkanDevice>();
+        try {
+            if (d->init(devs[static_cast<size_t>(i)], i)) return d;
+            QD_WARN("GPU: {} cannot be used", describe(devs[static_cast<size_t>(i)], i).name);
+        } catch (const std::exception& e) {  // a driver that answers and then has no memory to give, or goes away
+            QD_WARN("GPU: {} cannot be used: {}", describe(devs[static_cast<size_t>(i)], i).name, e.what());
         }
     }
-    if (index >= static_cast<int>(devs.size())) return nullptr;
-    auto d = std::make_shared<VulkanDevice>();
-    if (!d->init(devs[static_cast<size_t>(index)], index)) return nullptr;
-    return d;
+    return nullptr;
 }
 
 } // namespace qd::gpu

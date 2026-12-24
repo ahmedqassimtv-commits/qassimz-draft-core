@@ -148,6 +148,9 @@ private:
     // video buffer (m_mutex)
     std::map<int64_t, ConstImagePtr> m_frames;
     double m_recentMs = 0;          // what a frame has been taking lately
+    uint64_t m_frameBytes = 0;      // what the last one takes in memory: how many are made ahead goes by it
+    std::chrono::steady_clock::time_point m_lastRender{};
+    bool m_released = false;        // nothing rendered for a while: the memory kept for the next frame was given back
     std::set<int64_t> m_rendering;  // frames a worker is rendering right now
     int64_t m_passedOver = -1;      // while playback is behind, the furthest frame it has skipped ahead to; a seek forgets it
     uint64_t m_framesRevision = 0;

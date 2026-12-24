@@ -7,50 +7,104 @@
 #include <condition_variable>
 #include <filesystem>
 #include <map>
+#include <new>
 #include <thread>
 
 #include "qd/audio/TimeRemap.h"
 #include "qd/image/BitmapFont.h"
 #include "qd/image/FrameInterp.h"
 #include "qd/core/Log.h"
+#include "qd/core/MemoryBudget.h"
 #include "qd/perf/Profile.h"
 #include "qd/perf/Stages.h"
 
 namespace qd {
 
 // ---------------------------------------------------------------- FrameCache
+namespace {
+// Lock order: the list of caches, then one cache. Both are held for as long as it takes to unlink a frame.
+struct Caches {
+    std::mutex mutex;
+    std::vector<FrameCache*> all;
+};
+Caches& caches() {
+    static Caches* c = new Caches;  // never destroyed: a renderer may outlive static destruction
+    return *c;
+}
+std::atomic<size_t> g_cachedBytes{0};
+std::atomic<uint64_t> g_cacheClock{0};
+} // namespace
+
+FrameCache::FrameCache() {
+    std::lock_guard lock(caches().mutex);
+    caches().all.push_back(this);
+}
+
+FrameCache::~FrameCache() {
+    {
+        std::lock_guard lock(caches().mutex);
+        std::erase(caches().all, this);
+    }
+    clear();
+}
+
+size_t FrameCache::bytesInAll() { return g_cachedBytes.load(std::memory_order_relaxed); }
+
 ConstImagePtr FrameCache::get(uint64_t key) {
     std::lock_guard lock(m_mutex);
-    auto it = m_map.find(key);
+    const auto it = m_map.find(key);
     if (it == m_map.end()) return nullptr;
+    it->second->used = ++g_cacheClock;
     m_lru.splice(m_lru.begin(), m_lru, it->second);
-    return it->second->second;
+    return it->second->image;
 }
 
 void FrameCache::put(uint64_t key, ConstImagePtr img) {
     if (!img) return;
+    {
+        std::lock_guard lock(m_mutex);
+        if (const auto it = m_map.find(key); it != m_map.end()) drop(it->second);
+        const size_t bytes = img->memoryBytes();
+        m_lru.push_front({key, std::move(img), bytes, ++g_cacheClock});
+        m_map[key] = m_lru.begin();
+        g_cachedBytes += bytes;
+    }
+    makeRoom();
+}
+
+void FrameCache::makeRoom() {
+    if (bytesInAll() <= memory::pictureLimit(bytesInAll())) return;
+    std::lock_guard lock(caches().mutex);
+    const uint64_t limit = memory::pictureLimit(bytesInAll());
+    while (bytesInAll() > limit) {
+        FrameCache* from = nullptr;
+        uint64_t longest = UINT64_MAX;
+        for (FrameCache* c : caches().all)
+            if (const uint64_t used = c->oldest(); used < longest) longest = used, from = c;
+        if (!from) return;
+        from->dropOldest();
+    }
+}
+
+uint64_t FrameCache::oldest() {
     std::lock_guard lock(m_mutex);
-    if (auto it = m_map.find(key); it != m_map.end()) {
-        m_bytes -= it->second->second->pixelCount() * 16;
-        m_lru.erase(it->second);
-        m_map.erase(it);
-    }
-    m_bytes += img->pixelCount() * 16;
-    m_lru.emplace_front(key, std::move(img));
-    m_map[key] = m_lru.begin();
-    while (m_bytes > m_maxBytes && m_lru.size() > 1) {
-        auto& back = m_lru.back();
-        m_bytes -= back.second->pixelCount() * 16;
-        m_map.erase(back.first);
-        m_lru.pop_back();
-    }
+    return m_lru.empty() ? UINT64_MAX : m_lru.back().used;
+}
+
+void FrameCache::dropOldest() {
+    std::lock_guard lock(m_mutex);
+    if (!m_lru.empty()) drop(std::prev(m_lru.end()));
+}
+
+void FrameCache::drop(std::list<Entry>::iterator it) {
+    g_cachedBytes -= it->bytes;
+    m_map.erase(it->key);
+    m_lru.erase(it);
 }
 
 void FrameCache::clear() {
     std::lock_guard lock(m_mutex);
-    m_lru.clear();
-    m_map.clear();
-    m_bytes = 0;
+    while (!m_lru.empty()) drop(m_lru.begin());
 }
 
 // ---------------------------------------------------------------- Renderer
@@ -210,7 +264,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
     if (clip.kind == Clip::Kind::Generator) {
         if (!clip.generator) return ConstImagePtr{};
         RenderContext ctx;
-        ctx.time = clip.localTime(t);
+        ctx.time = clip.frameHold ? clip.frameHoldLocal : clip.localTime(t);  // a held generator stays on its frame
         ctx.rate = seq.frameRate;
         ctx.width = seq.width;  // generators author in sequence pixel space
         ctx.height = seq.height;
@@ -454,7 +508,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
 
     if (!clip.effects.empty()) {
         RenderContext ctx;
-        ctx.time = clip.localTime(sampleT);
+        ctx.time = clip.effectTime(sampleT);
         ctx.rate = seq.frameRate;
         ctx.width = aw;
         ctx.height = ah;
@@ -491,7 +545,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
     }
 
     // Place on a canvas with the clip's motion (fit-to-frame + user transform).
-    const Time lt = clip.localTime(t);
+    const Time lt = clip.effectTime(t);
     auto layer = std::make_shared<Image>(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
                           ? static_cast<float>(cw) / baseW
@@ -529,8 +583,14 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
     return ConstImagePtr(layer);
 }
 
+void Renderer::releaseIdleMemory() {
+    if (m_gpu && !m_gpu->lost()) m_gpu->releaseIdleMemory();
+    detail::releaseFramePool();
+}
+
 gpu::DevicePtr Renderer::gpuDevice() {
     if (!m_gpuChosen) { m_gpu = gpu::defaultDevice(); m_gpuChosen = true; }
+    if (m_gpu && m_gpu->lost()) m_gpu = gpu::replaceLostDevice(m_gpu);
     return m_gpu;
 }
 
@@ -562,7 +622,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     if (clip.kind == Clip::Kind::Generator) {
         if (!clip.generator) return gpu::TexturePtr{};
         RenderContext ctx;
-        ctx.time = clip.localTime(sampleT);
+        ctx.time = clip.frameHold ? clip.frameHoldLocal : clip.localTime(sampleT);
         ctx.rate = seq.frameRate;
         ctx.width = seq.width;
         ctx.height = seq.height;
@@ -588,7 +648,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
 
     if (!clip.effects.empty()) {
         RenderContext ctx;
-        ctx.time = clip.localTime(sampleT);
+        ctx.time = clip.effectTime(sampleT);
         ctx.rate = seq.frameRate;
         ctx.width = aw;
         ctx.height = ah;
@@ -650,7 +710,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         }
     }
 
-    const Time lt = clip.localTime(t);
+    const Time lt = clip.effectTime(t);
     auto layer = dev.create(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
                           ? static_cast<float>(cw) / baseW
@@ -714,8 +774,8 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
             continue;
         }
         if (!layer.value()) continue;
-        const Time lt = clip->localTime(ft);
-        dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(lt), clip->motion.blend);
+        const Time lt = clip->effectTime(ft);
+        dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(clip->localTime(ft)), clip->motion.blend);
     }
     applyAdjustmentGpu(dev, seq, seq.gradeClip(), canvas, ft, rs.quality);
     if (rs.forDisplay && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.downloadSrgb8(*canvas)));
@@ -725,6 +785,17 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
 }
 
 Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const RenderSettings& rs) {
+    try {
+        return renderFrameNow(seq, t, rs);
+    } catch (const std::bad_alloc&) {
+        m_cache.clear();
+        return makeError("not enough memory for this frame");
+    } catch (const std::exception& e) {
+        return makeError(e.what());
+    }
+}
+
+Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, const RenderSettings& rs) {
     m_interpOnGpu = rs.backend != RenderBackend::Cpu && gpuDevice() != nullptr;
     const int64_t frame = seq.frameRate.frameAt(t);
     const uint64_t key = hashKey(seq.id, deepRevision(seq), static_cast<uint64_t>(frame),
@@ -766,7 +837,15 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
 
     if (rs.backend != RenderBackend::Cpu) {
         if (auto dev = gpuDevice()) {
-            auto r = renderFrameGpu(*dev, seq, seq.frameRate.timeOfFrame(frame), rs);
+            // A card that is out of memory, or that the system has just reset, gives this frame up to the processor.
+            Result<ConstImagePtr> r = makeError("not rendered");
+            try {
+                r = renderFrameGpu(*dev, seq, seq.frameRate.timeOfFrame(frame), rs);
+            } catch (const std::bad_alloc&) {
+                r = makeError("the graphics card is out of memory");
+            } catch (const gpu::DeviceError& e) {
+                r = makeError(e.what());
+            }
             if (r) {
                 m_lastBackend = "GPU: " + dev->info().name;
                 m_cache.put(key, r.value());
@@ -774,6 +853,7 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
                 return r;
             }
             QD_WARN("GPU render failed ({}), falling back to CPU", r.error().message);
+            m_interpOnGpu = false;
         } else if (rs.backend == RenderBackend::Gpu) {
             return makeError("no GPU device available");
         }
@@ -799,11 +879,16 @@ Result<ConstImagePtr> Renderer::renderFrame(const Sequence& seq, Time t, const R
             continue;
         }
         if (!layer.value()) continue;
-        const Time lt = clip->localTime(ft);
-        ops::composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(lt),
+        const Time lt = clip->effectTime(ft);
+        ops::composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(clip->localTime(ft)),
                        clip->motion.blend);
     }
     applyAdjustmentCpu(seq, seq.gradeClip(), canvas, ft, rs.quality);
+    if (rs.forDisplay && t_nestDepth == 0) {
+        std::vector<uint8_t> px(size_t(w) * size_t(h) * 4);
+        canvas->toRGBA8(px.data(), w * 4);
+        canvas = std::make_shared<Image>(Image::fromRGBA8(std::move(px), w, h, w * 4));
+    }
     m_cache.put(key, canvas);
     remember();
     return ConstImagePtr(canvas);
@@ -1050,8 +1135,18 @@ Result<void> Renderer::exportImageSequence(const Sequence& seq, const ImageSeque
 Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& path, ExportOptions opts) {
     if (opts.encode.audioOnly) return exportAudioOnly(seq, path, opts);
     EncodeSettings es = opts.encode;
-    es.width = seq.width;
-    es.height = seq.height;
+    // Smaller than the sequence (720p of a 1080p edit): rendered at that size, as a preview at a lower resolution is.
+    float quality = 1.0f;
+    if (opts.width > 0 && opts.width < seq.width) {
+        quality = (float(opts.width) + 0.01f) / float(seq.width);
+        es.width = std::max(2, int(float(seq.width) * quality));
+        es.height = std::max(2, int(float(seq.height) * quality));
+        if (es.width % 2 || es.height % 2) return makeError("this size does not come to an even number of lines: " + std::to_string(es.width) + " x " + std::to_string(es.height));
+        opts.smartRender = false;
+    } else {
+        es.width = seq.width;
+        es.height = seq.height;
+    }
     es.frameRate = seq.frameRate;
     es.audioFormat = seq.audioFormat;
     auto writerR = createMediaWriter(path, es);
@@ -1125,7 +1220,9 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
     } ahead;
     ahead.next = f0;
     ahead.consumed = f0;
-    const int64_t window = int64_t(workers) * 2;  // frames rendered but not yet encoded, at most
+    // Frames rendered but not yet encoded, at most: two for each worker, fewer when they are large for this computer.
+    const uint64_t frameBytes = uint64_t(seq.width) * uint64_t(seq.height) * 4 * sizeof(float);
+    const int64_t window = int64_t(memory::picturesThatFit(frameBytes, size_t(workers) * 2, 2));
     std::vector<std::thread> pool;
     std::vector<std::unique_ptr<Renderer>> renderers;
     if (workers > 1) {
@@ -1145,7 +1242,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
                         f = ahead.next++;
                     }
                     Result<ConstImagePtr> img = ConstImagePtr{};  // copied by the encoder thread: nothing to render
-                    if (!copyFrame(f)) img = renderers[size_t(i)]->renderFrame(seq, seq.frameRate.timeOfFrame(f), {});
+                    if (!copyFrame(f)) img = renderers[size_t(i)]->renderFrame(seq, seq.frameRate.timeOfFrame(f), {quality});
                     std::lock_guard lk(ahead.m);
                     ahead.done.emplace(f, std::move(img));
                     ahead.cv.notify_all();
@@ -1175,7 +1272,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
             ahead.consumed = f + 1;
             ahead.cv.notify_all();
         } else {
-            img = copyFrame(f) ? Result<ConstImagePtr>(ConstImagePtr{}) : renderFrame(seq, t, {});
+            img = copyFrame(f) ? Result<ConstImagePtr>(ConstImagePtr{}) : renderFrame(seq, t, {quality});
         }
         if (!img) return img.error();
         bool copied = false;
@@ -1189,7 +1286,7 @@ Result<void> Renderer::exportSequence(const Sequence& seq, const std::string& pa
             }
         }
         if (!copied) {
-            if (!img.value()) img = renderFrame(seq, t, {});  // planned as a copy but the copy failed
+            if (!img.value()) img = renderFrame(seq, t, {quality});  // planned as a copy but the copy failed
             if (!img) return img.error();
             if (auto r = writer.writeVideo(*img.value()); !r) return r;
         }
@@ -1231,7 +1328,7 @@ bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string
     const Clip& c = *only;
     for (const auto& fx : c.effects)
         if (fx->enabled()) return false;
-    if (c.speed != Rational(1) || c.reverse || !c.timeRemap.empty()) return false;
+    if (c.speed != Rational(1) || c.reverse || !c.timeRemap.empty() || c.frameHold) return false;
     const Time lt = c.localTime(t);
     if (c.transitionIn && lt < c.transitionIn->duration) return false;
     const Vec2 pos = c.motion.position.valueAt(lt), scale = c.motion.scale.valueAt(lt), anchor = c.motion.anchor.valueAt(lt);

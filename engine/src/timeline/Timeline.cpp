@@ -321,6 +321,13 @@ Json Clip::toJson() const {
     if (!timeRemap.empty()) j["timeRemap"] = timeRemap.toJson();
     if (frameInterpolation != FrameInterpolation::Sampling)
         j["frameInterpolation"] = frameInterpolation == FrameInterpolation::Blending ? "blend" : "flow";
+    if (frameHold) {
+        Json h = Json::object();
+        h["source"] = timeToJson(*frameHold);
+        h["local"] = timeToJson(frameHoldLocal);
+        if (holdFilters) h["filters"] = true;
+        j["frameHold"] = std::move(h);
+    }
     Json m = Json::object();
     m["position"] = motion.position.toJson();
     m["scale"] = motion.scale.toJson();
@@ -377,6 +384,11 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     c->frameInterpolation = fi == "blend" ? FrameInterpolation::Blending
                             : fi == "flow" ? FrameInterpolation::OpticalFlow
                                            : FrameInterpolation::Sampling;
+    if (const Json& h = j.at("frameHold"); h.isObject()) {
+        c->frameHold = timeFromJson(h.at("source"));
+        c->frameHoldLocal = timeFromJson(h.at("local"));
+        c->holdFilters = h.at("filters").asBool(false);
+    }
     c->linkedPath = j.at("linkedPath").asString();
     c->linkedSequence = j.at("linkedSequence").asU64();
     c->start = timeFromJson(j.at("start"));

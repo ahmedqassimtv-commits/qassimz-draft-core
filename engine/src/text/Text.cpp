@@ -401,7 +401,31 @@ Result<Layout> layout(const TextStyle& st) {
     return layoutLocked(st, path);
 }
 
-Result<Image> render(const TextStyle& st, Vec2* origin) {
+namespace {
+
+bool shadowed(const TextStyle& st) {
+    return st.shadow.a > 0 && (st.shadowBlur > 0 || st.shadowOffset.x != 0 || st.shadowOffset.y != 0);
+}
+
+// How far a shadow reaches from the letter that throws it.
+float shadowReach(const TextStyle& st) {
+    return shadowed(st) ? st.shadowBlur * 1.5f + std::max(std::abs(st.shadowOffset.x), std::abs(st.shadowOffset.y)) : 0.0f;
+}
+
+Block blockOf(const TextStyle& st, const Layout& L) {
+    const int pad = int(std::ceil(std::max(0.0f, st.strokeWidth) + st.size * 0.5f + shadowReach(st)));
+    return {std::max(1, int(std::ceil(L.width)) + 2 * pad), std::max(1, int(std::ceil(L.height)) + 2 * pad), pad};
+}
+
+} // namespace
+
+Result<Block> measure(const TextStyle& st) {
+    auto l = layout(st);
+    if (!l) return l.error();
+    return blockOf(st, l.value());
+}
+
+Result<Image> render(const TextStyle& st, Vec2* origin, const Part* part) {
     const std::string path = resolveFont(st.family, st.weight, st.italic);
     if (path.empty()) return makeError("no font found for '" + st.family + "'");
     std::lock_guard lock(g_mutex);
@@ -415,12 +439,19 @@ Result<Image> render(const TextStyle& st, Vec2* origin) {
         faces.push_back(f);
     }
 
-    const bool hasShadow = st.shadow.a > 0 && (st.shadowBlur > 0 || st.shadowOffset.x != 0 || st.shadowOffset.y != 0);
+    const bool hasShadow = shadowed(st);
     const float sw = std::max(0.0f, st.strokeWidth);
-    const int pad = int(std::ceil(sw + st.size * 0.5f +
-                                  (hasShadow ? st.shadowBlur * 1.5f + std::max(std::abs(st.shadowOffset.x), std::abs(st.shadowOffset.y)) : 0)));
-    const int W = std::max(1, int(std::ceil(L.width)) + 2 * pad), H = std::max(1, int(std::ceil(L.height)) + 2 * pad);
-    if (origin) *origin = Vec2(float(pad), float(pad));
+    const Block block = blockOf(st, L);
+    Part p{0, 0, block.width, block.height};
+    if (part) {
+        const int reach = int(std::ceil(shadowReach(st))) + 1;
+        p = {std::clamp(part->x0 - reach, 0, block.width - 1), std::clamp(part->y0 - reach, 0, block.height - 1), 0, 0};
+        p.x1 = std::clamp(part->x1 + reach, p.x0 + 1, block.width);
+        p.y1 = std::clamp(part->y1 + reach, p.y0 + 1, block.height);
+    }
+    const int W = p.x1 - p.x0, H = p.y1 - p.y0;
+    const float left = float(block.pad - p.x0), top = float(block.pad - p.y0);
+    if (origin) *origin = Vec2(left, top);
     Mask fill(size_t(W) * H, 0.0f), stroke;
     if (sw > 0) stroke.assign(size_t(W) * H, 0.0f);
 
@@ -432,11 +463,13 @@ Result<Image> render(const TextStyle& st, Vec2* origin) {
     const float limit = std::clamp(st.reveal, 0.0f, 1.0f) * float(L.clusters);
     for (const PlacedGlyph& g : L.glyphs) {
         if (float(g.order) >= limit - 1e-4f) continue;
+        const float px = left + g.x, py = top + g.y;
+        // A line far above or below the part asked for: no need to draw its letters to find that out.
+        if (part && (py < -4.0f * st.size - sw || py > float(H) + 4.0f * st.size + sw)) continue;
         FT_Face face = faces[size_t(g.font)];
         if (FT_Load_Glyph(face, g.glyph, FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP) != 0) continue;
         FT_Glyph glyph = nullptr;
         if (FT_Get_Glyph(face->glyph, &glyph) != 0) continue;
-        const float px = float(pad) + g.x, py = float(pad) + g.y;
         const float fx = std::floor(px), fy = std::floor(py);
         FT_Vector delta{FT_Pos(std::lround((px - fx) * 64)), FT_Pos(-std::lround((py - fy) * 64))};
         FT_Glyph_Transform(glyph, nullptr, &delta);

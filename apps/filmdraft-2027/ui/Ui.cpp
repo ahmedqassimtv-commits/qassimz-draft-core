@@ -15,7 +15,7 @@ void Editor::text(std::string_view s, const Rect& r, float size, Color c, int we
     if (!m_c || s.empty()) return;
     // Arabic interface: the boards' own wording, in the Arabic font, with the board's +2 px for Arabic body text.
     // A string the mirrored boards do not show keeps its English and its font, so nothing is invented here.
-    const std::string shown = m_arabic ? arabicShown(s) : std::string(s);
+    const std::string shown = m_arabic && !own(s) ? arabicShown(s) : std::string(s);
     const bool ar = m_arabic && hasArabic(shown);
     TextStyle t;
     t.family = ar && m_arabicFont ? Fonts::arabic : (mono ? Fonts::numbers() : Fonts::ui());
@@ -30,9 +30,20 @@ void Editor::text(std::string_view s, const Rect& r, float size, Color c, int we
     (void)m_c->text(shown, r, t);
 }
 
+// A name somebody typed is theirs: a project called "Look" is not the word "Look" of the interface.
+bool Editor::own(std::string_view s) const {
+    return m_own || s == m_projectName || s == m_seqName || (m_editText && s == *m_editText);
+}
+
+void Editor::ownText(std::string_view s, const Rect& r, float size, Color c, int weight, int align, bool mono) {
+    m_own = true;
+    text(s, r, size, c, weight, align, mono);
+    m_own = false;
+}
+
 float Editor::measure(std::string_view s, float size, int weight, bool mono) {
     if (!m_c) return 0;
-    const std::string shown = m_arabic ? arabicShown(s) : std::string(s);
+    const std::string shown = m_arabic && !own(s) ? arabicShown(s) : std::string(s);
     const bool ar = m_arabic && hasArabic(shown);
     TextStyle t;
     t.family = ar && m_arabicFont ? Fonts::arabic : (mono ? Fonts::numbers() : Fonts::ui());

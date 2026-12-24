@@ -323,17 +323,28 @@ void Editor::paintExportQueue(const Rect& b) {
 
 // ---------------------------------------------------------------- Events
 void Editor::paintEvents(const Rect& b) {
-    float y = b.y;
-    m_c->pushClip({b.x, b.y, b.w, b.h - 31});
-    for (const auto& e : m_events) {
+    const float room = b.h - 31;
+    m_eventsScroll = std::clamp(m_eventsScroll, 0.f, std::max(0.f, float(m_events.size()) * 50 - room));
+    float y = b.y - m_eventsScroll;
+    m_c->pushClip({b.x, b.y, b.w, room});
+    hit({b.x, b.y, b.w, room}, "ev:list").wheel = [this](float notches, unsigned) { m_eventsScroll -= notches * 50; };
+    for (std::size_t i = 0; i < m_events.size(); ++i, y += 50) {
+        if (y + 50 < b.y) continue;
+        if (y > b.y + room) break;
+        const auto& e = m_events[i];
         const bool bad = e.title.find("fail") != std::string::npos || e.title.find("not") != std::string::npos ||
                          e.title.find("mismatch") != std::string::npos || e.title.find("offline") != std::string::npos;
         icon(bad ? "warn" : "info", {b.x + 12, y + 10, 16, 16}, bad ? C::peak : C::textMuted);
         text(e.title, {b.x + 36, y + 9, b.w - 100, 14}, 12, C::textStrong);
         text(e.detail, {b.x + 36, y + 27, b.w - 48, 13}, 11, C::textMuted);
         text(e.time, {b.right() - 50, y + 9, 40, 13}, 10.5f, C::textFaint, 400, 2);
-        y += 50;
-        if (y > b.bottom()) break;
+        if (measure(e.detail, 11) > b.w - 48) {  // more to say than the row has room for: all of it under the pointer
+            const float from = std::max(y, b.y), to = std::min(y + 50, b.y + room);
+            auto& h = hit({b.x, from, b.w, to - from}, "ev:" + std::to_string(i));
+            h.tip = shownText(e.title);
+            h.tipBody = e.detail;
+            h.wheel = [this](float notches, unsigned) { m_eventsScroll -= notches * 50; };
+        }
     }
     m_c->popClip();
     if (m_events.empty()) text("No events", {b.x, b.y + 40, b.w, 14}, 12, C::textOff, 400, 1);

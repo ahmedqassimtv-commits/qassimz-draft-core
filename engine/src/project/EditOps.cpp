@@ -4,10 +4,14 @@
 // (sorted, no overlaps, nothing before 0, no clip past its media). Anything wrong refuses the whole edit and
 // restores the tracks, so the tools never leave a half-done timeline. One edit = one undo step.
 #include <algorithm>
+#include <cmath>
+#include <complex>
+#include <numeric>
 #include <map>
 #include <optional>
 #include <set>
 
+#include "qd/media/Media.h"
 #include "qd/project/Project.h"
 
 namespace qd {
@@ -471,6 +475,167 @@ Result<void> Editor::switchAngle(Sequence& seq, const std::vector<ObjectId>& ang
                 if (c->start >= at && (!until || c->start < *until)) c->enabled = t->id == active;
         }
         return checkTimeline(seq, m_project->media);
+    });
+}
+
+
+// ---------------------------------------------------------------- Synchronize, Frame Hold Options
+
+namespace {
+
+// In-place radix-2 FFT (size a power of two); inverse when `inverse`.
+void fft(std::vector<std::complex<double>>& a, bool inverse) {
+    const std::size_t n = a.size();
+    for (std::size_t i = 1, j = 0; i < n; ++i) {
+        std::size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) std::swap(a[i], a[j]);
+    }
+    for (std::size_t len = 2; len <= n; len <<= 1) {
+        const double ang = 2 * 3.14159265358979323846 / double(len) * (inverse ? 1 : -1);
+        const std::complex<double> wl(std::cos(ang), std::sin(ang));
+        for (std::size_t i = 0; i < n; i += len) {
+            std::complex<double> w(1);
+            for (std::size_t k = 0; k < len / 2; ++k) {
+                const auto u = a[i + k], v = a[i + k + len / 2] * w;
+                a[i + k] = u + v;
+                a[i + k + len / 2] = u - v;
+                w *= wl;
+            }
+        }
+    }
+    if (inverse)
+        for (auto& x : a) x /= double(n);
+}
+
+constexpr int kEnvelopeRate = 1000;  // one envelope value per millisecond
+constexpr double kMaxSyncSeconds = 600;
+
+// The sound of a clip's part of its media as a loudness envelope: mean |sample| per millisecond, with its slow
+// level taken off (so a quiet and a loud recording of the same sound still match) and scaled to unit energy.
+Result<std::vector<double>> audioEnvelope(const Clip& c) {
+    if (c.kind != Clip::Kind::Media || c.mediaPath.empty()) return makeError("audio sync needs media clips");
+    if (c.hasTimeRemap()) return makeError("audio sync needs clips at normal speed");
+    auto reader = openMediaReader(c.mediaPath);
+    if (!reader) return reader.error();
+    if (!reader.value()->info().hasAudio) return makeError("\"" + c.name + "\" has no sound");
+    const int rate = 8000, per = rate / kEnvelopeRate;
+    const double seconds = std::min(c.duration.toDouble(), kMaxSyncSeconds);
+    std::vector<double> env;
+    env.reserve(std::size_t(seconds * kEnvelopeRate) + 1);
+    for (double t = 0; t < seconds; t += 1.0) {
+        auto block = reader.value()->audio(c.sourceIn + Time(Rational(int64_t(std::llround(t * 1000)), 1000)), std::size_t(rate), AudioFormat{rate, 1});
+        if (!block) return block.error();
+        const float* d = block.value().data();
+        const std::size_t frames = block.value().frames();
+        for (std::size_t i = 0; i + per <= frames && double(env.size()) < seconds * kEnvelopeRate; i += std::size_t(per)) {
+            double sum = 0;
+            for (int k = 0; k < per; ++k) sum += std::fabs(d[i + std::size_t(k)]);
+            env.push_back(sum / per);
+        }
+    }
+    if (env.size() < 50) return makeError("\"" + c.name + "\" is too short to sync by sound");
+    // take off the level over the last 50 ms
+    std::vector<double> out(env.size());
+    double run = 0;
+    constexpr std::size_t win = 50;
+    for (std::size_t i = 0; i < env.size(); ++i) {
+        run += env[i];
+        if (i >= win) run -= env[i - win];
+        out[i] = env[i] - run / double(std::min(i + 1, win));
+    }
+    const double energy = std::sqrt(std::inner_product(out.begin(), out.end(), out.begin(), 0.0));
+    if (energy <= 1e-12) return makeError("\"" + c.name + "\" is silent");
+    for (auto& v : out) v /= energy;
+    return out;
+}
+
+// How many milliseconds `other`'s sound comes after the same sound in `ref` (negative: before).
+long long soundLag(const std::vector<double>& ref, const std::vector<double>& other) {
+    std::size_t n = 1;
+    while (n < ref.size() + other.size()) n <<= 1;
+    std::vector<std::complex<double>> a(n), b(n);
+    std::copy(ref.begin(), ref.end(), a.begin());
+    std::copy(other.begin(), other.end(), b.begin());
+    fft(a, false);
+    fft(b, false);
+    for (std::size_t i = 0; i < n; ++i) a[i] = std::conj(a[i]) * b[i];
+    fft(a, true);  // a[k] = sum ref[i] * other[i + k] (k wraps for negative lags)
+    std::size_t best = 0;
+    for (std::size_t k = 1; k < n; ++k)
+        if (a[k].real() > a[best].real()) best = k;
+    return best < n / 2 ? static_cast<long long>(best) : static_cast<long long>(best) - static_cast<long long>(n);
+}
+
+}  // namespace
+
+Result<void> Editor::synchronize(Sequence& seq, const std::vector<ObjectId>& clipIds, SyncPoint by) {
+    if (clipIds.size() < 2) return makeError("select two or more clips to synchronize");
+    std::vector<ClipPtr> clips;
+    for (ObjectId id : clipIds) {
+        auto [track, clip] = seq.findClip(id);
+        if (!clip) return makeError("clip not found");
+        if (track->locked) return makeError("track is locked");
+        clips.push_back(clip);
+    }
+    const ClipPtr& ref = clips.front();
+    // Where each clip should start.
+    std::vector<Time> starts(clips.size(), ref->start);
+    if (by == SyncPoint::ClipEnd) {
+        for (std::size_t i = 0; i < clips.size(); ++i) starts[i] = ref->end() - clips[i]->duration;
+    } else if (by == SyncPoint::ClipMarker) {
+        auto markerAt = [](const Clip& c) -> std::optional<Time> {  // the first clip marker, on the timeline
+            if (c.markers.empty() || c.hasTimeRemap()) return std::nullopt;
+            return c.start + (c.markers.front().time - c.sourceIn);
+        };
+        const auto r = markerAt(*ref);
+        if (!r) return makeError("\"" + ref->name + "\" has no clip marker (or plays at another speed)");
+        for (std::size_t i = 0; i < clips.size(); ++i) {
+            const auto m = markerAt(*clips[i]);
+            if (!m) return makeError("\"" + clips[i]->name + "\" has no clip marker (or plays at another speed)");
+            starts[i] = clips[i]->start + (*r - *m);
+        }
+    } else if (by == SyncPoint::Audio) {
+        auto r = audioEnvelope(*ref);
+        if (!r) return r.error();
+        for (std::size_t i = 1; i < clips.size(); ++i) {
+            auto e = audioEnvelope(*clips[i]);
+            if (!e) return e.error();
+            const long long lag = soundLag(r.value(), e.value());  // its sound comes `lag` ms later than ref's
+            starts[i] = ref->start - Time(Rational(lag, kEnvelopeRate));
+        }
+    }
+    for (const auto& s : starts)
+        if (s < Time{}) return makeError("synchronizing would move a clip before the start of the sequence");
+    return edit(seq, "Synchronize", [this, &seq, clips, starts]() -> Result<void> {
+        std::set<ObjectId> moved;
+        for (std::size_t i = 0; i < clips.size(); ++i) {
+            const Time delta = starts[i] - clips[i]->start;
+            for (auto& l : membersOf(seq, clips[i]->id, m_linkedSelection))
+                if (moved.insert(l.clip->id).second) l.clip->start += delta;
+        }
+        for (const auto& t : allTracks(seq)) t->sortClips();
+        return checkTimeline(seq, m_project->media);
+    });
+}
+
+Result<void> Editor::setFrameHold(Sequence& seq, ObjectId clipId, bool on, Time at, bool holdFilters) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    if (track->locked) return makeError("track is locked");
+    if (on && !clip->contains(at)) return makeError("the frame to hold is not in the clip");
+    const Time frame = seq.frameRate.frameDuration();
+    return modifyClip(seq, clipId, on ? "Frame Hold" : "Remove Frame Hold", [on, at, holdFilters, frame](Clip& c) {
+        if (!on) {
+            c.frameHold.reset();
+            c.holdFilters = false;
+            return;
+        }
+        c.frameHold.reset();  // the frame it shows now, without an earlier hold
+        c.frameHold = c.kind == Clip::Kind::Generator ? c.localTime(at) : c.sourceFrameTime(at, frame);
+        c.frameHoldLocal = c.localTime(at);
+        c.holdFilters = holdFilters;
     });
 }
 

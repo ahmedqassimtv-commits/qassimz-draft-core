@@ -246,7 +246,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     } else if (!program && m_src.offline) {
         // Board States: Media Offline in the Source monitor - the file's name, where it was, and Link Media…
         text("Media Offline", {pic.x, pic.y + pic.h / 2 - 42, pic.w, 28}, 20, C::renderRed, 700, 1);
-        text(m_src.name, {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::text, 400, 1);
+        ownText(m_src.name, {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::text, 400, 1);
         text(m_src.path, {pic.x + 8, pic.y + pic.h / 2 + 12, pic.w - 16, 14}, 11, C::textMuted, 400, 1);
         const float lw = measure("Link Media…", 12, 600) + 32;
         const Rect link{std::round(pic.x + (pic.w - lw) / 2), pic.y + pic.h / 2 + 40, lw, 24};
@@ -299,10 +299,11 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const std::string tcPos = timecode(pos, fps), tcDur = timecode(dur, fps);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
     const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = std::ceil(measure(zoomLabel(), 11)) + 30;
+    const float chipW = std::max(46.f, std::ceil(measure(qualityLabel(program ? m_quality : m_sourceQuality), 11)) + 28);
     // Where the row has no air left for all of it the wrench goes: its menu is the picture's right-click too.
-    const bool wrench = b.w - 2 * S::monitorSide - tcw - durw - fitW - 46 - 14 >= 5 * 10;
+    const bool wrench = b.w - 2 * S::monitorSide - tcw - durw - fitW - chipW - 14 >= 5 * 10;
     const float wrenchX = wrench ? durRight - durw - 12 - 14 : durRight - durw;
-    const float chipW = 46, chipX = wrenchX - 12 - chipW;
+    const float chipX = wrenchX - 12 - chipW;
     float fitX = edge + tcw + S::stripInset;
     if (fitX + fitW > chipX - 8) fitX = std::max(edge + tcw + 4, chipX - 8 - fitW);
     // Five pixels of slack on the position too: the same measured-box defect, and at the minimum width it showed
@@ -841,9 +842,9 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
             const bool open = !m_collapsedBins.count(r.id);
             icon(open ? "chevron-down" : "chevron-right", {x, y + 8, 10, 10}, C::textMuted);
             icon("folder", {x + 14, y + 7, 12, 12}, C::textMuted);
-            text(r.name, {x + 30, y + 5, std::max(40.f, area.right() - x - 34), 14}, 12, C::text);
+            ownText(r.name, {x + 30, y + 5, std::max(40.f, area.right() - x - 34), 14}, 12, C::text);
         } else {
-            text(r.name, {x, y + 5, 185, 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
+            ownText(r.name, {x, y + 5, 185, 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
             auto cell = [&](float cx, const std::string& s, bool strong = false) {
                 if (area.x + cx > area.right() - 10) return;
                 text(s, {area.x + cx, y + 6, 110, 13}, 11, r.offline ? C::renderRed : strong ? C::text : C::textMuted);
@@ -901,7 +902,7 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
             icon("folder", {x + (tw - side) / 2, y + (th - side) / 2, side, side}, C::textMuted);
             std::size_t inside = 0;
             for (const auto& m : m_media) inside += m.bin == r.id;
-            text(r.name, {x, y + th + 9, tw - 24, 14}, 11.5f, C::text);
+            ownText(r.name, {x, y + th + 9, tw - 24, 14}, 11.5f, C::text);
             text(std::to_string(inside), {x, y + th + 9, tw, 14}, 11, C::textMuted, 400, 2);
             m_binPlaces.push_back({r.id, tile});
             auto& h = hit({tile.x, std::max(tile.y, area.y), tile.w, std::max(0.f, std::min(tile.bottom() + 26, area.bottom()) - std::max(tile.y, area.y))}, id);
@@ -939,7 +940,7 @@ void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& r
         std::string d = m.still ? std::string() : timecode(m.duration, m.fps > 0 ? m.fps : m_fps);
         while (d.size() > 4 && (d[0] == '0' || d[0] == ':')) d.erase(0, 1);  // 5:00, 57:37:19
         const float dw = d.empty() ? 0 : std::ceil(measure(d, 11)) + 2;
-        text(m.name, {x, y + th + 9, tw - dw - 8, 14}, 11.5f, m.online ? C::text : C::renderRed);
+        ownText(m.name, {x, y + th + 9, tw - dw - 8, 14}, 11.5f, m.online ? C::text : C::renderRed);
         if (!d.empty()) text(d, {x + tw - dw, y + th + 9, dw, 14}, 11, C::textMuted, 400, 2);
         if (int(i) == m_selectedMedia) m_c->strokeRoundRect(tile, 3, 2, T(C::accent));
         else if (hot(id)) m_c->strokeRoundRect(tile, 3, 1, T(C::textMuted));
@@ -1381,7 +1382,7 @@ void Editor::paintTimeline(const Rect& b) {
         }
         if (c.remapped && t.video) name += " · Time Remapping ▾";
         const Color nameColor = offline ? rgb(0xF2A0A0) : C::white;
-        text(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (c.fx ? 26 : 12)), 13},
+        ownText(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (c.fx ? 26 : 12)), 13},
              t.video ? 11.f : 10.5f, dim(nameColor));
         if (offline && r.w > 40) icon("warn", {r.right() - 34, r.y + 2, 12, 12}, rgb(0xF2A0A0));
         if (!offline && !c.media.empty() && m_proxiesOn && r.w > 90 && proxyFor(c.media)) {  // "PROXY" while a proxy plays
@@ -1746,15 +1747,16 @@ void Editor::paintMeters(const Rect& b) {
     // Two bars and their scale beside them; over each a lamp that is lit once the sound has gone past full scale, and
     // under it the channel's letter. A strip too narrow for both keeps the bars and drops the scale's marks.
     const float lamp = b.y + S::stripTop, top = lamp + 9, bottom = b.bottom() - 34, h = bottom - top;
-    const float scaleW = 34, barW = std::clamp((b.w - scaleW - S::stripInset) / 2 - 1, 5.f, 18.f);
+    const bool scale = b.w >= 46;
+    const float scaleW = scale ? 34.f : 12.f, barW = std::clamp((b.w - scaleW - S::stripInset) / 2 - 1, 5.f, 18.f);
     const float x0 = std::round(b.x + std::max(4.f, (b.w - scaleW - 2 * barW - 1) / 2)), sx = x0 + 2 * barW + 4;
     const auto yOf = [&](double db) { return top + float(std::clamp(-db / 60.0, 0.0, 1.0)) * h; };
     for (int db = 0; db > -60; db -= h > 330 ? 1 : 2) {
         const bool named = db % 6 == 0;
         m_c->fillRect({sx, std::round(yOf(db)), named ? 6.f : 3.f, 1}, T(named ? C::rulerMajor : C::rulerMinor));
-        if (named) text(std::to_string(db), {sx + 7, yOf(db) - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
+        if (named && scale) text(std::to_string(db), {sx + 7, yOf(db) - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
     }
-    text("dB", {sx + 7, bottom - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
+    if (scale) text("dB", {sx + 7, bottom - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
     for (int ch = 0; ch < 2; ++ch) {
         const float x = x0 + float(ch) * (barW + 1), held = m_peakHold[std::size_t(ch)], v = m_peaks[std::size_t(ch)];
         m_c->fillRect({x, lamp, barW, 7}, T(held >= 0.9999f ? C::meterRed : C::meterBack));

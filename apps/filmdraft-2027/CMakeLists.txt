@@ -2,7 +2,7 @@
 # through the C API only (EffectDraftCore.dll). The JSON the API returns is read with the engine's JSON source,
 # compiled into the program (the DLL exports no C++).
 # The interface: drawing, input, commands, the workspace (no window system in it).
-add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Arabic.cpp ui/Panels.cpp ui/PropertiesPanel.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/LumetriPanel.cpp ui/ColorMode.cpp ui/ColorMasks.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/Workspace.cpp ui/TimelineEdit.cpp ui/TimelineClips.cpp ui/TimelineLines.cpp ui/TrackHeader.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/AcceptanceScript.cpp ui/EffectsSweep.cpp ui/TitleEdit.cpp)
+add_library(filmdraft2027_ui STATIC ui/Editor.cpp ui/Frame.cpp ui/FirstRun.cpp ui/Arabic.cpp ui/Panels.cpp ui/PropertiesPanel.cpp ui/EffectControls.cpp ui/PanelsMore.cpp ui/Dialogs.cpp ui/Modes.cpp ui/ColorAudio.cpp ui/LumetriPanel.cpp ui/ColorMode.cpp ui/ColorMasks.cpp ui/Graphics.cpp ui/PrefsPages.cpp ui/EffectsPanel.cpp ui/MorePanels.cpp ui/Shortcuts.cpp ui/Palette.cpp ui/Tooltips.cpp ui/AccountUi.cpp ui/Workspace.cpp ui/TimelineEdit.cpp ui/TimelineClips.cpp ui/TimelineLines.cpp ui/TrackHeader.cpp ui/TrimMode.cpp ui/ReferenceMonitor.cpp ui/Multicam.cpp ui/MonitorButtons.cpp ui/ClipDialogs.cpp ui/LinkMedia.cpp ui/CrashRecovery.cpp ui/Ui.cpp ui/AcceptanceScript.cpp ui/EffectsSweep.cpp ui/TitleEdit.cpp ui/FxNames.cpp)
 target_include_directories(filmdraft2027_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/ui ${PROJECT_SOURCE_DIR}/sdk/include
   ${PROJECT_SOURCE_DIR}/engine/include)
 target_link_libraries(filmdraft2027_ui PUBLIC draftui EffectDraftCore)
@@ -71,6 +71,14 @@ endforeach()
 set(FILMDRAFT_APP_ICON ${CMAKE_CURRENT_SOURCE_DIR}/assets/filmdraftpro.ico)
 set(FILMDRAFT2027_RC ${CMAKE_CURRENT_BINARY_DIR}/FilmDraftPro2027.rc)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/FilmDraftPro2027.rc.in ${FILMDRAFT2027_RC} @ONLY)
+
+# The interface into pictures, with a list of the texts that do not fit (developers, Linux; see draftui/CMakeLists.txt).
+if(QD_UI_PICTURES AND NOT WIN32)
+  add_executable(qd-ui-pictures ${PROJECT_SOURCE_DIR}/tools/draftui/ui_pictures.cpp)
+  target_link_libraries(qd-ui-pictures PRIVATE filmdraft2027_ui qd_core EffectDraftCore)
+  target_include_directories(qd-ui-pictures PRIVATE ${PROJECT_SOURCE_DIR}/draftui/src)
+  target_compile_definitions(qd-ui-pictures PRIVATE QD_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+endif()
 
 if(NOT (WIN32 AND MSVC AND QD_BUILD_APPS))
   return()

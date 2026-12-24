@@ -30,7 +30,6 @@ std::string titleCase(const std::string& s) {  // the menu bar's "GRAPHICS AND T
 std::vector<Editor::PaletteItem> Editor::paletteItems(const std::string& query) {
     std::vector<PaletteItem> out;
     const std::string q = lower(query);
-    if (q.empty()) return out;
     // commands: every enabled row of the menu bar, with its path
     std::function<void(const std::vector<MenuItem>&, const std::string&)> walk = [&](const std::vector<MenuItem>& items, const std::string& path) {
         for (const auto& it : items) {
@@ -40,6 +39,7 @@ std::vector<Editor::PaletteItem> Editor::paletteItems(const std::string& query) 
                 continue;
             }
             if (!it.enabled || lower(it.label).find(q) == std::string::npos) continue;
+            if (q.empty() && it.shortcut.empty()) continue;  // before a word is typed: the commands worth a key
             PaletteItem p;
             p.section = "COMMANDS";
             p.label = it.label;
@@ -50,6 +50,7 @@ std::vector<Editor::PaletteItem> Editor::paletteItems(const std::string& query) 
         }
     };
     for (std::size_t i = 0; i < m_menus.menuBar.size(); ++i) walk(barItems(int(i)), titleCase(m_menus.menuBar[i].title));
+    if (q.empty()) return out;
     // the tools and other keyboard commands that are not in a menu
     for (const auto& [c, k] : m_keys)
         if (lower(c).find(q) != std::string::npos &&

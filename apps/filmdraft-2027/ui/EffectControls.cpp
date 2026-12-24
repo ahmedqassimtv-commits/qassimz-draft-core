@@ -34,8 +34,24 @@ std::vector<std::string> effectRowPlan(const Json& spec, const std::vector<std::
     };
     std::vector<bool> used(engineLabels.size(), false);
     std::vector<std::string> plan;
+    const std::string type = spec.at("engine").isString() ? spec.at("engine").asString() : std::string();
     for (const auto& row : spec.at("rows").isArray() ? spec.at("rows").asArray() : Json::Array{}) {
-        const std::string want = norm(row.at("label").asString());
+        const std::string label = row.at("label").asString();
+        // The table first: the two sides often name the same parameter differently ("Black Input Level" and "Input
+        // Black"), and a pair there says which engine parameter this board row is. Without one, the exact match below
+        // is the only thing that can decide, and a row that still does not match is drawn disabled with its reason.
+        bool planned = false;
+        if (const char* mapped = fxEngineName(type, label)) {
+            for (std::size_t i = 0; i < engineLabels.size(); ++i)
+                if (!used[i] && engineLabels[i] == mapped) {
+                    used[i] = true;
+                    plan.push_back("live:" + std::to_string(i));
+                    planned = true;
+                    break;
+                }
+        }
+        if (planned) continue;
+        const std::string want = norm(label);
         int match = -1;
         for (std::size_t i = 0; i < engineLabels.size(); ++i)
             if (!used[i] && norm(engineLabels[i]) == want) {
@@ -418,8 +434,12 @@ void Editor::paintEffectControls(const Rect& b) {
                     text(rowRef.label, {b.x + 40, y + 5, 110, 14}, 12, C::textOff);
                     text(rowRef.value.empty() ? std::string("-") : rowRef.value, {b.x + 156, y + 5, S::fit(split - b.x - 170), 14}, 11,
                          C::textOff);
+                    // The reason says what is true rather than what is convenient. "The engine does not implement this
+                    // parameter" is wrong for most of these rows: the engine's effect of that name exists and carries
+                    // different parameters, and the board's effect of that name carries these. The person reading it
+                    // needs to know the two are not the same effect, not that the program is broken.
                     hit({b.x + 32, y, b.w - 32, 24}, "ec:missing:" + fx.at("id").asString() + rowRef.label).tipWhy =
-                        "The engine does not implement this parameter yet.";
+                        "The engine's effect of this name carries different parameters, so this row has nothing behind it yet.";
                     m_c->fillRect({split, y, 1, 24}, T(kLine));
                     y += 24;
                     continue;

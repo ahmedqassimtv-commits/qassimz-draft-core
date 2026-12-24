@@ -354,7 +354,7 @@ void Editor::paintColorControls(const Rect& b) {
     const float top = b.y + (low ? 38.f : 66.f), space = right - left;
     const Rect field{b.x + toolW + 1, top, b.right() - 41 - (b.x + toolW + 1), b.bottom() - top};
     // Ten controls, three columns of small buttons, two gaps: closer together where there is less room, never touching.
-    const float sideW = 30, step = std::clamp((space - 3 * sideW - 2 * 26) / 10, 52.f, 76.f), gap = std::max(20.f, std::min(44.f, (space - 3 * sideW - 10 * step) / 2));
+    const float sideW = 30, step = std::clamp((space - 3 * sideW - 2 * 26) / 10, 48.f, 76.f), gap = std::max(14.f, std::min(44.f, (space - 3 * sideW - 10 * step) / 2));
     const float full = 3 * sideW + 10 * step + 2 * gap;
     m_cm.scroll = std::clamp(m_cm.scroll, 0.f, std::max(0.f, full - space));
     float gx = full < space ? std::round(left + (space - full) / 2) : left - m_cm.scroll;
@@ -367,6 +367,10 @@ void Editor::paintColorControls(const Rect& b) {
     const std::vector<double> hues = colourHues();
     m_cm.hue = std::clamp(m_cm.hue, 0, std::max(0, int(hues.size()) - 1));
 
+    // Where the controls stand closest, the words that would touch their neighbours are shorter; the group's title says the rest.
+    const auto narrow = [](std::string_view label) -> std::string_view {
+        return label == "Temperature" ? "Temp" : label == "Sat Shift" ? "Sat" : label == "Hue Shift" ? "Hue" : label == "Luma Shift" ? "Luma" : label;
+    };
     const auto group = [&](const char* title, const char* silent, auto&& knobs, const std::function<std::string(const Knob&)>& keyOf, const std::function<std::string(const Knob&)>& sideOf, bool wand) {
         const float x0 = gx + sideW;
         const bool off = colourValue(std::string(silent) + "Off", 0) > 0.5;
@@ -437,7 +441,7 @@ void Editor::paintColorControls(const Rect& b) {
                 }
                 hit({cx - step / 2 + 2, cy + r, step - 4, 10}, id);  // between the control and its buttons is still the control
             } else {
-                text(k.label, {cx - step / 2 - 2, ly, step + 4, 14}, step < 60 ? 10.5f : 11.5f, silentNow ? C::textOff : moved || held ? C::textStrong : C::textMuted, moved ? 600 : 400, 1);
+                text(step < 60 ? narrow(k.label) : k.label, {cx - step / 2 - 2, ly, step + 4, 14}, step < 60 ? 10.5f : 11.5f, silentNow ? C::textOff : moved || held ? C::textStrong : C::textMuted, moved ? 600 : 400, 1);
             }
             if (std::string_view(k.id) == "temperature") {  // from something in the picture that should be grey
                 const Rect q{cx - r - 9, cy - r - 9, 20, 20};
@@ -828,7 +832,7 @@ void Editor::paintClipGrid(const Rect& b) {
             icon("cm-contrast", {r.right() - 20, r.y + 7, 13, 13}, rgb(0xF0F0F0));
         }
         m_c->strokeRoundRect({r.x - 1, r.y - 1, r.w + 2, r.h + 2}, 5, here ? 2.f : 1.f, T(here ? C::accent : hot(id) ? C::textMuted : C::fieldRing));
-        text(c.name, {r.x, r.bottom() + 5, r.w, 14}, 11, here ? C::textStrong : C::textMuted);
+        ownText(c.name, {r.x, r.bottom() + 5, r.w, 14}, 11, here ? C::textStrong : C::textMuted);
         auto& h = hit({r.x, r.y, r.w, ch}, id, Cursor::Hand);
         h.tip = c.name;
         h.down = [this, clip = c.id, start = c.start, end = c.start + c.duration](const Mouse&) {

@@ -132,6 +132,12 @@ public:
     // (pitch moves with speed, silence while frozen).
     TimeRemapCurve timeRemap;
     FrameInterpolation frameInterpolation = FrameInterpolation::Sampling;
+    // Frame Hold Options (Premiere): the picture stays on one frame for the whole clip. frameHold = the source
+    // time held (media, linked and nested clips; for a generator its clip-local time); frameHoldLocal = the
+    // clip-local time of that frame. holdFilters also stops effects and motion at frameHoldLocal. Audio plays on.
+    std::optional<Time> frameHold;
+    Time frameHoldLocal;
+    bool holdFilters = false;
 
     // Video
     ClipMotion motion;
@@ -157,6 +163,8 @@ public:
     Time end() const { return start + duration; }
     bool contains(Time t) const { return t >= start && t < end(); }
     Time localTime(Time t) const { return t - start; }
+    // The clip-local time effects, motion and a generator are evaluated at (Frame Hold with Hold filters: fixed).
+    Time effectTime(Time t) const { return frameHold && holdFilters ? frameHoldLocal : localTime(t); }
     bool hasTimeRemap() const { return reverse || speed != Rational(1) || !timeRemap.empty(); }
     Time sourceSpan() const { return timeRemap.empty() ? duration * speed : timeRemap.offsetAt(duration); }
     // Source time at timeline time t (continuous mapping; reverse maps start -> end of the range).
@@ -167,6 +175,7 @@ public:
     // Source time of the picture shown for the timeline frame [t, t + frameDuration).
     // Reverse shows the first moment of the source interval that frame covers.
     Time sourceFrameTime(Time t, Time frameDuration) const {
+        if (frameHold) return *frameHold;
         if (!timeRemap.empty() || !reverse) return sourceTime(t);
         const Time s = sourceIn + (duration - (t - start) - frameDuration) * speed;
         return s < sourceIn ? sourceIn : s;

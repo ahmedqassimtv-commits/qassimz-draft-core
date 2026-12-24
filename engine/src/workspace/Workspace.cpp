@@ -586,9 +586,10 @@ Result<Workspace> preset(const std::string& app, const std::string& name) {
                 split(true, {384, 48, 912, 76}, kids(stack({"project", "media_browser", "effects", "markers", "history"}),
                                                      stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
         } else if (name == "Assembly") {
-            w.root = split(false, {0.78f, 0.22f}, kids(
-                split(true, {220, 1400, 300}, kids(stack({"project"}), stack({"media_browser"}), stack({"clip_inspector"}))),
-                stack({"storyboard", "timeline"})));
+            // Choosing takes and laying them down: the clips as large as they get beside the picture, over the timeline.
+            w.root = split(false, {470, 348}, kids(
+                split(true, {900, 700}, kids(stack({"project", "media_browser"}), stack({"program", "source"}))),
+                split(true, {48, 1300, 76}, kids(stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
         } else if (name == "Color") {
             // Color Mode: the picture as large as it gets over its controls; the clip's numbers and the clips beside it.
             w.root = split(true, {1546, 370}, kids(
@@ -601,8 +602,8 @@ Result<Workspace> preset(const std::string& app, const std::string& name) {
                 stack({"lumetri_color", "properties"})));
         } else if (name == "Effects") {
             w.root = split(false, {0.55f, 0.45f}, kids(
-                split(true, {260, 1320, 340}, kids(stack({"effects", "project"}), stack({"program"}), stack({"effect_controls"}))),
-                split(true, {0.5f, 0.5f}, kids(stack({"graph_editor"}), stack({"timeline"})))));
+                split(true, {300, 700, 560}, kids(stack({"effects", "project"}), stack({"program"}), stack({"effect_controls"}))),
+                split(true, {48, 1300, 76}, kids(stack({"tools"}), stack({"timeline"}), stack({"audio_meters"})))));
         } else if (name == "Audio") {
             // Board "Audio": the mixers 536 | Program 520 over the timeline (380 / 438), Audio Meters 44, Essential Sound 320.
             w.root = split(true, {1060, 44, 320}, kids(

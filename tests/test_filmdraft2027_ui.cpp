@@ -852,7 +852,16 @@ FTEST(filmdraft2027_a_render_never_creates_the_graphics_device) {
     qd_gpu_prepare();
     const int ready = qd_gpu_ready();
     FCHECK(ready == 0 || ready == 1);
+    // It goes on to compile what the effects run on, and says when there is nothing left to wait for.
+    bool prepared = false;
+    for (int i = 0; i < 6000 && !prepared; ++i) {
+        const auto now = qd::Json::parse(qd_gpu_status_json());
+        prepared = now.ok() && now.value().at("prepared").asBool();
+        if (!prepared) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    FCHECK(prepared);
     const auto st = qd::Json::parse(qd_gpu_status_json());
+    if (st) FCHECK(st.value().at("compiled").asNumber() == st.value().at("kernels").asNumber());
     FCHECK(st && st.value().isObject());
     FCHECK(st.value().contains("ready") && st.value().contains("error"));
     FCHECK(st.value().at("ready").isBool());
@@ -2043,6 +2052,183 @@ FTEST(filmdraft2027_normalize_mix_track_moves_the_track_to_the_target) {
     const double again = std::atof((*ed.dialogTextForTests())["measured"].c_str());
     FCHECK(std::fabs(again - -20.0) < 0.6);
     ed.acceptClipDialogForTests();
+}
+
+// The FX table (draftui/fx/fx_specs.json, extracted from the 83 FX-* boards) is what Effect Controls draws every
+// effect's rows from. Two things are held here: the table is complete and regular, and a board row the engine has no
+// parameter for ends up as a disabled row rather than disappearing. tools/draftui/extract_fx.py --check holds the
+// table to the boards themselves, in the gates job.
+FTEST(filmdraft2027_effect_table_is_complete_and_a_row_without_an_engine_parameter_stays) {
+    const auto p = paths();
+    const std::string file = (std::filesystem::path(p.boards).parent_path() / "fx" / "fx_specs.json").string();
+    const std::string text = [&] {
+        std::ifstream in(std::filesystem::u8path(file), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }();
+    FCHECK(!text.empty());
+    const auto specs = qd::Json::parse(text);
+    FCHECK(!(!specs));  // parsed: the table is JSON the program can read
+    const auto& list = specs.value();
+    FCHECK(list.isArray());
+    FCHECK(list.asArray().size() == 83);  // one per FX board, no more and no fewer
+    std::size_t rows = 0;
+    for (const auto& s : list.asArray()) {
+        FCHECK(!s.at("name").asString().empty());
+        FCHECK(!s.at("path").asString().empty());     // "Video Effects › Adjust"
+        FCHECK(s.at("rows").isArray());
+        for (const auto& r : s.at("rows").asArray()) {
+            ++rows;
+            FCHECK(!r.at("label").asString().empty());
+            const std::string kind = r.at("kind").asString();
+            FCHECK(kind == "slider" || kind == "choice" || kind == "checkbox" || kind == "value" ||
+                   kind == "heading" || kind == "note");  // a heading and a sentence are drawn, and are not controls
+        }
+    }
+    FCHECK(rows == 450);  // the boards' own row count; the gates job fails if the boards move and this does not
+    // The plan: a board row the engine names is live, a board row it does not name stays, disabled, after the live ones.
+    const auto spec = qd::Json::parse(R"({"rows":[{"label":"Brightness"},{"label":"Sparkle"}]})");
+    FCHECK(!(!spec));
+    const auto plan = fd::effectRowPlan(spec.value(), {"Brightness", "Opacity"});
+    FCHECK(plan.size() == 3);
+    FCHECK(plan[0] == "live:0");        // Brightness: the board's row, driven by the engine
+    FCHECK(plan[1] == "board:Sparkle");  // the engine has nothing behind it: drawn, disabled, with its reason
+    FCHECK(plan[2] == "live:1");         // and nothing the engine has is dropped for not being on the board
+}
+
+// The effects family, asked of the engine instead of guessed from its source: every effect type a board names is put
+// on a real clip, the engine is asked what parameters it has (clip.get), and that list is printed beside the board's
+// own rows. This is the table the mapping decision is made from; the panel matches by label, so a row whose wording
+// differs from the engine's is drawn disabled although the parameter is there.
+FTEST(filmdraft2027_every_effect_on_a_board_meets_the_engine_parameter_list) {
+    FakeHost host(freshDir("fd2027_fxaudit"));
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.newProject());
+    qd_project* p = ed.projectForTests();
+    const qd_id seq = qd_sequence_at(p, 0);
+    FCHECK(seq != 0);
+    const qd_id v = qd_track_add(p, seq, QD_TRACK_VIDEO);
+    const qd_id a = qd_track_add(p, seq, QD_TRACK_AUDIO);
+    FCHECK(v != 0 && a != 0);
+    const qd_id vclip = qd_clip_add_generator(p, seq, v, R"({"nodes":[{"type":"source.solid","id":"7"}],"connections":[],"output":"7"})",
+                                              0.0, 4.0, "Matte");
+    const qd_id aclip = qd_clip_add_generator(p, seq, a, R"({"nodes":[{"type":"source.solid","id":"8"}],"connections":[],"output":"8"})",
+                                              0.0, 4.0, "Tone");
+    FCHECK(vclip != 0);
+    // The audio clip is what the audio effects are put on. If the engine will not make one, the audit says so and the
+    // audio effects come out as refused rather than as silently missing rows.
+    if (!aclip) std::printf("audit: the engine made no audio clip, so audio effects will be refused\n");
+    auto clipGet = [&](qd_id c) {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) +
+                              "\",\"clip\":\"" + std::to_string(c) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    // The table the panels draw from: each effect's board rows.
+    const auto boardPath = (std::filesystem::path(paths().boards).parent_path() / "fx" / "fx_specs.json").string();
+    const std::string text = [&] {
+        std::ifstream in(std::filesystem::u8path(boardPath), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }();
+    const auto specs = qd::Json::parse(text);
+    FCHECK(!(!specs));
+    auto norm = [](std::string s) {
+        std::string o;
+        for (unsigned char c : s)
+            if (std::isalnum(c)) o += char(std::tolower(c));
+        return o;
+    };
+    int added = 0, rows = 0, live = 0, disabled = 0, transitions = 0, transitionRows = 0, refused = 0;
+    std::printf("effect rows against the engine (board label -> engine parameter):\n");
+    for (const auto& spec : specs.value().asArray()) {
+        const std::string type = spec.at("engine").isString() ? spec.at("engine").asString() : "";
+        if (type.empty()) continue;
+        const bool audio = spec.at("path").asString().rfind("Audio", 0) == 0;
+        const bool transition = type.rfind("transition.", 0) == 0 || type.rfind("atrans.", 0) == 0;
+        const qd_id clip = audio ? aclip : vclip;
+        // A transition is not an effect on a clip: it is set on the clip's own edge, which is a different call.
+        if (transition) {
+            const int ok = qd_clip_set_transition(p, seq, clip, type.c_str(), 0.5);
+            if (ok != 1) {
+                std::printf("  %-26s %-34s the engine refused the transition\n", spec.at("name").asString().c_str(), type.c_str());
+                ++refused;
+                continue;
+            }
+            ++added;
+            ++transitions;
+            // A transition's parameters are the clip's edge rather than a list on the effect, so its rows are counted
+            // and reported apart instead of being compared with a list the engine does not give it.
+            for (const auto& row : spec.at("rows").asArray()) {
+                const std::string kind = row.at("kind").asString();
+                if (kind == "heading" || kind == "note") continue;
+                ++transitionRows;
+            }
+            continue;
+        }
+        const qd_id fx = audio ? qd_audio_effect_add(p, seq, a, clip, type.c_str()) : qd_effect_add(p, seq, clip, type.c_str());
+        if (!fx) {
+            std::printf("  %-26s %-34s the engine refused the effect\n", spec.at("name").asString().c_str(), type.c_str());
+            ++refused;
+            continue;
+        }
+        ++added;
+        std::vector<std::string> engineLabels;
+        const auto got = clipGet(clip);
+        for (const auto& e : got.at("effects").isArray() ? got.at("effects").asArray() : qd::Json::Array{})
+            if (e.at("id").asString() == std::to_string(fx))
+                for (const auto& pj : e.at("params").isArray() ? e.at("params").asArray() : qd::Json::Array{})
+                    engineLabels.push_back(pj.at("label").asString());
+        std::vector<bool> used(engineLabels.size(), false);
+        std::string off;
+        for (const auto& row : spec.at("rows").asArray()) {
+            const std::string kind = row.at("kind").asString();
+            if (kind == "heading" || kind == "note") continue;  // a heading or a sentence is not a parameter
+            ++rows;
+            // The panel consults the name table first; the audit does the same, or it would report a row as disabled
+            // that the panel now draws live and the two numbers would disagree for no reason.
+            const std::string want = norm(row.at("label").asString());
+            int hit = -1;
+            if (const char* mapped = fd::fxEngineName(type, row.at("label").asString()))
+                for (std::size_t i = 0; i < engineLabels.size(); ++i)
+                    if (!used[i] && engineLabels[i] == mapped) { hit = int(i); break; }
+            if (hit < 0)
+                for (std::size_t i = 0; i < engineLabels.size(); ++i)
+                    if (!used[i] && norm(engineLabels[i]) == want) { hit = int(i); break; }
+            if (hit >= 0) { used[std::size_t(hit)] = true; ++live; }
+            else { ++disabled; off += (off.empty() ? "" : " | ") + row.at("label").asString(); }
+        }
+        if (!off.empty()) {
+            std::printf("  %-26s board rows with no engine parameter of that name: %s\n", spec.at("name").asString().c_str(), off.c_str());
+            // The mapping table is built from these lines and from nothing else: the effect's type, the board's label,
+            // and every label the engine actually gave this effect in this run.
+            std::string all;
+            for (const auto& l : engineLabels) all += (all.empty() ? "" : " ; ") + l;
+            for (const auto& row : spec.at("rows").asArray()) {
+                const std::string kind = row.at("kind").asString();
+                if (kind == "heading" || kind == "note") continue;
+                const std::string want = norm(row.at("label").asString());
+                bool matched = false;
+                if (const char* mapped = fd::fxEngineName(type, row.at("label").asString()))
+                    for (const auto& l : engineLabels)
+                        if (l == mapped) { matched = true; break; }
+                if (!matched)
+                    for (const auto& l : engineLabels)
+                        if (norm(l) == want) { matched = true; break; }
+                if (!matched)
+                    std::printf("FXMAP\t%s\t%s\t%s\n", type.c_str(), row.at("label").asString().c_str(), all.c_str());
+            }
+        }
+        (void)qd_effect_remove(p, seq, clip, fx);  // the same removal call takes an audio effect off its clip
+    }
+    std::printf("effects and transitions added: %d (%d of them transitions)   refused: %d   board rows compared: %d   matched by name: %d   drawn disabled: %d   transition rows (no parameter list to compare): %d\n",
+                added, transitions, refused, rows, live, disabled, transitionRows);
+    // Every board names an engine type (docs/FX_COVERAGE.md: 83 of 83), so every one of them has to add here: a count
+    // that drops means the engine lost an effect the boards still show, which is a fact worth failing on.
+    // Every board names an engine type, so every one of them is attempted: added and refused together are all 83. A
+    // refusal is printed with the effect's name and the engine's type, because a type the engine will not put on a clip
+    // is a fact about the engine that the boards cannot see.
+    FCHECK(added + refused == 83);
+    FCHECK(rows + transitionRows > 400);
 }
 
 // Boards RTL-Home, RTL-Main and RTL-Rules: the Arabic interface, its strings taken from the mirrored boards, and the

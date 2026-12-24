@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -52,9 +53,19 @@ struct Dispatch {
     int groupsX = 1, groupsY = 1;
 };
 
+// The card said no: the driver was reset or the card went away (lost: this Device is of no more use), or the picture is
+// larger than it can bind. A card that is out of memory throws std::bad_alloc, as memory does everywhere.
+class DeviceError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 class Device {
 public:
     virtual ~Device() = default;
+    virtual bool lost() const { return false; }
+    // Gives back the memory kept for the next frame. For a program that has stopped playing, or that nobody looks at.
+    virtual void releaseIdleMemory() {}
     virtual const AdapterInfo& info() const = 0;
 
     virtual TexturePtr create(int w, int h) = 0;
@@ -62,6 +73,10 @@ public:
     virtual Image download(Texture& tex) = 0; // waits for queued work
     virtual void dispatch(const Dispatch& d) = 0;
     virtual void finish() = 0;                // submit queued work and wait
+    // The kernels are compiled for this card when each is first used, which is where a first effect hesitates. A program
+    // that is still starting has them compiled ahead, one at a time, so work that is already going is let through between.
+    virtual int kernelCount() const { return 0; }
+    virtual void prepareKernel([[maybe_unused]] int index) {}
     // Raw bytes on the device, for compact transfers (the texture's size is nominal: bytes / 16 x 1).
     virtual TexturePtr uploadBytes(const void* data, size_t bytes) = 0;
     virtual TexturePtr createBytes(size_t bytes) = 0;
@@ -100,10 +115,16 @@ enum PixelOp : int {
 };
 
 std::vector<AdapterInfo> enumerateAdapters();
+// Which to try first: a card of its own before one built into the processor, of two alike the one with more memory, and a
+// card drawn in software last. Each entry is an AdapterInfo::index.
+std::vector<int> adapterOrder(std::vector<AdapterInfo> adapters);
 // index < 0: pick best (discrete > integrated > software). Returns null if no GPU/driver.
 DevicePtr createDevice(int index = -1);
 // Shared engine-wide device (lazily created; null when unavailable).
 DevicePtr defaultDevice();
+// The device to go on with after `lost` was lost: a new one, or none when the card does not come back or keeps being
+// lost (three in one run), and everything is rendered on the processor from then on.
+DevicePtr replaceLostDevice(const DevicePtr& lost);
 // The shared device only if it has already been created. Never creates one, so a caller that must not block on a
 // driver - the interface thread, inside a paint - can ask whether the GPU is ready and carry on without it.
 DevicePtr defaultDeviceIfReady();

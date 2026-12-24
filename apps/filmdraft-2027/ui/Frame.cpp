@@ -537,10 +537,10 @@ void Editor::paintHome(float w, float h) {
     // less than about 1300 px wide - so a column that does not fit is dropped rather than drawn over its neighbour.
     const float colW = x1 - x0;
     const bool showLast = colW >= 620, showSize = colW >= 420;
-    text("Name", {x0 + 112, top + 186, 200, 14}, 11.5f, C::textFaint);
-    if (showLast) text("Last opened", {x0 + 522, top + 186, 120, 14}, 11.5f, C::textFaint);
-    if (showSize) text("Size", {x1 - 80, top + 186, 70, 14}, 11.5f, C::textFaint, 400, 2);
     const auto list = recent();
+    if (!list.empty()) text("Name", {x0 + 112, top + 186, 200, 14}, 11.5f, C::textFaint);  // no columns over an empty list
+    if (showLast && !list.empty()) text("Last opened", {x0 + 522, top + 186, 120, 14}, 11.5f, C::textFaint);
+    if (showSize && !list.empty()) text("Size", {x1 - 80, top + 186, 70, 14}, 11.5f, C::textFaint, 400, 2);
     float ry = top + 223;
     for (std::size_t i = 0; i < list.size() && ry + 60 < h; ++i) {
         const std::string& p = list[i];

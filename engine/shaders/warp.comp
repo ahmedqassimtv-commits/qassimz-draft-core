@@ -1,17 +1,21 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 // Geometric effects (inverse mapping): for each output pixel, where in the source do we sample?
-// GPU mirror of WarpNode::map in engine/src/effects/VideoEffects.cpp. Keep both in sync.
+// GPU mirror of the map() of each WarpNode in engine/src/effects/VideoEffects.cpp. Keep both in sync.
 layout(local_size_x = 16, local_size_y = 16) in;
 #include "common.glsl"
 layout(push_constant) uniform P {
-    int w, h, mode, edge;   // edge: 0 transparent, 1 clamp, 2 wrap, 3 mirror
+    int w, h, mode, edge;   // edge: 0 transparent, 1 clamp, 2 wrap
     float p[16];
 } pc;
 
 const float PI = 3.14159265358979323846;
 
 vec4 fetch(int x, int y) {
+    if (pc.edge == 2) {  // the far side goes on where this one ends
+        x = x < 0 ? x + pc.w : (x >= pc.w ? x - pc.w : x);
+        y = y < 0 ? y + pc.h : (y >= pc.h ? y - pc.h : y);
+    }
     if (x < 0 || y < 0 || x >= pc.w || y >= pc.h) return vec4(0.0);
     return load1(y * pc.w + x);
 }
@@ -24,7 +28,6 @@ vec4 sampleBilinear(vec2 q) {
     return mix(mix(a, b, t.x), mix(c, d, t.x), t.y);
 }
 float wrapf(float v, float n) { v = v - n * trunc(v / n); return v < 0.0 ? v + n : v; }
-float mirrorf(float v, float n) { float a = abs(v); float m = a - 2.0 * n * trunc(a / (2.0 * n)); return m > n ? 2.0 * n - m : m; }
 
 vec2 warp(vec2 q) {
     const float W = float(pc.w), H = float(pc.h);
@@ -81,6 +84,5 @@ void main() {
     const float W = float(pc.w), H = float(pc.h);
     if (pc.edge == 1) s = vec2(clamp(s.x, 0.5, W - 0.5), clamp(s.y, 0.5, H - 0.5));
     else if (pc.edge == 2) s = vec2(wrapf(s.x, W), wrapf(s.y, H));
-    else if (pc.edge == 3) s = vec2(mirrorf(s.x, W), mirrorf(s.y, H));
     store0(pos.y * pc.w + pos.x, sampleBilinear(s));
 }

@@ -1317,8 +1317,7 @@ void Editor::exportMedia() {
 namespace {
 // Window menu rows -> panel ids of the engine's workspace.
 const std::map<std::string, std::string, std::less<>> kPanelOf{
-    {"Audio Clip Effect Editor", "audio_clip_effect_editor"}, {"Audio Track Effect Editor", "audio_track_effect_editor"},
-    {"Audio Clip Mixer", "audio_clip_mixer"}, {"Audio Track Mixer", "audio_mixer"}, {"Capture", "capture"},
+    {"Audio Clip Mixer", "audio_clip_mixer"}, {"Audio Track Mixer", "audio_mixer"},
     {"Effect Controls", "effect_controls"}, {"Effects", "effects"}, {"Essential Graphics", "essential_graphics"},
     {"Essential Sound", "essential_sound"}, {"Events", "events"}, {"History", "history"}, {"Info", "info"},
     {"Lumetri Color", "lumetri_color"}, {"Color Controls", "color_controls"}, {"Clip Grid", "clip_grid"}, {"Lumetri Scopes", "scopes"}, {"Markers", "markers"}, {"Media Browser", "media_browser"},
@@ -1338,6 +1337,9 @@ const std::map<std::string, std::string, std::less<>>& notPossible() {
     static const std::map<std::string, std::string, std::less<>> t{
         {"Render Audio", "the render cache holds picture frames; there is no separate audio render"},
         {"Render Effects In to Out", "the render pass stores only the frames that need it; there is no separate effects-only pass"},
+        {"Audio Clip Effect Editor", "a sound effect opens in Effect Controls; an editor of its own is not built yet"},
+        {"Audio Track Effect Editor", "effects on a whole audio track are not built yet"},
+        {"Capture", "capturing from a device is not in the engine yet"},
         {"Capture…", "capturing from a device is not in the engine yet"},
         {"Batch Capture…", "capturing from a device is not in the engine yet"},
         {"Import from Media Browser", "there is no media browser to import from yet"},
@@ -2141,15 +2143,16 @@ void Editor::tick() {
         std::lock_guard lk(m_audio->m);
         device = m_audio->out;
     }
-    if (device) {
-        const Json st = parse(qd_audio_output_stats_json(device));
+    // Read only while something moves them: at rest this was a page of text written and read sixty times a second.
+    if (device && (playing || m_peaks[0] > 1e-4f || m_peaks[1] > 1e-4f || m_peakHold[0] > 0 || m_peakHold[1] > 0)) {
+        const Json st = playing ? parse(qd_audio_output_stats_json(device)) : Json::object();
         for (std::size_t ch = 0; ch < 2; ++ch) {
             float v = 0;
             if (playing && st.at("peak").isArray() && st.at("peak").size() > ch) v = float(st.at("peak").asArray()[ch].asNumber());
-            const float before = m_peaks[ch];
+            const float before = m_peaks[ch], held = m_peakHold[ch];
             m_peaks[ch] = std::max(v, m_peaks[ch] * 0.86f);
             m_peakHold[ch] = std::max(v, m_peakHold[ch] - 0.004f);
-            if (std::fabs(before - m_peaks[ch]) > 1e-4f) moved = true;
+            if (std::fabs(before - m_peaks[ch]) > 1e-4f || held != m_peakHold[ch]) moved = true;
         }
     }
     // A device that never answers must not leave the program silent without saying so: after a few seconds the sound

@@ -1,3 +1,5 @@
+#include "qd/core/MemoryBudget.h"
+#include "qd/core/SystemInfo.h"
 #include "qd/image/Image.h"
 
 #include <cstring>
@@ -97,7 +99,7 @@ constexpr size_t kPooledMin = size_t(4) << 20;
 struct FramePool {
     std::mutex mutex;
     std::multimap<size_t, void*> free;
-    size_t bytes = 0, limit = size_t(1) << 30;
+    size_t bytes = 0, limit = memory::recycledLimitFor(sys::systemInfo().ramBytes);
     ~FramePool() {
         for (auto& [n, p] : free) ::operator delete(p);
     }
@@ -159,6 +161,14 @@ void setFramePoolLimit(size_t bytes) {
         ::operator delete(it->second);
         fp.free.erase(it);
     }
+}
+
+void releaseFramePool() {
+    auto& fp = framePool();
+    std::lock_guard lk(fp.mutex);
+    for (auto& [n, p] : fp.free) ::operator delete(p);
+    fp.free.clear();
+    fp.bytes = 0;
 }
 
 size_t framePoolBytes() {
