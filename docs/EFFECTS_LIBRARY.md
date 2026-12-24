@@ -5,7 +5,7 @@
 - مؤثرات فيديو: **75**
 - انتقالات: **104**
 - مولّدات وعُقد تركيب: **7**
-- مؤثرات صوت: **37**
+- مؤثرات صوت: **43**
 - تعمل على كرت الشاشة (GPU): **180**، والباقي على المعالج (CPU) بنتائج مطابقة
 
 عمود "يقابل في أدوبي" هو ما يستخدمه مستورد ملفات بريمير وأفتر إفكتس لتحويل المؤثر تلقائياً إلى مقابله عندنا.
@@ -383,12 +383,15 @@
 | DeEsser | `afx.deesser` | DeEsser |
 | Dynamics | `afx.dynamics` | Dynamics |
 | Multiband Compressor | `afx.multiband_compressor` | Multiband Compressor |
+| Dynamics Processing | `afx.dynamics_processing` | Dynamics Processing |
+| Tube-modeled Compressor | `afx.tube_compressor` | Tube-modeled Compressor |
 
 ### Delay and Echo
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي |
 |---|---|---|
 | Delay | `afx.delay` | Delay |
+| Analog Delay | `afx.analog_delay` | Analog Delay |
 
 ### Filter and EQ
 
@@ -401,6 +404,7 @@
 | Notch Filter | `afx.notch` | Notch Filter |
 | Bass | `afx.bass` | Bass |
 | Treble | `afx.treble` | Treble |
+| Graphic Equalizer (10 Bands) | `afx.graphic_eq` | Graphic Equalizer (10 Bands) |
 
 ### Modulation
 
@@ -419,6 +423,7 @@
 | DeNoise | `afx.denoise` | DeNoise |
 | DeReverb | `afx.dereverb` | DeReverb |
 | Enhance Speech | `afx.enhance_speech` | Enhance Speech |
+| Automatic Click Remover | `afx.click_remover` | Automatic Click Remover |
 
 ### Reverb
 
@@ -432,6 +437,7 @@
 |---|---|---|
 | Distortion | `afx.distortion` | Distortion |
 | Invert | `afx.invert` | Invert |
+| Vocal Enhancer | `afx.vocal_enhancer` | Vocal Enhancer |
 
 ### Stereo Imagery
 

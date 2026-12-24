@@ -224,12 +224,15 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         if (!clip) return "effect.add: select a clip first";
         const std::string type = strp(prm, "type");
         if (type.empty()) return "effect.add: no type";
-        const qd_id fx = qd_effect_add(m_project, m_seq, clip, type.c_str());
+        const bool sound = type.rfind("afx.", 0) == 0;
+        const qd_id fx = sound ? qd_audio_effect_add(m_project, m_seq, 0, clip, type.c_str()) : qd_effect_add(m_project, m_seq, clip, type.c_str());
         if (!fx) return "effect.add: " + type + ": " + std::string(qd_last_error());
         const std::string param = strp(prm, "param");
         if (!param.empty()) {
             const double value[1] = {nump(prm, "value", 0)};
-            if (qd_effect_set(m_project, m_seq, clip, fx, param.c_str(), value, 1, nump(prm, "at", 0)) != 1)
+            const int set = sound ? qd_audio_effect_set(m_project, m_seq, 0, clip, fx, param.c_str(), value[0], -1)
+                                  : qd_effect_set(m_project, m_seq, clip, fx, param.c_str(), value, 1, nump(prm, "at", 0));
+            if (set != 1)
                 return "effect.add: " + type + " " + param + ": " + std::string(qd_last_error());
         }
         m_selected = {clip};

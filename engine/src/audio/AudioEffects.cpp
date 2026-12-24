@@ -2,6 +2,7 @@
 #include "qd/audio/AudioEffects.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 
@@ -167,45 +168,141 @@ private:
     float m_env = 0; // gain reduction in dB
 };
 
-// Look-ahead brickwall limiter.
+// The loudest of the last `span` values, in constant time for each one that comes in: a queue that only falls.
+class SlidingMax {
+public:
+    void reset(size_t span) {
+        m_span = std::max<size_t>(1, span);
+        m_ring.assign(m_span, {});
+        m_first = m_count = 0;
+        m_now = 0;
+    }
+    float push(float v) {
+        if (m_count && m_now - m_ring[m_first].at >= m_span) drop();
+        while (m_count && m_ring[(m_first + m_count - 1) % m_span].value <= v) --m_count;
+        m_ring[(m_first + m_count++) % m_span] = {v, m_now++};
+        return m_ring[m_first].value;
+    }
+private:
+    struct Held { float value = 0; size_t at = 0; };
+    void drop() { m_first = (m_first + 1) % m_span; --m_count; }
+    std::vector<Held> m_ring;
+    size_t m_span = 1, m_first = 0, m_count = 0, m_now = 0;
+};
+
+// What the wave reaches between its samples: 4x oversampling with a 12-tap windowed sinc for each quarter.
+class BetweenSamples {
+public:
+    static constexpr size_t kTaps = 12, kLate = kTaps / 2;  // the answer is about the sample kLate ago
+    float push(float x) {
+        std::copy_backward(m_x.begin(), m_x.end() - 1, m_x.end());
+        m_x[0] = x;
+        float peak = std::fabs(m_x[kLate]);
+        for (const auto& phase : coefficients()) {
+            float y = 0;
+            for (size_t k = 0; k < kTaps; ++k) y += phase[k] * m_x[k];
+            peak = std::max(peak, std::fabs(y));
+        }
+        return peak;
+    }
+private:
+    using Phases = std::array<std::array<float, kTaps>, 3>;
+    static const Phases& coefficients() {
+        static const Phases h = [] {
+            Phases out{};
+            for (size_t p = 0; p < out.size(); ++p) {
+                double sum = 0;
+                std::array<double, kTaps> t{};
+                for (size_t k = 0; k < kTaps; ++k) {
+                    const double x = static_cast<double>(k) - static_cast<double>(kLate) + 0.25 * static_cast<double>(p + 1);
+                    const double w = std::cos(0.5 * kPi * x / (static_cast<double>(kLate) + 0.5));
+                    t[k] = std::sin(kPi * x) / (kPi * x) * w * w;
+                    sum += t[k];
+                }
+                for (size_t k = 0; k < kTaps; ++k) out[p][k] = static_cast<float>(t[k] / sum);
+            }
+            return out;
+        }();
+        return h;
+    }
+    std::array<float, kTaps> m_x{};
+};
+
+// Look-ahead brickwall limiter. True Peak also holds down what the wave reaches between samples, and there the gain
+// comes down along a ramp as long as the look-ahead: a gain that falls in one step makes new peaks between samples.
 class LimiterFx final : public AudioEffect {
 public:
     LimiterFx() : AudioEffect("afx.hard_limiter") {
-        add("ceiling", "Maximum Amplitude", -0.3f, -24, 0, "dB");
+        add("ceiling", "Maximum Amplitude", -0.3f, -60, 0, "dB");
         add("lookahead", "Look-Ahead Time", 5, 0.5f, 20, "ms");
         add("release", "Release Time", 80, 5, 1000, "ms");
-        add("inputBoost", "Input Boost", 0, 0, 24, "dB");
+        add("inputBoost", "Input Boost", 0, -50, 50, "dB");
+        add("truePeak", "True Peak", 0, 0, 1);
+        add("link", "Link Channels", 1, 0, 1);
     }
     void reset(int sr, int ch) override {
         m_la = std::max<size_t>(1, static_cast<size_t>(get("lookahead") * 0.001f * sr));
         m_delay.assign(m_la * static_cast<size_t>(ch), 0.0f);
-        m_peaks.assign(m_la, 0.0f);
         m_pos = 0;
-        m_gain = 1;
+        m_true = get("truePeak") > 0.5f && m_la > 2 * BetweenSamples::kLate;
+        m_ramp = m_true ? m_la - BetweenSamples::kLate - 1 : 0;
+        m_between.assign(static_cast<size_t>(ch), {});
+        m_side.assign(static_cast<size_t>(ch), {});
+        for (Side& s : m_side) {
+            s.loudest.reset(m_true ? m_la + 1 : m_la);
+            s.ramp.assign(m_ramp, 1.0f);
+            s.sum = static_cast<double>(m_ramp);
+        }
     }
     void process(AudioBuffer& b, int sr) override {
+        if ((get("truePeak") > 0.5f) != m_true && m_la > 2 * BetweenSamples::kLate) reset(sr, b.channels());
         const float ceil = db(get("ceiling")), boost = db(get("inputBoost")), cr = coef(get("release"), sr);
+        // A hair under the ceiling, which is what a 4x reading can miss of a peak between its own points.
+        const float aim = m_true ? ceil * 0.985f : ceil;
+        const bool link = get("link") > 0.5f;
         const int ch = b.channels();
         float* d = b.data();
         for (size_t i = 0; i < b.frames(); ++i) {
-            float peak = 0;
-            for (int c = 0; c < ch; ++c) peak = std::max(peak, std::fabs(d[i * ch + c] * boost));
-            m_peaks[m_pos] = peak;
-            float winMax = *std::max_element(m_peaks.begin(), m_peaks.end());
-            float target = winMax > ceil ? ceil / winMax : 1.0f;
-            m_gain = target < m_gain ? target : target + cr * (m_gain - target); // instant attack (look-ahead covers it)
+            float all = 0;
             for (int c = 0; c < ch; ++c) {
+                const float x = d[i * ch + c] * boost;
+                Side& s = m_side[static_cast<size_t>(c)];
+                s.peak = m_true ? m_between[static_cast<size_t>(c)].push(x) : std::fabs(x);
+                all = std::max(all, s.peak);
+            }
+            for (int c = 0; c < ch; ++c) {
+                Side& s = m_side[static_cast<size_t>(c)];
+                const float g = step(s, link ? all : s.peak, aim, cr);
                 float delayed = m_delay[m_pos * ch + c];
                 m_delay[m_pos * ch + c] = d[i * ch + c] * boost;
-                d[i * ch + c] = std::clamp(delayed * m_gain, -ceil, ceil);
+                d[i * ch + c] = std::clamp(delayed * g, -ceil, ceil);
             }
             m_pos = (m_pos + 1) % m_la;
         }
     }
 private:
-    size_t m_la = 1, m_pos = 0;
-    std::vector<float> m_delay, m_peaks;
-    float m_gain = 1;
+    struct Side {  // one channel; linked, all of them are given the same peak and come to the same gain
+        SlidingMax loudest;
+        std::vector<float> ramp;
+        double sum = 0;
+        size_t at = 0;
+        float gain = 1, peak = 0;
+    };
+    static float step(Side& s, float peak, float ceil, float release) {
+        const float most = s.loudest.push(peak);
+        const float target = most > ceil ? ceil / most : 1.0f;
+        s.gain = target < s.gain ? target : target + release * (s.gain - target);  // the look-ahead covers the attack
+        if (s.ramp.empty()) return s.gain;
+        s.sum += static_cast<double>(s.gain) - static_cast<double>(s.ramp[s.at]);
+        s.ramp[s.at] = s.gain;
+        s.at = (s.at + 1) % s.ramp.size();
+        return static_cast<float>(s.sum / static_cast<double>(s.ramp.size()));
+    }
+    size_t m_la = 1, m_pos = 0, m_ramp = 0;
+    bool m_true = false;
+    std::vector<float> m_delay;
+    std::vector<BetweenSamples> m_between;
+    std::vector<Side> m_side;
 };
 
 class NoiseGateFx final : public AudioEffect {
@@ -657,6 +754,7 @@ AudioEffectRegistry& AudioEffectRegistry::instance() {
 }
 
 void registerAudioEffectsBatch3(AudioEffectRegistry& reg);
+void registerAudioEffectsBatch4(AudioEffectRegistry& reg);
 
 AudioEffectRegistry::AudioEffectRegistry() {
     auto A = [this](std::string t, std::string n, std::string cat, std::string adobe, std::function<AudioEffectPtr()> f) {
@@ -695,6 +793,7 @@ AudioEffectRegistry::AudioEffectRegistry() {
     A("afx.mono", "Mono Mix", st, "", [] { return std::make_shared<ChannelOpsFx>("afx.mono", ChannelOpsFx::Mono); });
     A("afx.pitch_shifter", "Pitch Shifter", tp, "Pitch Shifter", mk<PitchShiftFx>());
     registerAudioEffectsBatch3(*this);
+    registerAudioEffectsBatch4(*this);
 }
 
 AudioEffectPtr AudioEffectRegistry::create(const std::string& type) const {

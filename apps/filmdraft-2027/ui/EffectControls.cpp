@@ -7,9 +7,14 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <string>
+#include <vector>
 
+#include "AudioFxRows.h"
 #include "Editor.h"
 #include "Style.h"
+#include "qd/audio/DynamicsCurve.h"
 
 namespace fd {
 using namespace draftui;
@@ -105,7 +110,8 @@ void Editor::paintEffectControls(const Rect& b) {
     for (double t = 0; t <= cDur + 1e-9; t += step) {
         char lab[16];
         std::snprintf(lab, sizeof lab, "%02d:%02d", int(t) / 60, int(t) % 60);
-        text(lab, {xOf(t), b.y + 8, 40, 11}, 9.5f, C::textFaint, 400, 0, true);
+        const bool last = xOf(t) + 34 > b.right();  // the last mark has no room on its right
+        text(lab, {last ? xOf(t) - 42 : xOf(t), b.y + 8, 40, 11}, 9.5f, C::textFaint, 400, last ? 2 : 0, true);
         m_c->fillRect({xOf(t), b.y + 20, 1, 5}, T(kTick));
     }
     auto& rh = hit({right.x, b.y, right.w, 30}, "ec:ruler", Cursor::Hand);
@@ -549,16 +555,230 @@ void Editor::paintEffectControls(const Rect& b) {
         if (!header("afx" + fx.at("id").asString(), fx.at("name").asString(),
                     {[this, fid] { editEffect(fid, "reset", 0); }, fid, fx.at("enabled").asBool(true), true, heard}))
             continue;
+        const std::string fxId = "afx" + fx.at("id").asString(), type = fx.at("type").asString();
+        struct Param {
+            std::string label;
+            double value = 0;
+            audiofx::Limits limits;
+        };
+        std::map<std::string, Param> params;
+        std::vector<std::pair<std::string, audiofx::Limits>> has;
         for (const auto& pj : fx.at("info").isArray() ? fx.at("info").asArray() : Json::Array{}) {
-            const std::string key = pj.at("key").asString(), unit = pj.at("unit").asString();
-            const double value = pj.at("value").asNumber(), lo = pj.at("min").asNumber(), hi = pj.at("max").asNumber();
-            std::snprintf(v, sizeof v, "%.2f%s%s", value, unit.empty() ? "" : " ", unit.c_str());
-            stopwatchRow("afx" + fx.at("id").asString() + key, pj.at("label").asString().c_str(), v, Json::array(), false,
-                         [this, clip, fid, key, lo, hi, refreshClip](double x) {
-                             qd_audio_effect_set(m_project, m_seq, 0, clip, fid, key.c_str(), std::clamp(x, lo, hi), -1);
+            const audiofx::Limits limits{pj.at("min").asNumber(), pj.at("max").asNumber(), pj.at("unit").asString()};
+            has.emplace_back(pj.at("key").asString(), limits);
+            params[has.back().first] = {pj.at("label").asString(), pj.at("value").asNumber(), limits};
+        }
+        const auto send = [this, clip, fid](const std::string& key, double x) {
+            qd_audio_effect_set(m_project, m_seq, 0, clip, fid, key.c_str(), x, -1);
+        };
+        // What the graphs are drawn in: the column of the properties, off its edges.
+        const auto graphBox = [&](float h) { return Rect{b.x + 40, y + 6, std::min(split - b.x - 64, 460.f), h}; };
+        const auto graphGround = [&](const Rect& g) {
+            m_c->fillRoundRect(g, 4, T(C::field));
+            m_c->strokeRoundRect(g, 4, 1, T(C::fieldRing));
+        };
+        std::string under;  // the heading the rows are under: "Band 1" is not said again on each of them
+        for (const audiofx::Row& row : audiofx::rows(type, has)) {
+            if (row.kind == audiofx::Kind::Heading) {
+                under = row.key + " ";
+                if (seen(24)) {
+                    text(row.key, {b.x + 40, y + 6, split - b.x - 60, 14}, 11, C::textFaint, 600);
+                    m_c->fillRect({split, y, 1, 24}, T(kLine));
+                }
+                y += 24;
+                continue;
+            }
+            if (row.kind == audiofx::Kind::Graph) {
+                const float tall = row.key == "curve" ? 196.f : row.key == "bands" ? 120.f : 156.f;
+                const Rect g = graphBox(tall - 12);
+                if (!seen(tall)) { y += tall; continue; }
+                graphGround(g);
+                if (row.key == "curve") {
+                    // Level in along the bottom, level out up the side, both from -100 to 0 dB; the points are pulled.
+                    const Rect in{g.x + 38, g.y + 10, g.w - 52, g.h - 30};
+                    const auto px = [in](double d) { return in.x + float((d + 100) / 100) * in.w; };
+                    const auto py = [in](double d) { return in.y + float(std::clamp(-d / 100, 0.0, 1.0)) * in.h; };
+                    for (int d = -100; d <= 0; d += 20) {
+                        m_c->fillRect({px(d), in.y, 1, in.h}, T(kLine));
+                        m_c->fillRect({in.x, py(d), in.w, 1}, T(kLine));
+                        text(std::to_string(d), {px(d) - 14, in.bottom() + 4, 28, 11}, 9, C::textFaint, 400, 1, true);
+                        text(std::to_string(d), {g.x + 2, py(d) - 5, 24, 11}, 9, C::textFaint, 400, 2, true);
+                    }
+                    std::array<qd::DynamicsPoint, qd::DynamicsCurve::kPoints> points;
+                    for (std::size_t i = 0; i < points.size(); ++i) {
+                        const std::string n = "p" + std::to_string(i + 1);
+                        points[i] = {float(params[n + "_in"].value), float(params[n + "_out"].value)};
+                    }
+                    const qd::DynamicsCurve curve(points, params["spline"].value > 0.5);
+                    std::vector<Canvas::Point> line;
+                    for (int i = 0; i <= 100; ++i) line.push_back({px(i - 100), py(curve.out(float(i - 100)))});
+                    m_c->pushClip(in);
+                    m_c->line({px(-100), py(-100)}, {px(0), py(0)}, 1, T(C::textOff));  // where nothing is changed
+                    m_c->polyline(line, 2, T(C::accent));
+                    m_c->popClip();
+                    for (std::size_t i = 0; i < points.size(); ++i) {
+                        const float cx = px(points[i].in), cy = py(points[i].out);
+                        const std::string hid = "ec:curve:" + fxId + ":" + std::to_string(i + 1), n = "p" + std::to_string(i + 1);
+                        m_c->fillRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, T(hot(hid) ? C::accent : C::knobFill));
+                        m_c->strokeRoundRect({cx - 4.5f, cy - 4.5f, 9, 9}, 4.5f, 1.5f, T(C::text));
+                        // A point stays between its neighbours, so what is held is always the same point of the curve.
+                        const double left = i ? points[i - 1].in : -100.0, rightmost = i + 1 < points.size() ? points[i + 1].in : 0.0;
+                        auto& ph = hit({cx - 9, cy - 9, 18, 18}, hid, Cursor::Hand);
+                        ph.tip = audiofx::shown(points[i].in, {-100, 0, "dB"}) + " > " + audiofx::shown(points[i].out, {-100, 0, "dB"});
+                        ph.down = [this, in, n, left, rightmost, send, refreshClip](const Mouse&) {
+                            startDrag([in, n, left, rightmost, send, refreshClip](const Mouse& m) {
+                                send(n + "_in", std::clamp(double((m.x - in.x) / in.w) * 100 - 100, left, rightmost));
+                                send(n + "_out", std::clamp(-double((m.y - in.y) / in.h) * 100, -100.0, 0.0));
+                                refreshClip();
+                            }, [this](const Mouse&) { edited(); }, Cursor::Hand);
+                        };
+                    }
+                } else if (row.key == "bands") {
+                    // The four bands across the frequencies, as high as their gain; the lines between them are pulled.
+                    const Rect in{g.x + 8, g.y + 8, g.w - 16, g.h - 26};
+                    const audiofx::Limits hz{20, 20000, "Hz"};
+                    const auto px = [in, hz](double f) { return in.x + float(audiofx::toSlider(f, hz)) * in.w; };
+                    const std::array<double, 5> edge{20, params["x_low"].value, std::max(params["x_low"].value, params["x_mid"].value),
+                                                     std::max({params["x_low"].value, params["x_mid"].value, params["x_high"].value}), 20000};
+                    constexpr std::array<std::size_t, 4> colours{9, 5, 4, 12};  // Teal, Mango, Forest, Plum
+                    bool solo = false;
+                    for (int k = 1; k <= 4; ++k) solo = solo || params["b" + std::to_string(k) + "_solo"].value > 0.5;
+                    for (std::size_t k = 0; k < 4; ++k) {
+                        const std::string n = "b" + std::to_string(k + 1);
+                        const bool heard = !solo || params[n + "_solo"].value > 0.5, worked = params[n + "_bypass"].value <= 0.5;
+                        const float mid = in.y + in.h / 2, up = float(std::clamp((worked ? params[n + "_gain"].value : 0) / 30, -1.0, 1.0)) * in.h / 2;
+                        const Rect band{px(edge[k]) + 1, mid - up, std::max(0.f, px(edge[k + 1]) - px(edge[k]) - 2), in.bottom() - mid + up};
+                        const Color c = kLabels[colours[k]].clip;
+                        m_c->fillRect(band, rgba((c.rgba & 0xFFFFFF00u) | (heard ? worked ? 0x73u : 0x38u : 0x14u)));
+                        m_c->fillRect({band.x, band.y, band.w, 2}, heard ? c : T(C::textOff));
+                        if (band.w > 14) text(std::to_string(k + 1), {band.x, in.y + 2, band.w, 12}, 10, heard ? C::text : C::textOff, 600, 1);
+                    }
+                    for (const auto& [f, name] : {std::pair{100.0, "100"}, std::pair{1000.0, "1k"}, std::pair{10000.0, "10k"}})
+                        text(name, {px(f) - 16, in.bottom() + 4, 32, 11}, 9, C::textFaint, 400, 1, true);
+                    constexpr std::array<const char*, 3> cuts{"x_low", "x_mid", "x_high"};
+                    for (std::size_t i = 0; i < cuts.size(); ++i) {
+                        const float x = px(edge[i + 1]);
+                        const std::string hid = "ec:cut:" + fxId + cuts[i];
+                        m_c->fillRect({x - 1, in.y, 2, in.h}, T(hot(hid) ? C::accent : C::text));
+                        auto& ch = hit({x - 6, in.y, 12, in.h}, hid, Cursor::SizeWE);
+                        ch.tip = audiofx::shown(edge[i + 1], hz);
+                        ch.down = [this, in, hz, key = std::string(cuts[i]), lo = edge[i], hi = edge[i + 2], send, refreshClip](const Mouse&) {
+                            startDrag([in, hz, key, lo, hi, send, refreshClip](const Mouse& m) {
+                                send(key, std::clamp(audiofx::fromSlider((m.x - in.x) / in.w, hz), lo, hi));
+                                refreshClip();
+                            }, [this](const Mouse&) { edited(); }, Cursor::SizeWE);
+                        };
+                    }
+                } else {
+                    // Ten faders side by side: the row of them is the shape of the sound.
+                    std::vector<std::string> bands;
+                    for (const auto& [key, param] : params)
+                        if (audiofx::drawnInGraph(type, key)) bands.push_back(key);
+                    const float each = (g.w - 12) / float(std::max<std::size_t>(1, bands.size())), ft = g.y + 24, fh = g.h - 48;
+                    m_c->fillRect({g.x + 6, ft + fh / 2, g.w - 12, 1}, T(kTick));
+                    for (std::size_t i = 0; i < bands.size(); ++i) {
+                        const Param& band = params[bands[i]];
+                        const float x = g.x + 6 + each * (float(i) + 0.5f);
+                        const float ky = ft + (1 - float(audiofx::toSlider(band.value, band.limits))) * fh;
+                        const std::string hid = "ec:fader:" + fxId + bands[i];
+                        m_c->fillRoundRect({x - 1, ft, 2, fh}, 1, T(C::sliderTrack));
+                        m_c->fillRect({x - 1, std::min(ky, ft + fh / 2), 2, std::fabs(ky - ft - fh / 2)}, T(C::accent));
+                        m_c->fillRoundRect({x - 6, ky - 6, 12, 12}, 6, T(C::knobFill));
+                        m_c->strokeRoundRect({x - 6, ky - 6, 12, 12}, 6, 2, T(hot(hid) ? C::accent : C::text));
+                        char gain[16];
+                        std::snprintf(gain, sizeof gain, "%.1f", std::fabs(band.value) < 0.05 ? 0.0 : band.value);
+                        text(gain, {x - each / 2, g.y + 5, each, 11}, 9, C::accent, 400, 1, true);
+                        const std::string name = band.label.substr(0, band.label.find(' ')) + (band.label.find('k') != std::string::npos ? "k" : "");
+                        text(name, {x - each / 2, g.bottom() - 15, each, 11}, 9, C::textFaint, 400, 1, true);
+                        auto& bh = hit({x - each / 2, ft - 8, each, fh + 16}, hid, Cursor::SizeNS);
+                        bh.down = [this, ft, fh, key = bands[i], limits = band.limits, send, refreshClip](const Mouse& m) {
+                            beginStep();
+                            const auto go = [ft, fh, key, limits, send, refreshClip](const Mouse& mm) {
+                                send(key, audiofx::fromSlider(1 - (mm.y - ft) / fh, limits));
+                                refreshClip();
+                            };
+                            go(m);
+                            startDrag(go, [this](const Mouse&) { edited(); }, Cursor::SizeNS);
+                        };
+                        bh.dbl = [this, key = bands[i], send, refreshClip](const Mouse&) {
+                            send(key, 0);
+                            refreshClip();
+                            edited();
+                        };
+                    }
+                }
+                m_c->fillRect({split, y, 1, tall}, T(kLine));
+                y += tall;
+                continue;
+            }
+            const std::string key = row.key, rid = fxId + key;
+            const Param& param = params[key];
+            const std::string label = !under.empty() && param.label.rfind(under, 0) == 0 ? param.label.substr(under.size()) : param.label;
+            if (row.kind == audiofx::Kind::Switch || row.kind == audiofx::Kind::Choice) {
+                if (seen(24)) {
+                    if (hot("ecrow:" + rid)) m_c->fillRect({b.x, y, b.w, 24}, T(kRowSelected));
+                    hit({b.x, y, b.w, 24}, "ecrow:" + rid);
+                    text(label, {b.x + 40, y + 5, 112, 14}, 12, C::textMuted);
+                    const auto put = [this, key, send, refreshClip](double x) {
+                        send(key, x);
+                        refreshClip();
+                        edited();
+                    };
+                    if (row.kind == audiofx::Kind::Switch) {
+                        bool on = param.value > 0.5;
+                        checkBox("ec:switch:" + rid, b.x + 156, y + 5, on, "", true, [put](bool now) { put(now ? 1 : 0); });
+                    } else {
+                        const int now = std::clamp(int(std::lround(param.value)), 0, int(row.choices.size()) - 1);
+                        const Rect box{b.x + 156, y + 2, 120, 20};
+                        dropdown("ec:choice:" + rid, box, row.choices[std::size_t(now)], [this, put, box, now, words = row.choices] {
+                            std::vector<MenuItem> items;
+                            for (std::size_t i = 0; i < words.size(); ++i) {
+                                MenuItem it;
+                                it.label = words[i];
+                                it.command = std::to_string(i);
+                                it.checked = int(i) == now;
+                                items.push_back(it);
+                            }
+                            const std::string pick = menu(items, box.x, box.bottom() + 2);
+                            if (!pick.empty()) put(std::atoi(pick.c_str()));
+                        });
+                    }
+                    m_c->fillRect({split, y, 1, 24}, T(kLine));
+                }
+                y += 24;
+                continue;
+            }
+            const bool visible = seen(24);
+            const float ry = y;
+            const audiofx::Limits limits = param.limits;
+            // A pull of the number goes along the same scale as the slider: 300 px from one end to the other.
+            const double from = audiofx::toSlider(param.value, limits);
+            kfEffect = fid;
+            stopwatchRow(rid, label.c_str(), audiofx::shown(param.value, limits), Json::array(), false,
+                         [key, limits, send, refreshClip](double t) {
+                             send(key, audiofx::fromSlider(t, limits));
                              refreshClip();
                          },
-                         value, std::max(1e-6, hi - lo) / 300, nullptr, nullptr);
+                         from, 1.0 / 300, nullptr, nullptr);
+            const Rect track{b.x + 244, ry + 11, split - b.x - 244 - 24, 2};
+            if (!visible || track.w < 60) continue;
+            const float knob = track.x + track.w * float(from);
+            const std::string sid = "ec:slide:" + rid;
+            m_c->fillRoundRect(track, 1, T(C::sliderTrack));
+            // A value that can go both ways is filled from its zero.
+            const float zero = limits.lo < 0 && limits.hi > 0 ? track.x + track.w * float(audiofx::toSlider(0, limits)) : track.x;
+            m_c->fillRect({std::min(zero, knob), track.y, std::fabs(knob - zero), 2}, T(C::text));
+            m_c->fillRoundRect({knob - 6, ry + 6, 12, 12}, 6, T(C::knobFill));
+            m_c->strokeRoundRect({knob - 6, ry + 6, 12, 12}, 6, 2, T(hot(sid) ? C::accent : C::text));
+            hit({track.x - 8, ry + 1, track.w + 16, 22}, sid, Cursor::SizeWE).down = [this, track, key, limits, send, refreshClip](const Mouse& m) {
+                beginStep();
+                const auto go = [track, key, limits, send, refreshClip](const Mouse& mm) {
+                    send(key, audiofx::fromSlider((mm.x - track.x) / track.w, limits));
+                    refreshClip();
+                };
+                go(m);
+                startDrag(go, [this](const Mouse&) { edited(); }, Cursor::SizeWE);
+            };
         }
     }
     m_effectLength = y + m_effectScroll - top + 12;
