@@ -622,7 +622,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
     if (clip.kind == Clip::Kind::Generator) {
         if (!clip.generator) return gpu::TexturePtr{};
         RenderContext ctx;
-        ctx.time = clip.localTime(sampleT);
+        ctx.time = clip.frameHold ? clip.frameHoldLocal : clip.localTime(sampleT);
         ctx.rate = seq.frameRate;
         ctx.width = seq.width;
         ctx.height = seq.height;

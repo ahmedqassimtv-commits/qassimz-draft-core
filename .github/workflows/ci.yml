@@ -183,6 +183,10 @@ jobs:
         run: |
           python3 tools/ci/check_reference_index.py --self-test
           python3 tools/ci/check_reference_index.py
+      # The FX table is what Effect Controls draws every effect's rows from. It is extracted from the 83 FX boards, so a
+      # board that changes and a table that does not is a panel that draws a row the board no longer has.
+      - name: FX table matches its boards
+        run: python3 tools/draftui/extract_fx.py --check
       # A merge that leaves a conflict marker in a source file stops every job with "version control conflict marker
       # in file" - a red run for something the change never did. One second here, before anything is built.
       - name: No conflict marker in any tracked source file
