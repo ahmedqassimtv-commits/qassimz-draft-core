@@ -809,6 +809,14 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
     return true;
 }
 
+// The next message of a loop inside the program's own. The end of the program comes out of GetMessage once: a loop that
+// takes it hands it on, or the program's own loop would wait for it for ever.
+static bool nextMessage(MSG& msg) {
+    const BOOL got = GetMessageW(&msg, nullptr, 0, 0);
+    if (got == 0) PostQuitMessage(int(msg.wParam));
+    return got > 0;
+}
+
 int AppShell::run() {
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -1079,7 +1087,7 @@ int AppShell::ask(const std::string& title, const std::string& text, int buttons
     SetForegroundWindow(d.hwnd);
     paintAsk(d);
     MSG msg;
-    while (!d.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    while (!d.done && nextMessage(msg)) {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) { d.done = true; continue; }
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) { d.result = 0; d.done = true; continue; }
         TranslateMessage(&msg);
@@ -1270,7 +1278,7 @@ void AppShell::about() {
         return;
     }
     MSG msg;
-    while (!d.done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    while (!d.done && nextMessage(msg)) {
         if (msg.message == WM_KEYDOWN && (msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN)) { d.done = true; continue; }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
