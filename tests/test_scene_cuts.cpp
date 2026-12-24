@@ -5,6 +5,7 @@
 #include <functional>
 
 #include "qd/audio/AudioEffects.h"
+#include "qd/gpu/Gpu.h"
 #include "qd/image/ImageOps.h"
 #include "qd/media/Media.h"
 #include "qd/media/SceneCuts.h"
@@ -175,9 +176,11 @@ STEST(linear_overlay_on_a_clip_marks_what_moves) {
                 }
         return std::pair{stands, goes};
     };
+    const bool card = gpu::defaultDevice() != nullptr;  // a machine may have none
     // Muted, the clip is as it was before any effect; the same renderer then shows the effects again.
     Renderer r(*project);
     for (const auto backend : {RenderBackend::Cpu, RenderBackend::Gpu}) {
+        if (backend == RenderBackend::Gpu && !card) continue;
         RenderSettings rs;
         rs.backend = backend;
         const auto as = r.renderFrame(*seq, Time(10, 25), rs);
@@ -192,6 +195,7 @@ STEST(linear_overlay_on_a_clip_marks_what_moves) {
         SCHECK(ops::meanAbsDiff(*as.value(), *again.value()) < 1e-6f);
     }
     for (const auto& [q, gpu] : {std::pair{1.0f, false}, std::pair{0.5f, false}, std::pair{1.0f, true}}) {
+        if (gpu && !card) continue;
         const auto [stands, goes] = drawnIn(q, gpu);
         std::printf("  at %.1f%s: %.1f around what goes, %.1f around what stands\n", q, gpu ? " on the graphics card" : "", goes, stands);
         SCHECK(goes > 20);

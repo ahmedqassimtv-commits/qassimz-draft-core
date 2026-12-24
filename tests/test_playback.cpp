@@ -167,45 +167,55 @@ PTEST(playback_audio_is_sample_exact_and_drives_the_clock) {
     PCHECK(peak == 0.0f);
 }
 
-// A device that takes sound faster than it can be mixed at first (a decoder still opening) runs dry, and then hears the
-// mix again, in step with the clock: every callback used to throw away the block being made for it, for ever.
+// The playhead between the device's calls: it goes with the time and never back, looked at often or as seldom as Windows
+// wakes a thread. Measured against the device's own count, which goes in leaps.
 PTEST(playback_playhead_goes_evenly_between_the_devices_calls) {
-    Fixture f;
-    if (!f.ok) return;
-    PlaybackEngine::Options o;
-    o.quality = 0.25f;
-    PlaybackEngine pb(f.project, f.seq, o);
-    pb.play();
-    // A device that takes 20 ms of sound at a time, and is not on time.
-    std::atomic<bool> stop{false};
-    std::thread device([&] {
-        std::vector<float> out(960 * 2);
-        const auto from = std::chrono::steady_clock::now();
-        for (int i = 0; !stop; ++i) {
-            pb.pullAudio(out.data(), 960);
-            std::this_thread::sleep_until(from + std::chrono::milliseconds(20 * (i + 1) + (i % 3) * 5));
+    for (const auto look : {std::chrono::microseconds(2000), std::chrono::microseconds(15600)}) {
+        Fixture f;
+        if (!f.ok) return;
+        PlaybackEngine::Options o;
+        o.quality = 0.25f;
+        PlaybackEngine pb(f.project, f.seq, o);
+        pb.play();
+        // A device that takes 20 ms of sound at a time, and is not on time.
+        std::atomic<bool> stop{false};
+        std::atomic<int> pieces{0};
+        std::thread device([&] {
+            std::vector<float> out(960 * 2);
+            const auto from = std::chrono::steady_clock::now();
+            for (int i = 0; !stop; ++i) {
+                pb.pullAudio(out.data(), 960);
+                ++pieces;
+                std::this_thread::sleep_until(from + std::chrono::milliseconds(20 * (i + 1) + (i % 3) * 5));
+            }
+        });
+        std::this_thread::sleep_for(300ms);
+        double before = pb.position().toDouble(), back = 0, uneven = 0, leaps = 0;
+        int piecesBefore = pieces;
+        const auto began = std::chrono::steady_clock::now();
+        for (auto at = began; at - began < 1200ms;) {  // well before the three seconds of film are over
+            std::this_thread::sleep_for(look);
+            const double now = pb.position().toDouble();
+            const int taken = pieces;
+            const auto t = std::chrono::steady_clock::now();
+            const double passed = std::chrono::duration<double>(t - at).count();
+            back = std::min(back, now - before);
+            uneven += std::fabs(now - before - passed);
+            leaps += std::fabs((taken - piecesBefore) * 0.020 - passed);
+            before = now;
+            piecesBefore = taken;
+            at = t;
         }
-    });
-    std::this_thread::sleep_for(300ms);
-    double before = pb.position().toDouble(), back = 0, uneven = 0;
-    auto at = std::chrono::steady_clock::now();
-    for (int i = 0; i < 300; ++i) {
-        std::this_thread::sleep_for(2ms);
-        const double now = pb.position().toDouble();
-        const auto t = std::chrono::steady_clock::now();
-        const double passed = std::chrono::duration<double>(t - at).count();
-        back = std::min(back, now - before);
-        uneven += std::fabs(now - before - passed) / 300;  // against the time that really passed
-        before = now;
-        at = t;
+        stop = true;
+        device.join();
+        PCHECK(back >= 0);
+        PCHECK(uneven < leaps * 0.5);
+        if (uneven >= leaps * 0.5) std::printf("  off by %.0f ms in all, the device by %.0f\n", uneven * 1000, leaps * 1000);
     }
-    stop = true;
-    device.join();
-    PCHECK(back >= 0);
-    PCHECK(uneven < 0.001);  // read off the device as it stood, it was three to four milliseconds a step
-    if (uneven >= 0.001) std::printf("  a step was %.2f ms off\n", uneven * 1000);
 }
 
+// A device that takes sound faster than it can be mixed at first (a decoder still opening) runs dry, and then hears the
+// mix again, in step with the clock: every callback used to throw away the block being made for it, for ever.
 PTEST(playback_sound_comes_back_after_running_dry) {
     if (!mediaBackendAvailable()) return;
     Fixture fx;
