@@ -744,19 +744,19 @@ void Editor::paintShortcuts(const Rect& card) {
         if (on && act) hit(r, id).down = [act](const Mouse&) { act(); };
     };
     // top row: preset, Save As…, Delete, Copy To Clipboard; keyboard layout
-    text("Preset:", R(18, 22, 66, 14), 12 * k, C::text);
+    text("Preset:", R(18, 22, 72, 14), 12 * k, C::text);
     const bool custom = m_keys != std::vector<std::pair<std::string, std::string>>(defaultKeys().begin(), defaultKeys().end());
     int preset = 0;
-    choiceField("kb:preset", R(86, 16, 260, 26), {custom ? "Custom" : "FilmDraft Pro Default"}, preset, [](int) {});
+    choiceField("kb:preset", R(94, 16, 252, 26), {custom ? "Custom" : "FilmDraft Pro Default"}, preset, [](int) {});
     pill("kb:saveas", R(376, 16, 81, 26), "Save As…", false, nullptr);
     pill("kb:delete", R(467, 16, 63, 26), "Delete", false, nullptr);
     pill("kb:copy", R(540, 16, 131, 26), "Copy To Clipboard", false, nullptr);
     text("Keyboard Layout:", R(1325, 22, 105, 14), 12 * k, C::text);
     int layout = 0;
     choiceField("kb:layout", R(1432, 16, 70, 26), {"en"}, layout, [](int) {});
-    text("Commands:", R(18, 58, 66, 14), 12 * k, C::text);
+    text("Commands:", R(18, 58, 72, 14), 12 * k, C::text);
     int scope = 0;
-    choiceField("kb:scope", R(86, 52, 260, 26), {"Application"}, scope, [](int) {});
+    choiceField("kb:scope", R(94, 52, 252, 26), {"Application"}, scope, [](int) {});
     // A command's name on its key: as many whole lines as fit above the key's own name, broken between words, the last
     // one ending in "…" when the name is longer. Nothing is drawn over the key's name.
     auto keyLabel = [&](const std::string& label, const Rect& room, Color colour) {

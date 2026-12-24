@@ -18,6 +18,8 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <array>
+#include <string_view>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -101,6 +103,8 @@ struct Canvas::Impl {
         return p;
     }
     ComPtr<IDWriteTextFormat> format(const TextStyle& style);
+    std::map<std::string, std::array<float, 10>, std::less<>> digits;  // the figures' own widths, by font, weight and size
+    void evenDigits(IDWriteTextLayout* layout, IDWriteTextFormat* format, std::wstring_view text, const TextStyle& style);
     ComPtr<ID2D1Bitmap> picture(const std::string& path);
     // Pixels as a bitmap of this target, into the one given when it has the same size.
     ComPtr<ID2D1Bitmap> upload(const std::uint8_t* rgba, int width, int height, int stride, ComPtr<ID2D1Bitmap> into);
@@ -118,6 +122,28 @@ struct Canvas::Impl {
         return D2D1::RectF(float(p.x), float(p.y), float(p.x + p.w), float(p.y + p.h));
     }
 };
+
+// Room on both sides of the narrow figures, so all ten are as wide as the widest.
+void Canvas::Impl::evenDigits(IDWriteTextLayout* layout, IDWriteTextFormat* with, std::wstring_view text, const TextStyle& style) {
+    ComPtr<IDWriteTextLayout1> spaced;
+    if (!style.evenDigits || FAILED(layout->QueryInterface(IID_PPV_ARGS(&spaced)))) return;
+    const std::string key = std::string(style.family) + '|' + std::to_string(int(style.weight)) + '|' + std::to_string(style.size * scale.factor());
+    const auto [at, fresh] = digits.try_emplace(key);
+    if (fresh)
+        for (int d = 0; d < 10; ++d) {
+            const wchar_t c = wchar_t(L'0' + d);
+            ComPtr<IDWriteTextLayout> one;
+            DWRITE_TEXT_METRICS metrics{};
+            if (SUCCEEDED(dwrite->CreateTextLayout(&c, 1, with, 1000.0f, 1000.0f, &one)) && SUCCEEDED(one->GetMetrics(&metrics)))
+                at->second[std::size_t(d)] = metrics.widthIncludingTrailingWhitespace;
+        }
+    const float cell = *std::ranges::max_element(at->second);
+    for (UINT32 i = 0; i < UINT32(text.size()); ++i)
+        if (text[i] >= L'0' && text[i] <= L'9') {
+            const float side = (cell - at->second[std::size_t(text[i] - L'0')]) / 2;
+            spaced->SetCharacterSpacing(side, side, 0, {i, 1});
+        }
+}
 
 Canvas::Canvas(std::unique_ptr<Impl> impl) : m(std::move(impl)) {}
 Canvas::~Canvas() = default;
@@ -459,6 +485,7 @@ qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     if (SUCCEEDED(m->dwrite->GetSystemFontFallback(&system))) fb->AddMappings(system.Get());
     if (FAILED(h = fb->CreateFontFallback(&m->fallback))) return qd::makeError(hr("draftui: font fallback", h));
     m->formats.clear();
+    m->digits.clear();
     return {};
 }
 
@@ -618,6 +645,7 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), box2.right - box2.left,
                                     box2.bottom - box2.top, &layout);
     if (FAILED(h)) return qd::makeError(hr("draftui: text layout", h));
+    m->evenDigits(layout.Get(), format.Get(), w, st);
     auto b = m->brush(st.color);
     if (!b) return qd::makeError("draftui: text brush");
     // Where the ink actually sits in the layout, from the layout's own metrics, and how far to move it so its centre
@@ -644,6 +672,7 @@ float Canvas::measureText(std::string_view utf8, const TextStyle& style) {
     ComPtr<IDWriteTextLayout> layout;
     if (FAILED(m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), 100000.0f, 1000.0f, &layout)))
         return 0;
+    m->evenDigits(layout.Get(), format.Get(), w, style);
     DWRITE_TEXT_METRICS metrics{};
     if (FAILED(layout->GetMetrics(&metrics))) return 0;
     return metrics.widthIncludingTrailingWhitespace / m->scale.factor();

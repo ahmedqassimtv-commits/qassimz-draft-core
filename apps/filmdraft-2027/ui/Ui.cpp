@@ -19,6 +19,7 @@ void Editor::text(std::string_view s, const Rect& r, float size, Color c, int we
     const bool ar = m_arabic && hasArabic(shown);
     TextStyle t;
     t.family = ar && m_arabicFont ? Fonts::arabic : (mono ? Fonts::numbers() : Fonts::ui());
+    t.evenDigits = mono && Fonts::evenDigits(shown);
     if (ar) t.lineHeight = size + 2;
     t.size = size;
     t.color = T(c);
@@ -47,6 +48,7 @@ float Editor::measure(std::string_view s, float size, int weight, bool mono) {
     const bool ar = m_arabic && hasArabic(shown);
     TextStyle t;
     t.family = ar && m_arabicFont ? Fonts::arabic : (mono ? Fonts::numbers() : Fonts::ui());
+    t.evenDigits = mono && Fonts::evenDigits(shown);
     t.size = size;
     t.weight = weight >= 650 ? Weight::Bold : weight >= 550 ? Weight::SemiBold : weight >= 450 ? Weight::Medium : Weight::Regular;
     return m_c->measureText(shown, t);
