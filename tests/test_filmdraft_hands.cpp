@@ -1435,7 +1435,9 @@ FTEST(filmdraft_the_track_mixer_and_the_effect_windows_answer_the_hand) {
     if (windows.empty()) return;
     const std::string panel = windows[0].panel, sw = "sw:" + std::to_string(fx) + ":";
     const auto show = [&] {
+        d.canvas->begin();
         d.ed.paintFloating(*d.canvas, panel, windows[0].w, windows[0].h);
+        FCHECK(d.canvas->end().ok());
     };
     const auto setting = [&](const char* key) { return strips().asArray()[0].at("effects").asArray()[0].at("params").at(key).asNumber(); };
     show();

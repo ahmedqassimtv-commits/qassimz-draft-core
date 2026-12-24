@@ -766,7 +766,9 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(paintAll());
     const auto mixer = at("audio_mixer"), sound = at("essential_sound");
     FCHECK(mixer.w > 300 && sound.w > 200);
-    FCHECK(px(int(mixer.x + 8), int(mixer.y + 40)) == draftui::rgb(0x222222));
+    // The first strip stands after the column with the arrow that opens the effects and sends.
+    FCHECK(px(int(mixer.x + 8), int(mixer.y + 60)) == draftui::rgb(0x1E1E1E));
+    FCHECK(px(int(mixer.x + 24), int(mixer.y + 60)) == draftui::rgb(0x222222));
     FCHECK(px(int(mixer.right() - 10), int(mixer.y + 40)) == draftui::rgb(0x262626));
     // Color with Timeline (board Color): Lumetri Color and Lumetri Scopes are drawn (no "coming next" placeholder).
     ed.command("workspace:Color with Timeline");
