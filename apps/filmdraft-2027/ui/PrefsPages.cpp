@@ -579,7 +579,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         const float cx = 514 + ox, labelW = cx - card.x - 212;
         text("Theme", {card.x + 206, 227 + oy, labelW, 14}, 12, C::textMuted);
         float sx = cx;
-        for (const auto& [name, id] : {std::pair{"Dark", "dark"}, std::pair{"Light", "light"}}) {
+        for (const auto& [name, id] : {std::pair{"Darkest", "darkest"}, std::pair{"Dark", "dark"}, std::pair{"Light", "light"}}) {
             const bool on = m_theme == id;
             const Rect seg{sx, 222 + oy, 74, 24};
             m_c->fillRoundRect(seg, 4, T(on ? C::accent : C::control));

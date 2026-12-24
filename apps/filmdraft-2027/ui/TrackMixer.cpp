@@ -285,7 +285,7 @@ void Editor::paintAudioMixer(const Rect& b) {
                 if (chosen || hot(hid)) m_c->strokeRoundRect(f, 2, 1, T(chosen ? C::accent : C::fieldRing));
                 if (full) {
                     const std::string label = send ? name(idOf(sends[std::size_t(i)].at("to"))) : shownText(fx[std::size_t(i)].at("name").asString());
-                    ownText(label, {f.x + 6, f.y + 1, f.w - 24, 13}, 10.5f, T(on ? C::text : C::textOff));
+                    ownText(label, {f.x + 6, f.y + 1, f.w - 24, 13}, 10.5f, on ? C::text : C::textOff);
                     if (!on) m_c->fillRect({f.x + 5, f.y + kSlot / 2 - 1, std::min(f.w - 24, measure(label, 10.5f)) + 2, 1}, T(C::textOff));
                 }
                 icon("chevron-down", {f.right() - 13, f.y + 4, 8, 8}, C::textFaint);
@@ -550,7 +550,7 @@ void Editor::paintAudioMixer(const Rect& b) {
             shown = "A" + std::to_string(n);
             if (!given.empty() && given != shown) shown += "  " + given;
         }
-        ownText(shown, {plate.x + 5, plate.y + 3, plate.w - 10, 14}, 11, C::white, 600, 1);
+        ownText(shown, {plate.x + 5, plate.y + 3, plate.w - 10, 14}, 11, master ? C::text : T(C::white), 600, 1);  // white in both themes on a coloured plate
         if (!master) {
             auto& n = hit(plate, "mix:name:" + sid, Cursor::Hand);
             n.tip = shownText("Double-click to rename");

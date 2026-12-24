@@ -26,6 +26,19 @@ using namespace draftui;
 using qd::Json;
 
 namespace {
+// The dark theme with its grounds taken further down, for a dark room; what is written and what is coloured stays.
+constexpr const char* kDarkest = "darkest";
+std::function<draftui::Color(draftui::Color)> coloursOf(const draftui::ThemeTokens& tokens, const std::string& theme, const std::string& accent) {
+    if (theme != kDarkest) return tokens.boardColors(theme, accent);
+    return [dark = tokens.boardColors("dark", accent)](draftui::Color c) {
+        const draftui::Color as = dark ? dark(c) : c;
+        const int top = std::max({as.r(), as.g(), as.b()}), low = std::min({as.r(), as.g(), as.b()});
+        if (as.a() < 0xFF || top - low > 8 || top >= 0x50) return as;
+        const auto down = [top](std::uint8_t v) { return std::uint32_t(std::lround(v * (0.55 + 0.45 * top / 80.0))); };
+        return draftui::Color{(down(as.r()) << 24) | (down(as.g()) << 16) | (down(as.b()) << 8) | 0xFFu};
+    };
+}
+
 Json parse(const char* text) {
     if (!text) return Json::object();
     auto r = Json::parse(text);
@@ -97,8 +110,8 @@ bool Editor::load(std::string& error) {
     if (auto t = ThemeTokens::load(m_paths.tokens)) {
         std::string saved;
         std::ifstream in(u8path(m_host.settingsDir()) / "theme.txt");
-        if (std::getline(in, saved) && t.value().hasTheme(saved) && saved != "amber") m_theme = saved;
-        m_colors = t.value().boardColors(m_theme, accentId());
+        if (std::getline(in, saved) && (saved == kDarkest || t.value().hasTheme(saved)) && saved != "amber") m_theme = saved;
+        m_colors = coloursOf(t.value(), m_theme, accentId());
         S::take(t.value());
     }
     // Home's "New in 2027" cards that were put away, beside the theme and the recent list.
@@ -163,15 +176,15 @@ std::string Editor::accentId() const {
 void Editor::applyAccent() { rebuildColors(); }
 
 void Editor::rebuildColors() {
-    if (auto t = ThemeTokens::load(m_paths.tokens)) m_colors = t.value().boardColors(m_theme, accentId());
+    if (auto t = ThemeTokens::load(m_paths.tokens)) m_colors = coloursOf(t.value(), m_theme, accentId());
     m_host.invalidate();
 }
 
 void Editor::setTheme(const std::string& name) {
     auto t = ThemeTokens::load(m_paths.tokens);
-    if (!t || !t.value().hasTheme(name)) return;
+    if (!t || (name != kDarkest && !t.value().hasTheme(name))) return;
     m_theme = name;
-    m_colors = t.value().boardColors(name, accentId());
+    m_colors = coloursOf(t.value(), name, accentId());
     // The file is written the way main writes it now: one step, and a write that cannot happen is said out loud.
     writeOwned(u8str(u8path(m_host.settingsDir()) / "theme.txt"), name + "\n", "the theme");
     m_host.invalidate();

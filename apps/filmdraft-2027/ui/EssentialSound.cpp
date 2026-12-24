@@ -108,7 +108,7 @@ void Editor::paintEssentialSound(const Rect& all) {
     m_c->pushClip(all);
     const Rect b{all.x, all.y - m_soundPanelScroll, all.w - 8, all.h};
     float y = b.y + 8;
-    ownText(m_clipInfo.at("name").asString(), {b.x + 10, y, b.w - 20, 14}, 12, T(C::textStrong), 600);
+    ownText(m_clipInfo.at("name").asString(), {b.x + 10, y, b.w - 20, 14}, 12, C::textStrong, 600);
     y += 24;
 
     if (kind == None) {  // it is not said what it is yet: that comes first

@@ -112,7 +112,7 @@ void Editor::paintEffectControls(const Rect& b) {
             const float w = std::min(room, measure(label, 11.5f, on ? 600 : 400) + (list ? 30 : 18));
             const Rect r{x, b.y + 4, w, 22};
             m_c->fillRoundRect(r, 4, T(on ? C::controlRaised : hot(id) ? C::control : C::pill));
-            ownText(label, {r.x + 9, r.y + 4, r.w - (list ? 28 : 16), 14}, 11.5f, T(on ? C::textStrong : C::textMuted), on ? 600 : 400);
+            ownText(label, {r.x + 9, r.y + 4, r.w - (list ? 28 : 16), 14}, 11.5f, on ? C::textStrong : C::textMuted, on ? 600 : 400);
             if (list) icon("chevron-down", {r.right() - 16, r.y + 7, 9, 9}, C::textMuted);
             return r;
         };

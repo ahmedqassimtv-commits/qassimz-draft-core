@@ -930,6 +930,7 @@ constexpr ArabicPair kPairs[] = {
     {"Low and High", "منخفض وعالٍ"},
     {"Mid", "متوسط"},
     {"High", "عالٍ"},
+    {"Darkest", "الأغمق"},
     {"Reduce Contrast", "تقليل التباين"},
     {"blue 0%", "الأزرق 0%"},
     {"blue 25%", "الأزرق 25%"},

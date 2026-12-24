@@ -861,7 +861,7 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
     const auto head = [&](const char* label, int index, float x, float w) {
         const bool active = m_sortColumn == index;
         const std::string said = shownText(label);
-        ownText(said, {x + 8, headerY + 3, w - 18, 13}, 11, T(active ? C::text : C::textFaint));
+        ownText(said, {x + 8, headerY + 3, w - 18, 13}, 11, active ? C::text : C::textFaint);
         if (active) icon(m_sortUp ? "chevron-up" : "chevron-down", {x + 8 + std::min(w - 20, measure(said, 11)) + 4, headerY + 6, 8, 8}, C::textMuted);
         hit({x + 2, headerY, w - 6, 20}, "prjsort:" + std::to_string(index)).down = [this, index](const Mouse&) {
             if (m_sortColumn == index) m_sortUp = !m_sortUp;
