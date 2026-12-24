@@ -1283,6 +1283,7 @@ constexpr Pair kStrings[] = {
     {"Media duration", "مدة الوسائط"},
     {"Media not imported", "لم تُستورد الوسائط"},
     {"Media start", "بداية الوسائط"},
+    {"Media end", "نهاية الوسائط"},
     {"Memory", "الذاكرة"},
     {"Midtones", "الدرجات الوسطى"},
     {"Milliseconds", "مللي ثانية"},

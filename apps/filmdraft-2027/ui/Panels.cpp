@@ -639,7 +639,7 @@ void Editor::paintProject(const Rect& b) {
     }
     iconButton("prj:sort", "sort", place(rx - 5 * step), S::smallIcon, C::text, [this, r = place(rx - 5 * step)] {
         std::vector<MenuItem> items;
-        const std::pair<const char*, int> by[] = {{"Name", 0}, {"Frame rate", 1}, {"Media duration", 3}, {"Video info", 4}, {"Codec", 5}};
+        const std::pair<const char*, int> by[] = {{"Name", 0}, {"Frame rate", 1}, {"Media start", 2}, {"Media end", 6}, {"Media duration", 3}, {"Video info", 4}, {"Codec", 5}};
         for (const auto& [label, column] : by) {
             MenuItem it;
             it.label = label;
@@ -706,7 +706,7 @@ void Editor::paintProject(const Rect& b) {
     m_projectScroll = std::clamp(m_projectScroll, 0.f, std::max(0.f, m_projectLength - area.h));
     for (auto& h : m_nextHits)
         if (h.id == "prj:area" || h.id.rfind("media:", 0) == 0 || h.id.rfind("seq:", 0) == 0 || h.id.rfind("bin:", 0) == 0 || h.id.rfind("prjbin:", 0) == 0)
-            h.wheel = [this](float notches, unsigned) { m_projectScroll = std::max(0.f, m_projectScroll - notches * 60); };
+            h.wheel = [this](float notches, unsigned mods) { (mods & ModShift ? m_projectAcross : m_projectScroll) -= notches * 60; };
 }
 
 void Editor::openBin(qd_id bin) {
@@ -740,7 +740,9 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
         const double fps = m.fps > 0 ? m.fps : 25;
         r.rate = r.offline ? std::string("—") : rateOf(m);
         r.rateNum = m.hasVideo ? m.fps : double(m.sampleRate);
-        r.start = r.offline ? std::string("—") : timecode(0, fps);
+        r.start = r.offline ? std::string("—") : timecode(m.sub ? m.in : 0, fps);
+        r.end = r.offline ? std::string("—") : timecode((m.sub ? m.in : 0) + std::max(0.0, m.duration - 1 / fps), fps);
+        r.startNum = m.sub ? m.in : 0;
         r.duration = r.offline ? std::string("—") : timecode(m.duration, fps);
         r.seconds = m.duration;
         r.video = r.offline ? std::string("—")
@@ -759,6 +761,7 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
         r.rate = rate;
         r.rateNum = s.fps;
         r.start = timecode(0, s.fps);
+        r.end = timecode(std::max(0.0, s.duration - 1 / std::max(1.0, s.fps)), s.fps);
         r.duration = timecode(s.duration, s.fps);
         r.seconds = s.duration;
         r.video = std::to_string(s.width) + "×" + std::to_string(s.height);
@@ -771,7 +774,8 @@ std::vector<Editor::ProjectRow> Editor::projectRows() {
         int c = 0;
         switch (m_sortColumn) {
             case 1: c = a.rateNum < b.rateNum ? -1 : a.rateNum > b.rateNum ? 1 : 0; break;
-            case 2: c = 0; break;  // media start: every item starts at 0
+            case 2: c = a.startNum < b.startNum ? -1 : a.startNum > b.startNum ? 1 : 0; break;
+            case 6: c = a.startNum + a.seconds < b.startNum + b.seconds ? -1 : a.startNum + a.seconds > b.startNum + b.seconds ? 1 : 0; break;
             case 3: c = a.seconds < b.seconds ? -1 : a.seconds > b.seconds ? 1 : 0; break;
             case 4: c = a.pixels < b.pixels ? -1 : a.pixels > b.pixels ? 1 : 0; break;
             case 5: c = lowerOf(a.codec).compare(lowerOf(b.codec)); break;
@@ -841,32 +845,48 @@ std::vector<std::string> Editor::projectListRows() {
 }
 
 void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& rows) {
-    // Header (board ProjectList): Name, Frame rate, Media start, Media duration, Video info, Codec, at the board's
-    // columns; the sorted column carries its arrow, and clicking a header sorts by it (again flips the direction).
+    // Header (board ProjectList): the name, which stays while the rest is moved along, then the columns. The sorted one
+    // carries its arrow, a press sorts by it (again turns it round), and the line after the name pulls it wider.
     struct Col {
         const char* label;
-        float x;
+        float w;
         int index;
     };
-    const Col cols[] = {{"Name", 0, 0},      {"Frame rate", 202, 1}, {"Media start", 284, 2},
-                        {"Media duration", 402, 3}, {"Video info", 520, 4}, {"Codec", 624, 5}};
-    const float headerY = area.y;
-    m_c->fillRect({area.x, headerY + 19, area.w, 1}, T(C::barBorder));
-    for (const auto& c : cols) {
-        const float x = area.x + 10 + c.x;
-        if (x > area.right() - 20) break;
-        const bool active = m_sortColumn == c.index;
-        const std::string label = std::string(c.label) + (active ? (m_sortUp ? " ▴" : " ▾") : "");
-        text(label, {x, headerY + 3, 118, 13}, 11, active ? C::text : C::textFaint);
-        hit({x - 4, headerY, 110, 20}, "prjsort:" + std::to_string(c.index)).down = [this, index = c.index](const Mouse&) {
+    constexpr Col cols[] = {{"Frame rate", 82, 1}, {"Media start", 98, 2}, {"Media end", 98, 6}, {"Media duration", 110, 3}, {"Video info", 104, 4}, {"Codec", 90, 5}};
+    float wide = 0;
+    for (const Col& c : cols) wide += c.w;
+    const float headerY = area.y, nameW = std::clamp(m_projectNameW, 120.f, std::max(120.f, area.w - 90)), room = std::max(0.f, area.w - nameW);
+    m_projectAcross = std::clamp(m_projectAcross, 0.f, std::max(0.f, wide - room));
+    const float restX = area.x + nameW - m_projectAcross;
+    const auto head = [&](const char* label, int index, float x, float w) {
+        const bool active = m_sortColumn == index;
+        const std::string said = shownText(label);
+        ownText(said, {x + 8, headerY + 3, w - 18, 13}, 11, T(active ? C::text : C::textFaint));
+        if (active) icon(m_sortUp ? "chevron-up" : "chevron-down", {x + 8 + std::min(w - 20, measure(said, 11)) + 4, headerY + 6, 8, 8}, C::textMuted);
+        hit({x + 2, headerY, w - 6, 20}, "prjsort:" + std::to_string(index)).down = [this, index](const Mouse&) {
             if (m_sortColumn == index) m_sortUp = !m_sortUp;
-            else {
-                m_sortColumn = index;
-                m_sortUp = true;
-            }
+            else m_sortColumn = index, m_sortUp = true;
             m_host.invalidate();
         };
+    };
+    const Rect rest{area.x + nameW, area.y, room, area.h};
+    {
+        const std::size_t firstHit = m_nextHits.size();
+        m_c->pushClip(rest);
+        float x = restX;
+        for (const Col& c : cols) {
+            head(c.label, c.index, x, c.w);
+            m_c->fillRect({x, headerY + 4, 1, 12}, T(C::barBorder));
+            x += c.w;
+        }
+        m_c->popClip();
+        clipHits(firstHit, rest);
     }
+    head("Name", 0, area.x + 16, nameW - 16);
+    m_c->fillRect({area.x, headerY + 19, area.w, 1}, T(C::barBorder));
+    hit({area.x + nameW - 4, headerY, 8, 20}, "prj:namewide", Cursor::SizeWE).down = [this, nameW](const Mouse& m) {
+        startDrag([this, nameW, x0 = m.x](const Mouse& mm) { m_projectNameW = nameW + mm.x - x0; }, nullptr, Cursor::SizeWE);
+    };
     // Rows, 26 px apart (board ProjectList): a bin with its disclosure arrow, or an item with the six columns.
     const float firstY = headerY + 20;
     m_projectLength = 22 + 26 * float(rows.size()) + 8;
@@ -883,25 +903,31 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         const bool selected = r.sequence ? r.id == m_pickedSequence : !r.bin && isPicked(r.item);
         if (selected) m_c->fillRect(row, T(C::control));
         else if (hot(id)) m_c->fillRect(row, T(C::hoverFill));
-        const float x = area.x + 10 + float(r.depth) * 18;
+        const float x = area.x + 26 + float(r.depth) * 16;
+        const float nameRoom = area.x + nameW - 8;
         if (r.bin) {
             const bool open = !m_collapsedBins.count(r.id);
             icon(open ? "chevron-down" : "chevron-right", {x, y + 8, 10, 10}, C::textMuted);
             icon(binOf(r.id) && !binOf(r.id)->search.empty() ? "folder-search" : "folder", {x + 14, y + 7, 12, 12}, C::textMuted);
-            ownText(r.name, {x + 30, y + 5, std::max(40.f, area.right() - x - 34), 14}, 12, C::text);
+            ownText(r.name, {x + 32, y + 5, std::max(40.f, area.right() - x - 36), 14}, 12, C::text);
         } else {
-            if (r.sequence) icon("sequence", {x, y + 7, 12, 12}, r.id == m_seq ? C::accent : C::textMuted);
-            const float nx = r.sequence ? x + 18 : x;
-            ownText(r.name, {nx, y + 5, 185 - (nx - x), 14}, 12, r.offline ? C::renderRed : selected ? C::white : C::text);
-            auto cell = [&](float cx, const std::string& s, bool strong = false) {
-                if (area.x + cx > area.right() - 10) return;
-                text(s, {area.x + cx, y + 6, 110, 13}, 11, r.offline ? C::renderRed : strong ? C::text : C::textMuted);
-            };
-            cell(212, r.rate);
-            cell(294, r.start);
-            cell(412, r.duration, true);
-            cell(530, r.video);
-            cell(634, r.codec);
+            // Its label, what it is, and its name.
+            const MediaView* m = r.sequence || r.item < 0 ? nullptr : &m_media[std::size_t(r.item)];
+            const Color label = m && m->label ? kLabels[std::size_t(std::clamp(m->label, 1, int(std::size(kLabels))) - 1)].clip
+                                : r.sequence ? kLabels[6].clip : m && !m->hasVideo ? kLabels[3].clip : kLabels[0].clip;
+            m_c->fillRoundRect({area.x + 8, y + 8, 10, 10}, 2, T(label));
+            const Color ink = r.offline ? C::renderRed : selected ? C::white : C::text;
+            icon(r.sequence ? "sequence" : m && m->still ? "image" : m && !m->hasVideo ? "wave-audio" : "film", {x, y + 7, 12, 12}, r.sequence && r.id == m_seq ? C::accent : C::textMuted);
+            ownText(r.name, {x + 18, y + 5, std::max(20.f, nameRoom - x - 18), 14}, 12, ink);
+            m_c->pushClip(rest);
+            float cx = restX;
+            const std::string* said[] = {&r.rate, &r.start, &r.end, &r.duration, &r.video, &r.codec};
+            for (std::size_t i = 0; i < std::size(cols); ++i) {
+                if (cx + cols[i].w > rest.x && cx < rest.right())
+                    text(*said[i], {cx + 8, y + 6, cols[i].w - 12, 13}, 11, r.offline ? C::renderRed : cols[i].index == 3 ? C::text : C::textMuted);
+                cx += cols[i].w;
+            }
+            m_c->popClip();
         }
         const float from = std::max(row.y, firstY), to = std::min(row.bottom(), area.bottom());
         auto& h = hit({row.x, from, row.w, std::max(0.f, to - from)}, id);
@@ -929,6 +955,16 @@ void Editor::paintProjectList(const Rect& area, const std::vector<ProjectRow>& r
         y += 26;
     }
     m_c->popClip();
+    if (wide > room + 1 && room > 40) {  // the columns are moved along by their own bar
+        const float w = std::max(24.f, room * room / wide), at = rest.x + (room - w) * m_projectAcross / (wide - room);
+        m_c->fillRoundRect({at, area.bottom() - 6, w, 4}, 2, T(hot("prj:across") ? C::textMuted : C::controlRaised));
+        hit({rest.x, area.bottom() - 9, room, 9}, "prj:across", Cursor::Hand).down = [this, perPx = (wide - room) / std::max(1.f, room - w)](const Mouse& m) {
+            startDrag([this, perPx, last = m.x](const Mouse& mm) mutable {
+                m_projectAcross += (mm.x - last) * perPx;
+                last = mm.x;
+            }, nullptr, Cursor::Hand);
+        };
+    }
 }
 
 void Editor::paintProjectGrid(const Rect& area, const std::vector<ProjectRow>& rows) {

@@ -731,9 +731,9 @@ private:
         qd_id id = 0;
         int item = -1;  // index into m_media
         bool sequence = false;  // id is a sequence of the project
-        std::string name, rate, start, duration, video, codec;
+        std::string name, rate, start, end, duration, video, codec;
         bool offline = false;
-        double rateNum = 0, seconds = 0;
+        double rateNum = 0, startNum = 0, seconds = 0;
         long long pixels = 0;
     };
     struct SequenceView {
@@ -1329,7 +1329,8 @@ private:
             }
         return false;
     }
-    int m_sortColumn = 0;  // ProjectList's headers: 0 Name, 1 Frame rate, 2 Media start, 3 Media duration, 4 Video info, 5 Codec
+    int m_sortColumn = 0;  // ProjectList's headers: 0 Name, 1 Frame rate, 2 Media start, 3 Media duration, 4 Video info, 5 Codec, 6 Media end
+    float m_projectNameW = 230, m_projectAcross = 0;  // how wide the name is, and how far the other columns are moved
     bool m_sortUp = true;
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
