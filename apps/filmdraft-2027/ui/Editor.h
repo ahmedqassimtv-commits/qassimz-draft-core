@@ -288,6 +288,13 @@ public:
     void importThroughCheckerNoWaitForTests(const std::vector<std::string>& paths) { checkThenImport(paths); }
     int sandboxStateForTests() const { return m_sandboxState; }
     bool sandboxBusyForTests() const { return m_sandboxBusy; }
+    void pickMediaForTests(int item, unsigned mods) { pickMedia(item, mods); }
+    std::size_t pickedCountForTests() const { return m_picked.size(); }
+    std::pair<int, int> rowsForTests() {  // the Project panel's rows: files, and sequences
+        int files = 0, sequences = 0;
+        for (const auto& r : projectRows()) files += r.item >= 0, sequences += r.sequence;
+        return {files, sequences};
+    }
     std::vector<std::string> mediaPathsForTests() const {
         std::vector<std::string> o;
         for (const auto& m : m_media) o.push_back(m.path);

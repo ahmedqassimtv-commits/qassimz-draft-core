@@ -1393,7 +1393,16 @@ FTEST(filmdraft_the_project_tools_do_their_work) {
     run("Automate to Sequence…");
     press("dlg:ok");
     const auto placed = d.ed.clipCountForTests();
-    FCHECK(placed > clipsBefore);
+    // Every file shown, picture and sound each, and nothing for the sequence that is listed among them: its row was once
+    // taken for a file that is not there.
+    const auto [files, sequences] = d.ed.rowsForTests();
+    FCHECK(files >= 1 && sequences >= 1 && placed == clipsBefore + std::size_t(files) * 2);
+    // From the first file to the last with Shift: the files between them, and no sequence.
+    const auto paths = d.ed.mediaPathsForTests();
+    d.ed.pickMediaForTests(0, 0);
+    d.ed.pickMediaForTests(int(paths.size()) - 1, fd::ModShift);
+    FCHECK(d.ed.pickedCountForTests() >= 2 && d.ed.pickedCountForTests() <= paths.size());
+    d.ed.pickMediaForTests(0, 0);
 
     // Sequence Settings, and undo brings the frame back.
     int w = 0, h = 0, num = 0, den = 0, rate = 0;
