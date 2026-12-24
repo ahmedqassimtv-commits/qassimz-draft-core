@@ -416,6 +416,28 @@ float Canvas::measureText(std::string_view utf8, const TextStyle& style) {
     return float(double(w) / PANGO_SCALE / m->scale.factor());
 }
 
+std::vector<Canvas::Letter> Canvas::letters(std::string_view utf8, const TextStyle& style) {
+    if (!m->context || utf8.empty()) return {};
+    TextStyle st = style;
+    st.ellipsis = st.wrap = st.evenDigits = false;
+    pango_context_set_base_dir(m->context.get(), readsFromRight(utf8) ? PANGO_DIRECTION_RTL : PANGO_DIRECTION_LTR);
+    const auto l = m->layout(utf8, st, -1);
+    PangoLayoutLine* line = pango_layout_get_line_readonly(l.get(), 0);
+    if (!line) return {};
+    std::vector<Letter> out;
+    for (std::size_t i = 0; i < utf8.size();) {
+        std::size_t next = i + 1;
+        while (next < utf8.size() && (static_cast<unsigned char>(utf8[next]) & 0xC0) == 0x80) ++next;
+        int first = 0, second = 0;
+        pango_layout_line_index_to_x(line, int(i), FALSE, &first);
+        pango_layout_line_index_to_x(line, int(i), TRUE, &second);
+        const double unit = PANGO_SCALE * double(m->scale.factor());
+        out.push_back({i, next, float(first / unit), float(second / unit)});
+        i = next;
+    }
+    return out;
+}
+
 Scale Canvas::scale() const { return m->scale; }
 int Canvas::widthPx() const { return m->width; }
 int Canvas::heightPx() const { return m->height; }

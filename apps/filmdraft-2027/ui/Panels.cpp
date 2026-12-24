@@ -661,10 +661,7 @@ void Editor::paintProject(const Rect& b) {
     m_nextHits.back().tip = shownText("Automate to Sequence");
     if (!*toolEnabled("Automate to Sequence…")) m_nextHits.back().tipWhy = shownText(toolDisabledReason("Automate to Sequence…"));
     iconButton("prj:find", "search", place(rx - 3 * step), S::smallIcon, C::text, [this] {
-        m_editId = "prj:search";
-        m_editText = &m_search;
-        m_caret = m_search.size();
-        m_host.invalidate();
+        typeInto("prj:search", m_search);
     });
     m_nextHits.back().tip = shownText("Find");
     iconButton("prj:bin", "folder", place(rx - 2 * step), S::smallIcon, C::text, [this] {
@@ -1146,7 +1143,8 @@ void Editor::paintProjectEmpty(const Rect& area) {
 
 void Editor::paintProjectNoResults(const Rect& area) {
     // Board States: a search with no match. The panel searches every bin already, so the link clears the filter.
-    text("No results for “" + m_search + "”", {area.x, area.y + 40, area.w, 18}, 13, C::textStrong, 600, 1);
+    // The words are set apart (U+2068, U+2069), so Arabic ones in an English line, and the other way round, stay whole.
+    ownText((m_arabic ? "لا توجد نتائج لـ «\u2068" : "No results for “\u2068") + m_search + (m_arabic ? "\u2069»" : "\u2069”"), {area.x, area.y + 40, area.w, 18}, 13, C::textStrong, 600, 1);
     text("Check the spelling, or search all bins.", {area.x + 12, area.y + 64, area.w - 24, 16}, 12, C::textMuted, 400, 1);
     const float w = measure("Search all bins", 12) + 24;
     const Rect all{std::round(area.x + (area.w - w) / 2), area.y + 92, w, 24};

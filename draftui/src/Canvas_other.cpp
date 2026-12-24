@@ -42,6 +42,7 @@ void Canvas::strokeRect(const Rect&, float, Color) {}
 void Canvas::strokeRoundRect(const Rect&, float, float, Color) {}
 void Canvas::polyline(const std::vector<Point>&, float, Color) {}
 float Canvas::measureText(std::string_view, const TextStyle&) { return 0; }
+std::vector<Canvas::Letter> Canvas::letters(std::string_view, const TextStyle&) { return {}; }
 qd::Result<void> Canvas::text(std::string_view, const Rect&, const TextStyle&) {
     return qd::makeError("draftui: Windows only");
 }

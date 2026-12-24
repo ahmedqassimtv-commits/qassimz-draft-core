@@ -100,6 +100,13 @@ public:
     void popClip();
     // The width `utf8` takes in `style`, in design px (0 when it cannot be measured).
     float measureText(std::string_view utf8, const TextStyle& style);
+    // Where each letter of one line stands, for a caret and a selection: its bytes [at, next) and the places of its first
+    // and its second side, in design px from the left end of the line. In Arabic the first side is the right one.
+    struct Letter {
+        std::size_t at = 0, next = 0;
+        float first = 0, second = 0;
+    };
+    std::vector<Letter> letters(std::string_view utf8, const TextStyle& style);
 
     Scale scale() const;
     // The place on whole device pixels nearest to a coordinate. For what moves by itself (a playhead): drawn between two

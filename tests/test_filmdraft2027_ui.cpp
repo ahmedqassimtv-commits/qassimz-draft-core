@@ -1322,7 +1322,7 @@ FTEST(filmdraft2027_every_preferences_page_opens_or_says_why) {
     for (const char* page : pages) {
         const std::string why = ed.prefPageWhy(page);
         // Never both, and never neither: a page either opens or explains itself.
-        if (!why.empty()) FCHECK(why.size() > 20);
+        FCHECK(why.empty() || why.size() > 20);  // counted for every page, so a page that starts to work is not a check less
     }
     // The pages with something the code reads open, including Audio Hardware, whose default output the device work wired.
     FCHECK(std::string(ed.prefPageWhy("General")).empty());

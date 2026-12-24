@@ -96,6 +96,7 @@ public:
     virtual void openFile(const std::string& path) { (void)path; }
     virtual void setFullScreen(bool on) { (void)on; }  // the window without its frame, over the whole screen
     virtual void copyText(const std::string& text) { (void)text; }  // onto the clipboard
+    virtual std::string clipboardText() { return {}; }              // the words on it
     virtual void invalidate() = 0;
     // Paints the window now, before returning, and says whether it did. The regions a click uses are the ones the
     // last paint registered, and a check script changes what is drawn between its own steps, so the click step asks
@@ -511,6 +512,8 @@ public:
     }
     double positionForTests() const { return m_position; }
     std::string shownTimeForTests(double t) const { return shownTime(t); }
+    std::string searchForTests() const { return m_search; }
+    float fieldStartForTests() const { return m_fieldStart; }
     std::string shortcutForTests(const std::string& command) const { return shortcutOf(command); }
     // The Title tool's own writes, for the tests (a handle drag needs a painted window; these are what it calls)
     void titleMoveForTests(double dx, double dy) { moveTitleGroup(m_title, dx, dy); }
@@ -1860,6 +1863,24 @@ private:
     std::optional<Dialog> m_dialog;
     std::string m_editId;  // the text field being typed in
     std::size_t m_caret = 0;
+    // FieldEdit.cpp: what every field one types in has in common. The selection runs from `anchor` to the caret, and is
+    // over as soon as the caret or the field is another one.
+    struct Selection {
+        std::string id;
+        std::size_t anchor = 0, caret = 0;
+    } m_selection;
+    float m_fieldScroll = 0;  // how far a text longer than its field is drawn past its start
+    std::string m_scrolledId;
+    float m_fieldStart = 0;  // where the text of the field being typed in begins
+    std::pair<std::size_t, std::size_t> selected() const;  // first byte and the one after the last; equal: nothing
+    void moveCaret(std::size_t to, bool extend);
+    void typeInto(const std::string& id, std::string& value);  // begins typing with all of it selected
+    void typeWhenOpen(const std::string& id, const std::string& value);  // the same for a dialog about to be shown
+    bool eraseSelected();
+    bool fieldKey(int vk, unsigned mods);
+    void insertText(const std::string& s);
+    // One line of text at `room`, with the caret and the selection while it is typed in. `secret`: dots.
+    void fieldLine(const std::string& id, std::string& value, const Rect& room, const Rect& press, float size, Color colour, bool secret = false);
     // A number typed into a panel: written when Enter, Tab or a click elsewhere ends the typing; Escape drops it.
     struct Typing {
         std::string id, text;

@@ -460,10 +460,7 @@ void Editor::paintTitleEdit(const Rect& card) {
         body.down = [this](const Mouse& m) { startTitleMove(m); };
         body.dbl = [this, upper](const Mouse& m) {
             const bool nameLine = m.y <= upper.bottom();
-            m_editId = nameLine ? "te:text" : "te:role";
-            m_editText = nameLine ? &m_dialog->text["text"] : &m_dialog->text["role"];
-            m_caret = m_editText->size();
-            m_host.invalidate();
+            typeInto(nameLine ? "te:text" : "te:role", nameLine ? m_dialog->text["text"] : m_dialog->text["role"]);
         };
     }
 

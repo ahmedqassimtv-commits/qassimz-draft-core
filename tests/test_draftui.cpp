@@ -4,6 +4,7 @@
 #include <cmath>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "draftui/Canvas.h"
@@ -171,4 +172,38 @@ DUTEST(draftui_even_digits_do_not_shake) {
     st.evenDigits = true;
     DUCHECK(std::fabs(c.measureText("11:11", st) - c.measureText("00:00", st)) < 1);
     DUCHECK(std::fabs(c.measureText("11:11", st) - c.measureText("48:37", st)) < 1);
+}
+
+// Where the letters of a line stand: from the left in English, from the right in Arabic.
+DUTEST(draftui_letters_know_their_places) {
+    auto made = Canvas::create(400, 60, Scale(1.5f));
+    if (!made) return;
+    auto& c = *made.value();
+    DUCHECK(c.loadFonts(QD_DRAFTUI_FONTS).ok());
+    TextStyle st;
+    st.size = 12;
+    const auto latin = c.letters("Job 1", st);
+    DUCHECK(latin.size() == 5 && latin[0].first == 0 && latin[4].next == 5);
+    for (std::size_t i = 0; i < latin.size(); ++i) DUCHECK(latin[i].first < latin[i].second);
+    DUCHECK(std::fabs(latin.back().second - c.measureText("Job 1", st)) < 1.0f);
+    const auto arabic = c.letters("\u0645\u0634\u0647\u062F", st);
+    DUCHECK(arabic.size() == 4 && arabic[1].at == 2 && arabic[3].next == 8);
+    for (std::size_t i = 0; i < arabic.size(); ++i) DUCHECK(arabic[i].first > arabic[i].second);
+    DUCHECK(arabic[0].first > arabic[3].first && std::fabs(arabic[3].second) < 0.01f);
+    DUCHECK(c.letters("", st).empty());
+}
+
+// The canvas may be the last one on its thread that uses COM: it lets go of everything before it says so.
+DUTEST(draftui_a_canvas_closes_down_in_order) {
+    int drawn = 0;
+    for (int i = 0; i < 3; ++i)
+        std::thread([&drawn] {
+            auto made = Canvas::create(64, 64, Scale(1.0f));
+            if (!made) return;
+            made.value()->begin();
+            made.value()->clear(rgb(0x111111));
+            (void)made.value()->drawSvg(std::string(QD_SOURCE_DIR) + "/draftui/icons/sequence.svg", {8, 8, 24, 24}, rgb(0xF0A34A));
+            drawn += made.value()->end().ok();
+        }).join();
+    DUCHECK(drawn == 0 || drawn == 3);
 }

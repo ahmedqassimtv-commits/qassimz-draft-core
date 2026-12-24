@@ -831,9 +831,7 @@ void Editor::paintShortcuts(const Rect& card) {
             const std::string from = shortcutSetNow();
             std::string& name = m_dialog->text["name"];
             name = from == "?" ? std::string() : from;
-            m_editId = "kb:name";
-            m_editText = nullptr;
-            m_caret = name.size();
+            typeInto("kb:name", name);
         });
         pill("kb:delete", R(467, 16, 63, 26), "Delete", m_keySets.count(now) != 0, [this, now] {
             if (m_host.ask("Delete", "Delete the set \"" + now + "\"? The keys stay as they are now.", 2) != 0) return;

@@ -230,9 +230,7 @@ void Editor::openSubclipDialog(qd_id item, const std::string& path, const std::s
     d.text["item"] = std::to_string(item);
     d.flag["whole"] = false;
     m_dialog = d;
-    m_editId = "dlg:name";
-    m_editText = nullptr;
-    m_caret = name.size();
+    typeWhenOpen("dlg:name", name);
     m_host.invalidate();
 }
 
@@ -430,9 +428,7 @@ bool Editor::openToolDialog(const std::string& kind) {
         d.text["result"] = "";
         d.choice["where"] = m_focus == "timeline" ? 1 : 0;
         m_foundLast = 0;
-        m_editId = "dlg:words";
-        m_editText = nullptr;
-        m_caret = m_foundWords.size();
+        typeWhenOpen("dlg:words", m_foundWords);
     } else if (kind == "merge") {
         d.h = 270;
         d.choice["by"] = 3;

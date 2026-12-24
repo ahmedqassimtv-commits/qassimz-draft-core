@@ -67,6 +67,7 @@ struct FakeHost : fd::Host {
     std::string saveTo;              // what the save dialog answers
     std::string copied;
     void copyText(const std::string& text) override { copied = text; }
+    std::string clipboardText() override { return copied; }
     int answer = 1;                  // what ask() answers
     std::vector<std::string> asks;  // every dialog the interface put in front of the person, in order
     int ask(const std::string& title, const std::string& message, int, const std::vector<std::string>&) override {
@@ -1790,4 +1791,57 @@ FTEST(filmdraft_sets_of_shortcuts_are_kept_under_names) {
     FCHECK(!d.ed.shortcutForTests("Add Edit").empty());
     preset("1");  // gone from the list
     FCHECK(!d.ed.shortcutForTests("Add Edit").empty());
+}
+
+// A field is typed in as anywhere else: a selection, the clipboard, words, and Arabic with its arrows the right way.
+FTEST(filmdraft_a_field_has_a_selection_and_the_clipboard) {
+    Desk d("qd-hands-fields");
+    if (!d.ready) return;
+    const auto type = [&](const char32_t* s) { for (; *s; ++s) d.ed.character(std::uint32_t(*s)); };
+    const auto field = [&] { return d.ed.searchForTests(); };
+    const auto [x, y] = d.spot("prj:search");
+    const auto click = [&](float px, bool dbl = false) {
+        d.ed.mouseMove(px, y, 0, false);
+        d.paint();
+        d.ed.mouseDown(px, y, 0, dbl, 0);
+        d.ed.mouseUp(px, y, 0);
+        d.paint();
+    };
+    click(x);
+    type(U"first second");
+    d.ed.key(fd::KeyLeft, kCtrl | kShift);
+    type(U"x");
+    FCHECK(field() == "first x");  // typing takes the selection's place
+    d.ed.key('A', kCtrl);
+    FCHECK(field() == "first x");
+    d.ed.key('C', kCtrl);
+    d.ed.key(fd::KeyEnd, 0);
+    d.ed.key('V', kCtrl);
+    FCHECK(field() == "first xfirst x");
+    d.ed.key('A', kCtrl);
+    d.ed.key('X', kCtrl);
+    FCHECK(field().empty() && d.host.copied == "first xfirst x");
+    d.host.copied = "one\r\ntwo\r\n";
+    d.ed.key('V', kCtrl);
+    FCHECK(field() == "one two");
+    d.paint();
+    // The pointer: a double-click takes the word, a press puts the caret where it lands.
+    float left = 0, top = 0;
+    d.ed.controlPoint("prj:search", &left, &top);
+    const float start = d.ed.fieldStartForTests();
+    click(start + 6, true);
+    d.ed.key(fd::KeyDelete, 0);
+    FCHECK(field() == " two");
+    click(start + 1);
+    type(U"\u0623\u0628");
+    FCHECK(field() == "\u0623\u0628 two");  // at the front
+    // Arabic reads from the right: the left arrow goes on, the right one back.
+    d.ed.key('A', kCtrl);
+    type(U"\u0623\u0628\u062C");
+    d.ed.key(fd::KeyRight, 0);
+    type(U"-");
+    FCHECK(field() == "\u0623\u0628-\u062C");
+    d.ed.key(fd::KeyLeft, 0);
+    type(U"!");
+    FCHECK(field() == "\u0623\u0628-\u062C!");
 }

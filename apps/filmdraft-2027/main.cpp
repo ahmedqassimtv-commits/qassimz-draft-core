@@ -345,6 +345,18 @@ void copyToClipboard(HWND owner, const std::string& text) {
     CloseClipboard();
 }
 
+std::string textOnClipboard(HWND owner) {
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(owner)) return {};
+    std::wstring w;
+    if (const HANDLE mem = GetClipboardData(CF_UNICODETEXT))
+        if (const auto* at = static_cast<const wchar_t*>(GlobalLock(mem))) {
+            w.assign(at, wcsnlen(at, GlobalSize(mem) / sizeof(wchar_t)));  // not every program ends it with a zero
+            GlobalUnlock(mem);
+        }
+    CloseClipboard();
+    return utf8(w);
+}
+
 class AppShell final : public fd::Host {
 public:
     bool init(HINSTANCE inst, const std::wstring& openPath);
@@ -440,6 +452,7 @@ public:
         return plain;
     }
     void copyText(const std::string& text) override { copyToClipboard(m_hwnd, text); }
+    std::string clipboardText() override { return textOnClipboard(m_hwnd); }
     void openUrl(const std::string& url) override {
         if (url.rfind("https://", 0) == 0) ShellExecuteW(nullptr, L"open", wide(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
