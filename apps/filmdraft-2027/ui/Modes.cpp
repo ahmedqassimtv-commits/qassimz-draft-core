@@ -611,7 +611,7 @@ void Editor::paintExportPage(const Rect& a) {
         } else {
             text("Bitrate Encoding", {lx, ry + 5, 100, 14}, 12, C::textMuted);
             choiceField("exp:rate", {fx, ry, fw, 24}, {"CBR", "VBR, 1 pass"}, m_exportChoice["rate"]);
-            text("VBR, 2 pass: no encoder in this program makes a second pass", {fx, ry + 26, fw, 12}, 10.5f, C::textFaint);
+            text("VBR, 2 pass is not in this program yet", {fx, ry + 26, fw, 12}, 10.5f, C::textFaint);
             ry += 46;
             number("Target Bitrate [Mbps]", "target", 0.2, 240, false);
             if (m_exportChoice["rate"] == 1) {

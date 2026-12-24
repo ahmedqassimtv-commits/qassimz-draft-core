@@ -367,6 +367,10 @@ void Editor::paintColorControls(const Rect& b) {
     const std::vector<double> hues = colourHues();
     m_cm.hue = std::clamp(m_cm.hue, 0, std::max(0, int(hues.size()) - 1));
 
+    // Where the controls stand closest, the words that would touch their neighbours are shorter; the group's title says the rest.
+    const auto narrow = [](std::string_view label) -> std::string_view {
+        return label == "Temperature" ? "Temp" : label == "Sat Shift" ? "Sat" : label == "Hue Shift" ? "Hue" : label == "Luma Shift" ? "Luma" : label;
+    };
     const auto group = [&](const char* title, const char* silent, auto&& knobs, const std::function<std::string(const Knob&)>& keyOf, const std::function<std::string(const Knob&)>& sideOf, bool wand) {
         const float x0 = gx + sideW;
         const bool off = colourValue(std::string(silent) + "Off", 0) > 0.5;
@@ -437,7 +441,7 @@ void Editor::paintColorControls(const Rect& b) {
                 }
                 hit({cx - step / 2 + 2, cy + r, step - 4, 10}, id);  // between the control and its buttons is still the control
             } else {
-                text(step < 60 && std::string_view(k.label) == "Temperature" ? "Temp" : k.label, {cx - step / 2 - 2, ly, step + 4, 14}, step < 60 ? 10.5f : 11.5f, silentNow ? C::textOff : moved || held ? C::textStrong : C::textMuted, moved ? 600 : 400, 1);
+                text(step < 60 ? narrow(k.label) : k.label, {cx - step / 2 - 2, ly, step + 4, 14}, step < 60 ? 10.5f : 11.5f, silentNow ? C::textOff : moved || held ? C::textStrong : C::textMuted, moved ? 600 : 400, 1);
             }
             if (std::string_view(k.id) == "temperature") {  // from something in the picture that should be grey
                 const Rect q{cx - r - 9, cy - r - 9, 20, 20};
