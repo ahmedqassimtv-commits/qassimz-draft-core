@@ -1078,6 +1078,7 @@ private:
         std::string title, detail, time;
     };
     std::vector<EventItem> m_events;
+    float m_eventsScroll = 0;
     void logEvent(const std::string& title, const std::string& detail);
     void paintAudioClipMixer(const Rect& b);
     void paintTimecode(const Rect& b);

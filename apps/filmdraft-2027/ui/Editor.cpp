@@ -1317,8 +1317,7 @@ void Editor::exportMedia() {
 namespace {
 // Window menu rows -> panel ids of the engine's workspace.
 const std::map<std::string, std::string, std::less<>> kPanelOf{
-    {"Audio Clip Effect Editor", "audio_clip_effect_editor"}, {"Audio Track Effect Editor", "audio_track_effect_editor"},
-    {"Audio Clip Mixer", "audio_clip_mixer"}, {"Audio Track Mixer", "audio_mixer"}, {"Capture", "capture"},
+    {"Audio Clip Mixer", "audio_clip_mixer"}, {"Audio Track Mixer", "audio_mixer"},
     {"Effect Controls", "effect_controls"}, {"Effects", "effects"}, {"Essential Graphics", "essential_graphics"},
     {"Essential Sound", "essential_sound"}, {"Events", "events"}, {"History", "history"}, {"Info", "info"},
     {"Lumetri Color", "lumetri_color"}, {"Color Controls", "color_controls"}, {"Clip Grid", "clip_grid"}, {"Lumetri Scopes", "scopes"}, {"Markers", "markers"}, {"Media Browser", "media_browser"},
@@ -1338,6 +1337,9 @@ const std::map<std::string, std::string, std::less<>>& notPossible() {
     static const std::map<std::string, std::string, std::less<>> t{
         {"Render Audio", "the render cache holds picture frames; there is no separate audio render"},
         {"Render Effects In to Out", "the render pass stores only the frames that need it; there is no separate effects-only pass"},
+        {"Audio Clip Effect Editor", "a sound effect opens in Effect Controls; an editor of its own is not built yet"},
+        {"Audio Track Effect Editor", "effects on a whole audio track are not built yet"},
+        {"Capture", "capturing from a device is not in the engine yet"},
         {"Capture…", "capturing from a device is not in the engine yet"},
         {"Batch Capture…", "capturing from a device is not in the engine yet"},
         {"Import from Media Browser", "there is no media browser to import from yet"},

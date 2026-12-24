@@ -550,13 +550,14 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         // exists, the processor otherwise); GPU forces the device path; Software only renders on the processor, which is
         // the way out when the graphics device is what goes wrong on a machine. The choice reaches the engine through
         // qd_render_set_backend, so it changes which path renders rather than being stored and ignored.
-        const Rect slot = at({286, 105, 182, 20});
-        text("Renderer", {card.x + 206, slot.y + 5, slot.x - card.x - 212, 14}, 12, C::textMuted);
+        // In the row the page's first one had, in the columns of the rows below it.
+        const Rect slot{514 + ox, 100 + oy, 370, 24};
+        text("Renderer", {286 + ox, 105 + oy, slot.x - 286 - ox - 8, 14}, 12, C::textMuted);
         const std::vector<std::string> opts{"Automatic", "GPU", "Software only"};
         const std::string cur = prefString("Graphics", "Renderer", "Automatic");
         const int idx = int(std::find(opts.begin(), opts.end(), cur) - opts.begin());
         int shown = idx >= 0 && idx < int(opts.size()) ? idx : 0;
-        choiceField("pref:Graphics/Renderer", {slot.x, slot.y, 182, 20}, opts, shown,
+        choiceField("pref:Graphics/Renderer", slot, opts, shown,
                     [this, opts](int i) {
                         if (i < 0 || i >= int(opts.size())) return;
                         m_prefs["Graphics/Renderer"] = opts[std::size_t(i)];

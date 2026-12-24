@@ -299,10 +299,11 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     const std::string tcPos = timecode(pos, fps), tcDur = timecode(dur, fps);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
     const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = std::ceil(measure(zoomLabel(), 11)) + 30;
+    const float chipW = std::max(46.f, std::ceil(measure(qualityLabel(program ? m_quality : m_sourceQuality), 11)) + 28);
     // Where the row has no air left for all of it the wrench goes: its menu is the picture's right-click too.
-    const bool wrench = b.w - 2 * S::monitorSide - tcw - durw - fitW - 46 - 14 >= 5 * 10;
+    const bool wrench = b.w - 2 * S::monitorSide - tcw - durw - fitW - chipW - 14 >= 5 * 10;
     const float wrenchX = wrench ? durRight - durw - 12 - 14 : durRight - durw;
-    const float chipW = 46, chipX = wrenchX - 12 - chipW;
+    const float chipX = wrenchX - 12 - chipW;
     float fitX = edge + tcw + S::stripInset;
     if (fitX + fitW > chipX - 8) fitX = std::max(edge + tcw + 4, chipX - 8 - fitW);
     // Five pixels of slack on the position too: the same measured-box defect, and at the minimum width it showed
@@ -1746,15 +1747,16 @@ void Editor::paintMeters(const Rect& b) {
     // Two bars and their scale beside them; over each a lamp that is lit once the sound has gone past full scale, and
     // under it the channel's letter. A strip too narrow for both keeps the bars and drops the scale's marks.
     const float lamp = b.y + S::stripTop, top = lamp + 9, bottom = b.bottom() - 34, h = bottom - top;
-    const float scaleW = 34, barW = std::clamp((b.w - scaleW - S::stripInset) / 2 - 1, 5.f, 18.f);
+    const bool scale = b.w >= 46;
+    const float scaleW = scale ? 34.f : 12.f, barW = std::clamp((b.w - scaleW - S::stripInset) / 2 - 1, 5.f, 18.f);
     const float x0 = std::round(b.x + std::max(4.f, (b.w - scaleW - 2 * barW - 1) / 2)), sx = x0 + 2 * barW + 4;
     const auto yOf = [&](double db) { return top + float(std::clamp(-db / 60.0, 0.0, 1.0)) * h; };
     for (int db = 0; db > -60; db -= h > 330 ? 1 : 2) {
         const bool named = db % 6 == 0;
         m_c->fillRect({sx, std::round(yOf(db)), named ? 6.f : 3.f, 1}, T(named ? C::rulerMajor : C::rulerMinor));
-        if (named) text(std::to_string(db), {sx + 7, yOf(db) - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
+        if (named && scale) text(std::to_string(db), {sx + 7, yOf(db) - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
     }
-    text("dB", {sx + 7, bottom - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
+    if (scale) text("dB", {sx + 7, bottom - 6, 20, 12}, 9.5f, C::textMuted, 400, 2);
     for (int ch = 0; ch < 2; ++ch) {
         const float x = x0 + float(ch) * (barW + 1), held = m_peakHold[std::size_t(ch)], v = m_peaks[std::size_t(ch)];
         m_c->fillRect({x, lamp, barW, 7}, T(held >= 0.9999f ? C::meterRed : C::meterBack));

@@ -583,7 +583,7 @@ void Editor::paintEssentialSound(const Rect& b) {
                       if (id) qd_audio_effect_set(m_project, m_seq, track, clip, id, key, x, -1);
                       reloadClip();
                   },
-                  [this] { edited(); }, available, b.x + 114, 82);
+                  [this] { edited(); }, available, b.x + 114, std::clamp(b.w - 214, 30.f, 82.f));
         y += 28;
     };
     sectionHead("Repair", !m_clipInfo.at("audioEffects").asArray().empty());
@@ -616,7 +616,7 @@ void Editor::paintEssentialSound(const Rect& b) {
                   setVolumeHere(clip, v);
                   reloadClip();
               },
-              [this] { edited(); }, true, b.x + 114, 82);
+              [this] { edited(); }, true, b.x + 114, std::clamp(b.w - 214, 30.f, 82.f));
 }
 
 }  // namespace fd

@@ -72,6 +72,14 @@ set(FILMDRAFT_APP_ICON ${CMAKE_CURRENT_SOURCE_DIR}/assets/filmdraftpro.ico)
 set(FILMDRAFT2027_RC ${CMAKE_CURRENT_BINARY_DIR}/FilmDraftPro2027.rc)
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/FilmDraftPro2027.rc.in ${FILMDRAFT2027_RC} @ONLY)
 
+# The interface into pictures, with a list of the texts that do not fit (developers, Linux; see draftui/CMakeLists.txt).
+if(QD_UI_PICTURES AND NOT WIN32)
+  add_executable(qd-ui-pictures ${PROJECT_SOURCE_DIR}/tools/draftui/ui_pictures.cpp)
+  target_link_libraries(qd-ui-pictures PRIVATE filmdraft2027_ui qd_core EffectDraftCore)
+  target_include_directories(qd-ui-pictures PRIVATE ${PROJECT_SOURCE_DIR}/draftui/src)
+  target_compile_definitions(qd-ui-pictures PRIVATE QD_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+endif()
+
 if(NOT (WIN32 AND MSVC AND QD_BUILD_APPS))
   return()
 endif()

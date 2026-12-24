@@ -175,6 +175,12 @@ struct Desk : Cut {
     }
     std::pair<float, float> spot(const std::string& hit) {
         float x = -1, y = -1;
+        // What lies on the picture is there once the picture is, and a busy computer may still be making it.
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!ed.controlPoint(hit, &x, &y) && canvas && std::chrono::steady_clock::now() < until) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            paint();
+        }
         FCHECK(ed.controlPoint(hit, &x, &y));
         return {x, y};
     }

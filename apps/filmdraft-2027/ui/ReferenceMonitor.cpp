@@ -163,9 +163,10 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     // inside the panel; 12 px after it the zoom chip; the resolution chip and the duration are grouped at the right
     // edge, the duration ending 10 px in and the chip 12 px before it. At a narrow panel the gap gives, not the
     // string.
+    const char* res = fd::qualityLabel(m_ref.quality);
     const std::string tcPos = tc(time), tcDur = tc(dur);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
-    const float durRight = b.right() - 10, chipW = 46, chipX = durRight - durw - 12 - chipW, fitW = 43;
+    const float durRight = b.right() - 10, chipW = std::max(46.f, std::ceil(measure(res, 11)) + 28), chipX = durRight - durw - 12 - chipW, fitW = std::max(43.f, std::ceil(measure("Fit", 11)) + 28);
     float fitX = b.x + 10 + tcw + 12;
     if (fitX + fitW > chipX - 8) fitX = std::max(b.x + 10 + tcw + 4, chipX - 8 - fitW);
     // Five pixels of slack on the position too: the same measured-box defect, and at the minimum width it showed
@@ -173,7 +174,6 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     // from the string, so nothing moves; the box only stops eliding its own content.
     text(tcPos, {b.x + 10, y1 + 7, tcw + 5, 14}, 12, C::accent, 400, 0, true);
     dropdown("ref:fit", {fitX, y1 + 4, fitW, 20}, "Fit", nullptr);
-    const char* res = fd::qualityLabel(m_ref.quality);
     dropdown("ref:res", {chipX, y1 + 4, chipW, 20}, res, [this, chipX, y1] { referenceMenu(chipX, y1 + 26); });
     // Four pixels of slack, for the same reason as the program monitor's row: a box exactly as wide as the measured
     // string elides it. The right edge does not move.

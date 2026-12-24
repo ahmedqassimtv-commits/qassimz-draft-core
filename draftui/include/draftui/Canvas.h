@@ -105,6 +105,7 @@ public:
     Color pixel(int x, int y) const;  // un-premultiplied colour of a device pixel
 
 private:
+    friend struct Pictures;  // src/Canvas_pictures.h
     struct Impl;
     explicit Canvas(std::unique_ptr<Impl> impl);
     std::unique_ptr<Impl> m;

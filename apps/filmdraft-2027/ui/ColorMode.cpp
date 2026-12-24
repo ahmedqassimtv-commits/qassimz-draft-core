@@ -354,7 +354,7 @@ void Editor::paintColorControls(const Rect& b) {
     const float top = b.y + (low ? 38.f : 66.f), space = right - left;
     const Rect field{b.x + toolW + 1, top, b.right() - 41 - (b.x + toolW + 1), b.bottom() - top};
     // Ten controls, three columns of small buttons, two gaps: closer together where there is less room, never touching.
-    const float sideW = 30, step = std::clamp((space - 3 * sideW - 2 * 26) / 10, 52.f, 76.f), gap = std::max(20.f, std::min(44.f, (space - 3 * sideW - 10 * step) / 2));
+    const float sideW = 30, step = std::clamp((space - 3 * sideW - 2 * 26) / 10, 48.f, 76.f), gap = std::max(14.f, std::min(44.f, (space - 3 * sideW - 10 * step) / 2));
     const float full = 3 * sideW + 10 * step + 2 * gap;
     m_cm.scroll = std::clamp(m_cm.scroll, 0.f, std::max(0.f, full - space));
     float gx = full < space ? std::round(left + (space - full) / 2) : left - m_cm.scroll;
@@ -437,7 +437,7 @@ void Editor::paintColorControls(const Rect& b) {
                 }
                 hit({cx - step / 2 + 2, cy + r, step - 4, 10}, id);  // between the control and its buttons is still the control
             } else {
-                text(k.label, {cx - step / 2 - 2, ly, step + 4, 14}, step < 60 ? 10.5f : 11.5f, silentNow ? C::textOff : moved || held ? C::textStrong : C::textMuted, moved ? 600 : 400, 1);
+                text(step < 60 && std::string_view(k.label) == "Temperature" ? "Temp" : k.label, {cx - step / 2 - 2, ly, step + 4, 14}, step < 60 ? 10.5f : 11.5f, silentNow ? C::textOff : moved || held ? C::textStrong : C::textMuted, moved ? 600 : 400, 1);
             }
             if (std::string_view(k.id) == "temperature") {  // from something in the picture that should be grey
                 const Rect q{cx - r - 9, cy - r - 9, 20, 20};
