@@ -535,7 +535,7 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
             const bool dbl = prm.isObject() && prm.at("dbl").isBool() && prm.at("dbl").asBool();
             auto findHit = [this, &prefix]() -> const Hit* {
                 for (const auto& h : m_hits)
-                    if (h.id.rfind(prefix, 0) == 0) return &h;
+                    if (hitNamed(h.id, prefix)) return &h;
                 return nullptr;
             };
             const Hit* found = findHit();

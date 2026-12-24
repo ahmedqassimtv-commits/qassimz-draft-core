@@ -137,28 +137,76 @@ void Editor::paintEffectControls(const Rect& b) {
     qd_id kfEffect = 0;
     std::string kfProp;
     const Json* kfKinds = nullptr;
-    auto stopwatchRow = [&](const std::string& id, const char* label, const std::string& value, const Json& keys, bool animated,
-                            std::function<void(double)> scrub, double v0, double perPx, std::function<void()> toggle,
-                            std::function<void()> addKey) {
+    // A number of a row: pulled, or typed after a double click (valueCell). A place has two of them, side by side.
+    struct Number {
+        double value, lo, hi, perPx;
+        std::function<void(double)> set;
+    };
+    struct Row {
+        std::string id, label;
+        std::vector<Number> numbers;
+        const char* unit = "";
+        std::function<void(const Rect&)> draw;  // what is not a number: a list, a tick, a colour
+        const Json* keys = nullptr;
+        std::function<void()> toggle, addKey;   // the stopwatch, and the key between the two arrows
+        std::function<void()> reset;            // back to what it was at first; empty: it is that already
+    };
+    const float labelW = std::clamp((split - b.x) * 0.4f, 110.f, 230.f), valueX = b.x + 40 + labelW + 8;
+    auto stopwatchRow = [&](const Row& r) {
+        const std::string& id = r.id;
+        const bool animated = r.keys && r.keys->isArray() && r.keys->size() > 0;
+        const bool slides = r.numbers.size() == 1 && r.numbers[0].hi - r.numbers[0].lo < 1e5, open = slides && m_effectSliders.count(id);
+        const float high = open ? 46.f : 24.f;
         const Rect row{b.x, y, b.w, 24};
-        if (!seen(24)) { y += 24; return; }
+        if (!seen(high)) { y += high; return; }
         if (hot("ecrow:" + id)) m_c->fillRect(row, T(kRowSelected));
-        iconButton("ec:watch:" + id, "stopwatch", {b.x + 19, y + 3, 18, 18}, 12, animated ? C::accent : C::textMuted, toggle);
-        text(label, {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
-        const Rect val{b.x + 156, y + 5, split - b.x - 156 - 60, 14};
-        text(value, val, 11, C::accent, 400, 0, true);
-        if (scrub) {
-            auto& vh = hit({val.x - 4, y, std::min(val.w, measure(value, 11, 400, true) + 8), 24}, "ec:val:" + id, Cursor::SizeWE);
-            vh.down = [this, scrub, v0, perPx](const Mouse& m) {
-                const float x0 = m.x;
-                startDrag([scrub, v0, perPx, x0](const Mouse& mm) { scrub(v0 + (mm.x - x0) * perPx); }, [this](const Mouse&) { edited(); },
-                          Cursor::SizeWE);
+        hit(row, "ecrow:" + id);
+        if (slides) {
+            icon(open ? "chevron-down" : "chevron-right", {b.x + 7, y + 7, 10, 10}, C::textFaint);
+            hit({b.x + 3, y, 15, 24}, "ec:slide:" + id, Cursor::Hand).down = [this, id](const Mouse&) {
+                if (!m_effectSliders.erase(id)) m_effectSliders.insert(id);
+            };
+        }
+        iconButton("ec:watch:" + id, "stopwatch", {b.x + 19, y + 3, 18, 18}, 12, animated ? C::accent : r.toggle ? C::textMuted : C::textOff, r.toggle);
+        text(r.label, {b.x + 40, y + 5, labelW, 14}, 12, C::textMuted);
+        if (r.draw) r.draw({valueX, y, split - 72 - valueX, 24});
+        float at = valueX;
+        for (std::size_t i = 0; i < r.numbers.size(); ++i) {
+            const Number& n = r.numbers[i];
+            m_fineValue = n.hi - n.lo <= 20;
+            at = valueCell("ec:val:" + id + (i ? ":" + std::to_string(i) : ""), at, y + 12, n.value, i + 1 == r.numbers.size() ? r.unit : "", n.lo, n.hi, n.perPx, true, n.set) + 14;
+        }
+        m_fineValue = false;
+        if (r.reset) {
+            auto& back = hit({split - 68, y + 4, 16, 16}, "ec:back:" + id, Cursor::Hand);
+            icon("undo", {split - 66, y + 6, 12, 12}, hot("ec:back:" + id) ? C::text : C::textFaint);
+            back.tip = "Reset Parameter";
+            back.down = [go = r.reset](const Mouse&) { go(); };
+        }
+        if (open) {  // the slider: the whole of what the setting can be, end to end
+            const Number& n = r.numbers[0];
+            const float sx = b.x + 40, sw = std::max(60.f, split - 76 - sx), sy = y + 30;
+            const auto figure = [](double q) {
+                char t[24];
+                std::snprintf(t, sizeof t, std::fabs(q - std::round(q)) < 1e-4 ? "%.0f" : "%.2f", q);
+                return std::string(t);
+            };
+            const float done = float(std::clamp((n.value - n.lo) / std::max(1e-9, n.hi - n.lo), 0.0, 1.0)) * sw;
+            m_c->fillRoundRect({sx, sy - 1, sw, 2}, 1, T(C::fieldRing));
+            m_c->fillRoundRect({sx, sy - 1, done, 2}, 1, T(C::accent));
+            m_c->fillRoundRect({sx + done - 5, sy - 5, 10, 10}, 5, T(hot("ec:slider:" + id) ? C::textStrong : C::text));
+            text(figure(n.lo), {sx, sy + 5, 70, 11}, 9.5f, C::textFaint, 400, 0, true);
+            text(figure(n.hi), {sx + sw - 70, sy + 5, 70, 11}, 9.5f, C::textFaint, 400, 2, true);
+            hit({sx - 6, sy - 9, sw + 12, 18}, "ec:slider:" + id, Cursor::Hand).down = [this, n, sx, sw](const Mouse& m) {
+                const auto go = [n, sx, sw](const Mouse& mm) { n.set(n.lo + double(std::clamp((mm.x - sx) / sw, 0.f, 1.f)) * (n.hi - n.lo)); };
+                startDrag(go, [this](const Mouse&) { edited(); }, Cursor::Hand);
+                go(m);
             };
         }
         // Keyframe navigator: previous, add / remove at the playhead, next.
         if (animated) {
             std::vector<double> ks;
-            for (const auto& k : keys.asArray()) ks.push_back(k.asNumber());
+            for (const auto& k : r.keys->asArray()) ks.push_back(k.asNumber());
             const float nx = split - 46;
             iconButton("ec:prev:" + id, "chevron-left", {nx - 2, y + 5, 14, 14}, 10, C::textMuted, [this, ks, cStart, local] {
                 double best = -1;
@@ -166,7 +214,8 @@ void Editor::paintEffectControls(const Rect& b) {
                     if (k < local - 1e-6) best = k;
                 if (best >= 0) seek(cStart + best);
             });
-            iconButton("ec:add:" + id, "key-f", {nx + 10, y + 5, 14, 14}, 10, C::accent, addKey);
+            const bool here = std::ranges::any_of(ks, [local](double k) { return std::fabs(k - local) < 0.02; });
+            iconButton("ec:add:" + id, "key-f", {nx + 10, y + 5, 14, 14}, 10, here ? C::accent : C::textMuted, r.addKey);
             iconButton("ec:next:" + id, "chevron-right", {nx + 22, y + 5, 14, 14}, 10, C::textMuted, [this, ks, cStart, local] {
                 for (double k : ks)
                     if (k > local + 1e-6) { seek(cStart + k); return; }
@@ -200,9 +249,8 @@ void Editor::paintEffectControls(const Rect& b) {
                 };
             }
         }
-        hit(row, "ecrow:" + id);
-        m_c->fillRect({split, y, 1, 24}, T(kLine));
-        y += 24;
+        m_c->fillRect({split, y, 1, high}, T(kLine));
+        y += high;
     };
     // An effect's bar: the triangle opens and closes it, fx turns it off and on, the arrow puts its values back. An added
     // effect can be picked up by its bar and put above or below the others, and Delete removes the one that is chosen.
@@ -307,57 +355,91 @@ void Editor::paintEffectControls(const Rect& b) {
             edited();
         };
         if (header("motion", "Motion", {[still] { still({{"position", {0, 0}}, {"scale", {1, 1}}, {"rotation", {0, 0}}, {"anchor", {0, 0}}}); }})) {
-        const auto& pos = mo.at("position").asArray();
-        const double px = pos[0].asNumber(), py = pos[1].asNumber();
-        std::snprintf(v, sizeof v, "%.1f %.1f", px + m_seqW / 2.0, py + m_seqH / 2.0);
-        const bool pa = animated("position");
-        kfEffect = 0;
-        kfProp = "position";
-        kfKinds = &ci.at("keyframeKinds").at("position");
-        stopwatchRow("position", "Position", v, keys.at("position"), pa, [=](double nx) { motion("position", nx, py, pa); }, px, 1,
-                     [=] { toggle("position", pa, px, py); }, [=] { motion("position", px, py, true); });
-        const double sc = mo.at("scale").asArray()[0].asNumber();
-        std::snprintf(v, sizeof v, "%.1f", sc * 100);
-        const bool sa = animated("scale");
-        kfEffect = 0;
-        kfProp = "scale";
-        kfKinds = &ci.at("keyframeKinds").at("scale");
-        stopwatchRow("scale", "Scale", v, keys.at("scale"), sa, [=](double s) { motion("scale", std::max(0.0, s), std::max(0.0, s), sa); }, sc,
-                     0.005, [=] { toggle("scale", sa, sc, sc); }, [=] { motion("scale", sc, sc, true); });
-        const double rot = mo.at("rotation").asNumber();
-        std::snprintf(v, sizeof v, "%.1f°", rot);
-        const bool ra = animated("rotation");
-        kfEffect = 0;
-        kfProp = "rotation";
-        kfKinds = &ci.at("keyframeKinds").at("rotation");
-        stopwatchRow("rotation", "Rotation", v, keys.at("rotation"), ra, [=](double r) { motion("rotation", r, 0, ra); }, rot, 0.5,
-                     [=] { toggle("rotation", ra, rot, 0); }, [=] { motion("rotation", rot, 0, true); });
-        const auto& an = mo.at("anchor").asArray();
-        const double ax = an[0].asNumber(), ay = an[1].asNumber();
-        std::snprintf(v, sizeof v, "%.1f %.1f", ax + m_seqW / 2.0, ay + m_seqH / 2.0);
-        const bool aa = animated("anchor");
-        kfEffect = 0;
-        kfProp = "anchor";
-        kfKinds = &ci.at("keyframeKinds").at("anchor");
-        stopwatchRow("anchor", "Anchor Point", v, keys.at("anchor"), aa, [=](double nx) { motion("anchor", nx, ay, aa); }, ax, 1,
-                     [=] { toggle("anchor", aa, ax, ay); }, [=] { motion("anchor", ax, ay, true); });
+        const double W2 = m_seqW / 2.0, H2 = m_seqH / 2.0;
+        const auto pair = [&](const char* prop) { const auto& a = mo.at(prop).asArray(); return std::array<double, 2>{a[0].asNumber(), a[1].asNumber()}; };
+        const auto place = [&](const char* prop, const char* label) {
+            const auto [px, py] = pair(prop);
+            const bool on = animated(prop);
+            kfEffect = 0;
+            kfProp = prop;
+            kfKinds = &ci.at("keyframeKinds").at(prop);
+            Row r{prop, label, {{px + W2, -32000, 32000, 1, [=](double x) { motion(prop, x - W2, py, on); }}, {py + H2, -32000, 32000, 1, [=](double x) { motion(prop, px, x - H2, on); }}}};
+            r.keys = &keys.at(prop);
+            r.toggle = [=] { toggle(prop, on, px, py); };
+            r.addKey = [=] { motion(prop, px, py, true); };
+            if (on || px != 0 || py != 0) r.reset = [still, prop] { still({{prop, {0, 0}}}); };
+            stopwatchRow(r);
+        };
+        place("position", "Position");
+        {
+            const auto [sx, sy] = pair("scale");
+            const bool on = animated("scale"), apart = std::fabs(sx - sy) > 1e-6 || m_scaleApart.count(clip);
+            kfEffect = 0;
+            kfProp = "scale";
+            kfKinds = &ci.at("keyframeKinds").at("scale");
+            const auto part = [&](const char* id, const char* label, double now, std::function<void(double)> set, bool first) {
+                Row r{id, label, {{now * 100, 0, 10000, 0.5, std::move(set)}}};
+                r.unit = "%";
+                if (first) {
+                    r.keys = &keys.at("scale");
+                    r.toggle = [=] { toggle("scale", on, sx, sy); };
+                    r.addKey = [=] { motion("scale", sx, sy, true); };
+                    if (on || sx != 1 || sy != 1) r.reset = [still] { still({{"scale", {1, 1}}}); };
+                }
+                stopwatchRow(r);
+            };
+            if (apart) {
+                part("scale", "Scale Height", sy, [=](double x) { motion("scale", sx, x / 100, on); }, true);
+                part("scale:w", "Scale Width", sx, [=](double x) { motion("scale", x / 100, sy, on); }, false);
+            } else part("scale", "Scale", sx, [=](double x) { motion("scale", x / 100, x / 100, on); }, true);
+            if (seen(24)) {
+                bool same = !apart;
+                checkBox("ec:uniform", valueX, y + 5, same, "Uniform Scale", true, [this, clip, sx, on, motion](bool now) {
+                    if (!now) { m_scaleApart.insert(clip); return; }
+                    m_scaleApart.erase(clip);
+                    motion("scale", sx, sx, on);
+                    edited();
+                });
+                m_c->fillRect({split, y, 1, 24}, T(kLine));
+            }
+            y += 24;
+        }
+        {
+            const double rot = mo.at("rotation").asNumber();
+            const bool on = animated("rotation");
+            kfEffect = 0;
+            kfProp = "rotation";
+            kfKinds = &ci.at("keyframeKinds").at("rotation");
+            Row r{"rotation", "Rotation", {{rot, -36000, 36000, 0.5, [=](double x) { motion("rotation", x, 0, on); }}}};
+            r.unit = "°";
+            r.keys = &keys.at("rotation");
+            r.toggle = [=] { toggle("rotation", on, rot, 0); };
+            r.addKey = [=] { motion("rotation", rot, 0, true); };
+            if (on || rot != 0) r.reset = [still] { still({{"rotation", {0, 0}}}); };
+            stopwatchRow(r);
+        }
+        place("anchor", "Anchor Point");
         }
         if (header("opacity", "Opacity", {[this, still, clip] {
                 qd_clip_set_blend(m_project, m_seq, clip, "normal");
                 still({{"opacity", {1, 0}}});
             }})) {
         const double op = mo.at("opacity").asNumber();
-        std::snprintf(v, sizeof v, "%.1f %%", op * 100);
         const bool oa = animated("opacity");
         kfEffect = 0;
         kfProp = "opacity";
         kfKinds = &ci.at("keyframeKinds").at("opacity");
-        stopwatchRow("opacity", "Opacity", v, keys.at("opacity"), oa, [=](double o) { motion("opacity", std::clamp(o, 0.0, 1.0), 0, oa); }, op,
-                     0.005, [=] { toggle("opacity", oa, op, 0); }, [=] { motion("opacity", op, 0, true); });
+        Row r{"opacity", "Opacity", {{op * 100, 0, 100, 0.5, [=](double o) { motion("opacity", o / 100, 0, oa); }}}};
+        r.unit = "%";
+        r.keys = &keys.at("opacity");
+        r.toggle = [=] { toggle("opacity", oa, op, 0); };
+        r.addKey = [=] { motion("opacity", op, 0, true); };
+        if (oa || op != 1) r.reset = [still] { still({{"opacity", {1, 0}}}); };
+        stopwatchRow(r);
         if (seen(24)) {
             text("Blend Mode", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
             const std::string blend = mo.at("blend").asString();
-            const Rect field{b.x + 156, y + 1, std::min(150.f, S::fit(split - b.x - 170)), 22};
+            const Rect field{valueX, y + 1, std::min(150.f, S::fit(split - 14 - valueX)), 22};
             m_c->fillRoundRect(field, 3, T(C::field));
             m_c->strokeRoundRect(field, 3, 1, T(hot("ec:blend") ? C::pillRing : C::fieldRing));
             std::string shown = "Normal";
@@ -387,10 +469,10 @@ void Editor::paintEffectControls(const Rect& b) {
                 bool back = false;
                 for (const auto& c : m_clips)
                     if (c.id == clip) { speed = c.speed * 100; back = c.reverse; }
-                std::snprintf(v, sizeof v, "%s%.2f %%", back ? "-" : "", speed);
+                std::snprintf(v, sizeof v, "%s%.1f %%", back ? "-" : "", speed);
                 text("Speed", {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
-                text(v, {b.x + 156, y + 5, 120, 14}, 11, C::accent, 400, 0, true);
-                hit({b.x + 152, y, 120, 24}, "ec:speed", Cursor::Hand).down = [this](const Mouse&) { if (enabled("Speed/Duration…")) command("Speed/Duration…"); };
+                text(v, {valueX, y + 5, 120, 14}, 12, C::accent);
+                hit({valueX - 4, y, 120, 24}, "ec:speed", Cursor::Hand).down = [this](const Mouse&) { if (enabled("Speed/Duration…")) command("Speed/Duration…"); };
                 m_c->fillRect({split, y, 1, 24}, T(kLine));
             }
             y += 24;
@@ -405,6 +487,8 @@ void Editor::paintEffectControls(const Rect& b) {
             struct RowRef {
                 const Json* param = nullptr;
                 std::string label, value;
+                const Json* second = nullptr;  // the other half of a place: "Center X" and "Center Y" are one row
+                char way = 'b';                // of a row without a setting: h a title, n a sentence, b the board's own row
             };
             std::vector<RowRef> rows;
             {
@@ -417,6 +501,9 @@ void Editor::paintEffectControls(const Rect& b) {
                         RowRef r;
                         if (step.rfind("live:", 0) == 0) {
                             r.param = &params.asArray()[std::size_t(std::stoi(step.substr(5)))];
+                        } else if (step.rfind("board:", 0) != 0) {
+                            r.way = step[0];
+                            r.label = step.substr(5);
                         } else {
                             r.label = step.substr(6);
                             for (const auto& br : spec->at("rows").asArray())
@@ -431,12 +518,30 @@ void Editor::paintEffectControls(const Rect& b) {
                     for (std::size_t i = 0; i < params.size(); ++i) rows.push_back(RowRef{&params.asArray()[i], {}, {}});
                 }
             }
+            for (std::size_t i = 0; i + 1 < rows.size(); ++i) {
+                const Json *one = rows[i].param, *two = rows[i + 1].param;
+                if (!one || !two) continue;
+                const std::string k1 = one->at("key").asString(), k2 = two->at("key").asString(), name = one->at("label").asString();
+                if (k1.size() < 3 || !k1.ends_with("_x") || k2 != k1.substr(0, k1.size() - 1) + "y" || !name.ends_with(" X")) continue;
+                rows[i].second = two;
+                rows[i].label = name.substr(0, name.size() - 2);
+                rows.erase(rows.begin() + std::ptrdiff_t(i) + 1);
+            }
             for (const auto& rowRef : rows) {
-                if (!seen(24)) { y += 24; continue; }
+                if (!rowRef.param && rowRef.way != 'b') {
+                    if (seen(24)) {
+                        const bool title = rowRef.way == 'h';
+                        text(rowRef.label, {b.x + 40, y + 5, split - b.x - 50, 14}, title ? 12.f : 11.f, title ? C::text : C::textMuted, title ? 600 : 400);
+                        m_c->fillRect({split, y, 1, 24}, T(kLine));
+                    }
+                    y += 24;
+                    continue;
+                }
                 if (!rowRef.param) {
+                    if (!seen(24)) { y += 24; continue; }
                     // The board draws this row and the engine has no parameter for it yet: shown, disabled, with why.
-                    text(rowRef.label, {b.x + 40, y + 5, 110, 14}, 12, C::textOff);
-                    text(rowRef.value.empty() ? std::string("-") : rowRef.value, {b.x + 156, y + 5, S::fit(split - b.x - 170), 14}, 11,
+                    text(rowRef.label, {b.x + 40, y + 5, labelW, 14}, 12, C::textOff);
+                    text(rowRef.value.empty() ? std::string("-") : rowRef.value, {valueX, y + 5, S::fit(split - 14 - valueX), 14}, 11,
                          C::textOff);
                     // The reason says what is true rather than what is convenient. "The engine does not implement this
                     // parameter" is wrong for most of these rows: the engine's effect of that name exists and carries
@@ -451,54 +556,132 @@ void Editor::paintEffectControls(const Rect& b) {
                 const Json& pj = *rowRef.param;
                 const std::string key = pj.at("key").asString(), type = pj.at("type").asString();
                 const bool fa = pj.at("keyframes").size() > 0;
-                if (type == "float" || type == "choice" || type == "bool") {
-                    const double fv = pj.at("value").asNumber();
-                    if (type == "choice" && pj.at("choices").isArray() && size_t(fv) < pj.at("choices").size())
-                        std::snprintf(v, sizeof v, "%s", pj.at("choices").asArray()[size_t(fv)].asString().c_str());
-                    else if (type == "bool") std::snprintf(v, sizeof v, "%s", fv != 0 ? "On" : "Off");
-                    else std::snprintf(v, sizeof v, "%.2f", fv);
-                    const double range = std::max(1e-6, pj.at("max").asNumber() - pj.at("min").asNumber());
-                    auto setF = [this, clip, fid, key, local, fa, refreshClip](double x) {
-                        qd_effect_set(m_project, m_seq, clip, fid, key.c_str(), &x, 1, fa ? local : -1);
-                        refreshClip();
-                    };
-                    kfEffect = fid;
-                    kfProp = key;
-                    kfKinds = &pj.at("kinds");
-                    stopwatchRow("fx" + fx.at("id").asString() + key, pj.at("label").asString().c_str(), v, pj.at("keyframes"), fa,
-                                 type == "float" ? std::function<void(double)>(setF) : nullptr, fv, range / 300,
-                                 [this, clip, fid, key, fa, fv, local, refreshClip] {
-                                     if (fa) qd_clip_clear_keyframes(m_project, m_seq, clip, fid, key.c_str());
-                                     else qd_effect_set(m_project, m_seq, clip, fid, key.c_str(), &fv, 1, local);
-                                     refreshClip();
-                                     edited();
-                                 },
-                                 [this, clip, fid, key, fv, local, refreshClip] {
-                                     qd_effect_set(m_project, m_seq, clip, fid, key.c_str(), &fv, 1, local);
-                                     refreshClip();
-                                 });
-                } else if (type == "vec2") {
-                    const auto& a = pj.at("value").asArray();
-                    std::snprintf(v, sizeof v, "%.1f %.1f", a[0].asNumber(), a[1].asNumber());
-                    kfEffect = fid;
-                    kfProp = key;
-                    kfKinds = &pj.at("kinds");
-                    stopwatchRow("fx" + fx.at("id").asString() + key, pj.at("label").asString().c_str(), v, pj.at("keyframes"), fa, nullptr, 0, 0,
-                                 nullptr, nullptr);
-                } else if (type == "color") {
-                    const auto& a = pj.at("value").asArray();
-                    text(pj.at("label").asString(), {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
-                    const Color sw = rgb((uint32_t(std::clamp(a[0].asNumber(), 0.0, 1.0) * 255) << 16) |
-                                         (uint32_t(std::clamp(a[1].asNumber(), 0.0, 1.0) * 255) << 8) | uint32_t(std::clamp(a[2].asNumber(), 0.0, 1.0) * 255));
-                    m_c->fillRoundRect({b.x + 156, y + 5, 28, 14}, 2, sw);
-                    m_c->fillRect({split, y, 1, 24}, T(kLine));
-                    y += 24;
-                } else {
-                    text(pj.at("label").asString(), {b.x + 40, y + 5, 110, 14}, 12, C::textMuted);
-                    text(pj.at("value").asString(), {b.x + 156, y + 5, S::fit(split - b.x - 170), 14}, 11, C::accent);
-                    m_c->fillRect({split, y, 1, 24}, T(kLine));
-                    y += 24;
+                const double when = fa ? local : -1;
+                const std::string id = "fx" + fx.at("id").asString() + key;
+                kfEffect = fid;
+                kfProp = key;
+                kfKinds = &pj.at("kinds");
+                // Every value of the setting together: a place is two numbers, a colour four.
+                std::vector<double> now, first;
+                for (const auto& [from, to] : {std::pair{&pj.at("value"), &now}, std::pair{&pj.at("default"), &first}}) {
+                    if (from->isArray()) for (const auto& e : from->asArray()) to->push_back(e.asNumber());
+                    else if (from->isNumber()) to->push_back(from->asNumber());
                 }
+                const auto put = [this, clip, fid, refreshClip](const std::string& what, const std::vector<double>& values, double at) {
+                    if (qd_effect_set(m_project, m_seq, clip, fid, what.c_str(), values.data(), int(values.size()), at) != 1) say(std::string(qd_last_error()));
+                    refreshClip();
+                };
+                Row r;
+                r.id = id;
+                r.label = rowRef.second ? rowRef.label : pj.at("label").asString();
+                r.keys = &pj.at("keyframes");
+                std::vector<std::pair<std::string, std::vector<double>>> all{{key, now}}, atFirst{{key, first}};
+                if (rowRef.second) {
+                    const std::string k2 = rowRef.second->at("key").asString();
+                    all.push_back({k2, {rowRef.second->at("value").asNumber()}});
+                    atFirst.push_back({k2, {rowRef.second->at("default").isArray() ? rowRef.second->at("default").asArray().at(0).asNumber() : 0}});
+                }
+                if (type != "string") {
+                    r.toggle = [this, clip, fid, fa, local, all, put, refreshClip] {
+                        const Step oneStep(*this);
+                        for (const auto& [k, values] : all) {
+                            if (fa) qd_clip_clear_keyframes(m_project, m_seq, clip, fid, k.c_str());
+                            else put(k, values, local);
+                        }
+                        refreshClip();
+                        edited();
+                    };
+                    r.addKey = [this, all, put, local] {
+                        const Step oneStep(*this);
+                        for (const auto& [k, values] : all) put(k, values, local);
+                        edited();
+                    };
+                    const auto same = [](const auto& a, const auto& c) { return std::ranges::equal(a.second, c.second, [](double p, double q) { return std::fabs(p - q) < 1e-5; }); };
+                    if (!first.empty() && (fa || !std::ranges::equal(all, atFirst, same)))
+                        r.reset = [this, clip, fid, fa, atFirst, put] {
+                            const Step oneStep(*this);
+                            for (const auto& [k, values] : atFirst) {
+                                if (fa) qd_clip_clear_keyframes(m_project, m_seq, clip, fid, k.c_str());
+                                put(k, values, -1);
+                            }
+                            edited();
+                        };
+                }
+                if (type == "float") {
+                    const auto number = [&](const Json& p) {
+                        const double lo = p.at("min").asNumber(), hi = p.at("max").asNumber();
+                        const double at = p.at("keyframes").size() > 0 ? local : -1;
+                        return Number{p.at("value").asNumber(), lo, hi, std::min(1.0, (hi - lo) / 300), [put, k = p.at("key").asString(), at](double x) { put(k, {x}, at); }};
+                    };
+                    r.numbers.push_back(number(pj));
+                    if (rowRef.second) r.numbers.push_back(number(*rowRef.second));
+                    r.unit = pj.at("unit").isString() && pj.at("unit").asString() == "%" ? "%" : pj.at("min").asNumber() == -360 && pj.at("max").asNumber() == 360 ? "°" : "";
+                } else if (type == "vec2" && now.size() == 2) {
+                    // A place in the clip's picture, in its pixels; or a measure of 1 (a scale), which moves finely.
+                    const double per = first.size() == 2 && std::fabs(first[0]) <= 2 && std::fabs(first[1]) <= 2 && key.find("scale") != std::string::npos ? 0.005 : 1;
+                    r.numbers = {{now[0], -32000, 32000, per, [put, key, now, when](double x) { put(key, {x, now[1]}, when); }},
+                                 {now[1], -32000, 32000, per, [put, key, now, when](double x) { put(key, {now[0], x}, when); }}};
+                } else if (type == "choice" && !now.empty()) {
+                    std::vector<std::string> options;
+                    for (const auto& c : pj.at("choices").asArray()) options.push_back(c.asString());
+                    r.draw = [this, options, id, chosen = int(now[0]), put, key, when](const Rect& at) {
+                        int value = chosen;
+                        const Rect field{at.x, at.y + 1, std::min(190.f, at.w), 22};
+                        m_c->fillRoundRect(field, 3, T(C::field));
+                        m_c->strokeRoundRect(field, 3, 1, T(hot("ec:val:" + id) ? C::pillRing : C::fieldRing));
+                        text(value >= 0 && value < int(options.size()) ? options[std::size_t(value)] : std::string(), {field.x + 8, field.y + 4, field.w - 28, 14}, 11.5f, C::text);
+                        icon("chevron-down", {field.right() - 17, field.y + 6, 10, 10}, C::textMuted);
+                        hit(field, "ec:val:" + id, Cursor::Hand).down = [this, options, field, value, put, key, when](const Mouse&) {
+                            std::vector<MenuItem> items;
+                            for (std::size_t i = 0; i < options.size(); ++i) {
+                                MenuItem it;
+                                it.label = options[i];
+                                it.command = std::to_string(i);
+                                it.checked = int(i) == value;
+                                items.push_back(std::move(it));
+                            }
+                            const std::string c = menu(items, field.x, field.bottom() + 2);
+                            if (c.empty()) return;
+                            put(key, {std::stod(c)}, when);
+                            edited();
+                        };
+                    };
+                } else if (type == "bool" && !now.empty()) {
+                    r.draw = [this, id, on = now[0] != 0, put, key, when](const Rect& at) {
+                        bool value = on;
+                        checkBox("ec:val:" + id, at.x, at.y + 5, value, on ? "On" : "Off", true, [this, put, key, when](bool x) {
+                            put(key, {x ? 1.0 : 0.0}, when);
+                            edited();
+                        });
+                    };
+                } else if (type == "color" && now.size() == 4) {
+                    r.draw = [this, id, fid, clip, now, put, key, when](const Rect& at) {
+                        const auto part = [&](std::size_t i) { return std::uint32_t(std::lround(std::clamp(now[i], 0.0, 1.0) * 255)); };
+                        const Rect swatch{at.x, at.y + 4, 36, 16};
+                        m_c->fillRoundRect(swatch, 3, rgb(part(0) << 16 | part(1) << 8 | part(2)));
+                        m_c->strokeRoundRect(swatch, 3, 1, T(hot("ec:val:" + id) ? C::text : C::pillRing));
+                        auto& sh = hit(swatch, "ec:val:" + id, Cursor::Hand);
+                        sh.tip = "Set color";
+                        sh.down = [this, now, put, key, when](const Mouse&) {
+                            pickFrom({now[0], now[1], now[2]}, [put, key, when, alpha = now[3]](const std::array<double, 3>& c) { put(key, {c[0], c[1], c[2], alpha}, when); });
+                        };
+                        const std::string pick = "ec-colour:" + id;
+                        auto& dh = hit({at.x + 42, at.y + 2, 20, 20}, "ec:pick:" + id, Cursor::Hand);
+                        if (m_pick == pick || hot("ec:pick:" + id)) m_c->fillRoundRect({at.x + 42, at.y + 2, 20, 20}, 3, T(m_pick == pick ? C::accentSoft : C::hoverFill));
+                        icon("dropper", {at.x + 45, at.y + 5, 14, 14}, m_pick == pick ? C::accent : C::textMuted);
+                        dh.tip = "Pick the colour";
+                        dh.down = [this, pick, fid, clip, put, key, when, alpha = now[3]](const Mouse&) {
+                            m_colourTaker = {clip, fid, [this, put, key, when, alpha](const std::array<double, 3>& c) {
+                                put(key, {c[0], c[1], c[2], alpha}, when);
+                                edited();
+                            }};
+                            pickColour(pick);
+                        };
+                    };
+                } else if (type == "string") {
+                    r.draw = [this, value = pj.at("value").asString()](const Rect& at) { ownText(value, {at.x, at.y + 5, at.w, 14}, 11, C::textMuted); };
+                }
+                stopwatchRow(r);
             }
         }
         y += 6;
@@ -510,41 +693,44 @@ void Editor::paintEffectControls(const Rect& b) {
             edited();
         }})) {
     const double db = ci.at("volumeDb").asNumber();
-    std::snprintf(v, sizeof v, "%.1f dB", db);
     const bool va = animated("volume");
     kfEffect = 0;
     kfProp = "volume";
     kfKinds = &ci.at("keyframeKinds").at("volume");
-    stopwatchRow("volume", "Level", v, keys.at("volume"), va,
-                 [this, clip, va, local, refreshClip](double d) {
-                     qd_clip_set_volume(m_project, m_seq, clip, std::clamp(d, -96.0, 15.0), va ? local : -1);
-                     refreshClip();
-                 },
-                 db, 0.1,
-                 [this, clip, va, db, local, refreshClip] {
-                     if (va) qd_clip_clear_keyframes(m_project, m_seq, clip, 0, "volume");
-                     else qd_clip_set_volume(m_project, m_seq, clip, db, local);
-                     refreshClip();
-                     edited();
-                 },
-                 [this, clip, db, local, refreshClip] {
-                     qd_clip_set_volume(m_project, m_seq, clip, db, local);
-                     refreshClip();
-                 });
+    const auto level = [this, clip, refreshClip](double d, double at) {
+        qd_clip_set_volume(m_project, m_seq, clip, d, at);
+        refreshClip();
+    };
+    Row r{"volume", "Level", {{db, -96, 15, 0.1, [=](double d) { level(d, va ? local : -1); }}}};
+    r.unit = "dB";
+    r.keys = &keys.at("volume");
+    r.toggle = [this, clip, va, db, local, level] {
+        if (va) qd_clip_clear_keyframes(m_project, m_seq, clip, 0, "volume");
+        else level(db, local);
+        edited();
+    };
+    r.addKey = [=] { level(db, local); };
+    if (va || db != 0)
+        r.reset = [this, clip, level] {
+            const Step oneStep(*this);
+            qd_clip_clear_keyframes(m_project, m_seq, clip, 0, "volume");
+            level(0, -1);
+            edited();
+        };
+    stopwatchRow(r);
     }
     if (header("panner", "Panner", {[this, clip] {
             qd_clip_set_pan(m_project, m_seq, clip, 0);
             edited();
         }})) {
         const double pan = ci.at("pan").asNumber() * 100;
-        std::snprintf(v, sizeof v, "%.1f", pan);
         kfKinds = nullptr;
-        stopwatchRow("pan", "Balance", v, Json::array(), false,
-                     [this, clip, refreshClip](double p) {
-                         qd_clip_set_pan(m_project, m_seq, clip, std::clamp(p, -100.0, 100.0) / 100);
-                         refreshClip();
-                     },
-                     pan, 0.5, nullptr, nullptr);
+        Row r{"pan", "Balance", {{pan, -100, 100, 0.5, [this, clip, refreshClip](double p) {
+            qd_clip_set_pan(m_project, m_seq, clip, p / 100);
+            refreshClip();
+        }}}};
+        if (pan != 0) r.reset = [this, clip] { qd_clip_set_pan(m_project, m_seq, clip, 0); edited(); };
+        stopwatchRow(r);
     }
     int heard = -1;
     for (const auto& fx : ci.at("audioEffects").isArray() ? ci.at("audioEffects").asArray() : Json::Array{}) {
@@ -556,13 +742,33 @@ void Editor::paintEffectControls(const Rect& b) {
         for (const auto& pj : fx.at("info").isArray() ? fx.at("info").asArray() : Json::Array{}) {
             const std::string key = pj.at("key").asString(), unit = pj.at("unit").asString();
             const double value = pj.at("value").asNumber(), lo = pj.at("min").asNumber(), hi = pj.at("max").asNumber();
-            std::snprintf(v, sizeof v, "%.2f%s%s", value, unit.empty() ? "" : " ", unit.c_str());
-            stopwatchRow("afx" + fx.at("id").asString() + key, pj.at("label").asString().c_str(), v, Json::array(), false,
-                         [this, clip, fid, key, lo, hi, refreshClip](double x) {
-                             qd_audio_effect_set(m_project, m_seq, 0, clip, fid, key.c_str(), std::clamp(x, lo, hi), -1);
-                             refreshClip();
-                         },
-                         value, std::max(1e-6, hi - lo) / 300, nullptr, nullptr);
+            const double first = pj.at("default").isArray() ? pj.at("default").asArray().at(0).asNumber() : value;
+            const bool on = pj.at("keyframes").size() > 0;
+            kfEffect = fid;
+            kfProp = key;
+            kfKinds = &pj.at("kinds");
+            const auto put = [this, clip, fid, key, refreshClip](double x, double at) {
+                qd_audio_effect_set(m_project, m_seq, 0, clip, fid, key.c_str(), x, at);
+                refreshClip();
+            };
+            Row r{"afx" + fx.at("id").asString() + key, pj.at("label").asString(), {{value, lo, hi, std::min(1.0, (hi - lo) / 300), [put, on, local](double x) { put(x, on ? local : -1); }}}};
+            r.unit = unit.c_str();
+            r.keys = &pj.at("keyframes");
+            r.toggle = [this, clip, fid, key, on, value, local, put, refreshClip] {
+                if (on) qd_clip_clear_keyframes(m_project, m_seq, clip, fid, key.c_str());
+                else put(value, local);
+                refreshClip();
+                edited();
+            };
+            r.addKey = [this, value, local, put] { put(value, local); edited(); };
+            if (on || std::fabs(value - first) > 1e-5)
+                r.reset = [this, clip, fid, key, on, first, put] {
+                    const Step oneStep(*this);
+                    if (on) qd_clip_clear_keyframes(m_project, m_seq, clip, fid, key.c_str());
+                    put(first, -1);
+                    edited();
+                };
+            stopwatchRow(r);
         }
     }
     m_effectLength = y + m_effectScroll - top + 12;
@@ -581,6 +787,69 @@ void Editor::paintEffectControls(const Rect& b) {
         m_c->fillRect({px, b.y + 30, 1, b.h - 30}, T(C::accent));
         icon("marker2", {px - 4.5f, b.y + 14, 9, 12}, C::accent);
     }
+}
+
+// The places the chosen effect's settings name - a centre, a corner, the ends of a bolt - are on the picture as crosses.
+void Editor::paintEffectPoints() {
+    if (playing() || m_picture.w < 40 || !m_clipInfo.isObject() || !m_effectChosen.starts_with("fx") || !m_clipInfo.at("effects").isArray()) return;
+    const qd_id clip = std::strtoull(m_clipInfo.at("id").asString().c_str(), nullptr, 10);
+    if (clip != m_effectClip) return;
+    const double local = m_position - m_clipInfo.at("start").asNumber();
+    if (local < 0 || local > m_clipInfo.at("duration").asNumber()) return;
+    const double pw = std::max(1.0, m_clipInfo.at("pictureWidth").asNumber()), ph = std::max(1.0, m_clipInfo.at("pictureHeight").asNumber());
+    struct Spot {
+        std::string id, label;
+        double x, y;                               // in the clip's picture
+        std::function<void(double, double)> put;
+    };
+    std::vector<Spot> spots;
+    for (const auto& fx : m_clipInfo.at("effects").asArray()) {
+        if ("fx" + fx.at("id").asString() != m_effectChosen || !fx.at("enabled").asBool(true)) continue;
+        const qd_id fid = std::strtoull(fx.at("id").asString().c_str(), nullptr, 10);
+        const auto set = [this, clip, fid](const std::string& key, std::vector<double> v, double at) { qd_effect_set(m_project, m_seq, clip, fid, key.c_str(), v.data(), int(v.size()), at); };
+        const auto& params = fx.at("params").asArray();
+        for (const auto& p : params) {
+            const std::string key = p.at("key").asString(), label = p.at("label").asString();
+            const double at = p.at("keyframes").size() > 0 ? local : -1;
+            if (p.at("type").asString() == "vec2") {
+                if (key.find("scale") != std::string::npos || key.find("size") != std::string::npos || key.find("offset") != std::string::npos) continue;
+                const auto& v = p.at("value").asArray();
+                spots.push_back({key, label, v[0].asNumber(), v[1].asNumber(), [set, key, at](double x, double y) { set(key, {x, y}, at); }});
+            } else if (key.ends_with("_x") && label.ends_with(" X")) {
+                const std::string other = key.substr(0, key.size() - 1) + "y";
+                const auto two = std::ranges::find_if(params, [&](const Json& q) { return q.at("key").asString() == other; });
+                if (two == params.end() || key.starts_with("offset")) continue;
+                const double at2 = two->at("keyframes").size() > 0 ? local : -1;
+                spots.push_back({key, label.substr(0, label.size() - 2), p.at("value").asNumber() / 100 * pw, two->at("value").asNumber() / 100 * ph,
+                                 [set, key, other, at, at2, pw, ph](double x, double y) { set(key, {x / pw * 100}, at); set(other, {y / ph * 100}, at2); }});
+            }
+        }
+    }
+    m_c->pushClip(m_pictureSeen);
+    for (const Spot& s : spots) {
+        float x = 0, y = 0;
+        if (!screenPoint(s.x, s.y, x, y)) continue;
+        if (x < m_pictureSeen.x || x > m_pictureSeen.right() || y < m_pictureSeen.y || y > m_pictureSeen.bottom()) continue;
+        const std::string id = "pgm:point:" + s.id;
+        const float arm = hot(id) ? 11.f : 9.f;
+        for (const auto& [wide, colour] : {std::pair{3.f, rgb(0x000000)}, std::pair{1.f, hot(id) ? T(C::accent) : rgb(0xFFFFFF)}}) {
+            m_c->fillRect({x - arm, y - wide / 2, arm * 2, wide}, colour);
+            m_c->fillRect({x - wide / 2, y - arm, wide, arm * 2}, colour);
+            m_c->strokeRoundRect({x - 5 - wide / 2, y - 5 - wide / 2, 10 + wide, 10 + wide}, 5 + wide / 2, wide, colour);
+        }
+        auto& h = hit({x - 11, y - 11, 22, 22}, id, Cursor::Move);
+        h.tip = shownText(s.label);
+        h.down = [this, x, y, put = s.put](const Mouse& m) {
+            startDrag([this, put, dx = x - m.x, dy = y - m.y](const Mouse& mm) {
+                double px = 0, py = 0;
+                if (!clipPoint(mm.x + dx, mm.y + dy, px, py)) return;
+                put(px, py);
+                reloadClip();
+                if (m_pb) qd_playback_seek(m_pb, m_position);
+            }, [this](const Mouse&) { edited(); }, Cursor::Move);
+        };
+    }
+    m_c->popClip();
 }
 
 void Editor::editEffect(qd_id fx, const char* what, int value) {

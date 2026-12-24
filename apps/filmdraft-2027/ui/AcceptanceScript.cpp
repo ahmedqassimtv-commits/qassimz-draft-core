@@ -148,7 +148,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         const std::string prefix = strp(prm, "hit");
         const Hit* found = nullptr;
         for (const auto& h : m_hits)
-            if (h.id.rfind(prefix, 0) == 0) { found = &h; break; }
+            if (hitNamed(h.id, prefix)) { found = &h; break; }
         if (!found) return name + ": nothing was drawn with the id " + prefix;
         const float x = float(found->r.x + found->r.w * nump(prm, "fx", 0.5)), y = float(found->r.y + found->r.h * nump(prm, "fy", 0.5));
         const unsigned mods = unsigned(nump(prm, "mods", 0));
@@ -173,6 +173,8 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         // The timeline's zoom, by the same percentage the ladder offers: 0 is Fit, 100 is the fit zoom, 400 is four
         // times it. A step names a percentage so a picture can show the timeline at a zoom the owner can ask for.
         setZoomPercent(nump(prm, "percent", 0));
+    } else if (name == "ui.look") {  // how near the Program monitor looks, and where to
+        m_look[LookProgram] = {nump(prm, "percent", 0), float(nump(prm, "dx", 0)), float(nump(prm, "dy", 0))};
     } else if (name == "playhead.set") {
         if (!m_project) return "playhead.set: no project";
         seek(nump(prm, "seconds", 0));
@@ -226,6 +228,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         if (type.empty()) return "effect.add: no type";
         const qd_id fx = qd_effect_add(m_project, m_seq, clip, type.c_str());
         if (!fx) return "effect.add: " + type + ": " + std::string(qd_last_error());
+        m_effectChosen = "fx" + std::to_string(fx);
         const std::string param = strp(prm, "param");
         if (!param.empty()) {
             const double value[1] = {nump(prm, "value", 0)};

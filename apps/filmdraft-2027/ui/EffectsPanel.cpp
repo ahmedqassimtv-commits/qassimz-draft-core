@@ -214,11 +214,17 @@ void Editor::paintEffects(const Rect& b) {
 void Editor::applyEffect(const std::string& type, const std::string& kind, qd_id clip, qd_id track) {
     if (!m_project || !clip) return;
     int ok = 0;
-    if (kind == "audio") ok = qd_audio_effect_add(m_project, m_seq, track, clip, type.c_str()) != 0;
+    if (kind == "audio") {
+        const qd_id fx = qd_audio_effect_add(m_project, m_seq, track, clip, type.c_str());
+        if ((ok = fx != 0)) m_effectChosen = "afx" + std::to_string(fx);
+    }
     else if (kind == "transition")  // Preferences › Timeline › Video transition (default 1 s)
         ok = qd_clip_set_transition(m_project, m_seq, clip, type.c_str(),
                                     std::max(0.04, std::atof(prefString("Timeline", "Video transition", "1.00").c_str())));
-    else ok = qd_effect_add(m_project, m_seq, clip, type.c_str()) != 0;
+    else {
+        const qd_id fx = qd_effect_add(m_project, m_seq, clip, type.c_str());
+        if ((ok = fx != 0)) m_effectChosen = "fx" + std::to_string(fx);  // the one to be set next; its places are on the picture
+    }
     if (!ok) m_host.ask("Effects", std::string("The effect was not applied:\n") + qd_last_error(), 1);
     m_selected = {clip};
     edited();

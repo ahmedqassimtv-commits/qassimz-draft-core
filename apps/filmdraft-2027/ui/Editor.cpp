@@ -1319,14 +1319,6 @@ void Editor::setZoomPercent(double percent) {
     zoomAbout(fitPxPerSec() * percent / 100.0, scrollGoal() + double(m_tlArea.w) / 2.0 / zoomGoal());
 }
 
-std::string Editor::zoomLabel() const {
-    const double fit = fitPxPerSec();
-    if (fit <= 0) return "Fit";
-    const double pct = zoomGoal() / fit * 100.0;
-    if (std::abs(pct - 100.0) < 1.0) return "Fit";
-    return std::to_string(int(std::lround(pct))) + "%";
-}
-
 void Editor::exportMedia() {
     if (m_exporting || !m_project) return;
     if (m_duration <= 0) {

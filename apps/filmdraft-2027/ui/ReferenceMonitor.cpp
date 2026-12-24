@@ -100,16 +100,26 @@ void Editor::paintReferenceMonitor(const Rect& b) {
             }
         }
     }
+    Rect near{0, 0, 0, 0};
     if (!m_ref.images.empty()) {
         const float each = (inner.w - 6 * float(m_ref.images.size() - 1)) / float(m_ref.images.size());
         for (std::size_t i = 0; i < m_ref.images.size(); ++i) {
             const auto& im = m_ref.images[i];
             const Rect cell{inner.x + float(i) * (each + 6), inner.y, each, inner.h};
-            const double aspect = im.square ? 1.0 : m_ref.view <= 1 && !source ? double(m_seqW) / std::max(1, m_seqH) : double(im.w) / std::max(1, im.h);
+            if (m_ref.view <= 1) {  // a picture, and not a scope: it is looked at as near as the chip says
+                const Rect all = lookRect(LookReference, inner, source ? im.w / std::max(0.01f, m_ref.quality) : m_seqW, source ? im.h / std::max(0.01f, m_ref.quality) : m_seqH);
+                m_c->pushClip(inner);
+                m_c->fillRect(all, C::black);
+                m_c->drawImage(im.px.data(), im.w, im.h, im.w * 4, all);
+                m_c->popClip();
+                near = all;
+                continue;
+            }
+            const double aspect = im.square ? 1.0 : double(im.w) / std::max(1, im.h);
             float w = cell.w, h = float(w / aspect);
             if (h > cell.h) { h = cell.h; w = float(h * aspect); }
             const Rect r{cell.x + (cell.w - w) / 2, cell.y + (cell.h - h) / 2, w, h};
-            if (m_ref.view <= 1 || im.square) m_c->fillRect(r, C::black);
+            if (im.square) m_c->fillRect(r, C::black);
             m_c->drawImage(im.px.data(), im.w, im.h, im.w * 4, m_ref.view >= 2 && !im.square ? cell : r);
         }
     }
@@ -158,6 +168,18 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     (void)m_c->text(label, {pic.x + 24, pic.bottom() - 35, lw - 16, 15}, labelStyle);
     auto& ph = hit(pic, "ref:pic");
     ph.right = [this](const Mouse& m) { referenceMenu(m.x, m.y); };
+    if (near.w > 0) {
+        ph.down = [this](const Mouse& m) {
+            if (m_tool != "hand") return;
+            startDrag([this, from = m_look[LookReference], x = m.x, y = m.y](const Mouse& mm) {
+                m_look[LookReference].dx = from.dx + mm.x - x, m_look[LookReference].dy = from.dy + mm.y - y;
+            }, nullptr, Cursor::Move);
+        };
+        ph.wheel = [this, inner, near](float notches, unsigned mods) {
+            if (mods & (ModCtrl | ModAlt)) lookNearer(LookReference, inner, near, notches);
+        };
+        lookBars(LookReference, inner, near);
+    }
     const float y1 = pic.bottom();
     // footer (board C-MonitorFooter): the position timecode is bare text at the width of its own string, 10 px
     // inside the panel; 12 px after it the zoom chip; the resolution chip and the duration are grouped at the right
@@ -166,14 +188,14 @@ void Editor::paintReferenceMonitor(const Rect& b) {
     const char* res = fd::qualityLabel(m_ref.quality);
     const std::string tcPos = tc(time), tcDur = tc(dur);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
-    const float durRight = b.right() - 10, chipW = std::max(46.f, std::ceil(measure(res, 11)) + 28), chipX = durRight - durw - 12 - chipW, fitW = std::max(43.f, std::ceil(measure("Fit", 11)) + 28);
+    const float durRight = b.right() - 10, chipW = std::max(46.f, std::ceil(measure(res, 11)) + 28), chipX = durRight - durw - 12 - chipW, fitW = std::max(43.f, std::ceil(measure(lookLabel(m_look[LookReference]), 11)) + 28);
     float fitX = b.x + 10 + tcw + 12;
     if (fitX + fitW > chipX - 8) fitX = std::max(b.x + 10 + tcw + 4, chipX - 8 - fitW);
     // Five pixels of slack on the position too: the same measured-box defect, and at the minimum width it showed
     // first - both monitors drew `00:00:00:...`. The text starts at the same place and the gap to Fit is measured
     // from the string, so nothing moves; the box only stops eliding its own content.
     text(tcPos, {b.x + 10, y1 + 7, tcw + 5, 14}, 12, C::accent, 400, 0, true);
-    dropdown("ref:fit", {fitX, y1 + 4, fitW, 20}, "Fit", nullptr);
+    lookChip(LookReference, "ref:fit", {fitX, y1 + 4, fitW, 20});
     dropdown("ref:res", {chipX, y1 + 4, chipW, 20}, res, [this, chipX, y1] { referenceMenu(chipX, y1 + 26); });
     // Four pixels of slack, for the same reason as the program monitor's row: a box exactly as wide as the measured
     // string elides it. The right edge does not move.

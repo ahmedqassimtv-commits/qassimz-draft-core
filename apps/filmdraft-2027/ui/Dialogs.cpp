@@ -159,7 +159,7 @@ void Editor::choiceField(const std::string& id, const Rect& r, const std::vector
 bool Editor::dialogKey(int vk, unsigned mods) {
     if (!m_dialog && (m_editId.empty() || !m_editText)) return false;
     if (fieldKey(vk, mods)) return true;
-    if (!m_dialog && m_typing && m_editId == m_typing->id && (vk == KeyEnter || vk == KeyTab)) {
+    if (m_typing && m_editId == m_typing->id && (vk == KeyEnter || vk == KeyTab)) {
         commitTyping();
         m_host.invalidate();
         return true;
@@ -173,6 +173,7 @@ bool Editor::dialogKey(int vk, unsigned mods) {
         if (!m_editId.empty()) { m_editId.clear(); m_editText = nullptr; }
         else {
             if (m_dialog && m_dialog->kind == "title-edit") commitTitleText();  // the words typed are kept
+            if (m_dialog && m_dialog->kind == "colour") return closeColourPicker(false), true;
             m_dialog.reset();
         }
     } else if (vk == KeyEnter) {
@@ -293,6 +294,7 @@ void Editor::paintDialog(float w, float h) {
     else if (isClipDialog(m_dialog->kind))
         paintClipDialog(card);
     else if (m_dialog->kind == "work") paintWork(card);
+    else if (m_dialog->kind == "colour") paintColourPicker(card);
     else if (m_dialog->kind == "add-tracks") {
         Dialog& d = *m_dialog;
         const Rect body = dialogFrame(card, "Add Tracks");
@@ -608,6 +610,7 @@ void Editor::acceptNewSequence() {
 void Editor::acceptDialog() {
     if (!m_dialog) return;
     const Step oneStep(*this);
+    if (m_dialog->kind == "colour") return closeColourPicker(true);
     if (m_dialog->kind == "delete-tracks") {
         acceptDeleteTracks();
         return;

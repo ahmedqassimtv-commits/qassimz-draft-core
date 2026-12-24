@@ -44,6 +44,11 @@ namespace fd {
 const char* prefWhyNot(const std::string& key);
 // Arabic interface (Arabic.cpp): the boards' own strings, and whether a string needs the Arabic font.
 std::string arabicShown(std::string_view en);
+// A control by the start of its id, or by its start and its end with "*" between them (an effect's id is another one every time).
+inline bool hitNamed(std::string_view id, std::string_view wanted) {
+    const auto star = wanted.find('*');
+    return id.starts_with(wanted.substr(0, star)) && (star == std::string_view::npos || id.ends_with(wanted.substr(star + 1)));
+}
 bool hasArabic(std::string_view s);
 bool prefReadByCode(const std::string& key);
 using draftui::Canvas;
@@ -924,6 +929,25 @@ private:
     void applyAuto(double intensity);
     struct AutoTone { qd_id clip = 0; qd_tone tone{}; double intensity = 50; };
     std::optional<AutoTone> m_auto;
+    // A colour taken from the clip's picture before an effect (Effect Controls' dropper): of which clip, before which effect.
+    struct Picked {
+        qd_id clip = 0, effect = 0;
+        std::function<void(const std::array<double, 3>&)> take;
+    } m_colourTaker;
+    void paintEffectPoints();  // the places an effect's settings name, on the picture, to be pulled there
+    bool clipPoint(float x, float y, double& px, double& py) const;  // a place on the Program monitor, in the clip's picture
+    bool screenPoint(double px, double py, float& x, float& y) const;
+    // ColourPicker.cpp
+    struct ColourPick {
+        std::array<double, 3> first{}, now{};    // straight sRGB
+        double hue = 0, sat = 0, value = 0;      // kept apart, so a grey keeps its hue while it is looked for
+        std::string hex;
+        std::function<void(const std::array<double, 3>&)> set;
+    } m_colourPick;
+    void pickFrom(const std::array<double, 3>& now, std::function<void(const std::array<double, 3>&)> set);
+    void colourPicking(const std::array<double, 3>& to, bool figures);
+    void paintColourPicker(const Rect& card);
+    void closeColourPicker(bool keep);
     std::string m_pick;                          // what the next click on the picture is for: "wb", "key", or nothing
     Rect m_picture{0, 0, 0, 0};                  // the frame on the Program monitor
     std::pair<std::string, int> m_curveHeld{"", -1};
@@ -1233,6 +1257,8 @@ private:
         float y = 0;
     };
     std::vector<EffectRow> m_effectRows;   // the bars of the added effects, as the last paint put them
+    std::set<std::string> m_effectSliders;  // the settings whose slider is open
+    std::set<qd_id> m_scaleApart;           // clips whose height and width are scaled apart
     std::set<std::string> m_effectsClosed;
     std::string m_effectChosen;
     qd_id m_effectClip = 0;
@@ -1257,6 +1283,7 @@ private:
         std::string title;                         // "edit-text": the card's title
         std::function<void(const std::string&)> onText;  // "edit-text": what OK does with the text
         std::chrono::steady_clock::time_point openedAt{};  // the fade-in (Motion.h)
+        std::shared_ptr<void> hold;                // lives as long as the card: the undo step of what is done in it
     };
     void askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done);
     // Copy fills this and nothing else reads it: the last copied clip's attributes as the engine reports them
@@ -1697,7 +1724,18 @@ private:
     // be honoured and every other row was greyed out rather than lying about what it would do.
     double fitPxPerSec() const;
     void setZoomPercent(double percent);  // 0 means Fit
-    std::string zoomLabel() const;
+    // How near a monitor looks at its picture (Panels.cpp): 0 the whole of it, else percent, 100 being a pixel of the picture
+    // on a pixel of the screen; and how far the view is carried from the middle, in design px.
+    struct View { double percent = 0; float dx = 0, dy = 0; };
+    enum LookAt { LookProgram, LookSource, LookReference };
+    std::array<View, 3> m_look;
+    float m_lookScale = 1;  // the window's scale at the last paint
+    Rect lookRect(LookAt which, const Rect& room, double width, double height);  // where the whole picture then stands
+    void lookBars(LookAt which, const Rect& room, const Rect& picture);          // the bars that carry the view, while it is larger
+    void lookChip(LookAt which, const std::string& id, const Rect& r);           // "Fit", "100%" and the rest
+    void lookNearer(LookAt which, const Rect& room, const Rect& picture, float notches);  // about the pointer
+    static std::string lookLabel(const View& l) { return l.percent <= 0 ? std::string("Fit") : std::to_string(int(std::lround(l.percent))) + "%"; }
+    Rect m_pictureSeen{0, 0, 0, 0};  // the part of m_picture that is on the Program monitor
     std::string projectFileName() const;
 
     Host& m_host;

@@ -725,7 +725,7 @@ void Editor::adjustmentMenu(qd_id effect, bool on, float x, float y) {
 
 // ---------------------------------------------------------------- the scope beside the picture
 void Editor::paintColourHud() {
-    if (m_cm.knob.empty() || m_picture.w < 160 || m_picture.h < 120) return;
+    if (m_cm.knob.empty() || m_pictureSeen.w < 160 || m_pictureSeen.h < 120) return;
     const Knob* k = nullptr;
     for (const auto& n : kTone) if (m_cm.knob == n.id) k = &n;
     for (const auto& n : kShift) if (m_cm.knob == n.id) k = &n;
@@ -735,7 +735,7 @@ void Editor::paintColourHud() {
     char up[32], across[32] = "";
     std::snprintf(up, sizeof up, k->perPx < 0.05 ? "%.2f" : "%.0f", v);
     if (!m_cm.knobSide.empty()) std::snprintf(across, sizeof across, k->sidePerPx < 0.02 ? "%.2f" : "%.1f", s);
-    const Rect& pic = m_picture;
+    const Rect& pic = m_pictureSeen;
     if (k->scope == Knob::None) {  // the picture is the thing to look at: only the number, in its corner
         const std::string line = std::string(up) + (across[0] ? "   " + std::string(across) + " px" : "");
         const float w = measure(line, 13, 600) + 46;

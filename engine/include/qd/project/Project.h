@@ -230,6 +230,7 @@ public:
     // may lie inside each other; the outermost makes the step. A group in which nothing was pushed leaves nothing.
     void openGroup() { if (m_depth++ == 0) m_grouped = 0; }
     void closeGroup(const std::string& label = {});
+    void dropGroup();  // what the open group holds is undone and forgotten: Cancel
     void setLock(std::shared_mutex* l) { m_lock = l; }
     size_t size() const { return m_commands.size(); }
     // History panel: every step's name, oldest first, and how many of them are done (the rest can be redone).

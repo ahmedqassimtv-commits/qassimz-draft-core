@@ -342,6 +342,13 @@ void UndoStack::closeGroup(const std::string& label) {
     changed.emit();
 }
 
+void UndoStack::dropGroup() {
+    if (m_depth == 0 || m_grouped == 0) return;
+    while (m_grouped > 0 && undo()) {}
+    m_commands.resize(m_index);
+    changed.emit();
+}
+
 bool UndoStack::undo() {
     if (!canUndo()) return false;
     if (m_grouped > 0) --m_grouped;

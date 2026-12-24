@@ -38,35 +38,42 @@ Color Node::getColor(const std::string& key, Time t) const {
     return p ? p->c.valueAt(t) : Color{};
 }
 
-Param& Node::addFloat(const std::string& key, std::string label, float def, float mn, float mx) {
+// A setting by its key; a new one takes the next place in the order they are declared in.
+Param& Node::declared(const std::string& key) {
     Param& p = m_params[key];
+    if (p.order == 0) p.order = static_cast<int>(m_params.size());
+    return p;
+}
+
+Param& Node::addFloat(const std::string& key, std::string label, float def, float mn, float mx) {
+    Param& p = declared(key);
     p.type = Param::Type::Float; p.label = std::move(label); p.f.set(def); p.minValue = mn; p.maxValue = mx;
     return p;
 }
 Param& Node::addVec2(const std::string& key, std::string label, Vec2 def) {
-    Param& p = m_params[key];
+    Param& p = declared(key);
     p.type = Param::Type::Vec2; p.label = std::move(label); p.v2.set(def);
     return p;
 }
 Param& Node::addColor(const std::string& key, std::string label, Color def) {
-    Param& p = m_params[key];
+    Param& p = declared(key);
     p.type = Param::Type::Color; p.label = std::move(label); p.c.set(def);
     return p;
 }
 Param& Node::addChoice(const std::string& key, std::string label, std::vector<std::string> choices, int def) {
-    Param& p = m_params[key];
+    Param& p = declared(key);
     p.type = Param::Type::Choice; p.label = std::move(label); p.choices = std::move(choices);
     p.f.set(static_cast<float>(def)); p.minValue = 0; p.maxValue = static_cast<float>(p.choices.size() - 1);
     return p;
 }
 Param& Node::addBool(const std::string& key, std::string label, bool def) {
-    Param& p = m_params[key];
+    Param& p = declared(key);
     p.type = Param::Type::Bool; p.label = std::move(label); p.f.set(def ? 1.f : 0.f);
     return p;
 }
 
 Param& Node::addString(const std::string& key, std::string label, std::string def) {
-    Param& p = m_params[key];
+    Param& p = declared(key);
     p.type = Param::Type::String; p.label = std::move(label); p.s = std::move(def);
     return p;
 }

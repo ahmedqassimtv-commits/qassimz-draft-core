@@ -236,19 +236,27 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     unsigned long long& picture = program ? m_framePicture : m_src.picture;
     takePicture(program);
     const Rect inner = program && m_seq ? insideRulers(pic) : pic;
+    const LookAt look = program ? LookProgram : LookSource;
+    Rect whole{0, 0, 0, 0};  // the whole picture, where it stands: larger than the monitor when it is looked at from near
+    const auto meet = [](const Rect& a, const Rect& b) {
+        const float x = std::max(a.x, b.x), y = std::max(a.y, b.y);
+        return Rect{x, y, std::max(0.f, std::min(a.right(), b.right()) - x), std::max(0.f, std::min(a.bottom(), b.bottom()) - y)};
+    };
     bool overPicture = false;  // the masks of a grade and the scope of its control lie on it, above the picture's own hits
     if (pb && !frame.empty() && fi >= 0) {
         // black under the frame's own aspect (what Premiere shows for an empty or letterboxed sequence)
-        const double aspect = program ? double(m_seqW) / std::max(1, m_seqH) : double(fw) / std::max(1, fh);
-        float w = inner.w, h = float(w / aspect);
-        if (h > inner.h) { h = inner.h; w = float(h * aspect); }
-        m_c->fillRect({inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h}, T(C::black));
-        m_c->drawImage(frame.data(), fw, fh, fw * 4, inner, program ? "program" : "source", picture);
+        const double full = program ? 1 : std::max(0.01f, m_sourceQuality);
+        whole = lookRect(look, inner, program ? m_seqW : fw / full, program ? m_seqH : fh / full);
+        m_c->pushClip(inner);
+        m_c->fillRect(whole, T(C::black));
+        m_c->drawImage(frame.data(), fw, fh, fw * 4, whole, program ? "program" : "source", picture);
+        m_c->popClip();
         if (program) {
-            m_picture = {inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h};
+            m_picture = whole;
+            m_pictureSeen = meet(whole, inner);
             if (!m_pick.empty()) {
-                m_c->strokeRoundRect(m_picture, 0, 2, T(C::accent));
-                hit(m_picture, "pgm:pick", Cursor::Hand).down = [this](const Mouse& m) { colourPicked(m.x, m.y); };
+                m_c->strokeRoundRect(m_pictureSeen, 0, 2, T(C::accent));
+                hit(m_pictureSeen, "pgm:pick", Cursor::Hand).down = [this](const Mouse& m) { colourPicked(m.x, m.y); };
             } else overPicture = true;
         }
     } else if (program && m_seq == 0) {
@@ -256,11 +264,9 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         text("No sequence open", {pic.x, pic.y + pic.h / 2 - 18, pic.w, 18}, 13, C::textStrong, 600, 1);
         text("Open a sequence from the Project panel to see it here.", {pic.x, pic.y + pic.h / 2 + 4, pic.w, 16}, 12, C::textMuted, 400, 1);
     } else if (program && m_project) {
-        const double aspect = double(m_seqW) / std::max(1, m_seqH);
-        float w = inner.w, h = float(w / aspect);
-        if (h > inner.h) { h = inner.h; w = float(h * aspect); }
-        m_picture = {inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h};
-        m_c->fillRect(m_picture, T(C::black));
+        m_picture = whole = lookRect(look, inner, m_seqW, m_seqH);
+        m_pictureSeen = meet(whole, inner);
+        m_c->fillRect(m_pictureSeen, T(C::black));
     } else if (!program && m_src.offline) {
         // Board States: Media Offline in the Source monitor - the file's name, where it was, and Link Media…
         text("Media Offline", {pic.x, pic.y + pic.h / 2 - 42, pic.w, 28}, 20, C::renderRed, 700, 1);
@@ -275,10 +281,8 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         text(m_project ? "Double-click a clip in Project to open it here" : "", {pic.x, pic.y + pic.h / 2 - 8, pic.w, 16}, 12, C::textOff, 400, 1);
     }
     if (program && m_seq && safeMargins()) {  // where a caption is sure to be seen, and what may be cut
-        const double aspect = double(m_seqW) / std::max(1, m_seqH);
-        float w = inner.w, h = float(w / aspect);
-        if (h > inner.h) { h = inner.h; w = float(h * aspect); }
-        const Rect f{inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h};
+        const Rect f = lookRect(look, inner, m_seqW, m_seqH);
+        m_c->pushClip(inner);
         for (const float part : {0.05f, 0.10f}) {
             const Rect m{std::round(f.x + f.w * part), std::round(f.y + f.h * part), std::round(f.w * (1 - 2 * part)), std::round(f.h * (1 - 2 * part))};
             m_c->strokeRoundRect({m.x + 1, m.y + 1, m.w, m.h}, 0, 1, rgba(0x00000080));
@@ -288,6 +292,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             for (const Rect& t : {Rect{cx - 0.5f, m.y - 5, 1, 11}, Rect{cx - 0.5f, m.bottom() - 6, 1, 11}, Rect{m.x - 5, cy - 0.5f, 11, 1}, Rect{m.right() - 6, cy - 0.5f, 11, 1}})
                 m_c->fillRect(t, rgba(0xFFFFFFE0));
         }
+        m_c->popClip();
     }
     // Each monitor's picture rectangle and the panel it sits in, printed when asked, so a check can crop the seam
     // between two panels instead of guessing where the boundary is: the gap the owner keeps rejecting is the one
@@ -297,12 +302,27 @@ void Editor::paintMonitor(bool program, const Rect& b) {
                      double(pic.x), double(pic.y), double(pic.w), double(pic.h), double(b.x), double(b.y), double(b.w),
                      double(b.h), double(S::panelGutter), int(gutter().r()), int(gutter().g()), int(gutter().b()));
     auto& ph = hit(pic, side + ":pic");
-    ph.down = [this, program](const Mouse&) { m_sourceActive = !program; m_focus = program ? "program" : "source"; };
+    ph.down = [this, program, look, near = whole.w > inner.w + 0.5f || whole.h > inner.h + 0.5f](const Mouse& m) {
+        m_sourceActive = !program;
+        m_focus = program ? "program" : "source";
+        if (!near || m_tool != "hand") return;
+        startDrag([this, look, from = m_look[look], x = m.x, y = m.y](const Mouse& mm) {
+            m_look[look].dx = from.dx + mm.x - x, m_look[look].dy = from.dy + mm.y - y;
+        }, nullptr, Cursor::Move);
+    };
+    if (whole.w > 0)
+        ph.wheel = [this, look, inner, whole](float notches, unsigned mods) {
+            if (mods & (ModCtrl | ModAlt)) lookNearer(look, inner, whole, notches);
+        };
     ph.dbl = [this, program](const Mouse&) { m_sourceActive = !program; togglePlay(); };
     if (overPicture) {
+        m_c->pushClip(inner);
         paintMasksOnPicture();
+        paintEffectPoints();
         paintColourHud();
+        m_c->popClip();
     }
+    if (whole.w > 0) lookBars(look, inner, whole);
     if (program && m_seq) paintRulers(pic);
     // Row 1: timecode (amber), Fit, quality, wrench, duration.
     const double pos = program ? m_position : m_src.position;
@@ -317,7 +337,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // panel it is the gap that gives, not the string.
     const std::string tcPos = program ? shownTime(pos) : timecode(pos, fps), tcDur = program ? shownTime(dur) : timecode(dur, fps);
     const float tcw = measure(tcPos, 12, 400, true), durw = measure(tcDur, 12, 400, true);
-    const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = std::ceil(measure(zoomLabel(), 11)) + 30;
+    const float edge = b.x + S::monitorSide, durRight = b.right() - S::monitorSide - 2, fitW = std::ceil(measure(lookLabel(m_look[look]), 11)) + 30;
     const float chipW = std::max(46.f, std::ceil(measure(qualityLabel(program ? m_quality : m_sourceQuality), 11)) + 28);
     // Where the row has no air left for all of it the wrench goes: its menu is the picture's right-click too.
     const bool wrench = b.w - 2 * S::monitorSide - tcw - durw - fitW - chipW - 14 >= 5 * 10;
@@ -329,23 +349,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
     // first - both monitors drew `00:00:00:...`. The text starts at the same place and the gap to Fit is measured
     // from the string, so nothing moves; the box only stops eliding its own content.
     text(tcPos, {edge, y1 + 7, tcw + 5, 14}, 12, C::accent, 400, 0, true);
-    // The ladder is real: every row sets a zoom, 100 % being the zoom that fits the sequence, and the chip says which
-    // one is showing. Until this existed every row but Fit was greyed out - a menu that looked like a control and
-    // could not do anything, which is also why the zoom felt broken rather than disabled.
-    dropdown(side + ":fit", {fitX, y1 + 4, fitW, 20}, zoomLabel(), [this, fitX, y1] {
-        std::vector<MenuItem> items;
-        const double fit = fitPxPerSec();
-        const double now = fit > 0 ? zoomGoal() / fit * 100.0 : 100.0;
-        for (double pct : {0.0, 10.0, 25.0, 50.0, 75.0, 100.0, 150.0, 200.0, 400.0}) {
-            MenuItem it;
-            it.label = pct == 0 ? "Fit" : std::to_string(int(pct)) + "%";
-            it.command = pct == 0 ? std::string("zoom:set:0") : "zoom:set:" + std::to_string(int(pct));
-            it.enabled = true;
-            it.checked = pct == 0 ? std::abs(now - 100.0) < 1.0 : std::abs(now - pct) < 1.0;
-            items.push_back(it);
-        }
-        command(menu(items, fitX, y1 + 26));
-    });
+    lookChip(look, side + ":fit", {fitX, y1 + 4, fitW, 20});
     const std::string q = qualityLabel(program ? m_quality : m_sourceQuality);
     dropdown(side + ":quality", {chipX, y1 + 4, chipW, 20}, q, [this, program, chipX, y1] {
         std::vector<MenuItem> items;

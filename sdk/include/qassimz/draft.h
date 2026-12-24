@@ -680,6 +680,9 @@ QD_API void qd_history_clear(qd_project* p);
 /* open = 1 ... open = 0: everything done in between is one undo step, named label (NULL or "" = the first edit's name). A
  * drag, or a command that edits several clips, is one step to the person who made it. Groups may nest. */
 QD_API void qd_history_group(qd_project* p, int open, const char* label);
+/* What was done since the group was opened is undone and forgotten (Cancel in a card that changes things as it is used).
+ * The group stays open. */
+QD_API void qd_history_drop(qd_project* p);
 QD_API int qd_undo(qd_project* p);
 QD_API int qd_redo(qd_project* p);
 QD_API const char* qd_undo_name(qd_project* p);

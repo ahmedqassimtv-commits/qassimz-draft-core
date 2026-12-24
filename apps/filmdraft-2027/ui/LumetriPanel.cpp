@@ -114,6 +114,13 @@ void Editor::colourPicked(float x, float y) {
     const std::string what = m_pick;
     m_pick.clear();
     if (what.rfind("cm-", 0) == 0) return pickedForMask(what, x, y);
+    if (what.rfind("ec-colour:", 0) == 0) {
+        std::array<double, 3> c{};
+        double px = 0, py = 0;
+        if (!m_colourTaker.take || !clipPoint(x, y, px, py)) return;
+        if (qd_effect_input_color(m_project, m_seq, m_colourTaker.clip, m_colourTaker.effect, m_position, px, py, &c[0], &c[1], &c[2]) != 1) return say(std::string(qd_last_error()));
+        return m_colourTaker.take(c);
+    }
     beginStep();
     if (what == "wb") {
         double t = 0, i = 0;

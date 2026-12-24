@@ -1943,6 +1943,192 @@ FTEST(filmdraft_cameras_are_chosen_for_a_shot_or_cut_to) {
     FCHECK(d.ed.activeAngleForTests() == 1);
 }
 
+// Every kind of setting an effect has is changed in Effect Controls, put back there and keyed there, and the places it
+// names are pulled on the picture. A list, a tick, a colour and the second number of a place could only be read before.
+FTEST(filmdraft_every_kind_of_setting_is_set_where_it_stands) {
+    const std::string file = twoShots("qd-hands-settings.mp4", 640, 360);
+    Desk d("fd_hand_settings");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id clip = qd_clip_add_media(p, d.seq, d.v, file.c_str(), 20, 0, 2);
+    FCHECK(clip != 0);
+    const auto got = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":21}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    const auto setting = [&](const std::string& key) {
+        for (const auto& fx : got().at("effects").asArray())
+            for (const auto& q : fx.at("params").asArray())
+                if (q.at("key").asString() == key) return q;
+        return qd::Json();
+    };
+    const auto number = [&](const std::string& key) { return setting(key).at("value").asNumber(); };
+    const qd_id lens = qd_effect_add(p, d.seq, clip, "fx.distort.magnify");
+    d.ed.selectForTests({clip});
+    d.ed.refreshForTests();
+    d.ed.seekForTests(21);
+    d.ed.key('5', fd::ModShift);
+    d.paint();
+    for (const char* part : {"motion", "opacity", "timeremap"}) {
+        FCHECK(d.ed.pressControl(std::string("ec:open:") + part));
+        d.paint();
+    }
+    const std::string id = "fx" + std::to_string(lens), of = "ec:val:" + id;
+    // Declared order, not the alphabet's; and what it was at first comes with it.
+    const auto params = got().at("effects").asArray().at(0).at("params").asArray();
+    FCHECK(params.front().at("key").asString() == "shape" && params.back().at("key").asString() == "color");
+    FCHECK(near(setting("magnification").at("default").asArray().at(0).asNumber(), 200) && setting("magnification").at("unit").asString() == "%");
+
+    // A list.
+    d.host.answers = {"1"};
+    FCHECK(d.ed.pressControl(of + "shape"));
+    FCHECK(near(number("shape"), 1));
+    d.paint();
+    // A place is one row of two numbers, each pulled by itself.
+    auto [x, y] = d.spot(of + "center_x:1");
+    d.drag(x, y, x - 20, y);
+    FCHECK(near(number("center_x"), 50) && near(number("center_y"), 30));
+    std::tie(x, y) = d.spot(of + "center_x");
+    d.drag(x, y, x + 10, y);
+    FCHECK(near(number("center_x"), 60) && near(number("center_y"), 30));
+    // The arrow beside it puts it back, both halves.
+    FCHECK(d.ed.pressControl("ec:back:" + id + "center_x"));
+    FCHECK(near(number("center_x"), 50) && near(number("center_y"), 50));
+    d.paint();
+    FCHECK(!d.ed.controlPoint("ec:back:" + id + "center_x", &x, &y));  // nothing left to put back
+    // A number typed after a double click, with Enter; and one thought better of, with Escape.
+    const auto typeIt = [&](const std::string& what, int key) {
+        const auto [cx, cy] = d.spot(of + "magnification");
+        d.ed.mouseDown(cx, cy, 0, true, 0);
+        d.ed.mouseUp(cx, cy, 0);
+        d.paint();
+        for (const char c : what) d.ed.character(std::uint32_t(c));
+        d.ed.key(key, 0);
+        d.paint();
+    };
+    typeIt("350", fd::KeyEnter);
+    FCHECK(near(number("magnification"), 350));
+    typeIt("900", fd::KeyEscape);
+    FCHECK(near(number("magnification"), 350));
+    // The slider under it: its far end is the most it can be.
+    FCHECK(d.ed.pressControl("ec:slide:" + id + "magnification"));
+    d.paint();
+    std::tie(x, y) = d.spot("ec:slider:" + id + "magnification");
+    d.drag(x, y, x + 600, y);
+    FCHECK(near(number("magnification"), 2000));
+    // The stopwatch, another value elsewhere, and the two are keys.
+    FCHECK(d.ed.pressControl("ec:watch:" + id + "magnification"));
+    d.ed.seekForTests(21.5);
+    d.ed.refreshForTests();
+    d.paint();
+    std::tie(x, y) = d.spot("ec:slider:" + id + "magnification");
+    d.drag(x, y, x - 600, y);
+    FCHECK(setting("magnification").at("keyframes").size() == 2);
+    // A colour: the card, a colour typed, OK; and Cancel, which leaves nothing behind.
+    d.ed.pressControl("ec:slide:" + id + "magnification");
+    d.paint();
+    const auto colour = [&] { std::vector<double> v; for (const auto& e : setting("color").at("value").asArray()) v.push_back(e.asNumber()); return v; };
+    const auto open = [&](const char* hex) {
+        FCHECK(d.ed.pressControl(of + "color"));
+        d.paint();
+        const auto [hx, hy] = d.spot("colour:hex");
+        d.ed.mouseDown(hx, hy, 0, true, 0);
+        d.ed.mouseUp(hx, hy, 0);
+        d.ed.key('A', fd::ModCtrl);
+        for (const char* c = hex; *c; ++c) d.ed.character(std::uint32_t(*c));
+        d.paint();
+    };
+    open("#336699");
+    FCHECK(near(colour()[0], 0.2) && near(colour()[1], 0.4) && near(colour()[2], 0.6));  // seen while it is looked for
+    FCHECK(d.ed.pressControl("dlg:ok"));
+    d.paint();
+    FCHECK(near(colour()[2], 0.6));
+    open("FF0000");
+    FCHECK(near(colour()[0], 1) && near(colour()[2], 0));
+    FCHECK(d.ed.pressControl("dlg:cancel"));
+    FCHECK(near(colour()[0], 0.2) && near(colour()[2], 0.6));
+    d.paint();
+    open("00FF00");
+    d.ed.key(fd::KeyEscape, 0);  // out of the field
+    d.ed.key(fd::KeyEscape, 0);  // and out of the card
+    d.paint();
+    FCHECK(near(colour()[0], 0.2) && near(colour()[1], 0.4));
+    // However it was found, one step undoes it.
+    d.ed.command("Undo");
+    FCHECK(near(colour()[0], 1) && near(colour()[1], 1) && near(colour()[2], 1));
+    d.ed.refreshForTests();
+    d.paint();
+    // On the picture: the cross of the chosen effect goes where it is put, and the setting says where that is.
+    FCHECK(d.ed.pressControl("ec:bar:" + id));
+    d.ed.mouseUp(0, 0, 0);
+    d.paint();
+    std::tie(x, y) = d.spot("pgm:point:center_x");
+    d.drag(x, y, x + 40, y - 30);
+    FCHECK(number("center_x") > 52 && number("center_y") < 48);
+    // Height and width apart, and together again.
+    FCHECK(d.ed.pressControl("ec:open:motion"));
+    d.paint();
+    FCHECK(d.ed.pressControl("ec:uniform"));
+    d.paint();
+    std::tie(x, y) = d.spot("ec:val:scale:w");
+    d.drag(x, y, x + 40, y);
+    const auto scale = [&] { const auto m = got().at("motion").at("scale").asArray(); return std::pair{m[0].asNumber(), m[1].asNumber()}; };
+    FCHECK(near(scale().first, 1.2) && near(scale().second, 1));
+    FCHECK(d.ed.pressControl("ec:uniform"));
+    FCHECK(near(scale().first, scale().second));
+    // The second number of the position is a number of its own too.
+    d.paint();
+    std::tie(x, y) = d.spot("ec:val:position:1");
+    d.drag(x, y, x + 25, y);
+    FCHECK(near(got().at("motion").at("position").asArray().at(1).asNumber(), 25) && near(got().at("motion").at("position").asArray().at(0).asNumber(), 0));
+}
+
+// A monitor looks at its picture as near as its chip says, and is carried over it; the timeline's zoom is another thing.
+FTEST(filmdraft_a_monitor_looks_nearer) {
+    const std::string file = twoShots("qd-hands-near.mp4", 640, 360);
+    Desk d("fd_hand_near");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    FCHECK(qd_clip_add_media(p, d.seq, d.v, file.c_str(), 20, 0, 2) != 0);
+    d.ed.refreshForTests();
+    d.ed.seekForTests(21);
+    d.paint();
+    (void)d.spot("pgm:pic");
+    for (int i = 0; i < 100 && d.ed.pictureForTests().w < 10; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        d.paint();
+    }
+    const auto fit = d.ed.pictureForTests();
+    const float second = d.ed.timeXForTests(1) - d.ed.timeXForTests(0);
+    const auto [px, py] = d.spot("pgm:pic");
+    float x = 0, y = 0;
+    FCHECK(!d.ed.controlPoint("pgm:across", &x, &y));
+    d.host.answers = {"400"};
+    FCHECK(d.ed.pressControl("pgm:fit"));
+    d.paint();
+    const auto near4 = d.ed.pictureForTests();
+    FCHECK(near4.w > fit.w * 2 && near(near4.w / near4.h, fit.w / fit.h));
+    FCHECK(near(near4.x + near4.w / 2, fit.x + fit.w / 2) && near(d.ed.timeXForTests(1) - d.ed.timeXForTests(0), second));
+    // Carried by its bar, and no further than its own edge.
+    std::tie(x, y) = d.spot("pgm:across");
+    d.drag(x, y, x + 2000, y);
+    const auto end = d.ed.pictureForTests();
+    FCHECK(end.x < near4.x && end.right() >= fit.right() - 1);
+    // The Hand tool pulls the picture itself.
+    d.ed.key('H', 0);
+    d.drag(px, py, px + 60, py + 10);
+    FCHECK(near(d.ed.pictureForTests().x, end.x + 60));
+    // Ctrl and the wheel: nearer to what is under the pointer.
+    d.host.answers = {"0"};
+    FCHECK(d.ed.pressControl("pgm:fit"));
+    d.paint();
+    FCHECK(near(d.ed.pictureForTests().w, fit.w));
+    d.ed.mouseMove(px, py, fd::ModCtrl, false);
+    d.ed.wheel(px, py, 3, fd::ModCtrl);
+    d.paint();
+    FCHECK(d.ed.pictureForTests().w > fit.w * 1.5f);
+}
+
 // A panel in a window of its own: undocked, worked in, dragged from into the timeline, and put back.
 FTEST(filmdraft_a_panel_floats_in_its_own_window) {
     const std::string file = twoShots();

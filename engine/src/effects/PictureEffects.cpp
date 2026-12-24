@@ -202,7 +202,7 @@ public:
             if (s.kind == S::Bool) addBool(s.key, s.label, s.def > 0.5f);
             else if (s.kind == S::Colour) addColor(s.key, s.label, s.colour);
             else if (s.kind == S::Choice) addChoice(s.key, s.label, s.choices, int(s.def));
-            else addFloat(s.key, s.label, s.def, s.least, s.most);
+            else addFloat(s.key, s.label, s.def, s.least, s.most).unit = s.kind == S::Percent ? "%" : s.kind == S::Plain && s.least == -360 ? "°" : "";
         }
     }
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {

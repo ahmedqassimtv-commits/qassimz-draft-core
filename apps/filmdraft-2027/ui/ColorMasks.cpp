@@ -244,6 +244,19 @@ void Editor::pickedForMask(const std::string& what, float x, float y) {
     maskColour(what, r, g, b);
 }
 
+bool Editor::clipPoint(float x, float y, double& px, double& py) const {
+    if (!m_clipInfo.isObject() || m_picture.w < 1) return false;
+    const V at = placeOf(m_clipInfo, m_picture, m_seqW, m_seqH).from({x, y});
+    px = at.x, py = at.y;
+    return std::isfinite(px) && std::isfinite(py);
+}
+bool Editor::screenPoint(double px, double py, float& x, float& y) const {
+    if (!m_clipInfo.isObject() || m_picture.w < 1) return false;
+    const V at = placeOf(m_clipInfo, m_picture, m_seqW, m_seqH).to({px, py});
+    x = float(at.x), y = float(at.y);
+    return std::isfinite(x) && std::isfinite(y);
+}
+
 // A colour taken from the picture: r, g, b in code values.
 void Editor::maskColour(const std::string& what, double r, double g, double b) {
     const double hi = std::max({r, g, b}), lo = std::min({r, g, b}), d = hi - lo, luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) * 100, sat = hi > 0 ? d / hi * 100 : 0;

@@ -2520,7 +2520,7 @@ FTEST(filmdraft2027_a_card_that_cannot_be_put_away_is_reported_once) {
 // In Arabic an effect is Arabic all through: its name, its family, its settings and their choices, and what its board says of it.
 FTEST(filmdraft2027_every_effect_speaks_arabic) {
     // What stays as it is written: figures, and names that are the same in every language.
-    const std::set<std::string> asWritten{"SMPTE", "RGB", "Reinhard", "24", "25", "29.97 Drop", "29.97 Non-Drop", "30", "50", "60"};
+    const std::set<std::string> asWritten{"Draft Color", "SMPTE", "RGB", "Reinhard", "24", "25", "29.97 Drop", "29.97 Non-Drop", "30", "50", "60"};
     std::set<std::string> without;
     auto check = [&](const std::string& s) {
         if (!s.empty() && !asWritten.count(s) && !fd::hasArabic(fd::arabicShown(s))) without.insert(s);

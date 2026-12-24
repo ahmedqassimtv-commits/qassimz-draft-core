@@ -31,6 +31,7 @@ float AudioEffect::get(const std::string& key) const {
 
 AudioParam& AudioEffect::add(const std::string& key, std::string label, float def, float mn, float mx, std::string unit) {
     AudioParam& p = m_params[key];
+    if (p.order == 0) p.order = static_cast<int>(m_params.size());
     p.label = std::move(label);
     p.unit = std::move(unit);
     p.minValue = mn;

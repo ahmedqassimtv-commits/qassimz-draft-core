@@ -11,7 +11,9 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -19,6 +21,7 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <vector>
 
 #include "qd/gpu/Gpu.h"
 #include "qd/image/ImageOps.h"
@@ -99,6 +102,62 @@ Json keyframeKinds(const P& prop) {
         out.push(double(kind));
     }
     return out;
+}
+
+// An effect's settings in the order it declares them (they are kept by key).
+template <typename Settings>
+std::vector<const typename Settings::value_type*> asDeclared(const Settings& all) {
+    std::vector<const typename Settings::value_type*> out;
+    out.reserve(all.size());
+    for (const auto& one : all) out.push_back(&one);
+    std::ranges::stable_sort(out, {}, [](const auto* one) { return one->second.order; });
+    return out;
+}
+
+// What a setting is when the effect is put on: Effect Controls puts one setting back to it. Asked of the effect once.
+using Defaults = std::map<std::string, std::map<std::string, Json>>;
+const Json* defaultIn(Defaults& known, const std::string& type, const std::string& key, const std::function<std::map<std::string, Json>()>& ask) {
+    static std::mutex once;
+    const std::scoped_lock guard(once);
+    auto it = known.find(type);
+    if (it == known.end()) it = known.emplace(type, ask()).first;
+    const auto at = it->second.find(key);  // a map's values stay where they are, so this may be read after the lock
+    return at == it->second.end() ? nullptr : &at->second;
+}
+const Json* settingDefault(const std::string& type, const std::string& key) {
+    static Defaults known;
+    return defaultIn(known, type, key, [&] {
+        std::map<std::string, Json> out;
+        for (const auto& e : NodeRegistry::instance().entries())
+            if (e.type == type) {
+                const NodePtr fresh = e.factory();
+                for (const auto& [k, prm] : fresh->params()) {
+                    Json v = Json::array();
+                    if (prm.type == Param::Type::String) continue;
+                    if (prm.type == Param::Type::Vec2) for (const float x : {prm.v2.valueAt(Time(0)).x, prm.v2.valueAt(Time(0)).y}) v.push(double(x));
+                    else if (prm.type == Param::Type::Color) { const Color c = prm.c.valueAt(Time(0)); for (const float x : {c.r, c.g, c.b, c.a}) v.push(double(x)); }
+                    else v.push(double(prm.f.valueAt(Time(0))));
+                    out[k] = std::move(v);
+                }
+            }
+        return out;
+    });
+}
+const Json* audioSettingDefault(const std::string& type, const std::string& key) {
+    static Defaults known;
+    return defaultIn(known, type, key, [&] {
+        std::map<std::string, Json> out;
+        for (const auto& e : AudioEffectRegistry::instance().entries())
+            if (e.type == type) {
+                const AudioEffectPtr fresh = e.factory();
+                for (const auto& [k, prm] : fresh->params()) {
+                    Json v = Json::array();
+                    v.push(double(prm.value.valueAt(Time(0))));
+                    out[k] = std::move(v);
+                }
+            }
+        return out;
+    });
 }
 
 // One disk render cache for every open project (frames are stored by content, so projects can share them).
@@ -1864,9 +1923,11 @@ int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, 
         key != "volume")
         return fail("unknown property '" + key + "'");
     bool found = effect == 0;
-    if (effect != 0)
-        for (auto& e : clipOf(p, *s, clip)->effects)
-            if (e->id() == effect && e->findParam(key)) found = true;
+    if (effect != 0) {
+        const Clip& c = *clipOf(p, *s, clip);
+        found = std::ranges::any_of(c.effects, [&](const auto& e) { return e->id() == effect && e->findParam(key); }) ||
+                std::ranges::any_of(c.audioEffects, [&](const auto& e) { return e->id() == effect && e->params().count(key); });
+    }
     if (!found) return fail("effect parameter not found: " + key);
     // The stopwatch off: the value at the playhead's keyframes is dropped and the property holds its current value.
     auto r = p->editor->modifyClip(*s, clip, "Animation off: " + key, [=](Clip& c) {
@@ -1881,6 +1942,12 @@ int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, 
             else keepF(c.volumeDb);
             return;
         }
+        for (auto& e : c.audioEffects)
+            if (e->id() == effect) {
+                AnimatedProperty<float>& a = e->param(key).value;
+                if (!a.keyframes().empty()) a.set(a.keyframes().front().value);
+                a.clearKeyframes();
+            }
         for (auto& e : c.effects) {
             if (e->id() != effect) continue;
             Param& pr = e->param(key);
@@ -1922,6 +1989,8 @@ static int keyframeEdit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, cons
             else if (key == "volume") edit(c.volumeDb);
             return;
         }
+        for (auto& e : c.audioEffects)
+            if (e->id() == effect && e->params().count(key)) edit(e->param(key).value);
         for (auto& e : c.effects) {
             if (e->id() != effect || !e->findParam(key)) continue;
             Param& pr = e->param(key);
@@ -2357,6 +2426,11 @@ void qd_history_group(qd_project* p, int open, const char* label) {
     if (!p) return;
     if (open) p->editor->history().openGroup();
     else p->editor->history().closeGroup(label ? label : "");
+    } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
+}
+void qd_history_drop(qd_project* p) {
+    try {
+    if (p) p->editor->history().dropGroup();
     } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
 }
 int qd_undo(qd_project* p) { return p && p->editor->undo() ? 1 : fail("nothing to undo"); }
@@ -3857,10 +3931,13 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
             for (const auto& en : NodeRegistry::instance().entries())
                 if (en.type == e->typeName()) ej["name"] = en.displayName;
             Json ps = Json::array();
-            for (const auto& [key, prm] : e->params()) {
+            for (const auto* setting : asDeclared(e->params())) {
+                const auto& [key, prm] = *setting;
                 Json pj = Json::object();
                 pj["key"] = key; pj["label"] = prm.label.empty() ? key : prm.label;
                 pj["min"] = prm.minValue; pj["max"] = prm.maxValue;
+                if (!prm.unit.empty()) pj["unit"] = prm.unit;
+                if (const Json* first = settingDefault(e->typeName(), key)) pj["default"] = *first;
                 Json kt = Json::array();
                 switch (prm.type) {
                 case Param::Type::Vec2: {
@@ -3916,9 +3993,15 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
             for (const auto& [key, prm] : e->params()) ps[key] = double(prm.value.valueAt(local));
             ej["params"] = std::move(ps);
             Json info = Json::array();  // the same parameters with their names and limits, in the effect's own order
-            for (const auto& [key, prm] : e->params()) {
+            for (const auto* setting : asDeclared(e->params())) {
+                const auto& [key, prm] = *setting;
                 Json pj = Json::object();
                 pj["key"] = key; pj["label"] = prm.label.empty() ? key : prm.label; pj["unit"] = prm.unit;
+                Json at = Json::array();
+                for (const auto& k : prm.value.keyframes()) at.push(k.time.toDouble());
+                pj["keyframes"] = std::move(at);
+                pj["kinds"] = keyframeKinds(prm.value);
+                if (const Json* first = audioSettingDefault(e->type(), key)) pj["default"] = *first;
                 pj["min"] = double(prm.minValue); pj["max"] = double(prm.maxValue); pj["value"] = double(prm.value.valueAt(local));
                 info.push(std::move(pj));
             }

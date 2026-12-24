@@ -19,6 +19,7 @@ struct AudioParam {
     std::string unit; // "dB", "Hz", "ms", "%", ""
     float minValue = 0, maxValue = 1;
     AnimatedProperty<float> value;
+    int order = 0; // its place among the effect's settings, as they were declared (from 1)
 };
 
 class AudioEffect {
