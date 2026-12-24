@@ -30,7 +30,7 @@ struct Choice {
     const char* photo;
 };
 constexpr Choice kChoices[4] = {{"Editing", "Cut and arrange your story", "felucca"},
-                                {"Color", "Grade with Lumetri Color and scopes", "desert"},
+                                {"Color", "Grade with Draft Color and scopes", "desert"},
                                 {"Audio", "Clean dialogue and mix", "interview"},
                                 {"Captions and Graphics", "Titles, captions and lower thirds", "village"}};
 

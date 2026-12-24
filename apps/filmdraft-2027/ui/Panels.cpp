@@ -218,7 +218,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
             if (program && fi != was) ++m_pictureStamp;
         }
     }
-    const Rect inner = pic;
+    const Rect inner = program && m_seq ? insideRulers(pic) : pic;
     bool overPicture = false;  // the masks of a grade and the scope of its control lie on it, above the picture's own hits
     if (pb && !frame.empty() && fi >= 0) {
         // black under the frame's own aspect (what Premiere shows for an empty or letterboxed sequence)
@@ -242,7 +242,8 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         const double aspect = double(m_seqW) / std::max(1, m_seqH);
         float w = inner.w, h = float(w / aspect);
         if (h > inner.h) { h = inner.h; w = float(h * aspect); }
-        m_c->fillRect({inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h}, T(C::black));
+        m_picture = {inner.x + (inner.w - w) / 2, inner.y + (inner.h - h) / 2, w, h};
+        m_c->fillRect(m_picture, T(C::black));
     } else if (!program && m_src.offline) {
         // Board States: Media Offline in the Source monitor - the file's name, where it was, and Link Media…
         text("Media Offline", {pic.x, pic.y + pic.h / 2 - 42, pic.w, 28}, 20, C::renderRed, 700, 1);
@@ -285,6 +286,7 @@ void Editor::paintMonitor(bool program, const Rect& b) {
         paintMasksOnPicture();
         paintColourHud();
     }
+    if (program && m_seq) paintRulers(pic);
     // Row 1: timecode (amber), Fit, quality, wrench, duration.
     const double pos = program ? m_position : m_src.position;
     const double fps = program ? m_fps : m_src.fps;

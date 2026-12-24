@@ -61,7 +61,7 @@ Made by `tools/draftui/extract_fx.py` from the 83 FX-* boards (one template) and
 | Light Cuts Slash (Video Transitions › Light Cuts) | `transition.light_cuts_slash` | Duration, Alignment, Start, End, Show Actual Sources, Reverse, Angle, Slash Count, Slash Width, Edge Glow, Colour |
 | Linear Wipe (Video Effects › Transition) | `fx.transition.linear_wipe` | Transition Completion, Wipe Angle, Feather |
 | Luma Key (Video Effects › Keying) | `fx.keying.luma_key` | Threshold, Cutoff |
-| Lumetri Color (Video Effects › Color Correction) | `fx.color.lumetri_basic` | Basic Correction, Input LUT, Temperature, Tint, Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Saturation, Creative, Look, Intensity, Curves, Color Wheels & Match, Shadows, HSL Secondary, Vignette, Amount |
+| Draft Color (Video Effects › Color Correction) | `fx.color.lumetri_basic` | Basic Correction, Input LUT, Temperature, Tint, Exposure, Contrast, Highlights, Shadows, Whites, Blacks, Saturation, Creative, Look, Intensity, Curves, Color Wheels & Match, Shadows, HSL Secondary, Vignette, Amount |
 | Median (Video Effects › Noise & Grain) | `fx.noise.median` | Radius, Operate on Alpha Channel |
 | Mirror (Video Effects › Distort) | `fx.distort.mirror` | Reflection Center, Reflection Angle |
 | Morph Cut (Video Transitions › Dissolve) | `transition.morph_cut` | Analysing in background · 68 %, Duration, Alignment |

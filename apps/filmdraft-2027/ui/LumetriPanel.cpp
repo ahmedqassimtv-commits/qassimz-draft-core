@@ -155,7 +155,7 @@ void Editor::paintLumetri(const Rect& b) {
     bool any = false, on = false;
     for (const auto& fx : m_clipInfo.at("effects").asArray())
         if (std::find_if(parts.begin(), parts.end(), [&](const char* t) { return fx.at("type").asString() == t; }) != parts.end()) any = true, on = on || fx.at("enabled").asBool();
-    text("Lumetri Color", {left, b.y + 45, b.w - 90, 14}, 12, C::textMuted);
+    text("Draft Color", {left, b.y + 45, b.w - 90, 14}, 12, C::textMuted);
     const auto each = [this, clip, parts](const char* what, int v) {
         beginStep();
         std::vector<qd_id> ids;

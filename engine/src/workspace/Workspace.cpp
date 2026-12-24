@@ -524,9 +524,9 @@ const std::vector<PanelType>& panelTypes() {
         {"audio_meters", "Audio Meters", "native", 36, 120, {"effect", "sound"}},
         {"effect_controls", "Effect Controls", "native", 360, 200, {"effect", "motion"}},
         {"properties", "Properties", "native", 260, 240, {"effect", "foto"}},
-        {"lumetri_color", "Lumetri Color", "native", 260, 240, {"effect"}}, {"lut_library", "LUT Library", "native", 220, 200, {"effect"}},
+        {"lumetri_color", "Draft Color", "native", 260, 240, {"effect"}}, {"lut_library", "LUT Library", "native", 220, 200, {"effect"}},
         {"color_controls", "Color Controls", "native", 420, 190, {"effect"}}, {"clip_grid", "Clip Grid", "native", 180, 120, {"effect"}},
-        {"scopes", "Lumetri Scopes", "native", 300, 200, {"effect"}},       {"essential_graphics", "Essential Graphics", "native", 260, 240, {"effect"}},
+        {"scopes", "Draft Scopes", "native", 300, 200, {"effect"}},       {"essential_graphics", "Essential Graphics", "native", 260, 240, {"effect"}},
         {"essential_sound", "Essential Sound", "native", 220, 200, {"effect", "sound"}},
         {"audio_mixer", "Audio Track Mixer", "native", 240, 220, {"effect", "sound"}},
         {"audio_clip_mixer", "Audio Clip Mixer", "native", 240, 220, {"effect"}},
@@ -596,7 +596,7 @@ Result<Workspace> preset(const std::string& app, const std::string& name) {
                 split(false, {700, 236}, kids(stack({"program"}), stack({"color_controls"}))),
                 split(false, {560, 376}, kids(stack({"properties", "scopes"}), stack({"clip_grid"})))));
         } else if (name == "Color with Timeline") {
-            // Board "Color": Lumetri Scopes 330 | Program 764 over the timeline (470 / 348), Lumetri Color 330.
+            // Board "Color": Draft Scopes 330 | Program 764 over the timeline (470 / 348), Draft Color 330.
             w.root = split(true, {1098, 330}, kids(
                 split(false, {470, 348}, kids(split(true, {330, 764}, kids(stack({"scopes"}), stack({"program"}))), stack({"timeline"}))),
                 stack({"lumetri_color", "properties"})));

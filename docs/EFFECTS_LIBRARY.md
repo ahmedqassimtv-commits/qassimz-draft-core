@@ -28,7 +28,7 @@
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
 | Exposure & Color | `filter.color` | — | ✅ |
-| Lumetri Basic Correction | `fx.color.lumetri_basic` | Lumetri Color | ✅ |
+| Draft Color Basic Correction | `fx.color.lumetri_basic` | Lumetri Color | ✅ |
 | RGB Curves | `fx.color.rgb_curves` | RGB Curves | ✅ |
 | Apply LUT (.cube) | `fx.color.lut` | Lumetri Color (Input LUT) | ✅ |
 | Brightness & Contrast | `fx.color.brightness_contrast` | Brightness & Contrast | ✅ |

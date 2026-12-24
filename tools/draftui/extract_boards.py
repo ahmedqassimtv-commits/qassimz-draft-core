@@ -123,6 +123,17 @@ def prepare(page, src: Path):
     page.route("**/support.js", lambda route: route.fulfill(body=runtime, content_type="application/javascript"))
 
 
+# The boards were drawn with Adobe's name for the colour panel and the scopes; ours are these (owner, 24 Dec 2026).
+OWN_NAMES = (("ألوان Lumetri", "Draft Color"), ("مقاييس Lumetri", "Draft Scopes"), ("Lumetri Scopes", "Draft Scopes"),
+             ("Lumetri Presets", "Draft Color Presets"), ("Lumetri Color", "Draft Color"), ("Lumetri", "Draft Color"))
+
+
+def own_names(text):
+    for theirs, ours in OWN_NAMES:
+        text = text.replace(theirs, ours)
+    return text
+
+
 def main(argv):
     src, dst = Path(argv[0]), Path(argv[1])
     reverse = "--reverse" in argv
@@ -166,7 +177,7 @@ def main(argv):
             for item in data["items"]:  # round to 0.01 px: smaller files, same pixels
                 for k in ("x", "y", "w", "h"):
                     item[k] = round(item[k], 2)
-            (dst / f"{name}.json").write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+            (dst / f"{name}.json").write_text(own_names(json.dumps(data, separators=(",", ":"), ensure_ascii=False)))
             index[name] = {"w": round(data["w"]), "h": round(data["h"]), "items": len(data["items"])}
             print(f"{name}: {len(data['items'])} items")
         browser.close()

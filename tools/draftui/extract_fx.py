@@ -66,7 +66,7 @@ def norm(s):
 
 
 # A board whose effect the engine has under another name (the engine's name or the Adobe one it replaces).
-ALIASES = {'DeHum': 'Hum Remover', 'Horizontal Flip': 'Flip', 'Vertical Flip': 'Flip', 'Colour Balance (RGB)': 'Color Balance'}
+ALIASES = {'Draft Color': 'Lumetri Color', 'DeHum': 'Hum Remover', 'Horizontal Flip': 'Flip', 'Vertical Flip': 'Flip', 'Colour Balance (RGB)': 'Color Balance'}
 
 
 def check():

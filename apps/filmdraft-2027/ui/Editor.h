@@ -91,6 +91,7 @@ public:
     virtual std::string protect(const std::string& plain) { return plain; }
     virtual std::string unprotect(const std::string& sealed) { return sealed; }
     virtual void openUrl(const std::string& url) { (void)url; }
+    virtual void copyText(const std::string& text) { (void)text; }  // onto the clipboard
     virtual void invalidate() = 0;
     // Paints the window now, before returning, and says whether it did. The regions a click uses are the ones the
     // last paint registered, and a check script changes what is drawn between its own steps, so the click step asks
@@ -281,6 +282,14 @@ public:
     bool pressControl(const std::string& id);
     qd_id sequenceForTests() const { return m_seq; }
     void refreshForTests() { refresh(); }
+    draftui::Rect pictureForTests() const { return m_picture; }
+    std::vector<std::pair<double, bool>> guidesForTests() const {
+        std::vector<std::pair<double, bool>> all;
+        for (const Guide& g : guides()) all.emplace_back(g.at, g.vertical);
+        return all;
+    }
+    std::size_t clipCountForTests() const { return m_clips.size(); }
+    void seekForTests(double t) { seek(t); }
     // A Slip or Slide drag of `delta` seconds on a clip, through the same path the mouse takes.
     const std::string& toolForTests() const { return m_tool; }
     // What the pressed look would be drawn on: empty when the press is not on a control.
@@ -378,13 +387,11 @@ public:
     qd_id clipboardClipForTests() const { return m_attrClip.clip; }
     qd_id clipboardSequenceForTests() const { return m_attrClip.sequence; }
     float qualityForTests() const { return m_quality; }
-    std::size_t clipCountForTests() const { return m_clips.size(); }
     bool clipEnabledForTests(qd_id clip) const {
         for (const auto& c : m_clips)
             if (c.id == clip) return c.enabled;
         return false;
     }
-    void seekForTests(double t) { seek(t); }
     bool openInSourceForTests(const std::string& path) {
         for (std::size_t i = 0; i < m_media.size(); ++i)
             if (m_media[i].path == path) { openInSource(int(i)); return true; }
@@ -536,6 +543,7 @@ public:
     }
     int accountGate() const { return m_gate; }
     bool signInShown() const { return m_requireSignIn && m_gate != 0; }
+    void startSandbox();  // the isolated media checker, on a thread of its own; once
     void startAccount();  // at launch: the stored session, checked; checks in with the server when it is time
     std::string signInWith(const std::string& email, const std::string& password) {  // tests
         m_signInEmail = email;
@@ -965,7 +973,15 @@ private:
     void nextLinkRow();
     void finishLinkMedia();
     // ClipDialogs.cpp (boards ClipDialogs, ClipDialogs2)
-    void openClipDialog(const std::string& kind);  // "speed", "gain", "nest", "proxies", "export-frame"
+    void openClipDialog(const std::string& kind);
+    // The kinds ClipDialogs.cpp draws and answers. One list: a kind missing from either of two lists was a dialog that
+    // dimmed the program and drew nothing.
+    static bool isClipDialog(std::string_view kind) {
+        for (const std::string_view k : {"speed", "gain", "nest", "proxies", "export-frame", "multicam", "normalize-track", "auto-duck", "paste-attrs",
+                                         "remove-attrs", "sync", "frame-hold", "guide"})
+            if (k == kind) return true;
+        return false;
+    }
     void paintClipDialog(const Rect& card);
     bool acceptClipDialog();
     void radio(const std::string& id, float x, float y, bool on, std::string_view label, std::function<void()> pick);
@@ -1259,6 +1275,10 @@ private:
     void setTitleWidth(double width);
     Rect dialogFrame(const Rect& card, const std::string& title);
     void dialogButton(const std::string& id, const Rect& r, std::string_view label, bool primary, std::function<void()> action);
+    // The two buttons at the foot of a dialog: as wide as their words in this language need, and never touching.
+    draftui::Rect okRect(const draftui::Rect& card, float y) { const float w = buttonWidth("OK", 38, 600); return {card.right() - 16 - w, y, w, 24}; }
+    draftui::Rect cancelRect(const draftui::Rect& card, float y) { const float w = buttonWidth("Cancel", 59, 400); return {okRect(card, y).x - 7 - w, y, w, 24}; }
+    float buttonWidth(std::string_view label, float least, int weight) { return std::max(least, std::ceil(measure(label, 12, weight)) + 22); }
     void textField(const std::string& id, const Rect& r, std::string& value, std::string_view placeholder = {});
     // A numeric field: the same field, plus a scrub. Press and drag left or right and the number moves; press and let
     // go still types, and a field being typed in never scrubs. One rule for every number in the program.
@@ -1476,7 +1496,6 @@ private:
     void importFiles(const std::vector<std::string>& paths);
     // ---- the isolated media checker (board Progress; issue #75). Windows only in effect: elsewhere the engine says
     // UNAVAILABLE and the files are read in-process as they always were, with one line in the log saying so.
-    void startSandbox();                        // once per process, on a thread of its own: the call waits up to 20 s
     void checkThenImport(const std::vector<std::string>& paths);  // the checker's verdict first, then the import
     // The same, waited for: every file's verdict is in and applied before this returns. A script step has no window
     // to paint between its steps, so media.import uses this - without it the step after it read a project the import
@@ -1654,7 +1673,7 @@ private:
     unsigned long long m_framePicture = 0;  // qd_playback_picture of what m_frame holds
     unsigned long long m_seenPicture = 0;   // and of the one tick() has asked a paint for
     int m_soundKind = 0, m_scopeBright = 1, m_scopeDepth = 32;
-    unsigned m_scopeShow = 4;  // Lumetri Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
+    unsigned m_scopeShow = 4;  // Draft Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
     bool m_scopeWaveRgb = false;
     long long m_scopeKey = -1;
     struct ScopeImage {
@@ -1726,6 +1745,24 @@ private:
     // The stretch of a monitor's ruler on screen, as parts of the whole, and the length it was set for.
     struct MonitorView { double from = 0, to = 1, of = -1; };
     MonitorView m_monitorView[2];
+    // ---- rulers, guides and the short commands (ViewCommands.cpp)
+    struct Guide { bool vertical = false; double at = 0; };  // in parts of the picture
+    std::vector<Guide> guides() const;
+    void keepGuides(const std::vector<Guide>& all);
+    double snapGuide(double at, bool vertical, int except) const;
+    void dragGuide(int index, bool vertical);
+    draftui::Rect insideRulers(const draftui::Rect& r) const;
+    void paintRulers(const draftui::Rect& area);
+    bool rulersShown() const { return shows("Show Rulers", false); }
+    bool guidesShown() const { return shows("Show Guides"); }
+    bool guidesLocked() const { return shows("Lock Guides", false); }
+    bool oneSelectedAtPlayhead() const;
+    void addFrameHold();
+    void addMarkerOf(const char* type, const char* colour);
+    bool viewCommand(const std::string& cmd);
+    std::optional<bool> viewEnabled(const std::string& cmd) const;
+    std::string viewDisabledReason(const std::string& cmd) const;
+    std::optional<std::pair<int, Guide>> m_guideDrag;  // which one, and where it is now (below 0: off the picture)
     bool safeMargins() const { return prefBool("Monitor", "Safe Margins", false); }
     std::string* m_editText = nullptr;
 

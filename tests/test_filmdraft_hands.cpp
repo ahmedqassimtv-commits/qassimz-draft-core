@@ -1235,3 +1235,75 @@ FTEST(filmdraft_the_export_page_can_queue_its_job) {
         if (e.path().extension() == ".mp4") file = e.path().string();
     FCHECK((end == "Export finished") == !file.empty());  // a machine that writes no H.264 says so instead
 }
+
+// The commands that used to be greyed out: rulers and guides over the picture, a held frame, synchronizing, markers.
+FTEST(filmdraft_the_view_and_clip_commands_do_their_work) {
+    Desk d("qd-hands-commands");
+    if (!d.ready) return;  // no drawing on this system
+    const auto run = [&](const char* cmd) {
+        FCHECK(d.ed.enabledForTests(cmd));
+        d.ed.command(cmd);
+        d.paint();
+    };
+    run("Show Rulers");
+    FCHECK(d.ed.checkedForTests("Show Rulers"));
+    // A guide pulled out of the ruler on the left, let go over the picture; then taken off it again.
+    const auto picture = d.ed.pictureForTests();
+    const auto pull = [&](float fx, float fy, float x, float y) {
+        d.ed.mouseMove(fx, fy, 0, false);
+        d.ed.mouseDown(fx, fy, 0, false, 0);
+        d.ed.mouseMove((fx + x) / 2, (fy + y) / 2, 0, true);
+        d.ed.mouseMove(x, y, 0, true);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    };
+    const auto [rx, ry] = d.spot("pgm:ruler-y");
+    pull(rx, ry, picture.x + picture.w * 0.501f, ry);
+    const auto kept = d.ed.guidesForTests();
+    FCHECK(kept.size() == 1 && kept[0].second && kept[0].first == 0.5);  // it snapped to the middle
+    const auto [gx, gy] = d.spot("pgm:guide0");
+    pull(gx, gy, picture.x - 60, gy);
+    FCHECK(d.ed.guidesForTests().empty() && !d.ed.enabledForTests("Clear Guides"));
+    run("Show Rulers");
+    FCHECK(!d.ed.checkedForTests("Show Rulers"));
+
+    run("Workspaces Bar");
+    FCHECK(!d.ed.checkedForTests("Workspaces Bar"));
+    run("Workspaces Bar");
+
+    const std::size_t before = d.ed.clipCountForTests();
+    d.ed.command("Deselect All");
+    d.ed.seekForTests(1.0);
+    d.paint();
+    run("Add Frame Hold");
+    FCHECK(d.ed.clipCountForTests() > before);
+    d.ed.command("Undo");
+    FCHECK(d.ed.clipCountForTests() == before);  // one step
+}
+
+// Every dialog a command opens is drawn and can be left. Five of them dimmed the whole program and showed nothing.
+FTEST(filmdraft_every_clip_dialog_is_drawn) {
+    Desk d("qd-hands-dialogs");
+    if (!d.ready) return;  // no drawing on this system
+    int opened = 0;
+    for (const char* cmd : {"Speed/Duration…", "Audio Gain…", "Nest…", "Create Proxies…", "Export Frame", "Create Multi-Camera Source Sequence…",
+                            "Normalize Mix Track…", "Auto Ducking…", "Remove Attributes…", "Paste Attributes…", "Synchronize…", "Frame Hold Options…", "Add Guide…"}) {
+        d.ed.command("Select All");
+        d.ed.command("Copy");
+        if (!d.ed.enabledForTests(cmd)) continue;
+        d.ed.command(cmd);
+        d.paint();
+        const auto& hits = d.ed.hitsForTests();
+        const auto has = [&](const char* id) { return std::ranges::any_of(hits, [&](const auto& h) { return h.id == id; }); };
+        if (!has("dlg:modal")) continue;  // it answered with a message instead (a track with no sound)
+        FCHECK(has("dlg:ok") && has("dlg:cancel"));
+        if (!has("dlg:ok")) std::printf("  not drawn: %s\n", cmd);
+        ++opened;
+        const auto [x, y] = d.spot("dlg:cancel");
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseUp(x, y, 0);
+        d.paint();
+    }
+    FCHECK(opened >= 8);
+}
