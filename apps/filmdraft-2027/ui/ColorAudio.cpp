@@ -1,5 +1,5 @@
-// FilmDraft Pro 2027 - the Color and Audio workspaces' panels (boards Color and Audio): Lumetri Color (the
-// selected clip's Lumetri Basic Correction, Creative look, colour wheels, vignette), Lumetri Scopes (the engine's
+// FilmDraft Pro 2027 - the Color and Audio workspaces' panels (boards Color and Audio): Draft Color (the
+// selected clip's Draft Color Basic Correction, Creative look, colour wheels, vignette), Draft Scopes (the engine's
 // scopes of the frame at the playhead), the Audio Track Mixer (each track's volume, pan, mute, solo) and Essential
 // Sound (the clip's repair and clarity as real audio effects, loudness matched to a target).
 #include <algorithm>
@@ -76,7 +76,7 @@ double Editor::effectParam(const std::string& type, const std::string& key, doub
     return fallback;
 }
 
-// ---------------------------------------------------------------- Lumetri Scopes (boards Scopes, Scopes-*)
+// ---------------------------------------------------------------- Draft Scopes (boards Scopes, Scopes-*)
 // The engine measures (qd_render_scope "trace:...": the trace alone, its first row the top of the range) and this draws
 // every line, box and number over it. The numbers used to be drawn over a picture that carried a scale of its own with
 // another range, so a level read here was not the level measured.
