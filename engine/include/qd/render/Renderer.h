@@ -133,6 +133,8 @@ public:
     std::vector<uint64_t> frameSignatures(const Sequence& seq, Time from, Time to);
     // Read green frames from the project's render cache (on by default; export turns it off).
     void setUseDiskCache(bool on) { m_useDiskCache = on; }
+    // Play sound that was mixed ahead of time (AudioPreview.h); off while it is being mixed, and for an export.
+    void setUseAudioPreview(bool on) { m_useAudioPreview = on; }
     // Bump when the render math changes: frames stored by older engines then no longer match (back to red).
     static constexpr uint64_t kSignatureVersion = 2;
 
@@ -174,6 +176,7 @@ private:
     std::vector<FlowEntry> m_flowCache;   // the flows of the last source pairs (slow motion reuses them)
     bool m_interpOnGpu = false;            // this frame renders on the GPU: in-betweens warp there too
     bool m_useDiskCache = true;
+    bool m_useAudioPreview = true;
     ExportStats m_exportStats;
     // Smart rendering: the source file and media time when frame `frame` shows exactly one untouched media
     // clip (no effects, motion, opacity, blend, transition or speed change; source size and rate = sequence's).

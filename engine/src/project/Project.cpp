@@ -56,11 +56,17 @@ std::map<std::string, std::string> MediaPool::proxies() const {
 Result<MediaReader*> MediaPool::open(const std::string& path) {
     std::lock_guard lock(m_mutex);
     auto it = m_readers.find(path);
-    if (it != m_readers.end()) return it->second.get();
+    if (m_offline.contains(path)) return makeError("this file was made offline");
+    if (it != m_readers.end()) return it->second.reader.get();
     auto r = openMediaReader(path);
     if (!r) return r.error();
     MediaReader* raw = r.value().get();
-    m_readers[path] = std::move(r.value());
+    std::error_code ec;
+    const auto file = std::filesystem::u8path(path);
+    Open& o = m_readers[path];
+    o.reader = std::move(r.value());
+    o.changed = std::filesystem::last_write_time(file, ec);
+    o.bytes = std::filesystem::file_size(file, ec);
     return raw;
 }
 
@@ -68,6 +74,26 @@ Result<MediaInfo> MediaPool::probe(const std::string& path) {
     auto r = originalReader(path);
     if (!r) return r.error();
     return r.value()->info();
+}
+
+void MediaPool::setOffline(std::set<std::string> paths) {
+    std::lock_guard lock(m_mutex);
+    m_offline = std::move(paths);
+}
+bool MediaPool::isOffline(const std::string& path) const {
+    std::lock_guard lock(m_mutex);
+    return m_offline.contains(path);
+}
+
+size_t MediaPool::refresh() {
+    std::lock_guard lock(m_mutex);
+    return std::erase_if(m_readers, [](const auto& one) {
+        std::error_code a, b;
+        const auto file = std::filesystem::u8path(one.first);
+        const auto changed = std::filesystem::last_write_time(file, a);
+        const auto bytes = std::filesystem::file_size(file, b);
+        return a || b || changed != one.second.changed || bytes != one.second.bytes;
+    });
 }
 
 void MediaPool::clear() {
@@ -224,6 +250,7 @@ Result<std::shared_ptr<Project>> Project::fromJson(const Json& j) {
         auto panel = ProjectPanel::fromJson(j.at("panel"));
         if (!panel) return panel.error();
         p->panel = std::move(panel.value());
+        p->media.setOffline(p->panel.offline);
     }
     if (j.contains("proxies"))
         for (const auto& [o, pv] : j.at("proxies").asObject()) p->media.setProxy(o, pv.asString());

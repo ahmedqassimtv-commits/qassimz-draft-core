@@ -349,6 +349,7 @@ Json Clip::toJson() const {
     if (fadeOut > Time{}) j["fadeOut"] = timeToJson(fadeOut);
     j["volumeDb"] = volumeDb.toJson();
     j["pan"] = pan;
+    if (channels != Channels::AsRecorded) j["channels"] = static_cast<int64_t>(channels);
     if (!audioEffects.empty()) {
         Json af = Json::array();
         for (const auto& e : audioEffects) af.push(e->toJson());
@@ -429,6 +430,7 @@ Result<std::shared_ptr<Clip>> Clip::fromJson(const Json& j) {
     if (j.contains("fadeOut")) c->fadeOut = timeFromJson(j.at("fadeOut"));
     if (j.contains("volumeDb")) c->volumeDb.fromJson(j.at("volumeDb"));
     c->pan = static_cast<float>(j.at("pan").asNumber());
+    if (j.contains("channels")) c->channels = static_cast<Channels>(std::clamp<int64_t>(j.at("channels").asInt(0), 0, 4));
     for (const auto& aj : j.at("audioEffects").asArray()) {
         auto fx = audioEffectFromJson(aj);
         if (!fx) return makeError("unknown audio effect '" + aj.at("type").asString() + "'");

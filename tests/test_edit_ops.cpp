@@ -266,3 +266,105 @@ ETEST(edit_insert_overwrite_lift_extract) {
     for (int i = 0; i < 4; ++i) ECHECK(tl.ed.undo());
     ECHECK(tl.v1->clips.size() == 1 && tl.a1->clips.size() == 1 && tl.on(tl.v1, 0)->duration == T(4));
 }
+
+ETEST(edit_ripple_markers_follow_the_clips_when_they_are_asked_to) {
+    if (media().empty()) return;
+    for (const bool on : {false, true}) {
+        TL tl;
+        tl.pair(T(0), T(0), T(2));
+        auto second = tl.pair(T(2), T(2), T(2));
+        ECHECK(second.size() == 2);
+        if (second.size() != 2) return;
+        tl.pair(T(4), T(4), T(2));
+        for (const Time at : {T(1), T(3), T(5)}) {
+            Marker m;
+            m.time = at;
+            ECHECK(tl.ed.addMarker(*tl.seq, 0, m).ok());
+        }
+        tl.ed.setRippleMarkers(on);
+        const std::string before = tl.dump();
+        ECHECK(tl.ed.rippleDelete(*tl.seq, {second[0]->id}).ok());
+        const auto& m = tl.seq->markers;
+        ECHECK(m.size() == 3 && m[0].time == T(1) && m[1].time == (on ? T(2) : T(3)) && m[2].time == (on ? T(3) : T(5)));
+        ECHECK(tl.ed.undo() && tl.dump() == before);
+        ECHECK(tl.ed.insertEdit(*tl.seq, {media(), T(0), T(1)}, T(2), tl.v1->id, tl.a1->id).ok());
+        ECHECK(tl.seq->markers[2].time == (on ? T(6) : T(5)) && tl.seq->markers[0].time == T(1));
+    }
+}
+
+ETEST(edit_merge_clips_is_one_step_and_one_clip_after_it) {
+    if (media().empty()) return;
+    TL tl;
+    const auto shot = tl.pair(T(1), T(0), T(3));
+    const auto sound = tl.ed.addMediaClip(*tl.seq, tl.a2->id, media(), T(4), T(0), T(3));
+    ECHECK(shot.size() == 2 && sound.ok());
+    if (shot.size() != 2 || !sound) return;
+    const std::string before = tl.dump();
+    const auto r = tl.ed.mergeClips(*tl.seq, {sound.value()->id, shot[0]->id}, Editor::SyncPoint::ClipStart, true);
+    ECHECK(r.ok() && r.value().size() == 2);
+    ECHECK(tl.a1->clips.empty());  // the camera's own sound went
+    ECHECK(tl.on(tl.a2, 0)->start == T(1) && tl.on(tl.a2, 0)->linkGroup == tl.on(tl.v1, 0)->linkGroup && tl.on(tl.a2, 0)->linkGroup != 0);
+    ECHECK(tl.ed.undo() && tl.dump() == before);
+    ECHECK(!tl.ed.mergeClips(*tl.seq, {shot[0]->id, shot[1]->id}, Editor::SyncPoint::ClipStart, false).ok());
+}
+
+ETEST(edit_a_clip_is_cut_at_many_places_in_one_step) {
+    if (media().empty()) return;
+    TL tl;
+    const auto pair = tl.pair(T(1), T(0), T(4));
+    ECHECK(pair.size() == 2);
+    if (pair.size() != 2) return;
+    const std::string before = tl.dump();
+    const auto r = tl.ed.cutClipAt(*tl.seq, pair[0]->id, {T(3), T(2), T(3), T(9), T(1)});
+    ECHECK(r.ok() && r.value() == 2);
+    ECHECK(tl.v1->clips.size() == 3 && tl.a1->clips.size() == 3);
+    ECHECK(tl.on(tl.v1, 1)->start == T(2) && tl.on(tl.v1, 1)->sourceIn == T(1) && tl.on(tl.v1, 0)->id == pair[0]->id);
+    ECHECK(tl.on(tl.v1, 2)->linkGroup == tl.on(tl.a1, 2)->linkGroup && tl.on(tl.v1, 2)->linkGroup != tl.on(tl.v1, 0)->linkGroup);
+    ECHECK(tl.ed.undo() && tl.dump() == before);
+}
+
+ETEST(edit_sequence_settings_change_and_come_back) {
+    if (media().empty()) return;
+    TL tl;
+    const auto c = tl.pair(T(1), T(0), T(2));
+    ECHECK(c.size() == 2);
+    if (c.size() != 2) return;
+    ECHECK(tl.ed.modifyClip(*tl.seq, c[0]->id, "Move", [](Clip& k) {
+        k.motion.position.setKeyframe(T(0), Vec2{8, 4});
+        k.motion.position.setKeyframe(T(1), Vec2{16, 2});
+    }).ok());
+    const std::string before = tl.dump();
+    ECHECK(!tl.ed.setSequenceFormat(*tl.seq, {63, 36, FrameRate{Rational(25)}, 48000}, false).ok());
+    ECHECK(tl.ed.setSequenceFormat(*tl.seq, {128, 144, FrameRate{Rational(30000, 1001)}, 44100}, true).ok());
+    ECHECK(tl.seq->width == 128 && tl.seq->height == 144 && tl.seq->frameRate.fps == Rational(30000, 1001) && tl.seq->audioFormat.sampleRate == 44100);
+    const Vec2 p = tl.on(tl.v1, 0)->motion.position.valueAt(T(1));
+    ECHECK(p.x == 32 && p.y == 8 && tl.on(tl.v1, 0)->start == T(1));
+    ECHECK(tl.ed.undo() && tl.dump() == before);
+    ECHECK(tl.ed.redo() && tl.on(tl.v1, 0)->motion.position.valueAt(T(0)).x == 16);
+}
+
+ETEST(edit_subclips_and_media_made_offline) {
+    if (media().empty()) return;
+    TL tl;
+    ECHECK(tl.ed.importMedia({media()}).ok());
+    const std::string path = tl.project->panel.items.front().path;
+    const auto id = tl.ed.addSubclip(path, "Part", T(1), T(3));
+    ECHECK(id.ok() && !tl.ed.addSubclip(path, "Too long", T(1), T(30)).ok() && !tl.ed.addSubclip(path, "", T(1), T(2)).ok());
+    if (!id) return;
+    ECHECK(tl.project->panel.findPath(path)->isSubclip() == false);
+    ECHECK(tl.ed.editSubclip(id.value(), "Part 2", T(2), T(4), false).ok());
+    const auto read = Project::fromJson(tl.project->toJson());
+    ECHECK(read.ok());
+    const MediaItem* back = read ? read.value()->panel.findItem(id.value()) : nullptr;
+    ECHECK(back && back->in == T(2) && back->out == T(4) && back->name == "Part 2");
+    ECHECK(!tl.ed.editSubclip(id.value(), "Whole", T(0), T(1), true).ok());  // the whole file is there already
+
+    tl.pair(T(0), T(0), T(2));
+    ECHECK(tl.project->media.probe(path).ok());
+    ECHECK(tl.ed.setMediaOffline({path}, true).ok());
+    ECHECK(!tl.project->media.probe(path).ok() && tl.seq->findClip(tl.on(tl.v1, 0)->id).second);
+    ECHECK(!Project::fromJson(tl.project->toJson()).value()->media.probe(path).ok());  // it stays offline in the file
+    ECHECK(tl.ed.undo() && tl.project->media.probe(path).ok());
+    ECHECK(tl.ed.redo() && !tl.project->media.probe(path).ok());
+    ECHECK(tl.ed.relinkMedia(path, path).ok() && tl.project->media.probe(path).ok());
+}

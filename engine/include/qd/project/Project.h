@@ -1,15 +1,17 @@
 #pragma once
-#include <optional>
-#include <atomic>
-#include <functional>
-#include <shared_mutex>
 // Draft Core engine (EffectDraft Suite) - project, media pool, undo/redo and the Editor facade.
 // The UI never mutates the model directly: every edit goes through Editor, which records
 // an undoable Command. This is what makes unlimited undo/redo and autosave reliable.
+#include <atomic>
+#include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
+#include <shared_mutex>
 #include <string>
 #include <vector>
 
@@ -34,13 +36,26 @@ public:
     void removeProxy(const std::string& original);
     std::string proxyFor(const std::string& original) const;
     std::map<std::string, std::string> proxies() const;
+    // Files that are not to be read although they may be there (Make Offline).
+    void setOffline(std::set<std::string> paths);
+    bool isOffline(const std::string& path) const;
+    // Opens again, when next asked for, every file that changed on disk since it was opened, and every one that could
+    // not be opened. Nothing may be reading: call it with the project's lock held for writing. Returns how many.
+    size_t refresh();
+
     void setUseProxies(bool on) { m_useProxies = on; }
     bool useProxies() const { return m_useProxies; }
 
 private:
     Result<MediaReader*> open(const std::string& path);
     mutable std::mutex m_mutex;
-    std::map<std::string, std::unique_ptr<MediaReader>> m_readers;
+    struct Open {
+        std::unique_ptr<MediaReader> reader;
+        std::filesystem::file_time_type changed;
+        std::uintmax_t bytes = 0;
+    };
+    std::map<std::string, Open> m_readers;
+    std::set<std::string> m_offline;
     std::map<std::string, std::string> m_proxies;
     std::atomic<bool> m_useProxies{false};
 };
@@ -100,6 +115,7 @@ Result<void> attachProxy(MediaPool& pool, const std::string& original, const std
 class Project;
 class Renderer;
 class RenderCache;
+class AudioPreview;
 class Sequence;
 
 // ---- snapping and match frame (queries; they change nothing)
@@ -165,6 +181,8 @@ public:
     // Disk render cache (preview files): renderers read green frames from it. Not saved with the project;
     // null = off. Usually one RenderCache shared by every open project.
     std::shared_ptr<RenderCache> renderCache;
+    // Sound mixed ahead of time (Render Audio); null until something is. Not saved with the project.
+    std::shared_ptr<AudioPreview> audioPreview;
 
     SequencePtr addSequence(const std::string& name, int width, int height, FrameRate rate);
     SequencePtr findSequence(ObjectId id) const;
@@ -319,6 +337,10 @@ public:
     // ---- Premiere-style editing (EditOps.cpp)
     // Every edit below is one undo step; it is applied and then checked (no overlaps, no clip past its media,
     // nothing before 0) and refused whole if anything breaks. Ripple edits also shift sync-locked tracks.
+    // Ripple Sequence Markers: with it on, an edit that moves what comes after it moves the sequence markers too. A
+    // marker inside a stretch that is taken out stands at the cut.
+    void setRippleMarkers(bool on) { m_rippleMarkers = on; }
+    bool rippleMarkers() const { return m_rippleMarkers; }
     // Linked selection (Premiere's toggle, on by default): linked clips move, trim, split and delete together.
     void setLinkedSelection(bool on) { m_linkedSelection = on; }
     bool linkedSelection() const { return m_linkedSelection; }
@@ -373,6 +395,21 @@ public:
     // when `on` is false); holdFilters also stops its effects and motion there. One undo step.
     Result<void> setFrameHold(Sequence& seq, ObjectId clipId, bool on, Time at, bool holdFilters);
 
+    // Merge Clips: one picture and up to sixteen sounds line up with the picture's clip, as in synchronize, and are
+    // linked, so they are one clip to the hand from then on. dropOwnSound: the sound that came with the picture goes.
+    // Returns the clips that are linked. One undo step.
+    Result<std::vector<ObjectId>> mergeClips(Sequence& seq, const std::vector<ObjectId>& clipIds, SyncPoint by, bool dropOwnSound);
+    // Cuts a clip, and what is linked to it, at every one of these timeline times that lies inside it. One undo step.
+    Result<size_t> cutClipAt(Sequence& seq, ObjectId clipId, std::vector<Time> times);
+    // Sequence Settings: the size of the frame, its rate and the sound's. Clips keep their times. scaleMotion: positions
+    // and anchor points keep their place in the frame, in proportion, instead of their distance in pixels.
+    struct Format {
+        int width = 0, height = 0;
+        FrameRate frameRate;
+        int sampleRate = 48000;
+    };
+    Result<void> setSequenceFormat(Sequence& seq, const Format& to, bool scaleMotion);
+
     // ---- three-point editing: a source range [in, out) placed at `at`
     struct EditSource {
         std::string path;
@@ -417,8 +454,18 @@ public:
     // Imports files into `bin` (0 = top level). Each file is probed first; files that cannot be read are
     // reported in `failed` and the rest still import. A file already in the project is not added twice.
     Result<ImportReport> importMedia(const std::vector<std::string>& paths, ObjectId bin = 0);
+    // A part [in, out) of a file as an item of its own; the file's whole item gives the bin.
+    Result<ObjectId> addSubclip(const std::string& path, const std::string& name, Time in, Time out);
+    // Its ends and its name. `whole`: it is the whole file again.
+    Result<void> editSubclip(ObjectId id, const std::string& name, Time in, Time out, bool whole);
+    // Make Offline, and back: the clips stay with everything done to them and show "Media Offline".
+    Result<void> setMediaOffline(const std::vector<std::string>& paths, bool offline);
     // New bin; an empty name gives Premiere's "Bin", "Bin 01", "Bin 02"...
     Result<ObjectId> addBin(const std::string& name = {}, ObjectId parent = 0);
+    // A bin that shows whatever in the project matches `words`.
+    Result<ObjectId> addSearchBin(const std::string& words, ObjectId parent = 0);
+    // Where items lie in the freeform view.
+    Result<void> placePanelItems(const std::vector<std::pair<ObjectId, std::pair<float, float>>>& places);
     Result<void> renamePanelEntry(ObjectId id, const std::string& name);       // a bin or an item
     Result<void> setPanelLabel(const std::vector<ObjectId>& items, int label);  // 0 = none, 1..16
     Result<void> movePanelEntries(const std::vector<ObjectId>& ids, ObjectId bin);
@@ -443,6 +490,7 @@ private:
     ProjectPtr m_project;
     UndoStack m_history;
     bool m_linkedSelection = true;
+    bool m_rippleMarkers = false;
 };
 
 } // namespace qd

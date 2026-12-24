@@ -1,3 +1,4 @@
+#include "qd/render/AudioPreview.h"
 #include "qd/render/Renderer.h"
 
 #include <algorithm>
@@ -310,7 +311,8 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
     auto reader = mediaReader(clip.mediaPath);
     if (!reader) {
         std::error_code ec;
-        const bool missing = !clip.mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip.mediaPath), ec);
+        const bool missing = m_project.media.isOffline(clip.mediaPath) ||
+                             (!clip.mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip.mediaPath), ec));
         if (!missing) return reader.error();  // a file that is there and cannot be read is a real error, not offline
         setAuthor(seq.width, seq.height);
         return offlineFrame(w, h, clip.name);
@@ -966,6 +968,8 @@ Result<AudioBuffer> Renderer::clipAudio(const Clip& clip, Time from, size_t fram
 }
 
 Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_t frames) {
+    if (m_project.audioPreview && m_useAudioPreview)
+        if (auto ready = m_project.audioPreview->read(m_project, seq, start, frames)) return std::move(*ready);
     return renderAudio(seq, start, frames, seq.audioFormat, true);
 }
 
@@ -996,7 +1000,8 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
                 auto reader = mediaReader(clip->mediaPath);
                 if (!reader) {
                     std::error_code ec;
-                    const bool missing = !clip->mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip->mediaPath), ec);
+                    const bool missing = m_project.media.isOffline(clip->mediaPath) ||
+                                         (!clip->mediaPath.empty() && !std::filesystem::exists(std::filesystem::u8path(clip->mediaPath), ec));
                     if (!missing) return reader.error();
                     continue;  // an offline clip plays nothing, so the rest of the mix still exports
                 }
@@ -1004,6 +1009,15 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
             }
             auto buf = clipAudio(*clip, os, static_cast<size_t>(i1 - i0), fmt);
             if (!buf) return buf.error();
+            if (clip->channels != Clip::Channels::AsRecorded && fmt.channels >= 2) {
+                float* s = buf.value().data();
+                for (size_t k = 0; k < buf.value().frames(); ++k, s += fmt.channels) {
+                    const float l = s[0], r = s[1];
+                    using C = Clip::Channels;
+                    s[0] = clip->channels == C::LeftOnBoth ? l : clip->channels == C::Mono ? (l + r) * 0.5f : r;
+                    s[1] = clip->channels == C::RightOnBoth ? r : clip->channels == C::Mono ? (l + r) * 0.5f : l;
+                }
+            }
             if (!clip->audioEffects.empty()) {
                 int64_t localSample = static_cast<int64_t>(std::llround(clip->localTime(os).toDouble() * fmt.sampleRate));
                 runAudioChain(clip->audioEffects, buf.value(), fmt.sampleRate, localSample, clip->localTime(os));
@@ -1385,6 +1399,7 @@ uint64_t Renderer::clipHash(const Clip& clip, uint64_t revision) {
 
 uint64_t Renderer::fileIdentity(const std::string& path) {
     namespace fs = std::filesystem;
+    if (m_project.media.isOffline(path)) return hashKey(fnv64(path), 0x6f66666c, 0x696e65, 0);  // it shows the offline card
     const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     {
         std::lock_guard lk(m_sigMutex);

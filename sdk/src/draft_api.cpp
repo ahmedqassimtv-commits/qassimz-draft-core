@@ -53,6 +53,8 @@
 #include "qd/plugins/Plugins.h"
 #include "qd/core/SafeFile.h"
 #include "qcore/diagnostics.hpp"
+#include "qd/media/SceneCuts.h"
+#include "qd/render/AudioPreview.h"
 #include "qd/render/Analysis.h"
 #include "qd/render/RenderCache.h"
 #include "qd/render/Renderer.h"
@@ -622,6 +624,30 @@ qd_id qd_sequence_at(qd_project* p, int index) {
     } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
 }
 
+int qd_sequence_format(qd_project* p, qd_id seq, int* width, int* height, int* fps_num, int* fps_den, int* sample_rate) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    std::shared_lock pl(p->project->lock);
+    if (width) *width = s->width;
+    if (height) *height = s->height;
+    if (fps_num) *fps_num = int(s->frameRate.fps.num);
+    if (fps_den) *fps_den = int(s->frameRate.fps.den);
+    if (sample_rate) *sample_rate = s->audioFormat.sampleRate;
+    return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_sequence_set_format(qd_project* p, qd_id seq, int width, int height, int fps_num, int fps_den, int sample_rate, int scale_motion) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (fps_num <= 0 || fps_den <= 0) return fail("invalid frame rate");
+    auto r = p->editor->setSequenceFormat(*s, {width, height, FrameRate{Rational(fps_num, fps_den)}, sample_rate}, scale_motion != 0);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 qd_id qd_project_active_sequence(qd_project* p) {
     try {
     if (!p) return fail("null project");
@@ -962,6 +988,16 @@ int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clip_set_channels(qd_project* p, qd_id seq, qd_id clip, int channels) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (channels < 0 || channels > 4) return fail("unknown channel setting");
+    auto r = p->editor->modifyClip(*s, clip, "Audio Channels", [=](Clip& c) { c.channels = static_cast<Clip::Channels>(channels); });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled) {
     try {
     auto s = seqOf(p, seq);
@@ -1002,6 +1038,30 @@ int qd_clips_synchronize(qd_project* p, qd_id seq, const qd_id* clips, int count
     if (by < 0 || by > 3) return fail("unknown synchronize point");
     auto r = p->editor->synchronize(*s, std::vector<ObjectId>(clips, clips + count), static_cast<Editor::SyncPoint>(by));
     return r ? 1 : fail(r);
+}
+
+int qd_clips_merge(qd_project* p, qd_id seq, const qd_id* clips, int count, int by, int drop_own_sound) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (!clips || count < 2) return fail("select one video clip and the sound that belongs to it");
+    if (by < 0 || by > 3) return fail("unknown synchronize point");
+    auto r = p->editor->mergeClips(*s, std::vector<ObjectId>(clips, clips + count), static_cast<Editor::SyncPoint>(by), drop_own_sound != 0);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_clip_cut_at(qd_project* p, qd_id seq, qd_id clip, const double* times, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return -1;
+    if (count < 0 || (count && !times)) { fail("no times"); return -1; }
+    std::vector<Time> at;
+    for (int i = 0; i < count; ++i) at.push_back(s->frameRate.timeOfFrame(s->frameRate.frameAt(secs(times[i]) + s->frameRate.frameDuration() * Rational(1, 2))));
+    auto r = p->editor->cutClipAt(*s, clip, std::move(at));
+    if (!r) { fail(r); return -1; }
+    return int(r.value());
+    } catch (const std::exception& e) { fail(e.what()); return -1; } catch (...) { fail("unhandled exception"); return -1; }
 }
 
 int qd_clip_set_frame_hold(qd_project* p, qd_id seq, qd_id clip, int on, double at, int hold_filters) {
@@ -2048,6 +2108,24 @@ qd_id qd_bin_add(qd_project* p, const char* name, qd_id parent) {
     } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
 }
 
+qd_id qd_search_bin_add(qd_project* p, const char* words, qd_id parent) {
+    try {
+    if (!p) return fail("null project");
+    auto r = p->editor->addSearchBin(words ? words : "", parent);
+    return r ? r.value() : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_panel_place(qd_project* p, const qd_id* items, const float* xs, const float* ys, int count) {
+    try {
+    if (!p || !items || !xs || !ys || count <= 0) return fail("nothing to place");
+    std::vector<std::pair<ObjectId, std::pair<float, float>>> places;
+    for (int i = 0; i < count; ++i) places.push_back({items[i], {xs[i], ys[i]}});
+    auto r = p->editor->placePanelItems(places);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 const char* qd_panel_json(qd_project* p) {
     try {
     static thread_local std::string out;
@@ -2064,6 +2142,7 @@ const char* qd_panel_json(qd_project* p) {
         o["id"] = Json(b.id);
         o["name"] = b.name;
         o["parent"] = Json(b.parent);
+        if (!b.search.empty()) o["search"] = b.search;
         bins.push(std::move(o));
     }
     Json items = Json::array();
@@ -2074,11 +2153,22 @@ const char* qd_panel_json(qd_project* p) {
         o["path"] = m.path;
         o["bin"] = Json(m.bin);
         o["label"] = static_cast<int64_t>(m.label);
+        if (m.x >= 0 && m.y >= 0) {
+            o["x"] = double(m.x);
+            o["y"] = double(m.y);
+        }
+        if (m.isSubclip()) {
+            o["subclip"] = true;
+            o["in"] = m.in.toDouble();
+            o["out"] = m.out.toDouble();
+        }
+        if (panel.offline.contains(m.path)) o["madeOffline"] = true;
         auto info = p->project->media.probe(m.path);  // readers are cached by the media pool
         o["online"] = static_cast<bool>(info);
         if (info) {
             const MediaInfo& i = info.value();
-            o["duration"] = i.duration.toDouble();
+            o["duration"] = m.isSubclip() ? (m.out - m.in).toDouble() : i.duration.toDouble();
+            o["mediaDuration"] = i.duration.toDouble();
             o["width"] = static_cast<int64_t>(i.width);
             o["height"] = static_cast<int64_t>(i.height);
             o["fps"] = i.hasVideo && !i.isStill ? i.frameRate.fps.toDouble() : 0.0;
@@ -2103,6 +2193,60 @@ const char* qd_panel_json(qd_project* p) {
     out = j.dump(0);
     return out.c_str();
     } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
+}
+
+qd_id qd_subclip_add(qd_project* p, const char* path, const char* name, double in, double out) {
+    try {
+    if (!p || !path) return fail("null project or path");
+    auto r = p->editor->addSubclip(path, name ? name : "", secs(in), secs(out));
+    return r ? r.value() : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double in, double out, int whole) {
+    try {
+    if (!p) return fail("null project");
+    auto r = p->editor->editSubclip(item, name ? name : "", secs(in), secs(out), whole != 0);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_media_set_offline(qd_project* p, const char* const* paths, int count, int offline) {
+    try {
+    if (!p) return fail("null project");
+    std::vector<std::string> all;
+    for (int i = 0; paths && i < count; ++i)
+        if (paths[i]) all.emplace_back(paths[i]);
+    auto r = p->editor->setMediaOffline(all, offline != 0);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_media_refresh(qd_project* p) {
+    try {
+    if (!p) return fail("null project");
+    std::unique_lock pl(p->project->lock);
+    const auto n = p->project->media.refresh();
+    if (n)
+        for (const auto& s : p->project->sequences) s->touch();
+    return int(n);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_media_scene_cuts(const char* path, double from, double to, double sensitivity, double* times, int max_times,
+                        const volatile int* cancel, qd_progress_fn progress, void* user) {
+    try {
+    if (!path) { fail("null path"); return -1; }
+    std::atomic<bool> stop{cancel && *cancel};
+    auto r = findSceneCuts(path, secs(std::max(0.0, from)), secs(to), sensitivity, [&](double v) {
+        if (cancel && *cancel) stop = true;
+        if (progress) progress(v, user);
+    }, &stop);
+    if (!r) { fail(r); return -1; }
+    const auto& cuts = r.value();
+    for (int i = 0; times && i < max_times && i < int(cuts.size()); ++i) times[i] = cuts[std::size_t(i)].toDouble();
+    return int(cuts.size());
+    } catch (const std::exception& e) { fail(e.what()); return -1; } catch (...) { fail("unhandled exception"); return -1; }
 }
 
 int qd_panel_rename(qd_project* p, qd_id id, const char* name) {
@@ -3635,6 +3779,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         j["motion"] = std::move(mo);
         j["volumeDb"] = double(c->volumeDb.valueAt(local));
         j["pan"] = double(c->pan);
+        j["channels"] = static_cast<int64_t>(c->channels);
         // The size a mask or a position on this clip is written in.
         int pw = s->width, ph = s->height;
         if (c->kind == Clip::Kind::Media)
@@ -3902,6 +4047,36 @@ void qd_render_previews_cancel(qd_project* p) {
     } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
 }
 
+int qd_render_audio(qd_project* p, qd_id seq, double from, double to, qd_progress_fn progress, void* user) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    std::shared_ptr<AudioPreview> preview;
+    {
+        std::unique_lock pl(p->project->lock);
+        if (!p->project->audioPreview) {
+            const std::string base = p->project->renderCache ? p->project->renderCache->directory() : RenderCache::defaultDirectory();
+            p->project->audioPreview = std::make_shared<AudioPreview>(base + "/audio");
+        }
+        preview = p->project->audioPreview;
+    }
+    p->cancelPreviews = false;
+    auto r = preview->render(*p->project, *s, secs(std::max(0.0, from)), to > from ? secs(to) : s->duration(),
+                             progress ? std::function<void(double)>([=](double v) { progress(v, user); }) : std::function<void(double)>(),
+                             &p->cancelPreviews);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_audio_rendered(qd_project* p, qd_id seq) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    std::shared_lock pl(p->project->lock);
+    return p->project->audioPreview ? int(p->project->audioPreview->ready(*p->project, *s)) : 0;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_render_cache_delete(qd_project* p, qd_id seq, double from, double to) {
     try {
     auto s = seqOf(p, seq);
@@ -3969,6 +4144,10 @@ int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int va
     s->touch();
     return 1;
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+void qd_set_ripple_markers(qd_project* p, int on) {
+    if (p) p->editor->setRippleMarkers(on != 0);
 }
 
 void qd_set_linked_selection(qd_project* p, int on) {

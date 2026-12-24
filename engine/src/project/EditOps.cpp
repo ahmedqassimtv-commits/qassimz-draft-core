@@ -127,6 +127,16 @@ Result<void> shiftAfter(const std::set<Track*>& tracks, Time point, Time delta, 
     return {};
 }
 
+// The sequence markers under a ripple at `point`: those after it go along, those in a stretch taken out stand at the cut.
+void shiftMarkers(Sequence& seq, bool on, Time point, Time delta) {
+    if (!on || delta == Time{}) return;
+    for (Marker& m : seq.markers) {
+        if (m.time >= point) m.time = m.time + delta;
+        else if (delta < Time{} && m.time > point + delta) m.time = point + delta;
+    }
+    std::ranges::stable_sort(seq.markers, {}, &Marker::time);
+}
+
 // Remove [a, b) from one track: clips inside go, clips across an edge are trimmed, a clip across both is cut.
 void clearRange(Track& t, Time a, Time b) {
     std::vector<ClipPtr> keep;
@@ -332,6 +342,7 @@ Result<void> Editor::rippleTrim(Sequence& seq, ObjectId clipId, Edge edge, Time 
         }
         if (auto r = shiftAfter(rippleTracks(seq, edited), point, edge == Edge::Out ? delta : Time{} - delta, skip, edited); !r)
             return r;
+        shiftMarkers(seq, m_rippleMarkers, point, edge == Edge::Out ? delta : Time{} - delta);
         return checkTimeline(seq, m_project->media);
     });
 }
@@ -421,8 +432,10 @@ Result<void> Editor::rippleDelete(Sequence& seq, const std::vector<ObjectId>& id
             else merged.push_back(r);
         }
         const auto tracks = rippleTracks(seq, edited);
-        for (auto it = merged.rbegin(); it != merged.rend(); ++it)
+        for (auto it = merged.rbegin(); it != merged.rend(); ++it) {
             if (auto r = shiftAfter(tracks, it->second, it->first - it->second, {}, edited); !r) return r;
+            shiftMarkers(seq, m_rippleMarkers, it->second, it->first - it->second);
+        }
         return checkTimeline(seq, m_project->media);
     });
 }
@@ -446,6 +459,7 @@ Result<void> Editor::closeGap(Sequence& seq, ObjectId trackId, Time at) {
     if (!found) return makeError("no gap there");
     return edit(seq, "Ripple Delete Gap", [this, &seq, track, gapStart, gapEnd]() -> Result<void> {
         if (auto r = shiftAfter(rippleTracks(seq, {track.get()}), gapEnd, gapStart - gapEnd, {}, {track.get()}); !r) return r;
+        shiftMarkers(seq, m_rippleMarkers, gapEnd, gapStart - gapEnd);
         return checkTimeline(seq, m_project->media);
     });
 }
@@ -620,6 +634,72 @@ Result<void> Editor::synchronize(Sequence& seq, const std::vector<ObjectId>& cli
     });
 }
 
+Result<std::vector<ObjectId>> Editor::mergeClips(Sequence& seq, const std::vector<ObjectId>& clipIds, SyncPoint by, bool dropOwnSound) {
+    ClipPtr picture;
+    std::vector<ClipPtr> sounds;
+    for (ObjectId id : clipIds) {
+        auto [track, clip] = seq.findClip(id);
+        if (!clip) return makeError("clip not found");
+        if (track->locked) return makeError("track is locked");
+        if (track->type == TrackType::Audio) sounds.push_back(clip);
+        else if (picture) return makeError("select one video clip and the sound that belongs to it");
+        else picture = clip;
+    }
+    if (!picture && sounds.size() < 2) return makeError("select one video clip and the sound that belongs to it");
+    if (sounds.empty()) return makeError("select one video clip and the sound that belongs to it");
+    if (sounds.size() > 16) return makeError("one clip takes up to sixteen sounds");
+    // The sound the picture came with is on its own link: it moves with the picture and is what is listened to.
+    const ObjectId own = picture ? picture->linkGroup : 0;
+    ClipPtr ownSound;
+    if (own)
+        for (const auto& t : seq.audioTracks)
+            for (const auto& c : t->clips)
+                if (c->linkGroup == own && !ownSound) ownSound = c;
+    std::erase_if(sounds, [&](const ClipPtr& c) { return own && c->linkGroup == own; });
+    if (picture && sounds.empty()) return makeError("this sound is the video's own already");
+    std::vector<ObjectId> order{picture ? (by == SyncPoint::Audio && ownSound ? ownSound->id : picture->id) : sounds.front()->id};
+    for (const auto& s : sounds)
+        if (s->id != order.front()) order.push_back(s->id);
+    m_history.openGroup();
+    const auto stop = [this](const Error& e) {
+        m_history.closeGroup("Merge Clips");
+        return e;
+    };
+    if (auto r = synchronize(seq, order, by); !r) return stop(r.error());
+    std::vector<ObjectId> all;
+    if (picture) all.push_back(picture->id);
+    if (ownSound && !dropOwnSound) all.push_back(ownSound->id);
+    for (const auto& s : sounds) all.push_back(s->id);
+    if (auto r = edit(seq, "Merge Clips", [&seq, all, drop = ownSound && dropOwnSound ? ownSound->id : ObjectId(0), group = generateId()]() -> Result<void> {
+            if (drop)
+                if (auto [track, clip] = seq.findClip(drop); clip) std::erase(track->clips, clip);
+            for (ObjectId id : all)
+                if (auto c = seq.findClip(id).second) c->linkGroup = group;
+            return {};
+        }); !r)
+        return stop(r.error());
+    m_history.closeGroup("Merge Clips");
+    return all;
+}
+
+Result<size_t> Editor::cutClipAt(Sequence& seq, ObjectId clipId, std::vector<Time> times) {
+    auto [track, clip] = seq.findClip(clipId);
+    if (!clip) return makeError("clip not found");
+    std::ranges::sort(times);
+    times.erase(std::ranges::unique(times).begin(), times.end());
+    std::erase_if(times, [&](Time t) { return t <= clip->start || t >= clip->end(); });
+    if (times.empty()) return size_t(0);
+    m_history.openGroup();
+    // Latest first, so the clip that keeps its id is always the one still to be cut.
+    for (auto it = times.rbegin(); it != times.rend(); ++it)
+        if (auto r = splitClip(seq, clipId, *it); !r) {
+            m_history.closeGroup("Cut at Scenes");
+            return r.error();
+        }
+    m_history.closeGroup("Cut at Scenes");
+    return times.size();
+}
+
 Result<void> Editor::setFrameHold(Sequence& seq, ObjectId clipId, bool on, Time at, bool holdFilters) {
     auto [track, clip] = seq.findClip(clipId);
     if (!clip) return makeError("clip not found");
@@ -663,6 +743,7 @@ Result<std::vector<ClipPtr>> Editor::placeSource(Sequence& seq, const EditSource
             if (vt) targets.insert(vt.get());
             if (at_) targets.insert(at_.get());
             if (auto r = shiftAfter(rippleTracks(seq, targets), at, len); !r) return r;
+            shiftMarkers(seq, m_rippleMarkers, at, len);
         } else {
             if (vt) clearRange(*vt, at, at + len);
             if (at_) clearRange(*at_, at, at + len);
@@ -786,6 +867,7 @@ Result<std::vector<ObjectId>> Editor::placeClips(Sequence& seq, std::vector<Plac
                     for (Track* t : rippleTracks(seq, own))
                         if (empty(*t, from, to)) tracks.insert(t);
                 if (auto r = shiftAfter(tracks, to, from - to, {}, tracks); !r) return r;
+                shiftMarkers(seq, m_rippleMarkers && !how.ownTracks, to, from - to);
                 const Time by = first >= to ? from - to : first > from ? from - first : Time{};
                 for (auto& m : moves) m.start = m.start + by;
             }
@@ -799,6 +881,7 @@ Result<std::vector<ObjectId>> Editor::placeClips(Sequence& seq, std::vector<Plac
                 onto.insert(m.to.get());
             }
             if (auto r = shiftAfter(how.ownTracks ? onto : rippleTracks(seq, onto), from, to - from); !r) return r;
+            shiftMarkers(seq, m_rippleMarkers && !how.ownTracks, from, to - from);
         }
         for (const auto& m : moves) clearRange(*m.to, m.start, m.start + m.clip->duration);
         for (const auto& m : moves) {
@@ -912,8 +995,10 @@ Result<std::vector<ObjectId>> Editor::pasteClips(Sequence& seq, const Json& clip
             if (t->locked) return makeError("track is locked");
             tracks.insert(t);
         }
-        if (insert)
+        if (insert) {
             if (auto s = shiftAfter(rippleTracks(seq, tracks), at, last - first); !s) return s;
+            shiftMarkers(seq, m_rippleMarkers, at, last - first);
+        }
         for (const auto& i : items) {
             Track& t = *(i.video ? seq.videoTracks : seq.audioTracks)[i.row];
             i.clip->start = at + (i.clip->start - first);
@@ -1020,6 +1105,7 @@ Result<void> Editor::extractRange(Sequence& seq, Time in, Time out, const std::v
         for (Track* t : ripple)
             if (!edited.count(t)) clearRange(*t, in, out);
         if (auto r = shiftAfter(ripple, out, in - out); !r) return r;
+        shiftMarkers(seq, m_rippleMarkers, out, in - out);
         return checkTimeline(seq, m_project->media);
     });
 }
@@ -1181,6 +1267,9 @@ Result<void> Editor::replaceClipSource(Sequence& seq, ObjectId clipId, const std
 }
 
 Result<size_t> Editor::relinkMedia(const std::string& oldPath, const std::string& newPath) {
+    // Linking brings back what was made offline on purpose, also when it is linked to the very same file.
+    if (m_project->media.isOffline(newPath) || m_project->media.isOffline(oldPath))
+        if (auto r = setMediaOffline({oldPath, newPath}, false); !r) return r.error();
     auto info = m_project->media.probe(newPath);
     if (!info) return info.error();
     // The new file has to be able to stand in for the old one before anything is rebound: it must carry the stream the

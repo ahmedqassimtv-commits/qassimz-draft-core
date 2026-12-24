@@ -174,6 +174,11 @@ QD_API const char* qd_effects_json(void);   /* {"effects":[{id,name,version,cate
 /* ---- sequences / tracks */
 QD_API qd_id qd_sequence_add(qd_project* p, const char* name, int width, int height, int fps_num, int fps_den);
 QD_API qd_id qd_sequence_at(qd_project* p, int index);
+/* Sequence Settings: the frame, its rate and the sound's rate of a sequence, read and changed. Clips keep their times.
+ * scale_motion 1: positions keep their place in the frame in proportion. One undo step. Any pointer may be NULL. */
+QD_API int qd_sequence_format(qd_project* p, qd_id seq, int* width, int* height, int* fps_num, int* fps_den, int* sample_rate);
+QD_API int qd_sequence_set_format(qd_project* p, qd_id seq, int width, int height, int fps_num, int fps_den, int sample_rate,
+                                  int scale_motion);
 /* The sequence to open a project on: the one the file recorded, else the first sequence that holds a clip, else
  * the first. A file written before this was recorded has no such record, so it opens on its work instead of on the
  * empty default sequence. 0 when the project has no sequence at all. */
@@ -266,6 +271,9 @@ QD_API int qd_clip_set_curve(qd_project* p, qd_id seq, qd_id clip, const char* p
 QD_API int qd_clip_set_volume(qd_project* p, qd_id seq, qd_id clip, double db, double time);
 /* Audio Clip Mixer: the clip's pan (-1 left .. 1 right) and whether it plays (0 = disabled / muted). Undoable. */
 QD_API int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan);
+/* Audio Channels: 0 as recorded, 1 the left channel on both sides, 2 the right on both, 3 the two swapped, 4 both mixed
+ * into one. clip.get reports "channels". Undoable. */
+QD_API int qd_clip_set_channels(qd_project* p, qd_id seq, qd_id clip, int channels);
 QD_API int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled);
 /* Multi-camera: the angles are video tracks over the same time. Switch to the angle on `active` at `at`
  * (seconds): every angle track is cut there and, until the next cut on any angle track, only that angle's
@@ -278,6 +286,12 @@ QD_API int qd_clip_set_fades(qd_project* p, qd_id seq, qd_id clip, double fade_i
  * 2 first clip marker, 3 sound (audio cross-correlation, clips at normal speed). Linked clips move along.
  * One undo step. Returns 1, or 0 (qd_last_error). */
 QD_API int qd_clips_synchronize(qd_project* p, qd_id seq, const qd_id* clips, int count, int by);
+/* Merge Clips: one video clip and up to sixteen sounds line up as in qd_clips_synchronize and are linked. drop_own_sound 1:
+ * the sound that came with the video goes. One undo step. Returns 1, or 0 (qd_last_error). */
+QD_API int qd_clips_merge(qd_project* p, qd_id seq, const qd_id* clips, int count, int by, int drop_own_sound);
+/* Cuts a clip, and what is linked to it, at every one of these timeline times inside it; one undo step. Returns how many
+ * cuts were made, or -1. */
+QD_API int qd_clip_cut_at(qd_project* p, qd_id seq, qd_id clip, const double* times, int count);
 /* Frame Hold Options: on = 1 holds the frame the clip shows at timeline time `at` for the whole clip
  * (hold_filters = 1 also stops its effects and motion there); on = 0 releases it. Audio plays on. */
 QD_API int qd_clip_set_frame_hold(qd_project* p, qd_id seq, qd_id clip, int on, double at, int hold_filters);
@@ -458,6 +472,8 @@ QD_API const char* qd_proxy_for(qd_project* p, const char* media_path);
  * sync-locked tracks, and refuse when a clip on one of them is in the way. */
 /* Linked selection (on by default): linked clips (video + audio of one file) move, trim, split and delete together. */
 QD_API void qd_set_linked_selection(qd_project* p, int on);
+/* Ripple Sequence Markers (off by default): an edit that moves what comes after it moves the sequence markers too. */
+QD_API void qd_set_ripple_markers(qd_project* p, int on);
 /* A file placed like Premiere: video on video_track, audio on audio_track (either may be 0), linked.
  * duration <= 0: the whole file from source_in. Writes the new clip ids to out_ids; returns how many, or -1. */
 QD_API int qd_clip_add_media_linked(qd_project* p, qd_id seq, qd_id video_track, qd_id audio_track, const char* path,
@@ -523,6 +539,11 @@ QD_API const char* qd_render_bar_json(qd_project* p, qd_id seq, double from, dou
  * frames rendered, or -1 (qd_last_error). qd_render_previews_cancel stops it from another thread. */
 QD_API int qd_render_previews(qd_project* p, qd_id seq, double from, double to, int mode, qd_progress_fn progress, void* user);
 QD_API void qd_render_previews_cancel(qd_project* p);
+/* Render Audio: the mix of [from, to) is written once and played from there while nothing that is heard in the sequence
+ * changes. Blocks; qd_render_previews_cancel stops it. Returns 1, or 0 (qd_last_error). qd_audio_rendered: how many mixed
+ * stretches of the sequence still fit it. */
+QD_API int qd_render_audio(qd_project* p, qd_id seq, double from, double to, qd_progress_fn progress, void* user);
+QD_API int qd_audio_rendered(qd_project* p, qd_id seq);
 /* Delete Render Files In to Out: returns how many stored frames were removed. */
 QD_API int qd_render_cache_delete(qd_project* p, qd_id seq, double from, double to);
 /* Premiere's "Use Previews" for qd_export / qd_export_ex: green frames come from the render cache (faster;
@@ -564,9 +585,26 @@ QD_API const char* qd_project_info_json(qd_project* p);
  * or NULL with qd_last_error(). */
 QD_API const char* qd_media_import(qd_project* p, const char* const* paths, int count, qd_id bin);
 QD_API qd_id qd_bin_add(qd_project* p, const char* name /* NULL or "" = "Bin", "Bin 01"... */, qd_id parent);
+/* A bin that shows whatever in the project has these words in its name or coding. qd_panel_json: "search" on the bin. */
+QD_API qd_id qd_search_bin_add(qd_project* p, const char* words, qd_id parent);
+/* Where items lie in the freeform view, in tiles from its top left corner ("x", "y" of an item, once it has a place). */
+QD_API int qd_panel_place(qd_project* p, const qd_id* items, const float* xs, const float* ys, int count);
 /* {"bins":[{"id","name","parent"}],"items":[{"id","name","path","bin","label","online","duration","width","height",
  *  "fps","hasVideo","hasAudio","still","videoCodec","audioCodec"}]} ("online" is 0 when the file cannot be read) */
 QD_API const char* qd_panel_json(qd_project* p);
+/* A subclip: a part [in, out) seconds of a file as an item of its own ("subclip": true, with "in" and "out"); its
+ * "duration" is the part's. edit: its ends and name; whole 1 makes it the whole file again. One undo step each. */
+QD_API qd_id qd_subclip_add(qd_project* p, const char* path, const char* name, double in, double out);
+QD_API int qd_subclip_edit(qd_project* p, qd_id item, const char* name, double in, double out, int whole);
+/* Make Offline (offline 1) and back (0): the files are not read although they may be there; clips keep everything done to
+ * them. qd_media_relink brings a file back too. One undo step. */
+QD_API int qd_media_set_offline(qd_project* p, const char* const* paths, int count, int offline);
+/* Reads again every file that changed on disk, or could not be read before. Returns how many were let go. */
+QD_API int qd_media_refresh(qd_project* p);
+/* Scene Edit Detection: the media times in [from, to) where a new shot begins, into times. sensitivity 0..1. *cancel, when
+ * given, is read as it goes: not 0 stops it. Opens its own decoder: any thread. Returns how many there are, or -1. */
+QD_API int qd_media_scene_cuts(const char* path, double from, double to, double sensitivity, double* times, int max_times,
+                               const volatile int* cancel, qd_progress_fn progress, void* user);
 QD_API int qd_panel_rename(qd_project* p, qd_id id, const char* name);
 QD_API int qd_panel_set_label(qd_project* p, const qd_id* items, int count, int label /* 0 = none, 1..16 */);
 QD_API int qd_panel_move(qd_project* p, const qd_id* ids, int count, qd_id bin);
