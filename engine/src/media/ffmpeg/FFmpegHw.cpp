@@ -350,7 +350,7 @@ void configureEncoder(AVCodecContext* enc, const AVCodec* codec, const EncodeSet
     if (!s.profile.empty() && name.rfind("h264", 0) == 0) av_opt_set(p, "profile", s.profile.c_str(), 0);
     if (!s.profile.empty() && name == "libx264") av_opt_set(p, "profile", s.profile.c_str(), 0);
     if (!s.profile.empty() && name == "libopenh264")
-        enc->profile = s.profile == "high" ? FF_PROFILE_H264_HIGH : s.profile == "main" ? FF_PROFILE_H264_MAIN : FF_PROFILE_H264_CONSTRAINED_BASELINE;
+        enc->profile = s.profile == "high" ? AV_PROFILE_H264_HIGH : s.profile == "main" ? AV_PROFILE_H264_MAIN : AV_PROFILE_H264_CONSTRAINED_BASELINE;
     if (s.rateControl != EncodeSettings::RateControl::Quality && name != "prores_ks" && name != "dnxhd") {
         configureRate(enc, name, s, hardware);
         return;
