@@ -274,6 +274,13 @@ QD_API int qd_sequence_switch_angle(qd_project* p, qd_id seq, const qd_id* angle
 /* How long a clip takes to come up from nothing and to go back to it, in seconds: opacity for a picture, level for a
  * sound. 0 is no fade; below 0 leaves that end as it is. Undoable. */
 QD_API int qd_clip_set_fades(qd_project* p, qd_id seq, qd_id clip, double fade_in, double fade_out);
+/* Synchronize: clips[0] is the reference; the others move to line up with it by 0 clip start, 1 clip end,
+ * 2 first clip marker, 3 sound (audio cross-correlation, clips at normal speed). Linked clips move along.
+ * One undo step. Returns 1, or 0 (qd_last_error). */
+QD_API int qd_clips_synchronize(qd_project* p, qd_id seq, const qd_id* clips, int count, int by);
+/* Frame Hold Options: on = 1 holds the frame the clip shows at timeline time `at` for the whole clip
+ * (hold_filters = 1 also stops its effects and motion there); on = 0 releases it. Audio plays on. */
+QD_API int qd_clip_set_frame_hold(qd_project* p, qd_id seq, qd_id clip, int on, double at, int hold_filters);
 QD_API int qd_clip_set_transition(qd_project* p, qd_id seq, qd_id clip, const char* type, double duration);
 
 /* ---- effects */

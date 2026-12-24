@@ -364,6 +364,14 @@ public:
     // angle on `active` at `at` cuts every angle track there and, until the next cut on any angle track (or the
     // end), shows only that angle: its clips are enabled, the other angles' clips disabled. One undo step.
     Result<void> switchAngle(Sequence& seq, const std::vector<ObjectId>& angleTracks, ObjectId active, Time at);
+    // Synchronize (Premiere's Clip > Synchronize): the clips move so they line up with the first one (the
+    // reference) by their starts, their ends, their first clip markers, or their sound (cross-correlation of the
+    // audio envelopes; the clips must play at normal speed). Linked clips move along. One undo step.
+    enum class SyncPoint { ClipStart, ClipEnd, ClipMarker, Audio };
+    Result<void> synchronize(Sequence& seq, const std::vector<ObjectId>& clipIds, SyncPoint by);
+    // Frame Hold Options: hold the clip's picture on the frame it shows at timeline time `at` (or release it
+    // when `on` is false); holdFilters also stops its effects and motion there. One undo step.
+    Result<void> setFrameHold(Sequence& seq, ObjectId clipId, bool on, Time at, bool holdFilters);
 
     // ---- three-point editing: a source range [in, out) placed at `at`
     struct EditSource {

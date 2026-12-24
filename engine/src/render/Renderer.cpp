@@ -264,7 +264,7 @@ Result<ConstImagePtr> Renderer::clipSource(const Sequence& seq, const Clip& clip
     if (clip.kind == Clip::Kind::Generator) {
         if (!clip.generator) return ConstImagePtr{};
         RenderContext ctx;
-        ctx.time = clip.localTime(t);
+        ctx.time = clip.frameHold ? clip.frameHoldLocal : clip.localTime(t);  // a held generator stays on its frame
         ctx.rate = seq.frameRate;
         ctx.width = seq.width;  // generators author in sequence pixel space
         ctx.height = seq.height;
@@ -508,7 +508,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
 
     if (!clip.effects.empty()) {
         RenderContext ctx;
-        ctx.time = clip.localTime(sampleT);
+        ctx.time = clip.effectTime(sampleT);
         ctx.rate = seq.frameRate;
         ctx.width = aw;
         ctx.height = ah;
@@ -545,7 +545,7 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
     }
 
     // Place on a canvas with the clip's motion (fit-to-frame + user transform).
-    const Time lt = clip.localTime(t);
+    const Time lt = clip.effectTime(t);
     auto layer = std::make_shared<Image>(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
                           ? static_cast<float>(cw) / baseW
@@ -648,7 +648,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
 
     if (!clip.effects.empty()) {
         RenderContext ctx;
-        ctx.time = clip.localTime(sampleT);
+        ctx.time = clip.effectTime(sampleT);
         ctx.rate = seq.frameRate;
         ctx.width = aw;
         ctx.height = ah;
@@ -710,7 +710,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         }
     }
 
-    const Time lt = clip.localTime(t);
+    const Time lt = clip.effectTime(t);
     auto layer = dev.create(cw, ch);
     const float fit = clip.kind == Clip::Kind::Generator
                           ? static_cast<float>(cw) / baseW
@@ -774,8 +774,8 @@ Result<ConstImagePtr> Renderer::renderFrameGpu(gpu::Device& dev, const Sequence&
             continue;
         }
         if (!layer.value()) continue;
-        const Time lt = clip->localTime(ft);
-        dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(lt), clip->motion.blend);
+        const Time lt = clip->effectTime(ft);
+        dev.composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(clip->localTime(ft)), clip->motion.blend);
     }
     applyAdjustmentGpu(dev, seq, seq.gradeClip(), canvas, ft, rs.quality);
     if (rs.forDisplay && t_nestDepth == 0) return ConstImagePtr(std::make_shared<Image>(dev.downloadSrgb8(*canvas)));
@@ -879,8 +879,8 @@ Result<ConstImagePtr> Renderer::renderFrameNow(const Sequence& seq, Time t, cons
             continue;
         }
         if (!layer.value()) continue;
-        const Time lt = clip->localTime(ft);
-        ops::composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(lt),
+        const Time lt = clip->effectTime(ft);
+        ops::composite(*canvas, *layer.value(), Mat3::identity(), clamp01(clip->motion.opacity.valueAt(lt)) * clip->fadeAt(clip->localTime(ft)),
                        clip->motion.blend);
     }
     applyAdjustmentCpu(seq, seq.gradeClip(), canvas, ft, rs.quality);
@@ -1328,7 +1328,7 @@ bool Renderer::passThroughSource(const Sequence& seq, int64_t frame, std::string
     const Clip& c = *only;
     for (const auto& fx : c.effects)
         if (fx->enabled()) return false;
-    if (c.speed != Rational(1) || c.reverse || !c.timeRemap.empty()) return false;
+    if (c.speed != Rational(1) || c.reverse || !c.timeRemap.empty() || c.frameHold) return false;
     const Time lt = c.localTime(t);
     if (c.transitionIn && lt < c.transitionIn->duration) return false;
     const Vec2 pos = c.motion.position.valueAt(lt), scale = c.motion.scale.valueAt(lt), anchor = c.motion.anchor.valueAt(lt);
