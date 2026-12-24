@@ -121,7 +121,7 @@ void Editor::paintProperties(const Rect& all) {
         // the Timeline to see its prop...".
         const EmptyState es = propertiesEmptyStyle();
         TextStyle st;
-        st.family = m_arabic ? Fonts::arabic : Fonts::ui();
+        st.family = m_arabic && m_arabicFont ? Fonts::arabic : Fonts::ui();
         st.size = es.size;
         st.color = T(C::textOff);
         st.weight = Weight::Regular;

@@ -272,6 +272,8 @@ const std::map<std::string, const char*, std::less<>> kWhyNot{
 }  // namespace
 
 const char* prefWhyNot(const std::string& key) {
+    if (key == "Appearance/Use Vazirmatn for Arabic text" && draftui::Fonts::ui() == draftui::Fonts::house)
+        return "The interface font has its own Arabic letters, so Arabic text is already in it.";
     const auto it = kWhyNot.find(key);
     return it == kWhyNot.end() ? "" : it->second;
 }
@@ -296,7 +298,8 @@ void Editor::applyRenderBackend() {
 void Editor::applyLanguage() {
     m_arabic = prefString("Appearance", "Interface language", "English") == "العربية";
     m_rtl = prefBool("Appearance", "Right-to-left panel layout", false);
-    m_arabicFont = prefBool("Appearance", "Use Vazirmatn for Arabic text", true);
+    // The house font writes Arabic itself: a second family for it would set the letters and the figures apart again.
+    m_arabicFont = prefBool("Appearance", "Use Vazirmatn for Arabic text", true) && draftui::Fonts::ui() != draftui::Fonts::house;
 }
 
 void Editor::loadPrefs() {
@@ -310,11 +313,12 @@ void Editor::loadPrefs() {
 }
 
 // Appearance > Interface font / Numbers font: any family in the fonts folder (so a font an update adds there can
-// be chosen); a name that is not there, or no setting, is the design's own: Barlow and Azeret Mono.
+// be chosen); a name that is not there, or no setting, is the design's own (Fonts::offer).
 std::vector<std::string> Editor::interfaceFontChoices() const { return draftui::fontFamiliesIn(m_paths.fonts); }
 
 void Editor::applyInterfaceFonts() {
     const auto have = interfaceFontChoices();
+    draftui::Fonts::offer(have);
     auto pick = [&](const std::string& label) {
         const std::string want = prefString("Appearance", label, "");
         return std::find(have.begin(), have.end(), want) != have.end() ? want : std::string();
@@ -601,7 +605,13 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         const Rect r = at(w.r);
         switch (w.kind) {
         case PrefWidget::Header: text(w.label, {r.x, r.y, 400, 13}, 11, C::textFaint, 600); break;
-        case PrefWidget::Text: text(liveText(page, w.label), {r.x, r.y, card.right() - 16 - r.x, w.size + 3}, w.size, w.colour, w.weight); break;
+        case PrefWidget::Text: {
+            // A figure at the end of its line grows back from the card's edge when it is wider than the board's sample.
+            const std::string shown = liveText(page, w.label);
+            const float end = card.right() - 16, x = std::min(r.x, end - std::ceil(measure(shown, w.size, w.weight)) - 1);
+            text(shown, {std::max(x, card.x + 206), r.y, end - std::max(x, card.x + 206), w.size + 3}, w.size, w.colour, w.weight);
+            break;
+        }
         case PrefWidget::Choice: {
             const std::string why = prefWhyNot(key);
             const std::string def = prefDefault(page, w.label, w.value);

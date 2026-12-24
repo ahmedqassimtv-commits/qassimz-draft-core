@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
     host.canvas = std::move(canvas.value());
     const std::string root = QD_SOURCE_DIR;
     fd::Paths p;
-    p.fonts = root + "/draftui/fonts";
+    p.fonts = QD_APP_FONTS;
     p.menus = root + "/draftui/menus/menus.json";
     p.tokens = root + "/draftui/tokens/md_tokens.json";
     p.icons = root + "/draftui/icons";

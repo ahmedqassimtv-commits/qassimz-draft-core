@@ -27,6 +27,7 @@ struct TextStyle {
     bool wrap = false;       // break lines at the box's width (top-aligned); otherwise one line, centred vertically
     float lineHeight = 0;    // design px between baselines when wrapping (0 = the font's own)
     bool ellipsis = false;   // a line too long for its box ends in "…" instead of being cut
+    bool evenDigits = false; // every figure as wide as the widest, for numbers that change where they stand
     bool fromRight = false;  // the line reads from the right; Canvas::text sets it from the text (readsFromRight)
 };
 
