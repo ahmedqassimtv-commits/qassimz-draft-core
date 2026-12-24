@@ -194,7 +194,13 @@ std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int scree
     // to be under the pointer - the owner's "it closes by itself before I can pick anything". A release now chooses a
     // row only when the press being released began inside the menu.
     bool pressedInside = false;
-    while (!done && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    while (!done) {
+        // The end of the program comes out of GetMessage as a 0, and only once: taken here and not handed on, the
+        // program's own loop waits for it for ever (the window closed while its menu was open).
+        if (const BOOL got = GetMessageW(&msg, nullptr, 0, 0); got <= 0) {
+            if (got == 0) PostQuitMessage(int(msg.wParam));
+            break;
+        }
         POINT pt{};
         GetCursorPos(&pt);
         switch (msg.message) {
@@ -287,10 +293,6 @@ std::string popupMenu(const std::vector<MenuItem>& items, int screenX, int scree
         if (msg.message == WM_ACTIVATEAPP || msg.message == WM_CANCELMODE) done = true;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
-        if (msg.message == WM_QUIT) {
-            PostQuitMessage(int(msg.wParam));
-            done = true;
-        }
     }
     ReleaseCapture();
     closeFrom(run, 0);
