@@ -1465,7 +1465,7 @@ FTEST(filmdraft_the_playhead_is_as_sharp_wherever_it_stands) {
         for (int i = 0; i < 24; ++i) {
             d.ed.seekForTests(1.0 + i * 0.0417);
             d.paint();
-            const int at = int(std::lround((d.ed.timeXForTests(d.ed.positionForTests()) - 1) * scale)), reach = int(8 * scale);
+            const int at = int(std::lround(d.ed.timeXForTests(d.ed.positionForTests()) * scale)), reach = int(8 * scale);
             std::vector<unsigned> now;
             for (int x = at - reach; x <= at + reach; ++x) now.push_back(unsigned(d.canvas->pixel(x, row).rgba));
             if (first.empty()) first = now;

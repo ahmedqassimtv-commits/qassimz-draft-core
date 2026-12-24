@@ -1504,15 +1504,15 @@ void Editor::paintTimeline(const Rect& b) {
     paintTimelineGesture(tracks);
     // The playhead: an amber line through the tracks, two pixels wide with a dark edge so that it reads on any clip.
     // On whole pixels, line and head together: between two pixels it would blur and sharpen by turns as it goes.
-    const float px = m_c->onPixel(float(timeToX(m_position)) - 1);
-    if (px + 1 >= m_tlArea.x && px <= m_tlArea.right()) {
+    const float px = m_c->onPixel(float(timeToX(m_position)));
+    if (px >= m_tlArea.x - 0.5f && px <= m_tlArea.right()) {
         m_c->fillRect({px - 1, tracks.y, 4, tracks.h}, rgba(0x00000059));
         m_c->fillRect({px, tracks.y, 2, tracks.h}, T(C::accent));
     }
     m_c->popClip();
     m_c->popClip();
     // Playhead head on the ruler (11 x 16, pointing down).
-    if (px + 1 >= m_tlArea.x && px <= m_tlArea.right()) {
+    if (px >= m_tlArea.x - 0.5f && px <= m_tlArea.right()) {
         const float yb = b.y + 54;
         m_c->fillPolygon({{px - 5, yb - 16}, {px + 7, yb - 16}, {px + 7, yb - 6}, {px + 1, yb}, {px - 5, yb - 6}}, T(C::accent));
         m_c->fillRect({px, yb - 4, 2, std::max(4.f, tracks.y - yb + 5)}, T(C::accent));

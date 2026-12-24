@@ -3,11 +3,11 @@
 
 float polygon(vec2 v, float sides, float turned) {
     if (sides < 2.5f) return length(v);
-    float seg = 6.2831853f / sides, a = atan(v.x, -v.y) + turned;
+    float seg = 6.2831853f / sides, a = turnOf(v.x, -v.y) + turned;
     return cos(floor(0.5f + a / seg) * seg - a) * length(v);
 }
 float star(vec2 v, float points, float turned) {
-    float seg = 6.2831853f / points, a = atan(v.x, -v.y) + turned;
+    float seg = 6.2831853f / points, a = turnOf(v.x, -v.y) + turned;
     float k = abs(a / seg - floor(a / seg + 0.5f)) * 2.0f;  // 0 on a point, 1 between two
     return length(v) * (1.0f + k * 1.4f);
 }
@@ -32,7 +32,7 @@ float spiral(vec2 u, float n) {
 float moment(int mode, vec2 u) {
     float n = max(1.0f, floor(P(2) + 0.5f)), asp = W / H, turned = P(0) * 0.0174532925f;
     vec2 c = centred(vec2(P(3), P(4))), v = centred(u) - c;
-    float round_ = fract(atan(v.x, -v.y) / 6.2831853f - P(0) / 360.0f + 2.0f);
+    float round_ = fract(turnOf(v.x, -v.y) / 6.2831853f - P(0) / 360.0f + 2.0f);
     if (mode == 0) return round_;                                                              // Clock Wipe
     if (mode == 1 || mode == 21 || mode == 22) return along(u, P(0));                         // Linear, Neon and Soft Wipe
     if (mode == 2) return polygon(v, P(2), turned) / farthest(c, 0, P(2), turned);             // Radial Wipe
@@ -53,7 +53,7 @@ float moment(int mode, vec2 u) {
     if (mode == 10) return fract(u.x * n + (int(floor(u.y * n)) % 2 == 0 ? 0.0f : 0.5f));      // Checker Wipe
     if (mode == 11) return ((int(floor(u.x * n)) + int(floor(u.y * n))) % 2 == 0 ? 0.0f : 0.5f) + fract(u.y * n) * 0.5f;  // Checkerboard
     if (mode == 12) return fract(along(u, P(0)) * n);                                          // Louver
-    if (mode == 13) return abs(atan(v.x, -v.y)) / 3.14159265f;                                 // Wedge Wipe
+    if (mode == 13) return abs(turnOf(v.x, -v.y)) / 3.14159265f;                                 // Wedge Wipe
     if (mode == 14) {  // Zig-Zag Blocks
         int m = int(n), x = clamp(int(floor(u.x * n)), 0, m - 1), y = clamp(int(floor(u.y * n)), 0, m - 1);
         return float(y * m + (y % 2 == 0 ? x : m - 1 - x)) / float(m * m);

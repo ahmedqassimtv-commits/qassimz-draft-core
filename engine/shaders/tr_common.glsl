@@ -8,6 +8,8 @@
 // linear light, multiplied by their alpha. Every transition shows A alone at 0 and B alone at 1.
 
 float sat(float v) { return clamp(v, 0.0f, 1.0f); }
+// The angle of a direction; of no direction at all it is 0, which atan leaves to each graphics card.
+float turnOf(float y, float x) { return abs(x) + abs(y) < 0.0000001f ? 0.0f : atan(y, x); }
 float ease(float v) { return v * v * (3.0f - 2.0f * v); }
 float hump(float v) { return sin(sat(v) * 3.14159265f); }  // 0 at both ends, 1 in the middle
 float fold1(float v) { float m = v - 2.0f * floor(v * 0.5f); return m > 1.0f ? 2.0f - m : m; }
@@ -65,7 +67,7 @@ vec3 onBall(vec2 u) {
     float lon = (u.x - 0.5f) * 6.2831853f, lat = (0.5f - u.y) * 3.14159265f;
     return vec3(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
 }
-vec2 fromBall(vec3 d) { return vec2(atan(d.x, d.z) / 6.2831853f + 0.5f, 0.5f - asin(clamp(d.y, -1.0f, 1.0f)) / 3.14159265f); }
+vec2 fromBall(vec3 d) { return vec2(turnOf(d.x, d.z) / 6.2831853f + 0.5f, 0.5f - asin(clamp(d.y, -1.0f, 1.0f)) / 3.14159265f); }
 float ballCloud(vec3 d, float k) {  // smooth chance over the ball, without a seam
     return (cloud(vec2(d.x * k + 9.0f, d.y * k + 4.0f)) + cloud(vec2(d.y * k + 31.0f, d.z * k + 13.0f)) + cloud(vec2(d.z * k + 57.0f, d.x * k + 23.0f))) / 3.0f;
 }

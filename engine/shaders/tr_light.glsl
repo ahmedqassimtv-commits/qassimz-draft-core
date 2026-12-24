@@ -97,7 +97,7 @@ vec4 light(int mode, vec2 u, float t) {
     }
     if (mode == 13) {  // Ray: light streams from the centre out of the bright places
         vec4 p = between(u, k), sum = vec4(0.0f, 0.0f, 0.0f, 0.0f);
-        float turned = atan(v.y, v.x) * n / 6.2831853f, beams = 0.55f + 0.9f * grain(vec2(turned * 2.0f + 64.0f, t * 2.0f));
+        float turned = turnOf(v.y, v.x) * n / 6.2831853f, beams = 0.55f + 0.9f * grain(vec2(turned * 2.0f + 64.0f, t * 2.0f));
         for (int i = 0; i < 32; ++i) sum = sum + mirrored(fromCentred(v * (1.0f - float(i) / 32.0f * 0.85f) + c), k) * (1.0f - float(i) / 32.0f);
         return lit(p, (glowOf(sum / 16.0f, 0.08f) + colour * (0.12f / (length(v) + 0.25f))) * (m * m * amount * beams * 2.2f));
     }
@@ -152,7 +152,7 @@ vec4 light(int mode, vec2 u, float t) {
         return lit(p, vec3(0.9f, 0.82f, 0.65f) * (f * (sat(line * 16.0f - 14.4f) * 0.7f + sat(2.0f - dirt * 8.0f) * 0.8f)));
     }
     if (mode == 21) {  // Kaleidoscope
-        float r = length(v), a = atan(v.y, v.x) + t * 3.14159265f * amount, seg = 6.2831853f / max(3.0f, n), q = abs(a / seg - floor(a / seg + 0.5f)) * seg;
+        float r = length(v), a = turnOf(v.y, v.x) + t * 3.14159265f * amount, seg = 6.2831853f / max(3.0f, n), q = abs(a / seg - floor(a / seg + 0.5f)) * seg;
         vec2 s = vec2(cos(q) * r, sin(q) * r) * (1.0f - 0.35f * m);
         vec4 p = mirrored(fromCentred(s + c), k);
         return mix(between(u, k), p, ease(sat(m * 2.2f * amount)));
@@ -179,7 +179,7 @@ vec4 light(int mode, vec2 u, float t) {
         return lit(p, vec3(noise_ * noise_ * (0.04f + snow) * f));
     }
     if (mode == 25) {  // Mosaic
-        float s = mix(1.0f / H, 0.16f * amount, m * m), x = (floor((u.x - 0.5f) * asp / s + 0.5f)) * s / asp + 0.5f, y = floor((u.y - 0.5f) / s + 0.5f) * s + 0.5f;
+        float s = max(1.0f / H, mix(1.0f / H, 0.16f * amount, m * m)), x = (floor((u.x - 0.5f) * asp / s + 0.5f)) * s / asp + 0.5f, y = floor((u.y - 0.5f) / s + 0.5f) * s + 0.5f;
         vec4 sum = vec4(0.0f, 0.0f, 0.0f, 0.0f);
         for (int j = 0; j < 4; ++j)
             for (int i = 0; i < 4; ++i) sum = sum + between(vec2(x + (float(i) - 1.5f) * 0.25f * s / asp, y + (float(j) - 1.5f) * 0.25f * s), k);
@@ -203,9 +203,9 @@ vec4 light(int mode, vec2 u, float t) {
     }
     if (mode == 30) {  // VR Mobius Zoom: a hole opens on the ball
         vec3 b = onBall(u), at = onBall(vec2(P(3), P(4)));
-        float g = clamp(b.x * at.x + b.y * at.y + b.z * at.z, -1.0f, 1.0f), a = acos(g), z = exp(mix(3.6f, -3.6f, ease(t))), q = 2.0f * atan(tan(min(a, 3.1400f) * 0.5f) * z, 1.0f);
+        float g = clamp(b.x * at.x + b.y * at.y + b.z * at.z, -1.0f, 1.0f), a = acos(g), z = exp(mix(3.6f, -3.6f, ease(t))), q = 2.0f * turnOf(tan(min(a, 3.1400f) * 0.5f) * z, 1.0f);
         // Inside the hole is B, drawn together towards it; outside, A drawn away from it.
-        float zb = exp(mix(3.6f, 0.0f, ease(t))), za = exp(mix(0.0f, -3.6f, ease(t))), into = 2.0f * atan(tan(min(a, 3.1400f) * 0.5f) * (q < 1.5707963f ? zb : za), 1.0f);
+        float zb = exp(mix(3.6f, 0.0f, ease(t))), za = exp(mix(0.0f, -3.6f, ease(t))), into = 2.0f * turnOf(tan(min(a, 3.1400f) * 0.5f) * (q < 1.5707963f ? zb : za), 1.0f);
         vec3 side = b - at * g;
         float long_ = max(sqrt(side.x * side.x + side.y * side.y + side.z * side.z), 0.00001f);
         vec3 p = at * cos(into) + side * (sin(into) / long_);
