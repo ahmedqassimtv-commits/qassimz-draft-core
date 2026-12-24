@@ -128,3 +128,57 @@ STEST(sound_mixed_ahead_is_the_sound_mixed_live) {
     }
     SCHECK(!fs::exists(dir) || fs::is_empty(dir));
 }
+
+// Linear Overlay on a clip: it draws around what moves from one frame to the next, not around what stands still, and a
+// grade before it is not taken for movement.
+STEST(linear_overlay_on_a_clip_marks_what_moves) {
+    const std::string file = film("qd-linear-moves.mp4", [](int i) {
+        Image img(192, 108, Color(0.05f, 0.06f, 0.08f, 1));
+        ops::drawRect(img, {150, 10}, {24, 24}, Color(0.8f, 0.8f, 0.8f, 1));                       // stands
+        ops::drawRect(img, {20.0f + float(i) * 6, 60}, {26, 30}, Color(0.9f, 0.5f, 0.2f, 1));  // goes
+        return img;
+    }, 20);
+    SCHECK(!file.empty());
+    if (file.empty()) return;
+    auto project = std::make_shared<Project>();
+    Editor ed(project);
+    auto seq = project->addSequence("S", 192, 108, FrameRate{Rational(25)});
+    if (seq->videoTracks.empty()) SCHECK(ed.addTrack(*seq, TrackType::Video).ok());
+    auto clip = ed.addMediaClip(*seq, seq->videoTracks[0]->id, file, Time(0));
+    SCHECK(clip.ok());
+    if (!clip) return;
+    const auto grade = ed.addEffect(*seq, clip.value()->id, "fx.color.brightness_contrast");
+    SCHECK(grade.ok());
+    const auto fx = ed.addEffect(*seq, clip.value()->id, "fx.linear.overlay");
+    SCHECK(fx.ok());
+    if (!fx || !grade) return;
+    grade.value()->setFloat("brightness", 20);
+    fx.value()->setFloat("minimumArea", 20);
+    fx.value()->setFloat("labelMode", 0);  // on a picture this small a name reaches over what stands
+    const auto drawnIn = [&](float quality, bool gpu) {
+        RenderSettings rs;
+        rs.quality = quality;
+        rs.backend = gpu ? RenderBackend::Gpu : RenderBackend::Cpu;
+        fx.value()->setEnabled(true);
+        const auto with = Renderer(*project).renderFrame(*seq, Time(10, 25), rs);  // a renderer each: no frame kept from the other
+        fx.value()->setEnabled(false);
+        const auto without = Renderer(*project).renderFrame(*seq, Time(10, 25), rs);
+        double stands = 0, goes = 0;
+        if (with && without)
+            for (int y = 0; y < with.value()->height(); ++y)
+                for (int x = 0; x < with.value()->width(); ++x) {
+                    const Color a = with.value()->pixel(x, y), b = without.value()->pixel(x, y);
+                    const float X = float(x) / quality, Y = float(y) / quality;
+                    const double d = std::fabs(a.r - b.r) + std::fabs(a.g - b.g) + std::fabs(a.b - b.b);
+                    if (X > 140 && Y < 44) stands += d;
+                    if (Y > 44) goes += d;
+                }
+        return std::pair{stands, goes};
+    };
+    for (const auto& [q, gpu] : {std::pair{1.0f, false}, std::pair{0.5f, false}, std::pair{1.0f, true}}) {
+        const auto [stands, goes] = drawnIn(q, gpu);
+        std::printf("  at %.1f%s: %.1f around what goes, %.1f around what stands\n", q, gpu ? " on the graphics card" : "", goes, stands);
+        SCHECK(goes > 20);
+        SCHECK(stands < goes * 0.05);
+    }
+}

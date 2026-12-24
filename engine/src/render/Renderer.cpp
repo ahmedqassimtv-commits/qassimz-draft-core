@@ -466,6 +466,16 @@ static void applyAdjustmentGpu(gpu::Device& dev, const Sequence& seq, const Clip
     canvas = cur->width() == w && cur->height() == h ? cur : dev.upload(ops::resize(dev.download(*cur), w, h));
 }
 
+// What an effect of the clip is given a frame earlier (at the clip's first frame, a frame later): what "Linear Overlay"
+// compares its own picture with. The effects before it have run on it, or a graded clip would seem to move everywhere.
+ConstImagePtr Renderer::frameBefore(const Sequence& seq, const Clip& clip, const Node& effect, Time t, float quality) {
+    const Time frame = seq.frameRate.frameDuration();
+    const Time at = std::clamp(t > clip.start ? t - frame : t + frame, clip.start, std::max(clip.start, clip.end() - frame));
+    int w = 0, h = 0;
+    auto before = effectInput(seq, clip, effect.id(), at, quality, &w, &h);
+    return before ? before.value() : nullptr;
+}
+
 Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& track, const Clip& clip, Time t,
                                           float quality) {
     int aw = 0, ah = 0;
@@ -500,12 +510,15 @@ Result<ConstImagePtr> Renderer::clipImage(const Sequence& seq, const Track& trac
             const Time tn = std::clamp(t + fd, clip.start, maxT);
             if (auto pr = clipSource(seq, clip, tp, quality); pr && pr.value()) ctx.externals["stab_prev"] = pr.value();
             if (auto nr = clipSource(seq, clip, tn, quality); nr && nr.value()) ctx.externals["stab_next"] = nr.value();
+        } else if (fx.typeName() == "fx.linear.overlay") {
+            if (auto before = frameBefore(seq, clip, fx, t, quality)) ctx.externals["previous_frame"] = before;
         }
     };
     auto clearTemporalExternals = [](RenderContext& ctx) {
         for (int k = 1; k <= 16; ++k) ctx.externals.erase("echo_" + std::to_string(k));
         ctx.externals.erase("stab_prev");
         ctx.externals.erase("stab_next");
+        ctx.externals.erase("previous_frame");
     };
 
     if (!clip.effects.empty()) {
@@ -609,7 +622,8 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
         if (auto reader = mediaReader(clip.mediaPath); reader && reader.value()->info().width > 0 && reader.value()->info().height > 0) {
             const auto needsWhole = [](const NodePtr& fx) {
                 const std::string type = fx->typeName();
-                return type == "fx.keying.track_matte_key" || type == "fx.time.echo" || type == "fx.distort.warp_stabilizer";
+                return type == "fx.keying.track_matte_key" || type == "fx.time.echo" || type == "fx.distort.warp_stabilizer" ||
+                       type == "fx.linear.overlay";
             };
             int fullW = reader.value()->info().width, fullH = reader.value()->info().height;
             if (usesProxies() && !m_project.media.proxyFor(clip.mediaPath).empty())  // its size is the original's
@@ -697,6 +711,8 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
                 const Time tn = std::clamp(t + fd, clip.start, maxT);
                 if (auto pr = clipSource(seq, clip, tp, quality); pr && pr.value()) ctx.externals["stab_prev"] = pr.value();
                 if (auto nr = clipSource(seq, clip, tn, quality); nr && nr.value()) ctx.externals["stab_next"] = nr.value();
+            } else if (fx->typeName() == "fx.linear.overlay") {
+                if (auto before = frameBefore(seq, clip, *fx, t, quality)) ctx.externals["previous_frame"] = before;
             }
             gpu::TexturePtr next = runMaskedGpu(dev, *fx, ctx, *cur, matteTex.get());
             if (!next) { // CPU fallback for effects without a GPU kernel (identical result, slower)
@@ -708,6 +724,7 @@ Result<gpu::TexturePtr> Renderer::clipLayerGpu(gpu::Device& dev, const Sequence&
             for (int k = 1; k <= 16; ++k) ctx.externals.erase("echo_" + std::to_string(k));
             ctx.externals.erase("stab_prev");
             ctx.externals.erase("stab_next");
+            ctx.externals.erase("previous_frame");
             if (next) cur = next;
         }
     }

@@ -229,6 +229,7 @@ constexpr Pair kStrings[] = {
     {"Basic", "أساسي"},
     {"Blur & Sharpen", "الضبابية والحدة"},
     {"Channel", "القنوات"},
+    {"Technical", "تقني"},
     {"Dissolve", "الذوبان"},
     {"Wipe", "المسح"},
     {"Zoom", "التكبير"},

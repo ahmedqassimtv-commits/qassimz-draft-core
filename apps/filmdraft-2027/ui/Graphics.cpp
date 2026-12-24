@@ -554,7 +554,7 @@ std::string Editor::runCheckScript(const std::string& stepsJson) {
                 return "ui.clickHit: nothing was drawn with the id " + prefix +
                        (drawn.empty() ? "; the last paint registered no regions at all" : "; drawn: " + drawn);
             }
-            const float cx = found->r.x + found->r.w / 2, cy = found->r.y + found->r.h / 2;
+            const float inPlace = found->r.x + found->r.w / 2, cx = found->mirrored ? m_w - inPlace : inPlace, cy = found->r.y + found->r.h / 2;
             // Where inside the click it stops, if it stops: the down, the paint that follows it, or the up.
             scriptTrace("clickHit %s: down at %.0f,%.0f", prefix.c_str(), cx, cy);
             mouseDown(cx, cy, 0, dbl, 0);

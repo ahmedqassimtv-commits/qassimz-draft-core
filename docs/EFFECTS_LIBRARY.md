@@ -2,7 +2,7 @@
 
 > هذا الملف يُولَّد تلقائياً من المحرك نفسه: `python3 tools/gen_effects_doc.py build/qdraft-cli`
 
-- مؤثرات فيديو: **74**
+- مؤثرات فيديو: **75**
 - انتقالات: **104**
 - مولّدات وعُقد تركيب: **7**
 - مؤثرات صوت: **37**
@@ -163,6 +163,12 @@
 |---|---|---|---|
 | Posterize Time | `fx.time.posterize_time` | Posterize Time | ✅ |
 | Echo | `fx.time.echo` | Echo | ✅ |
+
+### Technical
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Linear Overlay | `fx.linear.overlay` | — | CPU |
 
 ### Video
 
