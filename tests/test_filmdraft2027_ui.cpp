@@ -9,12 +9,15 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <functional>
 #include <string>
 #include <vector>
 
+#include "qd/audio/AudioEffects.h"
 #include "qd/gpu/Gpu.h"
+#include "qd/graph/Node.h"
 #include "Editor.h"
 #include "Style.h"  // S::panelGutter and C::gutter, the layout constants the checks below measure against
 #include "Version.h"
@@ -763,7 +766,9 @@ FTEST(filmdraft2027_frame_is_drawn_at_the_boards_sizes) {
     FCHECK(paintAll());
     const auto mixer = at("audio_mixer"), sound = at("essential_sound");
     FCHECK(mixer.w > 300 && sound.w > 200);
-    FCHECK(px(int(mixer.x + 8), int(mixer.y + 40)) == draftui::rgb(0x222222));
+    // The first strip stands after the column with the arrow that opens the effects and sends.
+    FCHECK(px(int(mixer.x + 8), int(mixer.y + 60)) == draftui::rgb(0x1E1E1E));
+    FCHECK(px(int(mixer.x + 24), int(mixer.y + 60)) == draftui::rgb(0x222222));
     FCHECK(px(int(mixer.right() - 10), int(mixer.y + 40)) == draftui::rgb(0x262626));
     // Color with Timeline (board Color): Lumetri Color and Lumetri Scopes are drawn (no "coming next" placeholder).
     ed.command("workspace:Color with Timeline");
@@ -2512,4 +2517,58 @@ FTEST(filmdraft2027_a_card_that_cannot_be_put_away_is_reported_once) {
     FCHECK(host.asks.size() == 1);
     // The cards are still put away for this session: the interface does not pretend the write worked.
     FCHECK(ed.newsDismissed("object-mask") && ed.newsDismissed("enhance-speech"));
+}
+
+// In Arabic an effect is Arabic all through: its name, its family, its settings and their choices, and what its board says of it.
+FTEST(filmdraft2027_every_effect_speaks_arabic) {
+    // What stays as it is written: figures, and names that are the same in every language.
+    const std::set<std::string> asWritten{"Draft Color", "SMPTE", "RGB", "Reinhard", "24", "25", "29.97 Drop", "29.97 Non-Drop", "30", "50", "60"};
+    std::set<std::string> without;
+    auto check = [&](const std::string& s) {
+        if (!s.empty() && !asWritten.count(s) && !fd::hasArabic(fd::arabicShown(s))) without.insert(s);
+    };
+    std::size_t effects = 0;
+    for (const auto& e : qd::NodeRegistry::instance().entries()) {
+        if (e.kind == "generator") continue;
+        ++effects;
+        check(e.displayName);
+        check(e.category);
+        const auto node = qd::NodeRegistry::instance().create(e.type);
+        for (const auto& [key, p] : node->params()) {
+            if (p.type != qd::Param::Type::String) check(p.label);
+            if (p.label.find("Color Space") == std::string::npos)  // Rec.709, ACEScg and the like
+                for (const auto& c : p.choices) check(c);
+        }
+    }
+    for (const auto& e : qd::AudioEffectRegistry::instance().entries()) {
+        check(e.displayName);
+        check(e.category);
+        const auto effect = e.factory();
+        for (const auto& [key, p] : effect->params()) check(p.label);
+    }
+    std::ifstream boards(fs::path(paths().boards).parent_path() / "fx" / "fx_specs.json");
+    const auto specs = qd::Json::parse(std::string(std::istreambuf_iterator<char>(boards), {}));
+    FCHECK(specs && specs.value().size() > 50);
+    if (specs)
+        for (const auto& spec : specs.value().asArray()) {
+            for (const char* part : {"name", "description", "apply"}) check(spec.at(part).asString());
+            for (const auto& row : spec.at("rows").asArray())
+                if (row.at("kind").asString() != "value" || !row.at("value").asString().empty()) check(row.at("label").asString());
+        }
+    for (const auto& s : without) std::printf("  no Arabic for: %s\n", s.c_str());
+    FCHECK(effects > 150);
+    FCHECK(without.empty());
+    // And it is found by that name in the Effects panel's search and in the command search, as by its English one.
+    const std::string dir = freshDir("fd2027_fx_arabic");
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir + "/preferences.json") << "{\"Appearance/Interface language\":\"العربية\"}";
+    FakeHost host(dir);
+    fd::Editor ed(host, paths());
+    std::string err;
+    FCHECK(ed.load(err));
+    FCHECK(ed.arabicUi());
+    for (const char* word : {"برق", "Lightning"}) {
+        const auto found = ed.paletteLabels(word);
+        FCHECK(std::ranges::find(found, "EFFECTS:Lightning") != found.end());
+    }
 }

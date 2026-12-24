@@ -19,6 +19,7 @@ struct AudioParam {
     std::string unit; // "dB", "Hz", "ms", "%", ""
     float minValue = 0, maxValue = 1;
     AnimatedProperty<float> value;
+    int order = 0; // its place among the effect's settings, as they were declared (from 1)
 };
 
 class AudioEffect {
@@ -41,6 +42,7 @@ public:
     AudioParam& param(const std::string& key) { return m_params[key]; }
     const std::map<std::string, AudioParam>& params() const { return m_params; }
     float get(const std::string& key) const;
+    float most(const std::string& key) const;  // the largest value the setting takes, keyframes included
     void set(const std::string& key, float v) { m_params[key].value.set(v); }
 
     Json toJson() const;
@@ -81,6 +83,8 @@ private:
 };
 
 AudioEffectPtr audioEffectFromJson(const Json& j);
+// How long the chain goes on sounding once nothing goes into it, in seconds.
+double chainTailSeconds(const std::vector<AudioEffectPtr>& chain);
 // Apply a chain in order.
 void runAudioChain(const std::vector<AudioEffectPtr>& chain, AudioBuffer& buf, int sampleRate, int64_t startSample, Time localTime);
 // Compute outgoing/incoming gain curves for audio crossfade transitions (atrans.constant_gain, constant_power, exponential_fade).

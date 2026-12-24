@@ -2350,15 +2350,18 @@ void scanSequenceForPrproj(const Sequence& seq, PrprojLosses& out) {
             if (!t.audioEffects.empty())
                 out.fatal("audio track effect is not written; the mix would come back unprocessed", where,
                           std::to_string(t.audioEffects.size()) + " effect(s)");
-            if (t.volumeDb != 0.0f)
-                out.fatal("track level is not written; the mix would come back at unity", where, formatDb(t.volumeDb));
-            if (t.pan != 0.0f) out.fatal("track pan is not written", where);
+            if (t.volumeDb.isAnimated() || t.volumeDb.staticValue() != 0.0f)
+                out.fatal("track level is not written; the mix would come back at unity", where, formatDb(t.volumeDb.valueAt(Time{})));
+            if (t.pan.isAnimated() || t.pan.staticValue() != 0.0f) out.fatal("track pan is not written", where);
+            if (t.output || !t.sends.empty()) out.fatal("a track's output or send to a submix is not written", where);
             if (t.muted) out.notice("a muted track is written unmuted", where);
             if (t.solo) out.notice("a soloed track is written without solo", where);
         }
     };
     scanTracks(seq.videoTracks, "V");
     scanTracks(seq.audioTracks, "A");
+    if (!seq.mix->audioEffects.empty() || seq.mix->volumeDb.isAnimated() || seq.mix->volumeDb.staticValue() != 0.0f || seq.mix->pan.staticValue() != 0.0f)
+        out.fatal("the mix track's effects and level are not written", "Mix");
 }
 
 } // namespace

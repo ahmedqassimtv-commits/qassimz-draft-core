@@ -909,6 +909,31 @@ FTEST(filmdraft_an_open_tracks_header_does_its_work) {
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
     d.paint();
     FCHECK(press("trk:mic:A1") && d.ed.clipCountForTests() == clips + 1);
+    // The microphone chosen in Preferences is the one that is recorded: here the engine's silent one, not the one that hums.
+    std::string silent;
+    const auto inputs = qd::Json::parse(qd_audio_capture_devices_json());
+    for (const auto& in : inputs.value().asArray())
+        if (in.at("id").asString() == "virtual:silence") silent = in.at("name").asString();
+    FCHECK(!silent.empty());
+    const auto loudest = [&] {
+        double most = -1;  // no file at all is not silence
+        for (const auto& e : std::filesystem::recursive_directory_iterator(d.host.dir))
+            if (e.path().extension() == ".wav" && e.path().string().find("02") != std::string::npos) {
+                std::ifstream in(e.path(), std::ios::binary);
+                in.seekg(44);
+                for (std::int16_t s; in.read(reinterpret_cast<char*>(&s), 2);) most = std::max(most, std::fabs(double(s)));
+            }
+        return most;
+    };
+    std::ofstream(d.host.dir + "/preferences.json") << "{\"Audio Hardware/Default input\":\"" + silent + "\"}";
+    d.ed.reloadPrefsForTests();
+    d.ed.seekForTests(1.5);
+    d.paint();
+    FCHECK(press("trk:mic:A1"));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    d.paint();
+    FCHECK(press("trk:mic:A1") && d.ed.clipCountForTests() >= clips + 2);
+    FCHECK(loudest() == 0);
 #endif
 }
 
@@ -1338,6 +1363,160 @@ static std::string twoShots(const char* name = "qd-hands-two-shots.mp4", int w0 
         if (!w.value()->writeVideo(qd::ops::solid(w0, h0, i < 25 ? qd::Color(0.7f + k, 0.2f, 0.1f, 1) : qd::Color(0.1f, 0.3f, 0.7f + k, 1))) || !w.value()->writeAudio(tone)) return {};
     }
     return w.value()->finish() ? p.string() : std::string();
+}
+
+// The fx mark of a clip says what was done to it, on a sound clip as on a picture.
+FTEST(filmdraft_the_fx_mark_tells_what_was_done_to_a_clip) {
+    const std::string file = twoShots();
+    FCHECK(!file.empty());
+    Desk d("qd-hands-fx-mark");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id seq = d.ed.sequenceForTests();
+    const qd_id video = qd_track_add(p, seq, 0), audio = qd_track_add(p, seq, 1);
+    qd_id made[2] = {};
+    FCHECK(qd_clip_add_media_linked(p, seq, video, audio, file.c_str(), 0, 0, 1, made, 2) == 2);
+    const qd_id picture = made[0], sound = made[1];
+    FCHECK(picture != 0 && sound != 0);
+    const auto marks = [&](qd_id id) {
+        d.ed.refreshForTests();
+        return d.ed.fxMarkForTests(id);
+    };
+    FCHECK(marks(picture) == 0 && marks(sound) == 0);
+    qd_clip_set_volume(p, seq, sound, -6, -1);
+    FCHECK(marks(sound) == 1);                                                  // what every clip has was changed
+    FCHECK(qd_audio_effect_add(p, seq, audio, sound, "afx.delay") != 0);
+    FCHECK(marks(sound) == 3 && marks(picture) == 0);                           // and an effect was added
+    FCHECK(qd_effect_add(p, seq, picture, "fx.blur.directional") != 0);
+    FCHECK(marks(picture) == 2);                                                // only the effect
+}
+
+// The Audio Track Mixer, by hand: a fader, a balance, a mute, and what is played writes automation; and the window of a
+// sound effect, whose knobs reach the effect and which goes when the effect goes.
+FTEST(filmdraft_the_track_mixer_and_the_effect_windows_answer_the_hand) {
+    const std::string file = twoShots();
+    FCHECK(!file.empty());
+    Desk d("qd-hands-mixer");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id seq = d.ed.sequenceForTests();
+    d.ed.command("Audio Track Mixer");
+    d.paint();
+    const auto strips = [&] { return qd::Json::parse(qd_mixer_json(p, seq, 0)).value(); };
+    const auto first = strips().asArray().at(0);
+    const std::string id = std::to_string(first.at("id").asU64(0));
+    const qd_id track = first.at("id").asU64(0);
+    const auto pull = [&](const std::string& what, float dx, float dy) {
+        const auto [x, y] = d.spot(what.c_str());
+        d.ed.mouseMove(x, y, 0, false);
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseMove(x + dx, y + dy, 0, true);
+        d.ed.mouseUp(x + dx, y + dy, 0);
+        d.paint();
+    };
+    pull("mix:pan:" + id, 30, 0);
+    FCHECK(strips().asArray()[0].at("pan").asNumber() > 0.2);
+    pull("mix:fader:" + id, 0, 30);
+    const double after = strips().asArray()[0].at("volumeDb").asNumber();
+    FCHECK(after != 0);
+    FCHECK(qd_undo(p) == 1 && strips().asArray()[0].at("volumeDb").asNumber() == 0);  // one pull, one step
+    d.ed.refreshForTests();
+    d.paint();
+    pull("mix:M:" + id, 0, 0);
+    FCHECK(strips().asArray()[0].at("muted").asBool());
+    pull("mix:M:" + id, 0, 0);
+
+    // A window for an effect of the track.
+    const qd_id fx = qd_audio_effect_add(p, seq, track, 0, "afx.analog_delay");
+    d.ed.refreshForTests();
+    d.ed.openSoundWindowForTests(track, fx);
+    const auto windows = d.ed.floating();
+    FCHECK(windows.size() == 1 && windows[0].title.find("Analog Delay") == 0);
+    if (windows.empty()) return;
+    const std::string panel = windows[0].panel, sw = "sw:" + std::to_string(fx) + ":";
+    const auto show = [&] {
+        d.canvas->begin();
+        d.ed.paintFloating(*d.canvas, panel, windows[0].w, windows[0].h);
+        FCHECK(d.canvas->end().ok());
+    };
+    const auto setting = [&](const char* key) { return strips().asArray()[0].at("effects").asArray()[0].at("params").at(key).asNumber(); };
+    show();
+    const auto inWindow = [&](const std::string& what, float dx) {
+        d.ed.pointerOn(panel);
+        const auto [x, y] = d.spot(what.c_str());
+        d.ed.mouseDown(x, y, 0, false, 0);
+        d.ed.mouseMove(x + dx, y, 0, true);
+        d.ed.mouseUp(x + dx, y, 0);
+        d.ed.pointerOn("");
+        show();
+    };
+    inWindow(sw + "mode2", 0);
+    FCHECK(setting("mode") == 2);
+    inWindow(sw + "wet", 40);
+    FCHECK(setting("wet") > 55);
+    inWindow(sw + "power", 0);
+    FCHECK(!strips().asArray()[0].at("effects").asArray()[0].at("enabled").asBool());
+    FCHECK(qd_clip_effect_edit(p, seq, track, fx, "remove", 0) == 1);
+    d.ed.refreshForTests();
+    d.ed.tick();
+    FCHECK(d.ed.floating().empty());
+
+    // Written while it plays: the hand is heard at once, and leaves keyframes when the sequence stops.
+    if (qd_clip_add_media(p, seq, track, file.c_str(), 0, 0, 0) == 0) return;
+    d.ed.refreshForTests();
+    FCHECK(qd_track_set(p, seq, track, "automation", 2) == 1);
+    d.ed.seekForTests(0);
+    d.paint();
+    pull("mix:go:play", 0, 0);
+    const auto run = [&](int ms) {
+        for (int i = 0; i < ms / 10; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            d.host.pump();
+            d.ed.tick();
+        }
+        d.paint();
+    };
+    FCHECK(d.ed.playingForTests());
+    run(250);
+    pull("mix:fader:" + id, 0, 30);
+    run(250);
+    pull("mix:go:play", 0, 0);
+    run(60);
+    const auto written = strips().asArray()[0];
+    FCHECK(written.at("volumeAnimated").asBool());
+}
+
+// Essential Sound: a clip is said to be speech, its switches are real effects on it, and one switch undone is one step.
+FTEST(filmdraft_essential_sound_puts_real_effects_on_the_clip) {
+    const std::string file = twoShots();
+    FCHECK(!file.empty());
+    Desk d("qd-hands-essential-sound");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id seq = d.ed.sequenceForTests(), track = qd_track_add(p, seq, 1);
+    const qd_id clip = qd_clip_add_media(p, seq, track, file.c_str(), 0, 0, 0);
+    if (!clip) return;
+    d.ed.selectForTests({clip});
+    d.ed.refreshForTests();
+    d.ed.command("Essential Sound");
+    d.paint();
+    const auto info = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(seq) + "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":0}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    FCHECK(info().at("soundKind").asNumber() == -1);
+    FCHECK(d.ed.pressControl("es:kind:Dialogue"));
+    d.paint();
+    FCHECK(info().at("soundKind").asNumber() == 0);
+    FCHECK(d.ed.pressControl("es:afx.denoise:amount:on"));
+    d.paint();
+    const auto on = info().at("audioEffects");
+    FCHECK(on.size() == 1 && on.asArray()[0].at("type").asString() == "afx.denoise" && on.asArray()[0].at("enabled").asBool());
+    FCHECK(d.ed.pressControl("es:part:Repair:on"));  // the switch of the whole part passes over it, and keeps it
+    d.paint();
+    FCHECK(info().at("audioEffects").size() == 1 && !info().at("audioEffects").asArray()[0].at("enabled").asBool());
+    FCHECK(qd_undo(p) == 1 && info().at("audioEffects").asArray()[0].at("enabled").asBool());
+    FCHECK(qd_undo(p) == 1 && info().at("audioEffects").size() == 0);
 }
 
 FTEST(filmdraft_the_project_tools_do_their_work) {
@@ -1950,6 +2129,229 @@ FTEST(filmdraft_cameras_are_chosen_for_a_shot_or_cut_to) {
     FCHECK(d.ed.key('1', 0) && d.ed.activeAngleForTests() == 0 && is(d.at(whole), 8, 2));
     d.ed.seekForTests(11);
     FCHECK(d.ed.activeAngleForTests() == 1);
+}
+
+// Every kind of setting an effect has is changed in Effect Controls, put back there and keyed there, and the places it
+// names are pulled on the picture. A list, a tick, a colour and the second number of a place could only be read before.
+FTEST(filmdraft_every_kind_of_setting_is_set_where_it_stands) {
+    const std::string file = twoShots("qd-hands-settings.mp4", 640, 360);
+    Desk d("fd_hand_settings");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id clip = qd_clip_add_media(p, d.seq, d.v, file.c_str(), 20, 0, 2);
+    FCHECK(clip != 0);
+    const auto got = [&] {
+        const std::string q = "{\"id\":1,\"method\":\"clip.get\",\"params\":{\"sequence\":\"" + std::to_string(d.seq) + "\",\"clip\":\"" + std::to_string(clip) + "\",\"time\":21}}";
+        return qd::Json::parse(qd_bridge_call(p, q.c_str(), "project.read")).value().at("result");
+    };
+    const auto setting = [&](const std::string& key) {
+        for (const auto& fx : got().at("effects").asArray())
+            for (const auto& q : fx.at("params").asArray())
+                if (q.at("key").asString() == key) return q;
+        return qd::Json();
+    };
+    const auto number = [&](const std::string& key) { return setting(key).at("value").asNumber(); };
+    const qd_id lens = qd_effect_add(p, d.seq, clip, "fx.distort.magnify");
+    d.ed.selectForTests({clip});
+    d.ed.refreshForTests();
+    d.ed.seekForTests(21);
+    d.ed.key('5', fd::ModShift);
+    d.paint();
+    for (const char* part : {"motion", "opacity", "timeremap"}) {
+        FCHECK(d.ed.pressControl(std::string("ec:open:") + part));
+        d.paint();
+    }
+    const std::string id = "fx" + std::to_string(lens), of = "ec:val:" + id;
+    // Declared order, not the alphabet's; and what it was at first comes with it.
+    const auto params = got().at("effects").asArray().at(0).at("params").asArray();
+    FCHECK(params.front().at("key").asString() == "shape" && params.back().at("key").asString() == "color");
+    FCHECK(near(setting("magnification").at("default").asArray().at(0).asNumber(), 200) && setting("magnification").at("unit").asString() == "%");
+
+    // A list.
+    d.host.answers = {"1"};
+    FCHECK(d.ed.pressControl(of + "shape"));
+    FCHECK(near(number("shape"), 1));
+    d.paint();
+    // A place is one row of two numbers, each pulled by itself.
+    auto [x, y] = d.spot(of + "center_x:1");
+    d.drag(x, y, x - 20, y);
+    FCHECK(near(number("center_x"), 50) && near(number("center_y"), 30));
+    std::tie(x, y) = d.spot(of + "center_x");
+    d.drag(x, y, x + 10, y);
+    FCHECK(near(number("center_x"), 60) && near(number("center_y"), 30));
+    // The arrow beside it puts it back, both halves.
+    FCHECK(d.ed.pressControl("ec:back:" + id + "center_x"));
+    FCHECK(near(number("center_x"), 50) && near(number("center_y"), 50));
+    d.paint();
+    FCHECK(!d.ed.controlPoint("ec:back:" + id + "center_x", &x, &y));  // nothing left to put back
+    // A number typed after a double click, with Enter; and one thought better of, with Escape.
+    const auto typeIt = [&](const std::string& what, int key) {
+        const auto [cx, cy] = d.spot(of + "magnification");
+        d.ed.mouseDown(cx, cy, 0, true, 0);
+        d.ed.mouseUp(cx, cy, 0);
+        d.paint();
+        for (const char c : what) d.ed.character(std::uint32_t(c));
+        d.ed.key(key, 0);
+        d.paint();
+    };
+    typeIt("350", fd::KeyEnter);
+    FCHECK(near(number("magnification"), 350));
+    typeIt("900", fd::KeyEscape);
+    FCHECK(near(number("magnification"), 350));
+    // The slider under it: its far end is the most it can be.
+    FCHECK(d.ed.pressControl("ec:slide:" + id + "magnification"));
+    d.paint();
+    std::tie(x, y) = d.spot("ec:slider:" + id + "magnification");
+    d.drag(x, y, x + 600, y);
+    FCHECK(near(number("magnification"), 2000));
+    // The stopwatch, another value elsewhere, and the two are keys.
+    FCHECK(d.ed.pressControl("ec:watch:" + id + "magnification"));
+    d.ed.seekForTests(21.5);
+    d.ed.refreshForTests();
+    d.paint();
+    std::tie(x, y) = d.spot("ec:slider:" + id + "magnification");
+    d.drag(x, y, x - 600, y);
+    FCHECK(setting("magnification").at("keyframes").size() == 2);
+    // A colour: the card, a colour typed, OK; and Cancel, which leaves nothing behind.
+    d.ed.pressControl("ec:slide:" + id + "magnification");
+    d.paint();
+    {  // the rows further down, brought into sight
+        const auto [lx, ly] = d.spot("ec:list");
+        d.ed.wheel(lx, ly, -20, 0);
+        d.paint();
+    }
+    const auto colour = [&] { std::vector<double> v; for (const auto& e : setting("color").at("value").asArray()) v.push_back(e.asNumber()); return v; };
+    const auto open = [&](const char* hex) {
+        FCHECK(d.ed.pressControl(of + "color"));
+        d.paint();
+        const auto [hx, hy] = d.spot("colour:hex");
+        d.ed.mouseDown(hx, hy, 0, true, 0);
+        d.ed.mouseUp(hx, hy, 0);
+        d.ed.key('A', fd::ModCtrl);
+        for (const char* c = hex; *c; ++c) d.ed.character(std::uint32_t(*c));
+        d.paint();
+    };
+    open("#336699");
+    FCHECK(near(colour()[0], 0.2) && near(colour()[1], 0.4) && near(colour()[2], 0.6));  // seen while it is looked for
+    FCHECK(d.ed.pressControl("dlg:ok"));
+    d.paint();
+    FCHECK(near(colour()[2], 0.6));
+    open("FF0000");
+    FCHECK(near(colour()[0], 1) && near(colour()[2], 0));
+    FCHECK(d.ed.pressControl("dlg:cancel"));
+    FCHECK(near(colour()[0], 0.2) && near(colour()[2], 0.6));
+    d.paint();
+    open("00FF00");
+    d.ed.key(fd::KeyEscape, 0);  // out of the field
+    d.ed.key(fd::KeyEscape, 0);  // and out of the card
+    d.paint();
+    FCHECK(near(colour()[0], 0.2) && near(colour()[1], 0.4));
+    // However it was found, one step undoes it.
+    d.ed.command("Undo");
+    FCHECK(near(colour()[0], 1) && near(colour()[1], 1) && near(colour()[2], 1));
+    d.ed.refreshForTests();
+    d.paint();
+    // An effect that keeps its colour as light is given the light of the colour on the card.
+    const qd_id strobe = qd_effect_add(p, d.seq, clip, "fx.stylize.strobe_light");
+    d.ed.refreshForTests();
+    {
+        const auto [lx, ly] = d.spot("ec:list");
+        d.ed.wheel(lx, ly, 20, 0);
+        d.paint();
+    }
+    FCHECK(d.ed.pressControl("ec:open:" + id));
+    d.paint();
+    FCHECK(d.ed.pressControl("ec:val:fx" + std::to_string(strobe) + "color"));
+    d.paint();
+    {
+        const auto [hx, hy] = d.spot("colour:hex");
+        d.ed.mouseDown(hx, hy, 0, true, 0);
+        d.ed.mouseUp(hx, hy, 0);
+        d.ed.key('A', fd::ModCtrl);
+        for (const char c : std::string("808080")) d.ed.character(std::uint32_t(c));
+        d.paint();
+    }
+    FCHECK(d.ed.pressControl("dlg:ok"));
+    const auto light = got().at("effects").asArray().at(1).at("params").asArray().at(0);
+    FCHECK(light.at("key").asString() == "color" && near(light.at("value").asArray().at(0).asNumber(), 0.21586));
+    FCHECK(qd_effect_remove(p, d.seq, clip, strobe) == 1);
+    d.ed.refreshForTests();
+    d.paint();
+    FCHECK(d.ed.pressControl("ec:open:" + id));
+    {
+        const auto [lx, ly] = d.spot("ec:list");
+        d.ed.wheel(lx, ly, 20, 0);
+    }
+    d.paint();
+    // On the picture: the cross of the chosen effect goes where it is put, and the setting says where that is.
+    FCHECK(d.ed.pressControl("ec:bar:" + id));
+    d.ed.mouseUp(0, 0, 0);
+    d.paint();
+    std::tie(x, y) = d.spot("pgm:point:center_x");
+    d.drag(x, y, x + 40, y - 30);
+    FCHECK(number("center_x") > 52 && number("center_y") < 48);
+    // Height and width apart, and together again.
+    FCHECK(d.ed.pressControl("ec:open:motion"));
+    d.paint();
+    FCHECK(d.ed.pressControl("ec:uniform"));
+    d.paint();
+    std::tie(x, y) = d.spot("ec:val:scale:w");
+    d.drag(x, y, x + 40, y);
+    const auto scale = [&] { const auto m = got().at("motion").at("scale").asArray(); return std::pair{m[0].asNumber(), m[1].asNumber()}; };
+    FCHECK(near(scale().first, 1.2) && near(scale().second, 1));
+    FCHECK(d.ed.pressControl("ec:uniform"));
+    FCHECK(near(scale().first, scale().second));
+    // The second number of the position is a number of its own too.
+    d.paint();
+    std::tie(x, y) = d.spot("ec:val:position:1");
+    d.drag(x, y, x + 25, y);
+    FCHECK(near(got().at("motion").at("position").asArray().at(1).asNumber(), 25) && near(got().at("motion").at("position").asArray().at(0).asNumber(), 0));
+}
+
+// A monitor looks at its picture as near as its chip says, and is carried over it; the timeline's zoom is another thing.
+FTEST(filmdraft_a_monitor_looks_nearer) {
+    const std::string file = twoShots("qd-hands-near.mp4", 640, 360);
+    Desk d("fd_hand_near");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    FCHECK(qd_clip_add_media(p, d.seq, d.v, file.c_str(), 20, 0, 2) != 0);
+    d.ed.refreshForTests();
+    d.ed.seekForTests(21);
+    d.paint();
+    (void)d.spot("pgm:pic");
+    for (int i = 0; i < 100 && d.ed.pictureForTests().w < 10; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        d.paint();
+    }
+    const auto fit = d.ed.pictureForTests();
+    const float second = d.ed.timeXForTests(1) - d.ed.timeXForTests(0);
+    const auto [px, py] = d.spot("pgm:pic");
+    float x = 0, y = 0;
+    FCHECK(!d.ed.controlPoint("pgm:across", &x, &y));
+    d.host.answers = {"400"};
+    FCHECK(d.ed.pressControl("pgm:fit"));
+    d.paint();
+    const auto near4 = d.ed.pictureForTests();
+    FCHECK(near4.w > fit.w * 2 && near(near4.w / near4.h, fit.w / fit.h));
+    FCHECK(near(near4.x + near4.w / 2, fit.x + fit.w / 2) && near(d.ed.timeXForTests(1) - d.ed.timeXForTests(0), second));
+    // Carried by its bar, and no further than its own edge.
+    std::tie(x, y) = d.spot("pgm:across");
+    d.drag(x, y, x + 2000, y);
+    const auto end = d.ed.pictureForTests();
+    FCHECK(end.x < near4.x && end.right() >= fit.right() - 1);
+    // The Hand tool pulls the picture itself.
+    d.ed.key('H', 0);
+    d.drag(px, py, px + 60, py + 10);
+    FCHECK(near(d.ed.pictureForTests().x, end.x + 60));
+    // Ctrl and the wheel: nearer to what is under the pointer.
+    d.host.answers = {"0"};
+    FCHECK(d.ed.pressControl("pgm:fit"));
+    d.paint();
+    FCHECK(near(d.ed.pictureForTests().w, fit.w));
+    d.ed.mouseMove(px, py, fd::ModCtrl, false);
+    d.ed.wheel(px, py, 3, fd::ModCtrl);
+    d.paint();
+    FCHECK(d.ed.pictureForTests().w > fit.w * 1.5f);
 }
 
 // A panel in a window of its own: undocked, worked in, dragged from into the timeline, and put back.

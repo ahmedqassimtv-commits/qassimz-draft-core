@@ -164,6 +164,7 @@ public:
     // Audio Channels: which channel of the file is heard on which side, before anything else is done to the sound.
     enum class Channels { AsRecorded, LeftOnBoth, RightOnBoth, Swapped, Mono };
     Channels channels = Channels::AsRecorded;
+    int soundKind = -1;  // what it was said to be (Essential Sound): 0 dialogue, 1 music, 2 an effect, 3 a place; -1 nothing
     std::vector<AudioEffectPtr> audioEffects; // clip audio effects, applied before volume/pan
 
     Time end() const { return start + duration; }
@@ -203,6 +204,18 @@ public:
 
 using ClipPtr = std::shared_ptr<Clip>;
 
+// A copy of a track's sound that also goes to a submix (Audio Track Mixer).
+struct Send {
+    ObjectId to = 0;
+    float volumeDb = 0.0f, pan = 0.0f;
+    bool muted = false;
+    bool preFader = false;  // before the track's volume and pan, or after them
+};
+
+// What a strip of the mixer does with the keyframes of its volume and pan. Off plays the still value; Read plays the
+// keyframes. The other three also write them while the sequence plays, and play them as Read does.
+enum class Automation { Off, Read, Latch, Touch, Write };
+
 class Track {
 public:
     ObjectId id = generateId();
@@ -212,8 +225,13 @@ public:
     bool locked = false;
     std::vector<ClipPtr> clips; // kept sorted by start
     std::vector<AudioEffectPtr> audioEffects; // track effects (Audio Track Mixer inserts)
-    float volumeDb = 0.0f;
-    float pan = 0.0f;
+    AnimatedProperty<float> volumeDb = 0.0f, pan = 0.0f;  // over the sequence's time
+    Automation automation = Automation::Read;
+    std::optional<float> heldVolumeDb, heldPan;  // while a hand is on it as it plays; not part of the project
+    float volumeAt(Time t) const { return levelAt(volumeDb, heldVolumeDb, t); }
+    float panAt(Time t) const { return levelAt(pan, heldPan, t); }
+    ObjectId output = 0;      // the submix it plays into; 0: the mix
+    std::vector<Send> sends;
     bool solo = false;
     int label = 0;  // the track's colour, 1..16; 0 = none
     // Sync lock (Premiere): ripple edits, inserts and extracts elsewhere shift this track too, so it stays
@@ -229,6 +247,14 @@ public:
 
     Json toJson() const;
     static Result<std::shared_ptr<Track>> fromJson(const Json& j);
+    // What the Audio Track Mixer sets: the part of the track that is not its clips.
+    void mixerToJson(Json& j) const;
+    void mixerFromJson(const Json& j);
+
+private:
+    float levelAt(const AnimatedProperty<float>& level, const std::optional<float>& held, Time t) const {
+        return held ? *held : automation == Automation::Off ? level.staticValue() : level.valueAt(t);
+    }
 };
 
 using TrackPtr = std::shared_ptr<Track>;
@@ -251,6 +277,18 @@ public:
     // as time on a track of its own that no list of tracks shows, so what works on a clip's effects works on these.
     TrackPtr grade;
     const Clip& gradeClip() const { return *grade->clips.front(); }
+
+    // The Audio Track Mixer beyond the audio tracks: submixes, which tracks and other submixes play into, and the mix
+    // that everything ends in. They hold no clips.
+    static constexpr std::size_t kMaxSends = 5;
+    std::vector<TrackPtr> submixes;
+    TrackPtr mix;
+    TrackPtr findStrip(ObjectId id) const;  // a track, a submix or the mix
+    TrackPtr findSubmix(ObjectId id) const;
+    // Whether sound put into `from` comes out of `to`, by outputs and sends.
+    bool reaches(ObjectId from, ObjectId to) const;
+    // Every submix after the ones that play into it.
+    std::vector<TrackPtr> submixOrder() const;
 
     // Incremented on every change; render caches key on it.
     uint64_t revision = 1;

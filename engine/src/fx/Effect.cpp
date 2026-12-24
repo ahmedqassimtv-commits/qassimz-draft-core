@@ -1,4 +1,5 @@
 // Draft Core engine (EffectDraft Suite) - the effect contract: rectangles, frame leases, manifests.
+#include "qd/core/Loading.h"
 #include "qd/fx/Effect.h"
 
 #include <algorithm>
@@ -260,6 +261,7 @@ EffectScan scanEffectFolders(const std::string& userFolder, const std::string& s
         for (const auto& entry : it) {
             if (!entry.is_directory(ec) || ec) continue;
             const std::string path = entry.path().string();
+            loading(entry.path().filename().string());
             auto manifest = readEffectManifest(path);
             if (!manifest) {
                 scan.refused.push_back({path, manifest.error().message});

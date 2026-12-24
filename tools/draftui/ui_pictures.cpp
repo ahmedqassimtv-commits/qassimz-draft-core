@@ -75,6 +75,18 @@ struct PictureHost final : fd::Host {
         paint();  // what the first one measured is in its place in the second
         const std::string name = fs::path(path).stem().string();
         report(name, draftui::Pictures::log(*canvas));
+        // Panels in windows of their own: a picture each, beside that of the program's window.
+        int n = 0;
+        for (const auto& f : editor->floating()) {
+            auto own = draftui::Canvas::create(int(f.w * scale.factor()), int(f.h * scale.factor()), scale);
+            if (!own || !own.value()->loadFonts(QD_APP_FONTS)) return false;
+            for (int i = 0; i < 2; ++i) {
+                own.value()->begin();
+                editor->paintFloating(*own.value(), f.panel, f.w, f.h);
+                (void)own.value()->end();
+            }
+            if (!draftui::Pictures::save(*own.value(), (folder / (name + "-window" + std::to_string(++n) + ".png")).string())) return false;
+        }
         return draftui::Pictures::save(*canvas, (folder / (name + ".png")).string());
     }
     void settle(int ms) override {

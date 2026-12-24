@@ -259,7 +259,7 @@ public:
         addFloat("slash_count", "Slash Count", 2.0f, 1.0f, 8.0f);
         addFloat("slash_width", "Slash Width", 28.0f, 1.0f, 100.0f);
         addFloat("edge_glow", "Edge Glow", 40.0f, 0.0f, 100.0f);
-        addColor("color", "Colour", {240.0f / 255.0f, 163.0f / 255.0f, 74.0f / 255.0f, 1.0f});
+        addColor("color", "Colour", {240.0f / 255.0f, 163.0f / 255.0f, 74.0f / 255.0f, 1.0f}).coded = true;
     }
 
     ImagePtr process(const RenderContext& ctx, std::span<const ConstImagePtr> in) override {

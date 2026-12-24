@@ -173,7 +173,11 @@ bool Editor::viewCommand(const std::string& cmd) {
     if (cmd == "Show Rulers") flip("Show Rulers", rulersShown());
     else if (cmd == "Show Guides") flip("Show Guides", guidesShown());
     else if (cmd == "Lock Guides") flip("Lock Guides", guidesLocked());
-    else if (cmd == "Snap in Program Monitor") flip("Snap in Program Monitor", shows("Snap in Program Monitor"));
+    else if (cmd == "Loop") {
+        flip("Loop", shows("Loop", false));
+        for (qd_playback* pb : {m_pb, m_src.pb})
+            if (pb) qd_playback_set_loop(pb, shows("Loop", false) ? 1 : 0);
+    } else if (cmd == "Snap in Program Monitor") flip("Snap in Program Monitor", shows("Snap in Program Monitor"));
     else if (cmd == "Workspaces Bar") flip("Workspaces Bar", shows("Workspaces Bar"));
     else if (cmd == "Clear Guides") keepGuides({});
     else if (cmd == "Add Guide…") openClipDialog("guide");
@@ -202,7 +206,7 @@ bool Editor::viewCommand(const std::string& cmd) {
 // Whether one of them can be done now; no value: not one of them.
 std::optional<bool> Editor::viewEnabled(const std::string& cmd) const {
     const bool idle = !m_exporting;
-    if (cmd == "Show Rulers" || cmd == "Show Guides" || cmd == "Lock Guides" || cmd == "Snap in Program Monitor" || cmd == "Add Guide…") return m_seq != 0;
+    if (cmd == "Show Rulers" || cmd == "Show Guides" || cmd == "Lock Guides" || cmd == "Snap in Program Monitor" || cmd == "Add Guide…" || cmd == "Loop") return m_seq != 0;
     if (cmd == "Clear Guides") return m_seq != 0 && !guides().empty();
     if (cmd == "Workspaces Bar" || cmd == "Show Logs" || cmd == "Copy System Info" || cmd == "FilmDraft Pro Help…" || cmd == "Learn" ||
         cmd == "What's New in 2027" || cmd == "Release Notes" || cmd == "Updates…" || cmd == "Send Feedback…")

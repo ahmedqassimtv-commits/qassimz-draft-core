@@ -154,6 +154,9 @@ QD_API void qd_sandbox_stop(void);
 /* ---- plugins (stage 7). Video effect plugins built against the qcore plugin ABI become effect nodes
    "plugin.<id>". Call qd_plugins_scan at start-up, before any rendering. Plugins run in this process:
    load only plugins you trust. Adobe effect modules (.aex/.prm) are described, never loaded. */
+/* The opening screen's line: told is called with the name of every effect (qd_node_types_json, qd_effects_scan), plug-in
+ * (qd_plugins_scan) and font (qd_fonts_json) as this thread loads it. NULL stops it. It must not load anything itself. */
+QD_API void qd_on_loading(void (*told)(const char* name, void* user), void* user);
 QD_API int qd_plugins_scan(const char* directory);           /* 1 = scanned (refused files are listed, not errors) */
 QD_API const char* qd_plugins_status_json(void);             /* {"plugins":[...],"refused":[{"path","reason"}]} */
 QD_API const char* qd_adobe_effect_json(const char* path);   /* static description, or NULL (see qd_last_error) */
@@ -189,13 +192,33 @@ QD_API double qd_sequence_duration(qd_project* p, qd_id seq);
 /* The sequence's tracks, top to bottom per kind: [{"id","kind":"video"|"audio","name","muted","locked"}] */
 QD_API const char* qd_sequence_tracks_json(qd_project* p, qd_id seq);
 QD_API qd_id qd_track_add(qd_project* p, qd_id seq, int track_type);
-/* Track switches: prop = "muted" (video eye / audio mute), "solo", "locked", "syncLocked". Returns 1 or 0. */
+/* Track switches: prop = "muted" (video eye / audio mute), "solo", "locked", "syncLocked"; and "automation" of a strip of
+ * the mixer (see qd_mixer_json). Returns 1 or 0. */
 QD_API int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int value);
 /* Removes an empty track. A track that still holds clips is refused ("track is not empty") rather than removed with
  * them: move or delete the clips first. Undoable, and undo puts the track back where it was. */
 QD_API int qd_track_remove(qd_project* p, qd_id seq, qd_id track);
-/* Audio Track Mixer: "volume" (dB, -96..15) or "pan" (-1 left .. 1 right) of a track. */
+/* ---- Audio Track Mixer. A strip is an audio track, a submix (tracks and other submixes play into it) or the mix, in
+ * which everything ends; `track` below is the id of any of them. Every change is one undo step. */
+/* "volume" (dB, -96..15) or "pan" (-1 left .. 1 right). Of a level with keyframes, all of them move by the same amount. */
 QD_API int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value);
+/* A hand on a level while it plays: heard at once, over its keyframes, and not part of the project. hold 0 lets go. */
+QD_API int qd_track_hold_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value, int hold);
+/* Automation: the keyframes of a level in [from, to] seconds become `count` pairs of time and value (as many of them as
+ * the curve needs); outside of it nothing changes. count 0 clears them there. */
+QD_API int qd_track_write_levels(qd_project* p, qd_id seq, qd_id track, const char* prop, double from, double to,
+                                 const double* points, int count);
+QD_API qd_id qd_submix_add(qd_project* p, qd_id seq, const char* name /* NULL: "Submix 1"... */);
+QD_API int qd_submix_remove(qd_project* p, qd_id seq, qd_id submix); /* what played into it plays into the mix */
+QD_API int qd_track_set_output(qd_project* p, qd_id seq, qd_id track, qd_id submix /* 0: the mix */);
+/* Send number index (0..4): a copy of the strip's sound to a submix; the number after the last adds one, submix 0
+ * removes it. */
+QD_API int qd_track_set_send(qd_project* p, qd_id seq, qd_id track, int index, qd_id submix, double volume_db, double pan,
+                             int muted, int pre_fader);
+/* The strips from left to right, with their levels at `time`: [{"id","kind":"track"|"submix"|"mix","name","label","muted",
+ * "solo","volumeDb","pan","stillVolumeDb","stillPan" (without keyframes),"volumeAnimated","panAnimated","automation":0 off,1 read,2 latch,3 touch,4 write,"output",
+ * "sends":[{"to","volumeDb","pan","muted","preFader"}],"effects":[as clip.get's audioEffects]}] */
+QD_API const char* qd_mixer_json(qd_project* p, qd_id seq, double time);
 
 /* ---- clips (every call is undoable) */
 QD_API qd_id qd_clip_add_media(qd_project* p, qd_id seq, qd_id track, const char* path,
@@ -277,6 +300,9 @@ QD_API int qd_clip_set_pan(qd_project* p, qd_id seq, qd_id clip, double pan);
 /* Audio Channels: 0 as recorded, 1 the left channel on both sides, 2 the right on both, 3 the two swapped, 4 both mixed
  * into one. clip.get reports "channels". Undoable. */
 QD_API int qd_clip_set_channels(qd_project* p, qd_id seq, qd_id clip, int channels);
+/* What a clip is said to be (Essential Sound): 0 dialogue, 1 music, 2 a sound effect, 3 ambience, -1 nothing yet. clip.get
+ * reports "soundKind". Undoable. */
+QD_API int qd_clip_set_sound_kind(qd_project* p, qd_id seq, qd_id clip, int kind);
 QD_API int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled);
 /* Multi-camera: the angles are video tracks over the same time. Switch to the angle on `active` at `at`
  * (seconds): every angle track is cut there and, until the next cut on any angle track, only that angle's
@@ -411,6 +437,8 @@ QD_API size_t qd_playback_pull_audio(qd_playback* pb, float* interleaved, size_t
  * A window that keeps it copies and uploads a picture once, not in every paint. 0 = no picture yet. */
 QD_API unsigned long long qd_playback_picture(qd_playback* pb);
 QD_API const char* qd_playback_stats_json(qd_playback* pb);
+/* How loud each strip of the mixer is as it is heard now: {"<id>": [left, right]}, 0..1. Empty while nothing plays. */
+QD_API const char* qd_playback_strips_json(qd_playback* pb);
 
 /* ---- sound out of the speakers (Windows: WASAPI). The output pulls the playback's audio on the device's own
    schedule, so the device drives the clock; its latency keeps the picture in step with what is heard. A lost or
@@ -579,7 +607,7 @@ QD_API int qd_frame_export_image(qd_project* p, qd_id seq, double time, const ch
  * to stay responsive. qd_gpu_prepare starts creating the shared device on a worker and returns at once (idempotent);
  * qd_gpu_ready answers whether it exists and never creates one; qd_gpu_status_json says {"ready","error"} so the
  * program can tell the user why the picture is missing instead of showing a blank monitor. The worker goes on to
- * compile the kernels the effects run on, so the first of them does not wait: "compiled" of "kernels", and "prepared"
+ * compile the kernels the effects run on, so the first of them does not wait: "compiled" of "kernels" ("kernel" is the one it is on), and "prepared"
  * once there is nothing left to wait for, with a device or without one. */
 QD_API void qd_gpu_prepare(void);
 QD_API int qd_gpu_ready(void);
@@ -680,6 +708,9 @@ QD_API void qd_history_clear(qd_project* p);
 /* open = 1 ... open = 0: everything done in between is one undo step, named label (NULL or "" = the first edit's name). A
  * drag, or a command that edits several clips, is one step to the person who made it. Groups may nest. */
 QD_API void qd_history_group(qd_project* p, int open, const char* label);
+/* What was done since the group was opened is undone and forgotten (Cancel in a card that changes things as it is used).
+ * The group stays open. */
+QD_API void qd_history_drop(qd_project* p);
 QD_API int qd_undo(qd_project* p);
 QD_API int qd_redo(qd_project* p);
 QD_API const char* qd_undo_name(qd_project* p);
@@ -864,8 +895,13 @@ QD_API int qd_gpu_select(int index /* -1 = best */);
 QD_API int qd_render_set_backend(qd_project* p, int backend);
 QD_API const char* qd_render_backend_name(qd_project* p);
 
-/* ---- audio effects (clip or track; pass clip = 0 to target the track) */
+/* ---- audio effects (of a clip, or with clip = 0 of a strip of the mixer: a track, a submix, the mix).
+ * qd_clip_effect_edit takes the strip's id in place of the clip's. */
 QD_API qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id clip, const char* type);
+/* The sound that reaches an effect (after 0), or that comes out of it (after 1), at `time` seconds of the sequence:
+ * `bins` levels in dBFS, evenly spaced by ratio from 20 Hz to 20 kHz. owner: the clip or the audio track the effect is on.
+ * Returns bins, or 0 when nothing can be told there (a submix, the mix, a moment without sound). */
+QD_API int qd_sound_spectrum(qd_project* p, qd_id seq, qd_id owner, qd_id effect, double time, int after, float* db, int bins);
 QD_API int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect,
                                const char* param, double value, double time);
 

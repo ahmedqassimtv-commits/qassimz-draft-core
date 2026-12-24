@@ -25,6 +25,7 @@ constexpr double kDeviceTimeout = 0.25;  // no pull for this long -> back to the
 PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options options)
     : m_project(std::move(project)), m_seq(std::move(sequence)), m_opt(options),
       m_audioRenderer(*m_project) {
+    m_audioRenderer.setMeters(&m_strips);
     m_meter = audio::LoudnessMeter(m_opt.audio.sampleRate, m_opt.audio.channels);
     {
         std::shared_lock pl(m_project->lock);
@@ -344,6 +345,11 @@ size_t PlaybackEngine::pullAudio(float* out, size_t frames) {
         m_meter.add(b);
     }
     return frames;
+}
+
+MixMeters::Levels PlaybackEngine::stripLevels() {
+    if (state() != PlayState::Playing) return {};
+    return m_strips.at(position().toDouble(), 0.05);
 }
 
 LoudnessLevels PlaybackEngine::loudness() const {

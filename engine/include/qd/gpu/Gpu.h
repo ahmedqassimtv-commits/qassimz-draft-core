@@ -77,6 +77,7 @@ public:
     // that is still starting has them compiled ahead, one at a time, so work that is already going is let through between.
     virtual int kernelCount() const { return 0; }
     virtual void prepareKernel([[maybe_unused]] int index) {}
+    virtual std::string kernelName([[maybe_unused]] int index) const { return {}; }
     // Raw bytes on the device, for compact transfers (the texture's size is nominal: bytes / 16 x 1).
     virtual TexturePtr uploadBytes(const void* data, size_t bytes) = 0;
     virtual TexturePtr createBytes(size_t bytes) = 0;

@@ -67,6 +67,8 @@ struct Canvas::Impl {
     Object<PangoContext> context;
     std::map<std::string, Picture> files;
     std::vector<PixelRect> clips;
+    // What Direct2D refuses at the end of a frame is refused here too, or it is first found out on Windows.
+    bool open = false, strayed = false;
     TextLog log;
 
     ~Impl() {
@@ -80,7 +82,7 @@ struct Canvas::Impl {
         if (mirror) p.x = width - p.x - p.w;
         return p;
     }
-    void color(Color c) { cairo_set_source_rgba(cr, c.r() / 255.0, c.g() / 255.0, c.b() / 255.0, c.a() / 255.0); }
+    void color(Color c) { strayed = strayed || !open; cairo_set_source_rgba(cr, c.r() / 255.0, c.g() / 255.0, c.b() / 255.0, c.a() / 255.0); }
     void round(const PixelRect& p, double radius, double inset = 0) {
         const double x = p.x + inset, y = p.y + inset, w = p.w - 2 * inset, h = p.h - 2 * inset;
         const double r = std::clamp(radius, 0.0, std::max(0.0, std::min(w, h) / 2)), q = std::numbers::pi / 2;
@@ -217,11 +219,18 @@ qd::Result<void> Canvas::loadFonts(const std::string& folder) {
 bool Canvas::hasFont(std::string_view) const { return m->context != nullptr; }
 void Canvas::begin() {
     m->log = {};
-    m->clips.clear();
+    for (; !m->clips.empty(); m->clips.pop_back()) cairo_restore(m->cr);
+    m->open = true;
     m->mirror = false;
     cairo_reset_clip(m->cr);
 }
-qd::Result<void> Canvas::end() { cairo_surface_flush(m->surface); return {}; }
+qd::Result<void> Canvas::end() {
+    cairo_surface_flush(m->surface);
+    const bool strayed = std::exchange(m->strayed, false), open = std::exchange(m->open, false);
+    if (!open || strayed) return qd::makeError("draftui: something was drawn outside begin() and end()");
+    if (!m->clips.empty()) return qd::makeError("draftui: a clip was pushed and never popped");
+    return {};
+}
 
 void Canvas::clear(Color c) {
     m->color(c);
@@ -360,6 +369,7 @@ bool Canvas::drawSvg(const std::string& path, const Rect& r, Color c) {
 }
 
 void Canvas::pushClip(const Rect& r) {
+    m->strayed = m->strayed || !m->open;
     const PixelRect p = m->box(r), k = m->clip();
     const int x0 = std::max(p.x, k.x), y0 = std::max(p.y, k.y), x1 = std::min(p.x + p.w, k.x + k.w), y1 = std::min(p.y + p.h, k.y + k.h);
     m->clips.push_back({x0, y0, std::max(0, x1 - x0), std::max(0, y1 - y0)});
@@ -368,7 +378,7 @@ void Canvas::pushClip(const Rect& r) {
     cairo_clip(m->cr);
 }
 void Canvas::popClip() {
-    if (m->clips.empty()) return;
+    if (m->clips.empty()) { m->strayed = true; return; }
     m->clips.pop_back();
     cairo_restore(m->cr);
 }

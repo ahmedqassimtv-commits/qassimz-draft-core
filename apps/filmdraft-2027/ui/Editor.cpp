@@ -26,6 +26,19 @@ using namespace draftui;
 using qd::Json;
 
 namespace {
+// The dark theme with its grounds taken further down, for a dark room; what is written and what is coloured stays.
+constexpr const char* kDarkest = "darkest";
+std::function<draftui::Color(draftui::Color)> coloursOf(const draftui::ThemeTokens& tokens, const std::string& theme, const std::string& accent) {
+    if (theme != kDarkest) return tokens.boardColors(theme, accent);
+    return [dark = tokens.boardColors("dark", accent)](draftui::Color c) {
+        const draftui::Color as = dark ? dark(c) : c;
+        const int top = std::max({as.r(), as.g(), as.b()}), low = std::min({as.r(), as.g(), as.b()});
+        if (as.a() < 0xFF || top - low > 8 || top >= 0x50) return as;
+        const auto down = [top](std::uint8_t v) { return std::uint32_t(std::lround(v * (0.55 + 0.45 * top / 80.0))); };
+        return draftui::Color{(down(as.r()) << 24) | (down(as.g()) << 16) | (down(as.b()) << 8) | 0xFFu};
+    };
+}
+
 Json parse(const char* text) {
     if (!text) return Json::object();
     auto r = Json::parse(text);
@@ -97,8 +110,8 @@ bool Editor::load(std::string& error) {
     if (auto t = ThemeTokens::load(m_paths.tokens)) {
         std::string saved;
         std::ifstream in(u8path(m_host.settingsDir()) / "theme.txt");
-        if (std::getline(in, saved) && t.value().hasTheme(saved) && saved != "amber") m_theme = saved;
-        m_colors = t.value().boardColors(m_theme, accentId());
+        if (std::getline(in, saved) && (saved == kDarkest || t.value().hasTheme(saved)) && saved != "amber") m_theme = saved;
+        m_colors = coloursOf(t.value(), m_theme, accentId());
         S::take(t.value());
     }
     // Home's "New in 2027" cards that were put away, beside the theme and the recent list.
@@ -163,15 +176,15 @@ std::string Editor::accentId() const {
 void Editor::applyAccent() { rebuildColors(); }
 
 void Editor::rebuildColors() {
-    if (auto t = ThemeTokens::load(m_paths.tokens)) m_colors = t.value().boardColors(m_theme, accentId());
+    if (auto t = ThemeTokens::load(m_paths.tokens)) m_colors = coloursOf(t.value(), m_theme, accentId());
     m_host.invalidate();
 }
 
 void Editor::setTheme(const std::string& name) {
     auto t = ThemeTokens::load(m_paths.tokens);
-    if (!t || !t.value().hasTheme(name)) return;
+    if (!t || (name != kDarkest && !t.value().hasTheme(name))) return;
     m_theme = name;
-    m_colors = t.value().boardColors(name, accentId());
+    m_colors = coloursOf(t.value(), name, accentId());
     // The file is written the way main writes it now: one step, and a write that cannot happen is said out loud.
     writeOwned(u8str(u8path(m_host.settingsDir()) / "theme.txt"), name + "\n", "the theme");
     m_host.invalidate();
@@ -510,7 +523,10 @@ void Editor::refresh() {
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
                 v.nested = c.at("nested").isNull() ? 0 : idOf(c.at("nested"));
                 v.track = m_tracks.size() - 1;
-                v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
+                const Json& effects = c.at(m_tracks.back().video ? "effects" : "audioEffects");
+                v.fx = effects.isArray() && effects.size() > 0;
+                v.changed = c.at("adjusted").isBool();
+                v.channels = int(c.at("channels").asNumber(0));
                 v.adjusts = c.at("adjustsAs").asBool();
                 v.enabled = !c.at("enabled").isBool() || c.at("enabled").asBool();
                 v.speed = c.at("speed").asNumber(1.0);
@@ -658,6 +674,7 @@ bool audioSlotDeliversAfterTheEditorLetGo(Editor::AudioSlot& slot, qd_audio_outp
 void Editor::startPlayback() {
     if (m_pb || !m_seq) return;
     m_pb = qd_playback_create(m_project, m_seq, m_quality);
+    qd_playback_set_loop(m_pb, shows("Loop", false) ? 1 : 0);
     if (!m_pb) return;
     if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
     if (shows("Transparency Grid", false)) qd_playback_transparency_grid(m_pb, 1);
@@ -1091,6 +1108,7 @@ void Editor::openInSource(int index) {
                              m_src.duration, ids, 4);
     scriptTrace("openInSource: clip added");
     m_src.pb = qd_playback_create(m_src.project, m_src.seq, m_sourceQuality);
+    qd_playback_set_loop(m_src.pb, shows("Loop", false) ? 1 : 0);
     scriptTrace("openInSource: playback created");
     if (m_src.pb) qd_playback_seek(m_src.pb, 0);
     scriptTrace("openInSource: sought");
@@ -1316,15 +1334,7 @@ void Editor::setZoomPercent(double percent) {
     }
     // The playhead stays where it is on screen: zooming about the left edge would throw away the place the owner was
     // working at, which is the same defect as a control that answers only where you are not looking.
-    zoomAbout(fitPxPerSec() * percent / 100.0, scrollGoal() + double(m_tlArea.w) / 2.0 / zoomGoal());
-}
-
-std::string Editor::zoomLabel() const {
-    const double fit = fitPxPerSec();
-    if (fit <= 0) return "Fit";
-    const double pct = zoomGoal() / fit * 100.0;
-    if (std::abs(pct - 100.0) < 1.0) return "Fit";
-    return std::to_string(int(std::lround(pct))) + "%";
+    zoomAbout(fitPxPerSec() * percent / 100.0, zoomAnchor());
 }
 
 void Editor::exportMedia() {
@@ -1555,6 +1565,7 @@ bool Editor::checked(const std::string& cmd) const {
     if (cmd == "Snap in Timeline") return m_snap;
     if (cmd == "Adjustment Layer") return itemChecked(cmd);
     if (cmd == "Global FX Mute") return m_effectsMuted;
+    if (cmd == "Loop") return shows("Loop", false);
     if (cmd == "Multi-Camera Record On/Off") return m_multicam.record;
     if (cmd == "Toggle Audio During Scrubbing") return prefBool("Audio", "Play audio while scrubbing", true);
     if (cmd == "Transparency Grid" || cmd == "Show Audio Time Units") return shows(cmd.c_str(), false);
@@ -2187,6 +2198,12 @@ void Editor::tick() {
             repaint = true;
         }
     }
+    if (m_hearUntil >= 0 && (!playing || m_position >= m_hearUntil)) {
+        if (playing) qd_playback_pause(m_pb);
+        m_hearUntil = -1;
+    }
+    if (mixerTick(playing)) moved = true;
+    closeLostSoundWindows();
     // Audio meters: the device's peaks, held and falling as Premiere's do.
     qd_audio_output* device = nullptr;
     if (m_audio) {

@@ -142,6 +142,15 @@ PTEST(clips_are_cut_pasted_grouped_and_tracks_deleted_each_in_one_step) {
     qd_history_group(p, 0, "Drag");
     PCHECK(std::string(qd_undo_name(p)) == "Drag" && qd_undo(p) == 1 && is(at(p, seq, c), 4, 4));
     PCHECK(qd_redo(p) == 1 && is(at(p, seq, c), 9, 4));
+    // Cancel: what the open group did is undone and forgotten, and what was there before it is still one undo away
+    qd_history_group(p, 1, nullptr);
+    for (int i = 1; i <= 3; ++i) PCHECK(qd_clip_move(p, seq, c, 9 + i, 0) == 1);
+    qd_history_drop(p);
+    PCHECK(is(at(p, seq, c), 9, 4) && qd_redo(p) == 0);
+    qd_history_group(p, 0, "Dropped");
+    PCHECK(std::string(qd_undo_name(p)) == "Drag");
+    qd_history_drop(p);  // no group is open: nothing to drop
+    PCHECK(is(at(p, seq, c), 9, 4));
     qd_history_group(p, 0, "nobody opened this");
     PCHECK(qd_undo(p) == 1 && is(at(p, seq, c), 4, 4));
     qd_project_free(p);

@@ -238,6 +238,7 @@ const std::set<std::string, std::less<>> kReadByCode{
     "Timeline/Still image",
     "Timeline/Video transition",
     "Audio Hardware/Default output",
+    "Audio Hardware/Default input",
     "Graphics/Renderer",
     "Graphics/Default font",
     "Graphics/Default size",
@@ -254,9 +255,6 @@ const std::map<std::string, const char*, std::less<>> kWhyNot{
     {"Graphics/Install fonts used in templates automatically",
      "The program never writes to the system fonts folder, so it cannot install a font for you. Put the font in the "
      "Windows fonts folder yourself and it appears in the list."},
-    {"Audio Hardware/Default input",
-     "The program does not record yet, so there is no input for this to choose. It stays visible so the page reads as a "
-     "person expects, and it will work when capture does."},
     {"Graphics/Show safe margins when a text layer is selected",
      "Safe margins are not drawn in the Program Monitor yet. The engine and the monitor have no title-safe or "
      "action-safe overlay."},
@@ -353,8 +351,10 @@ Json Editor::audioDevices() {
         m_devices->asking = true;
         std::thread([list = m_devices] {
             const auto j = Json::parse(qd_audio_devices_json());
+            const auto in = Json::parse(qd_audio_capture_devices_json());
             std::lock_guard lk(list->m);
             if (j && j.value().isArray()) list->devices = j.value();
+            if (in && in.value().isArray()) list->inputs = in.value();
             list->at = std::chrono::steady_clock::now();
             list->asking = false;
             list->fresh = true;  // tick() paints the page again
@@ -380,7 +380,13 @@ std::vector<std::string> Editor::prefChoices(const std::string& page, const std:
     else if (label == "5.1 mixdown type") o = {"Front Only", "Front + Rear", "Front + LFE", "Front + Rear + LFE"};
     else if (label == "Device class") o = {"Windows Audio (WASAPI)"};
     else if (label == "Default output" || label == "Audio device") o = devices();
-    else if (label == "Default input") o = {"Default microphone"};
+    else if (label == "Default input") {
+        audioDevices();  // asks for both lists when they are old
+        o = {"Default microphone"};
+        std::lock_guard lk(m_devices->m);
+        for (const auto& d : m_devices->inputs.asArray())
+            if (!d.at("isVirtual").isBool() || !d.at("isVirtual").asBool()) o.push_back(d.at("name").asString());
+    }
     else if (label == "Master clock") { for (const auto& d : devices()) o.push_back("Out: " + d); }
     else if (label == "I/O buffer size") o = {"128 samples", "256 samples", "512 samples", "1024 samples", "2048 samples"};
     else if (label == "Sample rate") o = {"44100 Hz", "48000 Hz", "96000 Hz"};
@@ -457,7 +463,7 @@ std::vector<std::string> Editor::prefsPageControls(const std::string& page) {
 const char* Editor::prefPageWhy(const std::string& page) {
     // Sharper reasons where the missing thing is a whole capability rather than a setting nobody reads.
     static const std::map<std::string, const char*, std::less<>> kPageWhy{
-        {"Capture", "The program does not record yet, so nothing on this page can act."},
+        {"Capture", "The program does not record from a camera or a tape, so nothing on this page can act. Voice-overs take their microphone from Audio Hardware."},
         {"Collaboration", "There is no sharing or review service behind these settings yet."}};
     // Answered once: the boards and the code do not change while the program runs, and this is asked for all sixteen
     // pages on every paint.
@@ -543,7 +549,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
     }
     // Appearance: the theme row the design has no slot for sits under the THEME header, so the rows below it move down
     // by one row on this page only. Nothing else on the page moves.
-    const float themeShift = page == "Appearance" ? 31.f : 0.f;
+    const float themeShift = page == "Appearance" ? 62.f : 0.f;
     // Graphics gains the renderer choice the design has no row for, above the page's own rows; those move down one row
     // and nothing else on the page moves.
     const float renderShift = page == "Graphics" ? 31.f : 0.f;
@@ -579,7 +585,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
         const float cx = 514 + ox, labelW = cx - card.x - 212;
         text("Theme", {card.x + 206, 227 + oy, labelW, 14}, 12, C::textMuted);
         float sx = cx;
-        for (const auto& [name, id] : {std::pair{"Dark", "dark"}, std::pair{"Light", "light"}}) {
+        for (const auto& [name, id] : {std::pair{"Darkest", "darkest"}, std::pair{"Dark", "dark"}, std::pair{"Light", "light"}}) {
             const bool on = m_theme == id;
             const Rect seg{sx, 222 + oy, 74, 24};
             m_c->fillRoundRect(seg, 4, T(on ? C::accent : C::control));
@@ -598,6 +604,9 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             m_prefs[key] = opts[std::size_t(i)];
             applyAccent();
         });
+        const std::string soft = prefKey(page, "Reduce Contrast");
+        bool softer = prefBool(page, "Reduce Contrast", false);
+        checkBox("pref:" + soft, cx, 289 + oy, softer, "Reduce Contrast", true, [this, soft](bool on) { m_prefs[soft] = on; });
     }
     Dialog& d = *m_dialog;
     (void)d;

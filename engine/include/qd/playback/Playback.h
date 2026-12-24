@@ -109,6 +109,8 @@ public:
     PlaybackStats stats() const;
     LoudnessLevels loudness() const;
     void resetLoudness();
+    // The peak of every strip of the mixer (a track, a submix, the mix) as it is heard now.
+    MixMeters::Levels stripLevels();
     const Options& options() const { return m_opt; }
 
 private:
@@ -129,6 +131,7 @@ private:
     SequencePtr m_seq;
     Options m_opt;
     std::vector<std::unique_ptr<Renderer>> m_videoRenderers;  // one per worker (own caches, no lock contention)
+    MixMeters m_strips;  // before the renderer that fills it
     Renderer m_audioRenderer;
 
     mutable std::mutex m_mutex;

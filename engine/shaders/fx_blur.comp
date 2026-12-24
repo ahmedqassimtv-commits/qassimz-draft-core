@@ -1,0 +1,15 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+// Draft Core - the effects of fx_blur.glsl on the graphics card (PictureEffects.cpp runs the same lines on the processor).
+layout(local_size_x = 16, local_size_y = 16) in;
+#include "common.glsl"
+#include "fx_card.glsl"
+#include "tr_common.glsl"
+#include "fx_common.glsl"
+#include "fx_blur.glsl"
+
+void main() {
+    ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+    if (at.x >= pc.w || at.y >= pc.h) return;
+    store0(at.y * pc.w + at.x, blurs(pc.mode, vec2((float(at.x) + 0.5) / W, (float(at.y) + 0.5) / H), pc.t));
+}

@@ -26,6 +26,7 @@
 #include <thread>
 #include <vector>
 
+#include "AudioFxRows.h"
 #include "../../shared/Curve.h"
 #include "../../shared/Docking.h"
 #include "../../shared/TimelineView.h"
@@ -44,6 +45,14 @@ namespace fd {
 const char* prefWhyNot(const std::string& key);
 // Arabic interface (Arabic.cpp): the boards' own strings, and whether a string needs the Arabic font.
 std::string arabicShown(std::string_view en);
+// A colour as a picture stores it (sRGB, 0..1), and as light.
+inline double lightOf(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
+inline double codeOf(double v) { return v <= 0.0031308 ? std::max(0.0, v) * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
+// A control by the start of its id, or by its start and its end with "*" between them (an effect's id is another one every time).
+inline bool hitNamed(std::string_view id, std::string_view wanted) {
+    const auto star = wanted.find('*');
+    return id.starts_with(wanted.substr(0, star)) && (star == std::string_view::npos || id.ends_with(wanted.substr(star + 1)));
+}
 bool hasArabic(std::string_view s);
 bool prefReadByCode(const std::string& key);
 using draftui::Canvas;
@@ -516,6 +525,13 @@ public:
             if (c.id == id) return clipLabel(c);
         return {};
     }
+    void openSoundWindowForTests(qd_id owner, qd_id effect) { openSoundWindow(owner, effect); }
+    // The fx mark of a clip: 0 as it came, 1 changed, 2 with effects, 3 both.
+    int fxMarkForTests(qd_id id) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return (c.changed ? 1 : 0) + (c.fx ? 2 : 0);
+        return -1;
+    }
     std::pair<float, float> clipPointForTests(qd_id id) const {
         for (const auto& c : m_clips)
             if (c.id == id && c.track < m_tracks.size()) return {float(timeToX(c.start + c.duration / 2)), m_tlTracks.y + m_tracks[c.track].y + m_tracks[c.track].h / 2};
@@ -533,6 +549,7 @@ public:
         return items;
     }
     double positionForTests() const { return m_position; }
+    bool playingForTests() const { return playing(); }
     std::string shownTimeForTests(double t) const { return shownTime(t); }
     std::string searchForTests() const { return m_search; }
     float fieldStartForTests() const { return m_fieldStart; }
@@ -671,7 +688,9 @@ private:
         std::string media;
         qd_id nested = 0;  // the sequence it shows
         std::size_t track = 0;
-        bool fx = false;
+        bool fx = false;       // it carries effects: of the picture, or of the sound on a sound track
+        bool changed = false;  // its place, size, opacity or level is not as it was
+        int channels = 0;      // Audio Channels: 0 as recorded, 1 left, 2 right, 3 swapped, 4 mono
         bool adjusts = false;  // a clip used as an adjustment layer: it can be itself again
         bool enabled = true;
         double speed = 1;                      // board ClipTypes: "[150 %]", "[-100 %]" when reversed
@@ -712,9 +731,9 @@ private:
         qd_id id = 0;
         int item = -1;  // index into m_media
         bool sequence = false;  // id is a sequence of the project
-        std::string name, rate, start, duration, video, codec;
+        std::string name, rate, start, end, duration, video, codec;
         bool offline = false;
-        double rateNum = 0, seconds = 0;
+        double rateNum = 0, startNum = 0, seconds = 0;
         long long pixels = 0;
     };
     struct SequenceView {
@@ -931,13 +950,100 @@ private:
     void applyAuto(double intensity);
     struct AutoTone { qd_id clip = 0; qd_tone tone{}; double intensity = 50; };
     std::optional<AutoTone> m_auto;
+    // A colour taken from the clip's picture before an effect (Effect Controls' dropper): of which clip, before which effect.
+    struct Picked {
+        qd_id clip = 0, effect = 0;
+        std::function<void(const std::array<double, 3>&)> take;
+    } m_colourTaker;
+    void paintEffectPoints();  // the places an effect's settings name, on the picture, to be pulled there
+    bool clipPoint(float x, float y, double& px, double& py) const;  // a place on the Program monitor, in the clip's picture
+    bool screenPoint(double px, double py, float& x, float& y) const;
+    // ColourPicker.cpp
+    struct ColourPick {
+        std::array<double, 3> first{}, now{};    // straight sRGB
+        double hue = 0, sat = 0, value = 0;      // kept apart, so a grey keeps its hue while it is looked for
+        std::string hex;
+        std::function<void(const std::array<double, 3>&)> set;
+    } m_colourPick;
+    void pickFrom(const std::array<double, 3>& now, std::function<void(const std::array<double, 3>&)> set);
+    void colourPicking(const std::array<double, 3>& to, bool figures);
+    void paintColourPicker(const Rect& card);
+    void closeColourPicker(bool keep);
     std::string m_pick;                          // what the next click on the picture is for: "wb", "key", or nothing
     Rect m_picture{0, 0, 0, 0};                  // the frame on the Program monitor
     std::pair<std::string, int> m_curveHeld{"", -1};
     int m_curveChannel = 0;
     float m_lumScroll = 0, m_lumLength = 0;
     void paintScopes(const Rect& b);
+    // TrackMixer.cpp
     void paintAudioMixer(const Rect& b);
+    static const qd::Json& soundEffects();  // every sound effect: type, name, category
+    void paintKnob(const std::string& id, float cx, float cy, float radius, double t, bool fromMiddle, bool live, std::function<void(double)> set,
+                   std::function<void()> let, std::function<void()> home);
+    struct StripLevel { std::array<float, 2> heard{}, now{}, held{}; };
+    std::map<qd_id, StripLevel> m_stripLevels;
+    struct Riding {  // a level that is being written while the sequence plays
+        qd_id strip = 0;
+        bool pan = false;
+        int mode = 0;
+        double from = 0, last = 0, value = 0;
+        std::vector<double> points;  // time, value, time, value...
+        bool byHand = false;
+    };
+    std::vector<Riding> m_riding;
+    bool m_mixerPlaying = false;
+    void moveLevel(const qd::Json& strip, bool pan, double v);
+    void releaseLevel(qd_id strip, bool pan);
+    void endRide(std::size_t i);
+    bool mixerTick(bool playing);
+    std::chrono::steady_clock::time_point m_mixerSeen{};
+    std::map<qd_id, std::pair<int, int>> m_mixerPick;  // which slot of a strip is set below, and which of its settings
+    float m_mixerX = 0, m_mixerY = 0;
+    qd_id m_armed = 0;  // the track the mixer records on
+    // SoundWindow.cpp: a window for one sound effect of a clip or of a strip
+    struct SoundParam {
+        std::string label;
+        double value = 0, first = 0;  // first: what it came with
+        audiofx::Limits limits;
+        bool keyed = false;
+    };
+    struct SoundView {
+        qd_id owner = 0, effect = 0;
+        bool strip = false, on = true;  // the owner is a strip of the mixer, not a clip
+        std::string type, name, place;
+        int number = 0;       // its place among the owner's effects
+        double local = 0;     // the playhead, in the owner's own time
+        std::vector<std::string> order;
+        std::map<std::string, SoundParam> params;
+    };
+    std::optional<SoundView> soundView(qd_id owner, qd_id effect) const;
+    void openSoundWindow(qd_id owner, qd_id effect);
+    static bool isSoundWindow(const std::string& panel);
+    std::string soundWindowTitle(const std::string& panel) const;
+    void closeLostSoundWindows();
+    unsigned m_soundStamp = 0;
+    void paintSoundWindow(const std::string& panel, const Rect& b);
+    void paintAnalogDelay(const SoundView& v, const Rect& r);
+    void paintHardLimiter(const SoundView& v, const Rect& r);
+    void paintMultiband(const SoundView& v, const Rect& r);
+    void paintDynamicsCurve(const SoundView& v, const Rect& r);
+    void paintGraphicEq(const SoundView& v, const Rect& r);
+    void sendSound(const SoundView& v, const std::string& key, double value);
+    void soundSlider(const SoundView& v, const std::string& key, const std::string& label, const Rect& r);
+    void soundSwitch(const SoundView& v, const std::string& key, const std::string& label, float x, float y);
+    void soundRadio(const std::string& id, float x, float y, bool on, const std::string& label, std::function<void()> pick);
+    struct SoundSpectrum {
+        std::vector<float> db;
+        double position = -1;
+        unsigned stamp = 0;
+        bool after = false;
+        std::chrono::steady_clock::time_point made{};
+    };
+    std::map<qd_id, SoundSpectrum> m_spectra;
+    const std::vector<float>& soundSpectrum(const SoundView& v, bool after);
+    std::map<qd_id, float> m_soundScroll;
+    std::map<qd_id, bool> m_soundTab;  // Dynamics Processing: Settings instead of the curve
+    std::map<qd_id, int> m_soundPoint;
     void paintEssentialSound(const Rect& b);
     // Captions and Graphics workspace (Graphics.cpp)
     struct TextLayer {
@@ -1223,7 +1329,8 @@ private:
             }
         return false;
     }
-    int m_sortColumn = 0;  // ProjectList's headers: 0 Name, 1 Frame rate, 2 Media start, 3 Media duration, 4 Video info, 5 Codec
+    int m_sortColumn = 0;  // ProjectList's headers: 0 Name, 1 Frame rate, 2 Media start, 3 Media duration, 4 Video info, 5 Codec, 6 Media end
+    float m_projectNameW = 230, m_projectAcross = 0;  // how wide the name is, and how far the other columns are moved
     bool m_sortUp = true;
     void paintTimeline(const Rect& b);
     void paintProperties(const Rect& b);
@@ -1240,10 +1347,15 @@ private:
         float y = 0;
     };
     std::vector<EffectRow> m_effectRows;   // the bars of the added effects, as the last paint put them
+    std::set<std::string> m_effectSliders;  // the settings whose slider is open
+    std::set<qd_id> m_scaleApart;           // clips whose height and width are scaled apart
     std::set<std::string> m_effectsClosed;
     std::string m_effectChosen;
     qd_id m_effectClip = 0;
     float m_effectScroll = 0, m_effectLength = 0, m_effectDropAt = -1;
+    std::array<double, 2> m_effectSpan{0, 1};  // the part of the clip Effect Controls shows along its timeline
+    qd_id m_effectSpanOf = 0;
+    double m_hearUntil = -1;  // where Play the audio of this clip stops
     void paintMarkers(const Rect& b);
     void paintHistory(const Rect& b);
     void paintInfo(const Rect& b);
@@ -1264,6 +1376,7 @@ private:
         std::string title;                         // "edit-text": the card's title
         std::function<void(const std::string&)> onText;  // "edit-text": what OK does with the text
         std::chrono::steady_clock::time_point openedAt{};  // the fade-in (Motion.h)
+        std::shared_ptr<void> hold;                // lives as long as the card: the undo step of what is done in it
     };
     void askText(const std::string& title, const std::string& value, std::function<void(const std::string&)> done);
     // Copy fills this and nothing else reads it: the last copied clip's attributes as the engine reports them
@@ -1704,7 +1817,18 @@ private:
     // be honoured and every other row was greyed out rather than lying about what it would do.
     double fitPxPerSec() const;
     void setZoomPercent(double percent);  // 0 means Fit
-    std::string zoomLabel() const;
+    // How near a monitor looks at its picture (Panels.cpp): 0 the whole of it, else percent, 100 being a pixel of the picture
+    // on a pixel of the screen; and how far the view is carried from the middle, in design px.
+    struct View { double percent = 0; float dx = 0, dy = 0; };
+    enum LookAt { LookProgram, LookSource, LookReference };
+    std::array<View, 3> m_look;
+    float m_lookScale = 1;  // the window's scale at the last paint
+    Rect lookRect(LookAt which, const Rect& room, double width, double height);  // where the whole picture then stands
+    void lookBars(LookAt which, const Rect& room, const Rect& picture);          // the bars that carry the view, while it is larger
+    void lookChip(LookAt which, const std::string& id, const Rect& r);           // "Fit", "100%" and the rest
+    void lookNearer(LookAt which, const Rect& room, const Rect& picture, float notches);  // about the pointer
+    static std::string lookLabel(const View& l) { return l.percent <= 0 ? std::string("Fit") : std::to_string(int(std::lround(l.percent))) + "%"; }
+    Rect m_pictureSeen{0, 0, 0, 0};  // the part of m_picture that is on the Program monitor
     std::string projectFileName() const;
 
     Host& m_host;
@@ -1825,6 +1949,7 @@ public:
     struct DeviceList {
         std::mutex m;
         qd::Json devices = qd::Json::array();
+        qd::Json inputs = qd::Json::array();  // the microphones
         bool asking = false, fresh = false;
         std::chrono::steady_clock::time_point at{};
     };
@@ -1854,7 +1979,7 @@ private:
     long long m_frameIndex = -2;
     unsigned long long m_framePicture = 0;  // qd_playback_picture of what m_frame holds
     unsigned long long m_seenPicture = 0;   // and of the one tick() has asked a paint for
-    int m_soundKind = 0, m_scopeBright = 1, m_scopeDepth = 32;
+    int m_scopeBright = 1, m_scopeDepth = 32;
     unsigned m_scopeShow = 4;  // Draft Scopes: 1 vectorscope YUV, 2 histogram, 4 parade, 8 waveform
     bool m_scopeWaveRgb = false;
     long long m_scopeKey = -1;
@@ -1863,7 +1988,9 @@ private:
         std::vector<std::uint8_t> rgba;
     };
     std::vector<ScopeImage> m_scopes;
-    double m_lastLufs = -100;
+    std::map<qd_id, double> m_matched;  // Essential Sound: the clips matched to a loudness, and to which
+    std::set<std::string> m_soundFolded;
+    float m_soundPanelScroll = 0, m_soundPanelLength = 0;
     std::string m_transcriptSearch;
     float m_textScroll = 0;
     bool m_graphicsEdit = false;

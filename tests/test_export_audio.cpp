@@ -6,6 +6,7 @@
 #include <functional>
 #include <string>
 
+#include "qd/audio/AudioEffects.h"
 #include "qd/media/ExportFormats.h"
 #include "qd/media/Media.h"
 #include "qd/render/Renderer.h"
@@ -122,6 +123,50 @@ AUTEST(export_audio_every_offered_format_writes_a_file_a_reader_opens) {
         fs::remove(path, ec);
     }
     AUCHECK(written > 0);
+}
+
+// The echoes of a clip's own delay are heard after the clip has ended, for as long as they last, and no longer; and a
+// mix made in small pieces is the mix made in one.
+AUTEST(an_echo_goes_on_after_its_clip_has_ended) {
+    if (!mediaBackendAvailable()) return;
+    const std::string tone = toneFile();
+    AUCHECK(!tone.empty());
+    if (tone.empty()) return;
+    Sound sound(tone);
+    Renderer r(*sound.project);
+    const auto level = [&](double from, double seconds) {
+        auto a = r.renderAudio(*sound.seq, Rational(int64_t(from * 1000), 1000), size_t(seconds * 48000));
+        AUCHECK(a.ok());
+        return a ? a.value().peak() : -1.0f;
+    };
+    const auto played = [&](double from, double to) {  // as playback asks: one piece after another
+        float most = 0;
+        for (int at = 0; at < 48000 * 2; at += 1024) {
+            auto a = r.renderAudio(*sound.seq, Rational(at, 48000), 1024);
+            AUCHECK(a.ok());
+            if (a && at >= int(from * 48000) && at + 1024 <= int(to * 48000)) most = std::max(most, a.value().peak());
+        }
+        return most;
+    };
+    AUCHECK(level(0.2, 0.5) > 0.2f && played(1.05, 1.9) == 0.0f);  // nothing follows a clip without one
+    auto fx = AudioEffectRegistry::instance().create("afx.delay");
+    fx->set("time", 300);
+    fx->set("feedback", 0);
+    fx->set("mix", 50);
+    auto clip = sound.seq->audioTracks[0]->clips[0];
+    clip->audioEffects.push_back(fx);
+    sound.seq->touch();
+    AUCHECK(std::fabs(chainTailSeconds(clip->audioEffects) - 0.3) < 1e-6);
+    AUCHECK(played(1.05, 1.25) > 0.1f);   // the one echo of its last moments
+    AUCHECK(played(1.35, 1.9) == 0.0f);   // and then it is over
+    fx->set("feedback", 50);
+    AUCHECK(chainTailSeconds(clip->audioEffects) > 2.5);
+    AUCHECK(played(1.35, 1.6) > 0.05f);
+    clip->fadeOut = Rational(1, 4);  // a clip that has faded out has no echo left to hear
+    AUCHECK(played(1.05, 1.6) < 1e-4f);
+    clip->fadeOut = Rational(0);
+    fx->setEnabled(false);
+    AUCHECK(chainTailSeconds(clip->audioEffects) == 0 && played(1.05, 1.9) == 0.0f);
 }
 
 AUTEST(export_audio_refuses_an_encoder_this_build_does_not_have) {

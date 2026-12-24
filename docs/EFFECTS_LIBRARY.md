@@ -2,11 +2,11 @@
 
 > هذا الملف يُولَّد تلقائياً من المحرك نفسه: `python3 tools/gen_effects_doc.py build/qdraft-cli`
 
-- مؤثرات فيديو: **75**
+- مؤثرات فيديو: **120**
 - انتقالات: **104**
 - مولّدات وعُقد تركيب: **7**
-- مؤثرات صوت: **37**
-- تعمل على كرت الشاشة (GPU): **180**، والباقي على المعالج (CPU) بنتائج مطابقة
+- مؤثرات صوت: **43**
+- تعمل على كرت الشاشة (GPU): **225**، والباقي على المعالج (CPU) بنتائج مطابقة
 
 عمود "يقابل في أدوبي" هو ما يستخدمه مستورد ملفات بريمير وأفتر إفكتس لتحويل المؤثر تلقائياً إلى مقابله عندنا.
 
@@ -22,6 +22,12 @@
 | Sharpen | `fx.blur.sharpen` | Sharpen | ✅ |
 | Unsharp Mask | `fx.blur.unsharp_mask` | Unsharp Mask | ✅ |
 | Camera Blur | `fx.blur.camera_blur` | Camera Blur | ✅ |
+| Bokeh Blur | `fx.blur.bokeh` | Bokeh Blur | ✅ |
+| Focus Blur | `fx.blur.focus` | Focus Blur | ✅ |
+| Compound Blur | `fx.blur.compound` | Compound Blur | ✅ |
+| Channel Blur | `fx.blur.channel` | Channel Blur | ✅ |
+| Radial Blur | `fx.blur.radial` | Radial Blur | ✅ |
+| Reduce Interlace Flicker | `fx.blur.interlace_flicker` | Reduce Interlace Flicker | ✅ |
 
 ### Color Correction
 
@@ -41,6 +47,7 @@
 | Vibrance | `fx.color.vibrance` | — | ✅ |
 | Colour Pass | `fx.color.color_pass` | Colour Pass | ✅ |
 | Change to Colour | `fx.color.change_to_color` | Change to Colour | ✅ |
+| ASC CDL | `fx.color.asc_cdl` | ASC CDL | ✅ |
 | Color Space Transform | `fx.color.cst` | Color Space Transform | CPU |
 
 ### Distort
@@ -55,6 +62,9 @@
 | Wave Warp | `fx.distort.wave_warp` | Wave Warp | ✅ |
 | Spherize | `fx.distort.spherize` | Spherize | ✅ |
 | Warp Stabilizer | `fx.distort.warp_stabilizer` | Warp Stabilizer | ✅ |
+| Magnify | `fx.distort.magnify` | Magnify | ✅ |
+| Turbulent Displace | `fx.distort.turbulent_displace` | Turbulent Displace | ✅ |
+| Camera Shake | `fx.distort.camera_shake` | Camera Shake | ✅ |
 
 ### Basic
 
@@ -76,6 +86,13 @@
 | Find Edges | `fx.stylize.find_edges` | Find Edges | ✅ |
 | Replicate | `fx.stylize.replicate` | Replicate | ✅ |
 | Strobe Light | `fx.stylize.strobe_light` | Strobe Light | ✅ |
+| Motion Tile | `fx.stylize.motion_tile` | Motion Tile | ✅ |
+| Clone | `fx.stylize.clone` | Clone | ✅ |
+| Long Shadow | `fx.stylize.long_shadow` | Long Shadow | ✅ |
+| Stroke | `fx.stylize.stroke` | Stroke | ✅ |
+| Color Emboss | `fx.stylize.color_emboss` | Color Emboss | ✅ |
+| Roughen Edges | `fx.stylize.roughen_edges` | Roughen Edges | ✅ |
+| Brush Strokes | `fx.stylize.brush_strokes` | Brush Strokes | ✅ |
 
 ### Adjust
 
@@ -85,6 +102,7 @@
 | Channel Mixer | `fx.channel.channel_mixer` | Channel Mixer | ✅ |
 | Extract | `fx.adjust.extract` | Extract | ✅ |
 | ProcAmp | `fx.adjust.proc_amp` | ProcAmp | ✅ |
+| Lighting Effects | `fx.adjust.lighting` | Lighting Effects | ✅ |
 
 ### Image Control
 
@@ -92,6 +110,7 @@
 |---|---|---|---|
 | Black & White | `fx.image.black_white` | Black & White | ✅ |
 | Gamma Correction | `fx.image.gamma_correction` | Gamma Correction | ✅ |
+| Color Replace | `fx.image.color_replace` | Color Replace | ✅ |
 
 ### Channel
 
@@ -122,6 +141,8 @@
 | Crop | `fx.transform.crop` | Crop | ✅ |
 | Flip | `fx.transform.flip` | Horizontal Flip | ✅ |
 | Auto Reframe | `fx.transform.auto_reframe` | Auto Reframe | ✅ |
+| Rounded Crop | `fx.transform.rounded_crop` | Rounded Crop | ✅ |
+| Edge Feather | `fx.transform.edge_feather` | Edge Feather | ✅ |
 
 ### Keying
 
@@ -131,6 +152,8 @@
 | Luma Key | `fx.keying.luma_key` | Luma Key | ✅ |
 | Track Matte Key | `fx.keying.track_matte_key` | Track Matte Key | ✅ |
 | Object Mask | `fx.keying.object_mask` | Object Mask | ✅ |
+| Color Key | `fx.keying.color_key` | Color Key | ✅ |
+| Alpha Adjust | `fx.keying.alpha_adjust` | Alpha Adjust | ✅ |
 
 ### Noise & Grain
 
@@ -149,6 +172,8 @@
 | Grid | `fx.generate.grid` | Grid | ✅ |
 | Ramp | `fx.generate.ramp` | Ramp | ✅ |
 | Lens Flare | `fx.generate.lens_flare` | Lens Flare | ✅ |
+| Lightning | `fx.generate.lightning` | Lightning | ✅ |
+| Gradient | `fx.generate.gradient` | Gradient | ✅ |
 
 ### Transition
 
@@ -156,6 +181,7 @@
 |---|---|---|---|
 | Linear Wipe | `fx.transition.linear_wipe` | Linear Wipe | ✅ |
 | Radial Wipe | `fx.transition.radial_wipe` | Radial Wipe | ✅ |
+| Block Dissolve | `fx.transition.block_dissolve` | Block Dissolve | ✅ |
 
 ### Time
 
@@ -164,18 +190,47 @@
 | Posterize Time | `fx.time.posterize_time` | Posterize Time | ✅ |
 | Echo | `fx.time.echo` | Echo | ✅ |
 
-### Technical
+### Lights & Glows
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
-| Linear Overlay | `fx.linear.overlay` | — | CPU |
+| Echo Glow | `fx.light.echo_glow` | Echo Glow | ✅ |
+| Edge Glow | `fx.light.edge_glow` | Edge Glow | ✅ |
+| Glint | `fx.light.glint` | Glint | ✅ |
+| Light Leaks | `fx.light.light_leaks` | Light Leaks | ✅ |
+| RGB Split | `fx.light.rgb_split` | RGB Split | ✅ |
+| Volumetric Rays | `fx.light.volumetric_rays` | Volumetric Rays | ✅ |
+| Wonder Glow | `fx.light.wonder_glow` | Wonder Glow | ✅ |
 
 ### Video
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
 |---|---|---|---|
+| SDR Conform | `fx.video.sdr_conform` | SDR Conform | ✅ |
 | Clip Name | `fx.video.clip_name` | Clip Name | ✅ |
 | Timecode | `fx.video.timecode` | Timecode | ✅ |
+
+### Immersive Video
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| VR Blur | `fx.vr.blur` | VR Blur | ✅ |
+| VR Glow | `fx.vr.glow` | VR Glow | ✅ |
+| VR Sharpen | `fx.vr.sharpen` | VR Sharpen | ✅ |
+| VR De-Noise | `fx.vr.denoise` | VR De-Noise | ✅ |
+| VR Chromatic Aberrations | `fx.vr.chromatic_aberrations` | VR Chromatic Aberrations | ✅ |
+| VR Color Gradients | `fx.vr.color_gradients` | VR Color Gradients | ✅ |
+| VR Digital Glitch | `fx.vr.digital_glitch` | VR Digital Glitch | ✅ |
+| VR Fractal Noise | `fx.vr.fractal_noise` | VR Fractal Noise | ✅ |
+| VR Rotate Sphere | `fx.vr.rotate_sphere` | VR Rotate Sphere | ✅ |
+| VR Plane to Sphere | `fx.vr.plane_to_sphere` | VR Plane to Sphere | ✅ |
+| VR Projection | `fx.vr.projection` | VR Projection | ✅ |
+
+### Technical
+
+| المؤثر | المعرّف (type) | يقابل في أدوبي | GPU |
+|---|---|---|---|
+| Linear Overlay | `fx.linear.overlay` | — | CPU |
 
 ## الانتقالات
 
@@ -383,12 +438,15 @@
 | DeEsser | `afx.deesser` | DeEsser |
 | Dynamics | `afx.dynamics` | Dynamics |
 | Multiband Compressor | `afx.multiband_compressor` | Multiband Compressor |
+| Dynamics Processing | `afx.dynamics_processing` | Dynamics Processing |
+| Tube-modeled Compressor | `afx.tube_compressor` | Tube-modeled Compressor |
 
 ### Delay and Echo
 
 | المؤثر | المعرّف (type) | يقابل في أدوبي |
 |---|---|---|
 | Delay | `afx.delay` | Delay |
+| Analog Delay | `afx.analog_delay` | Analog Delay |
 
 ### Filter and EQ
 
@@ -401,6 +459,7 @@
 | Notch Filter | `afx.notch` | Notch Filter |
 | Bass | `afx.bass` | Bass |
 | Treble | `afx.treble` | Treble |
+| Graphic Equalizer (10 Bands) | `afx.graphic_eq` | Graphic Equalizer (10 Bands) |
 
 ### Modulation
 
@@ -419,6 +478,7 @@
 | DeNoise | `afx.denoise` | DeNoise |
 | DeReverb | `afx.dereverb` | DeReverb |
 | Enhance Speech | `afx.enhance_speech` | Enhance Speech |
+| Automatic Click Remover | `afx.click_remover` | Automatic Click Remover |
 
 ### Reverb
 
@@ -432,6 +492,7 @@
 |---|---|---|
 | Distortion | `afx.distortion` | Distortion |
 | Invert | `afx.invert` | Invert |
+| Vocal Enhancer | `afx.vocal_enhancer` | Vocal Enhancer |
 
 ### Stereo Imagery
 

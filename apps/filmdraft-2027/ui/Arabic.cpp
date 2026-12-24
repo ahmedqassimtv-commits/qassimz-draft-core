@@ -8,15 +8,15 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
+#include "ArabicEffects.h"
 #include "Editor.h"
 
 namespace fd {
 
 namespace {
-struct Pair {
-    std::string_view en, ar;
-};
+using Pair = ArabicPair;
 // Read off boards RTL-Home and RTL-Main, pair by pair.
 // The owner's glossary (approved 20 December, page 1 of the string list): one Arabic word per concept, and every
 // other entry follows these. A term corrected here is corrected everywhere it is used, because the table is the only
@@ -813,6 +813,119 @@ constexpr Pair kStrings[] = {
     {"Playback Resolution", "دقة التشغيل"},
     {"Show Guides", "إظهار الأدلة"},
     {"Show Rulers", "إظهار المساطر"},
+    {"Presets:", "الإعدادات الجاهزة:"},
+    {"(Custom)", "(مخصص)"},
+    {"Save Preset", "حفظ كإعداد جاهز"},
+    {"Delete Preset", "حذف الإعداد الجاهز"},
+    {"Only a preset you saved can be deleted.", "لا يُحذف إلا إعداد حفظته بنفسك."},
+    {"Slapback", "ارتداد سريع"},
+    {"Canyon", "وادٍ"},
+    {"Worn Tape", "شريط قديم"},
+    {"Old Radio Room", "غرفة راديو قديمة"},
+    {"Rising Feedback", "ارتجاع متصاعد"},
+    {"Online Video", "فيديو للإنترنت"},
+    {"Loud", "عالٍ"},
+    {"Clear Speech", "كلام واضح"},
+    {"Even Music", "موسيقى متوازنة"},
+    {"Tight Low End", "جهير محكم"},
+    {"Gentle 2:1 above -20 dB", "ضغط لطيف 2:1 فوق -20 ديسيبل"},
+    {"Voice, Even and Quiet Between", "صوت متساوٍ وهادئ بين الكلام"},
+    {"Hard Stop at -12 dB", "حد صارم عند -12 ديسيبل"},
+    {"Small Room", "غرفة صغيرة"},
+    {"Hall", "قاعة"},
+    {"Eighth at 120", "ثُمن على سرعة 120"},
+    {"Single Echo", "صدى واحد"},
+    {"Thresh.", "العتبة"},
+    {"Margin", "الهامش"},
+    {"Crossover", "الفواصل"},
+    {"Spectrum on Input", "طيف الدخل"},
+    {"Link Band Controls", "ربط ضوابط النطاقات"},
+    {"Segment", "الجزء"},
+    {"Limit", "تحديد"},
+    {"Compress", "ضغط"},
+    {"Expand", "توسيع"},
+    {"Remove Point", "إزالة نقطة"},
+    {"It holds eight points at most.", "يتسع لثماني نقاط على الأكثر."},
+    {"It needs two points.", "يحتاج إلى نقطتين."},
+    {"Peak", "الذروة"},
+    {"Bypass", "تجاوز"},
+    {"No sound at the playhead", "لا صوت عند مؤشر التشغيل"},
+    {"In: L, R  |  Out: L, R", "الدخل: يسار، يمين  |  الخرج: يسار، يمين"},
+    {"Send", "إرسال"},
+    {"Click to set it below, right-click for more", "انقر لضبطه بالأسفل، وبالزر الأيمن للمزيد"},
+    {"Click to add one", "انقر لإضافة واحد"},
+    {"Edit…", "تحرير…"},
+    {"Create Submix", "إنشاء مزيج فرعي"},
+    {"Add Submix", "إضافة مزيج فرعي"},
+    {"Delete Submix", "حذف المزيج الفرعي"},
+    {"Rename Submix", "إعادة تسمية المزيج الفرعي"},
+    {"Pre-Fader", "قبل المستوى"},
+    {"Read", "قراءة"},
+    {"Latch", "تثبيت"},
+    {"Touch", "لمس"},
+    {"Write", "كتابة"},
+    {"Clear Keyframes", "مسح المفاتيح"},
+    {"Enable Track for Recording", "تفعيل المسار للتسجيل"},
+    {"Mute Track", "كتم المسار"},
+    {"Solo Track", "إفراد المسار"},
+    {"Press R on the track to record on first.", "اضغط R على المسار المطلوب التسجيل عليه أولًا."},
+    {"Loop", "تكرار"},
+    {"Record", "تسجيل"},
+    {"Show/Hide Effects and Sends", "إظهار/إخفاء المؤثرات والإرسال"},
+    {"Open the effect in its own window", "فتح المؤثر في نافذته"},
+    {"submix not found", "المزيج الفرعي غير موجود"},
+    {"this submix already plays into that track", "هذا المزيج الفرعي يصب بالفعل في ذلك المسار"},
+    {"Open the file in the Source monitor", "فتح الملف في شاشة المصدر"},
+    {"This clip has no file of its own.", "هذا المقطع ليس له ملف خاص به."},
+    {"Show/Hide Timeline View", "إظهار/إخفاء عرض المخطط الزمني"},
+    {"All Properties", "كل الخصائص"},
+    {"Only Keyframed", "ذات المفاتيح فقط"},
+    {"Only Edited", "المعدّلة فقط"},
+    {"Filter Properties", "تصفية الخصائص"},
+    {"Play the audio of this clip", "تشغيل صوت هذا المقطع"},
+    {"Turn Uniform Scale off to set the width by itself.", "أوقف التحجيم الموحّد لضبط العرض وحده."},
+    {"What kind of sound is this clip?", "ما نوع الصوت في هذا المقطع؟"},
+    {"(Default)", "(افتراضي)"},
+    {"Lifts a voice out of its noise and its room.", "يرفع الصوت فوق ضوضائه وصدى مكانه."},
+    {"Matched to", "طوبق على"},
+    {"Target", "الهدف"},
+    {"High Tone", "نبرة عالية"},
+    {"Low Tone", "نبرة منخفضة"},
+    {"Ducking", "خفض تلقائي"},
+    {"Goes down while the other audio tracks are heard.", "ينخفض أثناء سماع المسارات الصوتية الأخرى."},
+    {"Generate Keyframes…", "إنشاء مفاتيح…"},
+    {"Mute", "كتم"},
+    {"Podcast Voice", "صوت بودكاست"},
+    {"Clearer Speech", "كلام أوضح"},
+    {"Warm and Close", "دافئ وقريب"},
+    {"Telephone", "هاتف"},
+    {"Old Radio", "راديو قديم"},
+    {"Next Room", "الغرفة المجاورة"},
+    {"Room for Speech", "مساحة للكلام"},
+    {"Deeper", "أعمق"},
+    {"Brighter", "أكثر سطوعًا"},
+    {"Through a Wall", "من خلف جدار"},
+    {"Close Up", "عن قرب"},
+    {"Dry Room", "غرفة جافة"},
+    {"Bathroom", "حمّام"},
+    {"Church", "كنيسة"},
+    {"Warehouse", "مستودع"},
+    {"Outside", "في الخارج"},
+    {"Heavy Reverb", "صدى كثيف"},
+    {"Balanced Male Voice", "صوت رجل متوازن"},
+    {"Balanced Female Voice", "صوت امرأة متوازن"},
+    {"Clean Up Noisy Dialogue", "تنظيف حوار به ضوضاء"},
+    {"Recorded in an Echoing Room", "مسجل في غرفة بها صدى"},
+    {"Background Music", "موسيقى خلفية"},
+    {"Even Volume", "مستوى متساوٍ"},
+    {"In a Room", "في غرفة"},
+    {"Far Away", "من بعيد"},
+    {"Wide and Soft", "واسع وناعم"},
+    {"Outside the Window", "خارج النافذة"},
+    {"Audio Type", "نوع الصوت"},
+    {"Loading fonts…", "جارٍ تحميل الخطوط…"},
+    {"Finding microphones…", "جارٍ البحث عن الميكروفونات…"},
+    {"Preparing effects on the graphics card…", "جارٍ تجهيز المؤثرات على كارت الشاشة…"},
     {"Snap in Program Monitor", "المحاذاة في شاشة البرنامج"},
     {"VIEW", "عرض"},
     {"Audio Clip Effect Editor", "محرّر مؤثرات مقطع الصوت"},
@@ -1170,6 +1283,7 @@ constexpr Pair kStrings[] = {
     {"Media duration", "مدة الوسائط"},
     {"Media not imported", "لم تُستورد الوسائط"},
     {"Media start", "بداية الوسائط"},
+    {"Media end", "نهاية الوسائط"},
     {"Memory", "الذاكرة"},
     {"Midtones", "الدرجات الوسطى"},
     {"Milliseconds", "مللي ثانية"},
@@ -1644,8 +1758,8 @@ constexpr Pair kStrings[] = {
     {"The layer was not added:", "لم تُضف الطبقة:"},
     {"The multicam sequence was not made.", "لم يُنشأ تسلسل الكاميرات المتعددة."},
     {"The panels draw the design's own label colours, so a colour chosen here would change nothing.", "اللوحات ترسم ألوان التسميات من التصميم نفسه، لذا لن يغيّر لون مختار هنا شيئًا."},
-    {"The program does not record yet, so nothing on this page can act.", "البرنامج لا يسجّل بعد، لذا لا شيء في هذه الصفحة يستطيع العمل."},
-    {"The program does not record yet, so there is no input for this to choose. It stays visible so the page reads as a person expects, and it will work when capture does.", "البرنامج لا يسجّل بعد، لذا لا يوجد إدخال ليختار منه هذا. يبقى ظاهرًا حتى تُقرأ الصفحة كما يتوقعها المستخدم، وسيعمل عند توفر الالتقاط."},
+    {"The chosen microphone is not connected: recording from the default one", "الميكروفون المختار غير متصل: التسجيل من الميكروفون الافتراضي"},
+    {"The program does not record from a camera or a tape, so nothing on this page can act. Voice-overs take their microphone from Audio Hardware.", "البرنامج لا يسجّل من كاميرا أو شريط، لذا لا شيء في هذه الصفحة يعمل. التعليق الصوتي يأخذ الميكروفون من صفحة عتاد الصوت."},
     {"The program never writes to the system fonts folder, so it cannot install a font for you. Put the font in the Windows fonts folder yourself and it appears in the list.", "البرنامج لا يكتب في مجلد خطوط النظام أبدًا، لذا لا يستطيع تثبيت خط لك. ضع الخط في مجلد خطوط Windows بنفسك وسيظهر في القائمة."},
     {"The project could not be opened:", "تعذّر فتح المشروع:"},
     {"The project was not saved:", "لم يُحفظ المشروع:"},
@@ -1801,10 +1915,15 @@ constexpr Prefix kPrefixes[] = {
 std::string arabicShown(std::string_view en) {
     // The glossary is looked up first: it is the word the owner settled for the concept, so it wins over any other
     // entry that happens to spell the same English word.
-    for (const auto& p : kGlossary)
-        if (p.en == en) return std::string(p.ar);
-    for (const auto& p : kStrings)
-        if (p.en == en) return std::string(p.ar);
+    // The first word to come in for a string stays. (Every line on the screen asks, at every frame: hence a table.)
+    static const auto words = [] {
+        std::unordered_map<std::string_view, std::string_view> all;
+        for (const auto& p : kGlossary) all.emplace(p.en, p.ar);
+        for (const auto& p : kStrings) all.emplace(p.en, p.ar);
+        for (const auto& p : arabicOfEffects()) all.emplace(p.en, p.ar);
+        return all;
+    }();
+    if (const auto it = words.find(en); it != words.end()) return std::string(it->second);
     for (const auto& p : kPrefixes)
         if (en.size() > p.en.size() && en.substr(0, p.en.size()) == p.en) {
             // After an Arabic word a number and its unit ("7.8 GB") would change places; a left-to-right mark holds them.

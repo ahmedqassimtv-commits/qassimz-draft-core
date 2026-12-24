@@ -1,4 +1,6 @@
 // EffectDraft Suite - C ABI implementation. The only translation unit whose symbols are exported.
+#include "qd/core/Loading.h"
+#include "qd/audio/Spectrum.h"
 #include "qd/audio/Pauses.h"
 #include "qd/media/ExportSelfCheck.h"
 #include "qassimz/draft.h"
@@ -11,7 +13,9 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -19,6 +23,7 @@
 #include <string>
 #include <thread>
 #include <tuple>
+#include <vector>
 
 #include "qd/gpu/Gpu.h"
 #include "qd/image/ImageOps.h"
@@ -99,6 +104,99 @@ Json keyframeKinds(const P& prop) {
         out.push(double(kind));
     }
     return out;
+}
+
+// An effect's settings in the order it declares them (they are kept by key).
+template <typename Settings>
+std::vector<const typename Settings::value_type*> asDeclared(const Settings& all) {
+    std::vector<const typename Settings::value_type*> out;
+    out.reserve(all.size());
+    for (const auto& one : all) out.push_back(&one);
+    std::ranges::stable_sort(out, {}, [](const auto* one) { return one->second.order; });
+    return out;
+}
+
+// Whether something every clip has - its place, size, turn, opacity and blending; its level and balance - is not as it was.
+bool adjusted(const Clip& c, bool picture) {
+    const auto same = [](Vec2 a, Vec2 b) { return a.x == b.x && a.y == b.y; };
+    if (!picture) return c.volumeDb.isAnimated() || c.volumeDb.valueAt(Time{}) != 0 || c.pan != 0;
+    const auto& m = c.motion;
+    if (m.position.isAnimated() || m.scale.isAnimated() || m.rotation.isAnimated() || m.anchor.isAnimated() || m.opacity.isAnimated()) return true;
+    return !same(m.position.valueAt(Time{}), {0, 0}) || !same(m.scale.valueAt(Time{}), {1, 1}) || m.rotation.valueAt(Time{}) != 0 ||
+           !same(m.anchor.valueAt(Time{}), {0, 0}) || m.opacity.valueAt(Time{}) != 1 || m.blend != BlendMode::Normal;
+}
+
+// What a setting is when the effect is put on: Effect Controls puts one setting back to it. Asked of the effect once.
+using Defaults = std::map<std::string, std::map<std::string, Json>>;
+const Json* defaultIn(Defaults& known, const std::string& type, const std::string& key, const std::function<std::map<std::string, Json>()>& ask) {
+    static std::mutex once;
+    const std::scoped_lock guard(once);
+    auto it = known.find(type);
+    if (it == known.end()) it = known.emplace(type, ask()).first;
+    const auto at = it->second.find(key);  // a map's values stay where they are, so this may be read after the lock
+    return at == it->second.end() ? nullptr : &at->second;
+}
+const Json* settingDefault(const std::string& type, const std::string& key) {
+    static Defaults known;
+    return defaultIn(known, type, key, [&] {
+        std::map<std::string, Json> out;
+        for (const auto& e : NodeRegistry::instance().entries())
+            if (e.type == type) {
+                const NodePtr fresh = e.factory();
+                for (const auto& [k, prm] : fresh->params()) {
+                    Json v = Json::array();
+                    if (prm.type == Param::Type::String) continue;
+                    if (prm.type == Param::Type::Vec2) for (const float x : {prm.v2.valueAt(Time(0)).x, prm.v2.valueAt(Time(0)).y}) v.push(double(x));
+                    else if (prm.type == Param::Type::Color) { const Color c = prm.c.valueAt(Time(0)); for (const float x : {c.r, c.g, c.b, c.a}) v.push(double(x)); }
+                    else v.push(double(prm.f.valueAt(Time(0))));
+                    out[k] = std::move(v);
+                }
+            }
+        return out;
+    });
+}
+const Json* audioSettingDefault(const std::string& type, const std::string& key) {
+    static Defaults known;
+    return defaultIn(known, type, key, [&] {
+        std::map<std::string, Json> out;
+        for (const auto& e : AudioEffectRegistry::instance().entries())
+            if (e.type == type) {
+                const AudioEffectPtr fresh = e.factory();
+                for (const auto& [k, prm] : fresh->params()) {
+                    Json v = Json::array();
+                    v.push(double(prm.value.valueAt(Time(0))));
+                    out[k] = std::move(v);
+                }
+            }
+        return out;
+    });
+}
+
+// A sound effect on a clip or a track: its settings at a time, with their names and limits, in the effect's own order.
+Json soundEffectJson(const AudioEffect& e, Time at) {
+    Json ej = Json::object();
+    ej["id"] = Json(e.id()); ej["type"] = e.type(); ej["enabled"] = e.enabled();
+    Json ps = Json::object();
+    for (const auto& [key, prm] : e.params()) ps[key] = double(prm.value.valueAt(at));
+    ej["params"] = std::move(ps);
+    Json info = Json::array();
+    for (const auto* setting : asDeclared(e.params())) {
+        const auto& [key, prm] = *setting;
+        Json pj = Json::object();
+        pj["key"] = key; pj["label"] = prm.label.empty() ? key : prm.label; pj["unit"] = prm.unit;
+        Json times = Json::array();
+        for (const auto& k : prm.value.keyframes()) times.push(k.time.toDouble());
+        pj["keyframes"] = std::move(times);
+        pj["kinds"] = keyframeKinds(prm.value);
+        if (const Json* first = audioSettingDefault(e.type(), key)) pj["default"] = *first;
+        pj["min"] = double(prm.minValue); pj["max"] = double(prm.maxValue); pj["value"] = double(prm.value.valueAt(at));
+        info.push(std::move(pj));
+    }
+    ej["info"] = std::move(info);
+    ej["name"] = e.type();
+    for (const auto& en : AudioEffectRegistry::instance().entries())
+        if (en.type == e.type()) ej["name"] = en.displayName;
+    return ej;
 }
 
 // One disk render cache for every open project (frames are stored by content, so projects can share them).
@@ -200,6 +298,7 @@ const char* qd_node_types_json(void) {
     try {
     Json arr = Json::array();
     for (const auto& e : NodeRegistry::instance().entries()) {
+        loading(e.displayName);
         NodePtr n = e.factory();
         Json j = Json::object();
         j["type"] = e.type;
@@ -457,6 +556,11 @@ int qd_sandbox_start(const char* dir) {
     g_sandbox = std::shared_ptr<MediaSandbox>(std::move(r.value()));
     return 1;
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+void qd_on_loading(void (*told)(const char* name, void* user), void* user) {
+    if (told) loadingListener() = [told, user](const std::string& name) { told(name.c_str(), user); };
+    else loadingListener() = nullptr;
 }
 
 int qd_plugins_scan(const char* directory) {
@@ -1010,6 +1114,16 @@ int qd_clip_set_channels(qd_project* p, qd_id seq, qd_id clip, int channels) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
+int qd_clip_set_sound_kind(qd_project* p, qd_id seq, qd_id clip, int kind) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (kind < -1 || kind > 3) return fail("unknown kind of sound");
+    auto r = p->editor->modifyClip(*s, clip, "Audio Type", [=](Clip& c) { c.soundKind = kind; });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
 int qd_clip_set_enabled(qd_project* p, qd_id seq, qd_id clip, int enabled) {
     try {
     auto s = seqOf(p, seq);
@@ -1133,7 +1247,8 @@ int qd_effect_remove(qd_project* p, qd_id seq, qd_id clip, qd_id effect) {
 int qd_clip_effect_edit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, const char* what, int value) {
     try {
     auto s = seqOf(p, seq);
-    if (!s || !clipOf(p, *s, clip)) return fail("clip not found");
+    const TrackPtr strip = s ? s->findStrip(clip) : nullptr;
+    if (!s || (!strip && !clipOf(p, *s, clip))) return fail("clip not found");
     const std::string op = what ? what : "";
     if (op != "enable" && op != "move" && op != "remove" && op != "reset") return fail("unknown edit '" + op + "'");
     bool found = false;
@@ -1151,6 +1266,26 @@ int qd_clip_effect_edit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, cons
         }
     };
     const char* label = op == "enable" ? (value ? "Turn Effect On" : "Turn Effect Off") : op == "move" ? "Reorder Effects" : op == "remove" ? "Remove Effect" : "Reset Effect";
+    const auto applySound = [&](std::vector<AudioEffectPtr>& chain) {
+        apply(chain,
+              [](const AudioEffect& e) -> AudioEffectPtr {
+                  AudioEffectPtr n = AudioEffectRegistry::instance().create(e.type());
+                  if (!n) return nullptr;
+                  Json j = n->toJson();
+                  j["id"] = e.toJson().at("id");
+                  j["enabled"] = e.enabled();
+                  return audioEffectFromJson(j);
+              },
+              [&](AudioEffect& e) { e.setEnabled(value != 0); });
+    };
+    if (strip) {
+        auto r = p->editor->editMixer(*s, label, [&]() -> Result<void> {
+            applySound(strip->audioEffects);
+            if (!found) return makeError("effect not found");
+            return {};
+        });
+        return r ? 1 : fail(r);
+    }
     auto r = p->editor->modifyClip(*s, clip, label, [&](Clip& c) {
         apply(c.effects,
               [](const Node& e) -> NodePtr {
@@ -1162,16 +1297,7 @@ int qd_clip_effect_edit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, cons
                   return nodeFromJson(j);
               },
               [&](Node& e) { e.setEnabled(value != 0); });
-        apply(c.audioEffects,
-              [](const AudioEffect& e) -> AudioEffectPtr {
-                  AudioEffectPtr n = AudioEffectRegistry::instance().create(e.type());
-                  if (!n) return nullptr;
-                  Json j = n->toJson();
-                  j["id"] = e.toJson().at("id");
-                  j["enabled"] = e.enabled();
-                  return audioEffectFromJson(j);
-              },
-              [&](AudioEffect& e) { e.setEnabled(value != 0); });
+        applySound(c.audioEffects);
     });
     if (!r) return fail(r);
     return found ? 1 : fail("effect not found");
@@ -1737,6 +1863,17 @@ const char* qd_audio_sync_measure_json(double seconds, int microphone) {
     } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
 }
 
+const char* qd_playback_strips_json(qd_playback* pb) {
+    try {
+    thread_local std::string text;
+    Json out = Json::object();
+    if (pb)
+        for (const auto& [id, peak] : pb->engine->stripLevels()) out[std::to_string(id)] = Json(Json::Array{double(peak[0]), double(peak[1])});
+    text = out.dump(0);
+    return text.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return "{}"; } catch (...) { g_error = "unhandled exception"; return "{}"; }
+}
+
 const char* qd_playback_stats_json(qd_playback* pb) {
     try {
     if (!pb) return "{}";
@@ -1835,7 +1972,10 @@ int qd_frame_export_image(qd_project* p, qd_id seq, double time, const char* pat
 const char* qd_fonts_json(void) {
     try {
     Json a = Json::array();
-    for (auto& f : text::fontFamilies()) a.push(f);
+    for (auto& f : text::fontFamilies()) {
+        loading(f);
+        a.push(f);
+    }
     g_scratch = a.dump(0);
     return g_scratch.c_str();
     } catch (const std::exception& e) { g_error = e.what(); return ""; } catch (...) { g_error = "unhandled exception"; return ""; }
@@ -1864,9 +2004,11 @@ int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, 
         key != "volume")
         return fail("unknown property '" + key + "'");
     bool found = effect == 0;
-    if (effect != 0)
-        for (auto& e : clipOf(p, *s, clip)->effects)
-            if (e->id() == effect && e->findParam(key)) found = true;
+    if (effect != 0) {
+        const Clip& c = *clipOf(p, *s, clip);
+        found = std::ranges::any_of(c.effects, [&](const auto& e) { return e->id() == effect && e->findParam(key); }) ||
+                std::ranges::any_of(c.audioEffects, [&](const auto& e) { return e->id() == effect && e->params().count(key); });
+    }
     if (!found) return fail("effect parameter not found: " + key);
     // The stopwatch off: the value at the playhead's keyframes is dropped and the property holds its current value.
     auto r = p->editor->modifyClip(*s, clip, "Animation off: " + key, [=](Clip& c) {
@@ -1881,6 +2023,12 @@ int qd_clip_clear_keyframes(qd_project* p, qd_id seq, qd_id clip, qd_id effect, 
             else keepF(c.volumeDb);
             return;
         }
+        for (auto& e : c.audioEffects)
+            if (e->id() == effect) {
+                AnimatedProperty<float>& a = e->param(key).value;
+                if (!a.keyframes().empty()) a.set(a.keyframes().front().value);
+                a.clearKeyframes();
+            }
         for (auto& e : c.effects) {
             if (e->id() != effect) continue;
             Param& pr = e->param(key);
@@ -1922,6 +2070,8 @@ static int keyframeEdit(qd_project* p, qd_id seq, qd_id clip, qd_id effect, cons
             else if (key == "volume") edit(c.volumeDb);
             return;
         }
+        for (auto& e : c.audioEffects)
+            if (e->id() == effect && e->params().count(key)) edit(e->param(key).value);
         for (auto& e : c.effects) {
             if (e->id() != effect || !e->findParam(key)) continue;
             Param& pr = e->param(key);
@@ -2359,6 +2509,11 @@ void qd_history_group(qd_project* p, int open, const char* label) {
     else p->editor->history().closeGroup(label ? label : "");
     } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
 }
+void qd_history_drop(qd_project* p) {
+    try {
+    if (p) p->editor->history().dropGroup();
+    } catch (const std::exception& e) { g_error = e.what(); } catch (...) { g_error = "unhandled exception"; }
+}
 int qd_undo(qd_project* p) { return p && p->editor->undo() ? 1 : fail("nothing to undo"); }
 int qd_redo(qd_project* p) { return p && p->editor->redo() ? 1 : fail("nothing to redo"); }
 const char* qd_undo_name(qd_project* p) {
@@ -2374,6 +2529,7 @@ namespace {
 std::mutex g_gpuMutex;
 std::string g_gpuError;   // why the device could not be made, once we know
 std::atomic<int> g_gpuKernels{0}, g_gpuCompiled{0};
+std::string g_gpuKernel;  // the one being compiled; under g_gpuMutex
 std::atomic<bool> g_gpuPrepared{false};  // the device exists, or never will, and its kernels are compiled
 bool g_gpuStarted = false;
 }  // namespace
@@ -2404,7 +2560,13 @@ void qd_gpu_prepare(void) {
         const qd::gpu::DevicePtr dev = qd::gpu::defaultDevice();  // may block on the driver; not the interface thread
         if (dev) {
             g_gpuKernels = dev->kernelCount();
-            for (int i = 0; i < g_gpuKernels; ++i, ++g_gpuCompiled) dev->prepareKernel(i);
+            for (int i = 0; i < g_gpuKernels; ++i, ++g_gpuCompiled) {
+                {
+                    std::lock_guard lock(g_gpuMutex);
+                    g_gpuKernel = dev->kernelName(i);
+                }
+                dev->prepareKernel(i);
+            }
         } else {
             std::lock_guard lock(g_gpuMutex);
             g_gpuError = "the graphics device could not be created";
@@ -2427,6 +2589,7 @@ const char* qd_gpu_status_json(void) {
     {
         std::lock_guard lock(g_gpuMutex);
         j["error"] = g_gpuError;
+        j["kernel"] = g_gpuKernel;
     }
     out = j.dump(0);
     return out.c_str();
@@ -3344,13 +3507,45 @@ qd_id qd_audio_effect_add(qd_project* p, qd_id seq, qd_id track, qd_id clip, con
         auto r = p->editor->modifyClip(*s, clip, "Add Audio Effect", [fj](Clip& c) { c.audioEffects.push_back(audioEffectFromJson(fj)); });
         return r ? id : fail(r);
     }
-    std::unique_lock guard(p->project->lock);  // track inserts aren't undoable yet: lock like an edit
-    TrackPtr t = s->findTrack(track);
+    TrackPtr t = s->findStrip(track);
     if (!t) return fail("track not found");
-    t->audioEffects.push_back(fx);
-    s->touch();
-    return id;
+    auto r = p->editor->editMixer(*s, "Add Audio Effect", [&]() -> Result<void> {
+        t->audioEffects.push_back(fx);
+        return {};
+    });
+    return r ? id : fail(r);
     } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
+}
+
+int qd_sound_spectrum(qd_project* p, qd_id seq, qd_id owner, qd_id effect, double time, int after, float* out, int bins) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !out || bins < 1 || bins > 4096) return 0;
+    std::shared_lock guard(p->project->lock);
+    const TrackPtr track = s->findTrack(owner);
+    ClipPtr clip = track ? track->clipAt(secs(time)) : s->findClip(owner).second;
+    if (!clip || clip->kind == Clip::Kind::Generator || clip->kind == Clip::Kind::Adjustment) return 0;
+    // From a little earlier than what is measured, so that the effects have settled.
+    const AudioFormat fmt{s->audioFormat.sampleRate, 2};
+    const std::size_t lead = std::size_t(fmt.sampleRate) / 4, n = lead + audio::kSpectrumFrames;
+    const Time start = secs(time) - Rational(int64_t(n), fmt.sampleRate);
+    auto sound = p->renderer->clipAudio(*clip, start, n, fmt);
+    if (!sound) return fail(sound.error().message);
+    // Copies: the ones that play keep what they hold.
+    const auto through = [&](const std::vector<AudioEffectPtr>& chain) {
+        for (const auto& e : chain) {
+            const bool here = e->id() == effect;
+            if (here && !after) return false;
+            if (const AudioEffectPtr copy = audioEffectFromJson(e->toJson())) copy->run(sound.value(), fmt.sampleRate, 0, clip->localTime(secs(time)));
+            if (here) return false;
+        }
+        return true;
+    };
+    if (through(clip->audioEffects) && track) (void)through(track->audioEffects);
+    const auto levels = audio::spectrum(sound.value(), fmt.sampleRate, bins);
+    std::copy(levels.begin(), levels.end(), out);
+    return bins;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
 int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id effect, const char* param, double v, double time) {
@@ -3373,11 +3568,13 @@ int qd_audio_effect_set(qd_project* p, qd_id seq, qd_id track, qd_id clip, qd_id
         if (!r) return fail(r);
         return ok ? 1 : fail("audio effect/parameter not found");
     }
-    std::unique_lock guard(p->project->lock);
-    TrackPtr t = s->findTrack(track);
-    if (!t || !apply(t->audioEffects)) return fail("audio effect/parameter not found");
-    s->touch();
-    return 1;
+    TrackPtr t = s->findStrip(track);
+    if (!t) return fail("track not found");
+    auto r = p->editor->editMixer(*s, "Audio Effect: " + key, [&]() -> Result<void> {
+        if (!apply(t->audioEffects)) return makeError("audio effect/parameter not found");
+        return {};
+    });
+    return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
@@ -3597,7 +3794,7 @@ Json timelineJson(const Sequence& s) {
             tj["id"] = Json(t->id); tj["name"] = t->name; tj["muted"] = t->muted; tj["locked"] = t->locked;
             tj["syncLocked"] = t->syncLocked;
             if (t->label) tj["label"] = t->label;
-            tj["solo"] = t->solo; tj["volumeDb"] = double(t->volumeDb); tj["pan"] = double(t->pan);
+            tj["solo"] = t->solo; tj["volumeDb"] = double(t->volumeDb.valueAt(Time{})); tj["pan"] = double(t->pan.valueAt(Time{}));
             Json cs = Json::array();
             for (const auto& c : t->clips) {
                 Json cj = Json::object();
@@ -3627,6 +3824,11 @@ Json timelineJson(const Sequence& s) {
                 Json fx = Json::array();
                 for (const auto& e : c->effects) fx.push(e->typeName());
                 cj["effects"] = std::move(fx);
+                Json heard = Json::array();
+                for (const auto& e : c->audioEffects) heard.push(e->type());
+                cj["audioEffects"] = std::move(heard);
+                if (adjusted(*c, t->type == TrackType::Video)) cj["adjusted"] = true;
+                if (static_cast<int64_t>(c->channels) != 0) cj["channels"] = static_cast<int64_t>(c->channels);
                 // The transition at the clip's in point, which the timeline draws and nothing else reported: a clip
                 // whose transition was set could not be read back, by a panel or by a test.
                 if (c->transitionIn) {
@@ -3832,6 +4034,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         j["motion"] = std::move(mo);
         j["volumeDb"] = double(c->volumeDb.valueAt(local));
         j["pan"] = double(c->pan);
+        j["soundKind"] = c->soundKind;
         j["channels"] = static_cast<int64_t>(c->channels);
         // The size a mask or a position on this clip is written in.
         int pw = s->width, ph = s->height;
@@ -3857,10 +4060,13 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
             for (const auto& en : NodeRegistry::instance().entries())
                 if (en.type == e->typeName()) ej["name"] = en.displayName;
             Json ps = Json::array();
-            for (const auto& [key, prm] : e->params()) {
+            for (const auto* setting : asDeclared(e->params())) {
+                const auto& [key, prm] = *setting;
                 Json pj = Json::object();
                 pj["key"] = key; pj["label"] = prm.label.empty() ? key : prm.label;
                 pj["min"] = prm.minValue; pj["max"] = prm.maxValue;
+                if (!prm.unit.empty()) pj["unit"] = prm.unit;
+                if (const Json* first = settingDefault(e->typeName(), key)) pj["default"] = *first;
                 Json kt = Json::array();
                 switch (prm.type) {
                 case Param::Type::Vec2: {
@@ -3873,6 +4079,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
                 }
                 case Param::Type::Color: {
                     pj["type"] = "color";
+                    if (prm.coded) pj["coded"] = true;
                     const Color cv = prm.c.valueAt(local);
                     Json a = Json::array(); a.push(double(cv.r)); a.push(double(cv.g)); a.push(double(cv.b)); a.push(double(cv.a));
                     pj["value"] = std::move(a);
@@ -3909,25 +4116,7 @@ const char* qd_bridge_call(qd_project* p, const char* request, const char* permi
         j["generator"] = std::move(gen);
         // Clip audio effects (Essential Sound, Audio Clip Effect Editor): type and parameter values.
         Json afx = Json::array();
-        for (const auto& e : c->audioEffects) {
-            Json ej = Json::object();
-            ej["id"] = Json(e->id()); ej["type"] = e->type(); ej["enabled"] = e->enabled();
-            Json ps = Json::object();
-            for (const auto& [key, prm] : e->params()) ps[key] = double(prm.value.valueAt(local));
-            ej["params"] = std::move(ps);
-            Json info = Json::array();  // the same parameters with their names and limits, in the effect's own order
-            for (const auto& [key, prm] : e->params()) {
-                Json pj = Json::object();
-                pj["key"] = key; pj["label"] = prm.label.empty() ? key : prm.label; pj["unit"] = prm.unit;
-                pj["min"] = double(prm.minValue); pj["max"] = double(prm.maxValue); pj["value"] = double(prm.value.valueAt(local));
-                info.push(std::move(pj));
-            }
-            ej["info"] = std::move(info);
-            ej["name"] = e->type();
-            for (const auto& en : AudioEffectRegistry::instance().entries())
-                if (en.type == e->type()) ej["name"] = en.displayName;
-            afx.push(std::move(ej));
-        }
+        for (const auto& e : c->audioEffects) afx.push(soundEffectJson(*e, local));
         j["audioEffects"] = std::move(afx);
         return result(j);
     }
@@ -4153,6 +4342,11 @@ void qd_export_use_previews(qd_project* p, int on) {
 }
 
 // ---------------------------------------------------------------- tracks and Premiere-style editing
+namespace {
+// A track's volume in dB or its balance, within what it can be.
+float levelIn(bool pan, double v) { return float(pan ? std::clamp(v, -1.0, 1.0) : std::clamp(v, -96.0, 15.0)); }
+}  // namespace
+
 int qd_track_remove(qd_project* p, qd_id seq, qd_id track) {
     try {
     auto s = seqOf(p, seq);
@@ -4165,19 +4359,160 @@ int qd_track_remove(qd_project* p, qd_id seq, qd_id track) {
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
-int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value) {
+int qd_track_hold_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value, int hold) {
     try {
     auto s = seqOf(p, seq);
     if (!s || !prop) return 0;
     std::unique_lock guard(p->project->lock);
-    TrackPtr t = s->findTrack(track);
+    TrackPtr t = s->findStrip(track);
     if (!t) return fail("track not found");
     const std::string k = prop;
-    if (k == "volume") t->volumeDb = float(std::clamp(value, -96.0, 15.0));
-    else if (k == "pan") t->pan = float(std::clamp(value, -1.0, 1.0));
-    else return fail("unknown track level: " + k);
+    if (k != "volume" && k != "pan") return fail("unknown track level: " + k);
+    std::optional<float>& held = k == "pan" ? t->heldPan : t->heldVolumeDb;
+    held = hold ? std::optional<float>(levelIn(k == "pan", value)) : std::nullopt;
     s->touch();
     return 1;
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_track_write_levels(qd_project* p, qd_id seq, qd_id track, const char* prop, double from, double to, const double* points, int count) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !prop) return 0;
+    TrackPtr t = s->findStrip(track);
+    if (!t) return fail("track not found");
+    const std::string k = prop;
+    if (k != "volume" && k != "pan") return fail("unknown track level: " + k);
+    if (count < 0 || (count > 0 && !points) || !(to >= from)) return fail("no levels to write");
+    std::vector<std::pair<double, double>> line;
+    for (int i = 0; i < count; ++i)
+        if (const double at = points[i * 2]; std::isfinite(at) && at >= from && at <= to && (line.empty() || at > line.back().first))
+            line.push_back({at, levelIn(k == "pan", points[i * 2 + 1])});
+    const auto kept = audio::thinned(line, k == "pan" ? 0.01 : 0.1);
+    auto r = p->editor->editMixer(*s, count ? "Write Automation" : "Clear Keyframes", [&]() -> Result<void> {
+        AnimatedProperty<float>& level = k == "pan" ? t->pan : t->volumeDb;
+        // What was playing at the two ends stays what it was outside of them.
+        const bool was = level.isAnimated();
+        const Time a = secs(from), b = secs(to);
+        const Time step = Rational(1, 100);
+        const float before = level.valueAt(a - step), after = level.valueAt(b + step);
+        const float still = level.valueAt(Time{});
+        const std::vector<Keyframe<float>> all = level.keyframes();
+        for (const auto& key : all)
+            if (key.time >= a && key.time <= b) level.removeKeyframe(key.time);
+        if (!kept.empty()) {
+            if (a > step) level.setKeyframe(a - step, before);
+            level.setKeyframe(b + step, after);
+        }
+        for (const auto& [at, v] : kept) level.setKeyframe(secs(at), float(v));
+        if (was && !level.isAnimated()) level.set(still);
+        return {};
+    });
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+qd_id qd_submix_add(qd_project* p, qd_id seq, const char* name) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->addSubmix(*s, name ? name : "");
+    return r ? r.value()->id : fail(r);
+    } catch (const std::exception& e) { g_error = e.what(); return 0; } catch (...) { g_error = "unhandled exception"; return 0; }
+}
+
+int qd_submix_remove(qd_project* p, qd_id seq, qd_id submix) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->removeSubmix(*s, submix);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_track_set_output(qd_project* p, qd_id seq, qd_id track, qd_id submix) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    auto r = p->editor->routeStrip(*s, track, submix);
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+int qd_track_set_send(qd_project* p, qd_id seq, qd_id track, int index, qd_id submix, double volume_db, double pan, int muted, int pre_fader) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return 0;
+    if (index < 0) return fail("send not found");
+    auto r = p->editor->setSend(*s, track, std::size_t(index), {submix, levelIn(false, volume_db), levelIn(true, pan), muted != 0, pre_fader != 0});
+    return r ? 1 : fail(r);
+    } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
+}
+
+const char* qd_mixer_json(qd_project* p, qd_id seq, double time) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s) return "[]";
+    std::shared_lock guard(p->project->lock);
+    const Time at = secs(std::max(0.0, time));
+    Json out = Json::array();
+    const auto strip = [&](const Track& t, const char* kind) {
+        Json j = Json::object();
+        j["id"] = Json(t.id);
+        j["kind"] = kind;
+        j["name"] = t.name;
+        j["label"] = t.label;
+        j["muted"] = t.muted;
+        j["solo"] = t.solo;
+        j["volumeDb"] = double(t.volumeAt(at));
+        j["pan"] = double(t.panAt(at));
+        j["stillVolumeDb"] = double(t.volumeDb.staticValue());
+        j["stillPan"] = double(t.pan.staticValue());
+        j["volumeAnimated"] = t.volumeDb.isAnimated();
+        j["panAnimated"] = t.pan.isAnimated();
+        j["automation"] = int64_t(t.automation);
+        j["output"] = Json(t.output);
+        Json sends = Json::array();
+        for (const Send& one : t.sends) {
+            Json sj = Json::object();
+            sj["to"] = Json(one.to);
+            sj["volumeDb"] = double(one.volumeDb);
+            sj["pan"] = double(one.pan);
+            sj["muted"] = one.muted;
+            sj["preFader"] = one.preFader;
+            sends.push(std::move(sj));
+        }
+        j["sends"] = std::move(sends);
+        Json fx = Json::array();
+        for (const auto& e : t.audioEffects) fx.push(soundEffectJson(*e, at));
+        j["effects"] = std::move(fx);
+        out.push(std::move(j));
+    };
+    for (const auto& t : s->audioTracks) strip(*t, "track");
+    for (const auto& t : s->submixes) strip(*t, "submix");
+    strip(*s->mix, "mix");
+    p->scratch = out.dump(0);
+    return p->scratch.c_str();
+    } catch (const std::exception& e) { g_error = e.what(); return "[]"; } catch (...) { g_error = "unhandled exception"; return "[]"; }
+}
+
+int qd_track_set_level(qd_project* p, qd_id seq, qd_id track, const char* prop, double value) {
+    try {
+    auto s = seqOf(p, seq);
+    if (!s || !prop) return 0;
+    TrackPtr t = s->findStrip(track);
+    if (!t) return fail("track not found");
+    const std::string k = prop;
+    if (k != "volume" && k != "pan") return fail("unknown track level: " + k);
+    const float v = levelIn(k == "pan", value);
+    auto r = p->editor->editMixer(*s, k == "pan" ? "Track Balance" : "Track Volume", [&]() -> Result<void> {
+        AnimatedProperty<float>& level = k == "pan" ? t->pan : t->volumeDb;
+        // The still value moves with the keyframes: Off plays it, and it is what remains when they are cleared.
+        if (level.isAnimated() && t->automation != Automation::Off) level.mapValues([by = v - level.staticValue(), pan = k == "pan"](float at) { return levelIn(pan, at + by); });
+        else level.set(v);
+        return {};
+    });
+    return r ? 1 : fail(r);
     } catch (const std::exception& e) { return fail(e.what()); } catch (...) { return fail("unhandled exception"); }
 }
 
@@ -4185,13 +4520,22 @@ int qd_track_set(qd_project* p, qd_id seq, qd_id track, const char* prop, int va
     try {
     auto s = seqOf(p, seq);
     if (!s || !prop) return 0;
-    std::unique_lock guard(p->project->lock);
-    TrackPtr t = s->findTrack(track);
+    TrackPtr t = s->findStrip(track);
     if (!t) return fail("track not found");
     const std::string k = prop;
-    if (k == "muted") t->muted = value != 0;
-    else if (k == "solo") t->solo = value != 0;
-    else if (k == "locked") t->locked = value != 0;
+    if (k == "muted" || k == "solo" || k == "automation") {
+        if (k == "automation" && (value < 0 || value > 4)) return fail("automation: 0 to 4");
+        const char* label = k == "solo" ? "Solo Track" : k == "automation" ? "Automation Mode" : t->type == TrackType::Video ? "Track Output" : "Mute Track";
+        auto r = p->editor->editMixer(*s, label, [&]() -> Result<void> {
+            if (k == "muted") t->muted = value != 0;
+            else if (k == "solo") t->solo = value != 0;
+            else t->automation = static_cast<Automation>(value);
+            return {};
+        });
+        return r ? 1 : fail(r);
+    }
+    std::unique_lock guard(p->project->lock);
+    if (k == "locked") t->locked = value != 0;
     else if (k == "syncLocked") t->syncLocked = value != 0;
     else return fail("unknown track property: " + k);
     s->touch();

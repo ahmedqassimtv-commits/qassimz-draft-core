@@ -230,6 +230,7 @@ public:
     // may lie inside each other; the outermost makes the step. A group in which nothing was pushed leaves nothing.
     void openGroup() { if (m_depth++ == 0) m_grouped = 0; }
     void closeGroup(const std::string& label = {});
+    void dropGroup();  // what the open group holds is undone and forgotten: Cancel
     void setLock(std::shared_mutex* l) { m_lock = l; }
     size_t size() const { return m_commands.size(); }
     // History panel: every step's name, oldest first, and how many of them are done (the rest can be redone).
@@ -270,6 +271,14 @@ public:
     // Tracks
     Result<TrackPtr> addTrack(Sequence& seq, TrackType type, const std::string& name = {});
     Result<void> removeTrack(Sequence& seq, ObjectId trackId);  // refuses a track that still holds clips
+    // Audio Track Mixer: `apply` changes what the strips are set to (levels, effects, outputs, sends, the submixes
+    // themselves), never a clip. One undo step.
+    Result<void> editMixer(Sequence& seq, const std::string& label, std::function<Result<void>()> apply);
+    Result<TrackPtr> addSubmix(Sequence& seq, const std::string& name = {});
+    Result<void> removeSubmix(Sequence& seq, ObjectId submix);  // what played into it plays into the mix
+    Result<void> routeStrip(Sequence& seq, ObjectId strip, ObjectId to);  // to a submix, or 0: the mix; refuses a ring
+    // The strip's send number `index`: another one in its place, a new one at the end, or none (to = 0).
+    Result<void> setSend(Sequence& seq, ObjectId strip, std::size_t index, const Send& send);
     // Clips
     Result<ClipPtr> addMediaClip(Sequence& seq, ObjectId trackId, const std::string& path, Time start,
                                  Time sourceIn = {}, std::optional<Time> duration = std::nullopt);

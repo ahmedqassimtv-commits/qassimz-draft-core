@@ -99,6 +99,41 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
                      container ? 1 : 0, m_pressed.empty() ? "-" : m_pressed.c_str(), rx, ry, rw, rh);
     } else if (name == "ui.release") {
         mouseUp(float(nump(prm, "x", 0)), float(nump(prm, "y", 0)), 0);
+    } else if (name == "sound.window") {  // the window of the last sound effect of a clip (the selected one) or of a strip
+        qd_id owner = m_selected.empty() ? 0 : *m_selected.begin();
+        std::string list = "[]";
+        if (!strp(prm, "strip").empty()) {
+            const qd::Json all = qd::Json::parse(qd_mixer_json(m_project, m_seq, 0)).value();
+            for (const qd::Json& s : all.asArray())
+                if (s.at("name").asString() == strp(prm, "strip")) owner = s.at("id").asU64(0), list = s.at("effects").dump(0);
+        } else if (m_clipInfo.at("audioEffects").isArray()) {
+            list = m_clipInfo.at("audioEffects").dump(0);
+        }
+        const qd::Json effects = qd::Json::parse(list).value();
+        if (!owner || effects.size() == 0) return "sound.window: no sound effect there";
+        openSoundWindow(owner, effects.asArray().back().at("id").asU64(0));
+        if (m_floating.empty()) return "sound.window: it did not open";
+    } else if (name == "mixer.set") {  // strip: "A1" or a submix's name; add, output, send: a submix's name; effect: a type
+        const auto strips = qd::Json::parse(qd_mixer_json(m_project, m_seq, 0)).value();
+        const auto named = [&](const std::string& what) {
+            int n = 0;
+            for (const qd::Json& s : strips.asArray()) {
+                if (s.at("kind").asString() == "track" && "A" + std::to_string(++n) == what) return s.at("id").asU64(0);
+                if (s.at("name").asString() == what) return s.at("id").asU64(0);
+            }
+            return std::uint64_t(0);
+        };
+        const qd_id strip = named(strp(prm, "strip"));
+        int ok = 1;
+        if (const std::string add = strp(prm, "add"); !add.empty()) ok = qd_submix_add(m_project, m_seq, add.c_str()) != 0;
+        if (const std::string to = strp(prm, "output"); ok && !to.empty()) ok = qd_track_set_output(m_project, m_seq, strip, named(to));
+        if (const std::string to = strp(prm, "send"); ok && !to.empty()) ok = qd_track_set_send(m_project, m_seq, strip, 0, named(to), nump(prm, "db", 0), 0, 0, 0);
+        if (const std::string fx = strp(prm, "effect"); ok && !fx.empty()) ok = qd_audio_effect_add(m_project, m_seq, strip, 0, fx.c_str()) != 0;
+        if (prm.contains("volume")) ok = ok && qd_track_set_level(m_project, m_seq, strip, "volume", nump(prm, "volume", 0));
+        if (prm.contains("pan")) ok = ok && qd_track_set_level(m_project, m_seq, strip, "pan", nump(prm, "pan", 0));
+        if (prm.contains("automation")) ok = ok && qd_track_set(m_project, m_seq, strip, "automation", int(nump(prm, "automation", 1)));
+        if (!ok) return std::string("mixer.set: ") + qd_last_error();
+        edited();
     } else if (name == "ui.shot") {
         const std::string path = strp(prm, "path");
         m_host.settle(int(nump(prm, "after", 400)));
@@ -148,7 +183,7 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         const std::string prefix = strp(prm, "hit");
         const Hit* found = nullptr;
         for (const auto& h : m_hits)
-            if (h.id.rfind(prefix, 0) == 0) { found = &h; break; }
+            if (hitNamed(h.id, prefix)) { found = &h; break; }
         if (!found) return name + ": nothing was drawn with the id " + prefix;
         const float x = float(found->r.x + found->r.w * nump(prm, "fx", 0.5)), y = float(found->r.y + found->r.h * nump(prm, "fy", 0.5));
         const unsigned mods = unsigned(nump(prm, "mods", 0));
@@ -173,6 +208,8 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         // The timeline's zoom, by the same percentage the ladder offers: 0 is Fit, 100 is the fit zoom, 400 is four
         // times it. A step names a percentage so a picture can show the timeline at a zoom the owner can ask for.
         setZoomPercent(nump(prm, "percent", 0));
+    } else if (name == "ui.look") {  // how near the Program monitor looks, and where to
+        m_look[LookProgram] = {nump(prm, "percent", 0), float(nump(prm, "dx", 0)), float(nump(prm, "dy", 0))};
     } else if (name == "playhead.set") {
         if (!m_project) return "playhead.set: no project";
         seek(nump(prm, "seconds", 0));
@@ -224,12 +261,16 @@ std::optional<std::string> Editor::runAcceptanceStep(const std::string& name, co
         if (!clip) return "effect.add: select a clip first";
         const std::string type = strp(prm, "type");
         if (type.empty()) return "effect.add: no type";
-        const qd_id fx = qd_effect_add(m_project, m_seq, clip, type.c_str());
+        const bool sound = type.rfind("afx.", 0) == 0;
+        const qd_id fx = sound ? qd_audio_effect_add(m_project, m_seq, 0, clip, type.c_str()) : qd_effect_add(m_project, m_seq, clip, type.c_str());
         if (!fx) return "effect.add: " + type + ": " + std::string(qd_last_error());
+        m_effectChosen = "fx" + std::to_string(fx);
         const std::string param = strp(prm, "param");
         if (!param.empty()) {
             const double value[1] = {nump(prm, "value", 0)};
-            if (qd_effect_set(m_project, m_seq, clip, fx, param.c_str(), value, 1, nump(prm, "at", 0)) != 1)
+            const int set = sound ? qd_audio_effect_set(m_project, m_seq, 0, clip, fx, param.c_str(), value[0], -1)
+                                  : qd_effect_set(m_project, m_seq, clip, fx, param.c_str(), value, 1, nump(prm, "at", 0));
+            if (set != 1)
                 return "effect.add: " + type + " " + param + ": " + std::string(qd_last_error());
         }
         m_selected = {clip};
