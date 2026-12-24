@@ -12,7 +12,10 @@ namespace qcore::ipc {
 inline constexpr std::string_view kFirstFrameRequestType = "media.first_frame";
 inline constexpr std::uint32_t kFirstFrameOutputCapacity = 8U * 1024U * 1024U;
 inline constexpr std::uint32_t kFirstFrameMaxDimension = 1920U;
-inline constexpr std::uint64_t kFirstFrameMaxInput = 2ULL * 1024ULL * 1024ULL * 1024ULL;
+// The file stays on disk and is read through its handle a part at a time, with 64-bit offsets, so its size costs no
+// memory: an hour of camera footage passes 2 GiB many times over. Still pictures, which are read whole, keep their own
+// 256 MiB in the worker.
+inline constexpr std::uint64_t kFirstFrameMaxInput = 16ULL << 40U;  // 16 TiB
 
 // Local host-worker protocol, not the WebView bridge. Values are meaningful
 // only in the authenticated worker launch to which the handles were granted.

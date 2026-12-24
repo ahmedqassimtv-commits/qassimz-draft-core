@@ -11,8 +11,8 @@
 //     matches the build's codec pin;
 //   * the channel is a per-launch named pipe whose DACL admits the current user only; both ends check each
 //     other's PID; the handshake proves a 32-byte session token passed through the environment;
-//   * the worker gets exactly two capabilities per request: the input file (opened here read-only, local
-//     fixed drive, no reparse points, regular file, at most 2 GiB; a linked folder is followed first and all of
+//   * the worker gets exactly two capabilities per request: the input file (opened here read-only, on a
+//     drive of this computer (a disk or a card, never the network), no reparse points, regular file, at most 16 TiB; a linked folder is followed first and all of
 //     that is asked of its real place) and an 8 MiB output section. It can open
 //     nothing else.
 // Video goes through the worker's pinned FFmpeg (allowlisted containers and codecs); photos and design files
