@@ -11,6 +11,7 @@
 #include <map>
 #include <string>
 
+#include "../../shared/ClipLook.h"
 #include "Editor.h"
 #include "Style.h"
 
@@ -1447,6 +1448,7 @@ void Editor::paintTimeline(const Rect& b) {
                 m_c->strokeRoundRect({gx0 + 1, ry + 2, std::max(2.f, gx1 - gx0 - 2), t.h - 4}, 2, 1.5f, T(C::accent));
             }
     }
+    const bool softer = prefBool("Appearance", "Reduce Contrast", false);
     // What the hand holds is drawn last, over everything it passes.
     const bool carrying = m_gesture.on && m_gesture.moved && m_gesture.edit == pointer::Edit::Move;
     for (const bool pictures : {true, false}) {
@@ -1478,14 +1480,16 @@ void Editor::paintTimeline(const Rect& b) {
         const Color label = offline ? rgb(0x5A2224) : clipLabel(c);
         // A sound clip is its label's colour made dark, and its waveform the same colour made light: whatever the label,
         // the sound stands out of the clip.
-        const Color fill = t.video || offline ? label : shade(label, -0.52f);
+        const cliplook::Look look = offline ? cliplook::Look{label, shade(label, 0.42f), rgb(0xF2A0A0)}
+                                    : t.video ? cliplook::picture(label) : cliplook::sound(label, softer);
+        const Color fill = look.fill;
         if (shadow) m_c->fillRoundRect(r, 2, rgba(0x0A0A0A99));
         m_c->fillRoundRect(r, 2, dim(fill));
         const bool expanded = t.h >= S::trackHeight;
         if (t.video && expanded && !shadow && !offline) paintPictures(c, {r.x, r.y + 14, r.w, r.h - 14});
         if (!t.video && expanded) {
             const Rect wave{r.x, r.y + 13, r.w, r.h - 13};
-            if (shows("Show Audio Waveforms")) paintWaveform(c, wave, shade(label, 0.42f));
+            if (shows("Show Audio Waveforms")) paintWaveform(c, wave, look.wave);
         }
         std::string name = shows(t.video ? "Show Video Names" : "Show Audio Names") ? c.name : std::string();
         if (shows("Show Clip Durations", false) && r.w > 110) name += (name.empty() ? "" : "  ") + timecode(c.duration, m_fps);
@@ -1495,8 +1499,9 @@ void Editor::paintTimeline(const Rect& b) {
             name += pct;
         }
         if (c.remapped && t.video) name += " · Time Remapping ▾";
-        const Color nameColor = offline ? rgb(0xF2A0A0) : C::white;
-        ownText(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (c.fx ? 26 : 12)), 13},
+        const Color nameColor = look.name;
+        const bool badge = r.w > 30 && shows("Show FX Badges");
+        ownText(name, {r.x + 6, expanded ? r.y + 1 : r.y + (r.h - 13) / 2, std::max(0.f, r.w - (badge ? 28 : 12)), 13},
              t.video ? 11.f : 10.5f, dim(nameColor));
         if (offline && r.w > 40) icon("warn", {r.right() - 34, r.y + 2, 12, 12}, rgb(0xF2A0A0));
         if (!offline && !c.media.empty() && m_proxiesOn && r.w > 90 && proxyFor(c.media)) {  // "PROXY" while a proxy plays
@@ -1504,7 +1509,18 @@ void Editor::paintTimeline(const Rect& b) {
             m_c->fillRoundRect(badge, 2, rgba(0x000000AA));
             text("PROXY", {badge.x + 4, badge.y, 35, 12}, 9.5f, C::accent);
         }
-        if (c.fx && r.w > 30 && shows("Show FX Badges")) text("fx", {r.right() - 14, r.y + 1, 10, 13}, 10, dim(C::white));
+        if (badge) {
+            // Always there, faint while the clip is as it came. Yellow: what every clip has was changed; purple: effects
+            // were added; green: both.
+            const Rect at{r.right() - 19, r.y + 2, 15, 11};
+            if (c.fx || c.changed) {
+                m_c->fillRoundRect(at, 2, dim(c.fx && c.changed ? rgb(0x5FCB6B) : c.fx ? rgb(0xB79BFF) : rgb(0xF2C744)));
+                text("fx", {at.x, at.y - 1, at.w, 12}, 9.5f, dim(rgb(0x16161A)), 700, 1);
+            } else {
+                const Color faint = dim(nameColor);
+                text("fx", {at.x, at.y - 1, at.w, 12}, 9.5f, Color{(faint.rgba & 0xFFFFFF00u) | std::uint32_t(faint.a() * 2 / 5)}, 600, 1);
+            }
+        }
         const bool sel = m_selected.count(c.id) > 0;
         if (shadow) {
             m_c->strokeRoundRect(r, 2, 1.5f, T(C::accent));

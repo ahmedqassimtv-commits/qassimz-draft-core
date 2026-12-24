@@ -510,7 +510,10 @@ void Editor::refresh() {
                 v.media = c.at("media").isString() ? c.at("media").asString() : std::string();
                 v.nested = c.at("nested").isNull() ? 0 : idOf(c.at("nested"));
                 v.track = m_tracks.size() - 1;
-                v.fx = c.at("effects").isArray() && c.at("effects").size() > 0;
+                const Json& effects = c.at(m_tracks.back().video ? "effects" : "audioEffects");
+                v.fx = effects.isArray() && effects.size() > 0;
+                v.changed = c.at("adjusted").isBool();
+                v.channels = int(c.at("channels").asNumber(0));
                 v.adjusts = c.at("adjustsAs").asBool();
                 v.enabled = !c.at("enabled").isBool() || c.at("enabled").asBool();
                 v.speed = c.at("speed").asNumber(1.0);
@@ -1316,7 +1319,7 @@ void Editor::setZoomPercent(double percent) {
     }
     // The playhead stays where it is on screen: zooming about the left edge would throw away the place the owner was
     // working at, which is the same defect as a control that answers only where you are not looking.
-    zoomAbout(fitPxPerSec() * percent / 100.0, scrollGoal() + double(m_tlArea.w) / 2.0 / zoomGoal());
+    zoomAbout(fitPxPerSec() * percent / 100.0, zoomAnchor());
 }
 
 void Editor::exportMedia() {

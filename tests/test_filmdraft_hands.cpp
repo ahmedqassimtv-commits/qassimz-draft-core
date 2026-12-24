@@ -1340,6 +1340,32 @@ static std::string twoShots(const char* name = "qd-hands-two-shots.mp4", int w0 
     return w.value()->finish() ? p.string() : std::string();
 }
 
+// The fx mark of a clip says what was done to it, on a sound clip as on a picture.
+FTEST(filmdraft_the_fx_mark_tells_what_was_done_to_a_clip) {
+    const std::string file = twoShots();
+    FCHECK(!file.empty());
+    Desk d("qd-hands-fx-mark");
+    if (!d.ready || file.empty()) return;
+    qd_project* p = d.ed.projectForTests();
+    const qd_id seq = d.ed.sequenceForTests();
+    const qd_id video = qd_track_add(p, seq, 0), audio = qd_track_add(p, seq, 1);
+    qd_id made[2] = {};
+    FCHECK(qd_clip_add_media_linked(p, seq, video, audio, file.c_str(), 0, 0, 1, made, 2) == 2);
+    const qd_id picture = made[0], sound = made[1];
+    FCHECK(picture != 0 && sound != 0);
+    const auto marks = [&](qd_id id) {
+        d.ed.refreshForTests();
+        return d.ed.fxMarkForTests(id);
+    };
+    FCHECK(marks(picture) == 0 && marks(sound) == 0);
+    qd_clip_set_volume(p, seq, sound, -6, -1);
+    FCHECK(marks(sound) == 1);                                                  // what every clip has was changed
+    FCHECK(qd_audio_effect_add(p, seq, audio, sound, "afx.delay") != 0);
+    FCHECK(marks(sound) == 3 && marks(picture) == 0);                           // and an effect was added
+    FCHECK(qd_effect_add(p, seq, picture, "fx.blur.directional") != 0);
+    FCHECK(marks(picture) == 2);                                                // only the effect
+}
+
 FTEST(filmdraft_the_project_tools_do_their_work) {
     const std::string file = twoShots();
     FCHECK(!file.empty());

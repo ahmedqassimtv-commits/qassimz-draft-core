@@ -707,17 +707,20 @@ void Editor::paintWaveform(const ClipView& c, const Rect& wave, Color colour) {
     m_waveColumns.assign(std::size_t(all), qd_peak{});
     const Color body = T(colour);
     for (int ch = 0; ch < lanes; ++ch) {
-        qd_waveform_columns(held.get(), ch, from, to, all, m_waveColumns.data());
+        // Audio Channels: the lane is the side of the file that is heard there.
+        const int heard = lanes < 2 ? ch : c.channels == 1 ? 0 : c.channels == 2 ? 1 : c.channels == 3 ? 1 - ch : ch;
+        qd_waveform_columns(held.get(), heard, from, to, all, m_waveColumns.data());
         if (c.reverse) std::reverse(m_waveColumns.begin(), m_waveColumns.end());
         if (standing)
             waveform::drawStanding(m_waveColumns, reach, rows, 1.f, body, shows("Logarithmic Waveform Scaling"), m_wavePixels);
         else
             waveform::draw(m_waveColumns, rows, 1.f, {body, body, body}, m_wavePixels);
         m_c->drawImage(m_wavePixels.data(), columns, rows, columns * 4, {x0, wave.y + float(ch) * lane + (lane - float(rows) / k), float(columns) / k, float(rows) / k});
-        if (lanes == 2 && lane > 22 && wave.w > 40) {  // which side it is, at the lane's foot
-            const Rect chip{x0 + 2, wave.y + float(ch + 1) * lane - 15, 11, 13};
+        if (lane > 22 && wave.w > 40) {  // which side it is, at the lane's foot
+            const char* side = lanes < 2 ? "Ch. 1" : heard ? "R" : "L";
+            const Rect chip{x0 + 2, wave.y + float(ch + 1) * lane - 15, lanes < 2 ? 28.f : 11.f, 13};
             m_c->fillRoundRect(chip, 1, rgba(0x00000080));
-            text(ch == 0 ? "L" : "R", chip, 9.5f, rgb(0xFFFFFF), 600, 1);
+            ownText(side, chip, 9.5f, T(rgb(0xFFFFFF)), 600, 1);  // white in both themes, on its dark ground
         }
     }
 }

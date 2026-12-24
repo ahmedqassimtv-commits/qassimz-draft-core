@@ -524,6 +524,12 @@ public:
             if (c.id == id) return clipLabel(c);
         return {};
     }
+    // The fx mark of a clip: 0 as it came, 1 changed, 2 with effects, 3 both.
+    int fxMarkForTests(qd_id id) const {
+        for (const auto& c : m_clips)
+            if (c.id == id) return (c.changed ? 1 : 0) + (c.fx ? 2 : 0);
+        return -1;
+    }
     std::pair<float, float> clipPointForTests(qd_id id) const {
         for (const auto& c : m_clips)
             if (c.id == id && c.track < m_tracks.size()) return {float(timeToX(c.start + c.duration / 2)), m_tlTracks.y + m_tracks[c.track].y + m_tracks[c.track].h / 2};
@@ -679,7 +685,9 @@ private:
         std::string media;
         qd_id nested = 0;  // the sequence it shows
         std::size_t track = 0;
-        bool fx = false;
+        bool fx = false;       // it carries effects: of the picture, or of the sound on a sound track
+        bool changed = false;  // its place, size, opacity or level is not as it was
+        int channels = 0;      // Audio Channels: 0 as recorded, 1 left, 2 right, 3 swapped, 4 mono
         bool adjusts = false;  // a clip used as an adjustment layer: it can be itself again
         bool enabled = true;
         double speed = 1;                      // board ClipTypes: "[150 %]", "[-100 %]" when reversed

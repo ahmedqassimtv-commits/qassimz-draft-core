@@ -543,7 +543,7 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
     }
     // Appearance: the theme row the design has no slot for sits under the THEME header, so the rows below it move down
     // by one row on this page only. Nothing else on the page moves.
-    const float themeShift = page == "Appearance" ? 31.f : 0.f;
+    const float themeShift = page == "Appearance" ? 62.f : 0.f;
     // Graphics gains the renderer choice the design has no row for, above the page's own rows; those move down one row
     // and nothing else on the page moves.
     const float renderShift = page == "Graphics" ? 31.f : 0.f;
@@ -598,6 +598,9 @@ void Editor::paintPrefsPage(const Rect& card, const std::string& page) {
             m_prefs[key] = opts[std::size_t(i)];
             applyAccent();
         });
+        const std::string soft = prefKey(page, "Reduce Contrast");
+        bool softer = prefBool(page, "Reduce Contrast", false);
+        checkBox("pref:" + soft, cx, 289 + oy, softer, "Reduce Contrast", true, [this, soft](bool on) { m_prefs[soft] = on; });
     }
     Dialog& d = *m_dialog;
     (void)d;

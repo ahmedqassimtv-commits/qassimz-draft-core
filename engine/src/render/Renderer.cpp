@@ -1038,8 +1038,12 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
         bool hasSignal = false;
         for (const auto& clip : track.clips) {
             if (!clip->enabled || !clip->useAudio || clip->kind == Clip::Kind::Generator) continue;
-            if (clip->end() <= start || clip->start >= end) continue;
-            Time os = std::max(start, clip->start), oe = std::min(end, clip->end());
+            // An echo or a reverb goes on after the clip has ended, over whatever follows it: the clip is heard as
+            // silence going through its effects until the last of it has died away.
+            const double tail = chainTailSeconds(clip->audioEffects);
+            const Time heardEnd = tail > 0 ? clip->end() + Rational(static_cast<int64_t>(std::ceil(tail * 1000)), 1000) : clip->end();
+            if (heardEnd <= start || clip->start >= end) continue;
+            Time os = std::max(start, clip->start), oe = std::min(end, heardEnd);
             int64_t i0 = static_cast<int64_t>(std::llround(((os - start) * Rational(fmt.sampleRate)).toDouble()));
             int64_t i1 = static_cast<int64_t>(std::llround(((oe - start) * Rational(fmt.sampleRate)).toDouble()));
             i1 = std::min<int64_t>(i1, static_cast<int64_t>(frames));
@@ -1055,8 +1059,15 @@ Result<AudioBuffer> Renderer::renderAudio(const Sequence& seq, Time start, size_
                 }
                 if (!reader.value()->info().hasAudio) continue;
             }
-            auto buf = clipAudio(*clip, os, static_cast<size_t>(i1 - i0), fmt);
+            // Where the clip itself stops, inside this stretch.
+            const int64_t own = std::clamp(static_cast<int64_t>(std::llround(((clip->end() - start) * Rational(fmt.sampleRate)).toDouble())), i0, i1);
+            auto buf = own > i0 ? clipAudio(*clip, os, static_cast<size_t>(own - i0), fmt) : Result<AudioBuffer>(AudioBuffer(0, fmt.channels));
             if (!buf) return buf.error();
+            if (own < i1) {
+                AudioBuffer rung(static_cast<size_t>(i1 - i0), fmt.channels);
+                std::copy(buf.value().samples().begin(), buf.value().samples().end(), rung.data());
+                buf = std::move(rung);
+            }
             if (clip->channels != Clip::Channels::AsRecorded && fmt.channels >= 2) {
                 float* s = buf.value().data();
                 for (size_t k = 0; k < buf.value().frames(); ++k, s += fmt.channels) {

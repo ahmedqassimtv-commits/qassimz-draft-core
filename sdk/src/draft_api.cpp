@@ -114,6 +114,16 @@ std::vector<const typename Settings::value_type*> asDeclared(const Settings& all
     return out;
 }
 
+// Whether something every clip has - its place, size, turn, opacity and blending; its level and balance - is not as it was.
+bool adjusted(const Clip& c, bool picture) {
+    const auto same = [](Vec2 a, Vec2 b) { return a.x == b.x && a.y == b.y; };
+    if (!picture) return c.volumeDb.isAnimated() || c.volumeDb.valueAt(Time{}) != 0 || c.pan != 0;
+    const auto& m = c.motion;
+    if (m.position.isAnimated() || m.scale.isAnimated() || m.rotation.isAnimated() || m.anchor.isAnimated() || m.opacity.isAnimated()) return true;
+    return !same(m.position.valueAt(Time{}), {0, 0}) || !same(m.scale.valueAt(Time{}), {1, 1}) || m.rotation.valueAt(Time{}) != 0 ||
+           !same(m.anchor.valueAt(Time{}), {0, 0}) || m.opacity.valueAt(Time{}) != 1 || m.blend != BlendMode::Normal;
+}
+
 // What a setting is when the effect is put on: Effect Controls puts one setting back to it. Asked of the effect once.
 using Defaults = std::map<std::string, std::map<std::string, Json>>;
 const Json* defaultIn(Defaults& known, const std::string& type, const std::string& key, const std::function<std::map<std::string, Json>()>& ask) {
@@ -3701,6 +3711,11 @@ Json timelineJson(const Sequence& s) {
                 Json fx = Json::array();
                 for (const auto& e : c->effects) fx.push(e->typeName());
                 cj["effects"] = std::move(fx);
+                Json heard = Json::array();
+                for (const auto& e : c->audioEffects) heard.push(e->type());
+                cj["audioEffects"] = std::move(heard);
+                if (adjusted(*c, t->type == TrackType::Video)) cj["adjusted"] = true;
+                if (static_cast<int64_t>(c->channels) != 0) cj["channels"] = static_cast<int64_t>(c->channels);
                 // The transition at the clip's in point, which the timeline draws and nothing else reported: a clip
                 // whose transition was set could not be read back, by a panel or by a test.
                 if (c->transitionIn) {

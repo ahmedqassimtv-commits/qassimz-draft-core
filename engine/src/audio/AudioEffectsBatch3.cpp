@@ -228,11 +228,25 @@ public:
         add("output_gain", "Output Gain", 0.0f, -24.0f, 24.0f, "dB");
         add("limiter", "Limiter", 1.0f, 0.0f, 1.0f, "");
         add("brickwall", "Brickwall Limiter", 0.0f, 0.0f, 1.0f, "");
+        // Added later. Every default is the number that was fixed in the code before, so a project saved without these
+        // keys sounds as it did.
+        add("x_low", "Crossover Low", 120.0f, 20.0f, 20000.0f, "Hz");
+        add("x_mid", "Crossover Mid", 2000.0f, 20.0f, 20000.0f, "Hz");
+        add("x_high", "Crossover High", 10000.0f, 20.0f, 20000.0f, "Hz");
+        for (int k = 1; k <= 4; ++k) {
+            const std::string key = "b" + std::to_string(k), name = "Band " + std::to_string(k);
+            add(key + "_gain", name + " Gain", 0.0f, -30.0f, 30.0f, "dB");
+            add(key + "_attack", name + " Attack", 10.0f, 0.1f, 500.0f, "ms");
+            add(key + "_release", name + " Release", 120.0f, 5.0f, 5000.0f, "ms");
+            add(key + "_solo", name + " Solo", 0.0f, 0.0f, 1.0f, "");
+            add(key + "_bypass", name + " Bypass", 0.0f, 0.0f, 1.0f, "");
+        }
+        add("lim_thresh", "Limiter Threshold", 0.0f, -60.0f, 0.0f, "dB");
+        add("lim_attack", "Limiter Attack", 0.0f, 0.0f, 500.0f, "ms");
+        add("lim_release", "Limiter Release", 60.0f, 5.0f, 5000.0f, "ms");
     }
-    void reset(int sr, int ch) override {
-        m_x1.setup(120.0f, sr); m_x1.reset(ch);
-        m_x2.setup(2000.0f, sr); m_x2.reset(ch);
-        m_x3.setup(10000.0f, sr); m_x3.reset(ch);
+    void reset(int, int ch) override {
+        for (LR4Split* x : {&m_x1, &m_x2, &m_x3}) x->reset(ch);
         m_env.fill(0.0f);
         m_limGain = 1.0f;
     }
@@ -240,12 +254,27 @@ public:
         const float th[4] = {get("b1_thresh"), get("b2_thresh"), get("b3_thresh"), get("b4_thresh")};
         const float rat[4] = {std::max(1.0f, get("b1_ratio")), std::max(1.0f, get("b2_ratio")),
                               std::max(1.0f, get("b3_ratio")), std::max(1.0f, get("b4_ratio"))};
-        const float att = coef(10.0f, sr), rel = coef(120.0f, sr);
+        // The crossovers stay in order whatever is asked for: a band can be squeezed to nothing, not turned inside out.
+        const float low = get("x_low"), mid = std::max(low, get("x_mid")), high = std::max(mid, get("x_high"));
+        m_x1.setup(low, sr);
+        m_x2.setup(mid, sr);
+        m_x3.setup(high, sr);
+        float att[4], rel[4], makeup[4];
+        bool bypass[4], solo[4];
+        for (int k = 0; k < 4; ++k) {
+            const std::string key = "b" + std::to_string(k + 1);
+            att[k] = coef(get(key + "_attack"), sr);
+            rel[k] = coef(get(key + "_release"), sr);
+            makeup[k] = get(key + "_gain");
+            bypass[k] = get(key + "_bypass") > 0.5f;
+            solo[k] = get(key + "_solo") > 0.5f;
+        }
+        const bool anySolo = std::any_of(std::begin(solo), std::end(solo), [](bool s) { return s; });
         const float outG = db(get("output_gain"));
         const bool limOn = get("limiter") > 0.5f;
         const bool brickwall = get("brickwall") > 0.5f;
-        const float ceil = db(brickwall ? -0.1f : -0.5f);
-        const float limRel = coef(60.0f, sr);
+        const float ceil = db(get("lim_thresh") + (brickwall ? -0.1f : -0.5f));  // a little under what is asked for
+        const float limAtt = coef(get("lim_attack"), sr), limRel = coef(get("lim_release"), sr);
 
         const int ch = b.channels();
         float* d = b.data();
@@ -271,9 +300,9 @@ public:
             for (int k = 0; k < 4; ++k) {
                 const float over = std::max(0.0f, toDb(bPeak[k]) - th[k]);
                 const float gr = over * (1.0f - 1.0f / rat[k]);
-                const float cEnv = gr > m_env[static_cast<size_t>(k)] ? att : rel;
+                const float cEnv = gr > m_env[static_cast<size_t>(k)] ? att[k] : rel[k];
                 m_env[static_cast<size_t>(k)] = gr + cEnv * (m_env[static_cast<size_t>(k)] - gr);
-                bGain[k] = db(-m_env[static_cast<size_t>(k)]);
+                bGain[k] = anySolo && !solo[k] ? 0.0f : bypass[k] ? 1.0f : db(makeup[k] - m_env[static_cast<size_t>(k)]);
             }
             float sumPeak = 0.0f;
             for (int c = 0; c < ch; ++c) {
@@ -285,7 +314,7 @@ public:
             }
             if (limOn || brickwall) {
                 const float target = sumPeak > ceil ? ceil / sumPeak : 1.0f;
-                m_limGain = target < m_limGain ? target : target + limRel * (m_limGain - target);
+                m_limGain = target + (target < m_limGain ? limAtt : limRel) * (m_limGain - target);
                 for (int c = 0; c < ch; ++c) {
                     float s = d[i * ch + c] * m_limGain;
                     if (brickwall) s = std::clamp(s, -ceil, ceil);
