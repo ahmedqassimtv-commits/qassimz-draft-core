@@ -17,7 +17,7 @@
 
 using namespace qd;
 
-int qdTestRegister(const char* name, std::function<void()> fn);
+void qdTestRegister(const char* name, std::function<void()> fn);
 void qdTestCheck(bool ok, const char* expr, const char* file, int line);
 #define ETEST(name) static void name(); static int reg_##name = (qdTestRegister(#name, name), 0); static void name()
 #define ECHECK(c) qdTestCheck((c), #c, __FILE__, __LINE__)
