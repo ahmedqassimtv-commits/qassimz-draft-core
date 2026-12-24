@@ -211,8 +211,42 @@ void Editor::paintEffects(const Rect& b) {
     };
 }
 
+// A file or a sequence in the hand: its picture and its name go with the pointer, a little see-through, and how many
+// there are when it is more than one.
+void Editor::paintCarriedMedia(float w, float h) {
+    std::string name;
+    const MediaView* m = m_carried == Carried::Media && m_selectedMedia >= 0 && m_selectedMedia < int(m_media.size()) ? &m_media[std::size_t(m_selectedMedia)] : nullptr;
+    if (m) name = m->name;
+    if (m_carried == Carried::Sequence)
+        for (const auto& s : m_sequences)
+            if (s.id == m_pickedSequence) name = s.name;
+    constexpr float kWide = 128, kHigh = 72;
+    const Rect at{std::min(m_mouse.x + 12, w - kWide - 6), std::min(m_mouse.y + 12, h - kHigh - 26), kWide, kHigh};
+    m_c->fillRoundRect({at.x - 2, at.y, at.w + 4, at.h + 24}, 5, rgba(0x00000055));
+    m_c->fillRoundRect({at.x - 2, at.y - 2, at.w + 4, at.h + 24}, 5, T(C::controlRaised));
+    m_c->fillRect(at, C::black);
+    if (m && m->hasVideo) {
+        std::lock_guard lock(m_thumbMutex);
+        const Thumb& t = m_thumbs[m->path];
+        if (!t.px.empty()) m_c->drawImage(t.px.data(), t.w, t.h, t.w * 4, at, "carried:" + m->path, std::uint64_t(t.w) * 4099u + std::uint64_t(t.h) + t.px.size());
+    } else {
+        icon(m ? "wave-audio" : "sequence", {at.x + kWide / 2 - 12, at.y + kHigh / 2 - 12, 24, 24}, C::textMuted);
+    }
+    ownText(name, {at.x + 4, at.bottom() + 3, kWide - 8, 14}, 11, C::textStrong);
+    if (const auto n = pickedMedia().size(); m && n > 1) {
+        const std::string many = std::to_string(n);
+        const float tw = std::max(18.f, measure(many, 11, 600) + 10);
+        m_c->fillRoundRect({at.right() - tw + 4, at.y - 8, tw, 18}, 9, T(C::accent));
+        text(many, {at.right() - tw + 4, at.y - 6, tw, 14}, 11, C::onAccent, 600, 1);
+    }
+}
+
 // An effect in the hand is seen in the hand, by its sign and its name, and so is the clip it would go on.
 void Editor::paintCarriedEffect(float w, float h) {
+    if (m_drag && (m_carried == Carried::Media || m_carried == Carried::Sequence)) {
+        paintCarriedMedia(w, h);
+        return;
+    }
     if (!m_drag || m_carried != Carried::Effect || m_carriedName.empty()) return;
     bool lands = false;
     if (here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y)) {

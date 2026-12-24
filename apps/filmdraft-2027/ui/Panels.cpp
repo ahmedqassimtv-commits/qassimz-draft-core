@@ -1045,7 +1045,7 @@ void Editor::paintProjectTile(const Rect& area, const ProjectRow& r, float x, fl
             askThumb(m);
             std::lock_guard lock(m_thumbMutex);
             const Thumb& t = m_thumbs[m.path];
-            if (!t.px.empty()) m_c->drawImage(t.px.data(), t.w, t.h, t.w * 4, tile);
+            if (!t.px.empty()) m_c->drawImage(t.px.data(), t.w, t.h, t.w * 4, tile, "tile:" + m.path, std::uint64_t(t.w) * 4099u + std::uint64_t(t.h) + t.px.size());
         } else {
             icon("wave-audio", {x + tw / 2 - 12, y + th / 2 - 12, 24, 24}, C::textFaint);
         }
@@ -1287,8 +1287,15 @@ void Editor::paintTimeline(const Rect& b) {
         text(shownTime(t), {x + 3, b.y + 17, 90, 11}, 9.5f, C::textMuted, 400, 0, true);
     }
     // Render bar (3 px): what plays as it is, should play, may not play in real time, is rendered.
-    const Json bar = Json::parse(qd_render_bar_json(m_project, m_seq, m_scrollSec, xToTime(ruler.right()))).value();
-    if (bar.isArray())
+    // Asked for again after an edit and a few times a second, not in every paint: it looks at every clip there is.
+    const auto barNow = std::chrono::steady_clock::now();
+    const double barEnd = xToTime(ruler.right()), barSpan = barEnd - m_scrollSec;
+    if (m_renderBar.sequence != m_seq || m_renderBar.from > m_scrollSec || m_renderBar.to < barEnd || barNow - m_renderBar.at > std::chrono::milliseconds(500)) {
+        const double from = std::max(0.0, m_scrollSec - barSpan / 2), to = barEnd + barSpan / 2;
+        auto runs = Json::parse(qd_render_bar_json(m_project, m_seq, from, to));
+        m_renderBar = {m_seq, from, to, std::chrono::steady_clock::now(), runs ? runs.value() : Json::array()};
+    }
+    if (const Json& bar = m_renderBar.runs; bar.isArray())
         for (const auto& run : bar.asArray()) {
             const std::string st = run.at("state").asString();
             if (st == "none") continue;

@@ -14,6 +14,7 @@ extern "C" {
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <limits>
@@ -453,7 +454,9 @@ public:
             if (const char* n = av_color_primaries_name(v->dec->color_primaries)) m_info.colorPrimaries = n;
             if (const char* n = av_color_transfer_name(v->dec->color_trc)) m_info.colorTransfer = n;
             v->timed = true;
-            m_video = std::move(v);
+            m_places.push_back(std::make_unique<Place>());
+            m_places.front()->file = std::move(v);
+            m_video = m_places.front()->file.get();
         }
         // The sound is timed from the picture's first frame, which is time 0 of the media. The two streams of a file
         // need not start together - a transport stream, a screen recording, a file cut without coding it again - and
@@ -525,6 +528,10 @@ public:
     // the longer half. So only the decoder is behind the lock: playback's workers convert side by side, and the frames a
     // jump passes over are kept as they were decoded and never converted unless someone asks for them.
     Result<ConstImagePtr> videoFrame(Time t) override { return frameAt(t, 0, 0); }
+    void prepare(Time t) override {
+        std::unique_lock lock(m_videoMutex);
+        if (m_video && !m_info.isStill) (void)decoded(t.toDouble(), lock);
+    }
     Result<ConstImagePtr> videoFrameAt(Time t, int width, int height) override {
         const bool smaller = width > 0 && height > 0 && width < m_info.width && height < m_info.height && !m_info.isStill;
         return smaller ? frameAt(t, width, height) : frameAt(t, 0, 0);
@@ -534,7 +541,7 @@ public:
     Result<ConstImagePtr> frameAt(Time t, int width, int height) {
         std::unique_lock lock(m_videoMutex);
         if (!m_video) return makeError("no video stream");
-        auto found = decoded(t.toDouble());
+        auto found = decoded(t.toDouble(), lock);
         if (!found) return found.error();
         const DecodedPtr d = found.value();
         if (d->image) return d->image;
@@ -577,74 +584,133 @@ public:
     };
     using DecodedPtr = std::shared_ptr<Decoded>;
 
-    // The decoded frame that covers `target` seconds. Under m_videoMutex.
-    Result<DecodedPtr> decoded(double target) {
-        const auto keep = [this](double pts) {
-            auto d = std::make_shared<Decoded>();
-            d->pts = pts;
-            d->frame = std::shared_ptr<AVFrame>(av_frame_alloc(), FreeFrame{});
-            av_frame_ref(d->frame.get(), m_video->frame);
-            return d;
-        };
+    // One place in the file being read on from. A file that is cut up and put together again is read in several places at
+    // once - the end of one piece and the start of the next, and the frame a scope or a second monitor looks at - and one
+    // decoder sent back and forth between them starts again from a key frame every time, with everybody waiting.
+    struct Place {
+        std::unique_ptr<Demux> file;
+        DecodedPtr last;                // where it stands
+        std::deque<DecodedPtr> recent;  // the last few frames
+        double heading = -1;            // while it decodes: what it is on its way to
+        bool busy = false;
+        uint64_t used = 0;
+    };
+    std::size_t m_mostPlaces = 3;
+
+    static DecodedPtr keep(const Demux& file, double pts) {
+        auto d = std::make_shared<Decoded>();
+        d->pts = pts;
+        d->frame = std::shared_ptr<AVFrame>(av_frame_alloc(), FreeFrame{});
+        av_frame_ref(d->frame.get(), file.frame);
+        return d;
+    }
+
+    // The decoded frame that covers `target` seconds. `lock` holds m_videoMutex, and is let go while a place decodes: the
+    // places work side by side, and each is one caller's at a time.
+    Result<DecodedPtr> decoded(double target, std::unique_lock<std::mutex>& lock) {
         if (m_info.isStill) {
-            if (m_last) return m_last;
-            m_video->seek(0);
-            if (!m_video->next()) return makeError("could not decode image " + m_info.path);
-            m_last = keep(0);
-            return m_last;
+            Place& p = *m_places.front();
+            if (p.last) return p.last;
+            p.file->seek(0);
+            if (!p.file->next()) return makeError("could not decode image " + m_info.path);
+            return p.last = keep(*p.file, 0);
         }
         const double frameDur = m_info.frameRate.frameDuration().toDouble();
-
-        // Cached: one of the last few frames covers t. Playback renders several frames at once,
-        // so requests arrive slightly out of order; serving them from here avoids a seek per frame.
-        for (const auto& d : m_recent)
-            if (target >= d->pts - 1e-6 && target < d->pts + frameDur - 1e-6) return d;
-
-        // Seek when going backwards or jumping far ahead; otherwise decode forward (fast playback).
-        bool sought = false;
-        if (!m_last || target < m_last->pts || target > m_last->pts + 2.0) {
-            m_video->seek(target);
-            m_last.reset();
-            sought = true;
-        }
-        // Frames within this many of the target are kept too: the next requests are likely for them.
         if (m_recentLimit == 0) {
             const double frameBytes = double(std::max(1, m_info.width)) * std::max(1, m_info.height) * 8.0;
             m_recentLimit = size_t(std::clamp(512.0 * 1024 * 1024 / frameBytes, 2.0, 8.0));
         }
-        const double keepFrom = target - double(m_recentLimit) * frameDur;
-        // The last decoded frame: when the decoder runs dry (target at or past the last frame) avcodec_receive_frame has
-        // already emptied m_video->frame.
+        Place* place = nullptr;
+        for (;;) {
+            // Cached: one of the last few frames covers t. Playback renders several frames at once,
+            // so requests arrive slightly out of order; serving them from here avoids a seek per frame.
+            for (const auto& p : m_places)
+                for (const auto& d : p->recent)
+                    if (target >= d->pts - 1e-6 && target < d->pts + frameDur - 1e-6) return d;
+            // The place that comes to it by reading on: the nearest before it. One on its way to a frame a little later
+            // passes this one, and keeps it.
+            double nearest = 2.0;
+            place = nullptr;
+            for (const auto& p : m_places) {
+                const double at = p->busy ? p->heading - double(m_recentLimit - 1) * frameDur : p->last ? p->last->pts : 1e18;
+                if (const double gap = target - at; gap >= -1e-6 && gap <= nearest) nearest = gap, place = p.get();
+            }
+            if (!place) {  // none: the one that has been idle longest, or one more
+                for (const auto& p : m_places)
+                    if (!p->busy && (!place || p->used < place->used)) place = p.get();
+                const bool rested = place && (!place->last || m_asked - place->used > 90);
+                if (!rested && m_places.size() < m_mostPlaces) {
+                    m_places.push_back(std::make_unique<Place>());
+                    place = m_places.back().get();
+                }
+            }
+            if (place && !place->busy) break;
+            m_placeFree.wait(lock);
+        }
+        place->busy = true;
+        place->heading = target;
+        place->used = ++m_asked;
+        const DecodedPtr last = place->last;
+        lock.unlock();
+
+        std::vector<DecodedPtr> passed;
         DecodedPtr held;
-        // A seek can land past the last packet, and then nothing decodes at all: every MPEG-TS shorter than a few
-        // seconds does this, so asking such a file for its own first frame failed. One retry from the top of the
-        // file is right in both cases: an in-range target is decoded forward to, and a target past the end lands
-        // on the last frame instead of an error.
-        for (int attempt = 0; attempt < 2 && !held; ++attempt) {
-            if (attempt == 1) {
-                if (!sought) break;
-                m_video->rewind();
-            }
-            while (m_video->next()) {
-                held = keep(m_video->framePts());
-                if (held->pts + frameDur > target + 1e-6) break; // this frame covers target
-                if (held->pts >= keepFrom - 1e-6) remember(held);
+        bool sought = false;
+        if (!place->file) {
+            auto file = std::make_unique<Demux>();
+            if (file->open(m_info.path, AVMEDIA_TYPE_VIDEO, m_video->hwFormat != AV_PIX_FMT_NONE, m_video)) {
+                file->timed = true;
+                place->file = std::move(file);
             }
         }
-        if (!held) {
-            if (m_last) return m_last; // past the end: hold last frame
-            return makeError("could not decode frame");
+        if (Demux* file = place->file.get()) {
+            // Seek when going backwards or jumping far ahead; otherwise decode forward (fast playback).
+            if (!last || target < last->pts || target > last->pts + 2.0) {
+                file->seek(target);
+                sought = true;
+            }
+            // Frames within this many of the target are kept too: the next requests are likely for them.
+            const double keepFrom = target - double(m_recentLimit) * frameDur;
+            // The last decoded frame: when the decoder runs dry (target at or past the last frame) avcodec_receive_frame
+            // has already emptied the file's frame.
+            // A seek can land past the last packet, and then nothing decodes at all: every MPEG-TS shorter than a few
+            // seconds does this, so asking such a file for its own first frame failed. One retry from the top of the
+            // file is right in both cases: an in-range target is decoded forward to, and a target past the end lands
+            // on the last frame instead of an error.
+            for (int attempt = 0; attempt < 2 && !held; ++attempt) {
+                if (attempt == 1) {
+                    if (!sought) break;
+                    file->rewind();
+                }
+                while (file->next()) {
+                    held = keep(*file, file->framePts());
+                    if (held->pts + frameDur > target + 1e-6) break; // this frame covers target
+                    if (held->pts >= keepFrom - 1e-6) passed.push_back(held);
+                }
+            }
         }
-        m_last = held;
-        remember(held);
-        return held;
+
+        lock.lock();
+        place->busy = false;
+        for (const auto& d : passed) remember(*place, d);
+        if (held) remember(*place, held);
+        if (held || sought) place->last = held;
+        m_placeFree.notify_all();
+        if (!place->file) {  // the file does not open again (a graphics card decodes only so many at a time): with the ones there are
+            std::erase_if(m_places, [place](const auto& p) { return p.get() == place; });
+            m_mostPlaces = m_places.size();
+            return decoded(target, lock);
+        }
+        if (held) return held;
+        if (last && !sought) return last; // past the end: hold last frame
+        return makeError("could not decode frame");
     }
 
-    void remember(const DecodedPtr& d) {
-        for (auto& r : m_recent)
+    void remember(Place& p, const DecodedPtr& d) {
+        for (auto& r : p.recent)
             if (std::abs(r->pts - d->pts) < 1e-6) { r = d; return; }
-        m_recent.push_back(d);
-        while (m_recent.size() > m_recentLimit) m_recent.pop_front();
+        p.recent.push_back(d);
+        while (p.recent.size() > m_recentLimit) p.recent.pop_front();
     }
 
     Result<AudioBuffer> audio(Time start, size_t frames, AudioFormat fmt) override {
@@ -877,12 +943,14 @@ private:
 
     MediaInfo m_info;
     Presentation m_presentation;
-    std::unique_ptr<Demux> m_video, m_audio;
+    std::vector<std::unique_ptr<Place>> m_places;          // the first is the one the file was opened with, and stays
+    std::condition_variable m_placeFree;
+    uint64_t m_asked = 0;
+    Demux* m_video = nullptr;                              // the first place's: what the stream is
+    std::unique_ptr<Demux> m_audio;
     std::mutex m_videoMutex, m_audioMutex;
     std::mutex m_convertMutex;                             // the two below, and the colour profile found on the way
     std::vector<std::unique_ptr<FrameToRgb>> m_converters; // idle ones: as many as ever converted at once
-    DecodedPtr m_last;                                     // where the decoder stands
-    std::deque<DecodedPtr> m_recent;                       // the last few frames
     size_t m_recentLimit = 0;                              // set from the frame size on first use
 
     SwrContext* m_swr = nullptr;

@@ -66,6 +66,8 @@ struct Canvas::Impl {
     Object<PangoFontMap> map;
     Object<PangoContext> context;
     std::map<std::string, Picture> files;
+    struct Kept { std::uint64_t stamp = 0; int width = 0, height = 0; Picture picture; };
+    std::map<std::string, Kept> kept;
     std::vector<PixelRect> clips;
     // What Direct2D refuses at the end of a frame is refused here too, or it is first found out on Windows.
     bool open = false, strayed = false;
@@ -73,6 +75,7 @@ struct Canvas::Impl {
 
     ~Impl() {
         files.clear();
+        kept.clear();
         if (cr) cairo_destroy(cr);
         if (surface) cairo_surface_destroy(surface);
     }
@@ -319,8 +322,18 @@ void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stri
     const double k = std::min(double(p.w) / width, double(p.h) / height);
     m->paint(fromPixels(rgba, width, height, stride), {int(p.x + (p.w - width * k) / 2), int(p.y + (p.h - height * k) / 2), int(width * k + 0.5), int(height * k + 0.5)}, k, 0, 0, 0, 1);
 }
-void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, std::string_view, std::uint64_t) {
-    drawImage(rgba, width, height, stride, r);
+void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r, std::string_view slot, std::uint64_t stamp) {
+    if (rgba && width > 0 && height > 0) m->kept[std::string(slot)] = {stamp, width, height, fromPixels(rgba, width, height, stride)};
+    drawKept(r, slot, stamp);
+}
+bool Canvas::drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp) {
+    const auto it = m->kept.find(std::string(slot));
+    if (it == m->kept.end() || it->second.stamp != stamp) return false;
+    const PixelRect p = m->box(r);
+    const int width = it->second.width, height = it->second.height;
+    const double k = std::min(double(p.w) / width, double(p.h) / height);
+    m->paint(it->second.picture, {int(p.x + (p.w - width * k) / 2), int(p.y + (p.h - height * k) / 2), int(width * k + 0.5), int(height * k + 0.5)}, k, 0, 0, 0, 1);
+    return true;
 }
 void Canvas::drawImageFile(const std::string& path, const Rect& r, float opacity) {
     const PixelRect p = m->box(r);

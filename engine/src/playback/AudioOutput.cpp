@@ -18,6 +18,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <audioclient.h>
+#include <avrt.h>
 #include <mmdeviceapi.h>
 #include <mmreg.h>
 #endif
@@ -159,12 +160,20 @@ private:
         m_stats.nullDevice = true;
     }
 
+    static bool usable(IMMDeviceEnumerator* devices, const std::string& id) {
+        Com<IMMDevice> d;
+        DWORD state = 0;
+        return SUCCEEDED(devices->GetDevice(widen(id).c_str(), d.put())) && SUCCEEDED(d->GetState(&state)) && state == DEVICE_STATE_ACTIVE;
+    }
+
     // Plays until stopped or the stream is lost. Returns false when it should not be retried right away.
     bool stream(IMMDeviceEnumerator* devices) {
         Com<IMMDevice> device;
-        HRESULT h = m_deviceId.empty() ? devices->GetDefaultAudioEndpoint(eRender, eConsole, device.put())
-                                       : devices->GetDevice(widen(m_deviceId).c_str(), device.put());
-        if (FAILED(h)) { note(m_deviceId.empty() ? "no audio output device" : hr("GetDevice", h)); return false; }
+        // The chosen device while it is there. Unplugged or switched off, the sound goes where Windows sends it, and
+        // comes back when the chosen one does.
+        const bool chosen = !m_deviceId.empty() && usable(devices, m_deviceId);
+        HRESULT h = chosen ? devices->GetDevice(widen(m_deviceId).c_str(), device.put()) : devices->GetDefaultAudioEndpoint(eRender, eConsole, device.put());
+        if (FAILED(h)) { note(chosen ? hr("GetDevice", h) : "no audio output device"); return false; }
         const std::string playingId = endpointId(device.get());
         Com<IAudioClient> client;
         if (FAILED(h = device->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, client.putVoid()))) {
@@ -174,7 +183,9 @@ private:
         WAVEFORMATEXTENSIBLE wf = floatFormat(m_format);
         const DWORD flags = AUDCLNT_STREAMFLAGS_EVENTCALLBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM |
                             AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-        const REFERENCE_TIME bufferHns = 200000;  // 20 ms asked; Windows may give more
+        // 60 ms asked; Windows may give more. It is filled up at every period, so what is played is never later for it
+        // (the clock measures what is waiting), and a computer whose every core is making pictures does not break the sound.
+        const REFERENCE_TIME bufferHns = 600000;
         if (FAILED(h = client->Initialize(AUDCLNT_SHAREMODE_SHARED, flags, bufferHns, 0, &wf.Format, nullptr))) {
             note(hr("IAudioClient::Initialize", h));
             return false;
@@ -304,8 +315,12 @@ private:
                 written += bufferFrames - padding;
                 measureLatency();
             }
-            // Following the default device: a new default (headphones plugged in) gets the stream.
-            if (m_deviceId.empty() && std::chrono::steady_clock::now() - lastDefaultCheck > std::chrono::seconds(1)) {
+            // Following Windows: a new default (headphones plugged in, or picked in the sound settings) gets the stream.
+            if (!chosen && std::chrono::steady_clock::now() - lastDefaultCheck > std::chrono::milliseconds(400)) {
+                if (!m_deviceId.empty() && usable(devices, m_deviceId)) {
+                    client->Stop();
+                    return true;  // the chosen one is back
+                }
                 lastDefaultCheck = std::chrono::steady_clock::now();
                 Com<IMMDevice> now;
                 if (SUCCEEDED(devices->GetDefaultAudioEndpoint(eRender, eConsole, now.put())) &&
@@ -328,6 +343,12 @@ private:
             note(hr("MMDeviceEnumerator", h));
             return;
         }
+        // Ahead of the threads that make pictures: a late period is a click in the sound.
+        struct ProAudio {
+            DWORD task = 0;
+            HANDLE h = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
+            ~ProAudio() { if (h) AvRevertMmThreadCharacteristics(h); }
+        } proAudio;
         while (!m_stop) {
             const bool again = stream(devices.get());
             if (m_stop) break;
@@ -338,7 +359,7 @@ private:
                 if (again) ++m_stats.reopenings;
             }
             // Try again soon after a lost stream, and every few seconds when there is no device at all.
-            WaitForSingleObject(m_wake, again ? 300 : 3000);
+            WaitForSingleObject(m_wake, again ? 30 : 3000);
         }
     }
 

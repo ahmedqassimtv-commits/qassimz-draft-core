@@ -95,7 +95,7 @@ find_package(PkgConfig REQUIRED)
 if(WIN32)
   pkg_check_modules(QD_TEXT REQUIRED IMPORTED_TARGET freetype2 harfbuzz fribidi)
   # dwrite: text; ole32: COM (WASAPI audio, known folders); shell32: plugin folders; winhttp: HTTPS model downloads.
-  target_link_libraries(qd_core PUBLIC dwrite ole32 shell32 winhttp)
+  target_link_libraries(qd_core PUBLIC dwrite ole32 shell32 winhttp avrt)
 else()
   pkg_check_modules(QD_TEXT REQUIRED IMPORTED_TARGET freetype2 harfbuzz fribidi fontconfig)
 endif()

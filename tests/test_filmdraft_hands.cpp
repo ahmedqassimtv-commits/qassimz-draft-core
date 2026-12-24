@@ -1657,6 +1657,7 @@ FTEST(filmdraft_the_playhead_is_as_sharp_wherever_it_stands) {
         d.paint();
         const int row = int(std::lround((d.spot("tl:ruler").second + 27 - 2) * scale));  // through the point of its head
         std::vector<unsigned> first;
+        bool told = false;
         for (int i = 0; i < 24; ++i) {
             d.ed.seekForTests(1.0 + i * 0.0417);
             d.paint();
@@ -1664,6 +1665,11 @@ FTEST(filmdraft_the_playhead_is_as_sharp_wherever_it_stands) {
             std::vector<unsigned> now;
             for (int x = at - reach; x <= at + reach; ++x) now.push_back(unsigned(d.canvas->pixel(x, row).rgba));
             if (first.empty()) first = now;
+            if (now != first && !told) {  // what was there instead, once
+                told = true;
+                for (std::size_t x = 0; x < now.size(); ++x)
+                    if (now[x] != first[x]) std::printf("  scale %.2f, place %d, pixel %d: %08x, was %08x\n", double(scale), i, int(x) - reach, now[x], first[x]);
+            }
             FCHECK(now == first);
             FCHECK(std::set<unsigned>(now.begin(), now.end()).size() > 1);  // it is there
         }
@@ -2448,4 +2454,43 @@ FTEST(filmdraft_a_panel_floats_in_its_own_window) {
     d.paint();
     for (const auto& a : d.host.asks) std::printf("  asked: %s\n", a.c_str());
     FCHECK(d.host.asks.empty());
+}
+
+// Not run by itself: QD_TIMELINE_BENCH=1 times what the hand feels on a timeline cut many times.
+FTEST(filmdraft_timeline_stays_quick_when_cut_many_times) {
+    if (!std::getenv("QD_TIMELINE_BENCH")) return;
+    const std::string file = std::getenv("QD_TIMELINE_BENCH");
+    Desk d("qd-hands-bench");
+    if (!d.ready) return;
+    qd_project* p = d.ed.projectForTests();
+    qd_id v = 0, a = 0;
+    const auto tracks = qd::Json::parse(qd_sequence_tracks_json(p, d.seq)).value();
+    for (const auto& t : tracks.asArray()) {
+        const qd_id id = qd_id(std::stoull(t.at("id").asString()));
+        if (t.at("kind").asString() == "video" && !v) v = id;
+        if (t.at("kind").asString() == "audio" && !a) a = id;
+    }
+    qd_id ids[4];
+    for (int i = 0; i < 200; ++i) FCHECK(v && a && qd_clip_add_media_linked(p, d.seq, v, a, file.c_str(), 10 + i * 0.2, (i * 7) % 40 * 0.1, 0.2, ids, 4) == 2);
+    d.ed.refreshForTests();
+    d.ed.command("Zoom to Sequence");
+    for (int i = 0; i < 40; ++i) d.paint(), std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto time = [&](const char* what, int n, auto&& f) {
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < n; ++i) f(i);
+        std::fprintf(stderr, "BENCH %-28s %7.2f ms\n", what, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n);
+    };
+    time("paint", std::getenv("QD_BENCH_LONG") ? 200 : 20, [&](int) { d.paint(); });
+    time("tick", 20, [&](int) { d.ed.tick(); });
+    time("refresh", 10, [&](int) { d.ed.refreshForTests(); });
+    const auto group = d.group("timeline");
+    const float y = d.ed.trackYForTests(v), x = d.ed.timeXForTests(20.1);
+    time("hover move", 20, [&](int i) { d.ed.mouseMove(x + float(i), y, 0, false); });
+    d.ed.mouseDown(x, y, 0, false, 0);
+    time("drag move", 20, [&](int i) { d.ed.mouseMove(x + float(i) * 3, y, 0, true); });
+    time("drag move + paint", 20, [&](int i) { d.ed.mouseMove(x + float(i) * 3, y, 0, true); d.paint(); });
+    time("drop", 1, [&](int) { d.ed.mouseUp(x + 60, y, 0); });
+    time("wheel + paint", 20, [&](int i) { d.ed.wheel(x, y, i % 2 ? 1.f : -1.f, 0); d.paint(); });
+    time("wheel ctrl + paint", 20, [&](int i) { d.ed.wheel(x, y, i % 2 ? 1.f : -1.f, fd::ModAlt); d.paint(); });
+    (void)group;
 }

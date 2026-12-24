@@ -448,6 +448,7 @@ void Editor::rememberRecent(const std::string& path) {
 // ---------------------------------------------------------------- the sequence
 void Editor::refresh() {
     if (!m_project) return;
+    m_renderBar.at = {};
     qd_set_ripple_markers(m_project, shows("Ripple Sequence Markers", false));
     const Json info = parse(qd_project_info_json(m_project));
     m_sequences.clear();
@@ -666,6 +667,12 @@ void Editor::startPlayback() {
     if (m_effectsMuted) qd_playback_mute_effects(m_pb, 1);
     if (shows("Transparency Grid", false)) qd_playback_transparency_grid(m_pb, 1);
     m_pbFormat = {m_seqW, m_seqH, m_fps};
+    openSound();
+    qd_playback_seek(m_pb, 0);
+    m_position = 0;
+}
+
+void Editor::openSound() {
     // The device is opened on its own thread. Opening one can block on hardware - a busy or exclusive-mode device holds
     // it until it answers - and a user's machine with real hardware hung here on every project open, while a runner
     // with no audio device never does. The picture never waits for the sound: playback runs silently until the device
@@ -678,10 +685,10 @@ void Editor::startPlayback() {
     qd_playback* pb = m_pb;
     // The chosen default output, by the device id the engine knows it by (the page lists device names).
     // Finding it lists the devices, which can take a second, so the opener does that too.
-    const std::string want = prefString("Audio Hardware", "Default output", "");
+    const std::string want = m_soundName = prefString("Audio Hardware", "Default output", kWindowsSound);
     std::thread([slot, pb, want] {
         std::string device;
-        if (!want.empty())
+        if (want != kWindowsSound)
             if (const auto j = Json::parse(qd_audio_devices_json()); j && j.value().isArray())
                 for (const auto& d : j.value().asArray())
                     if (d.at("name").isString() && d.at("name").asString() == want) {
@@ -698,8 +705,6 @@ void Editor::startPlayback() {
             slot->pb = nullptr;
         }
     }).detach();
-    qd_playback_seek(m_pb, 0);
-    m_position = 0;
 }
 
 void Editor::stopPlayback() {
@@ -2225,6 +2230,20 @@ void Editor::tick() {
     }
     if (mixerTick(playing)) moved = true;
     closeLostSoundWindows();
+    if (m_soundChanged && m_pb && m_audio) {
+        qd_audio_output* before = nullptr;
+        bool free = false;
+        {
+            std::lock_guard lk(m_audio->m);
+            free = !m_audio->opening;
+            if (free) before = std::exchange(m_audio->out, nullptr);
+        }
+        if (free) {
+            m_soundChanged = false;
+            if (before) qd_audio_output_close(before);
+            openSound();
+        }
+    }
     // Audio meters: the device's peaks, held and falling as Premiere's do.
     qd_audio_output* device = nullptr;
     if (m_audio) {

@@ -6,7 +6,15 @@
 #include <shared_mutex>
 #include <thread>
 
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <set>
+#include <vector>
+
 #include "qd/graph/NodeGraph.h"
+#include "qd/media/Media.h"
 #include "qd/image/ImageOps.h"
 #include "qd/playback/Playback.h"
 #include "qd/project/Project.h"
@@ -73,17 +81,19 @@ PTEST(playback_makes_no_more_than_is_seen) {
     pb.setQuality(1);
     PCHECK(pb.effectiveQuality() == 1.0f);
     pb.setShownSize(558, 314);
-    PCHECK(pb.effectiveQuality() == 0.5f);  // 960 wide: still more than is shown
-    pb.setShownSize(961, 541);
+    PCHECK(pb.effectiveQuality() == 1.0f);  // standing still: all of it
+    pb.play();
+    PCHECK(pb.effectiveQuality() == 0.5f);  // 960 wide: still half as much again as is shown
+    pb.setShownSize(700, 394);
     PCHECK(pb.effectiveQuality() == 1.0f);
     pb.setShownSize(300, 169);
     PCHECK(pb.effectiveQuality() == 0.25f);
-    pb.setQuality(0.5f);
-    PCHECK(pb.effectiveQuality() == 0.25f);
+    pb.pause();
+    PCHECK(pb.effectiveQuality() == 1.0f);
     pb.seek(Time(1));
     PCHECK(pb.waitForFrame(25, 5000));
     const auto f = pb.frame();
-    PCHECK(f && f->width() == 480 && f->height() == 270);
+    PCHECK(f && f->width() == 1920 && f->height() == 1080);
 }
 
 // The hand that drags a clip takes the project for itself for a moment, many times a second. It waited for the frame that
@@ -112,4 +122,85 @@ PTEST(playback_drawing_holds_up_no_edit) {
     const double frame = pb.stats().avgRenderMs;
     std::fprintf(stderr, "a frame takes %.0f ms, an edit waited %.1f ms at most\n", frame, worst);
     PCHECK(worst < 25 || worst < frame / 4);
+}
+
+namespace {
+// 12 s, one key frame in every 250, each frame a grey of its own.
+std::string longGop() {
+    static std::string path;
+    if (!path.empty()) return path;
+    const auto dir = std::filesystem::temp_directory_path() / "qd_playback_smooth";
+    std::filesystem::create_directories(dir);
+    path = (dir / "steps.mp4").string();
+    EncodeSettings es;
+    es.width = 320, es.height = 180, es.frameRate = FrameRate{Rational(25)}, es.crf = 12;
+    auto w = createMediaWriter(path, es);
+    if (!w) return path = "";
+    for (int i = 0; i < 300; ++i) {
+        const float v = 0.1f + 0.8f * float(i % 50) / 50;
+        if (!w.value()->writeVideo(ops::solid(320, 180, Color(v, v, v, 1)))) return path = "";
+    }
+    if (!w.value()->finish()) return path = "";
+    return path;
+}
+}  // namespace
+
+// A file read in several places at once gives, in each of them, the frames it gives when it is read from one end to the other.
+PTEST(playback_reads_a_file_in_several_places_at_once) {
+    const std::string file = longGop();
+    PCHECK(!file.empty());
+    if (file.empty()) return;
+    auto plain = openMediaReader(file), shared = openMediaReader(file);
+    PCHECK(plain && shared);
+    if (!plain || !shared) return;
+    std::vector<float> want;
+    for (int i = 0; i < 300; ++i) {
+        const auto f = plain.value()->videoFrame(Rational(i, 25));
+        PCHECK(f && f.value());
+        want.push_back(f && f.value() ? f.value()->pixel(160, 90).g : -1);
+    }
+    std::atomic<int> wrong{0};
+    const auto read = [&](int from, int step) {
+        for (int k = 0; k < 60; ++k) {
+            const int i = std::clamp(from + k * step, 0, 299);
+            const auto f = shared.value()->videoFrame(Rational(i, 25));
+            if (!f || !f.value() || std::fabs(f.value()->pixel(160, 90).g - want[std::size_t(i)]) > 1e-4f) ++wrong;
+        }
+    };
+    std::vector<std::thread> at;
+    for (const auto& [from, step] : {std::pair{0, 1}, std::pair{120, 1}, std::pair{230, 1}, std::pair{299, -5}, std::pair{60, 3}}) at.emplace_back(read, from, step);
+    shared.value()->prepare(Rational(7));
+    for (auto& t : at) t.join();
+    PCHECK(wrong == 0);
+}
+
+// QD_CUTS_BENCH=<file>: how many frames of a timeline of short pieces of it are there in time.
+PTEST(playback_of_many_cuts) {
+    const char* file = std::getenv("QD_CUTS_BENCH");
+    if (!file) return;
+    auto p = std::make_shared<Project>();
+    auto s = p->addSequence("s", 480, 270, FrameRate{Rational(30)});
+    Editor e(p);
+    auto v = e.addTrack(*s, TrackType::Video);
+    for (int i = 0; i < 24; ++i) {
+        auto c = e.addMediaClip(*s, v.value()->id, file, Rational(i, 2));
+        if (!c) return;
+        c.value()->sourceIn = Rational((i * 37) % 28);
+        c.value()->duration = Rational(1, 2);
+    }
+    s->touch();
+    PlaybackEngine pb(p, s, {});
+    pb.setQuality(1);
+    pb.setShownSize(558, 314);
+    pb.waitForFrame(0, 5000);
+    pb.play();
+    std::set<int64_t> shown;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (std::chrono::steady_clock::now() - t0 < std::chrono::seconds(11)) {
+        int64_t i = -1;
+        if (pb.frame(&i)) shown.insert(i);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const auto st = pb.stats();
+    std::fprintf(stderr, "BENCH cuts: %zu of 330 frames shown, %llu dropped, %.1f ms each\n", shown.size(), static_cast<unsigned long long>(st.framesDropped), st.avgRenderMs);
 }

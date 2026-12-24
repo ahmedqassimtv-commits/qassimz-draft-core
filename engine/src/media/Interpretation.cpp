@@ -26,6 +26,7 @@ public:
     const MediaInfo& info() const override { return m_info; }
     Result<ConstImagePtr> videoFrame(Time t) override { return shown(m_inner->videoFrame(t * m_rate)); }
     Result<ConstImagePtr> videoFrameAt(Time t, int width, int height) override { return shown(m_inner->videoFrameAt(t * m_rate, width, height)); }
+    void prepare(Time t) override { m_inner->prepare(t * m_rate); }
     Result<AudioBuffer> audio(Time start, size_t frames, AudioFormat fmt) override {
         // The same samples over another stretch of time: asked for at the rate that puts them there.
         const AudioFormat asked{std::max(1, int(std::lround(double(fmt.sampleRate) / m_rate.toDouble()))), fmt.channels};

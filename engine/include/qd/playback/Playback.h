@@ -120,6 +120,7 @@ public:
 private:
     void videoLoop(size_t worker);
     void audioLoop();
+    void scoutLoop();  // goes ahead to the next cuts, so the first picture after one is at hand
     size_t pullAudioLocked(float* interleaved, size_t frames); // m_mutex held
     size_t pullScrubLocked(float* out, size_t frames);
     double clockSecondsLocked();       // m_mutex held
@@ -148,7 +149,7 @@ private:
     Renderer m_audioRenderer;
 
     mutable std::mutex m_mutex;
-    std::condition_variable m_wakeVideo, m_wakeAudio, m_frameReady;
+    std::condition_variable m_wakeVideo, m_wakeAudio, m_wakeScout, m_frameReady;
     std::atomic<bool> m_quit{false};
 
     // transport (m_mutex)
@@ -208,7 +209,7 @@ private:
     double m_renderMsTotal = 0;
 
     std::vector<std::thread> m_videoThreads;
-    std::thread m_audioThread;
+    std::thread m_audioThread, m_scoutThread;
 };
 
 } // namespace qd

@@ -46,6 +46,7 @@ PlaybackEngine::PlaybackEngine(ProjectPtr project, SequencePtr sequence, Options
     for (int i = 0; i < workers; ++i) m_videoRenderers.push_back(std::make_unique<Renderer>(*m_project));
     for (int i = 0; i < workers; ++i) m_videoThreads.emplace_back([this, i] { videoLoop(size_t(i)); });
     m_audioThread = std::thread([this] { audioLoop(); });
+    m_scoutThread = std::thread([this] { scoutLoop(); });
 }
 
 PlaybackEngine::~PlaybackEngine() {
@@ -54,7 +55,9 @@ PlaybackEngine::~PlaybackEngine() {
     m_wakeAudio.notify_all();
     for (auto& t : m_videoThreads)
         if (t.joinable()) t.join();
+    m_wakeScout.notify_all();
     if (m_audioThread.joinable()) m_audioThread.join();
+    if (m_scoutThread.joinable()) m_scoutThread.join();
 }
 
 // ---------------------------------------------------------------- clock & transport
@@ -242,10 +245,12 @@ float PlaybackEngine::effectiveQuality() const {
     return qualityLocked();
 }
 
+// While it plays, half or a quarter of the frame when that still has half as many pixels again as its place on the
+// screen. Standing still it is always the whole frame: that is when it is looked at.
 float PlaybackEngine::qualityLocked() const {
     float q = m_opt.quality;
-    if (m_shownW > 0 && m_shownH > 0)
-        for (; q > 0.13f && float(m_frameW) * q * 0.5f >= float(m_shownW) && float(m_frameH) * q * 0.5f >= float(m_shownH);) q *= 0.5f;
+    if (m_state == PlayState::Playing && m_shownW > 0 && m_shownH > 0)
+        for (; q > 0.26f && float(m_frameW) * q * 0.5f >= 1.5f * float(m_shownW) && float(m_frameH) * q * 0.5f >= 1.5f * float(m_shownH);) q *= 0.5f;
     return q;
 }
 
@@ -489,8 +494,8 @@ void PlaybackEngine::videoLoop(size_t worker) {
             m_duration = dur;
             m_fps = fps;
             m_frameW = wide, m_frameH = high;
-            if (rev != m_framesRevision || qualityLocked() != m_framesQuality) {
-                m_frames.clear();  // an edit or a quality change: everything buffered is stale
+            if (rev != m_framesRevision || qualityLocked() > m_framesQuality) {
+                m_frames.clear();  // an edit, or more of the picture is wanted: everything buffered is stale
                 m_passedOver = -1;
                 m_framesRevision = rev;
                 m_framesQuality = qualityLocked();
@@ -510,7 +515,8 @@ void PlaybackEngine::videoLoop(size_t worker) {
                 const int dir = playing && m_rate < 0 ? -1 : 1;
                 const int stride = playing ? std::max(1, int(std::floor(std::abs(m_rate)))) : 1;
                 // As many ahead as asked for, fewer when a frame is large for this computer's memory.
-                const int most = int(memory::picturesThatFit(m_frameBytes, size_t(std::max(1, m_opt.framesAhead)), 4));
+                const int wanted = std::max(1, m_opt.framesAhead) * (m_frameBytes > 0 && m_frameBytes < (4u << 20) ? 2 : 1);  // small ones: enough to ride over a cut
+                const int most = int(memory::picturesThatFit(m_frameBytes, size_t(wanted), 4));
                 const int ahead = playing ? most : std::max(2, most / 4);
                 // Evict frames that fell out of the window (the frame on screen is kept separately).
                 for (auto it = m_frames.begin(); it != m_frames.end();) {
@@ -598,7 +604,8 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
-        if (renderedRev != m_framesRevision || quality != qualityLocked() || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
+        if (renderedRev != m_framesRevision || quality < qualityLocked() || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
+        m_framesQuality = std::min(m_framesQuality, quality);  // the least there is: more wanted, and all are made again
         m_frames[target] = r.value();
         m_frameBytes = r.value() ? r.value()->memoryBytes() : 0;
         m_lastRender = Clock::now();
@@ -609,6 +616,53 @@ void PlaybackEngine::videoLoop(size_t worker) {
         m_stats.backend = renderer.lastBackend();
         if (m_seekRequest == target) m_seekRequest.reset();
         m_frameReady.notify_all();
+    }
+}
+
+// ---------------------------------------------------------------- scout thread
+
+// A cut into the middle of a file is reached by decoding from the key frame before it, which can be two hundred pictures
+// back. Left until the picture is wanted, everything stops at every cut. So while it plays, the next cut on every track
+// is gone to as soon as the one before it has been reached.
+void PlaybackEngine::scoutLoop() {
+    std::map<ObjectId, uint64_t> gone;  // clips gone to, and in which revision
+    while (!m_quit) {
+        double front = -1;
+        {
+            std::unique_lock lk(m_mutex);
+            m_wakeScout.wait_for(lk, std::chrono::milliseconds(m_state == PlayState::Playing ? 40 : 200), [&] { return m_quit.load(); });
+            if (m_quit) return;
+            if (m_state != PlayState::Playing || m_rate <= 0) {
+                gone.clear();
+                continue;
+            }
+            front = clockSecondsLocked();
+            if (!m_frames.empty()) front = std::max(front, double(m_frames.rbegin()->first) / std::max(1e-6, m_fps.toDouble()));
+        }
+        struct Next { std::string media; Time at; ObjectId clip; uint64_t revision; double start; };
+        std::vector<Next> next;
+        {
+            std::shared_lock pl(m_project->lock);
+            for (const auto& track : m_seq->videoTracks) {
+                if (!track) continue;
+                const Clip* first = nullptr;
+                for (const auto& c : track->clips) {
+                    if (!c || c->kind != Clip::Kind::Media || !c->enabled) continue;
+                    const double start = c->start.toDouble();
+                    if (start <= front || start > front + 4 || (first && first->start <= c->start)) continue;
+                    first = c.get();
+                }
+                if (!first) continue;
+                if (const auto it = gone.find(first->id); it != gone.end() && it->second == m_seq->revision) continue;
+                next.push_back({first->mediaPath, first->sourceFrameTime(first->start, m_seq->frameRate.frameDuration()), first->id, m_seq->revision, first->start.toDouble()});
+            }
+        }
+        std::ranges::sort(next, {}, &Next::start);
+        for (const Next& n : next) {
+            if (m_quit) return;
+            gone[n.clip] = n.revision;
+            if (auto reader = m_project->media.reader(n.media); reader && reader.value()->info().hasVideo) reader.value()->prepare(n.at);
+        }
     }
 }
 

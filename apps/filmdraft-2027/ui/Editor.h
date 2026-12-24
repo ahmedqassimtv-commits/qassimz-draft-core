@@ -1631,6 +1631,12 @@ private:
     void paintPictures(const ClipView& c, const Rect& area);
     struct WaveCloser { void operator()(qd_waveform* w) const { qd_waveform_free(w); } };
     std::map<std::string, std::unique_ptr<qd_waveform, WaveCloser>> m_waves;
+    struct RenderBar {
+        qd_id sequence = 0;
+        double from = 0, to = -1;
+        std::chrono::steady_clock::time_point at{};
+        qd::Json runs = qd::Json::array();
+    } m_renderBar;
     std::vector<qd_peak> m_waveColumns;
     std::vector<std::uint8_t> m_wavePixels;
     void clipMenu(qd_id clip, float x, float y);
@@ -1959,6 +1965,10 @@ public:
         bool gaveUp = false;            // the wait is over: play silently, do not open another one for this playback
     };
     std::shared_ptr<AudioSlot> m_audio;
+    void openSound();            // the device Preferences name, or the one Windows plays to
+    static constexpr const char* kWindowsSound = "Same as Windows";
+    std::string m_soundName;     // what the open device was asked for by
+    bool m_soundChanged = false; // another device was chosen: opened at the next tick that finds none being opened
     // The sound devices, asked for off the interface thread: Windows can take a second to list them, and Preferences
     // read the list several times in every paint, which froze the program on a page with one. The page shows what is
     // known and is painted again when the answer comes; the list is asked for again when it is older than a few seconds.
@@ -2018,6 +2028,7 @@ private:
     void scopesMeasured(bool wait = false);
     std::chrono::steady_clock::time_point m_scopeAgain{};  // when one that could not be measured is tried once more
     void paintCarriedEffect(float w, float h);
+    void paintCarriedMedia(float w, float h);
     std::string m_carriedName, m_carriedIcon;
     std::map<qd_id, double> m_matched;  // Essential Sound: the clips matched to a loudness, and to which
     std::set<std::string> m_soundFolded;

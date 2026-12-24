@@ -648,6 +648,7 @@ void Editor::acceptDialog() {
         m_dialog.reset();
     } else if (m_dialog->kind == "preferences") {
         savePrefs();
+        m_soundChanged = m_soundName != prefString("Audio Hardware", "Default output", kWindowsSound);
         applyInterfaceFonts();  // Appearance > Interface font / Numbers font take effect at OK
         applyAccent();          // and so does the accent colour
         m_dialog.reset();

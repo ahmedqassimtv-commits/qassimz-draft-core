@@ -130,7 +130,24 @@ struct Canvas::Impl {
         ComPtr<ID2D1Bitmap> bitmap;
         std::uint64_t stamp = 0;
         int width = 0, height = 0;
+        std::uint64_t seen = 0;  // the frame it was last drawn in
     };
+    std::uint64_t paintNo = 0;
+    // Lines of text as they were laid out: nearly all of them are the same in the next paint, and laying one out is what
+    // a paint of text costs.
+    struct Line {
+        ComPtr<IDWriteTextLayout> layout;
+        float dy = 0, width = 0;
+        std::uint64_t seen = 0;
+    };
+    std::unordered_map<std::string, Line> lines;
+    std::string lineKey(std::string_view utf8, const TextStyle& st, float wide, float high) const {
+        char head[96];
+        std::snprintf(head, sizeof head, "|%.3f|%d|%d|%d%d%d%d|%.3f|%.2f|%.2f|", double(st.size * scale.factor()), int(st.weight), int(st.align), int(st.wrap), int(st.ellipsis),
+                      int(st.fromRight), int(st.evenDigits), double(st.lineHeight), double(wide), double(high));
+        std::string key(st.family);
+        return key.append(head).append(utf8);
+    }
     std::unordered_map<std::string, Kept> pictures;  // the monitors' pictures, by the place they are shown in
     D2D1_RECT_F pixelRect(const Rect& r) const {
         const PixelRect p = mirrorPixels(scale.snap(r));
@@ -228,6 +245,7 @@ void Canvas::resize(int widthPx, int heightPx) {
 }
 
 void Canvas::setScale(Scale scale) {
+    m->lines.clear();
     m->scale = scale;
     m->formats.clear();
 }
@@ -269,7 +287,17 @@ void Canvas::Impl::drawFitted(ID2D1Bitmap* bmp, int width, int height, const Rec
     const float k = std::min(bw / float(width), bh / float(height));
     const float w = float(width) * k, h = float(height) * k;
     const float x = std::round(box.left + (bw - w) / 2), y = std::round(box.top + (bh - h) / 2);
-    target->DrawBitmap(bmp, D2D1::RectF(x, y, x + std::round(w), y + std::round(h)), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    const D2D1_RECT_F to = D2D1::RectF(x, y, x + std::round(w), y + std::round(h));
+    // A picture made smaller by more than a little: the plain way reads four of its pixels for each one shown and leaves
+    // the rest out, which is jagged edges at rest and shimmer in motion. This one weighs all of them.
+    if (k < 0.8f) {
+        ComPtr<ID2D1DeviceContext> dc;
+        if (SUCCEEDED(target.As(&dc)) && dc) {
+            dc->DrawBitmap(bmp, to, 1.0f, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC);
+            return;
+        }
+    }
+    target->DrawBitmap(bmp, to, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
 }
 
 void Canvas::drawImage(const std::uint8_t* rgba, int width, int height, int stride, const Rect& r) {
@@ -290,7 +318,16 @@ ID2D1Bitmap* Canvas::Impl::stamped(const std::uint8_t* rgba, int width, int heig
         kept.width = width;
         kept.height = height;
     }
+    kept.seen = paintNo;
     return kept.bitmap.Get();
+}
+
+bool Canvas::drawKept(const Rect& r, std::string_view slot, std::uint64_t stamp) {
+    const auto it = m->pictures.find(std::string(slot));
+    if (it == m->pictures.end() || !it->second.bitmap || it->second.stamp != stamp) return false;
+    it->second.seen = m->paintNo;
+    m->drawFitted(it->second.bitmap.Get(), it->second.width, it->second.height, r);
+    return true;
 }
 
 // A picture file as a bitmap of this target, decoded once and kept; null when it cannot be read.
@@ -503,6 +540,7 @@ qd::Result<void> Canvas::loadFonts(const std::string& folder) {
     if (FAILED(h = fb->CreateFontFallback(&m->fallback))) return qd::makeError(hr("draftui: font fallback", h));
     m->formats.clear();
     m->digits.clear();
+    m->lines.clear();
     return {};
 }
 
@@ -514,7 +552,14 @@ bool Canvas::hasFont(std::string_view family) const {
     return exists != FALSE;
 }
 
-void Canvas::begin() { m->target->BeginDraw(); }
+void Canvas::begin() {
+    if (++m->paintNo % 240 == 0) {
+        const auto old = [now = m->paintNo](const auto& p) { return p.second.seen + 600 < now; };
+        std::erase_if(m->pictures, old);
+        std::erase_if(m->lines, old);
+    }
+    m->target->BeginDraw();
+}
 
 qd::Result<void> Canvas::end() {
     const HRESULT h = m->target->EndDraw();
@@ -631,7 +676,6 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
     ComPtr<IDWriteTextFormat> format = m->format(st);
     if (!format) return qd::makeError("draftui: text format");
     HRESULT h = S_OK;
-    const std::wstring w = widen(utf8);
     // Text is never clipped to its own box. A box is a layout slot a screen measured for the Latin metrics, and a
     // letter whose marks or descenders fall outside that slot must be seen overflowing it, never silently cut: a box
     // that is too small is a layout bug to look at, and a clipped letter is one nobody can see. The only clip that
@@ -659,17 +703,22 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
         box2.top -= grow;
         box2.bottom += grow;
     }
-    ComPtr<IDWriteTextLayout> layout;
-    h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), box2.right - box2.left,
-                                    box2.bottom - box2.top, &layout);
-    if (FAILED(h)) return qd::makeError(hr("draftui: text layout", h));
-    m->evenDigits(layout.Get(), format.Get(), w, st);
+    auto& line = m->lines[m->lineKey(utf8, st, box2.right - box2.left, box2.bottom - box2.top)];
+    line.seen = m->paintNo;
+    const bool fresh = !line.layout;
+    if (fresh) {
+        const std::wstring w = widen(utf8);
+        h = m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), box2.right - box2.left, box2.bottom - box2.top, &line.layout);
+        if (FAILED(h)) return qd::makeError(hr("draftui: text layout", h));
+        m->evenDigits(line.layout.Get(), format.Get(), w, st);
+    }
+    const auto& layout = line.layout;
     auto b = m->brush(st.color);
     if (!b) return qd::makeError("draftui: text brush");
     // Where the ink actually sits in the layout, from the layout's own metrics, and how far to move it so its centre
     // lands on the centre of the slot. A wrapped paragraph keeps its top, because the slot decides how many lines fit.
-    float dy = 0.0f;
-    if (!st.wrap) {
+    float& dy = line.dy;
+    if (fresh && !st.wrap) {
         DWRITE_TEXT_METRICS metrics{};
         if (SUCCEEDED(layout->GetMetrics(&metrics)) && metrics.height > 0) {
             const float inkCentre = metrics.top + metrics.height / 2.0f;
@@ -686,6 +735,9 @@ qd::Result<void> Canvas::text(std::string_view utf8, const Rect& box, const Text
 float Canvas::measureText(std::string_view utf8, const TextStyle& style) {
     ComPtr<IDWriteTextFormat> format = m->format(style);
     if (!format) return 0;
+    auto& line = m->lines[m->lineKey(utf8, style, 100000.0f, 1000.0f)];
+    line.seen = m->paintNo;
+    if (line.layout) return line.width;
     const std::wstring w = widen(utf8);
     ComPtr<IDWriteTextLayout> layout;
     if (FAILED(m->dwrite->CreateTextLayout(w.c_str(), UINT32(w.size()), format.Get(), 100000.0f, 1000.0f, &layout)))
@@ -693,7 +745,9 @@ float Canvas::measureText(std::string_view utf8, const TextStyle& style) {
     m->evenDigits(layout.Get(), format.Get(), w, style);
     DWRITE_TEXT_METRICS metrics{};
     if (FAILED(layout->GetMetrics(&metrics))) return 0;
-    return metrics.widthIncludingTrailingWhitespace / m->scale.factor();
+    line.width = metrics.widthIncludingTrailingWhitespace / m->scale.factor();
+    line.layout = layout;
+    return line.width;
 }
 
 std::vector<Canvas::Letter> Canvas::letters(std::string_view utf8, const TextStyle& style) {

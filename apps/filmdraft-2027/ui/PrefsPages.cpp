@@ -316,6 +316,12 @@ void Editor::loadPrefs() {
     ss << in.rdbuf();
     auto j = Json::parse(ss.str());
     m_prefs = j && j.value().isObject() ? j.value() : Json::object();
+    // Until this version the page wrote down the name of whatever Windows was playing to on the day it was opened, and the
+    // sound stayed there for good. Nobody chose that: it follows Windows again, once.
+    if (const std::string told = prefKey("Audio Hardware", "Can follow Windows"); !m_prefs.contains(told)) {
+        for (const char* label : {"Default output", "Audio device", "Master clock"}) m_prefs.asObject().erase(prefKey("Audio Hardware", label));
+        m_prefs[told] = true;
+    }
     applyInterfaceFonts();
     applyAccent();
     m_host.interfaceScaleChanged();
@@ -376,10 +382,9 @@ Json Editor::audioDevices() {
 std::vector<std::string> Editor::prefChoices(const std::string& page, const std::string& label, const std::string& boardValue) {
     std::vector<std::string> o;
     auto devices = [this] {
-        std::vector<std::string> names;
+        std::vector<std::string> names{kWindowsSound};
         const Json known = audioDevices();
         for (const auto& d : known.asArray()) names.push_back(d.at("name").asString());
-        if (names.empty()) names.push_back("Default output");
         return names;
     };
     if (label == "Show") o = {"Home", "Most recent project"};
@@ -439,11 +444,8 @@ std::string Editor::prefDefault(const std::string& page, const std::string& labe
     if (label == "Accent colour") return accentChoices().front().label;  // the boards' amber
     if (label == "Device class") return "Windows Audio (WASAPI)";
     if (label == "Default output" || label == "Audio device" || label == "Master clock") {
-        std::string name = "Default output";
-        const Json known = audioDevices();
-        for (const auto& d : known.asArray())
-            if (d.at("default").isBool() && d.at("default").asBool()) name = d.at("name").asString();
-        return label == "Master clock" ? "Out: " + name : name;
+        audioDevices();  // asked for now, so the list is there when it is opened
+        return label == "Master clock" ? std::string("Out: ") + kWindowsSound : kWindowsSound;
     }
     if (label == "Default input") return "Default microphone";
     if (page == "Media Cache" && label == "Cache files") return (std::filesystem::path(m_host.settingsDir()) / "Media Cache").string();
