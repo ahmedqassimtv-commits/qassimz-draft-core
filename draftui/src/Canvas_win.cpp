@@ -224,7 +224,8 @@ qd::Result<std::unique_ptr<Canvas>> Canvas::createForWindow(void* hwndPtr, Scale
         D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE),
         96.0f, 96.0f);
     h = impl->d2d->CreateHwndRenderTarget(
-        props, D2D1::HwndRenderTargetProperties(hwnd, D2D1::SizeU(UINT32(impl->width), UINT32(impl->height))),
+        props, D2D1::HwndRenderTargetProperties(hwnd, D2D1::SizeU(UINT32(impl->width), UINT32(impl->height)),
+                                                D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS),  // a paint may leave parts as they were
         &impl->window);
     if (FAILED(h)) return qd::makeError(hr("draftui: the window target could not be created", h));
     impl->target = impl->window;

@@ -791,6 +791,95 @@ FTEST(filmdraft_only_buttons_darken_when_pressed) {
     FCHECK(!d.ed.pressMarkForTests());
 }
 
+// What the owner met on 25 December: a dark block over a pressed tab, three tabs where seven had room, a tooltip that came
+// up over whatever was pressed, and a time bar whose ends covered the thumb they belong to.
+FTEST(filmdraft_tabs_and_tips_stay_out_of_the_way) {
+    Desk d("fd_hand_quiet");
+    if (!d.ready) return;
+    d.ed.command("workspace:Editing");
+    d.paint();
+    const auto [x, y] = d.spot("tab:program");
+    d.ed.mouseMove(x, y, 0, false);
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.paint();
+    FCHECK(!d.ed.pressMarkForTests());
+    d.ed.mouseUp(x, y, 0);
+    // Every tab that fits is shown, and the arrows for the rest are there only when there is a rest.
+    for (const auto& g : d.ed.groups()) {
+        std::size_t shown = 0;
+        float last = 0, used = 0;
+        bool more = false;
+        for (const auto& [id, r] : d.ed.hitPlacesForTests()) {
+            if (r.y < g.r.y - 1 || r.y > g.r.y + 32 || r.x < g.r.x - 1 || r.x > g.r.right()) continue;
+            if (id.rfind("tab:", 0) == 0) ++shown, last = std::max(last, r.right()), used += r.w;
+            more = more || id.rfind("overflow:", 0) == 0;
+        }
+        if (shown == 0) continue;
+        FCHECK(more == (shown < g.panels.size()));
+        FCHECK(last <= g.r.right());
+        if (more) FCHECK(last > g.r.right() - 200);  // no wider hole than one more long name
+    }
+    // The time bar: its thumb is held in the middle, its ends beside it, and none covers another.
+    draftui::Rect left{}, right{};
+    for (const auto& [id, r] : d.ed.hitPlacesForTests()) {
+        if (id == "tl:hleft") left = r;
+        if (id == "tl:hright") right = r;
+    }
+    FCHECK(right.x - left.right() >= 40);
+}
+
+// A paint for the playhead alone leaves the screen exactly as a whole one would, and every control where it was.
+FTEST(filmdraft_a_paint_for_the_playhead_is_the_same_picture) {
+    Desk d("fd_hand_moving");
+    if (!d.ready) return;
+    for (const char* workspace : {"Editing", "Color with Timeline", "Audio"}) {
+        d.ed.command(std::string("workspace:") + workspace);
+        d.paint();
+        d.paint();
+        const auto draw = [&](bool moving) {
+            d.canvas->begin();
+            d.ed.paint(*d.canvas, 1440, 900, moving);
+            FCHECK(d.canvas->end().ok());
+            std::vector<draftui::Color> px;
+            px.reserve(1440 * 900);
+            for (int py = 0; py < 900; ++py)
+                for (int at = 0; at < 1440; ++at) px.push_back(d.canvas->pixel(at, py));
+            return px;
+        };
+        const auto [x, y] = d.spot("tl:clips");
+        d.ed.mouseMove(x, y, 0, false);
+        d.paint();
+        d.ed.wheel(x, y, -1, 0);  // the view goes on
+        d.ed.settleForTests();
+        const auto part = draw(true);
+        FCHECK(!d.ed.paintedWholeForTests());
+        const auto held = d.ed.hitPlacesForTests();
+        const auto whole = draw(false);
+        FCHECK(d.ed.paintedWholeForTests());
+        FCHECK(part == whole);
+        const auto after = d.ed.hitPlacesForTests();
+        FCHECK(held.size() == after.size());
+        for (std::size_t i = 0; i < std::min(held.size(), after.size()); ++i) FCHECK(held[i].first == after[i].first);
+    }
+}
+
+FTEST(filmdraft_a_new_project_opens_on_its_files) {
+    Desk d("fd_hand_new_project");
+    if (!d.ready) return;
+    d.ed.newProjectForTests();
+    d.paint();
+    d.host.answer = 0;
+    const auto [x, y] = d.spot("np:create");
+    d.ed.mouseDown(x, y, 0, false, 0);
+    d.ed.mouseUp(x, y, 0);
+    d.paint();
+    const auto [sx, sy] = d.spot("imp:skip");  // the Import page is up
+    d.ed.mouseDown(sx, sy, 0, false, 0);
+    d.ed.mouseUp(sx, sy, 0);
+    d.paint();
+    (void)d.spot("tl:clips");
+}
+
 // The colour panel by hand: a part opens and the others fold, a slider is one undo, a curve takes a point and gives it
 // back, a part is switched off without losing its settings, and Auto says why when there is nothing to measure.
 FTEST(filmdraft_the_colour_panel_grades_by_hand) {

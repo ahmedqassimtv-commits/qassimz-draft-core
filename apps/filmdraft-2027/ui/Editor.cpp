@@ -68,8 +68,7 @@ Editor::~Editor() {
     if (m_renderThread.joinable()) m_renderThread.join();
     if (m_sandboxThread.joinable()) m_sandboxThread.join();
     if (m_sandboxStart.joinable()) m_sandboxStart.join();
-    for (auto& t : m_threads)
-        if (t.joinable()) t.join();
+    m_background.stop();
     closeSource();
     stopPlayback();
     if (m_project) qd_project_free(m_project);
@@ -1129,7 +1128,7 @@ void Editor::askThumb(const MediaView& m) {
     }
     const std::string path = m.path;
     const double at = std::min(1.0, m.duration / 2);
-    m_threads.emplace_back([this, path, at] {  // decoding never runs on the interface thread
+    m_background.run([this, path, at] {  // decoding never runs on the interface thread
         int w = 0, h = 0;
         std::vector<std::uint8_t> px;
         if (qd_media_thumbnail(path.c_str(), at, 320, 180, nullptr, 0, &w, &h) == 1) {
@@ -1780,8 +1779,13 @@ void Editor::command(const std::string& cmd) {
         return;
     }
     if (cmd.rfind("quality:", 0) == 0) {
-        m_quality = std::stof(cmd.substr(8));
-        if (m_pb) qd_playback_set_quality(m_pb, m_quality);
+        // The still picture takes it as well: a choice made while nothing plays has to be seen. Paused Resolution, in the
+        // monitor's menu, sets the still one apart from it afterwards.
+        m_quality = m_pausedQuality = std::stof(cmd.substr(8));
+        if (m_pb) {
+            qd_playback_set_quality(m_pb, m_quality);
+            qd_playback_set_paused_quality(m_pb, m_pausedQuality);
+        }
         m_host.invalidate();
         return;
     }
@@ -2090,6 +2094,7 @@ void Editor::command(const std::string& cmd) {
 // ---------------------------------------------------------------- input
 void Editor::mouseDown(float x, float y, int button, bool dbl, unsigned mods) {
     m_mouse = {x, y, mods};
+    quietTip();
     if (!m_surface.empty() && m_dialog) return;  // a dialog of the program's window is waiting
     if (m_drag && m_drag->inHand) {  // this press puts down the control that is in hand, and does nothing else
         m_drag->stays = false;
@@ -2135,7 +2140,7 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     if (m_drag) {
         if (m_drag->move) m_drag->move(mouseIn(m_drag->mirrored));
         if (!holdPointer() && (!m_gesture.on || !m_host.setEditPointer(m_gesture.copy ? pointer::Edit::Copy : m_gesture.edit))) m_host.setCursor(m_drag->cursor);
-        m_host.invalidate();
+        m_host.invalidateMoving();
         return;
     }
     std::string over;
@@ -2166,12 +2171,18 @@ void Editor::mouseMove(float x, float y, unsigned mods, bool) {
     if (over != m_hover) {
         // moving between neighbouring controls keeps a shown tooltip at once (board Tooltips: 0 ms)
         const bool keep = m_tipShown && !over.empty();
+        if (m_tipQuiet && std::hypot(x - m_tipQuiet->first, y - m_tipQuiet->second) > 3) m_tipQuiet.reset();
         m_hover = over;
         m_hoverSince = keep ? std::chrono::steady_clock::now() - std::chrono::milliseconds(600) : std::chrono::steady_clock::now();
         m_tipShown = keep;
         m_host.invalidate();
     } else if (over == "tl:clips" || over == "tl:ruler") {
-        m_host.invalidate();  // the clip under the pointer changes inside one area
+        if (over == "tl:clips") {  // one large place full of clips: what is under the pointer is told when the pointer rests, not on its way
+            m_tipShown = false;
+            m_hoverSince = std::chrono::steady_clock::now();
+            if (m_tipQuiet && std::hypot(x - m_tipQuiet->first, y - m_tipQuiet->second) > 24) m_tipQuiet.reset();
+        }
+        m_host.invalidateMoving();  // the clip under the pointer changes inside one area
     }
 }
 
@@ -2281,7 +2292,7 @@ void Editor::tick() {
     autoSave();
     keepRecoveryCopy();
     watchExportQueue();
-    if (!m_hover.empty() && !m_tipShown && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {
+    if (!m_hover.empty() && !m_tipShown && !m_tipQuiet && m_mouseIn && std::chrono::steady_clock::now() - m_hoverSince >= std::chrono::milliseconds(600)) {
         m_tipShown = true;
         m_host.invalidate();
     }
@@ -2385,7 +2396,8 @@ void Editor::tick() {
         }
     }
 
-    if (std::chrono::steady_clock::now() < m_motionUntil) repaint = true;  // a change is still settling
+    const bool settling = std::chrono::steady_clock::now() < m_motionUntil;  // a change is still settling
+    if (settling) repaint = true;
     if (moved) {
         // Looked at closely the playhead crosses many pixels in a thirtieth of a second, and goes in leaps. There it is drawn
         // as often as the screen shows it, as long as the painting stays under a third of this thread's time.
@@ -2395,7 +2407,7 @@ void Editor::tick() {
     }
     if (repaint) {
         m_lastRepaint = now;
-        m_host.invalidate();
+        settling ? m_host.invalidate() : m_host.invalidateMoving();
     }
 }
 

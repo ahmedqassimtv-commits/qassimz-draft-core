@@ -55,13 +55,16 @@ std::string childPath(const std::string& p, size_t i) { return p.empty() ? std::
 // largest minimum of its children - in both directions. A split does not ask for the sum along its axis, because that
 // made a group grow when a panel was docked inside it: Effects dropped under Properties pushed the whole top row down
 // and left the timeline a sliver. The place a panel is dropped on is the only place that gives it room.
+// A panel's own minimum is the room it asks for when it is put somewhere; a divider may go on past it, as far as these,
+// so that seven panels in one group do not nail it to the widest of them.
+
 std::pair<int, int> minSize(const Node& n) {
     if (n.type == Node::Type::Stack) {
         int w = 0, h = 0;
         for (const auto& p : n.panels) {
             const PanelType* t = findPanelType(p);
-            w = std::max(w, t ? t->minWidth : 120);
-            h = std::max(h, t ? t->minHeight : 80);
+            w = std::max(w, std::min(t ? t->minWidth : kNarrowest, kNarrowest));
+            h = std::max(h, std::min(t ? t->minHeight : kLowest, kLowest));
         }
         return {w, h};
     }
