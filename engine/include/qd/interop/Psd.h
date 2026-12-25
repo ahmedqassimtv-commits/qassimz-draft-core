@@ -5,6 +5,9 @@
 // pixel layers with position, opacity, visibility, blend mode, Unicode (Arabic) names,
 // clipping, fill opacity, locks, pixel masks and groups, adjustment settings as the file keeps them,
 // plus the flattened composite.
+#include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -13,10 +16,17 @@
 
 namespace qd::psd {
 
+// Rows of a picture as straight 8-bit samples, `rows` of them from row `y`, packed: RGBA for a layer or the composite,
+// grey for a mask. It lets a picture pass between a file and tiles a few rows at a time, with no whole copy of it.
+using Rows = std::function<bool(int y, int rows, uint8_t* samples)>;
+
 struct Layer {
     std::string name;        // UTF-8 (from the Unicode 'luni' record when present)
     int left = 0, top = 0;   // position in document pixels
     Image pixels;            // premultiplied linear RGBA
+    // For save(), instead of `pixels`: width x height read through `rows`, from several threads and in any order.
+    int width = 0, height = 0;
+    Rows rows;
     float opacity = 1.0f;
     BlendMode blend = BlendMode::Normal;
     std::string blendKey;    // original Photoshop key, e.g. "norm", "mul ", "lddg"
@@ -31,6 +41,7 @@ struct Layer {
     struct Mask {
         int left = 0, top = 0, width = 0, height = 0;
         std::vector<uint8_t> grey;  // width * height; outside it the mask is `outside`
+        Rows rows;                  // for save(), instead of `grey`
         uint8_t outside = 0;
         bool present = false, enabled = true, linked = true;
     } mask;
@@ -51,6 +62,7 @@ struct Document {
     int lightAngle = 120, lightAltitude = 30;  // the "global light" effects may follow
     std::vector<Layer> layers;   // bottom -> top
     Image composite;             // flattened image stored in the file (may be empty)
+    Rows compositeRows;          // for save(), instead of `composite`
 
     // Re-composite visible layers with our own compositor (bottom -> top).
     Image flatten(Color background = Color(0, 0, 0, 0)) const;
@@ -58,10 +70,22 @@ struct Document {
 
 Result<Document> load(const std::string& path);
 
+// The same reader with the pictures handed over instead of kept: each is called once with what the document says so
+// far, and reads the rows from the first on, in order. False from it, or from `rows`, ends the load with an error; one
+// that reads nothing leaves its picture undecoded. The layers are in `doc.layers` by then, without their pixels.
+struct Receiver {
+    std::function<bool(const Document& doc, size_t layer, int width, int height, const Rows& rows)> layer;
+    std::function<bool(const Document& doc, size_t layer, const Rows& rows)> mask;  // sizes in the layer's mask
+    std::function<bool(const Document& doc, const Rows& rows)> composite;
+};
+Result<Document> load(const std::string& path, const Receiver& to);
+
 // Writes a layered 8-bit RGB .psd that Photoshop opens with every layer editable:
 // names (Unicode / Arabic via 'luni'), position, opacity, fill, visibility, blend mode (blendKey when set), clipping,
 // locks, masks, groups, adjustment blocks, RLE compression,
-// plus the flattened composite (computed with flatten() when doc.composite is empty).
-Result<void> save(const std::string& path, const Document& doc);
+// plus the flattened composite (computed with flatten() when doc.composite is empty). What is packed is held up to a
+// limit and packed again past it, so the memory taken does not grow with the document. Over 2 GB is refused: .psd ends there.
+constexpr size_t kPackedInMemory = size_t{256} << 20;  // of the layers and masks; the composite is besides
+Result<void> save(const std::string& path, const Document& doc, size_t packedInMemory = kPackedInMemory);
 
 } // namespace qd::psd

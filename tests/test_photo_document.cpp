@@ -6,8 +6,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 #include <span>
 #include <string>
@@ -15,7 +17,11 @@
 #include <utility>
 #include <vector>
 
+#include <zlib.h>
+
 #include "qassimz/draft_photo.h"
+#include "qd/core/SafeFile.h"
+#include "qd/interop/Psd.h"
 #include "qd/interop/PsdDescriptor.h"
 #include "qd/photo/Commands.h"
 #include "qd/photo/Effects.h"
@@ -405,6 +411,126 @@ PTEST(photo_files_keep_layers) {
         PCHECK(off == 0);
     }
     PCHECK(!openFile(temp("not-here.psd")).ok() && !saveFile(d, temp("x.psb")).ok());
+}
+
+namespace {
+std::vector<uint8_t> noiseOf(size_t n, uint32_t seed) {
+    std::vector<uint8_t> v(n);
+    for (size_t i = 0; i < n; ++i) { seed = seed * 1664525u + 1013904223u; v[i] = i / 700 % 3 ? static_cast<uint8_t>(seed >> 24) : uint8_t{77}; }  // runs and none
+    return v;
+}
+} // namespace
+
+PTEST(photo_psd_keeps_every_byte_across_bands) {
+    // Taller than one band of rows, with colour under clear pixels and a mask: nothing may be rounded on the way.
+    constexpr int w = 301, h = 700;
+    std::vector<uint8_t> px = noiseOf(size_t{w} * h * 4, 5);
+    px[3] = 255;  // so the layer begins at its corner
+    px[px.size() - 1] = 255;
+    Document d = page(320, 720);
+    PCHECK(d.addPixels("noise", {-7, 11, w, h}, px.data()) != 0);
+    PCHECK(did(d, "select.ellipse", R"({"x":20,"y":10,"w":250,"h":640})") && did(d, "mask.add"));
+    const std::string path = temp("bands.psd");
+    PCHECK(saveFile(d, path).ok());
+    auto back = openFile(path);
+    PCHECK(back.ok());
+    if (!back) return;
+    const Layer &was = d.state().layers.back(), &is = back->state.layers.back();
+    const auto of = [](const Layer& l) { return l.pixels->read({-7 - l.x, 11 - l.y, w, h}); };
+    PCHECK(of(is) == of(was) && of(is) == px);
+    const auto maskOf = [](const LayerMask& m) { return m.grey->read({-m.x, -m.y, 320, 720}); };
+    PCHECK(is.mask && was.mask && maskOf(*is.mask) == maskOf(*was.mask));
+    Document e(std::move(back->state), "Open");
+    PCHECK(e.flat(e.area()) == d.flat(d.area()));
+}
+
+PTEST(photo_psd_is_the_same_file_however_little_is_held) {
+    psd::Document doc;
+    doc.width = 200;
+    doc.height = 600;
+    const std::vector<uint8_t> px = noiseOf(size_t{200} * 600 * 4, 9);
+    const psd::Rows rows = [&](int y, int n, uint8_t* out) { std::copy_n(px.data() + size_t(y) * 800, size_t(n) * 800, out); return true; };
+    psd::Layer l;
+    l.name = "a";
+    l.width = 200;
+    l.height = 600;
+    l.rows = rows;
+    doc.layers = {l, l};
+    doc.compositeRows = rows;
+    const auto bytes = [](const std::string& p) { std::ifstream f(pathFromUtf8(p), std::ios::binary); return std::vector<char>(std::istreambuf_iterator<char>(f), {}); };
+    PCHECK(psd::save(temp("held.psd"), doc).ok() && psd::save(temp("some.psd"), doc, 90000).ok() && psd::save(temp("none.psd"), doc, 0).ok());
+    PCHECK(bytes(temp("held.psd")).size() > 100000 && bytes(temp("held.psd")) == bytes(temp("none.psd")) && bytes(temp("held.psd")) == bytes(temp("some.psd")));
+    // A layer that cannot be read leaves the file that was there.
+    doc.layers[1].rows = [](int, int, uint8_t*) { return false; };
+    PCHECK(!psd::save(temp("held.psd"), doc).ok() && bytes(temp("held.psd")) == bytes(temp("none.psd")));
+}
+
+PTEST(photo_psd_reads_every_compression_and_refuses_a_cut_one) {
+    constexpr int w = 130, h = 300;
+    const std::vector<uint8_t> px = noiseOf(size_t{w} * h * 3, 3);
+    for (const bool psb : {false, true})
+        for (const int depth : {8, 16})
+            for (int how = 0; how < 4; ++how) {
+                std::vector<uint8_t> b;
+                const auto put = [&](uint64_t v, int bytes) { for (int s = bytes * 8 - 8; s >= 0; s -= 8) b.push_back(static_cast<uint8_t>(v >> s)); };
+                const auto word = [&](const char* s) { while (*s) b.push_back(static_cast<uint8_t>(*s++)); };
+                const int wide = psb ? 8 : 4;
+                std::vector<std::vector<uint8_t>> channels;
+                for (int c = 0; c < 3; ++c) {
+                    std::vector<uint8_t> raw;
+                    for (int y = 0; y < h; ++y) {
+                        int last = 0;
+                        for (int x = 0; x < w; ++x) {
+                            int v = px[static_cast<size_t>((y * w + x) * 3 + c)];
+                            if (depth == 16) v = v << 8 | (x & 255);
+                            const int step = how == 3 && x ? v - last : v;
+                            last = v;
+                            if (depth == 16) raw.push_back(static_cast<uint8_t>(step >> 8));
+                            raw.push_back(static_cast<uint8_t>(step));
+                        }
+                    }
+                    std::vector<uint8_t> out{0, static_cast<uint8_t>(how)};
+                    if (how == 0) out.insert(out.end(), raw.begin(), raw.end());
+                    if (how == 1) {  // every row as runs that are not repeated, after the sizes
+                        const size_t row = raw.size() / h, packed = row + (row + 127) / 128;
+                        for (int y = 0; y < h; ++y) { if (psb) { out.push_back(0); out.push_back(0); } out.push_back(static_cast<uint8_t>(packed >> 8)); out.push_back(static_cast<uint8_t>(packed)); }
+                        for (int y = 0; y < h; ++y)
+                            for (size_t x = 0; x < row; x += 128) {
+                                const size_t n = std::min<size_t>(128, row - x);
+                                out.push_back(static_cast<uint8_t>(n - 1));
+                                out.insert(out.end(), raw.begin() + static_cast<std::ptrdiff_t>(y * row + x), raw.begin() + static_cast<std::ptrdiff_t>(y * row + x + n));
+                            }
+                    }
+                    if (how >= 2) {
+                        uLongf n = compressBound(static_cast<uLong>(raw.size()));
+                        out.resize(2 + n);
+                        PCHECK(compress(out.data() + 2, &n, raw.data(), static_cast<uLong>(raw.size())) == Z_OK);
+                        out.resize(2 + n);
+                    }
+                    channels.push_back(std::move(out));
+                }
+                word("8BPS"); put(psb ? 2 : 1, 2); put(0, 6); put(3, 2); put(h, 4); put(w, 4); put(static_cast<uint64_t>(depth), 2); put(3, 2); put(0, 4); put(0, 4);
+                const size_t record = 2 + 16 + 2 + 3 * (2 + static_cast<size_t>(wide)) + 16 + 12;
+                size_t data = 0;
+                for (const auto& c : channels) data += c.size();
+                put(record + data + static_cast<size_t>(wide), wide); put(record + data, wide); put(1, 2);
+                put(0, 4); put(0, 4); put(h, 4); put(w, 4); put(3, 2);
+                for (size_t c = 0; c < 3; ++c) { put(c, 2); put(channels[c].size(), wide); }
+                word("8BIMnorm"); put(255, 1); put(0, 3); put(12, 4); put(0, 4); put(0, 4); put(0, 4);
+                for (const auto& c : channels) b.insert(b.end(), c.begin(), c.end());
+                const std::string path = temp("made.psd");
+                const auto write = [&](size_t n) { std::ofstream f(pathFromUtf8(path), std::ios::binary); f.write(reinterpret_cast<const char*>(b.data()), static_cast<std::streamsize>(n)); };
+                write(b.size());
+                auto r = openFile(path);
+                PCHECK(r.ok() && r->state.layers.size() == 1);
+                if (!r || r->state.layers.empty()) continue;
+                const std::vector<uint8_t> got = r->state.layers[0].pixels->read({0, 0, w, h});
+                bool same = true;
+                for (size_t i = 0; i < size_t{w} * h; ++i) same = same && got[i * 4] == px[i * 3] && got[i * 4 + 1] == px[i * 3 + 1] && got[i * 4 + 2] == px[i * 3 + 2] && got[i * 4 + 3] == 255;
+                PCHECK(same);
+                // A zip's last bytes are its checksum: without them the picture is still whole.
+                for (const size_t cut : {size_t{how < 2 ? 1u : 60u}, size_t{500}, data / 2, data - 1}) { write(b.size() - cut); PCHECK(!openFile(path).ok()); }
+            }
 }
 
 PTEST(photo_descriptor_reads_nested_values_and_refuses_damage) {

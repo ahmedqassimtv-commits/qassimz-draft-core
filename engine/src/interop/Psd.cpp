@@ -2,13 +2,17 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -16,44 +20,88 @@
 
 #include <zlib.h>
 
+#include "qd/core/JobSystem.h"
 #include "qd/core/Log.h"
+#include "qd/core/SafeFile.h"
 
 namespace qd::psd {
 
 namespace {
 
+// The file, read where it is asked for: the whole of it is never held.
+class File {
+public:
+    explicit File(const std::string& path) : m_f(pathFromUtf8(path), std::ios::binary) {
+        if (!m_f) return;
+        m_f.seekg(0, std::ios::end);
+        const auto n = m_f.tellg();
+        m_size = n > 0 ? static_cast<size_t>(n) : 0;
+    }
+    bool ok() const { return m_f.is_open(); }
+    size_t size() const { return m_size; }
+    bool read(size_t at, uint8_t* to, size_t n) {
+        if (n > m_size || at > m_size - n) return false;
+        const std::lock_guard lock(m_lock);
+        m_f.clear();
+        m_f.seekg(static_cast<std::streamoff>(at));
+        m_f.read(reinterpret_cast<char*>(to), static_cast<std::streamsize>(n));
+        return static_cast<size_t>(m_f.gcount()) == n;
+    }
+
+private:
+    std::ifstream m_f;
+    std::mutex m_lock;
+    size_t m_size = 0;
+};
+
 class Reader {
 public:
-    explicit Reader(std::vector<uint8_t> d) : m_d(std::move(d)) {}
+    explicit Reader(File& f) : m_f(f) {}
     bool ok() const { return !m_fail; }
     size_t pos() const { return m_p; }
-    size_t size() const { return m_d.size(); }
-    void seek(size_t p) { if (p > m_d.size()) m_fail = true; else m_p = p; }
-    void skip(uint64_t n) { if (n > m_d.size() - m_p) { m_fail = true; m_p = m_d.size(); } else m_p += static_cast<size_t>(n); }
-    const uint8_t* ptr() const { return m_d.data() + m_p; }
+    size_t size() const { return m_f.size(); }
+    void seek(size_t p) { if (p > size()) m_fail = true; else m_p = p; }
+    void skip(uint64_t n) { if (n > size() - m_p) { m_fail = true; m_p = size(); } else m_p += static_cast<size_t>(n); }
     // End of a block of `len` bytes starting here, never past the file (a longer block marks the read failed).
     size_t endOf(uint64_t len) {
-        if (len > m_d.size() - m_p) { m_fail = true; return m_d.size(); }
+        if (len > size() - m_p) { m_fail = true; return size(); }
         return m_p + static_cast<size_t>(len);
     }
-    bool has(size_t n) const { return n <= m_d.size() - m_p; }  // m_p never passes the end; this form cannot wrap
+    bool has(size_t n) const { return n <= size() - m_p; }  // m_p never passes the end; this form cannot wrap
 
-    uint8_t u8() { if (!has(1)) { m_fail = true; return 0; } return m_d[m_p++]; }
+    uint8_t u8() {
+        if (!has(1)) { m_fail = true; return 0; }
+        if (m_p < m_at || m_p >= m_at + m_window.size()) {
+            m_window.resize(std::min(kWindow, size() - m_p));
+            m_at = m_p;
+            if (!m_f.read(m_at, m_window.data(), m_window.size())) { m_fail = true; m_window.clear(); return 0; }
+        }
+        return m_window[m_p++ - m_at];
+    }
     uint16_t u16() { uint16_t v = static_cast<uint16_t>(u8() << 8); return static_cast<uint16_t>(v | u8()); }
     uint32_t u32() { uint32_t v = static_cast<uint32_t>(u16()) << 16; return v | u16(); }
     uint64_t u64() { uint64_t v = static_cast<uint64_t>(u32()) << 32; return v | u32(); }
     int16_t i16() { return static_cast<int16_t>(u16()); }
     int32_t i32() { return static_cast<int32_t>(u32()); }
+    std::vector<uint8_t> bytes(size_t n) {
+        if (!has(n)) { m_fail = true; return {}; }
+        std::vector<uint8_t> b(n);
+        if (n && !m_f.read(m_p, b.data(), n)) { m_fail = true; return {}; }
+        m_p += n;
+        return b;
+    }
     std::string str(size_t n) {
         if (!has(n)) { m_fail = true; return {}; }
-        std::string s(reinterpret_cast<const char*>(ptr()), n);
-        m_p += n;
+        std::string s(n, '\0');
+        for (char& c : s) c = static_cast<char>(u8());
         return s;
     }
 
 private:
-    std::vector<uint8_t> m_d;
-    size_t m_p = 0;
+    static constexpr size_t kWindow = 1 << 16;
+    File& m_f;
+    std::vector<uint8_t> m_window;
+    size_t m_at = 0, m_p = 0;
     bool m_fail = false;
 };
 
@@ -97,70 +145,142 @@ bool isAdjustment(const std::string& key) {
 // Largest channel plane read (a 32000 x 32000 16-bit plane is 2 GB; larger documents are refused, not allocated).
 constexpr size_t kMaxPlaneBytes = size_t(2) << 30;
 
-// Decodes one channel plane (w*h samples of `depth` bits) into 8-bit values.
-bool decodePlane(Reader& r, int compression, int w, int h, int depth, bool psb, size_t dataEnd,
-                 const uint16_t* rowCountsOverride, std::vector<uint8_t>& out) {
-    const int bps = depth / 8;
-    if (w <= 0 || h <= 0 || bps <= 0) return false;
-    const size_t rowBytes = static_cast<size_t>(w) * bps;
-    const size_t planeBytes = rowBytes * static_cast<size_t>(h);
-    // Before allocating: raw data must be in the file; PackBits expands at most 128 bytes per 2 read.
-    const size_t left = r.size() > r.pos() ? r.size() - r.pos() : 0;
-    if (compression == 0 && planeBytes > left) return false;
-    if (compression == 1 && planeBytes / 64 > left) return false;
-    if (planeBytes > kMaxPlaneBytes) return false;
-    std::vector<uint8_t> raw(planeBytes);
-    if (compression == 0) {
-        if (!r.has(raw.size())) return false;
-        std::memcpy(raw.data(), r.ptr(), raw.size());
-        r.skip(raw.size());
-    } else if (compression == 1) {
-        std::vector<uint32_t> counts(static_cast<size_t>(h));
-        for (int y = 0; y < h; ++y) counts[y] = rowCountsOverride ? rowCountsOverride[y] : (psb ? r.u32() : r.u16());
-        for (int y = 0; y < h; ++y) {
-            const size_t end = r.endOf(counts[y]);
-            uint8_t* row = raw.data() + rowBytes * y;
-            size_t x = 0;
-            while (r.pos() < end && x < rowBytes) {
-                int8_t n = static_cast<int8_t>(r.u8());
-                if (n >= 0) { for (int k = 0; k <= n && x < rowBytes; ++k) row[x++] = r.u8(); }
-                else if (n != -128) { uint8_t v = r.u8(); for (int k = 0; k < 1 - n && x < rowBytes; ++k) row[x++] = v; }
+// One channel of a picture, decoded a few rows at a time from the first on.
+class Plane {
+public:
+    // The data after its compression word, at `at`; a layer's ends at `end`. With `counts` the rows' packed sizes were
+    // somewhere else (the composite keeps those of all its channels first). Nothing when it cannot be what it says.
+    static std::optional<Plane> open(File& f, size_t at, size_t end, int compression, int w, int h, int depth, bool psb, const uint32_t* counts = nullptr) {
+        const size_t bps = static_cast<size_t>(depth) / 8;
+        if (w <= 0 || h <= 0 || bps == 0 || compression < 0 || compression > 3 || at > f.size()) return std::nullopt;
+        Plane p;
+        p.m_f = &f;
+        p.m_at = at;
+        p.m_end = std::min(end, f.size());
+        p.m_how = compression;
+        p.m_bps = bps;
+        p.m_row = static_cast<size_t>(w) * bps;
+        // Before anything is allocated: raw data must be in the file; PackBits expands at most 128 bytes per 2 read, and
+        // deflate 1032 per byte.
+        const size_t all = p.m_row * static_cast<size_t>(h), left = f.size() - at, zipped = p.m_end > at ? p.m_end - at : 0;
+        if (all > kMaxPlaneBytes || (compression == 0 && all > left) || (compression == 1 && all / 64 > left) || (compression >= 2 && all / 1032 > zipped)) return std::nullopt;
+        if (compression == 1) {
+            p.m_counts.resize(static_cast<size_t>(h));
+            if (counts) std::copy_n(counts, h, p.m_counts.begin());
+            else {
+                Reader r(f);
+                r.seek(at);
+                for (uint32_t& n : p.m_counts) n = psb ? r.u32() : r.u16();
+                if (!r.ok()) return std::nullopt;
+                p.m_at = r.pos();
             }
-            r.seek(end);
+        } else if (compression >= 2) {
+            p.m_zip.reset(new z_stream{});
+            if (inflateInit(p.m_zip.get()) != Z_OK) return std::nullopt;
         }
-    } else if (compression == 2 || compression == 3) {
-        size_t len = dataEnd > r.pos() ? dataEnd - r.pos() : 0;
-        uLongf outLen = static_cast<uLongf>(raw.size());
-        if (uncompress(raw.data(), &outLen, r.ptr(), static_cast<uLong>(len)) != Z_OK) return false;
-        r.skip(len);
-        if (compression == 3) { // delta prediction per row
-            for (int y = 0; y < h; ++y) {
-                uint8_t* row = raw.data() + rowBytes * y;
-                if (bps == 1) for (int x = 1; x < w; ++x) row[x] = static_cast<uint8_t>(row[x] + row[x - 1]);
-                else if (bps == 2) for (int x = 1; x < w; ++x) {
-                    uint16_t prev = static_cast<uint16_t>(row[(x - 1) * 2] << 8 | row[(x - 1) * 2 + 1]);
-                    uint16_t cur = static_cast<uint16_t>((row[x * 2] << 8 | row[x * 2 + 1]) + prev);
-                    row[x * 2] = static_cast<uint8_t>(cur >> 8); row[x * 2 + 1] = static_cast<uint8_t>(cur & 0xFF);
+        return p;
+    }
+
+    // The next rows as 8-bit samples, `step` bytes apart (of 16 bits, the high byte).
+    bool next(int rows, uint8_t* out, size_t step) {
+        std::vector<uint8_t> raw(m_row * static_cast<size_t>(rows));
+        if (!(m_how == 0 ? stored(raw) : m_how == 1 ? packed(raw) : zipped(raw))) return false;
+        for (size_t i = 0; i < raw.size(); i += m_bps, out += step) *out = raw[i];
+        return true;
+    }
+
+private:
+    struct EndInflate { void operator()(z_stream* z) const { inflateEnd(z); delete z; } };
+
+    bool stored(std::vector<uint8_t>& raw) {
+        if (!m_f->read(m_at, raw.data(), raw.size())) return false;
+        m_at += raw.size();
+        return true;
+    }
+    bool packed(std::vector<uint8_t>& raw) {
+        const size_t rows = raw.size() / m_row;
+        uint64_t total = 0;
+        for (size_t y = 0; y < rows; ++y) total += m_counts[m_y + y];
+        if (total > m_f->size() - m_at) return false;
+        std::vector<uint8_t> in(static_cast<size_t>(total));
+        if (!in.empty() && !m_f->read(m_at, in.data(), in.size())) return false;
+        size_t from = 0;
+        for (size_t y = 0; y < rows; ++y) {
+            uint8_t* row = raw.data() + m_row * y;
+            const size_t end = from + m_counts[m_y + y];
+            for (size_t p = from, x = 0; p < end && x < m_row;) {
+                const auto n = static_cast<int8_t>(in[p++]);
+                if (n >= 0) {
+                    const size_t many = std::min({static_cast<size_t>(n) + 1, m_row - x, end - p});
+                    std::memcpy(row + x, in.data() + p, many);
+                    x += many;
+                    p += static_cast<size_t>(n) + 1;
+                } else if (n != -128 && p < end) {
+                    const size_t many = std::min(static_cast<size_t>(1 - n), m_row - x);
+                    std::memset(row + x, in[p++], many);
+                    x += many;
                 }
             }
+            from = end;
         }
-    } else {
-        return false;
+        m_at += in.size();
+        m_y += rows;
+        return true;
     }
-    out.resize(static_cast<size_t>(w) * h);
-    for (size_t i = 0; i < out.size(); ++i) out[i] = raw[i * bps]; // 16-bit: take high byte
-    return r.ok();
-}
+    bool zipped(std::vector<uint8_t>& raw) {
+        z_stream& z = *m_zip;
+        for (size_t done = 0; done < raw.size() && !m_over;) {  // a stream that ends early leaves the rest clear
+            if (z.avail_in == 0) {
+                m_in.resize(std::min<size_t>(1 << 16, m_end > m_at ? m_end - m_at : 0));
+                if (m_in.empty() || !m_f->read(m_at, m_in.data(), m_in.size())) return false;
+                m_at += m_in.size();
+                z.next_in = m_in.data();
+                z.avail_in = static_cast<uInt>(m_in.size());
+            }
+            const auto room = static_cast<uInt>(std::min<size_t>(raw.size() - done, 1 << 30));
+            z.next_out = raw.data() + done;
+            z.avail_out = room;
+            const int r = inflate(&z, Z_NO_FLUSH);
+            if (r != Z_OK && r != Z_STREAM_END && r != Z_BUF_ERROR) return false;
+            done += room - z.avail_out;
+            m_over = r == Z_STREAM_END;
+        }
+        if (m_how == 3)  // each sample as the step from the one before
+            for (size_t y = 0; y < raw.size(); y += m_row) {
+                uint8_t* row = raw.data() + y;
+                if (m_bps == 1) for (size_t x = 1; x < m_row; ++x) row[x] = static_cast<uint8_t>(row[x] + row[x - 1]);
+                else for (size_t x = 2; x + 1 < m_row; x += 2) {
+                    const int v = (row[x] << 8 | row[x + 1]) + (row[x - 2] << 8 | row[x - 1]);
+                    row[x] = static_cast<uint8_t>(v >> 8);
+                    row[x + 1] = static_cast<uint8_t>(v);
+                }
+            }
+        return true;
+    }
 
-Image planesToImage(int w, int h, const std::vector<uint8_t>* rgb[3], const std::vector<uint8_t>* alpha, bool gray) {
-    std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4);
-    for (size_t i = 0; i < static_cast<size_t>(w) * h; ++i) {
-        rgba[i * 4 + 0] = (*rgb[0])[i];
-        rgba[i * 4 + 1] = gray ? (*rgb[0])[i] : (*rgb[1])[i];
-        rgba[i * 4 + 2] = gray ? (*rgb[0])[i] : (*rgb[2])[i];
-        rgba[i * 4 + 3] = alpha ? (*alpha)[i] : 255;
-    }
-    return Image::fromRGBA8(rgba.data(), w, h, w * 4);
+    File* m_f = nullptr;
+    size_t m_at = 0, m_end = 0, m_row = 0, m_bps = 1, m_y = 0;
+    int m_how = 0;
+    std::vector<uint32_t> m_counts;
+    std::unique_ptr<z_stream, EndInflate> m_zip;
+    std::vector<uint8_t> m_in;
+    bool m_over = false;
+};
+
+// Red, green, blue and alpha as RGBA rows; a missing alpha is solid, and one colour plane is grey.
+Rows rgbaRows(std::array<std::optional<Plane>, 4>& planes, int w, bool gray) {
+    return [&planes, w, gray](int, int rows, uint8_t* out) {
+        std::array<char, 4> ok{1, 1, 1, 1};
+        JobSystem::instance().parallelFor(0, 4, 1, [&](size_t from, size_t to) {
+            for (size_t c = from; c < to; ++c)
+                if (planes[c]) ok[c] = planes[c]->next(rows, out + c, 4);
+        });
+        if (std::ranges::find(ok, char{0}) != ok.end()) return false;
+        const size_t n = static_cast<size_t>(w) * static_cast<size_t>(rows);
+        if (gray) for (size_t i = 0; i < n; ++i) out[i * 4 + 1] = out[i * 4 + 2] = out[i * 4];
+        if (!planes[3]) for (size_t i = 0; i < n; ++i) out[i * 4 + 3] = 255;
+        return true;
+    };
 }
 
 } // namespace
@@ -201,15 +321,15 @@ Image Document::flatten(Color background) const {
     return out;
 }
 
-Result<Document> load(const std::string& path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return makeError("cannot open " + path);
-    Reader r(std::vector<uint8_t>((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>()));
+namespace {
+Result<void> loadInto(Document& doc, const std::string& path, const Receiver& to) {
+    File f(path);
+    if (!f.ok()) return makeError("cannot open " + path);
+    Reader r(f);
 
     if (r.str(4) != "8BPS") return makeError("not a Photoshop file");
     const uint16_t version = r.u16();
     if (version != 1 && version != 2) return makeError("unsupported PSD version");
-    Document doc;
     doc.isPsb = version == 2;
     r.skip(6);
     const int channels = r.u16();
@@ -312,7 +432,7 @@ Result<Document> load(const std::string& path) {
                     const size_t blockEnd = r.endOf(len);
                     if (key == "luni") {
                         uint32_t chars = r.u32();
-                        if (r.has(size_t(chars) * 2)) rec.layer.name = utf16beToUtf8(r.ptr(), chars);
+                        if (r.has(size_t(chars) * 2)) rec.layer.name = utf16beToUtf8(r.bytes(size_t(chars) * 2).data(), chars);
                     } else if (key == "lsct" || key == "lsdk") {
                         uint32_t type = r.u32();
                         rec.layer.isGroupMarker = type == 1 || type == 2 || type == 3;
@@ -330,10 +450,10 @@ Result<Document> load(const std::string& path) {
                         rec.layer.lockAlpha = rec.layer.lockAlpha || (locks & 1);
                         rec.layer.locked = (locks & 0x80000000u) != 0 || (locks & 7) == 7;
                     } else if ((key == "SoCo" || key == "vmsk" || key == "vsms" || key == "vstk" || key == "vscg" || key == "GdFl" || key == "PtFl" || key == "lfx2" || key == "lmfx" || key == "lfxs" || key == "infx") && len <= 4 << 20 && r.has(static_cast<size_t>(len))) {
-                        rec.layer.blocks[key].assign(r.ptr(), r.ptr() + len);
+                        rec.layer.blocks[key] = r.bytes(static_cast<size_t>(len));
                     } else if (isAdjustment(key) && len <= 1 << 20 && r.has(static_cast<size_t>(len))) {
                         rec.layer.adjustKey = key;
-                        rec.layer.adjustData.assign(r.ptr(), r.ptr() + len);
+                        rec.layer.adjustData = r.bytes(static_cast<size_t>(len));
                     }
                     r.seek(blockEnd + (len % 2)); // blocks are even-padded in practice
                     if (r.pos() > extraEnd) r.seek(extraEnd);
@@ -341,64 +461,90 @@ Result<Document> load(const std::string& path) {
                 r.seek(extraEnd);
                 if (rec.groupKey.size() == 4) rec.layer.blendKey = rec.groupKey;  // a group's own mode ("pass" by default)
             }
+            for (Rec& rec : recs) doc.layers.push_back(std::move(rec.layer));
             // Channel image data, in the same order as the records.
-            for (auto& rec : recs) {
-                std::vector<uint8_t> planes[4];
-                bool hasAlpha = false;
-                for (const auto& ch : rec.chans) {
-                    const size_t start = r.pos(), end = start + static_cast<size_t>(ch.len);
-                    if (auto& m = rec.layer.mask; ch.id == -2 && m.present && m.width > 0 && m.height > 0 && ch.len >= 2) {
+            for (size_t i = 0; i < recs.size(); ++i) {
+                const Rec& rec = recs[i];
+                const Layer& layer = doc.layers[i];
+                std::array<std::optional<Plane>, 4> planes;
+                for (const ChanInfo& ch : rec.chans) {
+                    const size_t end = r.endOf(ch.len);
+                    if (const Layer::Mask& m = layer.mask; ch.id == -2 && m.present && m.width > 0 && m.height > 0 && ch.len >= 2) {
                         const int comp = r.u16();
-                        if (!decodePlane(r, comp, m.width, m.height, doc.depth, psb, end, nullptr, m.grey))
-                            return makeError("failed to decode the mask of layer '" + rec.layer.name + "'");
-                        r.seek(end);
-                        continue;
+                        auto plane = Plane::open(f, r.pos(), end, comp, m.width, m.height, doc.depth, psb);
+                        const Rows rows = [&](int, int n, uint8_t* out) { return plane->next(n, out, 1); };
+                        if (!plane || (to.mask && !to.mask(doc, i, rows))) return makeError("failed to decode the mask of layer '" + layer.name + "'");
+                    } else if (rec.w > 0 && rec.h > 0 && ch.id >= -1 && ch.id <= 2 && ch.len >= 2) {
+                        // The vector mask's channel (-3) is a picture of an outline this reader does not keep.
+                        const int comp = r.u16();
+                        auto& plane = planes[ch.id == -1 ? 3 : static_cast<size_t>(ch.id)];
+                        plane = Plane::open(f, r.pos(), end, comp, rec.w, rec.h, doc.depth, psb);
+                        if (!plane) return makeError("failed to decode layer '" + layer.name + "'");
                     }
-                    // The vector mask's channel (-3) is a picture of an outline this reader does not keep.
-                    if (rec.w <= 0 || rec.h <= 0 || ch.id < -1 || ch.id > 2 || ch.len < 2) { r.seek(end); continue; }
-                    const int comp = r.u16();
-                    std::vector<uint8_t> plane;
-                    if (!decodePlane(r, comp, rec.w, rec.h, doc.depth, psb, end, nullptr, plane))
-                        return makeError("failed to decode layer '" + rec.layer.name + "'");
-                    int slot = ch.id == -1 ? 3 : ch.id;
-                    if (slot == 3) hasAlpha = true;
-                    planes[slot] = std::move(plane);
                     r.seek(end);
                 }
-                if (rec.w > 0 && rec.h > 0 && !planes[0].empty()) {
-                    if (!gray && (planes[1].empty() || planes[2].empty())) continue;
-                    const std::vector<uint8_t>* rgb[3] = {&planes[0], &planes[1], &planes[2]};
-                    rec.layer.pixels = planesToImage(rec.w, rec.h, rgb, hasAlpha ? &planes[3] : nullptr, gray);
-                }
-                doc.layers.push_back(std::move(rec.layer));
+                if (!planes[0] || (!gray && (!planes[1] || !planes[2]))) continue;
+                if (to.layer && !to.layer(doc, i, rec.w, rec.h, rgbaRows(planes, rec.w, gray))) return makeError("failed to decode layer '" + layer.name + "'");
             }
         }
         r.seek(lmEnd);
     }
 
     // ---- merged composite
-    if (r.has(2)) {
-        const int comp = r.u16();
-        const int w = doc.width, h = doc.height;
-        std::vector<std::vector<uint8_t>> planes(static_cast<size_t>(channels));
-        std::vector<uint16_t> counts;
-        if (comp == 1) { // all row counts for all channels come first
-            for (int i = 0; i < channels * h; ++i) counts.push_back(static_cast<uint16_t>(psb ? r.u32() : r.u16()));
-        }
-        bool ok = true;
-        for (int c = 0; c < channels && ok; ++c)
-            ok = decodePlane(r, comp, w, h, doc.depth, psb, r.size(), comp == 1 ? counts.data() + c * h : nullptr, planes[c]);
-        if (ok && !planes.empty()) {
-            const int colorCh = gray ? 1 : 3;
-            if (channels >= colorCh) {
-                const std::vector<uint8_t>* rgb[3] = {&planes[0], gray ? &planes[0] : &planes[1], gray ? &planes[0] : &planes[2]};
-                doc.composite = planesToImage(w, h, rgb, channels > colorCh ? &planes[colorCh] : nullptr, gray);
+    if (r.has(2) && to.composite) {
+        const int comp = r.u16(), w = doc.width, h = doc.height;
+        const size_t colours = gray ? 1 : 3, used = std::min(static_cast<size_t>(channels), colours + 1);
+        std::array<std::optional<Plane>, 4> planes;
+        bool whole = used >= colours && comp <= 1;
+        if (whole && comp == 1) {  // the row sizes of all channels come first
+            const size_t rows = static_cast<size_t>(channels) * static_cast<size_t>(h);
+            whole = r.has(rows * (psb ? 4 : 2));
+            std::vector<uint32_t> counts(whole ? rows : 0);
+            for (uint32_t& n : counts) n = psb ? r.u32() : r.u16();
+            uint64_t at = r.pos();
+            for (size_t c = 0; whole && c < used; ++c) {
+                const uint32_t* mine = counts.data() + c * static_cast<size_t>(h);
+                auto& plane = planes[c == colours ? 3 : c];
+                if (at <= r.size()) plane = Plane::open(f, static_cast<size_t>(at), r.size(), comp, w, h, doc.depth, psb, mine);
+                whole = plane.has_value();
+                for (int y = 0; y < h; ++y) at += mine[y];
             }
-        } else {
-            QD_WARN("PSD composite image could not be decoded; use Document::flatten()");
+        } else if (whole) {
+            const size_t bytes = static_cast<size_t>(w) * static_cast<size_t>(h) * (static_cast<size_t>(doc.depth) / 8);
+            for (size_t c = 0; whole && c < used; ++c) {
+                auto& plane = planes[c == colours ? 3 : c];
+                plane = Plane::open(f, r.pos() + c * bytes, r.size(), comp, w, h, doc.depth, psb);
+                whole = plane.has_value();
+            }
         }
+        if (!whole || !to.composite(doc, rgbaRows(planes, w, gray))) QD_WARN("PSD composite image could not be decoded; use Document::flatten()");
     }
     QD_INFO("PSD {}x{} {}-bit, {} layers", doc.width, doc.height, doc.depth, doc.layers.size());
+    return {};
+}
+} // namespace
+
+Result<Document> load(const std::string& path, const Receiver& to) {
+    Document doc;
+    if (auto r = loadInto(doc, path, to); !r) return r.error();
+    return doc;
+}
+
+Result<Document> load(const std::string& path) {
+    Document doc;
+    const auto image = [](int w, int h, const Rows& rows) {
+        std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
+        return rows(0, h, px.data()) ? Image::fromRGBA8(px.data(), w, h, w * 4) : Image();
+    };
+    const Receiver keep{
+        [&](const Document&, size_t i, int w, int h, const Rows& rows) { doc.layers[i].pixels = image(w, h, rows); return !doc.layers[i].pixels.empty(); },
+        [&](const Document&, size_t i, const Rows& rows) {
+            Layer::Mask& m = doc.layers[i].mask;
+            m.grey.resize(static_cast<size_t>(m.width) * static_cast<size_t>(m.height));
+            return rows(0, m.height, m.grey.data());
+        },
+        [&](const Document&, const Rows& rows) { doc.composite = image(doc.width, doc.height, rows); return !doc.composite.empty(); }};
+    if (auto r = loadInto(doc, path, keep); !r) return r.error();
     return doc;
 }
 
@@ -418,16 +564,15 @@ struct Out {
     void str(const char* s) { while (*s) u8(uint8_t(*s++)); }
     void bytes(const std::vector<uint8_t>& v) { b.insert(b.end(), v.begin(), v.end()); }
     size_t mark() { size_t m = b.size(); u32(0); return m; }  // placeholder for a length
-    void patch(size_t m) {
-        uint32_t len = uint32_t(b.size() - m - 4);
+    void patch(size_t m) { patch(m, uint32_t(b.size() - m - 4)); }
+    void patch(size_t m, uint32_t len) {
         b[m] = uint8_t(len >> 24); b[m + 1] = uint8_t(len >> 16); b[m + 2] = uint8_t(len >> 8); b[m + 3] = uint8_t(len);
     }
     void padTo(size_t from, size_t mult) { while ((b.size() - from) % mult) u8(0); }
 };
 
-// PackBits (Apple RLE), as Photoshop uses per scanline.
-std::vector<uint8_t> packBits(const uint8_t* p, size_t n) {
-    std::vector<uint8_t> o;
+// PackBits (Apple RLE), as Photoshop uses per scanline, onto the end of `o`.
+void packBits(const uint8_t* p, size_t n, std::vector<uint8_t>& o) {
     size_t i = 0;
     while (i < n) {
         size_t run = 1;
@@ -445,36 +590,116 @@ std::vector<uint8_t> packBits(const uint8_t* p, size_t n) {
         o.insert(o.end(), p + i, p + j);
         i = j;
     }
-    return o;
 }
 
-// Straight (un-premultiplied) sRGB 8-bit planes R, G, B, A.
-std::array<std::vector<uint8_t>, 4> toPlanes(const Image& img) {
-    std::array<std::vector<uint8_t>, 4> pl;
-    for (auto& p : pl) p.resize(img.pixelCount());
-    const float* s = img.data();
-    for (size_t i = 0; i < img.pixelCount(); ++i, s += 4) {
-        float a = std::clamp(s[3], 0.0f, 1.0f);
-        for (int c = 0; c < 3; ++c) {
-            float v = a > 1e-6f ? linearToSrgb(std::clamp(s[c] / a, 0.0f, 1.0f)) : 0.0f;
-            pl[c][i] = uint8_t(std::lround(v * 255.0f));
+// Straight (un-premultiplied) sRGB 8-bit rows of an image.
+Rows rowsOf(const Image& img) {
+    return [&img](int y, int rows, uint8_t* out) {
+        const size_t w = static_cast<size_t>(img.width());
+        const float* s = img.data() + static_cast<size_t>(y) * w * 4;
+        for (size_t i = 0; i < w * static_cast<size_t>(rows); ++i, s += 4, out += 4) {
+            const float a = std::clamp(s[3], 0.0f, 1.0f);
+            for (int c = 0; c < 3; ++c) {
+                const float v = a > 1e-6f ? linearToSrgb(std::clamp(s[c] / a, 0.0f, 1.0f)) : 0.0f;
+                out[c] = uint8_t(std::lround(v * 255.0f));
+            }
+            out[3] = uint8_t(std::lround(a * 255.0f));
         }
-        pl[3][i] = uint8_t(std::lround(a * 255.0f));
-    }
-    return pl;
+        return true;
+    };
 }
 
-// RLE-compressed channel: row byte counts followed by the packed rows.
-struct Packed { std::vector<uint16_t> counts; std::vector<uint8_t> data; };
-Packed packPlane(const std::vector<uint8_t>& plane, int w, int h) {
-    Packed p;
-    for (int y = 0; y < h; ++y) {
-        auto row = packBits(plane.data() + size_t(y) * w, size_t(w));
-        p.counts.push_back(uint16_t(row.size()));
-        p.data.insert(p.data.end(), row.begin(), row.end());
+// The channels of a picture, RLE-compressed in bands of rows. The sizes must be known before the first byte is written,
+// so everything is packed once up front; bands past `room` keep only their sizes and are packed again when written.
+class Packed {
+public:
+    Packed() = default;
+    Packed(Rows rows, int w, int h, size_t channels, std::atomic<int64_t>& room) : m_rows(std::move(rows)), m_w(w), m_h(h), m_channels(channels) {
+        const size_t bands = (static_cast<size_t>(h) + kBand - 1) / kBand;
+        m_counts.assign(channels, std::vector<uint16_t>(static_cast<size_t>(h)));
+        m_kept.assign(channels, std::vector<std::vector<uint8_t>>(bands));
+        std::atomic<bool> good{true};
+        JobSystem::instance().parallelFor(0, bands, 1, [&](size_t from, size_t to) {
+            for (size_t b = from; b < to; ++b) {
+                const std::vector<uint8_t> px = read(b);
+                if (px.empty()) { good = false; return; }
+                for (size_t c = 0; c < channels; ++c) {
+                    std::vector<uint8_t> packed = pack(px, b, c, m_counts[c].data());
+                    const auto n = static_cast<int64_t>(packed.size());
+                    if (room.fetch_sub(n) >= n) {
+                        packed.shrink_to_fit();
+                        m_kept[c][b] = std::move(packed);
+                    } else {
+                        room.fetch_add(n);
+                    }
+                }
+            }
+        });
+        m_good = good;
     }
-    return p;
-}
+    bool good() const { return m_good; }
+    uint64_t dataBytes(size_t c) const {
+        uint64_t n = 0;
+        if (c < m_counts.size()) for (const uint16_t v : m_counts[c]) n += v;
+        return n;
+    }
+    // With the compression word and the row sizes, as a layer's channel is stored.
+    uint64_t channelBytes(size_t c) const { return 2 + (c < m_counts.size() ? m_counts[c].size() * 2 : 0) + dataBytes(c); }
+    void sizes(size_t c, Out& o) const { if (c < m_counts.size()) for (const uint16_t v : m_counts[c]) o.u16(v); }
+    Result<void> write(size_t c, const FileSink& sink) const {
+        if (c >= m_kept.size()) return {};
+        const auto& kept = m_kept[c];
+        const size_t together = 8;
+        for (size_t first = 0; first < kept.size(); first += together) {
+            const size_t last = std::min(kept.size(), first + together);
+            std::array<std::vector<uint8_t>, 8> again;
+            std::atomic<bool> good{true};
+            JobSystem::instance().parallelFor(first, last, 1, [&](size_t from, size_t to) {
+                for (size_t b = from; b < to; ++b) {
+                    if (!kept[b].empty()) continue;  // a band is never empty: every row packs to two bytes at least
+                    const std::vector<uint8_t> px = read(b);
+                    if (px.empty()) { good = false; return; }
+                    again[b - first] = pack(px, b, c, nullptr);
+                }
+            });
+            if (!good) return makeError("PSD save: a layer could not be read");
+            for (size_t b = first; b < last; ++b) {
+                const auto& bytes = kept[b].empty() ? again[b - first] : kept[b];
+                if (auto r = sink(bytes.data(), bytes.size()); !r) return r;
+            }
+        }
+        return {};
+    }
+
+private:
+    static constexpr size_t kBand = 256;  // a row of the photo engine's tiles
+    size_t rowsIn(size_t band) const { return std::min(kBand, static_cast<size_t>(m_h) - band * kBand); }
+    std::vector<uint8_t> read(size_t band) const {
+        const size_t rows = rowsIn(band);
+        std::vector<uint8_t> px(static_cast<size_t>(m_w) * rows * m_channels);
+        if (!m_rows(static_cast<int>(band * kBand), static_cast<int>(rows), px.data())) px.clear();
+        return px;
+    }
+    std::vector<uint8_t> pack(const std::vector<uint8_t>& px, size_t band, size_t c, uint16_t* counts) const {
+        const size_t w = static_cast<size_t>(m_w), rows = rowsIn(band);
+        std::vector<uint8_t> out, row(w);
+        for (size_t y = 0; y < rows; ++y) {
+            const uint8_t* p = px.data() + y * w * m_channels + c;
+            for (size_t x = 0; x < w; ++x, p += m_channels) row[x] = *p;
+            const size_t before = out.size();
+            packBits(row.data(), w, out);
+            if (counts) counts[band * kBand + y] = static_cast<uint16_t>(out.size() - before);
+        }
+        return out;
+    }
+
+    Rows m_rows;
+    int m_w = 0, m_h = 0;
+    size_t m_channels = 0;
+    std::vector<std::vector<uint16_t>> m_counts;            // per channel, per row
+    std::vector<std::vector<std::vector<uint8_t>>> m_kept;  // per channel, per band; empty = packed again
+    bool m_good = true;
+};
 
 const char* blendKeyFor(BlendMode m) {
     switch (m) {
@@ -513,7 +738,7 @@ std::u16string utf8ToUtf16(const std::string& s) {
 
 } // namespace
 
-Result<void> save(const std::string& path, const Document& doc) {
+Result<void> save(const std::string& path, const Document& doc, size_t packedInMemory) {
     if (doc.width <= 0 || doc.height <= 0) return makeError("PSD save: empty document");
     if (doc.width > 30000 || doc.height > 30000) return makeError("PSD save: larger than 30000 px needs PSB");
     Out o;
@@ -538,30 +763,38 @@ Result<void> save(const std::string& path, const Document& doc) {
     if (depth != 0) return makeError("PSD save: a group is not closed");
     o.i16(int16_t(-int(layers.size())));  // negative: first alpha channel is the composite's transparency
 
-    std::vector<std::array<Packed, 4>> packed(layers.size());
-    std::vector<Packed> packedMasks(layers.size());
+    std::atomic<int64_t> room{static_cast<int64_t>(packedInMemory)};
+    std::vector<Packed> packed(layers.size()), packedMasks(layers.size());
+    uint64_t channelData = 0;
     for (size_t k = 0; k < layers.size(); ++k) {
         const Layer& l = *layers[k];
-        const int w = l.pixels.width(), h = l.pixels.height();
-        if (w > 0 && h > 0) {
-            auto pl = toPlanes(l.pixels);
-            for (int c = 0; c < 4; ++c) packed[k][c] = packPlane(pl[c], w, h);
-        }
+        const int w = l.rows ? l.width : l.pixels.width(), h = l.rows ? l.height : l.pixels.height();
+        if (w > 0 && h > 0) packed[k] = Packed(l.rows ? l.rows : rowsOf(l.pixels), w, h, 4, room);
         o.i32(l.top); o.i32(l.left); o.i32(l.top + h); o.i32(l.left + w);
         const Layer::Mask& m = l.mask;
-        const bool maskPixels = m.present && m.width > 0 && m.height > 0 && m.grey.size() == static_cast<size_t>(m.width) * m.height;
-        if (maskPixels) packedMasks[k] = packPlane(m.grey, m.width, m.height);
+        const bool maskPixels = m.present && m.width > 0 && m.height > 0 && (m.rows || m.grey.size() == static_cast<size_t>(m.width) * m.height);
+        if (maskPixels) {
+            const auto held = [&m](int y, int rows, uint8_t* out) {
+                std::copy_n(m.grey.data() + static_cast<size_t>(y) * m.width, static_cast<size_t>(rows) * m.width, out);
+                return true;
+            };
+            packedMasks[k] = Packed(m.rows ? m.rows : Rows(held), m.width, m.height, 1, room);
+        }
+        if (!packed[k].good() || !packedMasks[k].good()) return makeError("PSD save: layer '" + l.name + "' could not be read");
         o.u16(uint16_t(m.present ? 5 : 4));
         const int16_t ids[4] = {-1, 0, 1, 2};
-        const int src[4] = {3, 0, 1, 2};
+        const size_t src[4] = {3, 0, 1, 2};
         for (int c = 0; c < 4; ++c) {
-            const Packed& p = packed[k][src[c]];
+            const uint64_t bytes = packed[k].channelBytes(src[c]);
+            channelData += bytes;
             o.i16(ids[c]);
-            o.u32(uint32_t(2 + p.counts.size() * 2 + p.data.size()));
+            o.u32(uint32_t(bytes));
         }
         if (m.present) {
             o.i16(-2);
-            o.u32(uint32_t(2 + packedMasks[k].counts.size() * 2 + packedMasks[k].data.size()));
+            const uint64_t bytes = packedMasks[k].channelBytes(0);
+            channelData += bytes;
+            o.u32(uint32_t(bytes));
         }
         const std::string mode = l.blendKey.size() == 4 ? l.blendKey : std::string(blendKeyFor(l.blend));
         o.str("8BIM");
@@ -639,46 +872,47 @@ Result<void> save(const std::string& path, const Document& doc) {
         }
         o.patch(extra);
     }
-    for (size_t k = 0; k < layers.size(); ++k) {
-        const int src[4] = {3, 0, 1, 2};
-        for (int c = 0; c < 4; ++c) {
-            const Packed& p = packed[k][src[c]];
-            o.u16(1);  // RLE
-            for (uint16_t n : p.counts) o.u16(n);
-            o.bytes(p.data);
-        }
-        if (layers[k]->mask.present) {
-            o.u16(1);
-            for (uint16_t n : packedMasks[k].counts) o.u16(n);
-            o.bytes(packedMasks[k].data);
-        }
-    }
-    o.padTo(liStart, 4);
-    o.patch(li);
-    o.u32(0);  // global layer mask info
-    o.patch(lmi);
+    // Flattened composite (what viewers and "maximize compatibility" readers show). Always kept once packed: to make it
+    // again is to flatten the document again.
+    const Image made = doc.compositeRows || !doc.composite.empty() ? Image() : doc.flatten();
+    const Image& picture = doc.composite.empty() ? made : doc.composite;
+    std::atomic<int64_t> all{std::numeric_limits<int64_t>::max()};
+    const Packed composite(doc.compositeRows ? doc.compositeRows : rowsOf(picture), doc.width, doc.height, 4, all);
+    if (!composite.good()) return makeError("PSD save: the picture could not be flattened");
 
-    // Flattened composite (what viewers and "maximize compatibility" readers show).
-    const Image comp = doc.composite.empty() ? doc.flatten() : doc.composite;
-    auto pl = toPlanes(comp);
-    std::array<Packed, 4> cp;
-    for (int c = 0; c < 4; ++c) cp[c] = packPlane(pl[c], comp.width(), comp.height());
-    o.u16(1);
-    for (int c = 0; c < 4; ++c)
-        for (uint16_t n : cp[c].counts) o.u16(n);
-    for (int c = 0; c < 4; ++c) o.bytes(cp[c].data);
+    const uint64_t info = o.b.size() - liStart + channelData, pad = (4 - info % 4) % 4;
+    uint64_t total = o.b.size() + channelData + pad + 6 + 4 * uint64_t{2} * static_cast<uint64_t>(doc.height);
+    for (size_t c = 0; c < 4; ++c) total += composite.dataBytes(c);
+    if (total > uint64_t{1} << 31) return makeError("the file would be over 2 GB, the most a .psd can be; save it as .ftd");
+    o.patch(li, uint32_t(info + pad));
+    o.patch(lmi, uint32_t(4 + info + pad + 4));  // the layers' length and theirs, and the global mask's
 
-    const std::string tmp = path + ".tmp";
-    {
-        std::ofstream f(tmp, std::ios::binary);
-        if (!f) return makeError("PSD save: cannot write " + path);
-        f.write(reinterpret_cast<const char*>(o.b.data()), std::streamsize(o.b.size()));
-        if (!f) return makeError("PSD save: write failed " + path);
-    }
-    std::error_code ec;
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) return makeError("PSD save: " + ec.message());
-    return {};
+    return writeFileAtomic(path, [&](const FileSink& sink) -> Result<void> {
+        const auto put = [&sink](const Out& part) { return sink(part.b.data(), part.b.size()); };
+        if (auto r = put(o); !r) return r;
+        const auto channel = [&](const Packed& p, size_t c) -> Result<void> {
+            Out head;
+            head.u16(1);  // RLE
+            p.sizes(c, head);
+            if (auto r = put(head); !r) return r;
+            return p.write(c, sink);
+        };
+        for (size_t k = 0; k < layers.size(); ++k) {
+            for (const size_t c : {3, 0, 1, 2})
+                if (auto r = channel(packed[k], c); !r) return r;
+            if (layers[k]->mask.present)
+                if (auto r = channel(packedMasks[k], 0); !r) return r;
+        }
+        Out rest;
+        for (uint64_t i = 0; i < pad; ++i) rest.u8(0);
+        rest.u32(0);  // global layer mask info
+        rest.u16(1);
+        for (size_t c = 0; c < 4; ++c) composite.sizes(c, rest);
+        if (auto r = put(rest); !r) return r;
+        for (size_t c = 0; c < 4; ++c)
+            if (auto r = composite.write(c, sink); !r) return r;
+        return {};
+    });
 }
 
 } // namespace qd::psd

@@ -349,7 +349,7 @@ Json descriptorOf(const psd::Layer& l, const char* key, size_t skip) {
 }
 
 // A layer that is a colour, inside an outline or over everything. False when it is something else.
-bool shapeFromPsd(const psd::Layer& in, int w, int h, Layer& l) {
+bool shapeFromPsd(const psd::Layer& in, const std::shared_ptr<const Raster>& pixels, int w, int h, Layer& l) {
     std::optional<Colour> fill = colourIn(descriptorOf(in, "SoCo", 4));
     if (!fill) fill = colourIn(descriptorOf(in, "vscg", 8));
     if (!fill) return false;
@@ -359,7 +359,7 @@ bool shapeFromPsd(const psd::Layer& in, int w, int h, Layer& l) {
     const auto path = outlineOf(in, w, h);
     if (path && path->enabled) {
         if (!path->simple) {
-            if (!in.pixels.empty()) return false;  // pixels it stays; the file has them
+            if (pixels) return false;  // pixels it stays; the file has them
             auto px = std::make_shared<Raster>(4);
             paintThrough(*px, *path->grey, *fill, {});
             l.pixels = std::move(px);
@@ -381,11 +381,11 @@ bool shapeFromPsd(const psd::Layer& in, int w, int h, Layer& l) {
         }
     }
     l.kind = Kind::Shape;
-    if (in.pixels.empty()) {
+    if (!pixels) {
         l.pixels = std::make_shared<Raster>(shapePixels(s, {}));
         l.x = l.y = 0;
     } else {
-        l.pixels = rasterOf(in.pixels);  // as the file drew it, until the shape is changed
+        l.pixels = pixels;  // as the file drew it, until the shape is changed
     }
     l.shape = std::move(s);
     return true;
@@ -397,15 +397,62 @@ void addNote(std::vector<std::string>& notes, const std::string& n) {
     if (std::ranges::find(notes, n) == notes.end()) notes.push_back(n);
 }
 
+// A picture's rows into tiles, one row of tiles at a time.
+bool rowsInto(Raster& r, int w, int h, const psd::Rows& rows, bool solid = false) {
+    std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(std::min(h, Raster::kTile)) * static_cast<size_t>(r.channels()));
+    for (int y = 0; y < h; y += Raster::kTile) {
+        const int n = std::min(h - y, Raster::kTile);
+        if (!rows(y, n, px.data())) return false;
+        if (solid) for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+        r.write({0, y, w, n}, px.data());
+    }
+    return true;
+}
+// The other way, for a writer.
+psd::Rows rowsFrom(std::shared_ptr<const Raster> from, const Rect& r) {
+    return [from = std::move(from), r](int y, int rows, uint8_t* out) { from->read({r.x, r.y + y, r.w, rows}, out); return true; };
+}
+
 Result<Opened> openPsd(const std::string& path) {
-    auto doc = psd::load(path);
+    std::vector<std::shared_ptr<const Raster>> pixels, masks;  // by layer
+    std::shared_ptr<const Raster> composite;
+    const auto keep = [](std::vector<std::shared_ptr<const Raster>>& list, size_t i, std::shared_ptr<const Raster> r) {
+        if (list.size() <= i) list.resize(i + 1);
+        list[i] = std::move(r);
+    };
+    auto doc = psd::load(path, {
+        [&](const psd::Document&, size_t i, int w, int h, const psd::Rows& rows) {
+            auto r = std::make_shared<Raster>(4);
+            if (!rowsInto(*r, w, h, rows)) return false;
+            r->prune();
+            keep(pixels, i, std::move(r));
+            return true;
+        },
+        [&](const psd::Document& d, size_t i, const psd::Rows& rows) {
+            const psd::Layer::Mask& m = d.layers[i].mask;
+            auto r = std::make_shared<Raster>(1, m.outside);
+            if (!rowsInto(*r, m.width, m.height, rows)) return false;
+            keep(masks, i, std::move(r));
+            return true;
+        },
+        [&](const psd::Document& d, const psd::Rows& rows) {
+            if (!d.layers.empty()) return true;  // the layers say it all
+            auto r = std::make_shared<Raster>(4);
+            // Without layers a fourth channel is a saved selection, not transparency.
+            if (!rowsInto(*r, d.width, d.height, rows, true)) return false;
+            composite = std::move(r);
+            return true;
+        }});
     if (!doc) return doc.error();
+    pixels.resize(doc->layers.size());
+    masks.resize(doc->layers.size());
     Opened out;
     out.state.width = doc->width;
     out.state.height = doc->height;
     if (doc->depth == 16) addNote(out.notes, "The file is 16-bit; it was opened as 8-bit.");
     std::vector<std::vector<Layer>> levels(1);  // the groups being read, innermost last
-    for (psd::Layer& in : doc->layers) {
+    for (size_t at = 0; at < doc->layers.size(); ++at) {
+        const psd::Layer& in = doc->layers[at];
         using Group = psd::Layer::Group;
         if (in.group == Group::End) { levels.emplace_back(); continue; }
         Layer l;
@@ -437,17 +484,15 @@ Result<Opened> openPsd(const std::string& path) {
                     addNote(out.notes, "\"" + in.name + "\" uses an adjustment that is not supported yet; it was left without effect.");
                 }
             }
-            if (l.kind == Kind::Pixel && !shapeFromPsd(in, doc->width, doc->height, l)) {
-                l.pixels = rasterOf(in.pixels);
+            if (l.kind == Kind::Pixel && !shapeFromPsd(in, pixels[at], doc->width, doc->height, l)) {
+                l.pixels = pixels[at] ? pixels[at] : std::make_shared<const Raster>(4);
                 // What a colour fills already has its outline's shape in the pixels.
                 outlined = std::ranges::none_of(std::array{"SoCo", "vscg", "GdFl", "PtFl"}, [&](const char* k) { return in.blocks.contains(k); });
             }
         }
         if (in.mask.present) {
-            auto g = std::make_shared<Raster>(1, in.mask.outside);
-            if (!in.mask.grey.empty()) g->write({0, 0, in.mask.width, in.mask.height}, in.mask.grey.data());
             LayerMask m;
-            m.grey = std::move(g);
+            m.grey = masks[at] ? masks[at] : std::make_shared<const Raster>(1, in.mask.outside);
             m.x = in.mask.left;
             m.y = in.mask.top;
             m.enabled = in.mask.enabled;
@@ -483,7 +528,6 @@ Result<Opened> openPsd(const std::string& path) {
                 if (!e.list.empty()) l.effects = std::make_shared<const Effects>(std::move(e));
             }
         }
-        in.pixels = Image();  // one copy at a time
         levels.back().push_back(std::move(l));
     }
     // Groups the file never closed: their layers stay, outside.
@@ -494,15 +538,10 @@ Result<Opened> openPsd(const std::string& path) {
     }
     out.state.layers = std::move(levels.front());
     if (out.state.layers.empty()) {
-        if (doc->composite.empty()) return makeError("the file holds no picture");
+        if (!composite) return makeError("the file holds no picture");
         Layer l;
         l.name = "Background";
-        // Without layers a fourth channel is a saved selection, not transparency.
-        std::vector<uint8_t> px = bytesOf(doc->composite);
-        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
-        auto solid = std::make_shared<Raster>(4);
-        solid->write({0, 0, doc->width, doc->height}, px.data());
-        l.pixels = std::move(solid);
+        l.pixels = std::move(composite);
         out.state.layers.push_back(std::move(l));
     }
     return out;
@@ -542,8 +581,9 @@ Result<std::vector<std::string>> savePsd(const Document& doc, const std::string&
                 if (l.kind != Kind::Pixel) addNote(notes, "Text and shapes were saved as pixels. Save as .ftd to keep them editable.");
                 const Rect r = l.pixels->inked();
                 if (!r.empty()) {
-                    const std::vector<uint8_t> px = l.pixels->read(r);
-                    p.pixels = Image::fromRGBA8(px.data(), r.w, r.h, r.w * 4);
+                    p.width = r.w;
+                    p.height = r.h;
+                    p.rows = rowsFrom(l.pixels, r);
                     p.left = l.x + r.x;
                     p.top = l.y + r.y;
                 }
@@ -565,15 +605,15 @@ Result<std::vector<std::string>> savePsd(const Document& doc, const std::string&
                 p.mask.top = l.mask->y + r.y;
                 p.mask.width = r.w;
                 p.mask.height = r.h;
-                p.mask.grey = l.mask->grey->read(r);
+                p.mask.rows = rowsFrom(l.mask->grey, r);
                 if (l.mask->density < 1) addNote(notes, "Mask density is not kept in .psd yet.");
             }
             out.layers.push_back(std::move(p));
         }
     };
     list(list, doc.state().layers);
-    const std::vector<uint8_t> flat = doc.flat(doc.area());
-    out.composite = Image::fromRGBA8(flat.data(), out.width, out.height, out.width * 4);
+    const std::vector<Node> nodes = nodesOf(doc.state().layers);
+    out.compositeRows = [&nodes, w = out.width](int y, int rows, uint8_t* px) { flatten(nodes, {0, y, w, rows}, px); return true; };
     if (auto r = psd::save(path, out); !r) return r.error();
     return notes;
 }
