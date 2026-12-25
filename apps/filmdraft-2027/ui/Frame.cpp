@@ -85,12 +85,15 @@ void Editor::paint(Canvas& c, float width, float height, bool movingOnly) {
     const OnSurface on(*this, "");
     m_paintedPosition = m_position;
     m_c = &c;
-    m_paintedWhole = !(movingOnly && paintMoving(width, height));
+    if (m_paintedOn != &c || m_paintedScale != c.scale().factor() || width != m_w || height != m_h) m_wholePaints = 0;
+    m_paintedOn = &c, m_paintedScale = c.scale().factor();
+    m_paintedWhole = !(movingOnly && m_wholePaints >= 3 && paintMoving(width, height));
     if (!m_paintedWhole) {
         m_c = nullptr;
         return;
     }
     m_groupHits.clear();
+    ++m_wholePaints;
     m_w = width;
     m_h = height;
     m_nextHits.clear();
