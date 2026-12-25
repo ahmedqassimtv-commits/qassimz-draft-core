@@ -215,6 +215,8 @@ void Editor::paintEffects(const Rect& b) {
 void Editor::paintCarriedEffect(float w, float h) {
     if (!m_drag || m_carried == Carried::None || m_carried == Carried::Panel || m_carriedName.empty()) return;
     bool lands = false;
+    const bool inTlDrop = here("timeline") && m_mouse.x >= m_tlArea.x && m_mouse.x < m_tlArea.right() &&
+                          m_mouse.y >= m_tlArea.y - 18.f && m_mouse.y < m_tlArea.bottom();
     if (m_carried == Carried::Effect) {
         if (here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y)) {
             const double at = xToTime(m_mouse.x);
@@ -231,7 +233,7 @@ void Editor::paintCarriedEffect(float w, float h) {
             }
         }
     } else if (m_carried == Carried::Media) {
-        lands = (here("timeline") && ((m_seq && inside(m_tlArea, m_mouse.x, m_mouse.y)) || (!m_seq && inside(m_tlDropArea, m_mouse.x, m_mouse.y)))) ||
+        lands = (m_seq ? inTlDrop : (here("timeline") && inside(m_tlDropArea, m_mouse.x, m_mouse.y))) ||
                 (here("source") && inside(m_srcDropArea, m_mouse.x, m_mouse.y));
         if (!lands && here("project")) {
             const float px = m_rtl ? m_w - m_mouse.x : m_mouse.x;
@@ -239,9 +241,9 @@ void Editor::paintCarriedEffect(float w, float h) {
                 if (inside(place.second, px, m_mouse.y)) { lands = true; break; }
         }
     } else if (m_carried == Carried::Sequence) {
-        lands = m_seq && here("timeline") && inside(m_tlArea, m_mouse.x, m_mouse.y);
+        lands = m_seq && inTlDrop;
     } else if (m_carried == Carried::SourceBoth || m_carried == Carried::SourceVideo || m_carried == Carried::SourceAudio) {
-        lands = here("timeline") && ((m_seq && inside(m_tlArea, m_mouse.x, m_mouse.y)) || (!m_seq && inside(m_tlDropArea, m_mouse.x, m_mouse.y)));
+        lands = m_seq ? inTlDrop : (here("timeline") && inside(m_tlDropArea, m_mouse.x, m_mouse.y));
     }
     const std::string label = m_carried == Carried::Effect ? shownText(m_carriedName) : m_carriedName;
     const float wide = std::min(w - 16, measure(label, 12, 600) + 40);

@@ -51,6 +51,14 @@ std::vector<Editor::Floating> Editor::floating() const {
 }
 
 bool Editor::undock(const std::string& panel, std::optional<Mouse> at) {
+    if (m_groups.empty() && !m_workspace.isNull()) {
+        if (m_area.w <= 0 || m_area.h <= 0) {
+            const float w = m_w > 0 ? m_w : 1440.f, h = m_h > 0 ? m_h : 900.f;
+            m_area = {S::frameMargin, S::menuBar + S::header + S::frameMargin, w - 2 * S::frameMargin,
+                      h - S::menuBar - S::header - 2 * S::frameMargin - S::hintStrip};
+        }
+        relayout();
+    }
     const Group* g = groupOf(panel);
     std::size_t open = 0;
     for (const auto& x : m_groups) open += x.panels.size();

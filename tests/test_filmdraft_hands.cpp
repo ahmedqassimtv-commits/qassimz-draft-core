@@ -2457,8 +2457,13 @@ FTEST(filmdraft_adobe_drag_and_drop_works_across_panels) {
     const std::string b = twoShots("qd-dnd-b.mp4", 320, 180);
     Desk d("fd_hand_dnd");
     if (!d.ready || a.empty() || b.empty()) return;
-    d.ed.openPanelById("source");
     d.paint();
+    if (!d.ed.controlPoint("src:pic", nullptr, nullptr)) {
+        const auto [tx, ty] = d.spot("tab:source");
+        d.ed.mouseDown(tx, ty, 0, false, 0);
+        d.ed.mouseUp(tx, ty, 0);
+        d.paint();
+    }
 
     const auto waitDrop = [&] {
         for (int i = 0; i < 1000 && d.ed.sandboxBusyForTests(); ++i) {
@@ -2512,17 +2517,15 @@ FTEST(filmdraft_adobe_drag_and_drop_works_across_panels) {
     d.drag(daX, daY, d.ed.timeXForTests(22.0), a1Y);
     FCHECK(d.ed.clipCountForTests() == clipsBeforeSrc + 2);  // audio only
 
-    // 5. Dragging a Project clip into the empty space above the top video track auto-creates a new video track (V4).
+    // 5. Dragging a Project clip above the top video track auto-creates a new video track (V4).
     const qd_id hadV4 = d.ed.trackForTests("V4");
     FCHECK(hadV4 == 0);
     d.ed.pickMediaForTests(0, 0);
     d.paint();
     const auto [mx, my] = d.spot("media:0");
-    const float topAboveV3 = d.spot("tl:ruler").second + 27.0f + 4.0f;  // top of video lanes above V3
-    if (topAboveV3 < d.spot("trk:target:V3").second - 14.0f) {
-        d.drag(mx, my, d.ed.timeXForTests(26.0), topAboveV3);
-        FCHECK(d.ed.trackForTests("V4") != 0);
-    }
+    const float aboveTopVideo = d.spot("tl:ruler").second + 27.0f - 6.0f;  // 7 px above top of video lanes (above V3)
+    d.drag(mx, my, d.ed.timeXForTests(2.0), aboveTopVideo);
+    FCHECK(d.ed.trackForTests("V4") != 0);
 
     for (const auto& ask : d.host.asks) std::printf("  asked: %s\n", ask.c_str());
     FCHECK(d.host.asks.empty());

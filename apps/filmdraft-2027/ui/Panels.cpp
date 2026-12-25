@@ -1246,7 +1246,9 @@ void Editor::carryMedia(int i, const Mouse& m0) {
                 createSequenceForMedia(items);
                 return;
             }
-            if (!here("timeline") || !inside(m_tlArea, mm.x, mm.y)) return;
+            const bool inTimelineDrop = here("timeline") && mm.x >= m_tlArea.x && mm.x < m_tlArea.right() &&
+                                        mm.y >= m_tlArea.y - 18.f && mm.y < m_tlArea.bottom();
+            if (!inTimelineDrop) return;
             const MediaView md = m_media[std::size_t(i)];
             if (mm.mods & ModAlt) {  // Replace edit (board ReplaceEdit-ColorMatte): Alt + drop onto a clip
                 for (const auto& c : m_clips) {
@@ -1270,7 +1272,9 @@ void Editor::carryMedia(int i, const Mouse& m0) {
 
 std::optional<Editor::Drop> Editor::timelineDropFor(bool hasVideo, bool hasAudio, double length, const Mouse& mm) {
     m_snapLine.reset();
-    if (!m_seq || !here("timeline") || !inside(m_tlArea, mm.x, mm.y)) return std::nullopt;
+    if (!m_seq || !here("timeline") || mm.x < m_tlArea.x || mm.x >= m_tlArea.right() ||
+        mm.y < m_tlArea.y - 18.f || mm.y >= m_tlArea.bottom())
+        return std::nullopt;
     Drop d;
     bool hitVideo = false, hitAudio = false;
     float topVideoY = 1e9f, bottomAudioY = -1e9f;
@@ -1283,10 +1287,12 @@ std::optional<Editor::Drop> Editor::timelineDropFor(bool hasVideo, bool hasAudio
             else { d.audio = t.id; hitAudio = true; }
         }
     }
-    if (hasVideo && !hitVideo && mm.y >= m_videoLanes.y && mm.y < m_videoLanes.bottom() && topVideoY < 1e8f && mm.y < topVideoY)
+    if (hasVideo && !hitVideo && topVideoY < 1e8f && mm.y >= m_tlArea.y - 18.f && mm.y < topVideoY)
         d.newTrack = 1;
     else if (hasAudio && !hitAudio && mm.y >= m_audioLanes.y && mm.y < m_audioLanes.bottom() && bottomAudioY > -1e8f && mm.y >= bottomAudioY)
         d.newTrack = -1;
+    else if (mm.y < m_tlArea.y)
+        return std::nullopt;
     for (const auto& t : m_tracks) {  // the other half goes to the first track of its kind
         if (!d.video && t.video) d.video = t.id;
         if (!d.audio && !t.video) d.audio = t.id;

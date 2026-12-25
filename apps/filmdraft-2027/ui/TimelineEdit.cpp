@@ -371,7 +371,7 @@ void Editor::moveGesture(const Mouse& m) {
         }
         if (!matched && c.track < m_tracks.size()) {
             const bool isVid = m_tracks[c.track].video;
-            if (isVid && m.y >= m_videoLanes.y && m.y < m_videoLanes.bottom() && topVideoY < 1e8f && m.y < topVideoY)
+            if (isVid && topVideoY < 1e8f && m.y >= m_tlArea.y - 18.f && m.y < topVideoY)
                 g.newTrack = 1;
             else if (!isVid && m.y >= m_audioLanes.y && m.y < m_audioLanes.bottom() && bottomAudioY > -1e8f && m.y >= bottomAudioY)
                 g.newTrack = -1;
