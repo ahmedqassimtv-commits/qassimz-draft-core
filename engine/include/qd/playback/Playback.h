@@ -192,6 +192,8 @@ private:
     ConstImagePtr m_numbered;       // the picture m_pictureNumber was given to (held, so its address is not used again)
     uint64_t m_pictureNumber = 0;
     int64_t m_lastShownIndex = -1;
+    uint64_t m_shownRevision = 0;  // the edit m_lastShown was made of
+    void showWhatIsMadeLocked(int64_t index, const ConstImagePtr& picture, uint64_t revision);
     int64_t m_lastCountedIndex = -1;
 
     // audio ring (m_mutex)

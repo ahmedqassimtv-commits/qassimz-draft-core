@@ -935,10 +935,24 @@ static bool nextMessage(MSG& msg) {
 }
 
 int AppShell::run() {
+    // Windows hands out the clock and the painting only when no input is left, and a mouse that moves in a hand never
+    // stops asking: the monitor, the playhead and the meters stood still for as long as something was dragged. So once
+    // a sixtieth of a second has gone by without them, both have their turn before the next move is taken.
+    using Clock = std::chrono::steady_clock;
+    constexpr auto kTurn = std::chrono::milliseconds(16);
+    auto ticked = Clock::now();
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+        if (msg.message == WM_TIMER && msg.hwnd == m_hwnd && msg.wParam == kTimer) {
+            ticked = Clock::now();
+        } else if (msg.message == WM_MOUSEMOVE && Clock::now() - ticked >= kTurn && IsWindow(m_hwnd)) {
+            SendMessageW(m_hwnd, WM_TIMER, kTimer, 0);
+            if (IsWindow(m_hwnd)) UpdateWindow(m_hwnd);
+            for (const auto& [panel, p] : m_panels) UpdateWindow(p->hwnd);
+            ticked = Clock::now();
+        }
     }
     if (m_warmThread.joinable()) m_warmThread.join();
     // The watchdog is stopped after the editor is destroyed, not before: shutdown is where a hang hid - the picture

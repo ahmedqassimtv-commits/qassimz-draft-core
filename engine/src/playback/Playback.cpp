@@ -331,6 +331,7 @@ ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
         if (cur != m_lastShownIndex && playing) ++m_stats.framesShown;
         m_lastShown = it->second;
         m_lastShownIndex = cur;
+        m_shownRevision = m_framesRevision;
     } else {
         if (playing && cur != m_lastCountedIndex && cur != m_lastShownIndex) {
             ++m_stats.framesDropped;
@@ -342,10 +343,12 @@ ConstImagePtr PlaybackEngine::frame(int64_t* frameIndex) {
             auto ub = m_frames.lower_bound(cur);
             if (ub != m_frames.begin()) {
                 --ub;
-                if (m_lastShownIndex < 0 || ub->first > m_lastShownIndex || !m_lastShown || !playing) {
+                // Standing still, what is nearest the playhead: a drag backwards has better than the last frame before it.
+                if (m_lastShownIndex < 0 || ub->first > m_lastShownIndex || !m_lastShown || (!playing && cur - ub->first <= std::abs(m_lastShownIndex - cur))) {
                     if (playing && ub->first != m_lastShownIndex) ++m_stats.framesShown;
                     m_lastShown = ub->second;
                     m_lastShownIndex = ub->first;
+                    m_shownRevision = m_framesRevision;
                 }
             }
         } else {
@@ -470,6 +473,21 @@ PlaybackStats PlaybackEngine::stats() const {
     s.renderWorkers = m_opt.renderWorkers;
     s.avgRenderMs = m_stats.framesRendered ? m_renderMsTotal / double(m_stats.framesRendered) : 0;
     return s;
+}
+
+// While something is dragged, edits come faster than pictures are made, so every picture is behind by the time it is ready
+// and one after the other was thrown away: the monitor stood still until the hand did. Each is newer than the one on the
+// screen, though, so it is shown; the last edit's own picture follows and settles it. Never backwards: not an older
+// revision, and not a frame farther from the playhead than what is there.
+void PlaybackEngine::showWhatIsMadeLocked(int64_t index, const ConstImagePtr& picture, uint64_t revision) {
+    if (m_state == PlayState::Playing && m_framesRevision == revision) return;  // frame() takes these when their time comes
+    if (m_lastShown && revision < m_shownRevision) return;
+    const int64_t cur = frameOf(clockSecondsLocked());
+    if (m_state == PlayState::Playing && (index > cur) == (m_rate > 0) && index != cur) return;  // not before its time
+    if (m_lastShown && std::abs(index - cur) > std::abs(m_lastShownIndex - cur)) return;
+    m_lastShown = picture;
+    m_lastShownIndex = index;
+    m_shownRevision = revision;
 }
 
 // ---------------------------------------------------------------- video thread
@@ -609,6 +627,7 @@ void PlaybackEngine::videoLoop(size_t worker) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));  // the same frame is next again: not flat out
             continue;
         }
+        if (r.value() && muted == m_muteEffects && grid == m_grid) showWhatIsMadeLocked(target, r.value(), renderedRev);
         if (renderedRev != m_framesRevision || quality < qualityLocked() || muted != m_muteEffects || grid != m_grid) continue;  // stale by now
         m_framesQuality = std::min(m_framesQuality, quality);  // the least there is: more wanted, and all are made again
         m_frames[target] = r.value();
