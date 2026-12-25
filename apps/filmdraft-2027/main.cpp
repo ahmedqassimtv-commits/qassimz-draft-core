@@ -898,6 +898,7 @@ bool AppShell::init(HINSTANCE inst, const std::wstring& openPath) {
         (void)qd_fonts_json();
         (void)qd_audio_devices_json();
         (void)qd_audio_capture_devices_json();
+        (void)qd_export_formats_json();  // tries every encoder of this computer, which takes seconds: the Export page finds it done
         if (SUCCEEDED(comHr)) CoUninitialize();
     });
     // The first frame is drawn while the start-up screen still stands, so the window opens already painted.

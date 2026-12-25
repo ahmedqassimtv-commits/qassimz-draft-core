@@ -3485,7 +3485,7 @@ const char* qd_performance_profile_json(void) {
     try {
     static std::string out;
     Json j = Json::object();
-    j["machine"] = perf::toJson(perf::currentMachine());
+    j["machine"] = perf::toJson(perf::measuredMachine());
     j["profile"] = perf::currentProfile().toJson();
     out = j.dump();
     return out.c_str();

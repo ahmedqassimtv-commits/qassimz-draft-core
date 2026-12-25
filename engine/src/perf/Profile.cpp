@@ -153,11 +153,19 @@ const Machine& currentMachine() {
             m.gpuDiscrete = a.discrete;
             m.gpuMemoryBytes = a.memoryBytes;
         }
+    });
+    return m;
+}
+
+const Machine& measuredMachine() {
+    static const Machine all = [] {
+        Machine m = currentMachine();
         const auto caps = hardwareCapabilities();
         m.hardwareDecode = caps.decodeDevices;
         m.hardwareEncode = caps.encoders;
-    });
-    return m;
+        return m;
+    }();
+    return all;
 }
 
 const Profile& currentProfile() {

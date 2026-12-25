@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
         std::printf("qd-bench needs the FFmpeg media backend.\n");
         return 1;
     }
-    const auto& machine = perf::currentMachine();
+    const auto& machine = perf::measuredMachine();
     const auto& prof = perf::currentProfile();
     std::printf("Draft Core benchmark\n");
     std::printf("  CPU : %s (%u cores / %u threads)\n", machine.cpu.c_str(), machine.physicalCores, machine.logicalCores);
